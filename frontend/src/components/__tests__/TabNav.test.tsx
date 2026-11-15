@@ -1,9 +1,10 @@
+import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { Theme } from '@radix-ui/themes';
-import TabNav, { ParamTabPanel, ParamTabs, PillNav, currentRoute, onRoute, routesOf, type RouteTab } from '../TabNav';
+import TabNav, { ParamTabPanel, ParamTabs, PillNav, ViewTabs, currentRoute, onRoute, routesOf, type RouteTab } from '../TabNav';
 
 const TABS: readonly RouteTab[] = [
   { label: 'Overview', to: '/things', also: ['/things/:id'] },
@@ -259,5 +260,79 @@ describe('ParamTabs', () => {
     );
     await userEvent.click(tab('Keys'));
     expect(screen.getByTestId('address')).toHaveTextContent('/x?view=keys');
+  });
+});
+
+describe('ViewTabs', () => {
+  const VIEWS = [
+    { value: 'all', label: 'All' },
+    { value: 'open', label: 'Open' },
+  ] as const;
+
+  it('marks the view the page names, tells the page the one chosen, and keeps the one panel mounted', async () => {
+    const user = userEvent.setup();
+    const chosen = vi.fn();
+    const mounted = vi.fn();
+    const List = () => {
+      React.useEffect(() => {
+        mounted();
+      }, []);
+      return <p>The list</p>;
+    };
+    const page = (value: 'all' | 'open' | null) => (
+      <MemoryRouter>
+        <Theme>
+          <ViewTabs label="Views" tabs={VIEWS} value={value} onValueChange={chosen}>
+            <List />
+          </ViewTabs>
+        </Theme>
+      </MemoryRouter>
+    );
+    const { rerender } = render(page('all'));
+    expect(screen.getByRole('tablist', { name: 'Views' })).toBeInTheDocument();
+    expect(tab('All')).toHaveAttribute('aria-selected', 'true');
+    expect(tab('Open')).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('The list');
+
+    // The page decides: choosing a tab only asks it.
+    await user.click(tab('Open'));
+    expect(chosen).toHaveBeenCalledWith('open');
+    expect(tab('All')).toHaveAttribute('aria-selected', 'true');
+
+    rerender(page('open'));
+    expect(tab('Open')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('The list');
+
+    // No view: no tab is current, and the list is still there.
+    rerender(page(null));
+    expect(tab('All')).toHaveAttribute('aria-selected', 'false');
+    expect(tab('Open')).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByText('The list')).toBeInTheDocument();
+    expect(mounted).toHaveBeenCalledTimes(1);
+    // Named for the tab list while no tab names it.
+    expect(screen.getByRole('tabpanel', { name: 'Views' })).toBeInTheDocument();
+  });
+
+  it('chooses a tab with a key or a click, never by focus alone', async () => {
+    const user = userEvent.setup();
+    const chosen = vi.fn();
+    render(
+      <MemoryRouter>
+        <Theme>
+          <input aria-label="Before" />
+          <ViewTabs label="Views" tabs={VIEWS} value={null} onValueChange={chosen}>
+            <p>The list</p>
+          </ViewTabs>
+        </Theme>
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByRole('textbox', { name: 'Before' }));
+    await user.tab();
+    expect(tab('All')).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
+    expect(tab('Open')).toHaveFocus();
+    expect(chosen).not.toHaveBeenCalled();
+    await user.keyboard('{Enter}');
+    expect(chosen).toHaveBeenCalledWith('open');
   });
 });

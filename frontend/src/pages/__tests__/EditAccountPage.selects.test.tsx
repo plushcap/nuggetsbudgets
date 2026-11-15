@@ -48,6 +48,14 @@ vi.mock('react-router-dom', async (importOriginal) => ({
 }));
 vi.mock('react-hot-toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
+// Radix Select uses pointer capture and scrollIntoView, which jsdom doesn't implement.
+Object.assign(Element.prototype, {
+  hasPointerCapture: () => false,
+  setPointerCapture: () => {},
+  releasePointerCapture: () => {},
+  scrollIntoView: () => {},
+});
+
 const institutions = [
   { id: 3, uuid: 'inst-3', name: 'First Bank' },
   { id: 7, uuid: 'inst-7', name: 'Example Brokerage' },
@@ -104,6 +112,9 @@ const select = (label: string) => screen.getByRole('combobox', { name: new RegEx
 
 const expectShown = async (shown: Record<string, string>) => {
   await screen.findByDisplayValue('Retirement');
+  // The group is one of the rarely used fields, folded under "More".
+  const more = screen.getByRole('button', { name: /More \(optional\)/ });
+  if (more.getAttribute('aria-expanded') === 'false') await userEvent.click(more);
   await waitFor(() => {
     for (const [label, text] of Object.entries(shown)) {
       expect(select(label)).toHaveTextContent(text);
@@ -120,11 +131,11 @@ const savedBody = async () => {
   return formData;
 };
 
+// The class and the account type are one picker ("Type"); the group is under "More".
 const storedValuesShown = {
   Institution: 'Example Brokerage',
   Group: 'Investments',
-  Category: 'Asset',
-  Type: 'Investment Account',
+  Type: 'Investment',
   Subtype: 'Roth IRA',
 };
 
@@ -165,7 +176,8 @@ describe('EditAccountPage selects', () => {
     );
     await act(async () => institutionsCall.resolve(institutions));
 
-    await expectShown({ Category: 'Liability', Type: 'Credit Card', Group: 'Credit Cards' });
+    await expectShown({ Type: 'Credit card', Group: 'Credit Cards' });
+    expect(screen.getByText('A debt: net worth counts what it owes.')).toBeInTheDocument();
     const body = await savedBody();
     expect(body.get('type')).toBe('Liability');
     expect(body.get('account_type')).toBe('credit_card');
@@ -185,7 +197,8 @@ describe('EditAccountPage selects', () => {
     );
     await act(async () => institutionsCall.resolve(institutions));
 
-    await expectShown({ Category: 'Asset', Type: 'Credit Card' });
+    await expectShown({ Type: 'Credit Card · Asset' });
+    expect(screen.getByText('An asset: net worth counts what it holds.')).toBeInTheDocument();
     const body = await savedBody();
     expect(body.get('type')).toBe('Asset');
     expect(body.get('account_type')).toBe('credit_card');
@@ -200,10 +213,151 @@ describe('EditAccountPage selects', () => {
 
     await expectShown({
       Group: 'Banking (legacy value)',
-      Type: 'Checking (legacy value)',
+      Type: 'Checking (legacy value) · Asset',
     });
     const body = await savedBody();
     expect(body.get('account_group')).toBe('Banking');
     expect(body.get('account_type')).toBe('Checking');
+    expect(body.get('type')).toBe('Asset');
+  });
+
+  const choose = async (label: string, option: string) => {
+    await userEvent.click(select(label));
+    await userEvent.click(await screen.findByRole('option', { name: option }));
+  };
+
+  it('sets the class, the type and the group from one choice of Type', async () => {
+    renderPage();
+    await act(async () => accountCall.resolve(makeAccount({ account_type: 'checking', account_group: 'cash', subtype: '' })));
+    await act(async () => institutionsCall.resolve(institutions));
+    await expectShown({ Type: 'Checking', Group: 'Cash' });
+
+    await choose('Type', 'Mortgage');
+    await expectShown({ Type: 'Mortgage', Group: 'Loans' });
+    const body = await savedBody();
+    expect(body.get('type')).toBe('Liability');
+    expect(body.get('account_type')).toBe('mortgage');
+    expect(body.get('account_group')).toBe('loans');
+  });
+
+  it('keeps a group someone chose when the type changes', async () => {
+    renderPage();
+    // A savings account kept with the investments: "More" opens on it.
+    await act(async () => accountCall.resolve(makeAccount({ account_type: 'savings', account_group: 'investments', subtype: '' })));
+    await act(async () => institutionsCall.resolve(institutions));
+    await screen.findByDisplayValue('Retirement');
+    expect(screen.getByRole('button', { name: /More \(optional\)/ })).toHaveAttribute('aria-expanded', 'true');
+    await expectShown({ Type: 'Savings', Group: 'Investments' });
+
+    await choose('Type', 'Checking');
+    const body = await savedBody();
+    expect(body.get('account_type')).toBe('checking');
+    expect(body.get('account_group')).toBe('investments');
+  });
+
+  it('puts a stored group back when the stored type is chosen again', async () => {
+    renderPage();
+    await act(async () => accountCall.resolve(makeAccount({ account_type: 'savings', account_group: 'investments', subtype: '' })));
+    await act(async () => institutionsCall.resolve(institutions));
+    await expectShown({ Type: 'Savings', Group: 'Investments' });
+    await choose('Type', 'Mortgage');
+    await choose('Type', 'Savings');
+    await expectShown({ Type: 'Savings', Group: 'Investments' });
+    const body = await savedBody();
+    expect(body.get('account_group')).toBe('investments');
+  });
+
+  it('keeps a group chosen in the Group field when the stored type is chosen again', async () => {
+    renderPage();
+    await act(async () => accountCall.resolve(makeAccount({ account_type: 'checking', account_group: 'cash', subtype: '' })));
+    await act(async () => institutionsCall.resolve(institutions));
+    await expectShown({ Type: 'Checking', Group: 'Cash' });
+    await choose('Group', 'Investments');
+    await choose('Type', 'Savings');
+    await choose('Type', 'Checking');
+    await expectShown({ Type: 'Checking', Group: 'Investments' });
+    const body = await savedBody();
+    expect(body.get('account_group')).toBe('investments');
+  });
+
+  it("follows the type once a stored group was changed back to the type's own in the Group field", async () => {
+    renderPage();
+    await act(async () => accountCall.resolve(makeAccount({ account_type: 'savings', account_group: 'investments', subtype: '' })));
+    await act(async () => institutionsCall.resolve(institutions));
+    await expectShown({ Type: 'Savings', Group: 'Investments' });
+    await choose('Group', 'Cash');
+    await choose('Type', 'Mortgage');
+    await expectShown({ Type: 'Mortgage', Group: 'Loans' });
+    await choose('Type', 'Savings');
+    await expectShown({ Type: 'Savings', Group: 'Cash' });
+  });
+
+  it('keeps a group chosen for a legacy account when its legacy type is chosen again', async () => {
+    renderPage();
+    await act(async () => accountCall.resolve(makeAccount({ account_type: 'Checking', account_group: 'Banking', subtype: '' })));
+    await act(async () => institutionsCall.resolve(institutions));
+    await expectShown({ Type: 'Checking (legacy value) · Asset', Group: 'Banking (legacy value)' });
+    await choose('Group', 'Investments');
+    await choose('Type', 'Loan');
+    await choose('Type', 'Checking (legacy value) · Asset');
+    const body = await savedBody();
+    expect(body.get('account_type')).toBe('Checking');
+    expect(body.get('account_group')).toBe('investments');
+  });
+
+  it('keeps a group chosen in the form through later changes of type, and follows the type again once its own is chosen', async () => {
+    renderPage();
+    await act(async () => accountCall.resolve(makeAccount({ account_type: 'checking', account_group: 'cash', subtype: '' })));
+    await act(async () => institutionsCall.resolve(institutions));
+    await expectShown({ Type: 'Checking', Group: 'Cash' });
+    await choose('Group', 'Loans');
+    await choose('Type', 'Loan');
+    await choose('Type', 'Business');
+    await expectShown({ Type: 'Business', Group: 'Loans' });
+    // Its type's own group again: the group follows the type from here.
+    await choose('Group', 'Cash');
+    await choose('Type', 'Investment');
+    await expectShown({ Type: 'Investment', Group: 'Investments' });
+    const body = await savedBody();
+    expect(body.get('type')).toBe('Asset');
+    expect(body.get('account_type')).toBe('investment');
+    expect(body.get('account_group')).toBe('investments');
+  });
+
+  it('keeps a group chosen for an account with a legacy type when a type of today is chosen', async () => {
+    renderPage();
+    await act(async () => accountCall.resolve(makeAccount({ account_type: 'Checking', account_group: 'cash', subtype: '' })));
+    await act(async () => institutionsCall.resolve(institutions));
+    await expectShown({ Type: 'Checking (legacy value) · Asset', Group: 'Cash' });
+    await choose('Group', 'Investments');
+    await choose('Type', 'Checking');
+    const body = await savedBody();
+    expect(body.get('account_type')).toBe('checking');
+    expect(body.get('account_group')).toBe('investments');
+  });
+
+  it("saves a credit card stored under the older spelling of its group as it is, untouched", async () => {
+    renderPage();
+    await act(async () => accountCall.resolve(makeAccount({ type: 'Liability', account_type: 'credit_card', account_group: 'credit cards', subtype: '' })));
+    await act(async () => institutionsCall.resolve(institutions));
+    await expectShown({ Type: 'Credit card', Group: 'Credit Cards' });
+    const body = await savedBody();
+    expect(body.get('account_group')).toBe('credit cards');
+  });
+
+  it('puts a legacy classification back whole when it is chosen again', async () => {
+    renderPage();
+    await act(async () => accountCall.resolve(makeAccount({ account_type: 'Checking', account_group: 'Banking', subtype: '' })));
+    await act(async () => institutionsCall.resolve(institutions));
+    await expectShown({ Type: 'Checking (legacy value) · Asset' });
+
+    await choose('Type', 'Loan');
+    await expectShown({ Type: 'Loan', Group: 'Loans' });
+    await choose('Type', 'Checking (legacy value) · Asset');
+    await expectShown({ Type: 'Checking (legacy value) · Asset', Group: 'Banking (legacy value)' });
+    const body = await savedBody();
+    expect(body.get('type')).toBe('Asset');
+    expect(body.get('account_type')).toBe('Checking');
+    expect(body.get('account_group')).toBe('Banking');
   });
 });

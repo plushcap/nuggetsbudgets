@@ -57,11 +57,13 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
 });
 
 let location = '';
+let pathname = '';
 const LocationProbe = () => {
-  const { search } = useLocation();
+  const { search, pathname: path } = useLocation();
   useEffect(() => {
     location = search;
-  }, [search]);
+    pathname = path;
+  }, [search, path]);
   return null;
 };
 
@@ -317,7 +319,7 @@ describe('TagsPage tree', () => {
     transaction_count: count, total_amount: total, income_amount: 0, expense_amount: total,
   });
   const rowOf = (name: string) => screen.getByText(name).closest('li') as HTMLElement;
-  const shown = () => screen.getAllByRole('listitem').map((row) => within(row).getAllByRole('link')[0]?.textContent);
+  const shown = () => screen.getAllByRole('treeitem').map((row) => within(row).getAllByRole('link')[0]?.textContent);
 
   beforeEach(() => {
     sessionStorage.clear();
@@ -518,5 +520,361 @@ describe('TagsPage tree', () => {
     expect(screen.queryByText('Organizing tags')).not.toBeInTheDocument();
     await userEvent.click(screen.getAllByRole('button', { name: 'New tag' })[1]);
     expect(await screen.findByRole('dialog', { name: 'New tag' })).toBeInTheDocument();
+  });
+});
+
+/**
+ * The tree with a keyboard (the WAI-ARIA tree pattern): one tab stop, the arrow keys, Home
+ * and End, typed letters, Enter to open a tag and Shift+M to move it.
+ */
+describe('TagsPage tree keyboard', () => {
+  const at = (id: number, name: string, parentId: number | null = null, more: Record<string, unknown> = {}) => ({
+    ...groceries, id, uuid: `tag-${id}`, name, level: parentId === null ? 0 : 1, parent_id: parentId, hierarchy_path: name,
+    transaction_count: 0, budget_item_count: 0, ...more,
+  });
+  const tree = () => screen.getByRole('tree', { name: 'Tags' });
+  const item = (name: string) => within(tree()).getByRole('treeitem', { name });
+  const shown = () => within(tree()).getAllByRole('treeitem').map((row) => row.querySelector('a')?.textContent);
+  /** The name of the row that has the keyboard, or what else has it. */
+  const focused = () => {
+    const active = document.activeElement as HTMLElement;
+    return active.getAttribute('role') === 'treeitem' ? active.querySelector('a')?.textContent : `(${active.tagName.toLowerCase()} ${active.getAttribute('aria-label') ?? ''})`;
+  };
+  /** The tree's tab stops, by what they are. */
+  const tabStops = () =>
+    Array.from(tree().querySelectorAll<HTMLElement>('[tabindex="0"], a:not([tabindex]), button:not([tabindex])')).map(
+      (el) => (el.getAttribute('role') === 'treeitem' ? `row ${el.querySelector('a')?.textContent}` : (el.getAttribute('aria-label') ?? el.textContent)),
+    );
+  const open = async (route = '/tags') => {
+    const view = render(page(route));
+    await screen.findByRole('tree', { name: 'Tags' });
+    return view;
+  };
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    pathname = '';
+    Object.assign(window.HTMLElement.prototype, { hasPointerCapture: () => false, releasePointerCapture: () => {}, scrollIntoView: () => {} });
+    updateTag.mutateAsync.mockReset();
+    updateTag.mutateAsync.mockResolvedValue({});
+    summariesState.data = undefined;
+    summariesState.isError = false;
+    periodsState.data = [];
+    // Loose · Spending (Food (Fresh), Fun) · Trips
+    tagsState.data = [
+      at(1, 'Spending', null, { is_report_root: true }),
+      at(2, 'Food', 1, { transaction_count: 4 }),
+      at(7, 'Fresh', 2, { level: 2 }),
+      at(3, 'Fun', 1),
+      at(4, 'Trips', null),
+      at(6, 'Loose', null),
+    ];
+  });
+
+  it('is a tree: each row a tree item named by its tag, with its level, its place among its siblings, and whether it is open', async () => {
+    // Without the period's figures a row shows the tag's own count.
+    summariesState.isError = true;
+    await open();
+    expect(shown()).toEqual(['Loose', 'Spending', 'Food', 'Fun', 'Trips']);
+
+    const spending = item('Spending');
+    expect(spending).toHaveAttribute('aria-level', '1');
+    expect(spending).toHaveAttribute('aria-posinset', '2');
+    expect(spending).toHaveAttribute('aria-setsize', '3');
+    expect(spending).toHaveAttribute('aria-expanded', 'true');
+
+    const food = item('Food');
+    expect(food).toHaveAttribute('aria-level', '2');
+    expect(food).toHaveAttribute('aria-posinset', '1');
+    expect(food).toHaveAttribute('aria-setsize', '2');
+    // A closed branch says so; a tag with none under it says nothing of opening.
+    expect(food).toHaveAttribute('aria-expanded', 'false');
+    expect(item('Fun')).not.toHaveAttribute('aria-expanded');
+    expect(item('Loose')).not.toHaveAttribute('aria-expanded');
+    // Its figures describe it.
+    expect(food).toHaveAccessibleDescription('4');
+  });
+
+  it('has one tab stop among the rows: the row last used, then that row’s own Move and More buttons', async () => {
+    const user = userEvent.setup();
+    await open();
+    // The first row until another is used.
+    expect(tabStops()).toEqual(['row Loose', 'Move Loose', 'More for Loose']);
+    expect(item('Loose')).toHaveAttribute('aria-selected', 'true');
+    expect(item('Spending')).toHaveAttribute('aria-selected', 'false');
+
+    item('Loose').focus();
+    await user.keyboard('{ArrowDown}{ArrowDown}');
+    expect(focused()).toBe('Food');
+    expect(tabStops()).toEqual(['row Food', 'Move Food', 'More for Food']);
+    expect(item('Food')).toHaveAttribute('aria-selected', 'true');
+    expect(item('Loose')).toHaveAttribute('aria-selected', 'false');
+
+    // Tab goes on to the row's buttons, then out of the tree.
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Move Food' })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'More for Food' })).toHaveFocus();
+    await user.tab();
+    expect(tree().contains(document.activeElement)).toBe(false);
+    // And back in at the same row.
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'More for Food' })).toHaveFocus();
+    await user.tab({ shift: true });
+    await user.tab({ shift: true });
+    expect(focused()).toBe('Food');
+  });
+
+  it('a row whose button is used becomes the tab stop', async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.click(screen.getByRole('button', { name: 'Move Trips' }));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(tabStops()).toEqual(['row Trips', 'Move Trips', 'More for Trips']);
+  });
+
+  it('Down and Up move through the rows shown and stop at the ends; Home and End go to the first and last', async () => {
+    const user = userEvent.setup();
+    await open();
+    item('Loose').focus();
+    await user.keyboard('{ArrowUp}');
+    expect(focused()).toBe('Loose');
+    await user.keyboard('{ArrowDown}');
+    expect(focused()).toBe('Spending');
+    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
+    expect(focused()).toBe('Trips');
+    await user.keyboard('{ArrowDown}');
+    expect(focused()).toBe('Trips');
+    await user.keyboard('{ArrowUp}');
+    expect(focused()).toBe('Fun');
+    await user.keyboard('{Home}');
+    expect(focused()).toBe('Loose');
+    await user.keyboard('{End}');
+    expect(focused()).toBe('Trips');
+  });
+
+  it('Right opens a closed branch, then steps to its first tag; on a tag with none it stays', async () => {
+    const user = userEvent.setup();
+    await open();
+    item('Food').focus();
+    await user.keyboard('{ArrowRight}');
+    expect(shown()).toEqual(['Loose', 'Spending', 'Food', 'Fresh', 'Fun', 'Trips']);
+    expect(item('Food')).toHaveAttribute('aria-expanded', 'true');
+    expect(focused()).toBe('Food');
+    expect(JSON.parse(sessionStorage.getItem('tags-expanded') ?? 'null')).toEqual([1, 2]);
+
+    await user.keyboard('{ArrowRight}');
+    expect(focused()).toBe('Fresh');
+    expect(item('Fresh')).toHaveAttribute('aria-level', '3');
+    await user.keyboard('{ArrowRight}');
+    expect(focused()).toBe('Fresh');
+    expect(shown()).toEqual(['Loose', 'Spending', 'Food', 'Fresh', 'Fun', 'Trips']);
+  });
+
+  it('Left closes an open branch; on a closed one or a tag with none it goes to the tag above; at the top it stays', async () => {
+    const user = userEvent.setup();
+    await open();
+    item('Fun').focus();
+    await user.keyboard('{ArrowLeft}');
+    expect(focused()).toBe('Spending');
+    // Food is closed: Left goes up from it too.
+    item('Food').focus();
+    await user.keyboard('{ArrowLeft}');
+    expect(focused()).toBe('Spending');
+
+    await user.keyboard('{ArrowLeft}');
+    expect(shown()).toEqual(['Loose', 'Spending', 'Trips']);
+    expect(item('Spending')).toHaveAttribute('aria-expanded', 'false');
+    expect(focused()).toBe('Spending');
+    expect(JSON.parse(sessionStorage.getItem('tags-expanded') ?? 'null')).toEqual([]);
+
+    await user.keyboard('{ArrowLeft}');
+    expect(focused()).toBe('Spending');
+    expect(shown()).toEqual(['Loose', 'Spending', 'Trips']);
+  });
+
+  it('while a search holds every branch open, Left goes up and closes nothing', async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.type(screen.getByRole('searchbox', { name: 'Search tags' }), 'fresh');
+    await waitFor(() => expect(shown()).toEqual(['Spending', 'Food', 'Fresh']));
+    item('Fresh').focus();
+    await user.keyboard('{ArrowLeft}');
+    expect(focused()).toBe('Food');
+    await user.keyboard('{ArrowLeft}');
+    expect(focused()).toBe('Spending');
+    await user.keyboard('{ArrowLeft}');
+    expect(shown()).toEqual(['Spending', 'Food', 'Fresh']);
+    expect(sessionStorage.getItem('tags-expanded')).toBeNull();
+  });
+
+  it('Enter opens the tag’s page', async () => {
+    const user = userEvent.setup();
+    await open();
+    item('Food').focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(pathname).toBe('/tags/tag-2'));
+  });
+
+  it('typed letters go to the next tag whose name starts with them', async () => {
+    const user = userEvent.setup();
+    await open();
+    item('Loose').focus();
+    await user.keyboard('t');
+    expect(focused()).toBe('Trips');
+    // The same letter again, after a pause, goes on to the next match, around the end.
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    await user.keyboard('f');
+    expect(focused()).toBe('Food');
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    await user.keyboard('f');
+    expect(focused()).toBe('Fun');
+    // Letters typed together are one name.
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    await user.keyboard('sp');
+    expect(focused()).toBe('Spending');
+    // No tag starts with it: the row stays. A plain m is a letter, not the Move key.
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    await user.keyboard('m');
+    expect(focused()).toBe('Spending');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('Shift+M opens the row’s Move dialog, and closing it gives the keyboard back to the row', async () => {
+    const user = userEvent.setup();
+    await open();
+    item('Food').focus();
+    await user.keyboard('{Shift>}M{/Shift}');
+    expect(await screen.findByRole('dialog', { name: 'Move “Food”' })).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(focused()).toBe('Food'));
+    expect(updateTag.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('a tag moved with Shift+M keeps the keyboard, also once the tree has redrawn it in its new place', async () => {
+    const user = userEvent.setup();
+    const view = await open();
+    item('Fun').focus();
+    await user.keyboard('{Shift>}M{/Shift}');
+    const dialog = await screen.findByRole('dialog', { name: 'Move “Fun”' });
+    await user.click(within(dialog).getByRole('combobox', { name: 'Parent tag' }));
+    await user.click(await screen.findByRole('option', { name: 'Trips' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Move tag' }));
+
+    await waitFor(() => expect(updateTag.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'tag-3', data: expect.objectContaining({ parent_id: 4 }) })));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(focused()).toBe('Fun'));
+
+    // The tag list answers again: the tag is under its new parent, whose branch was opened.
+    tagsState.data = (tagsState.data as ReturnType<typeof at>[]).map((tag) => (tag.id === 3 ? { ...tag, parent_id: 4 } : tag));
+    view.rerender(page('/tags'));
+    await waitFor(() => expect(shown()).toEqual(['Loose', 'Spending', 'Food', 'Trips', 'Fun']));
+    expect(focused()).toBe('Fun');
+    expect(item('Fun')).toHaveAttribute('aria-level', '2');
+  });
+
+  it('a tag moved under a folded branch hands the keyboard to the nearest tag above it that shows', async () => {
+    const user = userEvent.setup();
+    const view = await open();
+    // Spending is closed, so Food (and a tag moved under it) is out of sight.
+    item('Spending').focus();
+    await user.keyboard('{ArrowLeft}');
+    item('Trips').focus();
+    await user.keyboard('{Shift>}M{/Shift}');
+    const dialog = await screen.findByRole('dialog', { name: 'Move “Trips”' });
+    await user.click(within(dialog).getByRole('combobox', { name: 'Parent tag' }));
+    await user.click(await screen.findByRole('option', { name: 'Food' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Move tag' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    tagsState.data = (tagsState.data as ReturnType<typeof at>[]).map((tag) => (tag.id === 4 ? { ...tag, parent_id: 2, level: 2 } : tag));
+    view.rerender(page('/tags'));
+    await waitFor(() => expect(shown()).toEqual(['Loose', 'Spending']));
+    expect(focused()).toBe('Spending');
+  });
+
+  it.each([
+    ['Ctrl', '{Control>}{ArrowDown}{End}M{/Control}'],
+    ['Meta', '{Meta>}{ArrowDown}{End}M{/Meta}'],
+    ['Alt', '{Alt>}{ArrowDown}{End}M{/Alt}'],
+  ])('leaves a key held with %s alone', async (_name, keys) => {
+    const user = userEvent.setup();
+    await open();
+    item('Loose').focus();
+    await user.keyboard(keys);
+    expect(focused()).toBe('Loose');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('typing in the search box moves nothing and opens no dialog', async () => {
+    const user = userEvent.setup();
+    await open();
+    const search = screen.getByRole('searchbox', { name: 'Search tags' });
+    await user.click(search);
+    await user.keyboard('{Shift>}M{/Shift}{ArrowDown}{Enter}');
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue('M');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(pathname).toBe('/tags');
+  });
+
+  it('a key pressed on a row’s own button or in its menu is theirs, not the tree’s', async () => {
+    const user = userEvent.setup();
+    await open();
+    const more = screen.getByRole('button', { name: 'More for Food' });
+    more.focus();
+    await user.keyboard('{Shift>}M{/Shift}{ArrowDown}{Home}');
+    // The menu opened on ArrowDown (the button's own key); the tree did nothing.
+    const menu = await screen.findByRole('menu');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(pathname).toBe('/tags');
+
+    fireEvent.keyDown(within(menu).getByRole('menuitem', { name: 'Edit tag' }), { key: 'M', shiftKey: true });
+    fireEvent.keyDown(within(menu).getByRole('menuitem', { name: 'Edit tag' }), { key: 'End' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // Enter on a menu item is the item's: Open tag opens the tag, once.
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    expect(shown()).toEqual(['Loose', 'Spending', 'Food', 'Fun', 'Trips']);
+  });
+
+  it('keys do nothing to the tree while the Move dialog is open', async () => {
+    const user = userEvent.setup();
+    await open();
+    item('Food').focus();
+    await user.keyboard('{Shift>}M{/Shift}');
+    const dialog = await screen.findByRole('dialog', { name: 'Move “Food”' });
+    await user.keyboard('{Shift>}M{/Shift}');
+    fireEvent.keyDown(dialog, { key: 'ArrowRight' });
+    fireEvent.keyDown(dialog, { key: 'Enter' });
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(pathname).toBe('/tags');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    // Food is still closed.
+    expect(shown()).toEqual(['Loose', 'Spending', 'Food', 'Fun', 'Trips']);
+  });
+
+  it('keeps the mouse’s ways: the caret, the name’s link, the Move button and the row’s menu', async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.click(screen.getByRole('button', { name: 'Expand Food' }));
+    expect(shown()).toEqual(['Loose', 'Spending', 'Food', 'Fresh', 'Fun', 'Trips']);
+    expect(screen.getByRole('link', { name: 'Fresh' })).toHaveAttribute('href', '/tags/tag-7');
+    await user.click(screen.getByRole('button', { name: 'More for Fresh' }));
+    expect((await screen.findAllByRole('menuitem')).map((entry) => entry.textContent)).toEqual(['Open tag', 'Edit tag', 'Add sub-tag', 'Move to…', 'Deactivate', 'Delete…']);
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('link', { name: 'Fresh' }));
+    await waitFor(() => expect(pathname).toBe('/tags/tag-7'));
+  });
+
+  it('says which keys there are', async () => {
+    await open();
+    expect(screen.getByText(/With a keyboard: the arrow keys move through the tree/)).toHaveTextContent(
+      'With a keyboard: the arrow keys move through the tree, Enter opens a tag and Shift + M moves it.',
+    );
   });
 });

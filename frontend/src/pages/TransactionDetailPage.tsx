@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { Button, Link } from '@radix-ui/themes';
+import { useQueryClient } from '@tanstack/react-query';
 import type { TransactionWithSplits } from '@nuggets/shared';
 import {
   useTransactionQuery,
@@ -13,7 +14,11 @@ import {
   useTagsQuery,
   useTransactionAttachmentsQuery,
   useDeleteTransactionMutation,
+  useTransactionNeighboursQuery,
+  transactionKeys,
 } from '../hooks/queries';
+import { getTransaction } from '../services/api';
+import { returnToPageOf, transactionListContextFor } from '../utils/transactionListContext';
 import { useConfirmation, type UseConfirmationReturn } from '../hooks/useConfirmation';
 import PageLoader from '../components/PageLoader';
 import PageContainer, { PageStack } from '../components/PageContainer';
@@ -24,7 +29,7 @@ import DetailLayout from '../components/DetailLayout';
 import { ledgerMoney } from '../components/LedgerMoneyFormat';
 import RecordActivity from '../components/RecordActivity';
 import RecordNotifyBanner from '../components/RecordNotifyBanner';
-import { TransactionDetailHeader } from '../components/transactions/TransactionDetailHeader';
+import { TransactionDetailHeader, type TransactionNeighbourLinks } from '../components/transactions/TransactionDetailHeader';
 import { TransactionInfoCard } from '../components/transactions/TransactionInfoCard';
 import { isTransferSide } from '../components/transactions/SplitAllocationsCard';
 import { SplitEditorDialog } from '../components/transactions/SplitEditor';
@@ -53,6 +58,8 @@ interface TransactionRecordProps {
   confirmAsync: UseConfirmationReturn['confirmAsync'];
   onBack: () => void;
   onDelete: () => void;
+  /** The pages of the transactions before and after it in the list it was opened from; left out when it wasn't opened from one. */
+  neighbours?: TransactionNeighbourLinks | undefined;
 }
 
 /**
@@ -84,6 +91,7 @@ const TransactionRecord: React.FC<TransactionRecordProps> = ({
   confirmAsync,
   onBack,
   onDelete,
+  neighbours,
 }) => {
   const splitEditor = useSplitEditor({ transaction, confirmAsync, whileSaving: editor.whileSaving });
   // A side of a transfer isn't split (the server refuses it), and one split already is edited
@@ -107,6 +115,7 @@ const TransactionRecord: React.FC<TransactionRecordProps> = ({
         onDelete={onDelete}
         onSplit={canStartSplit ? splitEditor.start : undefined}
         locked={locked}
+        neighbours={neighbours}
       />
 
       <PageStack>
@@ -171,6 +180,9 @@ const TransactionRecord: React.FC<TransactionRecordProps> = ({
   );
 };
 
+/** A uuid, as the `split` parameter must be to be read. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * One transaction: who and how much in the header, with Mark reviewed, Split, Delete and Edit;
  * its details (shown, or edited with each field saving on its own: useTransactionEditor) and
@@ -179,12 +191,35 @@ const TransactionRecord: React.FC<TransactionRecordProps> = ({
  */
 const TransactionDetailPage: React.FC = () => {
   const { uuid } = useParams<{ uuid: string }>();
+  // Each transaction is a page of its own: stepping to the next one leaves this one as any
+  // other way out does (a field's save still waiting runs, what was typed and not saved goes),
+  // and the next starts clean.
+  return <TransactionDetail key={uuid} uuid={uuid} />;
+};
+
+const TransactionDetail: React.FC<{ uuid: string | undefined }> = ({ uuid }) => {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const startInEditMode = searchParams.get('edit') === 'true';
-  // Where Back, Save Changes and Cancel lead: the page it was opened from, a path on this app
-  // (searchParams has decoded it once, which is all it was encoded).
-  const returnTo = sameOriginPath(searchParams.get('returnTo')) ?? '/transactions';
+  // The page it was opened from, a path on this app (searchParams has decoded it once, which
+  // is all it was encoded): the list the arrows step through, and where Back leads.
+  const openedFrom = sameOriginPath(searchParams.get('returnTo'));
+  const returnTo = openedFrom ?? '/transactions';
+  // The list it was opened from, when that page recorded one: its filters, which place this
+  // transaction's neighbours. Read once: the list is the one left to come here.
+  const [list] = useState(() => transactionListContextFor(openedFrom));
+  // Opened as one of its splits (a tag's list holds splits, not their parents): the arrows step
+  // from that split's place in the list.
+  const [placeUuid] = useState(() => {
+    const split = searchParams.get('split');
+    return split && UUID.test(split) ? split : uuid;
+  });
+  const neighboursQuery = useTransactionNeighboursQuery(placeUuid, list, { meta: { suppressErrorToast: true } });
+  // Where Back, Save Changes and Cancel lead: that page, at the page of it that holds this
+  // transaction (stepped to from another page, or the row that took its place), for a list
+  // that keeps its page in its address; as it was opened otherwise.
+  const backTo = returnToPageOf(returnTo, list?.pageSize ?? null, neighboursQuery.data?.position);
 
   // Data (query-owned)
   const transactionQuery = useTransactionQuery(uuid);
@@ -206,8 +241,29 @@ const TransactionDetailPage: React.FC = () => {
   }, [attachmentsResponse]);
   const deleteTransactionMutation = useDeleteTransactionMutation();
 
-  const editor = useTransactionEditor({ uuid, transaction, transactionTags: txTags, returnTo });
+  const editor = useTransactionEditor({ uuid, transaction, transactionTags: txTags, returnTo: backTo });
   const { confirmAsync, dialogProps } = useConfirmation();
+
+  // Previous and next: the rows above and below this one in that list, wherever its pages
+  // fall, and still its neighbours once this transaction has left the list (reviewed, in a
+  // list of what needs review). They keep the list to go back to (the address it was opened
+  // from, which names the list), and the page's mode: someone editing one after another stays
+  // editing. No keyboard shortcut: the page specification names none.
+  const neighbourHref = (neighbour: string | null | undefined): string | null => {
+    if (!neighbour) return null;
+    const params = new URLSearchParams(editor.isEditing ? { edit: 'true' } : {});
+    params.set('returnTo', returnTo);
+    return `/transactions/${encodeURIComponent(neighbour)}?${params}`;
+  };
+  const neighbours: TransactionNeighbourLinks | undefined =
+    list === null
+      ? undefined
+      : { previous: neighbourHref(neighboursQuery.data?.previous), next: neighbourHref(neighboursQuery.data?.next) };
+  // The next one is likely the next page asked for: have it ready (quietly: it isn't a page yet).
+  const nextUuid = neighboursQuery.data?.next ?? null;
+  useEffect(() => {
+    if (nextUuid) void queryClient.prefetchQuery({ queryKey: transactionKeys.detail(nextUuid), queryFn: () => getTransaction(nextUuid), meta: { suppressErrorToast: true } });
+  }, [nextUuid, queryClient]);
 
   // A split is edited on its parent's page, which takes the split's place in the history, so
   // Back doesn't land on the split and come straight back. returnTo goes along encoded.
@@ -216,6 +272,9 @@ const TransactionDetailPage: React.FC = () => {
     logger.info({ parentTransactionUuid: transaction.parent_transaction_uuid }, 'Child transaction detected, redirecting to parent');
     const params = new URLSearchParams(startInEditMode ? { edit: 'true' } : {});
     params.set('returnTo', returnTo);
+    // The split it was opened as: its place, not its parent's, is the one the arrows step from
+    // in a list of splits (a tag's).
+    params.set('split', transaction.uuid);
     navigate(`/transactions/${encodeURIComponent(transaction.parent_transaction_uuid)}?${params}`, { replace: true });
   }, [transaction, navigate, startInEditMode, returnTo]);
 
@@ -234,7 +293,7 @@ const TransactionDetailPage: React.FC = () => {
       try {
         await deleteTransactionMutation.mutateAsync(transaction.uuid);
         toast.success('Transaction deleted successfully');
-        navigate(returnTo);
+        navigate(backTo);
       } catch (error) {
         logger.error({ err: error, uuid }, 'Failed to delete transaction');
         toast.error('Failed to delete transaction');
@@ -270,7 +329,7 @@ const TransactionDetailPage: React.FC = () => {
           title="Transaction not found"
           subtitle="The transaction you're looking for doesn't exist or may have been deleted."
           actions={
-            <Button size="3" onClick={() => navigate(returnTo)}>
+            <Button size="3" onClick={() => navigate(backTo)}>
               Go back
             </Button>
           }
@@ -291,8 +350,9 @@ const TransactionDetailPage: React.FC = () => {
         tags={tags}
         attachments={attachments}
         confirmAsync={confirmAsync}
-        onBack={() => navigate(returnTo)}
+        onBack={() => navigate(backTo)}
         onDelete={() => void handleDelete()}
+        neighbours={neighbours}
       />
       <ConfirmationDialog {...dialogProps} />
     </PageContainer>

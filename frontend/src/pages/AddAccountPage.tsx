@@ -96,10 +96,12 @@ const AddAccountPage: React.FC = () => {
         formDataToSend.append('account_image', image.file);
       }
 
-      await createAccountMutation.mutateAsync(formDataToSend);
+      const created = await createAccountMutation.mutateAsync(formDataToSend);
 
       toast.success('Account created');
-      navigate('/accounts');
+      // On to the new account's own page, which offers the next step (linking it to a bank
+      // account) to someone who can take it.
+      navigate(`/accounts/${created.uuid}`, { state: { created: true } });
     } catch (error) {
       logger.error({ err: error }, 'Failed to create account');
       toast.error('Failed to create account. Please try again.');

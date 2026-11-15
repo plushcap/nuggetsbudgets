@@ -5,6 +5,9 @@ import { centsToNumber, numericToCents } from '../../utils/money.js';
 import { tagAndDescendantIds, tagIdOf } from './TagService.js';
 import { oneRow } from '../../utils/present.js';
 import { withClosedPeriodNames } from '../budgetPeriods/closedPeriods.js';
+import { transactionIdByUuid } from '../transactions/lookup.js';
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** A report's optional range: inclusive calendar days (YYYY-MM-DD). */
 export interface DateRange {
@@ -288,6 +291,66 @@ export class TagReportService {
     `.execute(getDb());
 
     return { transactions: await withClosedPeriodNames(result.rows), total: parseInt(oneRow(count.rows, 'count(*)').total) };
+  }
+
+  /**
+   * The rows above (`previous`) and below (`next`) a transaction in the tag's transaction list
+   * ({@link transactions}: newest first by transaction_date, then id), by uuid, and how many
+   * rows of the list come before it (`position`); null at an end. Null for a transaction that
+   * isn't this ledger's; a tag that isn't is a 404.
+   *
+   * As the paged list's neighbours (services/transactions/list.ts), each is one keyset step
+   * from the transaction's place, which it keeps when it isn't in the list (its tag removed,
+   * or outside the range). The list shows splits, not their parents: the transaction page,
+   * which a split opens as its parent's, asks for the split it was opened as. Asked for a
+   * parent, its place is the span of its splits the list shows, and none of them is its
+   * neighbour (stepping to one would come back to the same page); a row dated between two of
+   * its splits is then passed over.
+   */
+  async neighbours(
+    uuid: string,
+    transactionUuid: string,
+    range: DateRange
+  ): Promise<{ previous: string | null; next: string | null; position: number } | null> {
+    if (!UUID_PATTERN.test(uuid)) throw tagNotFound();
+    const tagId = await tagIdOf(uuid);
+    if (tagId === null) throw tagNotFound();
+    if (!UUID_PATTERN.test(transactionUuid)) return null;
+    const transactionId = await transactionIdByUuid(transactionUuid);
+    if (transactionId === null) return null;
+    const tagIds = await tagAndDescendantIds(tagId);
+    const listed = sql`t.id IN (${taggedTransactionIds(tagIds)})
+         AND t.is_split_parent = false
+         AND t.parent_transaction_id IS DISTINCT FROM ${transactionId}
+         ${transactionDateFilter(range)}`;
+    // The rows the transaction's page stands for: its splits the tag list holds, else itself.
+    const span = sql`(
+      SELECT s.transaction_date, s.id FROM transactions s
+       WHERE s.parent_transaction_id = ${transactionId} AND s.id IN (${taggedTransactionIds(tagIds)})
+      UNION ALL
+      SELECT s.transaction_date, s.id FROM transactions s
+       WHERE s.id = ${transactionId}
+         AND NOT EXISTS (
+           SELECT 1 FROM transactions c
+            WHERE c.parent_transaction_id = ${transactionId} AND c.id IN (${taggedTransactionIds(tagIds)}))
+    )`;
+    const top = sql`(SELECT p.transaction_date, p.id FROM ${span} p ORDER BY p.transaction_date DESC, p.id DESC LIMIT 1)`;
+    const bottom = sql`(SELECT p.transaction_date, p.id FROM ${span} p ORDER BY p.transaction_date ASC, p.id ASC LIMIT 1)`;
+    const result = await sql<{ previous: string | null; next: string | null; position: string }>`
+      SELECT
+        (SELECT t.uuid FROM transactions t
+          WHERE ${listed} AND (t.transaction_date, t.id) > ${top}
+          ORDER BY t.transaction_date ASC, t.id ASC
+          LIMIT 1) AS previous,
+        (SELECT t.uuid FROM transactions t
+          WHERE ${listed} AND (t.transaction_date, t.id) < ${bottom}
+          ORDER BY t.transaction_date DESC, t.id DESC
+          LIMIT 1) AS next,
+        (SELECT COUNT(*) FROM transactions t
+          WHERE ${listed} AND (t.transaction_date, t.id) > ${top}) AS position
+    `.execute(getDb());
+    const { previous, next, position } = oneRow(result.rows, 'neighbours');
+    return { previous, next, position: parseInt(position, 10) };
   }
 
   /**

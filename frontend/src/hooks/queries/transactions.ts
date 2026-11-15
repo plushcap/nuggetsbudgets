@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import {
-  getPaginatedTransactionsWithFilters, getTransactionsWithFilters, getTransaction,
+  getPaginatedTransactionsWithFilters, getTransactionsWithFilters, getTransaction, getTransactionNeighbours, getTagTransactionNeighbours,
   createTransaction, updateTransaction, deleteTransaction, bulkUpdateTransactions,
   applyTagToTransaction, applyTagsToTransactions, removeTagFromTransaction, splitTransaction, unsplitTransaction, getTransactionTags,
   createTransfer,
@@ -50,6 +50,27 @@ export function useTransactionQuery(uuid: string | undefined, options?: QueryOve
 }
 export function useTransactionTagsQuery(uuid: string | undefined, options?: QueryOverrides) {
   return useQuery({ queryKey: [...transactionKeys.detail(uuid ?? ''), 'tags'], queryFn: () => getTransactionTags(uuid as string), enabled: !!uuid, ...options });
+}
+/**
+ * The transactions before and after one in the list it was opened from: `list.params` are that
+ * list's filters, as /paginated takes them, or, with `list.tagUuid`, the tag list's range. Under
+ * the transaction's key, so a write to any transaction asks again: one deleted or moved is no
+ * neighbour any more. No list (null) asks nothing.
+ */
+export function useTransactionNeighboursQuery(
+  uuid: string | undefined,
+  list: { params: Record<string, string>; tagUuid: string | null } | null,
+  options?: QueryOverrides,
+) {
+  return useQuery({
+    queryKey: [...transactionKeys.detail(uuid ?? ''), 'neighbours', list?.tagUuid ?? null, list?.params ?? {}],
+    queryFn: () =>
+      list?.tagUuid
+        ? getTagTransactionNeighbours(list.tagUuid, uuid as string, list.params)
+        : getTransactionNeighbours(uuid as string, list?.params ?? {}),
+    enabled: !!uuid && list !== null,
+    ...options,
+  });
 }
 
 // Transaction writes change balances, budget spend and every total derived from them.

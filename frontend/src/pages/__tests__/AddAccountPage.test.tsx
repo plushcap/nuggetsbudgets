@@ -9,7 +9,7 @@ import AddAccountPage from '../AddAccountPage';
 const renderPage = () => renderWithProviders(<Theme><AddAccountPage /></Theme>);
 
 // Capture what the create mutation receives.
-const mutateAsync = vi.fn().mockResolvedValue({});
+const mutateAsync = vi.fn().mockResolvedValue({ uuid: 'new-account' });
 vi.mock('../../hooks/queries', () => ({
   useInstitutionsQuery: () => ({ data: [], isLoading: false }),
   useCreateAccountWithImageMutation: () => ({ mutateAsync, isPending: false }),
@@ -22,6 +22,14 @@ vi.mock('react-router-dom', async (importOriginal) => {
 });
 
 vi.mock('react-hot-toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+// Radix Select uses pointer capture and scrollIntoView, which jsdom doesn't implement.
+Object.assign(Element.prototype, {
+  hasPointerCapture: () => false,
+  setPointerCapture: () => {},
+  releasePointerCapture: () => {},
+  scrollIntoView: () => {},
+});
 
 describe('AddAccountPage (react-hook-form)', () => {
   beforeEach(() => {
@@ -54,7 +62,53 @@ describe('AddAccountPage (react-hook-form)', () => {
     // close_account defaults false -> is_active true
     expect(fd.get('is_active')).toBe('true');
     expect(fd.get('hide_account')).toBe('false');
-    expect(navigate).toHaveBeenCalledWith('/accounts');
+    // On to the new account's page, marked as just created (it offers the next step there).
+    expect(navigate).toHaveBeenCalledWith('/accounts/new-account', { state: { created: true } });
+  });
+
+  // One "Type" picker stands for the class, the account type and the group.
+  it.each([
+    ['Savings', 'Asset', 'savings', 'cash'],
+    ['Investment', 'Asset', 'investment', 'investments'],
+    ['Credit card', 'Liability', 'credit_card', 'credit_cards'],
+    ['Line of credit', 'Liability', 'line_of_credit', 'loans'],
+    ['Mortgage', 'Liability', 'mortgage', 'loans'],
+    ['Other asset', 'Asset', 'other', 'cash'],
+    ['Other liability', 'Liability', 'other', 'loans'],
+  ])('sends the class, type and group of the Type chosen: %s', async (label, type, accountType, group) => {
+    renderPage();
+    expect(screen.queryByRole('combobox', { name: /Category/ })).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/^Name/), 'An account');
+    await userEvent.click(screen.getByRole('combobox', { name: /^Type/ }));
+    await userEvent.click(await screen.findByRole('option', { name: label }));
+    await userEvent.click(screen.getByRole('button', { name: /create account/i }));
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    const fd = mutateAsync.mock.calls[0][0] as FormData;
+    expect(fd.get('type')).toBe(type);
+    expect(fd.get('account_type')).toBe(accountType);
+    expect(fd.get('account_group')).toBe(group);
+  });
+
+  it('files the account under another group when one is chosen under "More", and keeps it as the type changes', async () => {
+    renderPage();
+    await userEvent.type(screen.getByLabelText(/^Name/), 'Rainy day');
+    await userEvent.click(screen.getByRole('combobox', { name: /^Type/ }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Savings' }));
+    await userEvent.click(screen.getByRole('button', { name: /More \(optional\)/ }));
+    await userEvent.click(screen.getByRole('combobox', { name: 'Group' }));
+    // Today's groups, the credit-card one once.
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual(['Cash', 'Credit Cards', 'Investments', 'Loans', 'Other']);
+    await userEvent.click(screen.getByRole('option', { name: 'Investments' }));
+    await userEvent.click(screen.getByRole('combobox', { name: /^Type/ }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Business' }));
+    await userEvent.click(screen.getByRole('button', { name: /create account/i }));
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    const fd = mutateAsync.mock.calls[0][0] as FormData;
+    expect(fd.get('type')).toBe('Asset');
+    expect(fd.get('account_type')).toBe('business');
+    expect(fd.get('account_group')).toBe('investments');
   });
 
   it('refuses an opening balance it can\'t read, beside the field, and sends nothing', async () => {

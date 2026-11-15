@@ -22,6 +22,7 @@ import { getIconByName } from '../utils/iconCatalog';
 import { centsOf, centsToAmount } from '../utils/currency';
 import { useChartTheme } from '../hooks/useChartTheme';
 import { useOpenTransactionEdit } from '../hooks/useOpenTransactionEdit';
+import { useTransactionListContext } from '../hooks/useTransactionListContext';
 import { useFormReset } from '../hooks/useFormReset';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { usePageInRange } from '../hooks/usePageInRange';
@@ -269,6 +270,9 @@ const ViewTagPage: React.FC = () => {
   const totalTransactions = txListQuery.data?.total ?? 0;
   const totalPages = Math.ceil(totalTransactions / transactionsPerPage);
   usePageInRange(currentPage, txListQuery.data && !txListQuery.isFetching ? totalPages : undefined, setCurrentPage);
+  // A transaction opened from this list steps to its neighbours among the tag's (its whole
+  // list: the page asks for no range). The page isn't in the address, so Back opens it at its first.
+  useTransactionListContext(useMemo(() => (tagUuid ? {} : null), [tagUuid]), { tagUuid });
 
   // The breadcrumb: … / Tags / the tag's parents / this tag.
   const ancestors = useMemo(() => (tag ? ancestorsOf(tag, tags) : []), [tag, tags]);

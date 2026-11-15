@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useTransactionListContext } from '../hooks/useTransactionListContext';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Box, Button, DropdownMenu, IconButton, Link as TextLink, Table, Text } from '@radix-ui/themes';
@@ -210,6 +211,8 @@ const ViewMerchantPage: React.FC = () => {
     { merchant_uuid: merchantUuid ?? '' },
     { enabled: !!merchantUuid, meta: { suppressErrorToast: true } },
   );
+  // A transaction opened from this table steps to its neighbours among the merchant's.
+  useTransactionListContext(useMemo(() => (merchantUuid ? { merchant_uuid: merchantUuid } : null), [merchantUuid]));
   const pageTransactions: Transaction[] = transactionsQuery.data?.transactions ?? EMPTY_LIST;
   const totalTransactions = transactionsQuery.data?.pagination.total ?? 0;
   const totalPages = Math.ceil(totalTransactions / transactionsPerPage);

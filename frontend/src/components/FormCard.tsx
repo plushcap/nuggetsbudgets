@@ -8,6 +8,8 @@ interface FormCardProps {
    * content is a `<form noValidate>`; without it the page wraps the card in its own form.
    */
   onSubmit?: React.FormEventHandler<HTMLFormElement>;
+  /** A key pressed in the form, for a form with a shortcut of its own (needs `onSubmit`). */
+  onKeyDown?: React.KeyboardEventHandler<HTMLFormElement>;
   /** The form's name, when a page has more than one. */
   label?: string;
   /** `FormSection`s, then `FormActions`. */
@@ -27,7 +29,7 @@ interface FormCardProps {
  *     </FormActions>
  *   </FormCard>
  */
-const FormCard: React.FC<FormCardProps> = ({ onSubmit, label, children }) => {
+const FormCard: React.FC<FormCardProps> = ({ onSubmit, onKeyDown, label, children }) => {
   const groups = (
     <Flex direction="column" gap={scaled(22)}>
       {children}
@@ -36,7 +38,7 @@ const FormCard: React.FC<FormCardProps> = ({ onSubmit, label, children }) => {
   return (
     <Card className={CARD_PAD}>
       {onSubmit ? (
-        <form onSubmit={onSubmit} noValidate {...(label ? { 'aria-label': label } : {})}>
+        <form onSubmit={onSubmit} {...(onKeyDown ? { onKeyDown } : {})} noValidate {...(label ? { 'aria-label': label } : {})}>
           {groups}
         </form>
       ) : (

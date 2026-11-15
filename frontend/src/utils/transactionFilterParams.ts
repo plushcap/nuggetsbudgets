@@ -84,6 +84,11 @@ export const buildTransactionFilterParams = (filters: TransactionFilters, curren
   if (filters.closedPeriod) {
     params.closed_period = 'true';
   }
+
+  // No budget item at all: never sent with one chosen, which nothing could match.
+  if (filters.uncategorized && !filters.budgetItemId) {
+    params.uncategorized = 'true';
+  }
   
   return params;
 };
@@ -124,6 +129,9 @@ export const parseUrlFilters = (searchParams: URLSearchParams): Partial<Transact
   if (assignee) filters.assignee = assignee;
 
   if (searchParams.get('closedPeriod') === 'true') filters.closedPeriod = true;
+
+  // "No budget item" and a budget item can't both be asked for: the item wins, as it does in the request.
+  if (searchParams.get('uncategorized') === 'true' && !filters.budgetItemId) filters.uncategorized = true;
   
   // An amount bound from the URL is read to the cent, as its box shows it: a hand-edited
   // `amountMin=10.005` would otherwise be put back by the box as it opens.

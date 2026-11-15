@@ -1,3 +1,4 @@
+import type React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import type { ReactElement } from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
@@ -6,7 +7,7 @@ import { Theme } from '@radix-ui/themes';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { makeTestQueryClient } from '../../test/renderWithProviders';
 import ReauthDialog from '../ReauthDialog';
-import AdjustBalanceModal from '../AdjustBalanceModal';
+import AdjustBalanceModal, { bankTargetBalance } from '../AdjustBalanceModal';
 import MoveBalanceToNextPeriodModal from '../closeout/MoveBalanceToNextPeriodModal';
 
 /**
@@ -56,6 +57,72 @@ describe('AdjustBalanceModal', () => {
     rerender(modal(true));
     expect(screen.getByLabelText('New balance')).toHaveValue('');
     expect(screen.queryByText('+$150.00')).not.toBeInTheDocument();
+  });
+});
+
+// With a bank balance to match, the dialog opens on it: confirming records the exact difference.
+describe("AdjustBalanceModal with the bank's balance", () => {
+  const modal = (open: boolean, props: Partial<React.ComponentProps<typeof AdjustBalanceModal>> = {}) =>
+    wrap(
+      <AdjustBalanceModal
+        open={open}
+        onOpenChange={vi.fn()}
+        accountUuid="a-1"
+        accountName="Card"
+        currentBalance={-250.1}
+        bankBalance={-312.4}
+        bankBalanceDate="2026-11-13T15:00:00.000Z"
+        {...props}
+      />,
+    );
+  const box = () => screen.getByLabelText('New balance');
+
+  it("starts from the bank's balance each time it opens, a debt's below zero as it is, and says where the figure is from", async () => {
+    const { rerender } = render(modal(true));
+    await userEvent.tab({ shift: true });
+    expect(box()).toHaveDisplayValue(/^-312\.40$/);
+    // 31240 - 25010 cents: the float difference is -62.29999999999998.
+    expect(screen.getByText('-$62.30')).toBeInTheDocument();
+    expect(screen.getByText(/Filled in from the bank’s balance as of Nov 13, 2026/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use the bank’s balance' })).not.toBeInTheDocument();
+
+    // Another figure typed: the line goes, and the bank's is offered again in one click.
+    await userEvent.clear(box());
+    await userEvent.type(box(), '-300');
+    expect(screen.queryByText(/Filled in from the bank/)).not.toBeInTheDocument();
+    expect(screen.getByText('-$49.90')).toBeInTheDocument();
+    rerender(modal(false));
+    rerender(modal(true));
+    await userEvent.tab({ shift: true });
+    expect(box()).toHaveDisplayValue(/^-312\.40$/);
+    expect(screen.getByText(/Filled in from the bank/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['the balances are the same to the cent', { currentBalance: 0.3, bankBalance: 0.1 + 0.2 }],
+    ["the bank's figure is a total this balance isn't set against", { bankBalanceComparable: false }],
+    ['no bank reports a balance', { bankBalance: null }],
+    ["the account's balance is unavailable", { currentBalance: null }],
+  ])('starts empty when %s', (_why, props) => {
+    render(modal(true, props));
+    expect(box()).toHaveValue('');
+    expect(screen.queryByText(/Filled in from the bank/)).not.toBeInTheDocument();
+  });
+});
+
+describe('bankTargetBalance', () => {
+  it("is the bank's balance, to the cent, where the two differ; else none", () => {
+    expect(bankTargetBalance(900, 1000.25)).toBe(1000.25);
+    expect(bankTargetBalance(-250.1, -312.4)).toBe(-312.4);
+    expect(bankTargetBalance(120.55, -40)).toBe(-40);
+    expect(bankTargetBalance(0.3, 0.1 + 0.2)).toBeNull();
+    expect(bankTargetBalance(10, 10.004)).toBeNull();
+    expect(bankTargetBalance(10, 10.01)).toBe(10.01);
+    expect(bankTargetBalance(null, 10)).toBeNull();
+    expect(bankTargetBalance(10, null)).toBeNull();
+    expect(bankTargetBalance(10, undefined)).toBeNull();
+    expect(bankTargetBalance(10, 20, false)).toBeNull();
+    expect(bankTargetBalance(10, Number.NaN)).toBeNull();
   });
 });
 

@@ -29,7 +29,7 @@ import {
 import type { Account, BudgetItem, BudgetPeriod, MerchantLite } from '../services/api';
 import toast from 'react-hot-toast';
 import { CreateTransactionFormData, createDefaultTransactionForm } from '../types/forms';
-import { Button, Flex, Grid, SegmentedControl, Select, TextField } from '@radix-ui/themes';
+import { Box, Button, Flex, Grid, SegmentedControl, Select, Text, TextField } from '@radix-ui/themes';
 import FormSelectRoot from '../components/forms/FormSelectRoot';
 import { fieldErrorProps, fieldErrorDescribedBy } from '../components/forms/FieldError';
 import PageHeader from '../components/PageHeader';
@@ -50,6 +50,7 @@ import { assignableBudgetItems } from '../utils/budgetItems';
 import { isCalendarDateInRange } from '../utils/dateUtils';
 import { focusFirstError } from '../utils/focusFirstError';
 import { EMPTY_LIST } from '../utils/emptyList';
+import { formatCurrency } from '../utils/currency';
 import PageContainer from '../components/PageContainer';
 
 /**
@@ -175,10 +176,19 @@ const AddTransactionForm: React.FC<AddTransactionFormProps> = ({ account, budget
   });
   const [type, merchantName, merchantId] = useWatch({ control, name: ['type', 'merchant_name', 'merchant_id'] });
   const saving = isSubmitting || createMerchantMutation.isPending;
+  // One save at a time: a second Enter or click lands before the buttons are redrawn disabled.
+  const saveRunning = useRef(false);
   // The budget period follows the date until someone picks one.
   const periodPicked = useRef(false);
-  // "Add another" saved one: once the emptied form has rendered, the amount takes the focus
-  // (focused before that, the box would start from the amount just saved).
+  // The periods as they are when a save ends, which may be after they were read again.
+  const latestPeriods = useRef(budgetPeriods);
+  useEffect(() => {
+    latestPeriods.current = budgetPeriods;
+  }, [budgetPeriods]);
+  // "Add another" saved one: once the emptied form has rendered, the amount (the first field
+  // to fill: the type stays as it was) takes the focus. The count is also the amount box's
+  // key: a box that has the focus (Ctrl+Enter pressed in it) keeps the text being typed
+  // through a reset, so the next transaction gets a new box.
   const [added, setAdded] = useState(0);
   useEffect(() => {
     if (added > 0) document.querySelector<HTMLElement>('#add-tx-amount')?.focus();
@@ -256,19 +266,21 @@ const AddTransactionForm: React.FC<AddTransactionFormProps> = ({ account, budget
         review_status: formData.review_status
       });
 
-      toast.success('Transaction created successfully');
       if (another) {
-        // The next one of a pile: the same account, date, type, period and statuses.
+        toast.success(`Added ${TRANSACTION_TYPE_LABELS[formData.type].toLowerCase()}: ${formData.merchant_name.trim()}, ${formatCurrency(formData.amount as number)}`);
+        // The next one of a pile: the same account (the page's), date and type. Everything
+        // else starts as the page opens, the budget period included: the one the kept date
+        // falls in now, following the date again, whatever was picked for the last one.
+        periodPicked.current = false;
         reset({
           ...createDefaultTransactionForm(),
           transaction_date: formData.transaction_date,
           type: formData.type,
-          status: formData.status,
-          review_status: formData.review_status,
-          budget_period_id: formData.budget_period_id,
+          budget_period_id: periodOf(latestPeriods.current, formData.transaction_date),
         });
         setAdded((count) => count + 1);
       } else {
+        toast.success('Transaction created successfully');
         navigate(accountPath);
       }
     } catch (error) {
@@ -276,11 +288,45 @@ const AddTransactionForm: React.FC<AddTransactionFormProps> = ({ account, budget
       toast.error(apiErrorMessage(error, 'Failed to create transaction'));
     }
   };
-  const save = (another: boolean) =>
+  const submit = (another: boolean) =>
     handleSubmit(
       (formData) => onSubmit(formData, another),
       (formErrors) => focusFirstError(formErrors, FIELD_ORDER),
     );
+  /**
+   * The form's submit (Enter in a field, the buttons, Ctrl+Enter), ignored while a save is
+   * running or a merchant chosen with "Add …" is still being added (the buttons are disabled
+   * then; Ctrl+Enter would save with the merchant chosen before it).
+   */
+  const save = (another: boolean) => async (event?: React.BaseSyntheticEvent) => {
+    event?.preventDefault();
+    if (saveRunning.current || saving) return;
+    saveRunning.current = true;
+    try {
+      await submit(another)(event);
+    } finally {
+      saveRunning.current = false;
+    }
+  };
+
+  /**
+   * Enter in a field submits the form (the browser's own: the submit button's click). Here:
+   * Ctrl+Enter or ⌘+Enter saves and stays for the next one, and a held-down Enter saves once.
+   * A key pressed in a picker's popover reaches this handler through React (a portal's events
+   * bubble to its parent component), though the popover is outside the form: it is the picker's.
+   */
+  const onFormKeyDown = (event: React.KeyboardEvent<HTMLFormElement>) => {
+    if (event.key !== 'Enter' || event.defaultPrevented) return;
+    if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
+    if (event.repeat) {
+      event.preventDefault();
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) {
+      event.preventDefault();
+      void save(true)();
+    }
+  };
 
   const handleCancel = () => {
     navigate(accountPath);
@@ -296,7 +342,7 @@ const AddTransactionForm: React.FC<AddTransactionFormProps> = ({ account, budget
         backLabel="Back to the account"
       />
 
-      <FormCard onSubmit={save(false)}>
+      <FormCard onSubmit={(event) => void save(false)(event)} onKeyDown={onFormKeyDown}>
         <Flex direction="column" gap={scaled(22)} minWidth="0">
           <FormSection>
             <FormField label="Type" htmlFor="add-tx-type" labelId="add-tx-type-label" span="full" error={errors.type?.message}>
@@ -352,6 +398,7 @@ const AddTransactionForm: React.FC<AddTransactionFormProps> = ({ account, budget
 
             <FormField label="Amount" htmlFor="add-tx-amount" required error={errors.amount?.message}>
               <Controller
+                key={added}
                 control={control}
                 name="amount"
                 render={({ field }) => (
@@ -530,10 +577,25 @@ const AddTransactionForm: React.FC<AddTransactionFormProps> = ({ account, budget
         {/* The buttons stay enabled: a refused submit names what's missing at each field and
             focuses the first one. */}
         <FormActions>
+          {/* For a keyboard: a phone has none, and no room for the line. It takes the row's
+              free width, at the left end. */}
+          <Box display={{ initial: 'none', sm: 'block' }} flexGrow="1">
+            <Text as="p" size="1" color="gray">
+              Enter in the amount or description adds it; Ctrl+Enter or ⌘+Enter adds it and starts another.
+            </Text>
+          </Box>
           <Button size="3" type="button" variant="soft" color="gray" onClick={handleCancel}>
             Cancel
           </Button>
-          <Button size="3" type="button" variant="soft" color="gray" disabled={saving} onClick={() => void save(true)()}>
+          <Button
+            size="3"
+            type="button"
+            variant="soft"
+            color="gray"
+            disabled={saving}
+            aria-keyshortcuts="Control+Enter Meta+Enter"
+            onClick={() => void save(true)()}
+          >
             Add another
           </Button>
           <Button size="3" type="submit" disabled={saving} loading={saving}>

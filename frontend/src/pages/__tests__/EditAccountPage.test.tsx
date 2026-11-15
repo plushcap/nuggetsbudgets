@@ -75,6 +75,16 @@ vi.mock('react-hot-toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } 
 
 const renderPage = () => renderWithProviders(<Theme><EditAccountPage /></Theme>);
 
+/**
+ * The Name field, once the account (named "Checking") has loaded into it. By its label: the Type
+ * picker's choice for a checking account reads "Checking" too.
+ */
+const nameField = async () => {
+  const field = await screen.findByRole('textbox', { name: /^Name/ });
+  expect(field).toHaveValue('Checking');
+  return field;
+};
+
 describe('EditAccountPage (react-hook-form)', () => {
   beforeEach(() => {
     updateAccount.mockClear();
@@ -84,7 +94,7 @@ describe('EditAccountPage (react-hook-form)', () => {
 
   it('seeds the form from the loaded account and saves edits as multipart', async () => {
     renderPage();
-    const nameInput = await screen.findByDisplayValue('Checking');
+    const nameInput = await nameField();
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, 'Primary Checking');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -199,7 +209,7 @@ describe('EditAccountPage (react-hook-form)', () => {
 
   it('offers no Disconnect bank on an account with no bank connection', async () => {
     renderPage();
-    await screen.findByDisplayValue('Checking');
+    await nameField();
     expect(screen.queryByRole('button', { name: 'Disconnect bank' })).not.toBeInTheDocument();
   });
 
@@ -207,7 +217,7 @@ describe('EditAccountPage (react-hook-form)', () => {
   // with that flag changed, not the edits waiting in the form above.
   it('closes the account once confirmed, as a flag, without the unsaved edits', async () => {
     renderPage();
-    const nameInput = await screen.findByDisplayValue('Checking');
+    const nameInput = await nameField();
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, 'Not saved yet');
 
@@ -236,7 +246,7 @@ describe('EditAccountPage (react-hook-form)', () => {
 
   it('hides the account once confirmed, and sends nothing when the confirmation is cancelled', async () => {
     renderPage();
-    await screen.findByDisplayValue('Checking');
+    await nameField();
     await userEvent.click(screen.getByRole('button', { name: 'Hide account' }));
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
     expect(updateAccount).not.toHaveBeenCalled();
@@ -252,7 +262,7 @@ describe('EditAccountPage (react-hook-form)', () => {
 
   it('blocks save when the name is cleared', async () => {
     renderPage();
-    const nameInput = await screen.findByDisplayValue('Checking');
+    const nameInput = await nameField();
     await userEvent.clear(nameInput);
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/name is required/i)).toBeInTheDocument();
@@ -268,7 +278,7 @@ describe('EditAccountPage (react-hook-form)', () => {
     account.type = null as unknown as string;
     try {
       renderPage();
-      await screen.findByDisplayValue('Checking');
+      await nameField();
       await userEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(1));
       expect(updateAccount.mock.calls[0][0].formData.get('type')).toBe('Asset');
@@ -290,7 +300,7 @@ describe('EditAccountPage (react-hook-form)', () => {
       })),
     );
     renderPage();
-    await screen.findByDisplayValue('Checking');
+    await nameField();
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(reason));
     expect(navigate).not.toHaveBeenCalled();
@@ -303,7 +313,7 @@ describe('EditAccountPage image', () => {
     vi.mocked(toast.error).mockClear();
     const user = userEvent.setup({ applyAccept: false });
     renderPage();
-    await screen.findByDisplayValue('Checking');
+    await nameField();
     const button = screen.getByRole('button', { name: 'Choose image' });
     const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
     // The file dialog offers the four types the server takes, as My Profile's does, not image/*.

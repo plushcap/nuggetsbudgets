@@ -21,6 +21,7 @@ export {
   listPage,
   listTransactions,
   listTransactionsPage,
+  transactionNeighbours,
   getTransactionDetail,
   listTransactionAttachments,
   type ListQuery,

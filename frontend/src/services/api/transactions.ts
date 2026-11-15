@@ -15,6 +15,10 @@ import {
   transactionCreatedResponseSchema,
   transactionDeletedResponseSchema,
   transactionListQuerySchema,
+  transactionNeighboursQuerySchema,
+  tagReportQuery,
+  transactionNeighboursResponseSchema,
+  type TransactionNeighbours,
   transactionPageQuerySchema,
   transactionTagDoneResponseSchema,
   transferResponseSchema,
@@ -100,6 +104,45 @@ export const getTransaction = async (uuid: string): Promise<TransactionWithSplit
     return parseAnswer(transactionWithSplitsResponseSchema, await handleResponse<unknown>(response), 'transaction');
   } catch (error) {
     logger.error({ err: error, transactionUuid: uuid, endpoint: `/transactions/${uuid}` }, 'Failed to fetch transaction');
+    throw error;
+  }
+};
+
+/**
+ * The transactions above and below one in the paged list with these filters
+ * (/transactions/paginated's own, without a page): the detail page's previous and next.
+ */
+export const getTransactionNeighbours = async (uuid: string, filters: Record<string, string> = {}): Promise<TransactionNeighbours> => {
+  try {
+    const query = queryString(transactionNeighboursQuerySchema, filters);
+    const response = await fetch(`${API_BASE_URL}/transactions/${encodeURIComponent(uuid)}/neighbours${query}`, {
+      headers: getAuthHeaders(),
+    });
+    return parseAnswer(transactionNeighboursResponseSchema, await handleResponse<unknown>(response), 'transaction neighbours');
+  } catch (error) {
+    logger.error({ err: error, transactionUuid: uuid, endpoint: '/transactions/:uuid/neighbours' }, 'Failed to fetch a transaction’s neighbours');
+    throw error;
+  }
+};
+
+/**
+ * The transactions above and below one in a tag's list (/tags/:uuid/transactions, with its
+ * range as `filters`): the detail page's previous and next when it was opened from the tag.
+ */
+export const getTagTransactionNeighbours = async (
+  tagUuid: string,
+  uuid: string,
+  filters: Record<string, string> = {},
+): Promise<TransactionNeighbours> => {
+  try {
+    const query = queryString(tagReportQuery, filters);
+    const response = await fetch(
+      `${API_BASE_URL}/tags/${encodeURIComponent(tagUuid)}/transactions/${encodeURIComponent(uuid)}/neighbours${query}`,
+      { headers: getAuthHeaders() },
+    );
+    return parseAnswer(transactionNeighboursResponseSchema, await handleResponse<unknown>(response), 'tag transaction neighbours');
+  } catch (error) {
+    logger.error({ err: error, transactionUuid: uuid, endpoint: '/tags/:uuid/transactions/:transactionUuid/neighbours' }, 'Failed to fetch a transaction’s neighbours in a tag');
     throw error;
   }
 };

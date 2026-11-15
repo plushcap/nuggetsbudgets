@@ -79,6 +79,14 @@ describe('TasksPage', () => {
     expect(api.unhandled).toEqual([]);
   });
 
+  // The Transactions page's "no budget item" filter has no control here, so an address can't set it.
+  it('does not filter by uncategorized, which its bar has no control for', async () => {
+    renderAt('/tasks?uncategorized=true');
+    expect((await screen.findAllByText('Corner Store')).length).toBeGreaterThan(0);
+    expect(lastListQuery()).toEqual({ page: '1', limit: '50', review_status: 'needs review', assigned_to_or_unassigned: '7' });
+    await waitFor(() => expect(urlParams()).toEqual({}));
+  });
+
   // Home's warning links here: everyone's tasks of a closed month.
   it('lists only the tasks of a closed month when the address asks, says so, and goes back to all of them', async () => {
     renderAt('/tasks?assignee=all&closedPeriod=true');

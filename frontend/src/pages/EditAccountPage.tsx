@@ -3,7 +3,8 @@ import { useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { withUnreadableAmounts } from '../components/forms/optionalAmount';
-import { ACCOUNT_TYPE_LABELS, accountUpdateSchemaFor } from '@nuggets/shared';
+import { ACCOUNT_TYPE_LABELS, accountUpdateSchemaFor, assetType } from '@nuggets/shared';
+import { groupFollowsKind } from '../utils/accountKinds';
 import { logger } from '../utils/logger';
 import { apiErrorMessage } from '../utils/errors';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -155,7 +156,9 @@ const hasMoreValues = (account: Account): boolean =>
     account.is_envelope_account ||
     account.exclude_account_balance ||
     account.hide_transactions ||
-    account.require_zero_balance
+    account.require_zero_balance ||
+    // A group someone chose (another than its type's own), or one from before today's lists.
+    !groupFollowsKind(account.type || assetType.enum.Asset, account.account_type, account.account_group)
   );
 
 const EditAccountPage: React.FC = () => {

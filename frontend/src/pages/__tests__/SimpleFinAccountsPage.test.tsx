@@ -56,7 +56,7 @@ beforeEach(() => {
   api.disconnectBankAccount.mockReset().mockResolvedValue(undefined);
 });
 
-const renderPage = () => renderWithProviders(<Theme><SimpleFinAccountsPage /></Theme>);
+const renderPage = (route = '/import/simplefin-accounts') => renderWithProviders(<Theme><SimpleFinAccountsPage /></Theme>, { route });
 const rowOf = (name: string) => within(screen.getByRole('row', { name: new RegExp(name) }));
 
 describe('SimpleFinAccountsPage', () => {
@@ -109,6 +109,35 @@ describe('SimpleFinAccountsPage', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Map account' }));
     await waitFor(() => expect(api.connectAccountToBank).toHaveBeenCalledWith('acc-3', 'bank-2'));
     await waitFor(() => expect(queries.refetch).toHaveBeenCalled());
+  });
+
+  // The step offered after creating an account leads here with it (`?account=<uuid>`).
+  it('names the account it was opened for, and has it chosen already in "Map to…"', async () => {
+    renderPage('/import/simplefin-accounts?account=acc-3');
+    expect(screen.getByRole('note')).toHaveTextContent('Choose the bank account that feeds Holiday Fund');
+    await userEvent.click(rowOf('Sample Savings').getAllByRole('button', { name: 'Map to…' })[0]!);
+    const dialog = await screen.findByRole('dialog', { name: 'Map to a Nuggets account' });
+    expect(within(dialog).getByRole('combobox', { name: 'Nuggets account' })).toHaveTextContent('Holiday Fund');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Map account' }));
+    await waitFor(() => expect(api.connectAccountToBank).toHaveBeenCalledWith('acc-3', 'bank-2'));
+  });
+
+  it.each([
+    ['is mapped already', 'acc-1'],
+    ['is closed', 'acc-4'],
+    ["isn't one of this ledger's", 'someone-elses'],
+  ])('ignores an account in the address that %s', async (_why, uuid) => {
+    renderPage(`/import/simplefin-accounts?account=${uuid}`);
+    expect(screen.queryByText(/Choose the bank account that feeds/)).not.toBeInTheDocument();
+    await userEvent.click(rowOf('Sample Savings').getAllByRole('button', { name: 'Map to…' })[0]!);
+    const dialog = await screen.findByRole('dialog', { name: 'Map to a Nuggets account' });
+    expect(within(dialog).getByRole('button', { name: 'Map account' })).toBeDisabled();
+  });
+
+  it("shows nothing of the account in the address to someone who isn't an organization admin", () => {
+    auth.current = { orgRole: 'member', isDeploymentAdmin: false };
+    renderPage('/import/simplefin-accounts?account=acc-3');
+    expect(screen.queryByText(/Holiday Fund/)).not.toBeInTheDocument();
   });
 
   it('unmaps a bank account from its menu, once confirmed', async () => {

@@ -1,10 +1,11 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { getBudgetItemHistory, getMerchantSpending } from '../../services/api';
 import { budgetKeys, merchantKeys } from './keys';
 import { usePaginatedTransactionsQuery } from './transactions';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { usePageInRange } from '../usePageInRange';
+import { useTransactionListContext } from '../useTransactionListContext';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
 
@@ -52,6 +53,8 @@ export function useBudgetItemTransactionsPage(uuid: string | undefined, perPage:
     enabled: !!uuid,
     meta: { suppressErrorToast: true },
   });
+  // A transaction opened from this list steps to its neighbours among the budget item's.
+  useTransactionListContext(useMemo(() => (uuid ? { budget_item_uuid: uuid } : null), [uuid]));
   const total = query.data?.pagination.total ?? 0;
   usePageInRange(page, query.data && !query.isPlaceholderData ? Math.ceil(total / perPage) : undefined, setPage);
   return {

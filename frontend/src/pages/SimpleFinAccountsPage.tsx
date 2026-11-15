@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { History, Link2Off, MoreHorizontal } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
@@ -98,7 +98,8 @@ const SimpleFinAccountsPage: React.FC = () => {
     void accountsQuery.refetch();
   };
   const openMapping = (account: SimpleFinAccountInfo) => {
-    setMapTarget('');
+    // The account the page was opened for (`?account=`), while it can still be mapped.
+    setMapTarget(wanted?.uuid ?? '');
     setMapping(account);
   };
   const saveMapping = async () => {
@@ -143,6 +144,13 @@ const SimpleFinAccountsPage: React.FC = () => {
     [ledgerAccounts],
   );
 
+  // `?account=<uuid>`: the Nuggets account someone came here to map (the step offered after
+  // creating one). It is chosen already in the "Map to…" dialog, and named above the table,
+  // while it is one of this ledger's accounts that can be mapped; any other value is ignored.
+  const [searchParams] = useSearchParams();
+  const wantedUuid = searchParams.get('account');
+  const wanted = wantedUuid ? mappable.find((account) => account.uuid === wantedUuid) : undefined;
+
   const header = (
     <SettingsPageHeader
       eyebrow="Settings · Bank connection"
@@ -186,6 +194,12 @@ const SimpleFinAccountsPage: React.FC = () => {
         )}
 
         {fetchError && <Notice tone={notConnected ? 'warn' : 'danger'}>{fetchError}</Notice>}
+
+        {wanted && !fetchError && (
+          <Notice title={`Choose the bank account that feeds ${wanted.name}`}>
+            Find it below and choose “Map to…”: {wanted.name} is filled in for you.
+          </Notice>
+        )}
 
         <FilterBar
           label="Bank history window"

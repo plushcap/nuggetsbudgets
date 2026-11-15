@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { type UseFormReturn, Controller } from 'react-hook-form';
-import { Box, Flex, Grid, Link, Text, TextField, Select, TextArea } from '@radix-ui/themes';
+import { Box, Flex, Link, Text, TextField, Select, TextArea } from '@radix-ui/themes';
 import CurrencyInput from '../CurrencyInput';
 import FormSection, { FormField, ToggleField, fieldHintId } from '../FormSection';
 import { SMALL_TEXT, scaled } from '../templateStyles';
@@ -10,16 +10,17 @@ import { fieldErrorProps } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
 import RadixIconPicker from '../RadixIconPicker';
 import type { Account, Institution } from '../../services/api';
+import { ACCOUNT_GROUP_LABELS, assetType } from '@nuggets/shared';
 import {
-  ACCOUNT_GROUPS,
-  ACCOUNT_GROUP_LABELS,
-  ACCOUNT_TYPE_LABELS,
-  ASSET_TYPES,
-  ASSET_TYPE_LABELS,
-  type AccountType,
-  type AssetType,
-  assetType,
-} from '@nuggets/shared';
+  ACCOUNT_GROUP_CHOICES,
+  ACCOUNT_KIND_SECTIONS,
+  accountKindOf,
+  groupAfterKindChange,
+  groupFollowsKind,
+  groupIsChosen,
+  kindKey,
+  storedKindLabel,
+} from '../../utils/accountKinds';
 
 /**
  * Account form shape + defaults, co-located with the shared fields component.
@@ -90,33 +91,21 @@ export const createDefaultAccountForm = (): AccountFormData => ({
   import_auto_match_merchants: true,
 });
 
-/** The label of the Asset / Liability select (`accounts.type`). */
-const CATEGORY_LABEL = 'Category';
-
-/** The fields a refused save names in its toast, by their labels on the form. */
+/**
+ * The fields a refused save names in its toast, by their labels on the form. The class and
+ * the account type are the one "Type" picker's.
+ */
 export const ACCOUNT_FIELD_LABELS: Partial<Record<keyof AccountFormData, string>> = {
   name: 'Name',
   account_group: 'Group',
-  type: CATEGORY_LABEL,
+  type: 'Type',
   account_type: 'Type',
   icon: 'Icon',
   initial_balance: 'Opening balance',
 };
 
-// The options come from the shared lists, so every stored group shows, not a blank
-// Select. `credit_cards` is a legacy alias of `credit cards` that still exists in data.
-const accountGroups = ACCOUNT_GROUPS.map((value) => ({ value, label: ACCOUNT_GROUP_LABELS[value] }));
-
-const accountCategories = ASSET_TYPES.map((value) => ({ value, label: ASSET_TYPE_LABELS[value] }));
-
-/** The account types each category offers ('other' is in both). */
-const ASSET_ACCOUNT_TYPES: AccountType[] = ['checking', 'savings', 'investment', 'business', 'cash', 'other'];
-const LIABILITY_ACCOUNT_TYPES: AccountType[] = ['credit_card', 'loan', 'mortgage', 'line_of_credit', 'other'];
-const accountTypeOptions = (types: AccountType[], category: AssetType) =>
-  types.map((value) => ({ value, label: value === 'other' ? `Other ${category}` : ACCOUNT_TYPE_LABELS[value] }));
-
-const assetTypes = accountTypeOptions(ASSET_ACCOUNT_TYPES, 'Asset');
-const liabilityTypes = accountTypeOptions(LIABILITY_ACCOUNT_TYPES, 'Liability');
+// Today's groups, by the shared labels (utils/accountKinds.ts says which are offered).
+const accountGroups = ACCOUNT_GROUP_CHOICES.map((value) => ({ value, label: ACCOUNT_GROUP_LABELS[value] }));
 
 const subtypeOptions = [
   { value: 'none', label: 'None' },
@@ -197,11 +186,51 @@ const AccountFormFields: React.FC<AccountFormFieldsProps> = ({
   accountPath,
   moreOpen = false,
 }) => {
-  const { register, control, watch, setValue, formState: { errors } } = form;
+  const { register, control, watch, setValue, getValues, formState: { errors } } = form;
   const editing = mode === 'edit';
   const selectedType = watch('type');
+  const selectedAccountType = watch('account_type');
   const isEnvelopeAccount = watch('is_envelope_account');
-  const getAvailableAccountTypes = () => (selectedType === assetType.enum.Asset ? assetTypes : liabilityTypes);
+  // The one "Type" picker: its choice is the class and account type together, and sets the
+  // group with them (utils/accountKinds.ts).
+  const selectedKind = kindKey(selectedType, selectedAccountType);
+  // What the form started from (the stored account, on the edit page). A class and type the
+  // picker doesn't list stays a choice of its own, which puts all three values back.
+  const [started] = useState(() => ({ type: getValues('type'), account_type: getValues('account_type'), account_group: getValues('account_group') }));
+  const startedKind = kindKey(started.type, started.account_type);
+  const startedUnlisted = accountKindOf(started.type, started.account_type) === undefined;
+  // Whether the group is one someone chose (in the Group field, or stored as another than its
+  // type's own): it then stays as the type changes. An account from before today's lists
+  // (a class and type the picker doesn't have) chose none.
+  const startedChosen = !startedUnlisted && !groupFollowsKind(started.type, started.account_type, started.account_group);
+  const [groupChosen, setGroupChosen] = useState(startedChosen);
+  // Whether the Group field was used: from then on the group is the person's to say.
+  const [groupTouched, setGroupTouched] = useState(false);
+  const chooseKind = (key: string) => {
+    if (key === selectedKind) return;
+    const changed = { shouldDirty: true, shouldValidate: true };
+    const next = ACCOUNT_KIND_SECTIONS.flatMap((section) => section.kinds).find((one) => one.key === key);
+    // Back to what the form started from: its class and type as they were, and its group too
+    // unless one was chosen in the Group field since (or, the field used and its choice
+    // undone, the type's own).
+    if (key === startedKind) {
+      setValue('type', started.type, changed);
+      setValue('account_type', started.account_type, changed);
+      if (!groupTouched) {
+        setValue('account_group', started.account_group, changed);
+        setGroupChosen(startedChosen);
+      } else if (!groupChosen) {
+        setValue('account_group', next?.account_group ?? started.account_group, changed);
+      }
+      return;
+    }
+    if (!next) return;
+    const group = groupAfterKindChange(getValues('account_group'), groupChosen, next);
+    setValue('type', next.type, changed);
+    setValue('account_type', next.account_type, changed);
+    setValue('account_group', group, changed);
+  };
+  const kindError = (errors.account_type ?? errors.type) as { message?: string } | undefined;
   // Only asset accounts make sense as the counterparty; the parent already
   // excludes the account being edited from this list.
   const payFromOptions = accounts.filter((a) => a.type === assetType.enum.Asset && !a.hide_account && !a.close_account);
@@ -252,70 +281,42 @@ const AccountFormFields: React.FC<AccountFormFieldsProps> = ({
             />
           </FormField>
 
-          {/* What kind of account it is, three to a row: the types offered follow the category. */}
-          <Box gridColumn="1 / -1" minWidth="0">
-            <Grid columns={{ initial: '1', sm: '3' }} gapX="4" gapY="3">
-              <FormField label={CATEGORY_LABEL} htmlFor="type" required error={errors.type?.message as string | undefined}>
-                <Controller
-                  control={control}
-                  name="type"
-                  render={({ field }) => (
-                    <FormSelectRoot
-                      value={field.value}
-                      onValueChange={(value) => {
-                        field.onChange(value);
-                        // Reset account_type to the first option of the new category.
-                        const [first] = value === 'Asset' ? assetTypes : liabilityTypes;
-                        if (first) setValue('account_type', first.value);
-                      }}
-                      size="3"
-                    >
-                      <Select.Trigger id="type" {...fieldErrorProps('type', errors.type)} />
-                      <Select.Content>
-                        {withCurrentValue(accountCategories, field.value).map(category => (
-                          <Select.Item key={category.value} value={category.value}>{category.label}</Select.Item>
-                        ))}
-                      </Select.Content>
-                    </FormSelectRoot>
-                  )}
-                />
-              </FormField>
-
-              <FormField label="Type" htmlFor="account_type" required error={errors.account_type?.message as string | undefined}>
-                <Controller
-                  control={control}
-                  name="account_type"
-                  render={({ field }) => (
-                    <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
-                      <Select.Trigger id="account_type" {...fieldErrorProps('account_type', errors.account_type)} />
-                      <Select.Content>
-                        {withCurrentValue(getAvailableAccountTypes(), field.value, ACCOUNT_TYPE_LABELS).map(type => (
-                          <Select.Item key={type.value} value={type.value}>{type.label}</Select.Item>
-                        ))}
-                      </Select.Content>
-                    </FormSelectRoot>
-                  )}
-                />
-              </FormField>
-
-              <FormField label="Group" htmlFor="account_group" required error={errors.account_group?.message as string | undefined}>
-                <Controller
-                  control={control}
-                  name="account_group"
-                  render={({ field }) => (
-                    <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
-                      <Select.Trigger id="account_group" {...fieldErrorProps('account_group', errors.account_group)} />
-                      <Select.Content>
-                        {withCurrentValue(accountGroups, field.value).map(group => (
-                          <Select.Item key={group.value} value={group.value}>{group.label}</Select.Item>
-                        ))}
-                      </Select.Content>
-                    </FormSelectRoot>
-                  )}
-                />
-              </FormField>
-            </Grid>
-          </Box>
+          {/* What kind of account it is: one choice sets its class, its account type and its group. */}
+          <FormField
+            label="Type"
+            htmlFor="account_kind"
+            required
+            error={kindError?.message}
+            hint={
+              selectedType === assetType.enum.Liability
+                ? 'A debt: net worth counts what it owes.'
+                : 'An asset: net worth counts what it holds.'
+            }
+          >
+            <FormSelectRoot value={selectedKind} onValueChange={chooseKind} size="3">
+              <Select.Trigger id="account_kind" {...fieldErrorProps('account_kind', kindError, fieldHintId('account_kind'))} />
+              <Select.Content>
+                {ACCOUNT_KIND_SECTIONS.map((section, at) => (
+                  <React.Fragment key={section.label}>
+                    {at > 0 && <Select.Separator />}
+                    <Select.Group>
+                      <Select.Label>{section.label}</Select.Label>
+                      {section.kinds.map((one) => (
+                        <Select.Item key={one.key} value={one.key}>{one.label}</Select.Item>
+                      ))}
+                    </Select.Group>
+                  </React.Fragment>
+                ))}
+                {/* A stored class and type the list doesn't have: shown as it is, and kept by a save. */}
+                {startedUnlisted && (
+                  <>
+                    <Select.Separator />
+                    <Select.Item value={startedKind}>{storedKindLabel(started.type, started.account_type)}</Select.Item>
+                  </>
+                )}
+              </Select.Content>
+            </FormSelectRoot>
+          </FormField>
 
           {editing && (
             <>
@@ -402,7 +403,37 @@ const AccountFormFields: React.FC<AccountFormFieldsProps> = ({
           )}
         </FormSection>
 
-        <FormSection title="More (optional)" collapsible defaultOpen={moreOpen} forceOpen={!!errors.icon}>
+        <FormSection title="More (optional)" collapsible defaultOpen={moreOpen} forceOpen={!!errors.icon || !!errors.account_group}>
+          <FormField
+            label="Group"
+            htmlFor="account_group"
+            error={errors.account_group?.message as string | undefined}
+            hint="The section of the Accounts list it sits under. It follows the type unless you choose another."
+          >
+            <Controller
+              control={control}
+              name="account_group"
+              render={({ field }) => (
+                <FormSelectRoot
+                  value={field.value}
+                  onValueChange={(value) => {
+                    field.onChange(value);
+                    setGroupTouched(true);
+                    setGroupChosen(groupIsChosen(getValues('type'), getValues('account_type'), value));
+                  }}
+                  size="3"
+                >
+                  <Select.Trigger id="account_group" {...fieldErrorProps('account_group', errors.account_group, fieldHintId('account_group'))} />
+                  <Select.Content>
+                    {withCurrentValue(accountGroups, field.value, ACCOUNT_GROUP_LABELS).map(group => (
+                      <Select.Item key={group.value} value={group.value}>{group.label}</Select.Item>
+                    ))}
+                  </Select.Content>
+                </FormSelectRoot>
+              )}
+            />
+          </FormField>
+
           <FormField label="Account number" htmlFor="account_number" hint="The last four digits are enough.">
             <TextField.Root
               id="account_number"

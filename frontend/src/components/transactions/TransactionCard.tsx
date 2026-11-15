@@ -4,6 +4,7 @@ import { MoreHorizontal, Pencil } from 'lucide-react';
 import { Money } from '../LedgerMoneyFormat';
 import { SMALL_TEXT, cx } from '../templateStyles';
 import { isFlagged, isLockedByClosedPeriod, isReviewed, rowLabel, selectLabel, type TransactionRowViewProps } from './transactionRows';
+import { CURRENT_ROW_MARK, useCurrentRowProps } from './currentRow';
 import {
   AmountText,
   AssignChip,
@@ -45,14 +46,17 @@ const TransactionCard: React.FC<TransactionRowViewProps> = ({
   const accountName = showAccount ? lookups.accountName(transaction) : null;
   const note = notesFor(transaction);
   const hasTags = !!transaction.tags && transaction.tags.length > 0;
+  // The row the page's keyboard is on (Tasks), if this is it.
+  const current = useCurrentRowProps(transaction.uuid);
   return (
     <Flex
       direction="column"
       gap="6px"
       px="4"
       py="14px"
-      className={cx('border-b border-[var(--hairline-soft)] last:border-b-0', selected && 'bg-[var(--accent-2)]')}
+      className={cx('border-b border-[var(--hairline-soft)] last:border-b-0', selected && 'bg-[var(--accent-2)]', CURRENT_ROW_MARK)}
       data-transaction-row=""
+      {...current}
     >
       {/* Payee and amount */}
       <Flex justify="between" align="center" gap="3">
