@@ -9,6 +9,15 @@
  *
  * This file is outside the cascade layers (as index.css's own rules are), so its rules win
  * over Radix's and Tailwind's whatever their specificity.
+ *
+ * The shell's buttons are Radix's ghost Button and IconButton: the variant that draws nothing
+ * of its own at rest. Radix gives them the reset, the disabled and pressed states and, on the
+ * period stepper, the colours; a class here adds what a ghost button has no prop for: the box
+ * (a ghost button is content-box, as tall as its content, with a negative margin as wide as
+ * its padding) and the surface it is drawn on. Most are `color="gray"`, which index.css's
+ * brand rules for a ghost button leave alone. That prop also makes gray the accent of what is
+ * inside the button, so the two with the accent inside (the person's picture) have no colour,
+ * and one rule below outranks the brand's fill for them.
  */
 
 /* ---- Frame ---------------------------------------------------------------------------------- */
@@ -124,12 +133,14 @@
   border-radius: 6px;
   background-color: var(--gray-3);
   color: var(--gray-12);
-  font: inherit;
   text-align: left;
 }
 
+/* With several ledgers it is a button, which keeps the box above: its fill doesn't change on hover, its border does. */
 button.shell-ledger {
-  cursor: pointer;
+  box-sizing: border-box;
+  height: auto;
+  margin: 0;
 }
 
 button.shell-ledger:hover,
@@ -262,14 +273,20 @@ button.shell-ledger[data-state='open'] {
   gap: 12px;
   width: 100%;
   min-width: 0;
+  box-sizing: border-box;
+  margin: 0;
   padding: 8px 12px;
-  border: 0;
   border-radius: 6px;
-  background: none;
-  color: var(--gray-12);
-  font: inherit;
   text-align: left;
-  cursor: pointer;
+}
+
+/* Hovered, open or pressed, the row and the phone's picture stay as they are (the row's "more"
+   box answers instead), in the navy surface's ink. index.css gives a brand ghost button
+   without a colour its own text colour and fill, at (0,2,0): the element name outranks it. */
+button.shell-user.rt-BaseButton,
+button.shell-avatar-button.rt-BaseButton {
+  background-color: transparent;
+  color: var(--gray-12);
 }
 
 .shell-user:hover .shell-user-more,
@@ -444,15 +461,11 @@ button.shell-ledger[data-state='open'] {
 }
 
 .shell-period-step {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  box-sizing: border-box;
   width: 34px;
+  height: auto;
+  margin: 0;
   padding: 0;
-  border: 0;
-  background: none;
-  color: var(--gray-11);
-  cursor: pointer;
 }
 
 .shell-period-step:first-child {
@@ -463,33 +476,30 @@ button.shell-ledger[data-state='open'] {
   border-radius: 0 var(--radius-2) var(--radius-2) 0;
 }
 
+/* Pressed is as hovered: a tap can press without hovering, and Radix's pressed fill is another. */
 .shell-period-step:hover:not(:disabled),
+.shell-period-step:active:not(:disabled),
 .shell-period-label:hover,
+.shell-period-label:active,
 .shell-period-label[data-state='open'] {
   background-color: var(--surface-subtle);
   color: var(--gray-12);
 }
 
-.shell-period-step:disabled {
-  color: var(--gray-8);
-  cursor: default;
-}
-
 .shell-period-label {
+  box-sizing: border-box;
   min-width: 128px;
+  height: auto;
+  margin: 0;
   padding: 0 8px;
-  border: 0;
   border-right: 1px solid var(--hairline);
   border-left: 1px solid var(--hairline);
-  background: none;
-  color: var(--gray-12);
-  font: inherit;
+  border-radius: 0;
+  /* The design's own size, whatever the theme's scaling (a Button's type follows it). */
   font-size: 14px;
   font-weight: 600;
   line-height: 20px;
-  text-align: center;
   white-space: nowrap;
-  cursor: pointer;
 }
 
 /* On a phone: a full-width strip under the navy bar. */
@@ -691,15 +701,13 @@ button.shell-ledger[data-state='open'] {
 }
 
 .shell-avatar-button {
-  flex: none;
+  margin: 0;
   padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: none;
-  cursor: pointer;
 }
 
+/* The current tab's mark is the bar's accent: "More" is a gray button, whose own accent is gray. */
 .shell-tabbar {
+  --shell-tab-mark: var(--accent-9);
   position: fixed;
   right: 0;
   bottom: 0;
@@ -724,19 +732,20 @@ button.shell-ledger[data-state='open'] {
   align-items: center;
   justify-content: center;
   gap: 4px;
+  box-sizing: border-box;
   width: 100%;
   height: 60px;
+  margin: 0;
   padding: 0;
-  border: 0;
   border-top: 2px solid transparent;
-  background: none;
+  border-radius: 0;
+  background-color: transparent;
   color: var(--gray-11);
-  font: inherit;
   font-size: 12px;
   font-weight: 500;
   line-height: 16px;
+  letter-spacing: inherit;
   text-decoration: none;
-  cursor: pointer;
 }
 
 .shell-tab::before {
@@ -749,14 +758,14 @@ button.shell-ledger[data-state='open'] {
 
 .shell-tab[aria-current],
 .shell-tab[aria-expanded='true'] {
-  border-top-color: var(--accent-9);
+  border-top-color: var(--shell-tab-mark);
   color: var(--gray-12);
   font-weight: 700;
 }
 
 .shell-tab[aria-current]::before,
 .shell-tab[aria-expanded='true']::before {
-  background-color: var(--accent-9);
+  background-color: var(--shell-tab-mark);
 }
 
 /* The sheet is a modal dialog drawn above the tab bar; its overlay dims the rest. */

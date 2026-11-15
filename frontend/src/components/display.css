@@ -228,6 +228,14 @@
 .kv-list > .kv-row {
   padding: calc(10px * var(--scaling)) 0;
 }
+/* A list with `labels="whole"`: the label keeps its line, and the value takes the wrapping. */
+.kv-row-whole-label > dt {
+  flex: none;
+  white-space: nowrap;
+}
+.kv-row-whole-label > dd {
+  min-width: 0;
+}
 .kv-rule-soft {
   border-bottom: 1px solid var(--hairline-soft);
 }

@@ -5,6 +5,8 @@ import { TONE_TEXT, classes, type TextTone } from './displayTones';
 
 type Density = 'regular' | 'compact';
 const DensityContext = createContext<Density>('regular');
+type Labels = 'share' | 'whole';
+const LabelsContext = createContext<Labels>('share');
 
 export interface KeyValueRowProps {
   /** What the figure is ("Institution", "Less: planned envelopes"). */
@@ -35,11 +37,13 @@ const RULE = { soft: 'kv-rule-soft', ink: 'kv-rule-ink', double: 'kv-rule-double
 /** One line of a KeyValueList: a label on the left, its value on the right. */
 export const KeyValueRow: React.FC<KeyValueRowProps> = ({ label, value, tone = 'ink', total = false, plain = false, rule, large = false, note }) => {
   const density = useContext(DensityContext);
+  // A label with a note under it keeps sharing the line: the note is a sentence, and wraps.
+  const whole = useContext(LabelsContext) === 'whole' && !note;
   const drawn = rule ?? (density === 'compact' ? 'none' : 'soft');
   const size = large ? '4' : '2';
   const weight = total ? 'bold' : 'regular';
   return (
-    <Flex justify="between" align="baseline" gap="4" className={classes('kv-row', RULE[drawn])} data-rule={drawn}>
+    <Flex justify="between" align="baseline" gap="4" className={classes('kv-row', whole && 'kv-row-whole-label', RULE[drawn])} data-rule={drawn}>
       <Flex asChild direction="column" flexGrow="1" minWidth="0">
         <dt>
           <Text as="span" size={size} weight={weight} className={total || plain ? TONE_TEXT.ink : TONE_TEXT.gray}>
@@ -80,6 +84,13 @@ export interface KeyValueListProps {
    * Budget page's side cards).
    */
   density?: 'regular' | 'compact';
+  /**
+   * How a row's width is shared when both sides can't fit. `share` (the default): the label and
+   * the value both wrap, which suits a long label beside a short figure. `whole`: the label
+   * stays on one line and the value wraps beside it, for short labels beside values that are
+   * sentences ("Rolls over" · "Envelope balances from earlier months").
+   */
+  labels?: 'share' | 'whole';
   className?: string;
 }
 
@@ -89,8 +100,9 @@ export interface KeyValueListProps {
  * read with its label. It has no padding of its own: put it in a padded SectionCard, or give it
  * a `title` and it draws that card itself.
  */
-const KeyValueList: React.FC<KeyValueListProps> = ({ children, items, title, density = 'regular', className }) => {
+const KeyValueList: React.FC<KeyValueListProps> = ({ children, items, title, density = 'regular', labels = 'share', className }) => {
   const list = (
+    <LabelsContext.Provider value={labels}>
     <DensityContext.Provider value={density}>
       <dl data-density={density} className={classes('kv-list', title === undefined && className)}>
         {items?.map(({ key, ...row }, at) => (
@@ -99,6 +111,7 @@ const KeyValueList: React.FC<KeyValueListProps> = ({ children, items, title, den
         {children}
       </dl>
     </DensityContext.Provider>
+    </LabelsContext.Provider>
   );
   if (title === undefined) return list;
   return (

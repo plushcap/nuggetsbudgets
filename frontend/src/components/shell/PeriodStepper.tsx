@@ -1,5 +1,5 @@
 import React from 'react';
-import { DropdownMenu } from '@radix-ui/themes';
+import { Button, DropdownMenu, IconButton } from '@radix-ui/themes';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useBudgetPeriodsQuery } from '../../hooks/queries';
 import { periodLabel, useSharedPeriodSelection } from '../../hooks/useBudgetPeriodSelection';
@@ -29,20 +29,22 @@ const PeriodStepper: React.FC = () => {
 
   return (
     <div className="shell-period" role="group" aria-label="Budget period">
-      <button
+      <IconButton
         type="button"
+        variant="ghost"
+        color="gray"
         className="shell-period-step"
         aria-label="Previous period"
         disabled={!previous}
         onClick={() => previous && selectPeriod(previous)}
       >
         <ChevronLeft size={14} aria-hidden="true" />
-      </button>
+      </IconButton>
       <DropdownMenu.Root>
         <DropdownMenu.Trigger>
-          <button type="button" className="shell-period-label" aria-label={`Budget period: ${label}`}>
+          <Button type="button" variant="ghost" color="gray" highContrast className="shell-period-label" aria-label={`Budget period: ${label}`}>
             {label}
-          </button>
+          </Button>
         </DropdownMenu.Trigger>
         <DropdownMenu.Content align="center">
           <DropdownMenu.RadioGroup
@@ -61,15 +63,17 @@ const PeriodStepper: React.FC = () => {
           </DropdownMenu.RadioGroup>
         </DropdownMenu.Content>
       </DropdownMenu.Root>
-      <button
+      <IconButton
         type="button"
+        variant="ghost"
+        color="gray"
         className="shell-period-step"
         aria-label="Next period"
         disabled={!next}
         onClick={() => next && selectPeriod(next)}
       >
         <ChevronRight size={14} aria-hidden="true" />
-      </button>
+      </IconButton>
     </div>
   );
 };

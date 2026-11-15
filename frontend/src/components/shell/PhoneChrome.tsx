@@ -1,6 +1,6 @@
 import React, { useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Dialog, VisuallyHidden } from '@radix-ui/themes';
+import { Button, Dialog, VisuallyHidden } from '@radix-ui/themes';
 import { useAuth } from '../../contexts/AuthContext';
 import NavySurface from '../NavySurface';
 import NuggetsLogo from '../NuggetsLogo';
@@ -152,9 +152,11 @@ export const PhoneNav: React.FC<{
             </li>
           ))}
           <li>
-            <button
+            <Button
               ref={moreRef}
               type="button"
+              variant="ghost"
+              color="gray"
               className="shell-tab"
               onClick={openSheet}
               aria-haspopup="dialog"
@@ -162,7 +164,7 @@ export const PhoneNav: React.FC<{
               aria-controls={open ? sheetId : undefined}
             >
               More
-            </button>
+            </Button>
           </li>
         </ul>
       </nav>

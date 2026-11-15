@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { Button } from '@radix-ui/themes';
@@ -279,6 +279,25 @@ describe('KeyValueList', () => {
     expect(card).toHaveClass('rt-Card');
     expect([...card.querySelectorAll('dt')].map((term) => term.textContent)).toEqual(['Parent', 'After']);
     expect([...card.querySelectorAll('dd')].map((value) => value.textContent)).toEqual(['—', '($7.00)']);
+  });
+
+  // Short labels beside sentences: at phone width "Rolls over" broke onto two lines, since the
+  // row shared its width with the sentence. The list asks; every other list is as it was.
+  it('keeps its labels whole when asked, and shares the row otherwise', () => {
+    at(
+      <KeyValueList labels="whole">
+        <KeyValueRow label="Rolls over" value="Envelope balances from earlier months" />
+        <KeyValueRow label="Columns" value={23} note="UUID, Date, Description, Merchant" />
+      </KeyValueList>,
+    );
+    const rows = [...document.querySelectorAll('.kv-row')];
+    expect(rows[0]).toHaveClass('kv-row-whole-label');
+    // A row with a note still shares: the note is a sentence under the label, and must wrap.
+    expect(rows[1]).not.toHaveClass('kv-row-whole-label');
+    cleanup();
+
+    at(<KeyValueList items={[{ label: 'Rolls over', value: 'Envelope balances from earlier months' }]} />);
+    expect(document.querySelector('.kv-row')).not.toHaveClass('kv-row-whole-label');
   });
 
   it('without a title draws no card around the rows it is given as data', () => {

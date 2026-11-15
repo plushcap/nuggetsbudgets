@@ -4,6 +4,7 @@ import { Button, Checkbox, Flex, Text, TextField } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
 import SettingsPageHeader from '../components/SettingsPageHeader';
 import SettingsSection from '../components/SettingsSection';
+import RadixDatePicker from '../components/RadixDatePicker';
 import FormSection, { FormField, fieldHintId } from '../components/FormSection';
 import { fieldErrorProps } from '../components/forms/FieldError';
 import KeyValueList, { KeyValueRow } from '../components/KeyValueList';
@@ -286,27 +287,27 @@ export default function DataDeletionSettingsPage() {
           }
         >
           <FormSection>
-            <FormField label="Start date" htmlFor="delete-date-from" required>
-              <TextField.Root
+            <FormField label="Start date" htmlFor="delete-date-from" labelId="delete-date-from-label" required>
+              <RadixDatePicker
                 id="delete-date-from"
-                aria-required="true"
-                type="date"
+                aria-labelledby="delete-date-from-label"
                 size="3"
                 value={dateFrom}
-                onChange={(e) => changeCriteria(() => setDateFrom(e.target.value))}
+                onChange={(day) => changeCriteria(() => setDateFrom(day))}
                 disabled={busy}
+                required
               />
             </FormField>
 
-            <FormField label="End date" htmlFor="delete-date-to" required>
-              <TextField.Root
+            <FormField label="End date" htmlFor="delete-date-to" labelId="delete-date-to-label" required>
+              <RadixDatePicker
                 id="delete-date-to"
-                aria-required="true"
-                type="date"
+                aria-labelledby="delete-date-to-label"
                 size="3"
                 value={dateTo}
-                onChange={(e) => changeCriteria(() => setDateTo(e.target.value))}
+                onChange={(day) => changeCriteria(() => setDateTo(day))}
                 disabled={busy}
+                required
               />
             </FormField>
 

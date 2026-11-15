@@ -187,6 +187,7 @@ const PeriodForm: React.FC<PeriodFormProps> = ({ taken }) => {
 
       <KeyValueList
         title="What happens"
+        labels="whole"
         items={[
           { label: 'Dates', value: monthDates(selectedYear, selectedMonth) },
           {

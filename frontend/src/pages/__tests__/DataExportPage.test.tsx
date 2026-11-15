@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { pinTimeZone } from '../../test/timeZone';
+import { pickDate } from '../../test/datePicker';
 import { account, budgetItem, budgetPeriod, budgetPeriodItem } from '../../test/fixtures';
 import DataExportPage from '../DataExportPage';
 
@@ -66,9 +67,13 @@ const included = (label: string) =>
   within(screen.getByRole('region', { name: 'This export includes' }))
     .getAllByRole('term')
     .find((term) => term.firstElementChild?.textContent === label)?.nextElementSibling?.textContent;
-const setRange = (from: string, to: string) => {
-  fireEvent.change(screen.getByLabelText('From'), { target: { value: from } });
-  fireEvent.change(screen.getByLabelText('To'), { target: { value: to } });
+/** The From and To date pickers' buttons: each is named by its label, then the date it shows. */
+const fromPicker = () => screen.getByRole('button', { name: /^From / });
+const toPicker = () => screen.getByRole('button', { name: /^To / });
+/** Choose the range in the two calendars; an empty end is left alone. */
+const setRange = async (from: string, to: string) => {
+  if (from) await pickDate(fromPicker(), from);
+  if (to) await pickDate(toPicker(), to);
 };
 
 beforeEach(() => {
@@ -112,8 +117,11 @@ describe('DataExportPage', () => {
   });
 
   it('exports the range chosen, and counts it', async () => {
+    const user = userEvent.setup();
     renderPage();
-    setRange('2026-01-01', '2026-06-30');
+    await setRange('2026-01-01', '2026-06-30');
+    expect(fromPicker()).toHaveAccessibleName('From Jan 1, 2026');
+    expect(toPicker()).toHaveAccessibleName('To Jun 30, 2026');
     await waitFor(() =>
       expect(api.getPaginatedTransactionsWithFilters).toHaveBeenLastCalledWith(1, 1, { date_from: '2026-01-01', date_to: '2026-06-30' }),
     );
@@ -123,17 +131,26 @@ describe('DataExportPage', () => {
     await waitFor(() => expect(api.exportTransactions).toHaveBeenCalledWith({ start_date: '2026-01-01', end_date: '2026-06-30' }));
     await waitFor(() => expect(saved.files[0]?.name).toBe('transactions_2026-01-01_to_2026-06-30_2026-10-15.csv'));
 
+    // One date is cleared from its own calendar: the export then runs from the start.
+    await user.click(fromPicker());
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Clear' }));
+    expect(fromPicker()).toHaveAccessibleName('From Any date');
+    expect(included('Range')).toBe('The beginning to Jun 30, 2026');
+    await waitFor(() => expect(api.getPaginatedTransactionsWithFilters).toHaveBeenLastCalledWith(1, 1, { date_to: '2026-06-30' }));
+
     // Clear dates goes back to everything.
     fireEvent.click(screen.getByRole('button', { name: 'Clear dates' }));
-    expect(screen.getByLabelText('From')).toHaveValue('');
-    expect(screen.getByLabelText('To')).toHaveValue('');
+    expect(fromPicker()).toHaveAccessibleName('From Any date');
+    expect(toPicker()).toHaveAccessibleName('To Any date');
     expect(included('Range')).toBe('All dates');
   });
 
   it('refuses a range that ends before it starts', async () => {
     renderPage();
-    setRange('2026-06-30', '2026-01-01');
+    await setRange('2026-06-30', '2026-01-01');
     expect(screen.getByText('The end date is before the start date.')).toBeInTheDocument();
+    // The message is read with the To picker, before its hint.
+    expect(toPicker()).toHaveAccessibleDescription('The end date is before the start date. Optional: leave empty to go up to the latest.');
     expect(included('Rows')).toBe('The range ends before it starts');
 
     fireEvent.click(download());
@@ -154,7 +171,7 @@ describe('DataExportPage', () => {
     expect(screen.queryByRole('option', { name: 'Old Card' })).toBeNull();
     expect(screen.queryByRole('option', { name: 'Tucked Away' })).toBeNull();
     await user.click(screen.getByRole('option', { name: 'Rainy Day' }));
-    setRange('2026-01-01', '');
+    await setRange('2026-01-01', '');
     await waitFor(() =>
       expect(api.getPaginatedTransactionsWithFilters).toHaveBeenLastCalledWith(1, 1, { date_from: '2026-01-01', account_uuid: SAVINGS.uuid }),
     );

@@ -177,7 +177,7 @@ describe('CorporateActionPage', () => {
     renderPage();
 
     await choose(user, /^Security/, /PRNT/);
-    await chooseAction(user, new RegExp(`^${actionName.replace(/[()]/g, '\\$&')}$`));
+    await chooseAction(user, new RegExp(`^${actionName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
     await user.type(screen.getByRole('textbox', { name: field }), '0.1234');
     await user.click(screen.getByRole('button', { name: 'Apply' }));
 

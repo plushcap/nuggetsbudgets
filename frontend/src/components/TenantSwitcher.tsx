@@ -1,5 +1,5 @@
 import React from 'react';
-import { DropdownMenu, Text } from '@radix-ui/themes';
+import { Button, DropdownMenu, Text } from '@radix-ui/themes';
 import { ChevronDown } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import type { TenantSummary } from '@nuggets/shared';
@@ -42,8 +42,11 @@ const TenantSwitcher: React.FC<{ hideSingle?: boolean }> = ({ hideSingle = false
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          color="gray"
+          highContrast
           className="shell-ledger"
           aria-label={activeTenant ? `Switch ledger (current: ${activeTenant.name})` : 'Switch ledger'}
         >
@@ -52,7 +55,7 @@ const TenantSwitcher: React.FC<{ hideSingle?: boolean }> = ({ hideSingle = false
             <span className="shell-ledger-name">{activeTenant?.name ?? 'Select ledger'}</span>
           </span>
           <ChevronDown size={14} aria-hidden="true" className="shell-ledger-chevron" />
-        </button>
+        </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content align="start" className="shell-ledger-menu">
         {groups.map((group, idx) => (

@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { pinTimeZone } from '../../test/timeZone';
+import { pickDate } from '../../test/datePicker';
 import { apiError, mockApi, type ApiRequest } from '../../test/apiServer';
 import { deletionPreview, deletionResult, type DeletionPreviewWire } from '../../test/fixtures';
 import DataDeletionSettingsPage from '../DataDeletionSettingsPage';
@@ -50,10 +51,10 @@ const routes = (preview: DeletionPreviewWire = found) => ({
   'POST /data-management/delete-transactions': deleted(preview, { backupCreated: true, backupFileName: 'before-delete.dump' }),
 });
 
-const setRange = (from: string, to: string) => {
-  // A date input takes its value whole; typing into one isn't how jsdom fills it.
-  fireEvent.change(screen.getByLabelText(/Start date/), { target: { value: from } });
-  fireEvent.change(screen.getByLabelText(/End date/), { target: { value: to } });
+/** Choose the range in the two date pickers' calendars. */
+const setRange = async (from: string, to: string) => {
+  await pickDate(screen.getByRole('button', { name: /^Start date/ }), from);
+  await pickDate(screen.getByRole('button', { name: /^End date/ }), to);
 };
 
 /** The figure the preview shows for `label`. */
@@ -79,7 +80,7 @@ describe('DataDeletionSettingsPage', () => {
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
 
     expect(deleteButton()).toBeDisabled();
-    setRange('2026-01-01', '2026-01-31');
+    await setRange('2026-01-01', '2026-01-31');
     await user.click(screen.getByRole('button', { name: 'Preview' }));
 
     await waitFor(() => expect(api.calls('POST /data-management/preview-delete-transactions')).toHaveLength(1));
@@ -103,7 +104,7 @@ describe('DataDeletionSettingsPage', () => {
     const user = userEvent.setup();
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
 
-    setRange('2026-01-01', '2026-01-31');
+    await setRange('2026-01-01', '2026-01-31');
     await user.click(screen.getByRole('button', { name: 'Preview' }));
     const field = await confirmationField();
     const remove = screen.getByRole('button', { name: 'Delete 42 transactions' });
@@ -135,7 +136,7 @@ describe('DataDeletionSettingsPage', () => {
     const user = userEvent.setup();
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
 
-    setRange('2025-01-01', '2025-01-31');
+    await setRange('2025-01-01', '2025-01-31');
     await user.click(screen.getByRole('button', { name: 'Preview' }));
 
     expect(await screen.findByText('No transactions found')).toBeInTheDocument();
@@ -148,7 +149,8 @@ describe('DataDeletionSettingsPage', () => {
     const user = userEvent.setup();
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
 
-    setRange('2026-01-01', '2099-12-31');
+    // Tomorrow: the first day the page refuses.
+    await setRange('2026-01-01', '2026-10-16');
     await user.click(screen.getByRole('button', { name: 'Preview' }));
 
     const { default: toast } = await import('react-hot-toast');
@@ -164,13 +166,13 @@ describe('DataDeletionSettingsPage', () => {
     const user = userEvent.setup();
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
 
-    setRange('2026-01-01', '2026-01-31');
+    await setRange('2026-01-01', '2026-01-31');
     await user.click(screen.getByRole('button', { name: 'Preview' }));
     await waitFor(() => expect(previewFigure('Transactions')).toBe('42'));
     await user.type(await confirmationField(), 'DELETE 42');
     expect(deleteButton()).toBeEnabled();
 
-    setRange('2026-01-01', '2026-02-28');
+    await setRange('2026-01-01', '2026-02-28');
 
     await waitFor(() => expect(deleteButton()).toBeDisabled());
     expect(screen.queryByRole('region', { name: 'Preview' })).toBeNull();
@@ -192,7 +194,7 @@ describe('DataDeletionSettingsPage', () => {
     const user = userEvent.setup();
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
 
-    setRange('2026-01-01', '2026-01-31');
+    await setRange('2026-01-01', '2026-01-31');
     await user.click(screen.getByRole('button', { name: 'Preview' }));
     await user.type(await confirmationField(), 'DELETE 42');
     await user.click(deleteButton());
@@ -228,7 +230,7 @@ describe('DataDeletionSettingsPage', () => {
     const backupOption = () => screen.queryByRole('checkbox', { name: /Back up first/ });
     /** Preview the range and type the confirmation: the last step, ready to delete. */
     const readyToDelete = async (user: ReturnType<typeof userEvent.setup>) => {
-      setRange('2026-01-01', '2026-01-31');
+      await setRange('2026-01-01', '2026-01-31');
       await user.click(screen.getByRole('button', { name: 'Preview' }));
       await user.type(await confirmationField(), 'DELETE 42');
       return screen.getByRole('region', { name: 'Delete' });

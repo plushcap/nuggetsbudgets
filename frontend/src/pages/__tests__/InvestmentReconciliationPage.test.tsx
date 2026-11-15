@@ -59,7 +59,7 @@ const answer = (list: Account[] = accounts): ReconciliationResult => ({
 });
 
 const renderPage = () => renderWithProviders(<Theme><InvestmentReconciliationPage /></Theme>, { route: '/investments/reconciliation' });
-const rowOf = (name: string) => screen.getByRole('rowheader', { name: new RegExp(`^${name.replace(/[()]/g, '\\$&')}`) }).closest('tr') as HTMLElement;
+const rowOf = (name: string) => screen.getByRole('rowheader', { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) }).closest('tr') as HTMLElement;
 /** A row's figures: calculated, broker, difference, status. */
 const cells = (name: string) => within(rowOf(name)).getAllByRole('cell').map((cell) => cell.textContent);
 

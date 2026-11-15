@@ -93,6 +93,8 @@ describe('AddBudgetPeriodPage (react-hook-form)', () => {
     expect(within(panel).getByText('Oct 1 – Oct 31, 2026')).toBeInTheDocument();
     // An archived item gets no line in a new period.
     expect(within(panel).getByText('2 budget items, each at its default amount')).toBeInTheDocument();
+    // Its short labels stay on one line beside the sentences, at a phone's width too.
+    expect(within(panel).getByText('Rolls over').closest('.kv-row')).toHaveClass('kv-row-whole-label');
   });
 
   it('links the import user that automatic creation needs', () => {

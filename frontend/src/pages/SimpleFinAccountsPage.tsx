@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { History, Link2Off, MoreHorizontal } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
-import { Box, Button, Dialog, DropdownMenu, Flex, IconButton, Link as TextLink, Select, Table, Text } from '@radix-ui/themes';
+import { Box, Button, Dialog, DropdownMenu, Flex, IconButton, Select, Table, Text } from '@radix-ui/themes';
 import { useAccountsQuery, useSimpleFinAccountsQuery } from '../hooks/queries';
 import { accountKeys } from '../hooks/queries/keys';
 import { connectAccountToBank, disconnectBankAccount } from '../services/api';
@@ -275,11 +275,14 @@ const SimpleFinAccountsPage: React.FC = () => {
                     <Table.RowHeaderCell>
                       <Flex direction="column" minWidth="0" gap="1">
                         <Box>
-                          <TextLink asChild weight="medium" underline="always" className="decoration-[var(--gray-7)] decoration-1 underline-offset-[3px] text-left">
-                            <button type="button" onClick={() => showHistory(bankAccount)}>
-                              {bankAccount.simplefin_name}
-                            </button>
-                          </TextLink>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            className="max-w-full underline decoration-[var(--gray-7)] decoration-1 underline-offset-[3px] text-left"
+                            onClick={() => showHistory(bankAccount)}
+                          >
+                            <Text weight="medium">{bankAccount.simplefin_name}</Text>
+                          </Button>
                         </Box>
                         <Text color="gray" weight="regular" className={SMALL_TEXT}>
                           {bankAccount.simplefin_org ? `${bankAccount.simplefin_org} · ` : ''}

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
+import { pickDate } from '../../test/datePicker';
 import { handleResponse } from '../../services/api/base';
 import DataDeletionSettingsPage from '../DataDeletionSettingsPage';
 import { accountKeys, transactionKeys } from '../../hooks/queries/keys';
@@ -25,14 +26,14 @@ const removed = { success: true, count: 2, affectedAccounts: 1, totalIncome: 0, 
 const answer = <T,>(status: number, body: unknown) =>
   handleResponse<T>(new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
 
-const dateInputs = () => {
-  const [from, to] = document.querySelectorAll<HTMLInputElement>('input[type="date"]');
-  return { from, to };
-};
-const setRange = (dateFrom: string, dateTo: string) => {
-  const { from, to } = dateInputs();
-  fireEvent.change(from, { target: { value: dateFrom } });
-  fireEvent.change(to, { target: { value: dateTo } });
+/** The two date pickers' buttons: each is named by its label, then the date it shows. */
+const datePickers = () => ({
+  from: screen.getByRole('button', { name: /^Start date/ }),
+  to: screen.getByRole('button', { name: /^End date/ }),
+});
+const setRange = async (dateFrom: string, dateTo: string) => {
+  await pickDate(datePickers().from, dateFrom);
+  await pickDate(datePickers().to, dateTo);
 };
 // "Delete transactions" until a preview has counted them, then "Delete 2 transactions".
 const deleteButton = () => screen.getByRole('button', { name: /^Delete( [\d,]+)? transactions?$/ });
@@ -61,10 +62,10 @@ describe('DataDeletionSettingsPage', () => {
   // preview was deleted without ever being previewed.
   it('takes the preview away when the range changes, so Delete waits for a new one', async () => {
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
-    setRange('2026-01-01', '2026-01-31');
+    await setRange('2026-01-01', '2026-01-31');
     await preview();
 
-    fireEvent.change(dateInputs().to, { target: { value: '2026-03-31' } });
+    await pickDate(datePickers().to, '2026-03-31');
     expect(deleteButton()).toBeDisabled();
     expect(previewed()).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/^Type DELETE/)).not.toBeInTheDocument();
@@ -78,7 +79,7 @@ describe('DataDeletionSettingsPage', () => {
 
   it('takes the preview away when whether to keep budgeted transactions changes', async () => {
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
-    setRange('2026-01-01', '2026-01-31');
+    await setRange('2026-01-01', '2026-01-31');
     await preview();
 
     fireEvent.click(screen.getByRole('checkbox', { name: /Skip transactions in budget periods/ }));
@@ -92,7 +93,7 @@ describe('DataDeletionSettingsPage', () => {
   it('confirms with the previewed counts and range, and deletes exactly what was previewed', async () => {
     vi.mocked(previewDeleteTransactions).mockResolvedValue({ ...found, count: 14, affectedAccounts: 3 });
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
-    setRange('2026-01-01', '2026-01-31');
+    await setRange('2026-01-01', '2026-01-31');
     await preview();
 
     const step = screen.getByRole('region', { name: 'Delete' });
@@ -122,7 +123,7 @@ describe('DataDeletionSettingsPage', () => {
     const reason = 'The transactions in this range have changed since the preview, so nothing was deleted. Preview again to see what would be deleted now.';
     vi.mocked(deleteTransactions).mockImplementationOnce(() => answer(409, { error: reason, code: 'PREVIEW_OUTDATED' }));
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
-    setRange('2026-01-01', '2026-01-31');
+    await setRange('2026-01-01', '2026-01-31');
     await preview();
     await confirmDelete();
     expect(deleteTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ selectionKey: found.selectionKey }));
@@ -155,7 +156,7 @@ describe('DataDeletionSettingsPage', () => {
     const reason = 'Another change to these transactions was being saved at the same time, so nothing was deleted. Try again.';
     vi.mocked(deleteTransactions).mockImplementationOnce(() => answer(409, { error: reason, code: 'DELETION_CONFLICT' }));
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
-    setRange('2026-01-01', '2026-01-31');
+    await setRange('2026-01-01', '2026-01-31');
     await preview();
     await confirmDelete();
 
@@ -175,13 +176,11 @@ describe('DataDeletionSettingsPage', () => {
   it('refreshes every transaction-derived screen after deleting', async () => {
     vi.mocked(previewDeleteTransactions).mockResolvedValue(found);
     vi.mocked(deleteTransactions).mockResolvedValue(removed);
-    const { client, container } = renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
+    const { client } = renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
     client.setQueryData(accountKeys.list(false), [{ uuid: 'a1' }]);
     client.setQueryData(transactionKeys.detail('t1'), { uuid: 't1' });
 
-    const [from, to] = container.querySelectorAll('input[type="date"]');
-    fireEvent.change(from, { target: { value: '2026-01-01' } });
-    fireEvent.change(to, { target: { value: '2026-01-31' } });
+    await setRange('2026-01-01', '2026-01-31');
     await preview();
     await confirmDelete();
 

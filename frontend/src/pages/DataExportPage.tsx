@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Box, Button, Flex, SegmentedControl, Select, TextField } from '@radix-ui/themes';
+import { Box, Button, Flex, SegmentedControl, Select } from '@radix-ui/themes';
 import { exportTransactions, exportAccountTransactions, exportBudgetItems, exportAccounts, getBudgetPeriodItems } from '../services/api';
 import type { BudgetPeriodItem } from '../services/api';
 import {
@@ -21,7 +21,8 @@ import PageContainer, { PageStack } from '../components/PageContainer';
 import SettingsPageHeader from '../components/SettingsPageHeader';
 import SettingsSection from '../components/SettingsSection';
 import FormSection, { FormField, fieldHintId } from '../components/FormSection';
-import { fieldErrorProps } from '../components/forms/FieldError';
+import { fieldErrorDescribedBy } from '../components/forms/FieldError';
+import RadixDatePicker from '../components/RadixDatePicker';
 import KeyValueList, { KeyValueRow } from '../components/KeyValueList';
 
 /** What the page can export: each is one of the app's exports. */
@@ -107,7 +108,7 @@ const DataExportPage: React.FC = () => {
   const chosen = KINDS.find((each) => each.value === kind) ?? KINDS[0]!;
   const dated = kind === 'transactions' || kind === 'one-account';
   const rangeBackwards = !!startDate && !!endDate && startDate > endDate;
-  // A day the server takes (a date being typed can be the year 0002 for a moment).
+  // A day the server takes.
   const rangeUsable = (!startDate || isCalendarDay(startDate)) && (!endDate || isCalendarDay(endDate)) && !rangeBackwards;
 
   // How much the export holds, from what the app already answers. None of it is needed to download.
@@ -404,30 +405,35 @@ const DataExportPage: React.FC = () => {
 
             {dated && (
               <>
-                <FormField label="From" htmlFor="export-start" hint="Optional: leave empty to start at the first transaction.">
-                  <TextField.Root
+                <FormField label="From" htmlFor="export-start" labelId="export-start-label" hint="Optional: leave empty to start at the first transaction.">
+                  <RadixDatePicker
                     id="export-start"
-                    type="date"
+                    aria-labelledby="export-start-label"
+                    aria-describedby={fieldErrorDescribedBy('export-start', undefined, fieldHintId('export-start'))}
                     value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
+                    onChange={setStartDate}
+                    placeholder="Any date"
+                    clearable
                     size="3"
-                    {...fieldErrorProps('export-start', undefined, fieldHintId('export-start'))}
                   />
                 </FormField>
 
                 <FormField
                   label="To"
                   htmlFor="export-end"
+                  labelId="export-end-label"
                   hint="Optional: leave empty to go up to the latest."
                   error={rangeBackwards ? 'The end date is before the start date.' : undefined}
                 >
-                  <TextField.Root
+                  <RadixDatePicker
                     id="export-end"
-                    type="date"
+                    aria-labelledby="export-end-label"
+                    aria-describedby={fieldErrorDescribedBy('export-end', rangeBackwards ? 'The end date is before the start date.' : undefined, fieldHintId('export-end'))}
                     value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
+                    onChange={setEndDate}
+                    placeholder="Any date"
+                    clearable
                     size="3"
-                    {...fieldErrorProps('export-end', rangeBackwards ? 'The end date is before the start date.' : undefined, fieldHintId('export-end'))}
                   />
                 </FormField>
 

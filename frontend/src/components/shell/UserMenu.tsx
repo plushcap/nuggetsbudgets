@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { DropdownMenu, Flex, Text } from '@radix-ui/themes';
+import { Button, DropdownMenu, Flex, IconButton, Text } from '@radix-ui/themes';
 import { Ellipsis, LogOut, Moon, Settings, Sun, User } from 'lucide-react';
 import type { MemberRole, OrganizationSummary } from '@nuggets/shared';
 import { useAuth } from '../../contexts/AuthContext';
@@ -55,11 +55,11 @@ const UserMenu: React.FC<{ variant: 'sidebar' | 'phone' }> = ({ variant }) => {
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
         {phone ? (
-          <button type="button" className="shell-avatar-button" aria-label="User menu">
+          <IconButton type="button" variant="ghost" radius="full" className="shell-avatar-button" aria-label="User menu">
             <Avatar />
-          </button>
+          </IconButton>
         ) : (
-          <button type="button" className="shell-user" aria-label="User menu">
+          <Button type="button" variant="ghost" className="shell-user" aria-label="User menu">
             <Avatar />
             <span className="shell-user-text">
               <span className="shell-user-name">{name}</span>
@@ -68,7 +68,7 @@ const UserMenu: React.FC<{ variant: 'sidebar' | 'phone' }> = ({ variant }) => {
             <span className="shell-user-more" aria-hidden="true">
               <Ellipsis size={16} />
             </span>
-          </button>
+          </Button>
         )}
       </DropdownMenu.Trigger>
 
