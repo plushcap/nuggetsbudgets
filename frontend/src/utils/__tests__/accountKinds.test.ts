@@ -36,7 +36,9 @@ describe('the account Type picker', () => {
   });
 
   it('with the group under "More", reaches every group but the older spelling of the credit-card one', () => {
-    expect([...ACCOUNT_GROUP_CHOICES, accountGroup.enum['credit cards']].sort()).toEqual([...ACCOUNT_GROUPS].sort());
+    expect([...ACCOUNT_GROUP_CHOICES, accountGroup.enum['credit cards'], accountGroup.enum.other].sort()).toEqual([...ACCOUNT_GROUPS].sort());
+    // 'other' doesn't last an update (mappedAccountGroup), so it isn't offered.
+    expect(ACCOUNT_GROUP_CHOICES).not.toContain(accountGroup.enum.other);
   });
 
   // An update files an account saved with the group 'other' under another (the server's

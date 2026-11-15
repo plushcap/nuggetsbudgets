@@ -94,11 +94,17 @@ export const accountKindOf = (type: string, accountTypeValue: string): AccountKi
   ACCOUNT_KINDS.find((one) => one.type === type && one.account_type === accountTypeValue);
 
 /**
- * The groups offered under "More": today's, without the older spelling of the credit-card
- * group ('credit cards'), which reads the same and is one section of the Accounts list. An
- * account stored with it still shows and saves it (the form adds a stored value to its options).
+ * The groups offered under "More": today's, without
+ * - the older spelling of the credit-card group ('credit cards'), which reads the same and is
+ *   one section of the Accounts list;
+ * - 'other', which doesn't last: an update files an account saved with it under another group
+ *   (the server's mappedAccountGroup), so the account would move at its next save.
+ * An account stored with either still shows and saves it (the form adds a stored value to its
+ * options).
  */
-export const ACCOUNT_GROUP_CHOICES: readonly AccountGroup[] = ACCOUNT_GROUPS.filter((group) => group !== groups['credit cards']);
+export const ACCOUNT_GROUP_CHOICES: readonly AccountGroup[] = ACCOUNT_GROUPS.filter(
+  (group) => group !== groups['credit cards'] && group !== groups.other,
+);
 
 /** One group in both its spellings: 'credit cards' is 'credit_cards'. */
 const sameGroup = (a: string, b: string): boolean => {

@@ -97,8 +97,8 @@ describe('AddAccountPage (react-hook-form)', () => {
     await userEvent.click(await screen.findByRole('option', { name: 'Savings' }));
     await userEvent.click(screen.getByRole('button', { name: /More \(optional\)/ }));
     await userEvent.click(screen.getByRole('combobox', { name: 'Group' }));
-    // Today's groups, the credit-card one once.
-    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual(['Cash', 'Credit Cards', 'Investments', 'Loans', 'Other']);
+    // Today's groups, the credit-card one once, and not 'other', which an update would move.
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual(['Cash', 'Credit Cards', 'Investments', 'Loans']);
     await userEvent.click(screen.getByRole('option', { name: 'Investments' }));
     await userEvent.click(screen.getByRole('combobox', { name: /^Type/ }));
     await userEvent.click(await screen.findByRole('option', { name: 'Business' }));

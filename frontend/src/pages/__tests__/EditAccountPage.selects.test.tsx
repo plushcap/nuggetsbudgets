@@ -221,6 +221,19 @@ describe('EditAccountPage selects', () => {
     expect(body.get('type')).toBe('Asset');
   });
 
+  // 'other' is no longer offered (an update files it under another group), but an account
+  // stored with it still shows it and an untouched save sends it back unchanged.
+  it("keeps an account stored with the group 'other' as it is", async () => {
+    renderPage();
+    await act(async () => accountCall.resolve(makeAccount({ account_type: 'savings', account_group: 'other', subtype: '' })));
+    await act(async () => institutionsCall.resolve(institutions));
+
+    await expectShown({ Group: 'Other' });
+    const body = await savedBody();
+    expect(body.get('account_group')).toBe('other');
+    expect(body.get('account_type')).toBe('savings');
+  });
+
   const choose = async (label: string, option: string) => {
     await userEvent.click(select(label));
     await userEvent.click(await screen.findByRole('option', { name: option }));
