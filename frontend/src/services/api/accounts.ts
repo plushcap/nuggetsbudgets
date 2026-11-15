@@ -8,17 +8,21 @@
  * - Image upload support
  */
 
-import { API_BASE_URL, getAuthHeaders, handleResponse, apiPost, apiPostFormData, apiPutFormData } from './base';
+import { z } from 'zod';
+import { API_BASE_URL, getAuthHeaders, handleResponse, apiGet, apiPost, apiPostFormData, apiPutFormData } from './base';
 import type { Account, AccountTransactionsResponse } from './types';
 import {
   accountBalanceAdjustedResponseSchema,
+  accountBalanceHistoryQuery,
   accountBalanceResponseSchema,
   accountListQuery,
   accountListResponseSchema,
   accountRegisterQuery,
   accountResponseSchema,
   accountRowResponseSchema,
+  dayText,
   queryString,
+  responseAmount,
   transactionPageResponseSchema,
   type AccountBalanceAdjusted,
   type AccountRow,
@@ -31,12 +35,16 @@ import { logger } from '../../utils/logger';
  * Get all accounts
  * 
  * @param includeHidden - Include hidden accounts in results (default: false)
+ * @param includeClosed - Include closed accounts in results (default: false)
  * @returns Array of accounts
  */
-export const getAccounts = async (includeHidden: boolean = false): Promise<Account[]> => {
+export const getAccounts = async (includeHidden: boolean = false, includeClosed: boolean = false): Promise<Account[]> => {
   try {
-    // include_hidden is false when it isn't sent (accountListQuery).
-    const url = `${API_BASE_URL}/accounts${queryString(accountListQuery, { include_hidden: includeHidden || undefined })}`;
+    // include_hidden is false and exclude_closed true when they aren't sent (accountListQuery).
+    const url = `${API_BASE_URL}/accounts${queryString(accountListQuery, {
+      include_hidden: includeHidden || undefined,
+      exclude_closed: includeClosed ? false : undefined,
+    })}`;
     const response = await fetch(url, {
       headers: getAuthHeaders(),
     });
@@ -110,6 +118,32 @@ export const getAccountBalance = async (uuid: string): Promise<{
     throw error;
   }
 };
+
+/**
+ * GET /api/accounts/:uuid/balance-history: the account's balance today, then at the end of
+ * each month before it, newest first. Each is calculate_account_balance_as_of, so the first
+ * point is the balance the page shows.
+ */
+const accountBalanceHistoryResponseSchema = z.object({
+  account_id: z.number().int(),
+  balance_history: z.array(
+    z.object({
+      account_id: z.number().int(),
+      /** The calendar day the balance is taken at the end of. */
+      balance_date: dayText,
+      balance: responseAmount,
+    }),
+  ),
+});
+export type AccountBalancePoint = z.infer<typeof accountBalanceHistoryResponseSchema>['balance_history'][number];
+
+/** An account's month-end balances, newest first: `limit` points (12 when not given, at most 120). */
+export const getAccountBalanceHistory = async (uuid: string, limit?: number): Promise<AccountBalancePoint[]> =>
+  parseAnswer(
+    accountBalanceHistoryResponseSchema,
+    await apiGet<unknown>(`/accounts/${uuid}/balance-history${queryString(accountBalanceHistoryQuery, { limit })}`),
+    'account balance history',
+  ).balance_history;
 
 /**
  * Create a new account with image upload

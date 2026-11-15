@@ -16,6 +16,12 @@ export const STRETCHED_OVERLAY =
   "after:absolute after:inset-0 after:content-[''] after:rounded-[inherit] focus-visible:outline-hidden focus-visible:after:outline-solid focus-visible:after:outline-2 focus-visible:after:outline-offset-[-2px] focus-visible:after:outline-[var(--accent-8)]";
 
 /**
+ * Put on a Radix Card that holds a StretchedLink: its outline darkens under the pointer, as a
+ * Card that is itself a link does (ink under the Nuggets brand, a darker gray under Radix's).
+ */
+export const LINKED_CARD_HOVER = 'hover:after:[box-shadow:0_0_0_1px_var(--nb-card-hover-border,var(--gray-a8))]';
+
+/**
  * A card's main link (usually its title), stretched over the whole card, so a click
  * anywhere on the card follows it, as before, while the keyboard reaches the card as one
  * link, named by its text, with a focus ring around the card. It replaces an `onClick`

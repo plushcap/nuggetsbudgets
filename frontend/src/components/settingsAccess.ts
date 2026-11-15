@@ -9,7 +9,7 @@ import type { MemberRole, OrganizationSummary } from '@nuggets/shared';
 export type SettingsLevel = 'user' | 'member' | 'tenantAdmin' | 'orgAdmin' | 'deploymentAdmin';
 
 export interface SettingsPageAccess {
-  /** The page's name: the heading shown in its place when someone can't use it. */
+  /** The page's name: in the settings menu, and the heading shown in its place when someone can't use it. */
   title: string;
   /** The level of the API routes the page calls (ACCESS in route-authorization.test.ts). */
   level: SettingsLevel;
@@ -29,48 +29,48 @@ export interface SettingsPageAccess {
  */
 const PAGES = {
   // My Account: /api/auth/*, /api/passkeys/*.
-  mcp: { title: 'MCP Access', level: 'user', ledger: false },
+  mcp: { title: 'MCP access', level: 'user', ledger: false },
   // The active ledger's data: any member of it may use these (GET /api/tenants/current and
   // /api/notifications/rules are member routes; their pages are read-only for members).
-  ledger: { title: 'Ledger', level: 'member', ledger: true },
-  categories: { title: 'Categories', level: 'member', ledger: true },
+  ledger: { title: 'Ledger & members', level: 'member', ledger: true },
+  categories: { title: 'Budget categories', level: 'member', ledger: true },
   merchants: { title: 'Merchants', level: 'member', ledger: true },
   institutions: { title: 'Institutions', level: 'member', ledger: true },
-  'budget-matching': { title: 'Budget Matching', level: 'member', ledger: true },
-  'budget-periods': { title: 'Budget Periods', level: 'member', ledger: true },
+  'budget-matching': { title: 'Budget matching', level: 'member', ledger: true },
+  'budget-periods': { title: 'Budget periods', level: 'member', ledger: true },
   'notification-rules': { title: 'Notifications', level: 'member', ledger: true },
-  export: { title: 'Export Data', level: 'member', ledger: true },
+  export: { title: 'Export', level: 'member', ledger: true },
   // /api/data-management/*: requireTenantAdmin.
-  'data-management': { title: 'Data Management', level: 'tenantAdmin', ledger: true },
+  'data-management': { title: 'Data management', level: 'tenantAdmin', ledger: true },
   // The ledger's own time zone: GET /api/settings/general is a member route, and
   // saving it (POST) is the ledger's admins'.
-  general: { title: 'General Settings', level: 'tenantAdmin', ledger: true },
+  general: { title: 'General', level: 'tenantAdmin', ledger: true },
   // POST /api/net-worth/rebuild, DELETE /api/net-worth/clear and /api/admin/test-data/*:
   // deployment admins, on the active ledger.
-  'net-worth-reset': { title: 'Net Worth Reset', level: 'deploymentAdmin', ledger: true },
-  'test-data': { title: 'Test Data Generator', level: 'deploymentAdmin', ledger: true },
+  'net-worth-reset': { title: 'Net worth rebuild', level: 'deploymentAdmin', ledger: true },
+  'test-data': { title: 'Test data', level: 'deploymentAdmin', ledger: true },
   // Bank import: GET /api/import/settings and /status and POST /api/import/sync (Sync Now)
   // are member routes, and the account pages' Reconnect pill sends members here. The page
   // shows the organization's connection (/api/organizations/:uuid/simplefin/*,
   // /api/import/test-sync, /api/import/simplefin-accounts) and the ledger's own schedule
   // (POST /api/import/settings, /api/import/scheduler/start|stop) to its admins only.
-  'import-settings': { title: 'Bank Import Settings', level: 'member', ledger: true },
+  'import-settings': { title: 'Bank connection', level: 'member', ledger: true },
   // The active ledger's organization: /api/organizations/:uuid/*, /api/import/accounts.
   organization: { title: 'Organization', level: 'orgAdmin', ledger: true },
-  'price-sync': { title: 'Investments', level: 'orgAdmin', ledger: true },
+  'price-sync': { title: 'Price sync', level: 'orgAdmin', ledger: true },
   // The organization in the address: /api/organizations/:uuid/* (its uuid param handler).
   'organizations/:uuid': { title: 'Organization', level: 'orgAdmin', ledger: false, orgFromAddress: true },
   // The deployment: /api/admin/*, /api/backup/*, /api/onedrive/*.
   organizations: { title: 'Organizations', level: 'deploymentAdmin', ledger: false },
   users: { title: 'Users', level: 'deploymentAdmin', ledger: false },
   // /api/backup/*, and the deployment's time zone (/api/admin/deployment-settings).
-  backup: { title: 'Database Backup', level: 'deploymentAdmin', ledger: false },
+  backup: { title: 'Backups', level: 'deploymentAdmin', ledger: false },
   // /api/admin/database/*: the schema and applied migrations, for a bug report.
-  utilities: { title: 'Utilities', level: 'deploymentAdmin', ledger: false },
+  utilities: { title: 'Diagnostics', level: 'deploymentAdmin', ledger: false },
   // /api/admin/notifications/settings, /status, /test, /preview, /scheduler: deployment
   // admins, with no ledger. The page also shows the active ledger's history
   // (/api/notifications/history) when there is one, and leaves it out when there isn't.
-  notifications: { title: 'Email Notifications', level: 'deploymentAdmin', ledger: false },
+  notifications: { title: 'Email delivery', level: 'deploymentAdmin', ledger: false },
 } satisfies Record<string, SettingsPageAccess>;
 
 export type SettingsPageKey = keyof typeof PAGES;

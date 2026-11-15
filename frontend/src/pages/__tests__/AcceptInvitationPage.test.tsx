@@ -14,7 +14,8 @@ vi.mock('../../services/api', async (importOriginal) => {
     acceptInvitation: (token: string) => api.accept(token),
   };
 });
-vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { email: 'me@example.com' } }) }));
+const auth = vi.hoisted(() => ({ logout: vi.fn(async () => {}) }));
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { email: 'me@example.com' }, logout: auth.logout }) }));
 
 const token = 'aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789_-abcde';
 const organization = { uuid: 'org-1', name: 'The Smiths' };
@@ -80,6 +81,27 @@ describe('AcceptInvitationPage', () => {
     expect(screen.getByText('This invitation can’t be used. It may have expired.')).toBeInTheDocument();
     expect(screen.getByText('You’re signed in as me@example.com.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Accept invitation' })).not.toBeInTheDocument();
+    // An invitation that has ended can't be revived: the page says how to get another.
+    expect(screen.getByText(/To get a new invitation, ask an admin of the organization/)).toBeInTheDocument();
+  });
+
+  it('says what a member will see, and lets someone signed in as the wrong person sign out', async () => {
+    api.inspect.mockResolvedValue(preview);
+    renderPage();
+    await screen.findByRole('heading', { level: 1, name: 'Join The Smiths?' });
+    expect(screen.getByText(/a ledger admin adds you to the ledgers you’ll share/)).toBeInTheDocument();
+    expect(screen.getByText('You’re signed in as me@example.com.')).toBeInTheDocument();
+    expect(auth.logout).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(auth.logout).toHaveBeenCalledTimes(1);
+    expect(api.accept).not.toHaveBeenCalled();
+  });
+
+  it('leaves the invitation alone when the person says not now', async () => {
+    api.inspect.mockResolvedValue(preview);
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: 'Not now' }));
+    expect(api.accept).not.toHaveBeenCalled();
   });
 
   it('refuses a link that is cut short without asking the server', async () => {

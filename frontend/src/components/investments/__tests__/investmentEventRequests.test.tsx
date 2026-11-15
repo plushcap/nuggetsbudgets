@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { Route, Routes } from 'react-router-dom';
@@ -76,6 +76,12 @@ const choose = async (user: User, field: RegExp, option: RegExp | string) => {
   await user.click(await screen.findByRole('combobox', { name: field }));
   await user.click(await screen.findByRole('option', { name: option }));
 };
+// The action's kinds are a row of buttons, the chosen one pressed.
+const chooseAction = async (user: User, action: RegExp) => {
+  const button = within(await screen.findByRole('group', { name: 'Action' })).getByRole('button', { name: action });
+  await user.click(button);
+  expect(button).toHaveAttribute('aria-pressed', 'true');
+};
 const typeInto = async (user: User, role: 'textbox' | 'spinbutton', name: RegExp | string, text: string) => {
   const box = screen.getByRole(role, { name });
   await user.clear(box);
@@ -117,7 +123,7 @@ describe('the investment event requests', () => {
     await choose(user, /Security/, /BONDIX/);
     await typeInto(user, 'spinbutton', 'Shares', '20');
     await typeInto(user, 'textbox', 'Price per share', '10');
-    const adjusted = screen.getByRole('switch', { name: 'The shares and price are already adjusted for later splits' });
+    const adjusted = screen.getByRole('switch', { name: /^The shares and price are already adjusted for later splits/ });
     expect(adjusted).not.toBeChecked();
     expect(screen.getByText(/enter the shares and price as your broker shows them today/)).toBeInTheDocument();
     await user.click(adjusted);
@@ -131,7 +137,7 @@ describe('the investment event requests', () => {
     renderAt('/investments/sell', <RecordSellPage />);
     await choose(user, /Account/, 'Brokerage');
     await choose(user, /^Security/, /STKIDX/);
-    await choose(user, /Cost basis method/, /LIFO/);
+    await choose(user, /^Lots/, /LIFO/);
     await typeInto(user, 'spinbutton', 'Shares', '2');
     await typeInto(user, 'textbox', 'Price per share', '101.0001');
     await typeInto(user, 'textbox', /Commission/, '2.50');
@@ -151,7 +157,7 @@ describe('the investment event requests', () => {
     renderAt('/investments/sell', <RecordSellPage />);
     await choose(user, /Account/, 'Brokerage');
     await choose(user, /^Security/, /STKIDX/);
-    await choose(user, /Cost basis method/, 'Specific lots');
+    await choose(user, /^Lots/, 'Specific lots');
     await typeInto(user, 'spinbutton', 'Shares', '4');
     await typeInto(user, 'textbox', 'Price per share', '99');
     // The closed lot isn't listed; a lot given 0 isn't sent.
@@ -177,7 +183,7 @@ describe('the investment event requests', () => {
     renderAt('/investments/dividend', <RecordDividendPage />);
     await choose(user, /Account/, 'Brokerage');
     await choose(user, /Security/, /STKIDX/);
-    await typeInto(user, 'textbox', 'Total amount', '12.34');
+    await typeInto(user, 'textbox', 'Amount', '12.34');
     await user.click(screen.getByRole('switch', { name: 'Qualified dividend' }));
     await user.click(screen.getByRole('button', { name: 'Record dividend' }));
 
@@ -195,7 +201,7 @@ describe('the investment event requests', () => {
     await choose(user, /^Security/, /STKIDX/);
     await typeInto(user, 'spinbutton', 'Shares', '2');
     await typeInto(user, 'textbox', 'Price per share', '50');
-    await user.click(screen.getByRole('switch', { name: 'The shares and price are already adjusted for later splits' }));
+    await user.click(screen.getByRole('switch', { name: /^The shares and price are already adjusted for later splits/ }));
     await user.click(screen.getByRole('button', { name: 'Record sell' }));
 
     expect(await sent(calls, 'POST /investments/events/sell')).toMatchObject({ shares: '2', price_per_share: 50, adjusted_for_splits: true });
@@ -206,8 +212,9 @@ describe('the investment event requests', () => {
     renderAt('/investments/dividend', <RecordDividendPage />);
     await choose(user, /Account/, 'Brokerage');
     await choose(user, /Security/, /STKIDX/);
-    await typeInto(user, 'textbox', 'Total amount', '50');
-    const name = 'The reinvestment price is already adjusted for later splits';
+    await typeInto(user, 'textbox', 'Amount', '50');
+    // The switch's row is its label: its name goes on into the line of help under it.
+    const name = /^The reinvestment price is already adjusted for later splits/;
     expect(screen.queryByRole('switch', { name })).toBeNull();
     await user.click(screen.getByRole('switch', { name: /Reinvest/ }));
     await typeInto(user, 'textbox', 'Reinvestment price per share', '12.5');
@@ -222,7 +229,7 @@ describe('the investment event requests', () => {
     renderAt('/investments/dividend', <RecordDividendPage />);
     await choose(user, /Account/, 'Brokerage');
     await choose(user, /Security/, /STKIDX/);
-    await typeInto(user, 'textbox', 'Total amount', '1,234.50');
+    await typeInto(user, 'textbox', 'Amount', '1,234.50');
     await user.click(screen.getByRole('switch', { name: /Reinvest/ }));
     await typeInto(user, 'textbox', 'Reinvestment price per share', '25.1234');
     await user.click(screen.getByRole('button', { name: 'Record dividend' }));
@@ -281,7 +288,7 @@ describe('the investment event requests', () => {
     const start = async (user: User, action: RegExp) => {
       renderAt('/investments/corporate-action', <CorporateActionPage />);
       await choose(user, /^Security/, /STKIDX/);
-      await choose(user, /^Action/, action);
+      await chooseAction(user, action);
     };
     const apply = (user: User) => user.click(screen.getByRole('button', { name: 'Apply' }));
 
@@ -320,7 +327,7 @@ describe('the investment event requests', () => {
       renderAt('/investments/corporate-action', <CorporateActionPage />);
       await choose(user, /^Security/, /STKIDX/);
       await typeInto(user, 'spinbutton', 'New shares', '1.5');
-      await choose(user, /^Action/, /^Merger \(stock\)$/);
+      await chooseAction(user, /^Merger \(stock\)$/);
       await choose(user, /Acquirer security/, /BONDIX/);
       expect(screen.getByRole('spinbutton', { name: /Exchange ratio/ })).toHaveValue(1.5);
       await apply(user);

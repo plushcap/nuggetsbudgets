@@ -28,9 +28,10 @@ vi.mock('../../components/closeout/EnvelopeReconciliationSection', async (import
 });
 
 /**
- * Monthly Close-Out against the API: the month's figures it works out from
- * the period's items, the envelope account it reconciles against them, and the
- * banner when the data can't load. Only `fetch` is stubbed.
+ * Monthly Close-Out against the API: the period statement it works out from
+ * the period's items, its four steps, the envelope account it reconciles against the items,
+ * and the banner when the data can't load. Only `fetch` is stubbed. Amounts are in the ledger's
+ * format: one below zero in parentheses.
  */
 
 const october = budgetPeriod(2026, 10);
@@ -79,7 +80,7 @@ const routes = (overrides: Parameters<typeof mockApi>[0] = {}) => {
 
 const renderPage = () => renderWithProviders(<Theme><CloseOutPage /></Theme>, { route: '/close-out?period=2026-10' });
 
-/** A status line: its label and figure, which share one row. */
+/** A statement line or a figure: its label and what stands with it. */
 const line = (label: string) => labelledLine(screen.getByText(label));
 
 let api: ReturnType<typeof mockApi>;
@@ -91,18 +92,72 @@ describe('CloseOutPage', () => {
     api = mockApi(routes());
     renderPage();
 
-    expect(await screen.findByText('Actual Income:')).toBeInTheDocument();
-    expect(line('Actual Income:')).toBe('Actual Income:$5,000.00');
-    expect(line('Spent (Monthly Expenses):')).toBe('Spent (Monthly Expenses):-$1,890.00');
-    expect(line('Planned (Envelopes):')).toBe('Planned (Envelopes):-$700.00');
-    expect(line('Saved (Goals):')).toBe('Saved (Goals):-$400.00');
+    expect(await screen.findByText('Actual income')).toBeInTheDocument();
+    expect(line('Actual income')).toBe('Actual income$5,000.00');
+    expect(line('Less: spent, monthly expenses')).toBe('Less: spent, monthly expenses($1,890.00)');
+    expect(line('Less: planned envelopes')).toBe('Less: planned envelopes($700.00)');
+    expect(line('Less: saved to goals')).toBe('Less: saved to goals($400.00)');
     // 5,000 − 1,890 − 700 − 400
-    expect(line('Actual Remaining:')).toBe('Actual Remaining:$2,010.00');
+    expect(line('Actual remaining')).toBe('Actual remaining$2,010.00');
     // Only the unpaid fixed bill counts: not the overpaid one, nor a flexible item with money left.
-    expect(line('Unpaid Bills (Remaining Fixed):')).toBe('Unpaid Bills (Remaining Fixed):-$120.00');
-    expect(line('Estimated Remaining:')).toBe('Estimated Remaining:$1,890.00');
+    expect(line('Less: unpaid fixed bills')).toBe('Less: unpaid fixed bills($120.00)');
+    expect(line('Estimated remaining')).toBe('Estimated remaining$1,890.00');
     expect(api.requests.map((r) => r.path)).toContain(`/accounts/zero-balance/${october.uuid}`);
     expect(api.unhandled).toEqual([]);
+  });
+
+  /** The four steps, each as its number (none once done), its name, its status and its note. */
+  const steps = () =>
+    within(screen.getByRole('list', { name: 'Close-out steps' })).getAllByRole('listitem').map((item) => item.textContent);
+
+  it('heads the page with its period, which the header\'s stepper changes: it has no picker of its own', async () => {
+    api = mockApi(routes());
+    renderPage();
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Monthly close-out' })).toBeInTheDocument();
+    expect(await screen.findByText('Planning · October 2026')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Budget period' })).toBeNull();
+  });
+
+  it('shows where the close-out stands as four steps', async () => {
+    api = mockApi(routes());
+    renderPage();
+
+    await screen.findByText('Actual income');
+    // Two monthly expenses are overspent, no account must net to zero, and the envelope account
+    // is $50.00 short: the first unfinished step is the one in hand.
+    expect(steps()).toEqual([
+      '1Review statement (In progress)2 items overspent',
+      'Balance accounts (Done)No zero-balance accounts',
+      '3Reconcile envelopes (To do)$50.00 variance',
+      '4Close period (To do)2 steps to finish first',
+    ]);
+  });
+
+  it('says nothing is left to reconcile once every step is done', async () => {
+    api = mockApi(routes({
+      // Nothing overspent, and the envelope account holds the envelopes' $250.00.
+      'GET /budgets/periods/:uuid/items': { success: true, data: items.filter((item) => ![4, 8].includes(item.id)) },
+      'GET /budgets/periods/:uuid/envelope-balance': { success: true, data: { accounts: [{ uuid: envelopeAccount.uuid, balance: 250 }] } },
+    }));
+    renderPage();
+
+    await screen.findByText('Actual income');
+    expect(steps()).toEqual([
+      'Review statement (Done)Nothing overspent',
+      'Balance accounts (Done)No zero-balance accounts',
+      'Reconcile envelopes (Done)Balanced',
+      'Close period (Done)Nothing left to reconcile',
+    ]);
+  });
+
+  it('says there is no period to close out in a ledger without one', async () => {
+    api = mockApi(routes({ 'GET /budgets/periods': [] }));
+    renderWithProviders(<Theme><CloseOutPage /></Theme>, { route: '/close-out' });
+
+    expect(await screen.findByText('No budget period to close out')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open budget' })).toHaveAttribute('href', '/budgets');
+    expect(screen.getByRole('heading', { level: 1, name: 'Monthly close-out' })).toBeInTheDocument();
   });
 
   // Close-Out works the month out with the Budget page's own formula. Its copy took every
@@ -121,13 +176,13 @@ describe('CloseOutPage', () => {
     }));
     renderPage();
 
-    expect(await screen.findByText('Actual Income:')).toBeInTheDocument();
-    expect(line('Planned (Envelopes):')).toBe('Planned (Envelopes):-$700.00');
+    expect(await screen.findByText('Actual income')).toBeInTheDocument();
+    expect(line('Less: planned envelopes')).toBe('Less: planned envelopes($700.00)');
     // The goal's $250 comes off once, as a saving.
-    expect(line('Saved (Goals):')).toBe('Saved (Goals):-$650.00');
+    expect(line('Less: saved to goals')).toBe('Less: saved to goals($650.00)');
     // 5,000 − 1,890 − 700 − 650
-    expect(line('Actual Remaining:')).toBe('Actual Remaining:$1,760.00');
-    expect(line('Estimated Remaining:')).toBe('Estimated Remaining:$1,640.00');
+    expect(line('Actual remaining')).toBe('Actual remaining$1,760.00');
+    expect(line('Estimated remaining')).toBe('Estimated remaining$1,640.00');
   });
 
   it('lists the overspent monthly expenses, and no envelope as overspent', async () => {
@@ -136,10 +191,10 @@ describe('CloseOutPage', () => {
     renderPage();
 
     // Only the monthly card has items to open; it names its count.
-    const open = await screen.findByRole('button', { name: /View items/, description: 'Overspent Monthly Expenses 2' });
-    expect(screen.getAllByRole('button', { name: /View items/ })).toHaveLength(1);
+    const open = await screen.findByRole('button', { name: /Review items/, description: 'Overspent monthly expenses 2' });
+    expect(screen.getAllByRole('button', { name: /Review items/ })).toHaveLength(1);
     expect(screen.getByText('All on track')).toBeInTheDocument();
-    expect(screen.getByText('-$70.00')).toBeInTheDocument();
+    expect(screen.getByText('($70.00)')).toBeInTheDocument();
 
     await user.click(open);
     const dialog = await screen.findByRole('dialog');
@@ -182,9 +237,9 @@ describe('CloseOutPage', () => {
       renderPage();
 
       expect(await screen.findByText('Record unbudgeted income (e.g. interest), or withdraw the excess from Reserve savings')).toBeInTheDocument();
-      expect(line('Actual Envelope Balance')).toBe(`Actual Envelope Balance$1,880.91Reserve savings, through ${october.name}`);
-      expect(line('Expected Budget Balance')).toBe('Expected Budget Balance$850.603 envelope items');
-      expect(line('Variance')).toBe('Variance$1,030.31');
+      expect(line('Actual')).toBe(`Actual$1,880.91Reserve savings, through ${october.name}`);
+      expect(line('Expected')).toBe('Expected$850.603 envelope items');
+      expect(line('Variance')).toBe('Variance+$1,030.31More than expected');
       // What the page worked out, exactly: in floats it was 850.5999999999999 and
       // 1030.3100000000002, which the section's rounding hid in what it shows and sends.
       expect(reconciliations[reconciliations.length - 1]).toMatchObject({
@@ -193,13 +248,16 @@ describe('CloseOutPage', () => {
         variance: { amount: 1030.31, status: 'overfunded' },
       });
 
-      await user.click(screen.getByRole('button', { name: 'Submit Transfer' }));
-      const dialog = await screen.findByRole('dialog', { name: /Transfer Money/ });
+      // The other way to settle a surplus: record it as income, on the envelope account's own page.
+      expect(screen.getByRole('link', { name: 'Record income' })).toHaveAttribute('href', `/accounts/${longTerm.uuid}/add-transaction`);
+
+      await user.click(screen.getByRole('button', { name: 'Withdraw excess' }));
+      const dialog = await screen.findByRole('dialog', { name: /Transfer money/i });
       expect(within(dialog).getByRole('textbox', { name: /Amount/ })).toHaveValue('1,030.31');
       // Overfunded: the excess goes out of the envelope account, to its transfer account.
-      expect(within(dialog).getByRole('combobox', { name: /From Account/ })).toHaveTextContent('Reserve savings');
-      expect(within(dialog).getByRole('combobox', { name: /To Account/ })).toHaveTextContent('Family checking');
-      await user.click(within(dialog).getByRole('button', { name: 'Create Transfer' }));
+      expect(within(dialog).getByRole('combobox', { name: /^From/ })).toHaveTextContent('Reserve savings');
+      expect(within(dialog).getByRole('combobox', { name: /^To/ })).toHaveTextContent('Family checking');
+      await user.click(within(dialog).getByRole('button', { name: 'Transfer' }));
       const confirm = await screen.findByRole('alertdialog');
       expect(confirm).toHaveTextContent('Transfer $1,030.31 from Reserve savings to Family checking?');
       await user.click(within(confirm).getByRole('button', { name: 'Transfer' }));
@@ -228,8 +286,9 @@ describe('CloseOutPage', () => {
       renderPage();
 
       expect(await screen.findByText('Record unbudgeted income (e.g. interest), or withdraw the excess from Reserve savings')).toBeInTheDocument();
-      expect(screen.queryByText('Perfectly balanced!')).toBeNull();
-      expect(screen.getByRole('button', { name: 'Submit Transfer' })).toBeInTheDocument();
+      expect(screen.queryByText('Reserve savings holds exactly what the envelopes expect.')).toBeNull();
+      expect(line('Variance')).toBe('Variance+$0.01More than expected');
+      expect(screen.getByRole('button', { name: 'Withdraw excess' })).toBeInTheDocument();
     });
 
     it("adds the month's figures to the cent, so a remaining of nothing is $0.00, not -$0.00", async () => {
@@ -243,9 +302,9 @@ describe('CloseOutPage', () => {
       }));
       renderPage();
 
-      expect(await screen.findByText('Actual Remaining:')).toBeInTheDocument();
-      expect(line('Actual Remaining:')).toBe('Actual Remaining:$0.00');
-      expect(line('Estimated Remaining:')).toBe('Estimated Remaining:$0.00');
+      expect(await screen.findByText('Actual remaining')).toBeInTheDocument();
+      expect(line('Actual remaining')).toBe('Actual remaining$0.00');
+      expect(line('Estimated remaining')).toBe('Estimated remaining$0.00');
     });
 
     it('counts an item a cent over as overspent', async () => {
@@ -256,12 +315,12 @@ describe('CloseOutPage', () => {
       }));
       renderPage();
 
-      expect(await screen.findByRole('button', { name: /View items/, description: 'Overspent Monthly Expenses 1' })).toBeInTheDocument();
-      expect(screen.getByText('-$0.01')).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: /Review items/, description: 'Overspent monthly expenses 1' })).toBeInTheDocument();
+      expect(screen.getByText('($0.01)')).toBeInTheDocument();
     });
   });
 
-  describe("a zero-balance account's Submit Transfer", () => {
+  describe("a zero-balance account's Post transfer", () => {
     const checking = account({ id: 41, name: 'Family checking', calculated_balance: '5000.00' });
     const card = account({
       id: 42, name: 'Travel card', type: 'Liability', account_type: 'credit_card', account_group: 'credit cards',
@@ -269,7 +328,7 @@ describe('CloseOutPage', () => {
     });
     const clearing = account({ id: 43, name: 'Payroll clearing', calculated_balance: '900.00' });
 
-    /** The account's card, as GET /accounts/zero-balance/:uuid works it out (AccountQueries.zeroBalanceAudit). */
+    /** The account's row, as GET /accounts/zero-balance/:uuid works it out (AccountQueries.zeroBalanceAudit). */
     const audited = (row: typeof card, periodBalance: number): ZeroBalanceAccount => ({
       uuid: row.uuid as string,
       name: row.name,
@@ -294,22 +353,30 @@ describe('CloseOutPage', () => {
       }));
       const user = userEvent.setup();
       renderPage();
-      await user.click(await screen.findByRole('button', { name: 'Submit Transfer' }));
-      const dialog = await screen.findByRole('dialog', { name: /Transfer Money/ });
+      if (periodBalance === 0) {
+        // A balanced account keeps the transfer in its menu.
+        await user.click(await screen.findByRole('button', { name: `More for ${row.name}` }));
+        await user.click(await screen.findByRole('menuitem', { name: 'Post transfer' }));
+      } else {
+        await user.click(await screen.findByRole('button', { name: 'Post transfer' }));
+      }
+      const dialog = await screen.findByRole('dialog', { name: /Transfer money/i });
       const field = (name: RegExp) => within(dialog).getByRole('combobox', { name });
-      return { user, dialog, field, amount: within(dialog).getByRole('textbox', { name: /Amount/ }) };
+      // The kind is a switch (Transfer / Payment): the chosen one is the checked radio.
+      const kind = (name: string) => within(dialog).getByRole('radio', { name });
+      return { user, dialog, field, kind, amount: within(dialog).getByRole('textbox', { name: /Amount/ }) };
     };
 
     it("pays a card what the period charged to it, not the card's whole balance", async () => {
-      const { user, dialog, field, amount } = await openTransfer(card, -120);
+      const { user, dialog, field, kind, amount } = await openTransfer(card, -120);
       expect(screen.getByText('Needs credit of $120.00')).toBeInTheDocument();
 
       expect(amount).toHaveValue('120.00');
-      expect(field(/From Account/)).toHaveTextContent('Family checking');
-      expect(field(/To Account/)).toHaveTextContent('Travel card');
-      expect(field(/Type/)).toHaveTextContent('Payment');
+      expect(field(/^From/)).toHaveTextContent('Family checking');
+      expect(field(/^To/)).toHaveTextContent('Travel card');
+      expect(kind('Payment')).toBeChecked();
 
-      await user.click(within(dialog).getByRole('button', { name: 'Create Transfer' }));
+      await user.click(within(dialog).getByRole('button', { name: 'Transfer' }));
       await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Transfer' }));
       await waitFor(() => expect(api.calls('POST /transfer')).toHaveLength(1));
       expect(api.calls('POST /transfer')[0].body).toMatchObject({
@@ -318,23 +385,23 @@ describe('CloseOutPage', () => {
     });
 
     it("sweeps out what the period left in an asset account, not the account's balance", async () => {
-      const { field, amount } = await openTransfer(clearing, 250.4);
+      const { field, kind, amount } = await openTransfer(clearing, 250.4);
       expect(screen.getByText('Needs debit of $250.40')).toBeInTheDocument();
 
       expect(amount).toHaveValue('250.40');
-      expect(field(/From Account/)).toHaveTextContent('Payroll clearing');
-      expect(field(/To Account/)).toHaveTextContent('Select destination account...');
-      expect(field(/Type/)).toHaveTextContent('Transfer');
+      expect(field(/^From/)).toHaveTextContent('Payroll clearing');
+      expect(field(/^To/)).toHaveTextContent('Choose an account');
+      expect(kind('Transfer')).toBeChecked();
     });
 
     it('tops up an asset account the period left short, into it', async () => {
-      const { field, amount } = await openTransfer(clearing, -75.25);
+      const { field, kind, amount } = await openTransfer(clearing, -75.25);
       expect(screen.getByText('Needs credit of $75.25')).toBeInTheDocument();
 
       expect(amount).toHaveValue('75.25');
-      expect(field(/To Account/)).toHaveTextContent('Payroll clearing');
-      expect(field(/From Account/)).toHaveTextContent('Select source account...');
-      expect(field(/Type/)).toHaveTextContent('Transfer');
+      expect(field(/^To/)).toHaveTextContent('Payroll clearing');
+      expect(field(/^From/)).toHaveTextContent('Choose an account');
+      expect(kind('Transfer')).toBeChecked();
     });
 
     it('pre-fills no amount for a balanced period, and still opens the transfer', async () => {
@@ -342,8 +409,8 @@ describe('CloseOutPage', () => {
       expect(screen.getByText('Balanced')).toBeInTheDocument();
 
       expect(amount).toHaveValue('');
-      expect(field(/From Account/)).toHaveTextContent('Family checking');
-      expect(field(/To Account/)).toHaveTextContent('Travel card');
+      expect(field(/^From/)).toHaveTextContent('Family checking');
+      expect(field(/^To/)).toHaveTextContent('Travel card');
     });
   });
 
@@ -356,8 +423,9 @@ describe('CloseOutPage', () => {
     }));
     renderPage();
 
-    expect(await screen.findByText('Perfectly balanced!')).toBeInTheDocument();
-    expect(line('Actual Envelope Balance')).toBe(`Actual Envelope Balance$250.00Envelope savings, through ${october.name}`);
+    expect(await screen.findByText('Envelope savings holds exactly what the envelopes expect.')).toBeInTheDocument();
+    expect(line('Actual')).toBe(`Actual$250.00Envelope savings, through ${october.name}`);
+    expect(line('Variance')).toBe('Variance$0.00Balanced');
     expect(api.calls('GET /budgets/periods/:uuid/envelope-balance').map((call) => call.params.uuid)).toContain(october.uuid);
   });
 
@@ -378,7 +446,7 @@ describe('CloseOutPage', () => {
     expect(await screen.findByText('Envelope account balance unavailable; envelope reconciliation skipped')).toBeInTheDocument();
     // The banner needs only the accounts; wait for everything the reconciliation reads
     // (the status lines show once the items and the zero-balance answer are in).
-    await screen.findByText('Actual Income:');
+    await screen.findByText('Actual income');
     expect(api.calls('GET /accounts/zero-balance/:uuid')).toHaveLength(1);
     // Never compared against $0.
     expect(screen.queryByText(/^Deposit .* into Envelope savings$/)).toBeNull();
@@ -395,6 +463,28 @@ describe('CloseOutPage', () => {
     expect(await screen.findByText('Failed to load close-out data')).toBeInTheDocument();
     expect(await screen.findByText('Envelope reconciliation unavailable')).toBeInTheDocument();
     expect(screen.queryByText('No envelope account configured')).toBeNull();
+    // The audit that failed isn't "no accounts set up", and no step claims to be done.
+    expect(screen.getByText('Zero-balance accounts unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('No zero-balance accounts')).toBeNull();
+    expect(steps().every((step) => step?.endsWith("(To do)Didn't load"))).toBe(true);
+  });
+
+  // The transfer statement is worked out from the period's items. With none loaded it read the
+  // $920.00 transferred as $920.00 over-transferred, with advice to reduce the next transfer.
+  it("shows no transfer statement when the period's items didn't load", async () => {
+    api = mockApi(routes({
+      'GET /budgets/periods/:uuid/items': apiError(500, 'Internal error', 'INTERNAL'),
+      'GET /budgets/periods/:uuid/envelope-transfers': {
+        success: true,
+        data: { envelope_account: { id: envelopeAccount.id, uuid: envelopeAccount.uuid, name: envelopeAccount.name }, net_transfer_amount: '920.00', transfer_count: 1, transfers: [] },
+      },
+    }));
+    renderPage();
+
+    expect(await screen.findByText('Failed to load close-out data')).toBeInTheDocument();
+    expect(await screen.findByText('Failed to load envelope transfer data')).toBeInTheDocument();
+    expect(screen.queryByText('Over-transferred')).toBeNull();
+    expect(screen.queryByText('Transferred this period')).toBeNull();
   });
 
   it('says there is nothing to reconcile in a period without budget items', async () => {
@@ -442,14 +532,14 @@ describe('CloseOutPage', () => {
     await waitFor(() => expect(api.calls('GET /budgets/periods/:uuid/items')).toHaveLength(1));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(screen.queryByText('No envelope account configured')).toBeNull();
-    expect(screen.queryByText('Actual Income:')).toBeNull();
+    expect(screen.queryByText('Actual income')).toBeNull();
 
     release();
     expect(await screen.findByText('Deposit $50.00 into Envelope savings')).toBeInTheDocument();
   });
 
   // Each was a literal "-" before the amount: nothing showed as -$0.00, and an amount
-  // below zero as --$5.00.
+  // below zero as --$5.00. Now nothing is $0.00, never ($0.00).
   it('shows a figure taken off the remaining as the signed amount it adds', async () => {
     api = mockApi(routes({
       'GET /budgets/periods/:uuid/items': { success: true, data: [
@@ -460,11 +550,11 @@ describe('CloseOutPage', () => {
     }));
     renderPage();
 
-    expect(await screen.findByText('Actual Income:')).toBeInTheDocument();
-    expect(line('Planned (Envelopes):')).toBe('Planned (Envelopes):$0.00');
-    expect(line('Saved (Goals):')).toBe('Saved (Goals):$5.00');
-    expect(line('Unpaid Bills (Remaining Fixed):')).toBe('Unpaid Bills (Remaining Fixed):$0.00');
+    expect(await screen.findByText('Actual income')).toBeInTheDocument();
+    expect(line('Less: planned envelopes')).toBe('Less: planned envelopes$0.00');
+    expect(line('Less: saved to goals')).toBe('Less: saved to goals$5.00');
+    expect(line('Less: unpaid fixed bills')).toBe('Less: unpaid fixed bills$0.00');
     // 100 − 0 − (−5)
-    expect(line('Actual Remaining:')).toBe('Actual Remaining:$105.00');
+    expect(line('Actual remaining')).toBe('Actual remaining$105.00');
   });
 });

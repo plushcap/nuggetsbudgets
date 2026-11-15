@@ -1,34 +1,43 @@
 import React, { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { formatMoney, assetType } from '@nuggets/shared';
+import { ACCOUNT_TYPE_LABELS, assetType, vocabularyLabel } from '@nuggets/shared';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, AlertCircle } from 'lucide-react';
+import { MoreHorizontal } from 'lucide-react';
 import type { Account, BudgetPeriod, ZeroBalanceAccount } from '../../services/api';
-import { getIconByName } from '../../utils/iconCatalog';
 import { todayLocal } from '../../utils/dateUtils';
 import { centsOf, centsToAmount } from '../../utils/currency';
-import { Box, Card, Flex, Text, Button } from '@radix-ui/themes';
+import { Button, DropdownMenu, Flex, IconButton, Text } from '@radix-ui/themes';
 import TransferModal from '../transfer/TransferModal';
 import type { TransferFormData } from '../transfer/TransferForm';
 import MoveBalanceToNextPeriodModal from './MoveBalanceToNextPeriodModal';
 import { budgetKeys } from '../../hooks/queries/keys';
+import MonogramTile from '../MonogramTile';
+import { Money, ledgerMoney } from '../LedgerMoneyFormat';
+import { periodMonth } from './periodMonth';
+import { CARD_PAD_X, cx } from '../templateStyles';
+import { TONE_TEXT } from '../displayTones';
 
 interface ZeroBalanceAccountCardProps {
   account: ZeroBalanceAccount;
   periodId: string;
-  /** Full account rows, to resolve this card's id/type/default-pay-from for the transfer. */
+  /** Full account rows, to resolve this account's id/type/default-pay-from for the transfer. */
   fullAccounts: Account[];
   budgetPeriods: BudgetPeriod[];
 }
 
+/**
+ * One zero-balance account of the period, a row of the Close-Out list: its monogram and name,
+ * what the period left in it and what would bring that to zero, and its actions. An account
+ * the period left unbalanced shows them as buttons (its transactions, move the balance to the
+ * next period, post a transfer); a balanced one shows its transactions and keeps the other two
+ * in a menu, since both still work there.
+ */
 const ZeroBalanceAccountCard: React.FC<ZeroBalanceAccountCardProps> = ({
   account,
   periodId,
   fullAccounts,
   budgetPeriods,
 }) => {
-  const iconOption = getIconByName(account.icon);
-  const IconComponent = iconOption?.component;
   const [transferOpen, setTransferOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
   const queryClient = useQueryClient();
@@ -53,7 +62,7 @@ const ZeroBalanceAccountCard: React.FC<ZeroBalanceAccountCardProps> = ({
       return 'Balanced';
     }
 
-    const amount = formatMoney(account.adjustment_needed);
+    const amount = ledgerMoney(account.adjustment_needed);
     if (account.adjustment_direction === 'credit') {
       return `Needs credit of ${amount}`;
     } else if (account.adjustment_direction === 'debit') {
@@ -62,7 +71,7 @@ const ZeroBalanceAccountCard: React.FC<ZeroBalanceAccountCardProps> = ({
     return 'Balanced';
   };
 
-  // Prefill the transfer with what the card says the period needs, not the account's
+  // Prefill the transfer with what the row says the period needs, not the account's
   // whole balance. adjustment_direction is the zero-balance audit's (AccountQueries'
   // zeroBalanceAudit), from the sum of the period's own transactions on this account,
   // pre-signed: 'credit' when it is below zero, so money comes in (a liability's charges are
@@ -104,112 +113,102 @@ const ZeroBalanceAccountCard: React.FC<ZeroBalanceAccountCardProps> = ({
     };
   };
 
-  // The card's figures in whole cents, so their sign and zero aren't a float's.
+  // Whose account it is, where the ledger says: the tile takes the institution's letters and the
+  // name reads "Institution · Account", as the accounts are told apart on a statement. The audit's
+  // own row has no institution; an account with none (or whose full row isn't known) goes by its name.
+  const institution = full?.institution_name || null;
+
+  // The row's figure in whole cents, so its sign and zero aren't a float's.
   const periodCents = centsOf(account.period_balance);
-  const currentCents = centsOf(account.current_balance);
+  // The next period by its month ("December"), as the button names it.
+  const moveLabel = nextPeriod ? `Move to ${periodMonth(nextPeriod)}` : 'Move to next period';
+  // What the period left: nothing is green, a shortfall red, a surplus the text's own ink.
+  const balanceTone = account.is_balanced ? TONE_TEXT.green : periodCents < 0 ? TONE_TEXT.red : TONE_TEXT.ink;
 
   return (
-    <Card size="2">
-      {/* Account Header */}
-      <Flex align="start" justify="between" mb="3">
-        <Flex align="center" gap="3">
-          <Box flexShrink="0">
-            {IconComponent && (
-              <IconComponent
-                size={32} className="text-[var(--gray-11)]"
-                strokeWidth={1.5}
-              />
-            )}
-          </Box>
-          <Box>
-            <Text size="2" weight="bold" className="text-[var(--gray-12)]">
-              {account.name}
-            </Text>
-            <Flex align="baseline" gap="2">
-              <Text size="1" className="text-[var(--gray-11)] capitalize">
-                {account.account_type.replace(/_/g, ' ')}
-              </Text>
-              <span className="text-xs text-[var(--gray-11)]">•</span>
-              {/* Money through formatMoney, as everywhere (it was toLocaleString, no $). */}
-              <span className={`${currentCents < 0 ? 'text-[var(--red-11)]' : 'text-[var(--green-12)]'} font-semibold text-xs`}>
-                {formatMoney(centsToAmount(currentCents), { negative: 'parentheses' })}
-              </span>
-            </Flex>
-          </Box>
+    <Flex
+      asChild
+      align="center"
+      gap="14px"
+      wrap="wrap"
+      px={CARD_PAD_X}
+      py="14px"
+      className="border-b border-[var(--hairline-soft)] last:border-b-0"
+    >
+      <li>
+        <MonogramTile name={institution ?? account.name} />
+        <Flex direction="column" flexGrow="1" flexShrink="1" flexBasis="180px" minWidth="0">
+          <Text size="2" weight="medium" className="[overflow-wrap:anywhere]">
+            {institution ? `${institution} · ${account.name}` : account.name}
+          </Text>
+          <Text color="gray" className="note-text">
+            {vocabularyLabel(ACCOUNT_TYPE_LABELS, account.account_type)}
+            {' · current balance '}
+            <Money amount={account.current_balance} />
+          </Text>
         </Flex>
 
-        {/* Status Indicator */}
-        <Box flexShrink="0">
-          {account.is_balanced ? (
-            <CheckCircle2 size={24} className="text-[var(--green-12)]" />
-          ) : (
-            <AlertCircle size={24} className="text-[var(--red-11)]" />
-          )}
-        </Box>
-      </Flex>
+        <Flex direction="column" align="end" flexShrink="0" ml="auto">
+          <Text size="2" weight="bold" className={balanceTone}>
+            <Money amount={centsToAmount(periodCents)} />
+          </Text>
+          <Text className={cx('note-text', account.is_balanced ? TONE_TEXT.green : TONE_TEXT.red)}>{getAdjustmentText()}</Text>
+        </Flex>
 
-      {/* Period Balance */}
-      <Box mb="3">
-        <Text as="div" size="1" mb="1" className="text-[var(--gray-11)]">Period Balance</Text>
-        <Text size="7" weight="bold" className={`${
-          periodCents === 0
-            ? 'text-[var(--accent-11)]'
-            : periodCents > 0
-            ? 'text-[var(--green-12)]'
-            : 'text-[var(--red-11)]'
-        }`}>
-          {formatMoney(centsToAmount(periodCents), { negative: 'parentheses' })}
-        </Text>
-      </Box>
-
-      {/* Adjustment Needed */}
-      <Box mb="4">
-        <Text size="2" weight="medium" className={
-          account.is_balanced
-            ? 'text-[var(--green-12)]'
-            : 'text-[var(--red-11)]'
-        }>
-          {getAdjustmentText()}
-        </Text>
-      </Box>
-
-      {/* Actions */}
-      <Flex direction="column" gap="2">
-        {/* One control, a link styled as a button: a Link around a Button nested two. */}
-        <Button asChild variant="soft" >
-          <Link to={`/accounts/${account.uuid}`}>View Transactions</Link>
-        </Button>
-        {full && (
-          <Button onClick={() => setTransferOpen(true)}>
-            Submit Transfer
+        {/* The actions wrap among themselves where the row is too narrow for them (a phone). */}
+        <Flex align="center" gap="2" wrap="wrap" minWidth="0">
+          {/* One control, a link styled as a button: a Link around a Button nested two. */}
+          <Button asChild size="2" variant="soft" color="gray">
+            <Link to={`/accounts/${account.uuid}`}>Transactions</Link>
           </Button>
-        )}
-        <Button variant="soft" onClick={() => setMoveOpen(true)}>
-          Move balance to next period
-        </Button>
-      </Flex>
+          {account.is_balanced ? (
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger>
+                <IconButton size="2" variant="soft" color="gray" aria-label={`More for ${account.name}`}>
+                  <MoreHorizontal size={16} aria-hidden="true" />
+                </IconButton>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content align="end">
+                {full && <DropdownMenu.Item onSelect={() => setTransferOpen(true)}>Post transfer</DropdownMenu.Item>}
+                <DropdownMenu.Item onSelect={() => setMoveOpen(true)}>{moveLabel}</DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
+          ) : (
+            <>
+              <Button size="2" variant="soft" color="gray" onClick={() => setMoveOpen(true)}>
+                {moveLabel}
+              </Button>
+              {full && (
+                <Button size="2" onClick={() => setTransferOpen(true)}>
+                  Post transfer
+                </Button>
+              )}
+            </>
+          )}
+        </Flex>
 
-      <TransferModal
-        open={transferOpen}
-        onClose={() => setTransferOpen(false)}
-        accounts={fullAccounts}
-        budgetPeriods={budgetPeriods}
-        initialValues={buildInitialValues()}
-        onSuccess={() => setTransferOpen(false)}
-      />
+        <TransferModal
+          open={transferOpen}
+          onClose={() => setTransferOpen(false)}
+          accounts={fullAccounts}
+          budgetPeriods={budgetPeriods}
+          initialValues={buildInitialValues()}
+          onSuccess={() => setTransferOpen(false)}
+        />
 
-      <MoveBalanceToNextPeriodModal
-        open={moveOpen}
-        onClose={() => setMoveOpen(false)}
-        accountUuid={account.uuid}
-        accountName={account.name}
-        periodBalance={account.period_balance}
-        sourcePeriodUuid={periodId}
-        sourcePeriodName={sourcePeriod?.name ?? 'this period'}
-        nextPeriodName={nextPeriod?.name ?? null}
-        onSuccess={() => queryClient.invalidateQueries({ queryKey: budgetKeys.all })}
-      />
-    </Card>
+        <MoveBalanceToNextPeriodModal
+          open={moveOpen}
+          onClose={() => setMoveOpen(false)}
+          accountUuid={account.uuid}
+          accountName={account.name}
+          periodBalance={account.period_balance}
+          sourcePeriodUuid={periodId}
+          sourcePeriodName={sourcePeriod?.name ?? 'this period'}
+          nextPeriodName={nextPeriod?.name ?? null}
+          onSuccess={() => queryClient.invalidateQueries({ queryKey: budgetKeys.all })}
+        />
+      </li>
+    </Flex>
   );
 };
 

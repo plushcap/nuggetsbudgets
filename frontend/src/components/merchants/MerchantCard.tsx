@@ -1,10 +1,13 @@
 import React from 'react';
-import { Card, Flex, IconButton, Text, Box } from '@radix-ui/themes';
-import { Edit3, ExternalLink, Merge, Settings, Trash2 } from 'lucide-react';
+import { DropdownMenu, Flex, IconButton, Link, Text } from '@radix-ui/themes';
+import { ExternalLink, MoreHorizontal } from 'lucide-react';
 import type { Merchant } from '../../services/api';
-import StretchedLink, { ABOVE_STRETCHED_LINK } from '../StretchedLink';
+import LinkCard from '../LinkCard';
+import { ABOVE_STRETCHED_LINK } from '../StretchedLink';
+import { SMALL_TEXT, cx } from '../templateStyles';
 import { websiteHref } from '../../utils/safeUrls';
 import MerchantThumbnail from './MerchantThumbnail';
+import { merchantCounts } from './merchantListView';
 
 interface MerchantCardProps {
   merchant: Merchant;
@@ -18,111 +21,66 @@ interface MerchantCardProps {
   onMerge: (merchant: Merchant) => void;
 }
 
-/** A merchant on the mobile list: its name links to its page, with its counts and actions. */
-const MerchantCard: React.FC<MerchantCardProps> = React.memo(({
-  merchant,
-  viewPath,
-  onEdit,
-  onManageRules,
-  onDelete,
-  onMerge,
-}) => {
-  const website = merchant.merchant_website ? websiteHref(merchant.merchant_website) : null;
+/** A website as a card names it: its host, without "www.". */
+const hostOf = (href: string): string => {
+  try {
+    return new URL(href).hostname.replace(/^www\./, '');
+  } catch {
+    return href;
+  }
+};
+
+/**
+ * A merchant in the list: its logo and name (the card's link, to its page), how many
+ * transactions and matching rules it has, a "No rules" badge while it has none, its website,
+ * and a menu with what else the list does to it (edit, rules, merge, delete).
+ */
+const MerchantCard: React.FC<MerchantCardProps> = React.memo(({ merchant, viewPath, onEdit, onManageRules, onDelete, onMerge }) => {
+  const website = websiteHref(merchant.merchant_website);
   return (
-    <Card className="hover:shadow-md transition-shadow">
-      {/* Header: image and name */}
-      <Flex align="center" gap="3" mb="3">
-        <MerchantThumbnail merchant={merchant} look="card" />
-        <Flex direction="column" flexGrow="1" minWidth="0">
-          <Text size="4" weight="bold" className="break-words" color="gray" highContrast asChild>
-            <StretchedLink to={viewPath}>{merchant.name}</StretchedLink>
-          </Text>
-          {merchant.merchant_accountid && (
-            <Text size="2" className="truncate" color="gray">
-              ID: {merchant.merchant_accountid}
-            </Text>
-          )}
-        </Flex>
-      </Flex>
-
-      <Flex direction="column" gap="2">
-        {merchant.merchant_website && (
-          <Flex align="center" justify="between">
-            <Text size="2" color="gray">Website:</Text>
-            {website ? (
-              <Flex asChild align="center" gap="1" maxWidth="60%" className={`hover:underline text-[var(--accent-11)] ${ABOVE_STRETCHED_LINK}`}>
-                <a href={website} target="_blank" rel="noopener noreferrer">
-                  <span className="truncate text-sm">{merchant.merchant_website}</span>
-                  <ExternalLink size={12} className="shrink-0" />
-                </a>
-              </Flex>
-            ) : (
-              <Box as="span" display="inline" maxWidth="60%" className="truncate text-sm">{merchant.merchant_website}</Box>
-            )}
-          </Flex>
-        )}
-
-        {/* Counts */}
-        <Flex align="center" gap="4" pt="2" className="border-t border-[var(--gray-4)]">
-          <Flex align="center" gap="1">
-            <Text size="1" color="gray">Transactions:</Text>
-            <Text size="1" weight="medium" color="gray" highContrast>
-              {merchant.transaction_count || 0}
-            </Text>
-          </Flex>
-          <Flex align="center" gap="1">
-            <Text size="1" color="gray">Rules:</Text>
-            <Text size="1" weight="medium" color="gray" highContrast>
-              {merchant.rule_count || 0}
-            </Text>
-          </Flex>
-        </Flex>
-
-        {/* Actions, spread out for touch */}
-        <Flex align="center" justify="between" pt="2" className={`border-t border-[var(--gray-4)] ${ABOVE_STRETCHED_LINK}`}>
-          <IconButton
-            size="3"
-            variant="ghost"
-            color="red"
-            onClick={(e) => { e.stopPropagation(); onDelete(merchant); }}
-            aria-label={`Delete merchant ${merchant.name}`}
-            title="Delete"
-          >
-            <Trash2 size={20} />
-          </IconButton>
-          <IconButton
-            size="3"
-            variant="ghost"
-            color="orange"
-            onClick={(e) => { e.stopPropagation(); onMerge(merchant); }}
-            aria-label={`Merge merchant ${merchant.name}`}
-            title="Merge"
-          >
-            <Merge size={20} />
-          </IconButton>
-          <IconButton
-            size="3"
-            variant="ghost"
+    <LinkCard
+      to={viewPath}
+      title={merchant.name}
+      media={<MerchantThumbnail merchant={merchant} />}
+      description={merchantCounts(merchant)}
+      {...((merchant.rule_count ?? 0) === 0 ? { badge: 'No rules' } : {})}
+    >
+      <Flex align="center" justify="between" gap="3" mt="auto" minWidth="0">
+        {website ? (
+          <Link
+            href={website}
+            target="_blank"
+            rel="noopener noreferrer"
             color="gray"
-            onClick={(e) => { e.stopPropagation(); onManageRules(merchant); }}
-            aria-label={`Manage rules ${merchant.name}`}
-            title="Manage Rules"
+            underline="hover"
+            className={cx(SMALL_TEXT, ABOVE_STRETCHED_LINK, 'inline-flex items-center gap-1 min-w-0')}
           >
-            <Settings size={20} />
-          </IconButton>
-          <IconButton
-            size="3"
-            variant="ghost"
-            color="blue"
-            onClick={(e) => { e.stopPropagation(); onEdit(merchant); }}
-            aria-label={`Edit merchant ${merchant.name}`}
-            title="Edit"
-          >
-            <Edit3 size={20} />
-          </IconButton>
-        </Flex>
+            <span className="truncate">{hostOf(website)}</span>
+            <ExternalLink size={12} aria-hidden="true" className="shrink-0" />
+          </Link>
+        ) : (
+          <Text color="gray" truncate className={SMALL_TEXT}>
+            {merchant.merchant_website ?? ''}
+          </Text>
+        )}
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger>
+            <IconButton variant="ghost" color="gray" aria-label={`More for ${merchant.name}`} className={cx(ABOVE_STRETCHED_LINK, 'shrink-0')}>
+              <MoreHorizontal size={16} aria-hidden="true" />
+            </IconButton>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Content align="end">
+            <DropdownMenu.Item onSelect={() => onEdit(merchant)}>Edit</DropdownMenu.Item>
+            <DropdownMenu.Item onSelect={() => onManageRules(merchant)}>Matching rules</DropdownMenu.Item>
+            <DropdownMenu.Item onSelect={() => onMerge(merchant)}>Merge into another…</DropdownMenu.Item>
+            <DropdownMenu.Separator />
+            <DropdownMenu.Item color="red" onSelect={() => onDelete(merchant)}>
+              Delete…
+            </DropdownMenu.Item>
+          </DropdownMenu.Content>
+        </DropdownMenu.Root>
       </Flex>
-    </Card>
+    </LinkCard>
   );
 });
 MerchantCard.displayName = 'MerchantCard';

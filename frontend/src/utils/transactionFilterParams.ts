@@ -3,15 +3,47 @@
  * filtering) and the page URL's.
  */
 import { REVIEW_STATUSES, TRANSACTION_TYPES } from '@nuggets/shared';
-import { TransactionFilters } from '../components/SharedTransactionFilter';
+import { TransactionFilters, type TransactionAssigneeFilter } from '../components/SharedTransactionFilter';
 import { oneOf } from './vocabularyOptions';
+
+/** The words an assignee filter takes besides a member (`user:<id>`). */
+const ASSIGNEE_WORDS = ['all', 'mine', 'mine-or-unassigned', 'unassigned', 'assigned'] as const;
+
+/** An assignee filter read from outside the app (the page's address, storage): the value when it is one, else undefined. */
+export const parseAssigneeFilter = (value: string | null | undefined): TransactionAssigneeFilter | undefined => {
+  if (!value) return undefined;
+  if (/^user:\d{1,10}$/.test(value)) return value as TransactionAssigneeFilter;
+  return oneOf(ASSIGNEE_WORDS, value);
+};
+
+/**
+ * The API's parameters for an assignee filter. `currentUserId` is who "mine" means; without
+ * one (signed out mid-request) those two filter nothing. "Unassigned" asks for "assigned to
+ * member 0 or unassigned": ids start at 1, so no transaction is member 0's, and the API has no
+ * filter for unassigned alone.
+ */
+export const assigneeFilterParams = (
+  assignee: TransactionAssigneeFilter | undefined,
+  currentUserId?: number | null,
+): Record<string, string> => {
+  if (!assignee || assignee === 'all') return {};
+  if (assignee === 'assigned') return { exclude_unassigned: 'true' };
+  if (assignee === 'unassigned') return { assigned_to_or_unassigned: '0' };
+  if (assignee === 'mine') return currentUserId ? { assigned_to: String(currentUserId) } : {};
+  if (assignee === 'mine-or-unassigned') return currentUserId ? { assigned_to_or_unassigned: String(currentUserId) } : {};
+  return { assigned_to: assignee.slice('user:'.length) };
+};
 
 /**
  * Build query parameters for API filtering
  * Use this when you want to filter transactions on the backend
  */
-export const buildTransactionFilterParams = (filters: TransactionFilters): Record<string, string> => {
-  const params: Record<string, string> = {};
+export const buildTransactionFilterParams = (filters: TransactionFilters, currentUserId?: number | null): Record<string, string> => {
+  const params: Record<string, string> = { ...assigneeFilterParams(filters.assignee, currentUserId) };
+
+  if (filters.accountId) {
+    params.account_id = filters.accountId.toString();
+  }
   
   if (filters.search) {
     params.search = filters.search;
@@ -80,6 +112,12 @@ export const parseUrlFilters = (searchParams: URLSearchParams): Partial<Transact
   
   const budgetItemId = searchParams.get('budgetItemId');
   if (budgetItemId) filters.budgetItemId = parseInt(budgetItemId);
+
+  const accountId = searchParams.get('accountId');
+  if (accountId && /^\d{1,10}$/.test(accountId)) filters.accountId = parseInt(accountId);
+
+  const assignee = parseAssigneeFilter(searchParams.get('assignee'));
+  if (assignee) filters.assignee = assignee;
   
   // An amount bound from the URL is read to the cent, as its box shows it: a hand-edited
   // `amountMin=10.005` would otherwise be put back by the box as it opens.

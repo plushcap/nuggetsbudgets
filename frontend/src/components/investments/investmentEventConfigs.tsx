@@ -1,6 +1,5 @@
 import { useMemo } from 'react';
 import type { FieldValues, Path } from 'react-hook-form';
-import { Coins, DollarSign, GitFork, Minus, Plus, Receipt } from 'lucide-react';
 import {
   buyEventSchema,
   dividendEventSchema,
@@ -66,7 +65,8 @@ import {
 import { decimalPlaces, decimalTextProblem, decimalUnits, percentToFraction, unitsText } from '../../utils/decimalText';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { isUnreadableAmount } from '../forms/optionalAmount';
-import type { AmountSpec, DateSpec, DecimalSpec, InvestmentEventConfig, Option, OptionLists, SelectSpec, SwitchSpec } from './investmentEventForm';
+import type { AmountSpec, CustomSpec, DateSpec, DecimalSpec, EventAddress, InvestmentEventConfig, Option, OptionLists, SelectSpec, SwitchSpec } from './investmentEventForm';
+import BuyTotalField from './BuyTotalField';
 import SellLotsField, { SELL_LOTS_ID, SHARE_PLACES, lotFieldId, lotTally, type SellLookups } from './SellLotsField';
 
 /**
@@ -77,6 +77,8 @@ import SellLotsField, { SELL_LOTS_ID, SHARE_PLACES, lotFieldId, lotTally, type S
 
 /** Ratios are kept to 6 decimal places. */
 const RATIO_PLACES = 6;
+/** A price per share is kept to 4. */
+const PRICE_PLACES = 4;
 
 // --- fields more than one event has ------------------------------------------
 
@@ -92,6 +94,7 @@ const accountField = <T extends FieldValues & { account_uuid: string }, C>(id: s
   id,
   name: 'account_uuid' as Path<T>,
   label: 'Account',
+  required: true,
   placeholder: 'Select an investment account',
   options: investmentAccounts,
   problem: (v) => (v.account_uuid ? null : 'Choose an investment account.'),
@@ -102,12 +105,13 @@ const securityField = <T extends FieldValues & { security_uuid: string }, C>(id:
   id,
   name: 'security_uuid' as Path<T>,
   label: 'Security',
+  required: true,
   placeholder: 'Select a security',
   options: securityOptions,
   problem: (v) => (v.security_uuid ? null : 'Choose a security.'),
 });
 
-const dateField = <T extends FieldValues, C>(id: string, name: Path<T>, label = 'Date'): DateSpec<T, C> => ({ kind: 'date', id, name, label });
+const dateField = <T extends FieldValues, C>(id: string, name: Path<T>, label = 'Date'): DateSpec<T, C> => ({ kind: 'date', id, name, label, required: true });
 
 /** A share count: a plain decimal, above zero (a number field takes 1e2, which the API refuses). */
 const sharesField = <T extends FieldValues & { shares: string }, C>(id: string): DecimalSpec<T, C> => ({
@@ -115,6 +119,7 @@ const sharesField = <T extends FieldValues & { shares: string }, C>(id: string):
   id,
   name: 'shares' as Path<T>,
   label: 'Shares',
+  required: true,
   step: '0.000001',
   placeholder: '100',
   problem: (v) => decimalTextProblem(v.shares, SHARE_PLACES),
@@ -126,6 +131,7 @@ const tradePriceField = <T extends FieldValues & { price_per_share: number | nul
   id,
   name: 'price_per_share' as Path<T>,
   label: 'Price per share',
+  required: true,
   decimals: 4,
   problem: (v) => (v.price_per_share != null ? null : 'Enter the price per share.'),
 });
@@ -135,13 +141,27 @@ const feesField = <T extends FieldValues & { fees: number }, C>(id: string): Amo
   kind: 'amount',
   id,
   name: 'fees' as Path<T>,
-  label: 'Commission / fees (optional)',
+  label: 'Commission / fees',
   decimals: 2,
   optional: true,
   problem: (v) => (isUnreadableAmount(v.fees) ? 'Not an amount: enter the fees like 4.95, or leave them empty.' : null),
 });
 
 const noLookups = (): undefined => undefined;
+
+/**
+ * ?security=<uuid>&account=<uuid> choose the security and the account a buy, sale or dividend
+ * starts with (a position's own Buy, Sell and Dividend links carry them). Without them, nothing
+ * is chosen, as before.
+ */
+const chosenInAddress = (params: URLSearchParams): { account_uuid?: string; security_uuid?: string } => {
+  const account = params.get('account');
+  const security = params.get('security');
+  return { ...(account ? { account_uuid: account } : {}), ...(security ? { security_uuid: security } : {}) };
+};
+
+/** The same two back in the address as they change, so the next event type's form starts with them. */
+const accountAndSecurity = (v: { account_uuid: string; security_uuid: string }): EventAddress => ({ account: v.account_uuid, security: v.security_uuid });
 
 /**
  * Backfilling behind a split: the shares and price as a broker's history gives
@@ -156,6 +176,38 @@ const adjustedForSplitsField = <T extends FieldValues & { adjusted_for_splits: b
 
 // --- buy -----------------------------------------------------------------------
 
+/**
+ * What a buy costs, in whole cents, as the API works it out (HoldingsService.recordBuy,
+ * buildBuyLotBasis): the shares at the price, rounded once to the cent, half up, plus the
+ * fees. Exact, in whole units (a float's 0.1 × 3 isn't 0.3). Null until the shares and the
+ * price are numbers the form would send, and while the fees are text it can't read.
+ */
+export function buyTotalCents(v: Pick<BuyEventFormData, 'shares' | 'price_per_share' | 'fees'>): bigint | null {
+  if (decimalTextProblem(v.shares, SHARE_PLACES) !== null) return null;
+  if (v.price_per_share == null || !Number.isFinite(v.price_per_share) || v.price_per_share < 0 || !Number.isFinite(v.fees) || v.fees < 0) return null;
+  const shares = decimalUnits(v.shares, SHARE_PLACES);
+  const price = decimalUnits(v.price_per_share.toFixed(PRICE_PLACES), PRICE_PLACES);
+  const fees = decimalUnits(v.fees.toFixed(2), 2);
+  if (shares === null || price === null || fees === null) return null;
+  // Millionths of a share times ten-thousandths of a dollar: 10^8 of them make a cent.
+  const perCent = 10n ** BigInt(SHARE_PLACES + PRICE_PLACES - 2);
+  return (shares * price + perCent / 2n) / perCent + fees;
+}
+
+/** The total as the amount text Money reads ('1868.76'), or null. */
+export const buyTotalAmount = (v: Pick<BuyEventFormData, 'shares' | 'price_per_share' | 'fees'>): string | null => {
+  const cents = buyTotalCents(v);
+  return cents === null ? null : unitsText(cents, 2);
+};
+
+/** The buy's total, worked out as its figures are typed: shown, never sent (the API works out its own). */
+const buyTotalField: CustomSpec<BuyEventFormData, undefined> = {
+  kind: 'custom',
+  id: 'buy-total',
+  cell: true,
+  render: ({ values }) => <BuyTotalField amount={buyTotalAmount(values)} />,
+};
+
 function useSendBuy() {
   const { mutateAsync } = useRecordBuyMutation();
   return (body: Parameters<typeof mutateAsync>[0]) => mutateAsync(body);
@@ -165,18 +217,22 @@ function useSendBuy() {
 export const buyEventConfig: InvestmentEventConfig<BuyEventFormData, undefined, BuyEventInput> = {
   id: 'buy',
   title: 'Record buy',
-  icon: <Plus />,
+  subtitle: 'Shares you bought.',
   backPath: '/investments',
   submitLabel: 'Record buy',
   successMessage: 'Buy recorded',
   failureMessage: 'Failed to record buy',
-  defaults: createDefaultBuyEventForm,
+  defaults: (params) => ({ ...createDefaultBuyEventForm(), ...chosenInAddress(params) }),
+  address: accountAndSecurity,
   accounts: true,
-  rows: [
+  fields: [
     accountField('buy-account'),
     securityField('buy-security'),
-    [dateField('buy-date', 'event_date'), sharesField('buy-shares')],
-    [tradePriceField('buy-price'), feesField('buy-fees')],
+    dateField('buy-date', 'event_date'),
+    sharesField('buy-shares'),
+    tradePriceField('buy-price'),
+    feesField('buy-fees'),
+    buyTotalField,
     adjustedForSplitsField('buy-adjusted'),
   ],
   useLookups: noLookups,
@@ -215,27 +271,28 @@ const sellsSpecificLots = (v: SellEventFormData) => v.method === costBasisMethod
 export const sellEventConfig: InvestmentEventConfig<SellEventFormData, SellLookups, SellEventInput> = {
   id: 'sell',
   title: 'Record sell',
-  icon: <Minus />,
+  subtitle: 'Shares you sold, and which lots.',
   backPath: '/investments',
   submitLabel: 'Record sell',
   successMessage: 'Sell recorded',
   failureMessage: 'Failed to record sell',
-  defaults: createDefaultSellEventForm,
+  defaults: (params) => ({ ...createDefaultSellEventForm(), ...chosenInAddress(params) }),
+  address: accountAndSecurity,
   accounts: true,
-  rows: [
+  fields: [
     accountField('sell-account'),
     securityField('sell-security'),
-    [
-      dateField('sell-date', 'event_date'),
-      {
-        kind: 'select',
-        id: 'sell-method',
-        name: 'method',
-        label: 'Cost basis method',
-        options: () => COST_BASIS_METHODS.map((m) => ({ value: m, label: COST_BASIS_METHOD_LABELS[m] })),
-      },
-    ],
-    [sharesField('sell-shares'), tradePriceField('sell-price')],
+    dateField('sell-date', 'event_date'),
+    sharesField('sell-shares'),
+    tradePriceField('sell-price'),
+    {
+      kind: 'select',
+      id: 'sell-method',
+      name: 'method',
+      // Which lots the sale takes its shares from: by a cost basis method, or picked below.
+      label: 'Lots',
+      options: () => COST_BASIS_METHODS.map((m) => ({ value: m, label: COST_BASIS_METHOD_LABELS[m] })),
+    },
     feesField('sell-fees'),
     adjustedForSplitsField('sell-adjusted'),
     {
@@ -292,34 +349,35 @@ function useSendDividend() {
 export const dividendEventConfig: InvestmentEventConfig<DividendEventFormData, undefined, DividendEventInput> = {
   id: 'dividend',
   title: 'Record dividend',
-  icon: <Coins />,
+  subtitle: 'Cash paid, or reinvested.',
   backPath: '/investments',
   submitLabel: 'Record dividend',
   successMessage: 'Dividend recorded',
   failureMessage: 'Failed to record dividend',
-  defaults: createDefaultDividendEventForm,
+  defaults: (params) => ({ ...createDefaultDividendEventForm(), ...chosenInAddress(params) }),
+  address: accountAndSecurity,
   accounts: true,
-  rows: [
+  fields: [
     accountField('dividend-account'),
     securityField('dividend-security'),
-    [
-      dateField('dividend-date', 'event_date'),
-      {
-        kind: 'amount',
-        id: 'dividend-total',
-        name: 'total_amount',
-        label: 'Total amount',
-        decimals: 2,
-        problem: (v) => (v.total_amount != null && v.total_amount > 0 ? null : 'Enter the total amount paid, more than 0.'),
-      },
-    ],
+    dateField('dividend-date', 'event_date'),
+    {
+      kind: 'amount',
+      id: 'dividend-total',
+      name: 'total_amount',
+      label: 'Amount',
+      required: true,
+      decimals: 2,
+      problem: (v) => (v.total_amount != null && v.total_amount > 0 ? null : 'Enter the total amount paid, more than 0.'),
+    },
     { kind: 'switch', id: 'dividend-qualified', name: 'is_qualified', label: 'Qualified dividend' },
-    { kind: 'switch', id: 'dividend-reinvest', name: 'reinvest', label: 'Reinvest (DRIP) — creates a new lot' },
+    { kind: 'switch', id: 'dividend-reinvest', name: 'reinvest', label: 'Reinvest (DRIP)', note: 'Buys more shares with the dividend: creates a new lot.' },
     {
       kind: 'amount',
       id: 'dividend-price',
       name: 'price_per_share',
       label: 'Reinvestment price per share',
+      required: true,
       decimals: 4,
       when: (v) => v.reinvest,
       problem: (v) => (v.price_per_share != null && v.price_per_share > 0 ? null : 'Enter the price the dividend was reinvested at, more than 0.'),
@@ -364,46 +422,44 @@ function useSendFee() {
 export const feeEventConfig: InvestmentEventConfig<FeeEventFormData, undefined, FeeEventInput> = {
   id: 'fee',
   title: 'Record fee',
-  subtitle: 'Advisory, account, and other charges (commissions on trades are captured by buy/sell)',
-  icon: <Receipt />,
+  subtitle: 'Advisory, account and other charges. A trade’s commission is recorded with its buy or sell.',
   backPath: '/investments/costs',
   submitLabel: 'Record fee',
   successMessage: 'Fee recorded',
   failureMessage: 'Failed to record fee',
-  defaults: createDefaultFeeEventForm,
+  // ?account=<uuid> chooses the account (the one another event's form was on).
+  defaults: (params) => ({ ...createDefaultFeeEventForm(), ...(params.get('account') ? { account_uuid: params.get('account') as string } : {}) }),
+  address: (v) => ({ account: v.account_uuid }),
   accounts: true,
-  rows: [
+  fields: [
     accountField('fee-account'),
-    [
-      {
-        kind: 'select',
-        id: 'fee-type',
-        name: 'fee_type',
-        label: 'Fee type',
-        options: () => RECORDED_FEE_TYPES.map((t) => ({ value: t, label: FEE_TYPE_LABELS[t] })),
-      },
-      {
-        kind: 'select',
-        id: 'fee-security',
-        name: 'security_uuid',
-        label: 'Security (optional)',
-        options: (lists) => [
-          { value: ACCOUNT_LEVEL_FEE, label: 'Account-level (no security)' },
-          ...lists.securities.map((s) => ({ value: s.uuid, label: s.ticker })),
-        ],
-      },
-    ],
-    [
-      {
-        kind: 'amount',
-        id: 'fee-amount',
-        name: 'amount',
-        label: 'Amount',
-        decimals: 2,
-        problem: (v) => (v.amount != null && v.amount > 0 ? null : 'Enter the fee, more than 0.'),
-      },
-      dateField('fee-date', 'event_date'),
-    ],
+    {
+      kind: 'select',
+      id: 'fee-type',
+      name: 'fee_type',
+      label: 'Fee type',
+      options: () => RECORDED_FEE_TYPES.map((t) => ({ value: t, label: FEE_TYPE_LABELS[t] })),
+    },
+    dateField('fee-date', 'event_date'),
+    {
+      kind: 'amount',
+      id: 'fee-amount',
+      name: 'amount',
+      label: 'Amount',
+      required: true,
+      decimals: 2,
+      problem: (v) => (v.amount != null && v.amount > 0 ? null : 'Enter the fee, more than 0.'),
+    },
+    {
+      kind: 'select',
+      id: 'fee-security',
+      name: 'security_uuid',
+      label: 'Security (optional)',
+      options: (lists) => [
+        { value: ACCOUNT_LEVEL_FEE, label: 'Account-level (no security)' },
+        ...lists.securities.map((s) => ({ value: s.uuid, label: s.ticker })),
+      ],
+    },
     { kind: 'text', id: 'fee-description', name: 'description', label: 'Description (optional)', placeholder: 'e.g. Q1 advisory fee' },
   ],
   useLookups: noLookups,
@@ -431,28 +487,27 @@ function useSendPrice() {
 export const priceConfig: InvestmentEventConfig<PriceFormData, undefined, PriceUpsertInput> = {
   id: 'price',
   title: 'Add price',
-  subtitle: 'Manual end-of-day price entry',
-  icon: <DollarSign />,
+  subtitle: 'A manual end-of-day price.',
   backPath: '/investments/securities',
   submitLabel: 'Save price',
   successMessage: 'Price saved',
   failureMessage: 'Failed to save price',
   // ?security=<uuid> chooses the security (from its page's "Add price").
   defaults: (params) => createDefaultPriceForm(params.get('security') ?? ''),
+  address: (v) => ({ security: v.security_uuid }),
   allSecurities: true,
-  rows: [
+  fields: [
     securityField('price-security'),
-    [
-      dateField('price-date', 'price_date'),
-      {
-        kind: 'amount',
-        id: 'price-close',
-        name: 'close',
-        label: 'Close price',
-        decimals: 4,
-        problem: (v) => (v.close != null ? null : 'Enter the closing price.'),
-      },
-    ],
+    dateField('price-date', 'price_date'),
+    {
+      kind: 'amount',
+      id: 'price-close',
+      name: 'close',
+      label: 'Close price',
+      required: true,
+      decimals: 4,
+      problem: (v) => (v.close != null ? null : 'Enter the closing price.'),
+    },
   ],
   useLookups: noLookups,
   toRequest: (v) => ({ security_uuid: v.security_uuid, price_date: v.price_date, close: v.close as number, source: 'mcp_manual' }),
@@ -500,30 +555,31 @@ function useSendCorporateAction() {
 export const corporateActionConfig: InvestmentEventConfig<CorporateActionFormData, undefined, CorporateActionRequest> = {
   id: 'ca',
   title: 'Corporate action',
-  subtitle: 'Split, return of capital, spinoff, or merger across all open lots',
-  icon: <GitFork />,
+  subtitle: 'Split, return of capital, spinoff or merger across all open lots.',
   backPath: '/investments',
   submitLabel: 'Apply',
   successMessage: 'Corporate action applied',
   failureMessage: 'Failed to apply corporate action',
-  defaults: createDefaultCorporateActionForm,
-  rows: [
-    [
-      securityField('ca-security'),
-      {
-        kind: 'select',
-        id: 'ca-action',
-        name: 'action_type',
-        label: 'Action',
-        options: () => CORPORATE_ACTION_TYPES.map((t) => ({ value: t, label: CORPORATE_ACTION_TYPE_LABELS[t] })),
-      },
-    ],
+  // ?security=<uuid> chooses the security (the one another event's form was on).
+  defaults: (params) => ({ ...createDefaultCorporateActionForm(), ...(params.get('security') ? { security_uuid: params.get('security') as string } : {}) }),
+  address: (v) => ({ security: v.security_uuid }),
+  fields: [
+    securityField('ca-security'),
+    {
+      kind: 'select',
+      id: 'ca-action',
+      name: 'action_type',
+      label: 'Action',
+      segmented: true,
+      options: () => CORPORATE_ACTION_TYPES.map((t) => ({ value: t, label: CORPORATE_ACTION_TYPE_LABELS[t] })),
+    },
     dateField('ca-date', 'action_date', 'Effective date'),
     {
       kind: 'select',
       id: 'ca-other',
       name: 'other_security_uuid',
       label: (v) => (v.action_type === corporateActionType.enum.spinoff ? 'New (spun-off) security' : 'Acquirer security'),
+      required: true,
       placeholder: 'Select a security',
       when: needsOther,
       options: (lists, v) => securityOptions(lists).filter((option) => option.value !== v.security_uuid),
@@ -549,6 +605,7 @@ export const corporateActionConfig: InvestmentEventConfig<CorporateActionFormDat
       name: 'amount_per_share',
       // An amount per share keeps 4 decimal places.
       decimals: 4,
+      required: true,
       label: (v) => (v.action_type === corporateActionType.enum.return_of_capital ? 'Return of capital per share' : 'Cash per share'),
       when: hasAmount,
       problem: (v) => {
@@ -561,26 +618,26 @@ export const corporateActionConfig: InvestmentEventConfig<CorporateActionFormDat
         ? 'Reduces per-share basis; below zero becomes long-term gain.'
         : 'Closes all open lots with realized gain/loss vs. cash proceeds.'),
     },
-    [
-      {
-        kind: 'decimal',
-        id: 'spinoff-allocation',
-        name: 'allocation_percent',
-        label: 'Basis allocated to new security (%)',
-        step: '0.01',
-        max: '100',
-        when: isSpinoff,
-        // Shown as typed.
-        live: true,
-        problem: (v) => allocationProblem(v.allocation_percent),
-      },
-      { kind: 'decimal', id: 'spinoff-ratio', name: 'numerator', label: 'New shares per source share', step: '0.000001', when: isSpinoff, problem: ratioProblem },
-    ],
+    {
+      kind: 'decimal',
+      id: 'spinoff-allocation',
+      name: 'allocation_percent',
+      label: 'Basis allocated to new security (%)',
+      required: true,
+      step: '0.01',
+      max: '100',
+      when: isSpinoff,
+      // Shown as typed.
+      live: true,
+      problem: (v) => allocationProblem(v.allocation_percent),
+    },
+    { kind: 'decimal', id: 'spinoff-ratio', name: 'numerator', label: 'New shares per source share', required: true, step: '0.000001', when: isSpinoff, problem: ratioProblem },
     {
       kind: 'decimal',
       id: 'merger-ratio',
       name: 'numerator',
       label: 'Exchange ratio (acquirer shares per source share)',
+      required: true,
       step: '0.000001',
       when: (v) => v.action_type === corporateActionType.enum.merger_stock,
       problem: ratioProblem,

@@ -1,11 +1,12 @@
 import React from 'react';
-import { Dialog, Button, Flex, Text, Card, Tabs, Box } from '@radix-ui/themes';
-import { Activity, Edit, ArrowDownUp } from 'lucide-react';
+import { Dialog, Button, Flex, IconButton, Text, Tabs, Box } from '@radix-ui/themes';
+import { Pencil } from 'lucide-react';
 import type { BudgetPeriodItem, BudgetItemActivityEntry, BudgetItemAssignedTransaction } from '../services/api';
 import { useBudgetItemActivityQuery, useBudgetItemTransactionsQuery } from '../hooks/queries';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { formatCalendarDate } from '../utils/dateUtils';
+import { formatCalendarDate, formatInstantDate } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
+import { Money } from './LedgerMoneyFormat';
 import { formatMoney, budgetEventTransactionType, budgetEventType } from '@nuggets/shared';
 
 interface BudgetItemActivityModalProps {
@@ -37,130 +38,100 @@ const BudgetItemActivityModal: React.FC<BudgetItemActivityModalProps> = ({
   };
 
 
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit'
-    });
-  };
+  // When a budget change was made: an instant, shown as the day and time here.
+  const formatDate = (instant: string) =>
+    formatInstantDate(instant, 'en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 
   if (!budgetPeriodItem) return null;
+
+  /** One entry's line: what it is on the left, its amount (and anything to do with it) on the right. */
+  const entryRow = (key: React.Key, left: React.ReactNode, right: React.ReactNode) => (
+    <Flex key={key} justify="between" align="center" gap="3" py="10px" className="border-b border-[var(--hairline-soft)] last:border-b-0">
+      <Flex direction="column" gap="2px" flexGrow="1" flexBasis="0%" minWidth="0px">
+        {left}
+      </Flex>
+      <Flex align="center" gap="2" flexShrink="0">
+        {right}
+      </Flex>
+    </Flex>
+  );
+  const nothing = (text: string) => (
+    <Text as="p" size="2" color="gray" my="3">{text}</Text>
+  );
 
   return (
     <Dialog.Root open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Content maxWidth="600px" maxHeight="90vh">
-        <Dialog.Title>
-          <Flex align="center" gap="2">
-            <Activity size={20} />
-            Budget Item Activity
-          </Flex>
-        </Dialog.Title>
+        <Dialog.Title>Budget item activity</Dialog.Title>
 
-        <Dialog.Description size="2" mb="4">
+        <Dialog.Description size="2" color="gray" mb="4">
           Activity for {budgetPeriodItem.budget_item_name}
         </Dialog.Description>
 
         <Tabs.Root defaultValue="budget">
           <Tabs.List>
-            <Tabs.Trigger value="budget">Budget Activity</Tabs.Trigger>
+            <Tabs.Trigger value="budget">Budget activity</Tabs.Trigger>
             <Tabs.Trigger value="transactions">Transactions</Tabs.Trigger>
           </Tabs.List>
 
-          <Box pt="4">
-            {/* Budget Activity Tab */}
+          <Box pt="2">
             <Tabs.Content value="budget">
-              <Box className="space-y-2">
-                {loading ? (
-                  <Text size="2" color="gray">Loading budget activity...</Text>
-                ) : budgetTransactions.length === 0 ? (
-                  <Card>
-                    <Text size="2" color="gray">No budget activity for this period</Text>
-                  </Card>
-                ) : (
-                  budgetTransactions.map((transaction) => (
-                    <Card key={transaction.id} >
-                      <Flex justify="between" align="center">
-                        <Flex direction="column" gap="1">
-                          <Flex align="center" gap="2">
-                            <ArrowDownUp size={16} className="text-[var(--gray-11)]" />
-                            <Text size="2" weight="medium">
-                              {transaction.type === budgetEventType.enum.transfer
-                                ? 'Transfer'
-                                : 'Budget Update'
-                              }
-                            </Text>
-                          </Flex>
-                          <Text size="1" color="gray">
-                            {transaction.description}
+              {loading
+                ? nothing('Loading budget activity…')
+                : budgetTransactions.length === 0
+                  ? nothing('No budget activity for this period')
+                  : budgetTransactions.map((transaction) => {
+                      const added =
+                        transaction.transaction_type === budgetEventTransactionType.enum.move_in ||
+                        transaction.transaction_type === budgetEventTransactionType.enum.add;
+                      return entryRow(
+                        transaction.id,
+                        <>
+                          <Text size="2" weight="medium">
+                            {transaction.type === budgetEventType.enum.transfer ? 'Transfer' : 'Budget update'}
                           </Text>
-                          <Text size="1" color="gray">
-                            {formatDate(transaction.created_at)}
-                          </Text>
-                        </Flex>
-                        <Text
-                          size="3"
-                          weight="bold"
-                          className={transaction.transaction_type === budgetEventTransactionType.enum.move_in || transaction.transaction_type === budgetEventTransactionType.enum.add ? 'text-[var(--green-12)]' : 'text-[var(--red-11)]'}
-                        >
-                          {transaction.transaction_type === budgetEventTransactionType.enum.move_in || transaction.transaction_type === budgetEventTransactionType.enum.add ? '+' : '-'}
+                          <Text color="gray" className="note-text">{transaction.description}</Text>
+                          <Text size="1" color="gray">{formatDate(transaction.created_at)}</Text>
+                        </>,
+                        <Text size="2" weight="bold" color={added ? 'green' : 'red'} className="tabular-nums">
+                          {added ? '+' : '-'}
                           {formatMoney(Math.abs(transaction.amount))}
-                        </Text>
-                      </Flex>
-                    </Card>
-                  ))
-                )}
-              </Box>
+                        </Text>,
+                      );
+                    })}
             </Tabs.Content>
 
-            {/* Transactions Tab */}
             <Tabs.Content value="transactions">
-              <Box className="space-y-2">
-                {loading ? (
-                  <Text size="2" color="gray">Loading transactions...</Text>
-                ) : actualTransactions.length === 0 ? (
-                  <Card>
-                    <Text size="2" color="gray">No transactions for this budget item</Text>
-                  </Card>
-                ) : (
-                  actualTransactions.map((transaction) => (
-                    <Card key={transaction.id} >
-                      <Flex justify="between" align="center">
-                        <Flex direction="column" gap="1" flexGrow="1" flexBasis="0%" minWidth="0px">
-                          <Text size="2" weight="medium" className="truncate">
-                            {transaction.description}
+              {loading
+                ? nothing('Loading transactions…')
+                : actualTransactions.length === 0
+                  ? nothing('No transactions for this budget item')
+                  : actualTransactions.map((transaction) =>
+                      entryRow(
+                        transaction.id,
+                        <>
+                          <Text size="2" weight="medium" className="truncate">{transaction.description}</Text>
+                          <Text color="gray" className="note-text">
+                            {transaction.account_name} • {formatCalendarDate(transaction.date, undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                           </Text>
-                          <Text size="1" color="gray">
-                            {transaction.account_name} • {formatCalendarDate(transaction.date)}
+                        </>,
+                        <>
+                          <Text size="2" weight="bold">
+                            <Money amount={transaction.amount} tone="negative" />
                           </Text>
-                        </Flex>
-                        <Flex align="center" gap="2">
-                          <Text size="3" weight="bold">
-                            {formatMoney(transaction.amount)}
-                          </Text>
-                          <Button
-                            size="1"
-                            variant="soft"
-                            onClick={() => handleEditTransaction(transaction.uuid)}
-                            aria-label="Edit transaction"
-                          >
-                            <Edit size={12} />
-                          </Button>
-                        </Flex>
-                      </Flex>
-                    </Card>
-                  ))
-                )}
-              </Box>
+                          <IconButton size="1" variant="ghost" color="gray" onClick={() => handleEditTransaction(transaction.uuid)} aria-label="Edit transaction" title="Edit transaction">
+                            <Pencil size={14} />
+                          </IconButton>
+                        </>,
+                      ),
+                    )}
             </Tabs.Content>
           </Box>
         </Tabs.Root>
 
         <Flex gap="3" mt="4" justify="end">
           <Dialog.Close>
-            <Button variant="soft" color="gray">
+            <Button size="3" variant="soft" color="gray">
               Close
             </Button>
           </Dialog.Close>

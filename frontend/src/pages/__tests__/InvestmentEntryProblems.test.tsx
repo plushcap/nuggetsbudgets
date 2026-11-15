@@ -79,7 +79,7 @@ describe('RecordDividendPage', () => {
     await waitFor(() => expect(accountField).toHaveFocus());
     expect(accountField).toHaveAccessibleDescription('Choose an investment account.');
     expect(screen.getByRole('combobox', { name: /Security/ })).toHaveAccessibleDescription('Choose a security.');
-    expect(screen.getByRole('textbox', { name: 'Total amount' })).toHaveAccessibleDescription('Enter the total amount paid, more than 0.');
+    expect(screen.getByRole('textbox', { name: 'Amount' })).toHaveAccessibleDescription('Enter the total amount paid, more than 0.');
     expect(api.calls('POST /investments/events/dividend')).toHaveLength(0);
   });
 
@@ -89,7 +89,7 @@ describe('RecordDividendPage', () => {
 
     await choose(user, /Account/, 'Brokerage');
     await choose(user, /Security/, /STKIDX/);
-    await user.type(screen.getByRole('textbox', { name: 'Total amount' }), '15');
+    await user.type(screen.getByRole('textbox', { name: 'Amount' }), '15');
     await user.click(screen.getByRole('switch', { name: /Reinvest/ }));
     await user.click(screen.getByRole('button', { name: 'Record dividend' }));
     const price = screen.getByRole('textbox', { name: 'Reinvestment price per share' });

@@ -1,0 +1,149 @@
+import { useMemo } from 'react';
+import type { ZeroBalanceAudit } from '@nuggets/shared';
+import { useAuth } from '../../contexts/AuthContext';
+import {
+  useAccountsQuery,
+  useAnnotationCountsQuery,
+  useBillMonthQuery,
+  useBudgetPeriodItemsQuery,
+  useCurrentNetWorthQuery,
+  useGoalsQuery,
+  useNetWorthHistoryQuery,
+  usePaginatedTransactionsQuery,
+  useZeroBalanceAccountsQuery,
+} from '../../hooks/queries';
+import type { Account, BudgetPeriod, Goal, Transaction } from '../../services/api';
+import { periodKey } from '../../utils/budgetPeriods';
+import { todayLocal } from '../../utils/dateUtils';
+import { EMPTY_LIST } from '../../utils/emptyList';
+import {
+  connectionHealth,
+  dashboardBills,
+  dashboardBudget,
+  dashboardGoals,
+  netWorthChange,
+  previousMonthEnd,
+  type ConnectionHealth,
+  type DashboardBills,
+  type DashboardBudget,
+} from './dashboardFigures';
+
+/**
+ * A figure that is still loading, didn't load, or is there. A tile shows a dash while one
+ * loads and "Unavailable" when it failed: never a 0 that might be read as the answer.
+ */
+export type Loaded<T> = { state: 'loading' } | { state: 'error' } | { state: 'ready'; value: T };
+
+const loaded = <T,>(isError: boolean, value: T | undefined): Loaded<T> =>
+  value !== undefined ? { state: 'ready', value } : isError ? { state: 'error' } : { state: 'loading' };
+
+/** How many recent transactions Home lists. */
+export const RECENT_COUNT = 6;
+
+export interface NetWorthFigure {
+  /** Today's net worth. */
+  amount: number;
+  /** How far it has moved since `since`; null when the history doesn't reach that day. */
+  change: number | null;
+  /** The last day of the month before today's, 'YYYY-MM-DD'. */
+  since: string | null;
+}
+
+export interface DashboardData {
+  /** The period's 'YYYY-MM', or '' when the ledger has none. */
+  periodKey: string;
+  /** The period's budget figures; `ready` with null when there is no period, or it has no items. */
+  budget: Loaded<DashboardBudget | null>;
+  netWorth: Loaded<NetWorthFigure>;
+  bills: Loaded<DashboardBills>;
+  /** Transactions that need review, everyone's. */
+  toReview: Loaded<number>;
+  /** Those assigned to the person signed in. */
+  myTasks: Loaded<number>;
+  /** The accounts that must end the period at zero (Close-Out's audit); null without a period. */
+  zeroBalance: Loaded<ZeroBalanceAudit['summary'] | null>;
+  /** Open agent threads. */
+  openThreads: Loaded<number>;
+  /** Those of them marked as needing attention: the ones the menu's badge counts. */
+  flaggedThreads: Loaded<number>;
+  connections: Loaded<ConnectionHealth>;
+  recent: Loaded<Transaction[]>;
+  goals: Loaded<Goal[]>;
+  /** The ledger's accounts, for "Add transaction". */
+  accounts: Account[];
+}
+
+// Home says so itself where a figure didn't load: no toast per query.
+const QUIET = { meta: { suppressErrorToast: true } } as const;
+
+/**
+ * Everything Home shows, from the queries the other pages already use: the period's items (the
+ * Budget page's), the month's bills (the Bills page's), today's net worth and its daily history
+ * (the Accounts page's and the net worth report's), the review counts (Tasks), Close-Out's
+ * zero-balance audit, the agent threads' count (the menu's badge), the goals and the accounts.
+ */
+export function useDashboardData(period: BudgetPeriod | undefined, periodsLoaded: boolean): DashboardData {
+  const { user } = useAuth();
+  const key = period ? periodKey(period) : '';
+
+  const itemsQuery = useBudgetPeriodItemsQuery(period?.uuid, undefined, QUIET);
+  const netWorthQuery = useCurrentNetWorthQuery(QUIET);
+  // By day, so the month before's last day is one of the points: a month's point is its average.
+  const historyQuery = useNetWorthHistoryQuery('day', 35, true, QUIET);
+  const billsQuery = useBillMonthQuery(key || todayLocal().slice(0, 7), QUIET);
+  const myTasksQuery = usePaginatedTransactionsQuery(
+    1,
+    1,
+    user ? { review_status: 'needs review', assigned_to: user.id.toString() } : undefined,
+    { enabled: !!user, ...QUIET },
+  );
+  const allTasksQuery = usePaginatedTransactionsQuery(1, 1, { review_status: 'needs review' }, QUIET);
+  const zeroBalanceQuery = useZeroBalanceAccountsQuery(period?.uuid, QUIET);
+  const countsQuery = useAnnotationCountsQuery();
+  const accountsQuery = useAccountsQuery(false, QUIET);
+  const recentQuery = usePaginatedTransactionsQuery(1, RECENT_COUNT, undefined, QUIET);
+  const goalsQuery = useGoalsQuery(QUIET);
+
+  const budget = useMemo<Loaded<DashboardBudget | null>>(() => {
+    if (!period) return periodsLoaded ? { state: 'ready', value: null } : { state: 'loading' };
+    const answer = itemsQuery.data;
+    if (!answer) return itemsQuery.isError ? { state: 'error' } : { state: 'loading' };
+    if (!answer.success || !Array.isArray(answer.data)) return { state: 'error' };
+    return { state: 'ready', value: answer.data.length > 0 ? dashboardBudget(answer.data) : null };
+  }, [period, periodsLoaded, itemsQuery.data, itemsQuery.isError]);
+
+  const current = netWorthQuery.data?.current_net_worth;
+  const history = historyQuery.data?.history;
+  const netWorth = useMemo(() => {
+    if (!current) return loaded<NetWorthFigure>(netWorthQuery.isError, undefined);
+    const since = previousMonthEnd(current.snapshot_date);
+    return loaded<NetWorthFigure>(false, { amount: current.net_worth, change: netWorthChange(current.net_worth, history ?? EMPTY_LIST, since), since });
+  }, [current, history, netWorthQuery.isError]);
+
+  const bills = useMemo(() => loaded(billsQuery.isError, billsQuery.data ? dashboardBills(billsQuery.data) : undefined), [billsQuery.data, billsQuery.isError]);
+  const accounts = accountsQuery.data ?? (EMPTY_LIST as Account[]);
+  const connections = useMemo(
+    () => loaded(accountsQuery.isError, accountsQuery.data ? connectionHealth(accountsQuery.data) : undefined),
+    [accountsQuery.data, accountsQuery.isError],
+  );
+  const goals = useMemo(
+    () => loaded(goalsQuery.isError, goalsQuery.data ? dashboardGoals(goalsQuery.data.goals) : undefined),
+    [goalsQuery.data, goalsQuery.isError],
+  );
+
+  return {
+    periodKey: key,
+    budget,
+    netWorth,
+    bills,
+    toReview: loaded(allTasksQuery.isError, allTasksQuery.data?.pagination.total),
+    myTasks: loaded(myTasksQuery.isError, myTasksQuery.data?.pagination.total),
+    zeroBalance: period ? loaded(zeroBalanceQuery.isError, zeroBalanceQuery.data?.summary) : { state: 'ready', value: null },
+    openThreads: loaded(countsQuery.isError, countsQuery.data?.open),
+    flaggedThreads: loaded(countsQuery.isError, countsQuery.data?.notify),
+    connections,
+    recent: loaded(recentQuery.isError, recentQuery.data?.transactions),
+    goals,
+    accounts,
+  };
+}

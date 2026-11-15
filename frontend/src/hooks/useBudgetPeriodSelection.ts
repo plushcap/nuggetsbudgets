@@ -2,10 +2,9 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { BudgetPeriod } from '../services/api';
 import { periodKey, resolvePeriodIndex } from '../utils/budgetPeriods';
-import { todayLocal } from '../utils/dateUtils';
-import { DEFAULT_TIMEZONE } from '../utils/timezone';
 import { readStored, writeStored } from '../utils/storage';
-import { useGeneralSettingsQuery } from './queries';
+import { useHouseholdToday } from './useHouseholdToday';
+import { usePeriodStepper } from '../components/shell/pageChrome';
 
 export interface BudgetPeriodSelection {
   /** The period shown, or undefined while there is none. */
@@ -16,41 +15,28 @@ export interface BudgetPeriodSelection {
   isCurrentMonth: boolean;
 }
 
-/** Today in the IANA zone `timeZone`, as 'YYYY-MM-DD'; the browser's day for a zone Intl doesn't know. */
-export function todayIn(timeZone: string, now: Date = new Date()): string {
-  try {
-    const parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
-    const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? '';
-    return `${part('year')}-${part('month')}-${part('day')}`;
-  } catch {
-    return todayLocal();
-  }
-}
+/** Where this session's last choice of period is kept (a `YYYY-MM`): one for every page. */
+export const SELECTED_PERIOD_STORAGE_KEY = 'selected-budget-period';
+
+/** A period's name as the stepper and the pickers show it ("November 2026"). */
+export const periodLabel = (period: Pick<BudgetPeriod, 'year' | 'month_number'>, month: 'long' | 'short' = 'long'): string =>
+  new Date(period.year, period.month_number - 1).toLocaleDateString('en-US', { month, year: 'numeric' });
 
 /**
- * The household's today: the day in its application_timezone, as the server's
- * app_today() reads it (UTC until it sets one), not the browser's, which is a day off near
- * midnight for a member travelling or abroad. The browser's day while the setting loads.
+ * The one selected budget period, as the header's stepper and the pages both read and write it:
+ * the URL's `period` (a YYYY-MM or a uuid), else this session's last choice, else the
+ * household's month today. Choosing one puts it in the URL and saves it for the session, so the
+ * next page that shows a period opens on the same one.
+ *
+ * This is the part the stepper and the pages share; a page calls `useBudgetPeriodSelection`.
  */
-function useHouseholdToday(): { today: string; known: boolean } {
-  const { data: settings, isPending } = useGeneralSettingsQuery();
-  if (!settings) return { today: todayLocal(), known: !isPending };
-  const zone = settings.find((s) => s.setting_key === 'application_timezone')?.setting_value || DEFAULT_TIMEZONE;
-  return { today: todayIn(zone), known: true };
-}
-
-/**
- * The period a page shows (the Budget page's, Close-Out's), one copy of what each kept:
- * the URL's `period` (a YYYY-MM or a uuid), else this session's last choice under `storageKey`,
- * else the household's month today. The URL is rewritten to name the period shown, as its YYYY-MM.
- */
-export function useBudgetPeriodSelection(budgetPeriods: BudgetPeriod[], storageKey: string): BudgetPeriodSelection {
+export function useSharedPeriodSelection(budgetPeriods: BudgetPeriod[], { keepUrl = false }: { keepUrl?: boolean } = {}): BudgetPeriodSelection {
   const [searchParams, setSearchParams] = useSearchParams();
   const urlPeriod = searchParams.get('period');
   const { today, known: todayKnown } = useHouseholdToday();
   const currentPeriodIndex = useMemo(
-    () => resolvePeriodIndex(budgetPeriods, urlPeriod, readStored('session', storageKey), today),
-    [budgetPeriods, urlPeriod, storageKey, today],
+    () => resolvePeriodIndex(budgetPeriods, urlPeriod, readStored('session', SELECTED_PERIOD_STORAGE_KEY), today),
+    [budgetPeriods, urlPeriod, today],
   );
   const currentPeriod = budgetPeriods[currentPeriodIndex];
   const currentPeriodKey = currentPeriod ? periodKey(currentPeriod) : null;
@@ -62,21 +48,38 @@ export function useBudgetPeriodSelection(budgetPeriods: BudgetPeriod[], storageK
       params.set('period', key);
       setSearchParams(params, { replace: true });
       // Storage unavailable: the URL still holds the selection.
-      writeStored('session', storageKey, key);
+      writeStored('session', SELECTED_PERIOD_STORAGE_KEY, key);
     },
-    [searchParams, setSearchParams, storageKey],
+    [searchParams, setSearchParams],
   );
 
   // A uuid, an unknown period or none at all becomes the shown period's YYYY-MM: once the
-  // household's day is known, so a default month isn't the browser's.
+  // household's day is known, so a default month isn't the browser's. The page does this
+  // (`keepUrl`), not the stepper beside it.
   useEffect(() => {
-    if (!todayKnown || !currentPeriodKey || urlPeriod === currentPeriodKey) return;
+    if (!keepUrl || !todayKnown || !currentPeriodKey || urlPeriod === currentPeriodKey) return;
     const params = new URLSearchParams(searchParams);
     params.set('period', currentPeriodKey);
     setSearchParams(params, { replace: true });
-  }, [todayKnown, currentPeriodKey, urlPeriod, searchParams, setSearchParams]);
+  }, [keepUrl, todayKnown, currentPeriodKey, urlPeriod, searchParams, setSearchParams]);
 
   const isCurrentMonth = !currentPeriod || periodKey(currentPeriod) === today.slice(0, 7);
 
   return { currentPeriod, selectPeriod, isCurrentMonth };
+}
+
+/**
+ * The period a page shows (the Budget page's, Close-Out's): the one selected period, which the
+ * header's stepper steps through. Calling this is also how a page gets that stepper: the
+ * header shows it while a page that calls this is mounted. The URL is rewritten to name the
+ * period shown, as its YYYY-MM.
+ *
+ *   const { data: budgetPeriods = EMPTY_LIST } = useBudgetPeriodsQuery();
+ *   const { currentPeriod, isCurrentMonth } = useBudgetPeriodSelection(budgetPeriods);
+ *
+ * The selection is one for the whole app.
+ */
+export function useBudgetPeriodSelection(budgetPeriods: BudgetPeriod[]): BudgetPeriodSelection {
+  usePeriodStepper();
+  return useSharedPeriodSelection(budgetPeriods, { keepUrl: true });
 }

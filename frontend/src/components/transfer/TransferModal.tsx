@@ -1,6 +1,5 @@
 import React from 'react';
-import { Dialog, Flex } from '@radix-ui/themes';
-import { ArrowLeftRight } from 'lucide-react';
+import { Dialog } from '@radix-ui/themes';
 import type { Account, BudgetPeriod } from '../../services/api';
 import TransferForm, { type TransferFormData } from './TransferForm';
 
@@ -29,13 +28,8 @@ const TransferModal: React.FC<TransferModalProps> = ({
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Content maxWidth="500px" maxHeight="90vh">
-        <Dialog.Title>
-          <Flex align="center" gap="2">
-            <ArrowLeftRight size={20} />
-            Transfer Money
-          </Flex>
-        </Dialog.Title>
-        <Dialog.Description size="2" mb="4">
+        <Dialog.Title>Transfer money</Dialog.Title>
+        <Dialog.Description size="2" color="gray" mb="4">
           Move money between accounts without leaving this page.
         </Dialog.Description>
 
@@ -44,6 +38,7 @@ const TransferModal: React.FC<TransferModalProps> = ({
             accounts={accounts}
             budgetPeriods={budgetPeriods}
             initialValues={initialValues}
+            columns={1}
             onSuccess={() => {
               onSuccess?.();
               onClose();

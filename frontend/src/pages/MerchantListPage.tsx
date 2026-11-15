@@ -1,122 +1,135 @@
-import React, { useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Box, Flex } from '@radix-ui/themes';
-import { Plus, Store } from 'lucide-react';
+import React, { useCallback, useEffect } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Button } from '@radix-ui/themes';
 import type { Merchant } from '../services/api';
-import { usePaginatedMerchantsQuery } from '../hooks/queries';
+import { useMerchantsQuery } from '../hooks/queries';
 import { useMerchantListPaging } from '../hooks/useMerchantListPaging';
+import { MERCHANT_PAGE_SIZE, useMerchantListData } from '../hooks/useMerchantListData';
 import { useMerchantListActions } from '../hooks/useMerchantListActions';
+import { useHideGlobalSearch } from '../components/shell/pageChrome';
 import ConfirmationDialog from '../components/ConfirmationDialog';
-import SettingsPageHeader from '../components/SettingsPageHeader';
+import PageHeader from '../components/PageHeader';
+import PageContainer, { PageStack } from '../components/PageContainer';
+import PageLoader from '../components/PageLoader';
+import LoadError from '../components/LoadError';
 import SharedPagination from '../components/SharedPagination';
-import PageContainer from '../components/PageContainer';
+import { LinkCardGrid } from '../components/LinkCard';
 import MerchantAdminMenu from '../components/merchants/MerchantAdminMenu';
-import MerchantSearchCard from '../components/merchants/MerchantSearchCard';
+import MerchantFilterBar from '../components/merchants/MerchantFilterBar';
 import MerchantCard from '../components/merchants/MerchantCard';
-import MerchantTable from '../components/merchants/MerchantTable';
 import MerchantListEmpty from '../components/merchants/MerchantListEmpty';
 import DeleteMerchantDialog from '../components/merchants/DeleteMerchantDialog';
 import MergeMerchantDialog from '../components/merchants/MergeMerchantDialog';
 import { merchantPaths } from '../components/merchants/merchantFields';
-import { EMPTY_LIST } from '../utils/emptyList';
 
-const PAGE_SIZE = 50;
-
-/** The ledger's merchants, a page at a time: cards on a phone, a table on a desktop. */
+/**
+ * The ledger's merchants as cards, a page at a time: search, order and cleanup views in the
+ * filter bar, each card's own actions in its menu, and the ledger-wide tools (merge, remove
+ * unused, export) under Admin.
+ */
 const MerchantListPage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const paging = useMerchantListPaging();
   const actions = useMerchantListActions();
-  const merchantsQuery = usePaginatedMerchantsQuery({
-    page: paging.currentPage,
-    limit: PAGE_SIZE,
-    search: paging.debouncedSearchTerm,
-  });
-  const merchants: Merchant[] = merchantsQuery.data?.merchants ?? EMPTY_LIST;
-  const totalMerchants = merchantsQuery.data?.pagination.total ?? 0;
-  const totalPages = merchantsQuery.data?.pagination.totalPages ?? 0;
+  const list = useMerchantListData(paging);
+  useHideGlobalSearch();
 
-  // Stable, so the memoized cards re-render only when their own merchant changes.
-  const openEdit = useCallback((m: Merchant) => navigate(merchantPaths.edit(m)), [navigate]);
+  // A dialog chooses among every merchant of the ledger, not only this page's: the whole list
+  // (with the counts the merge's before and after show) loads when one opens.
+  const { data: everyMerchant } = useMerchantsQuery(undefined, { enabled: actions.dialog !== null });
+  const candidates: readonly Merchant[] = everyMerchant ?? list.merchants;
+
+  // A page past the last one (a link, or the last card of the last page deleted): the last page.
+  const { currentPage, setCurrentPage } = paging;
+  useEffect(() => {
+    if (!list.isLoading && list.totalPages > 0 && currentPage > list.totalPages) setCurrentPage(list.totalPages);
+  }, [list.isLoading, list.totalPages, currentPage, setCurrentPage]);
+
+  // Stable, so the memoized cards re-render only when their own merchant changes. The edit and
+  // rules pages are told where they were opened from, so they come back to this view.
+  const here = `${location.pathname}${location.search}`;
+  const openEdit = useCallback((m: Merchant) => navigate(merchantPaths.edit(m), { state: { returnTo: here } }), [navigate, here]);
   const openRules = useCallback((m: Merchant) => navigate(merchantPaths.rules(m)), [navigate]);
-  const openView = useCallback((m: Merchant) => navigate(merchantPaths.view(m)), [navigate]);
   const addMerchant = () => navigate(merchantPaths.add);
 
-  if (merchantsQuery.isLoading) {
-    return (
-      <PageContainer>
-        <Flex direction="column" gap="4">
-          <Box height="32px" width="25%" className="rounded-[var(--radius-2)] animate-pulse bg-[var(--gray-3)]" />
-          <Flex direction="column" gap="4">
-            {[1, 2, 3].map((i) => (
-              <Box key={i} height="80px" className="rounded-[var(--radius-2)] animate-pulse bg-[var(--gray-3)]" />
-            ))}
-          </Flex>
-        </Flex>
-      </PageContainer>
-    );
-  }
-
   const { selectedMerchant } = actions;
-  const others = selectedMerchant ? merchants.filter((m) => m.uuid !== selectedMerchant.uuid) : [];
+  const filtered = Boolean(paging.debouncedSearchTerm) || paging.show !== 'all';
 
   return (
     <PageContainer>
-      <SettingsPageHeader
-        title="Merchant Management"
-        subtitle="Manage merchants and their matching rules"
-        icon={<Store size={20} className="text-[var(--accent-11)]" />}
-        iconBackground="bg-[var(--accent-3)]"
-        backPath="/settings"
-        primaryAction={{
-          label: 'Add Merchant',
-          onClick: addMerchant,
-          icon: <Plus size={20} />,
-        }}
+      <PageHeader
+        eyebrow="Settings · This ledger"
+        title="Merchants"
+        subtitle="Clean names and logos for the places you spend."
+        actions={
+          <>
+            <MerchantAdminMenu
+              onMerge={actions.openMergeChoice}
+              onRemoveUnused={actions.removeUnused}
+              onExport={actions.exportAll}
+              exporting={actions.exporting}
+            />
+            <Button size="3" asChild>
+              <Link to={merchantPaths.add}>Add merchant</Link>
+            </Button>
+          </>
+        }
       />
 
-      <Flex justify="end" mb="4">
-        <MerchantAdminMenu onRemoveUnused={actions.removeUnused} onExport={actions.exportAll} exporting={actions.exporting} />
-      </Flex>
-
-      <MerchantSearchCard searchTerm={paging.searchTerm} onSearchChange={paging.setSearchTerm} total={totalMerchants} />
-
-      {/* Phones: cards */}
-      <Box display={{ initial: 'block', md: 'none' }}>
-        <Flex direction="column" gap="4">
-          {merchants.map((merchant) => (
-            <MerchantCard
-              key={merchant.id}
-              merchant={merchant}
-              viewPath={merchantPaths.view(merchant)}
-              onEdit={openEdit}
-              onManageRules={openRules}
-              onDelete={actions.openDelete}
-              onMerge={actions.openMerge}
-            />
-          ))}
-        </Flex>
-      </Box>
-
-      {/* Desktops: a table */}
-      <Box display={{ initial: 'none', md: 'block' }}>
-        <MerchantTable
-          merchants={merchants}
-          viewPath={merchantPaths.view}
-          onOpen={openView}
-          onEdit={openEdit}
-          onManageRules={openRules}
-          onDelete={actions.openDelete}
-          onMerge={actions.openMerge}
+      <PageStack>
+        <MerchantFilterBar
+          searchTerm={paging.searchTerm}
+          onSearchChange={paging.setSearchTerm}
+          sort={paging.sort}
+          onSortChange={paging.setSort}
+          show={paging.show}
+          onShowChange={paging.setShow}
         />
-      </Box>
 
-      {merchants.length === 0 && <MerchantListEmpty searching={Boolean(paging.searchTerm)} onAdd={addMerchant} />}
+        {list.isLoading ? (
+          <PageLoader label="Loading merchants" />
+        ) : list.isError ? (
+          <LoadError
+            title="Merchants didn’t load"
+            message="The merchant list couldn’t be read. Try again in a moment."
+            error={list.error}
+            onRetry={list.refetch}
+            retrying={list.isRefetching}
+          />
+        ) : list.merchants.length === 0 ? (
+          <MerchantListEmpty filtered={filtered} onAdd={addMerchant} onClear={paging.clear} />
+        ) : (
+          <>
+            <LinkCardGrid columns={4}>
+              {list.merchants.map((merchant) => (
+                <MerchantCard
+                  key={merchant.id}
+                  merchant={merchant}
+                  viewPath={merchantPaths.view(merchant)}
+                  onEdit={openEdit}
+                  onManageRules={openRules}
+                  onDelete={actions.openDelete}
+                  onMerge={actions.openMerge}
+                />
+              ))}
+            </LinkCardGrid>
+            <SharedPagination
+              currentPage={paging.currentPage}
+              totalPages={list.totalPages}
+              totalItems={list.total}
+              itemsPerPage={MERCHANT_PAGE_SIZE}
+              onPageChange={paging.setCurrentPage}
+              itemLabel="merchants"
+            />
+          </>
+        )}
+      </PageStack>
 
       {actions.dialog === 'delete' && selectedMerchant && (
         <DeleteMerchantDialog
           merchant={selectedMerchant}
-          merchants={others}
+          merchants={candidates.filter((m) => m.uuid !== selectedMerchant.uuid)}
           replacementMerchant={actions.replacementMerchant}
           onReplacementChange={actions.setReplacementMerchant}
           onConfirm={actions.deleteSelected}
@@ -124,28 +137,16 @@ const MerchantListPage: React.FC = () => {
         />
       )}
 
-      {actions.dialog === 'merge' && selectedMerchant && (
+      {actions.dialog === 'merge' && (
         <MergeMerchantDialog
           sourceMerchant={selectedMerchant}
-          merchants={others}
+          onSourceChange={actions.setMergeSource}
+          merchants={candidates}
           targetMerchant={actions.targetMerchant}
           onTargetChange={actions.setTargetMerchant}
           onConfirm={actions.mergeSelected}
           onCancel={actions.closeDialog}
         />
-      )}
-
-      {merchants.length > 0 && (
-        <Box pb="6" mt="8">
-          <SharedPagination
-            currentPage={paging.currentPage}
-            totalPages={totalPages}
-            totalItems={totalMerchants}
-            itemsPerPage={PAGE_SIZE}
-            onPageChange={paging.setCurrentPage}
-            itemLabel="merchants"
-          />
-        </Box>
       )}
 
       <ConfirmationDialog {...actions.confirmationProps} />

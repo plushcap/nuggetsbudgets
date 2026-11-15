@@ -1,27 +1,41 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { toast } from 'react-hot-toast';
-import { Badge, Box, Card, Flex, IconButton, Text } from '@radix-ui/themes';
-import { Mail, XCircle } from 'lucide-react';
+import { Badge, DropdownMenu, Flex, IconButton, Table, Text } from '@radix-ui/themes';
+import { MoreHorizontal } from 'lucide-react';
 import type { InvitationDto } from '@nuggets/shared';
 import { useOrgInvitationsQuery, useRevokeOrgInvitationMutation } from '../hooks/queries/organizations';
 import { useConfirmation } from '../hooks/useConfirmation';
+import { formatInstantDate } from '../utils/dateUtils';
+import { EMPTY_LIST } from '../utils/emptyList';
 import ConfirmationDialog from './ConfirmationDialog';
+import EmptyState from './EmptyState';
+import PageLoader from './PageLoader';
+import StatusDot from './StatusDot';
+import TableCard, { ActionsCell, ActionsHeaderCell, TableRow } from './TableCard';
+import { SMALL_TEXT, cx } from './templateStyles';
 
-const formatDate = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+/** The local day of an instant: "Nov 14", with the year when it isn't this one. */
+const formatDate = (iso: string, thisYear: number) =>
+  formatInstantDate(iso, undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(new Date(iso).getFullYear() === thisYear ? {} : { year: 'numeric' as const }),
+  });
 
 const inviterName = (i: InvitationDto) =>
   i.invitedBy ? [i.invitedBy.firstName, i.invitedBy.lastName].filter(Boolean).join(' ') : null;
 
 /**
- * An organization's invitations that haven't been accepted or revoked,
- * with a way to withdraw each. Expired ones stay listed until revoked or
- * replaced by inviting the address again.
+ * An organization's invitations that haven't been accepted or revoked: who was invited, when,
+ * and until when the link works, with a way to withdraw each. Expired ones stay listed until
+ * revoked or replaced by inviting the address again.
  */
 const PendingInvitations: React.FC<{ orgUuid: string }> = ({ orgUuid }) => {
-  const { data: invitations = [], isLoading } = useOrgInvitationsQuery(orgUuid);
+  const { data: invitations = EMPTY_LIST as InvitationDto[], isLoading } = useOrgInvitationsQuery(orgUuid);
   const revoke = useRevokeOrgInvitationMutation();
   const { confirmAsync, dialogProps } = useConfirmation();
+  // The year the page opened in: dates in it are written without it.
+  const [thisYear] = useState(() => new Date().getFullYear());
 
   const handleRevoke = async (invitation: InvitationDto) => {
     const confirmed = await confirmAsync({
@@ -40,55 +54,83 @@ const PendingInvitations: React.FC<{ orgUuid: string }> = ({ orgUuid }) => {
     }
   };
 
+  const empty = isLoading ? (
+    <PageLoader label="Loading invitations…" minHeight="6rem" />
+  ) : invitations.length === 0 ? (
+    <EmptyState
+      bare
+      compact
+      level="none"
+      title="No open invitations"
+      description="People join only by accepting an invitation. One you send is listed here until it is accepted or withdrawn."
+    />
+  ) : undefined;
+
   return (
-    <Box>
-      <Card>
-        {isLoading ? (
-          <Flex justify="center" py="4">
-            <Text size="2" color="gray">Loading invitations…</Text>
-          </Flex>
-        ) : invitations.length === 0 ? (
-          <Flex justify="center" py="4">
-            <Text size="2" color="gray">No open invitations.</Text>
-          </Flex>
-        ) : (
-          <Flex direction="column" gap="3">
-            {invitations.map((invitation) => {
-              const by = inviterName(invitation);
-              return (
-                <Flex key={invitation.uuid} align="center" justify="between" gap="3">
-                  <Flex align="center" gap="2" minWidth="0">
-                    <Mail size={16} className="text-[var(--gray-11)]" aria-hidden="true" />
-                    <Box minWidth="0">
-                      <Text as="div" size="2" weight="medium" truncate>{invitation.email}</Text>
-                      <Text as="div" size="1" color="gray">
-                        {invitation.status === 'expired'
-                          ? `Expired ${formatDate(invitation.expiresAt)}`
-                          : `Expires ${formatDate(invitation.expiresAt)}`}
-                        {by ? ` · invited by ${by}` : ''}
+    <>
+      <TableCard title="Open invitations" minWidth="0" empty={empty}>
+        <Table.Header>
+          <Table.Row>
+            <Table.ColumnHeaderCell className="sm:w-[45%]">Email</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell className="max-sm:hidden">Sent</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
+            <ActionsHeaderCell />
+          </Table.Row>
+        </Table.Header>
+        <Table.Body>
+          {invitations.map((invitation) => {
+            const by = inviterName(invitation);
+            const expired = invitation.status === 'expired';
+            return (
+              <TableRow key={invitation.uuid} align="center">
+                <Table.RowHeaderCell>
+                  <Flex direction="column" minWidth="0">
+                    <Flex align="center" gap="2" wrap="wrap">
+                      <Text size="2" weight="medium" className="[overflow-wrap:anywhere]">
+                        {invitation.email}
                       </Text>
-                    </Box>
+                      {invitation.isAdmin && <Badge color="gray">Admin</Badge>}
+                    </Flex>
+                    {by && (
+                      <Text color="gray" weight="regular" className={SMALL_TEXT}>
+                        Invited by {by}
+                      </Text>
+                    )}
+                    <Text color="gray" weight="regular" className={cx(SMALL_TEXT, 'sm:hidden')}>
+                      Sent {formatDate(invitation.createdAt, thisYear)}
+                    </Text>
                   </Flex>
-                  <Flex align="center" gap="2">
-                    {invitation.isAdmin && <Badge color="iris" variant="soft" radius="full">Admin</Badge>}
-                    {invitation.status === 'expired' && <Badge highContrast color="amber" variant="soft" radius="full">Expired</Badge>}
-                    <IconButton
-                      color="red"
-                      variant="ghost"
-                      onClick={() => handleRevoke(invitation)}
-                      aria-label={`Withdraw the invitation to ${invitation.email}`}
-                    >
-                      <XCircle size={16} />
-                    </IconButton>
+                </Table.RowHeaderCell>
+                <Table.Cell className="max-sm:hidden whitespace-nowrap">{formatDate(invitation.createdAt, thisYear)}</Table.Cell>
+                <Table.Cell>
+                  <Flex direction="column">
+                    <StatusDot tone={expired ? 'red' : 'amber'}>{expired ? 'Expired' : 'Invited'}</StatusDot>
+                    <Text color="gray" className={cx(SMALL_TEXT, 'whitespace-nowrap')}>
+                      {expired ? `Expired ${formatDate(invitation.expiresAt, thisYear)}` : `Expires ${formatDate(invitation.expiresAt, thisYear)}`}
+                    </Text>
                   </Flex>
-                </Flex>
-              );
-            })}
-          </Flex>
-        )}
-      </Card>
+                </Table.Cell>
+                <ActionsCell>
+                  <DropdownMenu.Root>
+                    <DropdownMenu.Trigger>
+                      <IconButton variant="ghost" color="gray" aria-label={`Actions for the invitation to ${invitation.email}`}>
+                        <MoreHorizontal size={16} />
+                      </IconButton>
+                    </DropdownMenu.Trigger>
+                    <DropdownMenu.Content align="end">
+                      <DropdownMenu.Item color="red" onSelect={() => void handleRevoke(invitation)}>
+                        Withdraw invitation
+                      </DropdownMenu.Item>
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Root>
+                </ActionsCell>
+              </TableRow>
+            );
+          })}
+        </Table.Body>
+      </TableCard>
       <ConfirmationDialog {...dialogProps} />
-    </Box>
+    </>
   );
 };
 

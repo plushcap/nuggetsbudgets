@@ -31,7 +31,7 @@ describe('BudgetItemActivityModal transaction dates in Los Angeles', () => {
       </Theme>,
     );
     await userEvent.click(await screen.findByRole('tab', { name: /transactions/i }));
-    expect(await screen.findByText('Checking • 10/1/2026')).toBeInTheDocument();
-    expect(screen.getByText('Checking • 10/15/2026')).toBeInTheDocument();
+    expect(await screen.findByText('Checking • Oct 1, 2026')).toBeInTheDocument();
+    expect(screen.getByText('Checking • Oct 15, 2026')).toBeInTheDocument();
   });
 });

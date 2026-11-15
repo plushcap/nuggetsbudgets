@@ -3,10 +3,13 @@ import { logger } from '../utils/logger';
 import { errorCode, errorMessage, errorStatus } from '../utils/errors';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import { Card, Flex, Box, Heading, Text, TextField, Button, IconButton, Separator, Checkbox } from '@radix-ui/themes';
-import { Eye, EyeOff, Fingerprint } from 'lucide-react';
+import { Flex, Text, TextField, Button, Checkbox } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
-import NuggetsLogo from '../components/NuggetsLogo';
+import AuthCard, { AuthDivider } from '../components/AuthCard';
+import AuthPage from '../components/AuthPage';
+import FormActions from '../components/FormActions';
+import { FormField } from '../components/FormSection';
+import PasswordInput from '../components/PasswordInput';
 import PageLoader from '../components/PageLoader';
 import { SetupStatusError } from '../components/SetupStatusError';
 import {
@@ -18,7 +21,6 @@ import {
 import { useSetupStatusQuery } from '../hooks/queries';
 import { writeStored } from '../utils/storage';
 import { sameOriginPath } from '../utils/safeUrls';
-import PageContainer from '../components/PageContainer';
 
 const REMEMBERED_EMAIL_KEY = 'nuggets_remembered_email';
 /**
@@ -58,7 +60,6 @@ const LoginPage: React.FC = () => {
   // A remembered email fills the field, with "Remember me" ticked.
   const [email, setEmail] = useState(() => readRememberedEmail() ?? '');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(() => !!readRememberedEmail());
   const [isLoading, setIsLoading] = useState(false);
   const [isPasskeyLoading, setIsPasskeyLoading] = useState(false);
@@ -180,11 +181,9 @@ const LoginPage: React.FC = () => {
   // Still loading setup status
   if (setupComplete === null) {
     return (
-      <Flex align="center" justify="center" minHeight="100vh">
-        <PageContainer width="auth">
-          <PageLoader label="Loading..." size={48} />
-        </PageContainer>
-      </Flex>
+      <AuthPage>
+        <PageLoader label="Loading…" size={48} />
+      </AuthPage>
     );
   }
 
@@ -231,162 +230,80 @@ const LoginPage: React.FC = () => {
   };
 
   return (
-    <Flex
-      align="center"
-      justify="center"
-      className="bg-[var(--gray-2)]"
-      minHeight="100vh"
-      py="9"
-    >
-      <PageContainer width="auth">
-        <Card size="4">
-          <Flex direction="column" gap="6">
-            {/* Logo and Header */}
-            <Flex direction="column" align="center" gap="4">
-              <NuggetsLogo size={80} />
-              <Flex direction="column" gap="2" align="center">
-                <Heading size="6" align="center">
-                  Sign in to your account
-                </Heading>
-                <Text size="2" color="gray" align="center">
-                  Enter your credentials to access Nuggets
+    <AuthPage>
+      <AuthCard
+        title="Sign in"
+        subtitle={passkeySupported ? 'Use a passkey, or your email and password.' : 'Use your email and password.'}
+        footer="Trouble signing in? Ask your administrator."
+      >
+        {/* The passkey leads; the password is the fallback under the divider. */}
+        {passkeySupported && (
+          <>
+            <Flex direction="column" gap="2">
+              <Button
+                ref={passkeyButton}
+                type="button"
+                color="gold"
+                size="3"
+                onClick={handlePasskeyLogin}
+                disabled={isLoading || isPasskeyLoading}
+                loading={isPasskeyLoading}
+              >
+                Sign in with a passkey
+              </Button>
+              {autofillWaiting && (
+                <Text as="p" size="1" color="gray" align="center">
+                  Tip: your saved passkeys are also offered when you select the email box
                 </Text>
-              </Flex>
+              )}
             </Flex>
+            <AuthDivider>or use your password</AuthDivider>
+          </>
+        )}
 
-            {/* Login Form */}
-            <form onSubmit={handleSubmit}>
-              <Flex direction="column" gap="4">
-                {/* Email Field */}
-                <Flex direction="column" gap="2">
-                  <Text as="label" size="2" weight="medium" htmlFor="email-address">
-                    Email address
-                  </Text>
-                  <TextField.Root
-                    id="email-address"
-                    name="email"
-                    type="email"
-                    // Saved passkeys show in its autofill beside saved passwords.
-                    autoComplete="username webauthn"
-                    required
-                    size="3"
-                    variant="surface"
-                    placeholder="Enter your email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                  />
-                </Flex>
+        <form onSubmit={handleSubmit}>
+          <Flex direction="column" gap="3">
+            <FormField label="Email" htmlFor="email-address">
+              <TextField.Root
+                id="email-address"
+                name="email"
+                type="email"
+                // Saved passkeys show in its autofill beside saved passwords.
+                autoComplete="username webauthn"
+                required
+                size="3"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </FormField>
 
-                {/* Password Field */}
-                <Flex direction="column" gap="2">
-                  <Text as="label" size="2" weight="medium" htmlFor="password">
-                    Password
-                  </Text>
-                  <Box position="relative">
-                    <TextField.Root
-                      id="password"
-                      name="password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="current-password"
-                      required
-                      size="3"
-                      variant="surface"
-                      placeholder="Enter your password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      style={{ paddingRight: '3rem' }}
-                    />
-                    <Flex
-                      align="center"
-                      justify="center"
-                      position="absolute"
-                      right="0"
-                      top="0"
-                      bottom="0"
-                      width="3rem"
-                      style={{ pointerEvents: 'none' }}
-                    >
-                      <IconButton
-                        type="button"
-                        variant="ghost"
-                        color="gray"
-                        size="1"
-                        aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        style={{ pointerEvents: 'auto' }}
-                        onClick={() => setShowPassword(!showPassword)}
-                      >
-                        {showPassword ? (
-                          <EyeOff size={16} />
-                        ) : (
-                          <Eye size={16} />
-                        )}
-                      </IconButton>
-                    </Flex>
-                  </Box>
-                </Flex>
+            <FormField label="Password" htmlFor="password">
+              <PasswordInput
+                id="password"
+                name="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </FormField>
 
-                {/* Remember Me Checkbox */}
-                <Flex align="center" gap="2" mt="2">
-                  <Checkbox
-                    id="remember-me"
-                    checked={rememberMe}
-                    onCheckedChange={(checked) => setRememberMe(checked === true)}
-                  />
-                  <Text as="label" size="2" htmlFor="remember-me" style={{ cursor: 'pointer' }}>
-                    Remember my email
-                  </Text>
-                </Flex>
-
-                {/* Submit Button */}
-                <Button
-                  type="submit"
-                  disabled={isLoading || isPasskeyLoading}
-                  loading={isLoading}
-                  size="3"
-                  mt="2"
-                  style={{ width: '100%' }}
-                >
-                  Sign in
-                </Button>
+            <Text as="label" size="2" htmlFor="remember-me" className="cursor-pointer">
+              <Flex align="center" gap="2" py="1">
+                <Checkbox id="remember-me" checked={rememberMe} onCheckedChange={(checked) => setRememberMe(checked === true)} />
+                Remember my email
               </Flex>
-            </form>
+            </Text>
 
-            {/* Passkey Login Option */}
-            {passkeySupported && (
-              <>
-                <Flex align="center" gap="3">
-                  <Separator style={{ flex: 1 }} />
-                  <Text size="2" color="gray">
-                    or
-                  </Text>
-                  <Separator style={{ flex: 1 }} />
-                </Flex>
-
-                <Button
-                  ref={passkeyButton}
-                  type="button"
-                  variant="outline"
-                  size="3"
-                  style={{ width: '100%' }}
-                  onClick={handlePasskeyLogin}
-                  disabled={isLoading || isPasskeyLoading}
-                  loading={isPasskeyLoading}
-                >
-                  <Fingerprint size={20} />
-                  Sign in with a passkey
-                </Button>
-
-                {autofillWaiting && (
-                  <Text size="1" color="gray" align="center">
-                    Tip: your saved passkeys are also offered when you select the email box
-                  </Text>
-                )}
-              </>
-            )}
+            <FormActions>
+              <Button type="submit" size="3" disabled={isLoading || isPasskeyLoading} loading={isLoading}>
+                Sign in
+              </Button>
+            </FormActions>
           </Flex>
-        </Card>
-      </PageContainer>
-    </Flex>
+        </form>
+      </AuthCard>
+    </AuthPage>
   );
 };
 

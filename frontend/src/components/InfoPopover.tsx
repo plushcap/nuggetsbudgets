@@ -23,8 +23,8 @@ const InfoPopover: React.FC<InfoPopoverProps> = ({ label, children }) => {
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger>
-        <IconButton type="button" variant="ghost" color="gray" size="1" aria-label={label}>
-          <Info size={20} aria-hidden="true" />
+        <IconButton type="button" variant="ghost" color="gray" size="1" radius="full" aria-label={label}>
+          <Info size={16} aria-hidden="true" />
         </IconButton>
       </Popover.Trigger>
       <Popover.Content
@@ -36,7 +36,7 @@ const InfoPopover: React.FC<InfoPopoverProps> = ({ label, children }) => {
           if (event.key === 'Tab') setOpen(false);
         }}
       >
-        <Text as="p" size="2" id={textId}>{children}</Text>
+        <Text as="p" size="2" color="gray" highContrast id={textId}>{children}</Text>
       </Popover.Content>
     </Popover.Root>
   );

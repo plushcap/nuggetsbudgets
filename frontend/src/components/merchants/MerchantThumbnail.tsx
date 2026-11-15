@@ -1,71 +1,35 @@
-import React from 'react';
-import { Box, Flex } from '@radix-ui/themes';
-import { Store } from 'lucide-react';
+import React, { useState } from 'react';
+import { Box } from '@radix-ui/themes';
 import type { Merchant } from '../../services/api';
+import MonogramTile from '../MonogramTile';
 import { ownImageSrc } from '../../utils/safeUrls';
 
-/** Each place's look: the image's and the placeholder tile's size (px) and classes, and the icon's. */
-const LOOKS = {
-  /** The mobile card's header. */
-  card: {
-    size: '48px',
-    shrink: true,
-    image: 'object-cover rounded-[var(--radius-4)] border border-[var(--gray-6)]',
-    tile: 'rounded-[var(--radius-4)] bg-[var(--accent-3)]',
-    iconSize: 24,
-    icon: 'text-[var(--accent-11)]',
-  },
-  /** The desktop table's image column. */
-  row: {
-    size: '32px',
-    shrink: false,
-    image: 'object-cover rounded-[var(--radius-4)] border border-[var(--gray-6)]',
-    tile: 'rounded-[var(--radius-4)] bg-[var(--gray-3)]',
-    iconSize: 16,
-    icon: 'text-[var(--gray-11)]',
-  },
-  /** A merchant picker's option: the icon alone, without a tile. */
-  option: {
-    size: '16px',
-    shrink: false,
-    image: 'object-cover rounded-[var(--radius-2)]',
-    tile: null,
-    iconSize: 16,
-    icon: 'text-[var(--gray-11)]',
-  },
-} as const;
+/** The tile's side, as MonogramTile's sizes: 36px on a card, 44px where it stands alone. */
+const SIDE = { '2': '36px', '3': '44px' } as const;
 
 interface MerchantThumbnailProps {
   merchant: Pick<Merchant, 'name' | 'merchant_image'>;
-  look: keyof typeof LOOKS;
+  size?: keyof typeof SIDE;
 }
 
-/** A merchant's own image, or a store icon while it has none. An image that fails to load hides. */
-const MerchantThumbnail: React.FC<MerchantThumbnailProps> = ({ merchant, look }) => {
-  const { size, shrink, image, tile, iconSize, icon } = LOOKS[look];
-  const box = { width: size, height: size, ...(shrink ? { flexShrink: '0' as const } : {}) };
+/**
+ * A merchant's logo, or the navy tile with its initials while it has none (or its image fails
+ * to load). Decoration: the merchant's name is written beside it.
+ */
+const MerchantThumbnail: React.FC<MerchantThumbnailProps> = ({ merchant, size = '2' }) => {
   const src = ownImageSrc(merchant.merchant_image);
-  if (src) {
-    return (
-      <Box asChild {...box}>
-        <img
-          src={src}
-          alt={merchant.name}
-          className={image}
-          onError={(e) => {
-            e.currentTarget.style.display = 'none';
-          }}
-        />
-      </Box>
-    );
-  }
-  const storeIcon = <Store size={iconSize} className={icon} />;
-  return tile ? (
-    <Flex align="center" justify="center" {...box} className={tile}>
-      {storeIcon}
-    </Flex>
-  ) : (
-    storeIcon
+  // The image that failed, so a new one (after an upload) is tried again.
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!src || failed === src) return <MonogramTile name={merchant.name} size={size} />;
+  return (
+    <Box asChild width={SIDE[size]} height={SIDE[size]} flexShrink="0">
+      <img
+        src={src}
+        alt=""
+        className="object-cover rounded-[var(--radius-3)] border border-[var(--hairline)]"
+        onError={() => setFailed(src)}
+      />
+    </Box>
   );
 };
 

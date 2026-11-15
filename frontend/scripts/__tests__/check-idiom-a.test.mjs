@@ -5,12 +5,15 @@ import { findViolations } from '../check-idiom-a.mjs';
 
 /**
  * What `npm run lint:guard` (scripts/check-idiom-a.mjs) catches, each case a fixture. The
- * cases under "the gaps it had" are: a tag with `=>` in an attribute, a `color:`
- * ternary split across lines, Tailwind 3's text-[--x-9], a hex picked by
- * `appearance === 'dark'`, and step 9 on an icon (which is fine: an icon isn't text). The
- * cases under "the gaps it still missed" are the ones a later fix still left. "Inline colour
- * styles" is the rule that keeps colours out of inline styles. These fixtures live here, not in
- * src/, which the guard scans.
+ * cases under "the gaps it had" and "the gaps it still missed" are the ones a fix left behind:
+ * a hex picked by `appearance === 'dark'`, a JSX comment, a `dark:` class in its odder
+ * spellings. "Inline colour styles" is the rule that keeps colours out of inline styles. These
+ * fixtures live here, not in src/, which the guard scans.
+ *
+ * The guard reads where a colour comes from (the theme, never a static class, a hex or an
+ * inline style) and how a page is laid out. Which step of a scale a text takes is the design's
+ * choice: the rules that read text contrast are gone, and "leaves the step a text takes to the
+ * design" shows what they refused passing.
  *
  * `caught` and `messages` leave out the inline-colour rule's findings, so each older case
  * still shows what its own rule reads (many of them are written as inline styles); `inline`
@@ -23,45 +26,10 @@ const TAILWIND_LAYOUT = /^A Tailwind layout class/;
 const styling = (source) => findViolations(source, 'components/Fixture.tsx').styling.filter((v) => !TAILWIND_LAYOUT.test(v.msg));
 const caught = (source) => styling(source).filter((v) => !INLINE.test(v.msg)).map((v) => v.line);
 const inline = (source) => styling(source).filter((v) => INLINE.test(v.msg)).map((v) => v.line);
-const STEP_9 = /step-9\/10/;
-const STEP_11 = /step 11/;
 const messages = (source) => styling(source).filter((v) => !INLINE.test(v.msg)).map((v) => v.msg);
 
 describe('the Idiom A guard', () => {
   describe('the gaps it had', () => {
-    it('reads a whole <Text> tag, though an attribute holds an arrow function', () => {
-      expect(caught(`<Text onClick={() => setOpen(true)} color="green">Paid</Text>`)).toEqual([1]);
-      expect(caught(`<Text\n  onClick={() => setOpen(n > 1)}\n  color="amber"\n>Due</Text>`)).toEqual([1]);
-      expect(caught(`<Heading as="h2" onClick={() => go()} color={'teal'}>Total</Heading>`)).toEqual([1]);
-      // With highContrast it is step 12, which is fine.
-      expect(caught(`<Text onClick={() => setOpen(true)} color="green" highContrast>Paid</Text>`)).toEqual([]);
-      expect(caught(`<Text onClick={() => setOpen(true)} color="red">Late</Text>`)).toEqual([]);
-    });
-
-    it('reads a color: ternary split across lines', () => {
-      const split = [
-        `<Text style={{`,
-        `  marginLeft: '8px',`,
-        `  color: isIncome`,
-        `    ? 'var(--green-9)'`,
-        `    : 'var(--red-9)'`,
-        `}}>`,
-      ].join('\n');
-      expect(caught(split)).toEqual([3]);
-      expect(messages(split)).toEqual([expect.stringMatching(STEP_9)]);
-      const greens = `<Text style={{\n  color: ok\n    ? 'var(--green-11)'\n    : 'var(--amber-11)'\n}}>Residual</Text>`;
-      expect(messages(greens)).toEqual([expect.stringMatching(STEP_11)]);
-      // A value ends at its comma: the next property's variable isn't this colour's.
-      expect(caught(`<Box style={{ color: 'var(--gray-12)',\n  backgroundColor: 'var(--red-9)' }} />`)).toEqual([]);
-    });
-
-    it("reads Tailwind 3's text-[--x-9] shorthand", () => {
-      expect(messages(`<span className="text-[--red-9]">x</span>`)).toEqual([expect.stringMatching(STEP_9)]);
-      expect(messages(`<span className="text-[color:--accent-a10]">x</span>`)).toEqual([expect.stringMatching(STEP_9)]);
-      expect(messages(`<span className="text-[--green-11]">x</span>`)).toEqual([expect.stringMatching(STEP_11)]);
-      expect(caught(`<span className="text-[--red-11]">x</span>`)).toEqual([]);
-    });
-
     it('catches a hex picked by the appearance, however it is read', () => {
       expect(caught(`const ink = appearance === 'dark' ? '#e5e7eb' : '#111827';`)).toEqual([1]);
       expect(caught(`const ink = prefs.appearance === 'light' ? "#111827" : "#e5e7eb";`)).toEqual([1]);
@@ -69,48 +37,9 @@ describe('the Idiom A guard', () => {
       expect(caught(`const ink = isDark ? '#e5e7eb' : '#111827';`)).toEqual([1]);
       expect(caught(`const label = appearance === 'dark' ? 'Dark' : 'Light';`)).toEqual([]);
     });
-
-    it('lets an icon be step 9, and only an icon', () => {
-      const icons = `import { CheckCircle, AlertTriangle as Warn } from 'lucide-react';\n`;
-      expect(caught(`${icons}<CheckCircle className="w-4 h-4" style={{ color: 'var(--green-9)' }} />`)).toEqual([]);
-      expect(caught(`${icons}<Warn style={{ color: 'var(--amber-9)' }} aria-hidden="true" />`)).toEqual([]);
-      expect(caught(`${icons}<CheckCircle className="text-[var(--green-9)]" />`)).toEqual([]);
-      expect(caught(`<svg className="h-5 w-5" style={{ color: 'var(--red-9)' }} viewBox="0 0 20 20" fill="currentColor" />`)).toEqual([]);
-      // Text beside it is still text.
-      expect(caught(`${icons}<CheckCircle style={{ color: 'var(--green-9)' }} /><Text style={{ color: 'var(--green-9)' }}>Paid</Text>`)).toEqual([2]);
-      // A component not imported from lucide-react isn't taken for an icon.
-      expect(caught(`<StatusIcon style={{ color: 'var(--green-9)' }} />`)).toEqual([1]);
-    });
   });
 
   describe('the gaps it once had', () => {
-    const TEXT_PROP = /<Text color>/;
-
-    it('reads a color={…} expression, not only a quoted colour', () => {
-      // Live in BackupPage: green step-11 text for a key long enough.
-      expect(messages(`<Text color={paid ? 'green' : 'red'}>Paid</Text>`)).toEqual([expect.stringMatching(TEXT_PROP)]);
-      expect(caught(`<Text\n  size="1"\n  color={n >= 32 ? 'green' : n > 0 ? 'red' : 'gray'}\n>{n} chars</Text>`)).toEqual([1]);
-      expect(caught(`<Text color={"amber" as const}>Due</Text>`)).toEqual([1]);
-      expect(caught(`<Text color={paid ? 'green' : 'red'} highContrast>Paid</Text>`)).toEqual([]);
-      expect(caught(`<Text color={late ? 'red' : 'gray'}>Due</Text>`)).toEqual([]);
-      // Computed elsewhere it can't be read; textColorProps is the way (a spread, no color=).
-      expect(caught(`<Text {...textColorProps(paid ? 'green' : 'red')}>Paid</Text>`)).toEqual([]);
-      // Only the tag's own color: a nested element's, in an expression, isn't it.
-      expect(caught(`<Text title={<Avatar color="green" />} color="gray">x</Text>`)).toEqual([]);
-    });
-
-    it('reads <Link>, <Code>, <Strong> and <Em> as text, but not a lucide icon of that name', () => {
-      expect(caught(`<Link color="green" href="/x">Paid</Link>`)).toEqual([1]);
-      expect(caught(`<Code color="teal">npm run setup</Code>`)).toEqual([1]);
-      expect(caught(`<Strong color="amber">Due</Strong>`)).toEqual([1]);
-      expect(caught(`<Em color="jade">note</Em>`)).toEqual([1]);
-      expect(caught(`<Link color="green" highContrast href="/x">Paid</Link>`)).toEqual([]);
-      // Not text: an icon's color="green" is CSS's green written out, its only finding.
-      expect(messages(`import { Link, Code } from 'lucide-react';\n<Link color="green" size={16} /><Code color="amber" />`).map((m) => /colour written out where/.test(m))).toEqual([true, true]);
-      // A name that only starts like one isn't one.
-      expect(caught(`<LinkCard color="green" />`)).toEqual([]);
-    });
-
     it('catches dark: before a breakpoint that starts with a digit', () => {
       expect(caught(`<div className="dark:2xl:text-white" />`)).toEqual([1]);
       expect(caught(`<div className="md:2xl:text-[var(--gray-12)]" />`)).toEqual([]);
@@ -125,49 +54,21 @@ describe('the Idiom A guard', () => {
     });
 
     it('skips a JSX comment, on one line or several, and nothing after it', () => {
-      expect(caught(`{/* <Text color="green"> */}`)).toEqual([]);
-      expect(caught(`<Flex>\n  {/*\n    <Text color="amber">Due</Text>\n    <span className="dark:text-white" />\n  */}\n</Flex>`)).toEqual([]);
-      expect(caught(`{/* note */}<Text color="green">x</Text>`)).toEqual([1]);
-      expect(caught(`{/* note */}\n<Text\n  color="green">x</Text>`)).toEqual([2]);
+      expect(caught(`<Flex>{/* <span className="text-gray-500" /> */}</Flex>`)).toEqual([]);
+      expect(caught(`<Flex>\n  {/*\n    <span className="bg-white">Due</span>\n    <span className="dark:text-white" />\n  */}\n</Flex>`)).toEqual([]);
+      expect(caught(`{/* note */}<span className="text-gray-500">x</span>`)).toEqual([1]);
+      expect(caught(`{/* note */}\n<span\n  className="text-gray-500">x</span>`)).toEqual([3]);
     });
 
     // A `{` before a block comment that isn't a JSX comment (an interface's doc comment, an
     // empty catch) ran the blanking on to the next `*/ }`, hiding every line between.
     it("doesn't take a block comment after a brace, and the code after it, for a JSX comment", () => {
-      expect(caught(`interface Props {\n  /** The label. */\n  label: string;\n}\nconst x = <Text color="green">x</Text>;\n{/* note */}`)).toEqual([5]);
+      expect(caught(`interface Props {\n  /** The label. */\n  label: string;\n}\nconst x = <span className="text-gray-500">x</span>;\n{/* note */}`)).toEqual([5]);
       expect(caught(`try { run(); } catch { /* ignore */ }\n<span className="dark:text-white" />\n{/* later */}`)).toEqual([2]);
     });
   });
 
   describe('the gaps it still missed', () => {
-    it('reads color = "…" with spaces around the =', () => {
-      expect(caught(`<Text color = "green">Paid</Text>`)).toEqual([1]);
-      expect(caught(`<Text\n  size="2"\n  color =\n    {'amber'}\n>Due</Text>`)).toEqual([1]);
-      expect(caught(`<Text color = "green" highContrast>Paid</Text>`)).toEqual([]);
-    });
-
-    it('takes highContrast={false} for no highContrast', () => {
-      expect(caught(`<Text color="green" highContrast={false}>Paid</Text>`)).toEqual([1]);
-      expect(caught(`<Text color="teal" highContrast={wide}>Paid</Text>`)).toEqual([1]);
-      expect(caught(`<Text color="green" highContrast={true}>Paid</Text>`)).toEqual([]);
-      // Only the tag's own highContrast counts, not one in a string or a nested element.
-      expect(caught(`<Text color="green" title="highContrast">Paid</Text>`)).toEqual([1]);
-      expect(caught(`<Text color="green" aside={<Text highContrast />}>Paid</Text>`)).toEqual([1]);
-    });
-
-    it('reads a text component imported under another name, or through a namespace', () => {
-      expect(caught(`import { Flex, Text as RText } from '@radix-ui/themes';\n<RText color="green">Paid</RText>`)).toEqual([2]);
-      expect(caught(`import { Heading as H } from "@radix-ui/themes";\n<H as="h2" color={'jade'}>Total</H>`)).toEqual([2]);
-      expect(caught(`import * as Themes from '@radix-ui/themes';\n<Themes.Text color="teal">x</Themes.Text>`)).toEqual([2]);
-      expect(caught(`import { Text as RText } from '@radix-ui/themes';\n<RText color="green" highContrast>Paid</RText>`)).toEqual([]);
-      // A dialog's title and description are a Heading and a Text.
-      expect(caught(`import { Dialog } from '@radix-ui/themes';\n<Dialog.Description color="green">Saved</Dialog.Description>`)).toEqual([2]);
-      expect(caught(`import { AlertDialog as AD } from '@radix-ui/themes';\n<AD.Title color={'amber'}>Careful</AD.Title>`)).toEqual([2]);
-      expect(caught(`import { Dialog } from '@radix-ui/themes';\n<Dialog.Description color="gray">x</Dialog.Description>`)).toEqual([]);
-      // An alias of a component that isn't text, or a name imported from elsewhere, isn't text.
-      expect(caught(`import { Avatar as Tag } from '@radix-ui/themes';\n<Tag color="green">Paid</Tag>`)).toEqual([]);
-    });
-
     it('catches a colour picked by isDarkMode, or by a comparison written the other way round', () => {
       expect(caught(`const ink = isDarkMode ? '#e5e7eb' : '#111827';`)).toEqual([1]);
       expect(caught(`const ink = prefs.darkMode ? 'rgb(255,255,255)' : 'rgb(0,0,0)';`)).toEqual([1]);
@@ -184,7 +85,7 @@ describe('the Idiom A guard', () => {
     });
 
     it("doesn't take a '{/*' and a '*/}' in strings for a JSX comment", () => {
-      expect(caught(`const open = '{/*';\nconst x = <Text color="green">x</Text>;\nconst close = '*/}';`)).toEqual([2]);
+      expect(caught(`const open = '{/*';\nconst x = <span className="bg-white">x</span>;\nconst close = '*/}';`)).toEqual([2]);
       expect(caught('const a = `{/*`;\n<span className="dark:text-white" />\nconst b = `*/}`;')).toEqual([2]);
       expect(caught(`const a = "{ /* ";\n<span className="text-gray-500" />\nconst b = " */ }";`)).toEqual([2]);
       // A real JSX comment after one is still skipped, and an apostrophe in JSX text opens no string.
@@ -194,22 +95,12 @@ describe('the Idiom A guard', () => {
         `  <Flex>`,
         `    <Text>Don't</Text>`,
         `    {/* <span className="dark:text-white" /> */}`,
-        `    <Text color="amber">y</Text>`,
+        `    <span className="text-gray-500">y</span>`,
         `  </Flex>`,
         `);`,
         `const close = '*/}';`,
       ].join('\n');
       expect(caught(after)).toEqual([6]);
-    });
-
-    it('reads a colour held in a const in the same file', () => {
-      expect(caught(`const c = 'green';\n<Text color={c}>Paid</Text>`)).toEqual([2]);
-      expect(caught(`const tone = paid ? 'green' : 'red';\nreturn <Text color={tone}>Paid</Text>;`)).toEqual([2]);
-      expect(caught(`const STATUS = { paid: { color: 'amber' }, late: { color: 'red' } } as const;\n<Text color={STATUS[s].color}>x</Text>`)).toEqual([2]);
-      expect(caught(`const c = 'green';\n<Text color={c} highContrast>Paid</Text>`)).toEqual([]);
-      expect(caught(`const c = 'red';\n<Text color={c}>Late</Text>`)).toEqual([]);
-      // A name declared nowhere in the file can't be read (a prop, a parameter): textColorProps is the way.
-      expect(caught(`<Text color={tone}>Paid</Text>`)).toEqual([]);
     });
 
     it("catches isDark ? 'white' : 'black', a named colour picked by the appearance", () => {
@@ -339,12 +230,13 @@ describe('the Idiom A guard', () => {
       expect(inline(`<div style={{ ${MARK} backgroundColor: item.color + ' #fff' }} />`)).toEqual([1]);
     });
 
-    it('lets the Nuggets artwork keep its fixed gold, and only there', () => {
+    // The logo's gold was written inline in its two components, which were let off the rule.
+    // The mark is an SVG asset now (assets/nuggets-mark.svg), so no file is.
+    it('lets no file write a colour out, the Nuggets logo and spinner included', () => {
       const art = `<div style={{ background: 'linear-gradient(135deg, #FFD700 0%, #FF8C00 100%)', color: '#78350f' }} />`;
-      expect(inlineIn(art, 'components/NuggetsLogo.tsx')).toEqual([]);
-      expect(inlineIn(art, 'components/NuggetSpinner.tsx')).toEqual([]);
+      expect(inlineIn(art, 'components/NuggetsLogo.tsx')).toEqual([1, 1]);
+      expect(inlineIn(art, 'components/NuggetSpinner.tsx')).toEqual([1, 1]);
       expect(inlineIn(art, 'components/Fixture.tsx')).toEqual([1, 1]);
-      // A colour from data there still needs its marker.
       expect(inlineIn(`<div style={{ color: c }} />`, 'components/NuggetsLogo.tsx')).toEqual([1]);
     });
 
@@ -360,17 +252,6 @@ describe('the Idiom A guard', () => {
     });
   });
 
-  describe('a colour held in a const, by its scope', () => {
-    it('reads the declaration the name refers to, not another of the same name', () => {
-      expect(caught(`function F() { const c = 'green'; return c; }\nconst A = ({ c }) => <Text color={c}>x</Text>;`)).toEqual([]);
-      expect(caught(`const c = 'green';\nconst A = () => <Text color={c}>x</Text>;`)).toEqual([2]);
-      // A parameter's default is a colour it may hold.
-      expect(caught(`const A = ({ c = 'green' }) => <Text color={c}>x</Text>;`)).toEqual([1]);
-      // A callback's comparison isn't a value the call gives.
-      expect(caught(`const row = rows.find((r) => r.status === 'green');\n<Text color={row.color}>x</Text>`)).toEqual([]);
-    });
-  });
-
   // More edge cases, around the fixes for the ones above.
   describe('inline colour styles, more edge cases', () => {
     const MARK = '/* lint:guard colour: the tag’s own colour */';
@@ -380,20 +261,6 @@ describe('the Idiom A guard', () => {
       expect(inline(`const A = (p) => <Input {...{ ...p, id: 'x' }} />;`)).toEqual([]);
       expect(inline(`const A = () => <Input {...{ onClick() {}, get id() { return 'x'; }, [k]: 1 }} />;`)).toEqual([]);
       expect(inline(`const base = { style: { color: 'red' } };\nconst props = { ...base, id: 'x' };\nconst A = () => <div {...props} />;`)).toEqual([1]);
-    });
-
-    it('reads <Text color> from a const set by a call, useMemo, a hoisted var or a for statement', () => {
-      expect(caught(`const A = ({ ok }) => {\n  const tone = useMemo(() => (ok ? 'green' : 'red'), [ok]);\n  return <Text color={tone}>x</Text>;\n};`)).toEqual([3]);
-      expect(caught(`const A = ({ ok }) => {\n  const tone = pick(ok, 'green', 'red');\n  return <Text color={tone}>x</Text>;\n};`)).toEqual([3]);
-      expect(caught(`const toneFor = (ok) => (ok ? 'green' : 'red');\nconst A = ({ ok }) => {\n  const tone = toneFor(ok);\n  return <Text color={tone}>x</Text>;\n};`)).toEqual([4]);
-      expect(caught(`function A({ ok }) {\n  if (ok) { var tone = 'green'; }\n  return <Text color={tone}>x</Text>;\n}`)).toEqual([3]);
-      expect(caught(`function A() {\n  for (let tone = 'green'; ;) { return <Text color={tone}>x</Text>; }\n}`)).toEqual([2]);
-    });
-
-    it('takes a for-of, for-in or catch binding for its own name', () => {
-      expect(caught(`const c = 'green';\nfunction A(cs) { for (const c of cs) { return <Text color={c}>x</Text>; } }`)).toEqual([]);
-      expect(caught(`const c = 'green';\nfunction A(m) { for (const c in m) { return <Text color={c}>x</Text>; } }`)).toEqual([]);
-      expect(caught(`const e = 'green';\nfunction A() { try { run(); } catch (e) { return <Text color={e}>x</Text>; } }`)).toEqual([]);
     });
 
     it('gives a comment between two properties to the one after it, and a line-ending one to the one before', () => {
@@ -416,27 +283,37 @@ describe('the Idiom A guard', () => {
     });
   });
 
-  it('lets a step-9 class held for an icon through, and only for an icon', () => {
-    expect(caught(`const STATUS = { ok: { iconClass: 'text-[var(--green-9)]' } };`)).toEqual([]);
-    expect(caught(`const iconColor = paid ? 'text-[var(--green-9)]' : 'text-[var(--red-9)]';`)).toEqual([]);
-    expect(caught(`<Card iconClassName="text-[var(--amber-9)]" />`)).toEqual([]);
-    expect(caught(`const STATUS = { ok: { textClass: 'text-[var(--green-9)]' } };`)).toEqual([1]);
-    expect(caught(`const label = 'text-[var(--red-10)]';`)).toEqual([1]);
-  });
-
   it('still catches what it caught before', () => {
     expect(caught(`<div className="dark:text-white" />`)).toEqual([1]);
     expect(caught(`<div className="text-gray-500 bg-white" />`)).toEqual([1, 1]);
-    expect(caught(`<span style={{ color: 'var(--red-9)' }}>x</span>`)).toEqual([1]);
-    expect(caught(`<span className="text-(--red-10)">x</span>`)).toEqual([1]);
-    expect(caught(`<Text color="green">Paid</Text>`)).toEqual([1]);
+    expect(caught(`<div className="text-black" />`)).toEqual([1]);
+    expect(caught(`<div className="bg-linear-to-b from-white to-[var(--gray-2)]" />`)).toEqual([1]);
     // A comment line is skipped.
-    expect(caught(`// <span style={{ color: 'var(--red-9)' }}>x</span>`)).toEqual([]);
+    expect(caught(`// <div className="text-gray-500 bg-white" />`)).toEqual([]);
+  });
+
+  // The rules that read text contrast are gone: the design chooses the step (gold 9 for a
+  // caps label on navy, a gray-7 separator, green 11 for a paid amount, white on a fill), and
+  // the Nuggets brand's CSS draws a hovered row. Each of these was refused.
+  it('leaves the step a text takes to the design', () => {
+    expect(styling(`<span className="text-[var(--gold-9)]">PLAN CHECK</span>`)).toEqual([]);
+    expect(styling(`<span className="text-[--red-9] text-(--accent-a10)">x</span>`)).toEqual([]);
+    expect(styling('const A = ({ c }) => <span className={`text-[var(--${c}-9)]`}>x</span>;')).toEqual([]);
+    expect(styling(`<Text className="text-[var(--gray-7)]">•</Text>`)).toEqual([]);
+    expect(styling(`<span className="text-[var(--green-11)]">Paid</span>`)).toEqual([]);
+    expect(styling(`<Text color="green">Paid</Text>`)).toEqual([]);
+    expect(styling(`const tone = paid ? 'green' : 'amber';\n<Heading color={tone}>Total</Heading>`)).toEqual([]);
+    expect(styling(`<Badge color="amber" variant="soft">due</Badge>`)).toEqual([]);
+    expect(styling(`<Callout.Root color="amber"><Callout.Text>Due</Callout.Text></Callout.Root>`)).toEqual([]);
+    expect(styling(`<span className="bg-[var(--red-9)] text-white">3</span>`)).toEqual([]);
+    expect(styling(`<Flex className="rounded-sm cursor-pointer hover:bg-[var(--gray-3)]" />`)).toEqual([]);
+    // The colour's source is still read: a static class, or a colour in an inline style.
+    expect(styling(`<span className="text-amber-500">x</span>`)).toHaveLength(1);
+    expect(styling(`<span style={{ color: 'var(--red-9)' }}>x</span>`)).toHaveLength(1);
   });
 
   describe('what it traced, what a marker let through, false positives', () => {
     const MARK = '/* lint:guard colour: the tag’s own colour */';
-    const HUE = /whatever its hue/;
     const SHORT = /under three words/;
 
     it('traces a style through a map, Object.assign, an import, another style prop and a DOM write', () => {
@@ -460,15 +337,6 @@ describe('the Idiom A guard', () => {
       expect(imported(`import { cardStyle } from 'some-package';\nconst A = () => <div style={cardStyle} />;`)).toEqual([]);
     });
 
-    it('refuses step-9/10 text whatever its hue, as a class or behind a marker', () => {
-      expect(caught('const A = ({ c }) => <span className={`text-[var(--${c}-9)]`}>x</span>;')).toEqual([1]);
-      expect(caught('const A = ({ c }) => <span className={`text-[var(--${c}-11)]`}>x</span>;')).toEqual([]);
-      const marked = styling(`const A = ({ hue }) => <span style={{ ${MARK} color: \`var(--\${hue}-9)\` }}>x</span>;`);
-      expect(marked.filter((v) => HUE.test(v.msg)).map((v) => v.line)).toEqual([1]);
-      // A fill in it is fine.
-      expect(styling(`const A = ({ hue }) => <span style={{ ${MARK} backgroundColor: \`var(--\${hue}-9)\` }} />;`)).toEqual([]);
-    });
-
     it("reads what a marker can't keep: a const in a template, a function's or useMemo's return, an alias, destructuring", () => {
       expect(inline(`const BRAND = '#f5a623';\nconst A = () => <div style={{ ${MARK} border: \`1px solid \${BRAND}\` }} />;`)).toEqual([2]);
       expect(inline(`function brand() { return '#f5a623'; }\nconst A = () => <div style={{ ${MARK} color: brand() }} />;`)).toEqual([2]);
@@ -480,13 +348,7 @@ describe('the Idiom A guard', () => {
       expect(inline(`function pick(c) { return c; }\nconst A = ({ c }) => <div style={{ ${MARK} color: pick(c) }} />;`)).toEqual([]);
     });
 
-    it('reads destructured <Text color>, Badge and Callout.Text, and the appearance in more forms', () => {
-      expect(caught(`const TONES = { ok: 'green' };\nconst { ok } = TONES;\nconst A = () => <Text color={ok}>x</Text>;`)).toEqual([3]);
-      expect(caught(`<Badge color="amber" variant="soft">due</Badge>`)).toEqual([1]);
-      expect(caught(`<Badge color="amber" variant="soft" highContrast>due</Badge>`)).toEqual([]);
-      // A solid badge's text is its fill's contrast colour.
-      expect(caught(`<Badge color="amber" variant="solid">3</Badge>`)).toEqual([]);
-      expect(caught(`<Callout.Root><Callout.Text color="green">Saved</Callout.Text></Callout.Root>`)).toEqual([1]);
+    it('reads the appearance in more forms', () => {
       expect(caught(`const c = colorScheme === 'dark' ? '#fff' : '#000';`)).toEqual([1]);
       expect(caught(`const c = isDark && '#fff';`)).toEqual([1]);
       expect(caught(`const c = COLORS[appearance];`)).toEqual([1]);
@@ -494,15 +356,9 @@ describe('the Idiom A guard', () => {
       expect(caught(`const c = ROWS[index];`)).toEqual([]);
     });
 
-    it('reads code after a leading block comment, steps 3–8 text, text-white and vendor-prefixed properties', () => {
+    it('reads code after a leading block comment, and vendor-prefixed properties', () => {
       expect(caught(`/* note */ <div className="dark:bg-black" />`)).toEqual([1]);
       expect(caught(`/* a whole comment */`)).toEqual([]);
-      expect(caught(`<Text className="text-[var(--gray-7)]">•</Text>`)).toEqual([1]);
-      // An icon, and a mark hidden from assistive technology, may be one.
-      expect(caught(`import { Tag } from 'lucide-react';\n<Tag className="text-[var(--gray-6)]" />`)).toEqual([]);
-      expect(caught(`<Text className="text-[var(--gray-7)]" aria-hidden="true">•</Text>`)).toEqual([]);
-      expect(caught(`<span className="bg-[var(--red-9)] text-white">3</span>`)).toEqual([1]);
-      expect(caught(`<span className="text-[var(--red-contrast)]">3</span>`)).toEqual([]);
       expect(inline(`<div style={{ WebkitBoxShadow: '0 0 4px red', MozBoxShadow: '0 0 4px #000000' }} />`)).toEqual([1, 1]);
     });
 
@@ -534,17 +390,10 @@ describe('the Idiom A guard', () => {
   it("refuses a bg class on a Card, which the card's own fill hides", () => {
     expect(caught(`<Card className="bg-[var(--red-3)] border-[var(--red-7)]">x</Card>`)).toEqual([1]);
     expect(caught(`<Card\n  key={k}\n  className={ok ? 'p-4' : 'p-4 bg-[var(--yellow-3)]'}\n>x</Card>`)).toEqual([1]);
-    expect(caught(`import { Card as Panel } from '@radix-ui/themes';\n<Panel className="hover:bg-[var(--gray-3)]" />`)).toEqual([2, 2]);
+    expect(caught(`import { Card as Panel } from '@radix-ui/themes';\n<Panel className="hover:bg-[var(--gray-3)]" />`)).toEqual([2]);
     // The card's own variable is the layer that shows; another element may take a bg class.
     expect(caught(`<Card className="p-4 [--card-background-color:var(--yellow-3)]">x</Card>`)).toEqual([]);
     expect(caught(`<Box className="bg-[var(--gray-3)]" />`)).toEqual([]);
-  });
-
-  it('refuses a hand-written gray-3 hover, for the row-hover class', () => {
-    expect(caught(`<Flex className="rounded-sm cursor-pointer hover:bg-[var(--gray-3)]" />`)).toEqual([1]);
-    expect(caught(`<Flex className="hover:bg-[var(--gray-a3)]" />`)).toEqual([1]);
-    expect(caught(`<Flex className="rounded-sm cursor-pointer row-hover" />`)).toEqual([]);
-    expect(caught(`<Flex className="hover:bg-[var(--accent-3)]" />`)).toEqual([]);
   });
 
   it('refuses a money format written by hand', () => {
@@ -634,11 +483,6 @@ describe('the Idiom A guard', () => {
       expect(caught(`const S = { ok: { cardClass: '[--card-background-color:var(--green-3)]', badgeClass: 'bg-[var(--green-3)]' } };\n<Card className={S[s].cardClass}>x</Card>`)).toEqual([]);
     });
 
-    it('reads a text colour a const map gives, read into a const', () => {
-      expect(caught(`const STATUS_COLOR = { ok: 'green', late: 'red' };\nconst color = STATUS_COLOR[s];\n<Badge variant="soft" color={color}>x</Badge>`)).toEqual([3]);
-      expect(caught(`const STATUS_COLOR = { ok: 'green', late: 'red' };\nconst color = STATUS_COLOR[s];\n<Badge variant="soft" color={color} highContrast>x</Badge>`)).toEqual([]);
-    });
-
     it('takes a custom property from data for a colour, unless its name says it holds a measure', () => {
       expect(inline(`const A = ({ c }) => <div style={{ '--swatch': c }} />;`)).toEqual([1]);
       expect(inline(`const A = ({ c }) => <div style={{ ${MARK} '--swatch': c }} />;`)).toEqual([]);
@@ -663,13 +507,6 @@ describe('the Idiom A guard', () => {
       expect(inline(css)).toEqual([2, 3, 4, 5]);
       // Marked, a colour from data may stay; CSS text with no colour is no finding.
       expect(inline(`function paint(el, c) {\n  ${MARK}\n  el.style.cssText = \`background: \${c}\`;\n  el.style.cssText = 'padding: 4px; width: 50%';\n}`)).toEqual([]);
-    });
-
-    it('reads <Callout.Root color> as text, as it reads Callout.Text', () => {
-      expect(caught(`<Callout.Root color="amber"><Callout.Text>Due</Callout.Text></Callout.Root>`)).toEqual([1]);
-      expect(caught(`import { Callout as C } from '@radix-ui/themes';\n<C.Root color={late ? 'green' : 'red'}>x</C.Root>`)).toEqual([2]);
-      expect(caught(`<Callout.Root color="amber" highContrast><Callout.Text>Due</Callout.Text></Callout.Root>`)).toEqual([]);
-      expect(caught(`<Callout.Root color="red"><Callout.Text>Late</Callout.Text></Callout.Root>`)).toEqual([]);
     });
 
     it('reads a page that returns a helper call or a {content} child, a memo() page and an anonymous default export', () => {
@@ -824,15 +661,6 @@ describe('the Idiom A guard', () => {
       expect(money(`export const centsText = (cents) => (cents / 100).toFixed(2);`)).toEqual([1]);
       const [finding] = findViolations(`const s = amount.toFixed(2);`, 'components/Fixture.tsx').styling.filter((v) => MONEY.test(v.msg));
       expect(finding.msg).toMatch(/A count, a percentage or a share isn't money: a name that says so/);
-    });
-
-    it('reads <T.Dialog.Title color> through a namespace import', () => {
-      expect(caught(`import * as T from '@radix-ui/themes';\n<T.Dialog.Title color="green">Saved</T.Dialog.Title>`)).toEqual([2]);
-      expect(caught(`import * as T from '@radix-ui/themes';\n<T.AlertDialog.Description color={'amber'}>x</T.AlertDialog.Description>`)).toEqual([2]);
-      expect(caught(`import * as T from '@radix-ui/themes';\n<T.Callout.Root color="jade"><T.Callout.Text>x</T.Callout.Text></T.Callout.Root>`)).toEqual([2]);
-      expect(caught(`import * as T from '@radix-ui/themes';\n<T.Dialog.Title color="green" highContrast>Saved</T.Dialog.Title>`)).toEqual([]);
-      // Another namespace's Dialog.Title isn't Radix's.
-      expect(caught(`import * as Other from 'some-dialogs';\n<Other.Dialog.Title color="green">x</Other.Dialog.Title>`)).toEqual([]);
     });
 
     // A colour picked by the app's appearance, case by case.

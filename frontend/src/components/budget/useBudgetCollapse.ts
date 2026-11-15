@@ -25,7 +25,10 @@ export interface BudgetCollapse {
   toggleSubtype: (expenseType: string, type: string, subtype: string) => void;
 }
 
-/** Which of the Budget page's desktop sections are collapsed, for this tab's session. */
+/**
+ * Which of the Budget page's groups are folded, for this tab's session: Income and Goals by
+ * section, each kind of expense by its type and subtype (the keys the page has always used).
+ */
 export function useBudgetCollapse(): BudgetCollapse {
   const [sections, toggleSection] = useSessionToggles('budget-collapsed-expense-types');
   const [types, toggleTypeKey] = useSessionToggles('budget-collapsed-types');

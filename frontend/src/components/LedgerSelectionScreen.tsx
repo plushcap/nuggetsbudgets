@@ -1,14 +1,22 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Wallet, Plus, ArrowRight, Building2 } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { toast } from 'react-hot-toast';
-import { Card, Flex, Box, Heading, Text, Button, TextField, Select, Separator } from '@radix-ui/themes';
+import { Flex, Box, Heading, Text, Button, TextField, Select } from '@radix-ui/themes';
 import FormSelectRoot from './forms/FormSelectRoot';
 import { useAuth } from '../contexts/AuthContext';
 import { createOrgBudget } from '../services/api';
 import { logger } from '../utils/logger';
-import PageContainer from './PageContainer';
+import ShellPanel from './shell/ShellPanel';
 import PageLoader from './PageLoader';
+
+/** The heading and the line under it that open each state of the screen. */
+const Intro: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+  <Flex direction="column" gap="1">
+    <Heading as="h1" size="6">{title}</Heading>
+    <Text as="p" color="gray">{children}</Text>
+  </Flex>
+);
 
 /**
  * Shown by {@link RequireLedger} when the user has no active ledger. Adapts to who
@@ -48,39 +56,31 @@ const LedgerSelectionScreen: React.FC = () => {
       groups.set(t.organizationUuid, g);
     }
     return (
-      <PageContainer width="auth">
-        <Flex direction="column" align="center" gap="2" mt="6" mb="5">
-          <Wallet size={32} className="text-[var(--accent-11)]" />
-          <Heading size="6" align="center">Choose a ledger</Heading>
-          <Text size="2" align="center" className="text-[var(--gray-11)]">
-            Pick which ledger you want to work in. You can switch anytime from the header.
-          </Text>
-        </Flex>
-        <Flex direction="column" gap="4">
-          {[...groups.values()].map((group) => (
-            <Box key={group.orgName}>
-              <Text size="1" weight="medium" className="text-[var(--gray-11)]">{group.orgName}</Text>
+      <ShellPanel>
+        <Intro title="Choose a ledger">Pick the ledger you want to work in. You can switch at any time from the menu.</Intro>
+        <Flex direction="column" gap="4" mt="4">
+          {[...groups.entries()].map(([uuid, group]) => (
+            <Box key={uuid}>
+              <Text as="div" color="gray" className="caps-label">{group.orgName}</Text>
               <Flex direction="column" gap="2" mt="2">
                 {group.items.map((t) => (
                   <Button
                     key={t.uuid}
-                    variant="surface"
+                    variant="soft"
+                    color="gray"
                     size="3"
                     onClick={() => void switchTenant(t.uuid)}
                     style={{ justifyContent: 'space-between' }}
                   >
-                    <Flex align="center" gap="2">
-                      <Wallet size={16} />
-                      <Text>{t.name}</Text>
-                    </Flex>
-                    <ArrowRight size={16} />
+                    <Text truncate>{t.name}</Text>
+                    <ArrowRight size={16} aria-hidden="true" />
                   </Button>
                 ))}
               </Flex>
             </Box>
           ))}
         </Flex>
-      </PageContainer>
+      </ShellPanel>
     );
   }
 
@@ -111,91 +111,77 @@ const LedgerSelectionScreen: React.FC = () => {
 
   if (canCreate) {
     return (
-      <PageContainer width="auth">
-        <Flex direction="column" align="center" gap="2" mt="6" mb="5">
-          <Plus size={32} className="text-[var(--accent-11)]" />
-          <Heading size="6" align="center">Create your first ledger</Heading>
-          <Text size="2" align="center" className="text-[var(--gray-11)]">
-            A ledger holds one shared set of accounts, transactions, and budgets.
-          </Text>
-        </Flex>
-        <Card>
-          <Flex asChild direction="column" gap="4">
-            <form onSubmit={handleCreate}>
-              {adminOrgs.length > 1 && (
-                <Box>
-                  <Text as="label" htmlFor="ledger-organization" size="2" weight="medium" mb="1" style={{ display: 'block' }}>
-                    Organization
-                  </Text>
-                  <FormSelectRoot value={orgUuid || adminOrgs[0]?.uuid || ''} onValueChange={setOrgUuid}>
-                    <Select.Trigger id="ledger-organization" placeholder="Select an organization" style={{ width: '100%' }} />
-                    <Select.Content>
-                      {adminOrgs.map((o) => (
-                        <Select.Item key={o.uuid} value={o.uuid}>{o.name}</Select.Item>
-                      ))}
-                    </Select.Content>
-                  </FormSelectRoot>
-                </Box>
-              )}
+      <ShellPanel>
+        <Intro title="Create your first ledger">A ledger holds one shared set of accounts, transactions, and budgets.</Intro>
+        <Flex asChild direction="column" gap="4" mt="4">
+          <form onSubmit={handleCreate}>
+            {adminOrgs.length > 1 && (
               <Box>
-                <Text as="label" size="2" weight="medium" mb="1" htmlFor="ledger-name" style={{ display: 'block' }}>
-                  Ledger name
+                <Text as="label" htmlFor="ledger-organization" size="2" weight="medium" mb="1" style={{ display: 'block' }}>
+                  Organization
                 </Text>
-                <TextField.Root
-                  id="ledger-name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Household"
-                  maxLength={100}
-                />
+                <FormSelectRoot value={orgUuid || adminOrgs[0]?.uuid || ''} onValueChange={setOrgUuid} size="3">
+                  <Select.Trigger id="ledger-organization" placeholder="Select an organization" style={{ width: '100%' }} />
+                  <Select.Content>
+                    {adminOrgs.map((o) => (
+                      <Select.Item key={o.uuid} value={o.uuid}>{o.name}</Select.Item>
+                    ))}
+                  </Select.Content>
+                </FormSelectRoot>
               </Box>
+            )}
+            <Box>
+              <Text as="label" size="2" weight="medium" mb="1" htmlFor="ledger-name" style={{ display: 'block' }}>
+                Ledger name
+              </Text>
+              <TextField.Root
+                id="ledger-name"
+                size="3"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Household"
+                maxLength={100}
+              />
+            </Box>
+            <Flex justify="end">
               <Button type="submit" size="3" disabled={submitting} loading={submitting}>
                 Create ledger
               </Button>
-            </form>
-          </Flex>
-        </Card>
-      </PageContainer>
+            </Flex>
+          </form>
+        </Flex>
+      </ShellPanel>
     );
   }
 
   // Deployment admin with no organization yet → must create an org first.
   if (isDeploymentAdmin) {
     return (
-      <PageContainer width="auth">
-        <Flex direction="column" align="center" gap="3" mt="6">
-          <Building2 size={32} className="text-[var(--accent-11)]" />
-          <Heading size="6" align="center">No ledgers yet</Heading>
-          <Text size="2" align="center" className="text-[var(--gray-11)]">
-            Create an organization, then add a ledger to it, from the Organizations console.
-          </Text>
-          <Button asChild size="3" mt="2">
+      <ShellPanel>
+        <Intro title="No ledgers yet">Create an organization, then add a ledger to it, from the Organizations console.</Intro>
+        <Flex justify="end" mt="4">
+          <Button asChild size="3">
             <Link to="/settings/organizations">
               Open Organizations console
-              <ArrowRight size={16} />
+              <ArrowRight size={16} aria-hidden="true" />
             </Link>
           </Button>
         </Flex>
-      </PageContainer>
+      </ShellPanel>
     );
   }
 
   // Non-admin with no ledger access → only an admin can fix this.
   return (
-    <PageContainer width="auth">
-      <Flex direction="column" align="center" gap="3" mt="6">
-        <Wallet size={32} className="text-[var(--gray-11)]" />
-        <Heading size="6" align="center">No ledger yet</Heading>
-        <Text size="2" align="center" className="text-[var(--gray-11)]">
-          You&apos;re not a member of any ledger. Ask an administrator to add you to one — it&apos;ll
-          appear here as soon as they do.
-        </Text>
-        <Separator size="4" my="2" />
-        <Text size="1" align="center" className="text-[var(--gray-11)]">
-          Signed in but stuck? You can still update your profile from the menu.
-        </Text>
-      </Flex>
-    </PageContainer>
+    <ShellPanel>
+      <Intro title="No ledger yet">
+        You&apos;re not a member of any ledger. Ask an administrator to add you to one — it&apos;ll appear here as soon
+        as they do.
+      </Intro>
+      <Text as="p" size="2" color="gray" mt="4">
+        Signed in but stuck? You can still update your profile from the menu.
+      </Text>
+    </ShellPanel>
   );
 };
 

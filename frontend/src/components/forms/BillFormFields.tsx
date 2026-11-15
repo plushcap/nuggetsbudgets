@@ -1,7 +1,7 @@
 import React, { useId } from 'react';
 import { type UseFormReturn, Controller } from 'react-hook-form';
 import { toast } from 'react-hot-toast';
-import { Card, Flex, Text, Button, TextField, TextArea, Select, Checkbox, Grid, Box } from '@radix-ui/themes';
+import { Button, Flex, Select, TextField } from '@radix-ui/themes';
 import FormSelectRoot from './FormSelectRoot';
 import type { Tag } from '../../services/api';
 import type { BudgetItemFormData } from '../../types/forms';
@@ -14,17 +14,15 @@ import { logger } from '../../utils/logger';
 import { calculateNextPaymentDate } from '../../utils/billSchedule';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { centsToAmount, perMonthRoundedUp, toCents } from '../../utils/currency';
-import RadixIconPicker from '../RadixIconPicker';
-import RadixColorPicker from '../RadixColorPicker';
 import RadixDatePicker from '../RadixDatePicker';
 import CurrencyInput from '../CurrencyInput';
-import TagSelector from '../TagSelector';
 import RadixMerchantSelector from '../RadixMerchantSelector';
-import SingleTagSelector from '../SingleTagSelector';
-import BudgetItemNamespaceTags from '../BudgetItemNamespaceTags';
-import FieldError, { fieldErrorProps } from './FieldError';
+import FormSection, { FormField, ToggleField, fieldHintId } from '../FormSection';
+import Notice from '../Notice';
+import { ledgerMoney } from '../LedgerMoneyFormat';
+import { fieldErrorProps, fieldErrorDescribedBy } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
-import { formatMoney } from '@nuggets/shared';
+import { AppearanceFields, AutoTagField, InstructionsField, NotesField, OptionalDate, TagFields, asBudgetItemForm } from './budgetItemFormParts';
 
 /**
  * Bill form shape + defaults, co-located with the shared fields component.
@@ -80,9 +78,34 @@ interface BillFormFieldsProps {
   budgetItemUuid?: string | null | undefined;
   /** Live budget figures for the validation calc; null on the add page. */
   currentBudgetData?: BillCurrentBudgetData | null;
+  /** Something before the name, in the first group, which then has no heading: the add page's kind switch. */
+  leading?: React.ReactNode;
+  /** Under the schedule: why its frequency can't change the bill's kind (the edit page's rollover-locked note). */
+  scheduleNote?: React.ReactNode;
+  /** Whether "More" starts open: the edit page opens it, the add page leaves it folded. */
+  moreOpen?: boolean;
 }
 
-/** Shared field block for the add/edit bill forms. */
+/** The icon and colour a bill has until it is given its own. */
+const DEFAULT_ICON = 'Receipt';
+const DEFAULT_COLOR = '#F59E0B';
+
+/** How often a bill is due, in months. */
+const FREQUENCIES = [
+  [1, 'Monthly'],
+  [2, 'Every 2 Months'],
+  [3, 'Quarterly (3 Months)'],
+  [6, 'Every 6 Months'],
+  [12, 'Yearly (12 Months)'],
+  [24, 'Every 2 Years'],
+] as const;
+
+/**
+ * The add and edit bill forms' fields, as the groups of an entry form (`FormSection`s): the
+ * bill, its schedule (what makes it a bill), the envelope a bill due less often than monthly
+ * saves up in, and the rarely used rest folded under "More". The page supplies the card and the
+ * buttons.
+ */
 const BillFormFields: React.FC<BillFormFieldsProps> = ({
   form,
   loading,
@@ -93,9 +116,14 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
   onAutoTagChange,
   budgetItemUuid = null,
   currentBudgetData = null,
+  leading,
+  scheduleNote,
+  moreOpen = false,
 }) => {
   const fieldId = useId();
+  const id = (name: string) => `${fieldId}-${name}`;
   const { register, control, watch, setValue, formState: { errors } } = form;
+  const shared = asBudgetItemForm(form);
 
   const { data: categories = [] } = useCategoriesQuery();
   const { data: merchants = EMPTY_LIST } = useMerchantsQuery({ lite: true });
@@ -112,7 +140,6 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
   const watchedTarget = watch('rollover_target_amount');
   const watchedStarting = watch('rollover_starting_balance');
   const watchedNextDate = watch('recurring_next_payment_date');
-  const colorValue = watch('color');
   const showRecurringSection = !!watchedFrequency && watchedFrequency > 1;
   const showEnvelopeWarning = (watchedBillAmount || 0) > 0 && (watchedTarget || 0) > (watchedBillAmount || 0);
 
@@ -130,80 +157,87 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
     }
   };
 
+  // The budget check: what the bill needs put aside each month to be covered when it is due,
+  // against the monthly budget entered.
+  const billAmount = watchedBillAmount || 0;
+  const defaultBudgetAmount = watchedDefaultBudget || 0;
+  const frequency = watchedFrequency || 1;
+  // The live calculated balance, falling back to the entered starting balance for new bills
+  // (no period data yet).
+  const currentBalance = currentBudgetData ? Math.max(0, currentBudgetData.calculated_remaining) : (watchedStarting || 0);
+  // Months until the next payment date: the frequency when it can't be worked out.
+  const nextPaymentDate = calculateNextPaymentDate(watchedNextDate, watchedFrequency);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const monthsUntilPayment = nextPaymentDate
+    ? Math.max(1, (nextPaymentDate.getFullYear() - today.getFullYear()) * 12 + (nextPaymentDate.getMonth() - today.getMonth()))
+    : frequency;
+  // In whole cents, rounded up to the cent: a float's Math.ceil(x * 100) asked for $150.31 of
+  // a $150.30 bill.
+  const checked = billAmount > 0 && defaultBudgetAmount > 0;
+  const requiredBudgetAmount = checked
+    ? perMonthRoundedUp(centsToAmount(Math.max(0, toCents(billAmount) - toCents(currentBalance))), monthsUntilPayment)
+    : 0;
+  const tooLow = checked && defaultBudgetAmount < requiredBudgetAmount;
+  const tooHigh = checked && !tooLow && defaultBudgetAmount > requiredBudgetAmount * 1.05;
+
+  const handleAutoFix = () => {
+    setValue('default_budget_amount', requiredBudgetAmount);
+    if (frequency > 1 && (!watchedTarget || watchedTarget === 0)) {
+      setValue('rollover_target_amount', billAmount);
+    }
+    toast.success('Budget amounts updated with correct values');
+  };
+
+  const moreHasError = Boolean(errors.notes || errors.instructions || errors.icon || errors.color);
+
   return (
-    <Flex direction="column" gap="6">
-      {/* Bill Name */}
-      <Flex direction="column" gap="2">
-        <Text size="2" weight="medium" as="label" htmlFor="name">
-          Bill Name *
-        </Text>
-        <TextField.Root
-          id="name"
-          {...register('name')}
-          {...fieldErrorProps('name', errors.name, !errors.name && 'name-help')}
-          placeholder="e.g., Electric Bill, Internet Service"
-          size="3"
-        />
-        {errors.name ? (
-          <FieldError fieldId="name" message={errors.name.message as string} />
-        ) : (
-          <Text id="name-help" size="1" color="gray">
-            Enter a descriptive name for your bill
-          </Text>
-        )}
-      </Flex>
+    <>
+      <FormSection {...(leading ? {} : { title: 'The bill' })}>
+        {leading}
 
-      {/* Merchant Selection */}
-      <Flex direction="column" gap="2">
-        <Text size="2" weight="medium" as="div" id={`${fieldId}-merchant`}>Merchant</Text>
-        <RadixMerchantSelector
-          aria-labelledby={`${fieldId}-merchant`}
-          value={merchantName}
-          onChange={() => { /* the name follows merchant_id */ }}
-          onSelectMerchant={(merchant) => setValue('merchant_id', merchant ? merchant.id : null, { shouldDirty: true })}
-          onCreateNew={isCreatingMerchant ? undefined : (name) => void handleCreateMerchant(name)}
-          merchants={merchants}
-          placeholder="Search for a merchant..."
-          clearable
-        />
-      </Flex>
+        <FormField label="Name" htmlFor={id('name')} required error={errors.name?.message}>
+          <TextField.Root
+            id={id('name')}
+            size="3"
+            autoComplete="off"
+            placeholder="e.g. Electric Bill, Internet Service"
+            {...register('name')}
+            {...fieldErrorProps(id('name'), errors.name)}
+          />
+        </FormField>
 
-      {/* Bill Amount, Category, and Payment Frequency */}
-      <Grid columns={{ initial: '1', sm: '3' }} gap="5">
-        <Flex direction="column" gap="2">
-          <Text size="2" weight="medium" as="label" htmlFor="recurring_payment_amount">
-            Bill Amount
-          </Text>
+        <FormField label="Merchant" htmlFor={id('merchant')} labelId={id('merchant-label')}>
+          <RadixMerchantSelector
+            aria-labelledby={id('merchant-label')}
+            value={merchantName}
+            onChange={() => { /* the name follows merchant_id */ }}
+            onSelectMerchant={(merchant) => setValue('merchant_id', merchant ? merchant.id : null, { shouldDirty: true })}
+            onCreateNew={isCreatingMerchant ? undefined : (name) => void handleCreateMerchant(name)}
+            merchants={merchants}
+            placeholder="Search for a merchant..."
+            size="3"
+            clearable
+          />
+        </FormField>
+
+        <FormField label="Amount" htmlFor={id('amount')} error={errors.recurring_payment_amount?.message}>
           <Controller
             control={control}
             name="recurring_payment_amount"
             render={({ field }) => (
               <CurrencyInput
-                id="recurring_payment_amount"
+                id={id('amount')}
                 // Mirror bill amount into the envelope target amount.
                 {...optionalAmountInput(field, (amount) => setValue('rollover_target_amount', amount))}
-                {...fieldErrorProps('recurring_payment_amount', errors.recurring_payment_amount)}
+                {...fieldErrorProps(id('amount'), errors.recurring_payment_amount)}
                 size="3"
               />
             )}
           />
-          <FieldError fieldId="recurring_payment_amount" message={errors.recurring_payment_amount?.message} />
-          <Controller
-            control={control}
-            name="recurring_amount_varies"
-            render={({ field }) => (
-              <Text as="label" size="2">
-                <Flex gap="2" align="center">
-                  <Checkbox checked={field.value === true} onCheckedChange={(checked) => field.onChange(checked === true)} />
-                  The amount varies (forecast from the last 3 payments)
-                </Flex>
-              </Text>
-            )}
-          />
-        </Flex>
+        </FormField>
 
-        <Flex direction="column" gap="2">
-          <Text size="2" weight="medium" as="label" htmlFor={`${fieldId}-category`}>Category</Text>
+        <FormField label="Category" htmlFor={id('category')}>
           <Controller
             control={control}
             name="category_id"
@@ -213,9 +247,9 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
                 onValueChange={(value) => field.onChange(value && value !== 'null' ? parseInt(value) : null)}
                 size="3"
               >
-                <Select.Trigger id={`${fieldId}-category`} placeholder="Select a category" />
+                <Select.Trigger id={id('category')} />
                 <Select.Content>
-                  <Select.Item value="null">Select a category</Select.Item>
+                  <Select.Item value="null">None</Select.Item>
                   {categories.map((category) => (
                     <Select.Item key={category.id} value={category.id.toString()}>
                       {category.name}
@@ -225,10 +259,25 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
               </FormSelectRoot>
             )}
           />
-        </Flex>
+        </FormField>
 
-        <Flex direction="column" gap="2">
-          <Text size="2" weight="medium" as="label" htmlFor={`${fieldId}-frequency`}>Payment Frequency</Text>
+        <Controller
+          control={control}
+          name="recurring_amount_varies"
+          render={({ field }) => (
+            <ToggleField
+              id={id('varies')}
+              label="The amount varies"
+              hint="It is then forecast from the last 3 payments."
+              checked={field.value === true}
+              onCheckedChange={(checked) => field.onChange(checked)}
+            />
+          )}
+        />
+      </FormSection>
+
+      <FormSection title="Schedule">
+        <FormField label="Frequency" htmlFor={id('frequency')}>
           <Controller
             control={control}
             name="recurring_payment_frequency"
@@ -238,353 +287,148 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
                 onValueChange={(value) => field.onChange(parseInt(value))}
                 size="3"
               >
-                <Select.Trigger id={`${fieldId}-frequency`} />
+                <Select.Trigger id={id('frequency')} />
                 <Select.Content>
-                  <Select.Item value="1">Monthly</Select.Item>
-                  <Select.Item value="2">Every 2 Months</Select.Item>
-                  <Select.Item value="3">Quarterly (3 Months)</Select.Item>
-                  <Select.Item value="6">Every 6 Months</Select.Item>
-                  <Select.Item value="12">Yearly (12 Months)</Select.Item>
-                  <Select.Item value="24">Every 2 Years</Select.Item>
+                  {FREQUENCIES.map(([months, label]) => (
+                    <Select.Item key={months} value={String(months)}>{label}</Select.Item>
+                  ))}
                 </Select.Content>
               </FormSelectRoot>
             )}
           />
-        </Flex>
-      </Grid>
+        </FormField>
 
-      {/* First Payment Date and Default Budget Amount */}
-      <Grid columns={{ initial: '1', sm: '2' }} gap="5">
-        <Flex direction="column" gap="2">
-          <Text size="2" weight="medium" as="div" id={`${fieldId}-first-payment`}>First Payment Date</Text>
+        <FormField label="First due date" htmlFor={id('first-due')} labelId={id('first-due-label')}>
           <Controller
             control={control}
             name="recurring_next_payment_date"
             render={({ field }) => (
               <RadixDatePicker
-                aria-labelledby={`${fieldId}-first-payment`}
+                id={id('first-due')}
+                size="3"
+                aria-labelledby={id('first-due-label')}
                 value={field.value || ''}
                 onChange={(value) => field.onChange(value || undefined)}
-                placeholder="Select first payment date"
+                placeholder="Pick a date"
               />
             )}
           />
-        </Flex>
-        <Flex direction="column" gap="2">
-          <Text size="2" weight="medium" as="label" htmlFor="default_budget_amount">
-            Default Budget Amount
-          </Text>
+        </FormField>
+
+        <FormField
+          label="Budget each month"
+          htmlFor={id('budget')}
+          error={errors.default_budget_amount?.message}
+          hint="Left empty, it is worked out from the amount and how often it is due."
+        >
           <Controller
             control={control}
             name="default_budget_amount"
             render={({ field }) => (
               <CurrencyInput
-                id="default_budget_amount"
+                id={id('budget')}
                 {...optionalAmountInput(field)}
-                {...fieldErrorProps('default_budget_amount', errors.default_budget_amount)}
+                {...fieldErrorProps(id('budget'), errors.default_budget_amount, !errors.default_budget_amount && fieldHintId(id('budget')))}
                 size="3"
               />
             )}
           />
-          <FieldError fieldId="default_budget_amount" message={errors.default_budget_amount?.message} />
-        </Flex>
-      </Grid>
+        </FormField>
 
-      {/* Icon and Color Selection */}
-      <Grid columns={{ initial: '1', sm: '2' }} gap="5">
-        <Controller
-          control={control}
-          name="icon"
-          render={({ field }) => (
-            <RadixIconPicker
-              value={field.value || 'Receipt'}
-              onChange={(icon) => field.onChange(icon)}
-              color={colorValue || '#F59E0B'}
-              disabled={loading}
-              label="Icon"
-            />
-          )}
-        />
-        <Controller
-          control={control}
-          name="color"
-          render={({ field }) => (
-            <RadixColorPicker
-              value={field.value || '#F59E0B'}
-              onChange={(color) => field.onChange(color)}
-              disabled={loading}
-              label="Color"
-            />
-          )}
-        />
-      </Grid>
+        {scheduleNote && <Flex direction="column" gridColumn="1 / -1">{scheduleNote}</Flex>}
 
-      {/* Budget Validation Section */}
-      {(() => {
-        const billAmount = watchedBillAmount || 0;
-        const defaultBudgetAmount = watchedDefaultBudget || 0;
-        const frequency = watchedFrequency || 1;
-        // Use the live calculated balance, falling back to the entered starting
-        // balance for new bills (no period data yet).
-        const currentBalance = currentBudgetData ? Math.max(0, currentBudgetData.calculated_remaining) : (watchedStarting || 0);
+        {tooLow && (
+          <Flex direction="column" align="start" gap="2" gridColumn="1 / -1">
+            <Notice tone="danger" title="Monthly budget is too low">
+              {`${ledgerMoney(defaultBudgetAmount)} a month won’t cover this bill when it is due. It takes ${ledgerMoney(requiredBudgetAmount)} a month: (${ledgerMoney(billAmount)} − ${ledgerMoney(currentBalance)} current balance) ÷ ${monthsUntilPayment} month${monthsUntilPayment === 1 ? '' : 's'} until payment = ${ledgerMoney(requiredBudgetAmount)}`}
+            </Notice>
+            <Button type="button" size="2" variant="soft" color="red" onClick={handleAutoFix}>
+              Set to {ledgerMoney(requiredBudgetAmount)} a month
+            </Button>
+          </Flex>
+        )}
+        {tooHigh && (
+          <Flex direction="column" gridColumn="1 / -1">
+            <Notice tone="warn" title="Budgeting more than it needs">
+              {`${ledgerMoney(defaultBudgetAmount)} a month is ${ledgerMoney(defaultBudgetAmount - requiredBudgetAmount)} more than the ${ledgerMoney(requiredBudgetAmount)} this bill needs (over 5% above it). That money could be used elsewhere.`}
+            </Notice>
+          </Flex>
+        )}
+      </FormSection>
 
-        // Months until the next payment date.
-        const nextPaymentDate = calculateNextPaymentDate(watchedNextDate, watchedFrequency);
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-
-        let monthsUntilPayment = frequency; // Default to frequency if we can't calculate.
-        if (nextPaymentDate) {
-          const yearsDiff = nextPaymentDate.getFullYear() - today.getFullYear();
-          const monthsDiff = nextPaymentDate.getMonth() - today.getMonth();
-          monthsUntilPayment = Math.max(1, yearsDiff * 12 + monthsDiff);
-        }
-
-        let hasValidationErrors = false;
-        let hasExcessWarning = false;
-        let requiredBudgetAmount = 0;
-        let validationMessage = '';
-        let excessMessage = '';
-
-        if (billAmount > 0 && defaultBudgetAmount > 0) {
-          // In whole cents, rounded up to the cent: a float's Math.ceil(x * 100) asked for
-          // $150.31 of a $150.30 bill.
-          const amountNeeded = centsToAmount(Math.max(0, toCents(billAmount) - toCents(currentBalance)));
-          requiredBudgetAmount = perMonthRoundedUp(amountNeeded, monthsUntilPayment);
-
-          if (defaultBudgetAmount < requiredBudgetAmount) {
-            hasValidationErrors = true;
-            validationMessage = `You need to budget ${formatMoney(Number(requiredBudgetAmount) || 0)} per month to reach your goal. Calculation: (${formatMoney(Number(billAmount) || 0)} - ${formatMoney(Number(currentBalance) || 0)} current balance) ÷ ${monthsUntilPayment} month${monthsUntilPayment === 1 ? '' : 's'} until payment = ${formatMoney(Number(requiredBudgetAmount) || 0)}`;
-          } else if (defaultBudgetAmount > requiredBudgetAmount * 1.05) {
-            hasExcessWarning = true;
-            const excessAmount = defaultBudgetAmount - requiredBudgetAmount;
-            excessMessage = `The planned savings amount will exceed 5% of what is needed. You're budgeting ${formatMoney(Number(excessAmount) || 0)} more than required. This money could be used elsewhere.`;
-          }
-        }
-
-        if (!hasValidationErrors && !hasExcessWarning) return null;
-
-        const handleAutoFix = () => {
-          setValue('default_budget_amount', requiredBudgetAmount);
-          if (frequency > 1 && (!watchedTarget || watchedTarget === 0)) {
-            setValue('rollover_target_amount', billAmount);
-          }
-          toast.success('Budget amounts updated with correct values');
-        };
-
-        if (hasValidationErrors) {
-          return (
-            <Card className="[--card-background-color:var(--red-3)]">
-              <Flex align="start" gap="3">
-                <Box flexShrink="0">
-                  <svg className="h-5 w-5 text-[var(--red-11)]" viewBox="0 0 20 20" fill="currentColor">
-                    <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
-                  </svg>
-                </Box>
-                <Flex direction="column" gap="2" flexGrow="1" flexBasis="0%">
-                  <Text size="2" weight="medium" color="red">
-                    Insufficient Budget Amount
-                  </Text>
-                  <Flex direction="column" gap="2">
-                    <Text size="2" color="red">{validationMessage}</Text>
-                    <Flex direction="column" gap="1">
-                      <Text size="2" color="red">
-                        <strong>Current Default Budget Amount:</strong> {formatMoney(Number(defaultBudgetAmount) || 0)}
-                      </Text>
-                      <Text size="2" color="red">
-                        <strong>Required Default Budget Amount:</strong> {formatMoney(Number(requiredBudgetAmount) || 0)}
-                      </Text>
-                    </Flex>
-                  </Flex>
-                  <div>
-                    <Button
-                      type="button"
-                      onClick={handleAutoFix}
-                      size="2"
-                      color="red"
-                      variant="soft"
-                      style={{ cursor: 'pointer' }}
-                    >
-                      Fix Budget Amounts
-                    </Button>
-                  </div>
-                </Flex>
-              </Flex>
-            </Card>
-          );
-        }
-
-        if (hasExcessWarning) {
-          return (
-            <Card className="[--card-background-color:var(--yellow-3)]">
-              <Flex align="start" gap="3">
-                <Box flexShrink="0">
-                  <svg className="h-5 w-5 text-[var(--yellow-12)]" viewBox="0 0 20 20" fill="currentColor">
-                    <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
-                  </svg>
-                </Box>
-                <Flex direction="column" gap="2" flexGrow="1" flexBasis="0%">
-                  <Text size="2" weight="medium" color="yellow" highContrast>
-                    Excess Budget Amount
-                  </Text>
-                  <Flex direction="column" gap="2">
-                    <Text size="2" color="yellow" highContrast>{excessMessage}</Text>
-                    <Flex direction="column" gap="1">
-                      <Text size="2" color="yellow" highContrast>
-                        <strong>Current Default Budget Amount:</strong> {formatMoney(Number(defaultBudgetAmount) || 0)}
-                      </Text>
-                      <Text size="2" color="yellow" highContrast>
-                        <strong>Required Default Budget Amount:</strong> {formatMoney(Number(requiredBudgetAmount) || 0)}
-                      </Text>
-                    </Flex>
-                  </Flex>
-                </Flex>
-              </Flex>
-            </Card>
-          );
-        }
-
-        return null;
-      })()}
-
-      {/* Envelope Settings Section - Only show when frequency > 1 */}
+      {/* A bill due less often than monthly saves up between payments, as an envelope. */}
       {showRecurringSection && (
-        <Card className="[--card-background-color:var(--blue-3)]">
-          <Flex direction="column" gap="4">
-            <Text size="2" weight="medium">Envelope Settings (Non-Monthly Bill)</Text>
-
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-              <Flex direction="column" gap="2">
-                <Text size="2" weight="medium" as="label" htmlFor="rollover_target_amount">
-                  Envelope Target Amount
-                </Text>
-                <Controller
-                  control={control}
+        <FormSection title="Envelope (saving up between payments)">
+          <FormField
+            label="Envelope target amount"
+            htmlFor={id('target')}
+            error={errors.rollover_target_amount?.message}
+            {...(showEnvelopeWarning && !errors.rollover_target_amount ? { hint: 'The target is more than the bill’s amount.' } : {})}
+          >
+            <Controller
+              control={control}
+              name="rollover_target_amount"
+              render={({ field }) => (
+                <CurrencyInput
+                  id={id('target')}
                   name="rollover_target_amount"
-                  render={({ field }) => (
-                    <CurrencyInput
-                      id="rollover_target_amount"
-                      name="rollover_target_amount"
-                      {...optionalAmountInput(field)}
-                      {...fieldErrorProps('rollover_target_amount', errors.rollover_target_amount)}
-                      size="3"
-                    />
-                  )}
-                />
-                <FieldError fieldId="rollover_target_amount" message={errors.rollover_target_amount?.message} />
-                {showEnvelopeWarning && (
-                  <Text size="1" color="red">
-                    Warning: Target amount exceeds bill amount
-                  </Text>
-                )}
-              </Flex>
-
-              <Flex direction="column" gap="2">
-                <Text size="2" weight="medium" as="label" htmlFor="rollover_starting_balance">
-                  Envelope Starting Balance
-                </Text>
-                <Controller
-                  control={control}
-                  name="rollover_starting_balance"
-                  render={({ field }) => (
-                    <CurrencyInput
-                      id="rollover_starting_balance"
-                      name="rollover_starting_balance"
-                      {...optionalAmountInput(field)}
-                      {...fieldErrorProps('rollover_starting_balance', errors.rollover_starting_balance)}
-                      size="3"
-                      allowNegative
-                    />
-                  )}
-                />
-                <FieldError fieldId="rollover_starting_balance" message={errors.rollover_starting_balance?.message} />
-              </Flex>
-            </Grid>
-
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-              <Flex direction="column" gap="2">
-                <Text size="2" weight="medium" as="label" htmlFor="rollover_starting_balance_date">
-                  Starting Balance Date
-                </Text>
-                <TextField.Root
-                  id="rollover_starting_balance_date"
-                  type="date"
-                  {...register('rollover_starting_balance_date')}
+                  {...optionalAmountInput(field)}
+                  {...fieldErrorProps(id('target'), errors.rollover_target_amount, showEnvelopeWarning && !errors.rollover_target_amount && fieldHintId(id('target')))}
                   size="3"
                 />
-              </Flex>
-              <div>
-                {/* Empty div for spacing */}
-              </div>
-            </Grid>
-          </Flex>
-        </Card>
+              )}
+            />
+          </FormField>
+
+          <FormField label="Envelope starting balance" htmlFor={id('starting')} error={errors.rollover_starting_balance?.message}>
+            <Controller
+              control={control}
+              name="rollover_starting_balance"
+              render={({ field }) => (
+                <CurrencyInput
+                  id={id('starting')}
+                  name="rollover_starting_balance"
+                  {...optionalAmountInput(field)}
+                  {...fieldErrorProps(id('starting'), errors.rollover_starting_balance)}
+                  size="3"
+                  allowNegative
+                />
+              )}
+            />
+          </FormField>
+
+          <FormField
+            label="Starting balance date"
+            htmlFor={id('starting-date')}
+            labelId={id('starting-date-label')}
+            error={errors.rollover_starting_balance_date?.message}
+          >
+            <Controller
+              control={control}
+              name="rollover_starting_balance_date"
+              render={({ field }) => (
+                <OptionalDate
+                  id={id('starting-date')}
+                  labelId={id('starting-date-label')}
+                  value={field.value}
+                  onChange={(day) => field.onChange(day || undefined)}
+                  what="starting balance date"
+                  describedBy={fieldErrorDescribedBy(id('starting-date'), errors.rollover_starting_balance_date)}
+                />
+              )}
+            />
+          </FormField>
+        </FormSection>
       )}
 
-      {/* Tags */}
-      <Flex direction="column" gap="2">
-        <Text as="div" id={`${fieldId}-tags`} size="2" weight="medium">Tags</Text>
-        <TagSelector
-          aria-labelledby={`${fieldId}-tags`}
-          selectedTags={selectedTags}
-          onChange={onTagsChange}
-          tags={tags}
-          placeholder="Select tags..."
-        />
-      </Flex>
-
-      {/* Report namespace tags */}
-      <BudgetItemNamespaceTags budgetItemUuid={budgetItemUuid} />
-
-      {/* Transaction Auto-Tag */}
-      <Flex direction="column" gap="2">
-        <Text as="div" id={`${fieldId}-auto-tag`} size="2" weight="medium">Auto-Tag for Transactions</Text>
-        <Text size="1" color="gray" mb="1">
-          Automatically apply this tag to all transactions assigned to this bill
-        </Text>
-        <SingleTagSelector
-          aria-labelledby={`${fieldId}-auto-tag`}
-          selectedTag={autoTag}
-          onChange={onAutoTagChange}
-          tags={tags}
-          placeholder="Select auto-tag (optional)..."
-        />
-      </Flex>
-
-      {/* Notes */}
-      <Flex direction="column" gap="2">
-        <Text size="2" weight="medium" as="label" htmlFor="notes">
-          Notes
-        </Text>
-        <TextArea
-          id="notes"
-          {...register('notes')}
-          rows={3}
-          placeholder="Additional notes about this bill..."
-          size="3"
-        />
-        <Text size="1" color="gray">
-          Any additional information about this bill
-        </Text>
-      </Flex>
-
-      {/* AI instructions */}
-      <Flex direction="column" gap="2">
-        <Text size="2" weight="medium" as="label" htmlFor="instructions">
-          ✨ AI instructions
-        </Text>
-        <TextArea
-          id="instructions"
-          {...register('instructions')}
-          rows={3}
-          placeholder="Context your AI agent (via MCP) reads when it works with this bill..."
-          size="3"
-        />
-        <Text size="1" color="gray">
-          Free-form context for AI agents. Distinct from the user-facing notes above.
-        </Text>
-      </Flex>
-    </Flex>
+      <FormSection title="More" collapsible defaultOpen={moreOpen} forceOpen={moreHasError}>
+        <AppearanceFields form={shared} idPrefix={fieldId} defaultIcon={DEFAULT_ICON} defaultColor={DEFAULT_COLOR} disabled={loading} />
+        <AutoTagField idPrefix={fieldId} tags={tags} autoTag={autoTag} onAutoTagChange={onAutoTagChange} what="this bill" span="full" />
+        <TagFields idPrefix={fieldId} tags={tags} selectedTags={selectedTags} onTagsChange={onTagsChange} budgetItemUuid={budgetItemUuid} />
+        <NotesField form={shared} idPrefix={fieldId} />
+        <InstructionsField form={shared} idPrefix={fieldId} />
+      </FormSection>
+    </>
   );
 };
 

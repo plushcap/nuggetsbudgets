@@ -11,10 +11,16 @@ import { oneRow } from '../../utils/present.js';
  * paginate a table in the browser. The table now pages on the server
  * (GET /transactions/paginated?merchant_uuid=…); this answers the charts and the header's counts.
  *
- * Same figures the page computed: the merchant's transactions without a parent (a split's
- * children aren't listed; the parent carries the merchant and the whole amount), each
- * counted by its size (ABS(amount): a refund adds to the bar as the page drew it), over the
- * 24 months to the household's today (app_today()). Totals are NUMERIC sums, sent as strings.
+ * The merchant's transactions without a parent (a split's children aren't listed; the parent
+ * carries the merchant and the whole amount), over the 24 months to the household's today
+ * (app_today()). Each row has two NUMERIC sums, sent as strings:
+ * - `net`, the plain SUM(amount) of the pre-signed amounts: what the page shows. Spending is
+ *   below zero, a refund takes from it, and a transfer's two sides cancel.
+ * - `total`, the sum of the sizes (ABS(amount)), as the page first drew its bars: how much
+ *   moved either way, which counts a refund as more and a transfer twice.
+ *
+ * By budget item, a split counts through its parts, each under its own budget item: the parent
+ * has none, so its whole amount went under "no budget item".
  */
 
 const MONTHS = 24;
@@ -36,8 +42,8 @@ export async function getMerchantSpending(uuid: string): Promise<MerchantSpendin
   `.execute(getDb());
   const since = oneRow(sinceResult.rows, 'the since date').since;
 
-  const monthly = await sql<{ month: string; total: string }>`
-    SELECT to_char(t.transaction_date, 'YYYY-MM') AS month, SUM(ABS(t.amount)) AS total
+  const monthly = await sql<{ month: string; total: string; net: string }>`
+    SELECT to_char(t.transaction_date, 'YYYY-MM') AS month, SUM(ABS(t.amount)) AS total, SUM(t.amount) AS net
       FROM transactions t
      WHERE t.merchant_id = ${merchant.id}
        AND t.parent_transaction_id IS NULL
@@ -46,16 +52,30 @@ export async function getMerchantSpending(uuid: string): Promise<MerchantSpendin
      ORDER BY 1
   `.execute(getDb());
 
-  const byBudgetItem = await sql<{ budget_item_uuid: string | null; budget_item_name: string | null; total: string }>`
-    WITH totals AS (
-      SELECT t.budget_item_id, SUM(ABS(t.amount)) AS total
+  const byBudgetItem = await sql<{ budget_item_uuid: string | null; budget_item_name: string | null; total: string; net: string }>`
+    WITH own AS (
+      SELECT t.id, t.budget_item_id, t.amount
         FROM transactions t
        WHERE t.merchant_id = ${merchant.id}
          AND t.parent_transaction_id IS NULL
          AND t.transaction_date >= ${since}::date
-       GROUP BY t.budget_item_id
+    ),
+    -- A split's parts in its place (they add up to it); any other transaction itself.
+    parts AS (
+      SELECT own.budget_item_id, own.amount
+        FROM own
+       WHERE NOT EXISTS (SELECT 1 FROM transactions c WHERE c.parent_transaction_id = own.id)
+      UNION ALL
+      SELECT c.budget_item_id, c.amount
+        FROM own
+        JOIN transactions c ON c.parent_transaction_id = own.id
+    ),
+    totals AS (
+      SELECT parts.budget_item_id, SUM(ABS(parts.amount)) AS total, SUM(parts.amount) AS net
+        FROM parts
+       GROUP BY parts.budget_item_id
     )
-    SELECT bi.uuid AS budget_item_uuid, bi.name AS budget_item_name, totals.total
+    SELECT bi.uuid AS budget_item_uuid, bi.name AS budget_item_name, totals.total, totals.net
       FROM totals
       LEFT JOIN budget_items bi ON bi.id = totals.budget_item_id
      WHERE totals.total > 0

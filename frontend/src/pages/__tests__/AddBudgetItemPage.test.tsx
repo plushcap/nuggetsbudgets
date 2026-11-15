@@ -105,6 +105,8 @@ describe('IncomeAddForm', () => {
   it('applies selected tags after the income is created', async () => {
     render();
     await userEvent.type(screen.getByPlaceholderText(/Salary, Freelance/i), 'Salary');
+    // Tags are among the rarely used fields, folded under "More".
+    await userEvent.click(screen.getByRole('button', { name: 'More' }));
     await userEvent.click(screen.getByRole('button', { name: /add-test-tag/i }));
     await userEvent.click(screen.getByRole('button', { name: /create income/i }));
     await waitFor(() => expect(addTag).toHaveBeenCalledWith({ budgetItemUuid: 'bi-new', tagId: 5 }));
@@ -137,6 +139,8 @@ describe('ExpenseAddForm', () => {
   it('applies selected tags after the expense is created', async () => {
     render();
     await userEvent.type(screen.getByPlaceholderText(/Groceries, Entertainment/i), 'Groceries');
+    // Tags are among the rarely used fields, folded under "More".
+    await userEvent.click(screen.getByRole('button', { name: 'More' }));
     await userEvent.click(screen.getByRole('button', { name: /add-test-tag/i }));
     await userEvent.click(screen.getByRole('button', { name: /create expense/i }));
     await waitFor(() => expect(addTag).toHaveBeenCalledWith({ budgetItemUuid: 'bi-new', tagId: 5 }));
@@ -178,12 +182,12 @@ describe('BillAddForm', () => {
   // would go as null), and its default budget is worked out from none.
   it('creates the bill once Monthly hides an envelope amount it can\'t read, leaving that amount out', async () => {
     const pickFrequency = async (name: string) => {
-      await userEvent.click(screen.getByRole('combobox', { name: /payment frequency/i }));
+      await userEvent.click(screen.getByRole('combobox', { name: /^frequency/i }));
       await userEvent.click(await screen.findByRole('option', { name }));
     };
     render();
     await userEvent.type(screen.getByPlaceholderText(/Electric Bill/i), 'Electric');
-    await userEvent.type(screen.getByRole('textbox', { name: /bill amount/i }), '120');
+    await userEvent.type(screen.getByRole('textbox', { name: /^amount/i }), '120');
     await pickFrequency('Quarterly (3 Months)');
     const starting = screen.getByLabelText(/envelope starting balance/i);
     await userEvent.clear(starting);
@@ -203,6 +207,8 @@ describe('BillAddForm', () => {
   it('applies selected tags after the bill is created', async () => {
     render();
     await userEvent.type(screen.getByPlaceholderText(/Electric Bill/i), 'Electric');
+    // Tags are among the rarely used fields, folded under "More".
+    await userEvent.click(screen.getByRole('button', { name: 'More' }));
     await userEvent.click(screen.getByRole('button', { name: /add-test-tag/i }));
     await userEvent.click(screen.getByRole('button', { name: /create bill/i }));
     await waitFor(() => expect(addTag).toHaveBeenCalledWith({ budgetItemUuid: 'bi-new', tagId: 5 }));

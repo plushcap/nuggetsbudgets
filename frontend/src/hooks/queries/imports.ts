@@ -21,6 +21,14 @@ export function useImportSyncLogQuery(...args: Parameters<typeof getImportSyncLo
 export function useImportStatusQuery(...args: Parameters<typeof getImportStatus>) {
   return useQuery({ queryKey: [...importKeys.all, 'status', args], queryFn: () => getImportStatus(...args) });
 }
+/** The ledger's newest sync log entry alone: the Settings page's "Synced …" badge. */
+export function useLatestImportSyncQuery(options?: QueryOverrides) {
+  return useQuery({
+    queryKey: [...importKeys.all, 'syncLog', 'latest'],
+    queryFn: async () => (await getImportSyncLog(1, 0)).syncLogs[0] ?? null,
+    ...options,
+  });
+}
 
 // An import run adds and changes transactions, so everything derived from them too.
 function useInvalidateImports() {

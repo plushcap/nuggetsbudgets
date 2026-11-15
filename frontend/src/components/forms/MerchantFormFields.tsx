@@ -1,15 +1,16 @@
 import React, { useId } from 'react';
 import { type UseFormReturn } from 'react-hook-form';
-import { Flex, Text, TextField, TextArea } from '@radix-ui/themes';
+import { TextField, TextArea } from '@radix-ui/themes';
 import type { Tag } from '../../services/api';
+import FormSection, { FormField, fieldHintId } from '../FormSection';
 import SingleTagSelector from '../SingleTagSelector';
-import FieldError, { fieldErrorProps } from './FieldError';
+import { fieldErrorProps } from './FieldError';
 
 /**
  * Merchant form shape + defaults, co-located with the shared fields component.
  * Create and edit share the same fields including the transaction auto-tag —
  * the add page sends it in the create payload, the edit page persists it on
- * save. The divergent image uploader is supplied by each page via `imageSlot`.
+ * save. Each page supplies the logo field through `imageSlot`.
  */
 export interface MerchantFormData {
   name: string;
@@ -35,114 +36,109 @@ interface MerchantFormFieldsProps {
   tags: Tag[];
   autoTag: Tag | null;
   onAutoTagChange: (tag: Tag | null) => void;
-  /** Page-specific image uploader, rendered between the auto-tag and notes. */
+  /** The page's logo field (MerchantImageField), which comes first. */
   imageSlot?: React.ReactNode;
+  /**
+   * Whether "More" starts open: when the merchant already has an account id or notes. Read once,
+   * as the form mounts, so the edit page passes it from the merchant rather than the form.
+   */
+  moreOpen?: boolean;
 }
 
-/** Shared field block for the add/edit merchant forms. */
+/**
+ * The add and edit merchant forms' fields, as the groups of an entry form (`FormSection`s): the
+ * logo, name and website, the auto-tag and the agent's instructions, then the rarely used
+ * account id and notes folded under "More". The page supplies the card and the buttons.
+ */
 const MerchantFormFields: React.FC<MerchantFormFieldsProps> = ({
   form,
   tags,
   autoTag,
   onAutoTagChange,
   imageSlot,
+  moreOpen = false,
 }) => {
   const fieldId = useId();
   const { register, formState: { errors } } = form;
+  const id = (name: string) => `${fieldId}-${name}`;
 
   return (
-    <Flex direction="column" gap="6">
-      {/* Merchant Name */}
-      <Flex direction="column" gap="2">
-        <Text as="label" htmlFor={`${fieldId}-name`} size="2" weight="medium">
-          Merchant Name <span className="text-[var(--red-11)]">*</span>
-        </Text>
-        <TextField.Root
-          id={`${fieldId}-name`}
-          {...fieldErrorProps(`${fieldId}-name`, errors.name)}
-          {...register('name')}
-          placeholder="Enter merchant name"
-          size="3"
-          variant="surface"
-          maxLength={255}
-        />
-        <FieldError fieldId={`${fieldId}-name`} message={errors.name?.message as string | undefined} />
-      </Flex>
+    <>
+      <FormSection>
+        {imageSlot}
 
-      {/* Website URL */}
-      <Flex direction="column" gap="2">
-        <Text as="label" htmlFor={`${fieldId}-website`} size="2" weight="medium">Website URL</Text>
-        <TextField.Root
-          id={`${fieldId}-website`}
-          {...register('merchant_website')}
-          placeholder="https://example.com"
-          size="3"
-          variant="surface"
-          inputMode="url"
-          {...fieldErrorProps(`${fieldId}-website`, errors.merchant_website)}
-        />
-        <FieldError fieldId={`${fieldId}-website`} message={errors.merchant_website?.message as string | undefined} />
-      </Flex>
+        <FormField label="Name" htmlFor={id('name')} required error={errors.name?.message}>
+          <TextField.Root
+            id={id('name')}
+            size="3"
+            maxLength={255}
+            autoComplete="off"
+            {...register('name')}
+            {...fieldErrorProps(id('name'), errors.name)}
+          />
+        </FormField>
 
-      {/* Account ID */}
-      <Flex direction="column" gap="2">
-        <Text as="label" htmlFor={`${fieldId}-account-id`} size="2" weight="medium">Account ID</Text>
-        <TextField.Root
-          id={`${fieldId}-account-id`}
-          {...register('merchant_accountid')}
-          placeholder="Your account ID with this merchant"
-          size="3"
-          variant="surface"
-          maxLength={100}
-        />
-      </Flex>
+        <FormField label="Website" htmlFor={id('website')} error={errors.merchant_website?.message}>
+          <TextField.Root
+            id={id('website')}
+            size="3"
+            inputMode="url"
+            placeholder="https://"
+            {...register('merchant_website')}
+            {...fieldErrorProps(id('website'), errors.merchant_website)}
+          />
+        </FormField>
 
-      {/* Transaction Auto-Tag */}
-      <Flex direction="column" gap="2">
-        <Text as="div" id={`${fieldId}-auto-tag`} size="2" weight="medium">Auto-Tag for Transactions</Text>
-        <Text size="1" color="gray">
-          Automatically apply this tag to all transactions from this merchant (overrides budget item auto-tags)
-        </Text>
-        <SingleTagSelector
-          aria-labelledby={`${fieldId}-auto-tag`}
-          selectedTag={autoTag}
-          onChange={onAutoTagChange}
-          tags={tags}
-          placeholder="Select auto-tag (optional)..."
-        />
-      </Flex>
+        <FormField
+          label="Auto-tag"
+          htmlFor={id('auto-tag')}
+          labelId={id('auto-tag-label')}
+          hint="Added to every transaction from this merchant. It overrides a budget item’s auto-tag."
+        >
+          <SingleTagSelector
+            aria-labelledby={id('auto-tag-label')}
+            aria-describedby={fieldHintId(id('auto-tag'))}
+            selectedTag={autoTag}
+            onChange={onAutoTagChange}
+            tags={tags}
+            placeholder="None"
+          />
+        </FormField>
 
-      {/* Merchant Image (page-specific uploader) */}
-      {imageSlot}
+        <FormField
+          label="AI instructions"
+          htmlFor={id('instructions')}
+          span="full"
+          hint="Read by your Nuggets agent when it files or questions transactions here."
+        >
+          <TextArea
+            id={id('instructions')}
+            size="3"
+            rows={3}
+            placeholder="Tell the agent how to treat this (optional)"
+            {...register('instructions')}
+            {...fieldErrorProps(id('instructions'), undefined, fieldHintId(id('instructions')))}
+          />
+        </FormField>
+      </FormSection>
 
-      {/* Notes */}
-      <Flex direction="column" gap="2">
-        <Text as="label" htmlFor={`${fieldId}-notes`} size="2" weight="medium">Notes</Text>
-        <TextArea
-          id={`${fieldId}-notes`}
-          {...register('notes')}
-          rows={3}
-          size="3"
-          variant="surface"
-          className="resize-none"
-          placeholder="Additional notes about this merchant"
-        />
-      </Flex>
+      <FormSection title="More (optional)" collapsible defaultOpen={moreOpen}>
+        <FormField label="Account ID" htmlFor={id('account-id')} hint="Your account or member number with this merchant.">
+          <TextField.Root
+            id={id('account-id')}
+            size="3"
+            maxLength={100}
+            autoComplete="off"
+            {...register('merchant_accountid')}
+            {...fieldErrorProps(id('account-id'), undefined, fieldHintId(id('account-id')))}
+          />
+        </FormField>
 
-      {/* AI instructions */}
-      <Flex direction="column" gap="2">
-        <Text as="label" htmlFor={`${fieldId}-instructions`} size="2" weight="medium">✨ AI instructions</Text>
-        <TextArea
-          id={`${fieldId}-instructions`}
-          {...register('instructions')}
-          rows={3}
-          size="3"
-          variant="surface"
-          className="resize-none"
-          placeholder="Context your AI agent (via MCP) reads when it works with this merchant. E.g. aliases, classification rules, or anything you’d explain to a new bookkeeper."
-        />
-      </Flex>
-    </Flex>
+        <FormField label="Notes" htmlFor={id('notes')} span="full">
+          <TextArea id={id('notes')} size="3" rows={3} {...register('notes')} />
+        </FormField>
+      </FormSection>
+    </>
   );
 };
 

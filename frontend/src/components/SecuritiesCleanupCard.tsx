@@ -1,8 +1,10 @@
 import React from 'react';
-import { Card, Flex, Text, Button, Badge } from '@radix-ui/themes';
-import { Trash2 } from 'lucide-react';
+import { Button, Text } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
 import ConfirmationDialog from './ConfirmationDialog';
+import SettingsSection from './SettingsSection';
+import StatusDot from './StatusDot';
+import { SMALL_TEXT } from './templateStyles';
 import { useConfirmation } from '../hooks/useConfirmation';
 import { useUnusedPassThroughQuery, useDeleteUnusedPassThroughMutation } from '../hooks/queries/investments';
 import { logger } from '../utils/logger';
@@ -17,6 +19,7 @@ const SecuritiesCleanupCard: React.FC = () => {
   const { data, isLoading } = useUnusedPassThroughQuery();
   const del = useDeleteUnusedPassThroughMutation();
   const count = data?.count ?? 0;
+  const samples = data?.samples ?? [];
 
   const handleDelete = async () => {
     const confirmed = await confirmation.confirmAsync({
@@ -40,33 +43,34 @@ const SecuritiesCleanupCard: React.FC = () => {
 
   return (
     <>
-      <Card>
-        <Flex direction="column" gap="3" p="2">
-          <Text size="3" weight="bold">Clean up imported funds</Text>
-          <Text size="2" color="gray">
-            Bulk-remove pass-through (fund) securities in this ledger that were imported but aren&apos;t
-            actually held in any position and aren&apos;t an underlying of another fund. Your positions and
-            any held securities are never touched.
-          </Text>
-          {isLoading ? (
-            <Text size="2" color="gray">Checking…</Text>
+      <SettingsSection
+        title="Clean up imported funds"
+        description="Remove funds in this ledger that were imported but that no position holds and no other fund is made of. Your positions and any held securities are never touched."
+        actionsStart={
+          isLoading ? (
+            <Text color="gray" className={SMALL_TEXT}>
+              Checking…
+            </Text>
           ) : (
-            <Flex align="center" justify="between" wrap="wrap" gap="3">
-              <Flex align="center" gap="2" wrap="wrap">
-                <Badge highContrast color={count > 0 ? 'amber' : 'green'} variant="soft" radius="full">{count} removable</Badge>
-                {data?.samples?.length ? (
-                  <Text size="1" color="gray">
-                    e.g. {data.samples.slice(0, 8).map((s) => s.ticker).join(', ')}{count > 8 ? '…' : ''}
-                  </Text>
-                ) : null}
-              </Flex>
-              <Button color="red" variant="soft" disabled={count === 0 || del.isPending} loading={del.isPending} onClick={handleDelete}>
-                <Trash2 size={16} /> Remove unused funds
-              </Button>
-            </Flex>
-          )}
-        </Flex>
-      </Card>
+            <>
+              <StatusDot tone={count > 0 ? 'amber' : 'green'} variant="plain" size="2">
+                {count} unused
+              </StatusDot>
+              {samples.length > 0 && (
+                <Text color="gray" className={SMALL_TEXT}>
+                  e.g. {samples.slice(0, 8).map((s) => s.ticker).join(', ')}
+                  {count > 8 ? '…' : ''}
+                </Text>
+              )}
+            </>
+          )
+        }
+        actions={
+          <Button size="3" variant="soft" color="gray" disabled={isLoading || count === 0 || del.isPending} loading={del.isPending} onClick={() => void handleDelete()}>
+            Remove unused funds
+          </Button>
+        }
+      />
       <ConfirmationDialog {...confirmation.dialogProps} />
     </>
   );

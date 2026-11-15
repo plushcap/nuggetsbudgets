@@ -1,15 +1,23 @@
 import React from 'react';
-import { Card, Flex, Text, Box } from '@radix-ui/themes';
-import { textColorProps } from '../utils/textColor';
-import { formatMoney } from '@nuggets/shared';
+import { Flex, Text } from '@radix-ui/themes';
+import SectionCard from './SectionCard';
+import KeyValueList, { KeyValueRow } from './KeyValueList';
+import ProgressBar from './ProgressBar';
+import { Money } from './LedgerMoneyFormat';
+import type { TextTone } from './displayTones';
 
 interface ProgressTowardGoalCardProps {
   targetAmount: number;
+  /** What the envelope holds now. */
   currentSavings: number;
-  monthlyBudget: number;
-  monthlySpent: number;
+  /** The current period's budget, and what the item's transactions come to there (pre-signed). */
+  monthlyBudget?: number | undefined;
+  monthlySpent?: number | undefined;
+  /** What it spent in the current period, as a positive amount; left out when it spent nothing. */
   previouslySpent?: number | undefined;
+  /** What was moved in (positive) or out (negative) in the current period. */
   transfers?: number | undefined;
+  /** What it should hold by its next payment at this month's pace, and whether that covers the target. */
   expectedTotal?: {
     amount: number;
     date: string;
@@ -17,6 +25,13 @@ interface ProgressTowardGoalCardProps {
   } | null;
 }
 
+const PACE_TONE: Record<'success' | 'warning' | 'danger', TextTone> = { success: 'green', warning: 'amber', danger: 'red' };
+
+/**
+ * An envelope's progress toward its target, beside its edit form: what it has saved, the
+ * target, the share reached and a bar of it, then the current period's figures behind it.
+ * Every figure is the server's (the budget event log), passed in by the page.
+ */
 const ProgressTowardGoalCard: React.FC<ProgressTowardGoalCardProps> = ({
   targetAmount,
   currentSavings,
@@ -26,110 +41,42 @@ const ProgressTowardGoalCard: React.FC<ProgressTowardGoalCardProps> = ({
   transfers = 0,
   expectedTotal = null,
 }) => {
-
-  const progressPercentage = Math.min(100, Math.max(0, (currentSavings / targetAmount) * 100));
-  const remainingAmount = targetAmount - currentSavings;
+  const saved = Math.max(0, currentSavings);
+  const share = targetAmount > 0 ? Math.min(100, Math.max(0, (saved / targetAmount) * 100)) : 0;
+  const toGo = Math.max(0, targetAmount - saved);
+  // The period's own spending: what it spent, else its transactions' total when that isn't spending.
+  const spent = previouslySpent > 0 ? -previouslySpent : monthlySpent !== undefined && monthlySpent !== 0 ? monthlySpent : null;
 
   return (
-    <Card>
-      <Flex direction="column" gap="4" p="4">
-        <Text size="4" weight="bold">Progress Toward Target</Text>
-        
-        <Flex direction="column" gap="4">
-          {/* Goal Progress */}
-          <Flex direction="column" gap="2">
-            <Flex justify="between" align="center">
-              <Text size="2" weight="medium" color="gray">Target Amount</Text>
-              <Text size="2" weight="bold">
-                {formatMoney(targetAmount)}
-              </Text>
-            </Flex>
-            
-            {/* Expected Total on Next Payment Date */}
-            {expectedTotal && (
-              <Flex justify="between" align="center">
-                <Text size="2" weight="medium" color="gray">
-                  Expected Total ({expectedTotal.date})
-                </Text>
-                <Text
-                  size="2"
-                  weight="bold"
-                  {...textColorProps(
-                    expectedTotal.status === 'danger' ? 'red' : expectedTotal.status === 'warning' ? 'yellow' : 'green',
-                  )}
-                >
-                  {formatMoney(expectedTotal.amount)}
-                </Text>
-              </Flex>
-            )}
-            
-            <Flex justify="between" align="center">
-              <Text size="2" weight="medium" color="gray">Current Savings</Text>
-              <Text size="2" weight="bold" color="green" highContrast>
-                {formatMoney(Math.max(0, currentSavings))}
-              </Text>
-            </Flex>
-            
-            {/* Progress Bar */}
-            <Box width="100%" height="12px" className="rounded-full bg-[var(--gray-5)]">
-              <Box
-                height="12px" className="rounded-full transition-all duration-300 bg-[var(--green-9)]"
-                style={{
-                  width: `${progressPercentage}%`,
-                }}
-              />
-            </Box>
-            
-            <Flex justify="between" align="center">
-              <Text size="1" color="gray">
-                {Math.round(progressPercentage)}% Complete
-              </Text>
-              <Text size="1" color="gray">
-                {formatMoney(Math.max(0, remainingAmount))} to go
-              </Text>
-            </Flex>
-          </Flex>
-          
-          {/* Budget Breakdown */}
-          {(previouslySpent > 0 || transfers !== 0) && (
-            <Flex direction="column" gap="1" pt="4" className="border-t border-[var(--gray-4)]">
-              {previouslySpent > 0 && (
-                <Flex justify="between">
-                  <Text size="1" color="gray">Previously Spent:</Text>
-                  <Text size="1" weight="medium" color="red">
-                    -{formatMoney(previouslySpent)}
-                  </Text>
-                </Flex>
-              )}
-              {transfers !== 0 && (
-                <Flex justify="between">
-                  <Text size="1" color="gray">Transfers:</Text>
-                  <Text size="1" weight="medium" {...textColorProps(transfers >= 0 ? 'green' : 'red')}>
-                    {transfers >= 0 ? '+' : ''}{formatMoney(transfers)}
-                  </Text>
-                </Flex>
-              )}
-            </Flex>
+    <SectionCard label="Progress toward target" padded>
+      <Flex direction="column" gap="3">
+        <KeyValueList>
+          <KeyValueRow label="Saved" value={<Money amount={saved} />} />
+          <KeyValueRow label="Target" value={<Money amount={targetAmount} />} />
+          {expectedTotal && (
+            <KeyValueRow
+              label={`Expected by ${expectedTotal.date}`}
+              value={<Money amount={expectedTotal.amount} />}
+              tone={PACE_TONE[expectedTotal.status]}
+            />
           )}
-          
-          {/* Monthly Budget Info */}
-          <Flex direction="column" gap="1" pt="4" className="border-t border-[var(--gray-4)]">
-            <Flex justify="between" align="center">
-              <Text size="2" color="gray">Monthly Budget</Text>
-              <Text size="2" weight="medium">
-                {formatMoney(monthlyBudget)}
-              </Text>
-            </Flex>
-            <Flex justify="between" align="center">
-              <Text size="2" color="gray">This Month Spent</Text>
-              <Text size="2" weight="medium" color="red">
-                {formatMoney(monthlySpent)}
-              </Text>
-            </Flex>
-          </Flex>
-        </Flex>
+          <KeyValueRow total label="Progress" value={`${share.toFixed(1)}%`} />
+        </KeyValueList>
+
+        <ProgressBar size="3" tone="gold" value={saved} max={targetAmount} over={false} label="Progress toward target" />
+        <Text as="p" color="gray" className="note-text">
+          {toGo > 0 ? <><Money amount={toGo} /> to go</> : 'Target reached'}
+        </Text>
+
+        {(monthlyBudget !== undefined || spent !== null || transfers !== 0) && (
+          <KeyValueList density="compact">
+            {monthlyBudget !== undefined && <KeyValueRow label="Budgeted this period" value={<Money amount={monthlyBudget} />} />}
+            {spent !== null && <KeyValueRow label="Spent this period" value={<Money amount={spent} tone="negative" />} />}
+            {transfers !== 0 && <KeyValueRow label="Transfers this period" value={<Money amount={transfers} tone="signed" plusSign />} />}
+          </KeyValueList>
+        )}
       </Flex>
-    </Card>
+    </SectionCard>
   );
 };
 

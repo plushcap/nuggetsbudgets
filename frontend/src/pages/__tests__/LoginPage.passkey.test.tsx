@@ -140,7 +140,7 @@ describe('LoginPage passkey sign-in', () => {
     const api = mockApi(routes(), { csrfExempt: PASSKEY_SIGN_IN });
     renderLogin();
 
-    const email = await screen.findByLabelText('Email address');
+    const email = await screen.findByLabelText('Email');
     expect(email).toHaveAttribute('autocomplete', 'username webauthn');
     await waitFor(() => expect(autofillRequests()).toHaveLength(1));
     // Even with an email in the box, none is sent.
@@ -154,12 +154,24 @@ describe('LoginPage passkey sign-in', () => {
     expect(api.unhandled).toEqual([]);
   });
 
+  it('leads with the passkey button: the password form comes under the divider', async () => {
+    mockApi(routes(), { csrfExempt: PASSKEY_SIGN_IN });
+    renderLogin();
+    const email = await screen.findByLabelText('Email');
+    const passkey = screen.getByRole('button', { name: 'Sign in with a passkey' });
+    const divider = screen.getByText('or use your password');
+    const follows = (first: Element, second: Element) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(passkey, divider)).toBe(true);
+    expect(follows(divider, email)).toBe(true);
+    expect(follows(email, screen.getByRole('button', { name: 'Sign in' }))).toBe(true);
+  });
+
   it('starts no autofill request, and shows no tip, where the browser can’t offer passkeys there', async () => {
     webauthn.autofill = false;
     const api = mockApi(routes(), { csrfExempt: PASSKEY_SIGN_IN });
     renderLogin();
 
-    expect(await screen.findByLabelText('Email address')).toHaveAttribute('autocomplete', 'username webauthn');
+    expect(await screen.findByLabelText('Email')).toHaveAttribute('autocomplete', 'username webauthn');
     expect(screen.getByRole('button', { name: 'Sign in with a passkey' })).toBeInTheDocument();
     // Settle the autofill check before saying nothing was asked.
     await waitFor(() => expect(api.calls('GET /auth/setup-status').length).toBeGreaterThan(0));
@@ -173,7 +185,7 @@ describe('LoginPage passkey sign-in', () => {
     const api = mockApi(routes(), { csrfExempt: PASSKEY_SIGN_IN });
     renderLogin();
     await waitFor(() => expect(autofillRequests()).toHaveLength(1));
-    expect(screen.getByLabelText('Email address')).toHaveValue('');
+    expect(screen.getByLabelText('Email')).toHaveValue('');
 
     await userEvent.setup().click(screen.getByRole('button', { name: 'Sign in with a passkey' }));
 
@@ -451,7 +463,7 @@ describe('LoginPage passkey sign-in', () => {
       { csrfExempt: PASSKEY_SIGN_IN }
     );
     renderLogin();
-    await screen.findByLabelText('Email address');
+    await screen.findByLabelText('Email');
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(webauthn.requests).toEqual([]);
     expect(screen.queryByText('Too many passkey sign-in attempts')).toBeNull();

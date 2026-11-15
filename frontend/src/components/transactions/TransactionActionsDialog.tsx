@@ -1,16 +1,13 @@
 import React, { useId } from 'react';
 import { Box, Button, Dialog, Flex, IconButton, Separator, Text, VisuallyHidden } from '@radix-ui/themes';
-import { Check, ChevronRight, Edit, Tag as TagIcon, X as CloseIcon } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Pencil, Tag as TagIcon, X as CloseIcon } from 'lucide-react';
 import type { BudgetItem, BudgetPeriod, Tag, Transaction, User } from '../../services/api';
 import type { TransactionQuickActions } from '../../hooks/useTransactionQuickActions';
 import type { TransactionActionsSheet } from '../../hooks/useTransactionActionsSheet';
-import { formatCurrency } from '../../utils/currency';
-import { DateUtils } from '../../utils/dateUtils';
-import { textColorProps } from '../../utils/textColor';
 import RadixBudgetItemSelector from '../RadixBudgetItemSelector';
 import TagSelector from '../TagSelector';
-import { amountColor, latestBudgetPeriods, payeeOf } from './transactionRows';
-import { PersonInitials } from './TransactionCells';
+import { latestBudgetPeriods, payeeOf, shortDate } from './transactionRows';
+import { AmountText, PersonInitials } from './TransactionCells';
 import { transactionReviewStatus } from '@nuggets/shared';
 import { personInitials, personName } from '../../utils/personName';
 
@@ -26,7 +23,7 @@ interface TransactionActionsDialogProps {
   onEdit: (transaction: Transaction) => void;
 }
 
-const BACK_ICON = <ChevronRight size={16} style={{ transform: 'rotate(180deg)' }} />;
+const BACK_ICON = <ChevronLeft size={16} aria-hidden="true" />;
 
 /** A submenu's way back to the main list. */
 const BackButton: React.FC<{ onClick: () => void; gap: '1' | '2'; spaced?: boolean }> = ({ onClick, gap, spaced = false }) => (
@@ -46,9 +43,9 @@ const BackButton: React.FC<{ onClick: () => void; gap: '1' | '2'; spaced?: boole
 
 /** A submenu button that opens one of the sheet's lists or pickers. */
 const SubmenuButton: React.FC<{ onClick: () => void; children: React.ReactNode }> = ({ onClick, children }) => (
-  <Button variant="soft" size="3" onClick={onClick} style={{ justifyContent: 'space-between' }}>
+  <Button variant="soft" color="gray" size="3" onClick={onClick} style={{ justifyContent: 'space-between' }}>
     {children}
-    <ChevronRight size={16} />
+    <ChevronRight size={16} aria-hidden="true" />
   </Button>
 );
 
@@ -73,7 +70,7 @@ const TransactionActionsDialog: React.FC<TransactionActionsDialogProps> = ({
   const pickerLabelId = useId();
   const { transaction, menu, setMenu, runAndClose } = sheet;
   const isPicker = menu === 'budgetItem' || menu === 'applyTag';
-  const pickerLabel = menu === 'budgetItem' ? 'Budget Item' : 'Tags';
+  const pickerLabel = menu === 'budgetItem' ? 'Budget item' : 'Tags';
   const pickerHeader = (
     <Flex align="center" justify="between" mb="2">
       <BackButton onClick={() => setMenu('main')} gap="1" />
@@ -96,19 +93,19 @@ const TransactionActionsDialog: React.FC<TransactionActionsDialogProps> = ({
         {isPicker ? (
           // Collapsed header: an accessible title, hidden so the keyboard doesn't push the picker off-screen.
           <VisuallyHidden>
-            <Dialog.Title>Transaction Actions</Dialog.Title>
+            <Dialog.Title>Transaction actions</Dialog.Title>
           </VisuallyHidden>
         ) : (
           <>
             <Dialog.Title>
               <Flex justify="between" align="center">
-                <Text size="4" weight="bold">Transaction Actions</Text>
+                <Text size="4" weight="bold">Transaction actions</Text>
                 <IconButton variant="ghost" color="gray" onClick={sheet.close} aria-label="Close">
                   <CloseIcon size={16} />
                 </IconButton>
               </Flex>
             </Dialog.Title>
-            <Dialog.Description size="2" mb="4">
+            <Dialog.Description size="2" color="gray" mb="4">
               Choose an action for this transaction
             </Dialog.Description>
           </>
@@ -123,10 +120,10 @@ const TransactionActionsDialog: React.FC<TransactionActionsDialogProps> = ({
                   <Text size="3" weight="bold">{payeeOf(transaction)}</Text>
                   <Flex gap="4">
                     <Text size="2" color="gray">
-                      {DateUtils.formatDateUS(transaction.transaction_date)}
+                      {shortDate(transaction.transaction_date)}
                     </Text>
-                    <Text size="2" weight="bold" {...textColorProps(amountColor(transaction.amount))}>
-                      {formatCurrency(transaction.amount)}
+                    <Text size="2" weight="bold">
+                      <AmountText transaction={transaction} />
                     </Text>
                   </Flex>
                 </Flex>
@@ -138,37 +135,38 @@ const TransactionActionsDialog: React.FC<TransactionActionsDialogProps> = ({
               <Flex direction="column" gap="2">
                 <Button
                   variant="soft"
+                  color="gold"
                   size="3"
                   onClick={() => runAndClose(() => actions.toggleReviewed(transaction))}
                   style={{ justifyContent: 'flex-start' }}
                 >
                   <Flex align="center" gap="2" width="100%">
-                    <Check size={16} />
+                    <Check size={16} aria-hidden="true" />
                     <Text>
-                      {transaction.review_status === transactionReviewStatus.enum.reviewed ? 'Mark as Needs Review' : 'Mark as Reviewed'}
+                      {transaction.review_status === transactionReviewStatus.enum.reviewed ? 'Mark as needs review' : 'Mark as reviewed'}
                     </Text>
                   </Flex>
                 </Button>
 
                 {budgetPeriods.length > 0 && (
                   <SubmenuButton onClick={() => setMenu('budgetPeriod')}>
-                    <Text>Budget Period</Text>
+                    <Text>Budget period</Text>
                   </SubmenuButton>
                 )}
                 {budgetItems.length > 0 && (
                   <SubmenuButton onClick={() => setMenu('budgetItem')}>
-                    <Text>Budget Item</Text>
+                    <Text>Budget item</Text>
                   </SubmenuButton>
                 )}
                 {users.length > 0 && (
                   <SubmenuButton onClick={() => setMenu('assignUser')}>
-                    <Text>Assign To</Text>
+                    <Text>Assign to</Text>
                   </SubmenuButton>
                 )}
                 {tags.length > 0 && (
                   <SubmenuButton onClick={() => setMenu('applyTag')}>
                     <Flex align="center" gap="2">
-                      <TagIcon size={16} />
+                      <TagIcon size={16} aria-hidden="true" />
                       <Text>Tags</Text>
                     </Flex>
                   </SubmenuButton>
@@ -176,6 +174,7 @@ const TransactionActionsDialog: React.FC<TransactionActionsDialogProps> = ({
 
                 <Button
                   variant="soft"
+                  color="gray"
                   size="3"
                   onClick={() => {
                     onEdit(transaction);
@@ -184,8 +183,8 @@ const TransactionActionsDialog: React.FC<TransactionActionsDialogProps> = ({
                   style={{ justifyContent: 'flex-start' }}
                 >
                   <Flex align="center" gap="2">
-                    <Edit size={16} />
-                    <Text>Edit Transaction</Text>
+                    <Pencil size={16} aria-hidden="true" />
+                    <Text>Edit transaction</Text>
                   </Flex>
                 </Button>
               </Flex>
@@ -199,6 +198,7 @@ const TransactionActionsDialog: React.FC<TransactionActionsDialogProps> = ({
                     <Button
                       key={period.id}
                       variant="soft"
+                      color="gray"
                       size="3"
                       onClick={() => runAndClose(() => actions.changeBudgetPeriod(transaction, period.id))}
                       mb="2"
@@ -209,13 +209,13 @@ const TransactionActionsDialog: React.FC<TransactionActionsDialogProps> = ({
                   ))}
                   <Separator size="4" my="2" />
                   <Button
-                    variant="outline"
+                    variant="soft"
                     size="3"
                     color="gray"
                     onClick={() => runAndClose(() => actions.changeBudgetPeriod(transaction, null))}
                     style={CHOICE_STYLE}
                   >
-                    Clear Budget Period
+                    Clear budget period
                   </Button>
                 </Box>
               </Flex>
@@ -245,6 +245,7 @@ const TransactionActionsDialog: React.FC<TransactionActionsDialogProps> = ({
                     <Button
                       key={user.id}
                       variant="soft"
+                      color="gray"
                       size="3"
                       onClick={() => runAndClose(() => actions.assignUser(transaction, user.id))}
                       mb="2"
@@ -258,7 +259,7 @@ const TransactionActionsDialog: React.FC<TransactionActionsDialogProps> = ({
                   ))}
                   <Separator size="4" my="2" />
                   <Button
-                    variant="outline"
+                    variant="soft"
                     size="3"
                     color="gray"
                     onClick={() => runAndClose(() => actions.assignUser(transaction, null))}

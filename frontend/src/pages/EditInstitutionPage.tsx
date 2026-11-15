@@ -1,17 +1,76 @@
 import React, { useEffect } from 'react';
-import { useForm, useWatch } from 'react-hook-form';
+import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { institutionCreateSchema } from '@nuggets/shared';
+import { ACCOUNT_TYPE_LABELS, institutionCreateSchema, vocabularyLabel } from '@nuggets/shared';
 import { logger } from '../utils/logger';
 import { errorMessage } from '../utils/errors';
-import { useNavigate, useParams } from 'react-router-dom';
-import { Building2, Save } from 'lucide-react';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
-import { useInstitutionQuery, useUpdateInstitutionMutation } from '../hooks/queries/referenceData';
+import { Badge, Box, Button, Flex, Text } from '@radix-ui/themes';
+import { useInstitutionQuery, useInstitutionsQuery, useUpdateInstitutionMutation } from '../hooks/queries/referenceData';
+import { useAccountsQuery } from '../hooks/queries';
 import SettingsPageHeader from '../components/SettingsPageHeader';
-import { Card, Flex, Box, Text, Button } from '@radix-ui/themes';
+import { eyebrowText } from '../components/Eyebrow';
+import FormCard from '../components/FormCard';
+import FormActions from '../components/FormActions';
+import SectionCard from '../components/SectionCard';
+import MonogramTile from '../components/MonogramTile';
+import EmptyState from '../components/EmptyState';
+import PageLoader from '../components/PageLoader';
+import StretchedLink from '../components/StretchedLink';
 import InstitutionFormFields, { type InstitutionFormData, createDefaultInstitutionForm } from '../components/forms/InstitutionFormFields';
-import PageContainer from '../components/PageContainer';
+import PageContainer, { PageStack } from '../components/PageContainer';
+import { EMPTY_LIST } from '../utils/emptyList';
+import type { Account } from '../services/api/types';
+
+const LIST_PATH = '/settings/institutions';
+const EYEBROW = eyebrowText('Settings', 'Institutions');
+
+const countWords = (count: number): string => `${count} ${count === 1 ? 'account' : 'accounts'}`;
+
+/** The accounts held at the institution: each a link to its page. */
+const InstitutionAccounts: React.FC<{ accounts: readonly Account[]; state: 'loading' | 'failed' | 'ready' }> = ({ accounts, state }) => (
+  <SectionCard
+    label="Accounts at this institution"
+    {...(state === 'ready' ? { aside: <Text color="gray" className="note-text">{countWords(accounts.length)}</Text> } : {})}
+  >
+    {state === 'loading' ? (
+      <PageLoader label="Loading accounts" minHeight="6rem" size={28} />
+    ) : state === 'failed' ? (
+      <EmptyState bare compact level={3} title="The accounts didn’t load" description="The institution itself can still be edited." />
+    ) : accounts.length === 0 ? (
+      <EmptyState
+        bare
+        compact
+        level={3}
+        title="No accounts yet"
+        description="Choose this institution on an account’s edit page and it is listed here."
+      />
+    ) : (
+      <Box asChild m="0" p="0">
+        <ul className="list-none">
+          {accounts.map((account) => (
+            <Flex key={account.uuid} asChild align="center" gap="3" px="20px" py="13px" position="relative">
+              <li className="row-hover border-b border-[var(--hairline-soft)] last:border-b-0">
+                <MonogramTile name={account.name} />
+                <Flex direction="column" minWidth="0" flexGrow="1">
+                  <Text size="2" weight="medium" className="[overflow-wrap:anywhere]" asChild>
+                    <StretchedLink to={`/accounts/${account.uuid}`}>{account.name}</StretchedLink>
+                  </Text>
+                  <Text as="span" color="gray" className="note-text">
+                    {vocabularyLabel(ACCOUNT_TYPE_LABELS, account.account_type)}
+                  </Text>
+                </Flex>
+                {account.close_account && <Badge color="gray">Closed</Badge>}
+                {account.hide_account && <Badge color="gray">Hidden</Badge>}
+              </li>
+            </Flex>
+          ))}
+        </ul>
+      </Box>
+    )}
+  </SectionCard>
+);
 
 const EditInstitutionPage: React.FC = () => {
   const navigate = useNavigate();
@@ -24,12 +83,20 @@ const EditInstitutionPage: React.FC = () => {
     isLoading: loadingData,
     error: loadError,
   } = useInstitutionQuery(uuid, { meta: { suppressErrorToast: true } });
+  // For the duplicate-name warning and the list of its accounts: the form doesn't wait for either.
+  const { data: institutions = EMPTY_LIST } = useInstitutionsQuery({ meta: { suppressErrorToast: true } });
+  // Hidden accounts too: they are at the institution all the same.
+  const {
+    data: accounts = EMPTY_LIST,
+    isLoading: loadingAccounts,
+    isError: accountsFailed,
+  } = useAccountsQuery(true, { meta: { suppressErrorToast: true } });
 
   const form = useForm<InstitutionFormData>({
     defaultValues: createDefaultInstitutionForm(),
     resolver: zodResolver(institutionCreateSchema) as never,
   });
-  const { handleSubmit, reset, control } = form;
+  const { handleSubmit, reset } = form;
 
   // Populate the form once the institution loads.
   useEffect(() => {
@@ -43,7 +110,7 @@ const EditInstitutionPage: React.FC = () => {
     if (loadError) {
       logger.error({ err: loadError, uuid }, 'Failed to load institution');
       toast.error('Failed to load institution');
-      navigate('/settings/institutions');
+      navigate(LIST_PATH);
     }
   }, [loadError, uuid, navigate]);
 
@@ -60,41 +127,18 @@ const EditInstitutionPage: React.FC = () => {
       });
 
       toast.success('Institution updated successfully');
-      navigate('/settings/institutions');
+      navigate(LIST_PATH);
     } catch (error) {
       logger.error({ err: error, uuid }, 'Failed to update institution');
       toast.error(errorMessage(error, 'Failed to update institution'));
     }
   };
 
-  const nameValue = useWatch({ control, name: 'name' });
-
   if (loadingData) {
     return (
       <PageContainer width="form">
-        <Flex direction="column" gap="6" className="animate-pulse">
-          {/* Header Skeleton */}
-          <Flex align="center" gap="3">
-            <Box width="40px" height="40px" className="rounded-[var(--radius-5)] bg-[var(--gray-3)]" />
-            <Flex direction="column" gap="2" flexGrow="1" flexBasis="0%">
-              <Box height="24px" width="192px" className="rounded-[var(--radius-2)] bg-[var(--gray-3)]" />
-              <Box height="16px" width="256px" className="rounded-[var(--radius-2)] bg-[var(--gray-3)]" />
-            </Flex>
-          </Flex>
-          {/* Form Skeleton */}
-          <Card>
-            <Flex direction="column" gap="5">
-              <Box>
-                <Box height="16px" width="128px" mb="2" className="rounded-[var(--radius-2)] bg-[var(--gray-3)]" />
-                <Box height="48px" className="rounded-[var(--radius-2)] bg-[var(--gray-3)]" />
-              </Box>
-              <Box>
-                <Box height="16px" width="96px" mb="2" className="rounded-[var(--radius-2)] bg-[var(--gray-3)]" />
-                <Box height="96px" className="rounded-[var(--radius-2)] bg-[var(--gray-3)]" />
-              </Box>
-            </Flex>
-          </Card>
-        </Flex>
+        <SettingsPageHeader eyebrow={EYEBROW} title="Edit institution" backPath={LIST_PATH} />
+        <PageLoader label="Loading institution" />
       </PageContainer>
     );
   }
@@ -102,46 +146,45 @@ const EditInstitutionPage: React.FC = () => {
   if (!institution) {
     return (
       <PageContainer width="form">
-        <Card>
-          <Flex direction="column" align="center" gap="4" py="9">
-            <Text size="5" weight="medium" className="text-[var(--gray-12)]">
-              Institution not found
-            </Text>
-            <Button onClick={() => navigate('/settings/institutions')}>
-              Back to Institutions
+        <SettingsPageHeader eyebrow={EYEBROW} title="Edit institution" backPath={LIST_PATH} />
+        <EmptyState
+          title="Institution not found"
+          description="It may have been deleted, or the address is for another ledger."
+          action={
+            <Button asChild>
+              <RouterLink to={LIST_PATH}>Back to institutions</RouterLink>
             </Button>
-          </Flex>
-        </Card>
+          }
+        />
       </PageContainer>
     );
   }
 
+  const otherNames = institutions.filter((other) => other.uuid !== institution.uuid).map((other) => other.name);
+  const itsAccounts = accounts.filter((account) => account.institution_uuid === institution.uuid);
+
   return (
     <PageContainer width="form">
-      {/* Header */}
-      <SettingsPageHeader
-        title="Edit Institution"
-        subtitle="Update institution details"
-        icon={<Building2 size={20} className="text-[var(--accent-11)]" />}
-        backPath="/settings/institutions"
-        primaryAction={{
-          label: 'Save Changes',
-          onClick: (e) => {
-            e?.preventDefault();
-            handleSubmit(onSubmit)();
-          },
-          icon: <Save size={16} />,
-          disabled: loading || !nameValue?.trim(),
-          loading: loading
-        }}
-      />
+      <SettingsPageHeader eyebrow={EYEBROW} title={`Edit ${institution.name}`} backPath={LIST_PATH} />
 
-      {/* Form */}
-      <Card>
-        <form onSubmit={handleSubmit(onSubmit)}>
-          <InstitutionFormFields form={form} />
-        </form>
-      </Card>
+      <PageStack>
+        <FormCard onSubmit={handleSubmit(onSubmit)}>
+          <InstitutionFormFields form={form} otherNames={otherNames} />
+          <FormActions>
+            <Button size="3" type="button" variant="soft" color="gray" onClick={() => navigate(LIST_PATH)}>
+              Cancel
+            </Button>
+            <Button size="3" type="submit" loading={loading}>
+              Save
+            </Button>
+          </FormActions>
+        </FormCard>
+
+        <InstitutionAccounts
+          accounts={itsAccounts}
+          state={loadingAccounts ? 'loading' : accountsFailed ? 'failed' : 'ready'}
+        />
+      </PageStack>
     </PageContainer>
   );
 };

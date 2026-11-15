@@ -1,13 +1,19 @@
 import { describe, it, expect } from 'vitest';
 import type { Account, BudgetPeriod, Transaction, User } from '../../../services/api';
 import {
-  amountColor,
+  isIncomeAmount,
   latestBudgetPeriods,
+  reviewActionWords,
   reviewStatusWords,
   rowLabel,
   selectLabel,
+  shortDate,
+  shortTypeLabel,
   statusBadgeColor,
+  statusDotTone,
+  statusLabel,
   transactionRowLookups,
+  typeLabel,
 } from '../transactionRows';
 
 const transaction = {
@@ -55,8 +61,43 @@ describe('the transaction table row labels', () => {
     ]);
   });
 
-  it('colours money out red and money in green', () => {
-    expect([amountColor(-0.01), amountColor(0), amountColor(5)]).toStrictEqual(['red', 'green', 'green']);
+  it("gives a status its dot: green once the bank has it, amber while pending, gray for a value it doesn't know", () => {
+    expect(['cleared', 'reconciled', 'pending', 'posted'].map((s) => statusDotTone(s as Transaction['status']))).toStrictEqual([
+      'green',
+      'green',
+      'amber',
+      'gray',
+    ]);
+    expect(statusLabel('cleared' as Transaction['status'])).toBe('Cleared');
+    expect(statusLabel('posted' as Transaction['status'])).toBe('posted');
+  });
+
+  it('says what a click on the review circle does', () => {
+    expect(reviewActionWords(transaction)).toBe('Needs review. Mark reviewed');
+    expect(reviewActionWords({ ...transaction, review_status: 'flagged' })).toBe('Flagged. Mark reviewed');
+    expect(reviewActionWords({ ...transaction, review_status: 'reviewed' })).toBe('Reviewed. Mark as not reviewed');
+  });
+
+  it('shows a date as the month and day, with the year when it is another year', () => {
+    expect(shortDate('2026-10-20', '2026-11-14')).toBe('Oct 20');
+    expect(shortDate('2025-12-31', '2026-11-14')).toBe('Dec 31, 2025');
+    expect(shortDate('not a date', '2026-11-14')).toBe('not a date');
+  });
+
+  it('labels a type, the two long ones by a shorter word in the table', () => {
+    expect(typeLabel('expense' as Transaction['type'])).toBe('Expense');
+    expect(shortTypeLabel('expense' as Transaction['type'])).toBe('Expense');
+    expect(typeLabel('balance adjustment' as Transaction['type'])).toBe('Balance Adjustment');
+    expect(shortTypeLabel('balance adjustment' as Transaction['type'])).toBe('Adjustment');
+    expect(shortTypeLabel('starting balance' as Transaction['type'])).toBe('Starting');
+    // A value from before today's list, as it is.
+    expect(shortTypeLabel('refund' as Transaction['type'])).toBe('refund');
+  });
+
+  it('marks only income coming in as an income amount', () => {
+    expect(isIncomeAmount({ ...transaction, type: 'income', amount: 10 } as Transaction)).toBe(true);
+    expect(isIncomeAmount({ ...transaction, type: 'income', amount: -10 } as Transaction)).toBe(false);
+    expect(isIncomeAmount({ ...transaction, type: 'transfer', amount: 10 } as Transaction)).toBe(false);
   });
 
   it('offers the three latest periods, newest first', () => {
@@ -77,6 +118,21 @@ describe('transactionRowLookups', () => {
     expect(lookups.assignedUser(transaction)?.first_name).toBe('Alice');
     expect(lookups.budgetPeriodName(transaction)).toBe('October 2026');
     expect(lookups.accountName(transaction)).toBe('Checking');
+  });
+
+  it("names the row's period by its month, or as the list has it when it doesn't say the month", () => {
+    // These periods have a name only.
+    expect(lookups.budgetPeriodShortName(transaction)).toBe('October 2026');
+    const dated = transactionRowLookups({
+      users,
+      budgetPeriods: [{ id: 3, name: 'October 2026', year: 2026, month_number: 10 }] as unknown as BudgetPeriod[],
+      accounts,
+      showBalance: false,
+    });
+    expect(dated.budgetPeriodShortName(transaction)).toBe('Oct 2026');
+    // A period the list doesn't have: the name the row came with, if any.
+    expect(dated.budgetPeriodShortName({ ...transaction, budget_period_id: 99, budget_period_name: 'June 2020' } as Transaction)).toBe('June 2020');
+    expect(dated.budgetPeriodShortName({ ...transaction, budget_period_id: null } as unknown as Transaction)).toBeNull();
   });
 
   it("prefers the account name the list sent, and is null for what isn't there", () => {

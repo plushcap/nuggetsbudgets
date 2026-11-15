@@ -1,17 +1,23 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { createUserCreateSchema, describePasswordPolicy } from '@nuggets/shared';
-import { useNavigate } from 'react-router-dom';
-import { UserPlus, Save } from 'lucide-react';
-import SettingsPageHeader from '../components/SettingsPageHeader';
+import { Link, useNavigate } from 'react-router-dom';
+import { Eye, EyeOff } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { Button, IconButton, Link as TextLink, TextField } from '@radix-ui/themes';
 import { CreateUserFormData, createDefaultUserForm } from '../types/forms';
 import { useCreateUserMutation, usePasswordPolicy } from '../hooks/queries';
-import { Card, Flex, Grid, Text, Button, TextField } from '@radix-ui/themes';
 import { apiErrorMessage } from '../utils/errors';
-import FieldError, { fieldErrorProps } from '../components/forms/FieldError';
-import PageContainer from '../components/PageContainer';
+import { fieldErrorProps } from '../components/forms/FieldError';
+import SettingsPageHeader from '../components/SettingsPageHeader';
+import PageContainer, { PageStack } from '../components/PageContainer';
+import FormCard from '../components/FormCard';
+import FormSection, { FormField, fieldHintId } from '../components/FormSection';
+import FormActions from '../components/FormActions';
+import Notice from '../components/Notice';
+
+const USERS_PATH = '/settings/users';
 
 const AddUserPage: React.FC = () => {
   const navigate = useNavigate();
@@ -20,6 +26,7 @@ const AddUserPage: React.FC = () => {
   // The server's password rules, so the form refuses what the server would.
   const passwordPolicy = usePasswordPolicy();
   const schema = useMemo(() => createUserCreateSchema(passwordPolicy), [passwordPolicy]);
+  const [showPassword, setShowPassword] = useState(false);
 
   const {
     register,
@@ -35,7 +42,7 @@ const AddUserPage: React.FC = () => {
       await createUserMutation.mutateAsync(data);
       // The password is the admin's choice, so the new user replaces it at first sign-in.
       toast.success('User created. They will be asked to choose their own password when they first sign in.');
-      navigate('/settings/users');
+      navigate(USERS_PATH);
     } catch (error) {
       toast.error(apiErrorMessage(error, 'Failed to create user'));
     }
@@ -43,110 +50,98 @@ const AddUserPage: React.FC = () => {
 
   return (
     <PageContainer width="form">
-      {/* Header */}
-      <SettingsPageHeader
-        title="Add New User"
-        subtitle="Create a new user account"
-        icon={<UserPlus size={20} className="text-[var(--accent-11)]" />}
-        backPath="/settings/users"
-      />
+      <SettingsPageHeader eyebrow="Settings · Users" title="Add user" subtitle="An account with a temporary password." backPath={USERS_PATH} />
 
-      {/* Form */}
-      <Card>
-        <form onSubmit={handleSubmit(onSubmit)}>
-          <Flex direction="column" gap="6">
-            <Grid columns={{ initial: '1', md: '2' }} gap="6">
-              <Flex direction="column" gap="2">
-                <Text size="2" weight="medium" as="label" htmlFor="add-user-first-name">
-                  First Name *
-                </Text>
-                <TextField.Root
-                  id="add-user-first-name"
-                  {...fieldErrorProps('add-user-first-name', errors.first_name)}
-                  {...register('first_name')}
-                  size="3"
-                  disabled={loading}
-                />
-                <FieldError fieldId="add-user-first-name" message={errors.first_name?.message as string | undefined} />
-              </Flex>
+      <PageStack>
+        <Notice title="An invitation is usually better">
+          Invite people from{' '}
+          <TextLink asChild underline="always">
+            <Link to="/settings/organization">Organization</Link>
+          </TextLink>
+          : they choose their own password and join the organization as they accept. An account added here belongs to no
+          organization or ledger until an admin adds it.
+        </Notice>
 
-              <Flex direction="column" gap="2">
-                <Text size="2" weight="medium" as="label" htmlFor="add-user-last-name">
-                  Last Name
-                </Text>
-                <TextField.Root
-                  id="add-user-last-name"
-                  {...fieldErrorProps('add-user-last-name', errors.last_name)}
-                  {...register('last_name')}
-                  size="3"
-                  disabled={loading}
-                />
-                <FieldError fieldId="add-user-last-name" message={errors.last_name?.message as string | undefined} />
-              </Flex>
-            </Grid>
+        <FormCard onSubmit={(event) => void handleSubmit(onSubmit)(event)}>
+          <FormSection>
+            <FormField label="First name" htmlFor="add-user-first-name" required error={errors.first_name?.message}>
+              <TextField.Root
+                id="add-user-first-name"
+                size="3"
+                autoComplete="off"
+                {...register('first_name')}
+                {...fieldErrorProps('add-user-first-name', errors.first_name)}
+                disabled={loading}
+              />
+            </FormField>
 
-            <Flex direction="column" gap="2">
-              <Text size="2" weight="medium" as="label" htmlFor="add-user-email">
-                Email Address *
-              </Text>
+            {/* The create schema requires a last name too (an edit doesn't). */}
+            <FormField label="Last name" htmlFor="add-user-last-name" required error={errors.last_name?.message}>
+              <TextField.Root
+                id="add-user-last-name"
+                size="3"
+                autoComplete="off"
+                {...register('last_name')}
+                {...fieldErrorProps('add-user-last-name', errors.last_name)}
+                disabled={loading}
+              />
+            </FormField>
+
+            <FormField label="Email" htmlFor="add-user-email" required error={errors.email?.message}>
               <TextField.Root
                 id="add-user-email"
-                {...fieldErrorProps('add-user-email', errors.email)}
                 type="email"
-                {...register('email')}
                 size="3"
+                autoComplete="off"
+                {...register('email')}
+                {...fieldErrorProps('add-user-email', errors.email)}
                 disabled={loading}
               />
-              <FieldError fieldId="add-user-email" message={errors.email?.message as string | undefined} />
-            </Flex>
+            </FormField>
 
-            <Flex direction="column" gap="2">
-              <Text size="2" weight="medium" as="label" htmlFor="add-user-password">
-                Password *
-              </Text>
+            <FormField
+              label="Temporary password"
+              htmlFor="add-user-password"
+              required
+              error={errors.password?.message}
+              hint={`${describePasswordPolicy(passwordPolicy)} They’ll be asked to change it at first sign-in.`}
+            >
               <TextField.Root
                 id="add-user-password"
-                type="password"
-                {...register('password')}
-                {...fieldErrorProps('add-user-password', errors.password, !errors.password && 'add-user-password-hint')}
+                type={showPassword ? 'text' : 'password'}
                 size="3"
+                autoComplete="new-password"
+                {...register('password')}
+                {...fieldErrorProps('add-user-password', errors.password, fieldHintId('add-user-password'))}
                 minLength={passwordPolicy.minLength}
                 disabled={loading}
-              />
-              {errors.password ? (
-                <FieldError fieldId="add-user-password" message={errors.password.message as string} />
-              ) : (
-                <Text id="add-user-password-hint" size="1" color="gray">
-                  {describePasswordPolicy(passwordPolicy)} They choose their own when they first sign in.
-                </Text>
-              )}
-            </Flex>
+              >
+                <TextField.Slot side="right">
+                  <IconButton
+                    type="button"
+                    variant="ghost"
+                    color="gray"
+                    size="1"
+                    onClick={() => setShowPassword((shown) => !shown)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </IconButton>
+                </TextField.Slot>
+              </TextField.Root>
+            </FormField>
+          </FormSection>
 
-            {/* Form Actions */}
-            <Flex gap="3" justify="end" pt="6" className="border-t border-[var(--gray-6)]">
-              <Button
-                type="button"
-                onClick={() => navigate('/settings/users')}
-                variant="soft"
-                color="gray"
-                size="3"
-                disabled={loading}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                size="3"
-                disabled={loading}
-                loading={loading}
-              >
-                <Save size={16} />
-                Create User
-              </Button>
-            </Flex>
-          </Flex>
-        </form>
-      </Card>
+          <FormActions>
+            <Button type="button" size="3" variant="soft" color="gray" onClick={() => navigate(USERS_PATH)} disabled={loading}>
+              Cancel
+            </Button>
+            <Button type="submit" size="3" disabled={loading} loading={loading}>
+              Add user
+            </Button>
+          </FormActions>
+        </FormCard>
+      </PageStack>
     </PageContainer>
   );
 };

@@ -65,6 +65,12 @@ export function createTagsRoutes(): Router {
     res.json(await tags.listReportRoots());
   }));
 
+  // Every tag's summary in the range, for the tag list's figures. Before GET /:uuid, so
+  // "summaries" isn't taken for a uuid.
+  router.get('/summaries', validateQuery(tagReportQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await reports.summaries(rangeOf(parsedQuery(req, tagReportQuery))));
+  }));
+
   router.get('/:uuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     const tag = await tags.find(String(req.params.uuid));
     if (!tag) throw tagNotFound();

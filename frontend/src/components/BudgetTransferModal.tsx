@@ -3,17 +3,21 @@ import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Dialog, Button, Flex, IconButton, Text, TextField, Tooltip } from '@radix-ui/themes';
-import { ArrowRightLeft, RefreshCw } from 'lucide-react';
+import { ArrowUpDown } from 'lucide-react';
 import { BudgetPeriodItem, transferBetweenBudgetItems } from '../services/api';
 import { toast } from 'react-hot-toast';
 import RadixBudgetItemSelector, { type BudgetItemChoice } from './RadixBudgetItemSelector';
 import CurrencyInput from './CurrencyInput';
+import { ledgerMoney } from './LedgerMoneyFormat';
 import { nullableAmountInput } from './forms/optionalAmount';
 import FieldError, { fieldErrorProps, fieldErrorDescribedBy } from './forms/FieldError';
 import { logger } from '../utils/logger';
 import { errorMessage } from '../utils/errors';
 import { focusFirstError } from '../utils/focusFirstError';
 import { useFormReset } from '../hooks/useFormReset';
+import { FormField } from './FormSection';
+import FormActions from './FormActions';
+import { LABEL_INK, SMALL_TEXT, cx } from './templateStyles';
 import { formatMoney, budgetExpenseType } from '@nuggets/shared';
 
 interface BudgetTransferModalProps {
@@ -55,7 +59,7 @@ export const budgetTransferSchema = (items: BudgetPeriodItem[]) =>
       }
       const from = items.find((item) => item.id === data.fromId);
       if (from && data.amount !== null && data.amount > remainingOf(from)) {
-        ctx.addIssue({ code: 'custom', path: ['amount'], message: `Insufficient funds. Available: ${formatMoney(remainingOf(from))}` });
+        ctx.addIssue({ code: 'custom', path: ['amount'], message: `Insufficient funds. Available: ${ledgerMoney(remainingOf(from))}` });
       }
     });
 
@@ -180,136 +184,124 @@ const BudgetTransferModal: React.FC<BudgetTransferModalProps> = ({
     setValue('toId', from);
   };
 
+  // It opens on the first field still to fill (the picker the form didn't seed), not on the
+  // swap button before them, whose tooltip then covered the description.
+  const focusFirstEmptyField = (event: Event) => {
+    const first = document.getElementById(seed.fromId === null ? ids.from : seed.toId === null ? ids.to : ids.amount);
+    if (!first) return;
+    event.preventDefault();
+    first.focus();
+  };
+
   return (
     <Dialog.Root open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <Dialog.Content maxWidth="500px" maxHeight="90vh">
-        <Dialog.Title>
-          <Flex align="center" gap="2">
-            <ArrowRightLeft size={20} />
-            {isCoverOverage ? 'Cover Budget Overage' : 'Transfer Between Categories'}
-          </Flex>
-        </Dialog.Title>
+      <Dialog.Content maxWidth="500px" maxHeight="90vh" onOpenAutoFocus={focusFirstEmptyField}>
+        <Dialog.Title>{isCoverOverage ? 'Cover budget overage' : 'Move money'}</Dialog.Title>
 
-        <Dialog.Description size="2" mb="4">
+        <Dialog.Description size="2" color="gray" mb="4">
           {isCoverOverage
-            ? 'Move money from another category to cover this overspent budget.'
-            : 'Move money from one budget category to another.'}
+            ? 'Move money from another budget item to cover this overspent one.'
+            : 'Move money from one budget item to another in this period.'}
         </Dialog.Description>
 
         <form onSubmit={handleSubmit(onSubmit, onInvalid)} noValidate>
-        <Flex direction="column" gap="4">
-          {/* From Budget Item Selector */}
-          <div>
-            <Flex align="center" gap="2" mb="2">
-              <Text as="div" id={`${ids.from}-label`} size="2" weight="medium">
-                From Budget Item
-              </Text>
-              <Tooltip content="Swap From and To">
-                <IconButton type="button" size="1" variant="ghost" color="gray" onClick={handleSwap} aria-label="Swap From and To">
-                  <RefreshCw size={16} />
-                </IconButton>
-              </Tooltip>
+          <Flex direction="column" gap="4">
+            {/* From: its label carries the swap button, so it is laid out here as FormField lays out its own. */}
+            <Flex direction="column" gap="6px" minWidth="0">
+              <Flex align="center" gap="2">
+                <Text as="div" id={`${ids.from}-label`} weight="medium" className={cx(SMALL_TEXT, LABEL_INK)}>
+                  From budget item
+                </Text>
+                <Tooltip content="Swap From and To">
+                  <IconButton type="button" size="1" variant="ghost" color="gray" onClick={handleSwap} aria-label="Swap From and To">
+                    <ArrowUpDown size={14} />
+                  </IconButton>
+                </Tooltip>
+              </Flex>
+              <Controller
+                control={control}
+                name="fromId"
+                render={({ field }) => (
+                  <RadixBudgetItemSelector
+                    id={ids.from}
+                    aria-labelledby={`${ids.from}-label`}
+                    aria-describedby={fieldErrorDescribedBy(ids.from, errors.fromId, fromItem && `${ids.from}-available`)}
+                    value={field.value}
+                    onChange={field.onChange}
+                    budgetItems={expenseBudgetItems}
+                    placeholder="Select source budget item..."
+                    disabled={false} // Always allow selecting FROM category
+                  />
+                )}
+              />
+              {fromItem && (
+                <Text as="p" id={`${ids.from}-available`} size="1" color="gray">
+                  Available: {ledgerMoney(fromItemAvailable)}
+                </Text>
+              )}
+              <FieldError fieldId={ids.from} message={errors.fromId?.message} />
             </Flex>
-            <Controller
-              control={control}
-              name="fromId"
-              render={({ field }) => (
-                <RadixBudgetItemSelector
-                  id={ids.from}
-                  aria-labelledby={`${ids.from}-label`}
-                  aria-describedby={fieldErrorDescribedBy(ids.from, errors.fromId, fromItem && `${ids.from}-available`)}
-                  value={field.value}
-                  onChange={field.onChange}
-                  budgetItems={expenseBudgetItems}
-                  placeholder="Select source budget item..."
-                  disabled={false} // Always allow selecting FROM category
-                />
-              )}
-            />
-            {fromItem && (
-              <Text as="p" id={`${ids.from}-available`} size="1" color="gray" mt="1">
-                Available: {formatMoney(fromItemAvailable)}
-              </Text>
-            )}
-            <FieldError fieldId={ids.from} message={errors.fromId?.message} />
-          </div>
 
-          {/* To Budget Item Selector */}
-          <div>
-            <Text as="div" id={`${ids.to}-label`} size="2" weight="medium" mb="2">
-              To Budget Item
-            </Text>
-            <Controller
-              control={control}
-              name="toId"
-              render={({ field }) => (
-                <RadixBudgetItemSelector
-                  id={ids.to}
-                  aria-labelledby={`${ids.to}-label`}
-                  aria-describedby={fieldErrorDescribedBy(ids.to, errors.toId)}
-                  value={field.value}
-                  onChange={field.onChange}
-                  budgetItems={expenseBudgetItems}
-                  placeholder="Select destination budget item..."
-                  disabled={isCoverOverage} // Disabled in cover overage mode
-                />
-              )}
-            />
-            <FieldError fieldId={ids.to} message={errors.toId?.message} />
-          </div>
+            <FormField label="To budget item" htmlFor={ids.to} labelId={`${ids.to}-label`} error={errors.toId?.message}>
+              <Controller
+                control={control}
+                name="toId"
+                render={({ field }) => (
+                  <RadixBudgetItemSelector
+                    id={ids.to}
+                    aria-labelledby={`${ids.to}-label`}
+                    aria-describedby={fieldErrorDescribedBy(ids.to, errors.toId)}
+                    value={field.value}
+                    onChange={field.onChange}
+                    budgetItems={expenseBudgetItems}
+                    placeholder="Select destination budget item..."
+                    disabled={isCoverOverage} // Disabled in cover overage mode
+                  />
+                )}
+              />
+            </FormField>
 
-          {/* Amount Input */}
-          <div>
-            <Text as="label" htmlFor={ids.amount} size="2" weight="medium" mb="2" className="block">
-              Amount
-            </Text>
-            <Controller
-              control={control}
-              name="amount"
-              render={({ field }) => (
-                <CurrencyInput
-                  id={ids.amount}
-                  {...nullableAmountInput(field.value, field.onChange)}
-                  onBlur={field.onBlur}
-                  size="2"
-                  {...fieldErrorProps(ids.amount, errors.amount, !errors.amount && overdrawn && `${ids.amount}-over`)}
-                />
-              )}
-            />
-            {errors.amount ? (
-              <FieldError fieldId={ids.amount} message={errors.amount.message} />
-            ) : (
-              overdrawn && (
-                <Text as="p" id={`${ids.amount}-over`} size="1" color="red" mt="1">
+            <FormField label="Amount" htmlFor={ids.amount} error={errors.amount?.message}>
+              <Controller
+                control={control}
+                name="amount"
+                render={({ field }) => (
+                  <CurrencyInput
+                    id={ids.amount}
+                    {...nullableAmountInput(field.value, field.onChange)}
+                    onBlur={field.onBlur}
+                    size="3"
+                    {...fieldErrorProps(ids.amount, errors.amount, !errors.amount && overdrawn && `${ids.amount}-over`)}
+                  />
+                )}
+              />
+              {!errors.amount && overdrawn && (
+                <Text as="p" id={`${ids.amount}-over`} size="1" color="red">
                   Amount exceeds available balance
                 </Text>
-              )
-            )}
-          </div>
+              )}
+            </FormField>
 
-          {/* Description (Optional) */}
-          <div>
-            <Text as="label" htmlFor={ids.description} size="2" weight="medium" mb="2" className="block">
-              Description (Optional)
-            </Text>
-            <TextField.Root
-              id={ids.description}
-              {...register('description')}
-              placeholder="e.g., Adjusted for unexpected expense"
-            />
-          </div>
-        </Flex>
+            <FormField label="Description (optional)" htmlFor={ids.description}>
+              <TextField.Root
+                id={ids.description}
+                size="3"
+                {...register('description')}
+                placeholder="e.g., Adjusted for unexpected expense"
+              />
+            </FormField>
 
-        <Flex gap="3" mt="4" justify="end">
-          <Dialog.Close>
-            <Button type="button" variant="soft" color="gray" onClick={handleCancel}>
-              Cancel
-            </Button>
-          </Dialog.Close>
-          <Button type="submit" disabled={isSubmitting}>
-            {isSubmitting ? 'Moving Money...' : 'Move Money'}
-          </Button>
-        </Flex>
+            <FormActions>
+              <Dialog.Close>
+                <Button size="3" type="button" variant="soft" color="gray" onClick={handleCancel}>
+                  Cancel
+                </Button>
+              </Dialog.Close>
+              <Button size="3" type="submit" disabled={isSubmitting}>
+                {isSubmitting ? 'Moving money…' : 'Move money'}
+              </Button>
+            </FormActions>
+          </Flex>
         </form>
       </Dialog.Content>
     </Dialog.Root>

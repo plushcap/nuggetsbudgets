@@ -1,10 +1,12 @@
 import React from 'react';
 import { toast } from 'react-hot-toast';
-import { Button, Callout, Dialog, Flex, RadioCards, Text } from '@radix-ui/themes';
+import { Button, Dialog, Flex, RadioCards, Text } from '@radix-ui/themes';
 import { useBudgetItemUsageQuery, useUpdateBudgetItemMutation } from '../../hooks/queries';
 import { formatCurrency } from '../../utils/currency';
 import { useSeededState } from '../../hooks/useSeededState';
 import { RolloverLockedNote } from '../budget/RolloverLockedNote';
+import FormActions from '../FormActions';
+import Notice from '../Notice';
 
 type Kind = 'Monthly' | 'Envelope';
 
@@ -50,21 +52,21 @@ const ConvertToExpenseDialog: React.FC<ConvertToExpenseDialogProps> = ({ open, o
     <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
       <Dialog.Content maxWidth="480px">
         <Dialog.Title>Convert to an expense</Dialog.Title>
-        <Dialog.Description size="2" mb="4">
+        <Dialog.Description size="2" color="gray" mb="4">
           {item.name} keeps its transactions and budget history, and leaves the Bills page and the forecast. Its unpaid due dates ahead are dropped. Unsaved changes on this page aren’t kept.
         </Dialog.Description>
-        <Flex direction="column" gap="3">
+        <Flex direction="column" gap="4">
           <RadioCards.Root value={kind} onValueChange={(value) => setKind(value as Kind)} columns="1" aria-label="Kind of expense">
             <RadioCards.Item value="Monthly">
-              <Flex direction="column">
+              <Flex direction="column" flexGrow="1">
                 <Text weight="medium">Monthly</Text>
-                <Text size="2" color="gray">Budgeted and spent within each month.</Text>
+                <Text color="gray" className="note-text">Budgeted and spent within each month.</Text>
               </Flex>
             </RadioCards.Item>
             <RadioCards.Item value="Envelope">
-              <Flex direction="column">
+              <Flex direction="column" flexGrow="1">
                 <Text weight="medium">Envelope</Text>
-                <Text size="2" color="gray">
+                <Text color="gray" className="note-text">
                   Saves up across months{item.rollover ? '; it keeps its balance' : '; it starts with what’s left this month'}.
                 </Text>
               </Flex>
@@ -72,16 +74,14 @@ const ConvertToExpenseDialog: React.FC<ConvertToExpenseDialogProps> = ({ open, o
           </RadioCards.Root>
           {rolloverLocked && <RolloverLockedNote name={item.name} />}
           {holdsMoney && !rolloverLocked && (
-            <Callout.Root highContrast color="amber">
-              <Callout.Text>
-                It holds {formatCurrency(balance)}. Transfer that to another budget item from the Budget page first, or keep it an envelope.
-              </Callout.Text>
-            </Callout.Root>
+            <Notice tone="warn">
+              It holds {formatCurrency(balance)}. Transfer that to another budget item from the Budget page first, or keep it an envelope.
+            </Notice>
           )}
-          <Flex justify="end" gap="2" mt="2">
-            <Dialog.Close><Button type="button" variant="soft" color="gray">Cancel</Button></Dialog.Close>
-            <Button onClick={convert} loading={update.isPending} disabled={blocked || usage.isLoading}>Convert</Button>
-          </Flex>
+          <FormActions>
+            <Dialog.Close><Button size="3" type="button" variant="soft" color="gray">Cancel</Button></Dialog.Close>
+            <Button size="3" onClick={convert} loading={update.isPending} disabled={blocked || usage.isLoading}>Convert</Button>
+          </FormActions>
         </Flex>
       </Dialog.Content>
     </Dialog.Root>

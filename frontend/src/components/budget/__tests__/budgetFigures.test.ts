@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { BUDGET_STATUS_LABELS, budgetStatus, envelopeTarget, goalFigures, progressPercentage, styledAmount } from '../budgetFigures';
+import { BUDGET_STATUS_LABELS, budgetBar, budgetStatus, envelopeTarget, goalFigures, plainAmount, progressPercentage, statusWord, styledAmount } from '../budgetFigures';
 import { budgetPeriod, budgetPeriodItem } from '../../../test/fixtures';
 import type { BudgetPeriodItem } from '../../../services/api';
 
@@ -72,6 +72,26 @@ describe('budgetStatus', () => {
     expect([BUDGET_STATUS_LABELS.expected, BUDGET_STATUS_LABELS['partly-received'], BUDGET_STATUS_LABELS.received, BUDGET_STATUS_LABELS['above-plan'], BUDGET_STATUS_LABELS.funded])
       .toEqual(['Expected', 'Partly received', 'Received', 'Above plan', 'Funded']);
   });
+
+  // A status is a dot and a word: the word says it, the colour repeats it.
+  it('gives each status its word and its tone', () => {
+    expect(statusWord('over-budget')).toEqual({ label: 'Over', tone: 'red' });
+    expect(statusWord('critical')).toEqual({ label: 'Critical', tone: 'red' });
+    expect(statusWord('warning')).toEqual({ label: 'Warning', tone: 'amber' });
+    expect(statusWord('near-limit')).toEqual({ label: 'Near limit', tone: 'amber' });
+    expect(statusWord('on-track')).toEqual({ label: 'On track', tone: 'green' });
+    expect(statusWord('expected')).toEqual({ label: 'Expected', tone: 'gray' });
+    expect(statusWord('partly-received')).toEqual({ label: 'Partly received', tone: 'amber' });
+    expect(statusWord('funded')).toEqual({ label: 'Funded', tone: 'green' });
+  });
+
+  it('calls a fixed expense spent to the cent Paid, and any other one Spent', () => {
+    expect(statusWord('spent', { subtype: 'Fixed' })).toEqual({ label: 'Paid', tone: 'green' });
+    expect(statusWord('spent', { subtype: 'Flexible' })).toEqual({ label: 'Spent', tone: 'gray' });
+    expect(statusWord('spent')).toEqual({ label: 'Spent', tone: 'gray' });
+    // Only when it is spent: a fixed expense with money left keeps its own word.
+    expect(statusWord('on-track', { subtype: 'Fixed' })).toEqual({ label: 'On track', tone: 'green' });
+  });
 });
 
 describe('progressPercentage', () => {
@@ -89,13 +109,63 @@ describe('progressPercentage', () => {
 });
 
 describe('styledAmount', () => {
-  it('colours an amount by its cents: a sub-cent negative is a gray $0.00, not a red one', () => {
-    expect(styledAmount(-0.004)).toEqual({ text: '$0.00', className: 'text-[var(--gray-11)]' });
+  it('colours an amount by its cents: a sub-cent negative is a plain $0.00, not a red one', () => {
+    expect(styledAmount(-0.004)).toEqual({ text: '$0.00', className: '' });
     expect(styledAmount('-0.01')).toEqual({ text: '($0.01)', className: 'text-[var(--red-11)]' });
-    expect(styledAmount(12.5)).toEqual({ text: '$12.50', className: 'text-[var(--gray-12)]' });
-    expect(styledAmount(12.5, 'remaining')).toEqual({ text: '$12.50', className: 'text-[var(--green-12)]' });
+    expect(styledAmount(12.5)).toEqual({ text: '$12.50', className: '' });
     // 0.1 + 0.2 - 0.3 is 5.6e-17 as floats.
-    expect(styledAmount(0.1 + 0.2 - 0.3, 'remaining').className).toBe('text-[var(--gray-11)]');
+    expect(styledAmount(0.1 + 0.2 - 0.3).className).toBe('');
+  });
+
+  it("writes an Actual or a total in accounting style, by its cents, with no colour of its own", () => {
+    expect(plainAmount('-410.05')).toBe('($410.05)');
+    expect(plainAmount(-0.004)).toBe('$0.00');
+    expect(plainAmount('5000.00')).toBe('$5,000.00');
+  });
+});
+
+describe('budgetBar', () => {
+  const expense = (overrides: Partial<Parameters<typeof budgetPeriodItem>[1]>) =>
+    item({ expense_type: 'Expense', type: 'Monthly', subtype: 'Flexible', ...overrides });
+  const bar = (row: BudgetPeriodItem, budget: number, kind: 'expense' | 'income' = 'expense') =>
+    budgetBar(row, budget, budgetStatus(row.calculated_actual, budget, row.calculated_remaining, kind));
+
+  it("fills a monthly expense's bar with what it has used of its budget, in its status's colour", () => {
+    expect(bar(expense({ calculated_actual: '-120.00', calculated_remaining: '280.00' }), 400)).toEqual({ percent: 30, tone: 'ink', over: false });
+    expect(bar(expense({ calculated_actual: '-50.00', calculated_remaining: '50.00' }), 100)).toEqual({ percent: 50, tone: 'amber', over: false });
+    expect(bar(expense({ calculated_actual: '-96.00', calculated_remaining: '4.00' }), 100)).toEqual({ percent: 96, tone: 'red', over: false });
+    // Over budget: full and red, whatever the tone.
+    expect(bar(expense({ calculated_actual: '-120.00', calculated_remaining: '-20.00' }), 100)).toMatchObject({ percent: 100, over: true });
+    // Nothing budgeted, nothing used.
+    expect(bar(expense({ calculated_actual: '0.00', calculated_remaining: '0.00' }), 0)).toEqual({ percent: 0, tone: 'ink', over: false });
+  });
+
+  it('turns a paid bill green, and leaves a flexible item spent to the cent in ink', () => {
+    const spent = { calculated_actual: '-100.00', calculated_remaining: '0.00' };
+    expect(bar(expense({ ...spent, subtype: 'Fixed' }), 100)).toEqual({ percent: 100, tone: 'green', over: false });
+    expect(bar(expense(spent), 100)).toEqual({ percent: 100, tone: 'ink', over: false });
+  });
+
+  it("fills an income item's bar with what has come in, green once it is all in", () => {
+    const income = (actual: string) => item({ expense_type: 'Income', type: 'Monthly', subtype: 'Paycheck', calculated_actual: actual, calculated_remaining: '0.00' });
+    expect(bar(income('0.00'), 100, 'income')).toEqual({ percent: 0, tone: 'ink', over: false });
+    expect(bar(income('40.00'), 100, 'income')).toEqual({ percent: 40, tone: 'ink', over: false });
+    expect(bar(income('100.00'), 100, 'income')).toEqual({ percent: 100, tone: 'green', over: false });
+    // More than planned is full, never "over".
+    expect(bar(income('120.00'), 100, 'income')).toEqual({ percent: 100, tone: 'green', over: false });
+    // Nothing planned and money received.
+    expect(bar(income('25.00'), 0, 'income')).toEqual({ percent: 100, tone: 'green', over: false });
+  });
+
+  it("fills a goal's bar in gold with what it set aside this period, and an envelope's with what it holds", () => {
+    const goal = item({ expense_type: 'Savings', type: 'Goal', subtype: 'Goal', calculated_actual: '-100.00', calculated_remaining: '300.00' });
+    expect(budgetBar(goal, 400, 'on-track')).toEqual({ percent: 25, tone: 'gold', over: false });
+    // Saved past its budget is full, not over.
+    expect(budgetBar({ ...goal, calculated_actual: -500, calculated_remaining: -100 }, 400, 'funded'))
+      .toEqual({ percent: 100, tone: 'gold', over: false });
+    const envelope = expense({ type: 'Envelope', calculated_actual: '0.00', calculated_remaining: '40.00', rollover_target_amount: '100.00' });
+    expect(bar(envelope, 10)).toEqual({ percent: 40, tone: 'gold', over: false });
+    expect(bar(expense({ type: 'Envelope', calculated_actual: '-30.00', calculated_remaining: '-5.00' }), 25)).toMatchObject({ tone: 'gold', over: true });
   });
 });
 

@@ -1,8 +1,16 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { readStored, writeStored } from '../utils/storage';
 
-// Appearance (light/dark) plus the Radix Theme knobs the runtime picker drives.
+// Appearance (light/dark), the brand, and the Radix Theme knobs the runtime picker drives.
 export type Appearance = 'light' | 'dark';
+/** What the appearance follows: one the person chose, or the system's. */
+export type AppearanceChoice = Appearance | 'system';
+/**
+ * The theme: `nuggets`, the brand's navy and gold on paper (index.css redraws Radix's gold and
+ * slate scales under `.nuggets-brand`), or `radix`, Radix's own scales with the accent and gray
+ * the person picks.
+ */
+export type ThemeBrand = 'nuggets' | 'radix';
 export type AccentColor =
   | 'tomato' | 'red' | 'ruby' | 'crimson' | 'pink' | 'plum' | 'purple' | 'violet'
   | 'iris' | 'indigo' | 'blue' | 'cyan' | 'teal' | 'jade' | 'green' | 'grass'
@@ -14,16 +22,20 @@ export type PanelBackground = 'solid' | 'translucent';
 export type Scaling = '90%' | '95%' | '100%' | '105%' | '110%';
 
 export interface ThemePrefs {
+  brand: ThemeBrand;
   appearance: Appearance;
+  /** The Radix theme's accent; the Nuggets brand's is gold. */
   accentColor: AccentColor;
+  /** The Radix theme's gray; the Nuggets brand's is its own slate. */
   grayColor: GrayColor;
   radius: ThemeRadius;
   panelBackground: PanelBackground;
   scaling: Scaling;
 }
 
-// Defaults preserve today's look (Trust Blue / slate / medium / translucent).
+// The default is the Nuggets brand. The accent, gray and panel settings are the Radix theme's.
 export const DEFAULT_THEME_PREFS: ThemePrefs = {
+  brand: 'nuggets',
   appearance: 'light',
   accentColor: 'blue',
   grayColor: 'slate',
@@ -31,6 +43,9 @@ export const DEFAULT_THEME_PREFS: ThemePrefs = {
   panelBackground: 'translucent',
   scaling: '100%',
 };
+
+/** The class the brand's rules in index.css are keyed on: on <html>, and on the brand's <Theme>. */
+export const BRAND_CLASS = 'nuggets-brand';
 
 const PREFS_KEY = 'nuggets-theme-prefs';
 const LEGACY_APPEARANCE_KEY = 'nuggets-theme';
@@ -40,8 +55,13 @@ interface ThemeContextType {
   theme: Appearance;
   toggleTheme: () => void;
   setTheme: (theme: Appearance) => void;
+  /** The appearance the person chose, or `system` while it follows the system's. */
+  appearanceChoice: AppearanceChoice;
+  /** Choose an appearance, or `system` to follow the system's again. */
+  setAppearanceChoice: (choice: AppearanceChoice) => void;
   /** Full theme preferences driving the Radix <Theme>. */
   prefs: ThemePrefs;
+  setBrand: (b: ThemeBrand) => void;
   setAccentColor: (c: AccentColor) => void;
   setGrayColor: (c: GrayColor) => void;
   setRadius: (r: ThemeRadius) => void;
@@ -62,7 +82,12 @@ function systemAppearance(): Appearance {
 function loadStoredPrefs(): Partial<ThemePrefs> {
   try {
     const raw = readStored('local', PREFS_KEY);
-    if (raw) return JSON.parse(raw) as Partial<ThemePrefs>;
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<ThemePrefs>;
+      // Anything but the two brands (a value from a later version) is the default.
+      if (parsed.brand !== undefined && parsed.brand !== 'nuggets' && parsed.brand !== 'radix') delete parsed.brand;
+      return parsed;
+    }
   } catch {
     // ignore malformed JSON and fall through to the legacy key
   }
@@ -84,6 +109,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     root.classList.remove('light', 'dark');
     root.classList.add(prefs.appearance);
   }, [prefs.appearance]);
+
+  // And the brand's: Radix portals a dialog or a menu to <body>, outside the root <Theme>, so
+  // the class the brand's CSS is keyed on has to be above both.
+  useEffect(() => {
+    window.document.documentElement.classList.toggle(BRAND_CLASS, prefs.brand === 'nuggets');
+  }, [prefs.brand]);
 
   // Persist only what the user set. Once the prefs are stored, the legacy appearance key
   // (folded into them by loadStoredPrefs) is never read again, so it goes.
@@ -113,7 +144,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     theme: prefs.appearance,
     toggleTheme: () => update('appearance', prefs.appearance === 'light' ? 'dark' : 'light'),
     setTheme: (t) => update('appearance', t),
+    appearanceChoice: stored.appearance ?? 'system',
+    setAppearanceChoice: (choice) =>
+      setStored((prev) => {
+        if (choice !== 'system') return { ...prev, appearance: choice };
+        const rest = { ...prev };
+        delete rest.appearance;
+        return rest;
+      }),
     prefs,
+    setBrand: (b) => update('brand', b),
     setAccentColor: (c) => update('accentColor', c),
     setGrayColor: (c) => update('grayColor', c),
     setRadius: (r) => update('radius', r),
@@ -131,4 +171,12 @@ export function useTheme() {
     throw new Error('useTheme must be used within a ThemeProvider');
   }
   return context;
+}
+
+/**
+ * The brand in use, for a component that only needs that (NavySurface): the default brand where
+ * there is no ThemeProvider (a component rendered alone in a test), rather than a throw.
+ */
+export function useThemeBrand(): ThemeBrand {
+  return useContext(ThemeContext)?.prefs.brand ?? DEFAULT_THEME_PREFS.brand;
 }

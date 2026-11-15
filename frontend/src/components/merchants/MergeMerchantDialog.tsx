@@ -1,119 +1,120 @@
 import React from 'react';
-import { Button, Dialog, Flex, Text } from '@radix-ui/themes';
-import { Check, Merge, X } from 'lucide-react';
+import { Button, Dialog, Flex, Grid, Table, Text } from '@radix-ui/themes';
 import type { Merchant } from '../../services/api';
-import MerchantChoiceSelect from './MerchantChoiceSelect';
+import FormActions from '../FormActions';
+import MerchantPickerField from './MerchantPickerField';
+import { counted } from './merchantListView';
 
 interface MergeMerchantDialogProps {
-  sourceMerchant: Merchant;
-  /** The merchants it may be merged into (the others on the page). */
-  merchants: Merchant[];
+  /** The merchant merged away (deleted), or null while the dialog still asks for it. */
+  sourceMerchant: Merchant | null;
+  onSourceChange: (merchant: Merchant | null) => void;
+  /** The ledger's merchants, with their counts: both sides are chosen from them. */
+  merchants: readonly Merchant[];
+  /** The uuid of the merchant that is kept. */
   targetMerchant: string | null;
   onTargetChange: (uuid: string | null) => void;
   onConfirm: () => void;
   onCancel: () => void;
 }
 
-/** One side of the merge picture: a marked tile, the merchant's name, and what happens to it. */
-const MergeSide: React.FC<{ tile: string; icon: React.ReactNode; name: string; fate: React.ReactNode }> = ({
-  tile,
-  icon,
-  name,
-  fate,
-}) => (
-  <Flex align="center" gap="2">
-    <Flex align="center" justify="center" width="32px" height="32px" className={`${tile} rounded-[var(--radius-2)]`}>
-      {icon}
-    </Flex>
-    <Flex direction="column" flexGrow="1">
-      <Text size="2" weight="bold" color="gray" highContrast>
-        {name}
-      </Text>
-      {fate}
-    </Flex>
-  </Flex>
-);
+/** A merchant's transactions and rules, as the before and after columns read them. */
+const counts = (transactions: number, rules: number, rulesAtMost = false): string =>
+  `${counted(transactions, 'transaction')} · ${rulesAtMost ? 'up to ' : ''}${counted(rules, 'rule')}`;
 
-/** Asks before merging a merchant into another, which keeps its transactions, items and rules. */
+/**
+ * Asks before merging one merchant into another: which is merged away, which is kept, and
+ * what each has now and after. The kept merchant takes the other's transactions, budget items
+ * and matching rules (a rule it already has isn't doubled, so its rules are "up to" the sum).
+ */
 const MergeMerchantDialog: React.FC<MergeMerchantDialogProps> = ({
   sourceMerchant,
+  onSourceChange,
   merchants,
   targetMerchant,
   onTargetChange,
   onConfirm,
   onCancel,
 }) => {
-  const targetName = (targetMerchant && merchants.find((m) => m.uuid === targetMerchant)?.name) || 'Select below...';
+  const target = merchants.find((merchant) => merchant.uuid === targetMerchant) ?? null;
+  // The list's copy of the source has its counts; the one the dialog opened with may be older.
+  const source = (sourceMerchant && merchants.find((merchant) => merchant.uuid === sourceMerchant.uuid)) ?? sourceMerchant;
+  const sourceRules = source?.rule_count ?? 0;
+  const targetRules = target?.rule_count ?? 0;
   return (
     <Dialog.Root open={true} onOpenChange={(open) => !open && onCancel()}>
-      <Dialog.Content maxWidth="500px">
-        <Dialog.Title>
-          <Flex align="center" gap="2">
-            <Merge size={20} className="text-[var(--orange-12)]" />
-            Merge Merchants
-          </Flex>
-        </Dialog.Title>
-
-        <Dialog.Description size="2" mb="4" color="gray">
-          <Flex direction="column" gap="3">
-            <Text>You are about to merge two merchants:</Text>
-
-            {/* What goes where */}
-            <Flex
-              direction="column"
-              gap="2"
-              p="3"
-              className="bg-[var(--gray-3)] border border-[var(--gray-4)] rounded-[var(--radius-3)]"
-            >
-              <MergeSide
-                tile="bg-[var(--red-3)] border-2 border-[var(--red-7)]"
-                icon={<X size={16} className="text-[var(--red-11)]" />}
-                name={sourceMerchant.name}
-                fate={<Text size="1" color="red">Will be deleted (source)</Text>}
-              />
-              <Flex justify="center">
-                <Text size="1" weight="bold" color="gray">
-                  ↓ Merge into ↓
-                </Text>
-              </Flex>
-              <MergeSide
-                tile="bg-[var(--green-3)] border-2 border-[var(--green-7)]"
-                icon={<Check size={16} className="text-[var(--green-12)]" />}
-                name={targetName}
-                fate={<Text size="1" color="green" highContrast>Will remain (target)</Text>}
-              />
-            </Flex>
-
-            <Text size="2" color="gray">
-              All transactions, budget items, and matching rules from <strong>{sourceMerchant.name}</strong> will be transferred to the target merchant, and <strong>{sourceMerchant.name}</strong> will be permanently deleted.
-            </Text>
-          </Flex>
+      <Dialog.Content maxWidth="520px">
+        <Dialog.Title>Merge merchants</Dialog.Title>
+        <Dialog.Description size="2" color="gray">
+          Everything recorded under the first merchant moves to the second, and the first is deleted. This can’t be undone.
         </Dialog.Description>
 
-        <Flex direction="column" gap="4">
-          <Flex direction="column" gap="2">
-            <MerchantChoiceSelect
-              id="merge-target-merchant"
-              label="Select target merchant (will keep):"
-              value={targetMerchant}
-              onChange={onTargetChange}
-              merchants={merchants}
-              placeholder="Choose which merchant to keep..."
-              noneLabel="-- Select target merchant --"
+        <Flex direction="column" gap="4" mt="4">
+          <Grid columns="1" gapY="3">
+            <MerchantPickerField
+              label="Merge"
+              value={sourceMerchant?.uuid ?? null}
+              onChange={onSourceChange}
+              merchants={merchants.filter((merchant) => merchant.uuid !== targetMerchant)}
+              placeholder="Choose the duplicate"
             />
-          </Flex>
+            <MerchantPickerField
+              label="Into (kept)"
+              value={targetMerchant}
+              onChange={(picked) => onTargetChange(picked?.uuid ?? null)}
+              merchants={merchants.filter((merchant) => merchant.uuid !== sourceMerchant?.uuid)}
+              placeholder="Choose the merchant to keep"
+            />
+          </Grid>
 
-          <Flex gap="3" justify="end">
+          {source && target ? (
+            <Table.Root variant="surface" size="1">
+              <Table.Header>
+                <Table.Row>
+                  <Table.ColumnHeaderCell>Merchant</Table.ColumnHeaderCell>
+                  <Table.ColumnHeaderCell>Now</Table.ColumnHeaderCell>
+                  <Table.ColumnHeaderCell>After the merge</Table.ColumnHeaderCell>
+                </Table.Row>
+              </Table.Header>
+              <Table.Body>
+                <Table.Row>
+                  <Table.RowHeaderCell>{source.name}</Table.RowHeaderCell>
+                  <Table.Cell>{counts(source.transaction_count ?? 0, sourceRules)}</Table.Cell>
+                  <Table.Cell>
+                    <Text color="red">Deleted</Text>
+                  </Table.Cell>
+                </Table.Row>
+                <Table.Row>
+                  <Table.RowHeaderCell>{target.name}</Table.RowHeaderCell>
+                  <Table.Cell>{counts(target.transaction_count ?? 0, targetRules)}</Table.Cell>
+                  <Table.Cell>
+                    <Text weight="medium">
+                      {counts(
+                        (source.transaction_count ?? 0) + (target.transaction_count ?? 0),
+                        sourceRules + targetRules,
+                        sourceRules > 0 && targetRules > 0,
+                      )}
+                    </Text>
+                  </Table.Cell>
+                </Table.Row>
+              </Table.Body>
+            </Table.Root>
+          ) : (
+            <Text as="p" size="2" color="gray">
+              Choose both merchants to see what each has now and after the merge.
+            </Text>
+          )}
+
+          <FormActions>
             <Dialog.Close>
               <Button variant="soft" color="gray" size="3">
                 Cancel
               </Button>
             </Dialog.Close>
-            <Button onClick={onConfirm} disabled={!targetMerchant} color="orange" size="3">
-              <Merge size={16} />
-              Merge Merchants
+            <Button onClick={onConfirm} disabled={!sourceMerchant || !targetMerchant} size="3">
+              Merge merchants
             </Button>
-          </Flex>
+          </FormActions>
         </Flex>
       </Dialog.Content>
     </Dialog.Root>

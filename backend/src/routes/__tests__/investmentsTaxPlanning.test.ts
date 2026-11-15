@@ -143,4 +143,41 @@ describe('Investments tax-planning API', () => {
     // Each lot has lost $100; the one dated in 20 days isn't one to harvest today.
     expect(res.body.candidates.map((c: { lot_uuid: string }) => c.lot_uuid).sort()).toEqual([held, boughtToday].sort());
   });
+
+  it("says which candidates' losses would be wash sales today, by the rule a sale is checked with", async () => {
+    const account = async (name: string) =>
+      (await pool.query(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ($1,'investment','investments','Asset') RETURNING uuid`, [`${name} ${Date.now()}`])).rows[0].uuid as string;
+    const [acct, other] = [await account('TP Wash'), await account('TP Wash other')];
+    const security = async (prefix: string) =>
+      (await request(app).post('/api/investments/securities').send({ ticker: `${prefix}${Date.now() % 100000}`, name: `${prefix} Co`, security_type: 'stock' }).expect(201)).body.uuid as string;
+    const [washed, clear, soldOut] = [await security('TW'), await security('TC'), await security('TS')];
+    const days = (await pool.query(`SELECT (app_today() - 12)::text AS recent, (app_today() + 18)::text AS until, (app_today() - 31)::text AS outside, (app_today() - 5)::text AS sold`)).rows[0];
+    const buy = async (into: string, sec: string, day: string) =>
+      (await request(app).post('/api/investments/events/buy').send({ account_uuid: into, security_uuid: sec, event_date: day, shares: 10, price_per_share: 40 }).expect(201)).body.lot_uuid as string;
+    // Washed: an old lot, and more bought 12 days ago in another account (the rule is the taxpayer's).
+    const oldLot = await buy(acct, washed, '2024-03-01');
+    const recentLot = await buy(other, washed, days.recent);
+    // Clear: the other lot was bought 31 days ago, outside the window.
+    const clearLot = await buy(acct, clear, '2024-03-01');
+    await buy(acct, clear, days.outside);
+    // Sold out: the lot bought 12 days ago was sold again (at its cost), so it holds nothing to replace with.
+    const keptLot = await buy(acct, soldOut, '2024-03-01');
+    const gone = await buy(other, soldOut, days.recent);
+    await request(app).post('/api/investments/events/sell')
+      .send({ account_uuid: other, security_uuid: soldOut, event_date: days.sold, shares: 10, price_per_share: 40, method: 'specific_id', specific_lots: [{ lot_uuid: gone, shares: 10 }] })
+      .expect(201);
+    for (const sec of [washed, clear, soldOut]) {
+      await request(app).post('/api/investments/prices').send({ security_uuid: sec, price_date: '2024-06-03', close: 30 }).expect(201);
+    }
+
+    const res = await request(app).get(`/api/investments/reports/tax-loss-harvest?account=${acct}`).expect(200);
+    const of = (lot: string) => res.body.candidates.find((c: { lot_uuid: string }) => c.lot_uuid === lot);
+    // Each candidate carries its security's uuid and the day it was bought: the page asks for nothing more.
+    expect(of(oldLot)).toMatchObject({ security_uuid: washed, acquisition_date: '2024-03-01', wash_sale: { bought: days.recent, until: days.until } });
+    expect(of(clearLot)).toMatchObject({ security_uuid: clear, wash_sale: null });
+    expect(of(keptLot)).toMatchObject({ security_uuid: soldOut, wash_sale: null });
+    // The recent lot itself is a candidate in its own account: the old lot is no replacement for it.
+    const inOther = await request(app).get(`/api/investments/reports/tax-loss-harvest?account=${other}`).expect(200);
+    expect(inOther.body.candidates).toEqual([expect.objectContaining({ lot_uuid: recentLot, acquisition_date: days.recent, wash_sale: null })]);
+  });
 });

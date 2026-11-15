@@ -1,22 +1,34 @@
 import React from 'react';
-import { DropdownMenu, Button, Text, Box } from '@radix-ui/themes';
-import { Wallet, ChevronDown } from 'lucide-react';
+import { DropdownMenu, Text } from '@radix-ui/themes';
+import { ChevronDown } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import type { TenantSummary } from '@nuggets/shared';
 
 /**
- * Active-ledger switcher for the app header. Groups the caller's ledgers by
- * organization, each group a set of radio items, so a screen reader hears which
- * ledger is the active one ("checked"). The button's name says it too, as the
- * ledger's name is hidden on a narrow screen. Hidden entirely when there's
- * nothing to switch to (the common single-ledger install).
+ * The active ledger, labelled "Ledger", at the top of the sidebar (and of the phone's "More"
+ * sheet). With several ledgers it is a button that opens them, grouped by organization, each
+ * group a set of radio items, so a screen reader hears which one is active ("checked"); the
+ * button's name says it too. With one ledger there is nothing to switch to, and it only names
+ * the ledger (`hideSingle` leaves it out: the phone's top bar already does).
  */
-const TenantSwitcher: React.FC = () => {
+const TenantSwitcher: React.FC<{ hideSingle?: boolean }> = ({ hideSingle = false }) => {
   const { tenants, activeTenant, switchTenant } = useAuth();
 
-  if (tenants.length <= 1) return null;
+  const label = <span className="shell-ledger-label">Ledger</span>;
 
-  // Preserve backend ordering (org name, then budget name) while grouping.
+  if (tenants.length <= 1) {
+    if (hideSingle || !activeTenant) return null;
+    return (
+      <div className="shell-ledger">
+        <span className="shell-ledger-text">
+          {label}
+          <span className="shell-ledger-name">{activeTenant.name}</span>
+        </span>
+      </div>
+    );
+  }
+
+  // Preserve backend ordering (org name, then ledger name) while grouping.
   const groups: { uuid: string; name: string; items: TenantSummary[] }[] = [];
   for (const t of tenants) {
     let group = groups.find((g) => g.uuid === t.organizationUuid);
@@ -30,20 +42,19 @@ const TenantSwitcher: React.FC = () => {
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
-        <Button
-          variant="soft"
-          color="gray"
-          highContrast
+        <button
+          type="button"
+          className="shell-ledger"
           aria-label={activeTenant ? `Switch ledger (current: ${activeTenant.name})` : 'Switch ledger'}
         >
-          <Wallet size={16} aria-hidden="true" />
-          <Box display={{ initial: 'none', sm: 'block' }} maxWidth="160px">
-            <Text truncate>{activeTenant?.name ?? 'Select ledger'}</Text>
-          </Box>
-          <ChevronDown size={16} aria-hidden="true" />
-        </Button>
+          <span className="shell-ledger-text">
+            {label}
+            <span className="shell-ledger-name">{activeTenant?.name ?? 'Select ledger'}</span>
+          </span>
+          <ChevronDown size={14} aria-hidden="true" className="shell-ledger-chevron" />
+        </button>
       </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end">
+      <DropdownMenu.Content align="start" className="shell-ledger-menu">
         {groups.map((group, idx) => (
           <React.Fragment key={group.uuid}>
             {idx > 0 && <DropdownMenu.Separator />}

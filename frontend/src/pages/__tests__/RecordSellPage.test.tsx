@@ -101,7 +101,7 @@ describe('RecordSellPage', () => {
     renderPage();
 
     await fill(user, '0.3');
-    await choose(user, /Cost basis method/, 'Specific lots');
+    await choose(user, /^Lots/, 'Specific lots');
     await user.type(await lotField('2025-01-02'), '0.1');
     await user.type(await lotField('2025-02-03'), '0.2');
     await user.click(screen.getByRole('button', { name: 'Record sell' }));
@@ -129,7 +129,7 @@ describe('RecordSellPage', () => {
     renderPage();
 
     await fill(user, '1');
-    await choose(user, /Cost basis method/, 'Specific lots');
+    await choose(user, /^Lots/, 'Specific lots');
     const row = (await lotField('2025-01-02')).closest('tr');
     expect(screen.getByRole('columnheader', { name: 'Total basis' })).toBeInTheDocument();
     expect(row).toHaveTextContent('$33.33');
@@ -158,7 +158,7 @@ describe('RecordSellPage', () => {
     renderPage();
 
     await fill(user, '0.1');
-    await choose(user, /Cost basis method/, 'Specific lots');
+    await choose(user, /^Lots/, 'Specific lots');
     const first = await lotField('2025-01-02');
     fireEvent.change(first, { target: { value: '1e-1' } });
     await user.click(screen.getByRole('button', { name: 'Record sell' }));
@@ -175,7 +175,7 @@ describe('RecordSellPage', () => {
     renderPage();
 
     await fill(user, '0.3');
-    await choose(user, /Cost basis method/, 'Specific lots');
+    await choose(user, /^Lots/, 'Specific lots');
     await user.type(await lotField('2025-01-02'), '0.1');
     await user.click(screen.getByRole('button', { name: 'Record sell' }));
 

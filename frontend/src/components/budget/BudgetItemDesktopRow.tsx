@@ -1,120 +1,105 @@
 import React from 'react';
-import { Badge, Box, Card, Flex, IconButton, Text } from '@radix-ui/themes';
-import { ArrowRightLeft, Activity } from 'lucide-react';
+import { Link as RouterLink } from 'react-router-dom';
+import { Flex, Grid, IconButton, Link, Text } from '@radix-ui/themes';
+import { Activity, ArrowRightLeft } from 'lucide-react';
 import type { BudgetPeriodItem } from '../../services/api';
+import { cx } from '../templateStyles';
 import BudgetItemRowMenu from './BudgetItemRowMenu';
-import { ActionCell, BudgetAmountField, BudgetItemIcon, BudgetProgressBar, BudgetStatusBadge, FigureCell } from './BudgetItemParts';
-import { budgetStatus, envelopeTarget, progressPercentage, remainingOf, statusKind, styledAmount } from './budgetFigures';
-import { itemEditHref, type BudgetRowActions } from './budgetRowActions';
-import { budgetExpenseType, budgetItemStatus } from '@nuggets/shared';
-
-export interface BudgetItemDesktopRowProps {
-  item: BudgetPeriodItem;
-  actions: BudgetRowActions;
-  /**
-   * Expense rows pass their group's type/subtype, which styles the progress bar (a flexible
-   * monthly item's fills by status). Income rows omit these and get the plain bar.
-   */
-  groupType?: string | undefined;
-  groupSubtype?: string | undefined;
-}
+import { BUDGET_COLUMNS, BUDGET_COLUMN_GAP, BudgetAmountField, BudgetItemBar, BudgetItemNotes, BudgetStatusWord } from './BudgetItemParts';
+import { centsOf } from '../../utils/currency';
+import { ledgerMoney } from '../LedgerMoneyFormat';
+import { budgetStatus, goalFigures, plainAmount, remainingOf, rowKind, statusKind, styledAmount, type BudgetStatus } from './budgetFigures';
+import { itemViewHref, type BudgetRowActions } from './budgetRowActions';
 
 /**
- * One budget-item row in the desktop Budget grid. Shared by the Income and Expense sections
- * (the Transfer/Activity controls self-gate on `expense_type === 'Expense'`).
+ * What a row shows of an item, whichever list it is in: its budget (with an edit not saved
+ * yet), its Actual and Remaining, and its status. A goal's Actual is what it set aside, as a
+ * size, and it has a status only once it is Funded (until then its target date says where it
+ * stands); every other item's Actual is pre-signed, as the ledger has it.
  */
-const BudgetItemDesktopRow: React.FC<BudgetItemDesktopRowProps> = ({ item, actions, groupType, groupSubtype }) => {
+export function rowFigures(item: BudgetPeriodItem, actions: BudgetRowActions): {
+  budget: number;
+  actual: string;
+  /** The Actual as the phone's line words it, before the Planned figure: "$82.50 spent of". */
+  actualOf: string;
+  remaining: { text: string; className: string };
+  status: BudgetStatus;
+  showStatus: boolean;
+} {
   const budget = actions.edit.budgetOf(item);
-  const actual = styledAmount(item.calculated_actual);
-  const remaining = styledAmount(remainingOf(item), 'remaining');
-  const status = budgetStatus(item.calculated_actual, budget, item.calculated_remaining, statusKind(item));
-  const target = envelopeTarget(item);
-  const showProgressBar = budget > 0 || (item.type === 'Envelope' && !!item.rollover_target_amount);
+  if (rowKind(item) === 'goal') {
+    const goal = goalFigures(item, budget);
+    return {
+      budget,
+      actual: goal.actual.text,
+      actualOf: `${goal.actual.text} saved of`,
+      remaining: goal.remaining,
+      status: goal.status,
+      showStatus: goal.status === 'funded',
+    };
+  }
+  const actualCents = centsOf(item.calculated_actual);
+  // An expense's spending is negative: the line says its size, and a net refund with its plus.
+  const actualOf =
+    rowKind(item) === 'income' ? `${plainAmount(item.calculated_actual)} received of`
+      : actualCents > 0 ? `${ledgerMoney(actualCents / 100, { plusSign: true })} of`
+        : `${ledgerMoney(Math.abs(actualCents) / 100)} spent of`;
+  return {
+    budget,
+    actual: plainAmount(item.calculated_actual),
+    actualOf,
+    remaining: styledAmount(remainingOf(item)),
+    status: budgetStatus(item.calculated_actual, budget, item.calculated_remaining, statusKind(item)),
+    showStatus: true,
+  };
+}
 
+/** The line a row is, in either list: padded to the card's edge, a soft rule under it, tinted under the pointer. */
+export const BUDGET_ROW = 'row-hover border-b border-[var(--hairline-soft)]';
+
+/**
+ * One item's row in the wide Budget list, for an income source, a goal or an expense: its name
+ * (the link to its page) and status, its three figures under their headings, its actions, and
+ * its bar. Every row has Activity (its budget changes and its transactions this period); Move
+ * money is an expense's, the only kind budget moves between; a goal's menu has no Archive (its
+ * own page retires it).
+ */
+const BudgetItemDesktopRow: React.FC<{ item: BudgetPeriodItem; actions: BudgetRowActions }> = ({ item, actions }) => {
+  const { budget, actual, remaining, status, showStatus } = rowFigures(item, actions);
+  const kind = rowKind(item);
   return (
-    <Card mr="3" className="hover:shadow-xs transition-shadow">
-      <Flex align="center" mb="2">
-        <Flex align="center" gap="3" minWidth="0" flexShrink="1">
-          <BudgetItemIcon item={item} />
-          <Flex align="center" gap="2" minWidth="0">
-            <a
-              href={itemEditHref(item, actions.searchParamsString)}
-              onClick={(e) => {
-                e.preventDefault();
-                actions.view(item);
-              }}
-              className="text-left focus:outline-hidden focus:ring-2 focus:ring-[var(--accent-9)] focus:ring-offset-2 rounded-[var(--radius-2)]"
-            >
-              <Text size="2" weight="medium" className="text-[var(--gray-12)] hover:text-[var(--accent-11)] truncate cursor-pointer transition-colors underline-offset-4 hover:underline">
-                {item.budget_item_name}
-              </Text>
-            </a>
-            {item.status === budgetItemStatus.enum.archived && <Badge color="gray" variant="soft" size="1">Archived</Badge>}
-            <BudgetStatusBadge status={status} spentIcon />
-            {target && (
-              <Text size="1" weight="medium" className="text-[var(--accent-11)] whitespace-nowrap">
-                {`${target.saved} of ${target.target}: ${target.percent}%`}
-              </Text>
-            )}
-          </Flex>
+    <Flex direction="column" gap="2" px="20px" py="13px" className={BUDGET_ROW} data-budget-row={kind}>
+      <Grid columns={BUDGET_COLUMNS} gap={BUDGET_COLUMN_GAP} align="center" minHeight="28px">
+        <Flex align="center" wrap="wrap" gapX="10px" gapY="1" minWidth="0">
+          <Link asChild size="2" weight="medium" underline="hover" color="gray" highContrast>
+            <RouterLink to={itemViewHref(item)}>{item.budget_item_name}</RouterLink>
+          </Link>
+          {showStatus && <BudgetStatusWord status={status} item={item} />}
+          <BudgetItemNotes item={item} />
         </Flex>
-
-        <Flex align="center" gap="2" flexShrink="0" ml="auto">
-          {item.expense_type === budgetExpenseType.enum.Expense && (
-            <>
-              <IconButton
-                variant="ghost"
-                color="gray"
-                size="1"
-                aria-label="Transfer money"
-                title="Transfer money"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  actions.transfer(item);
-                }}
-              >
-                <ArrowRightLeft size={16} />
-              </IconButton>
-              <IconButton
-                variant="ghost"
-                color="gray"
-                size="1"
-                aria-label="View activity"
-                title="View activity"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  actions.activity(item);
-                }}
-              >
-                <Activity size={16} />
-              </IconButton>
-            </>
+        <Flex justify="end" minWidth="0">
+          <BudgetAmountField item={item} edit={actions.edit} fieldId={`budget-${item.uuid}`} />
+        </Flex>
+        <Text as="p" size="2" align="right" className="tabular-nums">{actual}</Text>
+        <Text as="p" size="2" weight="medium" align="right" className={cx('tabular-nums', remaining.className)}>{remaining.text}</Text>
+        <Flex align="center" justify="end" gap="3">
+          {kind === 'expense' && (
+            <IconButton variant="ghost" color="gray" size="2" aria-label="Transfer money" title="Move money" onClick={() => actions.transfer(item)}>
+              <ArrowRightLeft size={15} />
+            </IconButton>
           )}
-          <FigureCell>
-            <BudgetAmountField item={item} edit={actions.edit} fieldId={`budget-${item.uuid}`} />
-          </FigureCell>
-          <FigureCell>
-            <Text as="p" size="2" weight="medium" className={`py-1 ${actual.className}`}>{actual.text}</Text>
-          </FigureCell>
-          <FigureCell>
-            <Text as="p" size="2" weight="medium" className={`py-1 ${remaining.className}`}>{remaining.text}</Text>
-          </FigureCell>
-          <ActionCell>
-            <BudgetItemRowMenu onView={() => actions.view(item)} onEdit={() => actions.editItem(item)} onRetire={() => actions.retire(item)} />
-          </ActionCell>
-        </Flex>
-      </Flex>
-
-      {showProgressBar && (
-        <Box mt="1">
-          <BudgetProgressBar
-            percent={progressPercentage(item, budget)}
-            status={status}
-            byStatus={groupType === 'Monthly' && groupSubtype === 'Flexible'}
+          <IconButton variant="ghost" color="gray" size="2" aria-label="View activity" title="Activity" onClick={() => actions.activity(item)}>
+            <Activity size={15} />
+          </IconButton>
+          <BudgetItemRowMenu
+            onView={() => actions.view(item)}
+            onEdit={() => actions.editItem(item)}
+            onRetire={kind === 'goal' ? undefined : () => actions.retire(item)}
           />
-        </Box>
-      )}
-    </Card>
+        </Flex>
+      </Grid>
+      <BudgetItemBar item={item} budget={budget} status={status} />
+    </Flex>
   );
 };
 

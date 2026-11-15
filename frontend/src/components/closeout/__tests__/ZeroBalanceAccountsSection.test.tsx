@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../../test/renderWithProviders';
@@ -21,7 +21,7 @@ const clearing: ZeroBalanceAccount = {
 };
 const summary = { total_accounts: 1, balanced_accounts: 1, unbalanced_accounts: 0 } as unknown as ZeroBalanceSummary;
 
-const renderSection = (props: { accounts?: ZeroBalanceAccount[]; isLoading?: boolean }) =>
+const renderSection = (props: { accounts?: ZeroBalanceAccount[]; isLoading?: boolean; failed?: boolean }) =>
   renderWithProviders(
     <Theme>
       <ZeroBalanceAccountsSection accounts={[]} summary={summary} periodId="p-1" fullAccounts={[]} budgetPeriods={[]} {...props} />
@@ -61,33 +61,32 @@ describe('ZeroBalanceAccountsSection', () => {
   });
 });
 
-// The Radix layout first used Radix's md and lg (1024px, 1280px) for the grid, where
-// the Tailwind classes it replaced switched at 768px and 1024px; and a Card size that gave the
-// old padding gave larger corners too (size 3 radius-5, size 5 radius-6), where every Close-Out
-// card has size 1's and 2's (radius-4). Measured in a browser against ddbfc362, the boxes match.
-/** Whether a card has the corners every Close-Out card has: its size's, or put back. */
-const cornersKept = (card: Element) =>
-  card.classList.contains('rt-r-size-1') || card.classList.contains('rt-r-size-2')
-  || card.classList.contains('[--card-border-radius:var(--radius-4)]');
-
-describe('Close-Out cards and grid, as they were', () => {
-  it('shows the accounts one a row, two from 768px and three from 1024px', () => {
-    const { container } = renderSection({ accounts: [clearing] });
-    const grid = container.querySelector('.rt-Grid');
-    // Radix's sm is 768px and its md 1024px, Tailwind's md and lg here (index.css).
-    expect([...(grid?.classList ?? [])].filter((name) => /gtc/.test(name)).sort()).toEqual(['md:rt-r-gtc-3', 'rt-r-gtc-1', 'sm:rt-r-gtc-2']);
+describe('the zero-balance accounts as one list', () => {
+  it('draws one card for the section, and a row for each account in it', () => {
+    const second = { ...clearing, uuid: '0190c3a0-0000-7000-8000-000000000002', name: 'Travel card' };
+    const { container } = renderSection({ accounts: [clearing, second] });
+    // One card, not a card per account in a grid.
+    expect(container.querySelectorAll('.rt-Card')).toHaveLength(1);
+    expect(container.querySelector('.rt-Grid')).toBeNull();
+    const rows = within(screen.getByRole('list')).getAllByRole('listitem');
+    expect(rows.map((row) => within(row).getByRole('link', { name: 'Transactions' }).getAttribute('href'))).toEqual([
+      `/accounts/${clearing.uuid}`,
+      `/accounts/${second.uuid}`,
+    ]);
+    expect(screen.getByRole('heading', { level: 2, name: 'Zero-balance accounts' })).toBeInTheDocument();
   });
 
-  it.each([
-    ['the zero-balance section loading', () => renderSection({ isLoading: true })],
-    ['the zero-balance section empty', () => renderSection({})],
-    ['the envelope reconciliation loading', () => renderWithProviders(<Theme><EnvelopeReconciliationSection reconciliation={null} isLoading /></Theme>)],
-    ['the envelope reconciliation empty', () => renderWithProviders(<Theme><EnvelopeReconciliationSection reconciliation={null} /></Theme>)],
-  ])('keeps the 8px corners on every card of %s', (_state, render) => {
-    const { container } = render();
-    const cards = [...container.querySelectorAll('.rt-Card')];
-    expect(cards.length).toBeGreaterThan(0);
-    expect(cards.filter((card) => !cornersKept(card)).map((card) => card.className)).toEqual([]);
+  it('says what the section is for, and where to set an account up, when there is none', () => {
+    renderSection({});
+    expect(screen.getByText('No zero-balance accounts')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Configure accounts' })).toHaveAttribute('href', '/accounts');
+  });
+
+  it("says the accounts aren't checked when the audit didn't load, not that none is set up", () => {
+    renderSection({ failed: true });
+    expect(screen.getByText('Zero-balance accounts unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('No zero-balance accounts')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Configure accounts' })).toBeNull();
   });
 });
 

@@ -3,11 +3,15 @@ import fs from 'fs';
 import path from 'path';
 
 /**
- * The dark theme overrides the solid gray steps (index.css) but left Radix's
+ * The Radix theme's dark grays (index.css; the Nuggets brand has its own navy scale, which
+ * brandScales.test.ts reads). The dark theme overrides the solid gray steps but left Radix's
  * alpha ones, so `color="gray"` text (gray-a11) and var(--gray-11) were two greys.
  */
 const css = fs.readFileSync(path.resolve(import.meta.dirname, '../index.css'), 'utf8');
-const darkBlock = /\.dark,\s*\.dark-theme\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+/** The block's selector: a dark theme that isn't the brand's, nor inside it. */
+const RADIX_DARK = ':is(.dark, .dark-theme):not(.nuggets-brand, .nuggets-brand *)';
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const darkBlock = new RegExp(`\\n${escaped(RADIX_DARK)}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? '';
 const variable = (name: string) => new RegExp(`--${name}:\\s*(#[0-9a-f]+)`, 'i').exec(darkBlock)?.[1];
 
 const channels = (hex: string) => {
@@ -41,6 +45,12 @@ const rgbOf = (hex: string) => {
 
 describe('the dark theme has one grey', () => {
   const page = variable('gray-1')!;
+
+  it("is the Radix theme's alone: no bare .dark rule sets a gray under the Nuggets brand", () => {
+    expect(darkBlock).not.toBe('');
+    const uncommented = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(uncommented).not.toMatch(/(?:^|\n)\.dark,\s*\.dark-theme\s*\{/);
+  });
 
   it('the page background is gray-1', () => {
     expect(variable('color-background')).toBe(page);

@@ -69,17 +69,18 @@ describe('BudgetPage goal links', () => {
     expect(await screen.findByText(`Goal page for ${GOAL_UUID}`)).toBeInTheDocument();
   });
 
-  // The mobile card opened the goal from an onClick on the Card, which no keyboard
-  // reaches. Its name link is stretched over the card instead (an ::after over the card,
-  // which jsdom doesn't lay out), so the card opens the goal by following that link.
-  it("opens the goal page from the goal's card, by the link stretched over it", async () => {
+  // The phone's goal card opened the goal from an onClick on the Card, which no keyboard
+  // reaches. Its name link is stretched over its row instead (an ::after over the row,
+  // which jsdom doesn't lay out), so the row opens the goal by following that link.
+  it("opens the goal page from the goal's row on a phone, by the link stretched over it", async () => {
     renderBudget();
     const [mobileLink] = await screen.findAllByRole('link', { name: 'Emergency Fund' });
-    const card = mobileLink.closest('.rt-Card') as HTMLElement;
-    expect(card).not.toBeNull();
+    const row = mobileLink.closest('[data-budget-row]') as HTMLElement;
+    expect(row).not.toBeNull();
+    expect(row).toHaveAttribute('data-budget-row', 'goal');
     expect(mobileLink).toHaveClass('after:absolute', 'after:inset-0');
-    // A click on the card itself, off the link, does nothing of its own.
-    await userEvent.click(card);
+    // A click on the row itself, off the link, does nothing of its own.
+    await userEvent.click(row);
     expect(screen.queryByText(`Goal page for ${GOAL_UUID}`)).not.toBeInTheDocument();
     // The keyboard reaches the link and follows it.
     mobileLink.focus();

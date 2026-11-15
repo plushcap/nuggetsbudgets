@@ -42,7 +42,7 @@ describe('TransferForm defaults, 9:30 pm on Oct 31 in Los Angeles', () => {
 
   it('dates the transfer today (Oct 31), not tomorrow', () => {
     const { container } = renderForm();
-    expect(within(container).getByLabelText(/^Date/)).toHaveValue('2026-10-31');
+    expect(within(container).getByRole('button', { name: /^Date/ })).toHaveTextContent('Oct 31, 2026');
   });
 
   it("picks today's budget period (October), not November", () => {
@@ -56,7 +56,7 @@ describe('TransferForm defaults, 8:00 am on Nov 1 in Kiritimati (UTC+14)', () =>
 
   it('dates the transfer today (Nov 1)', () => {
     const { container } = renderForm();
-    expect(within(container).getByLabelText(/^Date/)).toHaveValue('2026-11-01');
+    expect(within(container).getByRole('button', { name: /^Date/ })).toHaveTextContent('Nov 1, 2026');
   });
 
   it("picks today's budget period (November)", () => {

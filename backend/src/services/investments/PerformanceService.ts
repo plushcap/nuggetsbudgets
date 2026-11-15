@@ -199,9 +199,18 @@ export class PerformanceService {
 
     // The close the begin value is taken at: the day before the start date. With no start
     // date the period starts from nothing at the first flow, which is its first instant.
-    const startDate = opts.startDate ?? contributions[0]?.date ?? endDate;
-    const beginDate = opts.startDate ? addDays(startDate, -1) : startDate;
-    const begin = opts.startDate ? await this.valueAsOf(beginDate, accountId) : { value: 0n, unpriced: 0 };
+    //
+    // A start date from before anything was held (a "3 years" asked of a one-year portfolio) is
+    // the same case: nothing at its close, so the period starts at the first flow, as it does with
+    // no start date. Counting the empty time before it would weigh the flows differently and
+    // spread the return over years with nothing invested.
+    const NOTHING: Valuation = { value: 0n, unpriced: 0 };
+    const firstFlow = contributions[0]?.date;
+    const asked = opts.startDate ? await this.valueAsOf(addDays(opts.startDate, -1), accountId) : NOTHING;
+    const fromNothing = !opts.startDate || (asked.value === 0n && asked.unpriced === 0 && firstFlow != null);
+    const startDate = fromNothing ? firstFlow ?? endDate : opts.startDate ?? endDate;
+    const beginDate = fromNothing ? startDate : addDays(startDate, -1);
+    const begin = fromNothing ? NOTHING : asked;
     const end = await this.valueAsOf(endDate, accountId);
     const unpriced = Math.max(begin.unpriced, end.unpriced);
 

@@ -1,10 +1,15 @@
 import React from 'react';
-import { Badge, Box, Button, Flex, Grid, Heading, IconButton, Text } from '@radix-ui/themes';
-import { Plus, Save, Trash2, X } from 'lucide-react';
-import { formatMoney } from '@nuggets/shared';
+import { Badge, Box, Button, Dialog, Flex, IconButton, Text } from '@radix-ui/themes';
+import { Trash2 } from 'lucide-react';
 import type { BudgetItem } from '../../services/api';
-import { chosenColourProps, textColorProps } from '../../utils/textColor';
+import { centsToAmount } from '../../utils/currency';
+import { chosenColourProps } from '../../utils/textColor';
 import CurrencyInput from '../CurrencyInput';
+import { CapsLabel } from '../Eyebrow';
+import FormActions from '../FormActions';
+import FormSection, { FormField } from '../FormSection';
+import KeyValueList, { KeyValueRow } from '../KeyValueList';
+import { Money, ledgerMoney } from '../LedgerMoneyFormat';
 import RadixBudgetItemSelector from '../RadixBudgetItemSelector';
 import TagSelector, { type Tag } from '../TagSelector';
 import type { SplitEditor as SplitEditorState } from './useSplitEditor';
@@ -27,133 +32,114 @@ const PendingSplitRow: React.FC<{
   tags: Tag[];
   onRemove: () => void;
 }> = ({ index, amount, share, budgetItemName, tags, onRemove }) => (
-  <Flex
-    direction={{ initial: 'column', sm: 'row' }}
-    align={{ sm: 'center' }}
-    justify={{ sm: 'between' }}
-    gap="3"
-    p="4"
-    className="rounded-[var(--radius-3)] bg-[var(--gray-2)] border border-[var(--gray-6)]"
-  >
-    <Box flexGrow="1">
-      <Flex align="center" gap="2" mb="1" wrap="wrap">
-        <Text size="2" weight="medium" color="gray" highContrast>
-          Split {index + 1}
-        </Text>
-        {budgetItemName && (
-          <Badge color="blue" size="1">
-            {budgetItemName}
-          </Badge>
+  <Flex asChild align="center" justify="between" gap="3" py="3" className="border-b border-[var(--hairline-soft)] last:border-b-0">
+    <li>
+      <Flex direction="column" gap="1" minWidth="0">
+        <Flex align="baseline" gap="2" wrap="wrap">
+          <Text size="2" weight="bold">
+            Split {index + 1}
+          </Text>
+          <Text size="2" color="gray">
+            {budgetItemName ?? 'No budget item'}
+          </Text>
+        </Flex>
+        {tags.length > 0 && (
+          <Flex align="center" gap="1" wrap="wrap">
+            {tags.map((tag) => (
+              <Badge key={tag.id} size="1" {...chosenColourProps(tag.color)}>
+                {tag.name}
+              </Badge>
+            ))}
+          </Flex>
         )}
       </Flex>
-      {tags.length > 0 && (
-        <Flex align="center" gap="1" wrap="wrap" mt="2">
-          {tags.map((tag) => (
-            <Badge key={tag.id} size="1" {...chosenColourProps(tag.color)}>
-              {tag.name}
-            </Badge>
-          ))}
+      <Flex align="center" gap="3" flexShrink="0">
+        <Flex direction="column" align="end">
+          <Text size="2" weight="bold">
+            <Money amount={amount} />
+          </Text>
+          <Text color="gray" className="note-text">
+            {share}
+          </Text>
         </Flex>
-      )}
-    </Box>
-    <Flex align="center" gap="3">
-      <Box className="text-right">
-        <Text as="div" size="4" weight="bold" {...textColorProps(amount < 0 ? 'red' : 'green')}>
-          {formatMoney(amount)}
-        </Text>
-        <Text as="div" size="1" color="gray">
-          {share}
-        </Text>
-      </Box>
-      <IconButton type="button" variant="soft" color="red" onClick={onRemove} aria-label="Remove split">
-        <Trash2 size={16} />
-      </IconButton>
-    </Flex>
+        <IconButton type="button" variant="ghost" color="gray" onClick={onRemove} aria-label={`Remove split ${index + 1}`}>
+          <Trash2 size={15} />
+        </IconButton>
+      </Flex>
+    </li>
   </Flex>
 );
 
+/** Why the splits can't be saved yet, in the words of what is left to do; null once they can. */
+const whatIsLeft = (editor: SplitEditorState): string | null => {
+  if (editor.canSave) return null;
+  if (editor.remainingCents > 0) return `${ledgerMoney(centsToAmount(editor.remainingCents))} is left to assign before the splits can be saved.`;
+  if (editor.remainingCents < 0) return `The splits are ${ledgerMoney(centsToAmount(-editor.remainingCents))} over the transaction. Remove one or enter less.`;
+  return 'A split needs two parts or more.';
+};
+
 /**
- * The inline split editor (useSplitEditor): what the splits add up to and what's left, the
- * splits so far, a form for the next one, and Update Split once they add up.
+ * The split editor (useSplitEditor): what the splits add up to and what's left, the splits so
+ * far, a form for the next one, and Save splits once they add up to the transaction (the
+ * database checks the sum again at commit). Amounts are entered and shown positive; they are
+ * saved with the transaction's sign.
  */
 export const SplitEditor: React.FC<SplitEditorProps> = ({ editor, amount, budgetItems, tags, saving }) => {
-  const total = editor.totalCents / 100;
-  const remaining = editor.remainingCents / 100;
+  const total = centsToAmount(editor.totalCents);
+  const remaining = centsToAmount(editor.remainingCents);
   const { newSplit } = editor;
+  const left = whatIsLeft(editor);
 
   return (
-    <>
-      {/* What the splits add up to, and what's left */}
-      <Box mb="4" p="4" className="rounded-[var(--radius-3)] bg-[var(--accent-3)] border border-[var(--accent-6)]">
-        <Grid columns="3" gap="4" className="text-center">
-          <Box>
-            <Text as="div" size="1" color="gray" mb="1">
-              Transaction Amount
-            </Text>
-            <Text as="div" size="4" weight="bold" {...textColorProps(amount < 0 ? 'red' : 'green')}>
-              {formatMoney(amount)}
-            </Text>
-          </Box>
-          <Box>
-            <Text as="div" size="1" color="gray" mb="1">
-              Split Total
-            </Text>
-            <Text as="div" size="4" weight="bold" {...textColorProps(total < 0 ? 'red' : 'green')}>
-              {formatMoney(total)}
-            </Text>
-          </Box>
-          <Box>
-            <Text as="div" size="1" color="gray" mb="1">
-              Remaining
-            </Text>
-            <Text as="div" size="4" weight="bold" {...textColorProps(remaining === 0 ? 'green' : 'orange')}>
-              {formatMoney(remaining)}
-            </Text>
-          </Box>
-        </Grid>
+    <Flex direction="column" gap="5">
+      <Box p="4" className="rounded-[var(--radius-3)] border border-[var(--hairline)] bg-[var(--surface-subtle)]">
+        <KeyValueList density="compact">
+          <KeyValueRow label="Transaction amount" value={<Money amount={Math.abs(amount)} />} />
+          <KeyValueRow label="In splits" value={<Money amount={total} />} rule="soft" />
+          <KeyValueRow
+            total
+            label="Left to assign"
+            tone={editor.remainingCents === 0 ? 'green' : editor.remainingCents < 0 ? 'red' : 'amber'}
+            value={<Money amount={remaining} />}
+          />
+        </KeyValueList>
       </Box>
 
       {editor.pendingSplits.length > 0 && (
-        <Flex direction="column" gap="3" mb="4">
-          {editor.pendingSplits.map((split, index) => (
-            <PendingSplitRow
-              key={index}
-              index={index}
-              amount={split.amount}
-              share={`${((Math.abs(split.amount) / Math.abs(amount)) * 100).toFixed(1)}%`}
-              budgetItemName={(split.budget_item_id && budgetItems.find((bi) => bi.id === split.budget_item_id)?.name) || null}
-              tags={split.tag_ids && split.tag_ids.length > 0 ? tags.filter((tag) => split.tag_ids?.includes(tag.id)) : []}
-              onRemove={() => editor.removeSplit(index)}
-            />
-          ))}
+        <Flex direction="column" gap="1">
+          <CapsLabel level={3}>Splits</CapsLabel>
+          <Flex asChild direction="column">
+            <ol>
+              {editor.pendingSplits.map((split, index) => (
+                <PendingSplitRow
+                  key={index}
+                  index={index}
+                  amount={split.amount}
+                  share={`${((Math.abs(split.amount) / Math.abs(amount)) * 100).toFixed(1)}%`}
+                  budgetItemName={(split.budget_item_id && budgetItems.find((bi) => bi.id === split.budget_item_id)?.name) || null}
+                  tags={split.tag_ids && split.tag_ids.length > 0 ? tags.filter((tag) => split.tag_ids?.includes(tag.id)) : []}
+                  onRemove={() => editor.removeSplit(index)}
+                />
+              ))}
+            </ol>
+          </Flex>
         </Flex>
       )}
 
-      {/* The next split */}
-      <Flex direction="column" gap="4" p="4" className="rounded-[var(--radius-3)] bg-[var(--gray-2)] border border-[var(--gray-6)]">
-        <Heading as="h3" size="2">
-          Add Split
-        </Heading>
-
-        <Box>
-          <Text as="label" htmlFor="new-split-amount" size="2" weight="medium" color="gray" mb="1" className="block">
-            Amount *
-          </Text>
+      <FormSection title="Add a split">
+        <FormField label="Amount" htmlFor="new-split-amount" required>
           {/* Entered positive; it reads `1,234.56` and `1.234,56`, and keeps text it can't read
               in the box, explained, rather than cut it (the editor holds it as text). */}
           <CurrencyInput
             id="new-split-amount"
+            size="3"
             value={newSplit.amount === '' ? null : Number(newSplit.amount)}
             // Text it can't read is "NaN" (Number reads it back as NaN), so a reset to empty is a
             // change the box sees; adding the split refuses it.
             onChange={(value, unreadable) => editor.setNewAmount(unreadable ? String(Number.NaN) : value === null ? '' : String(value))}
           />
-        </Box>
-
-        <Box>
-          <Text as="div" id="new-split-budget-item" size="2" weight="medium" color="gray" mb="1">
-            Budget Item
-          </Text>
+        </FormField>
+        <FormField label="Budget item" htmlFor="new-split-budget-item-picker" labelId="new-split-budget-item">
           <RadixBudgetItemSelector
             aria-labelledby="new-split-budget-item"
             value={newSplit.budgetItem}
@@ -161,38 +147,63 @@ export const SplitEditor: React.FC<SplitEditorProps> = ({ editor, amount, budget
             budgetItems={budgetItems}
             placeholder="Select budget item..."
           />
-        </Box>
-
-        <Box>
-          <Text as="div" id="new-split-tags" size="2" weight="medium" color="gray" mb="1">
-            Tags
-          </Text>
+        </FormField>
+        <FormField label="Tags" htmlFor="new-split-tags-picker" labelId="new-split-tags" span="full">
           <TagSelector aria-labelledby="new-split-tags" selectedTags={newSplit.tags} tags={tags} onChange={editor.setNewTags} />
-        </Box>
+        </FormField>
+        <Flex gridColumn="1 / -1">
+          <Button
+            type="button"
+            variant="soft"
+            color="gray"
+            size="3"
+            onClick={editor.addSplit}
+            disabled={newSplit.amount === '' || Number.isNaN(Number(newSplit.amount))}
+          >
+            Add split
+          </Button>
+        </Flex>
+      </FormSection>
 
-        <Button
-          type="button"
-          variant="soft"
-          color="gray"
-          size="3"
-          onClick={editor.addSplit}
-          disabled={newSplit.amount === '' || Number.isNaN(Number(newSplit.amount))}
-        >
-          <Plus size={16} />
-          Add Split
-        </Button>
-      </Flex>
-
-      <Grid columns="2" gap="3" mt="4">
-        <Button type="button" color="green" size="3" onClick={() => void editor.save()} disabled={!editor.canSave || saving} loading={saving}>
-          <Save size={16} />
-          Update Split
-        </Button>
+      <FormActions
+        start={
+          left ? (
+            <Text color="gray" className="note-text" role="status">
+              {left}
+            </Text>
+          ) : undefined
+        }
+      >
         <Button type="button" variant="soft" color="gray" size="3" onClick={editor.cancel} disabled={saving}>
-          <X size={16} />
           Cancel
         </Button>
-      </Grid>
-    </>
+        <Button type="button" size="3" onClick={() => void editor.save()} disabled={!editor.canSave || saving} loading={saving}>
+          Save splits
+        </Button>
+      </FormActions>
+    </Flex>
   );
 };
+
+interface SplitEditorDialogProps extends SplitEditorProps {
+  /** The transaction is split already: its splits are being changed, not made. */
+  resplit: boolean;
+}
+
+/** The split editor in its dialog, open while the splits are edited; closing it is Cancel. */
+export const SplitEditorDialog: React.FC<SplitEditorDialogProps> = ({ resplit, ...props }) => (
+  <Dialog.Root
+    open={props.editor.isEditing}
+    onOpenChange={(open) => {
+      if (!open && !props.saving) props.editor.cancel();
+    }}
+  >
+    <Dialog.Content maxWidth="560px">
+      <Dialog.Title>{resplit ? 'Edit splits' : 'Split transaction'}</Dialog.Title>
+      <Dialog.Description size="2" color="gray" mb="4">
+        Divide it across budget items, one part at a time, until the parts add up to the transaction.
+      </Dialog.Description>
+      <SplitEditor {...props} />
+    </Dialog.Content>
+  </Dialog.Root>
+);

@@ -38,8 +38,8 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "theme_color": "#FFA500",
-  "background_color": "#ffffff",
+  "theme_color": "#0C1A2E",
+  "background_color": "#0C1A2E",
   "orientation": "portrait",
   "prefer_related_applications": false
 }

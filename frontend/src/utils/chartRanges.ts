@@ -67,6 +67,16 @@ export const getBucketKey = (date: Date, bucket: ChartBucket): { label: string; 
   };
 };
 
+/** How many buckets a chart has, in words that say what a bucket is: "on 6 days", "across 3 weeks", "across 1 month". */
+export const bucketCountText = (bucket: ChartBucket, count: number): string => {
+  const unit = bucket === 'day' ? 'day' : bucket === 'week' ? 'week' : 'month';
+  return `${bucket === 'day' ? 'on' : 'across'} ${count} ${count === 1 ? unit : `${unit}s`}`;
+};
+
+/** A bucket by its label (getBucketKey's), in a sentence: "on Nov 3", "in the week of Nov 2", "in Nov 2026". */
+export const bucketWhenText = (bucket: ChartBucket, label: string): string =>
+  bucket === 'day' ? `on ${label}` : bucket === 'week' ? `in the week of ${label}` : `in ${label}`;
+
 // X-axis legend label for a bucket granularity.
 export const getBucketAxisLegend = (bucket: ChartBucket): string =>
   bucket === 'day' ? 'Day' : bucket === 'week' ? 'Week' : 'Month';

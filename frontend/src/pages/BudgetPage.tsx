@@ -1,28 +1,55 @@
 import React, { useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Plus } from 'lucide-react';
-import { Box, Button, Card, Flex, Heading, Text } from '@radix-ui/themes';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Box, Button, Card, Flex, Grid } from '@radix-ui/themes';
 import { deriveBudgetSections, computeAllSubtotals } from './budgetPageCalcs';
 import type { BudgetPeriod, BudgetPeriodItem } from '../services/api';
 import { useAccountsQuery, useBudgetPeriodsQuery, useBudgetPeriodItemsQuery, useBudgetItemsQuery, useEnvelopeBalanceQuery } from '../hooks/queries';
 import { withEnvelopeBalances } from '../utils/envelopeBalance';
-import { useBudgetPeriodSelection } from '../hooks/useBudgetPeriodSelection';
+import { periodLabel, useBudgetPeriodSelection } from '../hooks/useBudgetPeriodSelection';
 import RetireBudgetItemDialog, { type RetiringItem } from '../components/budget/RetireBudgetItemDialog';
 import BudgetTransferModal from '../components/BudgetTransferModal';
 import BudgetItemActivityModal from '../components/BudgetItemActivityModal';
-import BudgetPageHeader from '../components/budget/BudgetPageHeader';
-import CreatePeriodDialog from '../components/budget/CreatePeriodDialog';
+import CreatePeriodDialog, { createPeriodLabel } from '../components/budget/CreatePeriodDialog';
 import ArchivedBudgetItemsCard from '../components/budget/ArchivedBudgetItemsCard';
 import BudgetMobileList from '../components/budget/BudgetMobileList';
-import BudgetDesktopList, { BudgetColumnHeaders } from '../components/budget/BudgetDesktopList';
+import BudgetDesktopList from '../components/budget/BudgetDesktopList';
+import { PHONE_LIST_ONLY, WIDE_LIST_ONLY, WIDE_LIST_TRACKS } from '../components/budget/BudgetItemParts';
 import { BudgetActualCard, BudgetPlanCard, EnvelopeComparisonCard } from '../components/budget/BudgetSummaryCards';
+import { budgetGroups } from '../components/budget/budgetGroups';
 import { useBudgetCollapse } from '../components/budget/useBudgetCollapse';
 import { useInlineBudgetEdit } from '../components/budget/useInlineBudgetEdit';
-import { goalHref, type BudgetRowActions } from '../components/budget/budgetRowActions';
+import { goalEditHref, goalHref, type BudgetRowActions } from '../components/budget/budgetRowActions';
 import { EMPTY_LIST } from '../utils/emptyList';
+import EmptyState from '../components/EmptyState';
+import { eyebrowText } from '../components/Eyebrow';
 import LoadError from '../components/LoadError';
-import PageContainer from '../components/PageContainer';
+import PageContainer, { PageStack } from '../components/PageContainer';
+import PageHeader from '../components/PageHeader';
+import PageLoader from '../components/PageLoader';
+import { CARD_FLUSH, ROOMY_GAP, cx } from '../components/templateStyles';
 import { budgetExpenseType, budgetItemStatus } from '@nuggets/shared';
+
+const SUBTITLE = 'Planned against actual for every income source, goal and expense.';
+
+/**
+ * The page's two columns: the list, and the side panel beside it once the page has the room for
+ * the wide list (620px) next to a 280px panel, which a 1280px screen under the shell's sidebar
+ * has; the panel is the design's 340px from 1040px (a 1440px screen). Under that the panel
+ * follows the list. By the page's own width, a container query, so the shell's chrome doesn't
+ * have to be known here.
+ */
+const TWO_COLUMNS = 'grid-cols-[minmax(0,1fr)] @min-[924px]:grid-cols-[minmax(0,1fr)_280px] @min-[1040px]:grid-cols-[minmax(0,1fr)_340px]';
+
+/**
+ * Beside the list, on a screen tall enough for its three cards, the side panel stays in view as
+ * the list scrolls under the shell's header (its totals follow a budget as it is typed, wherever
+ * in the list that is). Should it grow past the screen (many envelope accounts), it scrolls by
+ * itself rather than hide its last card.
+ */
+const SIDE_PANEL = cx(
+  '[@media(min-height:780px)]:@min-[924px]:sticky [@media(min-height:780px)]:@min-[924px]:top-[88px]',
+  '[@media(min-height:780px)]:@min-[924px]:max-h-[calc(100vh-112px)] [@media(min-height:780px)]:@min-[924px]:overflow-y-auto',
+);
 
 /**
  * The Budget page: one period's items, by section, with the inline budget edits, the period's
@@ -47,7 +74,8 @@ const BudgetPage: React.FC = () => {
   const [transfer, setTransfer] = useState<{ open: boolean; itemId?: number }>({ open: false });
   const [activity, setActivity] = useState<{ open: boolean; itemId?: number }>({ open: false });
 
-  const { currentPeriod, selectPeriod, isCurrentMonth } = useBudgetPeriodSelection(budgetPeriods, 'budget-selected-period');
+  // The one selected period: the header's stepper shows and changes it.
+  const { currentPeriod, selectPeriod } = useBudgetPeriodSelection(budgetPeriods);
   const edit = useInlineBudgetEdit();
   const collapse = useBudgetCollapse();
 
@@ -70,9 +98,10 @@ const BudgetPage: React.FC = () => {
   // follow the edits not saved yet, so they update the moment a budget is typed.
   const sections = useMemo(() => deriveBudgetSections(budgetPeriodItems), [budgetPeriodItems]);
   const subtotals = useMemo(() => computeAllSubtotals(sections, edit.pending), [sections, edit.pending]);
-  // One set of goals for every view, the desktop grid's too: the period's (periodGoal in
-  // @nuggets/shared). The grid listed and totalled the active ones only, leaving
-  // out a paused goal's money this month that the Plan card and the mobile list counted.
+  // One set of groups for both lists. The goals are the period's (periodGoal in @nuggets/shared)
+  // in each: the wide list had listed and totalled the active ones only, leaving out a paused
+  // goal's money this month that the Plan card and the phone's list counted.
+  const groups = budgetGroups(sections, subtotals, collapse);
 
   // Shows the first period `match` picks, once the list is refetched (a mutation's
   // invalidation doesn't wait for it).
@@ -89,14 +118,17 @@ const BudgetPage: React.FC = () => {
 
   const actions: BudgetRowActions = {
     edit,
-    searchParamsString: searchParams.toString(),
     view: (item) => navigate(`/budget-items/${item.budget_item_uuid}/view`),
     editItem: (item) => navigate(`/budget-items/${item.budget_item_uuid}/edit?returnTo=${returnTo()}`),
     retire: (item) => retire(item.budget_item_uuid, item.budget_item_name, item.expense_type),
     transfer: (item) => setTransfer({ open: true, itemId: item.id }),
     activity: (item) => setActivity({ open: true, itemId: item.id }),
   };
-  const goalActions: BudgetRowActions = { ...actions, view: (item) => navigate(goalHref(item)) };
+  const goalActions: BudgetRowActions = {
+    ...actions,
+    view: (item) => navigate(goalHref(item)),
+    editItem: (item) => navigate(goalEditHref(item)),
+  };
 
   const createPeriodDialog = (trigger: React.ReactElement) => (
     <CreatePeriodDialog trigger={trigger} budgetPeriods={budgetPeriods} showPeriod={showPeriod} />
@@ -105,9 +137,7 @@ const BudgetPage: React.FC = () => {
   if (loading && budgetPeriods.length === 0) {
     return (
       <PageContainer>
-        <Flex justify="center" align="center" height="16rem">
-          <Text size="4" color="gray">Loading budget...</Text>
-        </Flex>
+        <PageLoader label="Loading budget…" />
       </PageContainer>
     );
   }
@@ -126,19 +156,13 @@ const BudgetPage: React.FC = () => {
 
   if (!currentPeriod) {
     return (
-      <PageContainer width="form">
-        <Flex direction="column" align="center" gap="4" py="9">
-          <Heading as="h1" size="6" align="center">Budget Plan</Heading>
-          <Text color="gray" align="center">
-            This ledger has no budget periods yet. A period is one month of your budget; create the first to start planning.
-          </Text>
-          {createPeriodDialog(
-            <Button size="3">
-              <Plus size={16} />
-              Create budget period
-            </Button>,
-          )}
-        </Flex>
+      <PageContainer>
+        <PageHeader eyebrow="Planning" title="Budget plan" subtitle={SUBTITLE} />
+        <EmptyState
+          title="No budget periods yet"
+          description="A period is one month of your budget. Create the first to start planning."
+          action={createPeriodDialog(<Button size="3">Create budget period</Button>)}
+        />
       </PageContainer>
     );
   }
@@ -157,103 +181,101 @@ const BudgetPage: React.FC = () => {
 
   const hasItems = budgetPeriodItems.length > 0;
   const activityItem = budgetPeriodItems.find((item) => item.id === activity.itemId);
+  const addItemHref = `/budget-items/add?returnTo=${returnTo()}`;
 
   return (
     <PageContainer>
-      <Flex direction="column" gap="6">
-        <BudgetPageHeader
-          currentPeriod={currentPeriod}
-          budgetPeriods={budgetPeriods}
-          isCurrentMonth={isCurrentMonth}
-          onSelectPeriod={selectPeriod}
-          onAddItem={() => navigate(`/budget-items/add?returnTo=${returnTo()}`)}
-          archivedItems={archivedItems}
-          showArchived={showArchived}
-          onToggleArchived={() => setShowArchived((shown) => !shown)}
-          createPeriod={createPeriodDialog(
-            <Button variant="soft" size="3">
-              <Plus size={16} />
-              Create Period
-            </Button>,
+      <PageHeader
+        eyebrow={eyebrowText('Planning', periodLabel(currentPeriod))}
+        title="Budget plan"
+        subtitle={SUBTITLE}
+        actions={
+          <>
+            {archivedItems.length > 0 && (
+              <Button size="3" variant="soft" color="gray" aria-pressed={showArchived} onClick={() => setShowArchived((shown) => !shown)}>
+                {showArchived ? 'Hide archived' : `Archived (${archivedItems.length})`}
+              </Button>
+            )}
+            {/* Named for the month the dialog opens on, the next one without a period; any other can be chosen in it. */}
+            {createPeriodDialog(<Button size="3" variant="soft" color="gray">{createPeriodLabel(budgetPeriods)}</Button>)}
+            <Button size="3" asChild>
+              <Link to={addItemHref}>Add budget item</Link>
+            </Button>
+          </>
+        }
+      />
+
+      <Box className="@container">
+        <PageStack roomy>
+          {showArchived && archivedItems.length > 0 && (
+            <ArchivedBudgetItemsCard
+              items={archivedItems}
+              onView={(item) => navigate(`/budget-items/${item.uuid}/view`)}
+              onRestore={(item) => retire(item.uuid, item.name, item.expense_type)}
+            />
           )}
-        />
 
-        {showArchived && archivedItems.length > 0 && (
-          <ArchivedBudgetItemsCard
-            items={archivedItems}
-            onView={(item) => navigate(`/budget-items/${item.uuid}/view`)}
-            onRestore={(item) => retire(item.uuid, item.name, item.expense_type)}
-          />
-        )}
-
-        {/* The items, then the totals: beside them on a wide screen, under them on a narrow one. */}
-        <Flex direction={{ initial: 'column', lg: 'row' }} gap="6">
-          <Box flexGrow="1" flexShrink="1" flexBasis="0%" width={{ md: '80%' }}>
-            {hasItems ? (
-              <Flex direction="column" gap="4">
-                <Box display={{ initial: 'none', md: 'block' }}>
-                  <BudgetColumnHeaders />
-                </Box>
-                <Box display={{ initial: 'block', md: 'none' }}>
-                  <BudgetMobileList
-                    sections={sections}
-                    subtotals={subtotals}
-                    goalTotals={subtotals.savings}
-                    actions={actions}
-                    goalActions={goalActions}
-                  />
-                </Box>
-                <Box display={{ initial: 'none', md: 'block' }}>
-                  <BudgetDesktopList
-                    sections={sections}
-                    subtotals={subtotals}
-                    goals={sections.savings}
-                    goalTotals={subtotals.savings}
-                    actions={actions}
-                    goalActions={goalActions}
-                    collapse={collapse}
-                  />
-                </Box>
-              </Flex>
-            ) : (
-              <Card size="2" className="text-center">
-                <Text className="text-[var(--gray-11)]">No budget items found for this period.</Text>
+          {budgetPeriodItemsQuery.isLoading ? (
+            // This period's items aren't here yet (the first load, or a step to a period not
+            // shown before): the header stays and a loader stands in for the list. Saying "no
+            // items" here told every period it was empty until its items arrived.
+            <PageLoader label="Loading budget…" />
+          ) : hasItems ? (
+            // The items, and the arithmetic in one panel: beside them on a wide page, under them on a narrow one.
+            <Grid gap={ROOMY_GAP} align="start" className={TWO_COLUMNS}>
+              <Card asChild className={cx(CARD_FLUSH, '@container min-w-0')}>
+                <section aria-label="Budget items">
+                  <Box className={cx(PHONE_LIST_ONLY, '[&>div>div:last-child>:last-child]:border-b-0')}>
+                    <BudgetMobileList groups={groups} actions={actions} goalActions={goalActions} />
+                  </Box>
+                  <Box className={cx(WIDE_LIST_ONLY, WIDE_LIST_TRACKS, '[&>div>div:last-child>:last-child]:border-b-0')}>
+                    <BudgetDesktopList groups={groups} actions={actions} goalActions={goalActions} />
+                  </Box>
+                </section>
               </Card>
-            )}
-          </Box>
 
-          <Flex direction="column" gap="4" width={{ initial: '100%', md: '20%' }}>
-            {hasItems && (
-              <>
-                <BudgetPlanCard income={subtotals.income.budget} expenses={subtotals.expense.budget} savings={subtotals.savings.budget} />
-                <BudgetActualCard items={budgetPeriodItems} />
-                {accounts.length > 0 && !envelopeBalanceQuery.isLoading && (
-                  <EnvelopeComparisonCard items={budgetPeriodItems} accounts={periodAccounts} through={currentPeriod.name} />
-                )}
-              </>
-            )}
-          </Flex>
-        </Flex>
+              <Flex asChild direction="column" gap="4" minWidth="0" className={SIDE_PANEL}>
+                <aside aria-label="Budget totals">
+                  <BudgetActualCard items={budgetPeriodItems} />
+                  <BudgetPlanCard income={subtotals.income.budget} expenses={subtotals.expense.budget} savings={subtotals.savings.budget} />
+                  {accounts.length > 0 && !envelopeBalanceQuery.isLoading && (
+                    <EnvelopeComparisonCard items={budgetPeriodItems} accounts={periodAccounts} through={periodLabel(currentPeriod)} />
+                  )}
+                </aside>
+              </Flex>
+            </Grid>
+          ) : (
+            <EmptyState
+              title="No budget items in this period"
+              description="Add an income source, a goal or an expense to start this month's plan."
+              action={
+                <Button variant="soft" color="gray" asChild>
+                  <Link to={addItemHref}>Add budget item</Link>
+                </Button>
+              }
+            />
+          )}
+        </PageStack>
+      </Box>
 
-        <BudgetTransferModal
-          isOpen={transfer.open}
-          onClose={() => setTransfer((prev) => ({ ...prev, open: false }))}
-          budgetPeriodItems={budgetPeriodItems}
-          {...(transfer.itemId !== undefined ? { selectedItemId: transfer.itemId } : {})}
-          periodUuid={currentPeriod.uuid}
-          onSuccess={async () => {
-            await budgetPeriodItemsQuery.refetch();
-          }}
-        />
+      <BudgetTransferModal
+        isOpen={transfer.open}
+        onClose={() => setTransfer((prev) => ({ ...prev, open: false }))}
+        budgetPeriodItems={budgetPeriodItems}
+        {...(transfer.itemId !== undefined ? { selectedItemId: transfer.itemId } : {})}
+        periodUuid={currentPeriod.uuid}
+        onSuccess={async () => {
+          await budgetPeriodItemsQuery.refetch();
+        }}
+      />
 
-        <BudgetItemActivityModal
-          isOpen={activity.open}
-          onClose={() => setActivity((prev) => ({ ...prev, open: false }))}
-          {...(activityItem ? { budgetPeriodItem: activityItem } : {})}
-        />
+      <BudgetItemActivityModal
+        isOpen={activity.open}
+        onClose={() => setActivity((prev) => ({ ...prev, open: false }))}
+        {...(activityItem ? { budgetPeriodItem: activityItem } : {})}
+      />
 
-        <RetireBudgetItemDialog item={retiring} onClose={() => setRetiring(null)} />
-      </Flex>
+      <RetireBudgetItemDialog item={retiring} onClose={() => setRetiring(null)} />
     </PageContainer>
   );
 };

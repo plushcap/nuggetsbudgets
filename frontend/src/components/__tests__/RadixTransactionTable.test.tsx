@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { toast } from 'react-hot-toast';
@@ -44,7 +44,7 @@ describe('RadixTransactionTable quick actions on a page without handlers', () =>
   it('assigns the transaction through the context menu', async () => {
     renderTable();
     fireEvent.contextMenu(screen.getAllByText('Corner store')[0]);
-    await userEvent.click(await screen.findByText('Assign To'));
+    await userEvent.click(await screen.findByText('Assign to'));
     await userEvent.click(await screen.findByText('Alice Smith'));
 
     await waitFor(() => expect(updateTransaction).toHaveBeenCalledWith('t-1', { assigned_to: 7 }));
@@ -55,7 +55,7 @@ describe('RadixTransactionTable quick actions on a page without handlers', () =>
     vi.mocked(updateTransaction).mockRejectedValue(new Error('This transaction is split; assign its parts instead'));
     renderTable();
     fireEvent.contextMenu(screen.getAllByText('Corner store')[0]);
-    await userEvent.click(await screen.findByText('Assign To'));
+    await userEvent.click(await screen.findByText('Assign to'));
     await userEvent.click(await screen.findByText('Unassign'));
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('This transaction is split; assign its parts instead'));
@@ -86,18 +86,19 @@ describe('RadixTransactionTable status icons', () => {
       </Theme>,
     );
     const [, firstRow, secondRow] = screen.getAllByRole('row');
-    expect(firstRow).toHaveTextContent('Needs review');
+    // The review circle says the status, and what a click does.
+    expect(within(firstRow).getByRole('button', { name: /^Needs review\. Mark reviewed: Corner store/ })).toBeInTheDocument();
     expect(firstRow).toHaveTextContent('Unassigned');
-    expect(secondRow).toHaveTextContent('Flagged');
+    expect(within(secondRow).getByRole('button', { name: /^Flagged\. Mark reviewed: Corner store/ })).toBeInTheDocument();
     expect(secondRow).toHaveTextContent('Assigned to Alice Smith');
     expect(secondRow).toHaveTextContent('Groceries, Vacation');
   });
 });
 
-// The badge showed the stored value ('cleared') and coloured it through toLowerCase(); it shows
+// The status showed the stored value ('cleared') and coloured it through toLowerCase(); it shows
 // the label and compares the value itself, keeping a value from before today's list as it is.
-describe('RadixTransactionTable status badge', () => {
-  it("shows each status's label, green once cleared, and a legacy value as it is", () => {
+describe('RadixTransactionTable status', () => {
+  it("shows each status's label with its dot: green once cleared, amber while pending, a legacy value as it is", () => {
     renderWithProviders(
       <Theme>
         <RadixTransactionTable
@@ -114,12 +115,15 @@ describe('RadixTransactionTable status badge', () => {
       </Theme>,
     );
     const [, cleared, pending, reconciled, legacy] = screen.getAllByRole('row');
-    const badge = (row: HTMLElement | undefined, text: string) =>
-      [...(row?.querySelectorAll('.rt-Badge') ?? [])].find((el) => el.textContent === text);
-    expect(badge(cleared, 'Cleared')).toHaveAttribute('data-accent-color', 'green');
-    expect(badge(pending, 'Pending')).toHaveAttribute('data-accent-color', 'gray');
-    expect(badge(reconciled, 'Reconciled')).toHaveAttribute('data-accent-color', 'green');
-    expect(badge(legacy, 'posted')).toHaveAttribute('data-accent-color', 'gray');
+    const status = (row: HTMLElement | undefined) => row?.querySelector('[data-status-tone]');
+    expect(status(cleared)).toHaveTextContent('Cleared');
+    expect(status(cleared)).toHaveAttribute('data-status-tone', 'green');
+    expect(status(pending)).toHaveTextContent('Pending');
+    expect(status(pending)).toHaveAttribute('data-status-tone', 'amber');
+    expect(status(reconciled)).toHaveTextContent('Reconciled');
+    expect(status(reconciled)).toHaveAttribute('data-status-tone', 'green');
+    expect(status(legacy)).toHaveTextContent('posted');
+    expect(status(legacy)).toHaveAttribute('data-status-tone', 'gray');
   });
 });
 
@@ -140,7 +144,7 @@ describe('RadixTransactionTable selection checkboxes', () => {
       </Theme>,
     );
 
-    // One per layout (the desktop table and the mobile cards).
+    // One per layout (the desktop table and the phone rows).
     const rowBoxes = screen.getAllByRole('checkbox', { name: 'Select Corner store, 10/20/2026' });
     expect(rowBoxes).toHaveLength(2);
     rowBoxes[0].focus();
@@ -221,5 +225,263 @@ describe('RadixTransactionTable quick-actions sheet focus', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(quick).toHaveFocus();
+  });
+});
+
+describe('RadixTransactionTable row actions', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(updateTransaction).mockResolvedValue({} as Awaited<ReturnType<typeof updateTransaction>>);
+  });
+
+  it('marks a transaction reviewed from its review circle, and not reviewed again', async () => {
+    renderWithProviders(
+      <Theme>
+        <RadixTransactionTable
+          transactions={[transaction, { ...transaction, id: 2, uuid: 't-2', review_status: 'reviewed' } as unknown as Transaction]}
+          users={users}
+          budgetPeriods={budgetPeriods}
+          budgetItems={[]}
+        />
+      </Theme>,
+    );
+    const [, open, reviewed] = screen.getAllByRole('row');
+    const circle = within(open).getByRole('button', { name: /^Needs review\. Mark reviewed/ });
+    expect(circle).toHaveAttribute('aria-pressed', 'false');
+    await userEvent.click(circle);
+    await waitFor(() => expect(updateTransaction).toHaveBeenCalledWith('t-1', { review_status: 'reviewed' }));
+
+    const done = within(reviewed).getByRole('button', { name: /^Reviewed\. Mark as not reviewed/ });
+    expect(done).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(done);
+    await waitFor(() => expect(updateTransaction).toHaveBeenCalledWith('t-2', { review_status: 'needs review' }));
+  });
+
+  it("offers to assign a task nobody has, and opens the list of people", async () => {
+    renderWithProviders(
+      <Theme>
+        <RadixTransactionTable
+          transactions={[
+            transaction,
+            { ...transaction, id: 2, uuid: 't-2', assigned_to: 7 } as unknown as Transaction,
+            { ...transaction, id: 3, uuid: 't-3', review_status: 'reviewed' } as unknown as Transaction,
+          ]}
+          users={users}
+          budgetPeriods={budgetPeriods}
+          budgetItems={[]}
+        />
+      </Theme>,
+    );
+    const [, unassigned, assigned, reviewed] = screen.getAllByRole('row');
+    // Not on a row someone has, nor on one already reviewed.
+    expect(within(assigned).queryByRole('button', { name: /^Assign Corner store/ })).not.toBeInTheDocument();
+    expect(within(reviewed).queryByRole('button', { name: /^Assign Corner store/ })).not.toBeInTheDocument();
+
+    await userEvent.click(within(unassigned).getByRole('button', { name: /^Assign Corner store/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Transaction actions' });
+    await userEvent.click(within(dialog).getByRole('button', { name: /Alice Smith/ }));
+    await waitFor(() => expect(updateTransaction).toHaveBeenCalledWith('t-1', { assigned_to: 7 }));
+  });
+
+  it("links a row to its transaction and to its open notes, when the page knows of any", () => {
+    renderWithProviders(
+      <Theme>
+        <RadixTransactionTable
+          transactions={[transaction, { ...transaction, id: 2, uuid: 't-2' } as unknown as Transaction]}
+          users={users}
+          budgetPeriods={budgetPeriods}
+          budgetItems={[]}
+          openNotes={new Map([['t-2', { count: 2, fromAgent: true }]])}
+        />
+      </Theme>,
+      { route: '/tags/abc?page=2' },
+    );
+    const [, first, second] = screen.getAllByRole('row');
+    const back = encodeURIComponent('/tags/abc?page=2');
+    expect(within(first).getByRole('link', { name: 'Corner store' })).toHaveAttribute('href', `/transactions/t-1?returnTo=${back}`);
+    expect(within(first).queryByRole('link', { name: /open .*note/ })).not.toBeInTheDocument();
+    expect(within(second).getByRole('link', { name: '2 open agent notes on Corner store, 10/20/2026' })).toHaveAttribute(
+      'href',
+      `/transactions/t-2?returnTo=${back}`,
+    );
+  });
+
+  it('shows the account under the payee, the type as its label and income with a plus', () => {
+    renderWithProviders(
+      <Theme>
+        <RadixTransactionTable
+          transactions={[
+            { ...transaction, account_name: 'Everyday checking', type: 'balance adjustment' } as unknown as Transaction,
+            { ...transaction, id: 2, uuid: 't-2', type: 'income', amount: 2500, budget_item_name: 'Paycheck', budget_period_id: 3 } as unknown as Transaction,
+          ]}
+          users={users}
+          budgetPeriods={budgetPeriods}
+          budgetItems={[]}
+          showAccount
+        />
+      </Theme>,
+    );
+    const [, adjustment, income] = screen.getAllByRole('row');
+    expect(adjustment).toHaveTextContent('Everyday checking');
+    expect(within(adjustment).getByTitle('Balance Adjustment')).toHaveTextContent('Adjustment');
+    expect(adjustment).toHaveTextContent('Uncategorized');
+    expect(adjustment).toHaveTextContent('($12.50)');
+    expect(income).toHaveTextContent('+$2,500.00');
+    expect(income).toHaveTextContent('Paycheck');
+    expect(income).toHaveTextContent('October 2026');
+  });
+});
+
+describe('RadixTransactionTable card', () => {
+  it('draws the filters above the rows and the pager under them, in one named card', () => {
+    renderWithProviders(
+      <Theme>
+        <RadixTransactionTable
+          label="Tasks"
+          transactions={[transaction]}
+          users={users}
+          budgetPeriods={budgetPeriods}
+          budgetItems={[]}
+          toolbar={<div>the filters</div>}
+          footer={<div>the pager</div>}
+        />
+      </Theme>,
+    );
+    const card = screen.getByRole('region', { name: 'Tasks' });
+    expect(card).toHaveTextContent('the filters');
+    expect(card).toHaveTextContent('the pager');
+    expect(within(card).getByRole('table')).toBeInTheDocument();
+  });
+
+  it('says there are none, or what the page says instead, and keeps the filters', () => {
+    const { rerender } = renderWithProviders(
+      <Theme>
+        <RadixTransactionTable transactions={[]} users={users} budgetPeriods={budgetPeriods} budgetItems={[]} toolbar={<div>the filters</div>} />
+      </Theme>,
+    );
+    expect(screen.getByText('No transactions found')).toBeInTheDocument();
+    expect(screen.getByText('the filters')).toBeInTheDocument();
+    rerender(
+      <Theme>
+        <RadixTransactionTable transactions={[]} users={users} budgetPeriods={budgetPeriods} budgetItems={[]} emptyState={<p>Nothing to review</p>} />
+      </Theme>,
+    );
+    expect(screen.getByText('Nothing to review')).toBeInTheDocument();
+    expect(screen.queryByText('No transactions found')).not.toBeInTheDocument();
+  });
+
+  it('while it loads, keeps its card and its filters, and says it is loading', () => {
+    renderWithProviders(
+      <Theme>
+        <RadixTransactionTable
+          label="Transactions"
+          loading
+          transactions={[]}
+          users={users}
+          budgetPeriods={budgetPeriods}
+          budgetItems={[]}
+          selectedTransactions={new Set(['t-1'])}
+          toolbar={(bulk) => <div data-testid="toolbar">{bulk}</div>}
+        />
+      </Theme>,
+    );
+    const card = screen.getByRole('region', { name: 'Transactions' });
+    expect(within(card).getByLabelText('Loading transactions')).toHaveAttribute('aria-busy', 'true');
+    expect(within(card).getByTestId('toolbar')).toBeEmptyDOMElement();
+    expect(screen.queryByText('No transactions found')).not.toBeInTheDocument();
+  });
+
+  it('fits its card: a narrow one leaves out Type and Status, a narrower one shows the phone rows', () => {
+    const { rerender } = renderWithProviders(
+      <Theme>
+        <RadixTransactionTable transactions={[transaction]} users={users} budgetPeriods={budgetPeriods} budgetItems={[]} />
+      </Theme>,
+    );
+    // The card's width decides (container queries), so the table also fits beside a side panel.
+    const table = screen.getByRole('table');
+    const heading = (name: string) => within(table).getByRole('columnheader', { name });
+    expect(heading('Type')).toHaveClass('@max-[940px]:hidden');
+    expect(heading('Status')).toHaveClass('@max-[940px]:hidden');
+    expect(heading('Amount')).not.toHaveClass('@max-[940px]:hidden');
+    // Each row's cells follow their headings.
+    expect(within(table).getAllByRole('row')[1].querySelectorAll('.\\@max-\\[940px\\]\\:hidden')).toHaveLength(2);
+    expect(table.closest('.hidden')).toHaveClass('@min-[752px]:block');
+    expect(document.querySelector('[data-transaction-row]')?.parentElement).toHaveClass('@min-[752px]:hidden');
+
+    // With a balance column the table needs 100px more.
+    rerender(
+      <Theme>
+        <RadixTransactionTable transactions={[transaction]} users={users} budgetPeriods={budgetPeriods} budgetItems={[]} showBalance />
+      </Theme>,
+    );
+    expect(within(screen.getByRole('table')).getByRole('columnheader', { name: 'Type' })).toHaveClass('@max-[1040px]:hidden');
+    expect(screen.getByRole('table').closest('.hidden')).toHaveClass('@min-[852px]:block');
+  });
+
+  it('hands the bulk actions to a toolbar that places them, and gives them a row of their own otherwise', () => {
+    const selected = new Set(['t-1']);
+    const { rerender } = renderWithProviders(
+      <Theme>
+        <RadixTransactionTable
+          transactions={[transaction]}
+          users={users}
+          budgetPeriods={budgetPeriods}
+          budgetItems={[]}
+          selectedTransactions={selected}
+          toolbar={(bulk) => <div data-testid="toolbar">{bulk}</div>}
+        />
+      </Theme>,
+    );
+    expect(within(screen.getByTestId('toolbar')).getByRole('group', { name: 'Selected transactions' })).toHaveTextContent('1 selected');
+    expect(document.querySelector('[data-bulk-row]')).toBeNull();
+
+    rerender(
+      <Theme>
+        <RadixTransactionTable transactions={[transaction]} users={users} budgetPeriods={budgetPeriods} budgetItems={[]} selectedTransactions={selected} />
+      </Theme>,
+    );
+    expect(within(document.querySelector('[data-bulk-row]') as HTMLElement).getByRole('group', { name: 'Selected transactions' })).toBeInTheDocument();
+
+    // Nothing selected, or a table without checkboxes: no bar.
+    rerender(
+      <Theme>
+        <RadixTransactionTable
+          transactions={[transaction]}
+          users={users}
+          budgetPeriods={budgetPeriods}
+          budgetItems={[]}
+          selectedTransactions={selected}
+          showCheckboxes={false}
+        />
+      </Theme>,
+    );
+    expect(screen.queryByRole('group', { name: 'Selected transactions' })).not.toBeInTheDocument();
+  });
+
+  it('clears the selection through the page, or row by row without a handler', async () => {
+    const onTransactionSelect = vi.fn();
+    const onClearSelection = vi.fn();
+    const table = (clear?: () => void) => (
+      <Theme>
+        <RadixTransactionTable
+          transactions={[transaction, { ...transaction, id: 2, uuid: 't-2' } as unknown as Transaction]}
+          users={users}
+          budgetPeriods={budgetPeriods}
+          budgetItems={[]}
+          selectedTransactions={new Set(['t-1', 't-2', 'on-another-page'])}
+          onTransactionSelect={onTransactionSelect}
+          onClearSelection={clear}
+        />
+      </Theme>
+    );
+    const { rerender } = renderWithProviders(table());
+    // Only the rows shown count.
+    expect(screen.getByRole('group', { name: 'Selected transactions' })).toHaveTextContent('2 selected');
+    await userEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+    expect(onTransactionSelect.mock.calls).toEqual([['t-1'], ['t-2']]);
+
+    rerender(table(onClearSelection));
+    await userEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+    expect(onClearSelection).toHaveBeenCalledTimes(1);
   });
 });

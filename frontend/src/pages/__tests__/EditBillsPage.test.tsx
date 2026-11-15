@@ -45,6 +45,10 @@ const resetLoading = () => { tagsData = emptyArr; itemTagsData = emptyArr; };
 // What the usage answer says of its history.
 let historyLocked = false;
 
+// The month's bills (GET /bills) and the bill's due dates (GET /bills/:uuid/due-dates).
+let billMonthData: unknown;
+let dueDatesData: unknown;
+
 vi.mock('../../hooks/queries', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../hooks/queries')>();
   const noop = () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false });
@@ -56,9 +60,11 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useMerchantsQuery: () => ({ data: emptyArr }),
     useTagsQuery: () => ({ data: tagsData, isLoading: tagsData === undefined }),
     useBudgetItemTagsQuery: () => ({ data: itemTagsData }),
-    // isLoading keeps the history sidebar on its spinner branch, avoiding the
-    // Radix ScrollArea jsdom render loop. The form under test is unaffected.
+    // The history panel stays on its loader unless a test gives it a page.
     useBudgetItemTransactionsPage: () => historyPage,
+    // The side card of this month's due date: none unless a test sets one.
+    useBillMonthQuery: () => ({ data: billMonthData, isLoading: false }),
+    useBillDueDatesQuery: () => ({ data: dueDatesData, isLoading: false }),
     useBudgetEventHistoryQuery: () => ({ data: { data: emptyArr }, isLoading: true }),
     useCreateMerchantMutation: noop,
     useUpdateBudgetItemMutation: () => ({ mutateAsync: updateBudgetItem, isPending: false }),
@@ -92,7 +98,7 @@ describe('EditBillsPage (react-hook-form)', () => {
     const nameInput = await screen.findByDisplayValue('Electric');
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, 'Power Bill');
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() => expect(updateBudgetItem).toHaveBeenCalledTimes(1));
     const arg = updateBudgetItem.mock.calls[0][0];
     expect(arg.uuid).toBe('bill-1');
@@ -115,7 +121,7 @@ describe('EditBillsPage (react-hook-form)', () => {
       expect(screen.queryByText(/has money recorded in an earlier period/)).not.toBeInTheDocument();
       await userEvent.clear(nameInput);
       await userEvent.type(nameInput, 'Power Bill');
-      await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+      await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
       await waitFor(() => expect(updateBudgetItem).toHaveBeenCalledTimes(1));
       expect(updateBudgetItem.mock.calls[0][0].data).toMatchObject({ name: 'Power Bill', rollover: true, type: 'Envelope', recurring_payment_frequency: 1 });
     } finally {
@@ -128,7 +134,7 @@ describe('EditBillsPage (react-hook-form)', () => {
     renderPage();
     const nameInput = await screen.findByDisplayValue('Electric');
     await userEvent.clear(nameInput);
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
     expect(await screen.findByText(/budget item name is required/i)).toBeInTheDocument();
     expect(updateBudgetItem).not.toHaveBeenCalled();
   });
@@ -137,7 +143,7 @@ describe('EditBillsPage (react-hook-form)', () => {
   // balance, and Save did nothing: no request, no message, the focus left on the button.
   const quarterly = { ...billItem, recurring_payment_frequency: 3, rollover_target_amount: 360, rollover_starting_balance: 50 };
   const pickFrequency = async (name: string) => {
-    await userEvent.click(screen.getByRole('combobox', { name: /payment frequency/i }));
+    await userEvent.click(screen.getByRole('combobox', { name: /^frequency/i }));
     await userEvent.click(await screen.findByRole('option', { name }));
   };
 
@@ -151,7 +157,7 @@ describe('EditBillsPage (react-hook-form)', () => {
       await userEvent.type(starting, '1,00o');
       await pickFrequency('Monthly');
       expect(screen.queryByLabelText(/envelope starting balance/i)).not.toBeInTheDocument();
-      await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+      await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
       await waitFor(() => expect(updateBudgetItem).toHaveBeenCalledTimes(1));
       const data = updateBudgetItem.mock.calls[0][0].data;
       expect(data.recurring_payment_frequency).toBe(1);
@@ -176,7 +182,7 @@ describe('EditBillsPage (react-hook-form)', () => {
       expect(screen.getByLabelText(/envelope starting balance/i)).toHaveValue('50.00');
 
       await pickFrequency('Monthly');
-      await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+      await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
       await waitFor(() => expect(updateBudgetItem).toHaveBeenCalledTimes(1));
       expect(updateBudgetItem.mock.calls[0][0].data).toMatchObject({
         recurring_payment_frequency: 1,
@@ -198,7 +204,7 @@ describe('EditBillsPage (react-hook-form)', () => {
       const starting = screen.getByLabelText(/envelope starting balance/i);
       await userEvent.clear(starting);
       await userEvent.type(starting, '100000000000');
-      await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+      await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
       await waitFor(() => expect(starting).toHaveAccessibleDescription('Enter an amount up to 9,999,999,999.99.'));
       expect(starting).toHaveAttribute('aria-invalid', 'true');
       expect(updateBudgetItem).not.toHaveBeenCalled();
@@ -214,8 +220,8 @@ describe('EditBillsPage (react-hook-form)', () => {
     try {
       renderPage();
       await screen.findByDisplayValue('Electric');
-      expect(screen.getByRole('combobox', { name: /payment frequency/i })).toHaveTextContent('Monthly');
-      await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+      expect(screen.getByRole('combobox', { name: /^frequency/i })).toHaveTextContent('Monthly');
+      await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
       await waitFor(() => expect(updateBudgetItem).toHaveBeenCalledTimes(1));
       expect(updateBudgetItem.mock.calls[0][0].data).toMatchObject({ recurring_payment_frequency: 1 });
     } finally {
@@ -226,10 +232,10 @@ describe('EditBillsPage (react-hook-form)', () => {
   it('refuses a bill amount it can\'t read, beside the field, and sends nothing', async () => {
     renderPage();
     await screen.findByDisplayValue('Electric');
-    const box = screen.getByLabelText(/^bill amount/i);
+    const box = screen.getByLabelText(/^amount/i);
     await userEvent.clear(box);
     await userEvent.type(box, '12o');
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
     expect(await screen.findByText(UNREADABLE_AMOUNT_MESSAGE)).toBeInTheDocument();
     await waitFor(() => expect(box).toHaveFocus());
     expect(updateBudgetItem).not.toHaveBeenCalled();
@@ -238,7 +244,7 @@ describe('EditBillsPage (react-hook-form)', () => {
   // loading; an effect that depends on it and sets state looped (React error #185).
   it.each([
     ['the item\'s tags', () => { itemTagsData = undefined; }, () => screen.findByDisplayValue('Electric')],
-    ['the tag list', () => { tagsData = undefined; }, () => screen.findByText('Loading bill...')],
+    ['the tag list', () => { tagsData = undefined; }, () => screen.findByText('Loading bill…')],
   ])('renders without an update loop while %s are loading', async (_what, setLoading, find) => {
     setLoading();
     try {
@@ -253,10 +259,10 @@ describe('EditBillsPage (react-hook-form)', () => {
   });
 });
 
-// A bill's actual is pre-signed (negative when it was paid), and the goal card
-// showed "Previously Spent" only for a positive one, so never once the bill had been paid.
+// A bill's actual is pre-signed (negative when it was paid), and the progress card
+// showed what it spent only for a positive one, so never once the bill had been paid.
 describe('EditBillsPage goal progress', () => {
-  it('shows what the bill spent this period as Previously Spent', async () => {
+  it('shows what the bill spent this period', async () => {
     budgetItems[0] = { ...billItem, recurring_payment_frequency: 6, rollover_target_amount: 600 };
     historyData = {
       budget_item_uuid: 'bill-1',
@@ -265,9 +271,9 @@ describe('EditBillsPage goal progress', () => {
     };
     try {
       renderPage();
-      expect(await screen.findByText('Progress Toward Target')).toBeInTheDocument();
-      // The card wants the amount spent, positive, and shows it as "-$120.00".
-      expect(screen.getByText('Previously Spent:').parentElement).toHaveTextContent('Previously Spent:-$120.00');
+      expect(await screen.findByText('Progress toward target')).toBeInTheDocument();
+      // The card wants the amount spent, positive, and shows it as money out: "($120.00)".
+      expect(screen.getByText('Spent this period').closest('.kv-row')).toHaveTextContent('Spent this period($120.00)');
     } finally {
       budgetItems[0] = billItem;
       historyData = undefined;
@@ -297,7 +303,7 @@ describe('EditBillsPage history', () => {
     };
     try {
       renderPage();
-      expect(await screen.findByText('Transactions (14)')).toBeInTheDocument();
+      expect(await screen.findByText('14 transactions')).toBeInTheDocument();
       expect(screen.getByText('Electric payment 1')).toBeInTheDocument();
       expect(screen.getByText('Page 1 of 2')).toBeInTheDocument();
       await userEvent.click(screen.getByRole('button', { name: 'Next page' }));
@@ -323,5 +329,93 @@ describe('EditBillsPage returnTo', () => {
     renderWithProviders(<Theme><EditBillsPage /></Theme>, { route: `/?returnTo=${encodeURIComponent(returnTo)}` });
     await screen.findByDisplayValue('Electric');
     expect(screen.getByRole('link', { name: /cancel/i })).toHaveAttribute('href', expected);
+  });
+});
+
+// The side card: the bill's due date this month as the Bills page has it, or, for a bill not
+// due this month, its next open due date.
+describe('EditBillsPage due date card', () => {
+  const occurrence = (over: Record<string, unknown>) => ({
+    uuid: 'occ-1',
+    bill: { uuid: 'bill-1', name: 'Electric', varies: false },
+    due_date: '2026-11-12',
+    expected: 120,
+    paid: 0,
+    status: 'overdue',
+    paid_date: null,
+    resolution: null,
+    note: null,
+    payments: [],
+    ...over,
+  });
+
+  it("shows this month's due date, its status and what is paid", async () => {
+    billMonthData = { occurrences: [occurrence({ bill: { uuid: 'other', name: 'Water', varies: false }, status: 'paid' }), occurrence({})] };
+    try {
+      renderPage();
+      expect(await screen.findByText('This month')).toBeInTheDocument();
+      expect(screen.getByText('Due').closest('.kv-row')).toHaveTextContent('DueNov 12');
+      expect(screen.getByText('Status').closest('.kv-row')).toHaveTextContent('Overdue');
+      // Nothing paid is a dash, never $0.00.
+      expect(screen.getByText('Paid').closest('.kv-row')).toHaveTextContent('Paid—');
+    } finally {
+      billMonthData = undefined;
+    }
+  });
+
+  it('shows what was paid and when once it is', async () => {
+    billMonthData = { occurrences: [occurrence({ status: 'paid', paid: 118.4, paid_date: '2026-11-10' })] };
+    try {
+      renderPage();
+      expect(await screen.findByText('This month')).toBeInTheDocument();
+      // "Paid" is the status's word too: the row is the one with the day it was paid.
+      expect(screen.getByText('On Nov 10').closest('.kv-row')).toHaveTextContent('PaidOn Nov 10$118.40');
+    } finally {
+      billMonthData = undefined;
+    }
+  });
+
+  it('shows the next open due date of a bill not due this month', async () => {
+    billMonthData = { occurrences: [] };
+    dueDatesData = [
+      { due_date: '2026-07-20', status: 'paid', expected: 684 },
+      { due_date: '2027-01-20', status: 'upcoming', expected: 684 },
+    ];
+    try {
+      renderPage();
+      expect(await screen.findByText('Next due')).toBeInTheDocument();
+      expect(screen.getByText('Due').closest('.kv-row')).toHaveTextContent('DueJan 20, 2027');
+      expect(screen.getByText('Expected').closest('.kv-row')).toHaveTextContent('Expected$684.00');
+      expect(screen.queryByText('This month')).not.toBeInTheDocument();
+    } finally {
+      billMonthData = undefined;
+      dueDatesData = undefined;
+    }
+  });
+});
+
+// "More" (icon, colour, tags, notes, the agent's instructions) is folded on this editor, as
+// the design has it, unless the bill has something written there.
+describe('EditBillsPage More', () => {
+  it('starts open for a bill with notes', async () => {
+    renderPage();
+    await screen.findByDisplayValue('Electric');
+    expect(screen.getByRole('button', { name: 'More' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('starts folded for a bill with no notes, instructions or auto-tag, and opens when asked', async () => {
+    const notes = billItem.notes;
+    billItem.notes = '';
+    try {
+      renderPage();
+      await screen.findByDisplayValue('Electric');
+      const more = screen.getByRole('button', { name: 'More' });
+      expect(more).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.getByLabelText('Notes')).not.toBeVisible();
+      await userEvent.click(more);
+      expect(screen.getByLabelText('Notes')).toBeVisible();
+    } finally {
+      billItem.notes = notes;
+    }
   });
 });

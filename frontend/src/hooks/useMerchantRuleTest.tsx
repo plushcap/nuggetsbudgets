@@ -73,10 +73,10 @@ export function useMerchantRuleTest(merchant: Merchant): MerchantRuleTest {
       return;
     }
     const confirmed = await confirmAsync({
-      title: 'Apply Merchant Rules',
+      title: 'Apply merchant rules',
       message: `Apply "${merchant.name}" to ${selected.size} selected transactions?\n\nThis will update the merchant assignment for these transactions.`,
       variant: 'info',
-      confirmText: 'Apply Rules',
+      confirmText: 'Apply rules',
       cancelText: 'Cancel',
       icon: <Settings size={24} />,
     });

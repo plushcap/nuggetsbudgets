@@ -112,6 +112,23 @@ describe('Budget routes: what they are sent', () => {
       expect(cleared.body).toMatchObject({ amount_min: null, amount_max: null });
     });
 
+    // A minimum of 50 with a maximum of 10 was stored, and matched no amount.
+    it('refuses a minimum above the maximum, and takes equal bounds', async () => {
+      const before = await rulesCount();
+      for (const [amount_min, amount_max] of [[50, 10], ['50.00', '49.99'], [0, -1]]) {
+        const res = await create({ budget_item_id: groceries.id, method: 'contains', matching_text: 'x', amount_min, amount_max }).expect(400);
+        expect(res.body).toMatchObject({ code: 'VALIDATION_ERROR', message: 'Maximum amount can’t be less than the minimum amount', details: [{ field: 'amount_max' }] });
+      }
+      const swapped = await update(rule, { budget_item_id: groceries.id, method: 'contains', matching_text: 'corner', amount_min: 50, amount_max: 10 }).expect(400);
+      expect(swapped.body).toMatchObject({ code: 'VALIDATION_ERROR', details: [{ field: 'amount_max' }] });
+      expect(await rulesCount()).toBe(before);
+
+      const equal = await create({ budget_item_id: groceries.id, method: 'contains', matching_text: 'exactly ten', amount_min: '10', amount_max: 10 }).expect(201);
+      expect(equal.body).toMatchObject({ amount_min: '10.00', amount_max: '10.00' });
+      // One bound alone is still a rule.
+      await create({ budget_item_id: groceries.id, method: 'contains', matching_text: 'fifty up', amount_min: 50 }).expect(201);
+    });
+
     it('reads the amount bounds in cents, refusing more than 2 decimals or what is not a number', async () => {
       const before = await rulesCount();
       const tooFine = await create({ budget_item_id: groceries.id, method: 'contains', matching_text: 'x', amount_min: 12.345 }).expect(400);

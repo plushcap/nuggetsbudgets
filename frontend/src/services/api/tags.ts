@@ -51,6 +51,19 @@ export const getTagSummary = async (uuid: string): Promise<TagSummary> => {
   return parseAnswer(tagSummaryResponseSchema, await handleResponse<unknown>(response), 'tag summary');
 };
 
+/**
+ * Every tag's summary in a range of calendar days (all time without one): the count and
+ * totals of the transactions carrying the tag or a tag below it, each once. Rows of
+ * tagSummaryResponseSchema, as GET /tags/:uuid/summary answers one tag.
+ */
+export const getTagSummaries = async (
+  params?: { start_date?: string | undefined; end_date?: string | undefined },
+): Promise<TagSummary[]> => {
+  const q = queryString(tagReportQuery, { start_date: params?.start_date, end_date: params?.end_date });
+  const response = await fetch(`${API_BASE_URL}/tags/summaries${q}`, { headers: getAuthHeaders() });
+  return parseAnswer(tagSummaryResponseSchema.array(), await handleResponse<unknown>(response), 'tag summaries');
+};
+
 /** Transactions for a tag (optionally windowed/paginated): rows of the shared transaction list. */
 export const getTagTransactions = async (
   uuid: string,
@@ -78,12 +91,12 @@ export const getTagTimeseries = async (
   return parseAnswer(tagTimeSeriesResponseSchema, await handleResponse<unknown>(response), 'tag time series');
 };
 
-/** Sub-tag spending breakdown for a tag (for the pie chart). */
+/** A tag's totals split across its direct sub-tags and itself, over a range of calendar days (both ends optional, inclusive). */
 export const getTagBreakdown = async (
   uuid: string,
-  params?: { start_date?: string | undefined },
+  params?: { start_date?: string | undefined; end_date?: string | undefined },
 ): Promise<{ breakdown: TagBreakdownSlice[] }> => {
-  const q = queryString(tagReportQuery, { start_date: params?.start_date });
+  const q = queryString(tagReportQuery, { start_date: params?.start_date, end_date: params?.end_date });
   const response = await fetch(`${API_BASE_URL}/tags/${uuid}/breakdown${q}`, { headers: getAuthHeaders() });
   return parseAnswer(tagBreakdownResponseSchema, await handleResponse<unknown>(response), 'tag breakdown');
 };

@@ -196,4 +196,28 @@ describeDb('Annotation routes', () => {
     // Running it again finds nothing open.
     expect((await h.call(session, 'post', '/api/annotations/manual-resolve', { scope: 'all' })).body.resolved).toBe(0);
   });
+
+  it("resolves the threads named in one request: the open ones of them, never another ledger's", async () => {
+    const open = async (body: string) => {
+      const made = await h.call(session, 'post', '/api/annotations', { subject_type: 'transaction', subject_uuid: txnA2, kind: 'flag', body });
+      expect(made.status).toBe(201);
+      return made.body.uuid as string;
+    };
+    const [first, second, left] = [await open('One'), await open('Two'), await open('Left open')];
+    // Settled meanwhile: it is skipped, not a refusal.
+    expect((await h.call(session, 'post', '/api/annotations/manual-resolve', { uuid: second })).status).toBe(200);
+
+    const listed = await h.call(session, 'post', '/api/annotations/manual-resolve', { uuids: [first, second, threadB] });
+    expect(listed.status, listed.text).toBe(200);
+    expect(listed.body.resolved).toBe(1);
+    expect(await status(a, first)).toBe('answered');
+    expect(await status(a, left)).toBe('open');
+    expect(await status(b, threadB)).toBe('open');
+
+    // Exactly one of the three ways, and a list that names something.
+    for (const bad of [{ uuids: [] }, { uuids: [first], scope: 'all' }, { uuid: first, uuids: [first] }, { uuids: ['nope'] }, {}]) {
+      expect((await h.call(session, 'post', '/api/annotations/manual-resolve', bad)).status, JSON.stringify(bad)).toBe(400);
+    }
+    expect(await status(a, left)).toBe('open');
+  });
 });

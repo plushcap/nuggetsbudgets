@@ -1,10 +1,9 @@
-import React, { useId, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Controller, get, useFieldArray, useForm, useWatch, type Control } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Link as RouterLink } from 'react-router-dom';
-import { Box, Button, Callout, Card, Checkbox, Flex, Grid, Heading, Link, Select, Text, TextField, VisuallyHidden } from '@radix-ui/themes';
+import { Button, Card, DropdownMenu, Flex, Heading, Link, Select, Switch, Text, TextField } from '@radix-ui/themes';
 import FormSelectRoot from '../components/forms/FormSelectRoot';
-import { BellRing, Info, Plus, Save, Trash2 } from 'lucide-react';
 import type { z } from 'zod';
 import {
   NOTIFICATION_AUDIENCES,
@@ -23,8 +22,15 @@ import { useAuth } from '../contexts/AuthContext';
 import { useNotificationRulesQuery, useSaveNotificationRulesMutation } from '../hooks/queries/settingsExtras';
 import { logger } from '../utils/logger';
 import { apiErrorMessage } from '../utils/errors';
-import FieldError, { fieldErrorProps } from '../components/forms/FieldError';
-import PageContainer from '../components/PageContainer';
+import { fieldErrorProps } from '../components/forms/FieldError';
+import PageContainer, { PageStack } from '../components/PageContainer';
+import DetailLayout from '../components/DetailLayout';
+import EmptyState from '../components/EmptyState';
+import FormActions from '../components/FormActions';
+import FormSection, { FormField, fieldHintId } from '../components/FormSection';
+import LoadError from '../components/LoadError';
+import Notice from '../components/Notice';
+import { CARD_PAD, SMALL_TEXT } from '../components/templateStyles';
 
 /**
  * The ledger's notification rules: what
@@ -86,14 +92,55 @@ function firstMessage(tree: unknown): string | undefined {
   return undefined;
 }
 
-/** A field label with its rule said to screen readers: "Name for The week in review". */
-function labelIn(label: string, rule: string): React.ReactNode {
-  return (
-    <>
-      {label} <VisuallyHidden>for {rule}</VisuallyHidden>
-    </>
-  );
-}
+/** A field's name with its rule, for a screen reader: "Name for The week in review". */
+const nameIn = (label: string, rule: string): string => `${label} for ${rule}`;
+
+/** The most rules a ledger may have (the schema's limit). */
+const MAX_RULES = 20;
+
+/** What "Add rule" offers: each kind of rule, as a new rule of that kind starts. */
+const newRules: readonly { kind: string; menu: string; make: () => RulesValues['rules'][number] }[] = [
+  {
+    kind: 'budget_item',
+    menu: 'Budget item rule',
+    make: () => ({ key: newKey('budget'), label: 'Most of a budget used', enabled: true, sendBy: 'both', kind: 'budget_item', when: { all: [{ fact: 'percent_used', gte: 90 }, { fact: 'budgeted', gt: 0 }] } }),
+  },
+  {
+    kind: 'transaction',
+    menu: 'Transaction rule',
+    make: () => ({
+      key: newKey('transaction'),
+      label: 'A transaction that matches',
+      enabled: true,
+      sendBy: 'both',
+      kind: 'transaction',
+      audience: 'everyone',
+      when: { all: [{ fact: 'type', is: 'expense' }, { fact: 'size', gte: 500 }] },
+    }),
+  },
+  {
+    kind: 'review_reminder',
+    menu: 'Review reminder',
+    make: () => ({ key: newKey('review'), label: 'Transactions waiting for review', enabled: true, sendBy: 'both', kind: 'review_reminder', when: { fact: 'unreviewed_count', gte: 10 }, everyDays: 3, hour: 9 }),
+  },
+  {
+    kind: 'digest',
+    menu: 'Weekly digest',
+    make: () => ({ key: newKey('digest'), label: 'The week in review', enabled: true, sendBy: 'both', kind: 'digest', weekday: 7, hour: 18 }),
+  },
+  {
+    kind: 'bill',
+    menu: 'Bill rule',
+    make: () => ({
+      key: newKey('bill'),
+      label: 'A bill due soon',
+      enabled: true,
+      sendBy: 'both',
+      kind: 'bill',
+      when: { all: [{ fact: 'paid', is: false }, { fact: 'skipped', is: false }, { fact: 'days_until_due', gte: 0 }, { fact: 'days_until_due', lte: 3 }] },
+    }),
+  },
+];
 
 /**
  * A refused save's reason, and its problems with the field each names (validateBody's
@@ -112,27 +159,26 @@ function serverProblems(error: unknown): { message: string; issues: { field: str
 const NotificationRulesPage: React.FC = () => {
   const rules = useNotificationRulesQuery({ meta: { suppressErrorToast: true } });
 
+  if (rules.isError) {
+    return (
+      <LoadError
+        title="Notifications didn’t load"
+        message="The notification rules didn't load. Check the connection and try again."
+        error={rules.error}
+        onRetry={() => void rules.refetch()}
+        retrying={rules.isFetching}
+      />
+    );
+  }
+
   return (
     <PageContainer>
       <SettingsPageHeader
+        eyebrow="Settings · This ledger"
         title="Notifications"
-        subtitle="What this ledger tells its members about, and when"
-        icon={<BellRing size={20} className="text-[var(--accent-11)]" />}
-        backPath="/settings"
+        subtitle="What this ledger tells its members about, and when."
       />
-      {rules.isPending ? (
-        <PageLoader />
-      ) : rules.isError ? (
-        <Callout.Root color="red">
-          <Callout.Icon><Info size={16} /></Callout.Icon>
-          <Callout.Text>
-            The notification rules didn't load.{' '}
-            <Button variant="ghost" size="1" onClick={() => void rules.refetch()}>Try again</Button>
-          </Callout.Text>
-        </Callout.Root>
-      ) : (
-        <RulesForm rules={rules.data} />
-      )}
+      {rules.isPending ? <PageLoader /> : <RulesForm rules={rules.data} />}
     </PageContainer>
   );
 };
@@ -176,230 +222,225 @@ function RulesForm({ rules }: { rules: NotificationRules }) {
     list.append(rule);
   };
 
+  const atLimit = list.fields.length >= MAX_RULES;
+  const listError = formState.errors.rules?.root?.message ?? formState.errors.rules?.message;
+
   return (
-    <form ref={form} onSubmit={(event) => void submit(event)} noValidate>
-      <Flex direction="column" gap="4">
-        <Text size="2" color="gray">
-          Send by sets the channels a rule may use. Within those, each person chooses how it reaches them in{' '}
-          <Link asChild size="2">
-            <RouterLink to="/profile">My Profile</RouterLink>
+    <DetailLayout
+      sideFirstOnPhone
+      side={
+        <Notice title="How this works">
+          Each person picks their own channels (email, phone) in{' '}
+          <Link asChild>
+            <RouterLink to="/profile">Profile</RouterLink>
           </Link>
-          .{readOnly && ' Only ledger admins can change the rules.'}
-        </Text>
+          . These rules decide what is worth telling anyone, and Send by sets the channels a rule may use.
+          {readOnly && ' Only ledger admins can change the rules.'}
+        </Notice>
+      }
+    >
+      <form ref={form} onSubmit={(event) => void submit(event)} noValidate>
+        <PageStack>
+          {list.fields.length === 0 && (
+            <EmptyState title="No rules, so no notifications." {...(readOnly ? {} : { description: 'Add a rule to tell this ledger’s members about bills, budgets and transactions.' })} />
+          )}
 
-        {list.fields.length === 0 && <Text size="2" color="gray">No rules, so no notifications.</Text>}
+          {list.fields.map((field, index) => {
+            const rule = values[index];
+            if (!rule) return null;
+            const label = rule.label || `Rule ${index + 1}`;
+            const headingId = `notification-rule-${index}`;
+            const conditionError = firstMessage(get(formState.errors, `rules.${index}.when`));
+            const labelError = formState.errors.rules?.[index]?.label?.message;
+            return (
+              <Card key={field.id} role="group" aria-labelledby={headingId} className={CARD_PAD}>
+                <Flex direction="column" gap="4">
+                  <Flex justify="between" align="center" gap="3" wrap="wrap">
+                    <Heading as="h2" size="3" weight="bold" id={headingId} tabIndex={-1} data-rule-heading className="text-[length:calc(17px*var(--scaling))]">
+                      {label}
+                    </Heading>
+                    <Flex align="center" gap="4" ml="auto">
+                      <Controller
+                        control={control}
+                        name={`rules.${index}.enabled`}
+                        render={({ field: enabled }) => (
+                          <Text as="label" weight="medium" className={SMALL_TEXT}>
+                            <Flex gap="2" align="center">
+                              Send it
+                              <Switch
+                                size="2"
+                                aria-label={nameIn('Send it', label)}
+                                disabled={readOnly}
+                                checked={enabled.value === true}
+                                onCheckedChange={(checked) => enabled.onChange(checked === true)}
+                              />
+                            </Flex>
+                          </Text>
+                        )}
+                      />
+                      {!readOnly && (
+                        <Button
+                          type="button"
+                          size="2"
+                          variant="ghost"
+                          color="gray"
+                          aria-label={`Remove ${label}`}
+                          onClick={() => {
+                            setSaved(false);
+                            list.remove(index);
+                            // The button goes with its rule, so focus moves to the rule
+                            // that takes its place, or to adding one.
+                            window.setTimeout(() => {
+                              const next = form.current?.querySelectorAll<HTMLElement>('[data-rule-heading]')[index]
+                                ?? form.current?.querySelector<HTMLElement>('[data-add-rule]');
+                              next?.focus();
+                            });
+                          }}
+                        >
+                          Remove
+                        </Button>
+                      )}
+                    </Flex>
+                  </Flex>
 
-        {list.fields.map((field, index) => {
-          const rule = values[index];
-          if (!rule) return null;
-          const label = rule.label || `Rule ${index + 1}`;
-          const headingId = `notification-rule-${index}`;
-          const conditionError = firstMessage(get(formState.errors, `rules.${index}.when`));
-          const labelError = formState.errors.rules?.[index]?.label?.message;
-          return (
-            <Card key={field.id} role="group" aria-labelledby={headingId}>
-              <Flex direction="column" gap="4" p="2">
-                <Flex justify="between" align="center" gap="3">
-                  <Heading as="h3" size="4" id={headingId} tabIndex={-1} data-rule-heading>{label}</Heading>
-                  {!readOnly && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      color="gray"
-                      aria-label={`Remove ${label}`}
-                      onClick={() => {
-                        setSaved(false);
-                        list.remove(index);
-                        // The button goes with its rule, so focus moves to the rule
-                        // that takes its place, or to adding one.
-                        window.setTimeout(() => {
-                          const next = form.current?.querySelectorAll<HTMLElement>('[data-rule-heading]')[index]
-                            ?? form.current?.querySelector<HTMLElement>('[data-add-rule]');
-                          next?.focus();
-                        });
-                      }}
-                    >
-                      <Trash2 size={16} />
-                      Remove
-                    </Button>
+                  <FormSection>
+                    <FormField label="Name" htmlFor={`${headingId}-label`} error={labelError}>
+                      <TextField.Root
+                        id={`${headingId}-label`}
+                        size="3"
+                        aria-label={nameIn('Name', label)}
+                        readOnly={readOnly}
+                        {...register(`rules.${index}.label`)}
+                        {...fieldErrorProps(`${headingId}-label`, labelError)}
+                      />
+                    </FormField>
+                    <ChoiceField control={control} name={`rules.${index}.sendBy`} id={`${headingId}-send-by`} label="Send by" rule={label} choices={sendByChoices} readOnly={readOnly} />
+                    {rule.kind === 'transaction' && (
+                      <ChoiceField control={control} name={`rules.${index}.audience`} id={`${headingId}-audience`} label="Who gets it" rule={label} choices={audiences} readOnly={readOnly} />
+                    )}
+                    {rule.kind === 'review_reminder' && (
+                      <ChoiceField control={control} name={`rules.${index}.everyDays`} id={`${headingId}-every`} label="At most" rule={label} choices={everyDaysChoices} readOnly={readOnly} />
+                    )}
+                    {rule.kind === 'review_reminder' && (
+                      <ChoiceField control={control} name={`rules.${index}.hour`} id={`${headingId}-hour`} label="Not before" hint={TIME_ZONE_HINT} rule={label} choices={hours} readOnly={readOnly} />
+                    )}
+                    {rule.kind === 'digest' && (
+                      <ChoiceField control={control} name={`rules.${index}.weekday`} id={`${headingId}-weekday`} label="Day" rule={label} choices={weekdays} readOnly={readOnly} />
+                    )}
+                    {rule.kind === 'digest' && (
+                      <ChoiceField control={control} name={`rules.${index}.hour`} id={`${headingId}-hour`} label="Time" hint={TIME_ZONE_HINT} rule={label} choices={hours} readOnly={readOnly} />
+                    )}
+                  </FormSection>
+
+                  {rule.kind === 'digest' ? (
+                    <Text as="p" color="gray" className={SMALL_TEXT}>
+                      {kindIntro[rule.kind]}
+                    </Text>
+                  ) : (
+                    <FormSection title="Sent when" description={kindIntro[rule.kind]} columns={1}>
+                      <Flex direction="column" gap="2" minWidth="0">
+                        <Controller
+                          control={control}
+                          name={`rules.${index}.when`}
+                          render={({ field: when }) => (
+                            <ConditionEditor
+                              // The schema's input type for a recursive condition is wide;
+                              // the form only holds conditions the editor made.
+                              value={when.value as Condition}
+                              onChange={(next) => {
+                                setSaved(false);
+                                when.onChange(next);
+                              }}
+                              kind={rule.kind as Exclude<NotificationRuleKind, 'digest'>}
+                              label={`${label}, sent when`}
+                              readOnly={readOnly}
+                            />
+                          )}
+                        />
+                        {conditionError && (
+                          <Text size="2" color="red" role="alert">
+                            {conditionError}
+                          </Text>
+                        )}
+                      </Flex>
+                    </FormSection>
                   )}
                 </Flex>
+              </Card>
+            );
+          })}
 
-                <Controller
-                  control={control}
-                  name={`rules.${index}.enabled`}
-                  render={({ field: enabled }) => (
-                    <Text as="label" size="2">
-                      <Flex gap="2" align="center">
-                        <Checkbox
-                          disabled={readOnly}
-                          checked={enabled.value === true}
-                          onCheckedChange={(checked) => enabled.onChange(checked === true)}
-                        />
-                        {labelIn('Send it', label)}
-                      </Flex>
-                    </Text>
-                  )}
-                />
+          {listError && (
+            <Text size="2" color="red" role="alert">
+              {listError}
+            </Text>
+          )}
+          {message && (
+            <Text size="2" color="red" role="alert">
+              {message}
+            </Text>
+          )}
 
-                <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-                  <Flex direction="column" gap="1">
-                    <Text as="label" size="2" weight="medium" htmlFor={`${headingId}-label`}>{labelIn('Name', label)}</Text>
-                    <TextField.Root
-                      id={`${headingId}-label`}
-                      readOnly={readOnly}
-                      {...register(`rules.${index}.label`)}
-                      {...fieldErrorProps(`${headingId}-label`, labelError)}
-                    />
-                    <FieldError fieldId={`${headingId}-label`} message={labelError} />
-                  </Flex>
-                  <ChoiceField control={control} name={`rules.${index}.sendBy`} label={labelIn('Send by', label)} choices={sendByChoices} readOnly={readOnly} />
-                  {rule.kind === 'transaction' && (
-                    <ChoiceField control={control} name={`rules.${index}.audience`} label={labelIn('Who gets it', label)} choices={audiences} readOnly={readOnly} />
-                  )}
-                  {rule.kind === 'review_reminder' && (
-                    <ChoiceField control={control} name={`rules.${index}.everyDays`} label={labelIn('At most', label)} choices={everyDaysChoices} readOnly={readOnly} />
-                  )}
-                  {rule.kind === 'review_reminder' && (
-                    <ChoiceField control={control} name={`rules.${index}.hour`} label={labelIn('Not before, in the application time zone', label)} choices={hours} readOnly={readOnly} />
-                  )}
-                </Grid>
-
-                <Text size="2" color="gray">{kindIntro[rule.kind]}</Text>
-
-                {rule.kind !== 'digest' && (
-                  <Flex direction="column" gap="1">
-                    <Controller
-                      control={control}
-                      name={`rules.${index}.when`}
-                      render={({ field: when }) => (
-                        <ConditionEditor
-                          // The schema's input type for a recursive condition is wide;
-                          // the form only holds conditions the editor made.
-                          value={when.value as Condition}
-                          onChange={(next) => {
-                            setSaved(false);
-                            when.onChange(next);
-                          }}
-                          kind={rule.kind as Exclude<NotificationRuleKind, 'digest'>}
-                          label={`${label}, sent when`}
-                          readOnly={readOnly}
-                        />
-                      )}
-                    />
-                    {conditionError && <Text size="2" color="red" role="alert">{conditionError}</Text>}
-                  </Flex>
-                )}
-
-                {rule.kind === 'digest' && (
-                  <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-                    <ChoiceField control={control} name={`rules.${index}.weekday`} label={labelIn('Day', label)} choices={weekdays} readOnly={readOnly} />
-                    <ChoiceField control={control} name={`rules.${index}.hour`} label={labelIn('Time, in the application time zone', label)} choices={hours} readOnly={readOnly} />
-                  </Grid>
-                )}
-              </Flex>
-            </Card>
-          );
-        })}
-
-        {(formState.errors.rules?.root?.message ?? formState.errors.rules?.message) && (
-          <Text size="2" color="red" role="alert">{formState.errors.rules?.root?.message ?? formState.errors.rules?.message}</Text>
-        )}
-        {message && <Text size="2" color="red" role="alert">{message}</Text>}
-
-        {!readOnly && (
-          <Flex gap="3" wrap="wrap" align="center">
-            <Button
-              type="button"
-              variant="soft"
-              data-add-rule
-              disabled={list.fields.length >= 20}
-              onClick={() => add({ key: newKey('budget'), label: 'Most of a budget used', enabled: true, sendBy: 'both', kind: 'budget_item', when: { all: [{ fact: 'percent_used', gte: 90 }, { fact: 'budgeted', gt: 0 }] } })}
+          {!readOnly && (
+            <FormActions
+              divider={false}
+              start={
+                <Text color="gray" role="status" className={SMALL_TEXT}>
+                  {saved && !formState.isDirty ? 'Saved.' : atLimit ? `A ledger can have up to ${MAX_RULES} rules.` : ''}
+                </Text>
+              }
             >
-              <Plus size={16} />
-              Budget item rule
-            </Button>
-            <Button
-              type="button"
-              variant="soft"
-              disabled={list.fields.length >= 20}
-              onClick={() => add({
-                key: newKey('transaction'),
-                label: 'A transaction that matches',
-                enabled: true,
-                sendBy: 'both',
-                kind: 'transaction',
-                audience: 'everyone',
-                when: { all: [{ fact: 'type', is: 'expense' }, { fact: 'size', gte: 500 }] },
-              })}
-            >
-              <Plus size={16} />
-              Transaction rule
-            </Button>
-            <Button
-              type="button"
-              variant="soft"
-              disabled={list.fields.length >= 20}
-              onClick={() => add({ key: newKey('review'), label: 'Transactions waiting for review', enabled: true, sendBy: 'both', kind: 'review_reminder', when: { fact: 'unreviewed_count', gte: 10 }, everyDays: 3, hour: 9 })}
-            >
-              <Plus size={16} />
-              Review reminder
-            </Button>
-            <Button
-              type="button"
-              variant="soft"
-              disabled={list.fields.length >= 20}
-              onClick={() => add({ key: newKey('digest'), label: 'The week in review', enabled: true, sendBy: 'both', kind: 'digest', weekday: 7, hour: 18 })}
-            >
-              <Plus size={16} />
-              Weekly digest
-            </Button>
-            <Button
-              type="button"
-              variant="soft"
-              disabled={list.fields.length >= 20}
-              onClick={() => add({
-                key: newKey('bill'),
-                label: 'A bill due soon',
-                enabled: true,
-                sendBy: 'both',
-                kind: 'bill',
-                when: { all: [{ fact: 'paid', is: false }, { fact: 'skipped', is: false }, { fact: 'days_until_due', gte: 0 }, { fact: 'days_until_due', lte: 3 }] },
-              })}
-            >
-              <Plus size={16} />
-              Bill rule
-            </Button>
-            <Box flexGrow="1" />
-            <Text size="2" color="gray" role="status">{saved && !formState.isDirty ? 'Saved.' : ''}</Text>
-            <Button type="submit" loading={save.isPending} disabled={!formState.isDirty}>
-              <Save size={16} />
-              Save the rules
-            </Button>
-          </Flex>
-        )}
-      </Flex>
-    </form>
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger disabled={atLimit}>
+                  <Button type="button" size="3" variant="soft" color="gray" data-add-rule>
+                    Add rule
+                    <DropdownMenu.TriggerIcon />
+                  </Button>
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Content align="end">
+                  {newRules.map((choice) => (
+                    <DropdownMenu.Item key={choice.kind} onSelect={() => add(choice.make())}>
+                      {choice.menu}
+                    </DropdownMenu.Item>
+                  ))}
+                </DropdownMenu.Content>
+              </DropdownMenu.Root>
+              <Button type="submit" size="3" loading={save.isPending} disabled={!formState.isDirty}>
+                Save the rules
+              </Button>
+            </FormActions>
+          )}
+        </PageStack>
+      </form>
+    </DetailLayout>
   );
 }
+
+const TIME_ZONE_HINT = 'In the application time zone.';
 
 function ChoiceField({
   control,
   name,
+  id,
   label,
+  rule,
+  hint,
   choices,
   readOnly,
 }: {
   control: RulesControl;
   name: `rules.${number}.audience` | `rules.${number}.weekday` | `rules.${number}.hour` | `rules.${number}.everyDays` | `rules.${number}.sendBy`;
-  label: React.ReactNode;
+  /** The select's id. */
+  id: string;
+  label: string;
+  /** The rule's name, said with the label to a screen reader ("Send by for A bill due soon"). */
+  rule: string;
+  hint?: string;
   choices: readonly (readonly [string, string])[];
   readOnly: boolean;
 }) {
-  const labelId = useId();
   return (
-    <Flex direction="column" gap="1">
-      <Text size="2" weight="medium" id={labelId}>{label}</Text>
+    <FormField label={label} htmlFor={id} {...(hint ? { hint } : {})}>
       <Controller
         control={control}
         name={name}
@@ -408,8 +449,8 @@ function ChoiceField({
           // A value set elsewhere (MCP, say) that isn't one of the choices stays shown.
           const shown = choices.some(([value]) => value === current) ? choices : [...choices, [current, current] as const];
           return (
-            <FormSelectRoot value={current} onValueChange={field.onChange} disabled={readOnly}>
-              <Select.Trigger aria-labelledby={labelId} />
+            <FormSelectRoot size="3" value={current} onValueChange={field.onChange} disabled={readOnly}>
+              <Select.Trigger id={id} aria-label={nameIn(hint ? `${label}, ${hint.replace(/\.$/, '').toLowerCase()}` : label, rule)} {...(hint ? { 'aria-describedby': fieldHintId(id) } : {})} />
               <Select.Content position="popper">
                 {shown.map(([value, text]) => (
                   <Select.Item key={value} value={value}>{text}</Select.Item>
@@ -419,7 +460,7 @@ function ChoiceField({
           );
         }}
       />
-    </Flex>
+    </FormField>
   );
 }
 

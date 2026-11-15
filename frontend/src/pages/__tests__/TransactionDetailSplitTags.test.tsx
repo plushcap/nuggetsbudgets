@@ -122,7 +122,7 @@ describe("TransactionDetailPage: a split's tags", () => {
     expect(screen.getByText('Kids')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /edit splits/i }));
-    await user.click(screen.getByRole('button', { name: /update split/i }));
+    await user.click(screen.getByRole('button', { name: /save splits/i }));
     await waitFor(() => expect(splitTransaction).toHaveBeenCalledTimes(1));
     const [uuid, splits] = splitTransaction.mock.calls[0]![0] as [string, { amount: number; tag_ids?: number[] }[]];
     expect(uuid).toBe(PARENT_UUID);
@@ -136,7 +136,7 @@ describe("TransactionDetailPage: a split's tags", () => {
     renderPage();
     await user.click(await screen.findByRole('button', { name: /edit splits/i }));
     expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/without their tags/));
-    expect(screen.queryByRole('button', { name: /update split/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /save splits/i })).not.toBeInTheDocument();
     expect(splitTransaction).not.toHaveBeenCalled();
   });
 });

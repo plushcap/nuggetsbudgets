@@ -18,6 +18,7 @@ vi.mock('../../contexts/AuthContext', () => ({
 const api = vi.hoisted(() => ({
   getMcpTokens: vi.fn(),
   mintMcpToken: vi.fn(),
+  revokeMcpToken: vi.fn(),
   reauthenticateWithPassword: vi.fn(),
   reauthenticateWithPasskey: vi.fn(),
   getUserPasskeys: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock('../../services/api', async (importOriginal) => {
     ...actual,
     getMcpTokens: () => api.getMcpTokens(),
     mintMcpToken: (request: unknown) => api.mintMcpToken(request),
+    revokeMcpToken: (uuid: string) => api.revokeMcpToken(uuid),
     reauthenticateWithPassword: (password: string) => api.reauthenticateWithPassword(password),
     reauthenticateWithPasskey: () => api.reauthenticateWithPasskey(),
     getUserPasskeys: () => api.getUserPasskeys(),
@@ -59,8 +61,10 @@ async function startCreating() {
   const user = userEvent.setup();
   renderPage();
   await screen.findByText('No active tokens');
-  await user.click(screen.getAllByRole('button', { name: /New Token/ })[0]);
-  await user.click(await screen.findByRole('button', { name: 'Create token' }));
+  // The header's button (the empty table offers the same one).
+  await user.click(screen.getAllByRole('button', { name: 'Create token' })[0]);
+  const dialog = await screen.findByRole('dialog', { name: 'New MCP token' });
+  await user.click(within(dialog).getByRole('button', { name: 'Create token' }));
   return user;
 }
 
@@ -80,7 +84,8 @@ describe('McpAccessPage', () => {
     renderPage();
     expect(await screen.findByText('Loading tokens…')).toBeInTheDocument();
     answer([]);
-    expect(await screen.findByText('Click “New Token” to mint one for your AI agent or another MCP client.')).toBeInTheDocument();
+    expect(await screen.findByText('No active tokens')).toBeInTheDocument();
+    expect(screen.getByText(/It can’t sign in to the website/)).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/\\u[0-9a-f]{4}/i);
   });
 
@@ -173,7 +178,99 @@ describe('McpAccessPage', () => {
     renderPage();
     const reader = (await screen.findByText('reader')).closest('tr')!;
     const writer = screen.getByText('writer').closest('tr')!;
-    expect(within(reader as HTMLElement).getByText('Read only')).toBeInTheDocument();
-    expect(within(writer as HTMLElement).getByText('Read and write')).toBeInTheDocument();
+    // Twice in a row: its Access column, and the line under the label that stands in for it on a narrow table.
+    expect(within(reader as HTMLElement).getAllByText('Read only').length).toBeGreaterThan(0);
+    expect(within(reader as HTMLElement).queryByText('Read and write')).not.toBeInTheDocument();
+    expect(within(writer as HTMLElement).getAllByText('Read and write').length).toBeGreaterThan(0);
+    expect(within(writer as HTMLElement).queryByText('Read only')).not.toBeInTheDocument();
+  });
+
+  it('shows the new token once, with the setup snippets that carry it', async () => {
+    api.mintMcpToken.mockResolvedValue(minted);
+    await startCreating();
+    const dialog = await screen.findByRole('dialog', { name: 'Your new token' });
+    expect(within(dialog).getByText(minted.token)).toBeInTheDocument();
+    expect(within(dialog).getByText(new RegExp(`^claude mcp add --transport http nuggets \\S+/mcp --header "Authorization: Bearer ${minted.token}"$`))).toBeInTheDocument();
+    expect(within(dialog).getByText(new RegExp(`"AUTH_HEADER": "Bearer ${minted.token}"`))).toBeInTheDocument();
+  });
+
+  it('shows the setup snippets on the page with a placeholder, never a token', async () => {
+    renderPage();
+    await screen.findByText('No active tokens');
+    expect(screen.getByRole('heading', { name: 'Claude Code' })).toBeInTheDocument();
+    expect(screen.getByText(/--header "Authorization: Bearer <token>"/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Claude Desktop' })).toBeInTheDocument();
+    expect(screen.getByText(/"AUTH_HEADER": "Bearer <token>"/)).toBeInTheDocument();
+  });
+
+  it('counts the tokens: active, read and write, and expiring within 30 days', async () => {
+    const inDays = (days: number) => new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+    api.getMcpTokens.mockResolvedValue([
+      { ...minted, uuid: 'a', label: 'reader', scope: 'read', tenantName: 'Household', lastUsedAt: null, expiresAt: inDays(200) },
+      { ...minted, uuid: 'b', label: 'writer', scope: 'read_write', tenantName: 'Household', lastUsedAt: null, expiresAt: inDays(10) },
+      { ...minted, uuid: 'c', label: 'second writer', scope: 'read_write', tenantName: 'Household', lastUsedAt: null, expiresAt: inDays(29) },
+    ]);
+    renderPage();
+    await screen.findByText('reader');
+    const figure = (label: string) => screen.getByText(label).closest('.kv-row')?.querySelector('dd');
+    expect(figure('Active')).toHaveTextContent(/^3$/);
+    expect(figure('Read & write')).toHaveTextContent(/^2$/);
+    expect(figure('Expiring in 30 days')).toHaveTextContent(/^2$/);
+  });
+
+  // Counted by the hour from when the page opened, a 30-day token made a minute later was 31 days off.
+  it('counts a 30-day token made after the page opened as expiring, by the day', async () => {
+    const opened = new Date(2026, 2, 10, 12, 0, 0).getTime();
+    const day = 24 * 60 * 60 * 1000;
+    vi.useFakeTimers({ toFake: ['Date'], now: opened });
+    try {
+      api.getMcpTokens.mockResolvedValue([
+        { ...minted, uuid: 'a', label: 'just made', scope: 'read', tenantName: 'Household', lastUsedAt: null, expiresAt: new Date(opened + 30 * day + 60_000).toISOString() },
+        { ...minted, uuid: 'b', label: 'a day more', scope: 'read', tenantName: 'Household', lastUsedAt: null, expiresAt: new Date(opened + 31 * day).toISOString() },
+      ]);
+      renderPage();
+      await screen.findByText('just made');
+      const figure = screen.getByText('Expiring in 30 days').closest('.kv-row')?.querySelector('dd');
+      expect(figure).toHaveTextContent(/^1$/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says when each token was last used and when it expires', async () => {
+    const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    api.getMcpTokens.mockResolvedValue([
+      { ...minted, uuid: 'a', label: 'reader', scope: 'read', tenantName: 'Household', lastUsedAt: null, expiresAt: '2031-03-05T12:00:00.000Z' },
+      { ...minted, uuid: 'b', label: 'writer', scope: 'read_write', tenantName: 'Household', lastUsedAt: daysAgo(5), expiresAt: '2031-03-05T12:00:00.000Z' },
+    ]);
+    renderPage();
+    const reader = within((await screen.findByText('reader')).closest('tr') as HTMLElement);
+    const writer = within(screen.getByText('writer').closest('tr') as HTMLElement);
+    expect(reader.getByText('Never')).toBeInTheDocument();
+    expect(writer.getByText('5 days ago')).toBeInTheDocument();
+    expect(writer.getByText(new Date('2031-03-05T12:00:00.000Z').toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }))).toBeInTheDocument();
+  });
+
+  it('revokes a token from its row menu, after a confirmation', async () => {
+    api.getMcpTokens.mockResolvedValue([{ ...minted, uuid: 'a', label: 'reader', scope: 'read', tenantName: 'Household', lastUsedAt: null }]);
+    api.revokeMcpToken.mockResolvedValue({ message: 'revoked', uuid: 'a' });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Actions for reader' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Revoke' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Revoke token "reader"?' });
+    expect(api.revokeMcpToken).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Revoke token' }));
+    await waitFor(() => expect(api.revokeMcpToken).toHaveBeenCalledWith('a'));
+    expect(toast.success).toHaveBeenCalledWith('Revoked "reader"');
+  });
+
+  it('says the tokens did not load, and loads them on Try again', async () => {
+    api.getMcpTokens.mockRejectedValueOnce(new Error('Failed to fetch')).mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByRole('heading', { level: 1, name: "Your tokens didn't load" })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Try again/ }));
+    expect(await screen.findByText('No active tokens')).toBeInTheDocument();
   });
 });

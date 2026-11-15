@@ -84,10 +84,10 @@ export function useMerchantRuleEditor(merchant: Merchant | null): MerchantRuleEd
 
   const deleteRule = async (rule: MerchantRule) => {
     const confirmed = await confirmAsync({
-      title: 'Delete Merchant Rule',
+      title: 'Delete merchant rule',
       message: `Are you sure you want to delete the rule "${rule.matching_text}"?\n\nThis action cannot be undone.`,
       variant: 'danger',
-      confirmText: 'Delete Rule',
+      confirmText: 'Delete rule',
       cancelText: 'Cancel',
       icon: <Trash2 size={24} />,
     });

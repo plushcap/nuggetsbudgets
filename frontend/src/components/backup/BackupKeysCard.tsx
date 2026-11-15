@@ -4,8 +4,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
-import { Badge, Box, Button, Callout, Card, Code, Dialog, Flex, IconButton, RadioGroup, Separator, Text, TextArea, TextField } from '@radix-ui/themes';
-import { AlertTriangle, CheckCircle, Download, Key, KeyRound, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { Badge, Box, Button, Code, Dialog, Flex, IconButton, RadioGroup, Text, TextArea, TextField } from '@radix-ui/themes';
+import { Trash2 } from 'lucide-react';
 import {
   BACKUP_KEY_KINDS,
   BACKUP_KEY_KIND_LABELS,
@@ -36,13 +36,19 @@ import {
   recipientsOf,
   type MadeKeyPair,
 } from '../../utils/ageKeys';
-import { formatInstantDate } from '../../utils/dateUtils';
+import { MEDIUM_DATE, formatInstantDate } from '../../utils/dateUtils';
 import { saveBlob } from '../../utils/saveBlob';
 import { logger } from '../../utils/logger';
 import ConfirmationDialog from '../ConfirmationDialog';
 import ReauthDialog from '../ReauthDialog';
 import FilePickerButton from '../forms/FilePickerButton';
 import FieldError, { fieldErrorDescribedBy, fieldErrorProps } from '../forms/FieldError';
+import FormActions from '../FormActions';
+import { FormField, fieldHintId } from '../FormSection';
+import Notice from '../Notice';
+import SettingsSection from '../SettingsSection';
+import StatusDot from '../StatusDot';
+import { LABEL_INK, SMALL_TEXT, cx } from '../templateStyles';
 import { NOT_A_PASSWORD } from './BackupKeyPrompt';
 
 /** A key problem's own message, or the fallback: never a library's (it can repeat a key). */
@@ -126,135 +132,112 @@ const BackupKeysCard: React.FC = () => {
   };
 
   return (
-    <Card mb="6">
-      <Flex direction="column" gap="4">
-        <Flex align="center" gap="2">
-          <Key size={24} className="text-[var(--accent-11)]" />
-          <Text size="5" weight="bold">Backup keys</Text>
-        </Flex>
-
-        <Text size="2" color="gray">
-          Every backup is encrypted to these public keys. Only their private keys open a backup, and those never reach the
-          server: it can’t read the backups it makes. Keep each private key file somewhere safe and apart from the backups,
-          such as a password manager, and keep a second key offline: losing one key then loses nothing, losing every one loses
-          the backups.
-        </Text>
-
-        {keysQuery.isError && (
-          <Callout.Root color="red">
-            <Callout.Icon><AlertTriangle size={16} /></Callout.Icon>
-            <Callout.Text>
-              The backup keys couldn’t be loaded, so keys can’t be added and no backup can be made from this page. Reload the
-              page to try again.
-            </Callout.Text>
-          </Callout.Root>
-        )}
-        {keys?.mode === 'none' && (
-          <Callout.Root highContrast color="amber">
-            <Callout.Icon><AlertTriangle size={16} /></Callout.Icon>
-            <Callout.Text>No backup key yet: no backup can be made until you make one here or add your public key.</Callout.Text>
-          </Callout.Root>
-        )}
-        {keys?.mode === 'legacy' && (
-          <Callout.Root highContrast color="amber">
-            <Callout.Icon><AlertTriangle size={16} /></Callout.Icon>
-            <Callout.Text>
-              Backups still use the old backup key, which this server holds. Set up a backup key: backups from then on open only
-              with your private key.
-            </Callout.Text>
-          </Callout.Root>
-        )}
+    <>
+      <SettingsSection
+        title="Backup keys"
+        description="Every backup is encrypted to these public keys. Only their private keys open a backup, and those never reach the server: it can’t read the backups it makes. Keep each private key file somewhere safe and apart from the backups, such as a password manager, and keep a second key offline: losing one key then loses nothing, losing every one loses the backups."
+        actionsStart={
+          keys ? (
+            <Text color="gray" className={SMALL_TEXT}>
+              {recipients.length} of {keys.maxRecipients} keys
+            </Text>
+          ) : undefined
+        }
+        actions={
+          <>
+            <Button size="3" onClick={() => setDialog('check')} disabled={recipients.length === 0 || busy} variant="soft" color="gray">
+              Check a key
+            </Button>
+            <Button size="3" onClick={() => setDialog('add')} disabled={full || busy} variant="soft" color="gray">
+              Add a public key
+            </Button>
+            <Button size="3" onClick={() => setDialog('make')} disabled={full || busy} {...(recipients.length ? { variant: 'soft' as const, color: 'gray' as const } : {})}>
+              Make a key here
+            </Button>
+          </>
+        }
+      >
         {keys && recipients.length === 1 && (
-          <Text size="2" color="gray">Add a second key, kept offline, so that losing one key loses nothing.</Text>
+          <Notice tone="warn" title="One key only">
+            Add a second key, kept offline, so that losing one key loses nothing.
+          </Notice>
         )}
 
         {recipients.length > 0 && (
-          <Flex direction="column" gap="2" role="list" aria-label="Backup keys">
+          <Flex direction="column" role="list" aria-label="Backup keys" className="border-t border-[var(--hairline-soft)]">
             {recipients.map((recipient) => (
-              <Card key={recipient.uuid} role="listitem" className="[--card-background-color:var(--gray-2)]">
-                <Flex direction={{ initial: 'column', sm: 'row' }} justify="between" align={{ sm: 'center' }} gap="3">
-                  <Flex direction="column" gap="1" minWidth="0">
-                    <Flex align="center" gap="2" wrap="wrap">
-                      <Text weight="medium">{recipient.label}</Text>
-                      <Badge color="gray">{vocabularyLabel(BACKUP_KEY_KIND_LABELS, recipient.kind)}</Badge>
-                      {recipient.hardware && <Badge color="gray">hardware</Badge>}
-                      {recipient.checkedAt ? (
-                        <Badge color="green" highContrast>checked</Badge>
-                      ) : (
-                        <Badge color="amber" highContrast>not checked</Badge>
-                      )}
-                    </Flex>
-                    <Text size="1" color="gray">
-                      Fingerprint <Code variant="ghost">{recipient.fingerprint}</Code>
-                      {' · '}added {formatInstantDate(recipient.createdAt)}
-                      {recipient.createdBy ? ` by ${recipient.createdBy}` : ''}
-                    </Text>
+              <Flex
+                key={recipient.uuid}
+                role="listitem"
+                justify="between"
+                align="center"
+                gap="3"
+                py="3"
+                className="border-b border-[var(--hairline-soft)]"
+              >
+                <Flex direction="column" gap="1" minWidth="0">
+                  <Flex align="center" gap="2" wrap="wrap">
+                    <Text size="2" weight="medium">{recipient.label}</Text>
+                    <Badge color="gray">{vocabularyLabel(BACKUP_KEY_KIND_LABELS, recipient.kind)}</Badge>
+                    {recipient.hardware && <Badge color="gray">Hardware</Badge>}
+                    {recipient.checkedAt ? <StatusDot tone="green">Checked</StatusDot> : <StatusDot tone="amber">Not checked</StatusDot>}
                   </Flex>
-                  <IconButton
-                    variant="soft"
-                    color="red"
-                    aria-label={`Remove the backup key ${recipient.label}`}
-                    title="Remove"
-                    disabled={busy}
-                    onClick={() => void handleRemove(recipient)}
-                  >
-                    <Trash2 size={16} />
-                  </IconButton>
+                  <Text color="gray" className={SMALL_TEXT}>
+                    Fingerprint <Code variant="ghost">{recipient.fingerprint}</Code>
+                    {' · '}added {formatInstantDate(recipient.createdAt, undefined, MEDIUM_DATE)}
+                    {recipient.createdBy ? ` by ${recipient.createdBy}` : ''}
+                  </Text>
                 </Flex>
-              </Card>
+                <IconButton
+                  variant="ghost"
+                  color="gray"
+                  aria-label={`Remove the backup key ${recipient.label}`}
+                  title="Remove"
+                  disabled={busy}
+                  onClick={() => void handleRemove(recipient)}
+                >
+                  <Trash2 size={16} />
+                </IconButton>
+              </Flex>
             ))}
           </Flex>
         )}
 
-        <Flex gap="3" wrap="wrap">
-          <Button onClick={() => setDialog('make')} disabled={full || busy} variant={recipients.length ? 'soft' : 'solid'}>
-            <KeyRound size={16} />
-            Make a key here
-          </Button>
-          <Button onClick={() => setDialog('add')} disabled={full || busy} variant="soft">
-            <Plus size={16} />
-            Add a public key
-          </Button>
-          <Button onClick={() => setDialog('check')} disabled={recipients.length === 0 || busy} variant="soft">
-            <ShieldCheck size={16} />
-            Check a key
-          </Button>
-        </Flex>
-        {keys && full && <Text size="1" color="gray">A backup is encrypted to at most {keys.maxRecipients} keys: remove one to add another.</Text>}
+        {keys && full && (
+          <Text as="p" color="gray" className={SMALL_TEXT}>
+            A backup is encrypted to at most {keys.maxRecipients} keys: remove one to add another.
+          </Text>
+        )}
 
         {keys?.signer && (
-          <Text size="1" color="gray">
+          <Text as="p" color="gray" className={SMALL_TEXT}>
             This server signs its backups as <Code variant="ghost" className="break-all">{keys.signer}</Code>. A restore here takes
             only backups it signed; the restore command’s --signer trusts another signer.
           </Text>
         )}
+      </SettingsSection>
 
-        {keys?.legacyKey.exists && (
-          <>
-            <Separator size="4" />
-            <Flex direction="column" gap="2">
-              <Text weight="medium">Old backup key</Text>
-              <Text size="2" color="gray">
-                It opens the .enc backups made before backups were encrypted to your keys
-                {keys.mode === 'legacy' ? ', and the ones made with it until you set up a backup key' : ''}. Download it and keep it
-                for as long as you keep any of those, on OneDrive or elsewhere.
-              </Text>
-              {!keys.legacyKey.downloaded && (
-                <Callout.Root color="red">
-                  <Callout.Icon><AlertTriangle size={16} /></Callout.Icon>
-                  <Callout.Text>You haven’t downloaded the old backup key. Without it, its backups can’t be restored elsewhere.</Callout.Text>
-                </Callout.Root>
-              )}
-              <Flex>
-                <Button variant="soft" onClick={() => void handleDownloadOldKey()} disabled={busy}>
-                  <Download size={16} />
-                  Download old key
-                </Button>
-              </Flex>
-            </Flex>
-          </>
-        )}
-      </Flex>
+      {keys?.legacyKey.exists && (
+        <SettingsSection
+          title="Old backup key"
+          description={
+            <>
+              It opens the .enc backups made before backups were encrypted to your keys
+              {keys.mode === 'legacy' ? ', and the ones made with it until you set up a backup key' : ''}. Download it and keep it
+              for as long as you keep any of those, on OneDrive or elsewhere.
+            </>
+          }
+          actions={
+            <Button size="3" variant="soft" color="gray" onClick={() => void handleDownloadOldKey()} disabled={busy}>
+              Download old key
+            </Button>
+          }
+        >
+          {!keys.legacyKey.downloaded && (
+            <Notice tone="danger">You haven’t downloaded the old backup key. Without it, its backups can’t be restored elsewhere.</Notice>
+          )}
+        </SettingsSection>
+      )}
 
       <MakeKeyDialog
         open={dialog === 'make'}
@@ -267,7 +250,7 @@ const BackupKeysCard: React.FC = () => {
       <CheckKeyDialog open={dialog === 'check'} onClose={() => setDialog(null)} recipients={recipients} onChecked={refresh} />
       <ReauthDialog {...reauthDialogProps} />
       <ConfirmationDialog {...confirmDialogProps} />
-    </Card>
+    </>
   );
 };
 
@@ -359,13 +342,11 @@ const MakeKeyDialog: React.FC<KeyDialogProps & { lockedKind: BackupKeyKind | nul
                 The key pair is made in this browser. Its private key is offered as a file to save, and never sent anywhere; only
                 the public key goes to the server, once you have shown the page the saved file.
               </Dialog.Description>
-              <Flex direction="column" gap="1">
-                <Text as="label" htmlFor={ids.label} size="2" weight="medium">Name</Text>
-                <TextField.Root id={ids.label} {...register('label')} placeholder="Where you keep it, such as Password manager" {...fieldErrorProps(ids.label, errors.label)} />
-                <FieldError fieldId={ids.label} message={errors.label?.message} />
-              </Flex>
+              <FormField label="Name" htmlFor={ids.label} error={errors.label?.message}>
+                <TextField.Root id={ids.label} size="3" {...register('label')} placeholder="Where you keep it, such as Password manager" {...fieldErrorProps(ids.label, errors.label)} />
+              </FormField>
               <Flex direction="column" gap="2">
-                <Text as="div" id={ids.kind} size="2" weight="medium">Kind</Text>
+                <Text as="div" id={ids.kind} weight="medium" className={cx(SMALL_TEXT, LABEL_INK)}>Kind</Text>
                 <Controller
                   control={control}
                   name="kind"
@@ -394,13 +375,12 @@ const MakeKeyDialog: React.FC<KeyDialogProps & { lockedKind: BackupKeyKind | nul
                     : ''}
                 </Text>
               </Flex>
-              <Flex gap="3" justify="end">
-                <Button type="button" variant="soft" color="gray" onClick={close}>Cancel</Button>
-                <Button type="submit" loading={busy} disabled={!BACKUP_KEY_KINDS.some(kindOpen)}>
-                  <KeyRound size={16} />
+              <FormActions>
+                <Button size="3" type="button" variant="soft" color="gray" onClick={close}>Cancel</Button>
+                <Button size="3" type="submit" loading={busy} disabled={!BACKUP_KEY_KINDS.some(kindOpen)}>
                   Make the key
                 </Button>
-              </Flex>
+              </FormActions>
             </Flex>
           </form>
         ) : (
@@ -413,10 +393,10 @@ const MakeKeyDialog: React.FC<KeyDialogProps & { lockedKind: BackupKeyKind | nul
             <Text id={ids.saved} size="2">
               Now choose the file you saved, so the page can check that it opens what was made. Only then is the public key sent.
             </Text>
-            <Flex gap="3" wrap="wrap" justify="end">
-              <Button variant="soft" color="gray" onClick={close}>Cancel</Button>
-              <Button variant="soft" onClick={() => offer(made, made.label)}>
-                <Download size={16} />
+            <FieldError fieldId={ids.savedFile} message={problem} />
+            <FormActions>
+              <Button size="3" variant="soft" color="gray" onClick={close}>Cancel</Button>
+              <Button size="3" variant="soft" color="gray" onClick={() => offer(made, made.label)}>
                 Download again
               </Button>
               <FilePickerButton
@@ -425,13 +405,12 @@ const MakeKeyDialog: React.FC<KeyDialogProps & { lockedKind: BackupKeyKind | nul
                 onFiles={([file]) => file && void onSavedFile(file)}
                 aria-describedby={fieldErrorDescribedBy(ids.savedFile, problem, ids.saved)}
                 loading={busy}
+                size="3"
                 variant="solid"
               >
-                <CheckCircle size={16} />
                 Choose the saved file
               </FilePickerButton>
-            </Flex>
-            <FieldError fieldId={ids.savedFile} message={problem} />
+            </FormActions>
           </Flex>
         )}
       </Dialog.Content>
@@ -441,7 +420,7 @@ const MakeKeyDialog: React.FC<KeyDialogProps & { lockedKind: BackupKeyKind | nul
 
 /** Add a public key made elsewhere (age-keygen -pq, then age-keygen -y for the public key). Shown as not checked until checked. */
 const AddKeyDialog: React.FC<KeyDialogProps> = ({ open, onClose, withReauth, onSaved }) => {
-  const ids = { label: useId(), recipient: useId(), hint: useId() };
+  const ids = { label: useId(), recipient: useId() };
   const [busy, setBusy] = useState(false);
   const { register, handleSubmit, reset, setError, formState: { errors } } = useForm<BackupKeyFormData>({
     defaultValues: createDefaultBackupKeyForm(),
@@ -476,36 +455,33 @@ const AddKeyDialog: React.FC<KeyDialogProps> = ({ open, onClose, withReauth, onS
                 prints its public key). Never paste a private key here.
               </Dialog.Description>
             </Box>
-            <Flex direction="column" gap="1">
-              <Text as="label" htmlFor={ids.label} size="2" weight="medium">Name</Text>
-              <TextField.Root id={ids.label} {...register('label')} placeholder="Where you keep it, such as Offline spare" {...fieldErrorProps(ids.label, errors.label)} />
-              <FieldError fieldId={ids.label} message={errors.label?.message} />
-            </Flex>
-            <Flex direction="column" gap="1">
-              <Text as="label" htmlFor={ids.recipient} size="2" weight="medium">Public key</Text>
+            <FormField label="Name" htmlFor={ids.label} error={errors.label?.message}>
+              <TextField.Root id={ids.label} size="3" {...register('label')} placeholder="Where you keep it, such as Offline spare" {...fieldErrorProps(ids.label, errors.label)} />
+            </FormField>
+            <FormField
+              label="Public key"
+              htmlFor={ids.recipient}
+              error={errors.recipient?.message}
+              hint="It shows as not checked until Check a key has matched its private key file. A hardware key needs age 1.3’s age1tag1… or age1tagpq1… form."
+            >
               <TextArea
                 id={ids.recipient}
+                size="3"
                 rows={5}
                 spellCheck={false}
                 autoComplete="off"
                 placeholder="age1pq1…"
                 className="font-mono break-all"
                 {...register('recipient')}
-                {...fieldErrorProps(ids.recipient, errors.recipient, ids.hint)}
+                {...fieldErrorProps(ids.recipient, errors.recipient, fieldHintId(ids.recipient))}
               />
-              <FieldError fieldId={ids.recipient} message={errors.recipient?.message} />
-              <Text id={ids.hint} size="1" color="gray">
-                It shows as not checked until Check a key has matched its private key file. A hardware key needs age 1.3’s
-                age1tag1… or age1tagpq1… form.
-              </Text>
-            </Flex>
-            <Flex gap="3" justify="end">
-              <Button type="button" variant="soft" color="gray" onClick={onClose}>Cancel</Button>
-              <Button type="submit" loading={busy}>
-                <Plus size={16} />
+            </FormField>
+            <FormActions>
+              <Button size="3" type="button" variant="soft" color="gray" onClick={onClose}>Cancel</Button>
+              <Button size="3" type="submit" loading={busy}>
                 Add key
               </Button>
-            </Flex>
+            </FormActions>
           </Flex>
         </form>
       </Dialog.Content>
@@ -587,8 +563,9 @@ const CheckKeyDialog: React.FC<{
               onFiles={([file]) => file && void check(() => recipientsInFile(file), setFileProblem)}
               aria-describedby={fieldErrorDescribedBy(ids.file, fileProblem, ids.hint)}
               loading={busy}
+              size="3"
+              color="gray"
             >
-              <KeyRound size={16} />
               Choose a key file
             </FilePickerButton>
             <FieldError fieldId={ids.file} message={fileProblem} />
@@ -599,12 +576,12 @@ const CheckKeyDialog: React.FC<{
               check(async () => recipientsOf(identitiesFromPasted(pasted)), (message) => setError('pasted', { message }, { shouldFocus: true }))
             )}
           >
-            <Flex direction="column" gap="1">
-              <Text as="label" htmlFor={ids.pasted} size="2" weight="medium">Or paste the private key</Text>
+            <FormField label="Or paste the private key" htmlFor={ids.pasted} error={errors.pasted?.message}>
               <Flex gap="2" direction={{ initial: 'column', sm: 'row' }}>
                 <Box flexGrow="1">
                   <TextField.Root
                     id={ids.pasted}
+                    size="3"
                     type="password"
                     placeholder="AGE-SECRET-KEY-…"
                     {...NOT_A_PASSWORD}
@@ -612,19 +589,18 @@ const CheckKeyDialog: React.FC<{
                     {...fieldErrorProps(ids.pasted, errors.pasted, ids.hint)}
                   />
                 </Box>
-                <Button type="submit" variant="soft" loading={busy}>Check</Button>
+                <Button size="3" type="submit" variant="soft" color="gray" loading={busy}>Check</Button>
               </Flex>
-              <FieldError fieldId={ids.pasted} message={errors.pasted?.message} />
-            </Flex>
+            </FormField>
           </form>
           {result && (
-            <Text size="2" role="status" {...(result.ok ? { color: 'green' as const, highContrast: true } : { color: 'red' as const })}>
+            <Text size="2" role="status" color={result.ok ? 'green' : 'red'}>
               {result.text}
             </Text>
           )}
-          <Flex justify="end">
-            <Button variant="soft" color="gray" onClick={close}>Done</Button>
-          </Flex>
+          <FormActions>
+            <Button size="3" variant="soft" color="gray" onClick={close}>Done</Button>
+          </FormActions>
         </Flex>
       </Dialog.Content>
     </Dialog.Root>

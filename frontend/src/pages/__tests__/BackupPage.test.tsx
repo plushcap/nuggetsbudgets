@@ -48,7 +48,15 @@ vi.mock('../../services/api', async (importOriginal) => {
   };
 });
 
-const renderPage = () => renderWithProviders(<Theme><BackupPage /></Theme>, { route: '/settings/backup' });
+/** The page on one of its tabs: Backups unless named (`?tab=` in the address). */
+const renderPage = (tab?: 'schedule' | 'keys' | 'cloud' | 'restore') =>
+  renderWithProviders(<Theme><BackupPage /></Theme>, { route: tab ? `/settings/backup?tab=${tab}` : '/settings/backup' });
+
+/** Ask to restore the one backup listed: Restore is in its row's menu. */
+async function chooseRestoreInMenu(user: Pick<ReturnType<typeof userEvent.setup>, 'click'> = userEvent) {
+  await user.click(await screen.findByRole('button', { name: /^More for / }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Restore…' }));
+}
 
 const scheduler = (overrides: Record<string, unknown>) => ({
   configured: true,
@@ -84,13 +92,13 @@ describe('BackupPage', () => {
 
   it('tells the admin when the last automatic backup failed', async () => {
     api.schedulerStatus.mockResolvedValue(scheduler({ lastRunOutcome: 'failed', lastRunFinishedAt: '2026-01-10T12:00:10.000Z' }));
-    renderPage();
+    renderPage('schedule');
     expect(await screen.findByText(/The last automatic backup failed/)).toBeInTheDocument();
   });
 
   it('says automatic backups wait for a backup key, and keeps their switch on', async () => {
     api.schedulerStatus.mockResolvedValue(scheduler({ running: false, waitingForBackupKey: true, nextBackupTime: undefined }));
-    renderPage();
+    renderPage('schedule');
     expect(await screen.findByText('Waiting for a backup key')).toBeInTheDocument();
     expect(screen.getByText(/They start once you make or add one under Backup keys/)).toBeInTheDocument();
     expect(await screen.findByRole('switch', { name: 'Enable automatic backups' })).toBeChecked();
@@ -98,7 +106,7 @@ describe('BackupPage', () => {
 
   it('says nothing about a last run that succeeded', async () => {
     api.schedulerStatus.mockResolvedValue(scheduler({ lastRunOutcome: 'success', lastRunFinishedAt: '2026-01-10T12:00:10.000Z' }));
-    renderPage();
+    renderPage('schedule');
     expect(await screen.findByText(/Next automatic backup/)).toBeInTheDocument();
     expect(screen.queryByText(/The last automatic backup failed/)).not.toBeInTheDocument();
   });
@@ -107,7 +115,7 @@ describe('BackupPage', () => {
     // The server forgets a manual backup when it restarts, and reports 'idle'.
     api.createStatus.mockResolvedValue({ status: 'idle' });
     renderPage();
-    const create = await screen.findByRole('button', { name: 'Create Backup' });
+    const create = await screen.findByRole('button', { name: 'Create backup' });
     await waitFor(() => expect(create).toBeEnabled());
     await userEvent.click(create);
 
@@ -122,9 +130,9 @@ describe('BackupPage', () => {
   // draws (FilePickerButton), described by the field's caption, and the file shows below it.
   it('chooses the backup file to restore from a button, and shows it', async () => {
     const user = userEvent.setup({ applyAccept: false });
-    renderPage();
+    renderPage('restore');
     const choose = await screen.findByRole('button', { name: 'Choose backup file' });
-    expect(choose).toHaveAccessibleDescription(expect.stringMatching(/^Backup File \(\.tar\.age, or an older \.enc\) Restore and Verify ask for the private key/));
+    expect(choose).toHaveAccessibleDescription(expect.stringMatching(/^Backup file \(\.tar\.age, or an older \.enc\) Restore and Verify ask for the private key/));
     const input = choose.parentElement!.querySelector<HTMLInputElement>('input[type="file"]')!;
     expect(input).toHaveAttribute('tabindex', '-1');
     expect(input.accept).toBe('.tar.age,.age,.enc');
@@ -143,9 +151,9 @@ describe('BackupPage', () => {
       api.backups.mockResolvedValue({ backups: [listed] });
       api.restoreFromServer.mockResolvedValue({ success: true, started: true });
       renderPage();
-      await userEvent.click(await screen.findByRole('button', { name: 'Restore this backup' }));
+      await chooseRestoreInMenu();
       await userEvent.click(await screen.findByRole('button', { name: 'Continue' }));
-      await userEvent.click(await screen.findByRole('button', { name: 'Restore Database' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Restore database' }));
     }
 
     it("follows the restore the server runs, with this server's old key when none is typed", async () => {
@@ -207,13 +215,13 @@ describe('BackupPage', () => {
     /** Choose an older .enc backup on this computer, and ask to restore it. */
     async function restoreUpload() {
       const user = userEvent.setup({ applyAccept: false });
-      renderPage();
+      renderPage('restore');
       const choose = await screen.findByRole('button', { name: 'Choose backup file' });
       const input = choose.parentElement!.querySelector<HTMLInputElement>('input[type="file"]')!;
       await user.upload(input, new File([new Uint8Array([2, 1, 2, 3])], listed.fileName, { type: 'application/octet-stream' }));
-      await user.click(screen.getByRole('button', { name: /^Restore/ }));
+      await user.click(screen.getByRole('button', { name: 'Open the backup' }));
       await user.click(await screen.findByRole('button', { name: 'Continue' }));
-      await user.click(await screen.findByRole('button', { name: 'Restore Database' }));
+      await user.click(await screen.findByRole('button', { name: 'Restore database' }));
       return user;
     }
 
@@ -255,9 +263,9 @@ describe('BackupPage', () => {
       api.backups.mockResolvedValue({ backups: [listed] });
       const user = userEvent.setup();
       renderPage();
-      await user.click(await screen.findByRole('button', { name: 'Restore this backup' }));
+      await chooseRestoreInMenu(user);
       await user.click(await screen.findByRole('button', { name: 'Continue' }));
-      await user.click(await screen.findByRole('button', { name: 'Restore Database' }));
+      await user.click(await screen.findByRole('button', { name: 'Restore database' }));
       const prompt = await screen.findByRole('dialog', { name: /Confirm it’s you/ });
       expect(api.restoreFromServer).not.toHaveBeenCalled();
       await user.type(within(prompt).getByLabelText('Password'), 'S3cret!pass');
@@ -271,9 +279,9 @@ describe('BackupPage', () => {
       api.restoreFromServer.mockRejectedValueOnce(reauthRequired()).mockResolvedValue({ success: true, started: true });
       const user = userEvent.setup();
       renderPage();
-      await user.click(await screen.findByRole('button', { name: 'Restore this backup' }));
+      await chooseRestoreInMenu(user);
       await user.click(await screen.findByRole('button', { name: 'Continue' }));
-      await user.click(await screen.findByRole('button', { name: 'Restore Database' }));
+      await user.click(await screen.findByRole('button', { name: 'Restore database' }));
       const prompt = await screen.findByRole('dialog', { name: /Confirm it’s you/ });
       expect(api.restoreFromServer).toHaveBeenCalledTimes(1);
       await user.type(within(prompt).getByLabelText('Password'), 'S3cret!pass');
@@ -300,7 +308,7 @@ describe('BackupPage', () => {
       const user = await restoreUpload();
       const prompt = await screen.findByRole('dialog', { name: /Confirm it’s you/ });
       await user.click(within(prompt).getByRole('button', { name: 'Cancel' }));
-      await waitFor(() => expect(screen.getByRole('button', { name: /^Restore/ })).toBeEnabled());
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Open the backup' })).toBeEnabled());
       expect(api.restoreUpload).toHaveBeenCalledTimes(1);
       expect(toast.error).not.toHaveBeenCalled();
     });
@@ -310,6 +318,51 @@ describe('BackupPage', () => {
       await restoreUpload();
       await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Couldn’t check that it’s you'));
       expect(api.restoreUpload).not.toHaveBeenCalled();
+    });
+  });
+
+  // One route, five jobs: each is a tab, named in the address, and only the tab showing is mounted.
+  describe('its tabs', () => {
+    // Radix draws a tab's label twice (the second copy, hidden by its stylesheet, holds the bold width).
+    const labelOf = (trigger: HTMLElement) => (trigger.querySelector('.rt-BaseTabListTriggerInner') ?? trigger).textContent;
+    const tabNamed = (name: string) => screen.getAllByRole('tab').find((trigger) => labelOf(trigger) === name)!;
+
+    it('opens on the backups, and keeps the restore on a tab of its own', async () => {
+      renderPage();
+      expect(await screen.findByRole('button', { name: 'Create backup' })).toBeInTheDocument();
+      expect(tabNamed('Backups')).toHaveAttribute('aria-selected', 'true');
+      expect(screen.queryByRole('button', { name: 'Choose backup file' })).not.toBeInTheDocument();
+      await userEvent.click(tabNamed('Restore'));
+      expect(await screen.findByRole('button', { name: 'Choose backup file' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Restore' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Create backup' })).not.toBeInTheDocument();
+    });
+
+    it('shows the summary band on every tab', async () => {
+      renderPage('schedule');
+      const band = await screen.findByRole('group', { name: 'Backups at a glance' });
+      expect(within(band).getByText('Last backup')).toBeInTheDocument();
+      expect(within(band).getByText('Cloud')).toBeInTheDocument();
+      // OneDrive isn't set up, and no backup has been made.
+      expect(await within(band).findByText('Not set up')).toBeInTheDocument();
+      expect(await within(band).findByText('None yet')).toBeInTheDocument();
+    });
+
+    it("opens the cloud tab for OneDrive's answer to its sign-in", async () => {
+      renderWithProviders(<Theme><BackupPage /></Theme>, { route: '/settings/backup?onedrive=success' });
+      await waitFor(() => expect(tabNamed('Cloud')).toHaveAttribute('aria-selected', 'true'));
+    });
+
+    it('keeps a chosen backup file while another tab is open', async () => {
+      const user = userEvent.setup({ applyAccept: false });
+      renderPage('restore');
+      const choose = await screen.findByRole('button', { name: 'Choose backup file' });
+      const input = choose.parentElement!.querySelector<HTMLInputElement>('input[type="file"]')!;
+      await user.upload(input, new File(['x'], 'nuggets_backup.tar.age', { type: 'application/octet-stream' }));
+      await user.click(tabNamed('Schedule'));
+      expect(screen.queryByText('nuggets_backup.tar.age')).not.toBeInTheDocument();
+      await user.click(tabNamed('Restore'));
+      expect(await screen.findByText('nuggets_backup.tar.age')).toBeInTheDocument();
     });
   });
 });

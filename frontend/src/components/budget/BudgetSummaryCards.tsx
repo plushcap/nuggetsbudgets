@@ -1,87 +1,88 @@
 import React from 'react';
-import { Box, Card, Flex, Text } from '@radix-ui/themes';
-import { Wallet } from 'lucide-react';
-import { formatMoney } from '@nuggets/shared';
+import { Box, Flex, Text } from '@radix-ui/themes';
 import type { Account, BudgetPeriodItem } from '../../services/api';
 import { calculateActualRemaining } from '../../utils/budgetRemaining';
 import { centsOf, centsToAmount, toCents } from '../../utils/currency';
+import KeyValueList, { KeyValueRow } from '../KeyValueList';
+import { Money } from '../LedgerMoneyFormat';
+import { planCheck } from '../PlanCheck';
+import SectionCard from '../SectionCard';
 
 /**
- * The Budget page's sidebar: the month's plan, what actually came in and went out, and the
- * envelopes against the envelope accounts. A figure taken off the total shows as
- * the signed amount it adds: a label written "-$X" showed -$0.00 for nothing and
- * --$5.00 for an amount below zero.
+ * The Budget page's side panel, one card each: what is actually left this month, whether the
+ * plan balances, and the envelopes against the envelope accounts. A figure taken off a total
+ * shows as the signed amount it adds, in parentheses below zero: a label written "-$X" showed
+ * -$0.00 for nothing and --$5.00 for an amount below zero.
  */
-
-/** A figure's line: its label, and the figure beside it. */
-const SummaryLine: React.FC<{ label: string; children: React.ReactNode; strong?: boolean }> = ({ label, children, strong }) => (
-  <Flex justify="between" align="center" className={strong ? 'font-bold' : undefined}>
-    <span>{label}</span>
-    <span className={strong ? undefined : 'font-semibold'}>{children}</span>
-  </Flex>
-);
-
-/** The figures, and the total under a rule. */
-const SummaryMath: React.FC<{ children: React.ReactNode; total: React.ReactNode }> = ({ children, total }) => (
-  <Flex direction="column" gap="1" className="text-xs text-[var(--gray-11)]">
-    {children}
-    <Box pt="1" className="border-t border-[var(--gray-6)]">{total}</Box>
-  </Flex>
-);
-
-const tone = (amount: number) => (amount >= 0 ? 'text-[var(--green-12)]' : 'text-[var(--red-11)]');
-
-/** A card's title and its figure, both coloured by the figure's sign. */
-const SummaryTitle: React.FC<{ title: string; amount: number }> = ({ title, amount }) => (
-  <Flex align="center" justify="between" mb="4">
-    <Text size="4" weight="bold" className={tone(amount)}>{title}</Text>
-    <Text size="4" weight="bold" className={tone(amount)}>{formatMoney(amount)}</Text>
-  </Flex>
-);
 
 /**
- * The plan: what the Income, Expense and Savings sections budget (with any edit not saved yet),
- * added and taken off in whole cents: as floats, a plan that came to nothing could be
- * -1.1e-13, shown as -$0.00 in red.
+ * What actually came in, less what monthly items spent and envelopes and goals put aside:
+ * `calculateActualRemaining` (@nuggets/shared), the figure Home and Close-Out show too. It is
+ * what is left this month, not unassigned income: the plan's own balance is the card under it.
  */
-export const BudgetPlanCard: React.FC<{ income: number; expenses: number; savings: number }> = ({ income, expenses, savings }) => {
-  const net = centsToAmount(toCents(income) - toCents(expenses) - toCents(savings));
-  return (
-    <Card size="2">
-      <SummaryTitle title="Budget" amount={net} />
-      <SummaryMath total={<SummaryLine label="Calculation:" strong>{formatMoney(net)}</SummaryLine>}>
-        <SummaryLine label="Total Income:">{formatMoney(income)}</SummaryLine>
-        <SummaryLine label="Total Expenses:">{formatMoney(-expenses)}</SummaryLine>
-        <SummaryLine label="Total Savings:">{formatMoney(-savings)}</SummaryLine>
-      </SummaryMath>
-    </Card>
-  );
-};
-
-/** What actually came in, less what monthly items spent and envelopes and goals put aside. */
 export const BudgetActualCard: React.FC<{ items: BudgetPeriodItem[] }> = ({ items }) => {
   const { actualIncome, envelopeBudgetAmount, monthlyActual, savingsBudgetAmount, remaining } = calculateActualRemaining(items);
   return (
-    <Card mt="4" size="2">
-      <SummaryTitle title="Actual" amount={remaining} />
-      <SummaryMath total={<SummaryLine label="Remaining:" strong>{formatMoney(remaining)}</SummaryLine>}>
-        <SummaryLine label="Actual Income:">{formatMoney(actualIncome)}</SummaryLine>
-        <SummaryLine label="Spent (Monthly Expenses):">{formatMoney(monthlyActual)}</SummaryLine>
-        <SummaryLine label="Planned (Envelopes):">{formatMoney(-envelopeBudgetAmount)}</SummaryLine>
-        <SummaryLine label="Saved (Goals):">{formatMoney(-savingsBudgetAmount)}</SummaryLine>
-      </SummaryMath>
-    </Card>
+    <SectionCard surface="navy" label="Actual remaining" flush padded>
+      <Flex direction="column" gap="14px" pt="1">
+        <Text as="p" className="text-[calc(34px*var(--scaling))] font-bold leading-none tracking-[-0.01em]" data-figure="actual-remaining">
+          <Money amount={remaining} tone="negative" />
+        </Text>
+        <Box pt="14px" className="border-t border-[var(--hairline)]">
+          <KeyValueList density="compact">
+            <KeyValueRow label="Actual income" value={<Money amount={actualIncome} />} />
+            <KeyValueRow label="Spent, monthly" value={<Money amount={monthlyActual} />} />
+            <KeyValueRow label="Planned envelopes" value={<Money amount={-envelopeBudgetAmount} />} />
+            <KeyValueRow label="Saved to goals" value={<Money amount={-savingsBudgetAmount} />} />
+          </KeyValueList>
+        </Box>
+      </Flex>
+    </SectionCard>
+  );
+};
+
+/** What each verdict of the plan check means for the balance shown above it. */
+const PLAN_SENTENCE = {
+  over: 'Planned spending and savings exceed planned income.',
+  unassigned: 'Planned income that the plan has not given a job yet.',
+  balanced: 'Every planned dollar is assigned.',
+} as const;
+
+/**
+ * The plan: what the Income, Expense and Savings groups budget (with any edit not saved yet),
+ * added and taken off in whole cents: as floats, a plan that came to nothing could be -1.1e-13,
+ * shown as -$0.00 in red. The balance is planned income less everything the plan assigns.
+ */
+export const BudgetPlanCard: React.FC<{ income: number; expenses: number; savings: number }> = ({ income, expenses, savings }) => {
+  const assignedCents = toCents(expenses) + toCents(savings);
+  const balance = centsToAmount(toCents(income) - assignedCents);
+  const check = planCheck(toCents(income), assignedCents);
+  return (
+    <SectionCard label="Plan balance" flush padded>
+      <Flex direction="column" gap="10px">
+        <Text as="p" className="figure-2" data-figure="plan-balance" data-plan-check={check.state}>
+          <Money amount={balance} tone="negative" />
+        </Text>
+        <Text as="p" color="gray" className="note-text">{PLAN_SENTENCE[check.state]}</Text>
+        <Box pt="10px" className="border-t border-[var(--hairline-soft)]">
+          <KeyValueList density="compact">
+            <KeyValueRow label="Income" value={<Money amount={income} />} />
+            <KeyValueRow label="Expenses" value={<Money amount={-expenses} />} />
+            <KeyValueRow label="Savings" value={<Money amount={-savings} />} />
+          </KeyValueList>
+        </Box>
+      </Flex>
+    </SectionCard>
   );
 };
 
 /**
- * The envelopes' balances (each one's calculated_remaining, rollover and starting amounts
- * included) against the envelope accounts', in whole cents. An account whose balance is
- * unavailable (null) makes the comparison unavailable. Nothing when there are neither.
- */
-/**
- * The period's envelopes against the envelope accounts. `accounts` carry each envelope account's money
- * through the period (`withEnvelopeBalances`), named by `through` (the period's name), not its balance today.
+ * The period's envelopes against the envelope accounts, in whole cents: what the envelopes hold
+ * (each one's calculated_remaining, rollover and starting amounts included) and each envelope
+ * account's money through the period (`withEnvelopeBalances`: `through` names the period; never
+ * its balance today). The accounts holding more than the envelopes is a surplus, less a
+ * shortfall. An account whose money is unavailable (null) makes the comparison unavailable.
+ * Nothing when there are neither envelopes nor envelope accounts.
  */
 export const EnvelopeComparisonCard: React.FC<{ items: BudgetPeriodItem[]; accounts: Account[]; through: string }> = ({ items, accounts, through }) => {
   const envelopeItems = items.filter((item) => item.type === 'Envelope');
@@ -91,47 +92,36 @@ export const EnvelopeComparisonCard: React.FC<{ items: BudgetPeriodItem[]; accou
   const budgetCents = envelopeItems.reduce((sum, item) => sum + centsOf(item.calculated_remaining), 0);
   const accountCents = envelopeAccounts.reduce((sum, account) => sum + centsOf(account.calculated_balance), 0);
   const unavailable = envelopeAccounts.some((account) => account.calculated_balance == null);
-  const difference = centsToAmount(budgetCents - accountCents);
-  const shown = (amount: number) => (unavailable ? 'Unavailable' : formatMoney(amount));
+  const differenceCents = accountCents - budgetCents;
+  const verdict = differenceCents > 0 ? 'Surplus' : differenceCents < 0 ? 'Shortfall' : 'Balanced';
 
   return (
-    <Card mt="4" size="2">
-      <Flex align="center" justify="between" mb="4">
-        <Flex align="center" gap="2">
-          <Wallet size={20} className="text-[var(--accent-11)]" />
-          <Text size="4" weight="bold" className="text-[var(--gray-12)]">Envelope Comparison</Text>
-        </Flex>
-        <Text size="4" weight="bold" className={tone(difference)}>{shown(difference)}</Text>
-      </Flex>
-
-      <SummaryMath total={<SummaryLine label="Difference:" strong>{shown(difference)}</SummaryLine>}>
-        <SummaryLine label="Budgeted Envelope Savings:">{formatMoney(centsToAmount(budgetCents))}</SummaryLine>
-        <SummaryLine label={`Actual Envelope Account Total, through ${through}:`}>{shown(centsToAmount(-accountCents))}</SummaryLine>
-      </SummaryMath>
-
-      <Box mt="3" pt="3" className="border-t border-[var(--gray-6)]">
-        <Flex direction="column" gap="1" className="text-xs text-[var(--gray-11)]">
-          <Flex justify="between">
-            <span>Envelope Budget Items:</span>
-            <span>{envelopeItems.length}</span>
-          </Flex>
-          <Flex justify="between">
-            <span>Envelope Accounts:</span>
-            <span>{envelopeAccounts.length}</span>
-          </Flex>
-          {envelopeAccounts.length > 0 && (
-            <Box>
-              <Box mb="1" className="font-medium text-[var(--gray-12)]">Envelope Accounts, through {through}:</Box>
-              {envelopeAccounts.map((account) => (
-                <Flex key={account.id} justify="between" className="text-xs">
-                  <Box mr="2" className="truncate">{account.name}</Box>
-                  <span className="font-medium">{account.calculated_balance == null ? 'Unavailable' : formatMoney(account.calculated_balance)}</span>
-                </Flex>
-              ))}
-            </Box>
-          )}
-        </Flex>
-      </Box>
-    </Card>
+    <SectionCard label="Envelope account" description={`Account money through ${through}`} flush padded>
+      <KeyValueList density="compact">
+        <KeyValueRow
+          label={`Budgeted (${envelopeItems.length} ${envelopeItems.length === 1 ? 'item' : 'items'})`}
+          value={<Money amount={centsToAmount(budgetCents)} />}
+          {...(envelopeAccounts.length === 0 ? { rule: 'soft' as const } : {})}
+        />
+        {envelopeAccounts.map((account, at) => (
+          <KeyValueRow
+            key={account.id}
+            label={account.name}
+            value={account.calculated_balance == null ? 'Unavailable' : <Money amount={account.calculated_balance} />}
+            {...(at === envelopeAccounts.length - 1 ? { rule: 'soft' as const } : {})}
+          />
+        ))}
+        {unavailable ? (
+          <KeyValueRow total label="Difference" value="Unavailable" />
+        ) : (
+          <KeyValueRow
+            total
+            label={verdict}
+            tone={differenceCents > 0 ? 'green' : differenceCents < 0 ? 'red' : 'ink'}
+            value={<Money amount={centsToAmount(Math.abs(differenceCents))} />}
+          />
+        )}
+      </KeyValueList>
+    </SectionCard>
   );
 };

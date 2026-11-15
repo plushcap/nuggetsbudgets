@@ -4,12 +4,15 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { withUnreadableAmounts } from '../components/forms/optionalAmount';
 import { budgetItemCreateSchema } from '@nuggets/shared';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
-import { Wallet, Save } from 'lucide-react';
 import { toast } from 'react-hot-toast';
-import { Card, Flex, Button, SegmentedControl } from '@radix-ui/themes';
+import { Flex, Button, SegmentedControl } from '@radix-ui/themes';
 import { logger } from '../utils/logger';
 import { sameOriginPath } from '../utils/safeUrls';
-import SettingsPageHeader from '../components/SettingsPageHeader';
+import PageHeader from '../components/PageHeader';
+import FormCard from '../components/FormCard';
+import FormActions from '../components/FormActions';
+import { FormField } from '../components/FormSection';
+import { SEGMENTS } from '../components/forms/entryFormStyles';
 import {
   useCreateBudgetItemMutation,
   useCategoriesQuery,
@@ -30,6 +33,7 @@ import PageContainer from '../components/PageContainer';
  * surface with a kind selector replaces the three former `/settings/{...}/add`
  * pages. Each kind's form lives here as a small component;
  * they share the create → apply-tags → toast → navigate flow and one action bar.
+ * The kind switch is the form's first field: the page hands it to the form shown.
  */
 type BudgetItemKind = 'income' | 'expense' | 'bill';
 
@@ -66,23 +70,24 @@ function useSubmitNewBudgetItem(returnTo: string) {
 
 /** Cancel + submit footer, shared by all three create forms. */
 const CreateActions: React.FC<{ label: string; loading: boolean; returnTo: string }> = ({ label, loading, returnTo }) => (
-  <Flex gap="3" justify="end" pt="6" mt="6" className="border-t border-[var(--gray-6)]">
+  <FormActions>
     <Button asChild variant="soft" color="gray" size="3">
       <Link to={returnTo}>Cancel</Link>
     </Button>
     <Button type="submit" disabled={loading} loading={loading} size="3">
-      <Save size={16} />
       {label}
     </Button>
-  </Flex>
+  </FormActions>
 );
 
 interface AddFormProps {
   /** Where Cancel and a successful create navigate to. */
   returnTo?: string;
+  /** The page's kind switch, drawn as the form's first field. */
+  kindSwitch?: React.ReactNode;
 }
 
-export const IncomeAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets' }) => {
+export const IncomeAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets', kindSwitch }) => {
   const createBudgetItemMutation = useCreateBudgetItemMutation();
   const { data: tags = [] } = useTagsQuery();
   const submitNew = useSubmitNewBudgetItem(returnTo);
@@ -113,25 +118,24 @@ export const IncomeAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets' })
     );
 
   return (
-    <Card>
-      <form onSubmit={form.handleSubmit(onSubmit)}>
-        <IncomeFormFields
-          form={form}
-          loading={saving}
-          tags={tags}
-          selectedTags={selectedTags}
-          onTagsChange={setSelectedTags}
-          autoTag={autoTag}
-          onAutoTagChange={setAutoTag}
-          budgetItemUuid={null}
-        />
-        <CreateActions label="Create Income" loading={saving} returnTo={returnTo} />
-      </form>
-    </Card>
+    <FormCard onSubmit={form.handleSubmit(onSubmit)}>
+      <IncomeFormFields
+        form={form}
+        loading={saving}
+        tags={tags}
+        selectedTags={selectedTags}
+        onTagsChange={setSelectedTags}
+        autoTag={autoTag}
+        onAutoTagChange={setAutoTag}
+        budgetItemUuid={null}
+        leading={kindSwitch}
+      />
+      <CreateActions label="Create income" loading={saving} returnTo={returnTo} />
+    </FormCard>
   );
 };
 
-export const ExpenseAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets' }) => {
+export const ExpenseAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets', kindSwitch }) => {
   const { data: categories = [], isLoading: categoriesLoading } = useCategoriesQuery();
   const createBudgetItemMutation = useCreateBudgetItemMutation();
   const { data: tags = [] } = useTagsQuery();
@@ -166,26 +170,25 @@ export const ExpenseAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets' }
     );
 
   return (
-    <Card>
-      <form onSubmit={form.handleSubmit(onSubmit)}>
-        <ExpenseFormFields
-          form={form}
-          categories={categories}
-          loading={categoriesLoading}
-          tags={tags}
-          selectedTags={selectedTags}
-          onTagsChange={setSelectedTags}
-          autoTag={autoTag}
-          onAutoTagChange={setAutoTag}
-          budgetItemUuid={null}
-        />
-        <CreateActions label="Create Expense" loading={saving} returnTo={returnTo} />
-      </form>
-    </Card>
+    <FormCard onSubmit={form.handleSubmit(onSubmit)}>
+      <ExpenseFormFields
+        form={form}
+        categories={categories}
+        loading={categoriesLoading}
+        tags={tags}
+        selectedTags={selectedTags}
+        onTagsChange={setSelectedTags}
+        autoTag={autoTag}
+        onAutoTagChange={setAutoTag}
+        budgetItemUuid={null}
+        leading={kindSwitch}
+      />
+      <CreateActions label="Create expense" loading={saving} returnTo={returnTo} />
+    </FormCard>
   );
 };
 
-export const BillAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets' }) => {
+export const BillAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets', kindSwitch }) => {
   const createBudgetItemMutation = useCreateBudgetItemMutation();
   const { data: tags = [] } = useTagsQuery();
   const submitNew = useSubmitNewBudgetItem(returnTo);
@@ -236,21 +239,20 @@ export const BillAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets' }) =
   };
 
   return (
-    <Card>
-      <form onSubmit={form.handleSubmit(onSubmit)}>
-        <BillFormFields
-          form={form}
-          loading={saving}
-          tags={tags}
-          selectedTags={selectedTags}
-          onTagsChange={setSelectedTags}
-          autoTag={autoTag}
-          onAutoTagChange={setAutoTag}
-          budgetItemUuid={null}
-        />
-        <CreateActions label="Create Bill" loading={saving} returnTo={returnTo} />
-      </form>
-    </Card>
+    <FormCard onSubmit={form.handleSubmit(onSubmit)}>
+      <BillFormFields
+        form={form}
+        loading={saving}
+        tags={tags}
+        selectedTags={selectedTags}
+        onTagsChange={setSelectedTags}
+        autoTag={autoTag}
+        onAutoTagChange={setAutoTag}
+        budgetItemUuid={null}
+        leading={kindSwitch}
+      />
+      <CreateActions label="Create bill" loading={saving} returnTo={returnTo} />
+    </FormCard>
   );
 };
 
@@ -262,32 +264,39 @@ const AddBudgetItemPage: React.FC = () => {
   // Cancel / post-create return target (the Budget page by default).
   const returnTo = sameOriginPath(searchParams.get('returnTo')) ?? '/budgets';
 
-  return (
-    <PageContainer width="form">
-      <SettingsPageHeader
-        title="Add Budget Item"
-        subtitle="Create an income source, expense, or bill"
-        icon={<Wallet size={20} className="text-[var(--accent-11)]" />}
-        iconBackground="bg-[var(--accent-3)]"
-        backPath={returnTo}
-      />
-
-      <Flex direction="column" gap="4" mt="6">
+  // The kind comes first: it decides which fields follow.
+  const kindSwitch = (
+    <FormField label="Kind" htmlFor="budget-item-kind" labelId="budget-item-kind-label" span="full">
+      {/* A row lets the switch keep its own width; on a phone it takes the field's, as Add transaction's Type does. */}
+      <Flex direction={{ initial: 'column', sm: 'row' }}>
         <SegmentedControl.Root
-          aria-label="Kind of budget item"
+          id="budget-item-kind"
+          aria-labelledby="budget-item-kind-label"
           value={kind}
           onValueChange={(value) => setKind(value as BudgetItemKind)}
-          size="3"
+          size="2"
+          className={SEGMENTS}
         >
           <SegmentedControl.Item value="income">Income</SegmentedControl.Item>
           <SegmentedControl.Item value="expense">Expense</SegmentedControl.Item>
           <SegmentedControl.Item value="bill">Bill</SegmentedControl.Item>
         </SegmentedControl.Root>
-
-        {kind === 'income' && <IncomeAddForm returnTo={returnTo} />}
-        {kind === 'expense' && <ExpenseAddForm returnTo={returnTo} />}
-        {kind === 'bill' && <BillAddForm returnTo={returnTo} />}
       </Flex>
+    </FormField>
+  );
+
+  return (
+    <PageContainer width="form">
+      <PageHeader
+        eyebrow="Planning · Budget"
+        title="Add budget item"
+        subtitle="An income source, an expense, or a bill."
+        backPath={returnTo}
+      />
+
+      {kind === 'income' && <IncomeAddForm returnTo={returnTo} kindSwitch={kindSwitch} />}
+      {kind === 'expense' && <ExpenseAddForm returnTo={returnTo} kindSwitch={kindSwitch} />}
+      {kind === 'bill' && <BillAddForm returnTo={returnTo} kindSwitch={kindSwitch} />}
     </PageContainer>
   );
 };

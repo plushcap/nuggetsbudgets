@@ -211,6 +211,21 @@ describe('RecordBuyPage', () => {
     expect(api.calls('POST /investments/events/buy')[0].body).toMatchObject({ fees: 0 });
   });
 
+  it('works out the total as the shares, price and fees are typed', async () => {
+    api = mockApi(routes());
+    const user = userEvent.setup();
+    renderPage();
+
+    const total = await screen.findByRole('status', { name: 'Total' });
+    expect(total).toHaveTextContent('—');
+    await fill(user);
+    // 12.5 x 248.37 is 3,104.625: 3,104.63, and 1.99 in fees.
+    expect(total).toHaveTextContent('$3,106.62');
+    // No price, no total: never a guess.
+    await user.clear(screen.getByRole('textbox', { name: 'Price per share' }));
+    expect(total).toHaveTextContent('—');
+  });
+
   it('stays on the form, still filled in, when the API refuses the buy', async () => {
     api = mockApi(routes({ 'POST /investments/events/buy': apiError(400, 'Account is closed', 'VALIDATION_ERROR') }));
     const user = userEvent.setup();

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { Route, Routes } from 'react-router-dom';
@@ -57,10 +57,16 @@ const choose = async (user: ReturnType<typeof userEvent.setup>, field: RegExp, o
   await user.click(await screen.findByRole('combobox', { name: field }));
   await user.click(await screen.findByRole('option', { name: option }));
 };
+// The action's kinds are a row of buttons, the chosen one pressed.
+const chooseAction = async (user: ReturnType<typeof userEvent.setup>, action: RegExp) => {
+  const button = within(await screen.findByRole('group', { name: 'Action' })).getByRole('button', { name: action });
+  await user.click(button);
+  expect(button).toHaveAttribute('aria-pressed', 'true');
+};
 
 const fillSpinoff = async (user: ReturnType<typeof userEvent.setup>, percent: string) => {
   await choose(user, /^Security/, /PRNT/);
-  await choose(user, /^Action/, /^Spinoff$/);
+  await chooseAction(user, /^Spinoff$/);
   await choose(user, /New \(spun-off\) security/, /CHLD/);
   const allocation = screen.getByRole('spinbutton', { name: /Basis allocated/ });
   await user.clear(allocation);
@@ -137,7 +143,7 @@ describe('CorporateActionPage', () => {
     await choose(user, /^Security/, /PRNT/);
     if (action === 'spinoff') await fillSpinoff(user, '20');
     if (action === 'merger_stock') {
-      await choose(user, /^Action/, /^Merger \(stock\)$/);
+      await chooseAction(user, /^Merger \(stock\)$/);
       await choose(user, /Acquirer security/, /CHLD/);
     }
     const input = screen.getByRole('spinbutton', { name: field });
@@ -171,7 +177,7 @@ describe('CorporateActionPage', () => {
     renderPage();
 
     await choose(user, /^Security/, /PRNT/);
-    await choose(user, /^Action/, new RegExp(`^${actionName.replace(/[()]/g, '\\$&')}$`));
+    await chooseAction(user, new RegExp(`^${actionName.replace(/[()]/g, '\\$&')}$`));
     await user.type(screen.getByRole('textbox', { name: field }), '0.1234');
     await user.click(screen.getByRole('button', { name: 'Apply' }));
 

@@ -29,10 +29,10 @@ const renderPage = () => renderWithProviders(<Theme><AdminSetupPage /></Theme>);
 async function fillForm(password: string) {
   await userEvent.type(screen.getByLabelText(/setup token/i), 'abc123');
   await userEvent.type(screen.getByLabelText(/first name/i), 'Owner');
-  await userEvent.type(screen.getByLabelText(/email address/i), 'owner@example.com');
+  await userEvent.type(screen.getByLabelText(/^email/i), 'owner@example.com');
   await userEvent.type(screen.getByLabelText(/^password/i), password);
   await userEvent.type(screen.getByLabelText(/confirm password/i), password);
-  await userEvent.click(screen.getByRole('button', { name: /create admin account/i }));
+  await userEvent.click(screen.getByRole('button', { name: /create administrator/i }));
 }
 
 describe('AdminSetupPage', () => {
@@ -72,7 +72,7 @@ describe('AdminSetupPage', () => {
     await userEvent.clear(screen.getByLabelText(/confirm password/i));
     await userEvent.type(screen.getByLabelText(/^password/i), 'only 15 letters');
     await userEvent.type(screen.getByLabelText(/confirm password/i), 'only 15 letters');
-    await userEvent.click(screen.getByRole('button', { name: /create admin account/i }));
+    await userEvent.click(screen.getByRole('button', { name: /create administrator/i }));
     // Beside the field, not in a toast: read first, then the rule.
     const password = screen.getByLabelText(/^password/i);
     await waitFor(() => expect(password).toHaveFocus());
@@ -81,19 +81,36 @@ describe('AdminSetupPage', () => {
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 
+  // The rule is checked as the password is typed, with the check the submit runs.
+  it('says, as the password is typed, where it stands against the policy', async () => {
+    renderPage();
+    const password = screen.getByLabelText(/^password/i);
+    await userEvent.type(password, 'too short');
+    expect(password).toHaveAccessibleDescription(/at least 12 characters\..*Password must be at least 12 characters long/i);
+    expect(password).not.toHaveAttribute('aria-invalid');
+    await userEvent.type(password, ' no longer');
+    expect(password).toHaveAccessibleDescription(/Meets these rules\./);
+    // The email typed above it is part of the check.
+    await userEvent.type(screen.getByLabelText(/^email/i), 'owner@example.com');
+    await userEvent.clear(password);
+    await userEvent.type(password, 'owner@example.com and more');
+    expect(password).toHaveAccessibleDescription(/Password must not contain your email address/);
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
   // Each problem beside its field, the first focused; nothing in a toast.
   it('says beside each field what is missing, and focuses the first', async () => {
     renderPage();
-    await userEvent.type(screen.getByLabelText(/email address/i), 'not an address');
+    await userEvent.type(screen.getByLabelText(/^email/i), 'not an address');
     await userEvent.type(screen.getByLabelText(/^password/i), 'sixteen chars ok!');
     await userEvent.type(screen.getByLabelText(/confirm password/i), 'sixteen chars ok?');
-    await userEvent.click(screen.getByRole('button', { name: /create admin account/i }));
+    await userEvent.click(screen.getByRole('button', { name: /create administrator/i }));
 
     const token = screen.getByLabelText(/setup token/i);
     await waitFor(() => expect(token).toHaveFocus());
     expect(token).toHaveAccessibleDescription(/^Setup token is required .*server log/);
     expect(screen.getByLabelText(/first name/i)).toHaveAccessibleDescription('First name is required');
-    expect(screen.getByLabelText(/email address/i)).toHaveAccessibleDescription('Enter a valid email address');
+    expect(screen.getByLabelText(/^email/i)).toHaveAccessibleDescription('Enter a valid email address');
     expect(screen.getByLabelText(/confirm password/i)).toHaveAccessibleDescription('Passwords do not match');
     expect(toast.error).not.toHaveBeenCalled();
     expect(mutateAsync).not.toHaveBeenCalled();
@@ -116,10 +133,10 @@ describe('AdminSetupPage', () => {
     renderPage();
     await userEvent.type(screen.getByLabelText(/setup token/i), '  abc123  ');
     await userEvent.type(screen.getByLabelText(/first name/i), 'Owner');
-    await userEvent.type(screen.getByLabelText(/email address/i), 'owner@example.com');
+    await userEvent.type(screen.getByLabelText(/^email/i), 'owner@example.com');
     await userEvent.type(screen.getByLabelText(/^password/i), 'Very-Strong-Passw0rd!x');
     await userEvent.type(screen.getByLabelText(/confirm password/i), 'Very-Strong-Passw0rd!x');
-    await userEvent.click(screen.getByRole('button', { name: /create admin account/i }));
+    await userEvent.click(screen.getByRole('button', { name: /create administrator/i }));
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
     expect(mutateAsync.mock.calls[0][0]).toEqual({
       setup_token: 'abc123',
@@ -133,10 +150,10 @@ describe('AdminSetupPage', () => {
   it('does not submit without a setup token', async () => {
     renderPage();
     await userEvent.type(screen.getByLabelText(/first name/i), 'Owner');
-    await userEvent.type(screen.getByLabelText(/email address/i), 'owner@example.com');
+    await userEvent.type(screen.getByLabelText(/^email/i), 'owner@example.com');
     await userEvent.type(screen.getByLabelText(/^password/i), 'Very-Strong-Passw0rd!x');
     await userEvent.type(screen.getByLabelText(/confirm password/i), 'Very-Strong-Passw0rd!x');
-    await userEvent.click(screen.getByRole('button', { name: /create admin account/i }));
+    await userEvent.click(screen.getByRole('button', { name: /create administrator/i }));
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 });

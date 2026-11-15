@@ -31,6 +31,7 @@ const ui = (budgetItemUuid: string | null) => (
     <BudgetItemNamespaceTags budgetItemUuid={budgetItemUuid} />
   </Theme>
 );
+// A Radix Select: its trigger shows the chosen tag's path, "None" without one.
 const dropdown = () => screen.getByRole('combobox', { name: 'Spending' });
 
 describe('BudgetItemNamespaceTags', () => {
@@ -40,13 +41,13 @@ describe('BudgetItemNamespaceTags', () => {
 
   it("shows the item's tag once its taggings arrive, and a newer answer's", () => {
     const { rerender } = render(ui('bi-1'));
-    expect(dropdown()).toHaveValue('');
+    expect(dropdown()).toHaveTextContent('None');
     state.itemTags = tags('tag-11');
     rerender(ui('bi-1'));
-    expect(dropdown()).toHaveValue('tag-11');
+    expect(dropdown()).toHaveTextContent('Spending/Food');
     state.itemTags = tags('tag-12');
     rerender(ui('bi-1'));
-    expect(dropdown()).toHaveValue('tag-12');
+    expect(dropdown()).toHaveTextContent('Spending/Fun');
   });
 
   it('keeps what is shown while a refetch is still loading', () => {
@@ -54,7 +55,7 @@ describe('BudgetItemNamespaceTags', () => {
     const { rerender } = render(ui('bi-1'));
     state.itemTags = undefined;
     rerender(ui('bi-1'));
-    expect(dropdown()).toHaveValue('tag-11');
+    expect(dropdown()).toHaveTextContent('Spending/Food');
   });
 
   it('asks to save a new item first', () => {

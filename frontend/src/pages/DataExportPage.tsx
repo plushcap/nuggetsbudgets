@@ -1,60 +1,167 @@
 import React, { useState, useMemo } from 'react';
-import { Download } from 'lucide-react';
-import { Button, Card, Flex, Grid, Box, Text, TextField, Select, Separator } from '@radix-ui/themes';
+import { Box, Button, Flex, SegmentedControl, Select, TextField } from '@radix-ui/themes';
 import { exportTransactions, exportAccountTransactions, exportBudgetItems, exportAccounts, getBudgetPeriodItems } from '../services/api';
 import type { BudgetPeriodItem } from '../services/api';
-import { useAccountsQuery, useBudgetPeriodsQuery } from '../hooks/queries';
+import {
+  useAccountsQuery,
+  useBudgetItemsQuery,
+  useBudgetPeriodItemsQuery,
+  useBudgetPeriodsQuery,
+  usePaginatedTransactionsQuery,
+} from '../hooks/queries';
+import { periodLabel } from '../hooks/useBudgetPeriodSelection';
 import { toast } from 'react-hot-toast';
 import { logger } from '../utils/logger';
-import { todayLocal } from '../utils/dateUtils';
-import PageHeader from '../components/PageHeader';
+import { formatCalendarDate, todayLocal } from '../utils/dateUtils';
 import { periodChoices } from '../utils/budgetPeriods';
-import { escapeCsvValue } from '@nuggets/shared';
+import { EMPTY_LIST } from '../utils/emptyList';
+import { escapeCsvValue, isCalendarDay } from '@nuggets/shared';
 import { saveBlob } from '../utils/saveBlob';
-import PageContainer from '../components/PageContainer';
+import PageContainer, { PageStack } from '../components/PageContainer';
+import SettingsPageHeader from '../components/SettingsPageHeader';
+import SettingsSection from '../components/SettingsSection';
+import FormSection, { FormField, fieldHintId } from '../components/FormSection';
+import { fieldErrorProps } from '../components/forms/FieldError';
+import KeyValueList, { KeyValueRow } from '../components/KeyValueList';
+
+/** What the page can export: each is one of the app's exports. */
+type ExportKind = 'transactions' | 'one-account' | 'budget-period' | 'budget-items' | 'accounts';
+
+/** The transaction exports' columns that follow the amount and its balance: the same in both. */
+const TRANSACTION_DETAIL_COLUMNS = [
+  'Budget period', 'Budget item', 'Assigned to', 'Tags', 'Status', 'Review status', 'Notes', 'Pending',
+  'Import description', 'Import posted date', 'Import transaction time', 'Import provider', 'Import transaction ID', 'Import date',
+  'Created at', 'Updated at',
+];
+
+/**
+ * Each export: its name in the picker, a line about it, and its columns in the file's order.
+ * The transaction and list exports are the server's (ExportService's headers, one name each
+ * here); the budget period's file is built on this page from the period's items.
+ */
+const KINDS: readonly { value: ExportKind; label: string; about: string; columns: readonly string[] }[] = [
+  {
+    value: 'transactions',
+    label: 'Transactions',
+    about: 'Every transaction, newest first, with merchant names, budget items, tags and more.',
+    columns: ['UUID', 'Date', 'Description', 'Merchant', 'Amount', 'Type', 'Account', ...TRANSACTION_DETAIL_COLUMNS],
+  },
+  {
+    value: 'one-account',
+    label: 'One account',
+    about: 'One account’s transactions, newest first, with the running balance after each.',
+    columns: ['UUID', 'Date', 'Description', 'Merchant', 'Amount', 'Running balance', 'Type', ...TRANSACTION_DETAIL_COLUMNS],
+  },
+  {
+    value: 'budget-period',
+    label: 'Budget period',
+    about: 'One budget period’s items, with their budget, actual and remaining amounts.',
+    columns: ['Budget item', 'Type', 'Subtype', 'Priority', 'Expense type', 'Starting', 'Budget', 'Actual', 'Transfers', 'Remaining', 'Percentage'],
+  },
+  {
+    value: 'budget-items',
+    label: 'Budget items',
+    about: 'Every budget item with its UUID, to match the budget_item_uuid column of a transaction import.',
+    columns: [
+      'UUID', 'Name', 'Expense type', 'Priority', 'Type', 'Subtype', 'Description', 'Category', 'Merchant',
+      'Rollover', 'Rollover target amount', 'Rollover target date', 'Rollover starting balance', 'Rollover starting balance date',
+      'Default budget amount', 'Is bill', 'Recurring payment', 'Recurring payment amount', 'Recurring payment frequency',
+      'Last payment date', 'Next payment date', 'Recurring amount varies', 'Goal target amount', 'Goal target date',
+      'Icon', 'Color', 'Status', 'Tags', 'Created at', 'Updated at',
+    ],
+  },
+  {
+    value: 'accounts',
+    label: 'Accounts',
+    about: 'Every account with its UUID, to match the account_uuid column of a transaction import.',
+    columns: [
+      'UUID', 'Name', 'Account type', 'Account group', 'Type', 'Subtype', 'Institution', 'Account number', 'Routing number',
+      'Balance', 'Bank balance', 'Bank available balance', 'Bank balance date',
+      'Excluded from balance', 'Hidden', 'Transactions hidden', 'Closed', 'Envelope account', 'Requires zero balance',
+      'Sort order', 'Notes', 'Created at', 'Updated at',
+    ],
+  },
+];
+
+/** The account picker's value for every account: the whole ledger's transactions. */
+const ALL_ACCOUNTS = 'all';
+
+const plural = (count: number, one: string, many = `${one}s`) => `${count.toLocaleString()} ${count === 1 ? one : many}`;
+const shownDay = (day: string) => formatCalendarDate(day, undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 
 const DataExportPage: React.FC = () => {
+  const [kind, setKind] = useState<ExportKind>('transactions');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [isExporting, setIsExporting] = useState(false);
 
-  // Account export state
-  const { data: allAccounts = [] } = useAccountsQuery();
+  // One account's export: the accounts the ledger shows (not hidden, not closed).
+  const { data: allAccounts = EMPTY_LIST } = useAccountsQuery();
   const accounts = useMemo(() => allAccounts.filter(a => !a.hide_account && !a.close_account), [allAccounts]);
   const [selectedAccountUuid, setSelectedAccountUuid] = useState<string>('');
-  const [accountStartDate, setAccountStartDate] = useState('');
-  const [accountEndDate, setAccountEndDate] = useState('');
-  const [isExportingAccount, setIsExportingAccount] = useState(false);
 
-  // Budget export state
-  const { data: budgetPeriods = [] } = useBudgetPeriodsQuery();
+  // Budget period export
+  const { data: budgetPeriods = EMPTY_LIST } = useBudgetPeriodsQuery();
   const [selectedBudgetPeriodUuid, setSelectedBudgetPeriodUuid] = useState<string | null>(null);
-  const [isExportingBudget, setIsExportingBudget] = useState(false);
 
-  // Budget items list export state
-  const [isExportingBudgetItems, setIsExportingBudgetItems] = useState(false);
+  const chosen = KINDS.find((each) => each.value === kind) ?? KINDS[0]!;
+  const dated = kind === 'transactions' || kind === 'one-account';
+  const rangeBackwards = !!startDate && !!endDate && startDate > endDate;
+  // A day the server takes (a date being typed can be the year 0002 for a moment).
+  const rangeUsable = (!startDate || isCalendarDay(startDate)) && (!endDate || isCalendarDay(endDate)) && !rangeBackwards;
 
-  // Accounts list export state
-  const [isExportingAccountsList, setIsExportingAccountsList] = useState(false);
+  // How much the export holds, from what the app already answers. None of it is needed to download.
+  const quiet = { meta: { suppressErrorToast: true } };
+  const countable = dated && rangeUsable && (kind === 'transactions' || !!selectedAccountUuid);
+  // The transaction list's own count for the range: it leaves a split's parts out, which the file lists.
+  const transactionCount = usePaginatedTransactionsQuery(
+    1,
+    1,
+    {
+      ...(startDate && { date_from: startDate }),
+      ...(endDate && { date_to: endDate }),
+      ...(kind === 'one-account' && selectedAccountUuid && { account_uuid: selectedAccountUuid }),
+    },
+    { ...quiet, enabled: countable },
+  );
+  const periodItems = useBudgetPeriodItemsQuery(kind === 'budget-period' ? selectedBudgetPeriodUuid ?? undefined : undefined, undefined, quiet);
+  const budgetItems = useBudgetItemsQuery({ ...quiet, enabled: kind === 'budget-items' });
+  // The accounts export lists hidden and closed accounts too.
+  const everyAccount = useAccountsQuery(true, { ...quiet, enabled: kind === 'accounts' });
+
+  /** Choose what to export. The whole ledger's transactions name no account. */
+  const chooseKind = (next: ExportKind) => {
+    setKind(next);
+    if (next === 'transactions') setSelectedAccountUuid('');
+  };
+
+  /** Choose the account: every account is the Transactions export, one is that account's. */
+  const chooseAccount = (value: string) => {
+    if (value === ALL_ACCOUNTS) {
+      setSelectedAccountUuid('');
+      setKind('transactions');
+    } else {
+      setSelectedAccountUuid(value);
+      setKind('one-account');
+    }
+  };
+
+  const dateRangeSuffix = startDate || endDate ? `_${startDate || 'all'}_to_${endDate || 'all'}` : '_all';
+  const dateParams = () => ({
+    ...(startDate && { start_date: startDate }),
+    ...(endDate && { end_date: endDate }),
+  });
 
   const handleExportTransactions = async () => {
-    if (startDate && endDate && startDate > endDate) {
+    if (rangeBackwards) {
       toast.error('Start date must be before or equal to end date');
       return;
     }
 
     setIsExporting(true);
     try {
-      const params = {
-        ...(startDate && { start_date: startDate }),
-        ...(endDate && { end_date: endDate }),
-      };
-
-      const blob = await exportTransactions(params);
-      const dateRangeStr = startDate || endDate
-        ? `_${startDate || 'all'}_to_${endDate || 'all'}`
-        : '_all';
-      saveBlob(blob, `transactions${dateRangeStr}_${todayLocal()}.csv`);
+      const blob = await exportTransactions(dateParams());
+      saveBlob(blob, `transactions${dateRangeSuffix}_${todayLocal()}.csv`);
 
       toast.success('Transaction export completed successfully');
     } catch (error) {
@@ -76,38 +183,25 @@ const DataExportPage: React.FC = () => {
       return;
     }
 
-    if (accountStartDate && accountEndDate && accountStartDate > accountEndDate) {
+    if (rangeBackwards) {
       toast.error('Start date must be before or equal to end date');
       return;
     }
 
-    setIsExportingAccount(true);
+    setIsExporting(true);
     try {
-      const params = {
-        ...(accountStartDate && { start_date: accountStartDate }),
-        ...(accountEndDate && { end_date: accountEndDate }),
-      };
-
-      const blob = await exportAccountTransactions(selectedAccountUuid, params);
+      const blob = await exportAccountTransactions(selectedAccountUuid, dateParams());
       const selectedAccount = accounts.find(a => a.uuid === selectedAccountUuid);
       const accountNameClean = selectedAccount?.name.replace(/[^a-zA-Z0-9]/g, '_') || 'account';
-      const dateRangeStr = accountStartDate || accountEndDate
-        ? `_${accountStartDate || 'all'}_to_${accountEndDate || 'all'}`
-        : '_all';
-      saveBlob(blob, `${accountNameClean}_transactions${dateRangeStr}_${todayLocal()}.csv`);
+      saveBlob(blob, `${accountNameClean}_transactions${dateRangeSuffix}_${todayLocal()}.csv`);
 
       toast.success('Account transaction export completed successfully');
     } catch (error) {
-      logger.error({ err: error, selectedAccountUuid, accountStartDate, accountEndDate }, 'Error exporting account transactions');
+      logger.error({ err: error, selectedAccountUuid, startDate, endDate }, 'Error exporting account transactions');
       toast.error('Failed to export account transactions');
     } finally {
-      setIsExportingAccount(false);
+      setIsExporting(false);
     }
-  };
-
-  const handleClearAccountDates = () => {
-    setAccountStartDate('');
-    setAccountEndDate('');
   };
 
   const handleExportBudget = async () => {
@@ -116,21 +210,21 @@ const DataExportPage: React.FC = () => {
       return;
     }
 
-    setIsExportingBudget(true);
+    setIsExporting(true);
     try {
       // Fetch budget period items using existing API
       const response = await getBudgetPeriodItems(selectedBudgetPeriodUuid);
-      
+
       if (!response || !response.success || !Array.isArray(response.data)) {
         toast.error('Failed to load budget data');
         return;
       }
 
       const items: BudgetPeriodItem[] = response.data;
-      
+
       // Find the selected period for filename
       const selectedPeriod = budgetPeriods.find(p => p.uuid === selectedBudgetPeriodUuid);
-      const periodName = selectedPeriod 
+      const periodName = selectedPeriod
         ? `${selectedPeriod.year}-${selectedPeriod.month_number.toString().padStart(2, '0')}`
         : 'budget';
 
@@ -145,9 +239,9 @@ const DataExportPage: React.FC = () => {
         const actual = Number(item.calculated_actual) || 0;
         const transfers = Number(item.calculated_transfers) || 0;
         const remaining = Number(item.calculated_remaining) || 0;
-        
-        const percentage = budget > 0 
-          ? ((actual / budget) * 100).toFixed(1) 
+
+        const percentage = budget > 0
+          ? ((actual / budget) * 100).toFixed(1)
           : '0.0';
         rows.push([
           item.budget_item_name || '',
@@ -176,12 +270,12 @@ const DataExportPage: React.FC = () => {
       logger.error({ err: error, selectedBudgetPeriodUuid }, 'Error exporting budget');
       toast.error('Failed to export budget');
     } finally {
-      setIsExportingBudget(false);
+      setIsExporting(false);
     }
   };
 
   const handleExportBudgetItems = async () => {
-    setIsExportingBudgetItems(true);
+    setIsExporting(true);
     try {
       saveBlob(await exportBudgetItems(), `budget_items_${todayLocal()}.csv`);
 
@@ -190,12 +284,12 @@ const DataExportPage: React.FC = () => {
       logger.error({ err: error }, 'Error exporting budget items');
       toast.error('Failed to export budget items');
     } finally {
-      setIsExportingBudgetItems(false);
+      setIsExporting(false);
     }
   };
 
   const handleExportAccountsList = async () => {
-    setIsExportingAccountsList(true);
+    setIsExporting(true);
     try {
       saveBlob(await exportAccounts(), `accounts_${todayLocal()}.csv`);
 
@@ -204,394 +298,179 @@ const DataExportPage: React.FC = () => {
       logger.error({ err: error }, 'Error exporting accounts list');
       toast.error('Failed to export accounts list');
     } finally {
-      setIsExportingAccountsList(false);
+      setIsExporting(false);
     }
   };
 
+  const EXPORTS: Record<ExportKind, () => Promise<void>> = {
+    transactions: handleExportTransactions,
+    'one-account': handleExportAccountTransactions,
+    'budget-period': handleExportBudget,
+    'budget-items': handleExportBudgetItems,
+    accounts: handleExportAccountsList,
+  };
+
+  // What the export still needs before it can be downloaded.
+  const missing = kind === 'one-account' && !selectedAccountUuid ? 'Choose an account' : kind === 'budget-period' && !selectedBudgetPeriodUuid ? 'Choose a budget period' : null;
+
+  /** How many rows the file will have, in words; a dash when the app couldn't say. */
+  const rowsText = (): string => {
+    if (missing) return missing;
+    const counted = (query: { isLoading: boolean; isError: boolean }, count: number | undefined, one: string) =>
+      query.isLoading ? 'Counting…' : query.isError || count === undefined ? '—' : plural(count, one);
+    switch (kind) {
+      case 'transactions':
+      case 'one-account':
+        if (rangeBackwards) return 'The range ends before it starts';
+        if (!countable) return '—';
+        return counted(transactionCount, transactionCount.data?.pagination.total, 'transaction');
+      case 'budget-period':
+        return counted(periodItems, periodItems.data?.data.length, 'budget item');
+      case 'budget-items':
+        return counted(budgetItems, budgetItems.data?.length, 'budget item');
+      case 'accounts':
+        return counted(everyAccount, everyAccount.data?.length, 'account');
+    }
+  };
+  const rowsNote =
+    dated && !missing && !rangeBackwards
+      ? 'A split transaction’s parts are rows of their own, so the file can hold more.'
+      : kind === 'accounts'
+        ? 'Hidden and closed accounts too.'
+        : undefined;
+
+  const rangeText =
+    startDate || endDate
+      ? `${startDate ? shownDay(startDate) : 'The beginning'} to ${endDate ? shownDay(endDate) : 'the present'}`
+      : 'All dates';
+
   return (
     <PageContainer width="form">
-      <PageHeader
-        title="Data Export"
-        subtitle="Export your financial data to CSV files with human-readable formats. All exports include related data (merchant names, budget items, tags, etc.) instead of internal IDs."
+      <SettingsPageHeader
+        eyebrow="Settings · This ledger"
+        title="Export"
+        subtitle="Download your data as CSV, with names in place of internal ids."
       />
 
-      <Flex direction="column" gap="6">
-        {/* Transaction Export Section */}
-        <Card>
-          <Flex direction="column" gap="4">
-            <Flex align="center" gap="3">
-              <Download size={24} className="text-[var(--accent-11)]" />
-              <Box>
-                <Text size="5" weight="bold" as="div" className="text-[var(--gray-12)]">
-                  Export Transactions
-                </Text>
-                <Text size="2" as="p" className="text-[var(--gray-11)]">
-                  Export transaction data with merchant names, budget items, tags, and more
-                </Text>
+      <PageStack>
+        <SettingsSection
+          title="What to export"
+          actionsStart={
+            dated ? (
+              <Button size="3" variant="soft" color="gray" onClick={handleClearDates} disabled={!startDate && !endDate}>
+                Clear dates
+              </Button>
+            ) : undefined
+          }
+          actions={
+            <Button size="3" onClick={() => void EXPORTS[kind]()} disabled={isExporting || !!missing} loading={isExporting}>
+              Download CSV
+            </Button>
+          }
+        >
+          <FormSection>
+            <FormField label="Data" htmlFor="export-kind" labelId="export-kind-label" span="full" hint={chosen.about}>
+              {/* Five choices side by side need a desktop's width; below it, the same choice as a list. */}
+              <Box display={{ initial: 'none', lg: 'block' }}>
+                <Flex>
+                  <SegmentedControl.Root
+                    size="3"
+                    aria-labelledby="export-kind-label"
+                    aria-describedby={fieldHintId('export-kind')}
+                    value={kind}
+                    onValueChange={(value) => chooseKind(value as ExportKind)}
+                  >
+                    {KINDS.map((each) => (
+                      <SegmentedControl.Item key={each.value} value={each.value}>
+                        {each.label}
+                      </SegmentedControl.Item>
+                    ))}
+                  </SegmentedControl.Root>
+                </Flex>
               </Box>
-            </Flex>
-
-            {/* Date Range Inputs */}
-            <Grid columns={{ initial: '1', md: '2' }} gap="4">
-              <Flex direction="column" gap="2">
-                <Text as="label" htmlFor="export-tx-start" size="2" weight="medium">
-                  Start Date (Optional)
-                </Text>
-                <TextField.Root
-                  id="export-tx-start"
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  placeholder="Leave empty for all"
-                  size="3"
-                />
-              </Flex>
-
-              <Flex direction="column" gap="2">
-                <Text as="label" htmlFor="export-tx-end" size="2" weight="medium">
-                  End Date (Optional)
-                </Text>
-                <TextField.Root
-                  id="export-tx-end"
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  placeholder="Leave empty for all"
-                  size="3"
-                />
-              </Flex>
-            </Grid>
-
-            {/* Info Message */}
-            <Box p="3" className="bg-[var(--blue-3)] border border-[var(--blue-6)] rounded-[var(--radius-3)]">
-              <Text size="2" className="text-[var(--gray-12)]">
-                {startDate || endDate ? (
-                  <>
-                    <strong>Date Range:</strong> {startDate || 'Beginning'} to {endDate || 'Present'}
-                  </>
-                ) : (
-                  <>
-                    <strong>All Transactions:</strong> Leave dates empty to export all transactions
-                  </>
-                )}
-              </Text>
-            </Box>
-
-            {/* Export Columns Info */}
-            <Box>
-              <Text size="2" weight="medium" as="div" mb="2" className="text-[var(--gray-12)]">
-                Exported Columns:
-              </Text>
-              <Text size="1" className="text-[var(--gray-11)]">
-                UUID, Date, Description, Merchant Name, Amount, Type, Account Name, 
-                Budget Period, Budget Item, Assigned To, Tags, Status, Review Status, Notes, 
-                Pending, Import Description, Import Posted Date, Import Transaction Time, 
-                Import Provider, Import Transaction ID, Import Date, Created At, Updated At
-              </Text>
-            </Box>
-
-            {/* Action Buttons */}
-            <Flex gap="3" justify="end">
-              <Button
-                variant="soft"
-                color="gray"
-                onClick={handleClearDates}
-                disabled={!startDate && !endDate}
-              >
-                Clear Dates
-              </Button>
-              <Button
-                onClick={handleExportTransactions}
-                disabled={isExporting}
-              >
-                <Download size={16} />
-                {isExporting ? 'Exporting...' : 'Export to CSV'}
-              </Button>
-            </Flex>
-          </Flex>
-        </Card>
-
-        {/* Account Transaction Export Section */}
-        <Card>
-          <Flex direction="column" gap="4">
-            <Flex align="center" gap="3">
-              <Download size={24} className="text-[var(--green-12)]" />
-              <Box>
-                <Text size="5" weight="bold" as="div" className="text-[var(--gray-12)]">
-                  Export Account Transactions
-                </Text>
-                <Text size="2" as="p" className="text-[var(--gray-11)]">
-                  Export transactions for a specific account with running balance
-                </Text>
+              <Box display={{ initial: 'block', lg: 'none' }}>
+                <Select.Root size="3" value={kind} onValueChange={(value) => chooseKind(value as ExportKind)}>
+                  <Select.Trigger id="export-kind" aria-labelledby="export-kind-label" className="w-full" />
+                  <Select.Content>
+                    {KINDS.map((each) => (
+                      <Select.Item key={each.value} value={each.value}>
+                        {each.label}
+                      </Select.Item>
+                    ))}
+                  </Select.Content>
+                </Select.Root>
               </Box>
-            </Flex>
+            </FormField>
 
-            {/* Account Selection */}
-            <Flex direction="column" gap="2">
-              <Text as="label" htmlFor="export-account" size="2" weight="medium">
-                Select Account
-              </Text>
-              <Select.Root value={selectedAccountUuid} onValueChange={setSelectedAccountUuid}>
-                <Select.Trigger id="export-account" placeholder="Choose an account..." />
-                <Select.Content>
-                  {accounts.map(account => (
-                    <Select.Item key={account.uuid} value={account.uuid}>
-                      {account.name}
-                    </Select.Item>
-                  ))}
-                </Select.Content>
-              </Select.Root>
-            </Flex>
+            {dated && (
+              <>
+                <FormField label="From" htmlFor="export-start" hint="Optional: leave empty to start at the first transaction.">
+                  <TextField.Root
+                    id="export-start"
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
+                    size="3"
+                    {...fieldErrorProps('export-start', undefined, fieldHintId('export-start'))}
+                  />
+                </FormField>
 
-            {/* Date Range Inputs */}
-            <Grid columns={{ initial: '1', md: '2' }} gap="4">
-              <Flex direction="column" gap="2">
-                <Text as="label" htmlFor="export-account-start" size="2" weight="medium">
-                  Start Date (Optional)
-                </Text>
-                <TextField.Root
-                  id="export-account-start"
-                  type="date"
-                  value={accountStartDate}
-                  onChange={(e) => setAccountStartDate(e.target.value)}
-                  placeholder="Leave empty for all"
-                  size="3"
-                />
-              </Flex>
+                <FormField
+                  label="To"
+                  htmlFor="export-end"
+                  hint="Optional: leave empty to go up to the latest."
+                  error={rangeBackwards ? 'The end date is before the start date.' : undefined}
+                >
+                  <TextField.Root
+                    id="export-end"
+                    type="date"
+                    value={endDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    size="3"
+                    {...fieldErrorProps('export-end', rangeBackwards ? 'The end date is before the start date.' : undefined, fieldHintId('export-end'))}
+                  />
+                </FormField>
 
-              <Flex direction="column" gap="2">
-                <Text as="label" htmlFor="export-account-end" size="2" weight="medium">
-                  End Date (Optional)
-                </Text>
-                <TextField.Root
-                  id="export-account-end"
-                  type="date"
-                  value={accountEndDate}
-                  onChange={(e) => setAccountEndDate(e.target.value)}
-                  placeholder="Leave empty for all"
-                  size="3"
-                />
-              </Flex>
-            </Grid>
+                <FormField label="Account" htmlFor="export-account">
+                  <Select.Root size="3" value={selectedAccountUuid || (kind === 'transactions' ? ALL_ACCOUNTS : '')} onValueChange={chooseAccount}>
+                    <Select.Trigger id="export-account" placeholder="Choose an account" />
+                    <Select.Content>
+                      <Select.Item value={ALL_ACCOUNTS}>All accounts</Select.Item>
+                      {accounts.map(account => (
+                        <Select.Item key={account.uuid} value={account.uuid}>
+                          {account.name}
+                        </Select.Item>
+                      ))}
+                    </Select.Content>
+                  </Select.Root>
+                </FormField>
+              </>
+            )}
 
-            {/* Info Message */}
-            <Box p="3" className="bg-[var(--green-3)] border border-[var(--green-6)] rounded-[var(--radius-3)]">
-              <Text size="2" className="text-[var(--gray-12)]">
-                {accountStartDate || accountEndDate ? (
-                  <>
-                    <strong>Date Range:</strong> {accountStartDate || 'Beginning'} to {accountEndDate || 'Present'}
-                  </>
-                ) : (
-                  <>
-                    <strong>All Transactions:</strong> Leave dates empty to export all transactions
-                  </>
-                )}
-              </Text>
-            </Box>
+            {kind === 'budget-period' && (
+              <FormField label="Budget period" htmlFor="export-budget-period">
+                <Select.Root size="3" value={selectedBudgetPeriodUuid ?? ''} onValueChange={(value) => setSelectedBudgetPeriodUuid(value || null)}>
+                  <Select.Trigger id="export-budget-period" placeholder="Choose a budget period" />
+                  <Select.Content>
+                    {periodChoices(budgetPeriods, selectedBudgetPeriodUuid).map(period => (
+                      <Select.Item key={period.uuid} value={period.uuid}>
+                        {periodLabel(period)} ({period.status})
+                      </Select.Item>
+                    ))}
+                  </Select.Content>
+                </Select.Root>
+              </FormField>
+            )}
+          </FormSection>
+        </SettingsSection>
 
-            {/* Export Columns Info */}
-            <Box>
-              <Text size="2" weight="medium" as="div" mb="2" className="text-[var(--gray-12)]">
-                Exported Columns:
-              </Text>
-              <Text size="1" className="text-[var(--gray-11)]">
-                UUID, Date, Description, Merchant Name, Amount, <strong>Running Balance</strong>, Type,
-                Budget Period, Budget Item, Assigned To, Tags, Status, Review Status, Notes, 
-                Pending, Import Description, Import Posted Date, Import Transaction Time, 
-                Import Provider, Import Transaction ID, Import Date, Created At, Updated At
-              </Text>
-            </Box>
-
-            {/* Action Buttons */}
-            <Flex gap="3" justify="end">
-              <Button
-                variant="soft"
-                color="gray"
-                onClick={handleClearAccountDates}
-                disabled={!accountStartDate && !accountEndDate}
-              >
-                Clear Dates
-              </Button>
-              <Button
-                color="green"
-                onClick={handleExportAccountTransactions}
-                disabled={isExportingAccount || !selectedAccountUuid}
-              >
-                <Download size={16} />
-                {isExportingAccount ? 'Exporting...' : 'Export to CSV'}
-              </Button>
-            </Flex>
-          </Flex>
-        </Card>
-
-        {/* Budget Export Section */}
-        <Card>
-          <Flex direction="column" gap="4">
-            <Flex align="center" gap="3">
-              <Download size={24} className="text-[var(--purple-11)]" />
-              <Box>
-                <Text size="5" weight="bold" as="div" className="text-[var(--gray-12)]">
-                  Export Budget Period
-                </Text>
-                <Text size="2" as="p" className="text-[var(--gray-11)]">
-                  Export budget period data grouped by categories with budget, actual, and remaining amounts
-                </Text>
-              </Box>
-            </Flex>
-
-            <Separator size="4" />
-
-            {/* Budget Period Selector */}
-            <Flex direction="column" gap="2">
-              <Text as="label" htmlFor="export-budget-period" size="2" weight="medium">
-                Select Budget Period
-              </Text>
-              <Select.Root value={selectedBudgetPeriodUuid || 'null'} onValueChange={(value) => setSelectedBudgetPeriodUuid(value === 'null' ? null : value)}>
-                <Select.Trigger id="export-budget-period" placeholder="Choose a budget period..." />
-                <Select.Content>
-                  <Select.Item value="null">No budget period</Select.Item>
-                  {periodChoices(budgetPeriods, selectedBudgetPeriodUuid).map(period => (
-                    <Select.Item key={period.uuid} value={period.uuid}>
-                      {period.year}-{period.month_number.toString().padStart(2, '0')} ({period.status})
-                    </Select.Item>
-                  ))}
-                </Select.Content>
-              </Select.Root>
-            </Flex>
-
-            {/* Info Message */}
-            <Box p="3" className="bg-[var(--purple-3)] border border-[var(--purple-6)] rounded-[var(--radius-3)]">
-              <Text size="2" className="text-[var(--gray-12)]">
-                <strong>Export Format:</strong> All budget items with detailed columns for type, priority, and financial amounts
-              </Text>
-            </Box>
-
-            {/* Export Columns Info */}
-            <Box>
-              <Text size="2" weight="medium" as="div" mb="2" className="text-[var(--gray-12)]">
-                Exported Columns:
-              </Text>
-              <Text size="1" className="text-[var(--gray-11)]">
-                Budget Item, Type, Subtype, Priority, Expense Type, Starting, Budget, Actual, Transfers, Remaining, Percentage
-              </Text>
-            </Box>
-
-            {/* Action Button */}
-            <Flex gap="3" justify="end">
-              <Button
-                color="purple"
-                onClick={handleExportBudget}
-                disabled={isExportingBudget || !selectedBudgetPeriodUuid}
-              >
-                <Download size={16} />
-                {isExportingBudget ? 'Exporting...' : 'Export to CSV'}
-              </Button>
-            </Flex>
-          </Flex>
-        </Card>
-
-        {/* Budget Items List Export */}
-        <Card>
-          <Flex direction="column" gap="4">
-            <Flex align="center" gap="3">
-              <Download size={24} className="text-[var(--orange-12)]" />
-              <Box>
-                <Text size="5" weight="bold" as="div" className="text-[var(--gray-12)]">
-                  Export Budget Items List
-                </Text>
-                <Text size="2" as="p" className="text-[var(--gray-11)]">
-                  Export all budget items with names and UUIDs for import mapping
-                </Text>
-              </Box>
-            </Flex>
-
-            <Separator size="4" />
-
-            {/* Info Message */}
-            <Box p="3" className="bg-[var(--orange-3)] border border-[var(--orange-6)] rounded-[var(--radius-3)]">
-              <Text size="2" className="text-[var(--gray-12)]">
-                <strong>Use Case:</strong> Export budget items with UUIDs to match against budget_item_uuid column in transaction imports
-              </Text>
-            </Box>
-
-            {/* Export Columns Info */}
-            <Box>
-              <Text size="2" weight="medium" as="div" mb="2" className="text-[var(--gray-12)]">
-                Exported Columns:
-              </Text>
-              <Text size="1" className="text-[var(--gray-11)]">
-                UUID, Name, Expense Type, Priority, Type, Subtype, Description, Category Name,
-                Merchant Name, Rollover, Default Budget Amount, Is Bill, Recurring Payment Details,
-                Goal Details, Icon, Color, Status, Tags
-              </Text>
-            </Box>
-
-            {/* Action Button */}
-            <Flex gap="3" justify="end">
-              <Button
-                color="orange"
-                onClick={handleExportBudgetItems}
-                disabled={isExportingBudgetItems}
-              >
-                <Download size={16} />
-                {isExportingBudgetItems ? 'Exporting...' : 'Export to CSV'}
-              </Button>
-            </Flex>
-          </Flex>
-        </Card>
-
-        {/* Accounts List Export */}
-        <Card>
-          <Flex direction="column" gap="4">
-            <Flex align="center" gap="3">
-              <Download size={24} className="text-[var(--teal-12)]" />
-              <Box>
-                <Text size="5" weight="bold" as="div" className="text-[var(--gray-12)]">
-                  Export Accounts List
-                </Text>
-                <Text size="2" as="p" className="text-[var(--gray-11)]">
-                  Export all accounts with names and UUIDs for import mapping
-                </Text>
-              </Box>
-            </Flex>
-
-            <Separator size="4" />
-
-            {/* Info Message */}
-            <Box p="3" className="bg-[var(--teal-3)] border border-[var(--teal-6)] rounded-[var(--radius-3)]">
-              <Text size="2" className="text-[var(--gray-12)]">
-                <strong>Use Case:</strong> Export accounts with UUIDs to match against account_uuid column in transaction imports
-              </Text>
-            </Box>
-
-            {/* Export Columns Info */}
-            <Box>
-              <Text size="2" weight="medium" as="div" mb="2" className="text-[var(--gray-12)]">
-                Exported Columns:
-              </Text>
-              <Text size="1" className="text-[var(--gray-11)]">
-                UUID, Name, Account Type, Account Group, Type, Subtype, Institution Name,
-                Account Number, Routing Number, Balance, Bank Balance, Bank Available Balance,
-                Bank Balance Date, Settings (Exclude, Hide, Close, Envelope, etc.), Sort Order, Notes,
-                Created At, Updated At
-              </Text>
-            </Box>
-
-            {/* Action Button */}
-            <Flex gap="3" justify="end">
-              <Button
-                color="teal"
-                onClick={handleExportAccountsList}
-                disabled={isExportingAccountsList}
-              >
-                <Download size={16} />
-                {isExportingAccountsList ? 'Exporting...' : 'Export to CSV'}
-              </Button>
-            </Flex>
-          </Flex>
-        </Card>
-
-      </Flex>
+        <KeyValueList title="This export includes">
+          <KeyValueRow label="Rows" value={rowsText()} note={rowsNote} />
+          {dated && <KeyValueRow label="Range" value={rangeText} />}
+          <KeyValueRow label="Columns" value={chosen.columns.length} note={chosen.columns.join(', ')} />
+          <KeyValueRow label="Format" value="CSV, UTF-8" />
+        </KeyValueList>
+      </PageStack>
     </PageContainer>
   );
 };

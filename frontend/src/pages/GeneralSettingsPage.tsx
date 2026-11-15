@@ -1,18 +1,25 @@
 import React, { useMemo } from 'react';
 import { DEFAULT_LOCALE, MONEY_LOCALES, formatMoney, ledgerCurrencies, supportedMoneyLocale } from '@nuggets/shared';
 import { logger } from '../utils/logger';
-import { Settings, Clock, Save, Coins } from 'lucide-react';
-import { Card, Flex, Box, Text, TextField, Select, Checkbox, Callout } from '@radix-ui/themes';
+import { Button, Text, TextField, Select } from '@radix-ui/themes';
 import { toast } from 'react-hot-toast';
 import { type SystemSetting } from '../services/api';
-import { isSessionExpiredError } from '../services/api/base';
+import { isSessionExpiredError, toLedgerWording } from '../services/api/base';
 import { useGeneralSettingsQuery, useAvailableTimezonesQuery, useUpdateGeneralSettingsMutation } from '../hooks/queries/settings';
 import SettingsPageHeader from '../components/SettingsPageHeader';
-import ThemeSettings from '../components/ThemeSettings';
+import SettingsSection from '../components/SettingsSection';
+import FormSection, { FormField, ToggleField } from '../components/FormSection';
+import Notice from '../components/Notice';
+import ThemeSettings, { ThemeResetButton } from '../components/ThemeSettings';
+import PageLoader from '../components/PageLoader';
+import LoadError from '../components/LoadError';
+import { LEDGER_NEGATIVE_STYLE } from '../components/LedgerMoneyFormat';
+import { SMALL_TEXT } from '../components/templateStyles';
 import { useSeededState } from '../hooks/useSeededState';
-import PageContainer from '../components/PageContainer';
+import { EMPTY_LIST } from '../utils/emptyList';
+import PageContainer, { PageStack } from '../components/PageContainer';
 
-/** The ledger's money settings, shown in their own section rather than under Other Settings. */
+/** The ledger's money settings, shown in their own section rather than under Other settings. */
 const MONEY_KEYS = ['application_currency', 'application_locale'];
 const SECTION_KEYS = ['application_timezone', ...MONEY_KEYS];
 
@@ -29,10 +36,12 @@ const displayName = (type: 'currency' | 'language', code: string): string => {
 const withStored = (options: readonly string[], value: string): string[] =>
   !value || options.includes(value) ? [...options] : [value, ...options];
 
+const header = <SettingsPageHeader eyebrow="Settings · This ledger" title="General" subtitle="Time, money and how Nuggets looks." />;
+
 const GeneralSettingsPage: React.FC = () => {
-  const { data: settingsData, isLoading: settingsLoading } = useGeneralSettingsQuery();
-  const { data: timezones = [], isLoading: tzLoading } = useAvailableTimezonesQuery();
-  const settings = settingsData ?? [];
+  const { data: settingsData, isLoading: settingsLoading, isError, error, refetch, isFetching } = useGeneralSettingsQuery();
+  const { data: timezones = EMPTY_LIST, isLoading: tzLoading } = useAvailableTimezonesQuery();
+  const settings = settingsData ?? EMPTY_LIST;
   const loading = settingsLoading || tzLoading;
   const updateSettingsMutation = useUpdateGeneralSettingsMutation();
   const saving = updateSettingsMutation.isPending;
@@ -79,15 +88,14 @@ const GeneralSettingsPage: React.FC = () => {
       const id = currency ? 'application-currency' : 'application-locale';
       const options = currency ? withStored(currencies, value) : withStored(MONEY_LOCALES, value);
       return (
-        <Flex key={setting_key} direction="column" gap="2">
-          <Text as="label" htmlFor={id} size="2" weight="medium">
-            {currency ? 'Ledger Currency' : 'Number Format'}
-          </Text>
-          <Text size="2" color="gray" mb="1">
-            {description}
-          </Text>
-          <Select.Root value={value} onValueChange={(newValue) => handleInputChange(setting_key, newValue)}>
-            <Select.Trigger id={id} placeholder={currency ? 'Select a currency...' : 'Select a number format...'} style={{ width: '100%' }} />
+        <FormField
+          key={setting_key}
+          label={currency ? 'Currency' : 'Number format'}
+          htmlFor={id}
+          hint={currency ? 'The currency every amount in this ledger is in.' : 'Where the separators and the currency sign go.'}
+        >
+          <Select.Root size="3" value={value} onValueChange={(newValue) => handleInputChange(setting_key, newValue)}>
+            <Select.Trigger id={id} placeholder={currency ? 'Select a currency…' : 'Select a number format…'} />
             <Select.Content>
               {options.map((option) => (
                 <Select.Item key={option} value={option}>
@@ -98,7 +106,7 @@ const GeneralSettingsPage: React.FC = () => {
               ))}
             </Select.Content>
           </Select.Root>
-        </Flex>
+        </FormField>
       );
     }
 
@@ -108,22 +116,18 @@ const GeneralSettingsPage: React.FC = () => {
         ? timezones
         : [{ value, label: value, offset: '' }, ...timezones];
       return (
-        <Flex key={setting_key} direction="column" gap="2">
-          <Text as="label" htmlFor="application-timezone" size="2" weight="medium">
-            Ledger Time Zone
-          </Text>
-          <Text size="2" color="gray" mb="1">
-            {description}
-          </Text>
+        <FormField
+          key={setting_key}
+          label="Ledger time zone"
+          htmlFor="application-timezone"
+          hint="“Today” for this ledger’s budgets, bills, goals and reports follows this zone, wherever the server runs. Transactions already in the ledger keep their dates."
+        >
           <Select.Root
+            size="3"
             value={value}
             onValueChange={(newValue) => handleInputChange(setting_key, newValue)}
           >
-            <Select.Trigger
-              id="application-timezone"
-              placeholder="Select a timezone..."
-              style={{ width: '100%' }}
-            />
+            <Select.Trigger id="application-timezone" placeholder="Select a time zone…" />
             <Select.Content>
               {zoneOptions.map((tz) => (
                 <Select.Item key={tz.value} value={tz.value}>
@@ -132,58 +136,48 @@ const GeneralSettingsPage: React.FC = () => {
               ))}
             </Select.Content>
           </Select.Root>
-        </Flex>
+        </FormField>
       );
     }
 
+    // A setting this page has no control of its own for: named by its description.
+    const label = description ? toLedgerWording(description) : setting_key;
     switch (setting_type) {
       case 'boolean':
         return (
-          <Flex key={setting_key} align="center" gap="3" minHeight="44px">
-            <Checkbox
-              id={`setting-${setting_key}`}
-              checked={value === 'true'}
-              onCheckedChange={(checked) => handleInputChange(setting_key, checked ? 'true' : 'false')}
-              style={{ flexShrink: 0 }}
-            />
-            <Text as="label" htmlFor={`setting-${setting_key}`} size="2" weight="medium">
-              {description}
-            </Text>
-          </Flex>
+          <ToggleField
+            key={setting_key}
+            id={`setting-${setting_key}`}
+            label={label}
+            checked={value === 'true'}
+            onCheckedChange={(checked) => handleInputChange(setting_key, checked ? 'true' : 'false')}
+          />
         );
 
       case 'integer':
         return (
-          <Flex key={setting_key} direction="column" gap="2">
-            <Text as="label" htmlFor={`setting-${setting_key}`} size="2" weight="medium">
-              {description}
-            </Text>
+          <FormField key={setting_key} label={label} htmlFor={`setting-${setting_key}`}>
             <TextField.Root
               id={`setting-${setting_key}`}
               type="number"
               value={value}
               onChange={(e) => handleInputChange(setting_key, e.target.value)}
               size="3"
-              variant="surface"
             />
-          </Flex>
+          </FormField>
         );
 
       default:
         return (
-          <Flex key={setting_key} direction="column" gap="2">
-            <Text as="label" htmlFor={`setting-${setting_key}`} size="2" weight="medium">
-              {description}
-            </Text>
+          <FormField key={setting_key} label={label} htmlFor={`setting-${setting_key}`}>
             <TextField.Root
               id={`setting-${setting_key}`}
               type="text"
               value={value}
               onChange={(e) => handleInputChange(setting_key, e.target.value)}
               size="3"
-              variant="surface"
             />
-          </Flex>
+          </FormField>
         );
     }
   };
@@ -191,143 +185,84 @@ const GeneralSettingsPage: React.FC = () => {
   if (loading) {
     return (
       <PageContainer width="form">
-        <Box className="animate-pulse space-y-6">
-          {/* Header Skeleton */}
-          <Flex align="center" gap="3">
-            <Box width="40px" height="40px" className="rounded-[var(--radius-5)] bg-[var(--gray-4)]"></Box>
-            <Flex direction="column" gap="2" flexGrow="1" flexBasis="0%">
-              <Box height="24px" width="192px" className="rounded-[var(--radius-2)] bg-[var(--gray-4)]"></Box>
-              <Box height="16px" width="256px" className="rounded-[var(--radius-2)] bg-[var(--gray-4)]"></Box>
-            </Flex>
-          </Flex>
-          {/* Content Skeleton */}
-          <Card>
-            <Flex direction="column" gap="6">
-              <Box height="16px" width="128px" className="rounded-[var(--radius-2)] bg-[var(--gray-4)]"></Box>
-              <Box height="40px" className="rounded-[var(--radius-2)] bg-[var(--gray-4)]"></Box>
-              <Box height="16px" width="128px" className="rounded-[var(--radius-2)] bg-[var(--gray-4)]"></Box>
-              <Box height="40px" className="rounded-[var(--radius-2)] bg-[var(--gray-4)]"></Box>
-            </Flex>
-          </Card>
-        </Box>
+        {header}
+        <PageLoader label="Loading settings…" />
       </PageContainer>
     );
   }
 
+  if (isError) {
+    return (
+      <PageContainer width="form">
+        <LoadError
+          title="The general settings didn't load"
+          message="This ledger's time zone and money format didn't load. Nothing has changed; try again."
+          error={error}
+          onRetry={() => void refetch()}
+          retrying={isFetching}
+        />
+      </PageContainer>
+    );
+  }
+
+  const zoneSettings = settings.filter((setting) => setting.setting_key === 'application_timezone');
+  const moneySettings = settings.filter((setting) => MONEY_KEYS.includes(setting.setting_key));
+  const otherSettings = settings.filter((setting) => !SECTION_KEYS.includes(setting.setting_key));
+  const locale = formData.application_locale;
+
   return (
     <PageContainer width="form">
-      {/* Header */}
-      <SettingsPageHeader
-        title="General Settings"
-        subtitle="Configure application-wide settings"
-        icon={<Settings size={20} className="text-[var(--accent-11)]" />}
-        iconBackground="bg-[var(--accent-3)]"
-        backPath="/settings"
-        primaryAction={{
-          label: 'Save Settings',
-          onClick: handleSave,
-          icon: <Save size={16} />,
-          disabled: saving,
-          loading: saving
-        }}
-      />
+      {header}
+      <PageStack>
+        {zoneSettings.length > 0 && (
+          <SettingsSection title="Date and time">
+            <FormSection>{zoneSettings.map(renderSettingField)}</FormSection>
+          </SettingsSection>
+        )}
 
-      {/* Settings Form */}
-      <Card>
-        <Flex direction="column" gap="8">
-          
-          {/* Timezone Section */}
-          <Flex direction="column" gap="4">
-            <Flex align="center" gap="2">
-              <Clock
-                size={20} className="shrink-0 text-[var(--accent-11)]"
-              />
-              <Text size="5" weight="bold">
-                Date & Time
-              </Text>
-            </Flex>
-            <Card mb="2" className="[--card-background-color:var(--accent-3)]">
-              <Flex direction="column" gap="2">
-                <Text size="2" weight="medium" className="text-[var(--accent-11)]">
-                  Why set a timezone?
-                </Text>
-                <Text
-                  size="2"
-                  className="text-[var(--accent-11)]"
-                  style={{ lineHeight: '1.6' }}
-                >
-                  This ensures all dates and times in the application (including imported bank transactions)
-                  are displayed consistently in your local timezone, regardless of where the server is located.
-                </Text>
-              </Flex>
-            </Card>
-            
-            {settings
-              .filter(setting => setting.setting_key === 'application_timezone')
-              .map(renderSettingField)}
-          </Flex>
+        {/* Money: the ledger's currency and number format */}
+        {moneySettings.length > 0 && (
+          <SettingsSection title="Money">
+            <FormSection>{moneySettings.map(renderSettingField)}</FormSection>
+            <Text as="p" color="gray" className={SMALL_TEXT} aria-live="polite">
+              Amounts show as {formatMoney(1234.56, { currency: formData.application_currency, locale })}, and{' '}
+              {formatMoney(-1234.56, { currency: formData.application_currency, locale, negative: LEDGER_NEGATIVE_STYLE })} below zero,
+              for everyone in this ledger.
+            </Text>
+            {locale && supportedMoneyLocale(locale) !== locale && (
+              // A browser without that locale would write amounts in its own language: formatMoney
+              // shows them in en-US instead, the same on every such browser.
+              <Notice tone="warn">
+                This browser can&apos;t write numbers the {displayName('language', locale)} way, so it
+                shows this ledger&apos;s amounts as {DEFAULT_LOCALE} does.
+              </Notice>
+            )}
+          </SettingsSection>
+        )}
 
-          {/* Money: the ledger's currency and number format */}
-          {settings.some((setting) => MONEY_KEYS.includes(setting.setting_key)) && (
-            <Flex direction="column" gap="4">
-              <Flex align="center" gap="2">
-                <Coins size={20} className="shrink-0 text-[var(--accent-11)]" />
-                <Text size="5" weight="bold">
-                  Money
-                </Text>
-              </Flex>
-              {settings.filter((setting) => MONEY_KEYS.includes(setting.setting_key)).map(renderSettingField)}
-              <Text size="2" color="gray" aria-live="polite">
-                Amounts show as {formatMoney(-1234.56, { currency: formData.application_currency, locale: formData.application_locale })}
-                {' '}for everyone in this ledger.
-              </Text>
-              {formData.application_locale && supportedMoneyLocale(formData.application_locale) !== formData.application_locale && (
-                // A browser without that locale would write amounts in its own language: formatMoney
-                // shows them in en-US instead, the same on every such browser.
-                <Callout.Root color="amber" highContrast size="1">
-                  <Callout.Text>
-                    This browser can&apos;t write numbers the {displayName('language', formData.application_locale)} way, so it
-                    shows this ledger&apos;s amounts as {DEFAULT_LOCALE} does.
-                  </Callout.Text>
-                </Callout.Root>
-              )}
-            </Flex>
-          )}
+        {/* Anything else the server lists under General */}
+        {otherSettings.length > 0 && (
+          <SettingsSection title="Other settings">
+            <FormSection>{otherSettings.map(renderSettingField)}</FormSection>
+          </SettingsSection>
+        )}
 
-          {/* Other General Settings */}
-          {settings.filter(setting => !SECTION_KEYS.includes(setting.setting_key)).length > 0 && (
-            <Flex direction="column" gap="4">
-              <Flex align="center" gap="2">
-                <Settings
-                  size={20} className="shrink-0 text-[var(--gray-11)]"
-                />
-                <Text size="5" weight="bold">
-                  Other Settings
-                </Text>
-              </Flex>
-              <Flex direction="column" gap="6">
-                {settings
-                  .filter(setting => !SECTION_KEYS.includes(setting.setting_key))
-                  .map(renderSettingField)}
-              </Flex>
-            </Flex>
-          )}
-
-        </Flex>
-      </Card>
-
-      {/* Info Note */}
-      <Card mt="5" className="[--card-background-color:var(--gray-3)]">
-        <Text size="2" color="gray" style={{ lineHeight: '1.6' }}>
-          <strong>Note:</strong> Changes to timezone settings will affect how dates are displayed and processed
-          for future transactions. Existing transaction dates will remain as originally imported.
-        </Text>
-      </Card>
-
-      {/* Runtime theme picker */}
-      <Box mt="6">
-        <ThemeSettings />
-      </Box>
+        {/* The theme applies as it is chosen, on this device; Save stores the ledger's settings above. */}
+        <SettingsSection
+          title="Appearance"
+          description="How Nuggets looks on this device. Changes apply at once and need no saving."
+          actions={
+            <>
+              <ThemeResetButton />
+              <Button size="3" onClick={() => void handleSave()} disabled={saving} loading={saving}>
+                Save
+              </Button>
+            </>
+          }
+        >
+          <ThemeSettings bare />
+        </SettingsSection>
+      </PageStack>
     </PageContainer>
   );
 };

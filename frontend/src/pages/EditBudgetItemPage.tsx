@@ -2,8 +2,7 @@ import React from 'react';
 import { useParams, useSearchParams, Navigate } from 'react-router-dom';
 import { useBudgetItemsQuery } from '../hooks/queries';
 import type { BudgetItem } from '../services/api';
-import { Flex } from '@radix-ui/themes';
-import NuggetSpinner from '../components/NuggetSpinner';
+import PageLoader from '../components/PageLoader';
 import PageContainer from '../components/PageContainer';
 import { sameOriginPath } from '../utils/safeUrls';
 import EditIncomePage from './EditIncomePage';
@@ -44,9 +43,7 @@ const EditBudgetItemPage: React.FC = () => {
   if (isLoading && !item) {
     return (
       <PageContainer width="editor">
-        <Flex align="center" justify="center" minHeight="100vh">
-          <NuggetSpinner size={48} />
-        </Flex>
+        <PageLoader label="Loading budget item…" />
       </PageContainer>
     );
   }

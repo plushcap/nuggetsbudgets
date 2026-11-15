@@ -27,20 +27,20 @@ const LoadError: React.FC<LoadErrorProps> = ({ title, message, error, onRetry, r
   const requestId = errorRequestId(error);
   const body = (
     <PageContainer width="auth">
-      <Flex direction="column" align="center" gap="4" py="9" role="alert">
-        <CloudOff aria-hidden size={48} className="text-[var(--gray-11)]" />
-        <Heading as="h1" size="5" align="center">
+      <Flex direction="column" align="center" gap="3" py="9" role="alert">
+        <CloudOff aria-hidden size={40} className="text-[var(--gray-9)]" />
+        <Heading as="h1" size="6" weight="bold" align="center">
           {title}
         </Heading>
-        <Text color="gray" align="center">
+        <Text as="p" size="2" color="gray" align="center">
           {message}
         </Text>
         {requestId && (
-          <Text size="1" color="gray" align="center">
+          <Text size="1" color="gray" align="center" className="tabular-nums">
             Reference {requestId}
           </Text>
         )}
-        <Button onClick={onRetry} loading={retrying}>
+        <Button size="3" mt="2" onClick={onRetry} loading={retrying}>
           Try again
         </Button>
       </Flex>

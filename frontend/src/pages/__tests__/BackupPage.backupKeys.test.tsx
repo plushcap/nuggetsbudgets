@@ -51,7 +51,9 @@ const routes = (keys: ReturnType<typeof backupKeys>, extra: Record<string, unkno
   ...extra,
 });
 
-const renderPage = () => renderWithProviders(<Theme><BackupPage /></Theme>, { route: '/settings/backup' });
+/** The page on one of its tabs: Backups unless named (`?tab=` in the address). */
+const renderPage = (tab?: 'keys' | 'restore') =>
+  renderWithProviders(<Theme><BackupPage /></Theme>, { route: tab ? `/settings/backup?tab=${tab}` : '/settings/backup' });
 
 /** Blobs the page hands the browser to save, by file name. */
 let saved: Map<string, Blob>;
@@ -117,9 +119,12 @@ describe('the Backup page without a backup key', () => {
     api = mockApi(routes(backupKeys()));
     const user = userEvent.setup();
     renderPage();
-    expect(await screen.findByText(/No backup key yet/)).toBeInTheDocument();
-    expect(await screen.findByText('Make or add a backup key above before creating a backup.')).toBeInTheDocument();
-    const create = screen.getByRole('button', { name: 'Create Backup' });
+    // Said above the tabs, loudly (an alert), with the way to the Keys tab.
+    const warning = await screen.findByRole('alert');
+    expect(warning).toHaveTextContent(/No backup key yet/);
+    expect(within(warning).getByRole('link', { name: 'Set up a backup key' })).toHaveAttribute('href', '/settings/backup?tab=keys');
+    expect(await screen.findByText('Make or add a backup key under Keys before creating a backup.')).toBeInTheDocument();
+    const create = screen.getByRole('button', { name: 'Create backup' });
     expect(create).toBeDisabled();
     await user.click(create);
     expect(api.calls('POST /backup/create')).toHaveLength(0);
@@ -134,9 +139,12 @@ describe('the Backup page without a backup key', () => {
     const user = userEvent.setup();
     renderPage();
     expect(await screen.findByText(/Backups still use the old backup key, which this server holds/)).toBeInTheDocument();
-    expect(screen.getByText(/You haven’t downloaded the old backup key/)).toBeInTheDocument();
     // Backups can still be made, with the old key, until a backup key is set up.
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Create Backup' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create backup' })).toBeEnabled());
+    // The old key is with the other keys; the warning stays above the tabs.
+    await user.click(screen.getByRole('tab', { name: /^Keys/ }));
+    expect(await screen.findByText(/You haven’t downloaded the old backup key/)).toBeInTheDocument();
+    expect(screen.getByText(/Backups still use the old backup key, which this server holds/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Download old key' }));
     // The server asks for step-up first: the confirmation opens.
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
@@ -157,7 +165,7 @@ describe('making a backup key in the browser', () => {
       })
     );
     const user = userEvent.setup({ applyAccept: false });
-    renderPage();
+    renderPage('keys');
     await user.click(await screen.findByRole('button', { name: 'Make a key here' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('radio', { name: 'Post-quantum (recommended)' })).toBeChecked();
@@ -200,7 +208,7 @@ describe('making a key on a server whose keys are classic', () => {
   it('makes a classic one: the post-quantum kind is not offered', async () => {
     api = mockApi(routes(backupKeys({ recipients: [backupRecipient({ kind: 'classic', recipient: `age1${'q'.repeat(58)}` })] })));
     const user = userEvent.setup();
-    renderPage();
+    renderPage('keys');
     await user.click(await screen.findByRole('button', { name: 'Make a key here' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('radio', { name: 'Classic' })).toBeChecked();
@@ -219,7 +227,7 @@ describe('adding a public key', () => {
       })
     );
     const user = userEvent.setup();
-    renderPage();
+    renderPage('keys');
     await user.click(await screen.findByRole('button', { name: 'Add a public key' }));
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText('Name'), 'Offline spare');
@@ -250,8 +258,8 @@ describe('checking a key', () => {
       })
     );
     const user = userEvent.setup({ applyAccept: false });
-    renderPage();
-    expect(await screen.findByText('not checked')).toBeInTheDocument();
+    renderPage('keys');
+    expect(await screen.findByText('Not checked')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Check a key' }));
     const dialog = await screen.findByRole('dialog');
     await user.upload(fileInputIn(dialog), new File([`# a comment\n${identity}\n`], 'key.txt', { type: 'text/plain' }));
@@ -278,7 +286,7 @@ describe('restoring an older .enc backup', () => {
       })
     );
     const user = userEvent.setup({ applyAccept: false });
-    renderPage();
+    renderPage('restore');
     const restoreCard = (await screen.findByRole('button', { name: 'Choose backup file' })).closest<HTMLElement>('.rt-Card')!;
     await user.upload(fileInputIn(restoreCard), new File([new Uint8Array([0x02, 1, 2, 3])], 'nuggets_backup_20250101_000000.enc'));
     await user.click(screen.getByRole('button', { name: 'Verify' }));
@@ -330,7 +338,9 @@ describe('restoring an age backup', () => {
     );
     const user = userEvent.setup({ applyAccept: false });
     renderPage();
-    await user.click(await screen.findByRole('button', { name: 'Restore this backup' }));
+    // Restore is in the row's menu.
+    await user.click(await screen.findByRole('button', { name: `More for ${listed.fileName}` }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Restore…' }));
     let prompt = await screen.findByRole('dialog');
     expect(within(prompt).getByText(/opens with the private key of one of the backup keys/)).toBeInTheDocument();
 
@@ -342,7 +352,7 @@ describe('restoring an age backup', () => {
     prompt = await screen.findByRole('dialog');
     await user.upload(fileInputIn(prompt), new File([`# key\n${identity}\n`], 'key.txt', { type: 'text/plain' }));
     // Then the confirmation, then the restore, with the file key.
-    await user.click(await screen.findByRole('button', { name: 'Restore Database' }));
+    await user.click(await screen.findByRole('button', { name: 'Restore database' }));
     await waitFor(() => expect(api.calls('POST /backup/restore/:fileName')).toHaveLength(1));
     const body = api.calls('POST /backup/restore/:fileName')[0].body as Record<string, string>;
     expect(Object.keys(body)).toEqual(['fileKey']);
@@ -367,7 +377,7 @@ describe('restoring an age backup', () => {
       })
     );
     const user = userEvent.setup({ applyAccept: false });
-    renderPage();
+    renderPage('restore');
     const restoreCard = (await screen.findByRole('button', { name: 'Choose backup file' })).closest<HTMLElement>('.rt-Card')!;
     await user.upload(fileInputIn(restoreCard), new File([new Uint8Array(file)], 'nuggets_backup_20261101_030000_000.tar.age'));
     await user.click(screen.getByRole('button', { name: 'Verify' }));

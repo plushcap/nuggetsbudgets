@@ -1,31 +1,16 @@
 import React, { lazy, Suspense } from 'react';
-import { Link, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import {
-  Store,
-  FolderOpen,
-  Users,
-  Download,
-  Settings as SettingsIcon,
-  Building2,
-  TrendingUp,
-  RefreshCw,
-  Database,
-  Target,
-  Bell,
-  BellRing,
-  Trash2,
-  KeyRound,
-  Wallet,
-  Network,
-  User,
-  Wrench
-} from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import NuggetSpinner from '../components/NuggetSpinner';
 import RequireSettingsAccess from '../components/RequireSettingsAccess';
-import { mayUseSettingsPage, settingsPageAt, type SettingsPageKey } from '../components/settingsAccess';
-import { Flex, Grid, Box, Heading, Text, Card } from '@radix-ui/themes';
-import PageContainer from '../components/PageContainer';
+import { type SettingsPageKey } from '../components/settingsAccess';
+import { useSettingsMenu, type SettingsGroupKey, type SettingsMenuItem } from '../components/shell/settingsMenu';
+import { Flex } from '@radix-ui/themes';
+import { backupRunOutcome } from '@nuggets/shared';
+import PageContainer, { PageStack } from '../components/PageContainer';
+import PageHeader from '../components/PageHeader';
+import LinkCard, { LinkCardGrid } from '../components/LinkCard';
+import { useBackupRunsQuery, useLatestImportSyncQuery, useMcpTokensQuery } from '../hooks/queries';
+import { formatInstantDate } from '../utils/dateUtils';
 
 // Lazy load the pages to avoid circular dependencies
 const MerchantManagementPage = lazy(() => import('./MerchantManagementPage'));
@@ -56,94 +41,78 @@ const OrganizationsConsolePage = lazy(() => import('./OrganizationsConsolePage')
 const PriceSyncSettingsPage = lazy(() => import('./PriceSyncSettingsPage'));
 const NotFoundPage = lazy(() => import('./NotFoundPage'));
 
-interface NavItem {
-  name: string;
-  href: string;
-  icon: React.ElementType;
-  description: string;
+/**
+ * When something last happened, short enough for a card's badge: `today` (the time of day, or
+ * the word) if that was today here, else the day ("Nov 3"; with its year when that isn't this
+ * one). Undefined for no instant or one that doesn't parse.
+ */
+function shortWhen(instant: string | null | undefined, today: 'time' | 'word'): string | undefined {
+  if (!instant) return undefined;
+  const then = new Date(instant);
+  if (Number.isNaN(then.getTime())) return undefined;
+  const now = new Date();
+  if (then.toDateString() === now.toDateString()) {
+    return today === 'word' ? 'today' : then.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  }
+  return formatInstantDate(instant, undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(then.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+  });
 }
 
-// Settings grouped by the tier whose data they touch. Each section is shown only
-// to the role that owns it (see the `show` flags below), and in it only the pages
-// that person can use now (settingsAccess.ts: their role, and a ledger if the page
-// needs one).
-//
-// My Account — per-user, everyone.
-const accountNav: NavItem[] = [
-  { name: 'Profile', href: '/profile', icon: User, description: 'Your name, avatar, colour, icon, and password' },
-  { name: 'MCP Access', href: '/settings/mcp', icon: KeyRound, description: 'Create and revoke personal access tokens for AI agents and other MCP clients' },
-];
+type SettingsCardProps = { item: SettingsMenuItem; badge?: string | undefined };
 
-// Ledger Settings — the active ledger's data; ledger admins only.
-const tenantNav: NavItem[] = [
-  { name: 'Ledger', href: '/settings/ledger', icon: Wallet, description: 'Rename this ledger and manage who can access it' },
-  { name: 'General', href: '/settings/general', icon: SettingsIcon, description: "This ledger's time zone, and your theme" },
-  { name: 'Categories', href: '/settings/categories', icon: FolderOpen, description: 'Organise this ledger with custom categories' },
-  { name: 'Merchants', href: '/settings/merchants', icon: Store, description: 'Manage merchants and matching rules' },
-  { name: 'Institutions', href: '/settings/institutions', icon: Building2, description: 'Manage financial institutions for account assignments' },
-  { name: 'Budget Matching', href: '/settings/budget-matching', icon: Target, description: 'Automatic budget assignment rules for transactions' },
-  { name: 'Budget Periods', href: '/settings/budget-periods', icon: RefreshCw, description: 'Manage budget periods and timeline structure' },
-  { name: 'Notifications', href: '/settings/notification-rules', icon: BellRing, description: 'What this ledger tells its members about, and when' },
-  { name: 'Export Data', href: '/settings/export', icon: Download, description: 'Export transactions and other data to CSV files' },
-  { name: 'Net Worth Reset', href: '/settings/net-worth-reset', icon: TrendingUp, description: 'Rebuild net worth history and create historical snapshots' },
-  { name: 'Data Management', href: '/settings/data-management', icon: Trash2, description: 'Safely delete transaction data with automatic backups' },
-  // Development builds only: its "delete" wipes the whole ledger.
-  ...(import.meta.env.DEV
-    ? [{ name: 'Test Data Generator', href: '/settings/test-data', icon: SettingsIcon, description: 'Development only: generate test data, or delete all of this ledger\'s data' }]
-    : []),
-];
+/**
+ * A settings page's card on the hub: its name in the menu, one line about it, and a gold top
+ * edge, red for a page that deletes data.
+ */
+const SettingsCard: React.FC<SettingsCardProps> = ({ item, badge }) => (
+  <LinkCard
+    to={item.href}
+    title={item.name}
+    description={item.description}
+    edge={item.danger ? 'danger' : 'gold'}
+    {...(badge ? { badge } : {})}
+  />
+);
 
-// Organization Settings — org admins (and deployment admins).
-const orgNav: NavItem[] = [
-  { name: 'Organization', href: '/settings/organization', icon: Building2, description: 'Rename the organization, manage its ledgers, and invite and manage its members' },
-  { name: 'Bank Import', href: '/settings/import-settings', icon: Database, description: "The organization's SimpleFin connection, and this ledger's automatic import" },
-  { name: 'Investments', href: '/settings/price-sync', icon: TrendingUp, description: 'Price sync schedule and securities-catalog maintenance' },
-];
+// The three cards below add a status to their corner. Each asks the page's own endpoint, only
+// while its card is shown (so only for someone who may open the page), and a status that
+// couldn't be loaded is left out without a word: the card still leads to the page that says why.
+const quiet = { meta: { suppressErrorToast: true } };
 
-// Deployment Settings — deployment admins only. App-wide infrastructure.
-const deploymentNav: NavItem[] = [
-  { name: 'Organizations', href: '/settings/organizations', icon: Network, description: 'Create and manage every organization in this deployment' },
-  { name: 'Users', href: '/settings/users', icon: Users, description: 'Manage who can log in to this deployment' },
-  { name: 'Email Notifications', href: '/settings/notifications', icon: Bell, description: 'Configure SMTP and email notifications for budget alerts' },
-  { name: 'Database Backup', href: '/settings/backup', icon: Database, description: 'Create encrypted backups and restore your financial data' },
-  { name: 'Utilities', href: '/settings/utilities', icon: Wrench, description: 'Download the database schema and its migration history to attach to a bug report' },
-];
-
-const SettingsCard: React.FC<{ item: NavItem; active: boolean }> = ({ item, active }) => {
-  const Icon = item.icon;
-  return (
-    <Link to={item.href}>
-      <Card
-        className={`p-6 hover:shadow-lg transition-all duration-200 group cursor-pointer ${active ? 'shadow-lg' : ''}`}
-        style={{ minHeight: '140px' }}
-      >
-        <Flex align="start" gap="4">
-          <Flex
-            align="center"
-            justify="center"
-            width="48px"
-            height="48px"
-            className={`rounded-[var(--radius-4)] transition-colors duration-200 ${
-              active
-                ? 'bg-[var(--accent-4)] text-[var(--accent-11)]'
-                : 'bg-[var(--gray-3)] text-[var(--gray-11)] group-hover:bg-[var(--accent-4)] group-hover:text-[var(--accent-11)]'
-            }`}
-          >
-            <Icon size={24} />
-          </Flex>
-          <Box flexGrow="1">
-            <Text as="div" size="4" weight="bold" mb="1" className={`${active ? 'text-[var(--accent-11)]' : 'text-[var(--gray-12)]'}`}>
-              {item.name}
-            </Text>
-            <Text size="2" className="text-[var(--gray-11)] leading-relaxed">
-              {item.description}
-            </Text>
-          </Box>
-        </Flex>
-      </Card>
-    </Link>
-  );
+/** MCP access: how many of your tokens still work. */
+const McpAccessCard: React.FC<SettingsCardProps> = ({ item }) => {
+  const { data: tokens } = useMcpTokensQuery(quiet);
+  return <SettingsCard item={item} badge={tokens?.length ? `${tokens.length} active` : undefined} />;
 };
+
+/** Bank connection: when this ledger's newest import finished, or that it failed. */
+const BankConnectionCard: React.FC<SettingsCardProps> = ({ item }) => {
+  const { data: latest } = useLatestImportSyncQuery(quiet);
+  const ran = latest?.sync_status === 'completed' || latest?.sync_status === 'partial';
+  const finished = ran ? shortWhen(latest?.sync_end_time, 'time') : undefined;
+  const badge = finished ? `Synced ${finished}` : latest?.sync_status === 'failed' ? 'Sync failed' : undefined;
+  return <SettingsCard item={item} badge={badge} />;
+};
+
+/** Backups: when the newest backup that succeeded was made. */
+const BackupsCard: React.FC<SettingsCardProps> = ({ item }) => {
+  const { data } = useBackupRunsQuery(quiet);
+  const made = shortWhen(data?.runs.find((run) => run.outcome === backupRunOutcome.enum.succeeded)?.finishedAt, 'word');
+  return <SettingsCard item={item} badge={made ? `Last: ${made}` : undefined} />;
+};
+
+/** The cards that show a status, by the page they lead to. */
+const STATUS_CARDS: Record<string, React.FC<SettingsCardProps>> = {
+  '/settings/mcp': McpAccessCard,
+  '/settings/import-settings': BankConnectionCard,
+  '/settings/backup': BackupsCard,
+};
+
+/** Cards to a row on a wide screen, as the design has each group (LinkCardGrid fits fewer on a narrower one). */
+const GROUP_COLUMNS: Record<SettingsGroupKey, 2 | 3 | 4> = { account: 2, tenant: 4, organization: 2, deployment: 3 };
 
 /** A settings page behind the role gate for it (the ledger gate is RequireLedger's). */
 const guard = (page: SettingsPageKey, element: React.ReactElement) => (
@@ -152,9 +121,9 @@ const guard = (page: SettingsPageKey, element: React.ReactElement) => (
 
 const SettingsPage: React.FC = () => {
   const location = useLocation();
-  const { isDeploymentAdmin, orgRole, tenantRole, activeTenant, activeOrganization, organizations } = useAuth();
-
-  const isActive = (href: string) => location.pathname === href || location.pathname.startsWith(href);
+  // The groups and pages this person may open (shell/settingsMenu.ts): the same list as the
+  // settings menu beside each settings page.
+  const sections = useSettingsMenu();
 
   // If we're on a specific settings page, render that page
   if (location.pathname !== '/settings') {
@@ -206,56 +175,23 @@ const SettingsPage: React.FC = () => {
     );
   }
 
-  // A card only for a page that opens for this person now, so the menu never leads to
-  // a page that refuses them or asks for a ledger first.
-  const canOpen = (item: NavItem) => {
-    const page = settingsPageAt(item.href);
-    if (!page) return true;
-    if (page.ledger && !activeTenant) return false;
-    return mayUseSettingsPage(page, { isDeploymentAdmin, tenantRole, orgRole, organizations });
-  };
-
-  // Sections ordered most-personal → most-global; each shown only to its role.
-  const sections: { key: string; title: string; items: NavItem[]; show: boolean }[] = [
-    { key: 'account', title: 'My Account', items: accountNav, show: true },
-    {
-      key: 'tenant',
-      title: activeTenant ? `Ledger Settings — ${activeTenant.name}` : 'Ledger Settings',
-      items: tenantNav,
-      show: tenantRole === 'admin',
-    },
-    {
-      key: 'organization',
-      title: activeOrganization ? `Organization Settings — ${activeOrganization.name}` : 'Organization Settings',
-      items: orgNav,
-      show: orgRole === 'admin' || isDeploymentAdmin,
-    },
-    { key: 'deployment', title: 'Deployment Settings', items: deploymentNav, show: isDeploymentAdmin },
-  ];
-
   return (
     <PageContainer>
-      <Box mb="8">
-        <Flex align="center" gap="3" mb="2">
-          <SettingsIcon size={32} className="text-[var(--gray-11)]" aria-hidden="true" />
-          <Heading as="h1" size="8" weight="bold" className="text-[var(--gray-12)]">Settings</Heading>
-        </Flex>
-        <Text size="3" className="text-[var(--gray-11)]">Manage your account, ledger, and (if you administer them) your organization and deployment.</Text>
-      </Box>
-
-      {sections
-        .map((section) => ({ ...section, items: section.items.filter(canOpen) }))
-        .filter((section) => section.show && section.items.length > 0)
-        .map((section) => (
-          <Box key={section.key} mb="9">
-            <Heading as="h2" size="6" weight="bold" mb="5" className="text-[var(--gray-12)]">{section.title}</Heading>
-            <Grid columns={{ initial: '1', md: '2', lg: '3', xl: '4' }} gap="6">
-              {section.items.map((item) => (
-                <SettingsCard key={item.name} item={item} active={isActive(item.href)} />
-              ))}
-            </Grid>
-          </Box>
+      <PageHeader
+        eyebrow="Settings"
+        title="Settings"
+        subtitle="Everything is grouped by who it affects: you, this ledger, the organization, or the whole deployment."
+      />
+      <PageStack>
+        {sections.map((section) => (
+          <LinkCardGrid key={section.key} title={section.title} columns={GROUP_COLUMNS[section.key]}>
+            {section.items.map((item) => {
+              const HubCard = STATUS_CARDS[item.href] ?? SettingsCard;
+              return <HubCard key={item.href} item={item} />;
+            })}
+          </LinkCardGrid>
         ))}
+      </PageStack>
     </PageContainer>
   );
 };

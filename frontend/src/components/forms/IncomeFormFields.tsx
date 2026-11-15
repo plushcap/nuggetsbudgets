@@ -1,16 +1,13 @@
 import React, { useId } from 'react';
 import { type UseFormReturn, Controller } from 'react-hook-form';
-import { Flex, Text, TextField, TextArea, Grid } from '@radix-ui/themes';
+import { TextField, TextArea } from '@radix-ui/themes';
 import type { Tag } from '../../services/api';
 import type { BudgetItemFormData } from '../../types/forms';
-import RadixIconPicker from '../RadixIconPicker';
-import RadixColorPicker from '../RadixColorPicker';
 import CurrencyInput from '../CurrencyInput';
-import TagSelector from '../TagSelector';
-import SingleTagSelector from '../SingleTagSelector';
-import BudgetItemNamespaceTags from '../BudgetItemNamespaceTags';
-import FieldError, { fieldErrorProps } from './FieldError';
+import FormSection, { FormField, fieldHintId } from '../FormSection';
+import { fieldErrorProps } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
+import { AppearanceFields, AutoTagField, InstructionsField, NotesField, TagFields, asBudgetItemForm } from './budgetItemFormParts';
 
 /**
  * Income form shape + defaults, co-located with the shared fields component.
@@ -49,9 +46,21 @@ interface IncomeFormFieldsProps {
   onAutoTagChange: (tag: Tag | null) => void;
   /** Existing item uuid for the report-namespace selector; null until created. */
   budgetItemUuid?: string | null | undefined;
+  /** Something before the name: the add page's kind switch. */
+  leading?: React.ReactNode;
+  /** Whether "More" starts open: the edit page opens it, the add page leaves it folded. */
+  moreOpen?: boolean;
 }
 
-/** Shared field block for the add/edit income forms. */
+/** The icon and colour an income source has until it is given its own. */
+const DEFAULT_ICON = 'DollarSign';
+const DEFAULT_COLOR = '#10B981';
+
+/**
+ * The add and edit income forms' fields, as the groups of an entry form (`FormSection`s): the
+ * source, what it brings in each month, its auto-tag and the agent's instructions, then the
+ * rarely used rest folded under "More". The page supplies the card and the buttons.
+ */
 const IncomeFormFields: React.FC<IncomeFormFieldsProps> = ({
   form,
   loading,
@@ -61,170 +70,66 @@ const IncomeFormFields: React.FC<IncomeFormFieldsProps> = ({
   autoTag,
   onAutoTagChange,
   budgetItemUuid = null,
+  leading,
+  moreOpen = false,
 }) => {
-  const { register, control, watch, formState: { errors } } = form;
+  const { register, control, formState: { errors } } = form;
   const fieldId = useId();
-  const colorValue = watch('color');
+  const id = (name: string) => `${fieldId}-${name}`;
+  const shared = asBudgetItemForm(form);
+  const amountError = errors.default_budget_amount;
 
   return (
-    <Flex direction="column" gap="6">
-      {/* Income Name */}
-      <Flex direction="column" gap="2">
-        <Text size="2" weight="medium" as="label" htmlFor="name">
-          Income Name *
-        </Text>
-        <TextField.Root
-          id="name"
-          {...register('name')}
-          {...fieldErrorProps('name', errors.name, !errors.name && 'name-help')}
-          placeholder="e.g., Salary, Freelance, Side Business"
-          size="3"
-        />
-        {errors.name ? (
-          <FieldError fieldId="name" message={errors.name.message as string} />
-        ) : (
-          <Text id="name-help" size="1" color="gray">
-            Enter a descriptive name for your income source
-          </Text>
-        )}
-      </Flex>
+    <>
+      <FormSection {...(leading ? {} : { title: 'The income' })}>
+        {leading}
 
-      {/* Icon and Color Selection */}
-      <Grid columns={{ initial: '1', sm: '2' }} gap="5">
-        <Controller
-          control={control}
-          name="icon"
-          render={({ field }) => (
-            <RadixIconPicker
-              value={field.value || 'DollarSign'}
-              onChange={(iconName) => field.onChange(iconName)}
-              color={colorValue || '#10B981'}
-              disabled={loading}
-              label="Icon"
-              placeholder="Select an icon"
-            />
-          )}
-        />
+        <FormField label="Name" htmlFor={id('name')} required error={errors.name?.message}>
+          <TextField.Root
+            id={id('name')}
+            size="3"
+            autoComplete="off"
+            placeholder="e.g. Salary, Freelance, Side Business"
+            {...register('name')}
+            {...fieldErrorProps(id('name'), errors.name)}
+          />
+        </FormField>
 
-        <Controller
-          control={control}
-          name="color"
-          render={({ field }) => (
-            <RadixColorPicker
-              value={field.value || '#10B981'}
-              onChange={(color) => field.onChange(color)}
-              disabled={loading}
-              label="Color"
-              placeholder="#10B981"
-            />
-          )}
-        />
-      </Grid>
+        <FormField
+          label="Monthly amount"
+          htmlFor={id('amount')}
+          error={amountError?.message}
+          {...(amountError ? {} : { hint: 'What you expect from this source each month.' })}
+        >
+          <Controller
+            control={control}
+            name="default_budget_amount"
+            render={({ field }) => (
+              <CurrencyInput
+                id={id('amount')}
+                {...optionalAmountInput(field)}
+                {...fieldErrorProps(id('amount'), amountError, !amountError && fieldHintId(id('amount')))}
+                size="3"
+              />
+            )}
+          />
+        </FormField>
 
-      {/* Monthly Income Amount */}
-      <Flex direction="column" gap="2">
-        <Text size="2" weight="medium" as="label" htmlFor="amount">
-          Monthly Income Amount
-        </Text>
-        <Controller
-          control={control}
-          name="default_budget_amount"
-          render={({ field }) => (
-            <CurrencyInput
-              id="amount"
-              {...optionalAmountInput(field)}
-              {...fieldErrorProps('amount', errors.default_budget_amount)}
-              size="3"
-            />
-          )}
-        />
-        <FieldError fieldId="amount" message={errors.default_budget_amount?.message} />
-        <Text size="1" color="gray">
-          Expected monthly income from this source
-        </Text>
-      </Flex>
+        <FormField label="Description" htmlFor={id('description')} span="full">
+          <TextArea id={id('description')} size="3" rows={2} {...register('description')} />
+        </FormField>
 
-      {/* Description */}
-      <Flex direction="column" gap="2">
-        <Text size="2" weight="medium" as="label" htmlFor="description">
-          Description
-        </Text>
-        <TextArea
-          id="description"
-          {...register('description')}
-          placeholder="Optional description of this income source..."
-          rows={3}
-          size="3"
-        />
-        <Text size="1" color="gray">
-          Add any additional details about this income source
-        </Text>
-      </Flex>
+        <AutoTagField idPrefix={fieldId} tags={tags} autoTag={autoTag} onAutoTagChange={onAutoTagChange} what="this income" span="full" />
 
-      {/* Tags */}
-      <Flex direction="column" gap="2">
-        <Text as="div" id={`${fieldId}-tags`} size="2" weight="medium">Tags</Text>
-        <TagSelector
-          aria-labelledby={`${fieldId}-tags`}
-          selectedTags={selectedTags}
-          onChange={onTagsChange}
-          tags={tags}
-          placeholder="Select tags..."
-        />
-      </Flex>
+        <InstructionsField form={shared} idPrefix={fieldId} />
+      </FormSection>
 
-      {/* Report namespace tags */}
-      <BudgetItemNamespaceTags budgetItemUuid={budgetItemUuid} />
-
-      {/* Transaction Auto-Tag */}
-      <Flex direction="column" gap="2">
-        <Text as="div" id={`${fieldId}-auto-tag`} size="2" weight="medium">Auto-Tag for Transactions</Text>
-        <Text size="1" color="gray" mb="1">
-          Automatically apply this tag to all transactions assigned to this income
-        </Text>
-        <SingleTagSelector
-          aria-labelledby={`${fieldId}-auto-tag`}
-          selectedTag={autoTag}
-          onChange={onAutoTagChange}
-          tags={tags}
-          placeholder="Select auto-tag (optional)..."
-        />
-      </Flex>
-
-      {/* Notes */}
-      <Flex direction="column" gap="2">
-        <Text size="2" weight="medium" as="label" htmlFor="notes">
-          Notes
-        </Text>
-        <TextArea
-          id="notes"
-          {...register('notes')}
-          placeholder="Additional notes or details..."
-          rows={3}
-          size="3"
-        />
-        <Text size="1" color="gray">
-          Any other information you want to remember about this income
-        </Text>
-      </Flex>
-
-      {/* AI instructions */}
-      <Flex direction="column" gap="2">
-        <Text size="2" weight="medium" as="label" htmlFor="instructions">
-          ✨ AI instructions
-        </Text>
-        <TextArea
-          id="instructions"
-          {...register('instructions')}
-          placeholder="Context your AI agent (via MCP) reads when it works with this income..."
-          rows={3}
-          size="3"
-        />
-        <Text size="1" color="gray">
-          Free-form context for AI agents. Distinct from the user-facing notes above.
-        </Text>
-      </Flex>
-    </Flex>
+      <FormSection title="More" collapsible defaultOpen={moreOpen} forceOpen={Boolean(errors.notes || errors.icon || errors.color)}>
+        <AppearanceFields form={shared} idPrefix={fieldId} defaultIcon={DEFAULT_ICON} defaultColor={DEFAULT_COLOR} disabled={loading} />
+        <TagFields idPrefix={fieldId} tags={tags} selectedTags={selectedTags} onTagsChange={onTagsChange} budgetItemUuid={budgetItemUuid} />
+        <NotesField form={shared} idPrefix={fieldId} />
+      </FormSection>
+    </>
   );
 };
 

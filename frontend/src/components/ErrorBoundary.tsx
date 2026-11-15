@@ -1,7 +1,9 @@
-import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { Flex, Heading, Text, Button } from '@radix-ui/themes';
-import { TriangleAlert } from 'lucide-react';
+import React, { Component, useCallback, useState, type ErrorInfo, type ReactNode } from 'react';
+import { Box, Button } from '@radix-ui/themes';
 import { logger } from '../utils/logger';
+import AuthCard, { AuthSurface } from './AuthCard';
+import AuthPage from './AuthPage';
+import FormActions from './FormActions';
 import PageContainer from './PageContainer';
 
 interface ErrorBoundaryProps {
@@ -19,6 +21,52 @@ interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
 }
+
+/**
+ * The default fallback: the sign-in card saying the page failed, with a reload and a way home.
+ * Inside the app's shell it is a panel that replaces the page, so the menu and the header stay
+ * beside it. Anywhere else (a public page that failed to load, or the shell itself) nothing
+ * else is on the screen, so it takes the whole of it, as sign-in does.
+ */
+const ErrorFallback: React.FC = () => {
+  // Where the boundary stands is the app's markup, not a prop: the shell's page area is
+  // `.shell-page` (FlexLayout). Read once, when the fallback mounts, before the first paint.
+  const [inShell, setInShell] = useState(false);
+  const probe = useCallback((node: HTMLSpanElement | null) => {
+    if (node) setInShell(node.closest('.shell-page') !== null);
+  }, []);
+
+  const card = (
+    <Box role="alert" width="100%">
+      <AuthCard
+        title="Something went wrong"
+        subtitle="This page failed to load. Reloading usually fixes it; this can happen briefly after an update."
+      >
+        <FormActions>
+          <Button size="3" variant="soft" color="gray" onClick={() => window.location.assign('/')}>
+            Go home
+          </Button>
+          <Button size="3" onClick={() => window.location.reload()}>
+            Reload page
+          </Button>
+        </FormActions>
+      </AuthCard>
+    </Box>
+  );
+
+  return (
+    <>
+      <span ref={probe} hidden data-error-fallback={inShell ? 'panel' : 'screen'} />
+      {inShell ? (
+        <PageContainer>
+          <AuthSurface panel>{card}</AuthSurface>
+        </PageContainer>
+      ) : (
+        <AuthPage>{card}</AuthPage>
+      )}
+    </>
+  );
+};
 
 const resetKeysChanged = (a: ReadonlyArray<unknown> = [], b: ReadonlyArray<unknown> = []): boolean =>
   a.length !== b.length || a.some((value, index) => !Object.is(value, b[index]));
@@ -54,26 +102,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       return this.props.fallback;
     }
 
-    return (
-      <PageContainer width="form" py="9">
-        <Flex direction="column" align="center" gap="4">
-          <TriangleAlert size={64} className="text-[var(--amber-12)]" />
-          <Heading as="h2" size="5" align="center">
-            Something went wrong
-          </Heading>
-          <Text color="gray" align="center">
-            This page failed to load. Reloading usually fixes it — this can happen briefly
-            after an update.
-          </Text>
-          <Flex gap="3" wrap="wrap" justify="center">
-            <Button onClick={() => window.location.reload()}>Reload page</Button>
-            <Button variant="soft" color="gray" onClick={() => window.location.assign('/')}>
-              Go to dashboard
-            </Button>
-          </Flex>
-        </Flex>
-      </PageContainer>
-    );
+    return <ErrorFallback />;
   }
 }
 

@@ -52,6 +52,9 @@ describe('OrganizationSettingsPage by address', () => {
     user: { id: 1 },
     isDeploymentAdmin: false,
     activeOrganization: { uuid: 'org-2', name: 'Work' },
+    activeTenant: { uuid: 'ledger-2', name: 'Office', organizationUuid: 'org-2', organizationName: 'Work' },
+    tenants: [],
+    switchTenant: vi.fn(),
     orgRole: 'member',
     organizations: [
       { uuid: 'org-1', name: 'Family', status: 'active', role },
@@ -62,15 +65,29 @@ describe('OrganizationSettingsPage by address', () => {
   it('lets an admin of the organization in the address manage it', async () => {
     auth.current = elsewhere('admin');
     renderAt('/settings/organizations/org-1');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Organization' })).toBeInTheDocument();
-    expect(screen.queryByText('Access Denied')).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Family organization' })).toBeInTheDocument();
+    expect(screen.queryByText('Access denied')).not.toBeInTheDocument();
     expect(orgQuery).toHaveBeenCalledWith('org-1');
+  });
+
+  // Back led to the Organizations console, which refuses anyone but a deployment admin.
+  it('offers the way back to the Organizations console to a deployment admin only', async () => {
+    auth.current = elsewhere('admin');
+    const first = renderAt('/settings/organizations/org-1');
+    await screen.findByRole('heading', { level: 1, name: 'Family organization' });
+    expect(screen.queryByRole('button', { name: 'Go back' })).not.toBeInTheDocument();
+    first.unmount();
+
+    auth.current = { ...elsewhere('member'), isDeploymentAdmin: true };
+    renderAt('/settings/organizations/org-1');
+    await screen.findByRole('heading', { level: 1, name: 'Family organization' });
+    expect(screen.getByRole('button', { name: 'Go back' })).toBeInTheDocument();
   });
 
   it("refuses a member of it, and doesn't ask for it", () => {
     auth.current = elsewhere('member');
     renderAt('/settings/organizations/org-1');
-    expect(screen.getByText('Access Denied')).toBeInTheDocument();
+    expect(screen.getByText('Access denied')).toBeInTheDocument();
     expect(orgQuery).not.toHaveBeenCalledWith('org-1');
   });
 });

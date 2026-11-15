@@ -1,61 +1,92 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../contexts/AuthContext';
-import {
-  Users,
-  UserPlus,
-  Edit3,
-  Trash2,
-  Shield,
-  User as UserIcon,
-  Mail,
-  Calendar,
-  Search
-} from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import SettingsPageHeader from '../components/SettingsPageHeader';
+import { Badge, Button, DropdownMenu, Flex, IconButton, Link as TextLink, Select, Table, Text } from '@radix-ui/themes';
+import { useAuth } from '../contexts/AuthContext';
 import { useConfirmation } from '../hooks/useConfirmation';
-import ConfirmationDialog from '../components/ConfirmationDialog';
-import { type AdminUser as UserType } from '../services/api';
 import { useAdminUsersQuery, useDeleteUserMutation, useUpdateUserMutation } from '../hooks/queries/settings';
-import { getIconByName } from '../utils/iconCatalog';
-import PageLoader from '../components/PageLoader';
-import { profileImageUrl } from '../utils/profileImage';
+import { type AdminUser } from '../services/api';
 import { apiErrorMessage } from '../utils/errors';
-import { chosenColourProps } from '../utils/textColor';
-import { Card, Flex, Box, Text, Button, TextField, IconButton, Table, Badge, Switch } from '@radix-ui/themes';
-import PageContainer from '../components/PageContainer';
+import { formatInstantDate } from '../utils/dateUtils';
+import { EMPTY_LIST } from '../utils/emptyList';
 import { personName } from '../utils/personName';
+import { profileImageUrl } from '../utils/profileImage';
+import ConfirmationDialog from '../components/ConfirmationDialog';
+import SettingsPageHeader from '../components/SettingsPageHeader';
+import PageContainer, { PageStack } from '../components/PageContainer';
+import PageLoader from '../components/PageLoader';
+import LoadError from '../components/LoadError';
+import EmptyState from '../components/EmptyState';
+import Notice from '../components/Notice';
+import FilterBar, { FilterField, FilterSearch } from '../components/FilterBar';
+import TableCard, { ActionsCell, ActionsHeaderCell, RowLink, TableRow } from '../components/TableCard';
+import StatusDot, { statusTone } from '../components/StatusDot';
+import { rowClick } from '../components/StretchedLink';
+import { useHideGlobalSearch } from '../components/shell/pageChrome';
+import { SMALL_TEXT, cx } from '../components/templateStyles';
+import PersonAvatar from '../components/users/PersonAvatar';
+import { lockConfirmation, signInOffConfirmation } from '../components/users/accessConfirmations';
+
+const ADD_PATH = '/settings/users/add';
+const editPath = (person: Pick<AdminUser, 'uuid'>) => `/settings/users/edit/${person.uuid}`;
+
+/** The Status filter's choices (the filter's own words: an account has no status column). */
+const STATUS_FILTERS = [
+  { value: 'all', label: 'All' },
+  { value: 'unlocked', label: 'Active' },
+  { value: 'locked', label: 'Locked' },
+  { value: 'service', label: 'Service accounts' },
+] as const;
+type StatusFilter = (typeof STATUS_FILTERS)[number]['value'];
+const isStatusFilter = (value: string): value is StatusFilter => STATUS_FILTERS.some((filter) => filter.value === value);
+
+/**
+ * An address as a list shows it: the part before the @, so a screen left open doesn't show
+ * every address in the deployment. The edit page has the whole address.
+ */
+const maskedEmail = (email: string): string => {
+  const at = email.lastIndexOf('@');
+  return at > 0 ? `${email.slice(0, at)}@…` : email;
+};
+
+/** What the account may do, in words. An account that only works through tokens is a service account. */
+const roleWords = (person: AdminUser): string[] => [
+  ...(person.is_deployment_admin ? ['Deployment admin'] : []),
+  ...(person.login_disabled ? ['Service account'] : []),
+  ...(!person.is_deployment_admin && !person.login_disabled ? ['Member'] : []),
+];
+
+/** Whether the account works: a locked one is refused everywhere. */
+const statusWord = (person: AdminUser): string => (person.is_locked ? 'Locked' : 'Active');
 
 const UserManagementPage: React.FC = () => {
   const { user, isDeploymentAdmin } = useAuth();
   const navigate = useNavigate();
-  const { data: users = [], isLoading: loading } = useAdminUsersQuery();
+  useHideGlobalSearch();
+  // The page shows its own error panel, so the global error toast is suppressed.
+  const {
+    data: users = EMPTY_LIST as AdminUser[],
+    isLoading: loading,
+    error,
+    refetch,
+    isRefetching,
+  } = useAdminUsersQuery({ meta: { suppressErrorToast: true } });
   const deleteUserMutation = useDeleteUserMutation();
   const updateUserMutation = useUpdateUserMutation();
   const [searchTerm, setSearchTerm] = useState('');
+  const [status, setStatus] = useState<StatusFilter>('all');
   const { confirmAsync, dialogProps } = useConfirmation();
 
-  // Helper function to render icons
-  const renderIcon = (iconName: string, size = 20): React.ReactElement => {
-    const iconOption = getIconByName(iconName);
-    if (!iconOption) return <UserIcon size={size} />;
-    const IconComponent = iconOption.component;
-    return <IconComponent size={size} />;
-  };
-
-  const handleDeleteUser = async (userToDelete: UserType) => {
+  const handleDeleteUser = async (userToDelete: AdminUser) => {
     const confirmed = await confirmAsync({
-      title: 'Delete User',
+      title: 'Delete user',
       message: `Are you sure you want to delete ${personName(userToDelete, userToDelete.email)}?`,
       variant: 'danger',
-      confirmText: 'Delete User',
+      confirmText: 'Delete user',
       cancelText: 'Cancel',
-      icon: <Trash2 size={24} />,
-      details: [
-        'This action cannot be undone',
-        'The user will lose access to the system immediately'
-      ]
+      icon: <Trash2 size={20} />,
+      details: ['This can’t be undone', 'They lose access to Nuggets at once'],
     });
 
     if (!confirmed) return;
@@ -63,414 +94,276 @@ const UserManagementPage: React.FC = () => {
     try {
       await deleteUserMutation.mutateAsync(userToDelete.uuid);
       toast.success('User deleted successfully');
-    } catch (error) {
+    } catch (deleteError) {
       // The server's reason: LAST_ADMIN names what the user is the only admin of.
-      toast.error(apiErrorMessage(error, 'Error deleting user'));
+      toast.error(apiErrorMessage(deleteError, 'Error deleting user'));
     }
   };
 
-  const handleToggleLocked = async (userId: number, isLocked: boolean) => {
+  // Locking ends the person's sessions and tokens, so it asks first; unlocking doesn't.
+  const handleSetLocked = async (person: AdminUser, isLocked: boolean) => {
+    if (isLocked && !(await confirmAsync(lockConfirmation(personName(person, person.email))))) return;
     try {
-      // Find user by id to get the uuid
-      const user = users.find(u => u.id === userId);
-      if (!user) {
-        toast.error('User not found');
-        return;
-      }
-      
-      await updateUserMutation.mutateAsync([user.uuid, { is_locked: isLocked }]);
+      await updateUserMutation.mutateAsync([person.uuid, { is_locked: isLocked }]);
       toast.success(`User ${isLocked ? 'locked' : 'unlocked'} successfully`);
-    } catch (error) {
-      toast.error(apiErrorMessage(error, 'Error updating user status'));
+    } catch (updateError) {
+      toast.error(apiErrorMessage(updateError, 'Error updating user status'));
     }
   };
 
-  const handleToggleLoginDisabled = async (userId: number, loginDisabled: boolean) => {
+  // Turning sign-in off ends the person's sessions (their tokens keep working), so it asks first.
+  const handleSetLoginDisabled = async (person: AdminUser, loginDisabled: boolean) => {
+    if (loginDisabled && !(await confirmAsync(signInOffConfirmation(personName(person, person.email))))) return;
     try {
-      const user = users.find((u) => u.id === userId);
-      if (!user) {
-        toast.error('User not found');
-        return;
-      }
-      await updateUserMutation.mutateAsync([user.uuid, { login_disabled: loginDisabled }]);
+      await updateUserMutation.mutateAsync([person.uuid, { login_disabled: loginDisabled }]);
       toast.success(loginDisabled ? 'Interactive sign-in disabled' : 'Interactive sign-in enabled');
-    } catch (error) {
-      // The server's reason (CANNOT_DISABLE_OWN_LOGIN, say). The page looked for the code in
-      // the message, which is the server's text, so it never found it.
-      toast.error(apiErrorMessage(error, 'Error updating user sign-in'));
+    } catch (updateError) {
+      // The server's reason (CANNOT_DISABLE_OWN_LOGIN, say).
+      toast.error(apiErrorMessage(updateError, 'Error updating user sign-in'));
     }
   };
 
-  // Filter users based on search term
-  const filteredUsers = users.filter(u => 
-    (u.first_name ?? '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-    (u.last_name ?? '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-    u.email.toLowerCase().includes(searchTerm.toLowerCase())
+  // The search reads the name and the whole address; the Status filter narrows what it finds.
+  const filteredUsers = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    return users.filter((person) => {
+      if (status === 'unlocked' && person.is_locked) return false;
+      if (status === 'locked' && !person.is_locked) return false;
+      if (status === 'service' && !person.login_disabled) return false;
+      if (!term) return true;
+      return (
+        personName(person, '').toLowerCase().includes(term) ||
+        (person.first_name ?? '').toLowerCase().includes(term) ||
+        (person.last_name ?? '').toLowerCase().includes(term) ||
+        person.email.toLowerCase().includes(term)
+      );
+    });
+  }, [users, searchTerm, status]);
+
+  const header = (
+    <SettingsPageHeader
+      eyebrow="Settings · Deployment"
+      title="Users"
+      subtitle="Everyone who can sign in to this Nuggets."
+      {...(isDeploymentAdmin ? { primaryAction: { label: 'Add user', onClick: () => navigate(ADD_PATH) } } : {})}
+    />
   );
 
-  // If not a deployment admin, show access denied
+  // The settings menu already keeps anyone else out; this is what a direct mount would show.
   if (!isDeploymentAdmin) {
     return (
       <PageContainer>
-        <Card>
-          <Flex direction="column" align="center" gap="4" py="9">
-            <Shield size={64} className="text-[var(--red-11)]" />
-            <Flex direction="column" align="center" gap="2">
-              <Text size="6" weight="bold">Access Denied</Text>
-              <Text size="2" color="gray">
-                You need administrator privileges to access user management.
-              </Text>
-            </Flex>
-          </Flex>
-        </Card>
+        {header}
+        <Notice tone="warn" title="Deployment admins only">
+          You need to be a deployment administrator to manage users.
+        </Notice>
       </PageContainer>
+    );
+  }
+
+  if (error) {
+    return (
+      <LoadError
+        title="Users didn't load"
+        message="The server couldn't be reached, or it failed. No account has changed."
+        error={error}
+        onRetry={() => void refetch()}
+        retrying={isRefetching}
+      />
     );
   }
 
   if (loading) {
     return (
       <PageContainer>
+        {header}
         <PageLoader label="Loading users…" />
       </PageContainer>
     );
   }
 
+  const filtering = searchTerm.trim() !== '' || status !== 'all';
+  const clearFilters = () => {
+    setSearchTerm('');
+    setStatus('all');
+  };
+
+  const empty =
+    filteredUsers.length > 0 ? undefined : filtering ? (
+      <EmptyState
+        bare
+        title="No users match"
+        description="Try another name or address, or clear the filters to see everyone."
+        action={
+          <Button variant="soft" color="gray" onClick={clearFilters}>
+            Clear filters
+          </Button>
+        }
+      />
+    ) : (
+      <EmptyState
+        bare
+        title="No users yet"
+        description="Add an account here, or invite people from Organization settings."
+        action={
+          <Button asChild>
+            <Link to={ADD_PATH}>Add user</Link>
+          </Button>
+        }
+      />
+    );
+
   return (
     <PageContainer>
-      {/* Header */}
-      <SettingsPageHeader
-        title="User Management"
-        subtitle="Manage system users and their permissions"
-        icon={<Users size={20} className="text-[var(--accent-11)]" />}
-        iconBackground="bg-[var(--accent-3)]"
-        backPath="/settings"
-        primaryAction={{
-          label: 'Add User',
-          onClick: () => navigate('/settings/users/add'),
-          icon: <UserPlus size={16} />
-        }}
-      />
+      {header}
+      <PageStack>
+        <FilterBar label="Filter users">
+          <FilterSearch label="Search users" value={searchTerm} onChange={setSearchTerm} />
+          <FilterField label="Status" htmlFor="users-status">
+            <Select.Root size="2" value={status} onValueChange={(value) => isStatusFilter(value) && setStatus(value)}>
+              <Select.Trigger id="users-status" />
+              <Select.Content>
+                {STATUS_FILTERS.map((filter) => (
+                  <Select.Item key={filter.value} value={filter.value}>
+                    {filter.label}
+                  </Select.Item>
+                ))}
+              </Select.Content>
+            </Select.Root>
+          </FilterField>
+        </FilterBar>
 
-      {/* Search and Stats Card */}
-      <Card mb="4">
-        <Flex direction={{ initial: 'column', sm: 'row' }} align={{ sm: 'center' }} justify="between" gap="4">
-          <Box flexGrow="1" maxWidth={{ sm: '28rem' }}>
-            <TextField.Root
-              aria-label="Search users"
-              placeholder="Search users..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              size="3"
-              variant="surface"
-            >
-              <TextField.Slot>
-                <Search size={16} />
-              </TextField.Slot>
-            </TextField.Root>
-          </Box>
-          <Flex align="center" justify={{ initial: 'between', sm: 'start' }} gap="4">
-            <Text size="2" color="gray">
-              Total: <Text weight="medium" className="text-[var(--gray-12)]">{filteredUsers.length}</Text>
+        <TableCard
+          label="Users"
+          minWidth="0"
+          empty={empty}
+          footer={
+            <Text as="p" color="gray" className={SMALL_TEXT}>
+              {filteredUsers.length === users.length
+                ? `${users.length} ${users.length === 1 ? 'user' : 'users'}`
+                : `${filteredUsers.length} of ${users.length} users`}
+              {' · People usually join by invitation, from '}
+              <TextLink asChild underline="always">
+                <Link to="/settings/organization">Organization</Link>
+              </TextLink>
+              ; an account is added directly only here.
             </Text>
-            <Text size="2" color="gray" weight="medium">
-              Active: {filteredUsers.length}
-            </Text>
-          </Flex>
-        </Flex>
-      </Card>
-
-      {/* Empty State */}
-      {filteredUsers.length === 0 && (
-        <Card>
-          <Flex direction="column" align="center" gap="4" py="9">
-            <Users size={48} className="text-[var(--gray-6)]" />
-            <Flex direction="column" align="center" gap="2">
-              <Text size="4" weight="bold" className="text-[var(--gray-12)]">No users found</Text>
-              <Text size="2" color="gray" align="center">
-                {searchTerm ? 'No users match your search criteria.' : 'No users have been created yet.'}
-              </Text>
-            </Flex>
-            {!searchTerm && (
-              <Button size="3" onClick={() => navigate('/settings/users/add')}>
-                <UserPlus size={16} />
-                Add First User
-              </Button>
-            )}
-          </Flex>
-        </Card>
-      )}
-
-      {/* Mobile Card View */}
-      {filteredUsers.length > 0 && (
-        <Card className="block md:hidden">
-          <Flex direction="column" gap="4">
-            {filteredUsers.map((u) => (
-              <Card key={u.id} variant="surface">
-              {/* Header Row */}
-              <Flex align="start" justify="between" mb="3">
-                <Flex align="center" gap="3" flexGrow="1" minWidth="0">
-                  <Box position="relative" flexShrink="0">
-                    {u.profile_image ? (
-                      <Box asChild width="48px" height="48px"><img
-                        src={profileImageUrl(u.profile_image) ?? undefined}
-                        alt={`${personName(u, u.email)}`}
-                        className="rounded-full object-cover border-2 border-[var(--gray-6)]"
-                      /></Box>
-                    ) : (
-                      <Flex
-                        align="center"
-                        justify="center"
-                        width="48px"
-                        height="48px"
-                        {...chosenColourProps(u.default_color, 'accent', 'rounded-full')}
-                      >
-                        {renderIcon(u.icon || 'User', 24)}
-                      </Flex>
-                    )}
-                    {u.is_deployment_admin && (
-                      <Flex
-                        align="center"
-                        justify="center"
-                        position="absolute" top="-4px" right="-4px" width="20px" height="20px" className="rounded-full bg-[var(--accent-9)]"
-                      >
-                        <Shield size={12} className="text-[var(--accent-contrast)]" />
-                      </Flex>
-                    )}
-                  </Box>
-                  <Box flexGrow="1" minWidth="0">
-                    <Text as="div" weight="bold" truncate className="text-[var(--gray-12)]">
-                      {personName(u, u.email)}
-                      {u.id === user?.id && <Text size="1" ml="2" className="text-[var(--accent-11)]">(You)</Text>}
-                    </Text>
-                    <Flex asChild align="center" gap="1">
-                      <Text as="p" size="2" color="gray" truncate>
-                        <Mail size={12} className="shrink-0" />
-                        {u.email}
-                      </Text>
-                    </Flex>
-                  </Box>
-                </Flex>
-              </Flex>
-
-              {/* Info Grid */}
-              <Flex direction="column" gap="2" mb="3">
-                <Flex align="center" justify="between">
-                  <Text size="2" color="gray">Role:</Text>
-                  <Badge color={u.is_deployment_admin ? 'red' : 'gray'} variant="soft" radius="full">
-                    {u.is_deployment_admin ? 'Administrator' : 'User'}
-                  </Badge>
-                </Flex>
-
-                <Flex align="center" justify="between">
-                  <Text size="2" color="gray">Status:</Text>
-                  <Flex align="center" gap="2">
-                    <Switch
-                      aria-label={`Lock user ${personName(u, u.email)}`}
-                      checked={u.is_locked}
-                      onCheckedChange={(checked) => handleToggleLocked(u.id, checked)}
-                      color={u.is_locked ? 'red' : 'green'}
-                    />
-                    <Text size="1" weight="medium" className={u.is_locked ? 'text-[var(--red-11)]' : 'text-[var(--green-12)]'}>
-                      {u.is_locked ? 'Locked' : 'Active'}
-                    </Text>
-                  </Flex>
-                </Flex>
-
-                <Flex align="center" justify="between">
-                  <Text size="2" color="gray">Sign-in:</Text>
-                  <Flex align="center" gap="2">
-                    <Switch
-                      aria-label={`Disable sign-in for ${personName(u, u.email)}`}
-                      checked={u.login_disabled}
-                      onCheckedChange={(checked) => handleToggleLoginDisabled(u.id, checked)}
-                      color={u.login_disabled ? 'amber' : 'gray'}
-                    />
-                    <Text size="1" weight="medium" className={u.login_disabled ? 'text-[var(--amber-12)]' : 'text-[var(--gray-11)]'}>
-                      {u.login_disabled ? 'No sign-in' : 'Can sign in'}
-                    </Text>
-                  </Flex>
-                </Flex>
-
-                <Flex align="center" justify="between">
-                  <Text size="2" color="gray">Created:</Text>
-                  <Flex asChild align="center" gap="1">
-                    <Text size="2" className="text-[var(--gray-12)]">
-                      <Calendar size={12} />
-                      {new Date(u.created_at).toLocaleDateString('en-US', {
-                        year: 'numeric',
-                        month: 'short',
-                        day: 'numeric'
-                      })}
-                    </Text>
-                  </Flex>
-                </Flex>
-              </Flex>
-
-              {/* Action Buttons */}
-              <Flex gap="2" pt="3" className="border-t border-[var(--gray-6)]">
-                <Button
-                  onClick={() => navigate(`/settings/users/edit/${u.uuid}`)}
-                  variant="soft"
-                  size="3"
-                  className="flex-1"
-                  style={{ minHeight: '44px' }}
-                >
-                  <Edit3 size={16} />
-                  Edit
-                </Button>
-                {u.id !== user?.id && (
-                  <Button
-                    onClick={() => handleDeleteUser(u)}
-                    variant="soft"
-                    color="red"
-                    size="3"
-                    className="flex-1"
-                    style={{ minHeight: '44px' }}
-                  >
-                    <Trash2 size={16} />
-                    Delete
-                  </Button>
-                )}
-              </Flex>
-            </Card>
-          ))}
-          </Flex>
-        </Card>
-      )}
-
-      {/* Desktop Table View */}
-      {filteredUsers.length > 0 && (
-        <Card className="hidden md:block">
-          <Table.Root size="2">
-            <Table.Header>
-              <Table.Row>
-                <Table.ColumnHeaderCell>User</Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell>Email</Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell>Role</Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell>Created</Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell justify="end">Actions</Table.ColumnHeaderCell>
-              </Table.Row>
-            </Table.Header>
-            <Table.Body>
-              {filteredUsers.map((u) => (
-                <Table.Row key={u.id}>
-                  <Table.Cell>
-                    <Flex align="center" gap="3">
-                      <Box position="relative" flexShrink="0">
-                        {u.profile_image ? (
-                          <Box asChild width="40px" height="40px"><img
-                            src={profileImageUrl(u.profile_image) ?? undefined}
-                            alt={`${personName(u, u.email)}`}
-                            className="rounded-full object-cover border-2 border-[var(--gray-6)]"
-                          /></Box>
-                        ) : (
-                          <Flex
-                            align="center"
-                            justify="center"
-                            width="40px"
-                            height="40px"
-                            {...chosenColourProps(u.default_color, 'accent', 'rounded-full')}
-                          >
-                            {renderIcon(u.icon || 'User', 20)}
-                          </Flex>
-                        )}
-                        {u.is_deployment_admin && (
-                          <Flex
-                            align="center"
-                            justify="center"
-                            position="absolute" top="-4px" right="-4px" width="16px" height="16px" className="rounded-full bg-[var(--accent-9)]"
-                          >
-                            <Shield size={10} className="text-[var(--accent-contrast)]" />
-                          </Flex>
-                        )}
-                      </Box>
-                      <Flex direction="column" gap="1">
-                        <Text size="2" weight="medium">
-                          {personName(u, u.email)}
-                          {u.id === user?.id && <Text size="1" className="text-[var(--accent-11)]"> (You)</Text>}
+          }
+        >
+          <Table.Header>
+            <Table.Row>
+              <Table.ColumnHeaderCell>User</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell className="max-md:hidden">Email</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell className="max-sm:hidden">Role</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell className="max-md:hidden">Added</Table.ColumnHeaderCell>
+              <ActionsHeaderCell />
+            </Table.Row>
+          </Table.Header>
+          <Table.Body>
+            {filteredUsers.map((person) => {
+              const fullName = personName(person, person.email);
+              const shownName = personName(person, maskedEmail(person.email));
+              const isSelf = person.id === user?.id;
+              const roles = roleWords(person);
+              const word = statusWord(person);
+              return (
+                <TableRow key={person.uuid} align="center" onClick={rowClick(() => navigate(editPath(person)))}>
+                  <Table.RowHeaderCell>
+                    <Flex align="center" gap="3" minWidth="0">
+                      <PersonAvatar image={profileImageUrl(person.profile_image)} icon={person.icon} color={person.default_color} />
+                      {/* A name (or the email shown for one) longer than its column breaks, so the row's actions stay in the card. */}
+                      <Flex direction="column" minWidth="0" className="[overflow-wrap:anywhere]">
+                        <Flex align="center" gap="2" wrap="wrap">
+                          <RowLink to={editPath(person)}>{shownName}</RowLink>
+                          {isSelf && (
+                            <Text color="gray" weight="regular" className={SMALL_TEXT}>
+                              You
+                            </Text>
+                          )}
+                        </Flex>
+                        {/* A phone has no Email or Role column: both are said under the name. */}
+                        <Text color="gray" weight="regular" className={cx(SMALL_TEXT, 'md:hidden')}>
+                          {maskedEmail(person.email)}
+                        </Text>
+                        <Text color="gray" weight="regular" className={cx(SMALL_TEXT, 'sm:hidden')}>
+                          {roles.join(', ')}
                         </Text>
                       </Flex>
                     </Flex>
+                  </Table.RowHeaderCell>
+                  <Table.Cell className="max-md:hidden">
+                    <Text color="gray">{maskedEmail(person.email)}</Text>
                   </Table.Cell>
-                  <Table.Cell>
-                    <Flex align="center" gap="2">
-                      <Mail size={16} className="text-[var(--gray-11)]" />
-                      <Text size="2">{u.email}</Text>
+                  <Table.Cell className="max-sm:hidden">
+                    <Flex gap="1" wrap="wrap">
+                      {roles.map((role) => (
+                        <Badge key={role} color="gray">
+                          {role}
+                        </Badge>
+                      ))}
                     </Flex>
                   </Table.Cell>
                   <Table.Cell>
-                    <Badge color={u.is_deployment_admin ? 'red' : 'gray'} variant="soft">
-                      {u.is_deployment_admin ? 'Administrator' : 'User'}
-                    </Badge>
-                  </Table.Cell>
-                  <Table.Cell>
-                    <Flex direction="column" gap="2" align="start">
-                      <Flex align="center" gap="2">
-                        <Switch
-                          aria-label={`Lock user ${personName(u, u.email)}`}
-                          checked={u.is_locked}
-                          onCheckedChange={(checked) => handleToggleLocked(u.id, checked)}
-                          color={u.is_locked ? 'red' : 'green'}
-                        />
-                        <Text size="1" weight="medium" className={u.is_locked ? 'text-[var(--red-11)]' : 'text-[var(--green-12)]'}>
-                          {u.is_locked ? 'Locked' : 'Active'}
+                    <Flex direction="column" gap="1" align="start">
+                      <StatusDot tone={statusTone(word)}>{word}</StatusDot>
+                      {person.login_disabled && !person.is_locked && (
+                        <Text color="gray" className={cx(SMALL_TEXT, 'whitespace-nowrap')}>
+                          Tokens only, no sign-in
                         </Text>
-                      </Flex>
-                      <Flex align="center" gap="2">
-                        <Switch
-                          aria-label={`Disable sign-in for ${personName(u, u.email)}`}
-                          checked={u.login_disabled}
-                          onCheckedChange={(checked) => handleToggleLoginDisabled(u.id, checked)}
-                          color={u.login_disabled ? 'amber' : 'gray'}
-                        />
-                        <Text size="1" weight="medium" className={u.login_disabled ? 'text-[var(--amber-12)]' : 'text-[var(--gray-11)]'}>
-                          {u.login_disabled ? 'No sign-in' : 'Can sign in'}
-                        </Text>
-                      </Flex>
-                    </Flex>
-                  </Table.Cell>
-                  <Table.Cell>
-                    <Flex align="center" gap="2">
-                      <Calendar size={16} className="text-[var(--gray-11)]" />
-                      <Text size="2" className="text-[var(--gray-11)]">
-                        {new Date(u.created_at).toLocaleDateString('en-US', {
-                          year: 'numeric',
-                          month: 'short', 
-                          day: 'numeric'
-                        })}
-                      </Text>
-                    </Flex>
-                  </Table.Cell>
-                  <Table.Cell justify="end">
-                    <Flex gap="2" justify="end">
-                      <IconButton
-                        onClick={() => navigate(`/settings/users/edit/${u.uuid}`)}
-                        variant="ghost"
-                        size="2"
-                        aria-label={`Edit user ${personName(u, u.email)}`}
-                      >
-                        <Edit3 size={16} />
-                      </IconButton>
-                      {u.id !== user?.id && (
-                        <IconButton
-                          onClick={() => handleDeleteUser(u)}
-                          variant="ghost"
-                          color="red"
-                          size="2"
-                          aria-label={`Delete user ${personName(u, u.email)}`}
-                        >
-                          <Trash2 size={16} />
-                        </IconButton>
                       )}
                     </Flex>
                   </Table.Cell>
-                </Table.Row>
-              ))}
-            </Table.Body>
-          </Table.Root>
-        </Card>
-      )}
+                  <Table.Cell className="max-md:hidden whitespace-nowrap">
+                    <Text color="gray">
+                      {formatInstantDate(person.created_at, undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
+                    </Text>
+                  </Table.Cell>
+                  <ActionsCell>
+                    <IconButton asChild variant="ghost" color="gray">
+                      <Link to={editPath(person)} aria-label={`Edit user ${fullName}`}>
+                        <Pencil size={15} />
+                      </Link>
+                    </IconButton>
+                    <DropdownMenu.Root>
+                      <DropdownMenu.Trigger>
+                        <IconButton variant="ghost" color="gray" aria-label={`More for ${fullName}`}>
+                          <MoreHorizontal size={16} />
+                        </IconButton>
+                      </DropdownMenu.Trigger>
+                      <DropdownMenu.Content align="end">
+                        <DropdownMenu.Item asChild>
+                          <Link to={editPath(person)}>Edit user</Link>
+                        </DropdownMenu.Item>
+                        {/* The server refuses each of these on your own account, so they aren't offered there. */}
+                        {!isSelf && (
+                          <>
+                            <DropdownMenu.Separator />
+                            {person.is_locked ? (
+                              <DropdownMenu.Item onSelect={() => void handleSetLocked(person, false)}>Unlock account</DropdownMenu.Item>
+                            ) : (
+                              <DropdownMenu.Item onSelect={() => void handleSetLocked(person, true)}>Lock account…</DropdownMenu.Item>
+                            )}
+                            {person.login_disabled ? (
+                              <DropdownMenu.Item onSelect={() => void handleSetLoginDisabled(person, false)}>Allow sign-in</DropdownMenu.Item>
+                            ) : (
+                              <DropdownMenu.Item onSelect={() => void handleSetLoginDisabled(person, true)}>Turn off sign-in…</DropdownMenu.Item>
+                            )}
+                            <DropdownMenu.Separator />
+                            <DropdownMenu.Item color="red" onSelect={() => void handleDeleteUser(person)}>
+                              Delete…
+                            </DropdownMenu.Item>
+                          </>
+                        )}
+                      </DropdownMenu.Content>
+                    </DropdownMenu.Root>
+                  </ActionsCell>
+                </TableRow>
+              );
+            })}
+          </Table.Body>
+        </TableCard>
+      </PageStack>
 
       <ConfirmationDialog {...dialogProps} />
     </PageContainer>

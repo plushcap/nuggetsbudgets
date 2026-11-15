@@ -1,9 +1,12 @@
 import React from 'react';
-import { Badge, Box, Flex, IconButton, Text } from '@radix-ui/themes';
-import { Edit3, Trash2 } from 'lucide-react';
+import { DropdownMenu, IconButton, Table, Text } from '@radix-ui/themes';
+import { MoreHorizontal, Pencil } from 'lucide-react';
 import type { MerchantRule } from '../../services/api';
-import { formatInstantDate } from '../../utils/dateUtils';
-import { MERCHANT_RULE_METHOD_DESCRIPTIONS, MERCHANT_RULE_METHOD_LABELS } from './merchantFields';
+import { MEDIUM_DATE, formatInstantDate } from '../../utils/dateUtils';
+import { ActionsCell, TableRow } from '../TableCard';
+import { SMALL_TEXT } from '../templateStyles';
+import { MERCHANT_RULE_METHOD_DESCRIPTIONS } from './merchantFields';
+import { RULE_METHOD_WORDS } from './merchantRuleTest';
 
 interface MerchantRuleItemProps {
   rule: MerchantRule;
@@ -11,37 +14,48 @@ interface MerchantRuleItemProps {
   onDelete: (rule: MerchantRule) => void;
 }
 
-/** One of a merchant's matching rules: its method and text, when it was made, and its actions. */
-const MerchantRuleItem: React.FC<MerchantRuleItemProps> = ({ rule, onEdit, onDelete }) => (
-  <Box p="4" className="bg-[var(--gray-2)] border border-[var(--gray-6)] rounded-[var(--radius-3)]">
-    <Flex align="start" justify="between" gap="4">
-      <Flex direction="column" gap="2" flexGrow="1">
-        <Flex align="center" gap="3">
-          <Badge color="blue" variant="soft">
-            {MERCHANT_RULE_METHOD_LABELS[rule.method]}
-          </Badge>
-          <Text size="4" weight="medium" color="gray" highContrast>
-            "{rule.matching_text}"
+/** One of a merchant's matching rules, as a row: its method and text, when it was made, and its actions. */
+const MerchantRuleItem: React.FC<MerchantRuleItemProps> = ({ rule, onEdit, onDelete }) => {
+  const updated = rule.updated_at && rule.updated_at !== rule.created_at ? formatInstantDate(rule.updated_at, 'en-US', MEDIUM_DATE) : null;
+  return (
+    <TableRow align="center">
+      <Table.RowHeaderCell className="whitespace-nowrap" title={MERCHANT_RULE_METHOD_DESCRIPTIONS[rule.method]}>
+        {RULE_METHOD_WORDS[rule.method]}
+      </Table.RowHeaderCell>
+      <Table.Cell>
+        <Text weight="medium" className="break-words">
+          {rule.matching_text}
+        </Text>
+      </Table.Cell>
+      <Table.Cell>
+        <Text className="whitespace-nowrap">{formatInstantDate(rule.created_at, 'en-US', MEDIUM_DATE)}</Text>
+        {updated && (
+          <Text as="div" color="gray" className={SMALL_TEXT}>
+            Updated {updated}
           </Text>
-        </Flex>
-        <Text size="2" color="gray">
-          {MERCHANT_RULE_METHOD_DESCRIPTIONS[rule.method]}
-        </Text>
-        <Text size="1" color="gray">
-          Created {formatInstantDate(rule.created_at)}
-          {rule.updated_at !== rule.created_at && ` • Updated ${formatInstantDate(rule.updated_at)}`}
-        </Text>
-      </Flex>
-      <Flex gap="2">
-        <IconButton variant="ghost" color="gray" onClick={() => onEdit(rule)} aria-label="Edit rule">
-          <Edit3 size={16} />
+        )}
+      </Table.Cell>
+      <ActionsCell>
+        <IconButton variant="ghost" color="gray" onClick={() => onEdit(rule)} aria-label="Edit rule" title={`Edit rule: ${rule.matching_text}`}>
+          <Pencil size={15} />
         </IconButton>
-        <IconButton variant="ghost" color="red" onClick={() => onDelete(rule)} aria-label="Delete rule">
-          <Trash2 size={16} />
-        </IconButton>
-      </Flex>
-    </Flex>
-  </Box>
-);
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger>
+            <IconButton variant="ghost" color="gray" aria-label="More actions" title={`More for rule: ${rule.matching_text}`}>
+              <MoreHorizontal size={16} />
+            </IconButton>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Content align="end">
+            <DropdownMenu.Item onSelect={() => onEdit(rule)}>Edit rule</DropdownMenu.Item>
+            <DropdownMenu.Separator />
+            <DropdownMenu.Item color="red" onSelect={() => onDelete(rule)}>
+              Delete rule
+            </DropdownMenu.Item>
+          </DropdownMenu.Content>
+        </DropdownMenu.Root>
+      </ActionsCell>
+    </TableRow>
+  );
+};
 
 export default MerchantRuleItem;

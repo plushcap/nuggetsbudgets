@@ -1,9 +1,10 @@
 import React from 'react';
-import { Badge, Box, Button, Flex, Heading, IconButton, Text } from '@radix-ui/themes';
-import { AlertTriangle, ArrowLeft, Check, Edit3, Split } from 'lucide-react';
-import type { TransactionWithSplits } from '@nuggets/shared';
+import { Badge, Button } from '@radix-ui/themes';
+import { TRANSACTION_STATUS_LABELS, transactionReviewStatus, vocabularyLabel, type TransactionWithSplits } from '@nuggets/shared';
+import { eyebrowText } from '../Eyebrow';
+import { ledgerMoney } from '../LedgerMoneyFormat';
+import PageHeader from '../PageHeader';
 import { DateUtils } from '../../utils/dateUtils';
-import { transactionReviewStatus } from '@nuggets/shared';
 
 interface TransactionDetailHeaderProps {
   transaction: TransactionWithSplits;
@@ -12,9 +13,20 @@ interface TransactionDetailHeaderProps {
   onBack: () => void;
   onToggleApproval: () => void;
   onEdit: () => void;
+  onDelete: () => void;
+  /** Start splitting it; left out for a transaction that is split already or can't be (a side of a transfer). */
+  onSplit?: (() => void) | undefined;
 }
 
-/** The page's title (its one <h1>), with Back, the review toggle and Edit. */
+/** Who the money went to or came from: the merchant, else what the bank or the person wrote. */
+const payeeOf = (transaction: TransactionWithSplits): string =>
+  transaction.merchant_name || transaction.description || 'Transaction';
+
+/**
+ * The page's header: who and how much as the title (its one <h1>), the day, account and status
+ * under it, and the record's actions. Mark reviewed is here, not a field to save; while the
+ * fields are edited, Delete, Cancel and Save changes are with the form, and Split stays.
+ */
 export const TransactionDetailHeader: React.FC<TransactionDetailHeaderProps> = ({
   transaction,
   isEditing,
@@ -22,48 +34,49 @@ export const TransactionDetailHeader: React.FC<TransactionDetailHeaderProps> = (
   onBack,
   onToggleApproval,
   onEdit,
+  onDelete,
+  onSplit,
 }) => {
   const reviewed = transaction.review_status === transactionReviewStatus.enum.reviewed;
   return (
-    <Flex direction={{ initial: 'column', lg: 'row' }} align={{ lg: 'start' }} justify="between" gap="4">
-      <Flex align="center" gap="3">
-        {/* A flex box, not a block: a block's line box sat the button 2px above the title's middle. */}
-        <Flex flexShrink="0">
-          <IconButton variant="ghost" color="gray" onClick={onBack} aria-label="Go back">
-            <ArrowLeft size={20} />
-          </IconButton>
-        </Flex>
-        <Box flexGrow="1" minWidth="0">
-          <Heading as="h1" size="6">
-            <Flex align="center" gap="2" wrap="wrap">
-              Transaction Details
-              {transaction.is_split_parent && (
-                <Badge color="purple" size="2">
-                  <Split size={12} />
-                  Split
-                </Badge>
-              )}
-            </Flex>
-          </Heading>
-          <Text as="div" size="2" color="gray" mt="1" truncate>
-            {transaction.merchant_name || 'Unknown Merchant'} • {DateUtils.formatDateUS(transaction.transaction_date)}
-          </Text>
-        </Box>
-      </Flex>
-
-      {/* Full width on a phone, on the right on a desktop */}
-      <Flex direction={{ initial: 'column', sm: 'row' }} gap="3" flexShrink={{ lg: '0' }}>
-        <Button onClick={onToggleApproval} disabled={saving} loading={saving} size="3" color={reviewed ? 'green' : 'amber'}>
-          {reviewed ? <Check size={16} /> : <AlertTriangle size={16} />}
-          {reviewed ? 'Reviewed' : 'Not Reviewed'}
-        </Button>
-        {!isEditing && (
-          <Button variant="soft" color="gray" size="3" onClick={onEdit}>
-            <Edit3 size={16} />
-            Edit
-          </Button>
-        )}
-      </Flex>
-    </Flex>
+    <PageHeader
+      eyebrow="Ledger · Transaction"
+      title={`${payeeOf(transaction)} · ${ledgerMoney(transaction.amount)}`}
+      subtitle={eyebrowText(
+        DateUtils.formatForDisplay(transaction.transaction_date),
+        transaction.account_name,
+        vocabularyLabel(TRANSACTION_STATUS_LABELS, transaction.status),
+      )}
+      {...(transaction.is_split_parent ? { badge: <Badge color="gray">Split</Badge> } : {})}
+      onBack={onBack}
+      actions={
+        <>
+          {reviewed ? (
+            <Button size="3" variant="soft" color="gray" onClick={onToggleApproval} disabled={saving}>
+              Mark not reviewed
+            </Button>
+          ) : (
+            <Button size="3" variant="soft" color="gold" onClick={onToggleApproval} disabled={saving}>
+              Mark reviewed
+            </Button>
+          )}
+          {onSplit && (
+            <Button size="3" variant="soft" color="gray" onClick={onSplit} disabled={saving}>
+              Split
+            </Button>
+          )}
+          {!isEditing && (
+            <>
+              <Button size="3" variant="soft" color="gray" onClick={onDelete} disabled={saving}>
+                Delete
+              </Button>
+              <Button size="3" onClick={onEdit}>
+                Edit
+              </Button>
+            </>
+          )}
+        </>
+      }
+    />
   );
 };

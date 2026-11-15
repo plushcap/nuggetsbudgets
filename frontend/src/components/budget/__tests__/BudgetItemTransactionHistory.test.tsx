@@ -46,7 +46,7 @@ describe('BudgetItemTransactionHistory', () => {
 
   it('renders the transaction count and a merchant label', () => {
     render({ transactions: [tx({ id: 1, uuid: 'a', merchant_name: 'Cafe', amount: -5 })] });
-    expect(screen.getByText('Transactions (1)')).toBeInTheDocument();
+    expect(screen.getByText('1 transaction')).toBeInTheDocument();
     expect(screen.getByText('Cafe')).toBeInTheDocument();
   });
 
@@ -68,7 +68,7 @@ describe('BudgetItemTransactionHistory', () => {
       recordsPerPage: 1,
     });
 
-    expect(screen.getByText('Transactions (2)')).toBeInTheDocument();
+    expect(screen.getByText('2 transactions')).toBeInTheDocument();
     expect(screen.getByText('Page 1 of 2')).toBeInTheDocument();
     expect(screen.getByText('First')).toBeInTheDocument();
 

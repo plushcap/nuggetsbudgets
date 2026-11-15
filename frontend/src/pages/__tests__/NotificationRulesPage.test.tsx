@@ -50,8 +50,9 @@ describe('NotificationRulesPage', () => {
   it('lets an admin turn the digest on, add a transaction rule, and save exactly that', async () => {
     renderPage();
     const digest = await screen.findByRole('group', { name: 'The week in review' });
-    await userEvent.click(within(digest).getByRole('checkbox', { name: 'Send it for The week in review' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Transaction rule' }));
+    await userEvent.click(within(digest).getByRole('switch', { name: 'Send it for The week in review' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add rule' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Transaction rule' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save the rules' }));
 
     await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
@@ -103,7 +104,7 @@ describe('NotificationRulesPage', () => {
     }));
     renderPage();
     const overBudget = await screen.findByRole('group', { name: 'A budget item over budget' });
-    await userEvent.click(within(overBudget).getByRole('checkbox', { name: 'Send it for A budget item over budget' }));
+    await userEvent.click(within(overBudget).getByRole('switch', { name: 'Send it for A budget item over budget' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save the rules' }));
 
     expect(await within(overBudget).findByRole('alert')).toHaveTextContent('“over_budget” is true or false.');

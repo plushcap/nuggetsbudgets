@@ -1,9 +1,12 @@
 import React from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 import { type UseFormReturn, Controller } from 'react-hook-form';
-import { Flex, Text, TextField, Select, Checkbox, TextArea, Grid } from '@radix-ui/themes';
+import { Box, Flex, Grid, Link, Text, TextField, Select, TextArea } from '@radix-ui/themes';
 import CurrencyInput from '../CurrencyInput';
+import FormSection, { FormField, ToggleField, fieldHintId } from '../FormSection';
+import { SMALL_TEXT, scaled } from '../templateStyles';
 import FormSelectRoot from './FormSelectRoot';
-import FieldError, { fieldErrorProps } from './FieldError';
+import { fieldErrorProps } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
 import RadixIconPicker from '../RadixIconPicker';
 import type { Account, Institution } from '../../services/api';
@@ -21,12 +24,11 @@ import {
 /**
  * Account form shape + defaults, co-located with the shared fields component.
  *
- * Create and edit share one field set (the add form was brought up to match
- * edit, which had accreted subtype / custom_sort / require_zero_balance; edit
- * in turn gained the editable starting balance). The image file and the
- * SimpleFin import block are rendered by the pages themselves — the image UI
- * differs between create/edit, and the bank-connection block is genuinely
- * edit-only (it connects an existing account to a bank).
+ * Create and edit share one form shape. The add form shows the fields POST /accounts
+ * keeps (it has no subtype, sort order, month-end rule or default counterparty: those are
+ * the edit form's). The photo is a File the page holds (`imageSlot`), and the bank
+ * connection and the hide / close actions are sections of the edit page, each with its
+ * own save.
  */
 export interface AccountFormData {
   name: string;
@@ -88,6 +90,19 @@ export const createDefaultAccountForm = (): AccountFormData => ({
   import_auto_match_merchants: true,
 });
 
+/** The label of the Asset / Liability select (`accounts.type`). */
+const CATEGORY_LABEL = 'Category';
+
+/** The fields a refused save names in its toast, by their labels on the form. */
+export const ACCOUNT_FIELD_LABELS: Partial<Record<keyof AccountFormData, string>> = {
+  name: 'Name',
+  account_group: 'Group',
+  type: CATEGORY_LABEL,
+  account_type: 'Type',
+  icon: 'Icon',
+  initial_balance: 'Opening balance',
+};
+
 // The options come from the shared lists, so every stored group shows, not a blank
 // Select. `credit_cards` is a legacy alias of `credit cards` that still exists in data.
 const accountGroups = ACCOUNT_GROUPS.map((value) => ({ value, label: ACCOUNT_GROUP_LABELS[value] }));
@@ -136,38 +151,54 @@ export const withCurrentValue = (
     ? [...options, { value: current, label: ownLabel(labels, current) ?? `${current} (legacy value)` }]
     : options;
 
+/** The switches of "More": [field, label, what it does, the forms that show it]. */
 const settingFields = [
-  ['is_envelope_account', 'Designate as envelope account for budget comparison'],
-  ['close_account', 'Account is closed'],
-  ['exclude_account_balance', 'Exclude from net worth calculation'],
-  ['hide_transactions', 'Hide transactions from lists and reports'],
-  ['hide_account', 'Hide account from account lists'],
-  ['require_zero_balance', 'Require zero balance at month-end'],
+  ['is_envelope_account', 'Envelope account', 'Where your envelope savings sit: Close-Out compares its balance with them. One per ledger.', 'both'],
+  ['exclude_account_balance', 'Exclude from net worth', 'Its balance is left out of net worth.', 'both'],
+  ['hide_transactions', 'Hide its transactions', 'They are left out of lists and reports.', 'both'],
+  ['require_zero_balance', 'Zero balance at month-end', 'Close-Out asks for it to be brought to zero each month.', 'edit'],
+  // On the edit page these two are the "Hide or close" section's buttons.
+  ['hide_account', 'Hide the account', 'It is left out of account lists and net worth.', 'add'],
+  ['close_account', 'Already closed', 'A closed account keeps its history.', 'add'],
 ] as const;
 
 interface AccountFormFieldsProps {
   form: UseFormReturn<AccountFormData>;
   institutions: Institution[];
   loadingInstitutions?: boolean;
-  /** Asset accounts offered as the "default pay-from" for liability accounts. */
-  accounts?: Account[];
   /**
-   * Show the Initial Balance field (Add Account only). The opening balance is a
-   * 'starting balance' transaction, so Edit Account doesn't offer it.
+   * Which form it is. `add` asks for the opening balance (it becomes the account's
+   * 'starting balance' transaction); `edit` has the fields only the update keeps, and says
+   * where the opening balance is changed.
    */
-  showInitialBalance?: boolean;
+  mode: 'add' | 'edit';
+  /** The page's photo field (AccountImageField), shown beside the icon under "More". */
+  imageSlot?: React.ReactNode;
+  /** Asset accounts offered as the "default pay-from" for liability accounts (edit). */
+  accounts?: Account[];
+  /** The account's own page (edit), where Adjust balance is. */
+  accountPath?: string;
+  /** Whether "More" starts open: when the account already has something in it. Read once. */
+  moreOpen?: boolean;
 }
 
-/** Each section's divider above it. */
-const SECTION_CLASS = 'border-t border-[var(--gray-6)]';
-
 /**
- * Shared field block for the add/edit account forms. The parent renders the
- * image section above and (edit only) the SimpleFin import block below, plus
- * the page chrome and submit.
+ * The add and edit account forms' fields, as the groups of an entry form (`FormSection`s):
+ * the account, its starting point, and the rarely used rest folded under "More", spaced as a
+ * FormCard spaces its groups. The page supplies the card, the photo field and the buttons.
  */
-const AccountFormFields: React.FC<AccountFormFieldsProps> = ({ form, institutions, loadingInstitutions, accounts = [], showInitialBalance = true }) => {
+const AccountFormFields: React.FC<AccountFormFieldsProps> = ({
+  form,
+  institutions,
+  loadingInstitutions,
+  mode,
+  imageSlot,
+  accounts = [],
+  accountPath,
+  moreOpen = false,
+}) => {
   const { register, control, watch, setValue, formState: { errors } } = form;
+  const editing = mode === 'edit';
   const selectedType = watch('type');
   const isEnvelopeAccount = watch('is_envelope_account');
   const getAvailableAccountTypes = () => (selectedType === assetType.enum.Asset ? assetTypes : liabilityTypes);
@@ -176,38 +207,27 @@ const AccountFormFields: React.FC<AccountFormFieldsProps> = ({ form, institution
   const payFromOptions = accounts.filter((a) => a.type === assetType.enum.Asset && !a.hide_account && !a.close_account);
   // The default counterparty applies to liabilities (pay-from) and to the envelope
   // account (the other side of a Close-Out reconciliation transfer, either direction).
-  const showCounterpartyAccount = selectedType === assetType.enum.Liability || isEnvelopeAccount;
-  const counterpartyLabel = selectedType === assetType.enum.Liability ? 'Default Pay-From Account' : 'Default Transfer Account';
-  const counterpartySectionTitle = selectedType === assetType.enum.Liability ? 'Payment' : 'Transfers';
+  const showCounterpartyAccount = editing && (selectedType === assetType.enum.Liability || isEnvelopeAccount);
+  const counterpartyLabel = selectedType === assetType.enum.Liability ? 'Default pay-from account' : 'Default transfer account';
   const counterpartyHelp = selectedType === assetType.enum.Liability
     ? 'Pre-filled as the source when paying this account from Close-Out.'
-    : 'Pre-filled as the other side when transferring to/from this envelope account on Close-Out.';
+    : 'Pre-filled as the other side when transferring to or from this envelope account on Close-Out.';
 
   return (
-    <>
-      {/* Basic Account Information */}
-      <Flex direction="column" gap="3" pt="2" className={SECTION_CLASS}>
-        <Text as="p" size="2" weight="medium">Basic Account Information</Text>
-        <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-          <Flex direction="column" gap="1">
-            <Text as="label" size="2" weight="medium" htmlFor="name">
-              Account Name *
-            </Text>
+    <Flex direction="column" gap={scaled(22)} minWidth="0">
+        <FormSection title="The account">
+          <FormField label="Name" htmlFor="name" required error={errors.name?.message as string | undefined}>
             <TextField.Root
               id="name"
+              size="3"
+              autoComplete="off"
+              placeholder="e.g. Everyday checking"
               {...fieldErrorProps('name', errors.name)}
               {...register('name')}
-              placeholder="e.g., Primary Checking"
-              size="3"
-              variant="surface"
             />
-            <FieldError fieldId="name" message={errors.name?.message as string | undefined} />
-          </Flex>
+          </FormField>
 
-          <Flex direction="column" gap="1">
-            <Text as="label" size="2" weight="medium" htmlFor="institution_id">
-              Financial Institution
-            </Text>
+          <FormField label="Institution" htmlFor="institution_id">
             <Controller
               control={control}
               name="institution_id"
@@ -218,9 +238,9 @@ const AccountFormFields: React.FC<AccountFormFieldsProps> = ({ form, institution
                   disabled={loadingInstitutions}
                   size="3"
                 >
-                  <Select.Trigger id="institution_id" placeholder="Select Institution..." />
+                  <Select.Trigger id="institution_id" placeholder="None" />
                   <Select.Content>
-                    <Select.Item value="none">Select Institution...</Select.Item>
+                    <Select.Item value="none">None</Select.Item>
                     {institutions.map(institution => (
                       <Select.Item key={institution.id} value={institution.id.toString()}>
                         {institution.name}
@@ -230,121 +250,193 @@ const AccountFormFields: React.FC<AccountFormFieldsProps> = ({ form, institution
                 </FormSelectRoot>
               )}
             />
-          </Flex>
-        </Grid>
-      </Flex>
+          </FormField>
 
-      {/* Account Classification */}
-      <Flex direction="column" gap="3" pt="2" className={SECTION_CLASS}>
-        <Text as="p" size="2" weight="medium">Account Classification</Text>
-        <Grid columns={{ initial: '1', sm: '3' }} gap="4">
-          <Flex direction="column" gap="1">
-            <Text as="label" size="2" weight="medium" htmlFor="account_group">
-              Account Group *
-            </Text>
-            <Controller
-              control={control}
-              name="account_group"
-              render={({ field }) => (
-                <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
-                  <Select.Trigger id="account_group" {...fieldErrorProps('account_group', errors.account_group)} />
-                  <Select.Content>
-                    {withCurrentValue(accountGroups, field.value).map(group => (
-                      <Select.Item key={group.value} value={group.value}>{group.label}</Select.Item>
-                    ))}
-                  </Select.Content>
-                </FormSelectRoot>
-              )}
-            />
-            <FieldError fieldId="account_group" message={errors.account_group?.message as string | undefined} />
-          </Flex>
+          {/* What kind of account it is, three to a row: the types offered follow the category. */}
+          <Box gridColumn="1 / -1" minWidth="0">
+            <Grid columns={{ initial: '1', sm: '3' }} gapX="4" gapY="3">
+              <FormField label={CATEGORY_LABEL} htmlFor="type" required error={errors.type?.message as string | undefined}>
+                <Controller
+                  control={control}
+                  name="type"
+                  render={({ field }) => (
+                    <FormSelectRoot
+                      value={field.value}
+                      onValueChange={(value) => {
+                        field.onChange(value);
+                        // Reset account_type to the first option of the new category.
+                        const [first] = value === 'Asset' ? assetTypes : liabilityTypes;
+                        if (first) setValue('account_type', first.value);
+                      }}
+                      size="3"
+                    >
+                      <Select.Trigger id="type" {...fieldErrorProps('type', errors.type)} />
+                      <Select.Content>
+                        {withCurrentValue(accountCategories, field.value).map(category => (
+                          <Select.Item key={category.value} value={category.value}>{category.label}</Select.Item>
+                        ))}
+                      </Select.Content>
+                    </FormSelectRoot>
+                  )}
+                />
+              </FormField>
 
-          <Flex direction="column" gap="1">
-            <Text as="label" size="2" weight="medium" htmlFor="type">
-              Account Category *
-            </Text>
-            <Controller
-              control={control}
-              name="type"
-              render={({ field }) => (
-                <FormSelectRoot
-                  value={field.value}
-                  onValueChange={(value) => {
-                    field.onChange(value);
-                    // Reset account_type to the first option of the new category.
-                    const [first] = value === 'Asset' ? assetTypes : liabilityTypes;
-                    if (first) setValue('account_type', first.value);
-                  }}
-                  size="3"
-                >
-                  <Select.Trigger id="type" {...fieldErrorProps('type', errors.type)} />
-                  <Select.Content>
-                    {withCurrentValue(accountCategories, field.value).map(category => (
-                      <Select.Item key={category.value} value={category.value}>{category.label}</Select.Item>
-                    ))}
-                  </Select.Content>
-                </FormSelectRoot>
-              )}
-            />
-            <FieldError fieldId="type" message={errors.type?.message as string | undefined} />
-          </Flex>
+              <FormField label="Type" htmlFor="account_type" required error={errors.account_type?.message as string | undefined}>
+                <Controller
+                  control={control}
+                  name="account_type"
+                  render={({ field }) => (
+                    <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
+                      <Select.Trigger id="account_type" {...fieldErrorProps('account_type', errors.account_type)} />
+                      <Select.Content>
+                        {withCurrentValue(getAvailableAccountTypes(), field.value, ACCOUNT_TYPE_LABELS).map(type => (
+                          <Select.Item key={type.value} value={type.value}>{type.label}</Select.Item>
+                        ))}
+                      </Select.Content>
+                    </FormSelectRoot>
+                  )}
+                />
+              </FormField>
 
-          <Flex direction="column" gap="1">
-            <Text as="label" size="2" weight="medium" htmlFor="account_type">
-              Account Type *
-            </Text>
-            <Controller
-              control={control}
-              name="account_type"
-              render={({ field }) => (
-                <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
-                  <Select.Trigger id="account_type" {...fieldErrorProps('account_type', errors.account_type)} />
-                  <Select.Content>
-                    {withCurrentValue(getAvailableAccountTypes(), field.value, ACCOUNT_TYPE_LABELS).map(type => (
-                      <Select.Item key={type.value} value={type.value}>{type.label}</Select.Item>
-                    ))}
-                  </Select.Content>
-                </FormSelectRoot>
-              )}
-            />
-            <FieldError fieldId="account_type" message={errors.account_type?.message as string | undefined} />
-          </Flex>
+              <FormField label="Group" htmlFor="account_group" required error={errors.account_group?.message as string | undefined}>
+                <Controller
+                  control={control}
+                  name="account_group"
+                  render={({ field }) => (
+                    <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
+                      <Select.Trigger id="account_group" {...fieldErrorProps('account_group', errors.account_group)} />
+                      <Select.Content>
+                        {withCurrentValue(accountGroups, field.value).map(group => (
+                          <Select.Item key={group.value} value={group.value}>{group.label}</Select.Item>
+                        ))}
+                      </Select.Content>
+                    </FormSelectRoot>
+                  )}
+                />
+              </FormField>
+            </Grid>
+          </Box>
 
-          <Flex direction="column" gap="1">
-            <Text as="label" size="2" weight="medium" htmlFor="subtype">
-              Account Subtype
-            </Text>
-            <Controller
-              control={control}
-              name="subtype"
-              render={({ field }) => (
-                <FormSelectRoot
-                  value={field.value || 'none'}
-                  onValueChange={(value) => field.onChange(value === 'none' ? '' : value)}
-                  size="3"
-                >
-                  <Select.Trigger id="subtype" />
-                  <Select.Content>
-                    {withCurrentValue(subtypeOptions, field.value || 'none').map(sub => (
-                      <Select.Item key={sub.value} value={sub.value}>{sub.label}</Select.Item>
-                    ))}
-                  </Select.Content>
-                </FormSelectRoot>
-              )}
-            />
-          </Flex>
-        </Grid>
-      </Flex>
+          {editing && (
+            <>
+              <FormField label="Subtype" htmlFor="subtype">
+                <Controller
+                  control={control}
+                  name="subtype"
+                  render={({ field }) => (
+                    <FormSelectRoot
+                      value={field.value || 'none'}
+                      onValueChange={(value) => field.onChange(value === 'none' ? '' : value)}
+                      size="3"
+                    >
+                      <Select.Trigger id="subtype" />
+                      <Select.Content>
+                        {withCurrentValue(subtypeOptions, field.value || 'none').map(sub => (
+                          <Select.Item key={sub.value} value={sub.value}>{sub.label}</Select.Item>
+                        ))}
+                      </Select.Content>
+                    </FormSelectRoot>
+                  )}
+                />
+              </FormField>
 
-      {/* Default counterparty — liability pay-from, or the envelope account's transfer partner */}
-      {showCounterpartyAccount && (
-        <Flex direction="column" gap="3" pt="2" className={SECTION_CLASS}>
-          <Text as="p" size="2" weight="medium">{counterpartySectionTitle}</Text>
-          <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-            <Flex direction="column" gap="1">
-              <Text as="label" size="2" weight="medium" htmlFor="default_pay_from_account_id">
-                {counterpartyLabel}
+              <FormField label="Sort order" htmlFor="custom_sort" hint="Where it comes in account lists and pickers: lowest first.">
+                <Controller
+                  control={control}
+                  name="custom_sort"
+                  render={({ field }) => (
+                    <TextField.Root
+                      id="custom_sort"
+                      type="number"
+                      inputMode="numeric"
+                      value={field.value !== null && field.value !== undefined ? field.value.toString() : ''}
+                      onChange={(e) => field.onChange(e.target.value ? parseInt(e.target.value) : null)}
+                      size="3"
+                      {...fieldErrorProps('custom_sort', undefined, fieldHintId('custom_sort'))}
+                    />
+                  )}
+                />
+              </FormField>
+            </>
+          )}
+        </FormSection>
+
+        <FormSection title="Starting point">
+          {editing ? (
+            <Box gridColumn="1 / -1">
+              <Text as="p" color="gray" className={SMALL_TEXT}>
+                The opening balance is the account’s starting balance transaction. To change it, edit that
+                transaction, or use Adjust balance on{' '}
+                {accountPath ? (
+                  <Link asChild underline="always">
+                    <RouterLink to={accountPath}>the account’s page</RouterLink>
+                  </Link>
+                ) : (
+                  'the account’s page'
+                )}
+                .
               </Text>
+            </Box>
+          ) : (
+            <FormField
+              label="Opening balance"
+              htmlFor="initial_balance"
+              error={errors.initial_balance?.message}
+              hint="Recorded as the account’s starting balance transaction, dated today."
+            >
+              <Controller
+                control={control}
+                name="initial_balance"
+                render={({ field }) => (
+                  <CurrencyInput
+                    id="initial_balance"
+                    name="initial_balance"
+                    {...optionalAmountInput(field)}
+                    {...fieldErrorProps('initial_balance', errors.initial_balance, fieldHintId('initial_balance'))}
+                    size="3"
+                    allowNegative
+                  />
+                )}
+              />
+            </FormField>
+          )}
+        </FormSection>
+
+        <FormSection title="More (optional)" collapsible defaultOpen={moreOpen} forceOpen={!!errors.icon}>
+          <FormField label="Account number" htmlFor="account_number" hint="The last four digits are enough.">
+            <TextField.Root
+              id="account_number"
+              size="3"
+              autoComplete="off"
+              {...register('account_number')}
+              {...fieldErrorProps('account_number', undefined, fieldHintId('account_number'))}
+            />
+          </FormField>
+
+          <FormField label="Routing number" htmlFor="routing_number">
+            <TextField.Root id="routing_number" size="3" autoComplete="off" {...register('routing_number')} />
+          </FormField>
+
+          {/* The shared Lucide-based picker used across the app; its value space
+              is the canonical PascalCase icon names stored in accounts.icon. */}
+          <FormField label="Icon" htmlFor="account-icon" labelId="account-icon-label" error={errors.icon?.message as string | undefined}>
+            <Controller
+              control={control}
+              name="icon"
+              render={({ field }) => (
+                <RadixIconPicker
+                  value={field.value || 'CreditCard'}
+                  onChange={field.onChange}
+                  aria-labelledby="account-icon-label"
+                />
+              )}
+            />
+          </FormField>
+
+          {imageSlot}
+
+          {showCounterpartyAccount && (
+            <FormField label={counterpartyLabel} htmlFor="default_pay_from_account_id" hint={counterpartyHelp}>
               <Controller
                 control={control}
                 name="default_pay_from_account_id"
@@ -354,7 +446,11 @@ const AccountFormFields: React.FC<AccountFormFieldsProps> = ({ form, institution
                     onValueChange={(value) => field.onChange(value === 'none' ? null : parseInt(value))}
                     size="3"
                   >
-                    <Select.Trigger id="default_pay_from_account_id" placeholder="Select account..." />
+                    <Select.Trigger
+                      id="default_pay_from_account_id"
+                      placeholder="None"
+                      {...fieldErrorProps('default_pay_from_account_id', undefined, fieldHintId('default_pay_from_account_id'))}
+                    />
                     <Select.Content>
                       <Select.Item value="none">None</Select.Item>
                       {payFromOptions.map((a) => (
@@ -364,178 +460,43 @@ const AccountFormFields: React.FC<AccountFormFieldsProps> = ({ form, institution
                   </FormSelectRoot>
                 )}
               />
-              <Text size="1" color="gray">
-                {counterpartyHelp}
-              </Text>
-            </Flex>
-          </Grid>
-        </Flex>
-      )}
-
-      {/* Account Numbers */}
-      <Flex direction="column" gap="3" pt="2" className={SECTION_CLASS}>
-        <Text as="p" size="2" weight="medium">Account Numbers</Text>
-        <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-          <Flex direction="column" gap="1">
-            <Text as="label" size="2" weight="medium" htmlFor="account_number">
-              Account Number
-            </Text>
-            <TextField.Root
-              id="account_number"
-              {...register('account_number')}
-              placeholder="Last 4 digits: ****1234"
-              size="3"
-              variant="surface"
-            />
-          </Flex>
-
-          <Flex direction="column" gap="1">
-            <Text as="label" size="2" weight="medium" htmlFor="routing_number">
-              Routing Number
-            </Text>
-            <TextField.Root
-              id="routing_number"
-              {...register('routing_number')}
-              placeholder="9-digit routing number"
-              size="3"
-              variant="surface"
-            />
-          </Flex>
-        </Grid>
-      </Flex>
-
-      {/* Account Details */}
-      <Flex direction="column" gap="3" pt="2" className={SECTION_CLASS}>
-        <Text as="p" size="2" weight="medium">Account Details</Text>
-        <Grid columns={{ initial: '1', sm: '3' }} gap="4">
-          {showInitialBalance ? (
-            <Flex direction="column" gap="1">
-              <Text as="label" size="2" weight="medium" htmlFor="initial_balance">
-                Initial Balance
-              </Text>
-              <Controller
-                control={control}
-                name="initial_balance"
-                render={({ field }) => (
-                  <CurrencyInput
-                    id="initial_balance"
-                    name="initial_balance"
-                    {...optionalAmountInput(field)}
-                    {...fieldErrorProps('initial_balance', errors.initial_balance)}
-                    size="3"
-                    allowNegative
-                  />
-                )}
-              />
-              <FieldError fieldId="initial_balance" message={errors.initial_balance?.message} />
-              <Text size="1" color="gray">Recorded as a Starting Balance transaction.</Text>
-            </Flex>
-          ) : (
-            <Flex direction="column" gap="1">
-              <Text as="p" size="2" weight="medium">Opening Balance</Text>
-              <Text size="1" color="gray">
-                Change it by editing the account&apos;s Starting Balance transaction, or with Adjust Balance on the account page.
-              </Text>
-            </Flex>
+            </FormField>
           )}
 
-          <Flex direction="column" gap="1">
-            {/* The shared Lucide-based picker used across the app; its value space
-                is the canonical PascalCase icon names stored in accounts.icon. */}
-            <Controller
-              control={control}
-              name="icon"
-              render={({ field }) => (
-                <RadixIconPicker
-                  value={field.value || 'CreditCard'}
-                  onChange={field.onChange}
-                  label="Account Icon"
-                />
-              )}
+          <FormField label="Notes" htmlFor="notes" span="full">
+            <TextArea id="notes" size="3" rows={3} {...register('notes')} />
+          </FormField>
+
+          <FormField
+            label="AI instructions"
+            htmlFor="instructions"
+            span="full"
+            hint="Read by your Nuggets agent when it files or questions transactions here."
+          >
+            <TextArea
+              id="instructions"
+              size="3"
+              rows={3}
+              placeholder="Tell the agent how to treat this (optional)"
+              {...register('instructions')}
+              {...fieldErrorProps('instructions', undefined, fieldHintId('instructions'))}
             />
-          </Flex>
+          </FormField>
 
-          <Flex direction="column" gap="1">
-            <Text as="label" size="2" weight="medium" htmlFor="custom_sort">
-              Custom Sort Order
-            </Text>
-            <Controller
-              control={control}
-              name="custom_sort"
-              render={({ field }) => (
-                <TextField.Root
-                  id="custom_sort"
-                  type="number"
-                  value={field.value !== null && field.value !== undefined ? field.value.toString() : ''}
-                  onChange={(e) => field.onChange(e.target.value ? parseInt(e.target.value) : null)}
-                  placeholder="Optional sort order"
-                  size="3"
-                />
-              )}
-            />
-          </Flex>
-        </Grid>
-      </Flex>
-
-      {/* Notes */}
-      <Flex direction="column" gap="1">
-        <Text as="label" size="2" weight="medium" htmlFor="notes">
-          Notes
-        </Text>
-        <TextArea
-          id="notes"
-          {...register('notes')}
-          placeholder="Optional notes about this account..."
-          size="3"
-          variant="surface"
-          rows={3}
-        />
-      </Flex>
-
-      {/* AI instructions */}
-      <Flex direction="column" gap="1">
-        <Text as="label" size="2" weight="medium" htmlFor="instructions">
-          ✨ AI instructions
-        </Text>
-        <TextArea
-          id="instructions"
-          {...register('instructions')}
-          placeholder="Context your AI agent (via MCP) reads when it works with this account..."
-          size="3"
-          variant="surface"
-          rows={3}
-        />
-        <Text size="1" color="gray">
-          Free-form context for AI agents. Distinct from the user-facing notes above.
-        </Text>
-      </Flex>
-
-      {/* Account Settings */}
-      <Flex direction="column" gap="3" pt="2" className={SECTION_CLASS}>
-        <Text as="p" size="2" weight="medium">Account Settings</Text>
-        <Grid columns={{ initial: '1', sm: '2' }} gap="3">
-          {settingFields.map(([fieldName, label]) => (
-            <Flex key={fieldName} align="center" gap="3" asChild>
-              <Text as="label" size="2" style={{ cursor: 'pointer' }}>
-                <Controller
-                  control={control}
-                  name={fieldName}
-                  render={({ field }) => (
-                    <Checkbox
-                      id={fieldName}
-                      checked={!!field.value}
-                      onCheckedChange={(checked) => field.onChange(checked === true)}
-                      size="2"
-                    />
-                  )}
-                />
-                {label}
-              </Text>
-            </Flex>
-          ))}
-        </Grid>
-      </Flex>
-    </>
+          {settingFields
+            .filter(([, , , shownOn]) => shownOn === 'both' || shownOn === mode)
+            .map(([fieldName, label, hint]) => (
+              <Controller
+                key={fieldName}
+                control={control}
+                name={fieldName}
+                render={({ field }) => (
+                  <ToggleField id={fieldName} label={label} hint={hint} checked={!!field.value} onCheckedChange={field.onChange} />
+                )}
+              />
+            ))}
+        </FormSection>
+    </Flex>
   );
 };
 

@@ -1,81 +1,205 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import {
-  Target, ArrowLeft, TrendingUp, Wallet, Edit, DollarSign, Calendar
-} from 'lucide-react';
+import React, { useEffect, useMemo } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import toast from 'react-hot-toast';
+import { Box, Button, Flex, Grid, Text } from '@radix-ui/themes';
+import { ACCOUNT_TYPE_LABELS, BUDGET_ITEM_STATUS_LABELS, budgetItemStatus, vocabularyLabel } from '@nuggets/shared';
 import { type Goal } from '../services/api';
 import { useGoalQuery, useGoalBalanceHistoryQuery, useGoalAccountBalanceHistoryQuery } from '../hooks/queries';
-import toast from 'react-hot-toast';
-import { Box, Card, Flex, Grid, Heading, Text, Button, IconButton, Badge } from '@radix-ui/themes';
-import ChartFigure from '../components/ChartFigure';
 import { useChartTheme } from '../hooks/useChartTheme';
-import { ResponsiveLine } from '@nivo/line';
-import { ResponsivePie } from '@nivo/pie';
-import NuggetSpinner from '../components/NuggetSpinner';
-import { formatCalendarDate } from '../utils/dateUtils';
-import PageContainer from '../components/PageContainer';
-import { formatMoney, budgetItemStatus } from '@nuggets/shared';
+import { calendarDatePart, calendarDaysBetween, formatCalendarDate, todayLocal } from '../utils/dateUtils';
 import { centsOf, centsToAmount, toCents } from '../utils/currency';
-import { moneyAxis, type MoneyAxis } from '../utils/moneyAxis';
+import { EMPTY_LIST } from '../utils/emptyList';
+import PageContainer, { PageStack } from '../components/PageContainer';
+import PageHeader from '../components/PageHeader';
+import PageLoader from '../components/PageLoader';
+import StatBand, { Stat } from '../components/StatBand';
+import FilterBar, { FilterChoice } from '../components/FilterBar';
+import ChartFigure from '../components/ChartFigure';
+import SectionCard from '../components/SectionCard';
+import EmptyState from '../components/EmptyState';
+import AllocationBar, { allocationShares } from '../components/AllocationBar';
+import KeyValueList from '../components/KeyValueList';
+import StatusDot from '../components/StatusDot';
+import { RowLink } from '../components/TableCard';
+import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
+import { BAR_FILL, BAR_SERIES, SWATCH_EDGE, type BarTone, type StatusTone, type TextTone } from '../components/displayTones';
+import { SMALL_TEXT, cx, scaled } from '../components/templateStyles';
+import TrendChart, { LineKey, type TrendSeries } from '../components/reports/TrendChart';
 
-interface BalanceDataPoint {
-  x: string;
-  y: number;
+type HistoryPeriod = 'day' | 'week' | 'month';
+
+interface Range {
+  value: string;
+  label: string;
+  /** What the balance history is asked for: `limit` steps of `period` back from today. */
+  period: HistoryPeriod;
+  limit: number;
+  /** How a step's day reads along the chart. */
+  dateFormat: Intl.DateTimeFormatOptions;
 }
 
-type TimePeriod = 'month' | '3months' | '6months' | 'year' | 'all';
+const DAY: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' };
+const MONTH: Intl.DateTimeFormatOptions = { month: 'short', year: '2-digit' };
 
-const PERIOD_OPTIONS: { value: TimePeriod; label: string }[] = [
-  { value: 'month', label: 'Past Month' },
-  { value: '3months', label: '3 Months' },
-  { value: '6months', label: '6 Months' },
-  { value: 'year', label: 'Past Year' },
-  { value: 'all', label: 'All Time' }
-];
+const RANGES = [
+  { value: '1m', label: '1 month', period: 'day', limit: 30, dateFormat: DAY },
+  { value: '3m', label: '3 months', period: 'week', limit: 13, dateFormat: DAY },
+  { value: '6m', label: '6 months', period: 'month', limit: 6, dateFormat: MONTH },
+  { value: '1y', label: '1 year', period: 'month', limit: 12, dateFormat: MONTH },
+  { value: '3y', label: '3 years', period: 'month', limit: 36, dateFormat: { month: 'short', year: 'numeric' } },
+] as const satisfies readonly Range[];
 
-const getApiParamsForPeriod = (period: TimePeriod): { period: 'day' | 'week' | 'month' | 'year'; limit: number } => {
-  switch (period) {
-    case 'month': return { period: 'day', limit: 30 };
-    case '3months': return { period: 'week', limit: 13 };
-    case '6months': return { period: 'month', limit: 6 };
-    case 'year': return { period: 'month', limit: 12 };
-    case 'all': return { period: 'month', limit: 36 };
-    default: return { period: 'month', limit: 12 };
-  }
+type RangeValue = (typeof RANGES)[number]['value'];
+
+/** The range the page opens on, and the one its plain address means. */
+const DEFAULT_RANGE: RangeValue = '1y';
+/** The query parameter that names the range (`/goals/:uuid/view?range=3y`). */
+const RANGE_PARAM = 'range';
+
+// A line needs two points: with none nivo renders <path d="null">, with one a zero-length line.
+const MIN_CHART_POINTS = 2;
+
+/** Two cards to a row where each has 360px, one under the other below that. */
+const TWO_UP = `repeat(auto-fit, minmax(min(100%, ${scaled(360)}), 1fr))`;
+
+// The goal's target date is a calendar day, not an instant.
+const formatDay = (day: string): string => formatCalendarDate(day, 'en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+
+/**
+ * Whole monthly steps from `from` that land on or before `to` (both 'YYYY-MM-DD'), as the
+ * server projects a goal: a step lands on the same day of a later month, or that month's last
+ * day when it is shorter.
+ */
+const wholeMonthsUntil = (from: string, to: string): number => {
+  const [fromYear = NaN, fromMonth = NaN, fromDay = NaN] = from.split('-').map(Number);
+  const [toYear = NaN, toMonth = NaN, toDay = NaN] = to.split('-').map(Number);
+  const months = (toYear - fromYear) * 12 + (toMonth - fromMonth);
+  // The days in the target's month (day 0 of the month after it).
+  const lastDay = new Date(toYear, toMonth, 0).getDate();
+  const landsLate = Math.min(fromDay, lastDay) > toDay;
+  const whole = landsLate ? months - 1 : months;
+  return Number.isFinite(whole) ? Math.max(0, whole) : 0;
 };
 
-const getDateFormat = (period: TimePeriod): Intl.DateTimeFormatOptions => {
-  switch (period) {
-    case 'month':
-    case '3months':
-      return { month: 'short', day: 'numeric' };
-    case '6months':
-    case 'year':
-      return { month: 'short', year: '2-digit' };
-    case 'all':
-      return { month: 'short', year: 'numeric' };
-    default:
-      return { month: 'short', year: 'numeric' };
+interface Verdict {
+  value: React.ReactNode;
+  note: React.ReactNode;
+  tone: TextTone;
+}
+
+/**
+ * Whether the goal is on pace, from what the server projects for it (GET /goals/:uuid's
+ * `projection`): the day the planned monthly contribution reaches the target, or, without
+ * one, the day its recent growth does, against the target date. Behind the plan, it says by how
+ * much the plan falls short on the target date.
+ */
+const goalVerdict = (goal: Goal, today: string): Verdict => {
+  const target = goal.target_amount;
+  const remaining = goal.remaining_amount ?? null;
+  if (target == null) return { value: 'No target', note: 'Set a target amount and date to track its pace.', tone: 'ink' };
+  if (remaining !== null && toCents(remaining) <= 0) return { value: 'Funded', note: 'The target is reached.', tone: 'green' };
+  if (goal.status !== budgetItemStatus.enum.active) {
+    return { value: BUDGET_ITEM_STATUS_LABELS[goal.status], note: 'Its pace is not tracked while it is not active.', tone: 'amber' };
   }
+  const targetDay = calendarDatePart(goal.target_date);
+  if (!targetDay) return { value: 'No target date', note: 'Add a date to see whether it is on pace.', tone: 'ink' };
+  if (calendarDaysBetween(today, targetDay) < 0) return { value: 'Overdue', note: `The target date was ${formatDay(targetDay)}.`, tone: 'red' };
+
+  const planned = calendarDatePart(goal.projection?.plannedContributionDate);
+  const projected = planned ?? calendarDatePart(goal.projection?.pastPerformanceDate);
+  if (!projected) return { value: 'No pace yet', note: 'No monthly contribution is planned.', tone: 'amber' };
+  const basis = planned ? 'at the planned monthly amount' : 'at its recent pace';
+  if (projected <= targetDay) return { value: 'On pace', note: `Reached by ${formatDay(projected)} ${basis}.`, tone: 'green' };
+
+  // What the plan still adds by the target date, against what is left to save.
+  const monthly = goal.estimated_monthly_contribution ?? 0;
+  const shortCents = planned && remaining !== null ? toCents(remaining) - toCents(monthly) * wholeMonthsUntil(today, targetDay) : 0;
+  return {
+    value: shortCents > 0 ? `Short by ${ledgerMoney(centsToAmount(shortCents), { wholeUnits: true })}` : 'Behind',
+    note: `Reached ${formatDay(projected)} ${basis}. ${planned ? 'Raise it' : 'Save more each month'} or move the date.`,
+    tone: 'red',
+  };
 };
+
+/** What a goal made as a budget item shows for the target, date and remainder it doesn't have. */
+const NONE = 'None';
+
+const STATUS_TONE: Record<Goal['status'], StatusTone> = {
+  active: 'gold',
+  completed: 'green',
+  paused: 'amber',
+  archived: 'gray',
+};
+
+/** One line of a breakdown's list: its swatch, what it is (a link to it), its amount and its share. */
+interface SourceRow {
+  key: string;
+  label: React.ReactNode;
+  tone?: BarTone;
+  /** null: the balance couldn't be computed. */
+  amount: number | null;
+  share?: number;
+}
+
+const SourceList: React.FC<{ rows: readonly SourceRow[] }> = ({ rows }) => (
+  <Flex asChild direction="column" gap="2" m="0" p="0">
+    <ul className="list-none">
+      {rows.map((row) => (
+        <Flex asChild key={row.key} justify="between" align="center" gap="3">
+          <li>
+            <Flex as="span" align="center" gap="2" minWidth="0">
+              <Box
+                as="span"
+                display="inline-block"
+                flexShrink="0"
+                width="10px"
+                height="10px"
+                aria-hidden="true"
+                className={row.tone ? cx(BAR_FILL[row.tone], row.tone === 'muted' && SWATCH_EDGE) : undefined}
+              />
+              <Text as="span" size="2">
+                {row.label}
+              </Text>
+            </Flex>
+            <Text as="span" size="2" className="whitespace-nowrap">
+              {row.amount === null ? (
+                <Text color="gray">Unavailable</Text>
+              ) : (
+                <>
+                  <Text weight="bold">
+                    <Money amount={row.amount} tone="negative" />
+                  </Text>
+                  {row.share !== undefined && <Text color="gray"> · {(row.share * 100).toFixed(1)}%</Text>}
+                </>
+              )}
+            </Text>
+          </li>
+        </Flex>
+      ))}
+    </ul>
+  </Flex>
+);
 
 const GoalAnalysisPage: React.FC = () => {
   const navigate = useNavigate();
   const { uuid } = useParams<{ uuid: string }>();
-  const [selectedPeriod, setSelectedPeriod] = useState<TimePeriod>('year');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const range = RANGES.find((option) => option.value === searchParams.get(RANGE_PARAM)) ?? RANGES.find((option) => option.value === DEFAULT_RANGE) ?? RANGES[0];
+  const setRange = (value: RangeValue) => {
+    const next = new URLSearchParams(searchParams);
+    if (value === DEFAULT_RANGE) next.delete(RANGE_PARAM);
+    else next.set(RANGE_PARAM, value);
+    setSearchParams(next, { replace: true });
+  };
 
   // Chart colours, from the theme.
   const chart = useChartTheme();
-  const COLORS = chart.series;
 
   const { data: goalData, isLoading, isError } = useGoalQuery(uuid);
   const goal: Goal | null = goalData?.goal ?? null;
-  const loading = isLoading;
 
-  const { period, limit } = getApiParamsForPeriod(selectedPeriod);
-  const balanceHistoryQuery = useGoalBalanceHistoryQuery(uuid ?? '', period, limit);
-  const accountHistoryQuery = useGoalAccountBalanceHistoryQuery(uuid ?? '', period, limit);
-  const chartsLoading = balanceHistoryQuery.isFetching || accountHistoryQuery.isFetching;
+  const balanceHistoryQuery = useGoalBalanceHistoryQuery(uuid ?? '', range.period, range.limit);
+  const accountHistoryQuery = useGoalAccountBalanceHistoryQuery(uuid ?? '', range.period, range.limit);
 
   // Redirect if the goal can't be loaded.
   useEffect(() => {
@@ -85,504 +209,329 @@ const GoalAnalysisPage: React.FC = () => {
     }
   }, [isError, navigate]);
 
-  // Aggregate balance history (falls back to a single current-balance point).
-  const balanceHistory: BalanceDataPoint[] = useMemo(() => {
-    const dateFormat = getDateFormat(selectedPeriod);
-    const history = balanceHistoryQuery.data?.history;
-    if (history && history.length > 0) {
-      return history.map((point) => ({
-        x: formatCalendarDate(point.date, 'en-US', dateFormat),
-        y: parseFloat(point.balance.toString()),
-      }));
-    }
-    return [{
-      x: new Date().toLocaleDateString('en-US', dateFormat),
-      y: parseFloat((goal?.total_from_accounts || 0).toString()),
-    }];
-  }, [balanceHistoryQuery.data, goal, selectedPeriod]);
+  // The linked accounts' total at each step of the range, oldest first.
+  const balanceHistory = useMemo(
+    () =>
+      (balanceHistoryQuery.data?.history ?? EMPTY_LIST).map((point) => ({
+        date: point.date,
+        x: formatCalendarDate(point.date, 'en-US', range.dateFormat),
+        y: point.balance,
+      })),
+    [balanceHistoryQuery.data, range.dateFormat],
+  );
 
-  // Per-account balance history.
-  const accountBalanceData: { id: string; data: BalanceDataPoint[] }[] = useMemo(() => {
-    const dateFormat = getDateFormat(selectedPeriod);
-    const accountsHistory = accountHistoryQuery.data?.accounts;
-    if (accountsHistory && accountsHistory.length > 0) {
-      return accountsHistory.map((account) => ({
+  // Each linked account's balance at each step.
+  const accountSeries: TrendSeries[] = useMemo(
+    () =>
+      (accountHistoryQuery.data?.accounts ?? EMPTY_LIST).map((account) => ({
         id: account.account_name,
-        data: account.history.map((point) => ({
-          x: formatCalendarDate(point.date, 'en-US', dateFormat),
-          y: parseFloat(point.balance.toString()),
-        })),
-      }));
-    }
-    return [];
-  }, [accountHistoryQuery.data, selectedPeriod]);
+        data: account.history.map((point) => ({ x: formatCalendarDate(point.date, 'en-US', range.dateFormat), y: point.balance })),
+      })),
+    [accountHistoryQuery.data, range.dateFormat],
+  );
 
-  if (loading || !goal) {
+  if (isLoading || !goal) {
     return (
       <PageContainer>
-        <Flex direction="column" align="center" justify="center" minHeight="400px">
-          <Text color="gray">Loading goal analysis...</Text>
-        </Flex>
+        <PageLoader label="Loading goal…" />
       </PageContainer>
     );
   }
 
-  // Calculate progress
-  const currentAmount = goal.total_from_accounts || 0;
+  const today = todayLocal();
+  const accounts = goal.associated_accounts ?? EMPTY_LIST;
+  const envelopes = goal.associated_budget_items ?? EMPTY_LIST;
+  const fromAccounts = goal.total_from_accounts ?? 0;
+  const fromEnvelopes = goal.total_from_budget_items ?? 0;
+  // What the goal has saved: its linked accounts and envelopes together, as the Goals page counts it.
+  const saved = goal.current_progress ?? centsToAmount(toCents(fromAccounts) + toCents(fromEnvelopes));
   // A goal made as a budget item has no target: no share of it and nothing left.
   const targetAmount = goal.target_amount;
-  const progress = targetAmount == null ? null : targetAmount > 0 ? (currentAmount / targetAmount) * 100 : 0;
+  const progress = targetAmount == null ? null : targetAmount > 0 ? (saved / targetAmount) * 100 : 0;
   // What is left to save, in whole cents.
-  const remainingAmount = targetAmount == null ? null : centsToAmount(Math.max(0, toCents(targetAmount) - toCents(currentAmount)));
+  const remainingAmount = targetAmount == null ? null : centsToAmount(Math.max(0, toCents(targetAmount) - toCents(saved)));
+  const targetDay = calendarDatePart(goal.target_date);
+  const daysLeft = targetDay ? calendarDaysBetween(today, targetDay) : null;
+  const monthly = goal.estimated_monthly_contribution ?? 0;
+  const verdict = goalVerdict(goal, today);
 
-  // Format balance history for Nivo chart
-  const balanceChartData = [
-    {
-      id: 'Balance',
-      data: balanceHistory
-    }
-  ];
+  const daysText =
+    daysLeft === null
+      ? null
+      : daysLeft < 0
+        ? `${(-daysLeft).toLocaleString('en-US')} ${daysLeft === -1 ? 'day' : 'days'} past`
+        : daysLeft === 0
+          ? 'due today'
+          : `${daysLeft.toLocaleString('en-US')} ${daysLeft === 1 ? 'day' : 'days'} left`;
+  const subtitle =
+    [
+      progress != null && targetAmount != null ? `${progress.toFixed(1)}% of ${ledgerMoney(targetAmount)}` : null,
+      targetDay ? `target ${formatDay(targetDay)}` : null,
+      daysText,
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'No target amount or date';
 
-  // Generate account breakdown data - Nivo format
-  const generateAccountBreakdown = () => {
-    if (!goal.associated_accounts || goal.associated_accounts.length === 0) {
-      return [];
-    }
+  const plannedMonths = goal.projection?.plannedContributionMonths ?? null;
+  const monthlyNote =
+    toCents(monthly) <= 0
+      ? 'No monthly contribution planned'
+      : plannedMonths != null && plannedMonths > 0
+        ? `Reaches the target in ${plannedMonths.toLocaleString('en-US')} ${plannedMonths === 1 ? 'month' : 'months'}`
+        : 'Planned each month';
 
-    // An unavailable balance (null) is left out rather than drawn as a $0 slice.
-    return goal.associated_accounts
-      .filter((account) => account.calculated_balance != null)
-      .map((account, index) => ({
-        id: account.name,
-        label: account.name,
-        value: account.calculated_balance as number,
-        color: COLORS[index % COLORS.length]
-      }));
-  };
+  // ---- Balance over time, against an even pace to the target --------------------------------
 
-  // Generate account subtype breakdown - Nivo format
-  const generateAccountSubtypeBreakdown = () => {
-    if (!goal.associated_accounts || goal.associated_accounts.length === 0) {
-      return [];
-    }
-
-    // Each subtype's balances added in whole cents.
-    const subtypeCents: Record<string, number> = {};
-
-    goal.associated_accounts.forEach((account) => {
-      if (account.calculated_balance == null) return; // unavailable: not a $0 share
-      const subtype = account.subtype || 'Other';
-      subtypeCents[subtype] = (subtypeCents[subtype] || 0) + centsOf(account.calculated_balance);
-    });
-
-    return Object.entries(subtypeCents).map(([subtype, cents], index) => ({
-      id: subtype,
-      label: subtype,
-      value: centsToAmount(cents),
-      color: COLORS[index % COLORS.length]
-    }));
-  };
-
-  const accountBreakdown = generateAccountBreakdown();
-  const accountSubtypeBreakdown = generateAccountSubtypeBreakdown();
-
-
-  // One-line text alternatives for the charts.
   const firstPoint = balanceHistory[0];
   const lastPoint = balanceHistory[balanceHistory.length - 1];
-  const balanceSummary = firstPoint && lastPoint
-    ? `${formatMoney(firstPoint.y)} on ${firstPoint.x}, ${formatMoney(lastPoint.y)} on ${lastPoint.x}; ${targetAmount == null ? 'the goal has no target' : `the target is ${formatMoney(targetAmount)}`}.`
-    : 'No balance history for this period.';
-  const accountsSummary = `${accountBalanceData.length} ${accountBalanceData.length === 1 ? 'account' : 'accounts'} over the period.`;
-  const pieSummary = (slices: { label: string; value: number }[]) => {
-    const total = centsToAmount(slices.reduce((sum, slice) => sum + centsOf(slice.value), 0));
-    const top = [...slices].sort((a, b) => b.value - a.value)[0];
-    return top ? `${formatMoney(total)} in ${slices.length} parts; the largest, ${top.label}, ${formatMoney(top.value)}. Each is listed beside the chart.` : '';
-  };
+  // The linked accounts' part of the target: what envelopes hold needn't come from them.
+  const accountsTarget = targetAmount == null ? null : Math.max(0, centsToAmount(toCents(targetAmount) - toCents(fromEnvelopes)));
+  const paceSpan = firstPoint && targetDay ? calendarDaysBetween(firstPoint.date, targetDay) : NaN;
+  const pace =
+    firstPoint && accountsTarget !== null && paceSpan > 0
+      ? balanceHistory.map((point) => {
+          const along = Math.min(1, Math.max(0, calendarDaysBetween(firstPoint.date, point.date) / paceSpan));
+          return { x: point.x, y: centsToAmount(Math.round(toCents(firstPoint.y) + (toCents(accountsTarget) - toCents(firstPoint.y)) * along)) };
+        })
+      : null;
+  const balanceSeries: TrendSeries[] = [
+    { id: 'Balance', data: balanceHistory.map(({ x, y }) => ({ x, y })) },
+    ...(pace ? [{ id: 'Even pace to the target', dashed: true, data: pace }] : []),
+  ];
+  const balanceSummary =
+    firstPoint && lastPoint
+      ? `${ledgerMoney(firstPoint.y)} on ${firstPoint.x}, ${ledgerMoney(lastPoint.y)} on ${lastPoint.x}; ${
+          targetAmount == null ? 'the goal has no target' : `the target is ${ledgerMoney(targetAmount)}`
+        }.${
+          pace && targetDay
+            ? ` The dashed line is an even pace from ${firstPoint.x} to the target on ${formatDay(targetDay)}${
+                toCents(fromEnvelopes) !== 0 ? `, less the ${ledgerMoney(fromEnvelopes)} held in envelopes` : ''
+              }.`
+            : ''
+        }`
+      : 'No balance history for this period.';
 
-  // The goal's target date is a calendar day, not an instant.
-  const formatDate = (dateString: string) => {
-    return formatCalendarDate(dateString, 'en-US', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric'
-    });
-  };
-
-
-  // The balance axes: round ticks, labelled as precisely as their step needs.
-  const balanceAxis = moneyAxis(balanceHistory.map((point) => point.y));
-  const accountsAxis = moneyAxis(accountBalanceData.flatMap((series) => series.data.map((point) => point.y)));
-  const yScale = (axis: MoneyAxis) => ({ type: 'linear' as const, min: axis.min, max: axis.max, nice: false, stacked: false, reverse: false });
-  const axisLeft = (axis: MoneyAxis) => ({
-    tickSize: 5,
-    tickPadding: 5,
-    tickRotation: 0,
-    tickValues: axis.tickValues,
-    legend: 'Balance',
-    legendOffset: -60,
-    legendPosition: 'middle' as const,
-    format: (value: number | string) => axis.format(Number(value)),
-  });
-
-  /** A chart's loading veil, over the chart while its period's figures load. */
-  const loadingVeil = chartsLoading && (
-    <Flex align="center" justify="center" position="absolute" inset="0" className="z-[1] bg-[var(--color-panel-translucent)]">
-      <NuggetSpinner size={32} />
-    </Flex>
-  );
-
-  /** A pie's legend: each slice's colour, name and amount. */
-  const sliceLegend = (slices: { id: string; label: string; value: number; color: string | undefined }[]) => (
-    <Flex direction="column" justify="center" gap="2" width={{ initial: '100%', md: '256px' }} flexShrink="0">
-      {slices.map((entry) => (
-        <Flex key={entry.id} align="center" justify="between" gap="2">
-          <Flex align="center" gap="2">
-            <Box width="12px" height="12px" flexShrink="0" className="rounded-xs" style={{ /* lint:guard colour: the chart slice's colour (useChartTheme) */ backgroundColor: entry.color }} />
-            <Text size="2" color="gray">{entry.label}</Text>
+  let balanceCard: React.ReactNode;
+  if (balanceHistoryQuery.isLoading) {
+    balanceCard = (
+      <SectionCard label="Balance over time" flush padded>
+        <PageLoader label="Loading history…" minHeight="15rem" />
+      </SectionCard>
+    );
+  } else if (balanceHistory.length < MIN_CHART_POINTS) {
+    balanceCard = (
+      <SectionCard label="Balance over time" flush padded>
+        <EmptyState
+          bare
+          compact
+          level="none"
+          title={accounts.length === 0 ? 'No linked accounts to chart' : 'Not enough history to chart yet'}
+          description={
+            accounts.length === 0
+              ? envelopes.length > 0
+                ? 'This goal is saved in envelopes. Link an account to it to chart a balance over time.'
+                : 'Link an account or an envelope to this goal to track what it has saved.'
+              : 'The line starts once the linked accounts have a balance on two days.'
+          }
+          action={
+            accounts.length === 0 ? (
+              <Button asChild variant="soft" color="gray">
+                <Link to={`/goals/${goal.uuid}/edit`}>Link an account</Link>
+              </Button>
+            ) : undefined
+          }
+        />
+      </SectionCard>
+    );
+  } else {
+    balanceCard = (
+      <ChartFigure
+        card
+        title="Balance over time"
+        note={
+          <Flex as="span" align="center" gapX="4" gapY="1" wrap="wrap" justify="end">
+            <Flex as="span" align="center" gap="2">
+              <LineKey color={chart.series[0] ?? chart.accent} />
+              <Text as="span">Balance</Text>
+            </Flex>
+            {pace && (
+              <Flex as="span" align="center" gap="2">
+                <LineKey color={chart.series[1] ?? chart.accent} dashed />
+                <Text as="span">Even pace to the target</Text>
+              </Flex>
+            )}
           </Flex>
-          <Text size="2" weight="medium">
-            {formatMoney(entry.value)}
-          </Text>
-        </Flex>
-      ))}
-    </Flex>
-  );
+        }
+        summary={balanceSummary}
+        columns={['Date', 'Balance', ...(pace ? ['Even pace'] : [])]}
+        rows={balanceHistory.map((point, at) => [
+          point.x,
+          <Money key="balance" amount={point.y} tone="negative" />,
+          ...(pace ? [<Money key="pace" amount={pace[at]?.y} />] : []),
+        ])}
+      >
+        <TrendChart series={balanceSeries} />
+      </ChartFigure>
+    );
+  }
 
-  /** A breakdown card: its pie and legend side by side from `md`, or that it has none. */
-  const breakdown = (title: string, slices: ReturnType<typeof generateAccountBreakdown>) => (
-    <Card size="3">
-      <Heading as="h2" size="4" mb="4">{title}</Heading>
-      {slices.length > 0 ? (
-        <Flex direction={{ initial: 'column', md: 'row' }} gap="5">
-          <Box flexGrow="1">
-            <ChartFigure title={title} summary={pieSummary(slices)} columns={[]} rows={[]}>
-              <Box height="400px">
-                <ResponsivePie
-                  data={slices}
-                  margin={{ top: 40, right: 40, bottom: 40, left: 40 }}
-                  innerRadius={0.5}
-                  padAngle={0.7}
-                  cornerRadius={3}
-                  activeOuterRadiusOffset={8}
-                  colors={{ datum: 'data.color' }}
-                  borderWidth={2}
-                  borderColor={{
-                    from: 'color',
-                    modifiers: [['darker', 0.2]]
-                  }}
-                  arcLinkLabelsSkipAngle={10}
-                  arcLinkLabelsTextColor={chart.text}
-                  arcLinkLabelsThickness={2}
-                  arcLinkLabelsColor={{ from: 'color' }}
-                  arcLabelsSkipAngle={10}
-                  arcLabelsTextColor={(d) => chart.textOn(d.color)}
-                  valueFormat={(value) => formatMoney(value)}
-                  enableArcLinkLabels={true}
-                  arcLinkLabelsTextOffset={6}
-                  arcLinkLabelsDiagonalLength={16}
-                  arcLinkLabelsStraightLength={24}
-                  theme={chart.nivo}
-                />
-              </Box>
-            </ChartFigure>
-          </Box>
-          {sliceLegend(slices)}
-        </Flex>
-      ) : (
-        <Flex direction="column" align="center" justify="center" minHeight="300px">
-          <Text size="2" color="gray">No accounts associated</Text>
-        </Flex>
-      )}
-    </Card>
-  );
+  // ---- Where the balance is: by account (and envelopes), and by account type -----------------
 
-  /** One figure in the details card: its icon and name, and the figure. */
-  const detail = (icon: React.ReactNode, label: string, value: React.ReactNode, size: '3' | '5' = '5') => (
-    <Box>
-      <Flex align="center" gap="2" mb="1">
-        {icon}
-        <Text size="2" color="gray">{label}</Text>
-      </Flex>
-      <Text as="div" size={size} weight={size === '5' ? 'bold' : 'medium'}>
-        {value}
-      </Text>
-    </Box>
-  );
+  // An unavailable balance (null) takes no room on the bar: it is not a $0 share.
+  const counted = accounts.filter((account) => account.calculated_balance != null);
+  const envelopesCounted = toCents(fromEnvelopes) !== 0 && envelopes.length > 0;
+  const sourceSegments = [
+    ...counted.map((account) => ({ label: account.name, amount: account.calculated_balance ?? 0 })),
+    ...(envelopesCounted ? [{ label: 'Envelopes', amount: fromEnvelopes }] : []),
+  ].map((segment, at) => ({ ...segment, tone: BAR_SERIES[at % BAR_SERIES.length] ?? ('ink' as const) }));
+  const sourceShares = allocationShares(sourceSegments);
+  const sourceRows: SourceRow[] = [
+    ...accounts.map((account) => {
+      const at = counted.indexOf(account);
+      const segment = sourceSegments[at];
+      return {
+        key: account.uuid,
+        label: <RowLink to={`/accounts/${account.uuid}`}>{account.name}</RowLink>,
+        amount: account.calculated_balance ?? null,
+        ...(segment ? { tone: segment.tone, share: sourceShares[at] ?? 0 } : {}),
+      };
+    }),
+    ...(envelopes.length > 0
+      ? [
+          {
+            key: 'envelopes',
+            label: (
+              <>
+                {envelopes.length === 1 ? 'Envelope: ' : 'Envelopes: '}
+                {envelopes.map((envelope, at) => (
+                  <React.Fragment key={envelope.uuid}>
+                    {at > 0 && ', '}
+                    <RowLink to={`/budget-items/${envelope.uuid}/view`}>{envelope.name}</RowLink>
+                  </React.Fragment>
+                ))}
+              </>
+            ),
+            amount: fromEnvelopes,
+            ...(envelopesCounted
+              ? { tone: sourceSegments[counted.length]?.tone ?? ('ink' as const), share: sourceShares[counted.length] ?? 0 }
+              : {}),
+          },
+        ]
+      : []),
+  ];
+
+  // Each account type's balances, added in whole cents: by the account's own subtype where it
+  // has one, else by its type ("Savings"), never "Other" for an account whose type is known.
+  const typeCents: Record<string, number> = {};
+  for (const account of counted) {
+    const label = account.subtype || vocabularyLabel(ACCOUNT_TYPE_LABELS, account.account_type) || 'Other';
+    typeCents[label] = (typeCents[label] || 0) + centsOf(account.calculated_balance);
+  }
+  const typeSegments = Object.entries(typeCents).map(([label, cents]) => ({ label, amount: centsToAmount(cents) }));
+
+  const details = [
+    { label: 'Target', value: targetAmount == null ? NONE : <Money amount={targetAmount} /> },
+    { label: 'Saved', value: <Money amount={saved} tone="negative" /> },
+    { label: 'Remaining', value: remainingAmount == null ? NONE : <Money amount={remainingAmount} /> },
+    { label: 'Target date', value: targetDay ? formatDay(targetDay) : NONE },
+    ...(toCents(monthly) > 0 ? [{ label: 'Monthly contribution', value: <Money amount={monthly} /> }] : []),
+    ...(goal.projection?.plannedContributionDate && toCents(remainingAmount ?? 0) > 0
+      ? [{ label: 'Reached at the planned amount', value: formatDay(goal.projection.plannedContributionDate) }]
+      : []),
+    ...(goal.projection?.pastPerformanceDate && toCents(remainingAmount ?? 0) > 0
+      ? [{ label: 'Reached at the recent pace', value: formatDay(goal.projection.pastPerformanceDate) }]
+      : []),
+    { label: 'Status', value: <StatusDot tone={STATUS_TONE[goal.status]}>{BUDGET_ITEM_STATUS_LABELS[goal.status]}</StatusDot> },
+  ];
 
   return (
     <PageContainer>
-      {/* Header */}
-      <Flex align="center" justify="between" gap="4" wrap="wrap" mb="6">
-        <Flex align="center" gap="3">
-          <IconButton
-            onClick={() => navigate('/goals')}
-            variant="soft"
-            aria-label="Back to goals"
+      <PageHeader
+        eyebrow="Planning · Goal"
+        title={goal.name}
+        subtitle={subtitle}
+        backPath="/goals"
+        backLabel="Back to goals"
+        actions={
+          <Button size="3" asChild>
+            <Link to={`/goals/${goal.uuid}/edit`}>Edit goal</Link>
+          </Button>
+        }
+      />
+      <PageStack>
+        <StatBand label="Where the goal stands">
+          <Stat
+            lead
+            label="Saved"
+            value={<Money amount={saved} />}
+            note={targetAmount == null ? 'No target set' : <>of <Money amount={targetAmount} /></>}
+          />
+          <Stat label="Monthly" labelTone="gold" tone="gold" value={<Money amount={monthly} />} note={monthlyNote} />
+          <Stat label="On pace?" value={verdict.value} tone={verdict.tone} note={verdict.note} />
+        </StatBand>
+
+        <FilterBar label="Range">
+          <FilterChoice label="Range" value={range.value} onValueChange={setRange} options={RANGES} />
+        </FilterBar>
+
+        {balanceCard}
+
+        {sourceRows.length > 0 && (
+          <SectionCard
+            label="Balance by account"
+            flush
+            padded
+            aside={
+              <Text color="gray" className={SMALL_TEXT}>
+                {envelopes.length > 0 ? (accounts.length > 0 ? 'Linked accounts and envelopes' : 'Linked envelopes') : 'Linked accounts'}
+              </Text>
+            }
           >
-            <ArrowLeft size={20} />
-          </IconButton>
-          <Flex align="center" justify="center" width="40px" height="40px" flexShrink="0" className="bg-[var(--purple-3)] rounded-[var(--radius-5)]">
-            <Target size={20} className="text-[var(--purple-11)]" />
-          </Flex>
-          <Flex direction="column">
-            <Heading as="h1" size="7">{goal.name}</Heading>
-            <Text size="2" color="gray">Goal Analysis</Text>
-          </Flex>
-        </Flex>
-        <Button
-          onClick={() => navigate(`/goals/${uuid}/edit`)}
-        >
-          <Edit size={16} />
-          Edit Goal
-        </Button>
-      </Flex>
-
-      {/* Time Period Selector */}
-      <Card size="2" mb="5">
-        <Flex justify="between" align="center" wrap="wrap" gap="4">
-          <Text size="3" weight="medium">Time Period</Text>
-          <Flex gap="2" wrap="wrap">
-            {PERIOD_OPTIONS.map(option => (
-              <Button
-                key={option.value}
-                variant={selectedPeriod === option.value ? 'solid' : 'soft'}
-                onClick={() => setSelectedPeriod(option.value)}
-                disabled={chartsLoading}
-              >
-                {option.label}
-              </Button>
-            ))}
-          </Flex>
-        </Flex>
-      </Card>
-
-      <Grid columns={{ initial: '1', lg: '3' }} gap="5">
-        {/* Main Content - Left 2 columns */}
-        <Flex direction="column" gap="5" gridColumn={{ lg: 'span 2' }} minWidth="0">
-          {/* Balance Over Time Chart */}
-          <Card size="3">
-            <Heading as="h2" size="5" mb="5">Balance Over Time</Heading>
-
-            <ChartFigure
-              title="Balance over time"
-              summary={balanceSummary}
-              columns={['Date', 'Balance']}
-              rows={balanceHistory.map((point) => [point.x, formatMoney(point.y)])}
-            >
-              <Box position="relative" height="350px">
-                {loadingVeil}
-                <ResponsiveLine
-                  data={balanceChartData}
-                  margin={{ top: 20, right: 30, bottom: 80, left: 70 }}
-                  xScale={{ type: 'point' }}
-                  yScale={yScale(balanceAxis)}
-                  yFormat={(value) => formatMoney(Number(value))}
-                  axisTop={null}
-                  axisRight={null}
-                  axisBottom={{
-                    tickSize: 5,
-                    tickPadding: 5,
-                    tickRotation: -45,
-                    legend: '',
-                    legendOffset: 36,
-                    legendPosition: 'middle'
-                  }}
-                  axisLeft={axisLeft(balanceAxis)}
-                  gridYValues={balanceAxis.tickValues}
-                  enableGridX={false}
-                  colors={[chart.accent]}
-                  lineWidth={3}
-                  pointSize={8}
-                  pointColor={{ theme: 'background' }}
-                  pointBorderWidth={2}
-                  pointBorderColor={{ from: 'serieColor' }}
-                  pointLabelYOffset={-12}
-                  useMesh={true}
-                  theme={chart.nivo}
-                />
-              </Box>
-            </ChartFigure>
-          </Card>
-
-          {/* Per-Account Balance Over Time Chart */}
-          {accountBalanceData.length > 0 && (
-            <Card size="3">
-              <Heading as="h2" size="5" mb="2">Balance by Account</Heading>
-              <Text as="p" size="2" color="gray" mb="5">
-                Balance over time for each account associated with this goal
-              </Text>
-
-              <ChartFigure
-                title="Balance by account"
-                summary={accountsSummary}
-                columns={['Account', 'Date', 'Balance']}
-                rows={accountBalanceData.flatMap((series) =>
-                  series.data.map((point) => [String(series.id), point.x, formatMoney(point.y)]),
-                )}
-              >
-                <Box position="relative" height="400px">
-                  {loadingVeil}
-                  <ResponsiveLine
-                    data={accountBalanceData}
-                    margin={{ top: 20, right: 140, bottom: 80, left: 70 }}
-                    xScale={{ type: 'point' }}
-                    yScale={yScale(accountsAxis)}
-                    yFormat={(value) => formatMoney(Number(value))}
-                    curve="monotoneX"
-                    axisTop={null}
-                    axisRight={null}
-                    axisBottom={{
-                      tickSize: 5,
-                      tickPadding: 5,
-                      tickRotation: -45,
-                      legend: '',
-                      legendOffset: 36,
-                      legendPosition: 'middle'
-                    }}
-                    axisLeft={axisLeft(accountsAxis)}
-                    gridYValues={accountsAxis.tickValues}
-                    enableGridX={false}
-                    colors={COLORS}
-                    lineWidth={3}
-                    pointSize={6}
-                    pointColor={{ theme: 'background' }}
-                    pointBorderWidth={2}
-                    pointBorderColor={{ from: 'serieColor' }}
-                    pointLabelYOffset={-12}
-                    useMesh={true}
-                    legends={[
-                      {
-                        anchor: 'bottom-right',
-                        direction: 'column',
-                        justify: false,
-                        translateX: 130,
-                        translateY: 0,
-                        itemsSpacing: 2,
-                        itemDirection: 'left-to-right',
-                        itemWidth: 120,
-                        itemHeight: 20,
-                        itemOpacity: 0.85,
-                        symbolSize: 12,
-                        symbolShape: 'circle',
-                        effects: [
-                          {
-                            on: 'hover',
-                            style: {
-                              itemBackground: 'rgba(0, 0, 0, .03)',
-                              itemOpacity: 1
-                            }
-                          }
-                        ]
-                      }
-                    ]}
-                    theme={chart.nivo}
-                    tooltip={({ point }) => {
-                      // @ts-expect-error - Nivo types are incorrect for serieId
-                      const seriesName = point.serieId || '';
-                      return (
-                        <Box p="3" className="rounded-[var(--radius-4)] bg-[var(--color-panel-solid)] border border-[var(--gray-6)] text-[var(--gray-12)]">
-                          <strong>{seriesName}</strong>
-                          <br />
-                          <span className="text-[var(--gray-11)]">Date: {point.data.xFormatted}</span>
-                          <br />
-                          <span>{formatMoney(Number(point.data.y))}</span>
-                        </Box>
-                      );
-                    }}
-                  />
-                </Box>
-              </ChartFigure>
-            </Card>
-          )}
-
-          {breakdown('By Account', accountBreakdown)}
-          {breakdown('By Account Subtype', accountSubtypeBreakdown)}
-        </Flex>
-
-        {/* Sidebar - Right column */}
-        <Flex direction="column" gap="5" minWidth="0">
-          {/* Goal Details Card */}
-          <Card size="3">
-            <Heading as="h2" size="4" mb="4">Goal Details</Heading>
-
-            <Flex direction="column" gap="4">
-              {/* Progress */}
-              <Box>
-                <Flex align="center" justify="between" mb="2">
-                  <Text size="2" color="gray">Progress</Text>
-                  <Text size="2" weight="bold">
-                    {progress == null ? 'No target' : `${progress.toFixed(1)}%`}
-                  </Text>
-                </Flex>
-                <Box width="100%" height="8px" className="bg-[var(--gray-3)] rounded-full">
-                  {progress != null && (
-                    <Box
-                      height="8px"
-                      className="bg-[var(--purple-9)] rounded-full transition-all duration-300"
-                      style={{ width: `${Math.min(progress, 100)}%` }}
-                    />
-                  )}
-                </Box>
-              </Box>
-
-              {detail(<DollarSign size={16} className="text-[var(--gray-11)]" />, 'Current Amount', formatMoney(currentAmount))}
-              {detail(<Target size={16} className="text-[var(--gray-11)]" />, 'Target Amount', targetAmount == null ? 'None' : formatMoney(targetAmount))}
-              {detail(<TrendingUp size={16} className="text-[var(--gray-11)]" />, 'Remaining', remainingAmount == null ? 'None' : formatMoney(remainingAmount))}
-              {detail(<Calendar size={16} className="text-[var(--gray-11)]" />, 'Target Date', goal.target_date == null ? 'None' : formatDate(goal.target_date), '3')}
-
-              {/* Monthly Contribution */}
-              {goal.estimated_monthly_contribution && goal.estimated_monthly_contribution > 0 && (
-                detail(<Wallet size={16} className="text-[var(--gray-11)]" />, 'Monthly Contribution', formatMoney(goal.estimated_monthly_contribution), '3')
-              )}
-
-              {/* Status Badge */}
-              <Box>
-                <Text as="p" size="2" color="gray" mb="2">Status</Text>
-                <Badge highContrast
-                  color={
-                    goal.status === budgetItemStatus.enum.completed ? 'green' :
-                    goal.status === budgetItemStatus.enum.active ? 'blue' :
-                    goal.status === budgetItemStatus.enum.paused ? 'orange' : 'gray'
-                  }
-                  size="2"
-                >
-                  {goal.status.charAt(0).toUpperCase() + goal.status.slice(1)}
-                </Badge>
-              </Box>
+            <Flex direction="column" gap="3">
+              <AllocationBar legend="none" size="2" label="Balance by account" segments={sourceSegments} />
+              <SourceList rows={sourceRows} />
             </Flex>
-          </Card>
+          </SectionCard>
+        )}
 
-          {/* Description Card */}
-          {goal.description && (
-            <Card size="3">
-              <Heading as="h2" size="4" mb="3">Description</Heading>
-              <Text as="p" size="2" color="gray" style={{ whiteSpace: 'pre-wrap' }}>
-                {goal.description}
-              </Text>
-            </Card>
-          )}
-
-          {/* Associated Accounts */}
-          {goal.associated_accounts && goal.associated_accounts.length > 0 && (
-            <Card size="3">
-              <Heading as="h2" size="4" mb="3">
-                Associated Accounts ({goal.associated_accounts.length})
-              </Heading>
-              <Flex direction="column" gap="2">
-                {goal.associated_accounts.map((account) => (
-                  <Flex key={account.uuid} align="center" justify="between" gap="2" p="2" className="bg-[var(--gray-2)] rounded-[var(--radius-2)]">
-                    <Text size="2">{account.name}</Text>
-                    <Text size="2" weight="medium" color="gray">
-                      {account.calculated_balance == null ? 'Unavailable' : formatMoney(account.calculated_balance)}
-                    </Text>
+        {accountSeries.length > 1 && accountSeries.every((series) => series.data.length >= MIN_CHART_POINTS) && (
+          <ChartFigure
+            card
+            title="Each account over time"
+            note={
+              <Flex as="span" align="center" gapX="4" gapY="1" wrap="wrap" justify="end">
+                {accountSeries.map((series, at) => (
+                  <Flex as="span" key={series.id} align="center" gap="2">
+                    <LineKey color={chart.series[at % chart.series.length] ?? chart.accent} />
+                    <Text as="span">{series.id}</Text>
                   </Flex>
                 ))}
               </Flex>
-            </Card>
+            }
+            summary={`${accountSeries.length} accounts over the period.`}
+            columns={['Account', 'Date', 'Balance']}
+            rows={accountSeries.flatMap((series) => series.data.map((point) => [series.id, point.x, <Money key="balance" amount={point.y} tone="negative" />]))}
+          >
+            <TrendChart series={accountSeries} area={false} />
+          </ChartFigure>
+        )}
+
+        <Grid columns={TWO_UP} gap={scaled(20)} align="start">
+          <KeyValueList title="Goal details" items={details} />
+          {typeSegments.length > 0 && (
+            <SectionCard label="Balance by account type" flush padded>
+              <AllocationBar legend="list" size="2" label="Balance by account type" segments={typeSegments} />
+            </SectionCard>
           )}
-        </Flex>
-      </Grid>
+          {goal.description && (
+            <SectionCard label="Description" flush padded>
+              <Text as="p" size="2" className="whitespace-pre-wrap">
+                {goal.description}
+              </Text>
+            </SectionCard>
+          )}
+        </Grid>
+      </PageStack>
     </PageContainer>
   );
 };

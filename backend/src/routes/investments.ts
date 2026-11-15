@@ -100,8 +100,8 @@ export function createInvestmentsRoutes(): Router {
 
   // Server-side searched + paginated catalog (the securities list can be huge).
   router.get('/securities/paginated', validateQuery(securityPageQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const { page, limit, include_inactive, search } = parsedQuery(req, securityPageQuery);
-    res.json(await securities.listPage({ page, limit, offset: (page - 1) * limit, includeInactive: include_inactive, search }));
+    const { page, limit, include_inactive, search, type } = parsedQuery(req, securityPageQuery);
+    res.json(await securities.listPage({ page, limit, offset: (page - 1) * limit, includeInactive: include_inactive, search, type }));
   }));
 
   // Bulk cleanup of unused pass-through (fund) securities: GET previews the set; DELETE removes it.

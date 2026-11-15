@@ -1,554 +1,734 @@
-import React, { useState, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { Card, Flex, Text, Heading, Button, IconButton, Box, Grid, Table, Callout, ScrollArea } from '@radix-ui/themes';
-import { Edit, ArrowLeft } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
+import { useForm, type Resolver } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useQueryClient } from '@tanstack/react-query';
+import { Badge, Box, Button, Dialog, Flex, Heading, Link, Select, Table, Text } from '@radix-ui/themes';
 import { ResponsiveBar } from '@nivo/bar';
-import { ResponsivePie } from '@nivo/pie';
-import { useTagQuery, useTagSummaryQuery, useTagTransactionsQuery, useTagBreakdownQuery, useTagTimeseriesQuery } from '../hooks/queries';
+import toast from 'react-hot-toast';
+import { TAG_DEEPEST_LEVEL, tagWriteSchema } from '@nuggets/shared';
+import {
+  tagKeys,
+  useCreateTagMutation,
+  useTagBreakdownQuery,
+  useTagQuery,
+  useTagSummaryQuery,
+  useTagTimeseriesQuery,
+  useTagTransactionsQuery,
+  useTagsQuery,
+} from '../hooks/queries';
+import type { Tag } from '../services/api/types';
 import { getIconByName } from '../utils/iconCatalog';
-import { centsOf, centsToAmount, formatCurrency } from '../utils/currency';
-import NuggetSpinner from '../components/NuggetSpinner';
-import PageLoader from '../components/PageLoader';
+import { centsOf, centsToAmount } from '../utils/currency';
 import { useChartTheme } from '../hooks/useChartTheme';
+import { useOpenTransactionEdit } from '../hooks/useOpenTransactionEdit';
+import { useFormReset } from '../hooks/useFormReset';
+import { useMediaQuery } from '../hooks/useMediaQuery';
+import { usePageInRange } from '../hooks/usePageInRange';
+import { useHouseholdToday } from '../hooks/useHouseholdToday';
+import { CHART_RANGE_OPTIONS, getBucketAxisLegend, getChartRangeOption, getStartOfWeek, type ChartRangeOption } from '../utils/chartRanges';
+import { formatCalendarDate, formatInstantDate, parseCalendarDate, toCalendarDateString } from '../utils/dateUtils';
+import { apiErrorMessage, errorStatus } from '../utils/errors';
+import { logger } from '../utils/logger';
+import { EMPTY_LIST } from '../utils/emptyList';
+import { createDefaultTagForm, type TagFormData } from '../types/forms';
+import PageContainer, { PageStack } from '../components/PageContainer';
+import PageHeader from '../components/PageHeader';
+import PageLoader from '../components/PageLoader';
+import LoadError from '../components/LoadError';
+import EmptyState from '../components/EmptyState';
+import StatBand, { Stat } from '../components/StatBand';
+import DetailLayout from '../components/DetailLayout';
+import SectionCard from '../components/SectionCard';
 import ChartFigure from '../components/ChartFigure';
+import TableCard, { MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../components/TableCard';
+import KeyValueList from '../components/KeyValueList';
+import Notice from '../components/Notice';
+import NuggetSpinner from '../components/NuggetSpinner';
 import RadixTransactionTable from '../components/RadixTransactionTable';
 import SharedPagination from '../components/SharedPagination';
-import { useOpenTransactionEdit } from '../hooks/useOpenTransactionEdit';
-import {
-  CHART_RANGE_OPTIONS,
-  getChartRangeOption,
-  getRangeStartDate,
-  getBucketKey,
-  getBucketAxisLegend,
-} from '../utils/chartRanges';
-import { parseCalendarDate, toCalendarDateString } from '../utils/dateUtils';
-import PageContainer from '../components/PageContainer';
-import { formatMoney } from '@nuggets/shared';
+import TagFormFields from '../components/forms/TagFormFields';
+import FormActions from '../components/FormActions';
+import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
+import { useBreadcrumb } from '../components/shell/pageChrome';
+import { rowClick } from '../components/StretchedLink';
+import { SMALL_TEXT, scaled } from '../components/templateStyles';
 
-interface TagSummary {
-  tag_id: number;
-  tag_name: string;
-  tag_uuid: string;
-  hierarchy_path: string;
-  transaction_count: number;
-  total_amount: number;
-  income_amount: number;
-  expense_amount: number;
+const TRANSACTIONS_PER_PAGE = 25;
+/** The chart opens on a year of months, as the design draws it. */
+const DEFAULT_RANGE_KEY = '12m';
+/** The chart's height beside a breakdown, and where it is the main column's only block. */
+const CHART_HEIGHT = { withBreakdown: '200px', alone: '300px' } as const;
+
+/** The Add child tag dialog's check: POST /api/tags' own schema, on the values as typed. */
+const tagFormResolver = zodResolver(tagWriteSchema, undefined, { raw: true }) as unknown as Resolver<TagFormData>;
+
+/** One bar of the chart: a day, a week or a month of the tag's transactions. */
+interface ChartBar {
+  /** The bucket's first day ('YYYY-MM-DD'): the bar's key. */
+  key: string;
+  /** Its name in the tooltip and the data table ("Nov 2026", "Nov 9"). */
+  label: string;
+  /** Its name under the axis ("Nov"). */
+  tick: string;
+  spent: number;
+  received: number;
+  [key: string]: string | number; // nivo's datum
 }
 
-interface MonthlyTotal {
-  month: string;
-  income: number;
-  expenses: number;
-  [key: string]: string | number; // Index signature for Nivo
+/** The local calendar day `days` after `date`. */
+const addDays = (date: Date, days: number) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
+
+/**
+ * The first day of each bar a range draws, oldest first, ending with the bar today falls in.
+ * Months are whole calendar months (12 months is this month and the 11 before it), weeks start
+ * on Sunday as the server's do, and a day range ends today.
+ */
+export function chartBucketStarts(range: ChartRangeOption, today: string): string[] {
+  const now = parseCalendarDate(today);
+  if (Number.isNaN(now.getTime())) return [];
+  const starts: Date[] = [];
+  if (range.bucket === 'month') {
+    const months = range.months ?? 12;
+    for (let back = months - 1; back >= 0; back--) starts.push(new Date(now.getFullYear(), now.getMonth() - back, 1));
+  } else if (range.bucket === 'week') {
+    const from = getStartOfWeek(new Date(now.getFullYear(), now.getMonth() - (range.months ?? 3), now.getDate()));
+    for (let day = from; day <= now; day = addDays(day, 7)) starts.push(day);
+  } else {
+    const days = range.days ?? 30;
+    for (let back = days - 1; back >= 0; back--) starts.push(addDays(now, -back));
+  }
+  return starts.map(toCalendarDateString);
 }
 
-// One slice of the sub-tag breakdown pie chart (see /:uuid/breakdown).
-interface TagBreakdownSlice {
-  id: number;
-  uuid: string;
-  name: string;
-  color: string | null;
-  icon: string | null;
-  is_parent: boolean;
-  value: number;
-  net: number;
-  count: number;
+/**
+ * Each part's share of the whole in tenths of a percent, adding up to exactly 1000 (100.0%):
+ * the shares are rounded down and the tenths left over go to the parts that lost the most, the
+ * earlier part first on a tie. All zero when there is nothing to share.
+ */
+export function sharesOfWhole(parts: readonly number[]): number[] {
+  const total = parts.reduce((sum, part) => sum + part, 0);
+  if (total <= 0) return parts.map(() => 0);
+  const exact = parts.map((part) => (part * 1000) / total);
+  const shares = exact.map(Math.floor);
+  const left = 1000 - shares.reduce((sum, share) => sum + share, 0);
+  exact
+    .map((value, at) => ({ at, lost: value - Math.floor(value) }))
+    .sort((a, b) => b.lost - a.lost || a.at - b.at)
+    .slice(0, left)
+    .forEach(({ at }) => {
+      shares[at] = (shares[at] ?? 0) + 1;
+    });
+  return shares;
+}
+
+/** Tenths of a percent as text: 875 is "87.5%". */
+const percentText = (tenths: number) => `${(tenths / 10).toFixed(1)}%`;
+
+/** The tag's ancestors, top-level first, read from the ledger's tags. */
+function ancestorsOf(tag: Tag, tags: readonly Tag[]): Tag[] {
+  const byId = new Map(tags.map((each) => [each.id, each]));
+  const chain: Tag[] = [];
+  for (let parent = tag.parent_id === null ? undefined : byId.get(tag.parent_id); parent && chain.length < 8; ) {
+    chain.unshift(parent);
+    parent = parent.parent_id === null ? undefined : byId.get(parent.parent_id);
+  }
+  return chain;
 }
 
 const ViewTagPage: React.FC = () => {
   const { tagUuid } = useParams<{ tagUuid: string }>();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const chart = useChartTheme();
+  const narrow = useMediaQuery('(max-width: 519px)');
   const openTransactionEdit = useOpenTransactionEdit();
 
-  // Bar graph time range (default: the first option, 1 month / daily bars, for a fast initial
-  // load; an unknown key such as '' resolves to it too, in getChartRangeOption)
-  const [chartRangeKey, setChartRangeKey] = useState<string>(CHART_RANGE_OPTIONS[0]?.key ?? '');
+  // The chart's and the breakdown's range: 12 months of monthly bars unless another is picked.
+  const [chartRangeKey, setChartRangeKey] = useState<string>(DEFAULT_RANGE_KEY);
   const chartRange = getChartRangeOption(chartRangeKey);
-  const rangeStartDate = useMemo(() => toCalendarDateString(getRangeStartDate(chartRange)), [chartRange]);
+  // "This year" and "this month" are the household's, as the server's app_today() reads them
+  // (the browser's day while the setting loads).
+  const { today } = useHouseholdToday();
+  const bucketStarts = useMemo(() => chartBucketStarts(chartRange, today), [chartRange, today]);
+  const rangeStartDate = bucketStarts[0] ?? today;
 
-  // Pagination state
-  const [currentPage, setCurrentPage] = useState(1);
-  const transactionsPerPage = 25;
+  // The rows ticked for the table's bulk actions: those of the page shown, of this tag.
+  const [selection, setSelection] = useState<{ tag: string | undefined; rows: Set<string> }>(() => ({ tag: tagUuid, rows: new Set() }));
+  const selected = useMemo(() => (selection.tag === tagUuid ? selection.rows : new Set<string>()), [selection, tagUuid]);
+  const clearSelection = () => setSelection({ tag: tagUuid, rows: new Set() });
 
-  // Tag detail + summary.
-  const { data: tag = null, isLoading, isError } = useTagQuery(tagUuid);
-  const { data: summaryData } = useTagSummaryQuery(tagUuid);
-  const summary = (summaryData as unknown as TagSummary | undefined) ?? null;
-  const error = isError ? 'Failed to load tag data' : null;
+  // The transactions' page. It starts over when the route moves to another tag.
+  const [paging, setPaging] = useState<{ tag: string | undefined; page: number }>({ tag: tagUuid, page: 1 });
+  const currentPage = paging.tag === tagUuid ? paging.page : 1;
+  const setCurrentPage = (page: number) => {
+    setPaging({ tag: tagUuid, page });
+    clearSelection();
+  };
 
-  // Range-scoped, server-aggregated received/spent series feeds the bar chart
-  // (bucketed in the database, not by pulling thousands of raw transactions).
+  const [addChildOpen, setAddChildOpen] = useState(false);
+
+  // The tag, its place among the ledger's tags, and its all-time totals.
+  const { data: tag = null, isLoading, isError, error, refetch, isFetching } = useTagQuery(tagUuid);
+  const { data: tags = EMPTY_LIST } = useTagsQuery();
+  const { data: summary } = useTagSummaryQuery(tagUuid);
+
+  // The band: this calendar year and this calendar month, split by direct sub-tag.
+  const year = today.slice(0, 4);
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const monthEnd = useMemo(() => {
+    const first = parseCalendarDate(monthStart);
+    return Number.isNaN(first.getTime()) ? today : toCalendarDateString(new Date(first.getFullYear(), first.getMonth() + 1, 0));
+  }, [monthStart, today]);
+  const quiet = { meta: { suppressErrorToast: true } };
+  const yearQuery = useTagBreakdownQuery(tagUuid, { start_date: `${year}-01-01`, end_date: `${year}-12-31` }, quiet);
+  const monthQuery = useTagBreakdownQuery(tagUuid, { start_date: monthStart, end_date: monthEnd }, quiet);
+
+  // Spent and received per bar, summed in the database for the range shown.
   const chartSeriesQuery = useTagTimeseriesQuery(tagUuid, { start_date: rangeStartDate, bucket: chartRange.bucket });
   const isChartLoading = chartSeriesQuery.isLoading;
-  const monthlyData = useMemo<MonthlyTotal[]>(() => {
-    const series = chartSeriesQuery.data?.series ?? [];
-    // Rows arrive already aggregated and sorted by bucket; reuse the shared
-    // bucket-label helper so the axis labels match the old client-side output.
-    return series.map(({ bucket_date, income, expenses }) => {
-      // The bucket is a calendar day: parse it as a local date, not a UTC instant.
-      const { label } = getBucketKey(parseCalendarDate(bucket_date), chartRange.bucket);
-      return { month: label, income, expenses };
-    });
-  }, [chartSeriesQuery.data, chartRange]);
-
-  // Sub-tag breakdown for the pie chart (scoped to the same selected range).
-  const breakdownQuery = useTagBreakdownQuery(tagUuid, { start_date: rangeStartDate }, { meta: { suppressErrorToast: true } });
-
-  // Paginated transaction list.
-  const txListQuery = useTagTransactionsQuery(tagUuid, { limit: transactionsPerPage, offset: (currentPage - 1) * transactionsPerPage });
-  const transactions = txListQuery.data?.transactions ?? [];
-  const totalTransactions = txListQuery.data?.total ?? 0;
-
-  // Shared breakdown rows for the sub-tag pie chart and the table below it, so
-  // both use the same resolved color (falling back to a palette when a sub-tag
-  // has no color of its own) and the table swatches line up with the slices.
-  // Memoized so the map + two reduces don't re-run on every unrelated render.
-  const { breakdownData, breakdownTotal, breakdownMagnitude } = useMemo(() => {
-    const breakdown = (breakdownQuery.data?.breakdown as unknown as TagBreakdownSlice[]) ?? [];
-    const data = breakdown.map((slice, i) => {
-      const net = centsToAmount(centsOf(slice.net));
+  const bars = useMemo<ChartBar[]>(() => {
+    const byStart = new Map((chartSeriesQuery.data?.series ?? []).map((row) => [row.bucket_date, row]));
+    const monthly = chartRange.bucket === 'month';
+    const withYear = monthly && bucketStarts.length > 12;
+    return bucketStarts.map((start) => {
+      const row = byStart.get(start);
       return {
-        key: slice.uuid,
-        label: slice.is_parent ? `${slice.name} (direct)` : slice.name,
-        // Signed net (received − spent) per sub-tag, so the breakdown total
-        // reconciles with the Net Total summary card.
-        value: net,
-        // Magnitude drives the pie arc size and the "% of total" share, so the
-        // chart renders sensibly (and percentages stay positive and sum to 100%)
-        // even if a sub-tag is net-positive from refunds.
-        magnitude: Math.abs(net),
-        color: slice.color || chart.series[i % chart.series.length],
+        key: start,
+        label: formatCalendarDate(start, 'en-US', monthly ? { month: 'short', year: 'numeric' } : { month: 'short', day: 'numeric' }),
+        tick: formatCalendarDate(
+          start,
+          'en-US',
+          monthly ? (withYear ? { month: 'short', year: '2-digit' } : { month: 'short' }) : { month: 'short', day: 'numeric' },
+        ),
+        spent: row?.expenses ?? 0,
+        received: row?.income ?? 0,
       };
     });
-    return {
-      breakdownData: data,
-      // Added in whole cents: as floats, nets of -0.10, -0.20 and +0.30 came
-      // to -5.6e-17, shown as ($0.00).
-      breakdownTotal: centsToAmount(data.reduce((sum, d) => sum + centsOf(d.value), 0)),
-      breakdownMagnitude: centsToAmount(data.reduce((sum, d) => sum + centsOf(d.magnitude), 0)),
-    };
-  }, [breakdownQuery.data, chart.series]);
+  }, [chartSeriesQuery.data, chartRange, bucketStarts]);
+  const spent = centsToAmount(bars.reduce((sum, bar) => sum + centsOf(bar.spent), 0));
+  const received = centsToAmount(bars.reduce((sum, bar) => sum + centsOf(bar.received), 0));
+  const hasReceived = received > 0;
+  const hasActivity = spent > 0 || hasReceived;
+  const bucketWord = getBucketAxisLegend(chartRange.bucket).toLowerCase();
+  const chartTitle = hasReceived ? `Spent and received by ${bucketWord}` : `Spending by ${bucketWord}`;
+  const chartSummary = !hasActivity
+    ? `No transactions in the last ${chartRange.label}.`
+    : hasReceived
+      ? `${ledgerMoney(spent)} spent and ${ledgerMoney(received)} received in the last ${chartRange.label}.`
+      : `${ledgerMoney(spent)} spent in the last ${chartRange.label}.`;
+  // A dozen names fit under the bars (half that on a phone); a longer range names every few.
+  const tickEvery = Math.max(1, Math.ceil(bars.length / (narrow ? 6 : 12)));
+  const tickKeys = bars.filter((_, at) => (bars.length - 1 - at) % tickEvery === 0).map((bar) => bar.key);
+  const barByKey = useMemo(() => new Map(bars.map((bar) => [bar.key, bar])), [bars]);
+  /** The bars are named by month alone ("Nov"), which fits under any of them. */
+  const plainMonths = chartRange.bucket === 'month' && bucketStarts.length <= 12;
 
-  // The bar chart's text alternative.
-  const received = centsToAmount(monthlyData.reduce((sum, row) => sum + centsOf(row.income), 0));
-  const spent = centsToAmount(monthlyData.reduce((sum, row) => sum + centsOf(row.expenses), 0));
-  const historySummary = monthlyData.length
-    ? `${formatCurrency(received)} received and ${formatCurrency(spent)} spent across ${monthlyData.length} ${monthlyData.length === 1 ? 'period' : 'periods'}.`
-    : 'No transactions in this range.';
+  // The breakdown over the chart's range: every direct sub-tag, then the tag's own transactions.
+  const breakdownQuery = useTagBreakdownQuery(tagUuid, { start_date: rangeStartDate }, quiet);
+  const children = useMemo(
+    () =>
+      tag
+        ? tags
+            .filter((each) => each.parent_id === tag.id)
+            .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.name.localeCompare(b.name))
+        : [],
+    [tag, tags],
+  );
+  const breakdown = useMemo(() => {
+    const slices = breakdownQuery.data?.breakdown ?? [];
+    const sliceOf = new Map(slices.filter((slice) => !slice.is_parent).map((slice) => [slice.uuid, slice]));
+    const own = slices.find((slice) => slice.is_parent);
+    // A sub-tag the list doesn't have yet (just added elsewhere) still shows, from its slice.
+    const listed = new Set(children.map((child) => child.uuid));
+    const rows = [
+      ...children.map((child) => ({ uuid: child.uuid, name: child.name, color: child.color, to: `/tags/${child.uuid}`, slice: sliceOf.get(child.uuid) })),
+      ...slices
+        .filter((slice) => !slice.is_parent && !listed.has(slice.uuid))
+        .map((slice) => ({ uuid: slice.uuid, name: slice.name, color: slice.color, to: `/tags/${slice.uuid}`, slice })),
+      ...(own ? [{ uuid: own.uuid, name: `${own.name} (direct)`, color: own.color, to: null, slice: own }] : []),
+    ].map((row) => ({
+      ...row,
+      // Whole cents: nets of -0.10, -0.20 and +0.30 are 0, not -5.6e-17.
+      netCents: centsOf(row.slice?.net ?? 0),
+      count: row.slice?.count ?? 0,
+    }));
+    // A share is of the amounts' sizes, so a sub-tag that is net received still has one.
+    const shares = sharesOfWhole(rows.map((row) => Math.abs(row.netCents)));
+    return {
+      rows: rows.map((row, at) => ({ ...row, share: shares[at] ?? 0 })),
+      totalCents: rows.reduce((sum, row) => sum + row.netCents, 0),
+      shared: shares.some((share) => share > 0),
+    };
+  }, [breakdownQuery.data, children]);
+
+  // One page of the tag's transactions.
+  const txListQuery = useTagTransactionsQuery(tagUuid, { limit: TRANSACTIONS_PER_PAGE, offset: (currentPage - 1) * TRANSACTIONS_PER_PAGE });
+  const transactions = txListQuery.data?.transactions ?? EMPTY_LIST;
+  const totalTransactions = txListQuery.data?.total ?? 0;
+  const totalPages = Math.ceil(totalTransactions / TRANSACTIONS_PER_PAGE);
+  usePageInRange(currentPage, txListQuery.data && !txListQuery.isFetching ? totalPages : undefined, setCurrentPage);
+
+  // The breadcrumb: … / Tags / the tag's parents / this tag.
+  const ancestors = useMemo(() => (tag ? ancestorsOf(tag, tags) : []), [tag, tags]);
+  const parentCrumbs =
+    ancestors.length > 0
+      ? ancestors.map((each) => ({ label: each.name, to: `/tags/${each.uuid}` }))
+      : tag?.parent_uuid && tag.parent_name
+        ? [{ label: tag.parent_name, to: `/tags/${tag.parent_uuid}` }]
+        : [];
+  useBreadcrumb(parentCrumbs);
+
+  // Add child tag: the Tags page's own fields, starting under this tag.
+  const createTagMutation = useCreateTagMutation();
+  const {
+    control,
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors },
+  } = useForm<TagFormData>({ defaultValues: createDefaultTagForm(tag?.id ?? null), resolver: tagFormResolver });
+  useFormReset(reset, createDefaultTagForm(tag?.id ?? null), [addChildOpen, tag?.id]);
+  const addChild = async (form: TagFormData) => {
+    try {
+      await createTagMutation.mutateAsync(form);
+      toast.success('Tag added');
+      setAddChildOpen(false);
+    } catch (err) {
+      logger.error({ err }, 'Failed to create tag');
+      toast.error(apiErrorMessage(err, "The tag wasn't added."));
+    }
+  };
 
   if (isLoading) {
     return (
       <PageContainer>
-        <PageLoader label="Loading tag…" minHeight="100vh" />
+        <PageLoader label="Loading tag…" />
       </PageContainer>
     );
   }
 
-  if (error || !tag) {
+  if (isError && errorStatus(error) !== 404) {
     return (
       <PageContainer>
-        <Callout.Root color="red">
-          <Callout.Text>{error || 'Tag not found'}</Callout.Text>
-          <Box mt="2">
-            <Button variant="soft" color="red" onClick={() => navigate('/tags')}>
-              <ArrowLeft size={16} />
-              Back to Tags
-            </Button>
-          </Box>
-        </Callout.Root>
+        <LoadError
+          title="This tag didn't load"
+          message="Its details didn't arrive. Try again, or go back to Tags."
+          error={error}
+          onRetry={() => void refetch()}
+          retrying={isFetching}
+        />
       </PageContainer>
     );
   }
 
-  const totalPages = Math.ceil(totalTransactions / transactionsPerPage);
+  if (isError || !tag) {
+    return (
+      <PageContainer>
+        <PageHeader eyebrow="Ledger · Tag" title="Tag not found" backPath="/tags" backLabel="Back to tags" />
+        <EmptyState
+          title="Tag not found"
+          description="It may have been deleted, or it belongs to another ledger."
+          action={
+            <Button asChild variant="soft" color="gray">
+              <RouterLink to="/tags">Back to tags</RouterLink>
+            </Button>
+          }
+        />
+      </PageContainer>
+    );
+  }
+
+  // The band's figures, in whole cents.
+  const totalsOf = (slices: readonly { net: number; count: number }[] | undefined) =>
+    slices
+      ? { net: centsToAmount(slices.reduce((sum, slice) => sum + centsOf(slice.net), 0)), count: slices.reduce((sum, slice) => sum + slice.count, 0) }
+      : null;
+  const yearTotals = totalsOf(yearQuery.data?.breakdown);
+  const monthTotals = totalsOf(monthQuery.data?.breakdown);
+  const largest = (yearQuery.data?.breakdown ?? [])
+    .filter((slice) => !slice.is_parent)
+    .reduce<{ name: string; net: number; value: number } | null>((most, slice) => (most === null || slice.value > most.value ? slice : most), null);
+  const childCount = tag.child_count ?? children.length;
+  const countNote = (count: number) => `${count.toLocaleString()} ${count === 1 ? 'transaction' : 'transactions'}`;
+
+  const root = ancestors[0] ?? tag;
+  const directParent = ancestors[ancestors.length - 1];
+  const icon = getIconByName(tag.icon);
+  const TagIcon = icon?.component;
+  const mayAddChild = tag.level < TAG_DEEPEST_LEVEL;
+  const hasBreakdown = childCount > 0 || children.length > 0;
+
+  const chartHeight = hasBreakdown ? CHART_HEIGHT.withBreakdown : CHART_HEIGHT.alone;
+  // Where the tag shows in the money-flow report. Beside the breakdown, or under the chart of a
+  // tag that has none, so the two columns end near each other.
+  const namespaceNotice = (
+    <Notice>
+      {root.is_report_root ? (
+        <>
+          {root.id === tag.id ? 'Use this tag as a namespace in ' : `This tag is in the ${root.name} namespace. Open `}
+          <Link asChild underline="always">
+            <RouterLink to={`/reports/sankey/${root.uuid}`}>Reports → Money flow</RouterLink>
+          </Link>{' '}
+          to see where its money went.
+        </>
+      ) : (
+        <>
+          {root.id === tag.id ? 'Make this tag' : `Make ${root.name}`} a report namespace (Edit tag) to follow its money in Reports → Money
+          flow.
+        </>
+      )}
+    </Notice>
+  );
+
+  const refreshFigures = () => void queryClient.invalidateQueries({ queryKey: tagKeys.detail(tag.uuid) });
+  const toggleSelected = (transactionUuid: string) => {
+    const rows = new Set(selected);
+    if (!rows.delete(transactionUuid)) rows.add(transactionUuid);
+    setSelection({ tag: tagUuid, rows });
+  };
+  // The heading's box: every row of the page shown, or none when they all are already.
+  const toggleAll = () =>
+    setSelection({
+      tag: tagUuid,
+      rows: transactions.length > 0 && transactions.every((each) => selected.has(each.uuid)) ? new Set() : new Set(transactions.map((each) => each.uuid)),
+    });
 
   return (
     <PageContainer>
-      <Flex direction="column" gap="4">
-        {/* Custom identity header: tag icon + name + hierarchy path */}
-        <Flex justify="between" align="center" wrap="wrap" gap="2">
-          <Flex align="center" gap="3">
-            <IconButton
-              variant="soft"
-              color="gray"
-              aria-label="Back to tags"
-              onClick={() => navigate('/tags')}
+      <PageHeader
+        eyebrow="Ledger · Tag"
+        title={tag.name}
+        subtitle={tag.description || (tag.is_report_root ? 'A report namespace. Child tags roll up into it.' : undefined)}
+        backPath="/tags"
+        backLabel="Back to tags"
+        {...(tag.is_active === false ? { badge: <Badge color="gray">Inactive</Badge> } : {})}
+        actions={
+          <>
+            <Button size="3" variant="soft" color="gray" onClick={() => navigate(`/tags?edit=${tag.uuid}`)}>
+              Edit tag
+            </Button>
+            <Button
+              size="3"
+              onClick={() => setAddChildOpen(true)}
+              disabled={!mayAddChild}
+              {...(mayAddChild ? {} : { title: 'Tags go four levels deep: this one takes no child.' })}
             >
-              <ArrowLeft size={16} />
-            </IconButton>
-            <Flex align="center" gap="2">
-              {tag.icon && (() => {
-                const iconData = getIconByName(tag.icon);
-                if (iconData) {
-                  const IconComponent = iconData.component;
-                  // tag.color is data-driven (a tag's own color); preserve it.
-                  return <IconComponent size={32} style={{ /* lint:guard colour: the tag's own colour */ color: tag.color || 'var(--accent-11)' }} />;
-                }
-                return null;
-              })()}
-              <Box>
-                <Heading as="h1" size="6">
-                  {tag.name}
-                </Heading>
-                {tag.level > 0 && (
-                  <Text as="div" size="2" color="gray" mt="1">
-                    {tag.hierarchy_path}
-                  </Text>
-                )}
-              </Box>
-            </Flex>
-          </Flex>
-          <Button onClick={() => navigate(`/tags?edit=${tag.uuid}`)}>
-            <Edit size={16} />
-            Edit Tag
-          </Button>
-        </Flex>
+              Add child tag
+            </Button>
+          </>
+        }
+      />
+      <PageStack>
+        <StatBand label={`${tag.name} at a glance`}>
+          <Stat
+            lead
+            label="This year"
+            value={<Money amount={yearTotals?.net} />}
+            note={yearTotals ? (childCount > 0 ? `Across ${childCount} child ${childCount === 1 ? 'tag' : 'tags'}` : countNote(yearTotals.count)) : undefined}
+          />
+          <Stat label="This month" value={<Money amount={monthTotals?.net} />} note={monthTotals ? countNote(monthTotals.count) : undefined} />
+          {largest ? (
+            <Stat label="Largest" labelTone="gold" tone="gold" value={largest.name} note={<><Money amount={largest.net} /> this year</>} />
+          ) : (
+            <Stat
+              label="All time"
+              labelTone="gold"
+              tone="gold"
+              value={<Money amount={summary?.total_amount} />}
+              note={summary ? countNote(summary.transaction_count) : undefined}
+            />
+          )}
+        </StatBand>
 
-        {/* Description */}
-        {tag.description && (
-          <Card>
-            <Text size="2" color="gray">
-              {tag.description}
-            </Text>
-          </Card>
-        )}
-
-        {/* Summary Cards */}
-        <Grid columns={{ initial: '1', md: '4' }} gap="4">
-          <Card>
-            <Flex direction="column" gap="2">
-              <Text size="2" color="gray">Total Transactions</Text>
-              <Text size="6" weight="bold">
-                {summary?.transaction_count || 0}
-              </Text>
-            </Flex>
-          </Card>
-
-          <Card>
-            <Flex direction="column" gap="2">
-              <Text size="2" color="gray">Total Received</Text>
-              <Text size="6" weight="bold" color="green" highContrast>
-                {formatCurrency(Number(summary?.income_amount ?? 0))}
-              </Text>
-            </Flex>
-          </Card>
-
-          <Card>
-            <Flex direction="column" gap="2">
-              <Text size="2" color="gray">Total Spent</Text>
-              <Text size="6" weight="bold" color="red">
-                {formatCurrency(Math.abs(Number(summary?.expense_amount ?? 0)))}
-              </Text>
-            </Flex>
-          </Card>
-
-          <Card>
-            <Flex direction="column" gap="2">
-              <Text size="2" color="gray">Net Total</Text>
-              <Text size="6" weight="bold">
-                {formatCurrency(Number(summary?.total_amount ?? 0))}
-              </Text>
-            </Flex>
-          </Card>
-        </Grid>
-
-        {/* Transaction History Chart */}
-        <Card>
-          <Flex direction="column" gap="2">
-            <Flex justify="between" align="center" wrap="wrap" gap="2">
-              <Heading size="4">
-                Transaction History (Last {chartRange.label})
-              </Heading>
-              <Flex gap="1" wrap="wrap">
-                {CHART_RANGE_OPTIONS.map(option => (
-                  <Button
-                    key={option.key}
-                    size="1"
-                    variant={option.key === chartRangeKey ? 'solid' : 'soft'}
-                    onClick={() => setChartRangeKey(option.key)}
-                    disabled={isChartLoading}
-                  >
-                    {option.label}
-                  </Button>
-                ))}
-              </Flex>
-            </Flex>
-            <Box>
-              {isChartLoading ? (
-                <Flex align="center" justify="center" height="400px">
-                  <NuggetSpinner size={48} />
-                </Flex>
-              ) : monthlyData.length > 0 ? (
-                <ChartFigure
-                title={`Received and spent, last ${chartRange.label}`}
-                summary={historySummary}
-                columns={[getBucketAxisLegend(chartRange.bucket) || 'Period', 'Received', 'Spent']}
-                rows={monthlyData.map((row) => [row.month, formatCurrency(row.income), formatCurrency(row.expenses)])}
-              >
-                <Box height="400px">
-                  <ResponsiveBar
-                  data={monthlyData}
-                  keys={['income', 'expenses']}
-                  indexBy="month"
-                  margin={{ top: 20, right: 20, bottom: 60, left: 80 }}
-                  padding={0.3}
-                  valueScale={{ type: 'linear' }}
-                  colors={[chart.positive, chart.negative]}
-                  borderRadius={4}
-                  valueFormat={(value) => formatCurrency(value)}
-                  axisBottom={{
-                    tickSize: 5,
-                    tickPadding: 5,
-                    tickRotation: -45,
-                    legend: getBucketAxisLegend(chartRange.bucket),
-                    legendPosition: 'middle',
-                    legendOffset: 50
-                  }}
-                  axisLeft={{
-                    tickSize: 5,
-                    tickPadding: 5,
-                    tickRotation: 0,
-                    legend: 'Amount ($)',
-                    legendPosition: 'middle',
-                    legendOffset: -60,
-                    format: (value) => formatMoney(Number(value), { wholeUnits: true })
-                  }}
-                  labelSkipWidth={12}
-                  labelSkipHeight={12}
-                  labelTextColor={(bar) => chart.textOn(bar.color)}
-                  legends={[
-                    {
-                      dataFrom: 'keys',
-                      data: [
-                        { id: 'income', label: 'Received', color: chart.positive },
-                        { id: 'expenses', label: 'Spent', color: chart.negative },
-                      ],
-                      anchor: 'top-right',
-                      direction: 'row',
-                      justify: false,
-                      translateX: 0,
-                      translateY: -20,
-                      itemsSpacing: 2,
-                      itemWidth: 100,
-                      itemHeight: 20,
-                      itemDirection: 'left-to-right',
-                      itemOpacity: 0.85,
-                      symbolSize: 20,
-                      effects: [
+        <DetailLayout
+          side={
+            <>
+              <KeyValueList
+                title="About this tag"
+                items={[
+                  {
+                    label: 'Parent',
+                    value: directParent ? (
+                      <Link asChild underline="always">
+                        <RouterLink to={`/tags/${directParent.uuid}`}>{directParent.name}</RouterLink>
+                      </Link>
+                    ) : tag.parent_uuid && tag.parent_name ? (
+                      <Link asChild underline="always">
+                        <RouterLink to={`/tags/${tag.parent_uuid}`}>{tag.parent_name}</RouterLink>
+                      </Link>
+                    ) : (
+                      '—'
+                    ),
+                  },
+                  {
+                    label: 'Report namespace',
+                    value: tag.is_report_root ? 'Yes' : root.id !== tag.id && root.is_report_root ? `In ${root.name}` : 'No',
+                  },
+                  { label: 'Active', value: tag.is_active === false ? 'No' : 'Yes' },
+                  ...(TagIcon
+                    ? [
                         {
-                          on: 'hover',
-                          style: {
-                            itemOpacity: 1
-                          }
-                        }
+                          label: 'Icon',
+                          value: (
+                            <Flex asChild align="center" justify="end">
+                              <span>
+                                {/* The tag's own colour, as its rows and pickers show it. */}
+                                {tag.color ? (
+                                  <TagIcon size={18} aria-label={icon?.name ?? 'Tag icon'} style={{ /* lint:guard colour: the tag's own colour */ color: tag.color }} />
+                                ) : (
+                                  <TagIcon size={18} aria-label={icon?.name ?? 'Tag icon'} />
+                                )}
+                              </span>
+                            </Flex>
+                          ),
+                        },
                       ]
+                    : []),
+                  { label: 'Created', value: formatInstantDate(tag.created_at, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' }) || '—' },
+                ]}
+              />
+              <KeyValueList
+                title="All time"
+                items={[
+                  { label: 'Transactions', value: summary ? summary.transaction_count.toLocaleString() : '—' },
+                  { label: 'Received', value: <Money amount={summary?.income_amount} />, ...(summary && summary.income_amount > 0 ? { tone: 'green' as const } : {}) },
+                  { label: 'Spent', value: <Money amount={summary ? -Math.abs(summary.expense_amount) : undefined} tone="negative" /> },
+                  { label: 'Net', value: <Money amount={summary?.total_amount} tone="negative" />, total: true },
+                ]}
+              />
+              {hasBreakdown && namespaceNotice}
+            </>
+          }
+        >
+          <SectionCard
+            label={chartTitle}
+            flush
+            padded
+            aside={
+              <Select.Root value={chartRange.key} onValueChange={setChartRangeKey} size="1">
+                <Select.Trigger variant="ghost" color="gray" aria-label="Chart range" />
+                <Select.Content position="popper" align="end">
+                  {CHART_RANGE_OPTIONS.map((option) => (
+                    <Select.Item key={option.key} value={option.key}>
+                      Last {option.label}
+                    </Select.Item>
+                  ))}
+                </Select.Content>
+              </Select.Root>
+            }
+          >
+            {isChartLoading ? (
+              <Flex align="center" justify="center" height={chartHeight}>
+                <NuggetSpinner size={40} />
+              </Flex>
+            ) : (
+              <ChartFigure
+                title={`${chartTitle}, last ${chartRange.label}`}
+                summary={chartSummary}
+                columns={[getBucketAxisLegend(chartRange.bucket), 'Spent', ...(hasReceived ? ['Received'] : [])]}
+                rows={
+                  hasActivity
+                    ? bars.map((bar) => [
+                        bar.label,
+                        <Money key="spent" amount={bar.spent} />,
+                        ...(hasReceived ? [<Money key="received" amount={bar.received} />] : []),
+                      ])
+                    : []
+                }
+              >
+                <Box height={chartHeight}>
+                  <ResponsiveBar
+                    data={bars}
+                    keys={hasReceived ? ['spent', 'received'] : ['spent']}
+                    indexBy="key"
+                    groupMode="grouped"
+                    // A day's or a dated month's name is wider than its bar: room for the last one.
+                    margin={{ top: 8, right: plainMonths ? 0 : 18, bottom: 28, left: 52 }}
+                    padding={bars.length > 16 ? 0.2 : 0.1}
+                    innerPadding={1}
+                    valueScale={{ type: 'linear' }}
+                    // Navy bars (gold on navy), the bar today is in picked out; money in is green.
+                    colors={(bar) =>
+                      bar.id === 'received' ? chart.positive : bar.index === bars.length - 1 ? (chart.series[1] ?? chart.accent) : chart.accent
                     }
-                  ]}
-                  theme={chart.nivo}
-                  tooltip={({ id, value, indexValue }) => (
-                    <Box
-                      px="3" py="2" className="rounded-[var(--radius-3)] bg-[var(--color-panel-solid)] border border-[var(--gray-6)] text-[var(--gray-12)]"
-                    >
-                      <strong>{indexValue}</strong>
-                      <br />
-                      {id === 'income' ? 'Received' : 'Spent'}: {formatMoney(value)}
-                    </Box>
-                  )}
-                />
-                </Box>
-                </ChartFigure>
-              ) : (
-                <Flex align="center" justify="center" height="400px">
-                  <Text size="2" color="gray">
-                    No transaction history available
-                  </Text>
-                </Flex>
-              )}
-            </Box>
-          </Flex>
-        </Card>
-
-        {/* Sub-tag Breakdown Pie Chart (only when this tag has sub-tags) */}
-        {(tag.child_count ?? 0) > 0 && (
-          <Card>
-            <Flex direction="column" gap="2">
-              <Heading size="4">
-                Net by Sub-Tag (Last {chartRange.label})
-              </Heading>
-              <Text size="1" color="gray">
-                Net amount (received − spent) per sub-tag; the total reconciles with Net Total above.
-                Each transaction is counted once: transactions tagged with a sub-tag
-                count toward that sub-tag; those tagged only with {tag.name} count toward {tag.name}.
-              </Text>
-              <Box>
-                {breakdownData.length > 0 ? (
-                  <ChartFigure
-                  title={`Net by sub-tag, last ${chartRange.label}`}
-                  summary={`${breakdownData.length} ${breakdownData.length === 1 ? 'tag' : 'tags'}, net ${formatCurrency(breakdownTotal)} in all; the amounts are in the table below.`}
-                  columns={[]}
-                  rows={[]}
-                >
-                  <Box height="400px">
-                    <ResponsivePie
-                    data={breakdownData.map(d => ({
-                      id: d.label,
-                      label: d.label,
-                      // Arc size by magnitude; the real signed net rides along
-                      // for the labels/tooltip below.
-                      value: d.magnitude,
-                      net: d.value,
-                      color: d.color,
-                    }))}
-                    margin={{ top: 40, right: 120, bottom: 40, left: 120 }}
-                    innerRadius={0.5}
-                    padAngle={0.7}
-                    cornerRadius={3}
-                    activeOuterRadiusOffset={8}
-                    colors={{ datum: 'data.color' }}
-                    borderWidth={1}
-                    borderColor={{ from: 'color', modifiers: [['darker', 0.2]] }}
-                    arcLinkLabelsSkipAngle={10}
-                    arcLinkLabelsTextColor={chart.text}
-                    arcLinkLabelsThickness={2}
-                    arcLinkLabelsColor={{ from: 'color' }}
-                    arcLabelsSkipAngle={12}
-                    arcLabel={(d) => formatCurrency(Number(d.data.net))}
-                    arcLabelsTextColor={(d) => chart.textOn(String(d.color))}
+                    borderRadius={2}
+                    enableLabel={false}
+                    enableGridY
+                    gridYValues={4}
+                    axisLeft={{ tickSize: 0, tickPadding: 8, tickValues: 4, format: (value) => ledgerMoney(Number(value), { compact: true }) }}
+                    axisBottom={{ tickSize: 0, tickPadding: 8, tickValues: tickKeys, format: (key) => barByKey.get(String(key))?.tick ?? '' }}
                     theme={chart.nivo}
-                    tooltip={({ datum }) => (
-                      <Box
-                        px="3" py="2" className="rounded-[var(--radius-3)] bg-[var(--color-panel-solid)] border border-[var(--gray-6)] text-[var(--gray-12)]"
-                      >
-                        <strong>{datum.id}</strong>
-                        <br />
-                        {formatCurrency(Number(datum.data.net))}
-                        {breakdownMagnitude > 0 && (
-                          <> ({((Number(datum.value) / breakdownMagnitude) * 100).toFixed(1)}%)</>
-                        )}
+                    tooltip={({ id, value, indexValue }) => (
+                      <Box px="3" py="2" className="whitespace-nowrap rounded-[var(--radius-3)] bg-[var(--color-panel-solid)] border border-[var(--gray-6)] text-[var(--gray-12)]">
+                        <Text as="div" size="1" weight="bold">
+                          {barByKey.get(String(indexValue))?.label ?? indexValue}
+                        </Text>
+                        <Text as="div" size="1">
+                          {id === 'received' ? 'Received' : 'Spent'}: {ledgerMoney(value)}
+                        </Text>
                       </Box>
                     )}
                   />
-                  </Box>
-                  </ChartFigure>
-                ) : (
-                  <Flex align="center" justify="center" height="400px">
-                    <Text size="2" color="gray">
-                      No sub-tag activity in this range
-                    </Text>
-                  </Flex>
-                )}
-              </Box>
-
-              {/* Breakdown table: amount and % of total per sub-tag */}
-              {breakdownData.length > 0 && (
-                <ScrollArea scrollbars="horizontal">
-                <Table.Root variant="surface" size="1">
-                  <Table.Header>
-                    <Table.Row>
-                      <Table.ColumnHeaderCell>Tag</Table.ColumnHeaderCell>
-                      <Table.ColumnHeaderCell justify="end">Amount</Table.ColumnHeaderCell>
-                      <Table.ColumnHeaderCell justify="end">% of total</Table.ColumnHeaderCell>
-                    </Table.Row>
-                  </Table.Header>
-                  <Table.Body>
-                    {breakdownData.map(d => (
-                      <Table.Row key={d.key}>
-                        <Table.RowHeaderCell>
-                          <Flex align="center" gap="2">
-                            <Box
-                              width="12px"
-                              height="12px"
-                              flexShrink="0"
-                              style={{
-                                borderRadius: 3,
-                                // lint:guard colour: the slice's colour (its own, or the palette's).
-                                backgroundColor: d.color,
-                              }}
-                            />
-                            <Text size="2">{d.label}</Text>
-                          </Flex>
-                        </Table.RowHeaderCell>
-                        <Table.Cell justify="end">
-                          <Text size="2">{formatCurrency(d.value)}</Text>
-                        </Table.Cell>
-                        <Table.Cell justify="end">
-                          <Text size="2" color="gray">
-                            {breakdownMagnitude > 0 ? ((d.magnitude / breakdownMagnitude) * 100).toFixed(1) : '0.0'}%
-                          </Text>
-                        </Table.Cell>
-                      </Table.Row>
-                    ))}
-                    <Table.Row>
-                      <Table.RowHeaderCell>
-                        <Text size="2" weight="bold">Total</Text>
-                      </Table.RowHeaderCell>
-                      <Table.Cell justify="end">
-                        <Text size="2" weight="bold">{formatCurrency(breakdownTotal)}</Text>
-                      </Table.Cell>
-                      <Table.Cell justify="end">
-                        <Text size="2" weight="bold">100%</Text>
-                      </Table.Cell>
-                    </Table.Row>
-                  </Table.Body>
-                </Table.Root>
-                </ScrollArea>
-              )}
-            </Flex>
-          </Card>
-        )}
-
-        {/* Transactions Table. Zero the Card's intrinsic padding and drive it
-            with a responsive Box so the per-transaction cards aren't doubly
-            inset on mobile. */}
-        <Card style={{ padding: 0 }}>
-          <Box px={{ initial: '2', sm: '4' }} py="4">
-          <Flex direction="column" gap="4">
-            <Flex justify="between" align="center">
-              <Text size="4" weight="bold" className="text-[var(--gray-12)]">
-                Transactions
-              </Text>
-              <Text size="2" color="gray">
-                {totalTransactions} total
-              </Text>
-            </Flex>
-
-            {transactions.length > 0 ? (
-              <>
-                <RadixTransactionTable
-                  transactions={transactions}
-                  onTransactionClick={openTransactionEdit}
-                  // Refresh in place instead of a full page reload. A tag change
-                  // can also alter membership/chart, so reload those too.
-                  onTransactionUpdated={() => {
-                    // Refresh in place; keepPreviousData avoids a chart flash.
-                    void txListQuery.refetch();
-                    void chartSeriesQuery.refetch();
-                    void breakdownQuery.refetch();
-                  }}
-                />
-
-                {totalPages > 1 && (
-                  <SharedPagination
-                    currentPage={currentPage}
-                    totalPages={totalPages}
-                    totalItems={totalTransactions}
-                    onPageChange={setCurrentPage}
-                  />
-                )}
-              </>
-            ) : (
-              <Box p="6" className="text-center">
-                <Text size="2" color="gray">
-                  No transactions found for this tag
-                </Text>
-              </Box>
+                </Box>
+              </ChartFigure>
             )}
-          </Flex>
-          </Box>
-        </Card>
-      </Flex>
+          </SectionCard>
+
+          {!hasBreakdown && namespaceNotice}
+          {hasBreakdown && (
+            <TableCard
+              title="Breakdown"
+              note={`Net by child tag, last ${chartRange.label}`}
+              minWidth="320px"
+              empty={
+                breakdown.rows.length === 0 ? (
+                  <EmptyState bare compact level="none" title="No child tags yet" description="Add a child tag to split this tag's money." />
+                ) : undefined
+              }
+            >
+              <Table.Header>
+                <Table.Row>
+                  <Table.ColumnHeaderCell>Child tag</Table.ColumnHeaderCell>
+                  <MoneyHeaderCell>Amount</MoneyHeaderCell>
+                  <MoneyHeaderCell>% of total</MoneyHeaderCell>
+                </Table.Row>
+              </Table.Header>
+              <Table.Body>
+                {breakdown.rows.map((row) => (
+                  <TableRow key={row.uuid} {...(row.to ? { onClick: rowClick(() => navigate(row.to)), className: 'cursor-pointer' } : {})}>
+                    <Table.RowHeaderCell>
+                      <Flex align="center" gap="2">
+                        {row.color && (
+                          <Box
+                            width="10px"
+                            height="10px"
+                            flexShrink="0"
+                            className="rounded-[2px]"
+                            aria-hidden="true"
+                            style={{ /* lint:guard colour: the tag's own colour */ backgroundColor: row.color }}
+                          />
+                        )}
+                        {row.to ? (
+                          <RowLink to={row.to}>{row.name}</RowLink>
+                        ) : (
+                          <Text weight="medium">{row.name}</Text>
+                        )}
+                      </Flex>
+                    </Table.RowHeaderCell>
+                    <MoneyCell>{row.count > 0 ? <Money amount={centsToAmount(row.netCents)} tone="negative" /> : <Text color="gray">—</Text>}</MoneyCell>
+                    <Table.Cell justify="end">
+                      <Text color="gray">{row.count > 0 ? percentText(row.share) : '—'}</Text>
+                    </Table.Cell>
+                  </TableRow>
+                ))}
+                <Table.Row>
+                  <Table.RowHeaderCell>
+                    <Text weight="bold">Total</Text>
+                  </Table.RowHeaderCell>
+                  <MoneyCell>
+                    <Text weight="bold">
+                      <Money amount={centsToAmount(breakdown.totalCents)} tone="negative" />
+                    </Text>
+                  </MoneyCell>
+                  <Table.Cell justify="end">
+                    <Text weight="bold">{breakdown.shared ? '100%' : '—'}</Text>
+                  </Table.Cell>
+                </Table.Row>
+              </Table.Body>
+            </TableCard>
+          )}
+
+        </DetailLayout>
+
+        {/* Under both columns: the shared table has more columns than the main one holds. */}
+        <RadixTransactionTable
+          label={`Transactions tagged ${tag.name}`}
+          transactions={transactions}
+          loading={txListQuery.isLoading}
+          onTransactionClick={openTransactionEdit}
+          showCheckboxes={true}
+          selectedTransactions={selected}
+          onTransactionSelect={toggleSelected}
+          onSelectAll={toggleAll}
+          onClearSelection={clearSelection}
+          // A quick action can change what the tag holds: its figures, chart and list reload in place.
+          onTransactionUpdated={refreshFigures}
+          // The card's title bar, as a TableCard draws one.
+          toolbar={
+            <Flex
+              align="center"
+              justify="between"
+              gap="3"
+              wrap="wrap"
+              px={scaled(18)}
+              py={scaled(14)}
+              className="bg-[var(--surface-subtle)] border-b border-[var(--hairline)]"
+            >
+              <Heading as="h2" color="gray" className="caps-label">
+                Transactions
+              </Heading>
+              <Text color="gray" className={SMALL_TEXT}>
+                {totalTransactions.toLocaleString()} total
+              </Text>
+            </Flex>
+          }
+          emptyState={
+            <EmptyState
+              bare
+              compact
+              level="none"
+              title="No transactions carry this tag"
+              description="Tag a transaction, or a budget item whose transactions should carry it."
+            />
+          }
+          footer={
+            totalPages > 1 ? (
+              <SharedPagination
+                variant="footer"
+                currentPage={currentPage}
+                totalPages={totalPages}
+                totalItems={totalTransactions}
+                itemsPerPage={TRANSACTIONS_PER_PAGE}
+                onPageChange={setCurrentPage}
+                itemLabel="transactions"
+              />
+            ) : undefined
+          }
+        />
+      </PageStack>
+
+      <Dialog.Root open={addChildOpen} onOpenChange={setAddChildOpen}>
+        <Dialog.Content maxWidth="500px">
+          <Dialog.Title>Add child tag</Dialog.Title>
+          <Dialog.Description size="2" color="gray" mb="4">
+            A new tag under {tag.name}. Its transactions count toward {tag.name} too.
+          </Dialog.Description>
+          <form noValidate onSubmit={handleSubmit(addChild)}>
+            <TagFormFields
+              idPrefix="add-child-tag"
+              control={control}
+              register={register}
+              errors={errors}
+              // Tags go four levels deep: none below the deepest.
+              parents={tags.filter((each) => each.level < TAG_DEEPEST_LEVEL)}
+              offerTop
+            />
+            <Box mt="4">
+              <FormActions>
+                <Dialog.Close>
+                  <Button type="button" size="3" variant="soft" color="gray">
+                    Cancel
+                  </Button>
+                </Dialog.Close>
+                <Button type="submit" size="3" disabled={createTagMutation.isPending}>
+                  {createTagMutation.isPending ? 'Adding…' : 'Add tag'}
+                </Button>
+              </FormActions>
+            </Box>
+          </form>
+        </Dialog.Content>
+      </Dialog.Root>
     </PageContainer>
   );
 };

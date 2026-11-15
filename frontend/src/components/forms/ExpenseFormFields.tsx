@@ -1,21 +1,19 @@
 import React, { useId } from 'react';
 import { type UseFormReturn, Controller } from 'react-hook-form';
 import { toast } from 'react-hot-toast';
-import { X } from 'lucide-react';
-import { Card, Flex, Text, Button, TextField, TextArea, Select, Grid, Box } from '@radix-ui/themes';
+import { Box, Button, Flex, Select, TextField, TextArea } from '@radix-ui/themes';
+import { BUDGET_PRIORITIES, BUDGET_PRIORITY_LABELS } from '@nuggets/shared';
 import FormSelectRoot from './FormSelectRoot';
 import type { Category, Tag } from '../../services/api';
 import type { BudgetItemFormData } from '../../types/forms';
-import RadixIconPicker from '../RadixIconPicker';
-import RadixColorPicker from '../RadixColorPicker';
 import CurrencyInput from '../CurrencyInput';
-import TagSelector from '../TagSelector';
-import SingleTagSelector from '../SingleTagSelector';
-import BudgetItemNamespaceTags from '../BudgetItemNamespaceTags';
+import FormSection, { FormField, ToggleField, fieldHintId } from '../FormSection';
+import Notice from '../Notice';
+import { ledgerMoney } from '../LedgerMoneyFormat';
 import { requiredMonthlySavings } from '../../utils/envelopeSavings';
-import FieldError, { fieldErrorProps } from './FieldError';
+import { fieldErrorProps, fieldErrorDescribedBy } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
-import { BUDGET_PRIORITIES, BUDGET_PRIORITY_LABELS, formatMoney } from '@nuggets/shared';
+import { AppearanceFields, AutoTagField, InstructionsField, NotesField, OptionalDate, TagFields, asBudgetItemForm } from './budgetItemFormParts';
 
 /**
  * Expense form shape + defaults, co-located with the shared fields component.
@@ -58,9 +56,23 @@ interface ExpenseFormFieldsProps {
   budgetItemUuid?: string | null | undefined;
   /** The envelope's live balance when editing (null for a new item). */
   currentBalance?: number | null;
+  /** Something before the name, in the first group, which then has no heading: the add page's kind switch. */
+  leading?: React.ReactNode;
+  /** Under the envelope switch: why it can't be changed (the edit page's rollover-locked note). */
+  envelopeNote?: React.ReactNode;
+  /** Whether "More" starts open: the edit page opens it, the add page leaves it folded. */
+  moreOpen?: boolean;
 }
 
-/** Shared field block for the add/edit expense forms. */
+/** The icon and colour an expense has until it is given its own. */
+const DEFAULT_ICON = 'CreditCard';
+const DEFAULT_COLOR = '#8B5CF6';
+
+/**
+ * The add and edit expense forms' fields, as the groups of an entry form (`FormSection`s): the
+ * item, its envelope (what makes it save up month to month), and the rarely used rest folded
+ * under "More". The page supplies the card and the buttons.
+ */
 const ExpenseFormFields: React.FC<ExpenseFormFieldsProps> = ({
   form,
   categories,
@@ -72,129 +84,243 @@ const ExpenseFormFields: React.FC<ExpenseFormFieldsProps> = ({
   onAutoTagChange,
   budgetItemUuid = null,
   currentBalance = null,
+  leading,
+  envelopeNote,
+  moreOpen = false,
 }) => {
   const { register, control, watch, setValue, formState: { errors } } = form;
   const fieldId = useId();
+  const id = (name: string) => `${fieldId}-${name}`;
+  const shared = asBudgetItemForm(form);
 
   const watchedType = watch('type');
   const watchedDefault = watch('default_budget_amount');
   const watchedTarget = watch('rollover_target_amount');
   const watchedStarting = watch('rollover_starting_balance');
   const watchedTargetDate = watch('rollover_target_date');
-  const colorValue = watch('color');
-  const showEnvelopeSection = watchedType === 'Envelope';
+  const isEnvelope = watchedType === 'Envelope';
+
+  // An envelope rolls over and a monthly item doesn't; leaving the envelope lets go of its target.
+  const setEnvelope = (on: boolean) => {
+    setValue('type', on ? 'Envelope' : 'Monthly', { shouldDirty: true });
+    setValue('rollover', on, { shouldDirty: true });
+    if (!on) {
+      setValue('rollover_target_amount', undefined);
+      setValue('rollover_target_date', null);
+      setValue('rollover_starting_balance', undefined);
+      setValue('rollover_starting_balance_date', undefined);
+    }
+  };
+
+  // What the envelope needs each month to reach its target by its date, when the amount
+  // entered falls short of it. Without a target date there is no deadline to check against.
+  const monthly = watchedDefault || 0;
+  const target = watchedTarget || 0;
+  // The envelope's live balance when editing, else the starting balance entered.
+  const balance = currentBalance ?? (watchedStarting || 0);
+  const required = isEnvelope && monthly > 0 ? requiredMonthlySavings(target, balance, watchedTargetDate) : null;
+  const shortfall = required && monthly < required.amount ? required : null;
+
+  const moreHasError = Boolean(errors.description || errors.notes || errors.instructions || errors.icon || errors.color || errors.subtype);
 
   return (
-    <Flex direction="column" gap="6">
-      {/* Expense Name */}
-      <Flex direction="column" gap="2">
-        <Text as="label" htmlFor="name" size="2" weight="medium">Expense Name *</Text>
-        <TextField.Root
-          id="name"
-          {...register('name')}
-          {...fieldErrorProps('name', errors.name, !errors.name && 'name-help')}
-          placeholder="e.g., Groceries, Entertainment, Clothing"
-          size="3"
-        />
-        {errors.name ? (
-          <FieldError fieldId="name" message={errors.name.message as string} />
-        ) : (
-          <Text id="name-help" size="1" color="gray">
-            Enter a descriptive name for your expense
-          </Text>
-        )}
-      </Flex>
+    <>
+      <FormSection {...(leading ? {} : { title: 'The item' })}>
+        {leading}
 
-      {/* Icon and Color Selection */}
-      <Grid columns={{ initial: '1', sm: '2' }} gap="5">
-        <Controller
-          control={control}
-          name="icon"
-          render={({ field }) => (
-            <RadixIconPicker
-              value={field.value || 'CreditCard'}
-              onChange={(icon) => field.onChange(icon)}
-              color={colorValue || '#8B5CF6'}
-              disabled={loading}
-              label="Icon"
-            />
-          )}
-        />
-        <Controller
-          control={control}
-          name="color"
-          render={({ field }) => (
-            <RadixColorPicker
-              value={field.value || '#8B5CF6'}
-              onChange={(color) => field.onChange(color)}
-              disabled={loading}
-              label="Color"
-            />
-          )}
-        />
-      </Grid>
+        <FormField label="Name" htmlFor={id('name')} required error={errors.name?.message}>
+          <TextField.Root
+            id={id('name')}
+            size="3"
+            autoComplete="off"
+            placeholder="e.g. Groceries, Entertainment, Clothing"
+            {...register('name')}
+            {...fieldErrorProps(id('name'), errors.name)}
+          />
+        </FormField>
 
-      {/* Type, Priority, Subtype */}
-      <Grid columns={{ initial: '1', sm: '3' }} gap="5">
-        <Flex direction="column" gap="2">
-          <Text as="label" htmlFor={`${fieldId}-type`} size="2" weight="medium">Type</Text>
+        <FormField label="Category" htmlFor={id('category')}>
           <Controller
             control={control}
-            name="type"
+            name="category_id"
             render={({ field }) => (
               <FormSelectRoot
-                value={field.value ?? undefined}
-                onValueChange={(value) => {
-                  field.onChange(value);
-                  // Type-specific rollover defaults.
-                  if (value === 'Envelope') {
-                    setValue('rollover', true);
-                  } else if (value === 'Monthly') {
-                    setValue('rollover', false);
-                    setValue('rollover_target_amount', undefined);
-                    setValue('rollover_target_date', null);
-                    setValue('rollover_starting_balance', undefined);
-                    setValue('rollover_starting_balance_date', undefined);
-                  }
-                }}
+                value={field.value?.toString() || 'null'}
+                onValueChange={(value) => field.onChange(value && value !== 'null' ? parseInt(value) : null)}
                 size="3"
               >
-                <Select.Trigger id={`${fieldId}-type`} />
+                <Select.Trigger id={id('category')} />
                 <Select.Content>
-                  <Select.Item value="Monthly">Monthly</Select.Item>
-                  <Select.Item value="Envelope">Envelope</Select.Item>
-                </Select.Content>
-              </FormSelectRoot>
-            )}
-          />
-        </Flex>
-
-        <Flex direction="column" gap="2">
-          <Text as="label" htmlFor={`${fieldId}-priority`} size="2" weight="medium">Priority</Text>
-          <Controller
-            control={control}
-            name="priority"
-            render={({ field }) => (
-              <FormSelectRoot value={field.value ?? undefined} onValueChange={field.onChange} size="3">
-                <Select.Trigger id={`${fieldId}-priority`} />
-                <Select.Content>
-                  {BUDGET_PRIORITIES.map((p) => (
-                    <Select.Item key={p} value={p}>{BUDGET_PRIORITY_LABELS[p]}</Select.Item>
+                  <Select.Item value="null">None</Select.Item>
+                  {categories.map((category) => (
+                    <Select.Item key={category.id} value={category.id.toString()}>
+                      {category.name}
+                    </Select.Item>
                   ))}
                 </Select.Content>
               </FormSelectRoot>
             )}
           />
-        </Flex>
+        </FormField>
 
-        <Flex direction="column" gap="2">
-          <Text as="label" htmlFor={`${fieldId}-subtype`} size="2" weight="medium">Subtype</Text>
+        <FormField label="Priority" htmlFor={id('priority')}>
+          <Controller
+            control={control}
+            name="priority"
+            render={({ field }) => (
+              <FormSelectRoot value={field.value ?? undefined} onValueChange={field.onChange} size="3">
+                <Select.Trigger id={id('priority')} />
+                <Select.Content>
+                  {BUDGET_PRIORITIES.map((priority) => (
+                    <Select.Item key={priority} value={priority}>{BUDGET_PRIORITY_LABELS[priority]}</Select.Item>
+                  ))}
+                </Select.Content>
+              </FormSelectRoot>
+            )}
+          />
+        </FormField>
+
+        <FormField label="Monthly amount" htmlFor={id('amount')} error={errors.default_budget_amount?.message}>
+          <Controller
+            control={control}
+            name="default_budget_amount"
+            render={({ field }) => (
+              <CurrencyInput
+                id={id('amount')}
+                name="default_budget_amount"
+                {...optionalAmountInput(field)}
+                {...fieldErrorProps(id('amount'), errors.default_budget_amount)}
+                size="3"
+              />
+            )}
+          />
+        </FormField>
+      </FormSection>
+
+      <FormSection title="Envelope (long-term saving)">
+        <ToggleField
+          id={id('envelope')}
+          label="Save in an envelope"
+          hint="What isn’t spent stays in the envelope and rolls into next month, so it builds up toward something."
+          checked={isEnvelope}
+          onCheckedChange={setEnvelope}
+        />
+
+        {envelopeNote && <Box gridColumn="1 / -1">{envelopeNote}</Box>}
+
+        {isEnvelope && (
+          <>
+            <FormField label="Target" htmlFor={id('target')} error={errors.rollover_target_amount?.message}>
+              <Controller
+                control={control}
+                name="rollover_target_amount"
+                render={({ field }) => (
+                  <CurrencyInput
+                    id={id('target')}
+                    name="rollover_target_amount"
+                    {...optionalAmountInput(field)}
+                    {...fieldErrorProps(id('target'), errors.rollover_target_amount)}
+                    size="3"
+                  />
+                )}
+              />
+            </FormField>
+
+            <FormField
+              label="Target date"
+              htmlFor={id('target-date')}
+              labelId={id('target-date-label')}
+              error={errors.rollover_target_date?.message}
+              hint="Optional. With a date, the monthly amount is checked against it."
+            >
+              <Controller
+                control={control}
+                name="rollover_target_date"
+                render={({ field }) => (
+                  <OptionalDate
+                    id={id('target-date')}
+                    labelId={id('target-date-label')}
+                    value={field.value}
+                    onChange={(day) => field.onChange(day || null)}
+                    what="target date"
+                    describedBy={fieldErrorDescribedBy(id('target-date'), errors.rollover_target_date, fieldHintId(id('target-date')))}
+                  />
+                )}
+              />
+            </FormField>
+
+            <FormField label="Starting balance" htmlFor={id('starting')} error={errors.rollover_starting_balance?.message}>
+              <Controller
+                control={control}
+                name="rollover_starting_balance"
+                render={({ field }) => (
+                  <CurrencyInput
+                    id={id('starting')}
+                    name="rollover_starting_balance"
+                    {...optionalAmountInput(field)}
+                    {...fieldErrorProps(id('starting'), errors.rollover_starting_balance)}
+                    size="3"
+                    allowNegative
+                  />
+                )}
+              />
+            </FormField>
+
+            <FormField
+              label="Starting balance date"
+              htmlFor={id('starting-date')}
+              labelId={id('starting-date-label')}
+              error={errors.rollover_starting_balance_date?.message}
+            >
+              <Controller
+                control={control}
+                name="rollover_starting_balance_date"
+                render={({ field }) => (
+                  <OptionalDate
+                    id={id('starting-date')}
+                    labelId={id('starting-date-label')}
+                    value={field.value}
+                    onChange={(day) => field.onChange(day || undefined)}
+                    what="starting balance date"
+                    describedBy={fieldErrorDescribedBy(id('starting-date'), errors.rollover_starting_balance_date)}
+                  />
+                )}
+              />
+            </FormField>
+          </>
+        )}
+
+        {shortfall && (
+          <Flex direction="column" align="start" gap="2" gridColumn="1 / -1">
+            <Notice tone="danger" title="Monthly amount is too low">
+              {`${ledgerMoney(monthly)} a month won’t reach your target of ${ledgerMoney(target)} by the target date. It takes ${ledgerMoney(shortfall.amount)} a month: (${ledgerMoney(target)} − ${ledgerMoney(balance)} ${currentBalance != null ? 'current balance' : 'starting balance'}) ÷ ${shortfall.months} month${shortfall.months === 1 ? '' : 's'} until the target date = ${ledgerMoney(shortfall.amount)}`}
+            </Notice>
+            <Button
+              type="button"
+              size="2"
+              variant="soft"
+              color="red"
+              onClick={() => {
+                setValue('default_budget_amount', shortfall.amount, { shouldDirty: true });
+                toast.success('Monthly amount updated');
+              }}
+            >
+              Set to {ledgerMoney(shortfall.amount)} a month
+            </Button>
+          </Flex>
+        )}
+      </FormSection>
+
+      <FormSection title="More" collapsible defaultOpen={moreOpen} forceOpen={moreHasError}>
+        <AppearanceFields form={shared} idPrefix={fieldId} defaultIcon={DEFAULT_ICON} defaultColor={DEFAULT_COLOR} disabled={loading} />
+
+        <FormField label="Subtype" htmlFor={id('subtype')} hint="The group it sits under on the Budget page.">
           <Controller
             control={control}
             name="subtype"
             render={({ field }) => (
               <FormSelectRoot value={field.value ?? undefined} onValueChange={field.onChange} size="3">
-                <Select.Trigger id={`${fieldId}-subtype`} />
+                <Select.Trigger id={id('subtype')} aria-describedby={fieldHintId(id('subtype'))} />
                 <Select.Content>
                   <Select.Item value="Fixed">Fixed</Select.Item>
                   <Select.Item value="Flexible">Flexible</Select.Item>
@@ -203,262 +329,20 @@ const ExpenseFormFields: React.FC<ExpenseFormFieldsProps> = ({
               </FormSelectRoot>
             )}
           />
-        </Flex>
-      </Grid>
+        </FormField>
 
-      {/* Category */}
-      <Flex direction="column" gap="2">
-        <Text as="label" htmlFor={`${fieldId}-category`} size="2" weight="medium">Category</Text>
-        <Controller
-          control={control}
-          name="category_id"
-          render={({ field }) => (
-            <FormSelectRoot
-              value={field.value?.toString() || 'null'}
-              onValueChange={(value) => field.onChange(value && value !== 'null' ? parseInt(value) : null)}
-              size="3"
-            >
-              <Select.Trigger id={`${fieldId}-category`} placeholder="Select a category..." />
-              <Select.Content>
-                <Select.Item value="null">Select a category...</Select.Item>
-                {categories.map(category => (
-                  <Select.Item key={category.id} value={category.id.toString()}>
-                    {category.name}
-                  </Select.Item>
-                ))}
-              </Select.Content>
-            </FormSelectRoot>
-          )}
-        />
-      </Flex>
+        <AutoTagField idPrefix={fieldId} tags={tags} autoTag={autoTag} onAutoTagChange={onAutoTagChange} what="this expense" />
 
-      {/* Default Budget Amount */}
-      <Flex direction="column" gap="2">
-        <Text as="label" htmlFor="default_budget_amount" size="2" weight="medium">
-          {watchedType === 'Monthly' ? 'Monthly Budget Amount' : 'Monthly Savings Amount'}
-        </Text>
-        <Controller
-          control={control}
-          name="default_budget_amount"
-          render={({ field }) => (
-            <CurrencyInput
-              id="default_budget_amount"
-              name="default_budget_amount"
-              {...optionalAmountInput(field)}
-              {...fieldErrorProps('default_budget_amount', errors.default_budget_amount)}
-              size="3"
-            />
-          )}
-        />
-        <FieldError fieldId="default_budget_amount" message={errors.default_budget_amount?.message} />
-      </Flex>
+        <TagFields idPrefix={fieldId} tags={tags} selectedTags={selectedTags} onTagsChange={onTagsChange} budgetItemUuid={budgetItemUuid} />
 
-      {/* Budget Validation Section */}
-      {(() => {
-        const defaultBudgetAmount = watchedDefault || 0;
-        const targetAmount = watchedTarget || 0;
-        // The envelope's live balance when editing, else the starting balance entered.
-        const balance = currentBalance ?? (watchedStarting || 0);
+        <FormField label="Description" htmlFor={id('description')} span="full">
+          <TextArea id={id('description')} size="3" rows={2} {...register('description')} />
+        </FormField>
 
-        let hasValidationErrors = false;
-        let requiredBudgetAmount = 0;
-        let validationMessage = '';
-
-        // Without a target date there's no deadline to save toward, so nothing to check.
-        const required = watchedType === 'Envelope' && defaultBudgetAmount > 0
-          ? requiredMonthlySavings(targetAmount, balance, watchedTargetDate)
-          : null;
-        if (required && defaultBudgetAmount < required.amount) {
-          hasValidationErrors = true;
-          requiredBudgetAmount = required.amount;
-          const monthsText = `${required.months} month${required.months === 1 ? '' : 's'}`;
-          validationMessage = `To reach your target of ${formatMoney(Number(targetAmount) || 0)} by the target date, you need to save ${formatMoney(Number(required.amount) || 0)} monthly. Calculation: (${formatMoney(Number(targetAmount) || 0)} - ${formatMoney(Number(balance) || 0)} ${currentBalance != null ? 'current balance' : 'starting balance'}) ÷ ${monthsText} until the target date = ${formatMoney(Number(required.amount) || 0)}`;
-        }
-
-        if (!hasValidationErrors) return null;
-
-        const handleAutoFix = () => {
-          setValue('default_budget_amount', requiredBudgetAmount);
-          toast.success('Budget amount updated with correct value');
-        };
-
-        // Red warning for insufficient budget.
-        return (
-          <Card className="[--card-background-color:var(--red-3)]">
-            <Flex align="start" gap="3">
-              <Box flexShrink="0">
-                <X size={20} className="text-[var(--red-11)]" />
-              </Box>
-              <Flex direction="column" gap="2" flexGrow="1" flexBasis="0%">
-                <Text size="2" weight="medium" color="red">
-                  Insufficient Savings Amount
-                </Text>
-                <Text size="2" color="red">{validationMessage}</Text>
-                <Flex direction="column" gap="1">
-                  <Text size="2" color="red">
-                    <strong>Current Monthly Savings:</strong> {formatMoney(Number(defaultBudgetAmount) || 0)}
-                  </Text>
-                  <Text size="2" color="red">
-                    <strong>Required Monthly Savings:</strong> {formatMoney(Number(requiredBudgetAmount) || 0)}
-                  </Text>
-                </Flex>
-                <div>
-                  <Button
-                    type="button"
-                    onClick={handleAutoFix}
-                    size="2"
-                    color="red"
-                    variant="soft"
-                    style={{ cursor: 'pointer' }}
-                  >
-                    Fix Savings Amount
-                  </Button>
-                </div>
-              </Flex>
-            </Flex>
-          </Card>
-        );
-      })()}
-
-      {/* Envelope Settings Section */}
-      {showEnvelopeSection && (
-        <Card>
-          <Flex direction="column" gap="4">
-            <Text size="2" weight="medium">Envelope Settings</Text>
-
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-              <Flex direction="column" gap="2">
-                <Text as="label" htmlFor="rollover_target_amount" size="2" weight="medium">Target Amount</Text>
-                <Controller
-                  control={control}
-                  name="rollover_target_amount"
-                  render={({ field }) => (
-                    <CurrencyInput
-                      id="rollover_target_amount"
-                      name="rollover_target_amount"
-                      {...optionalAmountInput(field)}
-                      {...fieldErrorProps('rollover_target_amount', errors.rollover_target_amount)}
-                      size="3"
-                    />
-                  )}
-                />
-                <FieldError fieldId="rollover_target_amount" message={errors.rollover_target_amount?.message} />
-              </Flex>
-
-              <Flex direction="column" gap="2">
-                <Text as="label" htmlFor="rollover_starting_balance" size="2" weight="medium">Starting Balance</Text>
-                <Controller
-                  control={control}
-                  name="rollover_starting_balance"
-                  render={({ field }) => (
-                    <CurrencyInput
-                      id="rollover_starting_balance"
-                      name="rollover_starting_balance"
-                      {...optionalAmountInput(field)}
-                      {...fieldErrorProps('rollover_starting_balance', errors.rollover_starting_balance)}
-                      size="3"
-                      allowNegative
-                    />
-                  )}
-                />
-                <FieldError fieldId="rollover_starting_balance" message={errors.rollover_starting_balance?.message} />
-              </Flex>
-            </Grid>
-
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-              <Flex direction="column" gap="2">
-                <Text as="label" htmlFor="rollover_starting_balance_date" size="2" weight="medium">Starting Balance Date</Text>
-                <TextField.Root
-                  id="rollover_starting_balance_date"
-                  type="date"
-                  {...register('rollover_starting_balance_date')}
-                  size="3"
-                />
-              </Flex>
-
-              <Flex direction="column" gap="2">
-                <Text as="label" htmlFor="rollover_target_date" size="2" weight="medium">Target Date</Text>
-                <TextField.Root
-                  id="rollover_target_date"
-                  type="date"
-                  {...register('rollover_target_date')}
-                  size="3"
-                />
-                <Text size="1" color="gray">
-                  When the envelope should reach its target. Optional; used to check the monthly savings amount.
-                </Text>
-              </Flex>
-            </Grid>
-          </Flex>
-        </Card>
-      )}
-
-      {/* Description */}
-      <Flex direction="column" gap="2">
-        <Text as="label" htmlFor={`${fieldId}-description`} size="2" weight="medium">Description</Text>
-        <TextArea
-          id={`${fieldId}-description`}
-          {...register('description')}
-          rows={3}
-          placeholder="Optional description of this expense..."
-        />
-      </Flex>
-
-      {/* Tags */}
-      <Flex direction="column" gap="2">
-        <Text as="div" id={`${fieldId}-tags`} size="2" weight="medium">Tags</Text>
-        <TagSelector
-          aria-labelledby={`${fieldId}-tags`}
-          selectedTags={selectedTags}
-          onChange={onTagsChange}
-          tags={tags}
-          placeholder="Select tags..."
-        />
-      </Flex>
-
-      {/* Report namespace tags */}
-      <BudgetItemNamespaceTags budgetItemUuid={budgetItemUuid} />
-
-      {/* Transaction Auto-Tag */}
-      <Flex direction="column" gap="2">
-        <Text as="div" id={`${fieldId}-auto-tag`} size="2" weight="medium">Auto-Tag for Transactions</Text>
-        <Text size="1" color="gray" mb="1">
-          Automatically apply this tag to all transactions assigned to this expense
-        </Text>
-        <SingleTagSelector
-          aria-labelledby={`${fieldId}-auto-tag`}
-          selectedTag={autoTag}
-          onChange={onAutoTagChange}
-          tags={tags}
-          placeholder="Select auto-tag (optional)..."
-        />
-      </Flex>
-
-      {/* Notes */}
-      <Flex direction="column" gap="2">
-        <Text as="label" htmlFor={`${fieldId}-notes`} size="2" weight="medium">Notes</Text>
-        <TextArea
-          id={`${fieldId}-notes`}
-          {...register('notes')}
-          rows={3}
-          placeholder="Additional notes or details..."
-        />
-      </Flex>
-
-      {/* AI instructions */}
-      <Flex direction="column" gap="2">
-        <Text as="label" htmlFor={`${fieldId}-instructions`} size="2" weight="medium">✨ AI instructions</Text>
-        <TextArea
-          id={`${fieldId}-instructions`}
-          {...register('instructions')}
-          rows={3}
-          placeholder="Context your AI agent (via MCP) reads when it works with this expense..."
-        />
-        <Text size="1" color="gray">
-          Free-form context for AI agents. Distinct from the user-facing notes above.
-        </Text>
-      </Flex>
-    </Flex>
+        <NotesField form={shared} idPrefix={fieldId} />
+        <InstructionsField form={shared} idPrefix={fieldId} />
+      </FormSection>
+    </>
   );
 };
 

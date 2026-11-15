@@ -2,15 +2,17 @@ import React, { useMemo } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Dialog, Flex, Text, Button, Box } from '@radix-ui/themes';
+import { Dialog, Flex, Text, Button } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
 import CurrencyInput from './CurrencyInput';
 import { nullableAmountInput, refuseAmountPastColumn } from './forms/optionalAmount';
-import FieldError, { fieldErrorProps } from './forms/FieldError';
+import { fieldErrorProps } from './forms/FieldError';
+import { FormField } from './FormSection';
+import FormActions from './FormActions';
+import KeyValueList, { KeyValueRow } from './KeyValueList';
+import { Money, ledgerMoney } from './LedgerMoneyFormat';
 import { useAdjustBalanceMutation } from '../hooks/queries';
-import { textColorProps } from '../utils/textColor';
 import { useFormReset } from '../hooks/useFormReset';
-import { formatMoney } from '@nuggets/shared';
 
 interface AdjustBalanceModalProps {
   open: boolean;
@@ -20,6 +22,11 @@ interface AdjustBalanceModalProps {
   /** The account's current (event-based) balance, in the same pre-signed convention. */
   /** null when the balance is unavailable; the server computes the delta either way. */
   currentBalance: number | null;
+  /**
+   * The balance the bank last reported, when the account is connected to one: offered as the
+   * new balance in one click. The field still starts empty.
+   */
+  bankBalance?: number | null | undefined;
 }
 
 interface AdjustBalanceFormData {
@@ -59,6 +66,7 @@ const AdjustBalanceModal: React.FC<AdjustBalanceModalProps> = ({
   accountUuid,
   accountName,
   currentBalance,
+  bankBalance,
 }) => {
   const adjust = useAdjustBalanceMutation();
   const schema = useMemo(() => adjustBalanceSchema(currentBalance), [currentBalance]);
@@ -66,6 +74,7 @@ const AdjustBalanceModal: React.FC<AdjustBalanceModalProps> = ({
     control,
     handleSubmit,
     reset,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<AdjustBalanceFormData>({
     defaultValues: { targetBalance: null },
@@ -86,7 +95,7 @@ const AdjustBalanceModal: React.FC<AdjustBalanceModalProps> = ({
     try {
       const result = await adjust.mutateAsync({ uuid: accountUuid, targetBalance: target as number });
       if (result.adjusted) {
-        toast.success(`Balance adjusted to ${formatMoney(result.balance)}`);
+        toast.success(`Balance adjusted to ${ledgerMoney(result.balance)}`);
       } else {
         toast(result.message ?? 'Balance already matches; no adjustment created.');
       }
@@ -95,6 +104,12 @@ const AdjustBalanceModal: React.FC<AdjustBalanceModalProps> = ({
       toast.error(err instanceof Error ? err.message : 'Could not adjust balance');
     }
   };
+
+  // The bank's figure is worth offering only when it is one, and isn't the balance already.
+  const offerBank =
+    bankBalance !== null && bankBalance !== undefined && (currentBalance === null || Math.abs(bankBalance - currentBalance) >= 0.01)
+      ? bankBalance
+      : null;
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -106,52 +121,65 @@ const AdjustBalanceModal: React.FC<AdjustBalanceModalProps> = ({
         </Dialog.Description>
 
         <form onSubmit={handleSubmit(onSubmit, () => document.getElementById(FIELD_ID)?.focus())} noValidate>
-          <Flex direction="column" gap="3">
-            <Flex justify="between" align="center">
-              <Text size="2" color="gray">Current balance</Text>
-              <Text size="2" weight="medium" className="text-[var(--gray-12)]">{currentBalance === null ? 'Unavailable' : formatMoney(currentBalance)}</Text>
-            </Flex>
+          <Flex direction="column" gap="4">
+            <KeyValueList density="compact">
+              <KeyValueRow
+                label="Current balance"
+                value={currentBalance === null ? 'Unavailable' : <Money amount={currentBalance} />}
+                {...(currentBalance === null ? { tone: 'gray' as const } : {})}
+              />
+              {offerBank !== null && <KeyValueRow label="At the bank" value={<Money amount={offerBank} />} />}
+            </KeyValueList>
 
-            <Box>
-              <Text as="label" size="2" weight="medium" htmlFor={FIELD_ID} className="text-[var(--gray-12)]">
-                New balance
-              </Text>
-              <Box mt="1">
-                <Controller
-                  control={control}
-                  name="targetBalance"
-                  render={({ field }) => (
-                    <CurrencyInput
-                      id={FIELD_ID}
-                      {...nullableAmountInput(field.value, field.onChange)}
-                      onBlur={field.onBlur}
-                      allowNegative
-                      placeholder="0.00"
-                      {...fieldErrorProps(FIELD_ID, errors.targetBalance)}
-                    />
-                  )}
-                />
-              </Box>
-              <FieldError fieldId={FIELD_ID} message={errors.targetBalance?.message} />
-            </Box>
+            <FormField label="New balance" htmlFor={FIELD_ID} error={errors.targetBalance?.message}>
+              <Controller
+                control={control}
+                name="targetBalance"
+                render={({ field }) => (
+                  <CurrencyInput
+                    id={FIELD_ID}
+                    {...nullableAmountInput(field.value, field.onChange)}
+                    onBlur={field.onBlur}
+                    allowNegative
+                    placeholder="0.00"
+                    {...fieldErrorProps(FIELD_ID, errors.targetBalance)}
+                  />
+                )}
+              />
+              {offerBank !== null && (
+                <Flex>
+                  <Button
+                    type="button"
+                    size="1"
+                    variant="ghost"
+                    onClick={() => setValue('targetBalance', offerBank, { shouldDirty: true, shouldValidate: true })}
+                  >
+                    Use the bank’s balance
+                  </Button>
+                </Flex>
+              )}
+            </FormField>
 
             {adjustment !== null && (
-              <Flex justify="between" align="center">
-                <Text size="2" color="gray">Adjustment</Text>
-                <Text size="2" weight="bold" {...textColorProps(noChange ? 'gray' : adjustment > 0 ? 'green' : 'red')}>
-                  {noChange ? 'No change' : `${adjustment > 0 ? '+' : '-'}${formatMoney(Math.abs(adjustment))}`}
-                </Text>
-              </Flex>
+              <KeyValueList density="compact">
+                <KeyValueRow
+                  total
+                  label="Adjustment"
+                  value={noChange ? <Text color="gray">No change</Text> : <Money amount={adjustment} tone="signed" plusSign negative="sign" />}
+                />
+              </KeyValueList>
             )}
-          </Flex>
 
-          <Flex gap="3" mt="4" justify="end">
-            <Dialog.Close>
-              <Button type="button" variant="soft" color="gray">Cancel</Button>
-            </Dialog.Close>
-            <Button type="submit" disabled={isSubmitting || adjust.isPending}>
-              {adjust.isPending ? 'Adjusting…' : 'Adjust balance'}
-            </Button>
+            <FormActions>
+              <Dialog.Close>
+                <Button type="button" size="3" variant="soft" color="gray">
+                  Cancel
+                </Button>
+              </Dialog.Close>
+              <Button type="submit" size="3" disabled={isSubmitting || adjust.isPending}>
+                {adjust.isPending ? 'Adjusting…' : 'Adjust balance'}
+              </Button>
+            </FormActions>
           </Flex>
         </form>
       </Dialog.Content>

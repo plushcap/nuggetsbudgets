@@ -38,7 +38,7 @@ describe('a matching rule bound past what can be stored', () => {
     });
     renderWithProviders(<Theme><BudgetMatchingRulesPage /></Theme>, { route: `/${RULE}/edit` });
     const user = userEvent.setup();
-    const max = await screen.findByRole('textbox', { name: 'Maximum Amount' });
+    const max = await screen.findByRole('textbox', { name: 'Maximum amount' });
     await user.type(max, '99999999999');
     await user.click(screen.getAllByRole('button', { name: /save changes/i })[0]!);
 
@@ -46,7 +46,35 @@ describe('a matching rule bound past what can be stored', () => {
     expect(max).toHaveAccessibleDescription('Enter an amount up to 9,999,999,999.99.');
     expect(screen.getAllByText('Enter an amount up to 9,999,999,999.99.')).toHaveLength(1);
     expect(screen.queryByText(/amount_max/)).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Minimum Amount' })).not.toHaveAttribute('aria-invalid');
+    expect(screen.getByRole('textbox', { name: 'Minimum amount' })).not.toHaveAttribute('aria-invalid');
     expect(api.calls(PUT)).toHaveLength(0);
+  });
+});
+
+// A minimum of 50 with a maximum of 10 was saved, listed as "$50.00 to $10.00", and matched nothing.
+describe('a matching rule whose minimum is above its maximum', () => {
+  it('is refused beside the maximum and not sent, then saved once the bounds are in order', async () => {
+    const api = mockApi({
+      'GET /budgets/item-matching-rules': [rule],
+      'GET /budgets/items': [budgetItem({ id: 5, name: 'Shopping' })],
+      'GET /merchants': [],
+      [PUT]: savedMatchingRule(rule),
+    });
+    renderWithProviders(<Theme><BudgetMatchingRulesPage /></Theme>, { route: `/${RULE}/edit` });
+    const user = userEvent.setup();
+    const min = await screen.findByRole('textbox', { name: 'Minimum amount' });
+    const max = screen.getByRole('textbox', { name: 'Maximum amount' });
+    await user.type(min, '50');
+    await user.type(max, '10');
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0]!);
+
+    await waitFor(() => expect(max).toHaveAttribute('aria-invalid', 'true'));
+    expect(max).toHaveAccessibleDescription('Maximum amount can’t be less than the minimum amount');
+    expect(api.calls(PUT)).toHaveLength(0);
+
+    await user.clear(max);
+    await user.type(max, '50');
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0]!);
+    await waitFor(() => expect(api.calls(PUT)).toHaveLength(1));
   });
 });

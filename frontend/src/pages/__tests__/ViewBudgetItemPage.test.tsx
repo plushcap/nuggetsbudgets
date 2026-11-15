@@ -8,9 +8,9 @@ import { makeTestQueryClient } from '../../test/renderWithProviders';
 import ViewBudgetItemPage from '../ViewBudgetItemPage';
 
 /**
- * The budget item page lists the item's transactions in the chosen window, newest
- * first, without split parents (their splits carry the spending), and goes back
- * to the first page of the list when the window changes.
+ * The budget item page lists the item's activity in the chosen window: its transactions,
+ * newest first, without split parents (their splits carry the spending), in one stream with
+ * its budget events; and goes back to the first page of the list when the window changes.
  */
 const item = vi.hoisted(() => ({
   id: 9,
@@ -43,25 +43,31 @@ const scoped = vi.hoisted(() => ({ data: [] as unknown[] }));
 const empty = vi.hoisted(() => [] as never[]);
 const items = vi.hoisted(() => [item] as Record<string, unknown>[]);
 const history = vi.hoisted(() => ({ data: undefined as unknown }));
+const log = vi.hoisted(() => ({ events: [] as unknown[], rules: [] as unknown[] }));
 
 vi.mock('../../hooks/queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/queries')>()),
   useBudgetItemsQuery: () => ({ data: items, isLoading: false }),
   useBudgetItemHistoryQuery: () => ({ data: history.data, isLoading: false, isError: false }),
+  useBudgetEventHistoryQuery: () => ({ data: { success: true, data: log.events, message: '' }, isLoading: false }),
+  useBudgetItemMatchingRulesByItemQuery: () => ({ data: log.rules, isLoading: false, isError: false }),
+  useBudgetPeriodsQuery: () => ({ data: empty }),
+  useBudgetPeriodItemsQuery: () => ({ data: undefined, isLoading: false }),
   useCategoriesQuery: () => ({ data: empty }),
   useMerchantsQuery: () => ({ data: empty }),
+  useUsersQuery: () => ({ data: empty }),
+  useTagsQuery: () => ({ data: empty }),
   useTransactionsWithFiltersQuery: () => ({ data: scoped.data, isLoading: false, refetch: vi.fn() }),
 }));
-vi.mock('../../contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light' }) }));
-// The charts need a laid-out DOM: list the bars and merchant tiles they are given instead.
+// The charts need a laid-out DOM: list the bars and points they are given instead.
 vi.mock('@nivo/bar', () => ({
   ResponsiveBar: ({ data }: { data: { month: string; total: number }[] }) => (
     <ul>{data.map((d) => <li key={d.month} data-testid="bar" data-total={d.total} />)}</ul>
   ),
 }));
-vi.mock('@nivo/treemap', () => ({
-  ResponsiveTreeMap: ({ data }: { data: { children: { name: string; value: number }[] } }) => (
-    <ul>{data.children.map((c) => <li key={c.name} data-testid="merchant" data-value={c.value} />)}</ul>
+vi.mock('@nivo/line', () => ({
+  ResponsiveLine: ({ data }: { data: { data: { x: string; y: number }[] }[] }) => (
+    <ul>{data[0]?.data.map((d) => <li key={d.x} data-testid="balance" data-y={d.y} />)}</ul>
   ),
 }));
 
@@ -79,6 +85,22 @@ const page = () => (
 );
 const renderPage = () => render(page());
 
+/** The merchants the "Spending by merchant" card lists: each one's name and amount. */
+const merchantShares = () =>
+  within(within(screen.getByRole('region', { name: 'Spending by merchant' })).getByRole('list'))
+    .getAllByRole('listitem')
+    .map((li) => li.textContent);
+
+describe('ViewBudgetItemPage header', () => {
+  it('names the item, and leads to its rules and its editor', async () => {
+    scoped.data = [];
+    renderPage();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Groceries' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Rules' })).toHaveAttribute('href', '/budget-items/bi-9/rules');
+    expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/budget-items/bi-9/edit');
+  });
+});
+
 describe('ViewBudgetItemPage transactions', () => {
   it('lists the spending newest first, without split parents', async () => {
     scoped.data = [
@@ -88,7 +110,7 @@ describe('ViewBudgetItemPage transactions', () => {
       tx(4, '2026-10-04', { budget_item_uuid: 'another item' }),
     ];
     renderPage();
-    expect(await screen.findByText('2 transactions in the last 1 month')).toBeInTheDocument();
+    expect(await screen.findByText('2 transactions and 0 budget changes in the last 1 month')).toBeInTheDocument();
     const descriptions = screen.getAllByText(/^purchase \d$/).map((el) => el.textContent);
     expect(descriptions.filter((d, i) => descriptions.indexOf(d) === i)).toEqual(['purchase 2', 'purchase 1']);
   });
@@ -101,7 +123,7 @@ describe('ViewBudgetItemPage transactions', () => {
     expect(screen.getByRole('button', { name: 'Page 2' })).toHaveAttribute('aria-current', 'page');
 
     await userEvent.click(screen.getByRole('button', { name: '3 months' }));
-    expect(await screen.findByText('30 transactions in the last 3 months')).toBeInTheDocument();
+    expect(await screen.findByText('30 transactions and 0 budget changes in the last 3 months')).toBeInTheDocument();
     const pagination = screen.getByRole('button', { name: 'Page 1' });
     expect(pagination).toHaveAttribute('aria-current', 'page');
     expect(within(document.body).queryAllByText('purchase 30').length).toBeGreaterThan(0);
@@ -117,7 +139,7 @@ describe('ViewBudgetItemPage transactions', () => {
 
     scoped.data = scoped.data.slice(0, 40); // two pages of 25 now
     rerender(page());
-    expect(await screen.findByText('40 transactions in the last 1 month')).toBeInTheDocument();
+    expect(await screen.findByText('40 transactions and 0 budget changes in the last 1 month')).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Page 2' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getAllByText(/^purchase \d+$/).length).toBeGreaterThan(0);
   });
@@ -130,13 +152,11 @@ describe('ViewBudgetItemPage transactions', () => {
       tx(2, '2026-11-01', { amount: -1250.75, merchant_name: 'Acme Payroll' }),
     ];
     renderPage();
-    await screen.findByText('2 transactions in the last 1 month');
+    await screen.findByText('2 transactions and 0 budget changes in the last 1 month');
     const bars = screen.getAllByTestId('bar').map((el) => Number(el.dataset.total));
     expect(bars.length).toBeGreaterThan(0);
     for (const total of bars) expect(total).toBeCloseTo(3749.25, 2);
-    const merchants = screen.getAllByTestId('merchant').map((el) => Number(el.dataset.value));
-    expect(merchants).toHaveLength(1);
-    expect(merchants[0]).toBeCloseTo(3749.25, 2);
+    expect(merchantShares()).toEqual(['Acme Payroll$3,749.25 · 100.0%']);
   });
 
   // The buckets and merchants were float sums, so purchases of 0.10 and 0.20
@@ -149,16 +169,101 @@ describe('ViewBudgetItemPage transactions', () => {
       tx(4, '2026-11-02', { amount: -5.1, merchant_name: 'Bakery' }),
     ];
     renderPage();
-    await screen.findByText('4 transactions in the last 1 month');
-    const merchants = screen.getAllByTestId('merchant').map((el) => Number(el.dataset.value));
-    expect(merchants).toEqual([5.1]);
+    await screen.findByText('4 transactions and 0 budget changes in the last 1 month');
+    expect(merchantShares()).toEqual(['Bakery$5.10 · 100.0%']);
     for (const total of screen.getAllByTestId('bar').map((el) => Number(el.dataset.total))) expect(total).toBe(5.1);
   });
 });
 
-// An expense's actual is pre-signed (negative when it spent), and the goal card
-// showed "Previously Spent" only for a positive one, so never for an expense that had spent.
-describe('ViewBudgetItemPage goal progress', () => {
+// The item's budget events (the event log) and its spending are one list.
+describe('ViewBudgetItemPage activity stream', () => {
+  const recorded = new Date().toISOString();
+  const event = (id: number, extra: Record<string, unknown>) => ({
+    eventId: id,
+    timestamp: recorded,
+    budgetItemName: 'Groceries',
+    periodName: 'Unknown',
+    eventType: 'budget_update',
+    transactionType: 'add',
+    amount: 150,
+    description: null,
+    userName: 'Pat Example',
+    ...extra,
+  });
+
+  const withEvents = async (check: () => void | Promise<void>) => {
+    scoped.data = [tx(1, '2026-10-01')];
+    log.events = [event(1, {}), event(2, { eventType: 'transfer', transactionType: 'move_out', amount: 40, description: 'To the vet fund' })];
+    try {
+      renderPage();
+      await screen.findByText('1 transaction and 2 budget changes in the last 1 month');
+      await check();
+    } finally {
+      log.events = [];
+    }
+  };
+  const rowOf = (text: string) => screen.getByText(text).closest('tr') as HTMLElement;
+
+  it('shows each budget event as what it did, signed by which way the money went', async () => {
+    await withEvents(() => {
+      // An event without a description is named for what it did (the phone's line under it, and its badge, say so too).
+      const budgeted = screen.getAllByText('Budgeted')[0]?.closest('tr') as HTMLElement;
+      expect(budgeted).toHaveTextContent('+$150.00');
+      expect(rowOf('To the vet fund')).toHaveTextContent('Moved out');
+      expect(rowOf('To the vet fund')).toHaveTextContent('($40.00)');
+      expect(rowOf('purchase 1')).toHaveTextContent('($1.00)');
+    });
+  });
+
+  it('narrows to the transactions, or to the budget changes', async () => {
+    await withEvents(async () => {
+      await userEvent.click(screen.getByRole('button', { name: 'Budget changes' }));
+      expect(screen.queryByText('purchase 1')).not.toBeInTheDocument();
+      expect(screen.getByText('To the vet fund')).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole('button', { name: 'Transactions' }));
+      expect(screen.getByText('purchase 1')).toBeInTheDocument();
+      expect(screen.queryByText('To the vet fund')).not.toBeInTheDocument();
+    });
+  });
+
+  it('gives a transaction its quick actions, as the transaction table does', async () => {
+    await withEvents(async () => {
+      await userEvent.click(within(rowOf('purchase 1')).getByRole('button', { name: /^Quick actions for purchase 1/ }));
+      expect(await screen.findByRole('dialog', { name: /transaction actions/i })).toBeInTheDocument();
+    });
+  });
+});
+
+describe('ViewBudgetItemPage automation note', () => {
+  it('says how many active rules file transactions here, and leads to them', async () => {
+    scoped.data = [];
+    log.rules = [
+      { uuid: 'r1', is_active: true, merchant_name: 'Corner shop' },
+      { uuid: 'r2', is_active: true, merchant_name: 'Bakery' },
+      { uuid: 'r3', is_active: false, merchant_name: 'Closed shop' },
+    ];
+    try {
+      renderPage();
+      const note = (await screen.findByText('Automation')).closest('[role="note"]') as HTMLElement;
+      expect(note).toHaveTextContent('2 matching rules file Corner shop and Bakery here automatically.');
+      expect(within(note).getByRole('link', { name: 'Manage rules' })).toHaveAttribute('href', '/budget-items/bi-9/rules');
+    } finally {
+      log.rules = [];
+    }
+  });
+
+  it('offers to add a rule when there is none', async () => {
+    scoped.data = [];
+    renderPage();
+    const note = (await screen.findByText('Automation')).closest('[role="note"]') as HTMLElement;
+    expect(within(note).getByRole('link', { name: 'Add a rule' })).toHaveAttribute('href', '/budget-items/bi-9/rules');
+  });
+});
+
+// An expense's actual is pre-signed (negative when it spent), and the target card
+// showed what was spent only for a positive one, so never for an expense that had spent.
+describe('ViewBudgetItemPage target progress', () => {
   const figures = (actual: string) => ({
     budget_item_uuid: 'bi-9',
     periods: [],
@@ -166,44 +271,74 @@ describe('ViewBudgetItemPage goal progress', () => {
   });
   const envelope = { ...item, type: 'Envelope', rollover: true, rollover_target_amount: 500 };
 
-  const withEnvelope = async (actual: string, check: () => void | Promise<void>) => {
+  const withEnvelope = async (actual: string, check: (card: HTMLElement) => void | Promise<void>) => {
     scoped.data = [];
     items[0] = envelope;
     history.data = figures(actual);
     try {
       renderPage();
-      expect(await screen.findByText('Progress Toward Target')).toBeInTheDocument();
-      await check();
+      await check(await screen.findByRole('region', { name: 'Toward the target' }));
     } finally {
       items[0] = item;
       history.data = undefined;
     }
   };
 
-  it('shows what an expense spent this period as Previously Spent', async () => {
-    await withEnvelope('-20.00', () => {
-      // The card wants the amount spent, positive, and shows it as "-$20.00".
-      expect(screen.getByText('Previously Spent:').parentElement).toHaveTextContent('Previously Spent:-$20.00');
+  it('shows what the envelope holds against its target, from the period’s figures', async () => {
+    await withEnvelope('-20.00', (card) => {
+      expect(within(card).getByText('Saved so far').closest('.kv-row')).toHaveTextContent(/^Saved so far\$80\.00$/);
+      expect(within(card).getByText('To go').closest('.kv-row')).toHaveTextContent(/^To go\$420\.00$/);
+      // The band: the balance, and its share of the target.
+      expect(screen.getByText('Envelope balance').parentElement).toHaveTextContent('$80.00');
+      expect(screen.getByText('Progress').parentElement).toHaveTextContent('16.0%');
     });
   });
 
-  it('shows no Previously Spent line for a period of net refunds', async () => {
-    await withEnvelope('15.00', () => {
-      expect(screen.queryByText('Previously Spent:')).not.toBeInTheDocument();
+  it('shows what an expense spent this period', async () => {
+    await withEnvelope('-20.00', (card) => {
+      expect(within(card).getByText('Spent this month').closest('.kv-row')).toHaveTextContent(/^Spent this month\(\$20\.00\)$/);
     });
+  });
+
+  it('shows no spent line for a period of net refunds', async () => {
+    await withEnvelope('15.00', (card) => {
+      expect(within(card).queryByText('Spent this month')).not.toBeInTheDocument();
+    });
+  });
+
+  // 0.70 a month for three months is the 2.10 the target asks for. As floats it is
+  // 2.0999999999999996, which read as short of the target: "Behind pace".
+  it('works the pace out in whole cents: a budget that reaches the target exactly is on pace, not behind', async () => {
+    const now = new Date();
+    const due = new Date(now.getFullYear(), now.getMonth() + 3, 15);
+    const dueDay = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-15`;
+    scoped.data = [];
+    items[0] = { ...envelope, rollover_target_amount: 2.1, default_budget_amount: 0.7, recurring_next_payment_date: dueDay, recurring_payment_frequency: 12 };
+    history.data = { budget_item_uuid: 'bi-9', periods: [], current: { period_uuid: 'p-1', budget: '0.70', actual: '0.00', transfers: '0.00', remaining: '0.00' } };
+    try {
+      renderPage();
+      const card = await screen.findByRole('region', { name: 'Toward the target' });
+      expect(within(card).getByText(/^Expected by /).closest('.kv-row')).toHaveTextContent(/\$2\.10$/);
+      expect(screen.getByText('Just on pace')).toBeInTheDocument();
+      expect(screen.queryByText('Behind pace')).not.toBeInTheDocument();
+    } finally {
+      items[0] = item;
+      history.data = undefined;
+    }
   });
 });
 
 // A frequency below 1 (one stored before the API refused it) is no schedule. The
 // page showed a stray 0 for 0 (`0 && …`), and "Every -5 month(s)".
 describe('ViewBudgetItemPage payment information', () => {
+  const frequencyRow = async () => (await screen.findByText('Payment frequency')).closest('.kv-row') as HTMLElement;
+
   it.each([0, -5])('says a bill whose frequency is %i has none set', async (months) => {
     items[0] = { ...item, isbill: true, recurring_payment_frequency: months };
     try {
       renderPage();
-      const label = await screen.findByText('Payment Frequency:');
-      expect(label.parentElement?.parentElement).toHaveTextContent(
-        /^Payment Frequency: None set, so the Bills page doesn’t list it\. Edit the bill to choose one\.$/,
+      expect(await frequencyRow()).toHaveTextContent(
+        /^Payment frequencyThe Bills page doesn’t list it\. Edit the bill to choose one\.None set$/,
       );
       expect(screen.queryByText(/Every -?\d+ month/)).not.toBeInTheDocument();
     } finally {
@@ -215,7 +350,7 @@ describe('ViewBudgetItemPage payment information', () => {
     items[0] = { ...item, isbill: true, recurring_payment_frequency: 3 };
     try {
       renderPage();
-      expect((await screen.findByText('Payment Frequency:')).parentElement).toHaveTextContent('Payment Frequency: Every 3 month(s)');
+      expect(await frequencyRow()).toHaveTextContent(/^Payment frequencyEvery 3 months$/);
     } finally {
       items[0] = item;
     }

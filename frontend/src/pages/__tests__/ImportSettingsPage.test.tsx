@@ -1,5 +1,6 @@
+import type React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
@@ -13,7 +14,16 @@ const auth = vi.hoisted(() => ({
   current: { orgRole: 'admin', isDeploymentAdmin: false, activeOrganization: null } as Record<string, unknown>,
 }));
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => auth.current }));
-vi.mock('../../components/OrgSimpleFinConnectionCard', () => ({ default: () => 'SimpleFin connection card' }));
+// The organization's connection section, with the buttons the page adds to its foot.
+vi.mock('../../components/OrgSimpleFinConnectionCard', () => ({
+  CONNECTION_SECTION_ID: 'simplefin-connection',
+  default: ({ extraActions }: { extraActions?: React.ReactNode }) => (
+    <div>
+      SimpleFin connection card
+      {extraActions}
+    </div>
+  ),
+}));
 
 const api = vi.hoisted(() => ({ runManualSync: vi.fn() }));
 vi.mock('../../services/api', async (importOriginal) => {
@@ -23,6 +33,7 @@ vi.mock('../../services/api', async (importOriginal) => {
     getImportSettings: async () => ({ success: true, settings: { import_manual_sync_enabled: { value: 'true' } } }),
     getImportStatus: async () => ({ configured: true, connected: true, provider: 'simplefin', settings: {}, scheduler: { enabled: false, running: false, nextSyncTime: null, lastAutomaticSync: null } }),
     getImportUsers: async () => ({ success: true, users: [] }),
+    getImportSyncLog: async () => ({ success: true, syncLogs: [], pagination: { limit: 1, offset: 0, total: 0 } }),
     runManualSync: () => api.runManualSync(),
   };
 });
@@ -33,7 +44,7 @@ const answer = (status: number, body: unknown) =>
 
 async function clickSyncNow() {
   renderWithProviders(<Theme><ImportSettingsPage /></Theme>, { route: '/settings/import' });
-  const button = await screen.findByRole('button', { name: /Sync Now/ });
+  const button = await screen.findByRole('button', { name: 'Sync now' });
   await waitFor(() => expect(button).toBeEnabled());
   await userEvent.click(button);
 }
@@ -72,9 +83,9 @@ describe('ImportSettingsPage manual sync', () => {
 });
 
 /**
- * Any member of the ledger may open the page: its status and Sync Now are member
+ * Any member of the ledger may open the page: its status and Sync now are member
  * routes, and the account pages' Reconnect pill sends members here. The organization's
- * connection (its card, Test Connection, the SimpleFin accounts) is its admins' to see.
+ * connection (its section, Test connection, the Accounts tab) is its admins' to see.
  */
 describe('ImportSettingsPage by role', () => {
   const org = { uuid: 'org-1', name: 'Family' };
@@ -82,38 +93,61 @@ describe('ImportSettingsPage by role', () => {
     auth.current = current;
     renderWithProviders(<Theme><ImportSettingsPage /></Theme>, { route: '/settings/import-settings' });
   };
+  // Radix draws a tab's label twice (the second copy holds the bold label's width): a tab's name is the first.
+  const tabs = () =>
+    within(screen.getByRole('navigation', { name: 'Bank connection' }))
+      .getAllByRole('link')
+      .map((link) => [(link.querySelector('.rt-BaseTabListTriggerInner') ?? link).textContent, link.getAttribute('href')]);
+  /** The status band's figure under `label`. */
+  const figure = (label: string) => within(screen.getByRole('group', { name: 'Bank connection status' })).getByText(label).parentElement;
 
   beforeEach(() => vi.clearAllMocks());
 
-  it('shows a member the status and Sync Now, and says who reconnects the bank', async () => {
+  it('shows a member the status and Sync now, and says who reconnects the bank', async () => {
     renderAs({ orgRole: 'member', isDeploymentAdmin: false, activeOrganization: org });
 
-    expect(await screen.findByRole('button', { name: /Sync Now/ })).toBeInTheDocument();
-    expect(screen.getByText('Connection Status')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /View Sync History/ })).toHaveAttribute('href', '/import/sync-history');
+    expect(await screen.findByRole('button', { name: 'Sync now' })).toBeInTheDocument();
+    await waitFor(() => expect(figure('Status')).toHaveTextContent('Connected'));
+    // The sync history is a tab; the bank's accounts are the organization admins'.
+    expect(tabs()).toEqual([
+      ['Connection', '/settings/import-settings'],
+      ['Sync history', '/import/sync-history'],
+    ]);
     expect(screen.getByText(/an organization admin connects it/i)).toBeInTheDocument();
 
     expect(screen.queryByText(/admins only/i)).not.toBeInTheDocument();
     expect(screen.queryByText('SimpleFin connection card')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Test Connection/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /View SimpleFin Accounts/ })).not.toBeInTheDocument();
-    expect(screen.queryByText('Import Configuration')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Test connection' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Schedule' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   });
 
   it('shows an organization admin the connection as well', async () => {
     renderAs({ orgRole: 'admin', isDeploymentAdmin: false, activeOrganization: org });
 
     expect(await screen.findByText('SimpleFin connection card')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Test Connection/ })).toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: /View SimpleFin Accounts/ })).toHaveAttribute('href', '/import/simplefin-accounts');
-    expect(screen.getByRole('button', { name: /Sync Now/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Test connection' })).toBeInTheDocument();
+    expect(tabs()).toEqual([
+      ['Connection', '/settings/import-settings'],
+      ['Accounts', '/import/simplefin-accounts'],
+      ['Sync history', '/import/sync-history'],
+    ]);
+    expect(screen.getByRole('button', { name: 'Sync now' })).toBeInTheDocument();
     expect(screen.queryByText(/an organization admin connects it/i)).not.toBeInTheDocument();
     // The ledger's own schedule is theirs to set.
-    expect(await screen.findByText('Import Configuration')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Schedule' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
   });
 
   it("shows a deployment admin the ledger's schedule form", async () => {
     renderAs({ orgRole: 'member', isDeploymentAdmin: true, activeOrganization: org });
-    expect(await screen.findByText('Import Configuration')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Schedule' })).toBeInTheDocument();
+  });
+
+  it('says in the status band when the scheduler is off, and when nothing has synced yet', async () => {
+    renderAs({ orgRole: 'admin', isDeploymentAdmin: false, activeOrganization: org });
+
+    await waitFor(() => expect(figure('Next sync')).toHaveTextContent('Off'));
+    expect(figure('Last sync')).toHaveTextContent('Never');
   });
 });

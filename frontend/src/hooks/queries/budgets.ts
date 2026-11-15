@@ -10,7 +10,7 @@ import {
   getBudgetPeriodsManagement, createManagedBudgetPeriod, getEnvelopeTransfers, getEnvelopeBalance, archiveBudgetPeriod, restoreBudgetPeriod,
 } from '../../services/api';
 import { budgetKeys } from './keys';
-import { invalidateTransactionData } from './invalidation';
+import { invalidateKeys, invalidateTransactionData } from './invalidation';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
 
@@ -90,9 +90,10 @@ export function useUpdateBudgetItemMutation() {
   const invalidate = useInvalidateBudgets();
   return useMutation({ mutationFn: ({ uuid, data }: { uuid: string; data: Parameters<typeof updateBudgetItem>[1] }) => updateBudgetItem(uuid, data), onSuccess: invalidate });
 }
+// The deleted item's own queries aren't refetched: its edit page is still on screen, and they'd answer 404.
 export function useDeleteBudgetItemMutation() {
-  const invalidate = useInvalidateBudgets();
-  return useMutation({ mutationFn: (uuid: string) => deleteBudgetItem(uuid), onSuccess: invalidate });
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: (uuid: string) => deleteBudgetItem(uuid), onSuccess: (_answer, uuid) => invalidateKeys(qc, [budgetKeys.all], uuid) });
 }
 
 /** What archiving, deleting or merging an item touches (its transactions, rules, balance). */

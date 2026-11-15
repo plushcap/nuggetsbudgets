@@ -3,6 +3,7 @@ import {
   getAccounts,
   getAccount,
   getAccountBalance,
+  getAccountBalanceHistory,
   getAccountTransactions,
   createAccountWithImage,
   updateAccountWithImage,
@@ -18,12 +19,16 @@ type QueryOverrides = {
   enabled?: boolean;
 };
 
-/** List of accounts (optionally including hidden). */
-export function useAccountsQuery(showHidden = false, options?: QueryOverrides) {
+/**
+ * List of accounts (optionally including hidden). `closed: true` lists the closed ones too:
+ * the Accounts page's way back to one, since every other list and picker leaves them out.
+ */
+export function useAccountsQuery(showHidden = false, options?: QueryOverrides & { closed?: boolean }) {
+  const { closed = false, ...overrides } = options ?? {};
   return useQuery({
-    queryKey: accountKeys.list(showHidden),
-    queryFn: () => getAccounts(showHidden),
-    ...options,
+    queryKey: accountKeys.list(showHidden, closed),
+    queryFn: () => getAccounts(showHidden, closed),
+    ...overrides,
   });
 }
 
@@ -44,6 +49,20 @@ export function useAccountBalanceQuery(uuid: string | undefined, options?: Query
     queryFn: () => getAccountBalance(uuid as string),
     enabled: !!uuid,
     ...options,
+  });
+}
+
+/**
+ * An account's balance today and at the end of each month before it, newest first (`limit`
+ * points, 12 when not given). Keyed under the account, so anything that changes its
+ * transactions refreshes it with the balance.
+ */
+export function useAccountBalanceHistoryQuery(uuid: string | undefined, limit?: number, options?: QueryOverrides) {
+  return useQuery({
+    queryKey: [...accountKeys.detail(uuid ?? ''), 'balance-history', { limit: limit ?? null }],
+    queryFn: () => getAccountBalanceHistory(uuid as string, limit),
+    ...options,
+    enabled: !!uuid && (options?.enabled ?? true),
   });
 }
 

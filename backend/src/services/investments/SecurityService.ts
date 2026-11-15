@@ -1,5 +1,5 @@
 import { sql, type Selectable } from 'kysely';
-import { CALENDAR_DAY_YEARS, isCalendarDay, type SecurityCreateInput, type SecurityUpdateInput } from '@nuggets/shared';
+import { CALENDAR_DAY_YEARS, isCalendarDay, type SecurityCreateInput, type SecurityType, type SecurityUpdateInput } from '@nuggets/shared';
 import { getDb, withSavepoint } from '../../db/withTenant.js';
 import type { Securities } from '../../db/schema.generated.js';
 import { createLogger } from '../../utils/logger.js';
@@ -137,10 +137,11 @@ export class SecurityService {
    * themselves), with the count of all that match. Kept apart from {@link list} so the
    * security pickers that need the whole list keep working unchanged.
    */
-  async listPage(input: { page: number; limit: number; offset: number; includeInactive: boolean; search: string }) {
+  async listPage(input: { page: number; limit: number; offset: number; includeInactive: boolean; search: string; type?: SecurityType | undefined }) {
     const { page, limit, offset } = input;
     let base = getDb().selectFrom('securities');
     if (!input.includeInactive) base = base.where('securities.is_active', '=', true);
+    if (input.type) base = base.where('securities.security_type', '=', input.type);
     if (input.search) {
       const like = containsPattern(input.search);
       base = base.where((eb) => eb.or([eb('securities.ticker', 'ilike', like), eb('securities.name', 'ilike', like)]));

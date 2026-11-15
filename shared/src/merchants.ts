@@ -253,8 +253,10 @@ export const merchantRemoveUnusedResponseSchema = z.object({
 
 /**
  * GET /api/merchant-spending/:uuid: the merchant's spending summary for its page,
- * over the 24 months to the household's today. Each total is the sum of the
- * transactions' sizes (ABS(amount)), a NUMERIC sum pg sends as text.
+ * over the 24 months to the household's today. Each row's `net` is the plain sum of the
+ * pre-signed amounts (spending below zero; a refund takes from it, a transfer's two sides
+ * cancel), which the page shows; `total` is the sum of the transactions' sizes (ABS(amount)).
+ * Both are NUMERIC sums pg sends as text.
  */
 export const merchantSpendingResponseSchema = z.object({
   merchant_uuid: z.uuid(),
@@ -265,10 +267,10 @@ export const merchantSpendingResponseSchema = z.object({
   /** Its matching rules. */
   rule_count: z.number().int(),
   /** Per 'YYYY-MM' month, oldest first. */
-  monthly: z.array(z.object({ month: z.string().regex(/^\d{4}-\d{2}$/), total: responseAmount })),
-  /** Per budget item (null for none), largest first. */
+  monthly: z.array(z.object({ month: z.string().regex(/^\d{4}-\d{2}$/), total: responseAmount, net: responseAmount })),
+  /** Per budget item (null for none), largest `total` first; a split counts through its parts. */
   by_budget_item: z.array(
-    z.object({ budget_item_uuid: z.uuid().nullable(), budget_item_name: z.string().nullable(), total: responseAmount })
+    z.object({ budget_item_uuid: z.uuid().nullable(), budget_item_name: z.string().nullable(), total: responseAmount, net: responseAmount })
   ),
 });
 /** The summary as the page reads it: totals as numbers. */

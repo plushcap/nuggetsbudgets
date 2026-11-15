@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
@@ -22,17 +22,24 @@ const auth = vi.hoisted(() => ({
   } as Record<string, unknown> | null,
 }));
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: auth.user, setUser: vi.fn() }) }));
-const passkeys = vi.hoisted(() => ({ list: [] as Array<Record<string, unknown>> }));
+const passkeys = vi.hoisted(() => ({ list: [] as Array<Record<string, unknown>>, failed: false, refetch: vi.fn() }));
 vi.mock('../../hooks/queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/queries')>()),
-  useUserPasskeysQuery: () => ({ data: passkeys.list, isLoading: false, refetch: vi.fn() }),
+  useUserPasskeysQuery: () => ({
+    data: passkeys.failed ? undefined : passkeys.list,
+    isLoading: false,
+    isError: passkeys.failed,
+    refetch: passkeys.refetch,
+  }),
   usePasswordPolicy: () => ({ minLength: 12, maxBytes: 72, requireComplexity: false }),
 }));
-const api = vi.hoisted(() => ({ updateProfile: vi.fn(), changePassword: vi.fn() }));
+const api = vi.hoisted(() => ({ updateProfile: vi.fn(), changePassword: vi.fn(), deletePasskey: vi.fn() }));
 vi.mock('../../services/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../services/api')>()),
   updateProfile: api.updateProfile,
   changePassword: api.changePassword,
+  deletePasskey: api.deletePasskey,
+  isPasskeySupported: () => true,
 }));
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('../../components/PushNotificationsCard', () => ({ PushNotificationsCard: () => null }));
@@ -57,6 +64,7 @@ describe('ProfilePage', () => {
   afterEach(() => {
     auth.user = signedIn;
     passkeys.list = [];
+    passkeys.failed = false;
   });
 
   // Sign-in asks for no email, which only a discoverable passkey can answer.
@@ -94,6 +102,67 @@ describe('ProfilePage', () => {
     });
   });
 
+  it('is three sections under one heading, each with its own buttons', async () => {
+    renderProfile();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Profile' })).toBeInTheDocument();
+    const about = screen.getByRole('region', { name: 'About you' });
+    expect(within(about).getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    const signingIn = screen.getByRole('region', { name: 'Signing in' });
+    expect(within(signingIn).getByRole('button', { name: 'Change password' })).toBeInTheDocument();
+    expect(within(signingIn).getByRole('button', { name: 'Add passkey' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Notifications for you' })).toBeInTheDocument();
+    // The email is shown, and can't be typed over.
+    expect(within(about).getByLabelText('Email')).toBeDisabled();
+    expect(within(about).getByLabelText('Email')).toHaveValue('ada@example.com');
+  });
+
+  describe('the passkeys', () => {
+    it('lists each by the name it was given, with what is known of it', async () => {
+      passkeys.list = [
+        { id: 'cred-1', deviceName: 'Phone', deviceType: 'multiDevice', backedUp: true, createdAt: '2026-01-01T12:00:00Z', lastUsed: '2026-02-03T12:00:00Z', discoverable: true },
+        { id: 'cred-2', deviceType: 'singleDevice', createdAt: '2026-01-05T12:00:00Z', discoverable: true },
+      ];
+      renderProfile();
+      const rows = within(await screen.findByRole('list', { name: 'Passkeys' })).getAllByRole('listitem');
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toHaveTextContent('Phone');
+      expect(rows[0]).toHaveTextContent('Multi-device (synced) · Backed up');
+      expect(rows[0]).toHaveTextContent(/Added .*2026 · Last used .*2026/);
+      expect(rows[1]).toHaveTextContent('Unnamed device');
+      expect(rows[1]).toHaveTextContent('Single device');
+      expect(rows[1]).not.toHaveTextContent('Last used');
+    });
+
+    it('says there are none yet', async () => {
+      renderProfile();
+      expect(await screen.findByText('None yet. Add one to sign in without a password.')).toBeInTheDocument();
+      expect(screen.queryByRole('list', { name: 'Passkeys' })).toBeNull();
+    });
+
+    it("says so when they didn't load, and asks again", async () => {
+      passkeys.failed = true;
+      const user = userEvent.setup();
+      renderProfile();
+      expect(await screen.findByText(/Your passkeys didn't load\./)).toBeInTheDocument();
+      expect(screen.queryByText(/None yet/)).toBeNull();
+      await user.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(passkeys.refetch).toHaveBeenCalled();
+    });
+
+    it('deletes one only after it is confirmed', async () => {
+      api.deletePasskey.mockResolvedValue({ success: true, message: 'deleted' });
+      passkeys.list = [{ id: 'cred-1', deviceName: 'Phone', deviceType: 'singleDevice', createdAt: '2026-01-01T12:00:00Z', discoverable: true }];
+      const user = userEvent.setup();
+      renderProfile();
+      await user.click(await screen.findByRole('button', { name: 'Delete passkey Phone' }));
+      const confirm = await screen.findByRole('alertdialog');
+      expect(confirm).toHaveTextContent('Are you sure you want to delete Phone?');
+      expect(api.deletePasskey).not.toHaveBeenCalled();
+      await user.click(within(confirm).getByRole('button', { name: 'Delete passkey' }));
+      await waitFor(() => expect(api.deletePasskey).toHaveBeenCalledWith('cred-1'));
+    });
+  });
+
   it("starts the form from the signed-in user's profile", async () => {
     renderProfile();
     expect(await screen.findByDisplayValue('Ada')).toBeInTheDocument();
@@ -105,7 +174,7 @@ describe('ProfilePage', () => {
     // A chooser set to "All files" lets any file through the input's accept.
     const user = userEvent.setup({ applyAccept: false });
     renderProfile();
-    const button = await screen.findByRole('button', { name: 'Upload Image' });
+    const button = await screen.findByRole('button', { name: 'Choose image' });
     const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
     // Out of the tab order: the button is the control.
     expect(input).toHaveAttribute('tabindex', '-1');
@@ -131,7 +200,7 @@ describe('ProfilePage', () => {
     await user.upload(input, new File(['png'], 'face.png', { type: 'image/png' }));
     expect(button).toHaveAccessibleDescription('JPEG, PNG, GIF, or WebP. Max 5MB.');
     expect(screen.queryByText(/Choose a JPEG/)).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Save Changes/ }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.updateProfile).toHaveBeenCalledTimes(1));
     expect((api.updateProfile.mock.calls[0]![0] as FormData).get('profile_image')).toHaveProperty('name', 'face.png');
   });
@@ -148,9 +217,9 @@ describe('ProfilePage', () => {
     it('asks for a first name, and keeps it to what the profile route takes', async () => {
       const user = userEvent.setup();
       renderProfile();
-      const first = await screen.findByRole('textbox', { name: /First Name/ });
+      const first = await screen.findByRole('textbox', { name: /First name/ });
       await user.clear(first);
-      await user.click(screen.getByRole('button', { name: /Save Changes/ }));
+      await user.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(first).toHaveFocus());
       expect(first).toHaveAccessibleDescription('Enter your first name.');
 
@@ -162,24 +231,24 @@ describe('ProfilePage', () => {
     it('says beside each password field what is wrong', async () => {
       const user = userEvent.setup();
       renderProfile();
-      await user.click(await screen.findByRole('button', { name: /Change Password/ }));
-      await user.type(screen.getByLabelText(/^New Password/), 'too short');
+      await user.click(await screen.findByRole('button', { name: /Change password/ }));
+      await user.type(screen.getByLabelText(/^New password/), 'too short');
       const submit = () => {
-        const buttons = screen.getAllByRole('button', { name: /Change Password/ });
+        const buttons = screen.getAllByRole('button', { name: /Change password/ });
         return user.click(buttons[buttons.length - 1]!);
       };
       await submit();
-      const current = screen.getByLabelText(/Current Password/);
+      const current = screen.getByLabelText(/Current password/);
       await waitFor(() => expect(current).toHaveFocus());
       expect(current).toHaveAccessibleDescription('Enter your current password.');
-      expect(screen.getByLabelText(/^New Password/)).toHaveAccessibleDescription('Password must be at least 12 characters long');
+      expect(screen.getByLabelText(/^New password/)).toHaveAccessibleDescription('Password must be at least 12 characters long');
 
       await user.type(current, 'the old one');
-      await user.clear(screen.getByLabelText(/^New Password/));
-      await user.type(screen.getByLabelText(/^New Password/), 'a long enough passphrase');
-      await user.type(screen.getByLabelText(/Confirm New Password/), 'a long enough passphrasf');
+      await user.clear(screen.getByLabelText(/^New password/));
+      await user.type(screen.getByLabelText(/^New password/), 'a long enough passphrase');
+      await user.type(screen.getByLabelText(/Confirm new password/), 'a long enough passphrasf');
       await submit();
-      const confirm = screen.getByLabelText(/Confirm New Password/);
+      const confirm = screen.getByLabelText(/Confirm new password/);
       await waitFor(() => expect(confirm).toHaveFocus());
       expect(confirm).toHaveAccessibleDescription('Passwords do not match');
       expect(api.changePassword).not.toHaveBeenCalled();
@@ -191,11 +260,14 @@ describe('ProfilePage', () => {
       auth.user = { ...signedIn, default_color: '#3B82F6FF', icon: 'I'.repeat(101) };
       const user = userEvent.setup();
       renderProfile();
-      await user.click(await screen.findByRole('button', { name: /Save Changes/ }));
+      await user.click(await screen.findByRole('button', { name: 'Save' }));
       await waitFor(() =>
-        expect(screen.getByRole('button', { name: /^Profile Color/ })).toHaveAccessibleDescription('Give the colour as #RRGGBB'),
+        expect(screen.getByRole('button', { name: /^Color/ })).toHaveAccessibleDescription('Give the colour as #RRGGBB'),
       );
-      expect(screen.getByRole('button', { name: /^Profile Icon/ })).toHaveAccessibleDescription('Keep the icon name to 100 characters');
+      // The icon's hint is read after its message.
+      expect(screen.getByRole('button', { name: /^Icon/ })).toHaveAccessibleDescription(
+        'Keep the icon name to 100 characters Stands for you, on your color, where you have no photo.',
+      );
       expect(api.updateProfile).not.toHaveBeenCalled();
     });
   });

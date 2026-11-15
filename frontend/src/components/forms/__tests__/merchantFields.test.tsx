@@ -78,14 +78,14 @@ function BillForm({ merchantId }: { merchantId: number | null }) {
 describe('BudgetMatchingRuleFormFields merchant', () => {
   it("shows the rule's merchant, and the form's merchant after it changes", async () => {
     render(<RuleForm merchantId={2} />);
-    expect(screen.getByRole('button', { name: 'Merchant * Selected merchant: Acme Hardware' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Merchant Selected merchant: Acme Hardware' })).toBeInTheDocument();
     await act(async () => ruleForm.setValue('merchant_id', 1));
-    expect(screen.getByRole('button', { name: 'Merchant * Selected merchant: Corner Store' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Merchant Selected merchant: Corner Store' })).toBeInTheDocument();
   });
 
   it('shows nothing chosen for a new rule', () => {
     render(<RuleForm merchantId={null} />);
-    expect(screen.getByRole('button', { name: 'Merchant * Start typing merchant name...' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Merchant Start typing merchant name...' })).toBeInTheDocument();
   });
 });
 

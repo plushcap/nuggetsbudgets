@@ -3,6 +3,8 @@ import type { FieldValues } from 'react-hook-form';
 import { buyEventSchema, dividendEventSchema, feeEventSchema, priceUpsertSchema, sellEventSchema, spinoffActionSchema, type TaxLot } from '@nuggets/shared';
 import {
   buyEventConfig,
+  buyTotalAmount,
+  buyTotalCents,
   corporateActionConfig,
   dividendEventConfig,
   feeEventConfig,
@@ -39,7 +41,7 @@ const lot = (n: number, shares: number): TaxLot => ({
   total_cost_basis: shares * 100, is_open: true,
 } as TaxLot);
 
-const ids = <T extends FieldValues, C, B>(config: InvestmentEventConfig<T, C, B>, values: T) => shownFields(config.rows, values).map((spec) => spec.id);
+const ids = <T extends FieldValues, C, B>(config: InvestmentEventConfig<T, C, B>, values: T) => shownFields(config.fields, values).map((spec) => spec.id);
 const problems = <T extends FieldValues, C, B>(config: InvestmentEventConfig<T, C, B>, values: T, context: C) =>
   investmentEventProblems(config, values, context);
 
@@ -127,6 +129,42 @@ describe('buy', () => {
   });
 });
 
+describe("a buy's total, as its figures are typed", () => {
+  const figures = (shares: string, price_per_share: number | null, fees = 0) => ({ shares, price_per_share, fees });
+
+  it('is the shares at the price, to the cent, plus the fees', () => {
+    // 12.5 x 93.1625 is 1,164.53125: 1,164.53, and 4.95 in fees.
+    expect(buyTotalCents(figures('12.5', 93.1625, 4.95))).toBe(116948n);
+    expect(buyTotalAmount(figures('12.5', 93.1625, 4.95))).toBe('1169.48');
+    expect(buyTotalAmount(figures(' 3 ', 0.1, 0.2))).toBe('0.5');
+  });
+
+  it('rounds the shares at the price once, half up, as the API does', () => {
+    expect(buyTotalCents(figures('1', 0.005))).toBe(1n);
+    expect(buyTotalCents(figures('1', 0.0049))).toBe(0n);
+    // 12.5 x 248.37 is 3,104.625.
+    expect(buyTotalCents(figures('12.5', 248.37, 1.99))).toBe(310662n);
+    // Exact where a float isn't: 0.000001 shares at 99,999,999.9999, and 18 digits of shares.
+    expect(buyTotalCents(figures('0.000001', 99999999.9999))).toBe(10000n);
+    expect(buyTotalCents(figures('123456789012.123456', 1))).toBe(12345678901212n);
+  });
+
+  it('is nothing until the shares and price are numbers the form would send, or while the fees are unreadable', () => {
+    expect(buyTotalCents(figures('', 10))).toBeNull();
+    expect(buyTotalCents(figures('1e2', 10))).toBeNull();
+    expect(buyTotalCents(figures('0', 10))).toBeNull();
+    expect(buyTotalCents(figures('10', null))).toBeNull();
+    expect(buyTotalCents(figures('10', Number.NaN))).toBeNull();
+    expect(buyTotalCents(figures('10', 10, Number.NaN))).toBeNull();
+    expect(buyTotalAmount(figures('10', null))).toBeNull();
+  });
+
+  it('is shown in the form, and neither checked nor sent', () => {
+    expect(ids(buyEventConfig, buy())).toEqual(['buy-account', 'buy-security', 'buy-date', 'buy-shares', 'buy-price', 'buy-fees', 'buy-total', 'buy-adjusted']);
+    expect(buyEventConfig.toRequest(buy(), undefined)).not.toHaveProperty('total');
+  });
+});
+
 describe('sell', () => {
   const lots: SellLookups = { openLots: [lot(1, 10), lot(2, 5)] };
   const sell = (overrides: Partial<SellEventFormData> = {}): SellEventFormData => ({
@@ -136,7 +174,7 @@ describe('sell', () => {
   });
 
   it('shows the lots only for a specific-lots sale', () => {
-    expect(ids(sellEventConfig, sell())).toEqual(['sell-account', 'sell-security', 'sell-date', 'sell-method', 'sell-shares', 'sell-price', 'sell-fees', 'sell-adjusted']);
+    expect(ids(sellEventConfig, sell())).toEqual(['sell-account', 'sell-security', 'sell-date', 'sell-shares', 'sell-price', 'sell-method', 'sell-fees', 'sell-adjusted']);
     expect(ids(sellEventConfig, sell({ method: 'specific_id' }))).toContain('sell-lots');
   });
 
@@ -213,7 +251,7 @@ describe('fee', () => {
   });
 
   it('offers no expense-ratio drag, which the costs report estimates', () => {
-    const typeField = shownFields(feeEventConfig.rows, fee()).find((spec) => spec.id === 'fee-type');
+    const typeField = shownFields(feeEventConfig.fields, fee()).find((spec) => spec.id === 'fee-type');
     const offered = typeField?.kind === 'select' ? typeField.options({ accounts: [], securities: [] }, fee()).map((o) => o.value) : [];
     expect(offered).toContain('advisory');
     expect(offered).not.toContain('expense_ratio_drag');
@@ -256,7 +294,7 @@ describe('corporate actions', () => {
   });
 
   it("names the other security by the action, and doesn't offer the source itself", () => {
-    const other = shownFields(corporateActionConfig.rows, action({ action_type: 'merger_stock' })).find((spec) => spec.id === 'ca-other');
+    const other = shownFields(corporateActionConfig.fields, action({ action_type: 'merger_stock' })).find((spec) => spec.id === 'ca-other');
     expect(other?.kind).toBe('select');
     if (other?.kind !== 'select') return;
     const lists = { accounts: [], securities: [{ uuid: SECURITY, ticker: 'A', name: 'A' }, { uuid: OTHER, ticker: 'B', name: 'B' }] } as never;
@@ -273,7 +311,7 @@ describe('corporate actions', () => {
   });
 
   it("checks the spinoff's basis share as it is typed, and sends it as the exact fraction", () => {
-    const allocation = shownFields(corporateActionConfig.rows, action({ action_type: 'spinoff' })).find((spec) => spec.id === 'spinoff-allocation');
+    const allocation = shownFields(corporateActionConfig.fields, action({ action_type: 'spinoff' })).find((spec) => spec.id === 'spinoff-allocation');
     expect(allocation?.kind === 'decimal' && allocation.live).toBe(true);
     const spinoff = action({ action_type: 'spinoff', other_security_uuid: OTHER, allocation_percent: '14.3' });
     expect(problems(corporateActionConfig, { ...spinoff, allocation_percent: '14.33333' }, undefined)).toEqual([

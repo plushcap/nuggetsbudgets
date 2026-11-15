@@ -1,48 +1,102 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { toast } from 'react-hot-toast';
+import { Button, DropdownMenu, Flex, IconButton, Link as TextLink, Table, Text } from '@radix-ui/themes';
 import { logger } from '../utils/logger';
 import { errorMessage, errorResponseMessage } from '../utils/errors';
-import { Link, useNavigate } from 'react-router-dom';
-import { Plus, Edit, Search, Building2, Trash2 } from 'lucide-react';
-import { toast } from 'react-hot-toast';
+import { formatInstantDate } from '../utils/dateUtils';
+import { EMPTY_LIST } from '../utils/emptyList';
 import { useInstitutionsQuery, useDeleteInstitutionMutation } from '../hooks/queries/referenceData';
 import { useConfirmation } from '../hooks/useConfirmation';
+import type { Institution } from '../services/api';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import SettingsPageHeader from '../components/SettingsPageHeader';
-import { Card, Flex, Box, Text, Button, TextField, IconButton, Table, Badge } from '@radix-ui/themes';
-import PageContainer from '../components/PageContainer';
+import PageContainer, { PageStack } from '../components/PageContainer';
+import PageLoader from '../components/PageLoader';
+import LoadError from '../components/LoadError';
+import EmptyState from '../components/EmptyState';
+import FilterBar, { FilterSearch } from '../components/FilterBar';
+import TableCard, { ActionsCell, ActionsHeaderCell, MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../components/TableCard';
+import SharedPagination from '../components/SharedPagination';
+import MonogramTile from '../components/MonogramTile';
+import { rowClick } from '../components/StretchedLink';
+import { useHideGlobalSearch } from '../components/shell/pageChrome';
+import { SMALL_TEXT } from '../components/templateStyles';
+
+/** A page of the table: under this many institutions there is no pager. */
+const PAGE_SIZE = 25;
+
+const ADD_PATH = '/settings/institutions/add';
+const editPath = (institution: Pick<Institution, 'uuid'>) => `/settings/institutions/edit/${institution.uuid}`;
+/** The accounts at an institution: the Accounts page, told which one. */
+const accountsPath = (institution: Pick<Institution, 'uuid'>) => `/accounts?institution=${institution.uuid}`;
+
+const accountCount = (institution: Institution): number => Number(institution.account_count ?? 0);
+const countWords = (count: number): string => `${count} ${count === 1 ? 'account' : 'accounts'}`;
 
 const InstitutionsPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchTerm, setSearchTerm] = useState('');
+  const [page, setPage] = useState(1);
+  useHideGlobalSearch();
 
   // Page renders its own error panel below, so suppress the global error toast.
   const {
-    data: institutions = [],
+    data: institutions = EMPTY_LIST as Institution[],
     isLoading: loading,
     error,
     refetch,
+    isRefetching,
   } = useInstitutionsQuery({ meta: { suppressErrorToast: true } });
   const deleteInstitutionMutation = useDeleteInstitutionMutation();
 
-  // Confirmation dialog
   const { confirmAsync, dialogProps } = useConfirmation();
 
-  const filteredInstitutions = institutions.filter(institution =>
-    institution.name.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  // The API lists them by name; the search narrows that list.
+  const filteredInstitutions = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    if (!term) return institutions;
+    return institutions.filter(
+      (institution) => institution.name.toLowerCase().includes(term) || (institution.notes ?? '').toLowerCase().includes(term),
+    );
+  }, [institutions, searchTerm]);
 
-  const handleDelete = async (uuid: string, name: string) => {
+  const totalPages = Math.max(1, Math.ceil(filteredInstitutions.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const rows = filteredInstitutions.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+
+  const search = (text: string) => {
+    setSearchTerm(text);
+    setPage(1);
+  };
+
+  const handleDelete = async (institution: Institution) => {
+    const { uuid, name } = institution;
+    const count = accountCount(institution);
+    // The server refuses to delete an institution accounts belong to: say so, and why, first.
+    if (count > 0) {
+      const view = await confirmAsync({
+        title: "This institution can't be deleted",
+        message: `${countWords(count)} ${count === 1 ? 'belongs' : 'belong'} to "${name}", so it can't be deleted.`,
+        confirmText: 'View accounts',
+        cancelText: 'Close',
+        variant: 'warning',
+        icon: <Trash2 size={24} />,
+        details: ['Move those accounts to another institution, or delete them, first'],
+      });
+      if (view) navigate(accountsPath(institution));
+      return;
+    }
+
     const confirmed = await confirmAsync({
-      title: 'Delete Institution',
+      title: 'Delete institution',
       message: `Are you sure you want to delete "${name}"?\n\nThis action cannot be undone.`,
       variant: 'danger',
-      confirmText: 'Delete Institution',
+      confirmText: 'Delete institution',
       cancelText: 'Cancel',
       icon: <Trash2 size={24} />,
-      details: [
-        'This will only work if no accounts are using this institution',
-        'You must reassign or delete associated accounts first'
-      ]
+      details: ['No accounts belong to this institution'],
     });
 
     if (!confirmed) return;
@@ -50,270 +104,188 @@ const InstitutionsPage: React.FC = () => {
     try {
       await deleteInstitutionMutation.mutateAsync(uuid);
       toast.success('Institution deleted successfully');
-    } catch (error) {
-      logger.error({ err: error, institutionUuid: uuid }, 'Failed to delete institution');
+    } catch (deleteError) {
+      logger.error({ err: deleteError, institutionUuid: uuid }, 'Failed to delete institution');
 
       // Show the server's reason in a confirmation dialog
-      await confirmAsync({
-        title: 'Unable to Delete Institution',
-        message: errorResponseMessage(error) ?? errorMessage(error, 'Failed to delete institution'),
-        confirmText: 'OK',
-        cancelText: '',
+      const view = await confirmAsync({
+        title: 'Unable to delete institution',
+        message: errorResponseMessage(deleteError) ?? errorMessage(deleteError, 'Failed to delete institution'),
+        confirmText: 'View accounts',
+        cancelText: 'Close',
         variant: 'warning',
         icon: <Trash2 size={24} />,
         details: [
           'Check if this institution is being used by any accounts',
-          'Reassign accounts to other institutions or delete them first'
-        ]
+          'Reassign accounts to other institutions or delete them first',
+        ],
       });
+      if (view) navigate(accountsPath(institution));
     }
   };
+
+  if (error) {
+    return (
+      <LoadError
+        title="Institutions didn't load"
+        message="The server couldn't be reached, or it failed. Your institutions are unchanged."
+        error={error}
+        onRetry={() => void refetch()}
+        retrying={isRefetching}
+      />
+    );
+  }
+
+  const header = (
+    <SettingsPageHeader
+      eyebrow="Settings · This ledger"
+      title="Institutions"
+      subtitle="Banks and brokers your accounts belong to."
+      primaryAction={{ label: 'Add institution', onClick: () => navigate(ADD_PATH) }}
+    />
+  );
 
   if (loading) {
     return (
       <PageContainer>
-        <Flex direction="column" gap="6" className="animate-pulse">
-          {/* Header Skeleton */}
-          <Flex align="center" gap="3">
-            <Box width="40px" height="40px" className="rounded-[var(--radius-5)] bg-[var(--gray-3)]" />
-            <Flex direction="column" gap="2" flexGrow="1" flexBasis="0%">
-              <Box height="24px" width="192px" className="rounded-[var(--radius-2)] bg-[var(--gray-3)]" />
-              <Box height="16px" width="256px" className="rounded-[var(--radius-2)] bg-[var(--gray-3)]" />
-            </Flex>
-          </Flex>
-          {/* Content Skeleton */}
-          <Card>
-            <Flex direction="column" gap="4">
-              <Box height="40px" className="rounded-[var(--radius-2)] bg-[var(--gray-3)]" />
-              <Box height="80px" className="rounded-[var(--radius-2)] bg-[var(--gray-3)]" />
-              <Box height="80px" className="rounded-[var(--radius-2)] bg-[var(--gray-3)]" />
-            </Flex>
-          </Card>
-        </Flex>
+        {header}
+        <PageLoader label="Loading institutions" />
       </PageContainer>
     );
   }
 
-  if (error) {
-    return (
-      <PageContainer>
-        <Card>
-          <Flex direction="column" align="center" gap="4" py="9">
-            <Text color="red" size="2">{error.message}</Text>
-            <Button onClick={() => refetch()}>
-              Try Again
-            </Button>
-          </Flex>
-        </Card>
-      </PageContainer>
+  const empty =
+    filteredInstitutions.length > 0 ? undefined : searchTerm.trim() ? (
+      <EmptyState
+        bare
+        title="No institutions match"
+        description="Try another name, or clear the search to see them all."
+        action={
+          <Button variant="soft" color="gray" onClick={() => search('')}>
+            Clear search
+          </Button>
+        }
+      />
+    ) : (
+      <EmptyState
+        bare
+        title="No institutions yet"
+        description="Add the banks, card issuers and brokers your accounts are held at."
+        action={
+          <Button asChild>
+            <Link to={ADD_PATH}>Add institution</Link>
+          </Button>
+        }
+      />
     );
-  }
 
   return (
     <PageContainer>
-      {/* Header */}
-      <SettingsPageHeader
-        title="Institutions"
-        subtitle="Manage financial institutions for account assignments"
-        icon={<Building2 size={20} className="text-[var(--accent-11)]" />}
-        backPath="/settings"
-        primaryAction={{
-          label: 'Add Institution',
-          onClick: () => navigate('/settings/institutions/add'),
-          icon: <Plus size={20} />
-        }}
-      />
+      {header}
+      <PageStack>
+        <FilterBar label="Filter institutions">
+          <FilterSearch label="Search institutions" value={searchTerm} onChange={search} />
+        </FilterBar>
 
-      {/* Search and Stats Card */}
-      <Card mb="4">
-        <Flex direction={{ initial: 'column', sm: 'row' }} align={{ sm: 'center' }} justify="between" gap="4">
-          <Box flexGrow="1" maxWidth="28rem">
-            <TextField.Root
-              aria-label="Search institutions"
-              placeholder="Search institutions..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              size="3"
-              variant="surface"
-            >
-              <TextField.Slot>
-                <Search size={16} />
-              </TextField.Slot>
-            </TextField.Root>
-          </Box>
-          <Flex align="center" gap="4">
-            <Text size="2" color="gray">
-              Total: <Text weight="medium" className="text-[var(--gray-12)]">{filteredInstitutions.length}</Text>
-            </Text>
-          </Flex>
-        </Flex>
-      </Card>
-
-      {/* Institutions List */}
-      {filteredInstitutions.length === 0 ? (
-        <Card>
-          <Flex direction="column" align="center" gap="4" py="9">
-            <Building2 size={48} className="sm:w-16 sm:h-16 text-[var(--gray-6)]" />
-            <Flex direction="column" align="center" gap="2">
-              <Text size="4" weight="medium" className="text-[var(--gray-12)]">
-                {searchTerm ? 'No institutions found' : 'No institutions yet'}
-              </Text>
-              <Text size="2" color="gray" align="center">
-                {searchTerm
-                  ? 'Try adjusting your search criteria or clear the search to see all institutions.'
-                  : 'Get started by creating your first financial institution.'
-                }
-              </Text>
-            </Flex>
-            {!searchTerm && (
-              <Button size="3" asChild>
-                <Link to="/settings/institutions/add">
-                  <Plus size={16} />
-                  Add Your First Institution
-                </Link>
-              </Button>
-            )}
-          </Flex>
-        </Card>
-      ) : (
-        <Card>
-          {/* Desktop: Table view */}
-          <Box display={{ initial: 'none', md: 'block' }}>
-            <Table.Root>
-              <Table.Header>
-                <Table.Row>
-                  <Table.ColumnHeaderCell>Institution Name</Table.ColumnHeaderCell>
-                  <Table.ColumnHeaderCell>Accounts</Table.ColumnHeaderCell>
-                  <Table.ColumnHeaderCell>Notes</Table.ColumnHeaderCell>
-                  <Table.ColumnHeaderCell>Created</Table.ColumnHeaderCell>
-                  <Table.ColumnHeaderCell>Actions</Table.ColumnHeaderCell>
-                </Table.Row>
-              </Table.Header>
-              <Table.Body>
-                {filteredInstitutions.map((institution) => (
-                  <Table.Row key={institution.uuid}>
-                    <Table.Cell>
-                      <Flex align="center" gap="3">
-                        <Flex align="center" justify="center" flexShrink="0" width="40px" height="40px" className="rounded-[var(--radius-4)] bg-[var(--accent-3)]">
-                          <Building2 size={20} className="text-[var(--accent-11)]" />
-                        </Flex>
-                        <Text weight="medium" className="text-[var(--gray-12)]">{institution.name}</Text>
-                      </Flex>
-                    </Table.Cell>
-                    <Table.Cell>
-                      <Badge variant="soft">
-                        {institution.account_count || 0} {(institution.account_count || 0) !== 1 ? 'accounts' : 'account'}
-                      </Badge>
-                    </Table.Cell>
-                    <Table.Cell>
-                      <Text size="2" color="gray" title={institution.notes || 'No notes'}>
-                        {institution.notes || 'No notes'}
-                      </Text>
-                    </Table.Cell>
-                    <Table.Cell>
-                      <Text size="2" color="gray">
-                        {new Date(institution.created_at).toLocaleDateString('en-US', {
-                          year: 'numeric',
-                          month: 'short',
-                          day: 'numeric'
-                        })}
-                      </Text>
-                    </Table.Cell>
-                    <Table.Cell>
-                      <Flex gap="1" justify="center">
-                        <IconButton
-                          size="2"
-                          variant="ghost"
-                          asChild
-                        >
-                          <Link to={`/settings/institutions/edit/${institution.uuid}`} aria-label="Edit institution">
-                            <Edit size={16} />
-                          </Link>
-                        </IconButton>
-                        <IconButton
-                          size="2"
-                          variant="ghost"
-                          color="red"
-                          onClick={() => handleDelete(institution.uuid, institution.name)}
-                          aria-label="Delete institution"
-                        >
-                          <Trash2 size={16} />
-                        </IconButton>
-                      </Flex>
-                    </Table.Cell>
-                  </Table.Row>
-                ))}
-              </Table.Body>
-            </Table.Root>
-          </Box>
-
-          {/* Mobile: Card view */}
-          <Box display={{ initial: 'block', md: 'none' }} p="4">
-            <Flex direction="column" gap="4">
-              {filteredInstitutions.map((institution) => (
-                <Card key={institution.uuid} className="[--card-background-color:var(--gray-2)]">
-                  <Flex direction="column" gap="3">
-                    <Flex align="start" justify="between">
-                      <Flex align="center" gap="3" flexGrow="1" flexBasis="0%" minWidth="0">
-                        <Flex align="center" justify="center" flexShrink="0" width="40px" height="40px" className="rounded-[var(--radius-4)] bg-[var(--accent-3)]">
-                          <Building2 size={20} className="text-[var(--accent-11)]" />
-                        </Flex>
-                        <Text weight="bold" className="text-[var(--gray-12)]" style={{ wordBreak: 'break-word' }}>
-                          {institution.name}
-                        </Text>
-                      </Flex>
-                      <Flex gap="1" ml="2" flexShrink="0">
-                        <IconButton size="3" variant="ghost" asChild>
-                          <Link to={`/settings/institutions/edit/${institution.uuid}`} aria-label="Edit institution">
-                            <Edit size={20} />
-                          </Link>
-                        </IconButton>
-                        <IconButton
-                          size="3"
-                          variant="ghost"
-                          color="red"
-                          onClick={() => handleDelete(institution.uuid, institution.name)}
-                          aria-label="Delete institution"
-                        >
-                          <Trash2 size={20} />
-                        </IconButton>
-                      </Flex>
-                    </Flex>
-                    <Flex direction="column" gap="2">
-                      <Flex justify="between" align="center">
-                        <Text size="2" color="gray">Accounts:</Text>
-                        <Badge variant="soft">
-                          {institution.account_count || 0} account{(institution.account_count || 0) !== 1 ? 's' : ''}
-                        </Badge>
-                      </Flex>
-                      {institution.notes && (
-                        <Flex direction="column" gap="1">
-                          <Text size="2" weight="medium" color="gray">Notes:</Text>
-                          <Text size="2" color="gray" style={{ wordBreak: 'break-word' }}>
+        <TableCard
+          label="Institutions"
+          minWidth="0"
+          empty={empty}
+          footer={
+            totalPages > 1 ? (
+              <SharedPagination
+                variant="footer"
+                currentPage={currentPage}
+                totalPages={totalPages}
+                totalItems={filteredInstitutions.length}
+                itemsPerPage={PAGE_SIZE}
+                onPageChange={setPage}
+                itemLabel="institutions"
+              />
+            ) : undefined
+          }
+        >
+          <Table.Header>
+            <Table.Row>
+              <Table.ColumnHeaderCell>Institution</Table.ColumnHeaderCell>
+              <MoneyHeaderCell>Accounts</MoneyHeaderCell>
+              <Table.ColumnHeaderCell className="max-md:hidden">Notes</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell className="max-sm:hidden">Added</Table.ColumnHeaderCell>
+              <ActionsHeaderCell />
+            </Table.Row>
+          </Table.Header>
+          <Table.Body>
+            {rows.map((institution) => {
+              const count = accountCount(institution);
+              return (
+                <TableRow key={institution.uuid} align="center" onClick={rowClick(() => navigate(editPath(institution)))}>
+                  <Table.RowHeaderCell>
+                    <Flex align="center" gap="3" minWidth="0">
+                      <MonogramTile name={institution.name} size="1" />
+                      <Flex direction="column" minWidth="0">
+                        <RowLink to={editPath(institution)}>{institution.name}</RowLink>
+                        {institution.notes && (
+                          <Text color="gray" weight="regular" className={`${SMALL_TEXT} md:hidden line-clamp-2`}>
                             {institution.notes}
                           </Text>
-                        </Flex>
-                      )}
-                      <Flex justify="between" align="center" pt="1" className="border-t border-[var(--gray-6)]">
-                        <Text size="1" color="gray">Created:</Text>
-                        <Text size="1" color="gray">
-                          {new Date(institution.created_at).toLocaleDateString('en-US', {
-                            year: 'numeric',
-                            month: 'short',
-                            day: 'numeric'
-                          })}
-                        </Text>
+                        )}
                       </Flex>
                     </Flex>
-                  </Flex>
-                </Card>
-              ))}
-            </Flex>
-          </Box>
-        </Card>
-      )}
+                  </Table.RowHeaderCell>
+                  <MoneyCell>
+                    {count > 0 ? (
+                      <TextLink asChild underline="hover" aria-label={`${countWords(count)} at ${institution.name}`}>
+                        <Link to={accountsPath(institution)}>{count}</Link>
+                      </TextLink>
+                    ) : (
+                      <Text color="gray" weight="regular">
+                        0
+                      </Text>
+                    )}
+                  </MoneyCell>
+                  <Table.Cell className="max-md:hidden">
+                    <Text color="gray" className="line-clamp-2">
+                      {institution.notes || '—'}
+                    </Text>
+                  </Table.Cell>
+                  <Table.Cell className="max-sm:hidden whitespace-nowrap">
+                    <Text color="gray">
+                      {formatInstantDate(institution.created_at, undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
+                    </Text>
+                  </Table.Cell>
+                  <ActionsCell>
+                    <IconButton asChild variant="ghost" color="gray">
+                      <Link to={editPath(institution)} aria-label={`Edit ${institution.name}`}>
+                        <Pencil size={15} />
+                      </Link>
+                    </IconButton>
+                    <DropdownMenu.Root>
+                      <DropdownMenu.Trigger>
+                        <IconButton variant="ghost" color="gray" aria-label={`More for ${institution.name}`}>
+                          <MoreHorizontal size={16} />
+                        </IconButton>
+                      </DropdownMenu.Trigger>
+                      <DropdownMenu.Content align="end">
+                        <DropdownMenu.Item asChild>
+                          <Link to={editPath(institution)}>Edit institution</Link>
+                        </DropdownMenu.Item>
+                        <DropdownMenu.Item asChild>
+                          <Link to={accountsPath(institution)}>View its accounts</Link>
+                        </DropdownMenu.Item>
+                        <DropdownMenu.Separator />
+                        <DropdownMenu.Item color="red" onSelect={() => void handleDelete(institution)}>
+                          Delete…
+                        </DropdownMenu.Item>
+                      </DropdownMenu.Content>
+                    </DropdownMenu.Root>
+                  </ActionsCell>
+                </TableRow>
+              );
+            })}
+          </Table.Body>
+        </TableCard>
+      </PageStack>
 
-      {/* Confirmation Dialog */}
       <ConfirmationDialog {...dialogProps} />
     </PageContainer>
   );

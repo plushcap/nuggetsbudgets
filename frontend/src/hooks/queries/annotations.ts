@@ -54,15 +54,18 @@ export function useUpdateAnnotationMutation() {
   });
 }
 
+/** What a manual resolve takes: one thread, the threads named, or a bulk scope. */
+export type ManualResolveInput = { uuid: string } | { uuids: string[] } | { scope: 'all' | 'reviewed' };
+
 /**
- * Manually resolve one thread ({ uuid }) or a bulk scope ({ scope }).
+ * Manually resolve one thread ({ uuid }), the threads named ({ uuids }) or a bulk scope
+ * ({ scope }), in one request.
  * Invalidates all annotation queries so the list and the nav badge refresh.
  */
 export function useManuallyResolveAnnotationsMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { uuid: string } | { scope: 'all' | 'reviewed' }) =>
-      manuallyResolveAnnotations(input),
+    mutationFn: (input: ManualResolveInput) => manuallyResolveAnnotations(input),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: annotationKeys.all });
     },

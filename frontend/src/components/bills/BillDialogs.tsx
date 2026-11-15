@@ -1,7 +1,7 @@
 import React, { useEffect, useId } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { toast } from 'react-hot-toast';
-import { Badge, Button, Callout, Dialog, Flex, Select, Table, Text, TextArea, TextField } from '@radix-ui/themes';
+import { Box, Button, Dialog, Flex, Select, Table, Text, TextArea, TextField } from '@radix-ui/themes';
 import type { BillOccurrence, BillStatus, UnplacedBillPayment } from '@nuggets/shared';
 import {
   useBillDueDatesQuery,
@@ -13,10 +13,16 @@ import {
 import CurrencyInput from '../CurrencyInput';
 import { amountRangeProblem, nullableAmountInput } from '../forms/optionalAmount';
 import PageLoader from '../PageLoader';
-import { formatCurrency } from '../../utils/currency';
+import FormActions from '../FormActions';
+import FormSection, { FormField } from '../FormSection';
+import { Money, ledgerMoney } from '../LedgerMoneyFormat';
+import Notice from '../Notice';
+import RadixDatePicker from '../RadixDatePicker';
+import StatusDot, { type StatusTone } from '../StatusDot';
+import { MoneyCell, MoneyHeaderCell } from '../TableCard';
 import { DateUtils } from '../../utils/dateUtils';
 import { useSeededState } from '../../hooks/useSeededState';
-import FieldError, { fieldErrorProps } from '../forms/FieldError';
+import { fieldErrorDescribedBy, fieldErrorProps } from '../forms/FieldError';
 
 export const statusWords: Record<BillStatus, string> = {
   paid: 'Paid',
@@ -27,7 +33,7 @@ export const statusWords: Record<BillStatus, string> = {
   skipped: 'Skipped',
 };
 
-export const statusColor: Record<BillStatus, 'green' | 'amber' | 'red' | 'gray'> = {
+export const statusTone: Record<BillStatus, StatusTone> = {
   paid: 'green',
   partly_paid: 'amber',
   overdue: 'red',
@@ -35,6 +41,11 @@ export const statusColor: Record<BillStatus, 'green' | 'amber' | 'red' | 'gray'>
   upcoming: 'gray',
   skipped: 'gray',
 };
+
+/** A due date's status as the page shows it everywhere: a dot and the word, in the status's colour. */
+export const BillStatusDot: React.FC<{ status: BillStatus }> = ({ status }) => (
+  <StatusDot tone={statusTone[status]}>{statusWords[status]}</StatusDot>
+);
 
 const errorMessage = (error: unknown, fallback: string) => (error instanceof Error && error.message) || fallback;
 
@@ -66,68 +77,95 @@ export const LinkPaymentDialog: React.FC<OccurrenceDialogProps> = ({ occurrence,
     <Dialog.Root open={!!occurrence} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Content maxWidth="760px">
         <Dialog.Title>Link a payment</Dialog.Title>
-        <Dialog.Description size="2" mb="4">
+        <Dialog.Description size="2" color="gray" mb="4">
           {occurrence && `${occurrence.bill.name}, due ${DateUtils.formatForDisplay(occurrence.due_date)}. `}
           Showing this bill’s recent payments; search to pick any transaction.
         </Dialog.Description>
 
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            setQuery(words.trim());
-          }}
-        >
-          <Flex gap="2" mb="4">
-            <TextField.Root
-              value={words}
-              onChange={(event) => setWords(event.target.value)}
-              placeholder="Search description, merchant or budget item"
-              aria-label="Search transactions"
-              style={{ flexGrow: 1 }}
-            />
-            <Button type="submit" variant="soft">Search</Button>
-          </Flex>
-        </form>
+        <Flex direction="column" gap="4">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              setQuery(words.trim());
+            }}
+          >
+            <Flex gap="2">
+              <TextField.Root
+                size="3"
+                value={words}
+                onChange={(event) => setWords(event.target.value)}
+                placeholder="Search description, merchant or budget item"
+                aria-label="Search transactions"
+                className="grow"
+              />
+              <Button type="submit" size="3" variant="soft" color="gray">Search</Button>
+            </Flex>
+          </form>
 
-        {candidates.isPending ? (
-          <PageLoader minHeight="8rem" />
-        ) : (candidates.data ?? []).length === 0 ? (
-          <Text size="2" color="gray">No transactions found.</Text>
-        ) : (
-          <Table.Root size="1">
-            <Table.Header>
-              <Table.Row>
-                <Table.ColumnHeaderCell>Date</Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell>Description</Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell justify="end">Amount</Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell />
-              </Table.Row>
-            </Table.Header>
-            <Table.Body>
-              {(candidates.data ?? []).map((candidate) => (
-                <Table.Row key={candidate.transaction_uuid}>
-                  <Table.Cell>{DateUtils.formatForDisplay(candidate.date)}</Table.Cell>
-                  <Table.Cell>
-                    <Text as="div">{candidate.description ?? 'No description'}</Text>
-                    <Text as="div" size="1" color="gray">
-                      {[candidate.account, candidate.budget_item].filter(Boolean).join(' · ')}
-                      {candidate.linked_due_date && ` · pays the ${DateUtils.formatForDisplay(candidate.linked_due_date)} bill`}
-                    </Text>
-                  </Table.Cell>
-                  <Table.Cell justify="end">{formatCurrency(candidate.amount)}</Table.Cell>
-                  <Table.Cell justify="end">
-                    <Button size="1" variant="soft" loading={link.isPending} onClick={() => choose(candidate.transaction_uuid)}>
+          {candidates.isPending ? (
+            <PageLoader minHeight="8rem" />
+          ) : (candidates.data ?? []).length === 0 ? (
+            <Text size="2" color="gray">No transactions found.</Text>
+          ) : (
+            <>
+              {/* Four columns from the `sm` breakpoint; under it rows, which fit a phone's dialog. */}
+              <Box display={{ initial: 'none', sm: 'block' }}>
+                <Table.Root size="2" variant="surface">
+                  <Table.Header>
+                    <Table.Row>
+                      <Table.ColumnHeaderCell>Date</Table.ColumnHeaderCell>
+                      <Table.ColumnHeaderCell>Description</Table.ColumnHeaderCell>
+                      <MoneyHeaderCell>Amount</MoneyHeaderCell>
+                      <Table.ColumnHeaderCell />
+                    </Table.Row>
+                  </Table.Header>
+                  <Table.Body>
+                    {(candidates.data ?? []).map((candidate) => (
+                      <Table.Row key={candidate.transaction_uuid} align="center">
+                        <Table.Cell className="whitespace-nowrap">{DateUtils.formatForDisplay(candidate.date)}</Table.Cell>
+                        <Table.Cell>
+                          <Text as="div" weight="medium">{candidate.description ?? 'No description'}</Text>
+                          <Text as="div" color="gray" className="note-text">
+                            {[candidate.account, candidate.budget_item].filter(Boolean).join(' · ')}
+                            {candidate.linked_due_date && ` · pays the ${DateUtils.formatForDisplay(candidate.linked_due_date)} bill`}
+                          </Text>
+                        </Table.Cell>
+                        <MoneyCell><Money amount={candidate.amount} /></MoneyCell>
+                        <Table.Cell justify="end">
+                          <Button size="2" variant="soft" color="gray" loading={link.isPending} onClick={() => choose(candidate.transaction_uuid)}>
+                            {candidate.linked_due_date ? 'Move here' : 'Link'}
+                          </Button>
+                        </Table.Cell>
+                      </Table.Row>
+                    ))}
+                  </Table.Body>
+                </Table.Root>
+              </Box>
+              <Box display={{ initial: 'block', sm: 'none' }} className="border-t border-[var(--hairline-soft)]">
+                {(candidates.data ?? []).map((candidate) => (
+                  <Flex key={candidate.transaction_uuid} align="center" gap="3" py="3" className="border-b border-[var(--hairline-soft)]">
+                    <Flex direction="column" gap="1" flexGrow="1" minWidth="0">
+                      <Flex justify="between" align="baseline" gap="3">
+                        <Text size="2" weight="medium">{candidate.description ?? 'No description'}</Text>
+                        <Text size="2" weight="bold" className="whitespace-nowrap"><Money amount={candidate.amount} /></Text>
+                      </Flex>
+                      <Text as="div" color="gray" className="note-text">
+                        {[DateUtils.formatForDisplay(candidate.date), candidate.account, candidate.budget_item].filter(Boolean).join(' · ')}
+                        {candidate.linked_due_date && ` · pays the ${DateUtils.formatForDisplay(candidate.linked_due_date)} bill`}
+                      </Text>
+                    </Flex>
+                    <Button size="2" variant="soft" color="gray" loading={link.isPending} onClick={() => choose(candidate.transaction_uuid)}>
                       {candidate.linked_due_date ? 'Move here' : 'Link'}
                     </Button>
-                  </Table.Cell>
-                </Table.Row>
-              ))}
-            </Table.Body>
-          </Table.Root>
-        )}
+                  </Flex>
+                ))}
+              </Box>
+            </>
+          )}
 
-        <Flex justify="end" mt="4">
-          <Dialog.Close><Button variant="soft" color="gray">Close</Button></Dialog.Close>
+          <FormActions>
+            <Dialog.Close><Button size="3" variant="soft" color="gray">Close</Button></Dialog.Close>
+          </FormActions>
         </Flex>
       </Dialog.Content>
     </Dialog.Root>
@@ -167,38 +205,49 @@ export const MarkPaidDialog: React.FC<OccurrenceDialogProps & { today: string }>
 
   return (
     <Dialog.Root open={!!occurrence} onOpenChange={(open) => !open && onClose()}>
-      <Dialog.Content maxWidth="480px">
+      <Dialog.Content maxWidth="520px">
         <Dialog.Title>Mark paid by hand</Dialog.Title>
-        <Dialog.Description size="2" mb="4">
+        <Dialog.Description size="2" color="gray" mb="4">
           For a payment Nuggets has no transaction for{occurrence ? `: ${occurrence.bill.name}, due ${DateUtils.formatForDisplay(occurrence.due_date)}` : ''}.
         </Dialog.Description>
-        <form onSubmit={handleSubmit(onSubmit)}>
-          <Flex direction="column" gap="3">
-            <Flex direction="column" gap="1">
-              <Text as="label" htmlFor="bill-paid-date" size="2" weight="medium">Paid on</Text>
-              <TextField.Root id="bill-paid-date" type="date" {...register('paid_date', { required: 'Give the date it was paid.' })} {...fieldErrorProps('bill-paid-date', errors.paid_date)} />
-              <FieldError fieldId="bill-paid-date" message={errors.paid_date?.message} />
-            </Flex>
-            <Flex direction="column" gap="1">
-              <Text as="label" htmlFor="bill-paid-amount" size="2" weight="medium">Amount paid</Text>
-              <Controller
-                control={control}
-                name="paid_amount"
-                rules={{ validate: (value) => (value != null && value > 0 ? (amountRangeProblem(value) ?? true) : 'Give the amount paid.') }}
-                render={({ field }) => (
-                  <CurrencyInput id="bill-paid-amount" {...nullableAmountInput(field.value, field.onChange)} {...fieldErrorProps('bill-paid-amount', errors.paid_amount)} />
-                )}
-              />
-              <FieldError fieldId="bill-paid-amount" message={errors.paid_amount?.message} />
-            </Flex>
-            <Flex direction="column" gap="1">
-              <Text as="label" htmlFor="bill-paid-note" size="2" weight="medium">Note</Text>
-              <TextArea id="bill-paid-note" placeholder="Optional: paid in cash, from another account…" {...register('note')} />
-            </Flex>
-            <Flex justify="end" gap="2" mt="2">
-              <Dialog.Close><Button type="button" variant="soft" color="gray">Cancel</Button></Dialog.Close>
-              <Button type="submit" loading={resolve.isPending}>Mark paid</Button>
-            </Flex>
+        <form onSubmit={handleSubmit(onSubmit)} noValidate>
+          <Flex direction="column" gap="4">
+            <FormSection>
+              <FormField label="Paid on" htmlFor="bill-paid-date" labelId="bill-paid-date-label" error={errors.paid_date?.message}>
+                <Controller
+                  control={control}
+                  name="paid_date"
+                  rules={{ required: 'Give the date it was paid.' }}
+                  render={({ field }) => (
+                    <RadixDatePicker
+                      id="bill-paid-date"
+                      size="3"
+                      value={field.value}
+                      onChange={field.onChange}
+                      aria-labelledby="bill-paid-date-label"
+                      aria-describedby={fieldErrorDescribedBy('bill-paid-date', errors.paid_date)}
+                    />
+                  )}
+                />
+              </FormField>
+              <FormField label="Amount paid" htmlFor="bill-paid-amount" error={errors.paid_amount?.message}>
+                <Controller
+                  control={control}
+                  name="paid_amount"
+                  rules={{ validate: (value) => (value != null && value > 0 ? (amountRangeProblem(value) ?? true) : 'Give the amount paid.') }}
+                  render={({ field }) => (
+                    <CurrencyInput id="bill-paid-amount" {...nullableAmountInput(field.value, field.onChange)} {...fieldErrorProps('bill-paid-amount', errors.paid_amount)} />
+                  )}
+                />
+              </FormField>
+              <FormField label="Note" htmlFor="bill-paid-note" span="full">
+                <TextArea id="bill-paid-note" size="3" placeholder="Optional: paid in cash, from another account…" {...register('note')} />
+              </FormField>
+            </FormSection>
+            <FormActions>
+              <Dialog.Close><Button type="button" size="3" variant="soft" color="gray">Cancel</Button></Dialog.Close>
+              <Button type="submit" size="3" loading={resolve.isPending}>Mark paid</Button>
+            </FormActions>
           </Flex>
         </form>
       </Dialog.Content>
@@ -230,19 +279,20 @@ export const SkipDialog: React.FC<OccurrenceDialogProps> = ({ occurrence, onClos
     <Dialog.Root open={!!occurrence} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Content maxWidth="480px">
         <Dialog.Title>Skip this time</Dialog.Title>
-        <Dialog.Description size="2" mb="4">
+        <Dialog.Description size="2" color="gray" mb="4">
           {occurrence && `${occurrence.bill.name}, due ${DateUtils.formatForDisplay(occurrence.due_date)}, won’t count as due or overdue. Later due dates are unchanged.`}
         </Dialog.Description>
         <form onSubmit={handleSubmit(onSubmit)}>
-          <Flex direction="column" gap="3">
-            <Flex direction="column" gap="1">
-              <Text as="label" htmlFor="bill-skip-note" size="2" weight="medium">Why</Text>
-              <TextArea id="bill-skip-note" placeholder="Optional: waived, paused, credit applied…" {...register('note')} />
-            </Flex>
-            <Flex justify="end" gap="2" mt="2">
-              <Dialog.Close><Button type="button" variant="soft" color="gray">Cancel</Button></Dialog.Close>
-              <Button type="submit" loading={resolve.isPending}>Skip</Button>
-            </Flex>
+          <Flex direction="column" gap="4">
+            <FormSection columns={1}>
+              <FormField label="Why" htmlFor="bill-skip-note">
+                <TextArea id="bill-skip-note" size="3" placeholder="Optional: waived, paused, credit applied…" {...register('note')} />
+              </FormField>
+            </FormSection>
+            <FormActions>
+              <Dialog.Close><Button type="button" size="3" variant="soft" color="gray">Cancel</Button></Dialog.Close>
+              <Button type="submit" size="3" loading={resolve.isPending}>Skip</Button>
+            </FormActions>
           </Flex>
         </form>
       </Dialog.Content>
@@ -250,9 +300,9 @@ export const SkipDialog: React.FC<OccurrenceDialogProps> = ({ occurrence, onClos
   );
 };
 
-/** Place a bill payment no due date took on one of the bill's due dates, including a future one. */
+/** Assign a bill payment no due date took to one of the bill's due dates, including a future one. */
 export const PlacePaymentDialog: React.FC<{ payment: UnplacedBillPayment | null; onClose: () => void }> = ({ payment, onClose }) => {
-  const fieldId = useId();
+  const fieldId = `${useId()}-due-date`;
   const dueDates = useBillDueDatesQuery(payment?.bill.uuid ?? null);
   const place = usePlaceBillPaymentMutation();
   // A new payment starts with no due date chosen.
@@ -262,10 +312,10 @@ export const PlacePaymentDialog: React.FC<{ payment: UnplacedBillPayment | null;
     if (!payment || !dueDate) return;
     try {
       await place.mutateAsync({ billUuid: payment.bill.uuid, transactionUuid: payment.transaction_uuid, dueDate });
-      toast.success(`Placed on the ${DateUtils.formatForDisplay(dueDate)} ${payment.bill.name} bill`);
+      toast.success(`Assigned to the ${DateUtils.formatForDisplay(dueDate)} ${payment.bill.name} bill`);
       onClose();
     } catch (error) {
-      toast.error(errorMessage(error, 'Couldn’t place that payment'));
+      toast.error(errorMessage(error, 'Couldn’t assign that payment'));
     }
   };
 
@@ -273,37 +323,36 @@ export const PlacePaymentDialog: React.FC<{ payment: UnplacedBillPayment | null;
     <Dialog.Root open={!!payment} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Content maxWidth="480px">
         <Dialog.Title>Which due date does it pay?</Dialog.Title>
-        <Dialog.Description size="2" mb="4">
-          {payment && `${formatCurrency(payment.amount)} on ${DateUtils.formatForDisplay(payment.date)}, in ${payment.bill.name}.`}
+        <Dialog.Description size="2" color="gray" mb="4">
+          {payment && `${ledgerMoney(payment.amount)} on ${DateUtils.formatForDisplay(payment.date)}, in ${payment.bill.name}.`}
         </Dialog.Description>
-        {dueDates.isPending ? (
-          <PageLoader minHeight="6rem" />
-        ) : dueDates.isError ? (
-          <Callout.Root color="red"><Callout.Text>{errorMessage(dueDates.error, 'Couldn’t load the due dates.')}</Callout.Text></Callout.Root>
-        ) : (
-          <Flex direction="column" gap="1">
-            <Text as="label" htmlFor={`${fieldId}-due-date`} size="2" weight="medium" id="place-due-date-label">Due date</Text>
-            <Select.Root value={dueDate ?? undefined} onValueChange={setDueDate}>
-              <Select.Trigger id={`${fieldId}-due-date`} placeholder="Choose a due date" aria-labelledby="place-due-date-label" />
-              <Select.Content>
-                {(dueDates.data ?? []).map((due) => (
-                  <Select.Item key={due.due_date} value={due.due_date}>
-                    {DateUtils.formatForDisplay(due.due_date)} · {formatCurrency(due.expected)} · {statusWords[due.status]}
-                  </Select.Item>
-                ))}
-              </Select.Content>
-            </Select.Root>
-          </Flex>
-        )}
-        <Flex justify="end" gap="2" mt="4">
-          <Dialog.Close><Button type="button" variant="soft" color="gray">Cancel</Button></Dialog.Close>
-          <Button onClick={submit} disabled={!dueDate} loading={place.isPending}>Place it</Button>
+        <Flex direction="column" gap="4">
+          {dueDates.isPending ? (
+            <PageLoader minHeight="6rem" />
+          ) : dueDates.isError ? (
+            <Notice tone="danger">{errorMessage(dueDates.error, 'Couldn’t load the due dates.')}</Notice>
+          ) : (
+            <FormSection columns={1}>
+              <FormField label="Due date" htmlFor={fieldId}>
+                <Select.Root size="3" value={dueDate ?? undefined} onValueChange={setDueDate}>
+                  <Select.Trigger id={fieldId} placeholder="Choose a due date" />
+                  <Select.Content>
+                    {(dueDates.data ?? []).map((due) => (
+                      <Select.Item key={due.due_date} value={due.due_date}>
+                        {DateUtils.formatForDisplay(due.due_date)} · {ledgerMoney(due.expected)} · {statusWords[due.status]}
+                      </Select.Item>
+                    ))}
+                  </Select.Content>
+                </Select.Root>
+              </FormField>
+            </FormSection>
+          )}
+          <FormActions>
+            <Dialog.Close><Button type="button" size="3" variant="soft" color="gray">Cancel</Button></Dialog.Close>
+            <Button size="3" onClick={submit} disabled={!dueDate} loading={place.isPending}>Assign</Button>
+          </FormActions>
         </Flex>
       </Dialog.Content>
     </Dialog.Root>
   );
 };
-
-export const StatusBadge: React.FC<{ status: BillStatus }> = ({ status }) => (
-  <Badge highContrast color={statusColor[status]} variant="soft" radius="full">{statusWords[status]}</Badge>
-);

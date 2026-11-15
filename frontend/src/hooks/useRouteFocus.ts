@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useLocation } from 'react-router-dom';
 
 const APP_NAME = 'Nuggets';
@@ -27,6 +27,13 @@ export const pageTitle = (heading: string | null | undefined): string => {
  * into the new page. Only the path counts: a changed query string (a filter) moves
  * nothing.
  */
+/**
+ * What a page's `<h1>` names the page: its text, or its `data-page-name` where the heading says
+ * something else (Home's is a greeting).
+ */
+const headingName = (heading: Element | null | undefined): string | undefined =>
+  heading?.getAttribute('data-page-name') ?? heading?.textContent?.replace(/\s+/g, ' ').trim();
+
 export function useRouteFocus(mainRef: RefObject<HTMLElement | null>, fallbackHeading?: string): void {
   const { pathname } = useLocation();
   const shownPath = useRef<string | null>(null);
@@ -49,7 +56,7 @@ export function useRouteFocus(mainRef: RefObject<HTMLElement | null>, fallbackHe
       const heading = main.querySelector('h1');
       const timedOut = Date.now() - started >= ROUTE_FOCUS_TIMEOUT_MS;
       if ((heading || timedOut) && !hiddenByModal()) {
-        document.title = pageTitle(heading?.textContent ?? fallbackHeading);
+        document.title = pageTitle(headingName(heading) ?? fallbackHeading);
         if (moveFocus && !focusIsInPage()) {
           const target: HTMLElement = heading ?? main;
           if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
@@ -63,4 +70,31 @@ export function useRouteFocus(mainRef: RefObject<HTMLElement | null>, fallbackHe
     tick();
     return () => clearTimeout(timer);
   }, [pathname, mainRef, fallbackHeading]);
+}
+
+/**
+ * The text of the page's `<h1>`, kept current as the page loads and changes ('' while it has
+ * none): the header's breadcrumb ends with it. `document.title` follows it too, so a page whose
+ * heading changes after it first appeared (an account's name once it has loaded) is still named
+ * rightly.
+ */
+export function usePageHeading(mainRef: RefObject<HTMLElement | null>): string {
+  const [heading, setHeading] = useState('');
+
+  useEffect(() => {
+    const main = mainRef.current;
+    if (!main) return;
+    const read = () => setHeading(headingName(main.querySelector('h1')) ?? '');
+    read();
+    if (typeof MutationObserver === 'undefined') return;
+    const observer = new MutationObserver(read);
+    observer.observe(main, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-page-name'] });
+    return () => observer.disconnect();
+  }, [mainRef]);
+
+  useEffect(() => {
+    if (heading) document.title = pageTitle(heading);
+  }, [heading]);
+
+  return heading;
 }

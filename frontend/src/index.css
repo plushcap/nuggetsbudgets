@@ -96,14 +96,13 @@
   --strong-font-family: 'Atkinson Hyperlegible', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', system-ui, sans-serif !important;
 }
 
-/* 
- * Customize Radix Themes CSS Variables for Dark Mode
- * This properly integrates our custom dark colors with Radix's theme system
- * instead of fighting it with Tailwind classes.
+/*
+ * The Radix theme's dark grays (the "Radix" choice in the theme settings; the Nuggets brand,
+ * below, has its own navy scale). They apply to a dark theme that isn't the brand's:
+ * `.nuggets-brand` is on <html> and on the brand's <Theme>, so nothing inside it matches.
  */
-.dark,
-.dark-theme {
-  /* Override Radix gray scale for dark mode to match our brand */
+:is(.dark, .dark-theme):not(.nuggets-brand, .nuggets-brand *) {
+  /* Override Radix gray scale for dark mode */
   --gray-1: #111827;   /* gray-900 - darkest background */
   --gray-2: #1f2937;   /* gray-800 - cards, modals, elevated surfaces */
   --gray-3: #374151;   /* gray-700 - highly elevated surfaces */
@@ -150,9 +149,10 @@
  * 2.09:1 for a text box (its border is drawn over what is behind it) and 2.75:1 for a select in a
  * card. Here it is the lowest solid gray step that reaches 3:1 against the page: gray-5, 3.67:1
  * (3.04:1 on a card's gray-2). darkInputBorders.test.ts measures it. Light mode keeps Radix's.
+ * The Radix theme only: the Nuggets brand's navy scale draws its own input border (step 7).
  */
-:is(.dark, .dark-theme) :is(.rt-TextFieldRoot, .rt-TextAreaRoot, .rt-SelectTrigger):where(.rt-variant-surface),
-:is(.dark, .dark-theme) .field-border {
+:is(.dark, .dark-theme):not(.nuggets-brand, .nuggets-brand *) :is(.rt-TextFieldRoot, .rt-TextAreaRoot, .rt-SelectTrigger):where(.rt-variant-surface),
+:is(.dark, .dark-theme):not(.nuggets-brand, .nuggets-brand *) .field-border {
   --gray-a7: var(--gray-5);
 }
 
@@ -163,14 +163,17 @@
  * lime (3.96-4.44:1 in light mode), the theme accent when it is one of them, and Radix's soft
  * badges in any colour but gray, whose text sits on their own tint (3.56-4.35:1 in light mode,
  * 4.09-4.47:1 in dark). Step 12 is 6:1 or more for each. Elsewhere they keep step 11.
- * Hover-capable devices only, like Tailwind's `hover:`.
+ * Hover-capable devices only, like Tailwind's `hover:`. The shift to step 12 is the Radix
+ * theme's: under the Nuggets brand a hovered row is the lighter --surface-subtle (below), and
+ * its colours stay as they are.
  */
 @media (hover: hover) {
   .row-hover:hover {
     background-color: var(--gray-3);
   }
 
-  :is(
+  :root:not(.nuggets-brand)
+    :is(
       [data-accent-color='green'],
       [data-accent-color='amber'],
       [data-accent-color='orange'],
@@ -183,7 +186,8 @@
       [data-accent-color='lime']
     ).radix-themes
     .row-hover:hover,
-  .row-hover:hover
+  :root:not(.nuggets-brand)
+    .row-hover:hover
     :is(
       [data-accent-color='green'],
       [data-accent-color='amber'],
@@ -196,7 +200,7 @@
       [data-accent-color='tomato'],
       [data-accent-color='lime']
     ),
-  .row-hover:hover .rt-Badge.rt-variant-soft:not([data-accent-color='gray']) {
+  :root:not(.nuggets-brand) .row-hover:hover .rt-Badge.rt-variant-soft:not([data-accent-color='gray']) {
     --accent-11: var(--accent-12);
     --accent-a11: var(--accent-12);
   }
@@ -295,3 +299,535 @@ textarea:-moz-autofill-preview {
  * forced inputs transparent have been removed. The autofill fixes above remain
  * because browsers apply their own autofill colours Radix can't reach.
  */
+
+/* ==========================================================================================
+ * The Nuggets brand: navy and gold on warm paper.
+ *
+ * ThemeContext puts `nuggets-brand` on <html> while the brand is chosen (the default), and
+ * NuggetsTheme puts it on the root <Theme>, which then takes accentColor="gold" and
+ * grayColor="slate". The rules below redraw those two Radix scales, so everything Radix derives
+ * from them follows: --gray-*, --accent-*, each component's own variables. They are keyed on
+ * the appearance class Radix gives every <Theme> (the root, a nested one, a dialog's or a
+ * menu's portal), so a dark theme nested in a light page (NavySurface: the sidebar, a summary
+ * band) is navy, and a light one nested in that (PaperSurface: the sign-in card) is paper again.
+ *
+ * Under the Radix theme (the other choice in the theme settings) none of this applies: the
+ * accent and gray pickers drive Radix's own scales.
+ *
+ * design/reports/theme.md lists the tokens; the short version:
+ *   page  var(--color-background) (gray-2 in light)   card  var(--color-panel-solid), <Card>
+ *   subtle fill on a card (table head, filter bar, hovered row)  var(--surface-subtle)
+ *   hairline (card and table outline, dividers)  var(--hairline) = gray-6
+ *   soft divider (between rows inside a card)    var(--hairline-soft)
+ *   control border  gray-7       muted text  gray-11       ink  gray-12
+ *   gold fill  var(--gold-9) = var(--accent-9)             gold text  var(--gold-11)
+ *   primary fill and its text  var(--primary-9) / var(--primary-contrast): navy ink on paper,
+ *   gold on navy
+ *   a small gold caps label (an eyebrow)  var(--gold-label): gold 11 on paper, gold 9 on navy
+ * ========================================================================================== */
+
+/* The tokens pages use, under the Radix theme: its own nearest steps. */
+.radix-themes {
+  --primary-9: var(--accent-9);
+  --primary-10: var(--accent-10);
+  --primary-contrast: var(--accent-contrast);
+  --hairline: var(--gray-a6);
+  --hairline-soft: var(--gray-a4);
+  --surface-subtle: var(--gray-a2);
+  --gold-label: var(--accent-11);
+}
+
+/*
+ * Paper: the light scales. Gray runs from warm paper to navy ink, in Radix's roles: 1 a tint
+ * on white, 2 the page, 3-5 fills, 6 hairlines, 7 control borders, 8 their hover, 9-10 solid
+ * gray, 11 muted text, 12 ink. Each alpha step is the colour of least alpha that composites to
+ * its solid step over white (a card); brandScales.test.ts checks the sums.
+ */
+.nuggets-brand.light,
+.nuggets-brand .light {
+  --slate-1: #faf8f3;
+  --slate-2: #f4f2ed;
+  --slate-3: #efece5;
+  --slate-4: #ece8e0;
+  --slate-5: #e8e4db;
+  --slate-6: #e4e0d7;
+  --slate-7: #d6d1c5;
+  --slate-8: #bdb7a9;
+  --slate-9: #8a909b;
+  --slate-10: #7d8490;
+  --slate-11: #5a616e;
+  --slate-12: #0f1a2b;
+  --slate-a1: #956a000c;
+  --slate-a2: #63470012;
+  --slate-a3: #6245001a;
+  --slate-a4: #6342001f;
+  --slate-a5: #5c400024;
+  --slate-a6: #53390028;
+  --slate-a7: #4b35003a;
+  --slate-a8: #3b2a0056;
+  --slate-a9: #000d2575;
+  --slate-a10: #000e2582;
+  --slate-a11: #000b1fa5;
+  --slate-a12: #000c1ef0;
+  --slate-contrast: #ffffff;
+  --slate-surface: #ffffff;
+  --slate-indicator: var(--slate-9);
+  --slate-track: var(--slate-9);
+
+  --gold-1: #fefcf6;
+  --gold-2: #fbf6e8;
+  --gold-3: #f4e9c8;
+  --gold-4: #eedfb4;
+  --gold-5: #e7d29b;
+  --gold-6: #dfc37f;
+  --gold-7: #d1ae5e;
+  --gold-8: #c29a3e;
+  --gold-9: #c8a24a;
+  --gold-10: #ba9440;
+  --gold-11: #7a5a14;
+  --gold-12: #5c430e;
+  --gold-a1: #e3aa0009;
+  --gold-a2: #d39b0017;
+  --gold-a3: #cc990037;
+  --gold-a4: #c592004b;
+  --gold-a5: #c28c0064;
+  --gold-a6: #bf870080;
+  --gold-a7: #b67f00a1;
+  --gold-a8: #ae7a00c1;
+  --gold-a9: #b27c00b5;
+  --gold-a10: #a37000bf;
+  --gold-a11: #6f4c00eb;
+  --gold-a12: #533800f1;
+  /* Text on a gold fill is navy, not white. */
+  --gold-contrast: #0c1a2e;
+  --gold-surface: #fbf6e8;
+  --gold-indicator: var(--gold-9);
+  --gold-track: var(--gold-9);
+
+  /* Status and money: Radix's red, green and amber, their fill (9, 10) and text (11, and 12
+     for highContrast) steps drawn in the design's brick, forest and ochre, and the red and amber
+     tints (3, 4: a soft badge, a callout) in its warmer ones. Green's tints, and every other
+     step, stay Radix's. */
+  --red-3: #fbedeb;
+  --red-4: #f7e1de;
+  --red-a3: #cc190014;
+  --red-a4: #c1170021;
+  --red-9: #c0392b;
+  --red-10: #b03226;
+  --red-11: #a3281f;
+  --red-a11: #a3281f;
+  --red-12: #7a1e16;
+  --red-a12: #7a1e16;
+  --green-9: #2e8b5e;
+  --green-10: #287a52;
+  --green-11: #1d6a46;
+  --green-a11: #1d6a46;
+  --green-12: #14472f;
+  --green-a12: #14472f;
+  --amber-3: #fbf0d6;
+  --amber-4: #f6e4bc;
+  --amber-a3: #e6a20029;
+  --amber-a4: #dd980043;
+  --amber-9: #c98a12;
+  --amber-10: #b87c0c;
+  --amber-11: #8a5a00;
+  --amber-a11: #8a5a00;
+  --amber-12: #5c430e;
+  --amber-a12: #5c430e;
+
+  --color-background: #f4f2ed;
+  --color-panel-solid: #ffffff;
+  --color-panel-translucent: #ffffff;
+  --color-surface: #ffffff;
+  --color-overlay: rgba(12, 26, 46, 0.45);
+
+  /* The primary action's fill: navy ink on paper. */
+  --primary-9: #0c1a2e;
+  --primary-10: #1b3050;
+  --primary-contrast: #ffffff;
+  --hairline: var(--slate-6);
+  --hairline-soft: var(--slate-4);
+  --surface-subtle: var(--slate-1);
+  /* A small gold caps label (an eyebrow, the wordmark's second line): gold text on paper. */
+  --gold-label: var(--gold-11);
+
+  /* Chart series on paper (useChartTheme): navy, gold, slate blue and their neighbours. */
+  --chart-1: #0c1a2e;
+  --chart-2: #c8a24a;
+  --chart-3: #7f9bc4;
+  --chart-4: #33496e;
+  --chart-5: #9c7522;
+  --chart-6: #2e8b5e;
+  --chart-7: #6e2a47;
+  --chart-8: #b9b3a6;
+  --chart-9: #1f4e79;
+  --chart-10: #c0392b;
+  --chart-11: #e3c677;
+  --chart-12: #5a7099;
+
+  /* What the component rules below read (not for pages). */
+  --nb-secondary-bg: #ffffff;
+  --nb-secondary-border: var(--slate-7);
+  --nb-secondary-border-hover: #0c1a2e;
+  --nb-secondary-active: var(--slate-2);
+  --nb-ghost-fg: var(--slate-12);
+  --nb-ghost-hover: var(--slate-a3);
+  --nb-ghost-active: var(--slate-a4);
+  --nb-link: var(--slate-12);
+  --nb-link-hover: var(--gold-11);
+  --nb-card-hover-border: #0c1a2e;
+}
+
+/*
+ * Navy: the dark scales. 1 is the dark page, 2 the navy surface (#0C1A2E: the sidebar, a
+ * summary band, and near enough a card), 3 a raised control, 4 its hover, 5 soft dividers,
+ * 6 hairlines, 7 control borders, 8 their hover, 9-10 solid gray, 11 muted text, 12 text. The
+ * gray alphas composite to their steps over step 1, the gold ones over gold 1.
+ */
+.nuggets-brand.dark,
+.nuggets-brand .dark {
+  --slate-1: #08111f;
+  --slate-2: #0c1a2e;
+  --slate-3: #14263f;
+  --slate-4: #182c49;
+  --slate-5: #1c3050;
+  --slate-6: #22385a;
+  --slate-7: #2e4468;
+  --slate-8: #3a5276;
+  --slate-9: #6b7c96;
+  --slate-10: #7f8ca1;
+  --slate-11: #aeb8c8;
+  --slate-12: #eef1f6;
+  --slate-a1: #00000000;
+  --slate-a2: #4191f412;
+  --slate-a3: #5ba2fc25;
+  --slate-a4: #5da0fe30;
+  --slate-a5: #639efe38;
+  --slate-a6: #6aa3fc44;
+  --slate-a7: #7bacfd54;
+  --slate-a8: #88b7fd64;
+  --slate-a9: #c2dafe88;
+  --slate-a10: #d5e5ff94;
+  --slate-a11: #e3eefec1;
+  --slate-a12: #f7fafff5;
+  --slate-contrast: #ffffff;
+  --slate-surface: #14263f;
+  --slate-indicator: var(--slate-9);
+  --slate-track: var(--slate-9);
+
+  --gold-1: #15120a;
+  --gold-2: #1c180d;
+  --gold-3: #2b2310;
+  --gold-4: #382d12;
+  --gold-5: #453815;
+  --gold-6: #55451b;
+  --gold-7: #6b5724;
+  --gold-8: #8a712f;
+  --gold-9: #c8a24a;
+  --gold-10: #d6b35c;
+  --gold-11: #e3c677;
+  --gold-12: #f6e8c2;
+  --gold-a1: #00000000;
+  --gold-a2: #f4d16a08;
+  --gold-a3: #ffc74a18;
+  --gold-a4: #fac33e27;
+  --gold-a5: #fcc93f35;
+  --gold-a6: #fecc4846;
+  --gold-a7: #fecd515e;
+  --gold-a8: #fecf5480;
+  --gold-a9: #fecd5dc4;
+  --gold-a10: #fed56dd3;
+  --gold-a11: #fede86e1;
+  --gold-a12: #fef0c9f6;
+  --gold-contrast: #0c1a2e;
+  --gold-surface: #2b231080;
+  --gold-indicator: var(--gold-9);
+  --gold-track: var(--gold-9);
+
+  /* Status and money on navy: the design's soft coral, mint and peach for text. */
+  --red-11: #f2a49b;
+  --red-a11: #f2a49b;
+  --green-11: #9fddba;
+  --green-a11: #9fddba;
+  --amber-11: #f2c9a0;
+  --amber-a11: #f2c9a0;
+
+  --color-background: var(--slate-1);
+  --color-panel-solid: #102036;
+  --color-panel-translucent: #102036;
+  --color-surface: var(--slate-3);
+  --color-overlay: rgba(3, 8, 16, 0.7);
+
+  /* The primary action's fill: gold, with navy text. */
+  --primary-9: var(--gold-9);
+  --primary-10: var(--gold-10);
+  --primary-contrast: #0c1a2e;
+  --hairline: var(--slate-6);
+  --hairline-soft: var(--slate-5);
+  --surface-subtle: #132540;
+  /* On navy a small gold caps label is the brand gold itself. */
+  --gold-label: var(--gold-9);
+
+  /* Chart series on navy: gold first, then the slate blues and the pale neighbours. */
+  --chart-1: #c8a24a;
+  --chart-2: #7f9bc4;
+  --chart-3: #eef1f6;
+  --chart-4: #5a7099;
+  --chart-5: #e3c677;
+  --chart-6: #9fddba;
+  --chart-7: #d7a6c4;
+  --chart-8: #8a909b;
+  --chart-9: #9db8e0;
+  --chart-10: #f2a49b;
+  --chart-11: #8a712f;
+  --chart-12: #33496e;
+
+  --nb-secondary-bg: var(--slate-3);
+  --nb-secondary-border: var(--slate-6);
+  --nb-secondary-border-hover: var(--slate-8);
+  --nb-secondary-active: var(--slate-4);
+  --nb-ghost-fg: var(--gold-11);
+  --nb-ghost-hover: var(--gold-a3);
+  --nb-ghost-active: var(--gold-a4);
+  --nb-link: var(--gold-11);
+  --nb-link-hover: var(--gold-12);
+  --nb-card-hover-border: var(--slate-8);
+}
+
+/* NavySurface: the navy itself is the background, and what sits on it is raised a step. */
+.nuggets-brand .navy-surface,
+.nuggets-brand.navy-surface {
+  --color-background: var(--slate-2);
+  --color-panel-solid: var(--slate-3);
+  --color-panel-translucent: var(--slate-3);
+  --color-surface: var(--slate-3);
+  --surface-subtle: var(--slate-a3);
+}
+
+/* Type: Radix's "medium" is the design's semibold, and figures line up in columns. */
+.nuggets-brand.radix-themes,
+.nuggets-brand .radix-themes {
+  --font-weight-medium: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Buttons ------------------------------------------------------------------------------
+ * A button without a `color` is the primary one when solid: navy on paper, gold on navy.
+ * Soft, surface and outline, without a color or in gray, are all the secondary button: the
+ * surface's own white (a raised navy on navy) with a control border, which turns ink on hover.
+ * A ghost without a color is ink text on paper, gold on navy. A button with a color (red,
+ * green, gold...) is Radix's.
+ */
+.nuggets-brand .rt-BaseButton:where(.rt-variant-solid, .rt-variant-classic):where(:not([data-accent-color]), [data-accent-color='']) {
+  --accent-9: var(--primary-9);
+  --accent-10: var(--primary-10);
+  --accent-contrast: var(--primary-contrast);
+}
+
+.nuggets-brand .rt-BaseButton:where(.rt-variant-soft, .rt-variant-surface, .rt-variant-outline):where(:not([data-accent-color]), [data-accent-color=''], [data-accent-color='gray']):where(:not([data-disabled])) {
+  background-color: var(--nb-secondary-bg);
+  box-shadow: inset 0 0 0 1px var(--nb-secondary-border);
+  color: var(--gray-12);
+}
+.nuggets-brand .rt-BaseButton:where(.rt-variant-soft, .rt-variant-surface, .rt-variant-outline):where(:not([data-accent-color]), [data-accent-color=''], [data-accent-color='gray']):where(:not([data-disabled])):where(:hover, [data-state='open']) {
+  box-shadow: inset 0 0 0 1px var(--nb-secondary-border-hover);
+}
+.nuggets-brand .rt-BaseButton:where(.rt-variant-soft, .rt-variant-surface, .rt-variant-outline):where(:not([data-accent-color]), [data-accent-color=''], [data-accent-color='gray']):where(:not([data-disabled])):where(:active:not([data-state='open'])) {
+  background-color: var(--nb-secondary-active);
+}
+
+.nuggets-brand .rt-BaseButton:where(.rt-variant-ghost):where(:not([data-accent-color]), [data-accent-color='']):where(:not([data-disabled])) {
+  color: var(--nb-ghost-fg);
+}
+.nuggets-brand .rt-BaseButton:where(.rt-variant-ghost):where(:not([data-accent-color]), [data-accent-color='']):where(:not([data-disabled])):where(:hover, [data-state='open']) {
+  background-color: var(--nb-ghost-hover);
+}
+.nuggets-brand .rt-BaseButton:where(.rt-variant-ghost):where(:not([data-accent-color]), [data-accent-color='']):where(:not([data-disabled])):where(:active:not([data-state='open'])) {
+  background-color: var(--nb-ghost-active);
+}
+
+/* The design's controls keep one small radius at every size. */
+.nuggets-brand .rt-BaseButton:where(.rt-r-size-3, .rt-r-size-4),
+.nuggets-brand .rt-SelectTrigger:where(.rt-r-size-3),
+.nuggets-brand .rt-TextAreaRoot:where(.rt-r-size-3) {
+  border-radius: max(var(--radius-2), var(--radius-full));
+}
+.nuggets-brand .rt-TextFieldRoot:where(.rt-r-size-3) {
+  --text-field-border-radius: max(var(--radius-2), var(--radius-full));
+}
+
+/* The app's own 40px pickers (the date picker, a Combobox) take the fields' corners, and below their type. */
+.nuggets-brand .picker-field {
+  border-radius: max(var(--radius-2), var(--radius-full));
+}
+
+/*
+ * The design's 40px controls (a page's buttons, a form's fields) carry 14px type, not Radix's
+ * 16px for size 3; a select lines its text up with a text field's (12px in). Fields keep 16px
+ * on a touch screen: under that, iOS zooms the page when one takes the focus.
+ */
+.nuggets-brand .rt-Button:where(.rt-r-size-3) {
+  gap: var(--space-2);
+  font-size: var(--font-size-2);
+  line-height: var(--line-height-2);
+  letter-spacing: var(--letter-spacing-2);
+}
+.nuggets-brand .rt-SelectTrigger:where(.rt-r-size-3):where(:not(.rt-variant-ghost)) {
+  padding-left: var(--space-3);
+  padding-right: var(--space-3);
+}
+@media (hover: hover) and (pointer: fine) {
+  .nuggets-brand .picker-field,
+  .nuggets-brand .rt-SelectTrigger:where(.rt-r-size-3),
+  .nuggets-brand .rt-TextFieldRoot:where(.rt-r-size-3),
+  .nuggets-brand .rt-TextAreaRoot:where(.rt-r-size-3) :where(.rt-TextAreaInput),
+  .nuggets-brand .rt-SelectContent:where(.rt-r-size-3) :where(.rt-SelectItem) {
+    font-size: var(--font-size-2);
+    line-height: var(--line-height-2);
+    letter-spacing: var(--letter-spacing-2);
+  }
+}
+
+/* ---- Links: ink on paper, gold on navy; gold (brighter on navy) under the pointer. -------- */
+.nuggets-brand .rt-Link:where(:not([data-accent-color]), [data-accent-color='']):where(:not(.rt-high-contrast)) {
+  color: var(--nb-link);
+}
+@media (hover: hover) {
+  .nuggets-brand .rt-Link:where(:not([data-accent-color]), [data-accent-color='']):where(:not(.rt-high-contrast)):where(:any-link, button):hover {
+    color: var(--nb-link-hover);
+  }
+}
+
+/* ---- Cards: the panel's fill, a hairline, a small radius, no shadow. ----------------------- */
+.nuggets-brand .rt-Card:where(.rt-variant-surface) {
+  --card-border-radius: var(--radius-3);
+  --base-card-surface-box-shadow: 0 0 0 1px var(--hairline);
+  --base-card-surface-hover-box-shadow: 0 0 0 1px var(--nb-card-hover-border);
+  --base-card-surface-active-box-shadow: 0 0 0 1px var(--nb-card-hover-border);
+}
+
+/* ---- Tables: a hairline outline, a tinted head in small spaced caps, soft row dividers. ---- */
+.nuggets-brand .rt-TableRoot {
+  --table-border-radius: var(--radius-3);
+}
+.nuggets-brand .rt-TableRoot:where(.rt-variant-surface) {
+  border-color: var(--hairline);
+}
+.nuggets-brand .rt-TableRootTable {
+  --table-row-box-shadow: inset 0 -1px var(--hairline-soft);
+}
+.nuggets-brand .rt-TableHeader {
+  --table-row-box-shadow: inset 0 -1px var(--hairline);
+}
+.nuggets-brand .rt-TableRoot:where(.rt-variant-surface) .rt-TableHeader {
+  --table-row-background-color: var(--surface-subtle);
+}
+.nuggets-brand .rt-TableColumnHeaderCell {
+  font-size: var(--font-size-1);
+  line-height: var(--line-height-1);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--gray-11);
+}
+/*
+ * `caps-label`: the design's small spaced caps for a section label or an eyebrow, on a Text or
+ * a Heading (which keeps its level). The colour is the element's own: color="gray" for a
+ * section label, color="gold" for an eyebrow. In either theme.
+ */
+.caps-label {
+  font-size: var(--font-size-1);
+  line-height: var(--line-height-1);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* A hovered row is the subtle fill, lighter than the Radix theme's gray-3. */
+@media (hover: hover) {
+  .nuggets-brand .row-hover:hover {
+    background-color: var(--surface-subtle);
+  }
+}
+
+/* ---- Fields: placeholders a step lighter. -------------------------------------------------- */
+.nuggets-brand :is(.rt-TextFieldRoot, .rt-TextAreaRoot):where(.rt-variant-surface) :is(.rt-TextFieldInput, .rt-TextAreaInput)::placeholder {
+  color: var(--gray-9);
+}
+
+/* ---- Checkbox, radio and switch: the primary fill when on. --------------------------------- */
+.nuggets-brand :is(.rt-BaseCheckboxRoot, .rt-BaseRadioRoot, .rt-SwitchRoot):where(:not([data-accent-color]), [data-accent-color='']) {
+  --accent-indicator: var(--primary-9);
+  --accent-track: var(--primary-9);
+  --accent-contrast: var(--primary-contrast);
+}
+
+/* ---- Segmented control: a bordered row of segments, the chosen one in the primary fill. ---- */
+.nuggets-brand .rt-SegmentedControlRoot {
+  --segmented-control-indicator-background-color: var(--primary-9);
+  background-color: var(--color-surface);
+  background-image: none;
+  box-shadow: inset 0 0 0 1px var(--gray-a7);
+}
+/* A size-3 control's labels are the size of the text in the size-3 fields beside it (its own are a size larger). */
+.nuggets-brand .rt-SegmentedControlRoot:where(.rt-r-size-3) .rt-SegmentedControlItemLabel {
+  font-size: var(--font-size-2);
+  line-height: var(--line-height-2);
+  letter-spacing: var(--letter-spacing-2);
+}
+.nuggets-brand .rt-SegmentedControlIndicator::before {
+  box-shadow: none;
+}
+.nuggets-brand .rt-SegmentedControlItem:where([data-state='on']:not([disabled])) {
+  color: var(--primary-contrast);
+}
+.nuggets-brand .rt-SegmentedControlItemLabelInactive {
+  font-weight: 600;
+}
+.nuggets-brand .rt-SegmentedControlItemSeparator {
+  margin-top: 1px;
+  margin-bottom: 1px;
+  background-color: var(--gray-a7);
+}
+
+/* ---- Tabs: the baseline is a hairline (the indicator is the accent, gold, as Radix draws it). */
+.nuggets-brand .rt-BaseTabList {
+  box-shadow: inset 0 -1px 0 0 var(--hairline);
+}
+
+/* On a phone a tab keeps 8px either side of its label, not 16px, so five or six tabs fit the
+   width (the Investments, record-event and Backups rows were cut mid-word, with nothing to say
+   they scroll). In either theme. */
+@media (width < 640px) {
+  .rt-BaseTabList {
+    --tab-padding-x: var(--space-1);
+    --tab-inner-padding-x: var(--space-1);
+  }
+}
+
+/* ---- Menus and select lists: the highlighted item in the primary fill. --------------------- */
+.nuggets-brand :is(.rt-BaseMenuContent, .rt-SelectContent):where([data-accent-color='gold']) {
+  --accent-9: var(--primary-9);
+  --accent-contrast: var(--primary-contrast);
+}
+
+/* ---- Badges are pills; a gray one's text is a little darker than muted text. --------------- */
+.nuggets-brand .rt-Badge {
+  border-radius: 9999px;
+}
+.nuggets-brand .rt-Badge:where(.rt-variant-soft, .rt-variant-surface, .rt-variant-outline):where([data-accent-color='gray']):where(:not(.rt-high-contrast)) {
+  color: color-mix(in srgb, var(--gray-11) 60%, var(--gray-12));
+}
+
+/* ---- Callouts take the card's radius. ------------------------------------------------------ */
+.nuggets-brand .rt-CalloutRoot {
+  border-radius: var(--radius-3);
+}
+
+/* ---- The loading spinner's ring: the mark's own golds, the same in every theme. ------------ */
+.nugget-spinner-ring {
+  border: 2px solid transparent;
+  border-top-color: #c8a24a;
+  border-right-color: #f1d98c;
+  border-radius: 50%;
+}

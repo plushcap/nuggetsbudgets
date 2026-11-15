@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Box, Button, Callout, Heading } from '@radix-ui/themes';
-import { AlertCircle } from 'lucide-react';
+import { Button, Flex, Heading, Text } from '@radix-ui/themes';
 import { useAuth } from '../contexts/AuthContext';
-import PageContainer from './PageContainer';
 import PageLoader from './PageLoader';
 import LedgerSelectionScreen from './LedgerSelectionScreen';
+import ShellPanel from './shell/ShellPanel';
 import LedgerMoneyFormat from './LedgerMoneyFormat';
 import { settingsPageAt, settingsPathNeedsLedger } from './settingsAccess';
 
@@ -63,18 +62,15 @@ const RequireLedger: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       }
     };
     return (
-      <PageContainer width="auth">
-        <Heading size="6" align="center" mb="4">Your ledgers didn&apos;t load</Heading>
-        <Callout.Root highContrast color="amber" size="2">
-          <Callout.Icon>
-            <AlertCircle size={16} aria-hidden="true" />
-          </Callout.Icon>
-          <Callout.Text>We couldn&apos;t load your ledgers just now, so this page can&apos;t open yet.</Callout.Text>
-          <Box>
-            <Button variant="soft" color="amber" onClick={retry} loading={retrying}>Try again</Button>
-          </Box>
-        </Callout.Root>
-      </PageContainer>
+      <ShellPanel>
+        <Flex direction="column" gap="3">
+          <Heading as="h1" size="6">Your ledgers didn&apos;t load</Heading>
+          <Text as="p" color="gray">We couldn&apos;t load your ledgers just now, so this page can&apos;t open yet.</Text>
+          <Flex justify="end" mt="2">
+            <Button size="3" onClick={retry} loading={retrying}>Try again</Button>
+          </Flex>
+        </Flex>
+      </ShellPanel>
     );
   }
   if (loading || membershipLoading) return <PageLoader label="Loading…" />;

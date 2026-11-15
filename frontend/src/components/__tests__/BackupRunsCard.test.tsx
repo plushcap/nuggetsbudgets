@@ -58,16 +58,19 @@ describe('BackupRunsCard', () => {
       verifyOverdue: false,
     });
     renderWithProviders(<Theme><BackupRunsCard /></Theme>);
-    const items = within(await screen.findByRole('list', { name: 'Backup runs' })).getAllByRole('listitem');
+    // A table named by its title; the first row is its headings.
+    const table = within(await screen.findByRole('region', { name: 'Backup runs' }));
+    const items = (await table.findAllByRole('row')).slice(1);
     expect(items).toHaveLength(3);
     expect(items[0]).toHaveTextContent(/Succeeded.*Started on this page by Ada Admin/);
     expect(items[0]).toHaveTextContent('3.0 MB');
-    expect(items[0]).toHaveTextContent(/Verified .* by Ada Admin/);
+    // The word, then when and by whom on the line under it.
+    expect(items[0]).toHaveTextContent(/Verified.* by Ada Admin/);
     expect(items[1]).toHaveTextContent(/Failed.*Automatic/);
     expect(items[1]).toHaveTextContent('No backup key has been set up.');
     expect(items[1]).not.toHaveTextContent(/verified/i);
     // The restore command's (or someone since deleted): no one named. The last pass still shows.
-    expect(items[2]).toHaveTextContent(/Verify failed [^(]*\(last passed /);
+    expect(items[2]).toHaveTextContent(/Verify failed[^(]*\(last passed /);
     expect(items[2]).not.toHaveTextContent(/ by /);
     expect(items[2]).toHaveTextContent('The backup is damaged');
     expect(screen.queryByText(/No backup has been verified/)).not.toBeInTheDocument();

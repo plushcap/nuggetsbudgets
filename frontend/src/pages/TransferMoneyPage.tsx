@@ -1,19 +1,20 @@
 import React, { useMemo } from 'react';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
-import { Card, Heading, Flex, IconButton } from '@radix-ui/themes';
 import PageLoader from '../components/PageLoader';
-import { ArrowLeftRight, ArrowLeft } from 'lucide-react';
+import PageHeader from '../components/PageHeader';
+import FormCard from '../components/FormCard';
 import { useAccountsQuery, useBudgetPeriodsQuery } from '../hooks/queries';
 import TransferForm, { type TransferFormData } from '../components/transfer/TransferForm';
 import PageContainer from '../components/PageContainer';
+import { EMPTY_LIST } from '../utils/emptyList';
 
 const TransferMoneyPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
 
-  const { data: accounts = [], isLoading: accountsLoading } = useAccountsQuery();
-  const { data: periodsRaw = [], isLoading: periodsLoading } = useBudgetPeriodsQuery();
+  const { data: accounts = EMPTY_LIST, isLoading: accountsLoading } = useAccountsQuery();
+  const { data: periodsRaw = EMPTY_LIST, isLoading: periodsLoading } = useBudgetPeriodsQuery();
   const loading = accountsLoading || periodsLoading;
 
   // The 3 most recent budget periods not archived (year desc, month desc).
@@ -44,21 +45,14 @@ const TransferMoneyPage: React.FC = () => {
 
   return (
     <PageContainer width="form">
-      {/* Header */}
-      <Flex align="center" gap="3" mb="4">
-        <IconButton variant="ghost" onClick={goBack} size="3" aria-label="Go back">
-          <ArrowLeft size={20} />
-        </IconButton>
-        <Heading size="6">
-          <Flex align="center" gap="2">
-            <ArrowLeftRight size={24} />
-            Transfer Money
-          </Flex>
-        </Heading>
-      </Flex>
+      <PageHeader
+        eyebrow="Ledger · Transactions"
+        title="Transfer money"
+        subtitle="Move money between two of your accounts."
+        onBack={goBack}
+      />
 
-      {/* Form */}
-      <Card size="3">
+      <FormCard>
         <TransferForm
           accounts={accounts}
           budgetPeriods={budgetPeriods}
@@ -66,7 +60,7 @@ const TransferMoneyPage: React.FC = () => {
           onSuccess={goBack}
           onCancel={goBack}
         />
-      </Card>
+      </FormCard>
     </PageContainer>
   );
 };

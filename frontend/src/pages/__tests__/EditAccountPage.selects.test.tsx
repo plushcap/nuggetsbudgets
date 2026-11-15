@@ -8,8 +8,8 @@ import type { Account, Institution } from '../../services/api';
 import EditAccountPage from '../EditAccountPage';
 
 /**
- * The edit page loaded Financial Institution, Account Group, Account Type and
- * Account Subtype blank, and Update then refused ("Please fix: ..."). Inside a <form>,
+ * The edit page loaded Institution, Group, Type and
+ * Subtype blank, and Save then refused ("Please fix: ..."). Inside a <form>,
  * Radix Select keeps a hidden native <select> (SelectBubbleInput). When a controlled
  * value changed after mount and its <option> wasn't registered yet, Radix read the
  * native select back as '' and reported it through onValueChange, so the field became
@@ -112,7 +112,7 @@ const expectShown = async (shown: Record<string, string>) => {
 };
 
 const savedBody = async () => {
-  await userEvent.click(screen.getByRole('button', { name: /update account/i }));
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(api.updateAccountWithImage).toHaveBeenCalledTimes(1));
   expect(toast.error).not.toHaveBeenCalled();
   const [uuid, formData] = api.updateAccountWithImage.mock.calls[0] as [string, FormData];
@@ -121,11 +121,11 @@ const savedBody = async () => {
 };
 
 const storedValuesShown = {
-  'Financial Institution': 'Example Brokerage',
-  'Account Group': 'Investments',
-  'Account Category': 'Asset',
-  'Account Type': 'Investment Account',
-  'Account Subtype': 'Roth IRA',
+  Institution: 'Example Brokerage',
+  Group: 'Investments',
+  Category: 'Asset',
+  Type: 'Investment Account',
+  Subtype: 'Roth IRA',
 };
 
 describe('EditAccountPage selects', () => {
@@ -165,7 +165,7 @@ describe('EditAccountPage selects', () => {
     );
     await act(async () => institutionsCall.resolve(institutions));
 
-    await expectShown({ 'Account Category': 'Liability', 'Account Type': 'Credit Card', 'Account Group': 'Credit Cards' });
+    await expectShown({ Category: 'Liability', Type: 'Credit Card', Group: 'Credit Cards' });
     const body = await savedBody();
     expect(body.get('type')).toBe('Liability');
     expect(body.get('account_type')).toBe('credit_card');
@@ -185,7 +185,7 @@ describe('EditAccountPage selects', () => {
     );
     await act(async () => institutionsCall.resolve(institutions));
 
-    await expectShown({ 'Account Category': 'Asset', 'Account Type': 'Credit Card' });
+    await expectShown({ Category: 'Asset', Type: 'Credit Card' });
     const body = await savedBody();
     expect(body.get('type')).toBe('Asset');
     expect(body.get('account_type')).toBe('credit_card');
@@ -199,8 +199,8 @@ describe('EditAccountPage selects', () => {
     await act(async () => institutionsCall.resolve(institutions));
 
     await expectShown({
-      'Account Group': 'Banking (legacy value)',
-      'Account Type': 'Checking (legacy value)',
+      Group: 'Banking (legacy value)',
+      Type: 'Checking (legacy value)',
     });
     const body = await savedBody();
     expect(body.get('account_group')).toBe('Banking');

@@ -278,39 +278,57 @@ describe('Detail-page summaries', () => {
   });
 
   describe('GET /api/merchant-spending/:uuid', () => {
-    it('answers monthly and per-budget-item totals over 24 months, without split children', async () => {
+    it('answers monthly and per-budget-item sums over 24 months: the net of the pre-signed amounts and the sum of their sizes', async () => {
       const res = await request(app).get(`/api/merchant-spending/${merchantUuid}`);
       expect(res.status).toBe(200);
       expect(res.body.merchant_uuid).toBe(merchantUuid);
 
-      // The same sums by hand: |amount| of rows without a parent, dated on or after `since`.
+      // The same sums by hand, from the rows without a parent dated on or after `since`.
       const rows = (await pool.query(
-        `SELECT t.transaction_date::text AS d, t.amount, bi.uuid AS item
+        `SELECT t.id, t.transaction_date::text AS d, t.amount, bi.uuid AS item
            FROM transactions t JOIN merchants m ON m.id = t.merchant_id
            LEFT JOIN budget_items bi ON bi.id = t.budget_item_id
           WHERE m.uuid = $1 AND t.parent_transaction_id IS NULL`,
         [merchantUuid],
-      )).rows as { d: string; amount: string; item: string | null }[];
+      )).rows as { id: number; d: string; amount: string; item: string | null }[];
       const since = res.body.since as string;
       expect(since).toBe((await one(pool, `SELECT (app_today() - interval '24 months')::date::text AS d`)).d);
       const inWindow = rows.filter((r) => r.d >= since);
       expect(inWindow).toHaveLength(6); // five rows and the split's parent; not the old one
 
-      const cents = (v: string) => Math.round(Math.abs(Number(v)) * 100);
-      const monthly = new Map<string, number>();
-      const byItem = new Map<string | null, number>();
-      for (const r of inWindow) {
-        monthly.set(r.d.slice(0, 7), (monthly.get(r.d.slice(0, 7)) ?? 0) + cents(r.amount));
-        byItem.set(r.item, (byItem.get(r.item) ?? 0) + cents(r.amount));
-      }
-      expect(res.body.monthly.map((m: { month: string; total: string }) => [m.month, cents(m.total)])).toEqual(
-        [...monthly.entries()].sort((a, b) => a[0].localeCompare(b[0])),
+      const cents = (v: string) => Math.round(Number(v) * 100);
+      const add = <K>(sums: Map<K, { total: number; net: number }>, key: K, amount: string) => {
+        const sum = sums.get(key) ?? { total: 0, net: 0 };
+        sums.set(key, { total: sum.total + Math.abs(cents(amount)), net: sum.net + cents(amount) });
+      };
+      // By month, a split counts once, as its parent.
+      const monthly = new Map<string, { total: number; net: number }>();
+      for (const r of inWindow) add(monthly, r.d.slice(0, 7), r.amount);
+      expect(res.body.monthly.map((m: { month: string; total: string; net: string }) => [m.month, cents(m.total), cents(m.net)])).toEqual(
+        [...monthly.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([month, sum]) => [month, sum.total, sum.net]),
       );
-      expect(res.body.by_budget_item.map((b: { budget_item_uuid: string | null; total: string }) => [b.budget_item_uuid, cents(b.total)])).toEqual(
-        [...byItem.entries()].sort((a, b) => b[1] - a[1]),
-      );
-      // The split's parent has no budget item: it counts under none, once (90 + 7.77).
-      expect(byItem.get(null)).toBe(9777);
+      // The refund takes from the net and adds to the sizes: over the months, -153.32 against 163.42.
+      expect([...monthly.values()].reduce((sum, m) => sum + m.net, 0)).toBe(-15332);
+      expect([...monthly.values()].reduce((sum, m) => sum + m.total, 0)).toBe(16342);
+
+      // By budget item, a split counts through its parts, each under its own item.
+      const parts = (await pool.query(
+        `SELECT c.parent_transaction_id AS parent, c.amount, bi.uuid AS item
+           FROM transactions c LEFT JOIN budget_items bi ON bi.id = c.budget_item_id
+          WHERE c.parent_transaction_id = ANY($1::int[])`,
+        [inWindow.map((r) => r.id)],
+      )).rows as { parent: number; amount: string; item: string | null }[];
+      expect(parts).toHaveLength(2);
+      const split = new Set(parts.map((part) => part.parent));
+      const byItem = new Map<string | null, { total: number; net: number }>();
+      for (const r of inWindow) if (!split.has(r.id)) add(byItem, r.item, r.amount);
+      for (const part of parts) add(byItem, part.item, part.amount);
+      expect(
+        res.body.by_budget_item.map((b: { budget_item_uuid: string | null; total: string; net: string }) => [b.budget_item_uuid, cents(b.total), cents(b.net)]),
+      ).toEqual([...byItem.entries()].sort((a, b) => b[1].total - a[1].total).map(([item, sum]) => [item, sum.total, sum.net]));
+      // Only the transaction without a budget item counts under none: not the split's parent (90), whose parts have theirs.
+      expect(byItem.get(null)).toEqual({ total: 777, net: -777 });
+      expect(res.body.by_budget_item[0]).toMatchObject({ total: '95.35', net: '-85.25' }); // 10.10 + 20.20 + 60 and the 5.05 refund
       expect(res.body.transaction_count).toBe(9); // six, the old one, and the split's two children
       expect(res.body.rule_count).toBe(1);
     });

@@ -1,15 +1,48 @@
-import React, { useState } from 'react';
-import {
-  Landmark, RefreshCw, CheckCircle, AlertTriangle, XCircle, AlertCircle, Table as TableIcon
-} from 'lucide-react';
-import { Badge, Box, Button, Callout, Card, Flex, ScrollArea, Table, Text } from '@radix-ui/themes';
-import { useSimpleFinAccountsQuery } from '../hooks/queries';
+import React, { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { History, Link2Off, MoreHorizontal } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { toast } from 'react-hot-toast';
+import { Box, Button, Dialog, DropdownMenu, Flex, IconButton, Link as TextLink, Select, Table, Text } from '@radix-ui/themes';
+import { useAccountsQuery, useSimpleFinAccountsQuery } from '../hooks/queries';
+import { accountKeys } from '../hooks/queries/keys';
+import { connectAccountToBank, disconnectBankAccount } from '../services/api';
+import type { Account, SimpleFinAccountInfo } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useConfirmation } from '../hooks/useConfirmation';
+import { logger } from '../utils/logger';
+import { apiErrorMessage, errorCode } from '../utils/errors';
+import { formatInstantDate } from '../utils/dateUtils';
+import { EMPTY_LIST } from '../utils/emptyList';
 import SettingsPageHeader from '../components/SettingsPageHeader';
-import SimpleFinAccountDetailDialog from '../components/SimpleFinAccountDetailDialog';
-import PageContainer from '../components/PageContainer';
+import SimpleFinAccountDetailDialog, {
+  DEFAULT_HISTORY_WINDOW,
+  HISTORY_WINDOWS,
+  type HistoryWindow,
+} from '../components/SimpleFinAccountDetailDialog';
+import ConfirmationDialog from '../components/ConfirmationDialog';
+import PageContainer, { PageStack } from '../components/PageContainer';
+import PageLoader from '../components/PageLoader';
+import EmptyState from '../components/EmptyState';
+import Notice from '../components/Notice';
+import BankConnectionTabs from '../components/BankConnectionTabs';
+import FilterBar, { FilterChoice } from '../components/FilterBar';
+import TableCard, { ActionsCell, ActionsHeaderCell, RowLink, TableRow } from '../components/TableCard';
+import StatusDot, { type StatusTone } from '../components/StatusDot';
+import { FormField } from '../components/FormSection';
+import FormActions from '../components/FormActions';
+import { SMALL_TEXT } from '../components/templateStyles';
 
-type StatusColor = 'green' | 'amber' | 'red' | 'gray';
+// How fresh the bank's balance is (the API's three words): the stalest first, so what needs
+// attention is at the top.
+const STATUS_ORDER: Record<SimpleFinAccountInfo['status'], number> = { Disconnected: 0, Stale: 1, Connected: 2 };
+const STATUS_TONE: Record<SimpleFinAccountInfo['status'], StatusTone> = { Disconnected: 'red', Stale: 'amber', Connected: 'green' };
+
+const formatDate = (dateStr: string | null) =>
+  dateStr ? formatInstantDate(dateStr, undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—';
+
+const countOf = (accounts: SimpleFinAccountInfo[], status: SimpleFinAccountInfo['status']) =>
+  accounts.filter((account) => account.status === status).length;
 
 const SimpleFinAccountsPage: React.FC = () => {
   // The organization's SimpleFin connection covers every ledger in it, so only its
@@ -18,266 +51,351 @@ const SimpleFinAccountsPage: React.FC = () => {
   const canView = orgRole === 'admin' || isDeploymentAdmin;
   // Inline error UI below, so suppress the global error toast.
   const accountsQuery = useSimpleFinAccountsQuery({ enabled: canView, meta: { suppressErrorToast: true } });
-  const accounts = accountsQuery.data?.accounts ?? [];
+  const bankAccounts: SimpleFinAccountInfo[] = accountsQuery.data?.accounts ?? EMPTY_LIST;
   const errors = accountsQuery.data?.errors ?? [];
   const loading = accountsQuery.isLoading;
-  const fetchError = accountsQuery.isError
-    ? ((accountsQuery.error as Error)?.message || 'Failed to load SimpleFin accounts')
-    : null;
+  // No connection yet is a state of its own, in the page's words (the server's name an old menu).
+  const notConnected = accountsQuery.isError && errorCode(accountsQuery.error) === 'NO_SIMPLEFIN_CONNECTION';
+  const fetchError = !accountsQuery.isError
+    ? null
+    : notConnected
+      ? 'No bank is connected for this organization yet. Connect one on the Connection tab.'
+      : apiErrorMessage(accountsQuery.error, 'Failed to load SimpleFin accounts');
   const fetchAccounts = () => { void accountsQuery.refetch(); };
 
-  // Live, read-only drill-down modal (research; not stored).
+  // This ledger's accounts (hidden ones too): which of them each bank account feeds, and what
+  // an unmapped one can be mapped to.
+  const { data: ledgerAccounts = EMPTY_LIST as Account[] } = useAccountsQuery(true, { enabled: canView, meta: { suppressErrorToast: true } });
+  const mappedTo = useMemo(() => {
+    const byBankId = new Map<string, Account>();
+    for (const account of ledgerAccounts) {
+      if (account.import_account_id) byBankId.set(account.import_account_id, account);
+    }
+    return byBankId;
+  }, [ledgerAccounts]);
+
+  const sorted = useMemo(
+    () =>
+      [...bankAccounts].sort(
+        (a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.simplefin_name.localeCompare(b.simplefin_name),
+      ),
+    [bankAccounts],
+  );
+
+  // Live, read-only drill-down modal (research; not stored), over the chosen window.
   const [detailAccount, setDetailAccount] = useState<{ id: string; name: string } | null>(null);
+  const [historyWindow, setHistoryWindow] = useState<HistoryWindow>(DEFAULT_HISTORY_WINDOW);
+  const showHistory = (account: SimpleFinAccountInfo) => setDetailAccount({ id: account.simplefin_account_id, name: account.simplefin_name });
 
-  const getStatusIcon = (status: string) => {
-    switch (status) {
-      case 'Connected': return <CheckCircle size={16} className="text-[var(--green-12)]" />;
-      case 'Stale': return <AlertTriangle size={16} className="text-[var(--amber-12)]" />;
-      case 'Disconnected': return <XCircle size={16} className="text-[var(--red-11)]" />;
-      default: return <AlertCircle size={16} className="text-[var(--gray-11)]" />;
+  // Mapping a bank account to one of this ledger's accounts, and taking the mapping away.
+  const queryClient = useQueryClient();
+  const { confirmAsync, dialogProps } = useConfirmation();
+  const [mapping, setMapping] = useState<SimpleFinAccountInfo | null>(null);
+  const [mapTarget, setMapTarget] = useState('');
+  const [saving, setSaving] = useState(false);
+  const afterMappingChange = () => {
+    void queryClient.invalidateQueries({ queryKey: accountKeys.all });
+    void accountsQuery.refetch();
+  };
+  const openMapping = (account: SimpleFinAccountInfo) => {
+    setMapTarget('');
+    setMapping(account);
+  };
+  const saveMapping = async () => {
+    if (!mapping || !mapTarget) return;
+    setSaving(true);
+    try {
+      await connectAccountToBank(mapTarget, mapping.simplefin_account_id);
+      toast.success(`"${mapping.simplefin_name}" now feeds ${ledgerAccounts.find((account) => account.uuid === mapTarget)?.name ?? 'the account'}`);
+      setMapping(null);
+      afterMappingChange();
+    } catch (error) {
+      logger.error({ err: error }, 'Failed to map a bank account');
+      // The server's reason: e.g. the ledger and account the bank account is mapped to already.
+      toast.error(apiErrorMessage(error, 'Failed to map the bank account'));
+    } finally {
+      setSaving(false);
     }
   };
-
-  const getStatusColor = (status: string): StatusColor => {
-    switch (status) {
-      case 'Connected': return 'green';
-      case 'Stale': return 'amber';
-      case 'Disconnected': return 'red';
-      default: return 'gray';
-    }
-  };
-
-  const formatDate = (dateStr: string | null) => {
-    if (!dateStr) return '—';
-    const date = new Date(dateStr);
-    return date.toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
+  const unmap = async (bankAccount: SimpleFinAccountInfo, account: Account) => {
+    const confirmed = await confirmAsync({
+      title: 'Unmap this bank account?',
+      message: `"${bankAccount.simplefin_name}" will stop feeding "${account.name}".`,
+      variant: 'warning',
+      confirmText: 'Unmap',
+      cancelText: 'Keep mapping',
+      icon: <Link2Off size={24} />,
+      details: ['Transactions already imported stay where they are', 'Nothing more is imported into the account until it is mapped again'],
     });
+    if (!confirmed) return;
+    try {
+      await disconnectBankAccount(account.uuid);
+      toast.success(`"${bankAccount.simplefin_name}" is no longer mapped`);
+      afterMappingChange();
+    } catch (error) {
+      logger.error({ err: error }, 'Failed to unmap a bank account');
+      toast.error(apiErrorMessage(error, 'Failed to unmap the bank account'));
+    }
   };
+  // What a bank account can be mapped to: an open account of this ledger no bank account feeds yet.
+  const mappable = useMemo(
+    () => ledgerAccounts.filter((account) => !account.import_account_id && !account.close_account).sort((a, b) => a.name.localeCompare(b.name)),
+    [ledgerAccounts],
+  );
+
+  const header = (
+    <SettingsPageHeader
+      eyebrow="Settings · Bank connection"
+      title="Bank accounts"
+      subtitle="Accounts SimpleFin sees, and which Nuggets account each one feeds."
+    />
+  );
 
   if (!canView) {
     return (
       <PageContainer>
-        <SettingsPageHeader
-          title="SimpleFin Accounts"
-          subtitle="View all accounts from SimpleFin with connection status and Nuggets mappings"
-          icon={<Landmark size={20} className="text-[var(--accent-11)]" />}
-          iconBackground="bg-[var(--accent-3)]"
-          backPath="/settings"
-        />
-        <Card>
-          <Text as="p" size="2" color="gray">
+        {header}
+        <PageStack>
+          <BankConnectionTabs />
+          <Notice tone="neutral" title="For organization admins">
             The bank accounts on your organization&apos;s SimpleFin connection belong to all of its
             ledgers, so only an organization admin can see them here.
-          </Text>
-        </Card>
+          </Notice>
+        </PageStack>
       </PageContainer>
     );
   }
 
+  const mapped = bankAccounts.filter((account) => account.nuggets_account_name).length;
+
   return (
     <PageContainer>
-      <SettingsPageHeader
-        title="SimpleFin Accounts"
-        subtitle="View all accounts from SimpleFin with connection status and Nuggets mappings"
-        icon={<Landmark size={20} className="text-[var(--accent-11)]" />}
-        iconBackground="bg-[var(--accent-3)]"
-        backPath="/settings/import-settings"
-        primaryAction={{
-          label: 'Refresh',
-          onClick: fetchAccounts,
-          icon: <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />,
-          disabled: loading,
-          loading: loading,
-        }}
-      />
+      {header}
+      <PageStack>
+        <BankConnectionTabs />
 
-      {/* SimpleFin Errors */}
-      {errors.length > 0 && (
-        <Callout.Root highContrast color="amber" mb="5">
-          <Callout.Icon>
-            <AlertTriangle size={20} />
-          </Callout.Icon>
-          <Callout.Text>
-            <Flex direction="column" gap="2">
-              <Text weight="bold">SimpleFin Connection Issues</Text>
-              {errors.map((err, i) => (
-                <Text key={i}>
-                  {err.msg}
-                  {err.code ? <Text size="1" color="gray"> ({err.code})</Text> : null}
+        {errors.length > 0 && (
+          <Notice tone="warn" title="SimpleFin connection issues">
+            {errors.map((err, i) => (
+              <Text as="span" key={i} className="block">
+                {err.msg}
+                {err.code ? ` (${err.code})` : null}
+              </Text>
+            ))}
+          </Notice>
+        )}
+
+        {fetchError && <Notice tone={notConnected ? 'warn' : 'danger'}>{fetchError}</Notice>}
+
+        <FilterBar
+          label="Bank history window"
+          actions={
+            <>
+              {bankAccounts.length > 0 && (
+                <Text color="gray" className={SMALL_TEXT}>
+                  {mapped} of {bankAccounts.length} mapped
+                  {` · ${countOf(bankAccounts, 'Connected')} connected`}
+                  {countOf(bankAccounts, 'Stale') > 0 && ` · ${countOf(bankAccounts, 'Stale')} stale`}
+                  {countOf(bankAccounts, 'Disconnected') > 0 && ` · ${countOf(bankAccounts, 'Disconnected')} disconnected`}
                 </Text>
-              ))}
-            </Flex>
-          </Callout.Text>
-        </Callout.Root>
-      )}
+              )}
+              <Button size="2" variant="soft" color="gray" onClick={fetchAccounts} loading={accountsQuery.isFetching}>
+                Refresh
+              </Button>
+            </>
+          }
+        >
+          <Text color="gray" className={SMALL_TEXT}>
+            Bank history
+          </Text>
+          <FilterChoice label="Days of bank history shown" value={historyWindow} onValueChange={setHistoryWindow} options={HISTORY_WINDOWS} />
+        </FilterBar>
 
-      {/* Fetch Error */}
-      {fetchError && (
-        <Callout.Root color="red" mb="5">
-          <Callout.Icon>
-            <XCircle size={20} />
-          </Callout.Icon>
-          <Callout.Text>{fetchError}</Callout.Text>
-        </Callout.Root>
-      )}
-
-      {/* Content Area */}
-      <Card>
         {loading ? (
-          <Flex align="center" justify="center" py="8" gap="2">
-            <RefreshCw size={24} className="animate-spin text-[var(--accent-11)]" />
-            <Text className="text-[var(--gray-11)]">Loading SimpleFin accounts...</Text>
-          </Flex>
-        ) : accounts.length === 0 && !fetchError ? (
-          <Flex direction="column" align="center" py="9" gap="2">
-            <Landmark size={64} className="mb-2 opacity-50" />
-            <Text size="4" weight="medium">No Accounts Found</Text>
-            <Text className="text-[var(--gray-11)]">No accounts were returned from SimpleFin. Check your connection settings.</Text>
-          </Flex>
+          <PageLoader label="Loading bank accounts" />
         ) : (
-          <>
-            {/* Stats */}
-            <Flex wrap="wrap" align="center" gap={{ initial: '3', md: '4' }} mb="4">
-              <Text size="2" className="whitespace-nowrap text-[var(--gray-11)]">Total: {accounts.length}</Text>
-              <Text size="2" className="whitespace-nowrap" color="green" highContrast>
-                Connected: {accounts.filter(a => a.status === 'Connected').length}
-              </Text>
-              <Text size="2" className="whitespace-nowrap" color="amber" highContrast>
-                Stale: {accounts.filter(a => a.status === 'Stale').length}
-              </Text>
-              <Text size="2" className="whitespace-nowrap" color="red">
-                Disconnected: {accounts.filter(a => a.status === 'Disconnected').length}
-              </Text>
-              <Text size="2" className="whitespace-nowrap text-[var(--accent-11)]">
-                Mapped: {accounts.filter(a => a.nuggets_account_name).length}
-              </Text>
-            </Flex>
-
-            {/* Desktop Table */}
-            <Box display={{ initial: 'none', sm: 'block' }}>
-              <ScrollArea scrollbars="horizontal">
-                <Table.Root variant="surface">
-                  <Table.Header>
-                    <Table.Row>
-                      <Table.ColumnHeaderCell>SimpleFin Account ID</Table.ColumnHeaderCell>
-                      <Table.ColumnHeaderCell>SimpleFin Name</Table.ColumnHeaderCell>
-                      <Table.ColumnHeaderCell>Nuggets Account</Table.ColumnHeaderCell>
-                      <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
-                      <Table.ColumnHeaderCell>Last Transaction</Table.ColumnHeaderCell>
-                      <Table.ColumnHeaderCell>Detail</Table.ColumnHeaderCell>
-                    </Table.Row>
-                  </Table.Header>
-                  <Table.Body>
-                    {accounts.map((account) => (
-                      <Table.Row key={account.simplefin_account_id}>
-                        <Table.Cell>
-                          <Text size="1" className="font-mono" title={account.simplefin_account_id}>
-                            {account.simplefin_account_id.length > 30
-                              ? `${account.simplefin_account_id.substring(0, 30)}...`
-                              : account.simplefin_account_id}
-                          </Text>
-                        </Table.Cell>
-                        <Table.Cell>
-                          <Box>
-                            <Text weight="medium">{account.simplefin_name}</Text>
-                            {account.simplefin_org && (
-                              <Text ml="1" className="text-[var(--gray-11)]">({account.simplefin_org})</Text>
-                            )}
-                          </Box>
-                        </Table.Cell>
-                        <Table.Cell>
-                          {account.nuggets_account_name ? (
-                            <Text weight="medium" className="text-[var(--accent-11)]">{account.nuggets_account_name}</Text>
-                          ) : (
-                            <Text className="italic text-[var(--gray-11)]">Not mapped</Text>
-                          )}
-                        </Table.Cell>
-                        <Table.Cell>
-                          <Badge color={getStatusColor(account.status)} variant="soft">
-                            {getStatusIcon(account.status)}
-                            {account.status}
-                          </Badge>
-                        </Table.Cell>
-                        <Table.Cell>
-                          <Text className="text-[var(--gray-11)]">
-                            {formatDate(account.last_transaction_date)}
-                          </Text>
-                        </Table.Cell>
-                        <Table.Cell>
-                          <Button
-                            type="button"
-                            variant="soft"
-                            size="1"
-                            onClick={() => setDetailAccount({ id: account.simplefin_account_id, name: account.simplefin_name })}
-                          >
-                            <TableIcon size={12} />
-                            Show detail
-                          </Button>
-                        </Table.Cell>
-                      </Table.Row>
-                    ))}
-                  </Table.Body>
-                </Table.Root>
-              </ScrollArea>
-            </Box>
-
-            {/* Mobile Card Layout */}
-            <Flex direction="column" gap="3" display={{ sm: 'none' }}>
-              {accounts.map((account) => (
-                <Card key={account.simplefin_account_id} className="[--card-background-color:var(--gray-2)]">
-                  <Flex direction="column" gap="2">
-                    <Flex align="center" justify="between">
-                      <Text weight="medium">{account.simplefin_name}</Text>
-                      <Badge color={getStatusColor(account.status)} variant="soft">
-                        {getStatusIcon(account.status)}
-                        {account.status}
-                      </Badge>
-                    </Flex>
-                    {account.simplefin_org && (
-                      <Text size="1" className="text-[var(--gray-11)]">{account.simplefin_org}</Text>
-                    )}
-                    <Text size="1" className="font-mono break-all text-[var(--gray-11)]">
-                      {account.simplefin_account_id}
-                    </Text>
-                    <Flex align="center" justify="between" pt="1" className="border-t border-[var(--gray-4)]">
-                      <Box>
-                        <Text size="2" className="text-[var(--gray-11)]">Nuggets: </Text>
-                        {account.nuggets_account_name ? (
-                          <Text size="2" weight="medium" className="text-[var(--accent-11)]">{account.nuggets_account_name}</Text>
-                        ) : (
-                          <Text size="2" className="italic text-[var(--gray-11)]">Not mapped</Text>
-                        )}
-                      </Box>
-                      <Text size="1" className="text-[var(--gray-11)]">
-                        {formatDate(account.last_transaction_date)}
-                      </Text>
-                    </Flex>
-                    <Button
-                      type="button"
-                      variant="soft"
-                      size="1"
-                      onClick={() => setDetailAccount({ id: account.simplefin_account_id, name: account.simplefin_name })}
-                    >
-                      <TableIcon size={12} />
-                      Show detail
+          <TableCard
+            label="Bank accounts"
+            minWidth="0"
+            empty={
+              bankAccounts.length > 0 ? undefined : fetchError ? (
+                <EmptyState
+                  bare
+                  title="No bank accounts to show"
+                  description="Check the organization's SimpleFin connection, then try again."
+                  action={
+                    <>
+                      <Button variant="soft" color="gray" asChild>
+                        <Link to="/settings/import-settings">Open the connection</Link>
+                      </Button>
+                      <Button onClick={fetchAccounts}>Try again</Button>
+                    </>
+                  }
+                />
+              ) : (
+                <EmptyState
+                  bare
+                  title="No bank accounts found"
+                  description="SimpleFin returned no accounts. Check the connection."
+                  action={
+                    <Button variant="soft" color="gray" asChild>
+                      <Link to="/settings/import-settings">Open the connection</Link>
+                    </Button>
+                  }
+                />
+              )
+            }
+          >
+            <Table.Header>
+              <Table.Row>
+                <Table.ColumnHeaderCell>Bank account</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell className="max-sm:hidden whitespace-nowrap">Nuggets account</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell className="max-md:hidden whitespace-nowrap">Last transaction</Table.ColumnHeaderCell>
+                <ActionsHeaderCell />
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
+              {sorted.map((bankAccount) => {
+                const account = mappedTo.get(bankAccount.simplefin_account_id);
+                const nuggetsAccount = account ? (
+                  <RowLink to={`/accounts/${account.uuid}`}>{account.name}</RowLink>
+                ) : bankAccount.nuggets_account_name ? (
+                  <Text weight="medium">{bankAccount.nuggets_account_name}</Text>
+                ) : (
+                  <Flex align="center" gap="2" wrap="wrap">
+                    <Text color="gray">Not mapped</Text>
+                    <Button size="1" variant="soft" color="gray" onClick={() => openMapping(bankAccount)}>
+                      Map to…
                     </Button>
                   </Flex>
-                </Card>
-              ))}
-            </Flex>
-          </>
+                );
+                return (
+                  <TableRow key={bankAccount.simplefin_account_id} align="center">
+                    <Table.RowHeaderCell>
+                      <Flex direction="column" minWidth="0" gap="1">
+                        <Box>
+                          <TextLink asChild weight="medium" underline="always" className="decoration-[var(--gray-7)] decoration-1 underline-offset-[3px] text-left">
+                            <button type="button" onClick={() => showHistory(bankAccount)}>
+                              {bankAccount.simplefin_name}
+                            </button>
+                          </TextLink>
+                        </Box>
+                        <Text color="gray" weight="regular" className={SMALL_TEXT}>
+                          {bankAccount.simplefin_org ? `${bankAccount.simplefin_org} · ` : ''}
+                          {/* The whole id on a phone, which has no hover to read a cut one's title. */}
+                          <Text className="font-mono break-all sm:hidden">{bankAccount.simplefin_account_id}</Text>
+                          <Text className="font-mono break-all max-sm:hidden" title={bankAccount.simplefin_account_id}>
+                            {bankAccount.simplefin_account_id.length > 30
+                              ? `${bankAccount.simplefin_account_id.substring(0, 30)}…`
+                              : bankAccount.simplefin_account_id}
+                          </Text>
+                        </Text>
+                        <Flex align="center" gap="1" wrap="wrap" className="sm:hidden">
+                          {account && (
+                            <Text color="gray" weight="regular" className={SMALL_TEXT}>
+                              Feeds
+                            </Text>
+                          )}
+                          {nuggetsAccount}
+                        </Flex>
+                      </Flex>
+                    </Table.RowHeaderCell>
+                    <Table.Cell className="max-sm:hidden">{nuggetsAccount}</Table.Cell>
+                    <Table.Cell className="whitespace-nowrap">
+                      <StatusDot tone={STATUS_TONE[bankAccount.status]}>{bankAccount.status}</StatusDot>
+                    </Table.Cell>
+                    <Table.Cell className="max-md:hidden whitespace-nowrap">
+                      <Text color="gray">{formatDate(bankAccount.last_transaction_date)}</Text>
+                    </Table.Cell>
+                    <ActionsCell>
+                      <IconButton variant="ghost" color="gray" aria-label={`Show bank history for ${bankAccount.simplefin_name}`} onClick={() => showHistory(bankAccount)}>
+                        <History size={15} />
+                      </IconButton>
+                      <DropdownMenu.Root>
+                        <DropdownMenu.Trigger>
+                          <IconButton variant="ghost" color="gray" aria-label={`More for ${bankAccount.simplefin_name}`}>
+                            <MoreHorizontal size={16} />
+                          </IconButton>
+                        </DropdownMenu.Trigger>
+                        <DropdownMenu.Content align="end">
+                          <DropdownMenu.Item onSelect={() => showHistory(bankAccount)}>Show bank history</DropdownMenu.Item>
+                          {account ? (
+                            <>
+                              <DropdownMenu.Item asChild>
+                                <Link to={`/accounts/${account.uuid}`}>Open {account.name}</Link>
+                              </DropdownMenu.Item>
+                              <DropdownMenu.Item asChild>
+                                <Link to={`/accounts/edit/${account.uuid}`}>Import settings</Link>
+                              </DropdownMenu.Item>
+                              <DropdownMenu.Separator />
+                              <DropdownMenu.Item color="red" onSelect={() => void unmap(bankAccount, account)}>
+                                Unmap…
+                              </DropdownMenu.Item>
+                            </>
+                          ) : (
+                            !bankAccount.nuggets_account_name && (
+                              <DropdownMenu.Item onSelect={() => openMapping(bankAccount)}>Map to…</DropdownMenu.Item>
+                            )
+                          )}
+                        </DropdownMenu.Content>
+                      </DropdownMenu.Root>
+                    </ActionsCell>
+                  </TableRow>
+                );
+              })}
+            </Table.Body>
+          </TableCard>
         )}
-      </Card>
+      </PageStack>
 
       <SimpleFinAccountDetailDialog
         accountId={detailAccount?.id ?? null}
         accountName={detailAccount?.name ?? ''}
         open={detailAccount !== null}
         onOpenChange={(open) => { if (!open) setDetailAccount(null); }}
+        window={historyWindow}
+        onWindowChange={setHistoryWindow}
       />
+
+      <Dialog.Root open={mapping !== null} onOpenChange={(open) => { if (!open) setMapping(null); }}>
+        <Dialog.Content maxWidth="480px">
+          <Dialog.Title>Map to a Nuggets account</Dialog.Title>
+          <Dialog.Description size="2" color="gray" mb="4">
+            Choose the account in this ledger that &ldquo;{mapping?.simplefin_name}&rdquo; feeds. Its transactions are
+            imported into that account from the next sync.
+          </Dialog.Description>
+          <Flex direction="column" gap="4">
+            {mappable.length === 0 ? (
+              <Notice tone="neutral">Every open account in this ledger is mapped to a bank account already.</Notice>
+            ) : (
+              <FormField label="Nuggets account" htmlFor="map-target">
+                <Select.Root size="3" value={mapTarget} onValueChange={setMapTarget}>
+                  <Select.Trigger id="map-target" placeholder="Choose an account" />
+                  <Select.Content>
+                    {mappable.map((account) => (
+                      <Select.Item key={account.uuid} value={account.uuid}>
+                        {account.name}
+                        {account.institution_name ? ` · ${account.institution_name}` : ''}
+                      </Select.Item>
+                    ))}
+                  </Select.Content>
+                </Select.Root>
+              </FormField>
+            )}
+            <FormActions>
+              <Button size="3" type="button" variant="soft" color="gray" onClick={() => setMapping(null)}>
+                Cancel
+              </Button>
+              <Button size="3" type="button" disabled={!mapTarget} loading={saving} onClick={() => void saveMapping()}>
+                Map account
+              </Button>
+            </FormActions>
+          </Flex>
+        </Dialog.Content>
+      </Dialog.Root>
+
+      <ConfirmationDialog {...dialogProps} />
     </PageContainer>
   );
 };

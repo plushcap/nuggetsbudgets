@@ -1,261 +1,175 @@
 import React, { useState } from 'react';
-import { logger } from '../utils/logger';
-import { useNavigate } from 'react-router-dom';
-import { TrendingUp, RefreshCw, AlertTriangle, CheckCircle, XCircle } from 'lucide-react';
-import { clearNetWorthSnapshots, rebuildNetWorthHistory } from '../services/api';
+import { Link as RouterLink } from 'react-router-dom';
+import { Button, Link } from '@radix-ui/themes';
 import { toast } from 'react-hot-toast';
+import { logger } from '../utils/logger';
+import { clearNetWorthSnapshots, rebuildNetWorthHistory, type NetWorthRebuildResult } from '../services/api';
 import { useConfirmation } from '../hooks/useConfirmation';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import SettingsPageHeader from '../components/SettingsPageHeader';
-import { Box, Card, Flex, Text, Button, Callout } from '@radix-ui/themes';
-import PageContainer from '../components/PageContainer';
+import SettingsSection from '../components/SettingsSection';
+import Notice from '../components/Notice';
+import StepList, { type Step } from '../components/StepList';
+import { MEDIUM_DATE, formatCalendarDate } from '../utils/dateUtils';
+import PageContainer, { PageStack } from '../components/PageContainer';
+
+/** Where a rebuild stands: not started, on one of its two requests, finished, or stopped by an error. */
+type Phase = 'idle' | 'clearing' | 'rebuilding' | 'done' | 'failed';
+
+const count = (n: number, one: string, many: string): string => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+/** How many snapshots DELETE /net-worth/clear says it removed, when its answer says. */
+const removedCount = (answer: unknown): number | null => {
+  const value = (answer as { deleted_count?: unknown } | null)?.deleted_count;
+  return typeof value === 'number' ? value : null;
+};
+
+/** What a finished rebuild made: "365 daily snapshots, 52 weekly aggregates, 12 monthly aggregates from … to …". */
+const rebuiltSummary = (result: NetWorthRebuildResult): string => {
+  const made = [];
+  if (result.snapshots_created) made.push(count(result.snapshots_created, 'daily snapshot', 'daily snapshots'));
+  if (result.weekly_aggregates) made.push(count(result.weekly_aggregates, 'weekly aggregate', 'weekly aggregates'));
+  if (result.monthly_aggregates) made.push(count(result.monthly_aggregates, 'monthly aggregate', 'monthly aggregates'));
+  const range =
+    result.earliest_date && result.latest_date
+      ? `, from ${formatCalendarDate(result.earliest_date, 'en-US', MEDIUM_DATE)} to ${formatCalendarDate(result.latest_date, 'en-US', MEDIUM_DATE)}`
+      : '';
+  return made.length > 0 ? `Created ${made.join(', ')}${range}.` : `No snapshots were created${range}.`;
+};
 
 const NetWorthResetPage: React.FC = () => {
-  const navigate = useNavigate();
   const { confirmAsync, dialogProps } = useConfirmation();
-  const [isResetting, setIsResetting] = useState(false);
-  const [resetStatus, setResetStatus] = useState<{
-    step: string;
-    message: string;
-    isError?: boolean;
-  } | null>(null);
+  const [phase, setPhase] = useState<Phase>('idle');
+  // The request a failed rebuild stopped on.
+  const [failedAt, setFailedAt] = useState<'clearing' | 'rebuilding' | null>(null);
+  const [removed, setRemoved] = useState<number | null>(null);
+  const [result, setResult] = useState<NetWorthRebuildResult | null>(null);
+  const running = phase === 'clearing' || phase === 'rebuilding';
 
-  const handleNetWorthReset = async () => {
+  const handleRebuild = async () => {
     const confirmed = await confirmAsync({
-      title: 'Reset Net Worth History',
-      message: 'Are you sure you want to reset the entire net worth history?\n\nThis will:\n• Delete all existing net worth snapshots\n• Recalculate net worth for all historical dates\n• Create new snapshots for the past 12 months\n• This operation cannot be undone',
+      title: 'Rebuild net worth history',
+      message:
+        "This deletes every net worth snapshot in this ledger and recalculates the history from your transactions. It can't be undone, and it changes no transactions.",
       variant: 'warning',
-      confirmText: 'Reset Net Worth',
+      confirmText: 'Rebuild net worth',
       cancelText: 'Cancel',
-      icon: <AlertTriangle size={24} />,
       details: [
-        'All existing net worth snapshots will be permanently deleted',
-        'New snapshots will be created for the past 12 months',
-        'Historical account balances will be recalculated',
-        'This may take several minutes to complete',
-        'The dashboard chart will be updated with new data'
-      ]
+        'Every existing net worth snapshot is deleted (daily, weekly and monthly)',
+        'Each day is recalculated from your first transaction to today',
+        'It may take several minutes on a long history',
+        'The net worth chart may show different values afterwards',
+      ],
     });
 
     if (!confirmed) return;
 
-    setIsResetting(true);
-    setResetStatus({ step: 'Starting', message: 'Initializing net worth reset...' });
-
+    setFailedAt(null);
+    setRemoved(null);
+    setResult(null);
+    let at: 'clearing' | 'rebuilding' = 'clearing';
     try {
-      // Step 1: Clear existing snapshots
-      setResetStatus({ step: 'Clearing', message: 'Deleting existing net worth snapshots...' });
-      await clearNetWorthSnapshots();
+      // Step 1: clear the existing snapshots.
+      setPhase('clearing');
+      setRemoved(removedCount(await clearNetWorthSnapshots()));
 
-      // Step 2: Rebuild historical snapshots
-      setResetStatus({ step: 'Rebuilding', message: 'Creating historical net worth snapshots...' });
-      const result = await rebuildNetWorthHistory();
+      // Step 2: rebuild the history.
+      at = 'rebuilding';
+      setPhase('rebuilding');
+      setResult(await rebuildNetWorthHistory());
 
-      // Step 3: Complete
-      const successDetails = [];
-      if (result.snapshots_created) successDetails.push(`${result.snapshots_created} daily snapshots`);
-      if (result.weekly_aggregates) successDetails.push(`${result.weekly_aggregates} weekly aggregates`);
-      if (result.monthly_aggregates) successDetails.push(`${result.monthly_aggregates} monthly aggregates`);
-
-      const dateRange = result.earliest_date && result.latest_date
-        ? ` from ${result.earliest_date} to ${result.latest_date}`
-        : '';
-      
-      setResetStatus({ 
-        step: 'Complete', 
-        message: `Successfully created ${successDetails.join(', ')}${dateRange}` 
-      });
-
-      toast.success('Net worth history has been reset successfully!');
-      
-      // Auto-redirect after success
-      setTimeout(() => {
-        navigate('/settings');
-      }, 3000);
-
+      // Step 3: the person checks what it made.
+      setPhase('done');
+      toast.success('Net worth history was rebuilt');
     } catch (error) {
-      logger.error({ err: error }, 'Net worth reset failed');
-      setResetStatus({ 
-        step: 'Error', 
-        message: 'Failed to reset net worth history. Please try again.',
-        isError: true 
-      });
-      toast.error('Failed to reset net worth history');
-    } finally {
-      setIsResetting(false);
+      logger.error({ err: error }, 'Net worth rebuild failed');
+      setFailedAt(at);
+      setPhase('failed');
+      toast.error('Failed to rebuild net worth history');
     }
   };
 
-  const getStatusIcon = () => {
-    if (!resetStatus) return null;
-    
-    switch (resetStatus.step) {
-      case 'Starting':
-      case 'Clearing':
-      case 'Rebuilding':
-        return <RefreshCw size={20} className="animate-spin text-[var(--accent-11)]" />;
-      case 'Complete':
-        return <CheckCircle size={20} className="text-[var(--green-12)]" />;
-      case 'Error':
-        return <XCircle size={20} className="text-[var(--red-11)]" />;
-      default:
-        return null;
-    }
-  };
+  const reached = (step: 'clearing' | 'rebuilding'): boolean => phase === step || (phase === 'failed' && failedAt === step);
+  const cleared = phase === 'rebuilding' || phase === 'done' || (phase === 'failed' && failedAt === 'rebuilding');
+  const steps: Step[] = [
+    {
+      title: 'Clear snapshots',
+      status: cleared ? 'done' : reached('clearing') ? 'current' : 'todo',
+      ...(cleared && removed !== null
+        ? { note: `${removed.toLocaleString()} removed` }
+        : phase === 'clearing'
+          ? { note: 'Deleting…' }
+          : phase === 'failed' && failedAt === 'clearing'
+            ? { note: "Didn't finish" }
+            : {}),
+    },
+    {
+      title: 'Rebuild history',
+      status: phase === 'done' ? 'done' : reached('rebuilding') ? 'current' : 'todo',
+      ...(phase === 'done' && result
+        ? { note: count(result.total_days, 'day', 'days') }
+        : phase === 'rebuilding'
+          ? { note: 'Recalculating every day…' }
+          : phase === 'failed' && failedAt === 'rebuilding'
+            ? { note: "Didn't finish" }
+            : {}),
+    },
+    {
+      title: 'Check results',
+      status: phase === 'done' ? 'current' : 'todo',
+      ...(phase === 'done'
+        ? {
+            note: (
+              <Link asChild>
+                <RouterLink to="/reports/networth">Open the net worth report</RouterLink>
+              </Link>
+            ),
+          }
+        : {}),
+    },
+  ];
 
   return (
     <PageContainer width="form">
-      {/* Header */}
       <SettingsPageHeader
-        title="Net Worth Reset"
-        subtitle="Rebuild and recalculate net worth history"
-        icon={<TrendingUp size={20} className="text-[var(--accent-11)]" />}
-        iconBackground="bg-[var(--accent-3)]"
-        backPath="/settings"
+        eyebrow="Settings · This ledger"
+        title="Net worth rebuild"
+        subtitle="Recalculate net worth history from your transactions."
       />
 
-      {/* Main Content */}
-      <Box>
-        <Card>
-          <Flex direction="column" gap="6">
-            {/* Explanation Section */}
-            <Flex direction="column" gap="4">
-              <Text size="5" weight="bold">What does this do?</Text>
-              
-              <Callout.Root color="blue">
-                <Callout.Icon>
-                  <TrendingUp size={20} />
-                </Callout.Icon>
-                <Callout.Text>
-                  <Flex direction="column" gap="2">
-                    <Text weight="bold">Net Worth History Rebuild</Text>
-                    <Text size="2">
-                      This tool will completely rebuild your net worth tracking history by analyzing all your account
-                      balances and transactions over time. It's useful when you've imported historical data or need
-                      to fix inconsistencies in your net worth tracking.
-                    </Text>
-                  </Flex>
-                </Callout.Text>
-              </Callout.Root>
+      <PageStack>
+        <Notice tone="warn" title="When to use this">
+          Use this after importing old transactions or fixing balances, or when the net worth chart looks wrong or
+          won&apos;t load. It deletes and rebuilds every snapshot; it changes no transactions.
+        </Notice>
 
-              <Flex direction="column" gap="3">
-                <Text weight="medium">This process will:</Text>
-                <Flex direction="column" gap="2" style={{ fontSize: '0.875rem' }}>
-                  <Flex align="start" gap="3">
-                    <Box width="6px" height="6px" mt="2" flexShrink="0" className="bg-[var(--accent-9)] rounded-full" />
-                    <Text>Delete all existing net worth snapshots (daily, weekly, monthly)</Text>
-                  </Flex>
-                  <Flex align="start" gap="3">
-                    <Box width="6px" height="6px" mt="2" flexShrink="0" className="bg-[var(--accent-9)] rounded-full" />
-                    <Text>Recalculate historical account balances from your earliest transaction date</Text>
-                  </Flex>
-                  <Flex align="start" gap="3">
-                    <Box width="6px" height="6px" mt="2" flexShrink="0" className="bg-[var(--accent-9)] rounded-full" />
-                    <Text>Create daily net worth snapshots for your complete transaction history</Text>
-                  </Flex>
-                  <Flex align="start" gap="3">
-                    <Box width="6px" height="6px" mt="2" flexShrink="0" className="bg-[var(--accent-9)] rounded-full" />
-                    <Text>Generate weekly and monthly aggregated snapshots for efficient charting</Text>
-                  </Flex>
-                  <Flex align="start" gap="3">
-                    <Box width="6px" height="6px" mt="2" flexShrink="0" className="bg-[var(--accent-9)] rounded-full" />
-                    <Text>Update all aggregated net worth data (weekly, monthly, yearly)</Text>
-                  </Flex>
-                  <Flex align="start" gap="3">
-                    <Box width="6px" height="6px" mt="2" flexShrink="0" className="bg-[var(--accent-9)] rounded-full" />
-                    <Text>Refresh the dashboard net worth chart with accurate historical data</Text>
-                  </Flex>
-                </Flex>
-              </Flex>
-            </Flex>
+        <StepList label="Rebuild steps" steps={steps} />
 
-            {/* Warning Section */}
-            <Callout.Root highContrast color="amber">
-              <Callout.Icon>
-                <AlertTriangle size={20} />
-              </Callout.Icon>
-              <Callout.Text>
-                <Flex direction="column" gap="2">
-                  <Text weight="bold">⚠️ Important Warning</Text>
-                  <Flex direction="column" gap="1" style={{ fontSize: '0.875rem' }}>
-                    <Text>• This operation cannot be undone</Text>
-                    <Text>• The process may take several minutes for large datasets</Text>
-                    <Text>• Your net worth chart may show different values after recalculation</Text>
-                    <Text>• Only use this if you're experiencing net worth tracking issues</Text>
-                  </Flex>
-                </Flex>
-              </Callout.Text>
-            </Callout.Root>
+        {phase === 'done' && result && <Notice tone="success" title="Rebuilt">{rebuiltSummary(result)}</Notice>}
+        {phase === 'done' && result?.warning && (
+          <Notice tone="warn" title="The weekly and monthly figures weren't finished">
+            The daily snapshots were created, but aggregating them partly failed. Run the rebuild again to retry.
+          </Notice>
+        )}
+        {phase === 'failed' && (
+          <Notice tone="danger" title="The rebuild didn't finish">
+            {failedAt === 'rebuilding'
+              ? 'The old snapshots were deleted, but the history was not rebuilt. Run it again.'
+              : "The snapshots weren't cleared, so nothing was rebuilt. Try again."}
+          </Notice>
+        )}
 
-            {/* Status Display */}
-            {resetStatus && (
-              <Callout.Root 
-                highContrast
-                color={
-                  resetStatus.isError
-                    ? 'red'
-                    : resetStatus.step === 'Complete'
-                      ? 'green'
-                      : 'blue'
-                }
-              >
-                <Callout.Icon>
-                  {getStatusIcon()}
-                </Callout.Icon>
-                <Callout.Text>
-                  <Flex direction="column" gap="1">
-                    <Text weight="medium" style={{ wordBreak: 'break-word' }}>
-                      {resetStatus.step}: {resetStatus.message}
-                    </Text>
-                    {resetStatus.step === 'Complete' && (
-                      <Text size="2">
-                        Redirecting to settings page in 3 seconds...
-                      </Text>
-                    )}
-                  </Flex>
-                </Callout.Text>
-              </Callout.Root>
-            )}
+        <SettingsSection
+          title="Rebuild"
+          description="Deletes every net worth snapshot (daily, weekly and monthly), then recalculates each day from this ledger's first transaction to today and aggregates the weeks and months again. A long history can take several minutes."
+          actions={
+            <Button size="3" onClick={() => void handleRebuild()} disabled={running} loading={running}>
+              Rebuild net worth history
+            </Button>
+          }
+        />
+      </PageStack>
 
-            {/* Action Button */}
-            <Flex justify="center">
-              <Button
-                onClick={handleNetWorthReset}
-                disabled={isResetting}
-                size="3"
-                style={{ width: '100%' }}
-                className="sm:w-auto"
-              >
-                {isResetting ? (
-                  <>
-                    <RefreshCw size={16} className="animate-spin" />
-                    Resetting Net Worth...
-                  </>
-                ) : (
-                  <>
-                    <TrendingUp size={16} />
-                    Reset Net Worth History
-                  </>
-                )}
-              </Button>
-            </Flex>
-
-            {/* Additional Info */}
-            <Flex direction="column" gap="3" pt="5" className="border-t border-[var(--gray-6)]">
-              <Text weight="medium">When should I use this?</Text>
-              <Flex direction="column" gap="2" style={{ fontSize: '0.875rem' }}>
-                <Text>• After importing historical transaction data</Text>
-                <Text>• When you notice inconsistencies in your net worth chart</Text>
-                <Text>• If your dashboard shows "Failed to load net worth data"</Text>
-                <Text>• After making significant changes to account balances</Text>
-                <Text>• When setting up net worth tracking for the first time</Text>
-              </Flex>
-            </Flex>
-          </Flex>
-        </Card>
-      </Box>
-
-      {/* Confirmation Dialog */}
       <ConfirmationDialog {...dialogProps} />
     </PageContainer>
   );

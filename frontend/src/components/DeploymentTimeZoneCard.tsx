@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
 import { toast } from 'react-hot-toast';
-import { Button, Callout, Card, Flex, Select, Text } from '@radix-ui/themes';
-import { AlertTriangle, CheckCircle, Globe } from 'lucide-react';
+import { Button, Select } from '@radix-ui/themes';
 import { useAvailableTimezonesQuery } from '../hooks/queries/settings';
 import { useDeploymentSettingsQuery, useUpdateDeploymentSettingsMutation } from '../hooks/queries/settingsExtras';
 import { apiErrorMessage } from '../utils/errors';
 import { isSessionExpiredError } from '../services/api/base';
 import { clearTimezoneCache } from '../utils/timezone';
-import FieldError, { fieldErrorProps } from './forms/FieldError';
+import { fieldErrorProps } from './forms/FieldError';
+import FormSection, { FormField } from './FormSection';
+import Notice from './Notice';
+import SettingsSection from './SettingsSection';
 
 const FIELD_ID = 'deployment-timezone';
 const HINT_ID = 'deployment-timezone-hint';
@@ -61,32 +63,35 @@ const DeploymentTimeZoneCard: React.FC = () => {
   };
 
   return (
-    <Card mb="6">
-      <Flex direction="column" gap="4">
-        <Flex align="center" gap="2">
-          <Globe aria-hidden size={20} className="text-[var(--accent-11)]" />
-          <Text size="5" weight="bold">Deployment Time Zone</Text>
-        </Flex>
-        <Text id={HINT_ID} size="2" className="text-[var(--gray-11)]">
-          The time zone of every ledger that hasn't set its own (its admins set that in General
-          Settings), and of the backup schedule below. It decides which day is &quot;today&quot; for those
+    <SettingsSection
+      title="Deployment time zone"
+      description={
+        <span id={HINT_ID}>
+          The time zone of every ledger that hasn&apos;t set its own (its admins set that in General
+          settings), and of the backup schedule. It decides which day is &quot;today&quot; for those
           ledgers.
-        </Text>
-
-        {isError ? (
-          <Callout.Root color="red" role="alert">
-            <Callout.Icon>
-              <AlertTriangle size={16} />
-            </Callout.Icon>
-            <Callout.Text>
-              The deployment&apos;s time zone didn&apos;t load.{' '}
-              <Button variant="ghost" size="1" onClick={() => void refetch()}>Try again</Button>
-            </Callout.Text>
-          </Callout.Root>
-        ) : (
-          <Flex direction="column" gap="2">
-            <Text as="label" htmlFor={FIELD_ID} size="2" weight="medium">Time zone</Text>
+        </span>
+      }
+      {...(isError
+        ? {}
+        : {
+            actions: (
+              <Button onClick={() => void save()} disabled={isLoading || !value} loading={update.isPending} size="3">
+                Save time zone
+              </Button>
+            ),
+          })}
+    >
+      {isError ? (
+        <Notice tone="danger">
+          The deployment&apos;s time zone didn&apos;t load.{' '}
+          <Button variant="ghost" size="1" onClick={() => void refetch()}>Try again</Button>
+        </Notice>
+      ) : (
+        <FormSection>
+          <FormField label="Time zone" htmlFor={FIELD_ID} error={refusal}>
             <Select.Root
+              size="3"
               value={value || undefined}
               onValueChange={(zone) => {
                 setPicked(zone);
@@ -97,7 +102,6 @@ const DeploymentTimeZoneCard: React.FC = () => {
               <Select.Trigger
                 id={FIELD_ID}
                 placeholder={isLoading ? 'Loading…' : 'Select a time zone…'}
-                style={{ width: '100%' }}
                 {...fieldErrorProps(FIELD_ID, refusal, HINT_ID)}
               />
               <Select.Content>
@@ -108,17 +112,10 @@ const DeploymentTimeZoneCard: React.FC = () => {
                 ))}
               </Select.Content>
             </Select.Root>
-            <FieldError fieldId={FIELD_ID} message={refusal} />
-            <Flex>
-              <Button onClick={() => void save()} disabled={isLoading || !value} loading={update.isPending} size="3">
-                <CheckCircle size={16} />
-                Save Time Zone
-              </Button>
-            </Flex>
-          </Flex>
-        )}
-      </Flex>
-    </Card>
+          </FormField>
+        </FormSection>
+      )}
+    </SettingsSection>
   );
 };
 

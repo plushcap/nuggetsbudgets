@@ -1,109 +1,92 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
-import { BarChart3 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Button, Flex, Text } from '@radix-ui/themes';
 import { Account, BudgetPeriod, ZeroBalanceAccount, ZeroBalanceSummary } from '../../services/api';
 import ZeroBalanceAccountCard from './ZeroBalanceAccountCard';
-import { CARD_CORNERS } from './cardCorners';
 import InfoPopover from '../InfoPopover';
-import { Box, Card, Flex, Grid, Text, Button } from '@radix-ui/themes';
+import SectionCard from '../SectionCard';
+import EmptyState from '../EmptyState';
+import PageLoader from '../PageLoader';
+import { ledgerMoney } from '../LedgerMoneyFormat';
 
 interface ZeroBalanceAccountsSectionProps {
   accounts: ZeroBalanceAccount[];
   summary: ZeroBalanceSummary;
   periodId: string;
   isLoading?: boolean;
+  /** The audit didn't load: the card says so, not that no account is set up. */
+  failed?: boolean;
   /** Full account rows (for resolving id/type/default-pay-from when building a transfer). */
   fullAccounts: Account[];
   budgetPeriods: BudgetPeriod[];
 }
 
-/** The section's title and its tip, in every state (the loading and empty states had a bare icon). */
-const Section: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <Flex direction="column" gap="4">
-    <Flex align="center" gap="2">
-      <Text size="5" weight="bold" className="text-[var(--gray-12)]">
-        Zero-Balance Accounts
-      </Text>
-      <InfoPopover label="About zero-balance accounts">
-        Accounts configured to require a zero balance at month-end for reconciliation tracking.
-      </InfoPopover>
-    </Flex>
-    {children}
-  </Flex>
-);
-
 /**
- * The account cards: one column, two from 768px, three from 1024px (Radix's sm and md, the
- * Tailwind md and lg it had: index.css).
+ * The accounts that must net to nothing over the period, as one list in one card: a row each,
+ * with what the period left in it and its actions. The card's header, with its rule and its
+ * tip, is there in every state (loading, none set up, the list).
  */
-const CardGrid: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <Grid columns={{ initial: '1', sm: '2', md: '3' }} gap="4">{children}</Grid>
-);
-
 const ZeroBalanceAccountsSection: React.FC<ZeroBalanceAccountsSectionProps> = ({
   accounts,
   periodId,
   isLoading = false,
+  failed = false,
   fullAccounts,
   budgetPeriods,
-}) => {
-  const navigate = useNavigate();
-
-  if (isLoading) {
-    return (
-      <Section>
-        <Card size="3" className={`animate-pulse ${CARD_CORNERS}`}>
-          <Box height="5rem" className="bg-[var(--gray-3)] rounded-[var(--radius-2)]" />
-        </Card>
-        <CardGrid>
-          {[1, 2, 3].map((i) => (
-            <Card key={i} size="2" className="animate-pulse">
-              <Box height="8rem" className="bg-[var(--gray-3)] rounded-[var(--radius-2)]" />
-            </Card>
+}) => (
+  <SectionCard
+    title="Zero-balance accounts"
+    headerTone="subtle"
+    aside={
+      <Flex align="center" gap="2">
+        <Text color="gray" className="note-text">
+          Each must net to {ledgerMoney(0)} for the period
+        </Text>
+        <InfoPopover label="About zero-balance accounts">
+          Accounts configured to require a zero balance at month-end for reconciliation tracking.
+        </InfoPopover>
+      </Flex>
+    }
+  >
+    {isLoading ? (
+      <PageLoader label="Loading…" minHeight="8rem" />
+    ) : failed && accounts.length === 0 ? (
+      <EmptyState
+        bare
+        compact
+        level={3}
+        title="Zero-balance accounts unavailable"
+        description="The close-out data didn't load, so the accounts aren't checked."
+      />
+    ) : accounts.length === 0 ? (
+      <EmptyState
+        bare
+        compact
+        level={3}
+        title="No zero-balance accounts"
+        description="Mark an account as one that should net to zero each month, a card paid in full for one, and it is checked here."
+        action={
+          <Button asChild variant="soft" color="gray">
+            <Link to="/accounts">Configure accounts</Link>
+          </Button>
+        }
+      />
+    ) : (
+      <Flex asChild direction="column" m="0" p="0" className="list-none">
+        <ul>
+          {accounts.map((account) => (
+            <ZeroBalanceAccountCard
+              key={account.uuid}
+              account={account}
+              periodId={periodId}
+              fullAccounts={fullAccounts}
+              budgetPeriods={budgetPeriods}
+            />
           ))}
-        </CardGrid>
-      </Section>
-    );
-  }
-
-  if (accounts.length === 0) {
-    return (
-      <Section>
-        <Card size="5" className={CARD_CORNERS}>
-          <Flex direction="column" align="center" className="text-center">
-            <BarChart3 size={64} className="text-[var(--gray-11)]" aria-hidden="true" />
-            <Text as="p" size="4" weight="medium" mt="4" mb="2" className="text-[var(--gray-12)]">
-              No accounts configured for zero-balance verification
-            </Text>
-            <Text as="p" size="2" className="text-[var(--gray-11)]">
-              Configure accounts that should have a zero balance at month-end to track and verify them here.
-            </Text>
-            <Box mt="5">
-              <Button onClick={() => navigate('/accounts')}>
-                Configure Accounts
-              </Button>
-            </Box>
-          </Flex>
-        </Card>
-      </Section>
-    );
-  }
-
-  return (
-    <Section>
-      <CardGrid>
-        {accounts.map((account) => (
-          <ZeroBalanceAccountCard
-            key={account.uuid}
-            account={account}
-            periodId={periodId}
-            fullAccounts={fullAccounts}
-            budgetPeriods={budgetPeriods}
-          />
-        ))}
-      </CardGrid>
-    </Section>
-  );
-};
+        </ul>
+      </Flex>
+    )}
+  </SectionCard>
+);
 
 export default ZeroBalanceAccountsSection;

@@ -84,7 +84,8 @@ export const getAnnotationCounts = async (): Promise<AnnotationCounts> =>
  * Manually resolve open activity thread(s): posts an `answer` reply recording
  * the resolution, which moves the thread to `answered`.
  *
- * Pass `uuid` for one thread, or a bulk `scope`:
+ * Pass `uuid` for one thread, `uuids` for the threads named (at most MANUAL_RESOLVE_MAX; the
+ * ones of them still open are resolved), or a bulk `scope`:
  *   - 'all'      — every open thread
  *   - 'reviewed' — open threads whose transaction is already reviewed
  */

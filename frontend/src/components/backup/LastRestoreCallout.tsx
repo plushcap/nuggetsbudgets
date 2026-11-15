@@ -1,8 +1,9 @@
 import React from 'react';
-import { Box, Callout, Flex, Text } from '@radix-ui/themes';
-import { AlertTriangle, Info } from 'lucide-react';
+import { Box, Text } from '@radix-ui/themes';
 import type { RestoreCarryOver, RestoreStatus } from '@nuggets/shared';
 import { useLastRestoreQuery } from '../../hooks/queries';
+import Notice from '../Notice';
+import SectionCard from '../SectionCard';
 import { shownInstant } from './BackupRunsCard';
 
 /** How long a failed restore is shown for. */
@@ -47,49 +48,40 @@ const LastRestoreCallout: React.FC = () => {
   // only have said to sign in.
   if (restore?.status === 'failed' && restore.finishedAt && dataUpdatedAt - Date.parse(restore.finishedAt) < FAILED_SHOWN_MS) {
     return (
-      <Callout.Root mb="6" color="red" role="status">
-        <Callout.Icon>
-          <AlertTriangle size={16} />
-        </Callout.Icon>
-        <Callout.Text>
-          The last restore{named} failed{when}: {(restore.error ?? 'the server log says why').replace(/\.$/, '')}.{' '}
-          {restore.databaseChanged ? 'The data was replaced.' : 'The data is as it was before it.'}
-        </Callout.Text>
-      </Callout.Root>
+      <Notice tone="danger" title="Restore failed">
+        The last restore{named} failed{when}: {(restore.error ?? 'the server log says why').replace(/\.$/, '')}.{' '}
+        {restore.databaseChanged ? 'The data was replaced.' : 'The data is as it was before it.'}
+      </Notice>
     );
   }
   if (restore?.status !== 'completed' || !restore.carryOver) return null;
   const { carryOver } = restore;
   return (
-    <Callout.Root mb="6" role="status">
-      <Callout.Icon>
-        <Info size={16} />
-      </Callout.Icon>
-      <Flex direction="column" gap="2">
-        <Callout.Text>
-          The last restore{named} finished{when}. {carryOverSentences(carryOver).join(' ')}
-        </Callout.Text>
-        {carryOver.removedSince.length > 0 && (
-          <>
-            <Callout.Text>
-              Removed since the backup, but still there in the restored data. Remove them again in the organization’s or
-              ledger’s members:
-            </Callout.Text>
-            <Box asChild m="0" pl="5">
-              <ul aria-label="Memberships to remove again">
-                {carryOver.removedSince.map((removed) => (
-                  <li key={`${removed.person} ${removed.kind} ${removed.name} ${removed.change}`}>
-                    <Text size="2">
-                      {removed.person}: {removed.change === 'admin' ? 'admin of' : 'member of'} {placeOf(removed)}
-                    </Text>
-                  </li>
-                ))}
-              </ul>
-            </Box>
-          </>
-        )}
-      </Flex>
-    </Callout.Root>
+    <>
+      <Notice tone="info" title="Restore finished">
+        The last restore{named} finished{when}. {carryOverSentences(carryOver).join(' ')}
+      </Notice>
+      {carryOver.removedSince.length > 0 && (
+        <SectionCard
+          label="Still in the restored data"
+          description="Removed since the backup, but still there in the restored data. Remove them again in the organization’s or ledger’s members."
+          accent="amber"
+          padded
+        >
+          <Box asChild m="0" pl="5">
+            <ul aria-label="Memberships to remove again" className="list-disc marker:text-[var(--gray-9)]">
+              {carryOver.removedSince.map((removed) => (
+                <li key={`${removed.person} ${removed.kind} ${removed.name} ${removed.change}`}>
+                  <Text size="2">
+                    {removed.person}: {removed.change === 'admin' ? 'admin of' : 'member of'} {placeOf(removed)}
+                  </Text>
+                </li>
+              ))}
+            </ul>
+          </Box>
+        </SectionCard>
+      )}
+    </>
   );
 };
 

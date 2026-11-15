@@ -11,7 +11,10 @@ vi.mock('../../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/api')>();
   return { ...actual, createOrgInvitation: (uuid: string, input: unknown) => api.create(uuid, input) };
 });
-vi.mock('react-hot-toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('react-hot-toast', () => {
+  const toast = { success: vi.fn(), error: vi.fn() };
+  return { toast, default: toast };
+});
 
 const token = 'aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789_-abcde';
 const created = {
@@ -49,10 +52,11 @@ describe('InviteMemberDialog', () => {
     await waitFor(() => expect(api.create).toHaveBeenCalledWith('org-1', { email: 'person@example.com', isAdmin: true }));
     expect(await screen.findByRole('heading', { name: 'Share the invitation' })).toBeInTheDocument();
     const link = `${window.location.origin}/invitations/accept#${token}`;
-    expect(screen.getByLabelText('Invitation link')).toHaveValue(link);
+    expect(screen.getByRole('heading', { name: 'Invitation link' })).toBeInTheDocument();
+    expect(screen.getByText(link)).toBeInTheDocument();
     expect(screen.getByText(/Send this link to person@example\.com/)).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Copy link' }));
+    await user.click(screen.getByRole('button', { name: 'Copy Invitation link' }));
     expect(writeText).toHaveBeenCalledWith(link);
     expect(toast.success).toHaveBeenCalledWith('Invitation link copied');
 
@@ -60,7 +64,7 @@ describe('InviteMemberDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Done' }));
     await user.click(screen.getByRole('button', { name: 'Invite member' }));
     expect(await screen.findByLabelText('Email address')).toHaveValue('');
-    expect(screen.queryByLabelText('Invitation link')).not.toBeInTheDocument();
+    expect(screen.queryByText(link)).not.toBeInTheDocument();
   });
 
   it('ties the address error to the field', async () => {
@@ -91,6 +95,22 @@ describe('InviteMemberDialog', () => {
     await user.type(await screen.findByLabelText('Email address'), 'person@example.com');
     await user.click(screen.getByRole('button', { name: 'Create invitation' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Organization admin required.'));
-    expect(screen.queryByLabelText('Invitation link')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Invitation link' })).not.toBeInTheDocument();
+  });
+
+  // A page's own "Invite member" button opens it: then it draws none.
+  it('opens and shuts from outside, with no button of its own', async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    const { rerender } = renderWithProviders(
+      <Theme><InviteMemberDialog orgUuid="org-1" orgName="The Smiths" open={false} onOpenChange={onOpenChange} /></Theme>
+    );
+    expect(screen.queryByRole('button', { name: 'Invite member' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    rerender(<Theme><InviteMemberDialog orgUuid="org-1" orgName="The Smiths" open onOpenChange={onOpenChange} /></Theme>);
+    expect(await screen.findByRole('dialog', { name: 'Invite someone to The Smiths' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });

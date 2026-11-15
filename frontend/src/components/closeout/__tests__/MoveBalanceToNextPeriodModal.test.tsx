@@ -3,7 +3,9 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../../test/renderWithProviders';
+import toast from 'react-hot-toast';
 import { mockApi } from '../../../test/apiServer';
+import { uuidFor } from '../../../test/fixtures';
 import MoveBalanceToNextPeriodModal, { moveBalanceSchema } from '../MoveBalanceToNextPeriodModal';
 
 vi.mock('react-hot-toast', () => {
@@ -12,6 +14,9 @@ vi.mock('react-hot-toast', () => {
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+/** POST /transfer/period's answer: the pair of transfer entries it wrote, and the period they moved the balance to. */
+const moved = { success: true, source_transaction_uuid: uuidFor(5, 1), destination_transaction_uuid: uuidFor(5, 2), next_period_name: 'April' };
 
 const renderModal = (periodBalance: number) =>
   renderWithProviders(
@@ -40,11 +45,15 @@ describe('MoveBalanceToNextPeriodModal', () => {
     expect(moveBalanceSchema.safeParse({ amount: -oneCent }).success).toBe(true);
 
     // Through the dialog: the box shows it as 0.01, and that is what moves.
-    const api = mockApi({ 'POST /transfer/period': { success: true, next_period_name: 'April' } });
+    const api = mockApi({ 'POST /transfer/period': moved });
     renderModal(oneCent);
     await userEvent.click(screen.getByRole('button', { name: 'Move balance' }));
     await waitFor(() => expect(api.calls('POST /transfer/period')).toHaveLength(1));
     expect(api.calls('POST /transfer/period')[0].body).toMatchObject({ account_uuid: 'a-1', source_period_uuid: 'p-1', amount: 0.01 });
+    // The move went through: it says where the balance went (the answer had lacked its
+    // transaction ids, so the dialog took it for a failure).
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Moved balance to April.'));
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it('refuses an amount under half a cent, either way, and takes a cent either way', () => {
@@ -62,7 +71,7 @@ describe('MoveBalanceToNextPeriodModal', () => {
 describe('MoveBalanceToNextPeriodModal with an amount it cannot read', () => {
   it('refuses it beside the box and moves nothing', async () => {
     expect(moveBalanceSchema.safeParse({ amount: Number.NaN }).error?.issues[0]?.message).toBe('Enter the amount to move (at least a cent).');
-    const api = mockApi({ 'POST /transfer/period': { success: true, next_period_name: 'April' } });
+    const api = mockApi({ 'POST /transfer/period': moved });
     renderModal(50);
     const box = screen.getByRole('textbox', { name: 'Amount to move' });
     await userEvent.clear(box);

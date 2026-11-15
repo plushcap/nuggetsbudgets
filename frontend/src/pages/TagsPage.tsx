@@ -1,62 +1,71 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Controller, useForm, useWatch, type Resolver } from 'react-hook-form';
+import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
+import { useForm, useWatch, type Resolver } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Card, Flex, Text, Button, Box, Dialog, TextField, Select, Checkbox, RadioGroup, DropdownMenu, IconButton, Badge } from '@radix-ui/themes';
-import {
-  Tag as TagIcon,
-  Plus,
-  Edit,
-  Trash2,
-  GripVertical,
-  ChevronRight,
-  ChevronDown,
-  MoreVertical,
-  Search,
-  Eye,
-  EyeOff,
-  Move,
-  CornerDownRight
-} from 'lucide-react';
+import { Flex, Button, Dialog, Link, Select } from '@radix-ui/themes';
 import { type Tag } from '../services/api/types';
 import { TAG_DEEPEST_LEVEL, tagWriteSchema } from '@nuggets/shared';
-import TagFormFields, { NO_PARENT } from '../components/forms/TagFormFields';
+import TagFormFields, { NO_PARENT, NO_PARENT_LABEL, TagReportNamespaceFields } from '../components/forms/TagFormFields';
 import { useFormReset } from '../hooks/useFormReset';
 import { createDefaultTagForm, type TagFormData } from '../types/forms';
 import {
   useTagsQuery,
+  useTagSummariesQuery,
+  useBudgetPeriodsQuery,
   useCreateTagMutation,
   useUpdateTagMutation,
   useDeleteTagMutation,
   useUpdateTagReportRootMutation,
 } from '../hooks/queries';
-import { getIconByName } from '../utils/iconCatalog';
+import { useBudgetPeriodSelection, periodLabel } from '../hooks/useBudgetPeriodSelection';
 import { useConfirmation } from '../hooks/useConfirmation';
+import { useHideGlobalSearch } from '../components/shell/pageChrome';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
+import LoadError from '../components/LoadError';
+import EmptyState from '../components/EmptyState';
+import Notice from '../components/Notice';
+import FilterBar, { FilterChoice, FilterField, FilterSearch } from '../components/FilterBar';
+import FormSection, { FormField } from '../components/FormSection';
+import FormActions from '../components/FormActions';
+import TagTree, { type TagFigures, type TagPeriodFigure } from '../components/tags/TagTree';
 import toast from 'react-hot-toast';
 import { logger } from '../utils/logger';
 import { apiErrorMessage, errorMessage, errorStatus } from '../utils/errors';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { mayMoveToTop, tagMoveTargets } from '../utils/tagMoveTargets';
+import {
+  branchIds,
+  buildTagTree,
+  filterTagTree,
+  isBelow,
+  showsEveryBranch,
+  tagTreeRows,
+  type TagActivityFilter,
+  type TagTreeNode,
+  type TagViewFilter,
+} from '../utils/tagTree';
 import { readStoredJson, writeStoredJson } from '../utils/storage';
-import { TAG_REPORT_FLOW_MEASURES, TAG_REPORT_FLOW_MEASURE_LABELS, type TagReportFlowMeasure } from '@nuggets/shared';
 import { oneOf } from '../utils/vocabularyOptions';
-import PageContainer from '../components/PageContainer';
+import PageContainer, { PageStack } from '../components/PageContainer';
 
-/** The tag report's flow measures, recommended first, and what each sums. */
-const FLOW_MEASURE_ORDER = ['effective', 'actual', 'allocated'] as const satisfies readonly TagReportFlowMeasure[];
-const FLOW_MEASURE_HELP: Record<TagReportFlowMeasure, string> = {
-  effective: 'Transactions for income/non-rollover, allocations for envelopes & rollover items.',
-  actual: 'Always sum transactions. Misses internal allocation moves.',
-  allocated: 'Always sum budget allocations. Income items typically show zero.',
-};
+/** Where the open branches are kept for the session. */
+const EXPANDED_KEY = 'tags-expanded';
 
-interface TagTreeNode extends Tag {
-  children: TagTreeNode[];
-  isExpanded: boolean;
-}
+// Which tags show, by their active flag: the page's own choices, never sent to the server.
+const ACTIVITIES = [
+  { value: 'activeOnly', label: 'Active' },
+  { value: 'inactiveOnly', label: 'Inactive' },
+  { value: 'any', label: 'Any status' },
+] as const satisfies readonly { value: TagActivityFilter; label: string }[];
+const ACTIVITY_VALUES = ACTIVITIES.map((choice) => choice.value);
+
+const VIEWS = [
+  { value: 'all', label: 'All' },
+  { value: 'namespaces', label: 'Namespaces' },
+  { value: 'unused', label: 'Unused' },
+] as const satisfies readonly { value: TagViewFilter; label: string }[];
 
 /**
  * The tag dialogs' check: POST /api/tags' and PUT /api/tags/:uuid's own schema. Raw: the
@@ -80,34 +89,58 @@ const TagsPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { confirmAsync, dialogProps } = useConfirmation();
-  
-  const { data: tags = EMPTY_LIST, isLoading: loading } = useTagsQuery();
+  // The page has a search box of its own.
+  useHideGlobalSearch();
+
+  const { data: tags = EMPTY_LIST, isLoading: loading, isError, error, refetch, isRefetching } = useTagsQuery({ meta: { suppressErrorToast: true } });
   const createTagMutation = useCreateTagMutation();
   const updateTagMutation = useUpdateTagMutation();
   const deleteTagMutation = useDeleteTagMutation();
   const updateTagReportRootMutation = useUpdateTagReportRootMutation();
-  // Expanded node ids (persisted to sessionStorage); drives each node's isExpanded.
-  const [expandedIds, setExpandedIds] = useState<Set<number>>(() => {
-    return new Set<number>(readStoredJson<number[]>('session', 'tags-expanded', []));
+
+  // The figures beside each tag are for the period the header's stepper shows (all time in a
+  // ledger with no periods). They are an extra: when they don't load, the tree shows each
+  // tag's transaction count from the tag list instead, and says nothing.
+  const { data: budgetPeriods = EMPTY_LIST, isPending: periodsPending } = useBudgetPeriodsQuery();
+  const { currentPeriod, isCurrentMonth } = useBudgetPeriodSelection(budgetPeriods);
+  const range = useMemo(
+    () => (currentPeriod ? { start_date: currentPeriod.start_date, end_date: currentPeriod.end_date } : undefined),
+    [currentPeriod],
+  );
+  const summariesQuery = useTagSummariesQuery(range, { enabled: !periodsPending, meta: { suppressErrorToast: true } });
+  const summaries = summariesQuery.data;
+  // Failed, or trying again after failing (a tag write refetches it): the columns stay as they are meanwhile.
+  const summariesFailed = summariesQuery.isError || (summaries === undefined && summariesQuery.errorUpdateCount > 0);
+  const figuresLabel = currentPeriod ? (isCurrentMonth ? 'This month' : periodLabel(currentPeriod, 'short')) : 'All time';
+  const figures = useMemo<TagFigures>(() => {
+    if (summariesFailed) return { kind: 'count' };
+    const byUuid = summaries && new Map<string, TagPeriodFigure>(summaries.map((row) => [row.tag_uuid, { count: row.transaction_count, amount: row.total_amount }]));
+    return { kind: 'period', label: figuresLabel, byUuid };
+  }, [summaries, summariesFailed, figuresLabel]);
+
+  // The open branches, kept for the session. A first visit opens the top level.
+  const [expandedIds, setExpandedIds] = useState<Set<number> | null>(() => {
+    const stored = readStoredJson<number[] | null>('session', EXPANDED_KEY, null);
+    return stored ? new Set(stored) : null;
   });
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [editingTag, setEditingTag] = useState<Tag | null>(null);
-  const [draggedTag, setDraggedTag] = useState<TagTreeNode | null>(null);
-  const [dragOverTag, setDragOverTag] = useState<number | null>(null);
 
-  // Search/filter for the tag tree
-  const [searchQuery, setSearchQuery] = useState('');
+  // What the tree shows.
+  const [search, setSearch] = useState('');
+  const [activity, setActivity] = useState<TagActivityFilter>('activeOnly');
+  const [view, setView] = useState<TagViewFilter>('all');
 
-  // Touch-friendly "Move to…" dialog (replaces drag-and-drop on mobile)
-  const [movingTag, setMovingTag] = useState<TagTreeNode | null>(null);
+  // The "Move to…" dialog: how a touch screen, which can't drag, moves a tag.
+  const [movingTag, setMovingTag] = useState<Tag | null>(null);
   const [moveTargetId, setMoveTargetId] = useState<string>(NO_PARENT);
 
-  // The Add and Edit dialogs' form (react-hook-form, checked with tagWriteSchema
+  // The New and Edit dialogs' form (react-hook-form, checked with tagWriteSchema
   // and sent as typed: the server trims the name). One dialog is open at a time; each starts
   // from its tag, or from a new one (under the parent of "Add sub-tag").
   const [addParentId, setAddParentId] = useState<number | null>(null);
-  // Arriving with ?edit=<uuid> (e.g. from the tag detail page's "Edit Tag" button) opens that
+  // Arriving with ?edit=<uuid> (e.g. from the tag detail page's "Edit tag" button) opens that
   // tag's Edit dialog: the form starts from it when its tags are there on the first render.
   const editParam = searchParams.get('edit');
   const tagFromUrl = editParam && !isEditDialogOpen ? tags.find(t => t.uuid === editParam) : undefined;
@@ -126,47 +159,18 @@ const TagsPage: React.FC = () => {
     isEditDialogOpen && editingTag ? tagFormFrom(editingTag) : createDefaultTagForm(addParentId),
     [isAddDialogOpen, isEditDialogOpen, editingTag, addParentId],
   );
-  const [parentId, isReportRoot] = useWatch({ control, name: ['parent_id', 'is_report_root'] });
+  const parentId = useWatch({ control, name: 'parent_id' });
 
-  // Persist expanded state so it survives navigation/refresh.
+  // The tree, rebuilt only when the tags change.
+  const tagTree = useMemo(() => buildTagTree(tags), [tags]);
+  /** A tree row's tag as the tag list answered it, without the tags under it: what a move or a toggle sends back. */
+  const tagFields = (node: TagTreeNode): Tag => tags.find((tag) => tag.id === node.id) ?? node;
+  const openIds = useMemo(() => expandedIds ?? new Set(tagTree.filter((root) => root.children.length > 0).map((root) => root.id)), [expandedIds, tagTree]);
+
+  // Persist the open branches so they survive navigation and a refresh.
   useEffect(() => {
-    writeStoredJson('session', 'tags-expanded', Array.from(expandedIds));
+    if (expandedIds) writeStoredJson('session', EXPANDED_KEY, Array.from(expandedIds));
   }, [expandedIds]);
-
-  // Tag tree derived from the flat list + expanded state. Memoized so it is only
-  // rebuilt/re-sorted when the tags or the expansion change — not every render.
-  const tagTree = useMemo<TagTreeNode[]>(() => {
-    if (!Array.isArray(tags)) {
-      logger.error({ tags }, 'Tags is not an array');
-      return [];
-    }
-
-    const tagMap = new Map<number, TagTreeNode>();
-    tags.forEach(tag => {
-      tagMap.set(tag.id, { ...tag, children: [], isExpanded: expandedIds.has(tag.id) });
-    });
-
-    const roots: TagTreeNode[] = [];
-    tagMap.forEach(tag => {
-      if (tag.parent_id === null) {
-        roots.push(tag);
-      } else {
-        const parent = tagMap.get(tag.parent_id);
-        if (parent) parent.children.push(tag);
-      }
-    });
-
-    const sortTags = (nodes: TagTreeNode[]) => {
-      nodes.sort((a, b) => {
-        if ((a.sort_order ?? 0) !== (b.sort_order ?? 0)) return (a.sort_order ?? 0) - (b.sort_order ?? 0);
-        return a.name.localeCompare(b.name);
-      });
-      nodes.forEach(node => sortTags(node.children));
-    };
-
-    sortTags(roots);
-    return roots;
-  }, [tags, expandedIds]);
 
   // The ?edit= param is cleared once its dialog is open, so it doesn't reopen after the
   // dialog is closed.
@@ -177,16 +181,16 @@ const TagsPage: React.FC = () => {
     setSearchParams(next, { replace: true });
   }, [editParam, isEditDialogOpen, searchParams, setSearchParams]);
 
-  const toggleExpand = (tagId: number) => {
-    setExpandedIds(prev => {
-      const next = new Set(prev);
-      if (next.has(tagId)) {
-        next.delete(tagId);
-      } else {
-        next.add(tagId);
-      }
-      return next;
-    });
+  const toggleExpand = (tag: TagTreeNode) => {
+    const next = new Set(openIds);
+    if (!next.delete(tag.id)) next.add(tag.id);
+    setExpandedIds(next);
+  };
+
+  /** Opens the branch a tag was just put under, so the tag is in view and not folded away. */
+  const openBranch = (parentId: number | null) => {
+    if (parentId === null) return;
+    setExpandedIds((stored) => new Set(stored ?? openIds).add(parentId));
   };
 
   // A name the schema refuses shows beside the field, which is focused; nothing is sent.
@@ -195,6 +199,7 @@ const TagsPage: React.FC = () => {
       await createTagMutation.mutateAsync(form);
       toast.success('Tag created successfully');
       setIsAddDialogOpen(false);
+      openBranch(form.parent_id);
     } catch (err) {
       logger.error({ err }, 'Failed to create tag');
       toast.error('Failed to create tag');
@@ -238,6 +243,7 @@ const TagsPage: React.FC = () => {
       toast.success('Tag updated successfully');
       setIsEditDialogOpen(false);
       setEditingTag(null);
+      if (form.parent_id !== editingTag.parent_id) openBranch(form.parent_id);
     } catch (err) {
       logger.error({ err, tagUuid: editingTag.uuid }, 'Failed to update tag');
       // A parent the server refuses (too deep, a report root's) says why.
@@ -247,7 +253,7 @@ const TagsPage: React.FC = () => {
 
   const handleDeleteTag = async (tag: Tag) => {
     const confirmed = await confirmAsync({
-      title: 'Delete Tag',
+      title: 'Delete tag',
       message: `Are you sure you want to delete "${tag.name}"? This action cannot be undone.`,
       variant: 'danger',
       confirmText: 'Delete'
@@ -270,7 +276,7 @@ const TagsPage: React.FC = () => {
     setIsEditDialogOpen(true);
   };
 
-  /** Opens the Add dialog for a new tag, under `parentId` ("Add sub-tag") or at the top. */
+  /** Opens the New dialog for a tag under `parentId` ("Add sub-tag") or at the top. */
   const openAddDialog = (parentId: number | null) => {
     setAddParentId(parentId);
     setIsAddDialogOpen(true);
@@ -281,59 +287,12 @@ const TagsPage: React.FC = () => {
     openEditDialog(tagFromUrl);
   }
 
-  // Drag and drop handlers
-  const handleDragStart = (e: React.DragEvent, tag: TagTreeNode) => {
-    setDraggedTag(tag);
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/html', e.currentTarget.innerHTML);
-    (e.currentTarget as HTMLElement).style.opacity = '0.4';
-  };
-
-  const handleDragEnd = (e: React.DragEvent) => {
-    (e.currentTarget as HTMLElement).style.opacity = '1';
-    setDraggedTag(null);
-    setDragOverTag(null);
-  };
-
-  const handleDragOver = (e: React.DragEvent, tag: TagTreeNode) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    setDragOverTag(tag.id);
-  };
-
-  const handleDragLeave = () => {
-    setDragOverTag(null);
-  };
-
-  const handleDrop = async (e: React.DragEvent, targetTag: TagTreeNode | null) => {
-    e.preventDefault();
-    e.stopPropagation();
-
-    if (!draggedTag) return;
-
-    // Prevent dropping on itself
-    if (targetTag && draggedTag.id === targetTag.id) {
-      setDragOverTag(null);
-      return;
-    }
-
-    // Prevent dropping on own descendants
-    if (targetTag && isDescendant(draggedTag, targetTag)) {
-      toast.error('Cannot move tag to its own descendant');
-      setDragOverTag(null);
-      return;
-    }
-
-    await moveTagToParent(draggedTag, targetTag ? targetTag.id : null);
-    setDragOverTag(null);
-  };
-
-  // Shared move logic used by both drag-and-drop (desktop) and the
-  // "Move to…" dialog (touch-friendly).
-  const moveTagToParent = async (tag: TagTreeNode, newParentId: number | null) => {
+  // One move, by drag and drop or by the "Move to…" dialog.
+  const moveTagToParent = async (tag: Tag, newParentId: number | null) => {
     try {
       await updateTagMutation.mutateAsync({ uuid: tag.uuid, data: { ...tag, parent_id: newParentId } });
       toast.success('Tag moved successfully');
+      openBranch(newParentId);
     } catch (err) {
       logger.error({ err, tagUuid: tag.uuid, newParentId }, 'Failed to move tag');
       // The server's reason: a subtree that would go too deep, a report root.
@@ -341,8 +300,20 @@ const TagsPage: React.FC = () => {
     }
   };
 
+  // A tag dropped on another (or on the heading row: the top level).
+  const handleDrop = (dragged: TagTreeNode, target: TagTreeNode | null) => {
+    if (target && dragged.id === target.id) return;
+    // Dropped where it already is: on its own parent, or a top-level tag on the headings.
+    if ((target?.id ?? null) === dragged.parent_id) return;
+    if (target && isBelow(dragged, target)) {
+      toast.error('Cannot move tag to its own descendant');
+      return;
+    }
+    void moveTagToParent(tagFields(dragged), target ? target.id : null);
+  };
+
   const openMoveDialog = (tag: TagTreeNode) => {
-    setMovingTag(tag);
+    setMovingTag(tagFields(tag));
     setMoveTargetId(tag.parent_id ? String(tag.parent_id) : NO_PARENT);
   };
 
@@ -353,10 +324,8 @@ const TagsPage: React.FC = () => {
     setMovingTag(null);
   };
 
-  // Open the Add dialog pre-seeded with this tag as the parent.
-  const openAddSubTag = (tag: TagTreeNode) => openAddDialog(tag.id);
-
-  const toggleActive = async (tag: TagTreeNode) => {
+  const toggleActive = async (node: TagTreeNode) => {
+    const tag = tagFields(node);
     try {
       await updateTagMutation.mutateAsync({ uuid: tag.uuid, data: { ...tag, is_active: !tag.is_active } });
       toast.success(tag.is_active ? 'Tag deactivated' : 'Tag activated');
@@ -366,412 +335,231 @@ const TagsPage: React.FC = () => {
     }
   };
 
-  // Filter the tree by name, keeping ancestors of any match so the hierarchy
-  // stays visible. Returns the (possibly pruned) tree.
-  const filterTree = (nodes: TagTreeNode[], query: string): TagTreeNode[] => {
-    const q = query.trim().toLowerCase();
-    if (!q) return nodes;
-    const prune = (node: TagTreeNode): TagTreeNode | null => {
-      const children = node.children
-        .map(prune)
-        .filter((c): c is TagTreeNode => c !== null);
-      if (node.name.toLowerCase().includes(q) || children.length > 0) {
-        return { ...node, children };
-      }
-      return null;
-    };
-    return nodes.map(prune).filter((n): n is TagTreeNode => n !== null);
+  const filter = useMemo(() => ({ search, activity, view }), [search, activity, view]);
+  const everyBranch = showsEveryBranch(filter);
+  const rows = useMemo(() => tagTreeRows(filterTagTree(tagTree, filter), openIds, everyBranch), [tagTree, filter, openIds, everyBranch]);
+  const filtered = search.trim() !== '' || activity !== 'activeOnly' || view !== 'all';
+  const branches = useMemo(() => branchIds(tagTree), [tagTree]);
+  const anyOpen = branches.some((id) => openIds.has(id));
+  // Why the tree is empty, by the narrowest thing asked for.
+  const noMatchText =
+    search.trim() !== ''
+      ? `Nothing here is named “${search.trim()}”.`
+      : view === 'unused'
+        ? 'Every tag shown is on a transaction or a budget item.'
+        : view === 'namespaces'
+          ? 'No tag shown is a report namespace. Edit a top-level tag to make it one.'
+          : activity === 'inactiveOnly'
+            ? 'No tag is inactive.'
+            : 'Every tag is inactive. Choose “Inactive” above to see them.';
+  const clearFilters = () => {
+    setSearch('');
+    setActivity('activeOnly');
+    setView('all');
   };
 
-  const isDescendant = (parent: TagTreeNode, potentialChild: TagTreeNode): boolean => {
-    if (parent.children.some(child => child.id === potentialChild.id)) {
-      return true;
-    }
-    return parent.children.some(child => isDescendant(child, potentialChild));
-  };
-
-  const renderTagNode = (tag: TagTreeNode, depth: number = 0) => {
-    const hasChildren = tag.children.length > 0;
-    const isBeingDraggedOver = dragOverTag === tag.id;
-    // While searching, force everything open so matches deep in the tree show.
-    const isSearching = searchQuery.trim().length > 0;
-    const expanded = isSearching || tag.isExpanded;
-    const iconData = tag.icon ? getIconByName(tag.icon) : null;
-    const IconComponent = iconData?.component;
-    const count = tag.transaction_count || 0;
-
+  if (isError) {
     return (
-      <Box
-        key={tag.id}
-        {...(depth > 0 ? { ml: '3' as const, pl: '1' as const } : {})}
-        className={depth > 0 ? 'border-l border-[var(--gray-5)]' : ''}
-      >
-        <Flex
-          align="center"
-          p="2"
-          draggable
-          onDragStart={(e) => handleDragStart(e, tag)}
-          onDragEnd={handleDragEnd}
-          onDragOver={(e) => handleDragOver(e, tag)}
-          onDragLeave={handleDragLeave}
-          onDrop={(e) => handleDrop(e, tag)}
-          className={`
-            group gap-1.5 sm:gap-2 rounded-[var(--radius-4)]
-            border-2 transition-all md:cursor-move
-            ${isBeingDraggedOver
-              ? 'border-[var(--accent-8)] bg-[var(--accent-3)]'
-              : 'border-transparent row-hover'
-            }
-          `}
-        >
-          {/* Drag Handle (desktop only — drag-and-drop doesn't work on touch) */}
-          <GripVertical size={16} className="hidden md:block shrink-0 text-[var(--gray-11)] opacity-0 group-hover:opacity-100 transition-opacity" />
-
-          {/* Expand/Collapse */}
-          {hasChildren ? (
-            <IconButton
-              variant="ghost"
-              color="gray"
-              size="2"
-              onClick={() => toggleExpand(tag.id)}
-              disabled={isSearching}
-              aria-label={expanded ? 'Collapse' : 'Expand'}
-              className="shrink-0"
-            >
-              {expanded ? (
-                <ChevronDown size={16} />
-              ) : (
-                <ChevronRight size={16} />
-              )}
-            </IconButton>
-          ) : (
-            <Box width="28px" flexShrink="0" />
-          )}
-
-          {/* Tag icon + name + count (tap to open the tag) */}
-          <Button
-            variant="ghost"
-            color="gray"
-            className="flex-1 min-w-0 justify-start text-left"
-            onClick={() => navigate(`/tags/${tag.uuid}`)}
-          >
-            <Flex align="center" gap="2" minWidth="0px" width="100%">
-              {IconComponent && (
-                <IconComponent size={20} className="shrink-0" style={{ /* lint:guard colour: the tag's own colour */ color: tag.color || 'var(--accent-11)' }} />
-              )}
-              <Box minWidth="0px">
-                <Flex align="center" gap="2">
-                  <Text size="3" weight="medium" truncate color={tag.is_active ? undefined : 'gray'}>
-                    {tag.name}
-                  </Text>
-                  {!tag.is_active && (
-                    <Badge color="gray" variant="soft" size="1" className="shrink-0">
-                      Inactive
-                    </Badge>
-                  )}
-                </Flex>
-                <Text as="div" size="1" color="gray">
-                  {count} {count === 1 ? 'transaction' : 'transactions'}
-                </Text>
-              </Box>
-            </Flex>
-          </Button>
-
-          {/* Actions overflow menu — single touch-friendly target */}
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger>
-              <IconButton
-                variant="ghost"
-                color="gray"
-                size="2"
-                className="shrink-0"
-                aria-label="Tag actions"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <MoreVertical size={16} />
-              </IconButton>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Content>
-              <DropdownMenu.Item onSelect={() => navigate(`/tags/${tag.uuid}`)}>
-                <Eye size={16} /> View
-              </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => openEditDialog(tag)}>
-                <Edit size={16} /> Edit
-              </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => openAddSubTag(tag)} disabled={tag.level >= TAG_DEEPEST_LEVEL}>
-                <CornerDownRight size={16} /> Add sub-tag
-              </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => openMoveDialog(tag)}>
-                <Move size={16} /> Move to…
-              </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => toggleActive(tag)}>
-                {tag.is_active ? <EyeOff size={16} /> : <Eye size={16} />}
-                {tag.is_active ? 'Deactivate' : 'Activate'}
-              </DropdownMenu.Item>
-              <DropdownMenu.Separator />
-              <DropdownMenu.Item
-                color="red"
-                disabled={hasChildren}
-                onSelect={() => handleDeleteTag(tag)}
-              >
-                <Trash2 size={16} /> Delete
-              </DropdownMenu.Item>
-            </DropdownMenu.Content>
-          </DropdownMenu.Root>
-        </Flex>
-
-        {/* Children */}
-        {hasChildren && expanded && (
-          <Box>
-            {tag.children.map(child => renderTagNode(child, depth + 1))}
-          </Box>
-        )}
-      </Box>
+      <LoadError
+        title="Tags didn't load"
+        message="The server couldn't be reached, or it failed. Your tags are unchanged."
+        error={error}
+        onRetry={() => void refetch()}
+        retrying={isRefetching}
+      />
     );
-  };
-
-  const isSearching = searchQuery.trim().length > 0;
-  const displayTree = useMemo(() => filterTree(tagTree, searchQuery), [tagTree, searchQuery]);
+  }
 
   return (
     <PageContainer>
       <PageHeader
+        eyebrow="Ledger · Tags"
         title="Tags"
         subtitle={
-          <Box as="span" className="hidden sm:block">
-            Organize and categorize your transactions with hierarchical tags
-          </Box>
+          <>
+            Labels that cut across budget items. Drag to nest; namespaces power{' '}
+            <Link asChild underline="always">
+              <RouterLink to="/reports/sankey">Reports → Money flow</RouterLink>
+            </Link>
+            .
+          </>
         }
         actions={
-          <Button onClick={() => openAddDialog(null)} className="shrink-0">
-            <Plus size={16} className="mr-2" />
-            <Box as="span" className="hidden sm:inline">Add Tag</Box>
-            <span className="sm:hidden">Add</span>
+          <Button size="3" onClick={() => openAddDialog(null)}>
+            New tag
           </Button>
         }
       />
-      <Flex direction="column" gap="4">
-        {/* Search */}
-        {!loading && tagTree.length > 0 && (
-          <TextField.Root
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            aria-label="Search tags"
-            placeholder="Search tags"
-            variant="surface"
-            size="3"
-          >
-            <TextField.Slot>
-              <Search size={16} />
-            </TextField.Slot>
-          </TextField.Root>
-        )}
-
-        {/* Tag Tree */}
-        <Card>
-          {loading ? (
-            <PageLoader label="Loading tags…" />
-          ) : tagTree.length === 0 ? (
-            <Flex direction="column" align="center" gap="2" p="6" className="text-center">
-              <TagIcon size={48} className="mb-2 text-[var(--gray-11)]" />
-              <Text size="3" weight="medium" color="gray">
-                No tags yet
-              </Text>
-              <Text size="2" color="gray">
-                Create your first tag to start organizing transactions
-              </Text>
-            </Flex>
-          ) : isSearching && displayTree.length === 0 ? (
-            <Box p="6" className="text-center">
-              <Text size="2" color="gray">
-                No tags match “{searchQuery.trim()}”
-              </Text>
-            </Box>
-          ) : (
-            <Box className="p-2 sm:p-4">
-              {/* Drop Zone for Root Level — desktop drag-and-drop only.
-                  On touch, use a tag's "Move to…" action instead. */}
-              <Box
-                display={{ initial: 'none', sm: 'block' }}
-                mb="4"
-                p="4"
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragOverTag(-1); // Special ID for root
-                }}
-                onDragLeave={() => setDragOverTag(null)}
-                onDrop={(e) => handleDrop(e, null)}
-                className={`
-                  border-2 border-dashed rounded-[var(--radius-4)] text-center transition-colors
-                  ${dragOverTag === -1
-                    ? 'border-[var(--accent-8)] bg-[var(--accent-3)]'
-                    : 'border-[var(--gray-6)] hover:border-[var(--gray-8)]'
-                  }
-                `}
-              >
-                <Text size="2" color="gray">
-                  Drop here to move to root level
-                </Text>
-              </Box>
-
-              {displayTree.map(tag => renderTagNode(tag))}
-            </Box>
-          )}
-        </Card>
-      </Flex>
-
-      {/* Add Tag Dialog */}
-      <Dialog.Root open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
-        <Dialog.Content maxWidth="500px">
-          <Dialog.Title>Add New Tag</Dialog.Title>
-          <form noValidate onSubmit={handleSubmit(handleAddTag)}>
-            <TagFormFields
-              idPrefix="add-tag"
-              control={control}
-              register={register}
-              errors={errors}
-              // Tags go 4 levels deep: none below the deepest
-              parents={tags.filter(t => t.level < TAG_DEEPEST_LEVEL)}
-              offerTop
+      {loading ? (
+        <PageLoader label="Loading tags…" />
+      ) : (
+        <PageStack roomy>
+          {tags.length === 0 ? (
+            <EmptyState
+              title="No tags yet"
+              description="A tag labels transactions and budget items whatever they are budgeted under. Create one to start."
+              action={
+                <Button variant="soft" color="gray" onClick={() => openAddDialog(null)}>
+                  New tag
+                </Button>
+              }
             />
+          ) : (
+            <>
+              <FilterBar label="Filter tags">
+                <FilterSearch label="Search tags" value={search} onChange={setSearch} />
+                <FilterField label="Show" htmlFor="tags-activity">
+                  <Select.Root size="2" value={activity} onValueChange={(value) => setActivity(oneOf(ACTIVITY_VALUES, value) ?? 'activeOnly')}>
+                    <Select.Trigger id="tags-activity" />
+                    <Select.Content>
+                      {ACTIVITIES.map((option) => (
+                        <Select.Item key={option.value} value={option.value}>
+                          {option.label}
+                        </Select.Item>
+                      ))}
+                    </Select.Content>
+                  </Select.Root>
+                </FilterField>
+                <FilterChoice label="Which tags" value={view} onValueChange={setView} options={VIEWS} />
+              </FilterBar>
 
-            <Flex gap="3" mt="4" justify="end">
-              <Dialog.Close>
-                <Button type="button" variant="soft" color="gray">Cancel</Button>
-              </Dialog.Close>
-              <Button type="submit">Create Tag</Button>
-            </Flex>
-          </form>
-        </Dialog.Content>
-      </Dialog.Root>
-
-      {/* Edit Tag Dialog */}
-      <Dialog.Root open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
-        <Dialog.Content maxWidth="500px">
-          <Dialog.Title>Edit Tag</Dialog.Title>
-          <form noValidate onSubmit={handleSubmit(handleEditTag)}>
-            <TagFormFields
-              idPrefix="edit-tag"
-              control={control}
-              register={register}
-              errors={errors}
-              // The top and the parents the server takes for this tag: not itself or a
-              // tag below it, none past the deepest level with the tags below it
-              parents={editingTag ? tagMoveTargets(tags, editingTag.id) : tags.filter(t => t.level < TAG_DEEPEST_LEVEL)}
-              offerTop={!editingTag || mayMoveToTop(tags, editingTag.id)}
-            >
-              {/* Report-namespace controls — only meaningful on level-0 tags */}
-              {parentId === null && editingTag?.parent_id === null && (
-                <Box
-                  p="3" className="rounded-[var(--radius-3)] border border-[var(--gray-5)] bg-[var(--gray-2)]"
-                >
-                  <Flex align="center" gap="3">
-                    <Controller
-                      control={control}
-                      name="is_report_root"
-                      render={({ field }) => <Checkbox id="edit-tag-report-root" checked={field.value} onCheckedChange={(checked) => field.onChange(checked === true)} />}
-                    />
-                    <Text as="label" htmlFor="edit-tag-report-root" size="2" weight="medium">Use as report namespace</Text>
-                  </Flex>
-                  <Text size="1" color="gray" as="div" className="mt-1 ml-7">
-                    Top-level tag flagged as the root of a reporting hierarchy. Budget items can carry at most one tag per namespace.
-                  </Text>
-
-                  {isReportRoot && (
-                    <Box className="mt-3 ml-7">
-                      <Text id="flow-measure-label" size="2" weight="medium" mb="2" as="div">
-                        Flow measure
-                      </Text>
-                      <Controller
-                        control={control}
-                        name="report_flow_measure"
-                        render={({ field }) => (
-                          <RadioGroup.Root
-                            aria-labelledby="flow-measure-label"
-                            value={field.value}
-                            onValueChange={(value) => field.onChange(oneOf(TAG_REPORT_FLOW_MEASURES, value) ?? 'effective')}
-                          >
-                            <Flex direction="column" gap="2">
-                              {FLOW_MEASURE_ORDER.map((v) => ({
-                                v,
-                                label: v === 'effective' ? `${TAG_REPORT_FLOW_MEASURE_LABELS[v]} (recommended)` : TAG_REPORT_FLOW_MEASURE_LABELS[v],
-                                help: FLOW_MEASURE_HELP[v],
-                              })).map(opt => (
-                                <Text as="label" key={opt.v} size="2">
-                                  {/* A label holds phrasing content only: spans, shown as blocks. */}
-                                  <Flex as="span" align="start" gap="2">
-                                    <RadioGroup.Item
-                                      value={opt.v}
-                                      className="mt-1"
-                                      aria-labelledby={`flow-measure-${opt.v}-label`}
-                                      aria-describedby={`flow-measure-${opt.v}-help`}
-                                    />
-                                    <Box as="span" display="block">
-                                      <Text id={`flow-measure-${opt.v}-label`} size="2">{opt.label}</Text>
-                                      <Box as="span" display="block">
-                                        <Text id={`flow-measure-${opt.v}-help`} size="1" color="gray">{opt.help}</Text>
-                                      </Box>
-                                    </Box>
-                                  </Flex>
-                                </Text>
-                              ))}
-                            </Flex>
-                          </RadioGroup.Root>
-                        )}
-                      />
-                    </Box>
-                  )}
-                </Box>
+              {rows.length === 0 ? (
+                <EmptyState
+                  title="No tags match"
+                  description={noMatchText}
+                  {...(filtered
+                    ? {
+                        action: (
+                          <Button variant="soft" color="gray" onClick={clearFilters}>
+                            Clear filters
+                          </Button>
+                        ),
+                      }
+                    : {})}
+                />
+              ) : (
+                <TagTree
+                  rows={rows}
+                  figures={figures}
+                  everyBranch={everyBranch}
+                  allBranches={branches.length === 0 ? undefined : anyOpen ? 'collapse' : 'expand'}
+                  onAllBranches={() => setExpandedIds(new Set(anyOpen ? [] : branches))}
+                  onToggle={toggleExpand}
+                  onOpen={(tag) => navigate(`/tags/${tag.uuid}`)}
+                  onEdit={(tag) => openEditDialog(tagFields(tag))}
+                  onAddChild={(tag) => openAddDialog(tag.id)}
+                  onMove={openMoveDialog}
+                  onToggleActive={(tag) => void toggleActive(tag)}
+                  onDelete={(tag) => void handleDeleteTag(tag)}
+                  onDropOn={handleDrop}
+                />
               )}
-            </TagFormFields>
+            </>
+          )}
+          {tags.length > 0 && (
+            <Notice title="Organizing tags">
+              Drag a tag onto another to nest it, or onto the column headings to move it to the top level. On a phone, use ⋯ and then Move to… instead.
+            </Notice>
+          )}
+        </PageStack>
+      )}
 
-            <Flex gap="3" mt="4" justify="end">
-              <Dialog.Close>
-                <Button type="button" variant="soft" color="gray">Cancel</Button>
-              </Dialog.Close>
-              <Button type="submit">Save Changes</Button>
+      {/* New tag */}
+      <Dialog.Root open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
+        <Dialog.Content maxWidth="560px">
+          <Dialog.Title>New tag</Dialog.Title>
+          <Dialog.Description size="2" color="gray" mb="4">
+            A label for transactions and budget items, whatever they are budgeted under.
+          </Dialog.Description>
+          <form noValidate onSubmit={handleSubmit(handleAddTag)}>
+            <Flex direction="column" gap="4">
+              <TagFormFields
+                idPrefix="add-tag"
+                control={control}
+                register={register}
+                errors={errors}
+                // Tags go 4 levels deep: none below the deepest
+                parents={tags.filter(t => t.level < TAG_DEEPEST_LEVEL)}
+                offerTop
+              />
+              <FormActions>
+                <Dialog.Close>
+                  <Button size="3" type="button" variant="soft" color="gray">Cancel</Button>
+                </Dialog.Close>
+                <Button size="3" type="submit" loading={createTagMutation.isPending}>Create tag</Button>
+              </FormActions>
             </Flex>
           </form>
         </Dialog.Content>
       </Dialog.Root>
 
-      {/* Move To Dialog (touch-friendly replacement for drag-and-drop) */}
+      {/* Edit tag */}
+      <Dialog.Root open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
+        <Dialog.Content maxWidth="560px">
+          <Dialog.Title>Edit tag</Dialog.Title>
+          <Dialog.Description size="2" color="gray" mb="4">
+            Its name, place in the tree and look.
+          </Dialog.Description>
+          <form noValidate onSubmit={handleSubmit(handleEditTag)}>
+            <Flex direction="column" gap="4">
+              <TagFormFields
+                idPrefix="edit-tag"
+                control={control}
+                register={register}
+                errors={errors}
+                // The top and the parents the server takes for this tag: not itself or a
+                // tag below it, none past the deepest level with the tags below it
+                parents={editingTag ? tagMoveTargets(tags, editingTag.id) : tags.filter(t => t.level < TAG_DEEPEST_LEVEL)}
+                offerTop={!editingTag || mayMoveToTop(tags, editingTag.id)}
+              >
+                {/* A report namespace is a top-level tag */}
+                {parentId === null && editingTag?.parent_id === null && <TagReportNamespaceFields control={control} />}
+              </TagFormFields>
+              <FormActions>
+                <Dialog.Close>
+                  <Button size="3" type="button" variant="soft" color="gray">Cancel</Button>
+                </Dialog.Close>
+                <Button size="3" type="submit" loading={updateTagMutation.isPending}>Save changes</Button>
+              </FormActions>
+            </Flex>
+          </form>
+        </Dialog.Content>
+      </Dialog.Root>
+
+      {/* Move to… (how a touch screen, which can't drag, moves a tag) */}
       <Dialog.Root open={movingTag !== null} onOpenChange={(open) => !open && setMovingTag(null)}>
         <Dialog.Content maxWidth="440px">
           <Dialog.Title>Move “{movingTag?.name}”</Dialog.Title>
-          <Dialog.Description size="2" color="gray">
-            Choose a new parent tag, or move it to the root level.
+          <Dialog.Description size="2" color="gray" mb="4">
+            Choose the tag to put it under, or the top level.
           </Dialog.Description>
-          {movingTag && (() => {
-            // The parents the server takes: not the tag or one below it, none where the
-            // tags below it would pass the deepest level, and none for a report root. The top
-            // too, unless four levels of tags or more are below it.
-            const candidates = tagMoveTargets(tags, movingTag.id);
-            const toTop = mayMoveToTop(tags, movingTag.id);
-            return (
-              <Flex direction="column" gap="3" mt="4">
-                <Flex direction="column" gap="1">
-                  <Text as="label" htmlFor="move-tag-parent" size="2" weight="medium">Parent Tag</Text>
-                  <Select.Root value={moveTargetId} onValueChange={setMoveTargetId}>
-                    <Select.Trigger id="move-tag-parent" variant="surface" />
+          <Flex direction="column" gap="4">
+            {movingTag && (
+              <FormSection columns={1}>
+                <FormField label="Parent tag" htmlFor="move-tag-parent">
+                  <Select.Root size="3" value={moveTargetId} onValueChange={setMoveTargetId}>
+                    <Select.Trigger id="move-tag-parent" />
                     <Select.Content>
-                      {toTop && <Select.Item value={NO_PARENT}>None (Root Level)</Select.Item>}
-                      {candidates.map(tag => (
+                      {/* The parents the server takes: not the tag or one below it, none where the
+                          tags below it would pass the deepest level, and none for a report root.
+                          The top too, unless four levels of tags or more are below it. */}
+                      {mayMoveToTop(tags, movingTag.id) && <Select.Item value={NO_PARENT}>{NO_PARENT_LABEL}</Select.Item>}
+                      {tagMoveTargets(tags, movingTag.id).map(tag => (
                         <Select.Item key={tag.id} value={String(tag.id)}>
                           {tag.hierarchy_path}
                         </Select.Item>
                       ))}
                     </Select.Content>
                   </Select.Root>
-                </Flex>
-              </Flex>
-            );
-          })()}
-          <Flex gap="3" mt="4" justify="end">
-            <Dialog.Close>
-              <Button variant="soft" color="gray">Cancel</Button>
-            </Dialog.Close>
-            <Button onClick={confirmMove}>Move Tag</Button>
+                </FormField>
+              </FormSection>
+            )}
+            <FormActions>
+              <Dialog.Close>
+                <Button size="3" variant="soft" color="gray">Cancel</Button>
+              </Dialog.Close>
+              <Button size="3" onClick={() => void confirmMove()} loading={updateTagMutation.isPending}>Move tag</Button>
+            </FormActions>
           </Flex>
         </Dialog.Content>
       </Dialog.Root>

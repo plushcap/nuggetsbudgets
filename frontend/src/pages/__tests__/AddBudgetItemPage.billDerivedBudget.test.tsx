@@ -46,7 +46,7 @@ describe('a bill saved with no budget amount', () => {
   it('derives the monthly budget of a $150.30 monthly bill', async () => {
     renderWithProviders(<Theme><BillAddForm /></Theme>);
     await userEvent.type(screen.getByPlaceholderText(/Electric Bill/i), 'Electric');
-    await userEvent.type(screen.getByRole('textbox', { name: 'Bill Amount' }), '150.30');
+    await userEvent.type(screen.getByRole('textbox', { name: 'Amount' }), '150.30');
     await userEvent.click(screen.getByRole('button', { name: /create bill/i }));
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
     const arg = mutateAsync.mock.calls[0][0];

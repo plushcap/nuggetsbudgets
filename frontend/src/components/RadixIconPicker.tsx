@@ -3,7 +3,7 @@ import { Box, Flex, Grid, TextField, Select, Button, Text, ScrollArea, Popover, 
 import { User as UserIcon } from 'lucide-react';
 import { getIconByName, type IconComponent } from '../utils/iconCatalog';
 import { ICON_GROUPS, loadIconIndex, type IconIndexEntry } from '../utils/iconSearchIndex';
-import { readableOn } from '../hooks/useChartTheme';
+import { chosenColourProps } from '../utils/textColor';
 
 type FullIconLibrary = typeof import('../utils/iconLibraryFull');
 
@@ -30,7 +30,7 @@ const RENDER_LIMIT = 300;
 export const RadixIconPicker: React.FC<RadixIconPickerProps> = ({
   value,
   onChange,
-  color = '#3B82F6',
+  color,
   disabled = false,
   label = 'Icon',
   placeholder = 'Select an icon',
@@ -135,18 +135,10 @@ export const RadixIconPicker: React.FC<RadixIconPickerProps> = ({
                 height="32px"
                 align="center"
                 justify="center"
-                className="rounded-[var(--radius-4)]"
-                style={{
-                  // lint:guard colour: the colour the icon is shown in (the item's own).
-                  backgroundColor: color,
-                }}
+                // The item's own colour, with black or white on it; without one, a gray tint.
+                {...chosenColourProps(color, 'gray', 'rounded-[var(--radius-4)]')}
               >
-                {renderIcon(value || 'User', {
-                  width: '16px',
-                  height: '16px',
-                  // lint:guard colour: black or white, whichever reads on the item's own colour.
-                  color: readableOn(color),
-                })}
+                {renderIcon(value || 'User', { width: '16px', height: '16px' })}
               </Flex>
               <Text>{value || placeholder}</Text>
             </Flex>

@@ -8,19 +8,14 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { makeTestQueryClient } from '../../test/renderWithProviders';
 import { apiError, mockApi } from '../../test/apiServer';
 import CloseOutPage from '../CloseOutPage';
+import PeriodStepper from '../../components/shell/PeriodStepper';
 
 /**
  * Which period Close-Out shows: the URL's `period` (uuid or YYYY-MM), else the one
- * chosen here last time, else today's month. The page writes the shown period's
- * YYYY-MM back into the URL; a choice goes into both.
+ * chosen last in this tab, else today's month. The page writes the shown period's
+ * YYYY-MM back into the URL; a choice goes into both. The page has no picker of its own: the
+ * period is chosen with the header's stepper, drawn here beside the page as the shell draws it.
  */
-
-// jsdom lacks the pointer-capture and scroll APIs Radix Select calls.
-Object.assign(window.HTMLElement.prototype, {
-  hasPointerCapture: () => false,
-  releasePointerCapture: () => {},
-  scrollIntoView: () => {},
-});
 
 const periods = vi.hoisted(() =>
   [1, 2, 3].map((month) => ({
@@ -60,6 +55,7 @@ const renderAt = (route: string) =>
     <QueryClientProvider client={makeTestQueryClient()}>
       <Theme>
         <MemoryRouter initialEntries={[route]}>
+          <PeriodStepper />
           <CloseOutPage />
           <LocationProbe />
         </MemoryRouter>
@@ -67,7 +63,8 @@ const renderAt = (route: string) =>
     </QueryClientProvider>,
   );
 
-const shownPeriod = () => screen.getByRole('combobox', { name: 'Budget period' });
+/** The period the page says it shows: its eyebrow, "Planning · March 2026". */
+const shownPeriod = () => screen.getByText(/^Planning · /);
 
 // The hooks above are stubbed; the envelope section and the time zone still fetch, so the API
 // answers them (no envelope account; the default zone) instead of a raw `fetch` failing to
@@ -95,7 +92,7 @@ describe('CloseOutPage period selection', () => {
   });
 
   it('shows the period chosen last in this tab when the URL names none', async () => {
-    sessionStorage.setItem('closeout-selected-period', '2026-01');
+    sessionStorage.setItem('selected-budget-period', '2026-01');
     renderAt('/closeout');
     await waitFor(() => expect(shownPeriod()).toHaveTextContent('January 2026'));
     await waitFor(() => expect(location).toBe('?period=2026-01'));
@@ -104,11 +101,11 @@ describe('CloseOutPage period selection', () => {
   it('a chosen period goes into the URL and is kept for the tab, not across sessions', async () => {
     renderAt('/closeout?period=2026-01');
     await waitFor(() => expect(shownPeriod()).toHaveTextContent('January 2026'));
-    await userEvent.click(shownPeriod());
-    await userEvent.click(await screen.findByRole('option', { name: 'February 2026' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Next period' }));
     await waitFor(() => expect(shownPeriod()).toHaveTextContent('February 2026'));
+    expect(screen.getByRole('button', { name: 'Budget period: February 2026' })).toBeInTheDocument();
     expect(location).toBe('?period=2026-02');
-    expect(sessionStorage.getItem('closeout-selected-period')).toBe('2026-02');
-    expect(localStorage.getItem('closeout-selected-period')).toBeNull();
+    expect(sessionStorage.getItem('selected-budget-period')).toBe('2026-02');
+    expect(localStorage.getItem('selected-budget-period')).toBeNull();
   });
 });

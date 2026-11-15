@@ -1,11 +1,9 @@
 import React, { useState } from 'react';
 import { toast } from 'react-hot-toast';
 import { NOTIFICATION_SETTING_KEYS, notificationStatus, type NotificationSettingsMap } from '@nuggets/shared';
-import {
-  Mail, Bell, Send, Eye, Zap, CheckCircle, XCircle, RefreshCw, Clock, List, Trash2, Shield
-} from 'lucide-react';
-import { Card, Flex, Text, Button, TextField, Badge, Callout, Table, Tooltip, Grid, Box, ScrollArea } from '@radix-ui/themes';
+import { Badge, Button, Flex, SegmentedControl, Table, Text, TextField, Tooltip } from '@radix-ui/themes';
 import { logger } from '../utils/logger';
+import { formatInstantDate } from '../utils/dateUtils';
 import { useAuth } from '../contexts/AuthContext';
 import {
   useNotificationStatusQuery,
@@ -17,12 +15,39 @@ import {
   useSendTestNotificationMutation,
 } from '../hooks/queries';
 import SettingsPageHeader from '../components/SettingsPageHeader';
-import NuggetSpinner from '../components/NuggetSpinner';
+import SettingsSection from '../components/SettingsSection';
+import FormSection, { FormField, fieldHintId } from '../components/FormSection';
+import { fieldErrorProps } from '../components/forms/FieldError';
+import StatBand, { Stat } from '../components/StatBand';
+import StatusDot, { type StatusTone } from '../components/StatusDot';
+import TableCard, { TableRow } from '../components/TableCard';
+import SharedPagination from '../components/SharedPagination';
+import EmptyState from '../components/EmptyState';
+import Notice from '../components/Notice';
+import PageLoader from '../components/PageLoader';
 import ConfirmationDialog from '../components/ConfirmationDialog';
+import { REFUSAL } from '../components/settingsAccess';
+import { SMALL_TEXT } from '../components/templateStyles';
 import { useConfirmation } from '../hooks/useConfirmation';
 import { useSeededState } from '../hooks/useSeededState';
-import PageContainer from '../components/PageContainer';
+import PageContainer, { PageStack } from '../components/PageContainer';
 import { EMPTY_LIST } from '../utils/emptyList';
+import { apiErrorMessage } from '../utils/errors';
+
+/** The two sample emails a test can send. */
+type TestTemplate = 'transaction-review' | 'budget-overspending';
+
+/** An email's status as a colour: gone, failed, on its way, or waiting. */
+const STATUS_TONE: Record<string, StatusTone> = { sent: 'green', failed: 'red', processing: 'blue', pending: 'amber' };
+
+/** What a scheduler action did, for its toast ("stop" + "ed" is not a word). */
+const SCHEDULER_DONE = { start: 'started', stop: 'stopped', restart: 'restarted' } as const;
+
+const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+/** A stored status as a word ("Sent"); none is "Unknown". */
+const statusWord = (status: string | null): string => (status ? capitalize(status) : 'Unknown');
+/** A notification's kind as words: "budget_item" is "Budget item". */
+const typeWord = (type: string): string => capitalize(type.replace(/[_-]/g, ' '));
 
 /** The settings being edited: the server's, and any changed here that it didn't list (only a value). */
 type NotificationSettings = Record<string, Partial<NotificationSettingsMap[string]> & { value: string | null }>;
@@ -38,7 +63,7 @@ const NotificationSettingsPage: React.FC = () => {
   // SMTP password is write-only: never fetched, only sent when the user types a new one.
   const [smtpPassword, setSmtpPassword] = useState('');
   const [testRecipient, setTestRecipient] = useState('');
-  const [testTemplateType, setTestTemplateType] = useState<'transaction-review' | 'budget-overspending'>('transaction-review');
+  const [testTemplateType, setTestTemplateType] = useState<TestTemplate>('transaction-review');
   const [historyPage, setHistoryPage] = useState(1);
 
   const statusQuery = useNotificationStatusQuery({ enabled: isDeploymentAdmin });
@@ -111,14 +136,14 @@ const NotificationSettingsPage: React.FC = () => {
       toast.success('Settings saved successfully');
     } catch (error) {
       logger.error({ err: error }, 'Failed to save notification settings');
-      toast.error(error instanceof Error ? error.message : 'Failed to save settings');
+      toast.error(apiErrorMessage(error, 'Failed to save settings'));
     }
   };
 
   const handleSchedulerAction = async (action: 'start' | 'stop' | 'restart') => {
     try {
       await schedulerMutation.mutateAsync(action);
-      toast.success(`Notification scheduler ${action}ed successfully`);
+      toast.success(`Notification scheduler ${SCHEDULER_DONE[action]} successfully`);
     } catch (error) {
       logger.error({ err: error, action }, 'Failed to perform scheduler action');
       toast.error(`Failed to ${action} scheduler`);
@@ -162,18 +187,21 @@ const NotificationSettingsPage: React.FC = () => {
     });
   };
 
+  const header = (
+    <SettingsPageHeader
+      eyebrow="Settings · Deployment"
+      title="Email delivery"
+      subtitle="How Nuggets sends email: SMTP server, queue and tests."
+    />
+  );
+
   if (!isDeploymentAdmin) {
     return (
       <PageContainer width="form">
-        <Card>
-          <Flex direction="column" align="center" gap="4" py="9">
-            <Shield size={64} className="text-[var(--red-11)]" />
-            <Flex direction="column" align="center" gap="2">
-              <Text size="6" weight="bold">Access Denied</Text>
-              <Text size="2" color="gray">You need deployment admin privileges to manage email notifications.</Text>
-            </Flex>
-          </Flex>
-        </Card>
+        {header}
+        <Notice tone="neutral" title={REFUSAL.deploymentAdmin.heading}>
+          {REFUSAL.deploymentAdmin.text('Email delivery')}
+        </Notice>
       </PageContainer>
     );
   }
@@ -181,432 +209,270 @@ const NotificationSettingsPage: React.FC = () => {
   if (statusLoading || settingsLoading) {
     return (
       <PageContainer width="form">
-        <Flex direction="column" align="center" justify="center" minHeight="400px" gap="4">
-          <NuggetSpinner size={32} />
-          <Text color="gray">Loading notification settings...</Text>
-        </Flex>
+        {header}
+        <PageLoader label="Loading email delivery..." />
       </PageContainer>
     );
   }
 
+  // The host as saved (not an unsaved edit): what the status band says email goes through.
+  const savedHost = settingsQuery.data?.settings.notification_smtp_host?.value || null;
+  const passwordConfigured = settingsQuery.data?.passwordConfigured ?? false;
+  const historyTotal = historyQuery.data?.pagination.totalCount ?? history.length;
+  const historyPageSize = historyQuery.data?.pagination.limit ?? 20;
+
+  /** One SMTP text setting: its label, the field, and the server's line about it. */
+  const settingField = (key: string, id: string, label: string, placeholder: string, extra: { type?: 'email' | 'number'; span?: 'full' } = {}) => {
+    const description = settings?.[key]?.description;
+    return (
+      <FormField label={label} htmlFor={id} hint={description} {...(extra.span ? { span: extra.span } : {})}>
+        <TextField.Root
+          id={id}
+          size="3"
+          {...(extra.type ? { type: extra.type } : {})}
+          value={settings?.[key]?.value || ''}
+          onChange={(e) => handleUpdateSettingValue(key, e.target.value)}
+          placeholder={placeholder}
+          {...fieldErrorProps(id, undefined, description ? fieldHintId(id) : undefined)}
+        />
+      </FormField>
+    );
+  };
+
   return (
     <PageContainer width="form">
-      {/* Header */}
-      <SettingsPageHeader
-        title="Email Notifications"
-        subtitle="Configure email notifications and SMTP settings"
-        icon={<Mail size={20} className="text-[var(--accent-11)]" />}
-        iconBackground="bg-[var(--blue-3)]"
-        backPath="/settings"
-      />
+      {header}
+      <PageStack>
+        {status && (
+          <StatBand label="Email delivery status">
+            {!status.configured ? (
+              <Stat label="Status" value="Not set up" tone="amber" note="Needs a host, username and password" />
+            ) : status.scheduler.running ? (
+              <Stat label="Status" value="Sending" tone="green" note={savedHost ?? 'SMTP'} />
+            ) : (
+              <Stat label="Status" value="Stopped" tone="red" note="The scheduler isn’t running" />
+            )}
+            <Stat
+              label="Queued"
+              value={status.queue.pending.toLocaleString()}
+              note={
+                status.queue.processing > 0
+                  ? `${status.queue.processing.toLocaleString()} sending now`
+                  : status.queue.pending === 0
+                    ? 'Nothing waiting'
+                    : 'Waiting to send'
+              }
+            />
+            <Stat
+              label="Failed (7 days)"
+              value={status.queue.failed.toLocaleString()}
+              {...(status.queue.failed > 0 ? { tone: 'red' as const } : {})}
+              note={`${status.queue.sent.toLocaleString()} sent in the same week`}
+            />
+          </StatBand>
+        )}
 
-      {/* Scheduler Status */}
-      <Card mb="5">
-        <Flex direction="column" gap="6">
-          <Flex align="center" gap="2">
-            <Zap size={20} className="text-[var(--accent-11)]" />
-            <Text size="5" weight="bold">Notification System Status</Text>
-          </Flex>
-
-          {status && (
-            <Flex direction="column" gap="4">
-              {/* System Status */}
-              <Flex align="center" justify="between">
-                <Text weight="medium">System Status:</Text>
-                <Badge highContrast color={status.scheduler.running ? 'green' : 'gray'}>
-                  {status.scheduler.running ? 'Running' : 'Stopped'}
-                </Badge>
-              </Flex>
-
-              <Flex align="center" justify="between">
-                <Text weight="medium">Configuration:</Text>
-                <Badge highContrast color={status.configured ? 'blue' : 'orange'}>
-                  {status.configured ? 'Configured' : 'Not Configured'}
-                </Badge>
-              </Flex>
-
-              {/* Queue Statistics */}
-              <Box pt="4" className="border-t border-[var(--gray-6)]">
-                <Text size="3" weight="bold" mb="3" as="div">Queue Statistics</Text>
-                <Grid columns={{ initial: '2', md: '4' }} gap="4">
-                  <Box className="rounded-[var(--radius-4)] bg-[var(--gray-2)]" p="3" style={{ textAlign: 'center' }}>
-                    <Text size="6" weight="bold" as="div" color="yellow" highContrast>{status.queue.pending}</Text>
-                    <Text size="2" color="gray">Pending</Text>
-                  </Box>
-                  <Box className="rounded-[var(--radius-4)] bg-[var(--gray-2)]" p="3" style={{ textAlign: 'center' }}>
-                    <Text size="6" weight="bold" as="div" className="text-[var(--accent-11)]">{status.queue.processing}</Text>
-                    <Text size="2" color="gray">Processing</Text>
-                  </Box>
-                  <Box className="rounded-[var(--radius-4)] bg-[var(--gray-2)]" p="3" style={{ textAlign: 'center' }}>
-                    <Text size="6" weight="bold" as="div" color="green" highContrast>{status.queue.sent}</Text>
-                    <Text size="2" color="gray">Sent</Text>
-                  </Box>
-                  <Box className="rounded-[var(--radius-4)] bg-[var(--gray-2)]" p="3" style={{ textAlign: 'center' }}>
-                    <Text size="6" weight="bold" as="div" color="red">{status.queue.failed}</Text>
-                    <Text size="2" color="gray">Failed</Text>
-                  </Box>
-                </Grid>
-              </Box>
-
-              {/* Scheduler Controls */}
-              <Flex gap="2" pt="4" className="border-t border-[var(--gray-6)]">
-                <Button
-                  onClick={() => handleSchedulerAction('start')}
-                  disabled={status.scheduler.running || schedulerActionLoading}
-                  variant="soft"
-                  color="green"
-                >
-                  <CheckCircle size={16} />
-                  Start
-                </Button>
-                <Button
-                  onClick={() => handleSchedulerAction('stop')}
-                  disabled={!status.scheduler.running || schedulerActionLoading}
-                  variant="soft"
-                  color="red"
-                >
-                  <XCircle size={16} />
-                  Stop
-                </Button>
-                <Button
-                  onClick={() => handleSchedulerAction('restart')}
-                  disabled={schedulerActionLoading}
-                  variant="soft"
-                  color="blue"
-                >
-                  <RefreshCw size={16} />
-                  Restart
-                </Button>
-              </Flex>
-            </Flex>
-          )}
-        </Flex>
-      </Card>
-
-      {/* SMTP Configuration */}
-      <Card mb="5">
-        <Flex direction="column" gap="6">
-          <Flex align="center" gap="2">
-            <Mail size={20} className="text-[var(--accent-11)]" />
-            <Text size="5" weight="bold">SMTP Configuration</Text>
-          </Flex>
-
-          {settings && (
-            <Flex direction="column" gap="4">
-              <Callout.Root color="blue" size="1">
-                <Callout.Icon>
-                  <Bell size={16} />
-                </Callout.Icon>
-                <Callout.Text>
-                  Configure your SMTP server settings to enable email notifications. The SMTP password is encrypted at rest before it is stored, and is never shown again after you save it.
-                </Callout.Text>
-              </Callout.Root>
-
-              <Flex direction="column" gap="4">
-                <Box>
-                  <Text as="label" htmlFor="notification-smtp-host" size="2" weight="bold" mb="2" className="block">SMTP Host</Text>
-                  <TextField.Root
-                    id="notification-smtp-host"
-                    value={settings.notification_smtp_host?.value || ''}
-                    onChange={(e) => handleUpdateSettingValue('notification_smtp_host', e.target.value)}
-                    placeholder="smtp.example.com"
-                  />
-                  <Text size="1" color="gray" mt="1" as="div">
-                    {settings.notification_smtp_host?.description}
-                  </Text>
-                </Box>
-
-                <Box>
-                  <Text as="label" htmlFor="notification-smtp-port" size="2" weight="bold" mb="2" className="block">SMTP Port</Text>
-                  <TextField.Root
-                    id="notification-smtp-port"
-                    type="number"
-                    value={settings.notification_smtp_port?.value || ''}
-                    onChange={(e) => handleUpdateSettingValue('notification_smtp_port', e.target.value)}
-                    placeholder="587"
-                  />
-                  <Text size="1" color="gray" mt="1" as="div">
-                    {settings.notification_smtp_port?.description}
-                  </Text>
-                </Box>
-
-                <Box>
-                  <Text as="label" htmlFor="notification-smtp-username" size="2" weight="bold" mb="2" className="block">SMTP Username</Text>
-                  <TextField.Root
-                    id="notification-smtp-username"
-                    value={settings.notification_smtp_username?.value || ''}
-                    onChange={(e) => handleUpdateSettingValue('notification_smtp_username', e.target.value)}
-                    placeholder="you@example.com"
-                  />
-                  <Text size="1" color="gray" mt="1" as="div">
-                    {settings.notification_smtp_username?.description}
-                  </Text>
-                </Box>
-
-                <Box>
-                  <Text as="label" htmlFor="notification-smtp-password" size="2" weight="bold" mb="2" className="block">SMTP Password</Text>
-                  <TextField.Root
-                    id="notification-smtp-password"
-                    type="password"
-                    value={smtpPassword}
-                    onChange={(e) => setSmtpPassword(e.target.value)}
-                    placeholder={settingsQuery.data?.passwordConfigured ? '•••••••• (leave blank to keep current)' : 'Enter SMTP password'}
-                    autoComplete="new-password"
-                  />
-                  <Text size="1" color="gray" mt="1" as="div">
-                    Encrypted before storage. Leave blank to keep the existing password.
-                    {settingsQuery.data?.passwordConfigured ? ' A password is currently set.' : ' No password is set yet.'}
-                  </Text>
-                </Box>
-
-                <Box>
-                  <Text as="label" htmlFor="notification-from-email-address" size="2" weight="bold" mb="2" className="block">From Email Address</Text>
-                  <TextField.Root
-                    id="notification-from-email-address"
-                    type="email"
-                    value={settings.notification_email_from_address?.value || ''}
-                    onChange={(e) => handleUpdateSettingValue('notification_email_from_address', e.target.value)}
-                    placeholder="notifications@yourdomain.com"
-                  />
-                  <Text size="1" color="gray" mt="1" as="div">
-                    {settings.notification_email_from_address?.description}
-                  </Text>
-                </Box>
-
-                <Box>
-                  <Text as="label" htmlFor="notification-from-name" size="2" weight="bold" mb="2" className="block">From Name</Text>
-                  <TextField.Root
-                    id="notification-from-name"
-                    value={settings.notification_email_from_name?.value || ''}
-                    onChange={(e) => handleUpdateSettingValue('notification_email_from_name', e.target.value)}
-                    placeholder="Nuggets Financial Tracker"
-                  />
-                  <Text size="1" color="gray" mt="1" as="div">
-                    {settings.notification_email_from_name?.description}
-                  </Text>
-                </Box>
-
-                <Box>
-                  <Text as="label" htmlFor="notification-logo-url-optional" size="2" weight="bold" mb="2" className="block">Logo URL (Optional)</Text>
-                  <TextField.Root
-                    id="notification-logo-url-optional"
-                    value={settings.notification_logo_url?.value || ''}
-                    onChange={(e) => handleUpdateSettingValue('notification_logo_url', e.target.value)}
-                    placeholder="https://..."
-                  />
-                  <Text size="1" color="gray" mt="1" as="div">
-                    {settings.notification_logo_url?.description}
-                  </Text>
-                </Box>
-              </Flex>
-
-              <Button
-                onClick={handleSaveSettings}
-                disabled={saving}
-                loading={saving}
-                style={{ alignSelf: 'flex-start' }}
-              >
-                Save Settings
+        {settings && (
+          <SettingsSection
+            title="SMTP server"
+            description="The server Nuggets sends email through. The password is encrypted before it is stored, and is never shown again after you save it."
+            actions={
+              <Button size="3" onClick={() => void handleSaveSettings()} disabled={saving} loading={saving}>
+                Save
               </Button>
-            </Flex>
-          )}
-        </Flex>
-      </Card>
+            }
+          >
+            <FormSection>
+              {settingField('notification_smtp_host', 'notification-smtp-host', 'Host', 'smtp.example.com')}
+              {settingField('notification_smtp_port', 'notification-smtp-port', 'Port', '587', { type: 'number' })}
+              {settingField('notification_smtp_username', 'notification-smtp-username', 'Username', 'you@example.com')}
+              <FormField
+                label="Password"
+                htmlFor="notification-smtp-password"
+                hint={passwordConfigured ? 'A password is set. Leave blank to keep it.' : 'No password is set yet.'}
+              >
+                {/* Write-only: the stored password is never fetched, so the field starts empty. */}
+                <TextField.Root
+                  id="notification-smtp-password"
+                  size="3"
+                  type="password"
+                  value={smtpPassword}
+                  onChange={(e) => setSmtpPassword(e.target.value)}
+                  placeholder={passwordConfigured ? '••••••••' : 'Enter the SMTP password'}
+                  autoComplete="new-password"
+                  {...fieldErrorProps('notification-smtp-password', undefined, fieldHintId('notification-smtp-password'))}
+                />
+              </FormField>
+              {settingField('notification_email_from_address', 'notification-from-email-address', 'From address', 'notifications@yourdomain.com', { type: 'email' })}
+              {settingField('notification_email_from_name', 'notification-from-name', 'From name', 'Nuggets')}
+              {settingField('notification_logo_url', 'notification-logo-url-optional', 'Logo URL (optional)', 'https://...', { span: 'full' })}
+            </FormSection>
+          </SettingsSection>
+        )}
 
-      {/* Test Email */}
-      <Card mb="5">
-        <Flex direction="column" gap="6">
-          <Flex align="center" gap="2">
-            <Send size={20} className="text-[var(--accent-11)]" />
-            <Text size="5" weight="bold">Send Test Email</Text>
-          </Flex>
-
-          <Flex direction="column" gap="4">
-            <Box>
-              <Text as="label" htmlFor="notification-recipient-email" size="2" weight="bold" mb="2" className="block">Recipient Email</Text>
+        <SettingsSection
+          title="Send a test"
+          actions={
+            <>
+              <Button size="3" variant="soft" color="gray" onClick={() => handlePreviewTemplate(testTemplateType)}>
+                Preview
+              </Button>
+              <Button size="3" onClick={() => void handleSendTest()} disabled={sendingTest || !testRecipient} loading={sendingTest}>
+                Send test
+              </Button>
+            </>
+          }
+        >
+          <FormSection>
+            <FormField label="Recipient" htmlFor="notification-recipient-email">
               <TextField.Root
                 id="notification-recipient-email"
+                size="3"
                 type="email"
                 value={testRecipient}
                 onChange={(e) => setTestRecipient(e.target.value)}
                 placeholder="test@example.com"
               />
-            </Box>
-
-            <Box>
-              <Text size="2" weight="bold" mb="2" as="div">Template Type</Text>
-              <Flex gap="2">
-                <Button
-                  variant={testTemplateType === 'transaction-review' ? 'solid' : 'soft'}
-                  onClick={() => setTestTemplateType('transaction-review')}
-                  size="2"
+            </FormField>
+            <FormField label="Template" htmlFor="notification-template" labelId="notification-template-label" span="full">
+              <Flex>
+                <SegmentedControl.Root
+                  id="notification-template"
+                  size="3"
+                  aria-labelledby="notification-template-label"
+                  value={testTemplateType}
+                  onValueChange={(value) => setTestTemplateType(value as TestTemplate)}
                 >
-                  Transaction Review
-                </Button>
-                <Button
-                  variant={testTemplateType === 'budget-overspending' ? 'solid' : 'soft'}
-                  onClick={() => setTestTemplateType('budget-overspending')}
-                  size="2"
-                >
-                  Budget Alert
-                </Button>
+                  <SegmentedControl.Item value="transaction-review">Transaction review</SegmentedControl.Item>
+                  <SegmentedControl.Item value="budget-overspending">Budget alert</SegmentedControl.Item>
+                </SegmentedControl.Root>
               </Flex>
-            </Box>
+            </FormField>
+          </FormSection>
+        </SettingsSection>
 
-            <Flex gap="2">
-              <Button
-                onClick={handleSendTest}
-                disabled={sendingTest || !testRecipient}
-                loading={sendingTest}
-              >
-                <Send size={16} />
-                Send Test Email
-              </Button>
-              <Button
-                variant="soft"
-                onClick={() => handlePreviewTemplate(testTemplateType)}
-              >
-                <Eye size={16} />
-                Preview in Browser
-              </Button>
-            </Flex>
-          </Flex>
-        </Flex>
-      </Card>
+        {status && (
+          <SettingsSection
+            title="Scheduler"
+            description="Checks each ledger’s notification rules and sends what is queued."
+            headerAction={
+              <StatusDot tone={status.scheduler.running ? 'green' : 'gray'}>{status.scheduler.running ? 'Running' : 'Stopped'}</StatusDot>
+            }
+            actions={
+              <>
+                <Button
+                  size="3"
+                  variant="soft"
+                  color="gray"
+                  onClick={() => void handleSchedulerAction('start')}
+                  disabled={status.scheduler.running || schedulerActionLoading}
+                >
+                  Start
+                </Button>
+                <Button
+                  size="3"
+                  variant="soft"
+                  color="gray"
+                  onClick={() => void handleSchedulerAction('stop')}
+                  disabled={!status.scheduler.running || schedulerActionLoading}
+                >
+                  Stop
+                </Button>
+                <Button size="3" variant="soft" color="gray" onClick={() => void handleSchedulerAction('restart')} disabled={schedulerActionLoading}>
+                  Restart
+                </Button>
+              </>
+            }
+          />
+        )}
 
-      {/* Notification History: the active ledger's */}
-      {hasLedger && (
-      <Card>
-        <Flex direction="column" gap="6">
-          <Flex align="center" justify="between">
-            <Flex align="center" gap="2">
-              <List size={20} className="text-[var(--accent-11)]" />
-              <Text size="5" weight="bold">Recent Notifications</Text>
-            </Flex>
-            <Flex gap="2">
-              <Button
-                variant="soft"
-                size="1"
-                onClick={() => historyQuery.refetch()}
-                disabled={historyLoading}
-              >
-                <RefreshCw size={12} />
-                Refresh
-              </Button>
-              <Button
-                variant="soft"
-                color="red"
-                size="1"
-                onClick={deleteHistory}
-                disabled={deletingHistory || historyLoading}
-                loading={deletingHistory}
-              >
-                <Trash2 size={12} />
-                Clear All
-              </Button>
-            </Flex>
-          </Flex>
-
-          {historyLoading ? (
-            <Flex direction="column" align="center" py="6" gap="2">
-              <NuggetSpinner size={24} />
-              <Text color="gray">Loading history...</Text>
-            </Flex>
-          ) : history.length === 0 ? (
-            <Flex direction="column" align="center" py="6" gap="2">
-              <Clock size={32} className="text-[var(--gray-11)]" />
-              <Text color="gray">No notifications sent yet</Text>
-            </Flex>
-          ) : (
-            <>
-              <ScrollArea scrollbars="horizontal">
-                <Table.Root variant="surface">
-                  <Table.Header>
-                    <Table.Row>
-                      <Table.ColumnHeaderCell>User</Table.ColumnHeaderCell>
-                      <Table.ColumnHeaderCell>Type</Table.ColumnHeaderCell>
-                      <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
-                      <Table.ColumnHeaderCell>Date</Table.ColumnHeaderCell>
-                      <Table.ColumnHeaderCell>Retries</Table.ColumnHeaderCell>
-                    </Table.Row>
-                  </Table.Header>
-                  <Table.Body>
-                    {history.map((item) => (
-                      <Table.Row key={item.id}>
-                        <Table.Cell>
-                          <Flex direction="column">
-                            <Text size="2" weight="medium" as="div">{item.user_name || item.user_email}</Text>
-                            <Text size="1" color="gray">{item.user_email}</Text>
-                          </Flex>
-                        </Table.Cell>
-                        <Table.Cell>
-                          <Badge variant="soft" color="blue">
-                            {item.notification_type.replace('-', ' ')}
-                          </Badge>
-                        </Table.Cell>
-                        <Table.Cell>
-                          <Badge highContrast
-                            color={
-                              item.status === notificationStatus.enum.sent ? 'green' :
-                              item.status === notificationStatus.enum.failed ? 'red' :
-                              item.status === notificationStatus.enum.processing ? 'blue' :
-                              'gray'
-                            }
-                          >
-                            {item.status}
-                          </Badge>
-                          {/* Why it hasn't gone: waiting for email to be set up, or why it failed. */}
-                          {item.error_message && (item.status === notificationStatus.enum.pending || item.status === notificationStatus.enum.failed) && (
-                            <Box maxWidth="280px" mt="1">
-                              <Text as="p" size="1" color="gray">{item.error_message}</Text>
-                            </Box>
-                          )}
-                        </Table.Cell>
-                        <Table.Cell>
-                          <Tooltip content={new Date(item.created_at).toLocaleString()}>
-                            <Text size="2" color="gray">
-                              {new Date(item.created_at).toLocaleDateString()}
-                            </Text>
-                          </Tooltip>
-                        </Table.Cell>
-                        <Table.Cell>
-                          <Text size="2">{item.retry_count}</Text>
-                        </Table.Cell>
-                      </Table.Row>
-                    ))}
-                  </Table.Body>
-                </Table.Root>
-              </ScrollArea>
-
-              {/* Pagination */}
-              {historyTotalPages > 1 && (
-                <Flex align="center" justify="center" gap="2">
-                  <Button
-                    variant="soft"
-                    size="1"
-                    onClick={() => setHistoryPage(p => p - 1)}
-                    disabled={historyPage === 1 || historyLoading}
-                  >
-                    Previous
-                  </Button>
-                  <Text size="2" color="gray">
-                    Page {historyPage} of {historyTotalPages}
-                  </Text>
-                  <Button
-                    variant="soft"
-                    size="1"
-                    onClick={() => setHistoryPage(p => p + 1)}
-                    disabled={historyPage === historyTotalPages || historyLoading}
-                  >
-                    Next
-                  </Button>
-                </Flex>
-              )}
-            </>
-          )}
-        </Flex>
-      </Card>
-      )}
+        {/* The history is the active ledger's */}
+        {hasLedger && (
+          <TableCard
+            title="Recent emails"
+            note="This ledger’s"
+            actions={
+              <>
+                <Button size="2" variant="soft" color="gray" onClick={() => void historyQuery.refetch()} disabled={historyLoading}>
+                  Refresh
+                </Button>
+                <Button
+                  size="2"
+                  variant="soft"
+                  color="red"
+                  onClick={() => void deleteHistory()}
+                  disabled={deletingHistory || historyLoading || history.length === 0}
+                  loading={deletingHistory}
+                >
+                  Clear all
+                </Button>
+              </>
+            }
+            empty={
+              historyLoading ? (
+                <PageLoader label="Loading history..." size={24} minHeight="8rem" />
+              ) : history.length === 0 ? (
+                <EmptyState bare compact title="No emails yet" description="Notifications queued or sent to this ledger’s members are listed here." />
+              ) : undefined
+            }
+            footer={
+              historyTotalPages > 1 ? (
+                <SharedPagination
+                  variant="footer"
+                  currentPage={historyPage}
+                  totalPages={historyTotalPages}
+                  totalItems={historyTotal}
+                  itemsPerPage={historyPageSize}
+                  onPageChange={setHistoryPage}
+                  itemLabel="emails"
+                />
+              ) : undefined
+            }
+          >
+            <Table.Header>
+              <Table.Row>
+                <Table.ColumnHeaderCell>User</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell>Type</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell>When</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell justify="end">Retries</Table.ColumnHeaderCell>
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
+              {history.map((item) => (
+                <TableRow key={item.id}>
+                  <Table.RowHeaderCell>
+                    <Flex direction="column">
+                      <Text size="2" weight="medium">{item.user_name || item.user_email}</Text>
+                      <Text color="gray" className={SMALL_TEXT}>{item.user_email}</Text>
+                    </Flex>
+                  </Table.RowHeaderCell>
+                  <Table.Cell>
+                    <Badge color="gray">{typeWord(item.notification_type)}</Badge>
+                  </Table.Cell>
+                  <Table.Cell>
+                    <Flex direction="column" gap="1" maxWidth="280px">
+                      <StatusDot tone={STATUS_TONE[item.status ?? ''] ?? 'gray'}>{statusWord(item.status)}</StatusDot>
+                      {/* Why it hasn't gone: waiting for email to be set up, or why it failed. */}
+                      {item.error_message && (item.status === notificationStatus.enum.pending || item.status === notificationStatus.enum.failed) && (
+                        <Text as="p" size="1" color="gray">{item.error_message}</Text>
+                      )}
+                    </Flex>
+                  </Table.Cell>
+                  <Table.Cell>
+                    <Tooltip content={new Date(item.created_at).toLocaleString()}>
+                      <Text size="2" color="gray">
+                        {formatInstantDate(item.created_at, undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                      </Text>
+                    </Tooltip>
+                  </Table.Cell>
+                  <Table.Cell justify="end">{item.retry_count ?? 0}</Table.Cell>
+                </TableRow>
+              ))}
+            </Table.Body>
+          </TableCard>
+        )}
+      </PageStack>
 
       <ConfirmationDialog {...dialogProps} />
     </PageContainer>

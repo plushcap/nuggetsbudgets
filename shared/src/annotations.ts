@@ -100,7 +100,8 @@ export type AnnotationUpdateInput = z.infer<typeof annotationUpdateSchema>;
 /**
  * Manually resolve open thread(s) from the Activity page.
  *
- * Either one thread (`uuid`) or a bulk scope:
+ * One thread (`uuid`), the threads named (`uuids`: those of them still open, so one settled
+ * meanwhile is left as it is), or a bulk scope:
  *   - 'all'      — every open thread
  *   - 'reviewed' — open threads whose subject transaction is already reviewed
  *
@@ -108,13 +109,21 @@ export type AnnotationUpdateInput = z.infer<typeof annotationUpdateSchema>;
  * `answered`, the same path a human answering by hand takes), so the resolution
  * is recorded in the timeline rather than silently flipping a status.
  */
+/** The most threads one manual resolve names: a page of the threads list (its `limit`'s cap). */
+export const MANUAL_RESOLVE_MAX = 200;
+
 export const annotationManualResolveSchema = z
   .object({
     uuid: z.uuid({ error: 'uuid must be the uuid of a thread' }).optional(),
+    uuids: z
+      .array(z.uuid({ error: 'uuids must be the uuids of threads' }), { error: 'uuids must be a list of thread uuids' })
+      .min(1, { error: 'uuids must name at least one thread' })
+      .max(MANUAL_RESOLVE_MAX, { error: `uuids must name at most ${MANUAL_RESOLVE_MAX} threads` })
+      .optional(),
     scope: z.enum(['all', 'reviewed']).optional(),
   })
-  .refine((v) => (v.uuid ? !v.scope : !!v.scope), {
-    message: "Provide exactly one of 'uuid' or 'scope'",
+  .refine((v) => [v.uuid, v.uuids, v.scope].filter((given) => given !== undefined).length === 1, {
+    message: "Provide exactly one of 'uuid', 'uuids' or 'scope'",
   });
 export type AnnotationManualResolveInput = z.infer<typeof annotationManualResolveSchema>;
 
@@ -230,13 +239,15 @@ export type AnnotationUpdated = z.infer<typeof annotationUpdatedResponseSchema>;
 /**
  * One thread of the Activity page (GET /api/annotations/threads): its root, newest first. A
  * transaction's thread names it (`subject_uuid`, `subject_label`), its review state and its
- * budget item; a thread on anything else has them null.
+ * budget item; a thread on anything else has them null. `meta` is the root's structured
+ * context as its author wrote it (an agent's `confidence`, its candidates), null without one.
  */
 export const annotationThreadResponseSchema = z.object({
   uuid: z.uuid(),
   subject_type: z.string(),
   kind: kindValue,
   body: z.string(),
+  meta: z.unknown(),
   status: statusValue,
   notify: z.boolean(),
   severity: severityValue,

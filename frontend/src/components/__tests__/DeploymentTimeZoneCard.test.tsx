@@ -50,7 +50,7 @@ describe('DeploymentTimeZoneCard', () => {
 
     await userEvent.click(field);
     await userEvent.click(await screen.findByRole('option', { name: 'Tokyo (UTC+9)' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Save Time Zone' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save time zone' }));
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Deployment time zone saved'));
     expect(api.calls('PUT /admin/deployment-settings').map((r) => r.body)).toEqual([{ settings: { application_timezone: 'Asia/Tokyo' } }]);
@@ -76,7 +76,7 @@ describe('DeploymentTimeZoneCard', () => {
 
     await userEvent.click(field);
     await userEvent.click(await screen.findByRole('option', { name: 'Tokyo (UTC+9)' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Save Time Zone' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save time zone' }));
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
       "Time zone saved, but 2 ledgers' goal history couldn't be moved to it. Save the time zone again to retry.",
@@ -102,13 +102,13 @@ describe('DeploymentTimeZoneCard', () => {
     renderCard();
     const field = await screen.findByRole('combobox', { name: 'Time zone' });
     await waitFor(() => expect(field).toHaveTextContent('UTC (UTC+0)'));
-    await userEvent.click(screen.getByRole('button', { name: 'Save Time Zone' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save time zone' }));
 
     expect(await screen.findByText('application_timezone must be an IANA time zone such as America/New_York')).toBeInTheDocument();
     expect(field).toHaveAttribute('aria-invalid', 'true');
     expect(field.getAttribute('aria-describedby')).toContain('deployment-timezone-error');
     expect(toast.error).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Save Time Zone' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Save time zone' })).toBeEnabled();
   });
 
   it("says so when the zone didn't load", async () => {

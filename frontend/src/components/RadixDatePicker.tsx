@@ -55,7 +55,7 @@ const RadixDatePicker: React.FC<RadixDatePickerProps> = ({
     }
   };
 
-  const shown = value ? format(DateUtils.parseBusinessDate(value), 'PPP') : placeholder;
+  const shown = value ? format(DateUtils.parseBusinessDate(value), 'MMM d, yyyy') : placeholder;
 
   // Size mapping to match Radix TextField exactly (the 10px padding of size 2 has no space token).
   const sizeHeights = { '1': '24px', '2': '32px', '3': '40px' } as const;
@@ -78,6 +78,7 @@ const RadixDatePicker: React.FC<RadixDatePickerProps> = ({
           aria-describedby={describedBy}
           className={`
             ${sizeClasses[size]}
+            ${size === '3' ? 'picker-field' : ''}
             bg-[var(--color-surface)]
             field-border border border-[var(--gray-a7)]
             rounded-[var(--radius-3)]

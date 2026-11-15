@@ -56,6 +56,17 @@ describe('Investments performance API', () => {
     expect(res.timeline.length).toBeGreaterThanOrEqual(1);
   });
 
+  // A range that starts before anything was held is the whole history: no empty time counted.
+  it('starts at the first flow when the start date is before anything was held', async () => {
+    const all = await performance(accountUuid, 'end_date=2025-06-26');
+    const early = await performance(accountUuid, 'start_date=2022-06-26&end_date=2025-06-26');
+    expect(early).toEqual(all);
+    expect(early.start_date).toBe('2024-06-26');
+    // A start date with holdings behind it is kept, with their value at the close before it.
+    const later = await performance(accountUuid, 'start_date=2025-01-01&end_date=2025-06-26');
+    expect(later.start_date).toBe('2025-01-01');
+  });
+
   // Imported lots are money in at cost.
   it('counts an imported lot as money in at its cost', async () => {
     // 100 sh imported with $15,000 basis on 2025-01-02, worth $200/sh ($20,000) on

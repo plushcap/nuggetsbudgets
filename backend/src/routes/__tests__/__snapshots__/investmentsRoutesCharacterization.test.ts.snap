@@ -174,14 +174,14 @@ exports[`Investments routes: whole answers > answers the reports their queries a
 {
   "body": {
     "account": "<uuid:19>",
-    "annualized_return": 0.3989,
+    "annualized_return": 0.6662,
     "begin_value": 0,
     "current_value": 75,
     "end_date": "2025-06-30",
     "irr": 0.6662,
     "net_invested": 63.5,
     "note": "IRR is money-weighted; TWR is Modified Dietz. Returns are before standalone fee events. Timeline shows cumulative net invested vs current value (not daily mark-to-market).",
-    "start_date": "2025-01-01",
+    "start_date": "2025-03-03",
     "timeline": [
       {
         "date": "2025-03-03",
@@ -192,7 +192,7 @@ exports[`Investments routes: whole answers > answers the reports their queries a
     "total_distributed": 0,
     "total_fees": 0,
     "total_return": 0.1811,
-    "twr": 0.2755,
+    "twr": 0.1811,
     "unpriced_securities": 0,
   },
   "status": 200,
@@ -392,18 +392,24 @@ exports[`Investments routes: whole answers > answers the reports their queries a
   "body": {
     "candidates": [
       {
+        "acquisition_date": "2025-03-03",
         "lot_uuid": "<uuid:13>",
         "market_value": 42.5,
         "security_id": "<security_id:1>",
+        "security_uuid": "<uuid:1>",
         "ticker": "AAA",
         "unrealized_loss": 21,
+        "wash_sale": null,
       },
       {
+        "acquisition_date": "2025-01-02",
         "lot_uuid": "<uuid:12>",
         "market_value": 59.5,
         "security_id": "<security_id:1>",
+        "security_uuid": "<uuid:1>",
         "ticker": "AAA",
         "unrealized_loss": 11.2,
+        "wash_sale": null,
       },
     ],
     "note": "Check wash-sale risk before harvesting (a buy of the same security within 30 days disallows the loss).",

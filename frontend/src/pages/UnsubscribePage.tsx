@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { Button, Card, Flex, Heading, Text } from '@radix-ui/themes';
+import { Button, Text } from '@radix-ui/themes';
 import { unsubscribeRequestSchema } from '@nuggets/shared';
-import NuggetsLogo from '../components/NuggetsLogo';
+import AuthCard from '../components/AuthCard';
+import AuthPage from '../components/AuthPage';
+import FormActions from '../components/FormActions';
 import { inspectUnsubscribeLink, unsubscribeByLink } from '../services/api';
-import PageContainer from '../components/PageContainer';
 
 /**
  * The page a notification email's "Stop these emails" link opens. No sign-in:
@@ -56,7 +57,7 @@ const UnsubscribePage: React.FC = () => {
   let body: string;
   if (!valid) {
     heading = 'This link doesn’t work';
-    body = 'It isn’t complete. Choose which notifications you get in My Profile.';
+    body = 'It isn’t complete. You can choose which notifications you get in your profile.';
   } else if (link.isPending) {
     heading = 'Checking the link…';
     body = '';
@@ -64,8 +65,8 @@ const UnsubscribePage: React.FC = () => {
     heading = 'This link doesn’t work';
     body = errorMessage(link.error);
   } else if (stop.isSuccess) {
-    heading = 'You won’t get these any more';
-    body = `We’ve stopped emailing you “${stop.data.label}”. Your other notifications stay as they are.`;
+    heading = 'You’re unsubscribed';
+    body = `You won’t get “${stop.data.label}” emails any more. Your other notifications stay as they are.`;
   } else {
     heading = `Stop “${link.data.label}”?`;
     body = 'You’ll stop getting these emails from Nuggets. Your other notifications, and this one on your phone, stay as they are.';
@@ -74,28 +75,42 @@ const UnsubscribePage: React.FC = () => {
   const canStop = valid && link.isSuccess && !stop.isSuccess;
 
   return (
-    <Flex align="center" justify="center" className="bg-[var(--gray-2)]" minHeight="100vh" py="9">
-      <PageContainer width="auth">
-        <Card size="4">
-          <Flex direction="column" gap="5" align="center">
-            <NuggetsLogo size={64} />
-            <Heading size="5" align="center">{heading}</Heading>
-            {body && <Text size="2" color="gray" align="center">{body}</Text>}
-            {stop.isError && <Text size="2" color="red" align="center" role="alert">{errorMessage(stop.error)}</Text>}
-            <Flex gap="3" justify="center" wrap="wrap">
-              {canStop && (
-                <Button size="3" onClick={() => stop.mutate()} loading={stop.isPending}>
-                  Stop these emails
-                </Button>
-              )}
-              <Button size="3" variant={canStop ? 'soft' : 'solid'} onClick={() => navigate('/profile')}>
-                Open My Profile
-              </Button>
-            </Flex>
-          </Flex>
-        </Card>
-      </PageContainer>
-    </Flex>
+    <AuthPage>
+      <AuthCard
+        title={heading}
+        {...(body ? { subtitle: body } : {})}
+        {...(canStop
+          ? {
+              // One sentence and one button on the card; the way to choose instead sits under it.
+              footer: (
+                <>
+                  Rather choose what you get?{' '}
+                  <Button variant="ghost" size="2" className="align-baseline" onClick={() => navigate('/profile#notifications')}>
+                    Open my notification settings
+                  </Button>
+                </>
+              ),
+            }
+          : {})}
+      >
+        {stop.isError && (
+          <Text as="p" size="2" color="red" role="alert">
+            {errorMessage(stop.error)}
+          </Text>
+        )}
+        <FormActions>
+          {canStop ? (
+            <Button size="3" onClick={() => stop.mutate()} loading={stop.isPending}>
+              Stop these emails
+            </Button>
+          ) : (
+            <Button size="3" onClick={() => navigate('/profile#notifications')}>
+              Open my notification settings
+            </Button>
+          )}
+        </FormActions>
+      </AuthCard>
+    </AuthPage>
   );
 };
 

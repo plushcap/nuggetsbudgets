@@ -56,7 +56,7 @@ describe('EditGoalPage (react-hook-form)', () => {
     const nameInput = await screen.findByDisplayValue('Vacation');
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, 'Big Vacation');
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() => expect(updateGoal).toHaveBeenCalledTimes(1));
     const arg = updateGoal.mock.calls[0][0];
     expect(arg.uuid).toBe('goal-1');
@@ -68,16 +68,33 @@ describe('EditGoalPage (react-hook-form)', () => {
   it('refuses a monthly contribution it can\'t read, beside the field, and sends nothing', async () => {
     renderPage();
     await screen.findByDisplayValue('Vacation');
-    const box = screen.getByLabelText(/estimated monthly contribution/i);
+    const box = screen.getByLabelText(/^monthly contribution/i);
     await userEvent.clear(box);
     await userEvent.type(box, '2oo');
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
     expect(await screen.findByText(UNREADABLE_AMOUNT_MESSAGE)).toBeInTheDocument();
     await waitFor(() => expect(box).toHaveFocus());
     expect(updateGoal).not.toHaveBeenCalled();
 
     await userEvent.clear(box);
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() => expect(updateGoal).toHaveBeenCalledTimes(1));
+  });
+});
+
+// What reaches the target by its date, from what the goal has saved: offered beside the
+// monthly contribution when the one entered falls short, and taken only when asked.
+describe('EditGoalPage suggested monthly contribution', () => {
+  it('offers what the goal needs each month and puts it in the box when asked', async () => {
+    renderPage();
+    await screen.findByDisplayValue('Vacation');
+    const box = screen.getByLabelText(/^monthly contribution/i);
+    expect(box).toHaveValue('200.00');
+    // $4,000 is left to save: $200 a month doesn't get there by the target date.
+    expect(screen.getByText(/a month gets there by Jan 1, 2027/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Use it' }));
+    expect(box).not.toHaveValue('200.00');
+    // With the suggestion in the box there is nothing left to suggest.
+    expect(screen.queryByRole('button', { name: 'Use it' })).not.toBeInTheDocument();
   });
 });

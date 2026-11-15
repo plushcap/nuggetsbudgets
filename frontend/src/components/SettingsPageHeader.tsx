@@ -1,16 +1,23 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ArrowLeft } from 'lucide-react';
-import { Flex, Heading, Text, Button, IconButton } from '@radix-ui/themes';
+import { Button } from '@radix-ui/themes';
+import PageHeader from './PageHeader';
+
+/** The settings menu's own page: the shell already links to it from every settings page. */
+const SETTINGS_HOME = '/settings';
 
 interface SettingsPageHeaderProps {
   /** Page title */
   title: string;
   /** Optional subtitle/description */
   subtitle?: string | undefined;
-  /** Icon component to display */
-  icon: React.ReactNode;
-  /** The icon's background: a Radix variable class (default `bg-[var(--accent-3)]`). */
+  /**
+   * The small capitals above the title: "Settings" unless the page says which part it is in
+   * ("Settings · This ledger"; `eyebrowText` joins the parts).
+   */
+  eyebrow?: React.ReactNode;
+  /** No longer drawn: the redesigned header has no icon tile. Kept so the pages that pass one still compile. */
+  icon?: React.ReactNode;
+  /** No longer used (it coloured the icon tile). */
   iconBackground?: string;
   /** Primary action button config */
   primaryAction?: {
@@ -27,72 +34,50 @@ interface SettingsPageHeaderProps {
     icon?: React.ReactNode;
     variant?: 'primary' | 'secondary';
   };
-  /** Back navigation path (defaults to /settings) */
+  /**
+   * Where the back button goes: the page this one is under (`/settings/users` from "Add user").
+   * A page of the settings menu itself needs none, and gets none: without a `backPath`, or with
+   * `/settings`, no button is drawn, since the shell's settings menu (or its "Settings / Go to"
+   * bar on a narrower screen) is already the way back.
+   */
   backPath?: string;
-  /** Hide back button */
+  /** Never draw the back button, whatever `backPath` says. */
   hideBackButton?: boolean;
+  /** Content under the title and actions row: tabs, a note. */
+  children?: React.ReactNode;
 }
 
 /**
- * Reusable header component for settings pages. One responsive layout: stacked on a
- * narrow screen (full-width actions under the title), a row from `md` up. The title is
- * the page's <h1>, which a screen reader lists and the app focuses after navigating.
+ * A settings page's header, in the same language as PageHeader, which draws it: the eyebrow
+ * ("SETTINGS"), the title (the page's h1, which a screen reader lists and the app focuses after
+ * navigating), a line under it, the way back to the page it is under (if it is under one), and
+ * up to two actions on the right, which drop under the title on a narrow screen.
  */
 const SettingsPageHeader: React.FC<SettingsPageHeaderProps> = ({
   title,
   subtitle,
-  icon,
-  iconBackground = 'bg-[var(--accent-3)]',
+  eyebrow = 'Settings',
   primaryAction,
   secondaryAction,
-  backPath = '/settings',
+  backPath,
   hideBackButton = false,
-}) => {
-  const navigate = useNavigate();
-
-  return (
-    <Flex
-      direction={{ initial: 'column', md: 'row' }}
-      align={{ initial: 'stretch', md: 'center' }}
-      justify="between"
-      gap="4"
-      mb={{ initial: '6', md: '8' }}
-    >
-      <Flex align="center" gap="3" minWidth="0">
-        {!hideBackButton && (
-          <IconButton
-            onClick={() => navigate(backPath)}
-            variant="soft"
-            color="gray"
-            aria-label="Back to settings"
-            style={{ flexShrink: 0 }}
-          >
-            <ArrowLeft size={20} />
-          </IconButton>
-        )}
-        <Flex width="40px" height="40px" align="center" justify="center" flexShrink="0" className={`${iconBackground} rounded-[var(--radius-5)]`}>
-          {icon}
-        </Flex>
-        <Flex direction="column" minWidth="0">
-          <Heading as="h1" size={{ initial: '5', md: '6' }} weight="bold" color="gray" highContrast>
-            {title}
-          </Heading>
-          {subtitle && (
-            <Text size="2" color="gray">
-              {subtitle}
-            </Text>
-          )}
-        </Flex>
-      </Flex>
-
-      {(primaryAction || secondaryAction) && (
-        <Flex direction={{ initial: 'column', md: 'row' }} align={{ initial: 'stretch', md: 'center' }} gap={{ initial: '2', md: '3' }}>
+  children,
+}) => (
+  <PageHeader
+    title={title}
+    eyebrow={eyebrow}
+    subtitle={subtitle}
+    backLabel="Go back"
+    {...(hideBackButton || backPath === undefined || backPath === SETTINGS_HOME ? {} : { backPath })}
+    actions={
+      (primaryAction || secondaryAction) && (
+        <>
           {secondaryAction && (
             <Button
+              size="3"
               onClick={secondaryAction.onClick}
               variant={secondaryAction.variant === 'primary' ? 'solid' : 'soft'}
               {...(secondaryAction.variant === 'primary' ? {} : { color: 'gray' as const })}
-              className="min-h-[44px] md:min-h-0"
             >
               {secondaryAction.icon}
               <span>{secondaryAction.label}</span>
@@ -100,19 +85,21 @@ const SettingsPageHeader: React.FC<SettingsPageHeaderProps> = ({
           )}
           {primaryAction && (
             <Button
+              size="3"
               onClick={primaryAction.onClick}
               disabled={primaryAction.disabled ?? false}
               loading={primaryAction.loading ?? false}
-              className="min-h-[44px] md:min-h-0"
             >
               {primaryAction.icon}
               <span>{primaryAction.label}</span>
             </Button>
           )}
-        </Flex>
-      )}
-    </Flex>
-  );
-};
+        </>
+      )
+    }
+  >
+    {children}
+  </PageHeader>
+);
 
 export default SettingsPageHeader;

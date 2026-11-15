@@ -1,15 +1,16 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { ReactNode } from 'react';
-import { renderHook } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderHook, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { useRemoveTagFromTransactionMutation } from '../transactions';
 import { useAdjustBalanceMutation } from '../accounts';
-import { useCreateManagedBudgetPeriodMutation, useDeleteBudgetPeriodMutation } from '../budgets';
+import { useCreateManagedBudgetPeriodMutation, useDeleteBudgetItemMutation, useDeleteBudgetPeriodMutation } from '../budgets';
+import { useDeleteMerchantMutation } from '../referenceData';
 import { invalidateTransactionData } from '../invalidation';
 import { authKeys } from '../auth';
 import { billKeys } from '../bills';
-import { goalKeys, merchantKeys, netWorthKeys, reportKeys, settingsKeys, tagKeys, transactionKeys } from '../keys';
-import { adjustAccountBalance, createManagedBudgetPeriod, deleteBudgetPeriod, removeTagFromTransaction } from '../../../services/api';
+import { budgetKeys, goalKeys, merchantKeys, netWorthKeys, reportKeys, settingsKeys, tagKeys, transactionKeys } from '../keys';
+import { adjustAccountBalance, createManagedBudgetPeriod, deleteBudgetItem, deleteBudgetPeriod, deleteMerchant, removeTagFromTransaction } from '../../../services/api';
 
 vi.mock('../../../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../services/api')>();
@@ -19,6 +20,8 @@ vi.mock('../../../services/api', async (importOriginal) => {
     adjustAccountBalance: vi.fn(),
     createManagedBudgetPeriod: vi.fn(),
     deleteBudgetPeriod: vi.fn(),
+    deleteBudgetItem: vi.fn(),
+    deleteMerchant: vi.fn(),
   };
 });
 
@@ -94,6 +97,81 @@ describe('invalidateTransactionData', () => {
       );
 
       expect(invalidated(client, transactionKeys.detail('t1')), useMutationHook.name).toBe(true);
+    }
+  });
+});
+
+// The page of a record that was just deleted or merged away is still on screen until it has
+// navigated on: refetching the record's own queries got 404s, and a "not found" state on the way out.
+describe('a removed record', () => {
+  const GONE = '01900000-0000-7000-8000-00000000000a';
+  const KEPT = '01900000-0000-7000-8000-00000000000b';
+
+  /** Queries on screen (mounted, so an invalidation refetches them), each counting its fetches. */
+  function onScreen(keys: Record<string, readonly unknown[]>) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+    const fetches = Object.fromEntries(Object.keys(keys).map((name) => [name, vi.fn().mockResolvedValue({ name })]));
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const useAll = () => {
+      // The same queries in the same order every render.
+      // eslint-disable-next-line react-hooks/rules-of-hooks
+      for (const [name, queryKey] of Object.entries(keys)) useQuery({ queryKey, queryFn: fetches[name] });
+    };
+    return { client, fetches, wrapper, useAll };
+  }
+
+  it('is not refetched by invalidateTransactionData, while everything else is', async () => {
+    const keys = {
+      gone: merchantKeys.detail(GONE),
+      goneTransactions: transactionKeys.list({ merchant_uuid: GONE, page: 1 }),
+      kept: merchantKeys.detail(KEPT),
+      list: merchantKeys.list(),
+    };
+    const { client, fetches, wrapper, useAll } = onScreen(keys);
+    renderHook(useAll, { wrapper });
+    await waitFor(() => expect(fetches.list).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(fetches.gone).toHaveBeenCalledTimes(1));
+
+    invalidateTransactionData(client, GONE);
+
+    await waitFor(() => expect(fetches.list).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fetches.kept).toHaveBeenCalledTimes(2));
+    expect(fetches.gone).toHaveBeenCalledTimes(1);
+    expect(fetches.goneTransactions).toHaveBeenCalledTimes(1);
+    // Stale all the same: opening the record again asks the server, which says it's gone.
+    expect(invalidated(client, keys.gone)).toBe(true);
+    expect(invalidated(client, keys.goneTransactions)).toBe(true);
+  });
+
+  it('is not refetched after deleting a budget item or a merchant', async () => {
+    vi.mocked(deleteBudgetItem).mockResolvedValue({ message: 'deleted' });
+    vi.mocked(deleteMerchant).mockResolvedValue(undefined as never);
+    const cases = [
+      {
+        useMutationHook: useDeleteBudgetItemMutation,
+        args: GONE as unknown,
+        keys: { gone: [...budgetKeys.item(GONE), 'usage'], goneHistory: [...budgetKeys.all, 'eventHistory', [GONE, { limit: 100 }]], list: [...budgetKeys.all, 'items'] },
+      },
+      {
+        useMutationHook: useDeleteMerchantMutation,
+        args: { uuid: GONE } as unknown,
+        keys: { gone: merchantKeys.detail(GONE), goneHistory: [...merchantKeys.detail(GONE), 'rules'], list: merchantKeys.list() },
+      },
+    ];
+    for (const { useMutationHook, args, keys } of cases) {
+      const { client, fetches, wrapper, useAll } = onScreen(keys);
+      const { result } = renderHook(() => { useAll(); return useMutationHook(); }, { wrapper });
+      await waitFor(() => expect(fetches.list).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(fetches.gone).toHaveBeenCalledTimes(1));
+
+      await (result.current.mutateAsync as (args: unknown) => Promise<unknown>)(args);
+
+      await waitFor(() => expect(fetches.list, useMutationHook.name).toHaveBeenCalledTimes(2));
+      expect(fetches.gone, useMutationHook.name).toHaveBeenCalledTimes(1);
+      expect(fetches.goneHistory, useMutationHook.name).toHaveBeenCalledTimes(1);
+      expect(invalidated(client, keys.gone), useMutationHook.name).toBe(true);
     }
   });
 });

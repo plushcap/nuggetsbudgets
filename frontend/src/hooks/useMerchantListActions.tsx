@@ -12,7 +12,7 @@ import { saveBlob } from '../utils/saveBlob';
 import { todayLocal } from '../utils/dateUtils';
 
 export interface MerchantListActions {
-  /** The merchant a dialog is open for, and which dialog. */
+  /** The merchant a dialog is open for (the merge dialog's source, which it may also choose), and which dialog. */
   selectedMerchant: Merchant | null;
   dialog: 'delete' | 'merge' | null;
   /** The delete dialog's replacement merchant, and the merge dialog's target (uuids). */
@@ -22,6 +22,10 @@ export interface MerchantListActions {
   setTargetMerchant: (uuid: string | null) => void;
   openDelete: (merchant: Merchant) => void;
   openMerge: (merchant: Merchant) => void;
+  /** Opens the merge dialog with no merchant yet: it asks for both. */
+  openMergeChoice: () => void;
+  /** The merge dialog's source, chosen in the dialog. */
+  setMergeSource: (merchant: Merchant | null) => void;
   /** Closes either dialog and forgets its choices. */
   closeDialog: () => void;
   deleteSelected: () => Promise<void>;
@@ -57,6 +61,11 @@ export function useMerchantListActions(): MerchantListActions {
     setDialog('merge');
   }, []);
 
+  const openMergeChoice = useCallback(() => {
+    setSelectedMerchant(null);
+    setDialog('merge');
+  }, []);
+
   const closeDialog = () => {
     setDialog(null);
     setSelectedMerchant(null);
@@ -86,11 +95,12 @@ export function useMerchantListActions(): MerchantListActions {
   const mergeSelected = async () => {
     if (!selectedMerchant || !targetMerchant) return;
     try {
-      await mergeMerchants(selectedMerchant.uuid, targetMerchant);
+      const source = selectedMerchant.uuid;
+      await mergeMerchants(source, targetMerchant);
       toast.success('Merchants merged successfully');
       closeDialog();
-      // A merge moves the source merchant's transactions to the target.
-      invalidateTransactionData(queryClient);
+      // A merge moves the source merchant's transactions to the target, and deletes the source.
+      invalidateTransactionData(queryClient, source);
     } catch (error) {
       toast.error(errorMessage(error, 'Failed to merge merchants'));
     }
@@ -98,10 +108,10 @@ export function useMerchantListActions(): MerchantListActions {
 
   const removeUnused = async () => {
     const confirmed = await confirmAsync({
-      title: 'Remove Unused Merchants',
+      title: 'Remove unused merchants',
       message: 'Remove all merchants that nothing in this ledger uses?\n\nThis action cannot be undone.',
       variant: 'warning',
-      confirmText: 'Remove Unused',
+      confirmText: 'Remove unused',
       cancelText: 'Cancel',
       icon: <Trash size={24} />,
       details: [
@@ -145,6 +155,8 @@ export function useMerchantListActions(): MerchantListActions {
     setTargetMerchant,
     openDelete,
     openMerge,
+    openMergeChoice,
+    setMergeSource: setSelectedMerchant,
     closeDialog,
     deleteSelected,
     mergeSelected,

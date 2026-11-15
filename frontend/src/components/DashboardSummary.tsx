@@ -1,186 +1,169 @@
-import React, { useMemo } from 'react';
-import { CheckCircle, AlertTriangle, DollarSign, TrendingDown, Wifi } from 'lucide-react';
-import { type BudgetPeriodItem } from '../services/api';
-import {
-  useBudgetPeriodsQuery,
-  usePaginatedTransactionsQuery,
-  useBudgetPeriodItemsQuery,
-} from '../hooks/queries';
-import { useAccountsQuery } from '../hooks/queries/accounts';
-import { deriveAccountConnectionHealth, formatMoney } from '@nuggets/shared';
-import { useAuth } from '../contexts/AuthContext';
-import { calculateActualRemaining } from '../utils/budgetRemaining';
-import DashboardSummaryCard from './DashboardSummaryCard';
-import { Box, Flex } from '@radix-ui/themes';
-import { centsOf } from '../utils/currency';
+import React from 'react';
+import { amountCents, centsAmount } from '@nuggets/shared';
+import AllocationBar from './AllocationBar';
+import { Money, ledgerMoney } from './LedgerMoneyFormat';
+import PlanCheck, { planCheck } from './PlanCheck';
+import StatBand, { Stat } from './StatBand';
+import { formatCalendarDate } from '../utils/dateUtils';
+import type { DashboardPaths } from './dashboard/DashboardCards';
+import type { DashboardBudget } from './dashboard/dashboardFigures';
+import type { DashboardData, Loaded } from './dashboard/useDashboardData';
 
-const DashboardSummary: React.FC = () => {
-  const { user } = useAuth();
+/** A figure once it has loaded; a dash while it loads, "Unavailable" when it didn't: never a 0. */
+function figure<T>(loaded: Loaded<T>, show: (value: T) => React.ReactNode): React.ReactNode {
+  if (loaded.state === 'ready') return show(loaded.value);
+  return loaded.state === 'error' ? 'Unavailable' : '—';
+}
 
-  const { data: periods = [], isLoading: periodsLoading } = useBudgetPeriodsQuery();
+/**
+ * A linked figure's label, in its own colour. StatBand puts the label's tone on the link, where
+ * the band's `.stat-link { color: inherit }` (display.css, outside the layers) overrides it, so
+ * a label that leads somewhere came out in the figure's white: muted and gold alike.
+ */
+const tileLabel = (text: string, tone: 'gray' | 'gold' = 'gray'): React.ReactNode => (
+  <span className={tone === 'gold' ? 'text-[var(--gold-label)]' : 'text-[var(--gray-11)]'}>{text}</span>
+);
 
-  // Pick the current budget period (this month, else active, else most recent).
-  const currentPeriod = useMemo(() => {
-    const today = new Date();
-    const currentYear = today.getFullYear();
-    const currentMonth = today.getMonth() + 1;
-    return periods.find(p => p.year === currentYear && p.month_number === currentMonth)
-      || periods.find(p => p.status === 'active')
-      || periods[periods.length - 1];
-  }, [periods]);
+const longDay = (day: string): string => formatCalendarDate(day, 'en-US', { month: 'long', day: 'numeric' });
 
-  const currentPeriodId = currentPeriod
-    ? `${currentPeriod.year}-${currentPeriod.month_number.toString().padStart(2, '0')}`
-    : '';
+interface DashboardSummaryProps {
+  data: DashboardData;
+  /** The period's month ("November"); '' when the ledger has no period. */
+  monthName: string;
+  /** The period's last day as the bills' note says it ("Nov 30"); '' without a period. */
+  monthEnd: string;
+  /** Whether the period shown is the household's month today. */
+  isCurrentMonth: boolean;
+  paths: DashboardPaths;
+}
 
-  // Cards swallow load failures silently (as before) → suppress global toasts.
-  const myTasksQuery = usePaginatedTransactionsQuery(
-    1, 1,
-    user ? { review_status: 'needs review', assigned_to: user.id.toString() } : undefined,
-    { enabled: !!user, meta: { suppressErrorToast: true } },
+/** Where the month's income has gone: spending, envelopes, goals, and what is left. */
+const IncomeBar: React.FC<{ budget: DashboardBudget; monthName: string; isCurrentMonth: boolean; leftLabel: string }> = ({
+  budget,
+  monthName,
+  isCurrentMonth,
+  leftLabel,
+}) => {
+  const { actual } = budget;
+  const overCents = -amountCents(actual.remaining);
+  return (
+    <AllocationBar
+      label="Where income has gone"
+      heading={
+        overCents > 0 ? (
+          // The parts come to more than the income: the bar can only divide their sum, so it says so.
+          <>
+            {monthName}’s spending, envelopes and goals come to <strong>{ledgerMoney(centsAmount(amountCents(actual.actualIncome) + overCents))}</strong>,{' '}
+            <strong>{ledgerMoney(centsAmount(overCents))}</strong> more than its <strong>{ledgerMoney(actual.actualIncome)}</strong> of income
+          </>
+        ) : (
+          <>
+            Where {monthName}’s <strong>{ledgerMoney(actual.actualIncome)}</strong> of income {isCurrentMonth ? 'has gone so far' : 'went'}
+          </>
+        )
+      }
+      aside={planCheck(budget.plannedIncomeCents, budget.assignedCents).advice}
+      segments={[
+        // Monthly spending is pre-signed (negative): the bar shows what was spent.
+        { label: 'Spending', amount: centsAmount(-amountCents(actual.monthlyActual)) },
+        { label: 'Envelopes', amount: actual.envelopeBudgetAmount },
+        { label: 'Goals', amount: actual.savingsBudgetAmount },
+        { label: leftLabel, amount: actual.remaining },
+      ]}
+    />
   );
-  const allTasksQuery = usePaginatedTransactionsQuery(
-    1, 1,
-    { review_status: 'needs review' },
-    { meta: { suppressErrorToast: true } },
-  );
-  const budgetItemsQuery = useBudgetPeriodItemsQuery(
-    currentPeriod?.uuid,
-    undefined,
-    { meta: { suppressErrorToast: true } },
-  );
-  const accountsQuery = useAccountsQuery(false, { meta: { suppressErrorToast: true } });
+};
 
-  const myTasksCount = myTasksQuery.data?.pagination.total ?? 0;
-  const allUnreviewedCount = allTasksQuery.data?.pagination.total ?? 0;
-
-  // Connection health across sync-enabled SimpleFin accounts. Status
-  // is derived from cheap persisted fields via the shared helper — no live call.
-  const { disconnectedCount, delayedCount, connectionTotal } = useMemo(() => {
-    const accounts = (accountsQuery.data ?? []).filter(
-      (a) => a.import_provider === 'simplefin' && a.import_enabled,
-    );
-    let disconnected = 0;
-    let delayed = 0;
-    for (const a of accounts) {
-      const health = deriveAccountConnectionHealth({
-        import_provider: a.import_provider,
-        import_balance_date: a.import_balance_date ?? null,
-        import_last_error_code: a.import_last_error_code ?? null,
-      });
-      if (health.status === 'disconnected') disconnected += 1;
-      else if (health.status === 'delayed') delayed += 1;
-    }
-    return { disconnectedCount: disconnected, delayedCount: delayed, connectionTotal: accounts.length };
-  }, [accountsQuery.data]);
-
-  const unhealthyConnections = disconnectedCount + delayedCount;
-  const connectionBorderColor = disconnectedCount > 0
-    ? 'red'
-    : delayedCount > 0
-      ? 'amber'
-      : 'green';
-  const connectionSubtitle = unhealthyConnections > 0
-    ? `${disconnectedCount} failing · ${delayedCount} delayed`
-    : `${connectionTotal} connected`;
-
-  // Calculate budget metrics (the Budget page's "Actual" remaining).
-  const { remainingBudget, overspentCount } = useMemo(() => {
-    const resp = budgetItemsQuery.data;
-    if (resp && resp.success && Array.isArray(resp.data)) {
-      const items: BudgetPeriodItem[] = resp.data;
-      // In whole cents, as Close-Out counts it: an item a cent over is overspent.
-      const overspent = items.filter(item => centsOf(item.calculated_remaining) < 0).length;
-      return { remainingBudget: calculateActualRemaining(items).remaining, overspentCount: overspent };
-    }
-    return { remainingBudget: 0, overspentCount: 0 };
-  }, [budgetItemsQuery.data]);
-
-  const loading = periodsLoading
-    || myTasksQuery.isLoading
-    || allTasksQuery.isLoading
-    || budgetItemsQuery.isLoading
-    || accountsQuery.isLoading;
-
-  // Where each card leads.
-  const myTasksPath = '/tasks?showMyTasks=true&includeUnassigned=false';
-  const unreviewedPath = '/tasks?showMyTasks=false&includeUnassigned=true';
-  const remainingBudgetPath = currentPeriodId ? `/close-out?period=${currentPeriodId}` : undefined;
-  const overspentPath = currentPeriodId ? `/budgets?period=${currentPeriodId}` : undefined;
-  const connectionsPath = '/accounts';
+/**
+ * Home's navy band: net worth, then the two honest questions about the month (does the plan
+ * give every planned dollar a job, and what is left), the bills still to pay and what waits
+ * for review, with the bar of where the month's income has gone under them. Every figure
+ * leads to the screen that fixes it.
+ *
+ * "Plan check" is the Budget page's plan balance and "left this month" is
+ * calculateActualRemaining: two different figures, never called by each other's name.
+ */
+const DashboardSummary: React.FC<DashboardSummaryProps> = ({ data, monthName, monthEnd, isCurrentMonth, paths }) => {
+  const budget = data.budget.state === 'ready' ? data.budget.value : null;
+  const leftLabel = isCurrentMonth || !monthName ? 'Left this month' : `Left in ${monthName}`;
+  const netWorth = data.netWorth.state === 'ready' ? data.netWorth.value : null;
+  const bills = data.bills.state === 'ready' ? data.bills.value : null;
+  const billCount = bills?.unpaid.length ?? 0;
 
   return (
-    <Flex 
-      direction={{ initial: 'column', sm: 'row' }} 
-      gap="4" 
-      width="100%"
+    <StatBand
+      leadAlone="wide"
+      label={monthName ? `${monthName} at a glance` : 'At a glance'}
+      {...(budget ? { footer: <IncomeBar budget={budget} monthName={monthName} isCurrentMonth={isCurrentMonth} leftLabel={leftLabel} /> } : {})}
     >
-      <Box flexGrow="1" flexShrink="1" flexBasis="0%">
-        <DashboardSummaryCard
-          icon={CheckCircle}
-          label="Tasks Assigned To Me"
-          value={myTasksCount}
-          subtitle="Transactions needing review"
-          borderColor="green"
-          loading={loading}
-          to={myTasksPath}
-        />
-      </Box>
+      <Stat
+        lead
+        // Net worth is always today's: a month gone by says so, beside its own figures.
+        label={tileLabel(isCurrentMonth ? 'Net worth' : 'Net worth today')}
+        to="/reports/networth"
+        value={figure(data.netWorth, (worth) => (
+          <Money amount={worth.amount} />
+        ))}
+        {...(netWorth && netWorth.change !== null && netWorth.since
+          ? {
+              note: (
+                <>
+                  <Money amount={netWorth.change} plusSign /> since {longDay(netWorth.since)}
+                </>
+              ),
+              // No move is no gain: green only above zero.
+              noteTone: netWorth.change < 0 ? ('red' as const) : netWorth.change > 0 ? ('green' as const) : ('gray' as const),
+            }
+          : netWorth
+            ? { note: 'Assets less liabilities, today' }
+            : {})}
+      />
 
-      <Box flexGrow="1" flexShrink="1" flexBasis="0%">
-        <DashboardSummaryCard
-          icon={AlertTriangle}
-          label="Total UnReviewed Transactions"
-          value={allUnreviewedCount}
-          subtitle="All users"
-          borderColor="red"
-          loading={loading}
-          to={unreviewedPath}
+      {budget ? (
+        <PlanCheck
+          plannedIncomeCents={budget.plannedIncomeCents}
+          assignedCents={budget.assignedCents}
+          label={tileLabel('Plan check', 'gold')}
+          to={paths.budgets}
         />
-      </Box>
-
-      <Box flexGrow="1" flexShrink="1" flexBasis="0%">
-        <DashboardSummaryCard
-          icon={DollarSign}
-          label="Remaining Budget"
-          // To the cent, in accounting style, and red only below zero: rounded to whole
-          // dollars, a remaining of -$0.01 showed as a red ($0). It is whole cents (centsToAmount).
-          value={formatMoney(remainingBudget, { negative: 'parentheses' })}
-          subtitle="Current period"
-          borderColor="blue"
-          loading={loading}
-          amount={remainingBudget}
-          {...(remainingBudgetPath ? { to: remainingBudgetPath } : {})}
+      ) : (
+        <Stat
+          label={tileLabel('Plan check', 'gold')}
+          labelTone="gold"
+          to={paths.budgets}
+          value={figure(data.budget, () => '—')}
+          {...(data.budget.state === 'ready' ? { note: 'No budget for this month yet' } : {})}
         />
-      </Box>
-
-      <Box flexGrow="1" flexShrink="1" flexBasis="0%">
-        <DashboardSummaryCard
-          icon={TrendingDown}
-          label="Overspent Budget Items"
-          value={overspentCount}
-          subtitle="Current period"
-          borderColor="purple"
-          loading={loading}
-          {...(overspentPath ? { to: overspentPath } : {})}
-        />
-      </Box>
-
-      {(loading || connectionTotal > 0) && (
-        <Box flexGrow="1" flexShrink="1" flexBasis="0%">
-          <DashboardSummaryCard
-            icon={Wifi}
-            label="Account Connections"
-            value={unhealthyConnections > 0 ? unhealthyConnections : 'Healthy'}
-            subtitle={connectionSubtitle}
-            borderColor={connectionBorderColor}
-            loading={loading}
-            to={connectionsPath}
-            actionLabel="View accounts →"
-          />
-        </Box>
       )}
-    </Flex>
+
+      <Stat
+        label={tileLabel(leftLabel)}
+        to={paths.closeOut}
+        value={figure(data.budget, (figures) => (figures ? <Money amount={figures.actual.remaining} /> : '—'))}
+        // Red only below zero, by its cents.
+        tone={budget && amountCents(budget.actual.remaining) < 0 ? 'red' : 'ink'}
+        {...(budget ? { note: 'After spending, envelopes and goals' } : {})}
+      />
+
+      <Stat
+        label={tileLabel('Bills due')}
+        to={paths.bills}
+        // A month gone by without due dates has no figure: bills weren't tracked then.
+        value={figure(data.bills, (month) => (month.untracked ? '—' : <Money amount={month.remaining} />))}
+        {...(bills
+          ? {
+              // "Nov 30" stays whole: a narrow cell broke the line between the month and the day.
+              note: bills.untracked
+                ? `No due dates${monthName ? ` for ${monthName}` : ''}`
+                : billCount === 0
+                  ? 'Nothing left to pay'
+                  : `${billCount} ${billCount === 1 ? 'bill' : 'bills'}${monthEnd ? `, through ${monthEnd.replace(' ', '\u00a0')}` : ''}`,
+            }
+          : {})}
+      />
+
+      <Stat label={tileLabel('To review')} to={paths.allTasks} value={figure(data.toReview, (count) => count)} note={isCurrentMonth ? 'Transactions, all members' : 'Open today, all members'} />
+    </StatBand>
   );
 };
 

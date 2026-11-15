@@ -1,154 +1,154 @@
-import React, { useMemo, useState } from 'react';
+import React from 'react';
 import { Link } from 'react-router-dom';
-import { Box, Flex, Card, Text, Badge, Button, SegmentedControl, Switch } from '@radix-ui/themes';
-import { Bot, User as UserIcon, MessageSquare, Check, CheckCheck } from 'lucide-react';
+import { useQueries } from '@tanstack/react-query';
+import { Button, DropdownMenu, Flex, Text } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
+import { ANNOTATION_STATUS_LABELS, annotationAuthorKind, annotationStatus, transactionReviewStatus, type AnnotationStatus } from '@nuggets/shared';
+import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
+import SectionCard from '../components/SectionCard';
+import EmptyState from '../components/EmptyState';
 import ConfirmationDialog from '../components/ConfirmationDialog';
+import { eyebrowText } from '../components/Eyebrow';
+import { FilterChip, FilterChoice } from '../components/FilterBar';
+import { useParamTab } from '../components/TabNav';
+import { pillProps } from '../components/templateStyles';
+import ActivityThreadCard from '../components/activity/ActivityThreadCard';
+import { HIGH_CONFIDENCE, threadConfidence } from '../components/activity/threadDisplay';
 import { useConfirmation } from '../hooks/useConfirmation';
 import {
+  useAnnotationCountsQuery,
   useAnnotationThreadsQuery,
   useManuallyResolveAnnotationsMutation,
+  type ManualResolveInput,
 } from '../hooks/queries/annotations';
-import type { AnnotationThread } from '../services/api/annotations';
-import { ANNOTATION_STATUS_LABELS, type AnnotationStatus, annotationAuthorKind, annotationStatus, annotationSubjectType, transactionReviewStatus } from '@nuggets/shared';
-import { oneOf } from '../utils/vocabularyOptions';
-import PageContainer from '../components/PageContainer';
+import { annotationKeys } from '../hooks/queries/keys';
+import { getAnnotationThreads, type AnnotationThread } from '../services/api/annotations';
+import { apiErrorMessage } from '../utils/errors';
+import { EMPTY_LIST } from '../utils/emptyList';
 
-/** The statuses the inbox filters by (the server's values), and all of them. */
-const INBOX_STATUSES: AnnotationStatus[] = ['open', 'answered', 'resolved'];
-const INBOX_FILTERS: (AnnotationStatus | 'all')[] = [...INBOX_STATUSES, 'all'];
+/** The most threads one request answers (the server's cap). */
+const THREAD_LIMIT = 200;
 
-type BadgeColor = React.ComponentProps<typeof Badge>['color'];
+/**
+ * The page's tabs, each a set of thread statuses: a thread is waiting while it is open; it is
+ * done once someone answered it (resolving it by hand answers it), the agent or a member
+ * resolved it, or it was acknowledged; or it was dismissed.
+ */
+/** The one status with a tab of its own: the tab is named for it. */
+const DISMISSED = 'dismissed' satisfies AnnotationStatus;
+const TABS = [
+  { value: 'waiting', label: 'Waiting' },
+  { value: 'done', label: 'Done' },
+  { value: DISMISSED, label: ANNOTATION_STATUS_LABELS[DISMISSED] },
+  { value: 'all', label: 'All' },
+] as const;
+type Tab = (typeof TABS)[number]['value'];
 
-const KIND_COLOR: Record<string, BadgeColor> = {
-  question: 'amber',
-  answer: 'green',
-  decision: 'blue',
-  reasoning: 'gray',
-  observation: 'gray',
-  correction: 'purple',
-  flag: 'red',
-  note: 'gray',
+const DONE_STATUSES = ['answered', 'resolved', 'acknowledged'] as const satisfies readonly AnnotationStatus[];
+type DoneView = 'any' | (typeof DONE_STATUSES)[number];
+
+/** The ways a thread is done, to look at one alone. */
+const DONE_VIEWS: readonly { value: DoneView; label: string }[] = [
+  { value: 'any', label: 'All done' },
+  ...DONE_STATUSES.map((status) => ({ value: status, label: ANNOTATION_STATUS_LABELS[status] })),
+];
+
+/** The statuses a tab shows; null is every one. */
+const statusesOf = (tab: Tab, doneView: DoneView = 'any'): readonly AnnotationStatus[] | null => {
+  if (tab === 'waiting') return ['open'];
+  if (tab === 'dismissed') return ['dismissed'];
+  if (tab === 'done') return doneView === 'any' ? DONE_STATUSES : [doneView];
+  return null;
 };
 
-// Review state of the subject transaction. Semantic colors (not the accent) so
-// "needs review" reads as outstanding at a glance.
-const REVIEW_COLOR: Record<string, BadgeColor> = {
-  reviewed: 'green',
-  'needs review': 'amber',
-  flagged: 'red',
+/** What a tab's threads are called in the list's footer; every thread together needs no word. */
+const TAB_WORDS: Record<Tab, string> = { waiting: ' waiting', done: ' done', dismissed: ' dismissed', all: '' };
+
+/** What an empty tab says. */
+const EMPTY: Record<Tab, { title: string; description: string }> = {
+  waiting: { title: 'Nothing is waiting', description: 'Your agent’s questions, flags and reasoning show up here as it works.' },
+  done: { title: 'Nothing here', description: 'Nothing has been answered, resolved or acknowledged yet.' },
+  dismissed: { title: 'Nothing here', description: 'Nothing has been dismissed.' },
+  all: { title: 'No activity yet', description: 'Your agent’s questions, flags and reasoning show up here as it works.' },
 };
 
-const recordHref = (t: AnnotationThread): string | null =>
-  t.subject_type === annotationSubjectType.enum.transaction && t.subject_uuid ? `/transactions/${t.subject_uuid}` : null;
+const newestFirst = (a: AnnotationThread, b: AnnotationThread): number =>
+  a.created_at === b.created_at ? b.uuid.localeCompare(a.uuid) : b.created_at.localeCompare(a.created_at);
 
-const ThreadRow: React.FC<{
-  t: AnnotationThread;
-  onResolve: (t: AnnotationThread) => void;
-  resolving: boolean;
-}> = ({ t, onResolve, resolving }) => {
-  const href = recordHref(t);
-  const isOpen = t.status === annotationStatus.enum.open;
-
-  return (
-    <Card>
-      <Flex direction="column" gap="2">
-        <Flex align="center" gap="2" wrap="wrap">
-          {t.author_kind === annotationAuthorKind.enum.agent ? (
-            <Bot size={16} className="text-[var(--accent-11)]" />
-          ) : (
-            <UserIcon size={16} className="text-[var(--gray-11)]" />
-          )}
-          <Badge color={KIND_COLOR[t.kind] ?? 'gray'} variant="soft" size="1">{t.kind}</Badge>
-          {t.notify && <Badge highContrast color="amber" variant="surface" size="1">notify</Badge>}
-          <Badge color="gray" variant="surface" size="1">{t.status}</Badge>
-          {t.subject_review_status && (
-            <Badge color={REVIEW_COLOR[t.subject_review_status] ?? 'gray'} variant="soft" size="1">
-              {t.subject_review_status}
-            </Badge>
-          )}
-          {t.reply_count > 0 && (
-            <Flex align="center" gap="1">
-              <MessageSquare size={12} className="text-[var(--gray-11)]" />
-              <Text size="1" color="gray">{t.reply_count}</Text>
-            </Flex>
-          )}
-          <Box flexGrow="1" />
-          <Text size="1" color="gray">{new Date(t.created_at).toLocaleString()}</Text>
-          {isOpen && (
-            <Button
-              size="1"
-              variant="soft"
-              color="green"
-              onClick={() => onResolve(t)}
-              disabled={resolving}
-            >
-              <Check size={12} />
-              Resolve
-            </Button>
-          )}
-        </Flex>
-
-        {/* The record link wraps the text only — a button nested inside an
-            anchor is invalid markup and swallows the click. */}
-        {href ? (
-          <Link to={href} className="text-inherit" style={{ textDecoration: 'none' }}>
-            <Text as="div" size="2" color="gray" highContrast className="line-clamp-2">{t.body}</Text>
-          </Link>
-        ) : (
-          <Text as="div" size="2" color="gray" highContrast className="line-clamp-2">{t.body}</Text>
-        )}
-
-        {t.subject_label && (
-          <Text size="1" color="gray">
-            {t.subject_type}: {t.subject_label}
-            {t.subject_budget_item_name ? ` · ${t.subject_budget_item_name}` : ''}
-          </Text>
-        )}
-      </Flex>
-    </Card>
-  );
-};
+const activities = (count: number): string => `${count} ${count === 1 ? 'activity' : 'activities'}`;
 
 export const AnnotationsInboxPage: React.FC = () => {
-  const [status, setStatus] = useState<AnnotationStatus | 'all'>('open');
-  const [notifyOnly, setNotifyOnly] = useState(false);
+  const [tab, setTab] = useParamTab(TABS);
+  const [doneView, setDoneView] = useParamTab(DONE_VIEWS, 'show');
+  const [notifyOnly, setNotifyOnly] = React.useState(false);
   const { confirmAsync, dialogProps } = useConfirmation();
-
-  const { data, isLoading } = useAnnotationThreadsQuery({
-    ...(status === 'all' ? {} : { status }),
-    notify: notifyOnly,
-    limit: 100,
-  });
-  const threads = useMemo(() => data?.threads ?? [], [data]);
+  const { data: counts } = useAnnotationCountsQuery();
   const resolveMutation = useManuallyResolveAnnotationsMutation();
 
-  // The bulk actions always act on every OPEN thread tenant-wide (the server
-  // scopes them), not just the page's current filter — so only offer them when
-  // there is something open in view to avoid implying a no-op did something.
-  const openInView = threads.filter((t) => t.status === annotationStatus.enum.open);
-  const reviewedOpenInView = openInView.filter((t) => t.subject_review_status === transactionReviewStatus.enum.reviewed);
+  // One request answers the newest threads of every status. While that is all of them (the
+  // usual case), the tabs and their counts are read from it; a ledger with more asks for the
+  // tab's statuses on their own, and only the waiting count (the server's) is known.
+  const allQuery = useAnnotationThreadsQuery({ notify: notifyOnly, limit: THREAD_LIMIT });
+  const allThreads: AnnotationThread[] = allQuery.data?.threads ?? EMPTY_LIST;
+  const complete = allQuery.data !== undefined && allThreads.length < THREAD_LIMIT;
+  const wanted = statusesOf(tab, doneView);
+  const statusQueries = useQueries({
+    queries: (wanted ?? []).map((status) => {
+      const params = { status, notify: notifyOnly, limit: THREAD_LIMIT };
+      return {
+        queryKey: annotationKeys.threads(params),
+        queryFn: () => getAnnotationThreads(params),
+        enabled: allQuery.data !== undefined && !complete,
+      };
+    }),
+  });
 
-  const runResolve = async (
-    input: { uuid: string } | { scope: 'all' | 'reviewed' },
-    successVerb: string,
-  ) => {
+  const ofStatuses = (statuses: readonly AnnotationStatus[] | null): AnnotationThread[] =>
+    statuses === null ? allThreads : allThreads.filter((thread) => (statuses as readonly string[]).includes(thread.status));
+  const threads =
+    wanted === null || complete
+      ? ofStatuses(wanted)
+      : statusQueries.flatMap((query) => query.data?.threads ?? []).sort(newestFirst);
+  const isLoading = allQuery.isLoading || (!complete && statusQueries.some((query) => query.isLoading));
+  const failure = allQuery.error ?? statusQueries.find((query) => query.error)?.error ?? null;
+  const retry = () => {
+    void allQuery.refetch();
+    statusQueries.forEach((query) => void query.refetch());
+  };
+
+  /** How many threads a set of statuses holds, when the page knows. */
+  const countOf = (statuses: readonly AnnotationStatus[] | null): number | undefined => {
+    if (complete) return ofStatuses(statuses).length;
+    if (statuses?.length === 1 && statuses[0] === annotationStatus.enum.open) return notifyOnly ? counts?.notify : counts?.open;
+    return undefined;
+  };
+  const waitingCount = counts?.open ?? (complete && !notifyOnly ? ofStatuses(['open']).length : undefined);
+  const tabCount = countOf(wanted);
+
+  // The bulk actions act on open threads, so they are offered while some are loaded: the two
+  // scopes are the server's (every open thread in the ledger, not only those shown); the
+  // high-confidence one resolves the threads shown, one by one.
+  const loaded = new Map<string, AnnotationThread>();
+  for (const thread of [...allThreads, ...threads]) loaded.set(thread.uuid, thread);
+  const openLoaded = [...loaded.values()].filter((thread) => thread.status === annotationStatus.enum.open);
+  const reviewedOpen = openLoaded.filter((thread) => thread.subject_review_status === transactionReviewStatus.enum.reviewed);
+  const confidentOpen = openLoaded.filter(
+    (thread) => thread.author_kind === annotationAuthorKind.enum.agent && (threadConfidence(thread.meta) ?? 0) >= HIGH_CONFIDENCE,
+  );
+
+  const runResolve = async (input: ManualResolveInput) => {
     try {
       const { resolved } = await resolveMutation.mutateAsync(input);
-      toast.success(
-        resolved === 0
-          ? 'Nothing open to resolve'
-          : `${successVerb} ${resolved} ${resolved === 1 ? 'activity' : 'activities'}`,
-      );
-    } catch {
-      toast.error('Failed to resolve activity');
+      toast.success(resolved === 0 ? 'Nothing open to resolve' : `Resolved ${activities(resolved)}`);
+    } catch (error) {
+      toast.error(apiErrorMessage(error, 'Failed to resolve activity'));
     }
   };
 
-  const handleResolveOne = (t: AnnotationThread) => {
-    void runResolve({ uuid: t.uuid }, 'Resolved');
+  const handleResolveOne = (thread: AnnotationThread) => {
+    void runResolve({ uuid: thread.uuid });
   };
 
   const handleResolveAll = async () => {
@@ -159,7 +159,7 @@ export const AnnotationsInboxPage: React.FC = () => {
       confirmText: 'Resolve all',
       variant: 'warning',
     });
-    if (confirmed) await runResolve({ scope: 'all' }, 'Resolved');
+    if (confirmed) await runResolve({ scope: 'all' });
   };
 
   const handleResolveReviewed = async () => {
@@ -170,71 +170,135 @@ export const AnnotationsInboxPage: React.FC = () => {
       confirmText: 'Resolve reviewed',
       variant: 'warning',
     });
-    if (confirmed) await runResolve({ scope: 'reviewed' }, 'Resolved');
+    if (confirmed) await runResolve({ scope: 'reviewed' });
   };
+
+  const handleResolveConfident = async () => {
+    const targets = confidentOpen;
+    const confirmed = await confirmAsync({
+      title: 'Resolve high-confidence activities',
+      message: `The ${activities(targets.length)} shown where the agent was at least ${Math.round(HIGH_CONFIDENCE * 100)}% sure will each get a reply recording that you resolved it manually, and will be marked answered.`,
+      confirmText: 'Resolve high-confidence',
+      variant: 'warning',
+    });
+    if (!confirmed) return;
+    // The threads shown, named in one request: one settled meanwhile is left as it is.
+    await runResolve({ uuids: targets.map((thread) => thread.uuid) });
+  };
+
+  const footer =
+    tabCount !== undefined && tabCount >= threads.length
+      ? `Showing ${threads.length} of ${tabCount}${TAB_WORDS[tab]}`
+      : `Showing the newest ${threads.length}${TAB_WORDS[tab]}`;
 
   return (
     <PageContainer>
-      <PageHeader title="Activity" subtitle="Agent reasoning, questions, and discussions across your records" />
+      <PageHeader
+        eyebrow={eyebrowText('Overview', waitingCount !== undefined && `${waitingCount} waiting`)}
+        title="Agent activity"
+        subtitle="What your Nuggets agent filed, asked and flagged, and why. Reply, resolve or dismiss each one."
+        actions={
+          <>
+            <Button size="3" variant="soft" color="gray" asChild>
+              <Link to="/settings/mcp">Agent settings</Link>
+            </Button>
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger>
+                <Button size="3" disabled={resolveMutation.isPending}>
+                  Resolve in bulk
+                  <DropdownMenu.TriggerIcon />
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content align="end">
+                {confidentOpen.length > 0 && (
+                  <DropdownMenu.Item onSelect={() => void handleResolveConfident()}>
+                    Resolve high-confidence ({confidentOpen.length})
+                  </DropdownMenu.Item>
+                )}
+                <DropdownMenu.Item disabled={reviewedOpen.length === 0} onSelect={() => void handleResolveReviewed()}>
+                  Resolve on reviewed transactions
+                </DropdownMenu.Item>
+                <DropdownMenu.Item disabled={openLoaded.length === 0} onSelect={() => void handleResolveAll()}>
+                  Resolve all open
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
+          </>
+        }
+      />
 
-      <Flex align="center" gap="4" mb="4" wrap="wrap">
-        <SegmentedControl.Root
-          aria-label="Status"
-          value={status}
-          onValueChange={(value) => setStatus(oneOf(INBOX_FILTERS, value) ?? 'open')}
-        >
-          {INBOX_STATUSES.map((s) => (
-            <SegmentedControl.Item key={s} value={s}>{ANNOTATION_STATUS_LABELS[s]}</SegmentedControl.Item>
-          ))}
-          <SegmentedControl.Item value="all">All</SegmentedControl.Item>
-        </SegmentedControl.Root>
-        <Text as="label" size="2">
-          <Flex align="center" gap="2">
-            <Switch checked={notifyOnly} onCheckedChange={setNotifyOnly} />
-            Needs attention only
-          </Flex>
-        </Text>
-
-        <Box flexGrow="1" />
-
-        <Button
-          variant="soft"
-          color="green"
-          onClick={handleResolveReviewed}
-          disabled={resolveMutation.isPending || reviewedOpenInView.length === 0}
-        >
-          <Check size={16} />
-          Resolve reviewed
-        </Button>
-        <Button
-          variant="soft"
-          color="green"
-          onClick={handleResolveAll}
-          disabled={resolveMutation.isPending || openInView.length === 0}
-        >
-          <CheckCheck size={16} />
-          Resolve all open
-        </Button>
-      </Flex>
-
-      {isLoading ? (
-        <PageLoader label="Loading activity…" />
-      ) : threads.length === 0 ? (
-        <Card>
-          <Text size="2" color="gray">Nothing here. Agent questions and notes will show up as they appear.</Text>
-        </Card>
-      ) : (
+      <PageStack roomy>
         <Flex direction="column" gap="3">
-          {threads.map((t) => (
-            <ThreadRow
-              key={t.uuid}
-              t={t}
-              onResolve={handleResolveOne}
-              resolving={resolveMutation.isPending}
-            />
-          ))}
+          <Flex align="center" justify="between" gap="3" wrap="wrap">
+            <Flex role="group" aria-label="Status" align="center" gap="1" wrap="wrap">
+              {TABS.map((option) => {
+                const chosen = option.value === tab;
+                const count = countOf(statusesOf(option.value));
+                return (
+                  <Button
+                    key={option.value}
+                    type="button"
+                    {...pillProps(chosen)}
+                    radius="small"
+                    // The design's 13px tab: at 14px the four, counted, don't fit a phone's one row.
+                    className="note-text"
+                    aria-pressed={chosen}
+                    onClick={() => setTab(option.value)}
+                  >
+                    {option.label}
+                    {count !== undefined && (
+                      <Text as="span" weight="regular" className="opacity-75">
+                        {count}
+                      </Text>
+                    )}
+                  </Button>
+                );
+              })}
+            </Flex>
+            <FilterChip pressed={notifyOnly} onPressedChange={setNotifyOnly}>
+              Needs attention only
+            </FilterChip>
+          </Flex>
+          {tab === 'done' && <FilterChoice label="Done" value={doneView} onValueChange={setDoneView} options={DONE_VIEWS} />}
         </Flex>
-      )}
+
+        <SectionCard
+          {...(!isLoading && !failure && threads.length > 0
+            ? {
+                footer: (
+                  <Text as="div" color="gray" className="note-text">
+                    {footer}
+                  </Text>
+                ),
+              }
+            : {})}
+        >
+          {isLoading ? (
+            <PageLoader label="Loading activity…" />
+          ) : failure ? (
+            <EmptyState
+              bare
+              title="Activity didn’t load"
+              description={apiErrorMessage(failure, 'The server could not be reached. Nothing was changed.')}
+              action={
+                <Button variant="soft" color="gray" onClick={retry}>
+                  Try again
+                </Button>
+              }
+            />
+          ) : threads.length === 0 ? (
+            <EmptyState
+              bare
+              title={EMPTY[tab].title}
+              description={notifyOnly ? 'Nothing in this view needs attention.' : EMPTY[tab].description}
+            />
+          ) : (
+            threads.map((thread) => (
+              <ActivityThreadCard key={thread.uuid} thread={thread} onResolve={handleResolveOne} resolving={resolveMutation.isPending} />
+            ))
+          )}
+        </SectionCard>
+      </PageStack>
 
       <ConfirmationDialog {...dialogProps} />
     </PageContainer>
