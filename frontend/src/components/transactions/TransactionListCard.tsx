@@ -2,7 +2,7 @@ import React from 'react';
 import { Button } from '@radix-ui/themes';
 import type { Transaction } from '../../services/api';
 import type { TransactionListPage } from '../../hooks/useTransactionListPage';
-import { TRANSACTION_PAGE_SIZES } from '../../hooks/useTransactionListPage';
+import { TRANSACTION_PAGE_SIZES } from '../../hooks/useTransactionPageSize';
 import RadixTransactionTable from '../RadixTransactionTable';
 import SharedTransactionFilter, { type SharedTransactionFilterProps, type TransactionFilterViews } from '../SharedTransactionFilter';
 import SharedPagination from '../SharedPagination';

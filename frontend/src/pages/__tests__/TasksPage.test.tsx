@@ -72,7 +72,7 @@ describe('TasksPage', () => {
   it("opens on the person's own tasks and the unassigned ones, all needing review", async () => {
     renderAt('/tasks');
     expect((await screen.findAllByText('Corner Store')).length).toBeGreaterThan(0);
-    expect(lastListQuery()).toEqual({ page: '1', limit: '25', review_status: 'needs review', assigned_to_or_unassigned: '7' });
+    expect(lastListQuery()).toEqual({ page: '1', limit: '50', review_status: 'needs review', assigned_to_or_unassigned: '7' });
     expect(view('Mine and unassigned')).toHaveAttribute('aria-pressed', 'true');
     // The start is the address without a view.
     expect(urlParams()).toEqual({});
@@ -97,7 +97,7 @@ describe('TasksPage', () => {
 
     await user.click(view(name));
 
-    await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '25', review_status: 'needs review', ...params }));
+    await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', review_status: 'needs review', ...params }));
     await waitFor(() => expect(urlParams()).toEqual(url));
     expect(view(name)).toHaveAttribute('aria-pressed', 'true');
   });
@@ -110,7 +110,7 @@ describe('TasksPage', () => {
   ])("an older link's switches (%s) open the same tasks", async (query, params) => {
     renderAt(`/tasks?${query}`);
     await waitFor(() => expect(api.calls('GET /transactions/paginated').length).toBeGreaterThan(1));
-    expect(lastListQuery()).toEqual({ page: '1', limit: '25', review_status: 'needs review', ...params });
+    expect(lastListQuery()).toEqual({ page: '1', limit: '50', review_status: 'needs review', ...params });
   });
 
   it('keeps the view chosen for the session, and the address wins over it', async () => {

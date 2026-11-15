@@ -21,6 +21,7 @@ export interface SharedPaginationProps {
    * (25, 50 and 100 unless given). Leave the handler out for a list with one page size.
    */
   pageSizeOptions?: readonly number[];
+  /** Called with the size chosen, after `onPageChange` moves to the page holding the first row shown. */
   onItemsPerPageChange?: (itemsPerPage: number) => void;
 }
 
@@ -48,7 +49,8 @@ export const pageNumbers = (currentPage: number, totalPages: number): (number | 
  * The pager under a list: "Showing 21 to 40 of 96 merchants" at the left, and at the right the
  * previous and next arrows around the page numbers, the current one in the primary fill
  * (`aria-current="page"`), with the first and last page always in reach. A list that lets people
- * choose its page size gets a "Rows per page" select at the far right. The parts stack on a phone.
+ * choose its page size gets a "Rows per page" select at the far right; a new size opens the page
+ * that holds the first row shown before. The parts stack on a phone.
  */
 const SharedPagination: React.FC<SharedPaginationProps> = ({
   currentPage,
@@ -66,6 +68,14 @@ const SharedPagination: React.FC<SharedPaginationProps> = ({
   const startItem = Math.min((currentPage - 1) * itemsPerPage + 1, totalItems);
   const endItem = Math.min(currentPage * itemsPerPage, totalItems);
   const sizes = pageSizeOptions.includes(itemsPerPage) ? pageSizeOptions : [...pageSizeOptions, itemsPerPage].sort((a, b) => a - b);
+
+  // A new size: the page that holds the first row shown now, so the rows in view stay in view.
+  const changePageSize = (value: string) => {
+    const size = Number(value);
+    if (!onItemsPerPageChange || !Number.isInteger(size) || size < 1 || size === itemsPerPage) return;
+    onPageChange(Math.floor(((currentPage - 1) * itemsPerPage) / size) + 1);
+    onItemsPerPageChange(size);
+  };
 
   const row = (
     <Flex direction={{ initial: 'column', sm: 'row' }} align="center" justify="between" gap="3" wrap="wrap">
@@ -128,7 +138,7 @@ const SharedPagination: React.FC<SharedPaginationProps> = ({
           <Text as="label" htmlFor={sizeId} color="gray" className={SMALL_TEXT}>
             Rows per page
           </Text>
-          <Select.Root value={String(itemsPerPage)} onValueChange={(value) => onItemsPerPageChange(Number(value))}>
+          <Select.Root value={String(itemsPerPage)} onValueChange={changePageSize}>
             <Select.Trigger id={sizeId} />
             <Select.Content>
               {sizes.map((size) => (

@@ -173,7 +173,7 @@ describe('AccountDetailPage', () => {
     expect(await screen.findByRole('searchbox', { name: 'Search this account' })).toHaveValue('shop');
     await waitFor(() => expect(server.calls('GET /accounts/:uuid/transactions').length).toBeGreaterThan(0));
     const first = server.calls('GET /accounts/:uuid/transactions')[0].query;
-    expect(Object.fromEntries(first)).toEqual({ page: '2', limit: '25', search: 'shop', review_status: 'flagged', date_from: '2026-10-01' });
+    expect(Object.fromEntries(first)).toEqual({ page: '2', limit: '50', search: 'shop', review_status: 'flagged', date_from: '2026-10-01' });
 
     await userEvent.click(screen.getByRole('combobox', { name: 'Type' }));
     await userEvent.click(await screen.findByRole('option', { name: 'Income' }));

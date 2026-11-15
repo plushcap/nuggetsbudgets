@@ -204,7 +204,8 @@ describe('detail-page requests', () => {
     // One page of its transactions, and this month's count (one row asked for, from the month's first day).
     const pages = sent.filter((u) => u.startsWith('/api/transactions/paginated'));
     expect(pages).toHaveLength(2);
-    expect(pages.filter((u) => /limit=25/.test(u))).toHaveLength(1);
+    // The list's page is of the transaction tables' default size (no size chosen in this browser).
+    expect(pages.filter((u) => /limit=50(&|$)/.test(u))).toHaveLength(1);
     expect(pages.filter((u) => /date_from=2026-11-01/.test(u) && /limit=1(&|$)/.test(u))).toHaveLength(1);
     // merchant, lite names, budget items, spending, one page; then the month's count, and the
     // periods, people and tags the rows' quick actions name (the tags name its auto-tag too).

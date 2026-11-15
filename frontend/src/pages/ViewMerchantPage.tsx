@@ -22,6 +22,7 @@ import { useChartTheme } from '../hooks/useChartTheme';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useSeededState } from '../hooks/useSeededState';
 import { usePageInRange } from '../hooks/usePageInRange';
+import { SMALLEST_TRANSACTION_PAGE_SIZE, TRANSACTION_PAGE_SIZES, useTransactionPageSize } from '../hooks/useTransactionPageSize';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -172,8 +173,6 @@ function monthEnd(month: string): string {
   return `${month}-${String(days).padStart(2, '0')}`;
 }
 
-const TRANSACTIONS_PER_PAGE = 25;
-
 type OpenDialog = 'assign' | 'duplicates' | 'merge' | 'delete' | null;
 
 const ViewMerchantPage: React.FC = () => {
@@ -203,15 +202,16 @@ const ViewMerchantPage: React.FC = () => {
   // Pagination for the merchant transactions table: back to the first page when
   // switching merchants.
   const [transactionPage, setTransactionPage] = useSeededState(() => 1, [merchantUuid]);
+  const [transactionsPerPage, setTransactionsPerPage] = useTransactionPageSize();
   const transactionsQuery = usePaginatedTransactionsQuery(
     transactionPage,
-    TRANSACTIONS_PER_PAGE,
+    transactionsPerPage,
     { merchant_uuid: merchantUuid ?? '' },
     { enabled: !!merchantUuid, meta: { suppressErrorToast: true } },
   );
   const pageTransactions: Transaction[] = transactionsQuery.data?.transactions ?? EMPTY_LIST;
   const totalTransactions = transactionsQuery.data?.pagination.total ?? 0;
-  const totalPages = Math.ceil(totalTransactions / TRANSACTIONS_PER_PAGE);
+  const totalPages = Math.ceil(totalTransactions / transactionsPerPage);
   // Back to the last page when the list shrinks under the one shown.
   usePageInRange(transactionPage, transactionsQuery.data && !transactionsQuery.isFetching ? totalPages : undefined, setTransactionPage);
 
@@ -689,9 +689,13 @@ const ViewMerchantPage: React.FC = () => {
                   currentPage={transactionPage}
                   totalPages={totalPages}
                   totalItems={totalTransactions}
-                  itemsPerPage={TRANSACTIONS_PER_PAGE}
+                  itemsPerPage={transactionsPerPage}
                   onPageChange={setTransactionPage}
                   itemLabel="transactions"
+                  // The picker whenever the size could change what shows, so a choice can be taken back.
+                  {...(totalTransactions > SMALLEST_TRANSACTION_PAGE_SIZE
+                    ? { pageSizeOptions: TRANSACTION_PAGE_SIZES, onItemsPerPageChange: setTransactionsPerPage }
+                    : {})}
                 />
               ) : undefined
             }

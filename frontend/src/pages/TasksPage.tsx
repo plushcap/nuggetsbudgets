@@ -70,7 +70,6 @@ const TasksPage: React.FC = () => {
     fixedFilters: TASK_FILTERS,
     defaultFilters: START,
     initialFilters: startingView,
-    pageSizeStorageKey: 'tasksPage_pageSize',
   });
   const assignee = list.filters.assignee ?? 'all';
 

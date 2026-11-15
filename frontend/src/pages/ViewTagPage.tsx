@@ -25,6 +25,7 @@ import { useOpenTransactionEdit } from '../hooks/useOpenTransactionEdit';
 import { useFormReset } from '../hooks/useFormReset';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { usePageInRange } from '../hooks/usePageInRange';
+import { SMALLEST_TRANSACTION_PAGE_SIZE, TRANSACTION_PAGE_SIZES, useTransactionPageSize } from '../hooks/useTransactionPageSize';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { CHART_RANGE_OPTIONS, getBucketAxisLegend, getChartRangeOption, getStartOfWeek, type ChartRangeOption } from '../utils/chartRanges';
 import { formatCalendarDate, formatInstantDate, parseCalendarDate, toCalendarDateString } from '../utils/dateUtils';
@@ -54,7 +55,6 @@ import { useBreadcrumb } from '../components/shell/pageChrome';
 import { rowClick } from '../components/StretchedLink';
 import { SMALL_TEXT, scaled } from '../components/templateStyles';
 
-const TRANSACTIONS_PER_PAGE = 25;
 /** The chart opens on a year of months, as the design draws it. */
 const DEFAULT_RANGE_KEY = '12m';
 /** The chart's height beside a breakdown, and where it is the main column's only block. */
@@ -262,11 +262,12 @@ const ViewTagPage: React.FC = () => {
     };
   }, [breakdownQuery.data, children]);
 
-  // One page of the tag's transactions.
-  const txListQuery = useTagTransactionsQuery(tagUuid, { limit: TRANSACTIONS_PER_PAGE, offset: (currentPage - 1) * TRANSACTIONS_PER_PAGE });
+  // One page of the tag's transactions, of the rows per page this browser chose.
+  const [transactionsPerPage, setTransactionsPerPage] = useTransactionPageSize();
+  const txListQuery = useTagTransactionsQuery(tagUuid, { limit: transactionsPerPage, offset: (currentPage - 1) * transactionsPerPage });
   const transactions = txListQuery.data?.transactions ?? EMPTY_LIST;
   const totalTransactions = txListQuery.data?.total ?? 0;
-  const totalPages = Math.ceil(totalTransactions / TRANSACTIONS_PER_PAGE);
+  const totalPages = Math.ceil(totalTransactions / transactionsPerPage);
   usePageInRange(currentPage, txListQuery.data && !txListQuery.isFetching ? totalPages : undefined, setCurrentPage);
 
   // The breadcrumb: … / Tags / the tag's parents / this tag.
@@ -683,15 +684,18 @@ const ViewTagPage: React.FC = () => {
             />
           }
           footer={
-            totalPages > 1 ? (
+            // Whenever the size could change what shows, so a choice can be taken back.
+            totalTransactions > SMALLEST_TRANSACTION_PAGE_SIZE ? (
               <SharedPagination
                 variant="footer"
                 currentPage={currentPage}
                 totalPages={totalPages}
                 totalItems={totalTransactions}
-                itemsPerPage={TRANSACTIONS_PER_PAGE}
+                itemsPerPage={transactionsPerPage}
                 onPageChange={setCurrentPage}
                 itemLabel="transactions"
+                pageSizeOptions={TRANSACTION_PAGE_SIZES}
+                onItemsPerPageChange={setTransactionsPerPage}
               />
             ) : undefined
           }

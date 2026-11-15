@@ -22,6 +22,7 @@ import { useChartTheme } from '../hooks/useChartTheme';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { useSeededState } from '../hooks/useSeededState';
 import { usePageInRange } from '../hooks/usePageInRange';
+import { SMALLEST_TRANSACTION_PAGE_SIZE, TRANSACTION_PAGE_SIZES, useTransactionPageSize } from '../hooks/useTransactionPageSize';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -161,8 +162,6 @@ const ENVELOPE_HISTORY_PERIODS = 24;
 /** The most budget events the log is asked for: the route's own ceiling. */
 const EVENT_LIMIT = 500;
 
-const ACTIVITY_PER_PAGE = 25;
-
 const ACTIVITY_VIEWS = [
   { value: 'all', label: 'All' },
   { value: 'transactions', label: 'Transactions' },
@@ -247,6 +246,8 @@ const ViewBudgetItemPage: React.FC = () => {
 
   // Activity paging: back to page 1 on a window or view change (not on background refreshes).
   const [activityPage, setActivityPage] = useSeededState(() => 1, [chartRangeKey, activityView]);
+  // The rows per page: this browser's choice for every transaction table.
+  const [activityPerPage, setActivityPerPage] = useTransactionPageSize();
 
   // Range-scoped transactions for this item (only the selected window is fetched;
   // include_children pulls split allocations). keepPreviousData keeps the chart/
@@ -283,10 +284,10 @@ const ViewBudgetItemPage: React.FC = () => {
       activityView === 'all' ? stream : stream.filter((row) => (activityView === 'transactions' ? row.kind === 'transaction' : row.kind === 'event')),
     [stream, activityView],
   );
-  const activityPages = Math.ceil(viewRows.length / ACTIVITY_PER_PAGE);
+  const activityPages = Math.ceil(viewRows.length / activityPerPage);
   // Back to the last page when the list shrinks under the one shown.
   usePageInRange(activityPage, scoped ? activityPages : undefined, setActivityPage);
-  const pageRows = viewRows.slice((activityPage - 1) * ACTIVITY_PER_PAGE, activityPage * ACTIVITY_PER_PAGE);
+  const pageRows = viewRows.slice((activityPage - 1) * activityPerPage, activityPage * activityPerPage);
 
   // The item's figures in the current period and, for an envelope, its last 24 periods:
   // one request, keyed under the item so a budget edit refreshes it. Every figure is worked
@@ -855,9 +856,13 @@ const ViewBudgetItemPage: React.FC = () => {
                   currentPage={activityPage}
                   totalPages={activityPages}
                   totalItems={viewRows.length}
-                  itemsPerPage={ACTIVITY_PER_PAGE}
+                  itemsPerPage={activityPerPage}
                   onPageChange={setActivityPage}
                   itemLabel="entries"
+                  // The picker whenever the size could change what shows, so a choice can be taken back.
+                  {...(viewRows.length > SMALLEST_TRANSACTION_PAGE_SIZE
+                    ? { pageSizeOptions: TRANSACTION_PAGE_SIZES, onItemsPerPageChange: setActivityPerPage }
+                    : {})}
                 />
               ) : undefined
             }

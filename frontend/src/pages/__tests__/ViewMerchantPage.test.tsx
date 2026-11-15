@@ -55,9 +55,9 @@ const withSummary = async (summary: Summary, run: () => Promise<void>) => {
   }
 };
 
-// The merchant's transactions in all, as the server's pagination counts them, and the ones
-// the page shown holds.
-const list = vi.hoisted(() => ({ total: 0, rows: [] as unknown[], monthTotal: 1 }));
+// The merchant's transactions in all, as the server's pagination counts them, the ones
+// the page shown holds, and the pages the table asked for: [page, limit].
+const list = vi.hoisted(() => ({ total: 0, rows: [] as unknown[], monthTotal: 1, pagesAsked: [] as Array<[number, number]> }));
 
 // Other merchants in the ledger, as GET /merchants answers them: with each one's counts, or
 // with ?fields=lite only the names. None by default.
@@ -81,6 +81,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => ({
   usePaginatedTransactionsQuery: (page: number, limit: number, filters?: Record<string, string>) => {
     // The page's count of this month's transactions asks for one row from the month's first day.
     const total = filters?.date_from ? list.monthTotal : list.total;
+    if (!filters?.date_from) list.pagesAsked.push([page, limit]);
     return {
       data: { transactions: filters?.date_from ? [] : list.rows, pagination: { total, totalPages: Math.ceil(total / limit), page, limit } },
       isLoading: false,
@@ -258,18 +259,56 @@ describe('ViewMerchantPage transactions', () => {
   // After the merchant's transactions were reassigned or deleted while a later
   // page was open, the table said "Page 3 of 2" with nothing in it, and stayed so.
   it('goes back to the last page when the list shrinks under the page shown', async () => {
-    list.total = 60; // three pages of 25
+    list.total = 120; // three pages of 50, the default size
     try {
       const { rerender } = renderPage();
       await userEvent.click(await screen.findByRole('button', { name: 'Page 3' }));
       expect(screen.getByRole('button', { name: 'Page 3' })).toHaveAttribute('aria-current', 'page');
 
-      list.total = 40; // two pages now
+      list.total = 80; // two pages now
       rerender(<Theme><ViewMerchantPage /></Theme>);
       expect(await screen.findByRole('button', { name: 'Page 2' })).toHaveAttribute('aria-current', 'page');
       expect(screen.queryByRole('button', { name: 'Page 3' })).not.toBeInTheDocument();
     } finally {
       list.total = 0;
+    }
+  });
+
+  // The footer holds the rows-per-page picker: shown while a size could change what shows,
+  // so someone who chose 200 can choose again, even with every row on one page.
+  it('shows the footer and its rows-per-page picker for more rows than the smallest size, on one page too', async () => {
+    list.total = 40; // one page of 50
+    try {
+      const { rerender } = renderPage();
+      expect(await screen.findByRole('combobox', { name: 'Rows per page' })).toHaveTextContent('50');
+      expect(screen.getByText('Showing 1 to 40 of 40 transactions')).toBeInTheDocument();
+
+      list.total = 25; // fits one page at every size
+      rerender(<Theme><ViewMerchantPage /></Theme>);
+      expect(screen.queryByRole('combobox', { name: 'Rows per page' })).not.toBeInTheDocument();
+    } finally {
+      list.total = 0;
+    }
+  });
+
+  it('asks for the size chosen in its footer, from the page holding the first row shown', async () => {
+    // jsdom lacks the pointer-capture APIs Radix Select calls.
+    Object.assign(window.HTMLElement.prototype, { hasPointerCapture: () => false, releasePointerCapture: () => {}, scrollIntoView: () => {} });
+    list.total = 300;
+    list.pagesAsked.length = 0;
+    try {
+      renderPage();
+      await userEvent.click(await screen.findByRole('button', { name: 'Page 3' }));
+      expect(list.pagesAsked[list.pagesAsked.length - 1]).toEqual([3, 50]);
+
+      // Page 3 of 50 starts at row 101, which is on page 2 of 100.
+      await userEvent.click(screen.getByRole('combobox', { name: 'Rows per page' }));
+      await userEvent.click(await screen.findByRole('option', { name: '100' }));
+      expect(list.pagesAsked[list.pagesAsked.length - 1]).toEqual([2, 100]);
+      expect(localStorage.getItem('transaction-page-size')).toBe('100');
+    } finally {
+      list.total = 0;
+      localStorage.removeItem('transaction-page-size');
     }
   });
 });

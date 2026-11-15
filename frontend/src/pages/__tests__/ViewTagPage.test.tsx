@@ -5,10 +5,17 @@ import { Routes, Route } from 'react-router-dom';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { mockApi, type ApiRequest } from '../../test/apiServer';
-import { tag, uuidFor } from '../../test/fixtures';
+import { tag, transaction, uuidFor } from '../../test/fixtures';
 import { usePageChrome } from '../../components/shell/pageChrome';
 import { CHART_RANGE_OPTIONS } from '../../utils/chartRanges';
 import ViewTagPage, { chartBucketStarts, sharesOfWhole } from '../ViewTagPage';
+
+// jsdom lacks the pointer-capture APIs Radix Select calls.
+Object.assign(window.HTMLElement.prototype, {
+  hasPointerCapture: () => false,
+  releasePointerCapture: () => {},
+  scrollIntoView: () => {},
+});
 
 // The chart needs a laid-out DOM; the figures and tables around it are what is checked.
 vi.mock('@nivo/bar', () => ({ ResponsiveBar: () => null }));
@@ -25,8 +32,11 @@ const slice = (of: ReturnType<typeof tag>, net: number, count = 1) => ({
   id: of.id, uuid: of.uuid, name: of.name, color: of.color, icon: of.icon, is_parent: false, value: Math.abs(net), net, count,
 });
 
-/** The page's routes; `breakdown` answers by the range asked for. */
-const api = (breakdown: (req: ApiRequest) => unknown[] = () => []) =>
+/**
+ * The page's routes; `breakdown` answers by the range asked for, and the tag has
+ * `transactionTotal` transactions: every page asked for answers one row and that total.
+ */
+const api = (breakdown: (req: ApiRequest) => unknown[] = () => [], transactionTotal = 0) =>
   mockApi({
     'GET /tags': [root, holiday, ferry, hotel, snacks],
     'GET /tags/:uuid': holiday,
@@ -36,7 +46,12 @@ const api = (breakdown: (req: ApiRequest) => unknown[] = () => []) =>
     },
     'GET /tags/:uuid/breakdown': (req: ApiRequest) => ({ breakdown: breakdown(req) }),
     'GET /tags/:uuid/timeseries': { bucket: 'month', series: [] },
-    'GET /tags/:uuid/transactions': { transactions: [], total: 0, limit: 25, offset: 0 },
+    'GET /tags/:uuid/transactions': ({ query }: ApiRequest) => ({
+      transactions: transactionTotal === 0 ? [] : [transaction({ id: 1, description: 'Ferry ticket', amount: '-40.00' })],
+      total: transactionTotal,
+      limit: Number(query.get('limit')),
+      offset: Number(query.get('offset')),
+    }),
     // The household's time zone (today), and the lists the transaction table's quick actions read.
     'GET /settings/general': [],
     'GET /budgets/periods': [],
@@ -63,7 +78,10 @@ const renderPage = () =>
     { route: `/tags/${holiday.uuid}` },
   );
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.removeItem('transaction-page-size');
+});
 
 describe('ViewTagPage', () => {
   // The shares were of a float total: 0.01 + 0.14 + 0.01 is 0.16000000000000003, so a share
@@ -150,6 +168,40 @@ describe('ViewTagPage', () => {
     await waitFor(() => expect(server.calls('POST /tags')).toHaveLength(1));
     expect(server.calls('POST /tags')[0].body).toMatchObject({ name: 'Souvenirs', parent_id: 2 });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+  it('asks for pages of the rows-per-page size, and of the size chosen in its footer, from the page holding the first row shown', async () => {
+    const server = api(() => [], 300);
+    const lastPage = () => {
+      const calls = server.calls('GET /tags/:uuid/transactions');
+      return Object.fromEntries(calls[calls.length - 1]?.query ?? []);
+    };
+    renderPage();
+    await waitFor(() => expect(lastPage()).toEqual({ limit: '50', offset: '0' }));
+    expect(await screen.findByText('Showing 1 to 50 of 300 transactions')).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Page 3' }));
+    await waitFor(() => expect(lastPage()).toEqual({ limit: '50', offset: '100' }));
+
+    // Page 3 of 50 starts at row 101, which is on page 2 of 100.
+    await user.click(screen.getByRole('combobox', { name: 'Rows per page' }));
+    await user.click(await screen.findByRole('option', { name: '100' }));
+    await waitFor(() => expect(lastPage()).toEqual({ limit: '100', offset: '100' }));
+    expect(await screen.findByText('Showing 101 to 200 of 300 transactions')).toBeInTheDocument();
+    expect(localStorage.getItem('transaction-page-size')).toBe('100');
+  });
+
+  // The footer holds the picker: shown while a size could change what shows, even on one page.
+  it('shows the footer for more rows than the smallest size, and not for fewer', async () => {
+    api(() => [], 40);
+    const { unmount } = renderPage();
+    expect(await screen.findByRole('combobox', { name: 'Rows per page' })).toHaveTextContent('50');
+    unmount();
+
+    api(() => [], 25);
+    renderPage();
+    expect((await screen.findAllByText('Ferry ticket')).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('combobox', { name: 'Rows per page' })).not.toBeInTheDocument();
   });
 });
 

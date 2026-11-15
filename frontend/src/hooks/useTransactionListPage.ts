@@ -18,15 +18,12 @@ import { useAuth } from '../contexts/AuthContext';
 import { buildTransactionFilterParams, parseUrlFilters } from '../utils/transactionFilterParams';
 import { periodKey } from '../utils/budgetPeriods';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { readStored, writeStored } from '../utils/storage';
+import { writeStored } from '../utils/storage';
 import { SELECTED_PERIOD_STORAGE_KEY, useSharedPeriodSelection } from './useBudgetPeriodSelection';
 import { usePeriodStepper } from '../components/shell/pageChrome';
 import { usePageInRange } from './usePageInRange';
 import { useSeededState } from './useSeededState';
-
-/** The page sizes the lists offer; the first is the one they start with. */
-export const TRANSACTION_PAGE_SIZES = [25, 50, 100] as const;
-const DEFAULT_PAGE_SIZE = TRANSACTION_PAGE_SIZES[0];
+import { useTransactionPageSize } from './useTransactionPageSize';
 
 /** No filter set, as the filter bar reads it. */
 const NO_FILTERS = {
@@ -50,8 +47,6 @@ export interface TransactionListPageOptions {
    * parameters, a view remembered for the session. They win over `defaultFilters`.
    */
   initialFilters?: (searchParams: URLSearchParams) => TransactionFilters;
-  /** Where the chosen page size is kept for the session. */
-  pageSizeStorageKey: string;
 }
 
 export interface TransactionListPage {
@@ -86,11 +81,6 @@ export interface TransactionListPage {
   openNotes: ReadonlyMap<string, TransactionNoteMark>;
 }
 
-const readPageSize = (searchParams: URLSearchParams, storageKey: string): number => {
-  const asked = Number(searchParams.get('pageSize') ?? readStored('session', storageKey));
-  return (TRANSACTION_PAGE_SIZES as readonly number[]).includes(asked) ? asked : DEFAULT_PAGE_SIZE;
-};
-
 /** A filter's value as the address holds it, or null when it is the list's default (and so left out). */
 const urlValue = (value: unknown, fallback: unknown): string | null => {
   const empty = (v: unknown) => v === null || v === undefined || v === '';
@@ -102,10 +92,11 @@ const urlValue = (value: unknown, fallback: unknown): string | null => {
 const OPEN_THREADS = { status: 'open', limit: 200 } as const;
 
 /**
- * The state of a page that lists the ledger's transactions (Transactions, Tasks): its filters,
- * page and page size, kept in the address so a reload or a shared link opens the same list; the
- * page of transactions they ask for; the selection; and the lists its filters and rows name
- * things from.
+ * The state of a page that lists the ledger's transactions (Transactions, Tasks): its filters
+ * and page, kept in the address so a reload or a shared link opens the same list; its page size,
+ * which is this browser's choice for every transaction table (useTransactionPageSize) and so
+ * isn't in the address; the page of transactions they ask for; the selection; and the lists its
+ * filters and rows name things from.
  *
  * The period filter is the header's: choosing a period here moves the header's stepper to it,
  * and stepping the header filters the list by the period it lands on. "All periods" leaves the
@@ -115,8 +106,7 @@ export function useTransactionListPage({
   fixedFilters,
   defaultFilters: ownDefaults,
   initialFilters,
-  pageSizeStorageKey,
-}: TransactionListPageOptions): TransactionListPage {
+}: TransactionListPageOptions = {}): TransactionListPage {
   const { user } = useAuth();
   const currentUserId = user?.id ?? null;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -171,18 +161,15 @@ export function useTransactionListPage({
     if (chosen) writeStored('session', SELECTED_PERIOD_STORAGE_KEY, periodKey(chosen));
   };
 
-  const [pageSize, setPageSizeState] = useState(() => readPageSize(searchParams, pageSizeStorageKey));
+  // The rows per page. A new size doesn't send the list back to page 1: the footer first moves
+  // to the page that holds the first row shown.
+  const [pageSize, setPageSize] = useTransactionPageSize();
 
   // The page starts as the URL has it, and goes back to 1 when the filters change.
   const [page, setPage] = useSeededState<number>(
     (current) => (current === undefined ? parseInt(searchParams.get('page') || '1') || 1 : 1),
-    [filters, budgetPeriodId, pageSize],
+    [filters, budgetPeriodId],
   );
-
-  const setPageSize = (next: number) => {
-    setPageSizeState(next);
-    writeStored('session', pageSizeStorageKey, String(next));
-  };
 
   // Paginated transactions, keyed on the filters + page.
   const filterParams = useMemo(
@@ -201,7 +188,7 @@ export function useTransactionListPage({
   );
   const transactions = useMemo(() => transactionsQuery.data?.transactions ?? EMPTY_LIST, [transactionsQuery.data]);
 
-  // Keep the URL in sync with the filters, the page and the page size. The header's `period`
+  // Keep the URL in sync with the filters and the page. The header's `period`
   // stays as it is, but for a period asked for here, which is written until the header shows it.
   useEffect(() => {
     const next = new URLSearchParams();
@@ -211,14 +198,13 @@ export function useTransactionListPage({
     });
     if (budgetPeriodId !== null) next.set('budgetPeriodId', String(budgetPeriodId));
     if (page > 1) next.set('page', String(page));
-    if (pageSize !== DEFAULT_PAGE_SIZE) next.set('pageSize', String(pageSize));
     const period = requestedPeriodKey ?? searchParams.get('period');
     if (period) next.set('period', period);
     next.sort();
     const current = new URLSearchParams(searchParams);
     current.sort();
     if (current.toString() !== next.toString()) setSearchParams(next, { replace: true });
-  }, [filters, defaults, budgetPeriodId, page, pageSize, requestedPeriodKey, searchParams, setSearchParams]);
+  }, [filters, defaults, budgetPeriodId, page, requestedPeriodKey, searchParams, setSearchParams]);
 
   // The selection is of the rows shown: another page, or other filters, starts it over.
   const [selected, setSelected] = useSeededState<Set<string>>(() => new Set(), [filters, budgetPeriodId, page, pageSize]);

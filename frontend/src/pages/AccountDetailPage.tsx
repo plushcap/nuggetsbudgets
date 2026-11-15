@@ -33,6 +33,7 @@ import { useChartTheme } from '../hooks/useChartTheme';
 import { useConfirmation } from '../hooks/useConfirmation';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { usePageInRange } from '../hooks/usePageInRange';
+import { TRANSACTION_PAGE_SIZES, useTransactionPageSize } from '../hooks/useTransactionPageSize';
 import { buildAccountTransactionFilterParams, parseUrlFilters } from '../utils/transactionFilterParams';
 import { TRANSACTION_TYPE_OPTIONS } from '../utils/vocabularyOptions';
 import { periodChoices } from '../utils/budgetPeriods';
@@ -69,7 +70,6 @@ import { eyebrowText } from '../components/Eyebrow';
 import { useHideGlobalSearch } from '../components/shell/pageChrome';
 import { SMALL_TEXT, scaled } from '../components/templateStyles';
 
-const TRANSACTIONS_PER_PAGE = 25;
 const HISTORY_POINTS = 12;
 /** The chart's height on a phone, and the least it is anywhere. */
 const CHART_HEIGHT = 240;
@@ -345,9 +345,11 @@ const AccountDetailPage: React.FC = () => {
   const { data: budgetItems = EMPTY_LIST } = useBudgetItemsQuery();
   const { data: users = EMPTY_LIST } = useUsersQuery();
 
+  // The rows per page: this browser's choice for every transaction table.
+  const [pageSize, setPageSize] = useTransactionPageSize();
   const transactionParams = useMemo(
-    () => ({ page: currentPage, limit: TRANSACTIONS_PER_PAGE, ...buildAccountTransactionFilterParams(filters) }),
-    [currentPage, filters],
+    () => ({ page: currentPage, limit: pageSize, ...buildAccountTransactionFilterParams(filters) }),
+    [currentPage, pageSize, filters],
   );
   const transactionsQuery = useAccountTransactionsQuery(uuid, transactionParams);
 
@@ -851,9 +853,11 @@ const AccountDetailPage: React.FC = () => {
                 currentPage={currentPage}
                 totalPages={totalPages}
                 totalItems={totalTransactions ?? 0}
-                itemsPerPage={TRANSACTIONS_PER_PAGE}
+                itemsPerPage={pageSize}
                 onPageChange={handlePageChange}
                 itemLabel="transactions"
+                pageSizeOptions={TRANSACTION_PAGE_SIZES}
+                onItemsPerPageChange={setPageSize}
               />
             ) : undefined
           }

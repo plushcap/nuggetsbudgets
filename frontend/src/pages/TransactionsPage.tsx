@@ -32,7 +32,7 @@ const viewOf = (filters: TransactionFilters): string | null =>
  */
 const TransactionsPage: React.FC = () => {
   const openEdit = useOpenTransactionEdit();
-  const list = useTransactionListPage({ pageSizeStorageKey: 'transactionsPage_pageSize' });
+  const list = useTransactionListPage();
 
   const views: TransactionFilterViews = {
     label: 'View',
