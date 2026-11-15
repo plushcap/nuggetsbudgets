@@ -37,40 +37,49 @@ export function nextPeriodMonth(
 }
 
 /**
- * What the button that opens the dialog says: the month it will offer ("Create December
- * period"), or "Create period" when that month already has one (every month of the coming year
- * has), so the button never names a month it can't create.
+ * The month after the period shown, when the ledger has no period for it: the one "Create …
+ * period" on the Budget page offers, beside the header's stepper, which can't step there.
+ * null when that month has a period, an archived one included: it still holds its month, so
+ * there is nothing to create (it is restored in Settings → Budget Periods).
  */
-export function createPeriodLabel(budgetPeriods: readonly Pick<BudgetPeriod, 'year' | 'month_number'>[], today: string = todayLocal()): string {
-  const { year, month } = nextPeriodMonth(budgetPeriods, today);
-  const taken = budgetPeriods.some((period) => period.year === year && period.month_number === month);
-  return taken ? 'Create period' : `Create ${monthName(month)} period`;
+export function missingNextMonth(
+  budgetPeriods: readonly Pick<BudgetPeriod, 'year' | 'month_number'>[],
+  shown: Pick<BudgetPeriod, 'year' | 'month_number'>,
+): { year: number; month: number } | null {
+  const next = shown.month_number === 12 ? { year: shown.year + 1, month: 1 } : { year: shown.year, month: shown.month_number + 1 };
+  return budgetPeriods.some((period) => period.year === next.year && period.month_number === next.month) ? null : next;
 }
 
 /**
  * The dialog that creates a budget period, for a month of last year, this year or next, opened
  * by `trigger` (the header's button, or the empty state's: a ledger with no periods yet needs a
- * way forward). It opens on the next month without a period (`nextPeriodMonth`), which is the
- * one usually wanted; any other month can be chosen. `showPeriod` shows the first period it
+ * way forward). It opens on `month` (the header's: the month after the period shown), else on
+ * the next month from today without a period (`nextPeriodMonth`); any other month can be chosen. `showPeriod` shows the first period it
  * matches once the list is fresh: the one created, or the one another member created first.
  */
 const CreatePeriodDialog: React.FC<{
   trigger: React.ReactElement;
   budgetPeriods: BudgetPeriod[];
   showPeriod: (match: (period: BudgetPeriod) => boolean) => Promise<void>;
-}> = ({ trigger, budgetPeriods, showPeriod }) => {
+  /** The month it opens on. */
+  month?: { year: number; month: number } | undefined;
+}> = ({ trigger, budgetPeriods, showPeriod, month: offered }) => {
   const createPeriod = useCreateBudgetPeriodMutation();
   const fieldId = useId();
   const [open, setOpen] = useState(false);
-  const [{ year, month }, setChosen] = useState(() => nextPeriodMonth(budgetPeriods));
+  const [{ year, month }, setChosen] = useState(() => offered ?? nextPeriodMonth(budgetPeriods));
   const setYear = (value: number) => setChosen((chosen) => ({ ...chosen, year: value }));
   const setMonth = (value: number) => setChosen((chosen) => ({ ...chosen, month: value }));
   const thisYear = Number(todayLocal().slice(0, 4));
-  // Each time it opens it starts from the next month without a period, as the list is then.
+  // Each time it opens it starts from the month offered, or the next one without a period, as the list is then.
   const changeOpen = (next: boolean) => {
-    if (next) setChosen(nextPeriodMonth(budgetPeriods));
+    if (next) setChosen(offered ?? nextPeriodMonth(budgetPeriods));
     setOpen(next);
   };
+
+  // Last year, this year and next, and the year it opened on when that is none of them (the
+  // month after an old period).
+  const years = [...new Set([thisYear - 1, thisYear, thisYear + 1, year])].sort((a, b) => a - b);
 
   const create = async () => {
     const monthLabel = new Date(year, month - 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
@@ -133,7 +142,7 @@ const CreatePeriodDialog: React.FC<{
               <Select.Root size="3" value={String(year)} onValueChange={(value) => setYear(parseInt(value))}>
                 <Select.Trigger id={`${fieldId}-year`} />
                 <Select.Content>
-                  {[thisYear - 1, thisYear, thisYear + 1].map((y) => (
+                  {years.map((y) => (
                     <Select.Item key={y} value={String(y)}>{y}</Select.Item>
                   ))}
                 </Select.Content>

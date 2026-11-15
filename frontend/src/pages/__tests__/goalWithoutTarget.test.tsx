@@ -44,7 +44,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('a goal with no target or date', () => {
   it('is listed on the Goals page as having none', async () => {
-    const api = mockApi({ 'GET /goals': { goals: [listed] } });
+    const api = mockApi({ 'GET /goals': { goals: [listed] }, 'GET /settings/general': [] });
     renderWithProviders(<Theme><GoalsPage /></Theme>);
     expect(await screen.findByText('Made as an item')).toBeInTheDocument();
     expect(screen.getByText('No target')).toBeInTheDocument(); // in place of a percentage

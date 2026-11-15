@@ -65,9 +65,29 @@ export const isReviewed = (transaction: Transaction): boolean => transaction.rev
 /** Whether the transaction is flagged for another look. */
 export const isFlagged = (transaction: Transaction): boolean => transaction.review_status === transactionReviewStatus.enum.flagged;
 
-/** What a click on the review circle does, for its name and tooltip. */
-export const reviewActionWords = (transaction: Transaction): string =>
-  isReviewed(transaction) ? 'Reviewed. Mark as not reviewed' : `${reviewStatusWords(transaction)}. Mark reviewed`;
+/**
+ * The closed budget period that locks the row, by name, or null: the list's own word
+ * (`closed_period_name`, the server's answer to "would a change be refused"), never worked
+ * out here. A locked row keeps its amount, date, budget and review status until an admin
+ * reopens the period; its notes, tags, attachments and assignee still change.
+ */
+export const closedPeriodNameOf = (transaction: Transaction): string | null => transaction.closed_period_name || null;
+
+/** Whether a closed budget period locks the row. */
+export const isLockedByClosedPeriod = (transaction: Transaction): boolean => closedPeriodNameOf(transaction) !== null;
+
+/** Why a locked row's review circle and financial quick actions are off, for a tooltip and a screen reader; null for a row that isn't locked. */
+export const closedPeriodLockWords = (transaction: Transaction): string | null => {
+  const period = closedPeriodNameOf(transaction);
+  return period === null ? null : `${period} is closed: the amount, date, budget and review status stay as they are`;
+};
+
+/** What a click on the review circle does, for its name and tooltip; on a locked row, its status and why it stays. */
+export const reviewActionWords = (transaction: Transaction): string => {
+  const period = closedPeriodNameOf(transaction);
+  if (period !== null) return `${reviewStatusWords(transaction)}. ${period} is closed`;
+  return isReviewed(transaction) ? 'Reviewed. Mark as not reviewed' : `${reviewStatusWords(transaction)}. Mark reviewed`;
+};
 
 const REVIEW_STATUS_WORDS: Record<string, string> = { reviewed: 'Reviewed', flagged: 'Flagged' };
 
@@ -79,9 +99,12 @@ export const reviewStatusWords = (transaction: Transaction): string =>
 export const isIncomeAmount = (transaction: Transaction): boolean =>
   transaction.type === transactionType.enum.income && transaction.amount > 0;
 
-/** The periods the quick actions offer: the three latest not archived, newest first (the list is oldest first). */
+/**
+ * The periods the quick actions offer: the three latest a transaction can be filed under (not
+ * archived, not closed), newest first (the list is oldest first).
+ */
 export const latestBudgetPeriods = (budgetPeriods: BudgetPeriod[]): BudgetPeriod[] =>
-  budgetPeriods.filter((period) => !period.archived_at).slice(-3).reverse();
+  budgetPeriods.filter((period) => !period.archived_at && !period.closed_at).slice(-3).reverse();
 
 /** A tag's chosen icon, or the plain tag icon. */
 export const tagIconComponent = (tag: { icon?: string | null | undefined }): IconComponent =>

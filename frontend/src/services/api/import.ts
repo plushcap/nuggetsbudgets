@@ -187,12 +187,22 @@ export const getImportAccounts = async (): Promise<ImportAccountsResponse> => {
   }
 };
 
+/** What a page of the sync log is narrowed by (the route's filters): each left out is no filter. */
+export interface SyncLogFilters {
+  status?: string;
+  trigger?: string;
+  /** An account's uuid: the single-account syncs of that account. */
+  account?: string;
+  search?: string;
+}
+
 /**
- * Get import sync log
+ * A page of the ledger's sync log, newest first, filtered on the server, with the whole
+ * log's counts and the statuses and triggers there are in it.
  */
-export const getImportSyncLog = async (limit = 50, offset = 0): Promise<SyncLogPage> => {
+export const getImportSyncLog = async (limit = 50, offset = 0, filters: SyncLogFilters = {}): Promise<SyncLogPage> => {
   try {
-    const response = await fetch(`${API_BASE_URL}/import/sync-log${queryString(importSyncLogQuery, { limit, offset })}`, {
+    const response = await fetch(`${API_BASE_URL}/import/sync-log${queryString(importSyncLogQuery, { limit, offset, ...filters })}`, {
       headers: getAuthHeaders(),
     });
     return parseAnswer(syncLogPageResponseSchema, await handleResponse<unknown>(response), 'sync log');

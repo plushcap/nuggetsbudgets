@@ -2,7 +2,7 @@ import { useQuery, useMutation, useQueryClient, type QueryKey } from '@tanstack/
 import {
   getPaginatedTransactionsWithFilters, getTransactionsWithFilters, getTransaction,
   createTransaction, updateTransaction, deleteTransaction, bulkUpdateTransactions,
-  applyTagToTransaction, removeTagFromTransaction, splitTransaction, unsplitTransaction, getTransactionTags,
+  applyTagToTransaction, applyTagsToTransactions, removeTagFromTransaction, splitTransaction, unsplitTransaction, getTransactionTags,
   createTransfer,
 } from '../../services/api';
 import { transactionKeys } from './keys';
@@ -84,26 +84,14 @@ export function useApplyTagToTransactionMutation() {
   return useMutation({ mutationFn: (args: Parameters<typeof applyTagToTransaction>) => applyTagToTransaction(...args), onSuccess: invalidate });
 }
 /**
- * Tags applied to many transactions at once: one request a tag and transaction (the API has
- * no bulk tag), one after another, and the lists refreshed once when they are all done, not
- * after each. A failure doesn't stop the rest: the answer counts them and keeps the last.
+ * Tags applied to many transactions at once, in one request that tags them all or (refused)
+ * none. The lists are refreshed once, after a refusal too: one says a transaction or a tag
+ * shown here is gone.
  */
 export function useApplyTagsToTransactionsMutation() {
   const invalidate = useInvalidateTransactions();
   return useMutation({
-    mutationFn: async (pairs: ReadonlyArray<Parameters<typeof applyTagToTransaction>>) => {
-      let failed = 0;
-      let lastError: unknown;
-      for (const pair of pairs) {
-        try {
-          await applyTagToTransaction(...pair);
-        } catch (error) {
-          failed += 1;
-          lastError = error;
-        }
-      }
-      return { failed, lastError };
-    },
+    mutationFn: (args: Parameters<typeof applyTagsToTransactions>) => applyTagsToTransactions(...args),
     onSettled: invalidate,
   });
 }

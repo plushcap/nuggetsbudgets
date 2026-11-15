@@ -4,9 +4,10 @@ import type { DB } from '../../db/schema.generated.js';
 import { getDb } from '../../db/withTenant.js';
 import { DomainError } from '../domainErrors.js';
 import { createLogger } from '../../utils/logger.js';
-import { toCents } from '../../utils/money.js';
-import { BudgetChangeError, BudgetService } from '../BudgetService.js';
+import { centsToAmount, toCents } from '../../utils/money.js';
+import { BudgetChangeError, BudgetService, type StartingBalanceChange } from '../BudgetService.js';
 import { BudgetItemTypeChange } from './BudgetItemTypeChange.js';
+import { definitionLocked, definitionLockedSql, refuseLockedDefinitionChange } from './definitionLock.js';
 import { applyBudgetItemAutoTags } from '../tags/TaggingService.js';
 import { asId, firstMissingReference, missingReferenceError, type TenantReferenceField } from '../tenantReferences.js';
 import { isLockConflict } from '../transactions/locks.js';
@@ -18,7 +19,8 @@ const logger = createLogger({ service: 'BudgetItemEditor' });
  * them means for its envelope. The envelope's money is event-sourced, so a starting
  * balance or its date is never written to a period item: BudgetService appends the event
  * of the difference, or moves the starting balance to its period. A change of kind
- * (envelope ↔ monthly, bill ↔ not) goes through BudgetItemTypeChange.
+ * (envelope ↔ monthly, bill ↔ not) goes through BudgetItemTypeChange, and is refused once
+ * the item has history (definitionLock.ts): every answer carries `definition_locked`.
  *
  * Runs on the request's tenant transaction (getDb()). A refusal is one of the errors
  * below, thrown before or during the writes, so the caller's transaction rolls them back.
@@ -104,11 +106,51 @@ export type BudgetItemFields = Record<string, unknown>;
  */
 export type BudgetItemCreateFields = Insertable<DB['budget_items']>;
 
-/** Every budget item of the ledger with its category's name, by type (descending), then name. */
+/**
+ * What a create or an update answers: the item's row, whether its history now fixes its
+ * definition, and, when a starting-balance change was filed outside the period the starting
+ * balance is in (that one, or one after it, is closed), what was filed where.
+ */
+export type SavedBudgetItem = Selectable<DB['budget_items']> & {
+  definition_locked: boolean;
+  starting_balance_correction?: {
+    /** The difference recorded, signed, as decimal text. */
+    amount: string;
+    closed_period_name: string;
+    closed_period_uuid: string;
+    filed_in_period_name: string;
+    filed_in_period_uuid: string;
+  };
+};
+
+/** The answer for a saved item: its row with `definition_locked`, and the correction a starting-balance change made. */
+async function savedBudgetItem(item: Selectable<DB['budget_items']>, change: StartingBalanceChange | null): Promise<SavedBudgetItem> {
+  const correction = change?.correction;
+  return {
+    ...item,
+    definition_locked: await definitionLocked(item.id),
+    ...(correction
+      ? {
+        starting_balance_correction: {
+          amount: centsToAmount(correction.amountCents),
+          closed_period_name: correction.closed.name,
+          closed_period_uuid: correction.closed.uuid,
+          filed_in_period_name: correction.filedIn.name,
+          filed_in_period_uuid: correction.filedIn.uuid,
+        },
+      }
+      : {}),
+  };
+}
+
+/**
+ * Every budget item of the ledger with its category's name, by type (descending), then name,
+ * each with `definition_locked`: whether its history fixes its kind (definitionLock.ts).
+ */
 export async function listBudgetItems(): Promise<Record<string, unknown>[]> {
   // Raw sql: bi.* alongside a joined column.
   const { rows } = await sql<Record<string, unknown>>`
-    SELECT bi.*, c.name as category_name
+    SELECT bi.*, c.name as category_name, ${definitionLockedSql(sql.ref('bi.id'))} AS definition_locked
     FROM budget_items bi
     LEFT JOIN categories c ON bi.category_id = c.id
     ORDER BY bi.type DESC, bi.name
@@ -120,7 +162,7 @@ export async function listBudgetItems(): Promise<Record<string, unknown>[]> {
  * Create a budget item, with a period item in every existing period, and its envelope's
  * starting balance as an event when it rolls over.
  */
-export async function createBudgetItem(fields: BudgetItemCreateFields, userId: number): Promise<Selectable<DB['budget_items']>> {
+export async function createBudgetItem(fields: BudgetItemCreateFields, userId: number): Promise<SavedBudgetItem> {
   const {
     name,
     description,
@@ -205,10 +247,11 @@ export async function createBudgetItem(fields: BudgetItemCreateFields, userId: n
 
   // An envelope's starting balance is an event in the log, which is what its
   // balance is computed from; budget_period_items.starting isn't read.
-  if (budgetItem.rollover) {
-    await new BudgetService().changeStartingBalance(budgetItem, 0, startingCents, userId);
-  }
-  return budgetItem;
+  // A starting date in a closed month: the balance is filed in the current open period, and the answer says so.
+  const change = budgetItem.rollover
+    ? await new BudgetService().changeStartingBalance(budgetItem, 0, startingCents, userId)
+    : null;
+  return savedBudgetItem(budgetItem, change);
 }
 
 /**
@@ -233,7 +276,7 @@ export async function createBudgetItem(fields: BudgetItemCreateFields, userId: n
  * waits for a sync's row today (it locks the item's transactions FOR KEY SHARE, for auto-tags,
  * which a sync's FOR NO KEY UPDATE doesn't block).
  */
-export async function updateBudgetItem(uuid: string, updates: BudgetItemFields, userId: number): Promise<Selectable<DB['budget_items']>> {
+export async function updateBudgetItem(uuid: string, updates: BudgetItemFields, userId: number): Promise<SavedBudgetItem> {
   try {
     return await updateLockedBudgetItem(uuid, updates, userId);
   } catch (err) {
@@ -244,8 +287,9 @@ export async function updateBudgetItem(uuid: string, updates: BudgetItemFields, 
 }
 
 /** {@link updateBudgetItem}'s work, under the item's lock. */
-async function updateLockedBudgetItem(uuid: string, updates: BudgetItemFields, userId: number): Promise<Selectable<DB['budget_items']>> {
-  const startingCents = requiredStartingCents(updates.rollover_starting_balance);
+async function updateLockedBudgetItem(uuid: string, updates: BudgetItemFields, userId: number): Promise<SavedBudgetItem> {
+  // Refused here, before anything is read, when it isn't an amount.
+  requiredStartingCents(updates.rollover_starting_balance);
   const budgetService = new BudgetService();
   const trx = getDb();
 
@@ -297,6 +341,8 @@ async function updateLockedBudgetItem(uuid: string, updates: BudgetItemFields, u
     transaction_auto_tag_id: changed('transaction_auto_tag_id'),
   });
 
+  // Its kind and whether it rolls over are fixed once it has history; the same values sent back are no change.
+  await refuseLockedDefinitionChange(currentItem, updateValues);
   const typeChange = await BudgetItemTypeChange.before(currentItem, updateValues);
 
   logger.debug({ uuid, fieldsToUpdate: Object.keys(updateValues).length }, 'Executing budget item UPDATE query');
@@ -316,11 +362,18 @@ async function updateLockedBudgetItem(uuid: string, updates: BudgetItemFields, u
   // A changed starting balance adds the difference to the log; the events already
   // there stay as they are. The stored value is a NUMERIC string and the request's a
   // number, so they're compared in cents. As on create, it counts for an item that rolls over.
-  if (updates.rollover_starting_balance !== undefined && updatedItem.rollover) {
-    const before = startingBalanceCents(currentItem.rollover_starting_balance) ?? 0;
+  // When the period the starting balance is in (or one after it) is closed, the difference is
+  // filed in the current open period, and the answer says so (starting_balance_correction).
+  let startingChange: StartingBalanceChange | null = null;
+  // An item that didn't roll over has no starting-balance event, whatever amount its row held:
+  // becoming an envelope, it records the whole of what it now holds, from nothing.
+  const becameEnvelope = updatedItem.rollover && !currentItem.rollover;
+  if ((updates.rollover_starting_balance !== undefined || becameEnvelope) && updatedItem.rollover) {
+    const before = becameEnvelope ? 0 : startingBalanceCents(currentItem.rollover_starting_balance) ?? 0;
+    const startingCents = startingBalanceCents(updatedItem.rollover_starting_balance) ?? 0;
     if (before !== startingCents) {
       logger.info({ budgetItemId: updatedItem.id, userId }, 'Budget starting balance changed');
-      await budgetService.changeStartingBalance(updatedItem, before, startingCents, userId);
+      startingChange = await budgetService.changeStartingBalance(updatedItem, before, startingCents, userId);
     }
   }
 
@@ -353,5 +406,5 @@ async function updateLockedBudgetItem(uuid: string, updates: BudgetItemFields, u
     logger.info({ budgetItemId: updatedItem.id, transactionsUpdated: autoTagged }, 'Applied retroactive auto-tags to transactions');
   }
 
-  return updatedItem;
+  return savedBudgetItem(updatedItem, startingChange);
 }

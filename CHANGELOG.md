@@ -61,7 +61,83 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   backup still restores), and a verify or restore refuses data whose rows differ: a backup cut
   short or damaged.
 
+### Added
+
+- **Closing a month.** Monthly close-out ends with **Close** for the period: enabled once
+  every step is done (nothing overspent and no transaction of the month waiting for review,
+  every zero-balance account balanced, the envelope account reconciled) and the month's last
+  day has passed, and otherwise disabled with the reasons under it. The server works the
+  steps out and checks them again when the period is closed. A closed period is read-only,
+  enforced by the server: its budget (planned amounts, money moved between items, the date of a
+  starting balance) and its transactions (amount, date, type, status, description, merchant, budget
+  item, period, review status, splits, transfers, deletion) answer 409
+  `BUDGET_PERIOD_CLOSED`; notes, tags, attachments, annotations and the assignee still
+  change. No transaction can be filed under a closed period, so the period pickers offer
+  only open ones. An admin of the ledger reopens a period from Close-out or the Budget page,
+  after a warning. A bank sync never fails over a closed month: a transaction of one comes
+  in under no period and needing review, a transaction already in one still follows the
+  bank's amount and status (and is put up for review when the amount changed), and Home
+  warns of transactions that need review in a closed month. The MCP tools hand the refusal
+  to the model, whose instructions say not to retry it; `list_budget_periods` takes
+  `openOnly`. Settings → Budget periods shows which periods are closed.
+  The transaction lists show a closed period's rows as locked: a padlock that names the
+  period, the review circle and the quick actions for review, period and budget item turned
+  off, and "Mark reviewed" and "Set budget item" for a selection applied to the other rows,
+  saying how many were left. Assigning and tagging still take them. The list answers say
+  which rows (`closed_period_name`). On a budget item's edit page the starting balance's date
+  is turned off, with the reason, while its month is closed.
+- **Months are closed in order, oldest first, and reopened newest first.** An envelope's
+  balance runs on from month to month, so a change in an open month before a closed one would
+  change the closed month's figures; now no open month ever comes before a closed one. Close
+  is disabled while an earlier month is open, with the reason ("Close October 2026 first")
+  and a link to that month's close-out (409 `EARLIER_PERIOD_OPEN`); Reopen is disabled while a
+  later month is closed ("Reopen November 2026 first", 409 `LATER_PERIOD_CLOSED`); and a
+  budget period can't be created before a closed one (409 `PERIOD_BEFORE_CLOSED`: reopen the
+  later months first). Archived periods count in the order like any other. Settings → Budget
+  periods says which month each one waits for.
+- **Close all earlier months as they are.** A ledger that never closed a month doesn't have to
+  repair every old one first: an admin of the ledger can close every ended, open month before
+  a chosen one in one step, without their close-out checks, from Close-out or Settings →
+  Budget periods, after a warning that says how many months it closes and what is skipped. Each
+  is marked "Closed without checks" (`closed_unchecked`), is read-only like any closed month,
+  and can be reopened, newest first. Closing a single month still makes every check.
+- **Home's closed-month warning counts only what arrived after the month was closed**: a
+  transaction a bank sync brought in for a closed month, or one in a closed month whose amount
+  the bank changed, still unreviewed. Transactions that were already unreviewed when the month
+  was closed (as after "close all earlier months") are not counted, and stay in the Tasks list
+  as before.
+- **A starting-balance change for a closed month is filed in the current open month.** When
+  the month an envelope's starting balance is in (or a month after it) is closed, changing
+  the starting balance no longer touches it: the difference is recorded as a correction in
+  the current open month (the one today falls in, after every closed month), so the closed
+  months, and every month before the correction, keep their figures and the envelope's
+  balance from that month on is what the change makes it. The edit page says so by the field
+  before saving, and after ("June 2026 is closed, so the correction of $150.00 was filed in
+  December 2026."); the API answer carries it as `starting_balance_correction`. With no open
+  period to take it, the change is refused (409 `NO_OPEN_BUDGET_PERIOD`).
+
 ### Changed
+
+- **A budget item's kind can't change once it has been used.** Whether an item is income or
+  an expense, its type (monthly, envelope, goal) and whether it rolls over decide how every
+  month's figures are worked out, so changing one restated past months. The change is now
+  refused (409 `BUDGET_ITEM_DEFINITION_LOCKED`) once the item has history: a transaction
+  filed under it, money moved into or out of it or a starting balance, a planned amount in
+  more than one month or in a month that is over or closed, or a goal that counts it. An
+  item with only the plan of the month it was made in can still be corrected. Make a new
+  budget item for the new way and archive the old one. The edit pages and the convert dialogs
+  disable those choices with the reason (the items' answers carry `definition_locked`), and
+  the `update_budget_item` MCP tool says so. This replaces the narrower rule (and code
+  `ROLLOVER_LOCKED`) that fixed only the rollover of an item with money in an earlier period.
+
+- **A budget item can only be merged into one of the same kind.** Merging moves an item's
+  transactions and budget history under the other item, where they are counted that item's
+  way, so merging a monthly item into an envelope turned its past months' leftovers into the
+  envelope's balance, and the like. A merge of two items that differ in income or expense, in
+  type, or in whether they roll over is now always refused (409 `BUDGET_ITEM_KIND_MISMATCH`,
+  naming both items and how they differ), whether or not either has history. The "Archive or
+  delete" dialog offers only items of the same kind to merge into, and says so when there
+  is none. Income into an expense was refused before as a 400.
 
 - Settings → Database Backup keeps a **record of backups**: every run, failures included, what
   started it, the file it made, and when it was last verified (in the web app or with the
@@ -87,6 +163,9 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Fixed
 
+- A deployment admin's edit of an account (and creating one, and first-run setup) refuses a
+  name, icon, colour, email or password sent as anything but text (a list, a number) with a
+  400. An edit used to store an empty name and answer 200.
 - Close-Out's envelope reconciliation, and the Budget page's Envelope Comparison, compare a
   month's envelopes with the envelope account's money through that month, counted as the
   envelopes are: what is filed under that month or an earlier one, and what is filed under none

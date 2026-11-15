@@ -37,6 +37,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => ({
   useBudgetPeriodsQuery: () => ({ data: periods, isLoading: false }),
   useBudgetPeriodItemsQuery: () => ({ data: { success: true, data: empty }, isLoading: false }),
   useZeroBalanceAccountsQuery: () => ({ data: undefined, isLoading: false }),
+  useCloseOutStatusQuery: () => ({ data: undefined, isLoading: false, isError: false }),
   useAccountsQuery: () => ({ data: empty }),
   useEnvelopeBalanceQuery: () => ({ data: { success: true, data: { accounts: empty } }, isLoading: false, isSuccess: true }),
 }));

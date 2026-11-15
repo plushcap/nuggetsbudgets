@@ -27,6 +27,11 @@ import {
   budgetItemTransferResponseSchema,
   budgetItemUsageResponseSchema,
   budgetPeriodArchiveResponseSchema,
+  closeOutStatusResponseSchema,
+  closedPeriodReviewCountResponseSchema,
+  closeEarlierPeriodsResponseSchema,
+  type CloseEarlierPeriodsResponse,
+  type CloseOutStatusResponse,
   budgetPeriodCreatedResponseSchema,
   budgetPeriodDeletedResponseSchema,
   budgetPeriodItemsQuery,
@@ -133,6 +138,37 @@ export const archiveBudgetPeriod = async (periodUuid: string): Promise<BudgetPer
     await apiPost<unknown>(`/budget-periods/${encodeURIComponent(periodUuid)}/archive`, {}),
     'budget period archived',
   ).period;
+
+/** A period's close-out checks, as the server works them out, and whether it is closed. */
+export const getCloseOutStatus = async (periodUuid: string): Promise<CloseOutStatusResponse> =>
+  parseAnswer(closeOutStatusResponseSchema, await apiGet<unknown>(`/budget-periods/${encodeURIComponent(periodUuid)}/close-out`), 'close-out status');
+
+/**
+ * Close a budget period: its budget and transactions become read-only. Refused (409
+ * EARLIER_PERIOD_OPEN, CLOSE_OUT_INCOMPLETE, BUDGET_PERIOD_NOT_ENDED) while an earlier period
+ * is open, a check isn't done or it hasn't ended.
+ */
+export const closeBudgetPeriod = async (periodUuid: string): Promise<CloseOutStatusResponse> =>
+  parseAnswer(closeOutStatusResponseSchema, await apiPost<unknown>(`/budget-periods/${encodeURIComponent(periodUuid)}/close`, {}), 'budget period closed');
+
+/**
+ * Close every ended, open period before this one as it is, without its close-out checks (the
+ * ledger's admins only). The period named stays open; the answer lists the ones closed.
+ */
+export const closeEarlierBudgetPeriods = async (periodUuid: string): Promise<CloseEarlierPeriodsResponse> =>
+  parseAnswer(
+    closeEarlierPeriodsResponseSchema,
+    await apiPost<unknown>(`/budget-periods/${encodeURIComponent(periodUuid)}/close-earlier`, {}),
+    'earlier budget periods closed',
+  );
+
+/** Reopen a closed budget period (the ledger's admins only). Refused (409 LATER_PERIOD_CLOSED) while a later one is closed. */
+export const reopenBudgetPeriod = async (periodUuid: string): Promise<CloseOutStatusResponse> =>
+  parseAnswer(closeOutStatusResponseSchema, await apiPost<unknown>(`/budget-periods/${encodeURIComponent(periodUuid)}/reopen`, {}), 'budget period reopened');
+
+/** How many transactions needing review came into a closed month after it was closed (Home's warning). */
+export const getClosedPeriodReviewCount = async (): Promise<number> =>
+  parseAnswer(closedPeriodReviewCountResponseSchema, await apiGet<unknown>('/budget-periods/closed-review-count'), 'closed period review count').count;
 
 /** Restore an archived budget period to the period pickers. */
 export const restoreBudgetPeriod = async (periodUuid: string): Promise<BudgetPeriod> =>

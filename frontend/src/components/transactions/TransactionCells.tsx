@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Badge, Flex, IconButton, Link, Text, VisuallyHidden } from '@radix-ui/themes';
-import { Bot, Check, Flag, MessageSquare, Split, UserPlus } from 'lucide-react';
+import { Bot, Check, Flag, Lock, MessageSquare, Split, UserPlus } from 'lucide-react';
 import type { TransactionTag } from '@nuggets/shared';
 import type { Transaction, User as UserType } from '../../services/api';
 import { chosenColourProps, chosenTintStyle } from '../../utils/textColor';
@@ -11,8 +11,10 @@ import { Money } from '../LedgerMoneyFormat';
 import { Dot } from '../StatusDot';
 import { SMALL_TEXT, cx } from '../templateStyles';
 import {
+  closedPeriodLockWords,
   isFlagged,
   isIncomeAmount,
+  isLockedByClosedPeriod,
   isReviewed,
   payeeOf,
   reviewActionWords,
@@ -44,7 +46,8 @@ const REVIEW_RING = {
 
 /**
  * The review circle: one click marks the transaction reviewed, another takes it back. It
- * says the review status too (reviewed, flagged, or waiting), in its name and tooltip.
+ * says the review status too (reviewed, flagged, or waiting), in its name and tooltip. On a
+ * row a closed budget period locks it only shows the status: disabled, and it says why.
  */
 export const ReviewToggle: React.FC<{ transaction: Transaction; onToggle: (transaction: Transaction) => void }> = ({
   transaction,
@@ -53,6 +56,7 @@ export const ReviewToggle: React.FC<{ transaction: Transaction; onToggle: (trans
   const reviewed = isReviewed(transaction);
   const flagged = isFlagged(transaction);
   const words = reviewActionWords(transaction);
+  const locked = isLockedByClosedPeriod(transaction);
   return (
     <IconButton
       type="button"
@@ -63,6 +67,7 @@ export const ReviewToggle: React.FC<{ transaction: Transaction; onToggle: (trans
       title={words}
       aria-label={`${words}: ${rowLabel(transaction)}`}
       aria-pressed={reviewed}
+      disabled={locked}
       onClick={(event) => {
         event.stopPropagation();
         onToggle(transaction);
@@ -70,6 +75,7 @@ export const ReviewToggle: React.FC<{ transaction: Transaction; onToggle: (trans
       className={cx(
         'shrink-0 [--base-button-height:calc(26px*var(--scaling))]',
         reviewed ? REVIEW_RING.reviewed : flagged ? REVIEW_RING.flagged : REVIEW_RING.open,
+        locked && 'opacity-60',
       )}
       data-review={reviewed ? 'reviewed' : flagged ? 'flagged' : 'open'}
     >
@@ -215,6 +221,39 @@ export const NoteChip: React.FC<{ transaction: Transaction; note: TransactionNot
         {note.fromAgent ? <Bot size={14} aria-hidden="true" /> : <MessageSquare size={14} aria-hidden="true" />}
       </RouterLink>
     </IconButton>
+  );
+};
+
+/**
+ * A closed budget period locks the row: a small padlock, with the reason in its tooltip and
+ * for a screen reader. `label` adds the word "Closed" (the phone rows, where it stands in for
+ * "Mark reviewed"). Nothing for a row that isn't locked.
+ */
+export const LockMark: React.FC<{ transaction: Transaction; label?: boolean }> = ({ transaction, label = false }) => {
+  const words = closedPeriodLockWords(transaction);
+  if (words === null) return null;
+  return (
+    <Flex
+      as="span"
+      display="inline-flex"
+      align="center"
+      justify="center"
+      gap="1"
+      flexShrink="0"
+      title={words}
+      {...(label ? { px: '2' } : { width: CHIP_SIZE })}
+      height={CHIP_SIZE}
+      className={cx(CHIP, 'bg-[var(--gray-3)] text-[var(--gray-11)]')}
+      data-locked=""
+    >
+      <Lock size={13} aria-hidden="true" />
+      {label && (
+        <Text as="span" aria-hidden="true" className={SMALL_TEXT}>
+          Closed
+        </Text>
+      )}
+      <VisuallyHidden>{words}</VisuallyHidden>
+    </Flex>
   );
 };
 

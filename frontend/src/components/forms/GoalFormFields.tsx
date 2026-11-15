@@ -6,13 +6,11 @@ import CurrencyInput from '../CurrencyInput';
 import RadixDatePicker from '../RadixDatePicker';
 import FormSection, { FormField, fieldHintId } from '../FormSection';
 import BudgetItemNamespaceTags from '../BudgetItemNamespaceTags';
-import { ledgerMoney } from '../LedgerMoneyFormat';
+import MonthlySuggestion, { useMonthlyToTarget } from '../MonthlySuggestion';
 import FieldError, { fieldErrorProps, fieldErrorDescribedBy } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
 import FilePickerButton from './FilePickerButton';
 import { IMAGE_UPLOAD_TYPES, imageUploadProblem } from '../../utils/imageUploads';
-import { requiredMonthlySavings } from '../../utils/envelopeSavings';
-import { DateUtils } from '../../utils/dateUtils';
 import { BUDGET_ITEM_STATUSES, BUDGET_ITEM_STATUS_LABELS, type BudgetItemStatus } from '@nuggets/shared';
 
 /**
@@ -75,13 +73,13 @@ const GoalFormFields: React.FC<GoalFormFieldsProps> = ({ form, imagePreview, onI
     if (!problem) onImageChange(file);
   };
 
-  // What reaches the target by its date, from what is saved so far: offered, never applied by itself.
+  // What reaches the target by its date, from what is saved so far: worked out again as the
+  // target or the date changes, and offered, never applied by itself.
   const target = watch('target_amount');
   const targetDate = watch('target_date');
   const monthly = watch('estimated_monthly_contribution');
-  const suggestion = Number.isFinite(target) ? requiredMonthlySavings(target, saved ?? 0, targetDate) : null;
-  // Only when the contribution entered wouldn't get there: a plan already ahead needs no advice.
-  const suggested = suggestion && suggestion.amount > 0 && (monthly || 0) < suggestion.amount ? suggestion.amount : null;
+  // Calendar months, as the goal's page and the server's projection count them.
+  const plan = useMonthlyToTarget(target, saved, targetDate);
   const monthlyError = errors.estimated_monthly_contribution;
 
   const status = (
@@ -195,21 +193,12 @@ const GoalFormFields: React.FC<GoalFormFieldsProps> = ({ form, imagePreview, onI
           htmlFor={id('monthly')}
           error={monthlyError?.message}
           hint={
-            suggested !== null && targetDate ? (
-              <>
-                {ledgerMoney(suggested)} a month gets there by {DateUtils.formatForDisplay(targetDate)}.{' '}
-                <Button
-                  type="button"
-                  size="1"
-                  variant="ghost"
-                  onClick={() => setValue('estimated_monthly_contribution', suggested, { shouldDirty: true, shouldValidate: true })}
-                >
-                  Use it
-                </Button>
-              </>
-            ) : (
-              'Optional: what you plan to put toward it each month.'
-            )
+            <MonthlySuggestion
+              plan={plan}
+              monthly={monthly}
+              onUse={(amount) => setValue('estimated_monthly_contribution', amount, { shouldDirty: true, shouldValidate: true })}
+              fallback="Optional: what you plan to put toward it each month."
+            />
           }
         >
           <Controller

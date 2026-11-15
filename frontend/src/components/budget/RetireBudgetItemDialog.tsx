@@ -16,7 +16,7 @@ import FormActions from '../FormActions';
 import { formatCurrency } from '../../utils/currency';
 import { DateUtils } from '../../utils/dateUtils';
 import { useSeededState } from '../../hooks/useSeededState';
-import { budgetExpenseType, mergeUnlinksGoalsMessage } from '@nuggets/shared';
+import { mergeUnlinksGoalsMessage, sameBudgetItemKind } from '@nuggets/shared';
 
 export interface RetiringItem {
   uuid: string;
@@ -45,7 +45,7 @@ const errorMessage = (error: unknown, fallback: string) => (error instanceof Err
 const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, onClose, onDone }) => {
   const usage = useBudgetItemUsageQuery(item?.uuid ?? null);
   const mergeHeadingId = useId();
-  const { data: budgetItems = [] } = useBudgetItemsQuery();
+  const { data: budgetItems = [], isSuccess: itemsLoaded } = useBudgetItemsQuery();
   const archive = useArchiveBudgetItemMutation();
   const restore = useRestoreBudgetItemMutation();
   const merge = useMergeBudgetItemMutation();
@@ -54,11 +54,13 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
   const [intoId, setIntoId] = useSeededState<number | null>(() => null, [item?.uuid]);
   const [moveRules, setMoveRules] = useSeededState(() => true, [item?.uuid]);
 
-  // Merge targets: same kind (income or expense), not itself.
+  // Merge targets: the items of the same kind (the same expense_type, type and rollover as
+  // the server says this one holds, `usage.kind`), not itself. The server refuses any other
+  // (409 BUDGET_ITEM_KIND_MISMATCH): the merged history would be counted the target's way.
+  const kind = usage.data?.kind;
   const targets = useMemo(
-    () => budgetItems.filter((candidate) =>
-      candidate.uuid !== item?.uuid && (candidate.expense_type === budgetExpenseType.enum.Income) === (item?.income ?? false)),
-    [budgetItems, item],
+    () => (kind ? budgetItems.filter((candidate) => candidate.uuid !== item?.uuid && sameBudgetItemKind(kind, candidate)) : []),
+    [budgetItems, item, kind],
   );
   const into = targets.find((candidate) => candidate.id === intoId) ?? null;
 
@@ -138,9 +140,15 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
                 <Flex direction="column" gap="2">
                   <Heading as="h3" size="3" id={mergeHeadingId}>Merge into another item</Heading>
                   <Text size="2" color="gray">
-                    Moves its transactions to another {item?.income ? 'income' : 'expense'} item, then archives it. Past periods’ budgets stay on {item?.name}, so their budget-versus-actual changes for both items.
+                    Moves its transactions and budget history to another {item?.income ? 'income' : 'expense'} item of the same kind, then archives it. Each past period’s budget and spending are added to that item’s.
                   </Text>
-                  <RadixBudgetItemSelector aria-labelledby={mergeHeadingId} value={intoId} onChange={setIntoId} budgetItems={targets} placeholder="Choose the item to merge into…" />
+                  {itemsLoaded && targets.length === 0 ? (
+                    <Notice tone="neutral">
+                      No other budget item is the same kind as {item?.name}. An item can only be merged into one of the same kind (income or expense, the same type, and rolling over or not), so past months keep their figures.
+                    </Notice>
+                  ) : (
+                    <RadixBudgetItemSelector aria-labelledby={mergeHeadingId} value={intoId} onChange={setIntoId} budgetItems={targets} placeholder="Choose the item to merge into…" />
+                  )}
                   {data.rules > 0 && (
                     <Text as="label" size="2">
                       <Flex gap="2" align="center">

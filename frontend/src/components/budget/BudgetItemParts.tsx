@@ -93,7 +93,17 @@ export const BudgetAmountField: React.FC<{
   /** The field's id, unique on the page (both lists are in the document). */
   fieldId: string;
   inline?: boolean;
-}> = ({ item, edit, fieldId, inline = false }) => {
+  /** The period is closed: the budget shows as a figure, with nothing to press. */
+  readOnly?: boolean;
+}> = ({ item, edit, fieldId, inline = false, readOnly = false }) => {
+  if (readOnly) {
+    const amount = styledAmount(edit.budgetOf(item));
+    return (
+      <Text size="2" className={cx('tabular-nums', inline ? 'note-text' : 'w-full text-right', amount.className)}>
+        {amount.text}
+      </Text>
+    );
+  }
   if (edit.isEditing(item)) {
     return (
       <TextField.Root

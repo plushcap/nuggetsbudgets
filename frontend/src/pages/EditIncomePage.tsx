@@ -126,8 +126,9 @@ const EditIncomePage: React.FC = () => {
         ...getValues(),
         expense_type: 'Income' as const,
         // An income item that rolls over keeps doing so: the page doesn't offer the change, and
-        // once it has history the server refuses it.
-        type: incomeItem.rollover ? incomeItem.type : 'Monthly',
+        // once it has history the server refuses it, as it does a change of type (so the type
+        // the item holds is sent back as it is).
+        type: incomeItem.rollover || incomeItem.definition_locked ? incomeItem.type : 'Monthly',
         rollover: incomeItem.rollover === true,
         isbill: false,
         recurring_payment: false,
@@ -139,7 +140,7 @@ const EditIncomePage: React.FC = () => {
       navigate(returnUrl);
     } catch (error) {
       logger.error({ err: error, uuid }, 'Failed to save income');
-      toast.error('Failed to save income');
+      toast.error(apiErrorMessage(error, 'Failed to save income'));
     }
   };
 

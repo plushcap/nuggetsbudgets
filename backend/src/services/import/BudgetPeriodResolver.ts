@@ -16,6 +16,9 @@ import { readTenantSetting } from '../tenantSettings.js';
 import { loadTenantAccess } from '../MembershipService.js';
 import { createLogger } from '../../utils/logger.js';
 import type { BudgetService } from '../BudgetService.js';
+import { openPeriodForImport } from '../budgetPeriods/closedPeriods.js';
+import { PERIOD_BEFORE_CLOSED } from '../budgetPeriods/periodOrder.js';
+import { DomainError } from '../domainErrors.js';
 
 /** Run `fn` in a savepoint of the open tenant transaction. */
 export type Savepoint = <T>(fn: () => Promise<T>) => Promise<T>;
@@ -150,6 +153,25 @@ export class BudgetPeriodResolver {
   }
 
   /**
+   * The period an imported row of `day` is filed under: its month's ({@link findBudgetPeriodForDate},
+   * which makes none), unless that one is closed. A closed period takes no new transaction, so
+   * the row is filed under none (`periodId` null, `closed` true) and the import goes on; the
+   * caller leaves it for a person to review. An open one stays locked open until the sync's
+   * transaction (or the row's savepoint) ends, so it can't be closed under the row.
+   */
+  async findOpenBudgetPeriodForDate(day: string): Promise<{ periodId: number | null; closed: boolean }> {
+    const periodId = await this.findBudgetPeriodForDate(day);
+    if (periodId === null) return { periodId: null, closed: false };
+    const open = await openPeriodForImport(periodId);
+    return { periodId: open, closed: open === null };
+  }
+
+  /** `periodId` locked open until the sync's transaction ends, or null when it is closed (or busy being closed). */
+  lockOpenPeriod(periodId: number): Promise<number | null> {
+    return openPeriodForImport(periodId);
+  }
+
+  /**
    * Find the budget period of a calendar day and, with `create: 'wait'`, make it when it is
    * missing and not before the ledger's first period nor more than two months ahead.
    * @param day 'YYYY-MM-DD', the day in the application time zone
@@ -280,6 +302,12 @@ export class BudgetPeriodResolver {
         return createdPeriod.periodId;
 
       } catch (createError) {
+        // A month before a closed period gets no period (periodOrder.ts): its rows come in
+        // under none, for review, as a closed month's do.
+        if (createError instanceof DomainError && createError.code === PERIOD_BEFORE_CLOSED) {
+          this.logger.info({ month, year }, 'No budget period made: a later period is closed');
+          return null;
+        }
         this.logger.error({ err: createError, month, year }, 'Failed to auto-create budget period');
         return null;
       }

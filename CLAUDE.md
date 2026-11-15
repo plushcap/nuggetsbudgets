@@ -147,6 +147,72 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   (`FOR NO KEY UPDATE`). An envelope's starting balance is a `starting_balance` event
   (`BudgetService.changeStartingBalance`); `budget_period_items.starting` isn't read. Periods
   are ordered by `start_date`, never by id.
+- **An item's definition is fixed once it has history.** The figures are computed live from
+  the item's row, so a change of `expense_type`, `type` or `rollover` would restate every past
+  month: `updateBudgetItem` refuses it, 409 `BUDGET_ITEM_DEFINITION_LOCKED`
+  (`services/budgetItems/definitionLock.ts`; the same value sent back is no change). History
+  has one definition there (`definitionLockedSql`: a transaction, a transfer or starting-balance
+  event, planned amounts in more than one period or in one that is over or closed, a goal's links),
+  which the items' answers carry as `definition_locked`; the pages disable the controls by it.
+  Code that writes those three columns goes through `refuseLockedDefinitionChange`.
+- **An item merges only into one of the same kind, always:** the same `expense_type`, `type`
+  and `rollover`, the stored values compared as they are (`sameBudgetItemKind`,
+  `@nuggets/shared`). A merge moves the item's history under the target, counted the target's
+  way, so `BudgetItemArchiveService.merge` refuses any other, 409 `BUDGET_ITEM_KIND_MISMATCH`,
+  history or not. The merge dialog offers targets by the item's `kind` in its usage answer.
+
+### Closed budget periods are read-only
+- A period is closed while `budget_period.closed_at` is set (`services/budgetPeriods/periodClose.ts`:
+  a member closes it once the server's close-out checks are done and its last day has passed; a
+  ledger admin reopens it). The checks have one definition, `closeOutChecks`, which the Close-out
+  page shows (`GET /api/budget-periods/:uuid/close-out`) and closing enforces.
+- **Periods are closed in order, oldest first, and reopened newest first**
+  (`services/budgetPeriods/periodOrder.ts`), so the closed periods are always the first ones of
+  the ledger's timeline (every period by `start_date`, archived or not) and nothing that can be
+  written comes before a closed one: an envelope's balance runs on from month to month, and a
+  write in an earlier open month would change a closed month's figures. Closing answers 409
+  `EARLIER_PERIOD_OPEN` (`close_first`), reopening 409 `LATER_PERIOD_CLOSED` (`reopen_first`),
+  and `createBudgetPeriod` 409 `PERIOD_BEFORE_CLOSED` for a month before a closed period (a bank
+  sync makes none there). The three take `lockPeriodOrder` (a ledger-wide advisory lock) before
+  any period's row. The close-out status and the periods list carry the order (`close_first`,
+  `reopen_first`, `earlier_closable`); the pages read it, never work it out. Code that closes,
+  reopens, creates or re-dates a period keeps the order, under that lock.
+- An admin may **close every earlier month as it is** (`closeEarlierPeriods`, `POST
+  /api/budget-periods/:uuid/close-earlier`): the ended, open periods before the one named,
+  without their checks, each marked `closed_unchecked` (cleared by a reopen). A single close
+  always makes its checks.
+- The services enforce it, not the database: code that writes `transactions` or
+  `budget_period_transactions` asks `services/budgetPeriods/closedPeriods.ts` first
+  (`assertPeriodsOpen` for a period it files under, `assertPeriodItemsOpen` for a budget it
+  changes, `assertTransactionsOpen` for transactions it changes or deletes), which answers 409
+  `BUDGET_PERIOD_CLOSED`. Each check locks the period's row FOR SHARE to the end of the
+  transaction, and closing takes it FOR UPDATE, so neither slips past the other; a period's
+  row is locked before its period items'. `closedPeriodWriters.test.ts` fails on a file that
+  writes those tables and isn't listed with its check.
+- A changed starting balance isn't refused: an envelope's balance runs on from month to month,
+  so when the period its starting balance is in, or any period after that one, is closed, the
+  event of the difference is filed in the current open period instead (`startingBalanceFiling`
+  in `BudgetService.ts`: an open period after every closed one, today's if there is one), and
+  the answer says so (`starting_balance_correction`). The change moves no closed period's figures; with no
+  open period to take it, 409 `NO_OPEN_BUDGET_PERIOD`. Moving a starting balance's date is
+  still refused while a period between the two dates is closed.
+- A bank sync never fails over one: it files a closed month's transaction under no period, for
+  review (`findOpenBudgetPeriodForDate`), and a write of many rows leaves the closed ones out
+  (`transactionsInClosedPeriods`, `closedAmong`). A row already filed under a closed period
+  still follows the bank's amount (the account's balance stays the bank's), the one way a
+  closed period's figures move; it is put up for review.
+- Home's warning (and the Tasks filter `closed_period=true`) counts what **came into a closed
+  month after it was closed** (`arrivedInClosedPeriod`): unreviewed rows of a closed period
+  created after its `closed_at`, or stamped by the sync (`transactions.closed_period_changed_at`:
+  brought in under no period, the bank changed the amount, or a pending row left the feed). What was already unreviewed in
+  the month when it was closed isn't counted.
+- Pickers that file a transaction under a period offer `assignablePeriods` (frontend
+  `utils/budgetPeriods.ts`); the ones that only look list closed periods, marked Closed.
+- The transaction lists say which rows are locked: `closed_period_name` on each row (the list,
+  the page, an account's register, a tag's transactions), from `withClosedPeriodNames`, one
+  query a page over the definition `assertTransactionsOpen` refuses by. The tables show the
+  lock from it (`isLockedByClosedPeriod`, `transactionRows.ts`), never from the periods list;
+  a new transaction list answers it too.
 
 ### Money and balances
 - `DECIMAL(12,2)` for all monetary values — **never** float.

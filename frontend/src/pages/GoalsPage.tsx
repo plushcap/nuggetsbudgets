@@ -1,9 +1,10 @@
 import React, { useId } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import { Badge, Box, Button, Card, Flex, Grid, Heading, Link as TextLink, Text } from '@radix-ui/themes';
 import { BUDGET_ITEM_STATUSES, BUDGET_ITEM_STATUS_LABELS, type BudgetItemStatus, budgetItemStatus } from '@nuggets/shared';
 import { type Goal } from '../services/api';
-import { useGoalsQuery } from '../hooks/queries/goals';
+import { useGoalsQuery, useUpdateGoalMutation } from '../hooks/queries/goals';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -16,8 +17,11 @@ import { Money } from '../components/LedgerMoneyFormat';
 import { TONE_TEXT, type TextTone } from '../components/displayTones';
 import { CARD_FLUSH, CARD_PAD_X, SMALL_TEXT, cx, scaled } from '../components/templateStyles';
 import { centsToAmount, toCents } from '../utils/currency';
-import { calendarDaysBetween, formatCalendarDate, todayLocal } from '../utils/dateUtils';
+import { calendarDaysBetween, formatCalendarDate } from '../utils/dateUtils';
+import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { EMPTY_LIST } from '../utils/emptyList';
+import { apiErrorMessage } from '../utils/errors';
+import { logger } from '../utils/logger';
 
 /** The filter's choices: all, or a goal's status (the server's values). */
 type StatusFilter = BudgetItemStatus | 'all';
@@ -32,6 +36,19 @@ const DEFAULT_FILTER: StatusFilter = budgetItemStatus.enum.active;
 
 /** The query parameter that names the view (`/goals?status=paused`), so a view can be linked to. */
 const FILTER_PARAM = 'status';
+
+/** The orders the cards can be in: the list's own (by target date, as the server sends it), or by the days left. */
+type GoalSort = 'date' | 'days-left';
+
+const SORTS: readonly { value: GoalSort; label: string }[] = [
+  { value: 'date', label: 'Target date' },
+  { value: 'days-left', label: 'Days left' },
+];
+
+const DEFAULT_SORT: GoalSort = 'date';
+
+/** The query parameter that names the order (`/goals?sort=days-left`), kept beside the view's. */
+const SORT_PARAM = 'sort';
 
 /** The cards' narrowest width: as many to a row as fit, one on a phone. */
 const MIN_CARD_WIDTH = scaled(280);
@@ -61,37 +78,83 @@ const goalProgress = (goal: Goal): number | null => {
 // target_date is a calendar day: show it and count to it as one, not as a UTC instant.
 const formatDate = (day: string): string => formatCalendarDate(day, 'en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 
-/** Calendar days from today to the target: 0 on the day itself, negative once past; null with no (or an unreadable) date. */
-const daysUntil = (targetDate: string | null): number | null => {
+/**
+ * Calendar days from today (the household's day) to the target: 0 on the day itself, negative
+ * once past; null with no (or an unreadable) date.
+ */
+const daysUntil = (targetDate: string | null, today: string): number | null => {
   if (targetDate == null) return null;
-  const days = calendarDaysBetween(todayLocal(), targetDate);
+  const days = calendarDaysBetween(today, targetDate);
   return Number.isNaN(days) ? null : days;
 };
+
+/**
+ * Whether a goal has its target saved, by the cents: what "Funded" on its card means. A goal
+ * with no target (or a target of zero) has nothing to be funded against.
+ */
+const isFunded = (goal: Goal): boolean =>
+  goal.target_amount != null && toCents(goal.target_amount) > 0 && toCents(goal.current_progress || 0) >= toCents(goal.target_amount);
 
 /**
  * Where a goal stands against its date, in words: saved in full, past its date, or how long is
  * left (amber once the date is within a month, as the page has always marked it). Nothing for a
  * goal with no date that isn't funded, nor a date's count for a goal that is completed or
- * archived: its status (on its photo) says where it stands, and it isn't late.
+ * archived: its status (on its photo) says where it stands, and it isn't late. A paused
+ * goal still counts its days, but is never "Overdue", as on its own page: its pace isn't
+ * tracked while it is paused.
  */
-const goalPace = (goal: Goal, progress: number | null, days: number | null): { text: string; tone: TextTone } | null => {
-  if (progress != null && progress >= 100) return { text: 'Funded', tone: 'green' };
+const goalPace = (goal: Goal, days: number | null): { text: string; tone: TextTone } | null => {
+  if (isFunded(goal)) return { text: 'Funded', tone: 'green' };
   if (goal.status === budgetItemStatus.enum.completed || goal.status === budgetItemStatus.enum.archived) return null;
   if (days == null) return null;
-  if (days < 0) return { text: 'Overdue', tone: 'red' };
+  if (days < 0) return goal.status === budgetItemStatus.enum.paused ? null : { text: 'Overdue', tone: 'red' };
   if (days === 0) return { text: 'Due today', tone: 'amber' };
   return { text: `${days.toLocaleString('en-US')} ${days === 1 ? 'day' : 'days'} left`, tone: days <= DUE_SOON_DAYS ? 'amber' : 'ink' };
+};
+
+/** Whether a goal is done with: completed or archived, so its date is no longer counted to. */
+const isClosed = (goal: Goal): boolean => goal.status === budgetItemStatus.enum.completed || goal.status === budgetItemStatus.enum.archived;
+
+/**
+ * The goals by the days left, fewest first, so the most overdue lead and the furthest off
+ * trail. Only a goal still being saved for counts days: after those come the goals with no
+ * target date, then the funded ones (nothing left to wait for), then the completed and
+ * archived. Goals that tie keep the order they came in (the server's, by target date).
+ */
+export const byDaysLeft = (goals: readonly Goal[], today: string): Goal[] => {
+  const place = (goal: Goal): { group: number; days: number } => {
+    if (isClosed(goal)) return { group: 3, days: 0 };
+    if (isFunded(goal)) return { group: 2, days: 0 };
+    const days = daysUntil(goal.target_date, today);
+    return days == null ? { group: 1, days: 0 } : { group: 0, days };
+  };
+  return goals
+    .map((goal, at) => ({ goal, at, ...place(goal) }))
+    .sort((a, b) => a.group - b.group || a.days - b.days || a.at - b.at)
+    .map(({ goal }) => goal);
 };
 
 /** The planned monthly contributions of a set of goals, added in cents. */
 const monthlyTotal = (goals: readonly Goal[]): number =>
   centsToAmount(goals.reduce((cents, goal) => cents + toCents(goal.estimated_monthly_contribution ?? 0), 0));
 
-const GoalCard: React.FC<{ goal: Goal }> = ({ goal }) => {
+const GoalCard: React.FC<{ goal: Goal; today: string }> = ({ goal, today }) => {
   const nameId = useId();
+  const updateGoal = useUpdateGoalMutation();
+  // Completing changes the goal's status and nothing else (its links, its history and its line
+  // on the Budget page stay), and the editor's Status sets it back: no confirmation to answer.
+  const markComplete = async () => {
+    try {
+      await updateGoal.mutateAsync({ uuid: goal.uuid, data: { status: budgetItemStatus.enum.completed } });
+      toast.success(`${goal.name} marked complete`);
+    } catch (error) {
+      logger.error({ err: error, goalUuid: goal.uuid }, 'Failed to mark goal complete');
+      toast.error(apiErrorMessage(error, 'Failed to mark the goal complete'));
+    }
+  };
   const progress = goalProgress(goal);
-  const days = daysUntil(goal.target_date);
-  const pace = goalPace(goal, progress, days);
+  const days = daysUntil(goal.target_date, today);
+  const pace = goalPace(goal, days);
   const monthly = goal.estimated_monthly_contribution;
 
   return (
@@ -181,6 +244,22 @@ const GoalCard: React.FC<{ goal: Goal }> = ({ goal }) => {
             )}
 
             <Grid columns="2" gap="2" mt="auto">
+              {goal.status === budgetItemStatus.enum.active && isFunded(goal) && (
+                <Box gridColumn="1 / -1">
+                  <Flex asChild width="100%">
+                    <Button
+                      size="3"
+                      variant="soft"
+                      onClick={() => void markComplete()}
+                      disabled={updateGoal.isPending}
+                      loading={updateGoal.isPending}
+                      aria-label={`Mark complete: ${goal.name}`}
+                    >
+                      Mark complete
+                    </Button>
+                  </Flex>
+                </Box>
+              )}
               <Button asChild size="3" variant="soft" color="gray">
                 <Link to={`/goals/${goal.uuid}/view`} aria-label={`Details of ${goal.name}`}>
                   Details
@@ -200,6 +279,7 @@ const GoalCard: React.FC<{ goal: Goal }> = ({ goal }) => {
 };
 
 const GoalsPage: React.FC = () => {
+  const { today } = useHouseholdToday();
   const [params, setParams] = useSearchParams();
   const { data, isLoading, isError, error, refetch, isFetching } = useGoalsQuery();
   const allGoals: readonly Goal[] = data?.goals ?? EMPTY_LIST;
@@ -212,6 +292,19 @@ const GoalsPage: React.FC = () => {
         const updated = new URLSearchParams(previous);
         if (next === DEFAULT_FILTER) updated.delete(FILTER_PARAM);
         else updated.set(FILTER_PARAM, next);
+        return updated;
+      },
+      { replace: true },
+    );
+  };
+
+  const sort = SORTS.find((option) => option.value === params.get(SORT_PARAM))?.value ?? DEFAULT_SORT;
+  const setSort = (next: GoalSort) => {
+    setParams(
+      (previous) => {
+        const updated = new URLSearchParams(previous);
+        if (next === DEFAULT_SORT) updated.delete(SORT_PARAM);
+        else updated.set(SORT_PARAM, next);
         return updated;
       },
       { replace: true },
@@ -239,7 +332,8 @@ const GoalsPage: React.FC = () => {
   }
 
   // Filter by status on the client: the list is one answer, every status in it.
-  const goals = statusFilter === 'all' ? allGoals : allGoals.filter((goal) => goal.status === statusFilter);
+  const shown = statusFilter === 'all' ? allGoals : allGoals.filter((goal) => goal.status === statusFilter);
+  const goals = sort === 'days-left' ? byDaysLeft(shown, today) : shown;
   const activeGoals = allGoals.filter((goal) => goal.status === budgetItemStatus.enum.active);
   const plannedMonthly = monthlyTotal(activeGoals);
   const addGoal = (
@@ -267,7 +361,15 @@ const GoalsPage: React.FC = () => {
       <PageStack roomy>
         {/* With no goals at all there is nothing to filter, and the header's "Add goal" is the view's one primary button. */}
         {allGoals.length > 0 && (
-          <FilterChoice label="Show goals" shape="square" value={statusFilter} onValueChange={setStatusFilter} options={STATUS_FILTERS} />
+          <Flex justify="between" align="center" gapX="5" gapY="3" wrap="wrap">
+            <FilterChoice label="Show goals" shape="square" value={statusFilter} onValueChange={setStatusFilter} options={STATUS_FILTERS} />
+            <Flex align="center" gap="3" wrap="wrap">
+              <Text color="gray" className={SMALL_TEXT}>
+                Sort by
+              </Text>
+              <FilterChoice label="Sort goals by" shape="square" value={sort} onValueChange={setSort} options={SORTS} />
+            </Flex>
+          </Flex>
         )}
         {goals.length === 0 ? (
           allGoals.length === 0 ? (
@@ -294,7 +396,7 @@ const GoalsPage: React.FC = () => {
         ) : (
           <Grid columns={`repeat(auto-fill, minmax(min(100%, ${MIN_CARD_WIDTH}), 1fr))`} gap={scaled(20)}>
             {goals.map((goal) => (
-              <GoalCard key={goal.uuid} goal={goal} />
+              <GoalCard key={goal.uuid} goal={goal} today={today} />
             ))}
           </Grid>
         )}

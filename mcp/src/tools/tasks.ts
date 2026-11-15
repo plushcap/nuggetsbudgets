@@ -48,7 +48,7 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
     name: 'accept_task',
     title: 'Accept a classification task',
     description:
-      'Classify a transaction and mark it reviewed in a single atomic call. budgetItemId is required — the rest are optional. If both budgetItemId and budgetPeriodId are supplied the backend links the correct budget_period_item automatically.',
+      'Classify a transaction and mark it reviewed in a single atomic call. budgetItemId is required — the rest are optional. If both budgetItemId and budgetPeriodId are supplied the backend links the correct budget_period_item automatically. A closed budget period (list_budget_periods: closed_at set) takes no transaction and its transactions are read-only: the call then fails with code BUDGET_PERIOD_CLOSED; don’t retry, leave the transaction for a person.',
     inputSchema: {
       uuid: z.string().uuid(),
       budgetItemId: z.coerce.number().int().describe('Required. The budget category to assign.'),

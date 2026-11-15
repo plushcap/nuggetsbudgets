@@ -80,6 +80,10 @@ export const buildTransactionFilterParams = (filters: TransactionFilters, curren
   if (filters.amountMax !== undefined) {
     params.amount_max = filters.amountMax.toString();
   }
+
+  if (filters.closedPeriod) {
+    params.closed_period = 'true';
+  }
   
   return params;
 };
@@ -118,6 +122,8 @@ export const parseUrlFilters = (searchParams: URLSearchParams): Partial<Transact
 
   const assignee = parseAssigneeFilter(searchParams.get('assignee'));
   if (assignee) filters.assignee = assignee;
+
+  if (searchParams.get('closedPeriod') === 'true') filters.closedPeriod = true;
   
   // An amount bound from the URL is read to the cent, as its box shows it: a hand-edited
   // `amountMin=10.005` would otherwise be put back by the box as it opens.

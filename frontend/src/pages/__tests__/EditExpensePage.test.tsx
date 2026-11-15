@@ -38,8 +38,8 @@ const emptyArr: never[] = [];
 // A query that hasn't returned yet has no data (undefined), the same on every render.
 let tagsData: never[] | undefined = emptyArr;
 let itemTagsData: never[] | undefined = emptyArr;
-// What GET /budgets/items/:uuid/usage says of its history.
-let historyBeforeCurrentPeriod = false;
+// What GET /budgets/items/:uuid/usage says of where a starting-balance change is filed.
+let startingBalanceFiling: { closed_period_name: string; filed_in_period_name: string | null } | null = null;
 
 vi.mock('../../hooks/queries', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../hooks/queries')>();
@@ -55,7 +55,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useBudgetEventHistoryQuery: () => ({ data: undefined, isLoading: true }),
     useBudgetItemTransactionsPage: () => ({ page: 1, setPage: vi.fn(), transactions: emptyArr, total: 0, loading: true, error: null }),
     useUpdateBudgetItemMutation: () => ({ mutateAsync: updateBudgetItem, isPending: false }),
-    useBudgetItemUsageQuery: (uuid: string | null) => ({ data: uuid ? { history_before_current_period: historyBeforeCurrentPeriod } : undefined, isLoading: false }),
+    useBudgetItemUsageQuery: (uuid: string | null) => ({ data: uuid ? { definition_locked: true, starting_balance_filing: startingBalanceFiling } : undefined, isLoading: false }),
     useDeleteBudgetItemMutation: noop,
     useAddTagToBudgetItemMutation: noop,
     useRemoveTagFromBudgetItemMutation: noop,
@@ -68,11 +68,18 @@ vi.mock('react-router-dom', async (importOriginal) => {
   return { ...actual, useNavigate: () => navigate, useParams: () => ({ uuid: 'expense-1' }) };
 });
 vi.mock('react-hot-toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+import { toast } from 'react-hot-toast';
 
 const renderPage = () => renderWithProviders(<Theme><EditExpensePage /></Theme>);
 
 describe('EditExpensePage (react-hook-form)', () => {
-  beforeEach(() => { updateBudgetItem.mockClear(); navigate.mockClear(); historyBeforeCurrentPeriod = false; });
+  beforeEach(() => {
+    updateBudgetItem.mockReset().mockResolvedValue({});
+    navigate.mockClear();
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.error).mockClear();
+    startingBalanceFiling = null;
+  });
 
   it('seeds the form from the loaded expense and saves edits', async () => {
     renderPage();
@@ -130,18 +137,139 @@ describe('EditExpensePage (react-hook-form)', () => {
     }
   });
 
-  // Once it has money in an earlier period, Monthly ↔ Envelope is fixed. The page
-  // says so as soon as the envelope switch is turned, and sends nothing the server would refuse.
-  it('says, before saving, that its history keeps it monthly, and sends nothing', async () => {
-    historyBeforeCurrentPeriod = true;
+  // Once the item has history (the server's `definition_locked`), its kind is fixed: the
+  // envelope switch is disabled, with the reason, and a save sends the kind the item holds.
+  it('disables the envelope switch of an item with history, says why, and still saves its other fields', async () => {
+    budgetItems[0] = { ...expenseItem, definition_locked: true };
+    try {
+      renderPage();
+      const nameInput = await screen.findByDisplayValue('Groceries');
+      const envelope = screen.getByRole('switch', { name: /save in an envelope/i });
+      expect(envelope).toBeDisabled();
+      expect(envelope).toHaveAccessibleDescription(/has transactions or budget history/);
+      await userEvent.click(envelope);
+      expect(envelope).not.toBeChecked();
+      await userEvent.clear(nameInput);
+      await userEvent.type(nameInput, 'Food');
+      await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+      await waitFor(() => expect(updateBudgetItem).toHaveBeenCalledTimes(1));
+      expect(updateBudgetItem.mock.calls[0][0].data).toMatchObject({ name: 'Food', expense_type: 'Expense', type: 'Monthly', rollover: false });
+    } finally {
+      budgetItems[0] = expenseItem;
+    }
+  });
+
+  it('leaves the switch alone for an item without history', async () => {
+    budgetItems[0] = { ...expenseItem, definition_locked: false };
+    try {
+      renderPage();
+      await screen.findByDisplayValue('Groceries');
+      const envelope = screen.getByRole('switch', { name: /save in an envelope/i });
+      expect(envelope).toBeEnabled();
+      expect(envelope).not.toHaveAccessibleDescription(/has transactions or budget history/);
+      await userEvent.click(envelope);
+      await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+      await waitFor(() => expect(updateBudgetItem).toHaveBeenCalledTimes(1));
+      expect(updateBudgetItem.mock.calls[0][0].data).toMatchObject({ type: 'Envelope', rollover: true });
+    } finally {
+      budgetItems[0] = expenseItem;
+    }
+  });
+
+  // The server refuses a change of kind whatever the page did (a stale page, another tab).
+  it("shows the server's refusal when it says the kind is fixed, and stays on the page", async () => {
+    updateBudgetItem.mockRejectedValueOnce(Object.assign(new Error('Groceries has transactions or budget history, so its type can’t change.'), {
+      status: 409, code: 'BUDGET_ITEM_DEFINITION_LOCKED',
+    }));
     renderPage();
     await screen.findByDisplayValue('Groceries');
-    expect(screen.queryByText(/has money recorded in an earlier period/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('switch', { name: /save in an envelope/i }));
-    expect(await screen.findByText(/Groceries has money recorded in an earlier period/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(updateBudgetItem).not.toHaveBeenCalled();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Groceries has transactions or budget history, so its type can’t change.'));
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  // The starting balance's month is closed: the page says, by the field, where a change will
+  // be filed, and after saving, where the correction went.
+  it('says by the starting balance where a change is filed when its month is closed, and in the toast where it went', async () => {
+    budgetItems[0] = { ...expenseItem, type: 'Envelope', rollover: true, rollover_target_amount: 900, rollover_starting_balance: 100, definition_locked: true };
+    startingBalanceFiling = { closed_period_name: 'June 2031', filed_in_period_name: 'December 2031' };
+    updateBudgetItem.mockResolvedValueOnce({
+      starting_balance_correction: { amount: 150, closed_period_name: 'June 2031', closed_period_uuid: 'p-6', filed_in_period_name: 'December 2031', filed_in_period_uuid: 'p-12' },
+    });
+    try {
+      renderPage();
+      await screen.findByDisplayValue('Groceries');
+      const box = screen.getByLabelText(/^starting balance$/i);
+      expect(box).toHaveAccessibleDescription(/June 2031 is closed, so a change here is filed in December 2031 as a correction/);
+      await userEvent.clear(box);
+      await userEvent.type(box, '250');
+      await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+      await waitFor(() => expect(updateBudgetItem).toHaveBeenCalledTimes(1));
+      expect(updateBudgetItem.mock.calls[0][0].data).toMatchObject({ rollover_starting_balance: 250, rollover: true, type: 'Envelope' });
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith(
+        'Expense updated. June 2031 is closed, so the correction of $150.00 was filed in December 2031.',
+        { duration: 8000 },
+      ));
+    } finally {
+      budgetItems[0] = expenseItem;
+    }
+  });
+
+  // The server refuses to move a starting balance while its month is closed (there is no
+  // difference to file elsewhere), so the date is off, with the reason, and saves as it was.
+  it('disables the starting balance date, with the reason, when its month is closed', async () => {
+    budgetItems[0] = {
+      ...expenseItem, type: 'Envelope', rollover: true, rollover_target_amount: 900, rollover_starting_balance: 100,
+      rollover_starting_balance_date: '2031-06-10', definition_locked: true,
+    };
+    startingBalanceFiling = { closed_period_name: 'June 2031', filed_in_period_name: 'December 2031' };
+    updateBudgetItem.mockResolvedValueOnce({});
+    try {
+      renderPage();
+      await screen.findByDisplayValue('Groceries');
+      const date = screen.getByRole('button', { name: /^starting balance date/i });
+      expect(date).toBeDisabled();
+      expect(date).toHaveAccessibleDescription(/can’t change while June 2031 is closed/);
+      // No way to clear it either.
+      expect(screen.queryByRole('button', { name: /clear the starting balance date/i })).not.toBeInTheDocument();
+      // The amount beside it still changes (filed as a correction), and the date is sent back as it was.
+      expect(screen.getByLabelText(/^starting balance$/i)).toBeEnabled();
+      await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+      await waitFor(() => expect(updateBudgetItem).toHaveBeenCalledTimes(1));
+      expect(updateBudgetItem.mock.calls[0][0].data).toMatchObject({ rollover_starting_balance_date: '2031-06-10' });
+    } finally {
+      budgetItems[0] = expenseItem;
+    }
+  });
+
+  it('leaves the starting balance date to change, and to clear, while no closed month holds it', async () => {
+    budgetItems[0] = {
+      ...expenseItem, type: 'Envelope', rollover: true, rollover_target_amount: 900, rollover_starting_balance: 100, rollover_starting_balance_date: '2031-06-10',
+    };
+    try {
+      renderPage();
+      await screen.findByDisplayValue('Groceries');
+      const date = screen.getByRole('button', { name: /^starting balance date/i });
+      expect(date).toBeEnabled();
+      expect(date).not.toHaveAccessibleDescription(/is closed/);
+      expect(screen.getByRole('button', { name: /clear the starting balance date/i })).toBeInTheDocument();
+    } finally {
+      budgetItems[0] = expenseItem;
+    }
+  });
+
+  it('says nothing by the starting balance while a change goes where it is', async () => {
+    budgetItems[0] = { ...expenseItem, type: 'Envelope', rollover: true, rollover_target_amount: 900, rollover_starting_balance: 100 };
+    try {
+      renderPage();
+      await screen.findByDisplayValue('Groceries');
+      expect(screen.getByLabelText(/^starting balance$/i)).not.toHaveAccessibleDescription(/is closed/);
+      await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Expense updated successfully!', undefined));
+    } finally {
+      budgetItems[0] = expenseItem;
+    }
   });
 
   it('blocks save when the name is cleared', async () => {

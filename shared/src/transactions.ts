@@ -214,6 +214,17 @@ export const transactionResponseSchema = z.object({
   import_pending: z.boolean().optional(),
   import_extra: z.unknown().optional(),
   import_imported_at: nullableInstant.optional(),
+  /** When a bank sync last brought the row into a closed budget period's month, or changed its amount in one; null when none did. */
+  closed_period_changed_at: nullableInstant.optional(),
+  /**
+   * The lists (the list, the page, an account's register, a tag's transactions): the closed
+   * budget period that locks the row, by name, or null when none does. The server's own
+   * answer to "would a change be refused 409 BUDGET_PERIOD_CLOSED": the row's period, a
+   * split's, its parent's or the other side of its transfer's. A locked row keeps its money,
+   * its day, where it is filed and its review status; its notes, tags, attachments and
+   * assignee still change.
+   */
+  closed_period_name: z.string().nullable().optional(),
   // Joined: the lists and one transaction.
   /**
    * The account's accounts.type, 'Asset' or 'Liability' (list rows, GET /:uuid and an
@@ -344,6 +355,11 @@ const transactionFilters = {
   account_id: queryIdFilter('account_id'),
   account_uuid: querySentOnce('account_uuid'),
   assigned_to: queryIdFilter('assigned_to'),
+  /**
+   * `true`: only the transactions that came into a closed month after it was closed (of a closed
+   * period, and created, or changed by a bank sync, since its close).
+   */
+  closed_period: querySentOnce('closed_period'),
 };
 export type TransactionFilterQuery = { [K in keyof typeof transactionFilters]?: string | undefined };
 
@@ -455,6 +471,28 @@ export const transactionBulkUpdateSchema = z.object({
   updates: transactionBulkUpdatesSchema,
 });
 export type TransactionBulkUpdateInput = z.infer<typeof transactionBulkUpdateSchema>;
+
+/** The most transactions one POST /api/transactions/bulk/tags may name. */
+export const BULK_TAG_MAX_TRANSACTIONS = 500;
+/** The most tags one POST /api/transactions/bulk/tags may name. */
+export const BULK_TAG_MAX_TAGS = 50;
+
+const BULK_TAG_TRANSACTIONS = `transactionUuids must be the uuids of 1 to ${BULK_TAG_MAX_TRANSACTIONS} transactions`;
+const BULK_TAG_TAGS = `tagUuids must be the uuids of 1 to ${BULK_TAG_MAX_TAGS} tags`;
+
+/**
+ * POST /api/transactions/bulk/tags body: the transactions and the tags to put on each of
+ * them, both by uuid, at least one of each. Every uuid must name a row of the ledger (400
+ * INVALID_REFERENCE otherwise, nothing tagged); a uuid sent twice counts once.
+ */
+export const transactionBulkTagSchema = z.object({
+  transactionUuids: z
+    .array(z.uuid({ error: BULK_TAG_TRANSACTIONS }), { error: BULK_TAG_TRANSACTIONS })
+    .min(1, BULK_TAG_TRANSACTIONS)
+    .max(BULK_TAG_MAX_TRANSACTIONS, BULK_TAG_TRANSACTIONS),
+  tagUuids: z.array(z.uuid({ error: BULK_TAG_TAGS }), { error: BULK_TAG_TAGS }).min(1, BULK_TAG_TAGS).max(BULK_TAG_MAX_TAGS, BULK_TAG_TAGS),
+});
+export type TransactionBulkTagInput = z.infer<typeof transactionBulkTagSchema>;
 
 /** Whether `amount` is whole cents a DECIMAL(12,2) column holds as written (the backend's toCents). */
 const isWholeCents = (amount: number) => 'units' in readDecimal(amount, 2, 12);
@@ -593,6 +631,13 @@ export type TransactionCreatedResponse = z.infer<typeof transactionCreatedRespon
 
 /** POST and DELETE /api/transactions/:uuid/tags/:tagUuid: the tag put on, or taken off. */
 export const transactionTagDoneResponseSchema = z.object({ success: z.literal(true) });
+
+/**
+ * POST /api/transactions/bulk/tags: how many taggings were added. A tag a transaction
+ * already had isn't counted.
+ */
+export const transactionBulkTagResponseSchema = z.object({ added: z.number().int() });
+export type TransactionBulkTagResponse = z.infer<typeof transactionBulkTagResponseSchema>;
 
 /** DELETE /api/transactions/:uuid. */
 export const transactionDeletedResponseSchema = z.object({ message: z.string() });

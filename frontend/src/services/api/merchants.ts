@@ -26,6 +26,8 @@ import {
   queryString,
   type MerchantLite as SharedMerchantLite,
   type MerchantPageResponse,
+  type MerchantShow,
+  type MerchantSort,
   type MerchantRuleMethod,
   type MerchantRulePreview,
   type merchantCreateSchema,
@@ -69,21 +71,23 @@ export async function getMerchants(options?: { lite?: boolean }): Promise<Mercha
 export type MerchantLite = SharedMerchantLite;
 
 /**
- * Get paginated merchants with optional search
+ * A page of merchants as the server chooses it: searched (name, website, notes), kept to a
+ * cleanup view (`show`) and ordered (`sort`); every merchant by name without them.
  */
 export const getPaginatedMerchants = async (
   page: number = 1,
   limit: number = 50,
-  search: string = ''
+  search: string = '',
+  view: { sort?: MerchantSort | undefined; show?: MerchantShow | undefined } = {},
 ): Promise<MerchantPageResponse> => {
   try {
-    const query = queryString(merchantPageQuery, { page, limit, search: search.trim() });
+    const query = queryString(merchantPageQuery, { page, limit, search: search.trim(), sort: view.sort, show: view.show });
     const response = await fetch(`${API_BASE_URL}/merchants/paginated${query}`, {
       headers: getAuthHeaders(),
     });
     return parseAnswer(merchantPageResponseSchema, await handleResponse<unknown>(response), 'merchants page');
   } catch (error) {
-    logger.error({ err: error, page, limit, search, endpoint: '/merchants/paginated' }, 'Failed to fetch paginated merchants');
+    logger.error({ err: error, page, limit, search, ...view, endpoint: '/merchants/paginated' }, 'Failed to fetch paginated merchants');
     throw error;
   }
 };

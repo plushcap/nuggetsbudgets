@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useForm } from 'react-hook-form';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../../test/renderWithProviders';
@@ -64,5 +65,56 @@ describe('ExpenseFormFields envelope savings check', () => {
     renderEnvelope({ default_budget_amount: 15, rollover_target_amount: 175, rollover_starting_balance: 0, rollover_target_date: monthsAhead(2) }, 145);
     // ($175 - $145) ÷ 2 = $15: enough.
     expect(screen.queryByText('Monthly amount is too low')).not.toBeInTheDocument();
+  });
+});
+
+// What to enter, as soon as the envelope has a target and a date: the too-low warning needs
+// an amount to warn about, and a new item has none yet.
+describe('ExpenseFormFields envelope: the monthly amount that reaches the target', () => {
+  it('shows it with no monthly amount entered, and puts it in the box when asked', async () => {
+    // $175 over 2 months is $87.50 a month.
+    renderEnvelope({ rollover_target_amount: 175, rollover_target_date: monthsAhead(2) });
+    expect(screen.getByText(/^\$87\.50 a month gets there by /)).toBeInTheDocument();
+    expect(screen.queryByText('Monthly amount is too low')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Use it' }));
+    expect(screen.getByRole('textbox', { name: /^Monthly amount/ })).toHaveValue('87.50');
+    // In the box, it is enough: still said, nothing left to offer or warn of.
+    expect(screen.getByText(/^\$87\.50 a month gets there by /)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use it' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Monthly amount is too low')).not.toBeInTheDocument();
+  });
+
+  it('counts the starting balance entered, and an existing envelope\'s balance instead', () => {
+    const first = renderEnvelope({ rollover_target_amount: 175, rollover_starting_balance: 75, rollover_target_date: monthsAhead(2) });
+    expect(screen.getByText(/^\$50\.00 a month gets there by /)).toBeInTheDocument();
+    first.unmount();
+    renderEnvelope({ rollover_target_amount: 175, rollover_starting_balance: 75, rollover_target_date: monthsAhead(2) }, 145);
+    expect(screen.getByText(/^\$15\.00 a month gets there by /)).toBeInTheDocument();
+  });
+
+  it('leaves it to the warning when the amount entered is too low', () => {
+    renderEnvelope({ default_budget_amount: 15, rollover_target_amount: 175, rollover_target_date: monthsAhead(2) });
+    expect(screen.getByText('Monthly amount is too low')).toBeInTheDocument();
+    expect(screen.queryByText(/a month gets there by/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use it' })).not.toBeInTheDocument();
+  });
+
+  it('says nothing without a target, without a date, once the target is saved, or outside an envelope', () => {
+    for (const values of [
+      { rollover_target_date: monthsAhead(2) },
+      { rollover_target_amount: 175 },
+      { rollover_target_amount: 175, rollover_starting_balance: 175, rollover_target_date: monthsAhead(2) },
+      { type: 'Monthly' as const, rollover: false, rollover_target_amount: 175, rollover_target_date: monthsAhead(2) },
+    ]) {
+      const { unmount } = renderEnvelope(values);
+      expect(screen.queryByText(/a month gets there by|date has passed/)).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it('says a target date already past needs moving, rather than a monthly amount', () => {
+    renderEnvelope({ rollover_target_amount: 175, rollover_target_date: '2020-01-31' });
+    expect(screen.getByText('That date has passed. Pick a later one to see what it takes each month.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use it' })).not.toBeInTheDocument();
   });
 });

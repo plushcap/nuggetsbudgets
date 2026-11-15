@@ -6,7 +6,7 @@ import { renderWithProviders } from '../../../test/renderWithProviders';
 import ConvertToExpenseDialog from '../ConvertToExpenseDialog';
 
 const update = vi.hoisted(() => vi.fn());
-const usage = vi.hoisted(() => ({ balance: 0, history_before_current_period: false }));
+const usage = vi.hoisted(() => ({ balance: 0, definition_locked: false }));
 vi.mock('../../../hooks/queries', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../hooks/queries')>();
   return {
@@ -27,7 +27,7 @@ describe('ConvertToExpenseDialog', () => {
   beforeEach(() => {
     update.mockReset().mockResolvedValue({});
     usage.balance = 0;
-    usage.history_before_current_period = false;
+    usage.definition_locked = false;
   });
 
   it('keeps an envelope bill an envelope unless told otherwise', async () => {
@@ -49,19 +49,18 @@ describe('ConvertToExpenseDialog', () => {
     }));
   });
 
-  // Once it has money in an earlier period, whether it rolls over is fixed.
-  it('says, before converting, that its history keeps it rolling over as it does, and converts it as it is', async () => {
-    usage.history_before_current_period = true;
+  // Once it has history, its kind is fixed: the other kind can't be chosen, the dialog says
+  // why, and it converts as the kind it is, sending neither its type nor its rollover.
+  it('disables the other kind for an item with history, says why, and converts it as it is', async () => {
+    usage.definition_locked = true;
     renderDialog(false);
-    await userEvent.click(screen.getByRole('radio', { name: /Envelope/ }));
-    expect(screen.getByText(/has money recorded in an earlier period/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Convert' })).toBeDisabled();
-    await userEvent.click(screen.getByRole('radio', { name: /Monthly/ }));
-    expect(screen.queryByText(/has money recorded in an earlier period/)).not.toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Envelope/ })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: /Monthly/ })).toBeEnabled();
+    expect(screen.getByText(/the item has transactions or budget history/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Convert' }));
     await waitFor(() => expect(update).toHaveBeenCalledWith({
       uuid: 'item-1',
-      data: { isbill: false, recurring_payment: false, type: 'Monthly', rollover: false },
+      data: { isbill: false, recurring_payment: false },
     }));
   });
 

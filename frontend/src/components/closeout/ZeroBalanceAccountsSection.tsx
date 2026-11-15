@@ -19,6 +19,8 @@ interface ZeroBalanceAccountsSectionProps {
   /** Full account rows (for resolving id/type/default-pay-from when building a transfer). */
   fullAccounts: Account[];
   budgetPeriods: BudgetPeriod[];
+  /** The period is closed: the rows offer no move or transfer. */
+  readOnly?: boolean;
 }
 
 /**
@@ -33,6 +35,7 @@ const ZeroBalanceAccountsSection: React.FC<ZeroBalanceAccountsSectionProps> = ({
   failed = false,
   fullAccounts,
   budgetPeriods,
+  readOnly = false,
 }) => (
   <SectionCard
     title="Zero-balance accounts"
@@ -81,6 +84,7 @@ const ZeroBalanceAccountsSection: React.FC<ZeroBalanceAccountsSectionProps> = ({
               periodId={periodId}
               fullAccounts={fullAccounts}
               budgetPeriods={budgetPeriods}
+              readOnly={readOnly}
             />
           ))}
         </ul>

@@ -116,6 +116,8 @@ function formatPaginated(row: Record<string, unknown>) {
 
 /** What res.json sends for a row. */
 const asJson = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+/** What the list adds to the old query's row: no closed budget period locks it (this ledger has none). */
+const unlocked = <T extends object>(row: T) => ({ ...row, closed_period_name: null });
 
 describe('Transactions list pages first', () => {
   let app: Express;
@@ -300,7 +302,7 @@ describe('Transactions list pages first', () => {
           .expect(200);
         const expected = await legacy(query, 'paginated', limit, (page - 1) * limit);
         expect(res.body.pagination, JSON.stringify(query)).toEqual({ total: expected.total, totalPages: Math.ceil(expected.total / limit), page, limit });
-        expect(res.body.transactions, `${JSON.stringify(query)} page ${page}`).toEqual(asJson(expected.rows.map(formatPaginated)));
+        expect(res.body.transactions, `${JSON.stringify(query)} page ${page}`).toEqual(asJson(expected.rows.map(formatPaginated).map(unlocked)));
       }
     }
   });
@@ -315,7 +317,7 @@ describe('Transactions list pages first', () => {
     for (const query of [...filterSets(), ...extra]) {
       const res = await request(app).get('/api/transactions').query(query).expect(200);
       const expected = await legacy(query, 'list', 10000, 0);
-      expect(res.body, JSON.stringify(query)).toEqual(asJson(expected.rows));
+      expect(res.body, JSON.stringify(query)).toEqual(asJson(expected.rows.map(unlocked)));
       expect(res.headers['x-result-truncated']).toBeUndefined();
     }
     const capped = await request(app).get('/api/transactions').query({ limit: 5 }).expect(200);

@@ -36,10 +36,18 @@ const nameField = z
   .min(1, 'Name is required')
   .max(100, 'Name must be 100 characters or less');
 
+/**
+ * The longest email address (RFC 5321's 254): the email columns are varchar(255), which
+ * refused a longer one with a database error, and no account can have one.
+ */
+export const EMAIL_MAX_LENGTH = 254;
+export const EMAIL_TOO_LONG = `Keep the email to ${EMAIL_MAX_LENGTH} characters`;
+
 const emailField = z
   .string()
   .trim()
   .toLowerCase()
+  .max(EMAIL_MAX_LENGTH, EMAIL_TOO_LONG)
   .pipe(z.email({ error: 'Valid email is required' }));
 
 /** POST /api/auth/active-tenant */

@@ -16,6 +16,8 @@ interface TransactionDetailHeaderProps {
   onDelete: () => void;
   /** Start splitting it; left out for a transaction that is split already or can't be (a side of a transfer). */
   onSplit?: (() => void) | undefined;
+  /** It is filed under a closed budget period: its review status and the transaction itself stay (no Mark reviewed, no Delete). */
+  locked?: boolean;
 }
 
 /** Who the money went to or came from: the merchant, else what the bank or the person wrote. */
@@ -36,6 +38,7 @@ export const TransactionDetailHeader: React.FC<TransactionDetailHeaderProps> = (
   onEdit,
   onDelete,
   onSplit,
+  locked = false,
 }) => {
   const reviewed = transaction.review_status === transactionReviewStatus.enum.reviewed;
   return (
@@ -51,7 +54,7 @@ export const TransactionDetailHeader: React.FC<TransactionDetailHeaderProps> = (
       onBack={onBack}
       actions={
         <>
-          {reviewed ? (
+          {locked ? null : reviewed ? (
             <Button size="3" variant="soft" color="gray" onClick={onToggleApproval} disabled={saving}>
               Mark not reviewed
             </Button>
@@ -67,9 +70,11 @@ export const TransactionDetailHeader: React.FC<TransactionDetailHeaderProps> = (
           )}
           {!isEditing && (
             <>
-              <Button size="3" variant="soft" color="gray" onClick={onDelete} disabled={saving}>
-                Delete
-              </Button>
+              {!locked && (
+                <Button size="3" variant="soft" color="gray" onClick={onDelete} disabled={saving}>
+                  Delete
+                </Button>
+              )}
               <Button size="3" onClick={onEdit}>
                 Edit
               </Button>

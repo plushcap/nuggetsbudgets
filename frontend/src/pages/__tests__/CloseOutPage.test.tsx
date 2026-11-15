@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import toast from 'react-hot-toast';
 import { Theme } from '@radix-ui/themes';
 import { transferCreateSchema } from '@nuggets/shared';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { apiError, labelledLine, mockApi } from '../../test/apiServer';
-import { account, accountsResponse, budgetPeriod, budgetPeriodItem, envelopeBalanceFrom, uuidFor } from '../../test/fixtures';
+import { account, accountsResponse, budgetPeriod, budgetPeriodItem, closeOutStatus, envelopeBalanceFrom, uuidFor } from '../../test/fixtures';
 import { todayLocal } from '../../utils/dateUtils';
 import type { ZeroBalanceAccount, ZeroBalanceSummary } from '../../services/api/types';
 import CloseOutPage from '../CloseOutPage';
@@ -62,6 +63,18 @@ const zeroBalance: { accounts: ZeroBalanceAccount[]; summary: ZeroBalanceSummary
   summary: { total_accounts: 0, balanced_count: 0, needs_adjustment_count: 0, total_adjustment_amount: 0 },
 };
 
+/** The server's close-out status for `items`: two overspent, and the envelope account $50.00 short. */
+const unfinished = closeOutStatus(october, {
+  steps: [
+    { key: 'statement', title: 'Review statement', complete: false, note: '2 items overspent' },
+    { key: 'accounts', title: 'Balance accounts', complete: true, note: 'No zero-balance accounts' },
+    { key: 'envelopes', title: 'Reconcile envelopes', complete: false, note: '$50.00 variance' },
+  ],
+  steps_complete: false,
+  can_close: false,
+  blockers: ['Review statement: 2 items overspent', 'Reconcile envelopes: $50.00 variance'],
+});
+
 const routes = (overrides: Parameters<typeof mockApi>[0] = {}) => {
   const answers = {
     'GET /budgets/periods': [october],
@@ -69,6 +82,8 @@ const routes = (overrides: Parameters<typeof mockApi>[0] = {}) => {
     'GET /accounts': accountsResponse([envelopeAccount]),
     'GET /accounts/zero-balance/:uuid': zeroBalance,
     'GET /budgets/periods/:uuid/envelope-transfers': [],
+    // The checks as the server works them out: two items overspent, the envelopes $50.00 off.
+    'GET /budget-periods/:uuid/close-out': unfinished,
     // The household's time zone, for which month is today's (useBudgetPeriodSelection).
     'GET /settings/general': [],
     ...overrides,
@@ -124,8 +139,9 @@ describe('CloseOutPage', () => {
     renderPage();
 
     await screen.findByText('Actual income');
-    // Two monthly expenses are overspent, no account must net to zero, and the envelope account
-    // is $50.00 short: the first unfinished step is the one in hand.
+    // The server's checks: two monthly expenses are overspent, no account must net to zero, and
+    // the envelope account is $50.00 short. The first unfinished step is the one in hand.
+    await waitFor(() => expect(steps()[0]).toContain('2 items overspent'));
     expect(steps()).toEqual([
       '1Review statement (In progress)2 items overspent',
       'Balance accounts (Done)No zero-balance accounts',
@@ -134,21 +150,302 @@ describe('CloseOutPage', () => {
     ]);
   });
 
-  it('says nothing is left to reconcile once every step is done', async () => {
-    api = mockApi(routes({
-      // Nothing overspent, and the envelope account holds the envelopes' $250.00.
+  /** Nothing overspent, and the envelope account holds the envelopes' $250.00: every check done. */
+  const finished = (overrides: Parameters<typeof mockApi>[0] = {}) =>
+    routes({
       'GET /budgets/periods/:uuid/items': { success: true, data: items.filter((item) => ![4, 8].includes(item.id)) },
       'GET /budgets/periods/:uuid/envelope-balance': { success: true, data: { accounts: [{ uuid: envelopeAccount.uuid, balance: 250 }] } },
-    }));
+      'GET /budget-periods/:uuid/close-out': closeOutStatus(october),
+      ...overrides,
+    });
+
+  it('makes closing the step in hand once every check is done', async () => {
+    api = mockApi(finished());
     renderPage();
 
     await screen.findByText('Actual income');
+    await waitFor(() => expect(steps()[3]).toContain('Ready to close'));
     expect(steps()).toEqual([
       'Review statement (Done)Nothing overspent',
       'Balance accounts (Done)No zero-balance accounts',
       'Reconcile envelopes (Done)Balanced',
-      'Close period (Done)Nothing left to reconcile',
+      '4Close period (In progress)Ready to close',
     ]);
+  });
+
+  describe('closing the period', () => {
+    const closeButton = () => screen.getByRole('button', { name: 'Close October' });
+
+    it('keeps Close disabled while a check is unfinished, with the server\'s reasons', async () => {
+      api = mockApi(routes());
+      renderPage();
+
+      await screen.findByText('Actual income');
+      expect(await screen.findByText('Review statement: 2 items overspent')).toBeInTheDocument();
+      expect(screen.getByText('Reconcile envelopes: $50.00 variance')).toBeInTheDocument();
+      expect(closeButton()).toBeDisabled();
+      // The reasons are the button's description, for a screen reader.
+      expect(closeButton()).toHaveAccessibleDescription(/can’t be closed yet.*2 items overspent.*\$50\.00 variance/s);
+    });
+
+    it("keeps Close disabled before the period's last day, saying so", async () => {
+      api = mockApi(finished({
+        'GET /budget-periods/:uuid/close-out': closeOutStatus(october, {
+          ended: false,
+          can_close: false,
+          blockers: ["2026-10 hasn't ended yet: it can be closed once its last day has passed."],
+        }),
+      }));
+      renderPage();
+
+      expect(await screen.findByText("2026-10 hasn't ended yet: it can be closed once its last day has passed.")).toBeInTheDocument();
+      expect(closeButton()).toBeDisabled();
+    });
+
+    it("keeps Close disabled when the checks didn't load", async () => {
+      api = mockApi(finished({ 'GET /budget-periods/:uuid/close-out': apiError(500, 'Internal server error', 'INTERNAL_ERROR') }));
+      renderPage();
+
+      await screen.findByText('Actual income');
+      expect(await screen.findByText(/The close-out checks didn’t load/)).toBeInTheDocument();
+      expect(closeButton()).toBeDisabled();
+      expect(steps()[0]).toContain("Didn't load");
+    });
+
+    it('closes it once every check is done, after asking', async () => {
+      const user = userEvent.setup();
+      let closed = false;
+      const closedStatus = closeOutStatus(october, {
+        closed: true,
+        can_close: false,
+        period: { closed_at: '2026-11-03T15:00:00.000Z', closed_by_name: 'Robin Vale' },
+      });
+      api = mockApi(finished({
+        'GET /budget-periods/:uuid/close-out': () => (closed ? closedStatus : closeOutStatus(october)),
+        'GET /budgets/periods': () => [closed ? { ...october, closed_at: '2026-11-03T15:00:00.000Z' } : october],
+        'POST /budget-periods/:uuid/close': () => {
+          closed = true;
+          return closedStatus;
+        },
+      }));
+      renderPage();
+
+      await screen.findByText('Actual income');
+      await waitFor(() => expect(closeButton()).toBeEnabled());
+      await user.click(closeButton());
+      const dialog = await screen.findByRole('alertdialog');
+      expect(within(dialog).getByText(/makes its budget and its transactions read-only/)).toBeInTheDocument();
+      expect(within(dialog).getByText('Only an admin of this ledger can reopen it')).toBeInTheDocument();
+      expect(api.requests.some((r) => r.method === 'POST')).toBe(false);
+      await user.click(within(dialog).getByRole('button', { name: 'Close October' }));
+
+      await waitFor(() => expect(api.requests.filter((r) => r.method === 'POST').map((r) => r.path)).toEqual([`/budget-periods/${october.uuid}/close`]));
+      // Closed: the notice says by whom, the Close card is gone, and every step is done.
+      expect(await screen.findByText('2026-10 is closed')).toBeInTheDocument();
+      expect(screen.getByText(/by Robin Vale\./)).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Close October' })).toBeNull());
+      expect(steps()[3]).toMatch(/^Close period \(Done\)Closed /);
+      expect(api.unhandled).toEqual([]);
+    });
+
+    it("says why when the server refuses to close it", async () => {
+      const user = userEvent.setup();
+      api = mockApi(finished({
+        'POST /budget-periods/:uuid/close': {
+          status: 409,
+          body: {
+            error: "2026-10 can't be closed yet",
+            code: 'CLOSE_OUT_INCOMPLETE',
+            message: "2026-10 can't be closed yet. Review statement: 1 transaction to review.",
+            requestId: 'req-409',
+          },
+        },
+      }));
+      renderPage();
+
+      await screen.findByText('Actual income');
+      await waitFor(() => expect(closeButton()).toBeEnabled());
+      await user.click(closeButton());
+      const toastError = vi.spyOn(toast, 'error');
+      await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Close October' }));
+      await waitFor(() => expect(toastError).toHaveBeenCalledWith("2026-10 can't be closed yet. Review statement: 1 transaction to review."));
+      expect(screen.queryByText('2026-10 is closed')).toBeNull();
+    });
+  });
+
+  // Periods are closed in order, oldest first: the server names the one to close first.
+  describe('with an earlier period still open', () => {
+    const september = { uuid: uuidFor(2, 909), name: 'September 2026', year: 2026, month_number: 9 };
+    const waiting = (overrides: Parameters<typeof closeOutStatus>[1] = {}) =>
+      closeOutStatus(october, {
+        can_close: false,
+        blockers: ['Close September 2026 first: budget periods are closed in order, oldest first.'],
+        close_first: september,
+        earlier_open: 3,
+        earlier_closable: 3,
+        ...overrides,
+      });
+
+    it('keeps Close disabled with the reason, and links to the period to close first', async () => {
+      api = mockApi(finished({ 'GET /budget-periods/:uuid/close-out': waiting() }));
+      renderPage();
+
+      expect(await screen.findByText('Close September 2026 first: budget periods are closed in order, oldest first.')).toBeInTheDocument();
+      const close = screen.getByRole('button', { name: 'Close October' });
+      expect(close).toBeDisabled();
+      expect(close).toHaveAccessibleDescription(/Close September 2026 first/);
+      expect(screen.getByRole('link', { name: 'Open September 2026’s close-out' })).toHaveAttribute('href', '/close-out?period=2026-09');
+      expect(steps()[3]).toContain('After September 2026');
+      // A member isn't offered the admin's way round it.
+      expect(screen.queryByRole('button', { name: 'Close all earlier months as they are' })).toBeNull();
+    });
+
+    it('lets an admin close all earlier months as they are, after a warning that says how many and what is skipped', async () => {
+      const user = userEvent.setup();
+      let closedEarlier = false;
+      api = mockApi(finished({
+        'GET /budget-periods/:uuid/close-out': () => (closedEarlier ? closeOutStatus(october) : waiting({ can_close_earlier: true })),
+        'POST /budget-periods/:uuid/close-earlier': () => {
+          closedEarlier = true;
+          return {
+            ...closeOutStatus(october),
+            closed_periods: [7, 8, 9].map((month) => ({ uuid: uuidFor(2, 900 + month), name: `2026-0${month}` })),
+          };
+        },
+      }));
+      renderPage();
+
+      await user.click(await screen.findByRole('button', { name: 'Close all earlier months as they are' }));
+      const dialog = await screen.findByRole('alertdialog');
+      expect(within(dialog).getByText('Close 3 months before 2026-10?')).toBeInTheDocument();
+      expect(within(dialog).getByText(/Their close-out checks are skipped\./)).toBeInTheDocument();
+      expect(within(dialog).getByText('3 months will be closed, oldest first')).toBeInTheDocument();
+      expect(within(dialog).getByText(/overspent items, transactions to review, zero-balance accounts and the envelope reconciliation are not checked/)).toBeInTheDocument();
+      expect(within(dialog).getByText(/become read-only, and each is marked "Closed without checks"/)).toBeInTheDocument();
+      expect(within(dialog).getByText('An admin of this ledger can reopen them, newest first')).toBeInTheDocument();
+      expect(api.requests.some((r) => r.method === 'POST')).toBe(false);
+
+      // Not now: nothing is sent.
+      await user.click(within(dialog).getByRole('button', { name: 'Not now' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(api.requests.some((r) => r.method === 'POST')).toBe(false);
+
+      const toastSuccess = vi.spyOn(toast, 'success');
+      await user.click(screen.getByRole('button', { name: 'Close all earlier months as they are' }));
+      await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Close 3 months' }));
+      await waitFor(() => expect(api.requests.filter((r) => r.method === 'POST').map((r) => r.path)).toEqual([`/budget-periods/${october.uuid}/close-earlier`]));
+      await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('3 months closed without checks'));
+      // October itself is still open, and now the next to close.
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Close October' })).toBeEnabled());
+      expect(screen.queryByRole('button', { name: 'Close all earlier months as they are' })).toBeNull();
+      expect(api.unhandled).toEqual([]);
+    });
+  });
+
+  describe('a closed period', () => {
+    const closedOctober = { ...october, closed_at: '2026-11-03T15:00:00.000Z' };
+    const closedRoutes = (canReopen: boolean, overrides: Parameters<typeof mockApi>[0] = {}) =>
+      finished({
+        'GET /budgets/periods': [closedOctober],
+        'GET /budget-periods/:uuid/close-out': closeOutStatus(october, {
+          closed: true,
+          can_close: false,
+          can_reopen: canReopen,
+          may_reopen: canReopen,
+          period: { closed_at: '2026-11-03T15:00:00.000Z', closed_by_name: 'Robin Vale' },
+        }),
+        'GET /accounts/zero-balance/:uuid': {
+          accounts: [{
+            uuid: uuidFor(1, 30), name: 'Clearing', account_type: 'checking', icon: '', color: '', period_balance: 0, current_balance: 0,
+            is_balanced: true, adjustment_needed: 0, adjustment_direction: 'balanced',
+          }],
+          summary: { total_accounts: 1, balanced_count: 1, needs_adjustment_count: 0, total_adjustment_amount: 0 },
+        },
+        ...overrides,
+      });
+
+    it('says it is closed, by whom, and offers a member no Reopen, no Close and no moves', async () => {
+      api = mockApi(closedRoutes(false));
+      renderPage();
+
+      expect(await screen.findByText('2026-10 is closed')).toBeInTheDocument();
+      expect(await screen.findByText(/by Robin Vale\. Its budget and its transactions are read-only\. An admin of this ledger can reopen it\./)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Reopen' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Close October' })).toBeNull();
+      // The zero-balance account keeps its Transactions link, without the moves' menu.
+      expect(await screen.findByRole('link', { name: 'Transactions' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'More for Clearing' })).toBeNull();
+      await waitFor(() => expect(steps().every((step) => step.includes('(Done)'))).toBe(true));
+    });
+
+    it('lets an admin reopen it, after a warning of what that allows', async () => {
+      const user = userEvent.setup();
+      let reopened = false;
+      api = mockApi(closedRoutes(true, {
+        'GET /budgets/periods': () => [reopened ? october : closedOctober],
+        'POST /budget-periods/:uuid/reopen': () => {
+          reopened = true;
+          return closeOutStatus(october);
+        },
+      }));
+      renderPage();
+
+      await user.click(await screen.findByRole('button', { name: 'Reopen' }));
+      const dialog = await screen.findByRole('alertdialog');
+      expect(within(dialog).getByText(/lets anyone in this ledger change its budget and its transactions again, so those figures can change/)).toBeInTheDocument();
+      expect(api.requests.some((r) => r.method === 'POST')).toBe(false);
+
+      // Keeping it closed sends nothing.
+      await user.click(within(dialog).getByRole('button', { name: 'Keep it closed' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(api.requests.some((r) => r.method === 'POST')).toBe(false);
+
+      await user.click(screen.getByRole('button', { name: 'Reopen' }));
+      await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Reopen period' }));
+      await waitFor(() => expect(api.requests.filter((r) => r.method === 'POST').map((r) => r.path)).toEqual([`/budget-periods/${october.uuid}/reopen`]));
+      await waitFor(() => expect(screen.queryByText('2026-10 is closed')).toBeNull());
+    });
+  
+    // Periods are reopened newest first: the server names the one to reopen first.
+    it('keeps an admin\'s Reopen disabled while a later period is closed, with the reason and a link to it', async () => {
+      const november = { uuid: uuidFor(2, 911), name: 'November 2026', year: 2026, month_number: 11 };
+      api = mockApi(finished({
+        'GET /budgets/periods': [closedOctober],
+        'GET /budget-periods/:uuid/close-out': closeOutStatus(october, {
+          closed: true,
+          can_close: false,
+          can_reopen: false,
+          may_reopen: true,
+          reopen_first: november,
+          reopen_blocker: 'Reopen November 2026 first: budget periods are reopened newest first.',
+          period: { closed_at: '2026-11-03T15:00:00.000Z', closed_by_name: 'Robin Vale' },
+        }),
+      }));
+      renderPage();
+
+      expect(await screen.findByText('Reopen November 2026 first: budget periods are reopened newest first.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Reopen' })).toBeDisabled();
+      expect(screen.getByRole('link', { name: 'Open November 2026’s close-out' })).toHaveAttribute('href', '/close-out?period=2026-11');
+      // They are an admin: not told to ask one.
+      expect(screen.queryByText(/An admin of this ledger can reopen it/)).toBeNull();
+    });
+
+    it('says a period closed as it was is closed without checks', async () => {
+      api = mockApi(finished({
+        'GET /budgets/periods': [{ ...closedOctober, closed_unchecked: true }],
+        'GET /budget-periods/:uuid/close-out': closeOutStatus(october, {
+          closed: true,
+          can_close: false,
+          can_reopen: true,
+          may_reopen: true,
+          period: { closed_at: '2026-11-03T15:00:00.000Z', closed_by_name: 'Robin Vale', closed_unchecked: true },
+        }),
+      }));
+      renderPage();
+
+      expect(await screen.findByText(/Closed without checks on .* by Robin Vale\. Its budget and its transactions are read-only\./)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Reopen' })).toBeEnabled();
+    });
   });
 
   it('says there is no period to close out in a ledger without one', async () => {
@@ -457,7 +754,11 @@ describe('CloseOutPage', () => {
   });
 
   it("says the close-out data didn't load when the API fails", async () => {
-    api = mockApi(routes({ 'GET /accounts/zero-balance/:uuid': apiError(500, 'Internal error', 'INTERNAL') }));
+    // The server works the checks out from the same audit, so its status fails with it.
+    api = mockApi(routes({
+      'GET /accounts/zero-balance/:uuid': apiError(500, 'Internal error', 'INTERNAL'),
+      'GET /budget-periods/:uuid/close-out': apiError(500, 'Internal error', 'INTERNAL'),
+    }));
     renderPage();
 
     expect(await screen.findByText('Failed to load close-out data')).toBeInTheDocument();
@@ -466,7 +767,7 @@ describe('CloseOutPage', () => {
     // The audit that failed isn't "no accounts set up", and no step claims to be done.
     expect(screen.getByText('Zero-balance accounts unavailable')).toBeInTheDocument();
     expect(screen.queryByText('No zero-balance accounts')).toBeNull();
-    expect(steps().every((step) => step?.endsWith("(To do)Didn't load"))).toBe(true);
+    await waitFor(() => expect(steps().every((step) => step?.endsWith("(To do)Didn't load"))).toBe(true));
   });
 
   // The transfer statement is worked out from the period's items. With none loaded it read the

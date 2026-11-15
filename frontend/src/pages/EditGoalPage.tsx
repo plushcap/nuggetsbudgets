@@ -236,7 +236,10 @@ const EditGoalPage: React.FC = () => {
   }
 
   const progress = calculateProgress();
-  const projected = goal.projection?.pastPerformanceDate || goal.projection?.plannedContributionDate || null;
+  // At the planned monthly amount when there is one, as the goal's page reads its pace; at the
+  // recent growth only without a plan.
+  const projected =
+    (goal.projection?.plannedContributionMonths != null ? goal.projection.plannedContributionDate : goal.projection?.pastPerformanceDate) ?? null;
   const accountsUnavailable = linkedAccounts.some((account) => account.calculated_balance == null);
   // Added in whole cents: as floats, -0.10 - 0.20 + 0.30 is -5.6e-17.
   const accountsTotal = centsToAmount(linkedAccounts.reduce((sum, account) => sum + centsOf(account.calculated_balance), 0));

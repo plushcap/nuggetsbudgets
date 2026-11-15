@@ -13,8 +13,9 @@ import { merchantsWithCountsQuery } from '../../services/merchants/MerchantServi
  * merchant's transactions and rules. These check GET /merchants and
  * /merchants/paginated answer what the old query (every transaction and rule joined,
  * grouped, then paged) did, page by page and search by search; that paging walks every
- * merchant once, in name then id order; and that a page counts only its own merchants'
- * transactions (requires Postgres).
+ * merchant once, in name then id order; that a page counts only its own merchants'
+ * transactions; and that the page's orders (`sort`) and cleanup views (`show`) are chosen by
+ * the server, page by page, as sorting and filtering the whole list would (requires Postgres).
  */
 
 /** The old list query, verbatim. Its ORDER BY was name alone. */
@@ -80,9 +81,16 @@ describe('Merchant lists page first', () => {
     for (let k = 0; k < 37; k++) {
       const n = (k * 17) % 37;
       const name = [`Corner Cafe ${n}`, `corner store ${n}`, `Green Grocer ${n}`, `Sale 50% ${n}`, `Under_score ${n}`][n % 5];
+      // A logo for some, an empty one for others; added on nine days, so the newest-first order has ties.
       const row = await one(
-        `INSERT INTO merchants (name, merchant_website, notes) VALUES ($1, $2, $3) RETURNING id`,
-        [name, n % 3 === 0 ? `https://shop${n}.example` : null, n % 4 === 0 ? `notes ${n} cafe` : null]
+        `INSERT INTO merchants (name, merchant_website, notes, merchant_image, created_at) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        [
+          name,
+          n % 3 === 0 ? `https://shop${n}.example` : null,
+          n % 4 === 0 ? `notes ${n} cafe` : null,
+          n % 6 === 0 ? `/api/images/logo-${n}` : n % 6 === 1 ? '' : null,
+          `2026-01-0${1 + (n % 9)}T12:00:00Z`,
+        ]
       );
       merchantIds.push(row.id);
     }
@@ -213,5 +221,186 @@ describe('Merchant lists page first', () => {
       for (const scan of scans) expect(scan['Actual Loops'], shape).toBeLessThanOrEqual(3);
     }
     expect(nodes.some((n) => /Aggregate/.test(n['Node Type']) && n['Actual Rows'] * n['Actual Loops'] > 3 * 2), shape).toBe(false);
+  });
+
+  // ------------------------------------------------------------------
+  // The page's orders and cleanup views.
+
+  type Row = {
+    uuid: string; name: string; merchant_website: string | null; notes: string | null; merchant_image: string | null;
+    created_at: Date; transaction_count: number; rule_count: number;
+  };
+  const SORTS = [undefined, 'name', 'used', 'newest'] as const;
+  const SHOWS = [undefined, 'all', 'no-logo', 'no-rules', 'no-transactions'] as const;
+
+  /**
+   * What a view holds, worked out the way the page did in the browser: the whole list by name
+   * then id (the old query's rows), filtered, then sorted stably, so ties stay by name then id.
+   */
+  async function expectedView(view: { search?: string; sort?: string | undefined; show?: string | undefined }): Promise<Row[]> {
+    const all = (await legacy('')) as Row[];
+    const byNameThenId = (await pool.query(`SELECT uuid FROM merchants ORDER BY name, id`)).rows.map((r) => r.uuid);
+    all.sort((a, b) => byNameThenId.indexOf(a.uuid) - byNameThenId.indexOf(b.uuid));
+    const needle = (view.search ?? '').trim().toLowerCase();
+    const shown = all.filter((m) => {
+      if (needle && ![m.name, m.merchant_website, m.notes].some((text) => text?.toLowerCase().includes(needle))) return false;
+      if (view.show === 'no-logo') return !m.merchant_image;
+      if (view.show === 'no-rules') return m.rule_count === 0;
+      if (view.show === 'no-transactions') return m.transaction_count === 0;
+      return true;
+    });
+    if (view.sort === 'used') shown.sort((a, b) => b.transaction_count - a.transaction_count);
+    if (view.sort === 'newest') shown.sort((a, b) => b.created_at.getTime() - a.created_at.getTime());
+    return shown;
+  }
+
+  /** The query a view sends: only what is set. */
+  const queryOf = (view: Record<string, string | number | undefined>) =>
+    Object.fromEntries(Object.entries(view).filter(([, value]) => value !== undefined));
+
+  it('each order and cleanup view answers what sorting and filtering the whole list does, page by page', async () => {
+    for (const sort of SORTS) {
+      for (const show of SHOWS) {
+        for (const search of ['', 'corner', '50%', 'under_', 'CAFE']) {
+          const expected = await expectedView({ search, sort, show });
+          const limit = 7;
+          const seen: unknown[] = [];
+          const pages = Math.ceil(expected.length / limit);
+          for (let page = 1; page <= pages + 1; page++) {
+            const res = await request(app).get('/api/merchants/paginated').query(queryOf({ search, sort, show, page, limit })).expect(200);
+            const label = `sort ${sort} show ${show} search "${search}" page ${page}`;
+            expect(res.body.pagination, label).toEqual({ total: expected.length, totalPages: pages, page, limit });
+            expect(res.body.merchants, label).toEqual(asJson(expected.slice((page - 1) * limit, page * limit)));
+            seen.push(...res.body.merchants.map((m: { uuid: string }) => m.uuid));
+          }
+          // Every merchant of the view once: no page boundary repeats or drops one.
+          expect(seen).toEqual(expected.map((m) => m.uuid));
+        }
+      }
+    }
+  });
+
+  it('the views and orders do something: each keeps or moves the merchants it names', async () => {
+    const all = await expectedView({});
+    const uuids = async (query: Record<string, string>) =>
+      (await request(app).get('/api/merchants/paginated').query({ limit: 100, ...query }).expect(200)).body.merchants as Array<Row & { id: number }>;
+
+    const noLogo = await uuids({ show: 'no-logo' });
+    // An empty image is no logo, as the page read it.
+    expect(noLogo.some((m) => m.merchant_image === '') && noLogo.some((m) => m.merchant_image === null)).toBe(true);
+    expect(noLogo.length).toBe(all.filter((m) => !m.merchant_image).length);
+    expect(noLogo.length).toBeLessThan(all.length);
+
+    const noRules = await uuids({ show: 'no-rules' });
+    expect(noRules.length).toBeGreaterThan(0);
+    expect(noRules.every((m) => m.rule_count === 0)).toBe(true);
+    expect(noRules.length).toBeLessThan(all.length);
+
+    const unused = await uuids({ show: 'no-transactions' });
+    expect(unused.length).toBeGreaterThan(0);
+    expect(unused.every((m) => m.transaction_count === 0)).toBe(true);
+    expect(unused.length).toBeLessThan(all.length);
+
+    const used = await uuids({ sort: 'used' });
+    expect(used.map((m) => m.transaction_count)).toEqual([...used.map((m) => m.transaction_count)].sort((a, b) => b - a));
+    expect(used[0].transaction_count).toBeGreaterThan(used[used.length - 1].transaction_count);
+    // Ties (several merchants share a count) are there to be broken.
+    expect(new Set(used.map((m) => m.transaction_count)).size).toBeLessThan(used.length);
+
+    const newest = await uuids({ sort: 'newest' });
+    const added = newest.map((m) => Date.parse(String(m.created_at)));
+    expect(added).toEqual([...added].sort((a, b) => b - a));
+    expect(new Set(added).size).toBe(9);
+  });
+
+  it('a lite page takes the same orders and views, without the counts', async () => {
+    for (const sort of SORTS) {
+      for (const show of SHOWS) {
+        const expected = await expectedView({ search: 'c', sort, show });
+        const seen: string[] = [];
+        for (let page = 1; page <= Math.ceil(expected.length / 5) + 1; page++) {
+          const res = await request(app).get('/api/merchants/paginated').query(queryOf({ search: 'c', sort, show, page, limit: 5, fields: 'lite' })).expect(200);
+          expect(res.body.pagination.total, `sort ${sort} show ${show}`).toBe(expected.length);
+          for (const m of res.body.merchants) {
+            expect(Object.keys(m).sort()).toEqual(['id', 'merchant_image', 'merchant_website', 'name', 'uuid']);
+            seen.push(m.uuid);
+          }
+        }
+        expect(seen, `sort ${sort} show ${show}`).toEqual(expected.map((m) => m.uuid));
+      }
+    }
+  });
+
+  it('refuses an order or a view that is not one, and one sent twice', async () => {
+    for (const query of ['sort=price', 'show=everything', 'sort=NAME', 'show=no_logo', 'sort=used&sort=newest', 'show=all&show=no-logo', 'search=a&search=b']) {
+      const res = await request(app).get(`/api/merchants/paginated?${query}`);
+      expect(res.status, query).toBe(400);
+    }
+    const res = await request(app).get('/api/merchants/paginated?sort=price').expect(400);
+    expect(JSON.stringify(res.body)).toContain('sort must be one of: name, used, newest.');
+    // Empty is absent: by name, every merchant.
+    const blank = await request(app).get('/api/merchants/paginated?sort=&show=&limit=100').expect(200);
+    expect(blank.body.merchants.map((m: { uuid: string }) => m.uuid)).toEqual((await expectedView({})).map((m) => m.uuid));
+  });
+
+  it("never answers another ledger's merchants, in any order or view", async () => {
+    const other = await createTestTenant('Merchant lists page first, other ledger');
+    try {
+      // Names the searches here find; no logo, rule or transaction, so every cleanup view would hold them.
+      const theirs = (
+        await other.pool.query(
+          `INSERT INTO merchants (name, notes) VALUES ('Corner Cafe 0', 'cafe'), ('Sale 50% elsewhere', NULL), ('Under_score elsewhere', NULL) RETURNING uuid`
+        )
+      ).rows.map((r) => r.uuid as string);
+      const otherApp = express();
+      otherApp.use(other.context());
+      otherApp.use('/api/merchants', createMerchantsRoutes());
+
+      for (const sort of SORTS) {
+        for (const show of SHOWS) {
+          for (const search of ['', 'corner', '50%', 'under_']) {
+            const query = queryOf({ search, sort, show, limit: 100 });
+            const label = JSON.stringify(query);
+            const mine = await request(app).get('/api/merchants/paginated').query(query).expect(200);
+            const expected = await expectedView({ search, sort, show });
+            expect(mine.body.pagination.total, label).toBe(expected.length);
+            expect(mine.body.merchants.filter((m: { uuid: string }) => theirs.includes(m.uuid)), label).toEqual([]);
+
+            const seenByThem = await request(otherApp).get('/api/merchants/paginated').query(query).expect(200);
+            expect(seenByThem.body.merchants.every((m: { uuid: string }) => theirs.includes(m.uuid)), label).toBe(true);
+            expect(seenByThem.body.pagination.total, label).toBe(seenByThem.body.merchants.length);
+          }
+        }
+      }
+      // Theirs are found in their own ledger: the checks above aren't empty lists agreeing.
+      const found = await request(otherApp).get('/api/merchants/paginated').query({ search: '50%', show: 'no-transactions', sort: 'used' }).expect(200);
+      expect(found.body.merchants.map((m: { name: string }) => m.name)).toEqual(['Sale 50% elsewhere']);
+    } finally {
+      await other.cleanup();
+    }
+  });
+
+  it('an order by a column of its own and a cleanup view still count the page only', async () => {
+    type PlanNode = { 'Node Type': string; 'Relation Name'?: string; 'Actual Rows': number; 'Actual Loops': number; Plans?: PlanNode[] };
+    for (const view of [{ sort: 'newest' }, { show: 'no-logo' }, { sort: 'newest', show: 'no-logo', search: 'c' }] as const) {
+      const plan = await withTenant(tenant.tenantId, async (trx) => {
+        await sql`SET LOCAL enable_hashjoin = off`.execute(trx);
+        await sql`SET LOCAL enable_mergejoin = off`.execute(trx);
+        const res = await sql<{ 'QUERY PLAN': unknown }>`EXPLAIN (ANALYZE, FORMAT JSON) ${merchantsWithCountsQuery({ ...view, page: { limit: 3, offset: 3 } })}`.execute(trx);
+        return (res.rows[0]['QUERY PLAN'] as { Plan: PlanNode }[])[0].Plan;
+      });
+      const nodes: PlanNode[] = [];
+      const walk = (node: PlanNode) => {
+        nodes.push(node);
+        node.Plans?.forEach(walk);
+      };
+      walk(plan);
+      const shape = JSON.stringify(nodes.map((n) => [n['Node Type'], n['Relation Name'] ?? '', n['Actual Rows'], n['Actual Loops']]));
+      for (const table of ['transactions', 'merchant_matching_rules']) {
+        const scans = nodes.filter((n) => n['Relation Name'] === table);
+        expect(scans.length, shape).toBeGreaterThan(0);
+        for (const scan of scans) expect(scan['Actual Loops'], shape).toBeLessThanOrEqual(3);
+      }
+    }
   });
 });

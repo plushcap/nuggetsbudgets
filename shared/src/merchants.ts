@@ -65,11 +65,25 @@ const merchantFields = queryEnum(['lite']);
 export const merchantListQuery = z.object({ fields: merchantFields });
 export type MerchantListQuery = z.infer<typeof merchantListQuery>;
 
-/** GET /api/merchants/paginated query: the page (50 by default, at most 100), a search of name, website and notes (sent once), fields. */
+/** A merchant page's orders: by name (the default), by how many transactions use it (most first), by when it was added (newest first). */
+export const MERCHANT_SORTS = ['name', 'used', 'newest'] as const;
+export type MerchantSort = (typeof MERCHANT_SORTS)[number];
+
+/** A merchant page's cleanup views: every merchant (the default), those without a logo, without a matching rule, without a transaction. */
+export const MERCHANT_SHOWS = ['all', 'no-logo', 'no-rules', 'no-transactions'] as const;
+export type MerchantShow = (typeof MERCHANT_SHOWS)[number];
+
+/**
+ * GET /api/merchants/paginated query: the page (50 by default, at most 100), a search of name,
+ * website and notes (sent once), fields, the order (`sort`, by name when absent) and the
+ * cleanup view (`show`, every merchant when absent). An order or a view that isn't one is a 400.
+ */
 export const merchantPageQuery = z.object({
   ...queryPage({ defaultLimit: 50, maxLimit: 100 }),
   search: emptyAsUndefined(z.string({ error: 'search must be sent once' })),
   fields: merchantFields,
+  sort: queryEnum(MERCHANT_SORTS),
+  show: queryEnum(MERCHANT_SHOWS),
 });
 export type MerchantPageQuery = z.infer<typeof merchantPageQuery>;
 
@@ -240,6 +254,8 @@ export type MerchantRulePreview = z.infer<typeof merchantRulePreviewResponseSche
 /** POST /api/merchants/:uuid/apply-rules. */
 export const merchantApplyRulesResponseSchema = z.object({
   updatedCount: z.number().int(),
+  /** The transactions left as they are because their budget period is closed. */
+  skippedClosedCount: z.number().int().optional(),
   merchantName: z.string(),
   message: z.string(),
 });

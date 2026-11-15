@@ -2,6 +2,7 @@ import { sql, type RawBuilder, type Selectable } from 'kysely';
 import type { TransactionFilterQuery } from '@nuggets/shared';
 import type { Transactions } from '../../db/schema.generated.js';
 import { getDb } from '../../db/withTenant.js';
+import { arrivedInClosedPeriod, withClosedPeriodNames, closedPeriodNamesOfTransactions } from '../budgetPeriods/closedPeriods.js';
 // `%term%` for ILIKE, with the term's own %, _ and \ matched as themselves.
 import { containsPattern } from '../../utils/likePattern.js';
 import { transactionIdByUuid } from './lookup.js';
@@ -64,8 +65,11 @@ export interface TransactionListRow {
   tags: TagJson[];
 }
 
+/** A list row as it is answered: with the closed budget period that locks it, by name (null when none does). */
+export type TransactionListItem = TransactionListRow & { closed_period_name: string | null };
+
 /** A row of the paginated list: the list row with its amount as a number. */
-export type TransactionPageItem = Omit<TransactionListRow, 'amount'> & { amount: number };
+export type TransactionPageItem = Omit<TransactionListItem, 'amount'> & { amount: number };
 
 /** One transaction (GET /:uuid): t.* plus joined names and jsonb aggregations. */
 export type TransactionDetail = Omit<Selectable<Transactions>, 'transaction_date'> & {
@@ -81,6 +85,8 @@ export type TransactionDetail = Omit<Selectable<Transactions>, 'transaction_date
   merchant_name: string | null;
   assigned_user: string | null;
   parent_transaction_uuid: string | null;
+  /** The closed budget period that locks it, by name (as the lists say it), or null. */
+  closed_period_name: string | null;
   tags: TagJson[];
   split_children: {
     id: number;
@@ -166,6 +172,8 @@ export function listFilters(query: ListQuery): RawBuilder<unknown>[] {
     // account, so it matches nothing (it was cast, a 500).
     query.account_uuid ? sql` AND t.account_id = ${idByUuid('accounts', query.account_uuid)}` : sql``,
     query.assigned_to ? sql` AND t.assigned_to = ${parseInt(query.assigned_to, 10)}` : sql``,
+    // The Home page's warning links here: what needs review in a closed month.
+    query.closed_period === 'true' ? sql` AND ${arrivedInClosedPeriod('t')}` : sql``,
   ];
 }
 
@@ -250,7 +258,7 @@ export function listPage(filters: RawBuilder<unknown>[], limit: number, offset: 
 export async function listTransactions(
   query: ListOnlyQuery,
   limit: number,
-): Promise<{ rows: TransactionListRow[]; truncated: boolean }> {
+): Promise<{ rows: TransactionListItem[]; truncated: boolean }> {
   const filters = [
     // CRITICAL: Exclude child transactions from main list (unless explicitly requested)
     // Budget item views need children to show split allocations
@@ -264,7 +272,8 @@ export async function listTransactions(
     query.end_date ? sql` AND t.transaction_date <= ${query.end_date}` : sql``,
   ];
   const result = await listPage(filters, limit, 0).execute(getDb());
-  return { rows: result.rows, truncated: result.rows.length === limit };
+  // Which rows a closed period locks: one more query for the whole list, not one a row.
+  return { rows: await withClosedPeriodNames(result.rows), truncated: result.rows.length === limit };
 }
 
 /**
@@ -294,8 +303,9 @@ export async function listTransactionsPage(
   const total = parseInt(oneRow(countResult.rows, 'count(*)').total);
 
   const page = await listPage(filters, limit, offset).execute(getDb());
+  const rows = await withClosedPeriodNames(page.rows);
   return {
-    transactions: page.rows.map((row) => ({ ...row, amount: parseFloat(row.amount) })),
+    transactions: rows.map((row) => ({ ...row, amount: parseFloat(row.amount) })),
     total,
   };
 }
@@ -306,7 +316,7 @@ export async function getTransactionDetail(uuid: string): Promise<TransactionDet
   if (!transactionId) return null;
 
   // Multi-join select with correlated jsonb_agg subqueries — kept as raw sql
-  const result = await sql<TransactionDetail>`
+  const result = await sql<Omit<TransactionDetail, 'closed_period_name'>>`
     SELECT
       t.*,
       t.transaction_date::TEXT as transaction_date, -- Ensure date is returned as YYYY-MM-DD string
@@ -385,7 +395,12 @@ export async function getTransactionDetail(uuid: string): Promise<TransactionDet
     LEFT JOIN transactions parent_t ON t.parent_transaction_id = parent_t.id
     WHERE t.id = ${transactionId}
   `.execute(getDb());
-  return result.rows[0] ?? null;
+  const row = result.rows[0];
+  if (!row) return null;
+  // The closed period that locks it, as the lists say it: its own, a split's, its parent's or
+  // the other side of its transfer's.
+  const closedPeriodName = (await closedPeriodNamesOfTransactions([transactionId])).get(transactionId) ?? null;
+  return { ...row, closed_period_name: closedPeriodName };
 }
 
 /** A transaction's attachments, newest first, or null when there is no such transaction. */

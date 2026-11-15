@@ -25,6 +25,8 @@ export interface DashboardPaths {
   myTasks: string;
   /** Tasks, everyone's and the unassigned. */
   allTasks: string;
+  /** Tasks, the ones of a closed month. */
+  closedPeriodTasks: string;
 }
 
 const shortDay = (day: string): string => formatCalendarDate(day, 'en-US', { month: 'short', day: 'numeric' });
@@ -215,6 +217,20 @@ export function attentionItems(data: DashboardData, paths: DashboardPaths): Atte
     });
   }
 
+  // A closed month takes no transaction, so what a bank sync brings in for one afterwards (or
+  // changes in one) waits here until someone files it elsewhere or an admin reopens the month.
+  const closedReview = ready(data.closedPeriodReview) ?? 0;
+  if (closedReview > 0) {
+    items.push({
+      key: 'closed-period-review',
+      to: paths.closedPeriodTasks,
+      tone: 'amber',
+      label: closedReview === 1 ? 'A transaction in a closed month needs review' : 'Transactions in a closed month need review',
+      detail: 'File under an open period, or have an admin reopen the month',
+      value: closedReview,
+    });
+  }
+
   const overdue = ready(data.bills)?.overdue ?? [];
   for (const bill of overdue.slice(0, OVERDUE_ROWS)) {
     items.push({
@@ -308,7 +324,7 @@ export function attentionItems(data: DashboardData, paths: DashboardPaths): Atte
  * it says so: neither is "nothing".
  */
 export function attentionEmptyText(data: DashboardData): string {
-  const sources = [data.myTasks, data.toReview, data.bills, data.budget, data.zeroBalance, data.openThreads, data.connections];
+  const sources = [data.myTasks, data.toReview, data.closedPeriodReview, data.bills, data.budget, data.zeroBalance, data.openThreads, data.connections];
   if (sources.some((source) => source.state === 'error')) return 'Couldn’t check everything. Reload the page to try again.';
   if (sources.some((source) => source.state === 'loading')) return 'Checking what needs attention…';
   return 'Nothing needs attention.';

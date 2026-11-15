@@ -3,7 +3,7 @@ import { sql } from 'kysely';
 import type { Kysely, Transaction } from 'kysely';
 import { db as globalDb } from '../db.js';
 import type { DB } from '../db/schema.generated.js';
-import { LOGIN_PASSWORD_MAX_LENGTH } from '@nuggets/shared';
+import { FIRST_NAME_TOO_LONG, LAST_NAME_TOO_LONG, LOGIN_PASSWORD_MAX_LENGTH, USER_NAME_MAX_LENGTH } from '@nuggets/shared';
 import { validateEmail } from '../utils/validation.js';
 import { checkNewPassword, hashPassword } from '../utils/passwords.js';
 import { createLogger } from '../utils/logger.js';
@@ -63,6 +63,47 @@ const OWN_ACCOUNT_GONE = () => new UserError(404, 'NOT_FOUND', 'User not found')
  * security control: the pages never render these as HTML.
  */
 const trimmedText = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+
+/**
+ * A field too long for its column, answered as a body a schema refused is (validateBody):
+ * 400 VALIDATION_ERROR, the reason in `message` and against its field in `details`. The
+ * database refuses a longer value, which was a 500.
+ */
+const fieldTooLong = (field: string, message: string) =>
+  new UserError(400, 'VALIDATION_ERROR', message, { details: [{ field, message }] }, { heading: 'Validation failed' });
+
+/** The longest icon name an account keeps: `users.icon` is varchar(100). */
+const USER_ICON_MAX_LENGTH = 100;
+
+/** Refuse a first or last name (as it would be stored, trimmed) longer than `users` keeps. */
+function assertNamesFit(names: { first_name?: unknown; last_name?: unknown }): void {
+  if (trimmedText(names.first_name).length > USER_NAME_MAX_LENGTH) throw fieldTooLong('first_name', FIRST_NAME_TOO_LONG);
+  if (trimmedText(names.last_name).length > USER_NAME_MAX_LENGTH) throw fieldTooLong('last_name', LAST_NAME_TOO_LONG);
+}
+
+/**
+ * Refuse a text field sent as anything but text (an array, a number, an object, a boolean):
+ * 400 VALIDATION_ERROR against the field, as a too-long one is. Stored through trimmedText
+ * it would have become '', blanking the name with a 200. A field left out, or null, isn't
+ * refused here: it is "not sent".
+ */
+function assertTextFields(fields: Record<string, unknown>): void {
+  for (const [field, value] of Object.entries(fields)) {
+    if (value === undefined || value === null || typeof value === 'string') continue;
+    const message = `${TEXT_FIELD_LABELS[field] ?? field} must be text`;
+    throw new UserError(400, 'VALIDATION_ERROR', message, { details: [{ field, message }] }, { heading: 'Validation failed' });
+  }
+}
+
+const TEXT_FIELD_LABELS: Record<string, string> = {
+  email: 'Email',
+  password: 'Password',
+  first_name: 'First name',
+  last_name: 'Last name',
+  icon: 'Icon',
+  default_color: 'Colour',
+};
+
 /** A user the uuid named isn't there a moment later: an internal failure (a 500), not a refusal. */
 const DATA_INCONSISTENCY = () => new Error('Database inconsistency - user UUID found but user record missing');
 
@@ -96,18 +137,22 @@ export interface CheckedNewUser {
 }
 
 /**
- * Check a new account's details: an email, a password and a first name are required,
- * the email must look like one, and the password must meet the policy. Returns
+ * Check a new account's details: each must be text when sent (400 VALIDATION_ERROR), an
+ * email, a password and a first name are required,
+ * the email must look like one, a name must fit its column (400 VALIDATION_ERROR), and the
+ * password must meet the policy. Returns
  * them trimmed, the email lower-cased.
  */
 export async function checkNewUser(input: NewUserInput): Promise<CheckedNewUser> {
   const { email, password, first_name, last_name } = input;
+  assertTextFields({ email, password, first_name, last_name });
   if (!email || !password || !first_name) {
     throw new UserError(400, 'MISSING_FIELDS', 'Email, password, and first name are required');
   }
   if (!validateEmail(email as string)) {
     throw new UserError(400, 'INVALID_EMAIL', 'Please provide a valid email address');
   }
+  assertNamesFit({ first_name, last_name });
   const passwordProblem = await checkNewPassword(password as string, { email: email as string });
   if (passwordProblem) throw new UserError(400, 'WEAK_PASSWORD', passwordProblem);
 
@@ -309,10 +354,18 @@ const USER_COLUMNS = [
  * the user's row lock: locking ends the user's sessions and tokens, disabling sign-in
  * their sessions (a service account works through its tokens).
  *
- * The admin can't lock their own account or disable their own sign-in.
+ * The admin can't lock their own account or disable their own sign-in. A name, an icon or a
+ * colour that isn't text, and a name or an icon longer than its column, are refused 400
+ * VALIDATION_ERROR.
  */
 export async function updateUserByAdmin(uuid: string, fields: AdminUserUpdate, image: ProfileImageUpload | undefined, adminId: number) {
   const { first_name, last_name, is_locked, login_disabled, default_color, icon, remove_profile_image } = fields;
+  // What the columns can't hold is refused before anything is read or written.
+  assertTextFields({ first_name, last_name, icon, default_color });
+  assertNamesFit({ first_name, last_name });
+  if (trimmedText(icon).length > USER_ICON_MAX_LENGTH) {
+    throw fieldTooLong('icon', `Keep the icon name to ${USER_ICON_MAX_LENGTH} characters`);
+  }
   const userId = await userIdByUuid(uuid);
 
   if (userId === adminId && is_locked === true) {

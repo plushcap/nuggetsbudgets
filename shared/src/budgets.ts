@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  queryBoolean,
   CALENDAR_DAY_YEARS,
   INT4_MAX,
   calendarDay,
@@ -200,6 +201,14 @@ export const budgetItemTransferSchema = z
   });
 export type BudgetItemTransferInput = z.input<typeof budgetItemTransferSchema>;
 
+/**
+ * GET /api/budgets/periods and GET /api/budget-periods/management: with `open=true`, only the
+ * periods a transaction can be filed under (not closed, not archived).
+ */
+export const budgetPeriodsQuery = z.object({
+  open: queryBoolean(),
+});
+
 /** GET /api/budgets/periods/:uuid/items: one item's row only, by its uuid. */
 export const budgetPeriodItemsQuery = z.object({
   budget_item_uuid: queryUuid({ message: 'budget_item_uuid must be a uuid' }),
@@ -333,7 +342,8 @@ export type BudgetPeriodManagedCreateInput = z.input<typeof budgetPeriodManagedC
 
 /**
  * POST /api/budgets/items/:uuid/merge — move this item's transactions (and,
- * with move_rules, its matching rules) to `into_uuid`, then archive it.
+ * with move_rules, its matching rules) to `into_uuid`, an item of the same kind (else 409
+ * BUDGET_ITEM_KIND_MISMATCH), then archive it.
  */
 export const mergeBudgetItemSchema = z.object({
   into_uuid: z.uuid('Choose the budget item to merge into.'),

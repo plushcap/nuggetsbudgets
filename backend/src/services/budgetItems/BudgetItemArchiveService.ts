@@ -3,14 +3,16 @@ import type { BudgetItemUsage, LinkedGoal } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { centsToAmount, numericToCents } from '../../utils/money.js';
-import { MERGE_SOURCE, lockBudgetItemRows } from '../BudgetService.js';
+import { MERGE_SOURCE, lockBudgetItemRows, startingBalanceFiling } from '../BudgetService.js';
+import { BudgetItemKindMismatchError, definitionLocked } from './definitionLock.js';
+import { assertPeriodItemsOpen } from '../budgetPeriods/closedPeriods.js';
 import { moveEnvelopeLinks } from '../GoalService.js';
 import { isLockConflict, lockTransactions } from '../transactions/locks.js';
 import { ControlPlaneError } from '../controlPlaneErrors.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { oneRow } from '../../utils/present.js';
 import { tenantMoneyText } from '../tenantMoneyFormat.js';
-import { budgetExpenseType, budgetItemStatus, mergeUnlinksGoalsMessage } from '@nuggets/shared';
+import { budgetExpenseType, budgetItemStatus, mergeUnlinksGoalsMessage, sameBudgetItemKind } from '@nuggets/shared';
 
 const logger = createLogger({ service: 'BudgetItemArchiveService' });
 
@@ -53,6 +55,7 @@ interface Item {
   status: string | null;
   rollover: boolean | null;
   expense_type: string | null;
+  type: string | null;
 }
 /** An envelope's balance: its remaining in the latest period (envelope remaining is cumulative). */
 export async function envelopeBalance(itemId: number): Promise<number> {
@@ -85,7 +88,10 @@ export async function currentPeriodItem(itemId: number): Promise<number | null> 
 /**
  * A merge of an envelope a goal links, or once linked, into an item that doesn't roll over
  * is refused by design: a goal counts only envelopes, so its readings would lose the merged
- * item's money. 409 MERGE_UNLINKS_GOALS, naming the goals (`goals`).
+ * item's money. 409 MERGE_UNLINKS_GOALS, naming the goals (`goals`). An envelope into an item
+ * that doesn't roll over is another kind, refused before this (BUDGET_ITEM_KIND_MISMATCH); this
+ * is left for an item that holds a goal's links and doesn't roll over itself, which only data
+ * from before the definition lock can.
  */
 export class MergeUnlinksGoalsError extends DomainError {
   constructor(itemName: string, intoName: string, goals: LinkedGoal[]) {
@@ -107,45 +113,6 @@ export async function linkedGoals(itemId: number): Promise<LinkedGoal[]> {
     .orderBy('g.id')
     .execute();
   return rows.map((row) => ({ uuid: row.uuid, name: row.name, deleted: row.status === budgetItemStatus.enum.archived }));
-}
-
-/**
- * Whether the item has history: money recorded in a period before the current
- * one, a budget event of more than 0 or a transaction the figures count (an expense or income,
- * not a split's parent, dated on or after the first period's start, as
- * calculate_actual_for_period_item counts them), in a period that starts before the current one. The current period
- * is the latest one that has started (start_date on or before app_today()); with none started,
- * nothing is before it. Whether an item rolls over is read live by the budget functions, so
- * changing it once there is history would change what those periods show.
- */
-export async function hasHistoryBeforeCurrentPeriod(itemId: number): Promise<boolean> {
-  const { rows } = await sql<{ history: boolean }>`
-    WITH current_period AS (
-      SELECT MAX(bp.start_date) AS start_date FROM budget_period bp WHERE bp.start_date <= app_today()
-    )
-    SELECT EXISTS (
-             SELECT 1
-               FROM budget_period_transactions bpt
-               JOIN budget_period_items bpi ON bpi.id = bpt.budget_period_item_id
-               JOIN budget_period bp ON bp.id = bpi.budget_period_id
-              WHERE bpi.budget_item_id = ${itemId}
-                AND bpt.amount <> 0
-                AND bp.start_date < (SELECT start_date FROM current_period)
-           ) OR EXISTS (
-             SELECT 1
-               FROM transactions t
-               JOIN budget_period bp ON bp.id = t.budget_period_id
-              WHERE t.budget_item_id = ${itemId}
-                AND t.amount <> 0
-                AND t.type IN ('expense', 'income')
-                AND NOT COALESCE(t.is_split_parent, false)
-                -- As calculate_actual_for_period_item counts: none dated before the first period
-                -- starts (one filed in that period locked an item whose figures read 0).
-                AND t.transaction_date >= (SELECT MIN(first.start_date) FROM budget_period first)
-                AND bp.start_date < (SELECT start_date FROM current_period)
-           ) AS history
-  `.execute(getDb());
-  return rows[0]?.history === true;
 }
 
 /** A period item's remaining, as the budget page shows it, in cents. */
@@ -248,13 +215,13 @@ export async function dropOpenBillDueDates(itemId: number): Promise<void> {
  * - delete: only an item nothing references (no transactions, no budget
  *   history); anything else is archived instead.
  * - merge: move its transactions and budget events, and optionally its
- *   matching rules, to another item, then archive it.
+ *   matching rules, to another item of the same kind, then archive it.
  */
 export class BudgetItemArchiveService {
   private async item(uuid: string): Promise<Item> {
     const item = await getDb()
       .selectFrom('budget_items')
-      .select(['id', 'uuid', 'name', 'status', 'rollover', 'expense_type'])
+      .select(['id', 'uuid', 'name', 'status', 'rollover', 'expense_type', 'type'])
       .where('uuid', '=', uuid)
       .where('tenant_id', '=', currentTenant)
       .executeTakeFirst();
@@ -299,10 +266,34 @@ export class BudgetItemArchiveService {
       archived: item.status === budgetItemStatus.enum.archived,
       // Its attachments keep it too: the database refuses deleting an item with receipts.
       can_delete: transactions === 0 && budgetPeriods === 0 && attachments === 0,
-      // Whether it rolls over can't change once it has: the edit pages say so.
-      history_before_current_period: await hasHistoryBeforeCurrentPeriod(item.id),
+      // Its kind and whether it rolls over can't change once it has history: the edit pages say so.
+      definition_locked: await definitionLocked(item.id),
+      // Where a change of its starting balance would be recorded: the edit pages say so by the field.
+      starting_balance_filing: item.rollover ? await this.startingBalanceFiling(item.id) : null,
       // The goals that count it, now or before: a merge into an item that doesn't roll over is refused while there are any.
       linked_goals: await linkedGoals(item.id),
+      // Its kind: it merges only into an item of the same one (the merge dialog offers those).
+      kind: { expense_type: item.expense_type, type: item.type, rollover: item.rollover === true },
+    };
+  }
+
+  /**
+   * Where a change of the envelope's starting balance would be recorded, when not where it is:
+   * the closed period that keeps it out, and the open period the correction goes to (null
+   * when there is none, and the change would be refused). Null while nothing is closed, or in a
+   * ledger without periods: the change goes where the starting balance is.
+   */
+  private async startingBalanceFiling(itemId: number): Promise<BudgetItemUsage['starting_balance_filing']> {
+    const item = await getDb()
+      .selectFrom('budget_items')
+      .select(['id', 'name', 'rollover_starting_balance_date'])
+      .where('id', '=', itemId)
+      .executeTakeFirstOrThrow();
+    const filing = await startingBalanceFiling(item, { lock: false });
+    if (!filing.closed) return null;
+    return {
+      closed_period_name: filing.closed.name,
+      filed_in_period_name: filing.filedIn?.name ?? null,
     };
   }
 
@@ -411,8 +402,12 @@ export class BudgetItemArchiveService {
    * spending alone took an envelope's history out of the target's balance with
    * none of its funding). An envelope must be empty first, as for archiving.
    *
-   * An envelope's balance is a running total, so taking in a monthly item's
-   * past months would turn their leftovers into its balance; one event keeps
+   * Only into an item of the same kind (the same expense_type, type and rollover:
+   * sameBudgetItemKind), always: any other is 409 BUDGET_ITEM_KIND_MISMATCH, nothing moved,
+   * since the moved history would be counted the target's way (an expense's 200.00 as
+   * income, a month's leftover as an envelope's balance).
+   *
+   * An envelope's balance is a running total over the rows it holds; one event keeps
    * the target's balance this month to what it had plus what the merged item
    * had left this month, as a type change does. The event is worked out from the
    * merged item's rows alone (mergeShortfallCents), so a change to the target made
@@ -468,9 +463,10 @@ export class BudgetItemArchiveService {
       throw new BudgetItemArchiveError(`${item.name} is archived: it was merged or archived already. Restore it first to merge it.`, 400);
     }
     if (into.status === budgetItemStatus.enum.archived) throw new BudgetItemArchiveError(`${into.name} is archived. Restore it first, or merge into another item.`, 400);
-    if ((item.expense_type === budgetExpenseType.enum.Income) !== (into.expense_type === budgetExpenseType.enum.Income)) {
-      throw new BudgetItemArchiveError('Merge income into income, and expenses into expenses.', 400);
-    }
+    // Only into an item of the same kind (expense_type, type, rollover: the definition lock's
+    // fields), always: the moved history would be counted the target's way. Read under the two
+    // rows' locks above, which an edit of either's kind (FOR UPDATE) waits on.
+    if (!sameBudgetItemKind(item, into)) throw new BudgetItemKindMismatchError(item, into);
     // A goal counts only envelopes, so merging an envelope a goal links (or once linked) into an
     // item that doesn't roll over would take its money out of the goal's history, so it is
     // refused. Read under the lock above, which holds every goal with a
@@ -605,6 +601,9 @@ export class BudgetItemArchiveService {
       // For income, budget counts against remaining (remaining = actual - budget).
       const budgetChange = into.expense_type === budgetExpenseType.enum.Income ? -shortfall : shortfall;
       if (budgetChange !== 0) {
+        // A new event in the target's current period: not while that one is closed (409
+        // BUDGET_PERIOD_CLOSED, nothing merged).
+        await assertPeriodItemsOpen([intoPeriodItem]);
         await getDb().insertInto('budget_period_transactions').values({
           budget_period_item_id: intoPeriodItem,
           budget_item_id: into.id,

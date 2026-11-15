@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { QUERY_MAX_PAGE, queryBoolean, queryInt } from './primitives.js';
+import { QUERY_MAX_PAGE, queryBoolean, queryInt, queryTextFilter, queryUuid } from './primitives.js';
 import { instant } from './responses.js';
 import { BACKUP_KEY_KINDS, BACKUP_RUN_OUTCOMES, BACKUP_RUN_TRIGGERS, BACKUP_VERIFY_OUTCOMES } from './vocabulary.js';
 
@@ -44,11 +44,29 @@ export const IMPORT_SETTING_KEYS = Object.keys(importSettingsUpdateSchema.shape.
   keyof ImportSettingsUpdate
 >;
 
-/** GET /api/import/sync-log: a page of the ledger's sync log, by offset (as pagination.ts's offsetParams reads it). */
+/** The longest search a sync log's list takes. */
+export const SYNC_LOG_SEARCH_MAX = 200;
+/** A sync log's status or trigger as its column holds it (50 characters): another matches nothing. */
+const syncLogWord = (key: string) => queryTextFilter(`${key} must be at most 50 characters, sent once`, (value) => value.length <= 50);
+
+/**
+ * GET /api/import/sync-log: a page of the ledger's sync log, by offset (as pagination.ts's
+ * offsetParams reads it), filtered: by `status` and `trigger` (the log's own words), by
+ * `account` (the uuid of the account a single-account sync was for) and by `search` (text
+ * anywhere in an entry's type, status, trigger, provider or error message).
+ */
 export const importSyncLogQuery = z.object({
   limit: queryInt({ min: 1, max: 500, default: 50 }),
   offset: queryInt({ min: 0, max: QUERY_MAX_PAGE * 500, default: 0 }),
+  status: syncLogWord('status'),
+  trigger: syncLogWord('trigger'),
+  account: queryUuid(),
+  search: queryTextFilter(
+    `search must be at most ${SYNC_LOG_SEARCH_MAX} characters, sent once`,
+    (value) => value.length <= SYNC_LOG_SEARCH_MAX,
+  ),
 });
+export type ImportSyncLogQuery = z.infer<typeof importSyncLogQuery>;
 
 /** GET /api/import/simplefin-account-transactions: one SimpleFin account's last `days` (1 to 365, 60 when not given). */
 export const simpleFinAccountTransactionsQuery = z.object({

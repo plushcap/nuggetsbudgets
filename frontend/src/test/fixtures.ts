@@ -36,6 +36,8 @@ import {
   budgetItemResponseSchema,
   budgetPeriodItemResponseSchema,
   budgetPeriodResponseSchema,
+  closeOutStatusResponseSchema,
+  type CloseOutStatusResponse,
   buyResponseSchema,
   categoryResponseSchema,
   compositionUpsertResponseSchema,
@@ -177,6 +179,50 @@ export function budgetPeriod(year: number, month: number, overrides: Partial<Bud
     created_at: STAMP,
     updated_at: STAMP,
     ...overrides,
+  });
+}
+
+/**
+ * A period's close-out status (`GET /api/budget-periods/:uuid/close-out`): every check done, the
+ * period ended and open, asked by a member; `overrides` change what a test is about.
+ */
+export function closeOutStatus(
+  period: Pick<BudgetPeriodWire, 'uuid' | 'name' | 'start_date' | 'end_date'>,
+  overrides: Partial<Omit<CloseOutStatusResponse, 'period'>> & { period?: Partial<CloseOutStatusResponse['period']> } = {},
+): CloseOutStatusResponse {
+  const { period: periodOverrides, ...rest } = overrides;
+  return checked(closeOutStatusResponseSchema, `close-out status of ${period.name}`, {
+    period: {
+      uuid: period.uuid,
+      name: period.name,
+      start_date: period.start_date,
+      end_date: period.end_date,
+      closed_at: null,
+      closed_by_name: null,
+      closed_unchecked: false,
+      reopened_at: null,
+      reopened_by_name: null,
+      ...periodOverrides,
+    },
+    closed: false,
+    steps: [
+      { key: 'statement', title: 'Review statement', complete: true, note: 'Nothing overspent' },
+      { key: 'accounts', title: 'Balance accounts', complete: true, note: 'No zero-balance accounts' },
+      { key: 'envelopes', title: 'Reconcile envelopes', complete: true, note: 'Balanced' },
+    ],
+    steps_complete: true,
+    ended: true,
+    can_close: true,
+    blockers: [],
+    close_first: null,
+    earlier_open: 0,
+    earlier_closable: 0,
+    can_close_earlier: false,
+    reopen_first: null,
+    reopen_blocker: null,
+    can_reopen: false,
+    may_reopen: false,
+    ...rest,
   });
 }
 

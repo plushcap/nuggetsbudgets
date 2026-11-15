@@ -105,6 +105,11 @@ describe('the transaction table row labels', () => {
     expect(latestBudgetPeriods(periods.slice(0, 1)).map((p) => p.id)).toStrictEqual([1]);
   });
 
+  it('leaves out a closed period, which takes no transaction', () => {
+    const withClosed = periods.map((p) => (p.id === 4 ? { ...p, closed_at: '2026-11-01T12:00:00.000Z' } : p));
+    expect(latestBudgetPeriods(withClosed).map((p) => p.id)).toStrictEqual([3, 2, 1]);
+  });
+
   it('leaves out an archived period', () => {
     const withArchived = periods.map((p) => (p.id === 3 ? { ...p, archived_at: '2026-11-01T12:00:00.000Z' } : p));
     expect(latestBudgetPeriods(withArchived).map((p) => p.id)).toStrictEqual([4, 2, 1]);

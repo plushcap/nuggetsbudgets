@@ -11,6 +11,7 @@ import {
   useNetWorthHistoryQuery,
   usePaginatedTransactionsQuery,
   useZeroBalanceAccountsQuery,
+  useClosedPeriodReviewCountQuery,
 } from '../../hooks/queries';
 import type { Account, BudgetPeriod, Goal, Transaction } from '../../services/api';
 import { periodKey } from '../../utils/budgetPeriods';
@@ -60,6 +61,8 @@ export interface DashboardData {
   toReview: Loaded<number>;
   /** Those assigned to the person signed in. */
   myTasks: Loaded<number>;
+  /** Those that came into a closed month after it was closed (a bank sync brought them in, or changed them). */
+  closedPeriodReview: Loaded<number>;
   /** The accounts that must end the period at zero (Close-Out's audit); null without a period. */
   zeroBalance: Loaded<ZeroBalanceAudit['summary'] | null>;
   /** Open agent threads. */
@@ -98,6 +101,7 @@ export function useDashboardData(period: BudgetPeriod | undefined, periodsLoaded
     { enabled: !!user, ...QUIET },
   );
   const allTasksQuery = usePaginatedTransactionsQuery(1, 1, { review_status: 'needs review' }, QUIET);
+  const closedReviewQuery = useClosedPeriodReviewCountQuery(QUIET);
   const zeroBalanceQuery = useZeroBalanceAccountsQuery(period?.uuid, QUIET);
   const countsQuery = useAnnotationCountsQuery();
   const accountsQuery = useAccountsQuery(false, QUIET);
@@ -138,6 +142,7 @@ export function useDashboardData(period: BudgetPeriod | undefined, periodsLoaded
     bills,
     toReview: loaded(allTasksQuery.isError, allTasksQuery.data?.pagination.total),
     myTasks: loaded(myTasksQuery.isError, myTasksQuery.data?.pagination.total),
+    closedPeriodReview: loaded(closedReviewQuery.isError, closedReviewQuery.data),
     zeroBalance: period ? loaded(zeroBalanceQuery.isError, zeroBalanceQuery.data?.summary) : { state: 'ready', value: null },
     openThreads: loaded(countsQuery.isError, countsQuery.data?.open),
     flaggedThreads: loaded(countsQuery.isError, countsQuery.data?.notify),

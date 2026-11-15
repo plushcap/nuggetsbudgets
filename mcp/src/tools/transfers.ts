@@ -32,7 +32,7 @@ export function registerTransferTools(server: McpServer, ctx: ToolContext): void
       transactionDate: calendarDay.describe('YYYY-MM-DD'),
       type: z.enum(transferCreateSchema.shape.type.options).describe('"transfer" between your own accounts; "payment" to pay down a liability.'),
       description: z.string().optional(),
-      budgetPeriodUuid: z.string().uuid().optional().describe('Optional — attach both linked transactions to this budget period.'),
+      budgetPeriodUuid: z.string().uuid().optional().describe('Optional — attach both linked transactions to this budget period. Not a closed one (code BUDGET_PERIOD_CLOSED; don’t retry).'),
     },
     destructive: false,
     handler: async (args, { client }) => {

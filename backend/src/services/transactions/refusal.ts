@@ -28,6 +28,14 @@ export const invalidReference = (field: TenantReferenceField) => new Transaction
 /** A tag id or uuid (a transaction's or a split's) that names no tag of this ledger: 400 INVALID_REFERENCE, naming the list. */
 export const invalidTagReference = (field: 'tag_ids' | 'tag_uuids') =>
   new TransactionRefusal(400, { error: `${field} names a tag that isn't in this tenant`, code: 'INVALID_REFERENCE', field });
+/** A uuid in a bulk tagging's lists that names no transaction, or no tag, of this ledger: 400 INVALID_REFERENCE, naming the list. */
+export const invalidBulkTagReference = (field: 'transactionUuids' | 'tagUuids') =>
+  new TransactionRefusal(400, {
+    error: `${field} names ${field === 'transactionUuids' ? 'a transaction' : 'a tag'} that isn't in this tenant`,
+    code: 'INVALID_REFERENCE',
+    field,
+    message: `One of these ${field === 'transactionUuids' ? 'transactions' : 'tags'} is no longer there, so nothing was tagged. Reload the page and try again.`,
+  });
 /** A split's budget item or period uuid that names no row of this ledger: 400 INVALID_REFERENCE, naming the field. */
 export const invalidUuidReference = (field: 'budget_item_uuid' | 'budget_period_uuid') =>
   new TransactionRefusal(400, {

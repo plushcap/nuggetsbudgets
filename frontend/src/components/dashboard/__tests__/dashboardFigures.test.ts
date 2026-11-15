@@ -173,6 +173,7 @@ describe('attentionEmptyText', () => {
     bills: { state: 'ready', value: { remaining: 0, unpaid: [], overdue: [], untracked: false } },
     toReview: { state: 'ready', value: 0 },
     myTasks: { state: 'ready', value: 0 },
+    closedPeriodReview: { state: 'ready', value: 0 },
     zeroBalance: { state: 'ready', value: null },
     openThreads: { state: 'ready', value: 0 },
     flaggedThreads: { state: 'ready', value: 0 },

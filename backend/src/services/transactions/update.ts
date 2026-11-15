@@ -27,6 +27,7 @@ import {
   transactionVocabularyError,
 } from './rules.js';
 import { oneRow } from '../../utils/present.js';
+import { assertPeriodsOpen, assertTransactionsOpen, budgetPeriodClosed, closedPeriodOfTransactions } from '../budgetPeriods/closedPeriods.js';
 
 /** Changing and deleting transactions: one edit, a bulk edit, and a delete. */
 
@@ -55,6 +56,25 @@ const BULK_EDITABLE_FIELDS = [
 const KEY_FIELDS = ['budget_item_id', 'merchant_id', 'budget_period_id', 'budget_period_item_id', 'assigned_to'];
 /** Free text, where '' is null. */
 const TEXT_FIELDS = ['description', 'notes', 'external_transaction_id', 'external_link'];
+
+/**
+ * What a transaction of a closed budget period keeps until the period is reopened: its
+ * money, its day, where it is filed and whether it was reviewed. Its notes, assignee and
+ * links (and its tags, annotations and attachments, which other routes write) still change.
+ */
+const LOCKED_IN_CLOSED_PERIOD = [
+  'amount', 'type', 'status', 'transaction_date', 'description', 'merchant_id',
+  'budget_item_id', 'budget_period_id', 'budget_period_item_id', 'review_status',
+] as const;
+type LockedField = typeof LOCKED_IN_CLOSED_PERIOD[number];
+const LOCKED_ID_FIELDS: readonly string[] = ['merchant_id', 'budget_item_id', 'budget_period_id', 'budget_period_item_id'];
+
+/** Whether `sent` is the value the transaction already has for `field` (a whole-form save sends every field back). */
+function sameAsStored(field: LockedField, sent: unknown, stored: unknown): boolean {
+  if (field === 'amount') return toCents(sent as string | number) === toCents((stored as string | null) ?? '0');
+  if (LOCKED_ID_FIELDS.includes(field)) return (sent == null ? null : Number(sent)) === ((stored as number | null) ?? null);
+  return ((sent as string | null | undefined) ?? null) === ((stored as string | null) ?? null);
+}
 
 /** The fields of `updates` in `allowed`, with "none" as null. */
 function pickUpdate(updates: Record<string, unknown>, allowed: string[], emptyTextIsNull: boolean): Record<string, unknown> {
@@ -121,6 +141,13 @@ export async function bulkUpdateTransactions(
   // In id order, as every write of several transactions locks them (locks.ts): the
   // UPDATE alone locks them in the order it scans them, both sides of a transfer included.
   await lockTransactions((eb) => eb('id', 'in', transactionIds));
+  // A closed period's transactions keep their review status, status and budget (409
+  // BUDGET_PERIOD_CLOSED, nothing saved), and none is filed under a closed period. Who a
+  // transaction is assigned to isn't part of the closed month.
+  if (Object.keys(updateData).some((key) => key !== 'assigned_to')) {
+    await assertTransactionsOpen(transactionIds);
+    await assertPeriodsOpen([updateData.budget_period_id as number | null | undefined]);
+  }
   const result = await getDb()
     .updateTable('transactions')
     .set({ ...(updateData as Updateable<Transactions>), updated_at: sql<Date>`CURRENT_TIMESTAMP` })
@@ -146,7 +173,10 @@ export async function updateTransaction(uuid: string, updates: Record<string, un
   const locked = await lockingTransactions(() =>
     getDb()
       .selectFrom('transactions')
-      .select(['id', 'account_id', 'amount', 'type', 'status', 'review_status', 'is_split_parent', 'parent_transaction_id', 'transfer_transaction_id'])
+      .select([
+        'id', 'account_id', 'amount', 'type', 'status', 'review_status', 'is_split_parent', 'parent_transaction_id', 'transfer_transaction_id',
+        'transaction_date', 'description', 'merchant_id', 'budget_item_id', 'budget_period_id', 'budget_period_item_id',
+      ])
       .where((eb) => eb.or([
         eb('id', '=', transactionId),
         eb('id', '=', eb.selectFrom('transactions as t').select('t.transfer_transaction_id').where('t.id', '=', transactionId)),
@@ -254,26 +284,43 @@ export async function updateTransaction(uuid: string, updates: Record<string, un
     updateData.amount = centsToAmount(cents);
   }
 
+  // A transaction of a closed period (its own, a split's, its parent's or its transfer's
+  // other side's) keeps what LOCKED_IN_CLOSED_PERIOD lists: a change to one is refused, 409
+  // BUDGET_PERIOD_CLOSED, nothing saved. And none is moved into a closed period.
+  const closedPeriod = await closedPeriodOfTransactions([transactionId]);
+  if (closedPeriod && LOCKED_IN_CLOSED_PERIOD.some((field) => field in updateData && !sameAsStored(field, updateData[field], target[field]))) {
+    throw budgetPeriodClosed(closedPeriod);
+  }
+  // What a closed period keeps was sent back as it is (a whole-form save): none of it is
+  // written, so no trigger works the period item out again from it.
+  if (closedPeriod) for (const field of LOCKED_IN_CLOSED_PERIOD) delete updateData[field];
+  if ('budget_period_id' in updateData && !sameAsStored('budget_period_id', updateData.budget_period_id, target.budget_period_id)) {
+    await assertPeriodsOpen([updateData.budget_period_id as number | null]);
+  }
+
   // A budget item and period sent together file the transaction in that envelope,
   // when the period has one for the item.
-  if (updates.budget_item_id && updates.budget_period_id) {
+  if (!closedPeriod && updates.budget_item_id && updates.budget_period_id) {
     const envelope = await periodItemId(updates.budget_item_id as number, updates.budget_period_id as number);
     if (envelope !== null) updateData.budget_period_item_id = envelope;
   }
 
-  if (Object.keys(updateData).length === 0) throw badRequest('No valid fields to update');
+  // (A closed period's transaction sent back unchanged has nothing to write, and is answered as it is.)
+  if (Object.keys(updateData).length === 0 && !closedPeriod) throw badRequest('No valid fields to update');
 
   if (updateData.assigned_to != null && !(await isAssignableUser(updateData.assigned_to, getCurrentTenantId()))) {
     throw invalidAssignee();
   }
 
-  const updated = await getDb()
-    .updateTable('transactions')
-    .set({ ...(updateData as Updateable<Transactions>), updated_at: sql<Date>`CURRENT_TIMESTAMP` })
-    // WHERE condition (no user filtering - shared data)
-    .where('id', '=', transactionId)
-    .returning(['id', 'uuid', 'account_id'])
-    .executeTakeFirst();
+  const updated = Object.keys(updateData).length === 0
+    ? { id: target.id, uuid, account_id: target.account_id }
+    : await getDb()
+      .updateTable('transactions')
+      .set({ ...(updateData as Updateable<Transactions>), updated_at: sql<Date>`CURRENT_TIMESTAMP` })
+      // WHERE condition (no user filtering - shared data)
+      .where('id', '=', transactionId)
+      .returning(['id', 'uuid', 'account_id'])
+      .executeTakeFirst();
   if (!updated) throw notFound('Transaction not found');
 
   // The other side of the transfer, with the opposite amount.
@@ -344,6 +391,8 @@ export async function deleteTransaction(uuid: string): Promise<void> {
   // Both sides and their splits, locked in id order first (locks.ts): the DELETE alone
   // takes them in the order it scans them, and the splits after both sides.
   await lockTransactions((eb) => eb.or([eb('id', 'in', ids), eb('parent_transaction_id', 'in', ids)]), { forDelete: true });
+  // Not out of a closed period (409 BUDGET_PERIOD_CLOSED): either side's, or a split's.
+  await assertTransactionsOpen(ids);
   const result = await getDb().deleteFrom('transactions').where('id', 'in', ids).executeTakeFirst();
   if (Number(result.numDeletedRows) === 0) throw notFound('Transaction not found');
 

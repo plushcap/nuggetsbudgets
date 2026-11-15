@@ -460,7 +460,7 @@ const DataExportPage: React.FC = () => {
                   <Select.Content>
                     {periodChoices(budgetPeriods, selectedBudgetPeriodUuid).map(period => (
                       <Select.Item key={period.uuid} value={period.uuid}>
-                        {periodLabel(period)} ({period.status})
+                        {periodLabel(period)} ({period.closed_at ? 'closed' : period.status})
                       </Select.Item>
                     ))}
                   </Select.Content>

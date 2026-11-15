@@ -30,12 +30,20 @@ export function periodsNewestFirst<T extends PeriodLike>(periods: readonly T[]):
   return [...periods].sort((a, b) => b.year - a.year || b.month_number - a.month_number);
 }
 
-/** What a picker needs to tell an archived period, and the one it has chosen: `BudgetPeriod`'s. */
+/** What a picker needs to tell an archived or a closed period, and the one it has chosen: `BudgetPeriod`'s. */
 interface ChoosablePeriod extends PeriodLike {
   id: number;
   uuid: string;
   archived_at?: string | null | undefined;
+  closed_at?: string | null | undefined;
 }
+
+/** Whether the period is closed: its budget and its transactions are read-only until an admin reopens it. */
+export const isPeriodClosed = (period: { closed_at?: string | null | undefined } | null | undefined): boolean => !!period?.closed_at;
+
+/** A period's name as a picker lists it: a closed one says so. */
+export const periodOptionLabel = (period: { name: string; closed_at?: string | null | undefined }): string =>
+  isPeriodClosed(period) ? `${period.name} (Closed)` : period.name;
 
 /**
  * The periods a picker offers, newest first: not the archived ones, which a member hid
@@ -44,6 +52,28 @@ interface ChoosablePeriod extends PeriodLike {
  */
 export function periodChoices<T extends ChoosablePeriod>(periods: readonly T[], selected?: number | string | null | undefined): T[] {
   return periodsNewestFirst(periods.filter((p) => !p.archived_at || p.id === selected || p.uuid === selected));
+}
+
+/**
+ * The periods a transaction can be filed under, newest first, for the pickers that assign one
+ * (the transaction editor, Add Transaction, a transfer, the quick actions): neither archived
+ * nor closed, since the server refuses a closed one. The one already chosen, `selected` (its
+ * id or uuid), stays in the list whatever its state, so the picker shows what the transaction
+ * holds; {@link periodOptionLabel} marks it Closed.
+ */
+export function assignablePeriods<T extends ChoosablePeriod>(periods: readonly T[], selected?: number | string | null | undefined): T[] {
+  return periodsNewestFirst(
+    periods.filter((p) => (!p.archived_at && !p.closed_at) || p.id === selected || p.uuid === selected),
+  );
+}
+
+/**
+ * The closed period among the ones `periodIds` name (a transaction's own, and its splits'), or
+ * null: the server keeps such a transaction as it is (409 BUDGET_PERIOD_CLOSED), so the pages
+ * show it locked, with this period as the reason.
+ */
+export function closedPeriodAmong<T extends ChoosablePeriod>(periods: readonly T[], periodIds: readonly (number | null | undefined)[]): T | null {
+  return periods.find((period) => !!period.closed_at && periodIds.includes(period.id)) ?? null;
 }
 
 /** The `YYYY-MM` key a period goes by in the Budget page's URL and saved selection. */

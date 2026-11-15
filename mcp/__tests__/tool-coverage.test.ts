@@ -323,7 +323,11 @@ const CASES: Record<string, ToolCase[]> = {
   ],
 
   // ----------------------------------------------------------- budget periods
-  list_budget_periods: [{ args: {}, calls: [get('/api/budget-periods/management')] }],
+  list_budget_periods: [
+    { args: {}, calls: [get('/api/budget-periods/management')] },
+    { args: { openOnly: true }, calls: [get('/api/budget-periods/management', { open: 'true' })] },
+    { args: { openOnly: false }, calls: [get('/api/budget-periods/management')] },
+  ],
   get_budget_period_summary: [{ args: { uuid: PERIOD }, calls: [get(`/api/budgets/periods/${PERIOD}/summary`)] }],
   list_budget_period_items: [{ args: { uuid: PERIOD }, calls: [get(`/api/budgets/periods/${PERIOD}/items`)] }],
 

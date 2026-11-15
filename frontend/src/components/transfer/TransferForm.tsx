@@ -21,7 +21,7 @@ import { ledgerMoney } from '../LedgerMoneyFormat';
 import RadixDatePicker from '../RadixDatePicker';
 import { scaled } from '../templateStyles';
 import { nullableAmountInput, refuseAmountPastColumn } from '../forms/optionalAmount';
-import { periodChoices } from '../../utils/budgetPeriods';
+import { assignablePeriods, periodOptionLabel } from '../../utils/budgetPeriods';
 import { isCalendarDateInRange, todayLocal } from '../../utils/dateUtils';
 import { apiErrorMessage } from '../../utils/errors';
 import { focusFirstError } from '../../utils/focusFirstError';
@@ -380,9 +380,9 @@ const TransferForm: React.FC<TransferFormProps> = ({
                     <Select.Trigger id={ids.period} placeholder="No budget period" />
                     <Select.Content>
                       <Select.Item value="null">No budget period</Select.Item>
-                      {periodChoices(budgetPeriods, field.value).map((period) => (
+                      {assignablePeriods(budgetPeriods, field.value).map((period) => (
                         <Select.Item key={period.id} value={period.id.toString()}>
-                          {period.name}
+                          {periodOptionLabel(period)}
                         </Select.Item>
                       ))}
                     </Select.Content>

@@ -6,11 +6,11 @@ import { toast } from 'react-hot-toast';
 import { renderWithProviders } from '../../../test/renderWithProviders';
 import TransactionBulkBar from '../TransactionBulkBar';
 import { invalidateTransactionData } from '../../../hooks/queries/invalidation';
-import { applyTagToTransaction, bulkUpdateTransactions, type BudgetItem, type Tag, type Transaction, type User } from '../../../services/api';
+import { applyTagToTransaction, applyTagsToTransactions, bulkUpdateTransactions, type BudgetItem, type Tag, type Transaction, type User } from '../../../services/api';
 
 vi.mock('../../../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../services/api')>();
-  return { ...actual, bulkUpdateTransactions: vi.fn(), applyTagToTransaction: vi.fn() };
+  return { ...actual, bulkUpdateTransactions: vi.fn(), applyTagToTransaction: vi.fn(), applyTagsToTransactions: vi.fn() };
 });
 vi.mock('../../../hooks/queries/invalidation', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../hooks/queries/invalidation')>();
@@ -49,7 +49,7 @@ describe('TransactionBulkBar', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(bulkUpdateTransactions).mockImplementation(async (uuids) => answer(uuids.length));
-    vi.mocked(applyTagToTransaction).mockResolvedValue(undefined as Awaited<ReturnType<typeof applyTagToTransaction>>);
+    vi.mocked(applyTagsToTransactions).mockImplementation(async (uuids, tagUuids) => ({ added: uuids.length * tagUuids.length }));
   });
 
   it('marks every selected transaction reviewed in one request, says how many, and clears the selection', async () => {
@@ -100,47 +100,130 @@ describe('TransactionBulkBar', () => {
     expect(onDone).toHaveBeenCalledTimes(1);
   });
 
-  it('adds the chosen tags to each selected transaction that lacks them', async () => {
-    const { onDone } = renderBar([row(1), row(2, { tags: [{ id: 1, uuid: 'tag-1', name: 'Vacation' }] } as Partial<Transaction>)]);
+  const chooseTags = async (names: RegExp[]) => {
     await userEvent.click(screen.getByRole('button', { name: 'Tag' }));
     const dialog = await screen.findByRole('dialog', { name: 'Tag transactions' });
     expect(within(dialog).getByRole('button', { name: 'Apply tags' })).toBeDisabled();
-
     await userEvent.click(within(dialog).getByRole('button', { name: /^Tags/ }));
-    await userEvent.click(await screen.findByRole('option', { name: /Vacation/ }));
+    for (const name of names) await userEvent.click(await screen.findByRole('option', { name }));
     await userEvent.keyboard('{Escape}');
     await userEvent.click(await screen.findByRole('button', { name: 'Apply tags' }));
+  };
 
-    // The first lacks it; the second has it already.
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('2 transactions tagged Vacation'));
-    expect(vi.mocked(applyTagToTransaction).mock.calls).toEqual([['t-1', 'tag-1']]);
+  // Rows a closed budget period locks (the list's `closed_period_name`) keep their review
+  // status and budget item: the server refuses a request that names one, so it names none.
+  describe('with rows of a closed budget period selected', () => {
+    const closed = { closed_period_name: 'September 2026' } as Partial<Transaction>;
+
+    it('marks the others reviewed, and says how many it left', async () => {
+      const { onDone } = renderBar([row(1), row(2, closed), row(3, closed), row(4)]);
+      expect(screen.getByText(/2 transactions in a closed budget period stay as they are\. Mark reviewed and Set budget item leave them out/)).toBeInTheDocument();
+      const button = screen.getByRole('button', { name: 'Mark reviewed' });
+      expect(button).toBeEnabled();
+      expect(button).toHaveAccessibleDescription(/2 transactions in a closed budget period stay as they are/);
+      await userEvent.click(button);
+
+      await waitFor(() => expect(bulkUpdateTransactions).toHaveBeenCalledWith(['t-1', 't-4'], { review_status: 'reviewed' }));
+      await waitFor(() =>
+        expect(toast.success).toHaveBeenCalledWith('2 transactions marked as reviewed. 2 transactions in a closed budget period stay as they are.'),
+      );
+      expect(onDone).toHaveBeenCalledTimes(1);
+    });
+
+    it('sets a budget item on the others, and says so in the dialog and after', async () => {
+      renderBar([row(1), row(2, closed), row(3, { is_split_parent: true })]);
+      await userEvent.click(screen.getByRole('button', { name: 'Set budget item' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Set budget item' });
+      expect(dialog).toHaveTextContent(
+        'For 1 transaction. 1 transaction in a closed budget period stays as it is. 1 transaction is split and keeps the items on its splits.',
+      );
+      await userEvent.click(within(dialog).getByRole('button', { name: /^Budget item/ }));
+      await userEvent.click(await screen.findByRole('option', { name: /Groceries/ }));
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Set budget item' }));
+
+      await waitFor(() => expect(bulkUpdateTransactions).toHaveBeenCalledWith(['t-1'], { budget_item_id: 4 }));
+      await waitFor(() =>
+        expect(toast.success).toHaveBeenCalledWith('Budget item of 1 transaction set to Groceries. 1 transaction in a closed budget period stays as it is.'),
+      );
+    });
+
+    it('turns both off, with the reason, when every selected row is locked', async () => {
+      renderBar([row(1, closed)]);
+      for (const name of ['Mark reviewed', 'Set budget item']) {
+        const button = screen.getByRole('button', { name });
+        expect(button).toBeDisabled();
+        expect(button).toHaveAccessibleDescription(/1 transaction in a closed budget period stays as it is\. Mark reviewed and Set budget item leave it out/);
+      }
+      expect(bulkUpdateTransactions).not.toHaveBeenCalled();
+    });
+
+    it('still assigns and tags every selected row, the locked ones too', async () => {
+      renderBar([row(1), row(2, closed)]);
+      await userEvent.click(screen.getByRole('button', { name: 'Assign' }));
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Alice Smith' }));
+      await waitFor(() => expect(bulkUpdateTransactions).toHaveBeenCalledWith(['t-1', 't-2'], { assigned_to: 7 }));
+      expect(toast.success).toHaveBeenCalledWith('2 transactions assigned to Alice Smith');
+
+      expect(screen.getByRole('button', { name: 'Tag' })).toBeEnabled();
+      await chooseTags([/Vacation/]);
+      await waitFor(() => expect(vi.mocked(applyTagsToTransactions).mock.calls).toEqual([[['t-1', 't-2'], ['tag-1']]]));
+    });
+
+    it('says nothing of closed periods when none of the selection is locked', () => {
+      renderBar([row(1), row(2, { closed_period_name: null })]);
+      expect(screen.queryByText(/closed budget period/)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Mark reviewed' })).not.toHaveAccessibleDescription();
+    });
+  });
+
+  // It was one request a tag and transaction (six here), each refreshing the lists.
+  it('adds the chosen tags to every selected transaction in one request, and refreshes the lists once', async () => {
+    const { onDone, onUpdated } = renderBar([row(1), row(2, { tags: [{ id: 1, uuid: 'tag-1', name: 'Vacation' }] } as Partial<Transaction>), row(3)]);
+    await chooseTags([/Vacation/, /Work/]);
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('3 transactions tagged Vacation, Work'));
+    // The whole selection, the one that has a tag already included: the server leaves it.
+    expect(vi.mocked(applyTagsToTransactions).mock.calls).toEqual([[['t-1', 't-2', 't-3'], ['tag-1', 'tag-2']]]);
+    expect(applyTagToTransaction).not.toHaveBeenCalled();
     expect(bulkUpdateTransactions).not.toHaveBeenCalled();
+    expect(invalidateTransactionData).toHaveBeenCalledTimes(1);
+    expect(onUpdated).toHaveBeenCalledTimes(1);
     expect(onDone).toHaveBeenCalledTimes(1);
   });
 
-  // Each request refreshed the lists (a page of transactions and everything hanging off it,
-  // once a tag and transaction): they are refreshed once, when the last one is back.
-  it('refreshes the lists once however many tags and transactions there are, a failure among them included', async () => {
-    vi.mocked(applyTagToTransaction).mockImplementation(async (transaction) => {
-      if (transaction === 't-2') throw new Error('refused');
-      expect(invalidateTransactionData).not.toHaveBeenCalled();
-      return undefined as Awaited<ReturnType<typeof applyTagToTransaction>>;
-    });
-    const { onDone } = renderBar([row(1), row(2), row(3)]);
-    await userEvent.click(screen.getByRole('button', { name: 'Tag' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Tag transactions' });
-    await userEvent.click(within(dialog).getByRole('button', { name: /^Tags/ }));
-    await userEvent.click(await screen.findByRole('option', { name: /Vacation/ }));
-    await userEvent.click(await screen.findByRole('option', { name: /Work/ }));
-    await userEvent.keyboard('{Escape}');
-    await userEvent.click(await screen.findByRole('button', { name: 'Apply tags' }));
+  it('says so when every selected transaction had the tags already', async () => {
+    vi.mocked(applyTagsToTransactions).mockResolvedValue({ added: 0 });
+    const { onDone } = renderBar([row(1, { tags: [{ id: 1, uuid: 'tag-1', name: 'Vacation' }] } as Partial<Transaction>)]);
+    await chooseTags([/Vacation/]);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('1 transaction already tagged Vacation'));
+    expect(applyTagsToTransactions).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
 
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to apply a tag'));
-    // The rest went on after the failures.
-    expect(vi.mocked(applyTagToTransaction).mock.calls).toEqual([
-      ['t-1', 'tag-1'], ['t-1', 'tag-2'], ['t-2', 'tag-1'], ['t-2', 'tag-2'], ['t-3', 'tag-1'], ['t-3', 'tag-2'],
-    ]);
+  // The server takes 500 transactions a request: more is said here, not sent to be refused.
+  it('sends nothing for a selection past what one request takes, and says the bound', async () => {
+    const { onDone } = renderBar(Array.from({ length: 501 }, (_, index) => row(index + 1)));
+    await chooseTags([/Vacation/]);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Tag at most 500 transactions with at most 50 tags at a time'));
+    expect(applyTagsToTransactions).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it("gives the server's reason when the tags are refused, keeps the selection, and still refreshes the lists once", async () => {
+    vi.mocked(applyTagsToTransactions).mockRejectedValue(
+      Object.assign(new Error('One of these tags is no longer there, so nothing was tagged. Reload the page and try again.'), { status: 400, code: 'INVALID_REFERENCE' }),
+    );
+    const { onDone } = renderBar([row(1), row(2)]);
+    await chooseTags([/Vacation/, /Work/]);
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('One of these tags is no longer there, so nothing was tagged. Reload the page and try again.'),
+    );
+    expect(applyTagsToTransactions).toHaveBeenCalledTimes(1);
+    expect(toast.success).not.toHaveBeenCalled();
     expect(invalidateTransactionData).toHaveBeenCalledTimes(1);
     expect(onDone).not.toHaveBeenCalled();
+    // The dialog stays open with the chosen tags, to try again.
+    expect(screen.getByRole('dialog', { name: 'Tag transactions' })).toBeInTheDocument();
   });
 });

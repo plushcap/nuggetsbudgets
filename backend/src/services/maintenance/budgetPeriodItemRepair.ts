@@ -6,10 +6,14 @@
  * the trigger runs when a transaction's budget fields are written, so a transaction saved
  * before its item had a row for the period keeps a NULL period item when the row is
  * added later. Nothing else fills it in. Runs in the request's tenant transaction.
+ *
+ * A closed budget period's transactions are left as they are (giving one its period item
+ * would change what the closed month spent on that item): neither fixed nor counted.
  */
 import { sql, type SqlBool } from 'kysely';
 import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { isTransactionBusy, lockTransactions } from '../transactions/locks.js';
+import { closedAmong } from '../budgetPeriods/closedPeriods.js';
 import { createLogger } from '../../utils/logger.js';
 
 const logger = createLogger({ service: 'ImportService' });
@@ -17,6 +21,20 @@ const logger = createLogger({ service: 'ImportService' });
 export async function fixMissingBudgetPeriodItemIds(): Promise<{ updated: number; errors: number }> {
   let updated = 0;
   let errors = 0;
+
+  // The closed periods among the ones these transactions are in, read under the periods'
+  // lock (closedPeriods.ts): their rows are left out of everything below.
+  const periods = await getDb()
+    .selectFrom('transactions')
+    .select('budget_period_id')
+    .distinct()
+    .where('budget_item_id', 'is not', null)
+    .where('budget_period_id', 'is not', null)
+    .where('budget_period_item_id', 'is', null)
+    .execute();
+  const closedIds = [...(await closedAmong(periods.map((row) => row.budget_period_id))).keys()];
+  const open = sql<SqlBool>`NOT (budget_period_id = ANY(${closedIds}::int[]))`;
+  const openOf = sql<SqlBool>`NOT (t.budget_period_id = ANY(${closedIds}::int[]))`;
 
   // One UPDATE for them all: each transaction with a budget item and a
   // period but no period item gets that item's row for that period, where there is
@@ -28,6 +46,7 @@ export async function fixMissingBudgetPeriodItemIds(): Promise<{ updated: number
         budget_item_id IS NOT NULL
         AND budget_period_id IS NOT NULL
         AND budget_period_item_id IS NULL
+        AND ${open}
         AND EXISTS (SELECT 1 FROM budget_period_items bpi
                      WHERE bpi.budget_period_id = transactions.budget_period_id
                        AND bpi.budget_item_id = transactions.budget_item_id)
@@ -40,6 +59,7 @@ export async function fixMissingBudgetPeriodItemIds(): Promise<{ updated: number
          WHERE t.budget_item_id IS NOT NULL
            AND t.budget_period_id IS NOT NULL
            AND t.budget_period_item_id IS NULL
+           AND ${openOf}
            AND bpi.budget_period_id = t.budget_period_id
            AND bpi.budget_item_id = t.budget_item_id
         RETURNING t.id
@@ -50,6 +70,7 @@ export async function fixMissingBudgetPeriodItemIds(): Promise<{ updated: number
         .where('t.budget_item_id', 'is not', null)
         .where('t.budget_period_id', 'is not', null)
         .where('t.budget_period_item_id', 'is', null)
+        .where(openOf)
         .executeTakeFirstOrThrow();
       return { updated: rows.rows.length, errors: Number(unmatched.count) };
     });
@@ -73,6 +94,7 @@ export async function fixMissingBudgetPeriodItemIds(): Promise<{ updated: number
       .where('t.budget_item_id', 'is not', null)
       .where('t.budget_period_id', 'is not', null)
       .where('t.budget_period_item_id', 'is', null)
+      .where(openOf)
       .execute();
 
     logger.info({

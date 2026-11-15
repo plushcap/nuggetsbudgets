@@ -8,6 +8,7 @@ import { badRequest, incomeOnLiability, invalidReference, invalidTagReference, i
 import { INCOME_ON_LIABILITY_SPLIT_ERROR, isIncomeOnLiability } from './rules.js';
 import { periodItemId } from './lookup.js';
 import { lockingTransactions } from './locks.js';
+import { assertPeriodsOpen, assertTransactionsOpen } from '../budgetPeriods/closedPeriods.js';
 import { present } from '../../utils/present.js';
 import { isUuid } from '../../middleware/routeParams.js';
 import { getTransactionDetail, type TransactionDetail } from './list.js';
@@ -177,6 +178,11 @@ export async function splitTransaction(uuid: string, splits: SplitInput[], split
 
   await resolveSplits(splits);
 
+  // Not a transaction of a closed period (its own or a split's it has), and no split is filed
+  // under one: 409 BUDGET_PERIOD_CLOSED, nothing written.
+  await assertTransactionsOpen([parent.id]);
+  await assertPeriodsOpen(splits.map((split) => split.budget_period_id));
+
   // A re-split replaces the splits there are, locked first, after the parent, in id order:
   // one held by another write (a bulk edit) is then a 409, not a 500 at the delete.
   if (parent.is_split_parent) {
@@ -272,6 +278,8 @@ export async function unsplitTransaction(uuid: string): Promise<Selectable<Trans
   if (!parent) throw notFound('Split transaction not found');
 
   await lockSplitsForDelete(parent.id);
+  // Its splits stay while it, or one of them, is in a closed period (409 BUDGET_PERIOD_CLOSED).
+  await assertTransactionsOpen([parent.id]);
   await db.deleteFrom('transactions').where('parent_transaction_id', '=', parent.id).execute();
   await db.updateTable('transactions').set({ is_split_parent: false }).where('id', '=', parent.id).execute();
 

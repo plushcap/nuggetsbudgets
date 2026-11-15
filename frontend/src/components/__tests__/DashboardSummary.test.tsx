@@ -17,6 +17,7 @@ const paths: DashboardPaths = {
   bills: '/bills?period=2026-10',
   myTasks: '/tasks?assignee=mine',
   allTasks: '/tasks?assignee=all',
+  closedPeriodTasks: '/tasks?assignee=all&closedPeriod=true',
 };
 
 /** Home's data with the period's `items`, and whatever else a test sets. */
@@ -30,6 +31,7 @@ const dataWith = (items: Parameters<typeof budgetPeriodItem>[1][], overrides: Pa
   bills: { state: 'ready', value: { remaining: 0, unpaid: [], overdue: [], untracked: false } },
   toReview: { state: 'ready', value: 0 },
   myTasks: { state: 'ready', value: 0 },
+  closedPeriodReview: { state: 'ready', value: 0 },
   zeroBalance: { state: 'ready', value: null },
   openThreads: { state: 'ready', value: 0 },
   flaggedThreads: { state: 'ready', value: 0 },

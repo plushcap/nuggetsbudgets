@@ -173,6 +173,8 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['PUT /api/notifications/rules', 'tenantAdmin'],
   ['* /api/notifications/history', 'tenantAdmin'],
   ['POST /api/settings/general', 'tenantAdmin'], // the ledger's own time zone
+  ['POST /api/budget-periods/:uuid/reopen', 'tenantAdmin'], // a closed month opened again; closing it is a member's
+  ['POST /api/budget-periods/:uuid/close-earlier', 'tenantAdmin'], // every earlier month closed without its checks
 
   // Any signed-in user, in any ledger or none: their own account, sessions, devices, tokens.
   ['* /api/auth/*', 'user'],

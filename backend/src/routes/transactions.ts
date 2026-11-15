@@ -4,12 +4,14 @@ import { parsedQuery, validateBody, validateQuery } from '../middleware/validate
 import {
   transactionCreateSchema,
   bulkTransactionsCreateSchema,
+  transactionBulkTagSchema,
   transactionBulkUpdateSchema,
   transactionListQuerySchema,
   transactionPageQuerySchema,
   transactionSplitSchema,
   transactionUpdateSchema,
   type BulkTransactionsCreateInput,
+  type TransactionBulkTagInput,
   type TransactionBulkUpdateInput,
   type TransactionCreateInput,
   type TransactionSplitInput,
@@ -18,6 +20,7 @@ import {
 import { bodyKeys, createLogger } from '../utils/logger.js';
 import { toCents } from '../utils/money.js';
 import {
+  addTagsToTransactions,
   addTransactionTag,
   bulkCreateTransactions,
   bulkUpdateTransactions,
@@ -95,6 +98,13 @@ export function createTransactionsRoutes(): Router {
   router.delete('/:uuid/tags/:tagUuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     await removeTransactionTag(String(req.params.uuid), String(req.params.tagUuid));
     res.json({ success: true });
+  }));
+
+  // Put several tags on several transactions at once: all of them, or (a uuid that names
+  // nothing in this ledger: 400 INVALID_REFERENCE) none.
+  router.post('/bulk/tags', validateBody(transactionBulkTagSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const { transactionUuids, tagUuids } = req.body as TransactionBulkTagInput;
+    res.json(await addTagsToTransactions(transactionUuids, tagUuids, req.user.userId));
   }));
 
   // Bulk update transactions (review status, envelope, assignee) - MUST come before :uuid route

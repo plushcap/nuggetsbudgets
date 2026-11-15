@@ -6,6 +6,7 @@ import { createLogger } from '../../utils/logger.js';
 import { readCents, invalidAmountAnswer, centsToAmount, MAX_AMOUNT_TEXT } from '../../utils/money.js';
 import { badRequest, incomeOnLiability, invalidReference, invalidTagReference, notFound, TransactionRefusal } from './refusal.js';
 import { periodItemId, recordNetWorth } from './lookup.js';
+import { assertPeriodsOpen, closedAmong } from '../budgetPeriods/closedPeriods.js';
 import {
   INCOME_ON_LIABILITY_REASON,
   INVALID_TYPE_ERROR,
@@ -128,6 +129,8 @@ export async function createTransaction(body: TransactionCreateInput): Promise<C
   // Numeric ids from the body name rows of this ledger, and so do its tags.
   const missing = await firstMissingReference({ merchant_id, budget_item_id, budget_period_id });
   if (missing) throw invalidReference(missing);
+  // Not into a closed period (409 BUDGET_PERIOD_CLOSED): it stays locked open until this commits.
+  await assertPeriodsOpen([budget_period_id]);
   const tagIds = await requestedTagIds(body);
 
   // Income is always positive and an expense always negative; payments, transfers,
@@ -221,7 +224,7 @@ export interface BulkCreateResult {
  *   * a row whose referenced account/merchant/budget uuids don't resolve, or
  *     that the ledger's rules refuse (an amount with more than 2 decimals, an
  *     income on a liability account) -> 'failed' with a reason (reported per
- *     row, never aborts the batch);
+ *     row, never aborts the batch), and so does a row filed under a closed budget period;
  *   * dry_run previews the same per-row results without persisting — the
  *     request schema is strict, so dry-run validates what the real write
  *     validates.
@@ -256,6 +259,14 @@ export async function bulkCreateTransactions({ transactions: rows, dry_run }: Bu
     const key = `${budgetItemId}:${budgetPeriodId}`;
     if (!periodItemCache.has(key)) periodItemCache.set(key, await periodItemId(budgetItemId, budgetPeriodId));
     return periodItemCache.get(key)!;
+  };
+
+  // Whether a period is closed, read once under its lock (closedPeriods.ts), which this
+  // request's transaction keeps: a row filed under a closed period fails, the others go on.
+  const closedPeriodCache = new Map<number, string | null>();
+  const closedPeriodName = async (periodId: number): Promise<string | null> => {
+    if (!closedPeriodCache.has(periodId)) closedPeriodCache.set(periodId, (await closedAmong([periodId])).get(periodId)?.name ?? null);
+    return closedPeriodCache.get(periodId) ?? null;
   };
 
   const results: BulkRowResult[] = [];
@@ -320,6 +331,10 @@ export async function bulkCreateTransactions({ transactions: rows, dry_run }: Bu
     if (row.budget_period_uuid) {
       budgetPeriodId = await resolveId('budget_period', row.budget_period_uuid);
       if (budgetPeriodId == null) reasons.push('budget period not found');
+      else {
+        const closedName = await closedPeriodName(budgetPeriodId);
+        if (closedName !== null) reasons.push(`budget period ${closedName} is closed (an admin can reopen it)`);
+      }
     }
     // Whole cents: 12.345 is refused, not rounded, and so is one too large for an amount.
     const read = readCents(row.amount);

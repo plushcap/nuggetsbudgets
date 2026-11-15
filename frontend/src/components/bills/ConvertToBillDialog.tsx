@@ -12,7 +12,8 @@ import { fieldErrorProps, fieldErrorDescribedBy } from '../forms/FieldError';
 import FormSection, { FormField } from '../FormSection';
 import FormActions from '../FormActions';
 import Notice from '../Notice';
-import { RolloverLockedNote } from '../budget/RolloverLockedNote';
+import { DefinitionLockedNote } from '../budget/DefinitionLock';
+import { apiErrorMessage } from '../../utils/errors';
 
 interface ConvertValues {
   amount: number | null;
@@ -63,7 +64,8 @@ const ConvertToBillDialog: React.FC<ConvertToBillDialogProps> = ({ open, onClose
   const frequency = useWatch({ control, name: 'frequency' });
   const holdsMoney = !!item.rollover && frequency === 1 && balance !== 0;
   // A monthly bill doesn't roll over and a less frequent one does: a change of that its history fixes.
-  const rolloverLocked = usage.data?.history_before_current_period === true && (frequency > 1) !== !!item.rollover;
+  const definitionLocked = usage.data?.definition_locked === true;
+  const rolloverLocked = definitionLocked && (frequency > 1) !== !!item.rollover;
   const blocked = holdsMoney || rolloverLocked;
 
   const onSubmit = async ({ amount, frequency, dueDate }: ConvertValues) => {
@@ -78,15 +80,15 @@ const ConvertToBillDialog: React.FC<ConvertToBillDialogProps> = ({ open, onClose
           recurring_next_payment_date: dueDate,
           subtype: 'Fixed',
           // Monthly bills are paid from the month's budget; anything less frequent saves up.
-          type: frequency === 1 ? 'Monthly' : 'Envelope',
-          rollover: frequency > 1,
+          // Once its history fixes its kind it keeps the type and rollover it has: neither is sent.
+          ...(definitionLocked ? {} : { type: frequency === 1 ? 'Monthly' : 'Envelope', rollover: frequency > 1 }),
           rollover_target_amount: amount ?? 0,
         },
       });
       toast.success(`${item.name} is now a bill`);
       onClose();
     } catch (error) {
-      toast.error((error instanceof Error && error.message) || 'Couldn’t convert it to a bill');
+      toast.error(apiErrorMessage(error, 'Couldn’t convert it to a bill'));
     }
   };
 
@@ -143,7 +145,7 @@ const ConvertToBillDialog: React.FC<ConvertToBillDialogProps> = ({ open, onClose
                 />
               </FormField>
             </FormSection>
-            {rolloverLocked && <RolloverLockedNote name={item.name} />}
+            {rolloverLocked && <DefinitionLockedNote name={item.name} />}
             {holdsMoney && !rolloverLocked && (
               <Notice tone="warn">
                 It holds {formatCurrency(balance)}. A monthly bill doesn’t save up, so transfer that to another budget item from the Budget page first, or pick a longer frequency.

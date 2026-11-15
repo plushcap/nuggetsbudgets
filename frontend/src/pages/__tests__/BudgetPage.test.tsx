@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { apiError, labelledLine, mockApi } from '../../test/apiServer';
-import { account, accountsResponse, budgetPeriod, budgetPeriodItem, envelopeBalanceFrom, uuidFor, type BudgetPeriodItemWire } from '../../test/fixtures';
+import { account, accountsResponse, budgetPeriod, budgetPeriodItem, closeOutStatus, envelopeBalanceFrom, uuidFor, type BudgetPeriodItemWire } from '../../test/fixtures';
 import BudgetPage from '../BudgetPage';
 
 /**
@@ -362,6 +362,62 @@ describe('BudgetPage', () => {
     expect(actualLine('Planned envelopes')).toBe('Planned envelopes$0.00');
     expect(actualLine('Saved to goals')).toBe('Saved to goals$5.00');
     expect(envelopeLine('Envelope savings')).toBe('Envelope savings$0.00');
+  });
+
+  describe('a closed period', () => {
+    const closedOctober = { ...october, closed_at: '2026-11-03T15:00:00.000Z' };
+    const closedRoutes = (canReopen: boolean) =>
+      routes({
+        'GET /budgets/periods': [closedOctober],
+        'GET /budget-periods/:uuid/close-out': closeOutStatus(october, {
+          closed: true,
+          can_close: false,
+          can_reopen: canReopen,
+          period: { closed_at: '2026-11-03T15:00:00.000Z', closed_by_name: 'Robin Vale' },
+        }),
+      });
+
+    it('is read-only: its budgets are figures, with no inline edit, Move money, Archive or Add budget item', async () => {
+      api = mockApi(closedRoutes(false));
+      renderPage();
+
+      expect(await screen.findByText('2026-10 is closed')).toBeInTheDocument();
+      expect(await screen.findByText(/by Robin Vale\. Its budget and its transactions are read-only\. An admin of this ledger can reopen it\./)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Reopen' })).toBeNull();
+      // The figures still show, in both lists, with nothing to press.
+      expect((await screen.findAllByText('$600.25')).length).toBeGreaterThan(0);
+      expect(screen.queryAllByRole('button', { name: /^Edit budget for / })).toEqual([]);
+      expect(screen.queryAllByRole('button', { name: 'Transfer money' })).toEqual([]);
+      expect(screen.queryByRole('link', { name: 'Add budget item' })).toBeNull();
+      // What only looks stays: each row's activity.
+      expect(screen.getAllByRole('button', { name: 'View activity' }).length).toBeGreaterThan(0);
+      expect(api.requests.some((r) => r.method !== 'GET')).toBe(false);
+    });
+
+    it('offers an admin Reopen, which asks first and then reopens it', async () => {
+      let reopened = false;
+      api = mockApi({
+        ...closedRoutes(true),
+        'GET /budgets/periods': () => [reopened ? october : closedOctober],
+        'POST /budget-periods/:uuid/reopen': () => {
+          reopened = true;
+          return closeOutStatus(october);
+        },
+      });
+      const user = userEvent.setup();
+      renderPage();
+
+      await user.click(await screen.findByRole('button', { name: 'Reopen' }));
+      const dialog = await screen.findByRole('alertdialog');
+      expect(within(dialog).getByText(/so those figures can change/)).toBeInTheDocument();
+      await user.click(within(dialog).getByRole('button', { name: 'Reopen period' }));
+
+      await waitFor(() => expect(api.requests.filter((r) => r.method === 'POST').map((r) => r.path)).toEqual([`/budget-periods/${october.uuid}/reopen`]));
+      // Open again: the notice goes and the budgets can be edited.
+      await waitFor(() => expect(screen.queryByText('2026-10 is closed')).toBeNull());
+      expect((await screen.findAllByRole('button', { name: /^Edit budget for / })).length).toBeGreaterThan(0);
+      expect(screen.getByRole('link', { name: 'Add budget item' })).toBeInTheDocument();
+    });
   });
 
   it("says the items didn't load rather than showing an empty budget, and Try again reloads them", async () => {

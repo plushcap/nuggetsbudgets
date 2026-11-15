@@ -12,12 +12,13 @@ import { createBudgetRoutes } from '../budgets.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
 /**
- * Budget item merges and the period rows they don't start with.
+ * Budget item merges and the period rows they don't start with. An item merges only into one
+ * of its own kind (409 BUDGET_ITEM_KIND_MISMATCH otherwise), so each case here is two envelopes
+ * or two monthly items.
  *
- * - A target with no row this month: T has a row only in P-2 (+50.00), S is monthly with rows
- *   in P-1 (20.00) and P0 (25.00). T should hold 50.00 + S's 25.00 left this month = 75.00. The
- *   merge read T's current row before it gave T rows in S's periods, so it kept T's balance on
- *   the P-2 row, and the rows T then took in counted S's P-1 leftover too: 120.00.
+ * - A target with no row this month: T has a row only in P-2 (+50.00), S rows in P-1 and P0. T
+ *   takes rows in S's periods, and its balance this month is read from its row there: what it
+ *   had plus what S had left this month (nothing, for an envelope, which is empty when merged).
  * - A period created during a merge gave S a row (with its default budget) the merge hadn't
  *   locked or moved, left on S once archived. Period creation now waits for the merge (the
  *   ledger's budget item rows lock, BudgetService.lockBudgetItemRows), and then leaves the
@@ -74,7 +75,7 @@ describe('Budget item merges and new period rows', () => {
     await tenant?.cleanup();
   });
 
-  /** An item with a row in each of `budgets`' periods (by offset), and that budget in it. */
+  /** An item with a row in each of `budgets`' periods (by offset), and that budget in it (a negative one taken out). */
   async function item(kind: 'envelope' | 'monthly', budgets: Record<number, number>, defaultBudget: number | null = null) {
     const created = await one<{ id: number; uuid: string }>(
       `INSERT INTO budget_items (name, expense_type, rollover, type, default_budget_amount) VALUES ($1, 'Expense', $2, $3, $4) RETURNING id, uuid`,
@@ -87,8 +88,8 @@ describe('Budget item merges and new period rows', () => {
       if (amount !== 0) {
         await one(
           `INSERT INTO budget_period_transactions (budget_period_item_id, budget_item_id, transaction_type, type, amount)
-           VALUES ($1, $2, 'add', 'budget_update', $3) RETURNING id`,
-          [row.id, created.id, amount]
+           VALUES ($1, $2, $3, 'budget_update', $4) RETURNING id`,
+          [row.id, created.id, amount > 0 ? 'add' : 'remove', Math.abs(amount)]
         );
       }
     }
@@ -100,14 +101,27 @@ describe('Budget item merges and new period rows', () => {
 
   it('a target with no row this month ends at what it had plus what the merged item had left this month', async () => {
     const t = await item('envelope', { [-2]: 50 });
-    const s = await item('monthly', { [-1]: 20, 0: 25 });
+    // 20.00 put in last month and taken out this month: empty now, as a merged envelope must be.
+    const s = await item('envelope', { [-1]: 20, 0: -20 });
     const res = await merge(s, t);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     const now = await rowOf(t.id, periods[0]!.id);
     expect(now, 'T has a row this month').not.toBeNull();
-    expect(await left(now!)).toBe('75.00');
+    expect(await left(now!)).toBe('50.00');
+    expect(await left((await rowOf(t.id, periods[-1]!.id))!)).toBe('70.00');
     // Its events add up to that (no spending here), and S holds none.
-    expect((await events(t.id)).total).toBe('75.00');
+    expect((await events(t.id)).total).toBe('50.00');
+    expect(Number((await events(s.id)).n)).toBe(0);
+  });
+
+  it('a monthly target with no row this month takes the merged monthly item\'s rows, each month its own', async () => {
+    const t = await item('monthly', { [-2]: 50 });
+    const s = await item('monthly', { [-1]: 20, 0: 25 });
+    const res = await merge(s, t);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await left((await rowOf(t.id, periods[-2]!.id))!)).toBe('50.00');
+    expect(await left((await rowOf(t.id, periods[-1]!.id))!)).toBe('20.00');
+    expect(await left((await rowOf(t.id, periods[0]!.id))!)).toBe('25.00');
     expect(Number((await events(s.id)).n)).toBe(0);
   });
 
@@ -151,8 +165,9 @@ describe('Budget item merges and new period rows', () => {
   }
 
   it("a period created while the merge runs doesn't leave the merged item a row or its default budget", async () => {
+    // Two envelopes: the goal that pauses the merge counts only envelopes. S is empty, as a merged envelope must be.
     const t = await item('envelope', { 0: 50 });
-    const s = await item('monthly', { 0: 25 }, 100);
+    const s = await item('envelope', { 0: 0 }, 100);
     const paused = await pausedMerge(s, t);
     let creating: Promise<request.Response> | undefined;
     let waited: string;
@@ -174,9 +189,9 @@ describe('Budget item merges and new period rows', () => {
     // S is archived, and holds nothing: no row in the new period, no events anywhere.
     expect(await rowOf(s.id, next.id)).toBeNull();
     expect(Number((await events(s.id)).n)).toBe(0);
-    // T has its row there, and this month what it had plus S's 25.00.
+    // T has its row there, and this month what it had (S was empty).
     expect(await rowOf(t.id, next.id)).not.toBeNull();
-    expect(await left((await rowOf(t.id, periods[0]!.id))!)).toBe('75.00');
+    expect(await left((await rowOf(t.id, periods[0]!.id))!)).toBe('50.00');
   });
 
   const ROUNDS = 30;
@@ -184,7 +199,7 @@ describe('Budget item merges and new period rows', () => {
   it(`a merge and a period created at once: the archived item never keeps a row's money (${ROUNDS} rounds)`, async () => {
     const outcomes = new Set<string>();
     for (let round = 0; round < ROUNDS; round += 1) {
-      const t = await item('envelope', { 0: 50 });
+      const t = await item('monthly', { 0: 50 });
       const s = await item('monthly', { 0: 25 }, 100);
       const year = 2400 + round;
       const lead = (round % 10) * 2 - 6;
@@ -217,7 +232,7 @@ describe('Budget item merges and new period rows', () => {
   }, 120_000);
 
   it('an item restored while it is merged: the merge waits for the restore and takes its rows', async () => {
-    const t = await item('envelope', { 0: 50 });
+    const t = await item('monthly', { 0: 50 });
     const s = await item('monthly', { [-1]: 25 });
     await one(`UPDATE budget_items SET status = 'archived' WHERE id = $1 RETURNING id`, [s.id]);
     // A restore under way, as the service runs it: the item marked active, its rows added, not yet committed.
@@ -246,8 +261,8 @@ describe('Budget item merges and new period rows', () => {
     }
     const merged = await merging!;
     expect(merged.status, JSON.stringify(merged.body)).toBe(200);
-    // The rows the restore added (and the 30.00 budgeted on one) are the merge's: T holds 50.00 +
-    // S's 30.00 left this month, and S holds nothing.
+    // The rows the restore added (and the 30.00 budgeted on one) are the merge's: T has 50.00 +
+    // S's 30.00 this month, and S holds nothing.
     expect(await left((await rowOf(t.id, periods[0]!.id))!)).toBe('80.00');
     expect(Number((await events(s.id)).n)).toBe(0);
   });

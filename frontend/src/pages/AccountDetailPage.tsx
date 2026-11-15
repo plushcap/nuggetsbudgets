@@ -36,7 +36,7 @@ import { usePageInRange } from '../hooks/usePageInRange';
 import { TRANSACTION_PAGE_SIZES, useTransactionPageSize } from '../hooks/useTransactionPageSize';
 import { buildAccountTransactionFilterParams, parseUrlFilters } from '../utils/transactionFilterParams';
 import { TRANSACTION_TYPE_OPTIONS } from '../utils/vocabularyOptions';
-import { periodChoices } from '../utils/budgetPeriods';
+import { periodChoices, periodOptionLabel } from '../utils/budgetPeriods';
 import { toCents, centsToAmount } from '../utils/currency';
 import { INVESTMENT_RECONCILIATION_PATH, bankTotalIncludesHoldings } from '../utils/accountBankComparison';
 import { formatCalendarDate, formatInstantDate } from '../utils/dateUtils';
@@ -247,7 +247,7 @@ const RegisterFilters: React.FC<RegisterFiltersProps> = ({ filters, onChange, bu
                 <Select.Item value="all">All</Select.Item>
                 {periodChoices(budgetPeriods, filters.budgetPeriodId).map((period) => (
                   <Select.Item key={period.id} value={period.id.toString()}>
-                    {period.name}
+                    {periodOptionLabel(period)}
                   </Select.Item>
                 ))}
               </Select.Content>

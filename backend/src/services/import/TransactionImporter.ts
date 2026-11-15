@@ -85,6 +85,7 @@ function periodsMadeSince(accountId: number): RawBuilder<{ id: number; budget_pe
         ON bp.year = EXTRACT(YEAR FROM t.transaction_date)::int
        AND bp.month_number = EXTRACT(MONTH FROM t.transaction_date)::int
        AND bp.created_at > GREATEST(t.import_imported_at, t.updated_at)
+       AND bp.closed_at IS NULL
        AND ${notTakenOut(sql`bp.start_date`, 't')}
      WHERE t.account_id = ${accountId}
        AND t.parent_transaction_id IS NULL
@@ -94,6 +95,10 @@ function periodsMadeSince(accountId: number): RawBuilder<{ id: number; budget_pe
        AND t.type IS DISTINCT FROM ${sql.lit(transactionTypes.enum['starting balance'])}
        AND t.status IS DISTINCT FROM ${sql.lit(transactionStatus.enum.reconciled)}`;
 }
+
+/** On the `transactions` row an UPDATE writes: it is filed under a closed budget period (the value before the UPDATE). */
+const CLOSED_PERIOD_ROW =
+  'EXISTS (SELECT 1 FROM budget_period closed WHERE closed.id = transactions.budget_period_id AND closed.closed_at IS NOT NULL)';
 
 /** The code of the 409 a lock of a budget item, merchant or rule answers when it was busy (lockRowsForReference). */
 const RECORD_BUSY = 'RECORD_BUSY';
@@ -272,7 +277,8 @@ export class TransactionImporter {
             if (!budgetPeriodId && accountSettings.import_auto_assign_budget_period) {
               try {
                 await this.periods.savepoint(async () => {
-                  budgetPeriodId = await this.periods.findBudgetPeriodForDate(transactionDateString);
+                  // Its month's period, unless that one is closed: the row then stays without one.
+                  ({ periodId: budgetPeriodId } = await this.periods.findOpenBudgetPeriodForDate(transactionDateString));
 
                   if (!budgetPeriodId) {
                     this.logger.warn({
@@ -361,7 +367,28 @@ export class TransactionImporter {
                       THEN ${budgetPeriodId}::int
                     ELSE budget_period_id
                   END,
-                  review_status = COALESCE(review_status, ${reviewStatus}),
+                  -- A row of a closed budget period still follows the bank (its account's
+                  -- balance is the sum of its amounts, which stays the bank's), but an amount
+                  -- the bank changed is put up for review, so the closed month's change shows
+                  -- on the Home page instead of passing unseen.
+                  review_status = CASE
+                    WHEN transfer_transaction_id IS NULL
+                     AND amount IS NOT DISTINCT FROM import_amount
+                     AND amount IS DISTINCT FROM ${amount}::numeric
+                     AND ${sql.raw(CLOSED_PERIOD_ROW)}
+                      THEN ${sql.lit(transactionReviewStatus.enum['needs review'])}
+                    ELSE COALESCE(review_status, ${reviewStatus})
+                  END,
+                  -- ... and stamped, which is how the Home page tells it from what was left
+                  -- unreviewed in the month when it was closed (arrivedInClosedPeriod).
+                  closed_period_changed_at = CASE
+                    WHEN transfer_transaction_id IS NULL
+                     AND amount IS NOT DISTINCT FROM import_amount
+                     AND amount IS DISTINCT FROM ${amount}::numeric
+                     AND ${sql.raw(CLOSED_PERIOD_ROW)}
+                      THEN clock_timestamp()
+                    ELSE closed_period_changed_at
+                  END,
                   assigned_to = COALESCE(assigned_to, ${assignedTo}),
                   status = CASE
                     WHEN ${tx.pending || false} = true THEN ${sql.lit(transactionStatus.enum.pending)}
@@ -400,6 +427,25 @@ export class TransactionImporter {
                 import_pending = false,
                 import_extra = ${JSON.stringify(tx.extra || {})},
                 import_imported_at = CURRENT_TIMESTAMP,
+                -- In a closed budget period, an amount the bank changed is put up for review (as above).
+                review_status = CASE
+                  WHEN NOT is_split_parent
+                   AND transfer_transaction_id IS NULL
+                   AND amount IS NOT DISTINCT FROM import_amount
+                   AND amount IS DISTINCT FROM ${amount}::numeric
+                   AND ${sql.raw(CLOSED_PERIOD_ROW)}
+                    THEN ${sql.lit(transactionReviewStatus.enum['needs review'])}
+                  ELSE review_status
+                END,
+                closed_period_changed_at = CASE
+                  WHEN NOT is_split_parent
+                   AND transfer_transaction_id IS NULL
+                   AND amount IS NOT DISTINCT FROM import_amount
+                   AND amount IS DISTINCT FROM ${amount}::numeric
+                   AND ${sql.raw(CLOSED_PERIOD_ROW)}
+                    THEN clock_timestamp()
+                  ELSE closed_period_changed_at
+                END,
                 status = ${sql.lit(transactionStatus.enum.cleared)}
               WHERE id = ${replaced.id}
                 AND import_transaction_id = ${replaced.importTransactionId}
@@ -503,12 +549,20 @@ export class TransactionImporter {
           // The budget period of its day in the application time zone (if enabled), as
           // preparePeriods found or made it: none is made here, with transactions locked
           let budgetPeriodId: number | null = null;
+          // Its month's period is closed: it takes no new transaction, so the row comes in
+          // under no period, for a person to review whatever the account's settings say.
+          let periodClosed = false;
           if (accountSettings.import_auto_assign_budget_period) {
             try {
               await this.periods.savepoint(async () => {
-                budgetPeriodId = await this.periods.findBudgetPeriodForDate(transactionDateString);
+                ({ periodId: budgetPeriodId, closed: periodClosed } = await this.periods.findOpenBudgetPeriodForDate(transactionDateString));
 
-                if (budgetPeriodId) {
+                if (periodClosed) {
+                  this.logger.info({
+                    importTransactionId: tx.id,
+                    transactionDate: transactionDateString
+                  }, 'Budget period is closed; transaction imported under no period, for review');
+                } else if (budgetPeriodId) {
                   this.logger.debug({
                     importTransactionId: tx.id,
                     budgetPeriodId,
@@ -580,8 +634,11 @@ export class TransactionImporter {
             }, 'Skipping budget item assignment - auto-assignment disabled for account');
           }
 
-          // Determine review status and assigned user based on account settings
-          const reviewStatus = accountSettings.import_auto_review ? transactionReviewStatus.enum.reviewed : transactionReviewStatus.enum['needs review'];
+          // Determine review status and assigned user based on account settings. A row of a
+          // closed month is never reviewed on its own: someone decides where it goes.
+          const reviewStatus = accountSettings.import_auto_review && !periodClosed
+            ? transactionReviewStatus.enum.reviewed
+            : transactionReviewStatus.enum['needs review'];
           const assignedTo = accountSettings.import_default_assigned_to;
 
           const inserted = await getDb()
@@ -593,6 +650,9 @@ export class TransactionImporter {
               transaction_date: transactionDateString, // Use timezone-aware date string
               type: transactionType,
               status: tx.pending ? transactionStatus.enum.pending : transactionStatus.enum.cleared,
+              // Brought into a closed month: stamped with the clock (not the sync's start, which
+              // may be before a close that committed while it ran), for the Home page's warning.
+              closed_period_changed_at: periodClosed ? sql<Date>`clock_timestamp()` : null,
               import_transaction_id: importId,
               import_amount: amount,
               import_description: importDescription,
@@ -665,7 +725,18 @@ export class TransactionImporter {
                   WHEN jsonb_typeof(import_extra) = 'object' THEN import_extra
                   WHEN import_extra IS NULL THEN '{}'::jsonb
                   ELSE jsonb_build_object('bank_extra', import_extra)
-                END) || jsonb_build_object(${LEFT_FEED_KEY}::text, ${new Date().toISOString()}::text)
+                END) || jsonb_build_object(${LEFT_FEED_KEY}::text, ${new Date().toISOString()}::text),
+              -- A row of a closed month (filed under it, or of its days and under none) is
+              -- stamped, so the Home page's warning shows what the bank did there since the close.
+              closed_period_changed_at = CASE
+                WHEN ${sql.raw(CLOSED_PERIOD_ROW)}
+                  OR (budget_period_id IS NULL AND EXISTS (
+                        SELECT 1 FROM budget_period closed
+                         WHERE closed.closed_at IS NOT NULL
+                           AND transactions.transaction_date BETWEEN closed.start_date AND closed.end_date))
+                  THEN clock_timestamp()
+                ELSE closed_period_changed_at
+              END
             WHERE id = ANY(${toFlag.map((p) => p.id)}::int[])
               AND import_pending = true
               AND status IS DISTINCT FROM ${sql.lit(transactionStatus.enum.reconciled)}
@@ -942,11 +1013,23 @@ export class TransactionImporter {
 
   /** Give the account's rows periodsMadeSince picks the period made since; how many. */
   private async assignPeriodsMadeSince(accountId: number): Promise<number> {
+    // Each period it would give is locked open first (closedPeriods.ts), so one being closed
+    // right now is waited for and then left out: read unlocked, the sweep filed its rows
+    // under a period that had closed by the time it wrote them.
+    const wanted = await sql<{ budget_period_id: number }>`
+      SELECT DISTINCT made.budget_period_id FROM (${periodsMadeSince(accountId)}) made
+    `.execute(getDb());
+    const open: number[] = [];
+    for (const { budget_period_id } of wanted.rows) {
+      if ((await this.periods.lockOpenPeriod(budget_period_id)) !== null) open.push(budget_period_id);
+    }
+    if (open.length === 0) return 0;
     const { rows } = await sql<{ id: number }>`
       UPDATE transactions
          SET budget_period_id = made.budget_period_id, updated_at = CURRENT_TIMESTAMP
         FROM (${periodsMadeSince(accountId)}) made
        WHERE transactions.id = made.id
+         AND made.budget_period_id = ANY(${open}::int[])
       RETURNING transactions.id
     `.execute(getDb());
     return rows.length;

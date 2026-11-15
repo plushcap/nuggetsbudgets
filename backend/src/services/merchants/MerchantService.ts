@@ -22,6 +22,7 @@ import {
   replacesItself,
 } from './MerchantError.js';
 import { oneRow } from '../../utils/present.js';
+import type { MerchantShow, MerchantSort } from '@nuggets/shared';
 
 const logger = createLogger({ service: 'MerchantService' });
 
@@ -105,25 +106,79 @@ function searchCondition(term: string): RawBuilder<boolean> {
   )`;
 }
 
+/** A merchant page's order and cleanup view (the shared MERCHANT_SORTS / MERCHANT_SHOWS); by name and every merchant when absent. */
+export interface MerchantListView {
+  search?: string;
+  sort?: MerchantSort | undefined;
+  show?: MerchantShow | undefined;
+}
+
 /**
- * Merchants by name (`id` breaking ties) with their transaction and rule counts,
- * optionally searched and paged.
+ * The conditions that choose a view's merchants, on `merchants m`: the search, and the cleanup
+ * view. Without a logo is the merchant's own column; without a rule or a transaction is an
+ * anti-join on the other table's merchant_id index, which stops at the first row it finds.
+ */
+function viewConditions(view: MerchantListView): RawBuilder<SqlBool>[] {
+  const conditions: RawBuilder<SqlBool>[] = [];
+  if (view.search) conditions.push(searchCondition(view.search));
+  if (view.show === 'no-logo') conditions.push(sql<SqlBool>`(m.merchant_image IS NULL OR m.merchant_image = '')`);
+  if (view.show === 'no-rules') {
+    conditions.push(sql<SqlBool>`NOT EXISTS (SELECT 1 FROM merchant_matching_rules mr WHERE mr.merchant_id = m.id)`);
+  }
+  if (view.show === 'no-transactions') {
+    conditions.push(sql<SqlBool>`NOT EXISTS (SELECT 1 FROM transactions t WHERE t.merchant_id = m.id)`);
+  }
+  return conditions;
+}
+
+/** `WHERE a AND b`, or nothing. */
+const whereAll = (conditions: RawBuilder<SqlBool>[]): RawBuilder<unknown> =>
+  conditions.length > 0 ? sql`WHERE ${sql.join(conditions, sql` AND `)}` : sql``;
+
+/**
+ * Merchants with their transaction and rule counts, optionally searched, kept to a cleanup
+ * view, ordered and paged. The order is by name unless `sort` says otherwise, and always ends
+ * with name then `id`, so a page boundary never falls between two rows the order can't tell
+ * apart.
  *
  * The page is chosen from merchants alone, then counted: joining every
  * transaction and rule first, then grouping, cost the whole history for one page. A
  * page's counts are a lookup per merchant (idx_transactions_merchant); the whole list's
  * are one pass over transactions grouped by merchant, which is cheaper than a lookup
  * for every merchant.
+ *
+ * The one order that isn't a merchant's own column is `used`, most transactions first: there
+ * the page is chosen from merchants joined to one pass over transactions grouped by merchant
+ * (what the whole list pays, and all the page of that order paid before, when the browser
+ * sorted the whole list), and the page's counts come from that pass. Nothing is stored for
+ * it: a kept count would be a second copy of what the transactions say.
  */
-export function merchantsWithCountsQuery(opts: { search?: string; page?: { limit: number; offset: number } } = {}) {
+export function merchantsWithCountsQuery(opts: MerchantListView & { page?: { limit: number; offset: number } } = {}) {
+  const used = opts.sort === 'used';
+  /** The order, on the merchants (`m`, with the pass's `tc`) and again on the page (`p`). */
+  const orderOf = (row: 'm' | 'p') => {
+    const col = (name: string) => sql.ref(`${row}.${name}`);
+    const byName = sql`${col('name')} ASC, ${col('id')} ASC`;
+    if (opts.sort === 'newest') return sql`${col('created_at')} DESC NULLS LAST, ${byName}`;
+    if (used) return sql`${row === 'm' ? sql`COALESCE(tc.n, 0)` : sql`p.used`} DESC, ${byName}`;
+    return byName;
+  };
+  const transactionCounts = sql`(SELECT t.merchant_id, COUNT(*) AS n FROM transactions t WHERE t.merchant_id IS NOT NULL GROUP BY t.merchant_id) tc`;
   const page = sql`
     SELECT m.id, m.uuid, m.name, m.merchant_website, m.merchant_accountid, m.merchant_image,
-           m.notes, m.instructions, m.transaction_auto_tag_id, m.created_at, m.updated_at
+           m.notes, m.instructions, m.transaction_auto_tag_id, m.created_at, m.updated_at,
+           ${used ? sql`COALESCE(tc.n, 0)` : sql`NULL::bigint`} AS used
       FROM merchants m
-     ${opts.search ? sql`WHERE ${searchCondition(opts.search)}` : sql``}
-     ORDER BY m.name ASC, m.id ASC
+      ${used ? sql`LEFT JOIN ${transactionCounts} ON tc.merchant_id = m.id` : sql``}
+     ${whereAll(viewConditions(opts))}
+     ORDER BY ${orderOf('m')}
      ${opts.page ? sql`LIMIT ${opts.page.limit} OFFSET ${opts.page.offset}` : sql``}`;
-  const counts = opts.page
+  const counts = used
+    ? sql`
+      p.used AS transaction_count,
+      (SELECT COUNT(*) FROM merchant_matching_rules mr WHERE mr.merchant_id = p.id) AS rule_count
+    FROM page p`
+    : opts.page
     ? sql`
       (SELECT COUNT(*) FROM transactions t WHERE t.merchant_id = p.id) AS transaction_count,
       (SELECT COUNT(*) FROM merchant_matching_rules mr WHERE mr.merchant_id = p.id) AS rule_count
@@ -132,7 +187,7 @@ export function merchantsWithCountsQuery(opts: { search?: string; page?: { limit
       COALESCE(tc.n, 0) AS transaction_count,
       COALESCE(rc.n, 0) AS rule_count
     FROM page p
-    LEFT JOIN (SELECT t.merchant_id, COUNT(*) AS n FROM transactions t WHERE t.merchant_id IS NOT NULL GROUP BY t.merchant_id) tc
+    LEFT JOIN ${transactionCounts}
       ON tc.merchant_id = p.id
     LEFT JOIN (SELECT mr.merchant_id, COUNT(*) AS n FROM merchant_matching_rules mr GROUP BY mr.merchant_id) rc
       ON rc.merchant_id = p.id`;
@@ -141,12 +196,12 @@ export function merchantsWithCountsQuery(opts: { search?: string; page?: { limit
     SELECT p.id, p.uuid, p.name, p.merchant_website, p.merchant_accountid, p.merchant_image,
            p.notes, p.instructions, p.transaction_auto_tag_id, p.created_at, p.updated_at,
       ${counts}
-    ORDER BY p.name ASC, p.id ASC
+    ORDER BY ${orderOf('p')}
   `;
 }
 
 /** {@link merchantsWithCountsQuery}'s rows, with the counts as numbers. */
-async function merchantsWithCounts(opts: { search?: string; page?: { limit: number; offset: number } } = {}): Promise<MerchantWithCounts[]> {
+async function merchantsWithCounts(opts: MerchantListView & { page?: { limit: number; offset: number } } = {}): Promise<MerchantWithCounts[]> {
   const result = await merchantsWithCountsQuery(opts).execute(getDb());
   return result.rows.map((merchant) => ({
     ...merchant,
@@ -252,27 +307,37 @@ export class MerchantService {
   }
 
   /**
-   * A page of merchants by name (then id), those whose name, website or notes contain `search`
-   * when it isn't blank, and how many there are in all. `lite` leaves out the counts,
-   * which are the expensive part.
+   * A page of merchants, and how many the view has in all: those whose name, website or notes
+   * contain `search` when it isn't blank, kept to the cleanup view `show`, in the order `sort`
+   * (by name when absent; every order ends with name then id). `lite` leaves out the counts,
+   * which are the expensive part. The total is counted from merchants alone.
    */
-  async listPage(opts: { search: string; limit: number; offset: number; lite: boolean }) {
+  async listPage(opts: { search: string; limit: number; offset: number; lite: boolean; sort?: MerchantSort | undefined; show?: MerchantShow | undefined }) {
     const search = opts.search && opts.search.trim().length > 0 ? opts.search.trim() : '';
+    const view: MerchantListView = { search, sort: opts.sort, show: opts.show };
+    const conditions = viewConditions(view);
 
     let countQuery = getDb()
       .selectFrom('merchants as m')
-      .select((eb) => eb.fn.count<string>(eb.ref('m.id')).distinct().as('total'));
-    if (search) countQuery = countQuery.where(searchCondition(search));
+      .select((eb) => eb.fn.countAll<string>().as('total'));
+    for (const condition of conditions) countQuery = countQuery.where(condition);
     const total = parseInt(String((await countQuery.executeTakeFirstOrThrow()).total), 10);
 
-    let merchants: Array<{ id: number; uuid: string | null; name: string; merchant_website: string | null; merchant_image: string | null }>;
-    if (opts.lite) {
-      let liteQuery = getDb().selectFrom('merchants as m').select(['m.id', 'm.uuid', 'm.name', 'm.merchant_website', 'm.merchant_image']);
-      if (search) liteQuery = liteQuery.where(searchCondition(search));
-      merchants = await liteQuery.orderBy('m.name', 'asc').orderBy('m.id', 'asc').limit(opts.limit).offset(opts.offset).execute();
-    } else {
-      merchants = await merchantsWithCounts({ search, page: { limit: opts.limit, offset: opts.offset } });
+    const page = { limit: opts.limit, offset: opts.offset };
+    if (!opts.lite) return { merchants: await merchantsWithCounts({ ...view, page }), total };
+
+    // Most used first needs the counts to order by: the full query's page, cut to a lite row.
+    if (opts.sort === 'used') {
+      const rows = await merchantsWithCounts({ ...view, page });
+      return {
+        merchants: rows.map(({ id, uuid, name, merchant_website, merchant_image }) => ({ id, uuid, name, merchant_website, merchant_image })),
+        total,
+      };
     }
+    let liteQuery = getDb().selectFrom('merchants as m').select(['m.id', 'm.uuid', 'm.name', 'm.merchant_website', 'm.merchant_image']);
+    for (const condition of conditions) liteQuery = liteQuery.where(condition);
+    if (opts.sort === 'newest') liteQuery = liteQuery.orderBy(sql`m.created_at DESC NULLS LAST`);
+    const merchants = await liteQuery.orderBy('m.name', 'asc').orderBy('m.id', 'asc').limit(opts.limit).offset(opts.offset).execute();
     return { merchants, total };
   }
 

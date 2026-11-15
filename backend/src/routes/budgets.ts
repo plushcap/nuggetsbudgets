@@ -8,6 +8,7 @@ import {
   budgetItemUpdateSchema,
   budgetPeriodCreateSchema,
   budgetPeriodItemsQuery,
+  budgetPeriodsQuery,
   mergeBudgetItemSchema,
 } from '@nuggets/shared';
 import BudgetService from '../services/BudgetService.js';
@@ -92,7 +93,8 @@ export function createBudgetRoutes(): Router {
   }));
 
   /**
-   * Move its transactions (and rules) to another item, then archive it.
+   * Move its transactions (and rules) to another item of the same kind, then archive it
+   * (409 BUDGET_ITEM_KIND_MISMATCH for one of another kind).
    * POST /api/budgets/items/:uuid/merge — Body: { into_uuid, move_rules? }
    */
   router.post('/items/:uuid/merge', validateBody(mergeBudgetItemSchema), tenantHandler(async (req: AuthenticatedRequest, res) => {
@@ -113,9 +115,10 @@ export function createBudgetRoutes(): Router {
   // BUDGET PERIODS ENDPOINTS
   // ====================================================================
 
-  // Get all budget periods
-  router.get('/periods', tenantHandler(async (_req: AuthenticatedRequest, res) => {
-    res.json(await listBudgetPeriods());
+  // Get all budget periods; ?open=true: only the ones a transaction can be filed under
+  // (not closed, not archived).
+  router.get('/periods', validateQuery(budgetPeriodsQuery), tenantHandler(async (req: AuthenticatedRequest, res) => {
+    res.json(await listBudgetPeriods(parsedQuery(req, budgetPeriodsQuery).open === true));
   }));
 
   // Get budget period summary

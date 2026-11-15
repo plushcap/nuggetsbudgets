@@ -124,6 +124,7 @@ const routes = (overrides: Record<string, ApiRoute> = {}): Record<string, ApiRou
     summary: { total_accounts: 3, balanced_count: 1, needs_adjustment_count: 2, total_adjustment_amount: 14.2 },
   }),
   'GET /annotations/counts': annotationCountsResponseSchema.parse({ open: 4, notify: 1 }),
+  'GET /budget-periods/closed-review-count': { count: 0 },
   'GET /accounts': accountsResponse([
     account({ id: 1, name: 'Everyday' }),
     account({ id: 2, name: 'Card', import_provider: 'simplefin', import_enabled: true, import_last_error_code: 'con.auth' }),
@@ -276,6 +277,22 @@ describe('DashboardPage', () => {
     expect(connections).toHaveTextContent('1 failing · 0 delayed');
     expect(connections).toHaveAttribute('href', '/accounts');
     expect(await row(/1 of 2 bank connections healthy/)).toHaveAttribute('href', '/accounts');
+  });
+
+  it('warns of transactions that need review in a closed month, leading to those tasks', async () => {
+    show('/dashboard', { 'GET /budget-periods/closed-review-count': { count: 2 } });
+    const attention = await card('Needs attention');
+    const warning = await attention.findByRole('link', { name: /Transactions in a closed month need review/ });
+    expect(warning).toHaveTextContent('File under an open period, or have an admin reopen the month');
+    expect(warning).toHaveTextContent(/2$/);
+    expect(warning).toHaveAttribute('href', '/tasks?assignee=all&closedPeriod=true');
+  });
+
+  it('says nothing of closed months when none has a transaction to review', async () => {
+    show();
+    const attention = await card('Needs attention');
+    await attention.findByRole('link', { name: /Tasks assigned to you/ });
+    expect(attention.queryByRole('link', { name: /closed month/ })).toBeNull();
   });
 
   it('counts the open agent threads when none is marked as needing attention', async () => {

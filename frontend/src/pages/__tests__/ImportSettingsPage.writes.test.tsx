@@ -47,7 +47,7 @@ function open(routes: Record<string, ApiRoute> = {}) {
     'GET /import/settings': importSettings(STORED),
     'GET /import/status': status(),
     'GET /import/users': { success: true, users: [{ id: 7, first_name: 'Pat', last_name: 'Smith', email: 'pat@example.com' }] },
-    'GET /import/sync-log': { success: true, syncLogs: [], pagination: { limit: 1, offset: 0, total: 0 } },
+    'GET /import/sync-log': { success: true, syncLogs: [], pagination: { limit: 1, offset: 0, total: 0 }, counts: { total: 0, completed: 0, failed: 0 }, statuses: [], triggers: [] },
     ...routes,
   });
   renderWithProviders(<Theme><ImportSettingsPage /></Theme>, { route: '/settings/import-settings' });

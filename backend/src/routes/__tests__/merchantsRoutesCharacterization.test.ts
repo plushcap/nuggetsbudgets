@@ -408,7 +408,7 @@ describe('Merchant routes: lists, checks, images and matching rules', () => {
       expect(none.body).toEqual(refusal(404, { error: 'Merchant not found' }));
 
       const res = await request(app).post(`/api/merchants/${pi.uuid}/apply-rules`).send({ transactionIds: [t1.id, t2.id] }).expect(200);
-      expect(res.body).toEqual({ updatedCount: 2, merchantName: 'Pi Pizza', message: 'Applied merchant "Pi Pizza" to 2 transactions' });
+      expect(res.body).toEqual({ updatedCount: 2, skippedClosedCount: 0, merchantName: 'Pi Pizza', message: 'Applied merchant "Pi Pizza" to 2 transactions' });
     });
   });
 

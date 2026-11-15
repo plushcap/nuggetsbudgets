@@ -17,10 +17,11 @@ const TransferMoneyPage: React.FC = () => {
   const { data: periodsRaw = EMPTY_LIST, isLoading: periodsLoading } = useBudgetPeriodsQuery();
   const loading = accountsLoading || periodsLoading;
 
-  // The 3 most recent budget periods not archived (year desc, month desc).
+  // The 3 most recent budget periods a transfer can be filed under: not archived, not closed
+  // (year desc, month desc).
   const budgetPeriods = useMemo(() => {
     return periodsRaw
-      .filter((period) => !period.archived_at)
+      .filter((period) => !period.archived_at && !period.closed_at)
       .sort((a, b) => (b.year !== a.year ? b.year - a.year : b.month_number - a.month_number))
       .slice(0, 3);
   }, [periodsRaw]);

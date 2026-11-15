@@ -434,12 +434,32 @@ export interface BudgetPeriod {
    * When a member archived the period, which hides it from the period pickers and keeps its transactions and budget; NULL while it is shown.
    */
   archived_at: Timestamp | null;
+  /**
+   * When the period was closed, which makes its budget and its transactions read-only; NULL while it is open.
+   */
+  closed_at: Timestamp | null;
+  /**
+   * Who closed the period; NULL while it is open (an audit column, never used for access).
+   */
+  closed_by: number | null;
+  /**
+   * Whether the period was closed as it was, without its close-out checks (an admin closing every earlier month); false while it is open.
+   */
+  closed_unchecked: Generated<boolean>;
   created_at: Generated<Timestamp>;
   end_date: string;
   id: Generated<number>;
   month: string;
   month_number: number;
   name: string;
+  /**
+   * When an admin last reopened the period; NULL when it never was.
+   */
+  reopened_at: Timestamp | null;
+  /**
+   * Who last reopened the period (an audit column, never used for access).
+   */
+  reopened_by: number | null;
   start_date: string;
   status: string | null;
   tenant_id: Generated<number>;
@@ -1338,6 +1358,10 @@ export interface Transactions {
   budget_period_cleared_start: string | null;
   budget_period_id: number | null;
   budget_period_item_id: number | null;
+  /**
+   * When a bank sync last brought this row into a closed budget period's month, or changed its amount while its period was closed; NULL when none did.
+   */
+  closed_period_changed_at: Timestamp | null;
   created_at: Generated<Timestamp>;
   description: string | null;
   external_link: string | null;

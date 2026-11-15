@@ -45,7 +45,7 @@ import RadixMerchantSelector from '../components/RadixMerchantSelector';
 import RadixDatePicker from '../components/RadixDatePicker';
 import CurrencyInput from '../components/CurrencyInput';
 import { nullableAmountInput, refuseAmountPastColumn } from '../components/forms/optionalAmount';
-import { periodChoices } from '../utils/budgetPeriods';
+import { assignablePeriods, periodOptionLabel } from '../utils/budgetPeriods';
 import { assignableBudgetItems } from '../utils/budgetItems';
 import { isCalendarDateInRange } from '../utils/dateUtils';
 import { focusFirstError } from '../utils/focusFirstError';
@@ -86,9 +86,9 @@ const FIELD_ORDER = [
 /** The type switch's last segment: the types it has no segment for, picked from a list under it. */
 const MORE_TYPES = 'more';
 
-/** The budget period a calendar date falls in (an archived one isn't offered), or none. */
+/** The budget period a calendar date falls in (an archived or a closed one isn't offered: a closed period takes no transaction), or none. */
 const periodOf = (budgetPeriods: readonly BudgetPeriod[], date: string): number | null =>
-  budgetPeriods.find((period) => !period.archived_at && isCalendarDateInRange(date, period.start_date, period.end_date))?.id ?? null;
+  budgetPeriods.find((period) => !period.archived_at && !period.closed_at && isCalendarDateInRange(date, period.start_date, period.end_date))?.id ?? null;
 
 /** The form as it opens: today's defaults, in the budget period of its date. */
 const startingValues = (budgetPeriods: readonly BudgetPeriod[]): CreateTransactionFormData => {
@@ -474,9 +474,9 @@ const AddTransactionForm: React.FC<AddTransactionFormProps> = ({ account, budget
                     <Select.Trigger id="add-tx-budget-period" {...fieldErrorProps('add-tx-budget-period', undefined, fieldHintId('add-tx-budget-period'))} />
                     <Select.Content>
                       <Select.Item value="none">None</Select.Item>
-                      {periodChoices(budgetPeriods, field.value).map(period => (
+                      {assignablePeriods(budgetPeriods, field.value).map(period => (
                         <Select.Item key={period.id} value={period.id.toString()}>
-                          {period.name}
+                          {periodOptionLabel(period)}
                         </Select.Item>
                       ))}
                     </Select.Content>

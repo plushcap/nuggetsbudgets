@@ -213,7 +213,8 @@ describe('Tag transactions page first', () => {
             const expected = await legacy(key, range, limit, offset);
             const label = `${key} ${JSON.stringify(range)} limit ${limit} offset ${offset}`;
             expect(res.body.total, label).toBe(expected.total);
-            expect(asJson(res.body.transactions), label).toEqual(asJson(expected.rows));
+            // The list adds what the old query never had: no closed budget period locks a row (this ledger has none).
+            expect(asJson(res.body.transactions), label).toEqual(asJson(expected.rows).map((row) => ({ ...row, closed_period_name: null })));
           }
         }
       }

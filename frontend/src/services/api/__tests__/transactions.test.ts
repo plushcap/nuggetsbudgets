@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { mockApi } from '../../../test/apiServer';
+import { apiError, mockApi } from '../../../test/apiServer';
 import { transaction } from '../../../test/fixtures';
-import { getTransaction } from '../transactions';
+import { applyTagsToTransactions, getTransaction } from '../transactions';
 
 const PARENT_UUID = '0190a000-0000-7000-8000-0000000000a1';
 const TAG = { id: 1, uuid: '0190a000-0000-7000-8000-0000000000f1', name: 'Trip', color: '#2563eb', icon: null };
@@ -38,5 +38,24 @@ describe('getTransaction', () => {
   it('refuses an answer whose split comes without its tags', async () => {
     mockApi({ [`GET /transactions/${PARENT_UUID}`]: splitParent({}) });
     await expect(getTransaction(PARENT_UUID)).rejects.toThrow(/split_children\.0\.tags/);
+  });
+});
+
+describe('applyTagsToTransactions', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const OTHER_UUID = '0190a000-0000-7000-8000-0000000000a2';
+  const OTHER_TAG_UUID = '0190a000-0000-7000-8000-0000000000f2';
+
+  it('sends every transaction and tag in one request, and answers how many were added', async () => {
+    const api = mockApi({ 'POST /transactions/bulk/tags': { added: 3 } });
+    await expect(applyTagsToTransactions([PARENT_UUID, OTHER_UUID], [TAG.uuid, OTHER_TAG_UUID])).resolves.toEqual({ added: 3 });
+    expect(api.unhandled).toEqual([]);
+    expect(api.requests.map((r) => `${r.method} ${r.path}`)).toEqual(['POST /transactions/bulk/tags']);
+    expect(api.requests[0]?.body).toEqual({ transactionUuids: [PARENT_UUID, OTHER_UUID], tagUuids: [TAG.uuid, OTHER_TAG_UUID] });
+  });
+
+  it("rejects with the server's code when a uuid isn't the ledger's", async () => {
+    mockApi({ 'POST /transactions/bulk/tags': apiError(400, "tagUuids names a tag that isn't in this tenant", 'INVALID_REFERENCE') });
+    await expect(applyTagsToTransactions([PARENT_UUID], [TAG.uuid])).rejects.toMatchObject({ status: 400, code: 'INVALID_REFERENCE' });
   });
 });

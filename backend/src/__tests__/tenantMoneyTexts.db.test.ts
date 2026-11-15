@@ -6,6 +6,7 @@ import { getDb, withTenant } from '../db/withTenant.js';
 import { createBudgetRoutes } from '../routes/budgets.js';
 import { createBudgetPeriodRoutes } from '../routes/budget-periods.js';
 import { writeTenantSettings } from '../services/tenantSettings.js';
+import { BudgetItemTypeChange } from '../services/budgetItems/BudgetItemTypeChange.js';
 import { createTestTenant, type TestTenant } from '../test/testTenant.js';
 
 /**
@@ -76,7 +77,15 @@ describe("a ledger's budget texts in its money format", () => {
   });
 
   it("records a monthly item's carry-over, when it becomes an envelope, in the ledger's format", async () => {
-    await request(app).put(`/api/budgets/items/${items.groceries.uuid}`).send({ type: 'Envelope', rollover: true }).expect(200);
+    // Planned in two months, Groceries has history, so the route refuses the change (409
+    // BUDGET_ITEM_DEFINITION_LOCKED); the carry-over is BudgetItemTypeChange's, run here as the editor runs it.
+    await request(app).put(`/api/budgets/items/${items.groceries.uuid}`).send({ type: 'Envelope', rollover: true }).expect(409);
+    await withTenant(tenant.tenantId, async () => {
+      const before = { id: items.groceries.id, name: 'Groceries', rollover: false, isbill: false, expense_type: 'Expense' };
+      const change = await BudgetItemTypeChange.before(before, { rollover: true });
+      await getDb().updateTable('budget_items').set({ rollover: true, type: 'Envelope' }).where('id', '=', items.groceries.id).execute();
+      await change.after(tenant.userId);
+    });
     const { rows } = await tenant.pool.query<{ description: string }>(
       `SELECT description FROM budget_period_transactions WHERE budget_item_id = $1 AND type = 'starting_balance'`,
       [items.groceries.id]

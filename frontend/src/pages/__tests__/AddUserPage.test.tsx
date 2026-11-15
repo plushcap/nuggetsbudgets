@@ -65,6 +65,35 @@ describe('AddUserPage (react-hook-form)', () => {
     expect(navigate).toHaveBeenCalledWith('/settings/users');
   });
 
+  // A name longer than its column (100 characters) was sent, and the server answered an error.
+  it('refuses a name longer than the server keeps, beside its field, and sends nothing', async () => {
+    renderPage();
+    const firstName = screen.getByLabelText(/First name/);
+    const lastName = screen.getByLabelText(/Last name/);
+    await userEvent.click(firstName);
+    await userEvent.paste('n'.repeat(101));
+    await userEvent.click(lastName);
+    await userEvent.paste('n'.repeat(101));
+    await userEvent.type(screen.getByLabelText(/Email/), 'john@example.com');
+    await userEvent.type(screen.getByLabelText(/Temporary password/), 'tall green marmot 42');
+    await userEvent.click(screen.getByRole('button', { name: 'Add user' }));
+    expect(await screen.findByText('Keep the first name to 100 characters')).toBeInTheDocument();
+    expect(screen.getByText('Keep the last name to 100 characters')).toBeInTheDocument();
+    expect(firstName).toHaveAccessibleDescription('Keep the first name to 100 characters');
+    expect(mutateAsync).not.toHaveBeenCalled();
+
+    // Exactly 100 characters is sent.
+    await userEvent.clear(firstName);
+    await userEvent.click(firstName);
+    await userEvent.paste('f'.repeat(100));
+    await userEvent.clear(lastName);
+    await userEvent.click(lastName);
+    await userEvent.paste('l'.repeat(100));
+    await userEvent.click(screen.getByRole('button', { name: 'Add user' }));
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    expect(mutateAsync.mock.calls[0][0]).toMatchObject({ first_name: 'f'.repeat(100), last_name: 'l'.repeat(100) });
+  });
+
   it('says an invitation is usually better, and that the password is replaced at first sign-in', () => {
     renderPage();
     expect(screen.getByRole('heading', { level: 1, name: 'Add user' })).toBeInTheDocument();

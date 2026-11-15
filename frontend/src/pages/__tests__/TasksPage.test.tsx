@@ -79,6 +79,20 @@ describe('TasksPage', () => {
     expect(api.unhandled).toEqual([]);
   });
 
+  // Home's warning links here: everyone's tasks of a closed month.
+  it('lists only the tasks of a closed month when the address asks, says so, and goes back to all of them', async () => {
+    renderAt('/tasks?assignee=all&closedPeriod=true');
+    expect((await screen.findAllByText('Corner Store')).length).toBeGreaterThan(0);
+    expect(lastListQuery()).toEqual({ page: '1', limit: '50', review_status: 'needs review', closed_period: 'true' });
+    expect(screen.getByText('Tasks in a closed month')).toBeInTheDocument();
+    expect(screen.getByText(/A closed period takes no transaction/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Show all tasks' }));
+    await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', review_status: 'needs review' }));
+    expect(screen.queryByText('Tasks in a closed month')).toBeNull();
+    expect(urlParams()).toEqual({ assignee: 'all' });
+  });
+
   it('counts every open task in its eyebrow, whoever has it', async () => {
     renderAt('/tasks');
     expect(await screen.findByText('Overview · 9 open')).toBeInTheDocument();

@@ -10,6 +10,8 @@ import { DomainError, type RefusalStatus } from './domainErrors.js';
 import { isLockConflict, lockRowsForDelete, lockTransactions } from './transactions/locks.js';
 import { budgetPeriodHasTransactions, budgetPeriodNotFound, transferItemsNotInPeriod } from './budgetPeriods/BudgetPeriodError.js';
 import { budgetPeriodItemIdOf, budgetPeriodOf } from './budgetPeriods/periodLookups.js';
+import { assertPeriodItemsOpen, assertPeriodsOpen, budgetPeriodClosed, closedAmong } from './budgetPeriods/closedPeriods.js';
+import { lockPeriodOrder, refusePeriodBeforeClosed } from './budgetPeriods/periodOrder.js';
 import { notTakenOut } from './budgetPeriods/takenOut.js';
 import { budgetEventType, budgetItemStatus } from '@nuggets/shared';
 
@@ -48,6 +50,18 @@ async function refuseArchivedItems(trx: ReturnType<typeof getDb>, budgetItemIds:
     if (archived) {
         throw new BudgetChangeError(400, 'BUDGET_ITEM_ARCHIVED', `${archived.name} is archived. Restore it first to ${toDo}.`);
     }
+}
+
+/**
+ * On a transaction row: it isn't a split of a transaction filed under a closed period, which
+ * keeps its splits as they are (a new period took such a split in, by its day).
+ */
+function notSplitOfClosedPeriod(table?: string) {
+    const parent = table === undefined ? sql.ref('parent_transaction_id') : sql.ref(`${table}.parent_transaction_id`);
+    return sql<SqlBool>`NOT EXISTS (
+        SELECT 1 FROM transactions split_parent
+          JOIN budget_period closed ON closed.id = split_parent.budget_period_id
+         WHERE split_parent.id = ${parent} AND closed.closed_at IS NOT NULL)`;
 }
 
 /** pg_advisory_xact_lock's class for a ledger's budget items' period rows ('BPRW'). */
@@ -106,6 +120,129 @@ interface StartingBalanceItem {
     rollover_starting_balance_date: string | null;
 }
 
+/** A budget period, as a starting balance's filing names it. */
+export interface FilingPeriod {
+    uuid: string;
+    name: string;
+}
+
+/**
+ * Where a change of an envelope's starting balance is recorded ({@link startingBalanceFiling}).
+ */
+export interface StartingBalanceFiling {
+    /** The period its starting balance is in (or, with none yet, the period of its date); null in a ledger without periods. */
+    origin: (FilingPeriod & { periodItemId: number }) | null;
+    /**
+     * The closed period that keeps a change out of `origin`: `origin` itself when it is closed,
+     * else the first closed period after it (an envelope's balance runs on from month to month,
+     * so a change in `origin` would change that one's figures too). Null when none is closed.
+     */
+    closed: FilingPeriod | null;
+    /**
+     * The period a change is recorded in: `origin` while `closed` is null, else the open
+     * period the correction goes to; null when there is none to take it.
+     */
+    filedIn: (FilingPeriod & { periodItemId: number }) | null;
+}
+
+/** A change of a starting balance, as recorded. */
+export interface StartingBalanceChange {
+    /** The event's uuid. */
+    eventUuid: string;
+    /**
+     * Set when the change wasn't recorded where the starting balance is, because that period
+     * (or one after it) is closed: the difference, signed, and the two periods.
+     */
+    correction: { amountCents: number; closed: FilingPeriod; filedIn: FilingPeriod } | null;
+}
+
+/**
+ * Where a change of `item`'s starting balance is recorded.
+ *
+ * Its starting balance is in one period, the origin: the period its starting-balance events
+ * are in (the earliest, should a correction have been filed later), else the period of its
+ * starting date (starting_balance_period_item). An envelope's balance is a running total, so
+ * a change recorded in the origin changes the envelope's figures in the origin and in every
+ * period after it. While none of those is closed, that is where it goes.
+ *
+ * Once the origin or a period after it is closed, the change is a correction filed in an
+ * open period instead, so that no closed month's figures move: the period must start after
+ * every closed period. Of those (holding a row for the item; an archived period is only hidden
+ * from the pickers, and counts) it is the one the household's today falls in; else the latest
+ * that has started; else the earliest ahead.
+ * The envelope's balance from that period on is what a change in the origin would have made
+ * it; the months before it, closed or not, stay as they were.
+ *
+ * Periods are closed in order (periodOrder.ts), so a closed period after an open origin
+ * doesn't arise any more; the rule above still covers it, should a ledger hold one.
+ *
+ * `lock` takes the rows of the origin and of every period after it FOR SHARE to the end of
+ * the transaction (closedAmong), so none of them is closed, and the period filed in is not
+ * closed, before the change commits. Without it the answer is a reading, for a page.
+ */
+export async function startingBalanceFiling(item: StartingBalanceItem, options: { lock: boolean }): Promise<StartingBalanceFiling> {
+    const trx = getDb();
+    const own = await trx
+        .selectFrom('budget_period_transactions')
+        .select('budget_period_item_id')
+        .distinct()
+        .where('budget_item_id', '=', item.id)
+        .where(ownStartingBalance)
+        .execute();
+    const ownItems = own.map((row) => row.budget_period_item_id);
+    const { rows: origins } = ownItems.length > 0
+        ? await sql<{ period_item_id: number; id: number; uuid: string; name: string; start_date: string }>`
+            SELECT bpi.id AS period_item_id, bp.id, bp.uuid, bp.name, bp.start_date
+              FROM budget_period_items bpi
+              JOIN budget_period bp ON bp.id = bpi.budget_period_id
+             WHERE bpi.id = ANY(${ownItems}::int[])
+             ORDER BY bp.start_date, bp.id
+             LIMIT 1`.execute(trx)
+        : await sql<{ period_item_id: number; id: number; uuid: string; name: string; start_date: string }>`
+            SELECT bpi.id AS period_item_id, bp.id, bp.uuid, bp.name, bp.start_date
+              FROM budget_period_items bpi
+              JOIN budget_period bp ON bp.id = bpi.budget_period_id
+             WHERE bpi.id = starting_balance_period_item(${item.id}::int, ${item.rollover_starting_balance_date}::date)`.execute(trx);
+    const found = origins[0];
+    if (!found) return { origin: null, closed: null, filedIn: null };
+    const origin = { periodItemId: found.period_item_id, uuid: found.uuid, name: found.name };
+
+    // The origin and every period after it, oldest first, each with the item's row there.
+    const { rows: periods } = await sql<{
+        id: number; uuid: string; name: string; closed: boolean; started: boolean; current: boolean; period_item_id: number | null;
+    }>`
+        SELECT bp.id, bp.uuid, bp.name,
+               bp.closed_at IS NOT NULL AS closed,
+               bp.start_date <= app_today() AS started,
+               app_today() BETWEEN bp.start_date AND bp.end_date AS current,
+               (SELECT bpi.id FROM budget_period_items bpi
+                 WHERE bpi.budget_period_id = bp.id AND bpi.budget_item_id = ${item.id} ORDER BY bpi.id LIMIT 1) AS period_item_id
+          FROM budget_period bp
+         WHERE bp.start_date >= ${found.start_date}::date
+         ORDER BY bp.start_date, bp.id`.execute(trx);
+    // Under the lock, closed is read again from the locked rows: a close that committed since
+    // the read above is seen, and one that comes later waits for this transaction.
+    const lockedClosed = options.lock ? await closedAmong(periods.map((period) => period.id)) : null;
+    const isClosed = (period: { id: number; closed: boolean }) => (lockedClosed ? lockedClosed.has(period.id) : period.closed);
+
+    const closedPeriods = periods.filter(isClosed);
+    const firstClosedPeriod = closedPeriods[0];
+    if (!firstClosedPeriod) return { origin, closed: null, filedIn: origin };
+    const lastClosed = periods.lastIndexOf(oneRow(closedPeriods.slice(-1), 'the last closed period'));
+    // The origin comes first (the earliest start), so it names the refusal when it is closed.
+    const originRow = periods.find((period) => period.id === found.id);
+    const firstClosed = originRow && isClosed(originRow) ? originRow : firstClosedPeriod;
+    const closed = { uuid: firstClosed.uuid, name: firstClosed.name };
+
+    const open = periods.slice(lastClosed + 1).filter((period) => period.period_item_id !== null);
+    const target = open.find((period) => period.current) ?? open.filter((period) => period.started).pop() ?? open[0];
+    return {
+        origin,
+        closed,
+        filedIn: target && target.period_item_id !== null ? { periodItemId: target.period_item_id, uuid: target.uuid, name: target.name } : null,
+    };
+}
+
 export interface BudgetPeriodItemSummary {
     budgetItemId: number;
     budgetItemName: string;
@@ -149,6 +286,9 @@ export class BudgetService {
             // directly instead of opening a nested transaction.
             return await (async () => {
                 const trx = getDb();
+                // Not in a closed period (409 BUDGET_PERIOD_CLOSED): its row is locked open
+                // before the period item's, as closedPeriods.ts orders them.
+                await assertPeriodItemsOpen([budgetPeriodItemId]);
                 // The change is recorded as the difference from the budget read below,
                 // so lock the period item first: two edits at once would both
                 // read the same budget, and the one recorded last would leave the
@@ -263,6 +403,9 @@ export class BudgetService {
             // directly instead of opening a nested transaction.
             return await (async () => {
                 const trx = getDb();
+                // Not in a closed period (409 BUDGET_PERIOD_CLOSED), checked before the
+                // items are locked (closedPeriods.ts).
+                await assertPeriodItemsOpen([fromId, toId]);
                 // Lock both items before the funds check, in id order so two
                 // transfers between the same two can't deadlock: otherwise two
                 // transfers at once both pass the check, and the item is overdrawn.
@@ -319,47 +462,64 @@ export class BudgetService {
      * with: one event of the difference, added to the log. Creating an
      * envelope records its whole starting balance this way (from 0). The event
      * goes where the item's starting balance already is, else in the period its
-     * date falls in (starting_balance_period_item). With no budget period to
-     * record it in, it's refused (409) rather than left out of the balance. The
-     * event's uuid; null when nothing changed.
+     * date falls in ({@link startingBalanceFiling}). When that period, or one after it,
+     * is closed, the event is a correction filed in the current open period instead: the
+     * closed months keep their figures, and the envelope's balance from that period on is
+     * what the change makes it. With no budget period to record it in, or no open one to
+     * take the correction, it's refused (409) rather than left out of the balance. Null when
+     * nothing changed.
      */
     async changeStartingBalance(
         item: StartingBalanceItem,
         previousCents: number,
         nextCents: number,
         userId?: number
-    ): Promise<string | null> {
+    ): Promise<StartingBalanceChange | null> {
         if (previousCents === nextCents) return null;
         const trx = getDb();
         // The caller holds the item's row lock, which a merge's archiving waits on or ends.
         await refuseArchivedItems(trx, [item.id], 'change its starting balance');
-        const existing = await trx
-            .selectFrom('budget_period_transactions')
-            .select('budget_period_item_id')
-            .where('budget_item_id', '=', item.id)
-            .where(ownStartingBalance)
-            .where('budget_period_item_id', 'is not', null)
-            .orderBy('id', 'desc')
-            .limit(1)
-            .executeTakeFirst();
-        const periodItemId = existing?.budget_period_item_id
-            ?? (await sql<{ id: number | null }>`SELECT starting_balance_period_item(${item.id}::int, ${item.rollover_starting_balance_date}::date) AS id`.execute(trx)).rows[0]?.id
-            ?? null;
-        if (periodItemId === null) {
+        // The periods' rows are locked here (FOR SHARE), before the event is written: none of
+        // the months the event counts in can be closed until this commits.
+        const filing = await startingBalanceFiling(item, { lock: true });
+        if (filing.origin === null) {
             throw new BudgetChangeError(409, 'NO_BUDGET_PERIOD', "Create a budget period first: an envelope's starting balance is recorded in one.");
         }
+        if (filing.filedIn === null) {
+            const closedName = filing.closed?.name ?? filing.origin.name;
+            throw new BudgetChangeError(
+                409,
+                'NO_OPEN_BUDGET_PERIOD',
+                `${closedName} is closed, and there is no open budget period after it to record the change in. ` +
+                    `Create the budget period for this month, or ask an admin to reopen ${closedName} from Close-out.`,
+            );
+        }
 
-        const description = previousCents === 0
+        const change = previousCents === 0
             ? `Starting balance for ${item.name}: ${centsToAmount(nextCents)}`
             : `Starting balance for ${item.name} changed from ${centsToAmount(previousCents)} to ${centsToAmount(nextCents)}`;
-        const { rows } = await sql<{ event_uuid: string }>`SELECT record_budget_change_event(${periodItemId}::int, ${item.id}::int, ${centsToAmount(nextCents)}::numeric, ${centsToAmount(previousCents)}::numeric, ${description}, ${userId ?? null}::int, NULL::uuid, 'starting_balance') AS event_uuid`.execute(trx);
-        logger.info({ budgetItemId: item.id, periodItemId }, 'Recorded a starting balance change');
-        return oneRow(rows, 'record_budget_change_event').event_uuid;
+        const description = filing.closed ? `${change} (${filing.closed.name} is closed, so the correction is recorded here)` : change;
+        const { rows } = await sql<{ event_uuid: string }>`SELECT record_budget_change_event(${filing.filedIn.periodItemId}::int, ${item.id}::int, ${centsToAmount(nextCents)}::numeric, ${centsToAmount(previousCents)}::numeric, ${description}, ${userId ?? null}::int, NULL::uuid, 'starting_balance') AS event_uuid`.execute(trx);
+        logger.info({ budgetItemId: item.id, periodItemId: filing.filedIn.periodItemId, correction: filing.closed !== null }, 'Recorded a starting balance change');
+        return {
+            eventUuid: oneRow(rows, 'record_budget_change_event').event_uuid,
+            correction: filing.closed
+                ? {
+                    amountCents: nextCents - previousCents,
+                    closed: filing.closed,
+                    filedIn: { uuid: filing.filedIn.uuid, name: filing.filedIn.name },
+                }
+                : null,
+        };
     }
 
     /**
      * Move an item's starting balance to the period of its new starting date.
      * Only a new date moves it; a cleared one leaves it where it is.
+     *
+     * A move changes the envelope's figures in every period from the earlier of the two (where
+     * it was, where it goes) to the later, so it's refused while one of those is closed (409
+     * BUDGET_PERIOD_CLOSED): unlike a changed amount there is no difference to file elsewhere.
      */
     async moveStartingBalance(item: StartingBalanceItem, newDate: string, userId?: number): Promise<void> {
         const trx = getDb();
@@ -369,6 +529,26 @@ export class BudgetService {
             logger.warn({ budgetItemId: item.id, newDate }, 'No budget period for the starting balance date, skipping period reassignment');
             return;
         }
+
+        // An item with no starting balance has nothing to move.
+        const recorded = await trx
+            .selectFrom('budget_period_transactions')
+            .select('budget_period_item_id')
+            .distinct()
+            .where('budget_item_id', '=', item.id)
+            .where(ownStartingBalance)
+            .execute();
+        if (recorded.length === 0) return;
+        // Every period from the earliest of them to the latest, the ones between included.
+        const { rows: span } = await sql<{ id: number }>`
+            WITH ends AS (
+                SELECT MIN(bp.start_date) AS first_day, MAX(bp.start_date) AS last_day
+                  FROM budget_period_items bpi
+                  JOIN budget_period bp ON bp.id = bpi.budget_period_id
+                 WHERE bpi.id = ANY(${[periodItemId, ...recorded.map((row) => row.budget_period_item_id)]}::int[])
+            )
+            SELECT bp.id FROM budget_period bp, ends WHERE bp.start_date BETWEEN ends.first_day AND ends.last_day`.execute(trx);
+        await assertPeriodsOpen(span.map((row) => row.id));
 
         // Update both the created_at timestamp and budget_period_item_id for starting_balance events
         const moved = await trx
@@ -398,7 +578,8 @@ export class BudgetService {
      * one period per month (budget_period_tenant_month_key): when it already has
      * this one, made before or by a concurrent request that committed first, nothing is
      * created and the existing period comes back with `created: false`. The caller
-     * decides whether that is an error (the create routes answer 409). Not for a caller that
+     * decides whether that is an error (the create routes answer 409). A month before a
+     * closed period is refused, 409 PERIOD_BEFORE_CLOSED (periodOrder.ts). Not for a caller that
      * holds transactions' row locks (lockBudgetItemRows).
      */
     async createBudgetPeriod(
@@ -419,6 +600,12 @@ export class BudgetService {
                 if (existing !== undefined) {
                     return { periodId: existing, budgetItemsCreated: 0, created: false };
                 }
+
+                // Not before a closed period: a new period is open, and nothing open comes before
+                // a closed one (periodOrder.ts). Under the order lock, so no later period is
+                // closed between this check and the insert.
+                await lockPeriodOrder('no budget period was created');
+                await refusePeriodBeforeClosed(year, month);
 
                 // Not while an archive or a merge runs: see lockBudgetItemRows.
                 await lockBudgetItemRows('add', 'no budget period was created');
@@ -447,6 +634,8 @@ export class BudgetService {
                 };
             })();
         } catch (error) {
+            // A refusal (a month before a closed period, a busy lock) is an answer, not a failure.
+            if (error instanceof DomainError) throw error;
             logger.error({ err: error, year, month, autoRollover }, 'Error creating budget period');
             throw error;
         }
@@ -495,6 +684,7 @@ export class BudgetService {
             AND transaction_date BETWEEN ${start}
                                      AND (SELECT end_date FROM budget_period WHERE id = ${periodId})
             AND ${notTakenOut(start)}
+            AND ${notSplitOfClosedPeriod()}
         `);
         const { rows } = await sql<{ id: number }>`
             UPDATE transactions t
@@ -505,6 +695,7 @@ export class BudgetService {
               AND t.type IS DISTINCT FROM 'starting balance'
               AND t.transaction_date BETWEEN bp.start_date AND bp.end_date
               AND ${notTakenOut(sql`bp.start_date`, 't')}
+              AND ${notSplitOfClosedPeriod('t')}
             RETURNING t.id
         `.execute(getDb());
         return rows.length;
@@ -515,7 +706,8 @@ export class BudgetService {
      * items and the period itself. Only a period no transaction is in: one that has any is
      * refused, 409 BUDGET_PERIOD_HAS_TRANSACTIONS, and nothing is deleted (a member archives it
      * instead, {@link archivePeriod}), so a delete never leaves transactions without the period
-     * they were in. A period that isn't the ledger's is a 404.
+     * they were in. A closed period is refused too (409 BUDGET_PERIOD_CLOSED): reopen it first.
+     * A period that isn't the ledger's is a 404.
      *
      * The lock order: the period's own row FOR UPDATE first. A write that puts a transaction in
      * the period takes the row FOR KEY SHARE (the foreign key's check), so one under way finishes
@@ -539,6 +731,9 @@ export class BudgetService {
 
         await lockRowsForDelete('this budget period', () =>
             trx.selectFrom('budget_period').select('id').where('id', '=', periodId).forUpdate().execute());
+        // A closed period is kept, with or without transactions: reopen it first.
+        const state = await trx.selectFrom('budget_period').select(['uuid', 'name', 'closed_at']).where('id', '=', periodId).executeTakeFirst();
+        if (state?.closed_at) throw budgetPeriodClosed(state);
         const { count } = await trx
             .selectFrom('transactions')
             .select((eb) => eb.fn.countAll<string>().as('count'))

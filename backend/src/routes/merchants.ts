@@ -91,15 +91,18 @@ export function createMerchantsRoutes(): Router {
     res.json(await merchants.list(parsedQuery(req, merchantListQuery).fields === 'lite'));
   }));
 
-  // A page of merchants, optionally searched by name, website and notes. A page or limit
-  // below 1 made a negative OFFSET or LIMIT, a 500: queryPage bounds them.
+  // A page of merchants, optionally searched by name, website and notes, kept to a cleanup
+  // view (`show`) and ordered (`sort`): by name and every merchant without them. A page or
+  // limit below 1 made a negative OFFSET or LIMIT, a 500: queryPage bounds them.
   router.get('/paginated', validateQuery(merchantPageQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const { page, limit, search, fields } = parsedQuery(req, merchantPageQuery);
+    const { page, limit, search, fields, sort, show } = parsedQuery(req, merchantPageQuery);
     const { merchants: rows, total } = await merchants.listPage({
       search: search ?? '',
       limit,
       offset: (page - 1) * limit,
       lite: fields === 'lite',
+      sort,
+      show,
     });
     res.json({ merchants: rows, pagination: { total, totalPages: Math.ceil(total / limit), page, limit } });
   }));
@@ -206,8 +209,11 @@ export function createMerchantsRoutes(): Router {
   // Gives the merchant the transactions named (by id).
   router.post('/:uuid/apply-rules', validateBody(merchantApplyRulesSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     const { transactionIds } = req.body as MerchantApplyRulesInput;
-    const { updatedCount, merchantName } = await rules.apply(String(req.params.uuid), transactionIds);
-    res.json({ updatedCount, merchantName, message: `Applied merchant "${merchantName}" to ${updatedCount} transactions` });
+    const { updatedCount, skippedClosedCount, merchantName } = await rules.apply(String(req.params.uuid), transactionIds);
+    const skipped = skippedClosedCount > 0
+      ? `; ${skippedClosedCount} in a closed budget period ${skippedClosedCount === 1 ? 'was' : 'were'} left as ${skippedClosedCount === 1 ? 'it is' : 'they are'}`
+      : '';
+    res.json({ updatedCount, skippedClosedCount, merchantName, message: `Applied merchant "${merchantName}" to ${updatedCount} transactions${skipped}` });
   }));
 
   router.put('/rules/:uuid', ...ruleBody, tenantHandler(async (req: AuthenticatedRequest, res: Response) => {

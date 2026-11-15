@@ -97,8 +97,13 @@ const renderAt = (route: string) =>
 
 /** The period the page shows: its header's eyebrow names it ("Planning · March 2026"). */
 const shownPeriod = () => screen.getByText(/^Planning · /);
-/** The header's button that opens the create dialog: it names the month the dialog opens on ("Create December period"). */
-const CREATE_PERIOD = /^Create (\w+ )?period$/;
+/**
+ * The header's button that opens the create dialog. It is there only on a period whose next
+ * month has none, and names that month: the tests that create one start on March, the newest.
+ */
+const CREATE_PERIOD = /^Create \w+ period$/;
+const NEWEST = '/budgets?period=2026-03';
+const showsNewest = () => waitFor(() => expect(shownPeriod()).toHaveTextContent('March 2026'));
 /** The header stepper's label, which opens the list of periods. */
 const periodPicker = () => screen.getByRole('button', { name: /^Budget period: / });
 
@@ -155,8 +160,8 @@ describe('BudgetPage period selection', () => {
   // restored, rather than refusing with nothing shown.
   it("shows a month's archived period rather than create it", async () => {
     query.periods = periods.map((p) => (p.month_number === 2 ? { ...p, archived_at: '2026-11-01T12:00:00.000Z' } : p));
-    renderAt('/budgets?period=2026-01');
-    await waitFor(() => expect(shownPeriod()).toHaveTextContent('January 2026'));
+    renderAt(NEWEST);
+    await showsNewest();
 
     await userEvent.click(screen.getByRole('button', { name: CREATE_PERIOD }));
     const dialog = await screen.findByRole('dialog');
@@ -185,39 +190,76 @@ describe('BudgetPage period selection', () => {
     expect(sessionStorage.getItem('selected-budget-period')).toBe('2026-02');
   });
 
-  // The month usually wanted is the next one without a period: the button names it and the
-  // dialog opens on it, so creating it is two clicks. Any other month is still a choice.
-  it('offers the next month without a period, and creates it as offered', async () => {
-    const now = new Date();
-    const [year, month] = [now.getFullYear(), now.getMonth() + 1];
-    const next = month === 12 ? { year: year + 1, month: 1 } : { year, month: month + 1 };
-    const name = (m: number) => new Date(2000, m - 1).toLocaleDateString('en-US', { month: 'long' });
-    // This month has its period, so the one after it is offered.
-    query.periods = [...periods.filter((p) => !(p.year === year && p.month_number === month)), { ...periods[0], id: 50, uuid: 'uuid-now', year, month_number: month }];
+  // The header offers one month: the one after the period shown, where the stepper can't go.
+  // The button names it and the dialog opens on it, so creating it is two clicks.
+  it('offers the month after the period shown, and creates it as offered', async () => {
     createPeriod.mockResolvedValue({ id: 51, budgetItemsCreated: 0 });
-    renderAt('/budgets?period=2026-01');
-    await waitFor(() => expect(shownPeriod()).toHaveTextContent('January 2026'));
+    renderAt(NEWEST);
+    await showsNewest();
 
-    await userEvent.click(screen.getByRole('button', { name: `Create ${name(next.month)} period` }));
+    await userEvent.click(screen.getByRole('button', { name: 'Create April period' }));
     const dialog = await screen.findByRole('dialog');
     const [monthPicker, yearPicker] = within(dialog).getAllByRole('combobox');
-    expect(monthPicker).toHaveTextContent(name(next.month));
-    expect(yearPicker).toHaveTextContent(String(next.year));
+    expect(monthPicker).toHaveTextContent('April');
+    expect(yearPicker).toHaveTextContent('2026');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create period' }));
-    expect(createPeriod).toHaveBeenCalledWith([next.year, next.month]);
+    expect(createPeriod).toHaveBeenCalledWith([2026, 4]);
+  });
+
+  it('offers no period to create while the month after the one shown has one', async () => {
+    renderAt('/budgets?period=2026-01');
+    await waitFor(() => expect(shownPeriod()).toHaveTextContent('January 2026'));
+    expect(screen.queryByRole('button', { name: /^Create .*period$/ })).toBeNull();
+
+    // Stepping to the newest period brings the offer, for the month after it.
+    await userEvent.click(periodPicker());
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'March 2026' }));
+    await showsNewest();
+    expect(screen.getByRole('button', { name: 'Create April period' })).toBeInTheDocument();
+  });
+
+  // A gap is offered from the period before it, even though later periods exist.
+  it('offers a missing month between two periods, from the one before it', async () => {
+    query.periods = periods.filter((p) => p.month_number !== 2);
+    renderAt('/budgets?period=2026-01');
+    await waitFor(() => expect(shownPeriod()).toHaveTextContent('January 2026'));
+    expect(screen.getByRole('button', { name: 'Create February period' })).toBeInTheDocument();
+  });
+
+  // An archived period still holds its month, so there is nothing to create after the one before it.
+  it("offers no period to create while the next month's period is archived", async () => {
+    query.periods = periods.map((p) => (p.month_number === 3 ? { ...p, archived_at: '2026-11-01T12:00:00.000Z' } : p));
+    renderAt('/budgets?period=2026-02');
+    await waitFor(() => expect(shownPeriod()).toHaveTextContent('February 2026'));
+    expect(screen.queryByRole('button', { name: /^Create .*period$/ })).toBeNull();
+  });
+
+  it('offers January of the next year after a December, whichever year that is', async () => {
+    query.periods = [{ ...periods[0], id: 60, uuid: 'uuid-2019-12', name: '2019-12', month: 'December', year: 2019, month_number: 12, start_date: '2019-12-01', end_date: '2019-12-31' }];
+    createPeriod.mockResolvedValue({ id: 61, budgetItemsCreated: 0 });
+    renderAt('/budgets?period=2019-12');
+    await waitFor(() => expect(shownPeriod()).toHaveTextContent('December 2019'));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Create January period' }));
+    const dialog = await screen.findByRole('dialog');
+    const [monthPicker, yearPicker] = within(dialog).getAllByRole('combobox');
+    expect(monthPicker).toHaveTextContent('January');
+    expect(yearPicker).toHaveTextContent('2020');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create period' }));
+    expect(createPeriod).toHaveBeenCalledWith([2020, 1]);
   });
 
   // POST /budgets/periods answers with the period row itself; the page looked for a
   // `data.periodId` it doesn't have, so the new period was never selected.
   it('shows a period it has just created', async () => {
-    const year = new Date().getFullYear();
+    const year = 2026; // the dialog opens on the month after March 2026, and keeps its year
     query.created = {
       id: 99, uuid: 'uuid-new', name: `${year}-6`, month: 'June', year, month_number: 6,
       start_date: `${year}-06-01`, end_date: `${year}-06-30`, status: 'upcoming',
     };
     createPeriod.mockResolvedValue({ ...(query.created as object), budgetItemsCreated: 0 });
-    renderAt('/budgets?period=2026-01');
-    await waitFor(() => expect(shownPeriod()).toHaveTextContent('January 2026'));
+    renderAt(NEWEST);
+    await showsNewest();
 
     await userEvent.click(screen.getByRole('button', { name: CREATE_PERIOD }));
     const dialog = await screen.findByRole('dialog');
@@ -233,14 +275,14 @@ describe('BudgetPage period selection', () => {
   // Another member created the month after this page loaded its list: the POST answers 409,
   // and the page used to keep the dialog open with a generic error until it was reloaded.
   it('shows the existing period when someone else created the month first', async () => {
-    const year = new Date().getFullYear();
+    const year = 2026; // the dialog opens on the month after March 2026, and keeps its year
     query.created = {
       id: 98, uuid: 'uuid-theirs', name: `${year}-7`, month: 'July', year, month_number: 7,
       start_date: `${year}-07-01`, end_date: `${year}-07-31`, status: 'upcoming',
     };
     createPeriod.mockRejectedValue(conflict({ error: 'Budget period for 7/2026 already exists', code: 'BUDGET_PERIOD_EXISTS' }));
-    renderAt('/budgets?period=2026-01');
-    await waitFor(() => expect(shownPeriod()).toHaveTextContent('January 2026'));
+    renderAt(NEWEST);
+    await showsNewest();
 
     await userEvent.click(screen.getByRole('button', { name: CREATE_PERIOD }));
     const dialog = await screen.findByRole('dialog');
@@ -258,8 +300,8 @@ describe('BudgetPage period selection', () => {
   it("says why when the month's transactions are busy, and keeps the dialog open", async () => {
     const reason = 'A transaction is being changed by another request, so nothing was saved. Try again.';
     createPeriod.mockRejectedValue(conflict({ error: reason, code: 'TRANSACTION_BUSY' }));
-    renderAt('/budgets?period=2026-01');
-    await waitFor(() => expect(shownPeriod()).toHaveTextContent('January 2026'));
+    renderAt(NEWEST);
+    await showsNewest();
 
     await userEvent.click(screen.getByRole('button', { name: CREATE_PERIOD }));
     const dialog = await screen.findByRole('dialog');

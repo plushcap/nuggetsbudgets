@@ -9,7 +9,8 @@ import { deleteImageByUrl, imageUrl, storeImage } from './ImageService.js';
 import { appToday } from '../utils/appDate.js';
 import { addMonths, daysBetween, firstOfMonth, lastOfMonth, yearMonthOf } from '../utils/calendarDate.js';
 import { centsToAmount, centsToNumber, invalidAmountAnswer, numericToCents, readCents } from '../utils/money.js';
-import { CALENDAR_DAY_YEARS, type GOAL_HISTORY_PERIODS, type GoalCreateInput, type GoalUpdateInput, budgetItemStatus, budgetExpenseType } from '@nuggets/shared';
+import { type GOAL_HISTORY_PERIODS, type GoalCreateInput, type GoalUpdateInput, budgetItemStatus, budgetExpenseType } from '@nuggets/shared';
+import { projectedDay } from '../utils/goalProjection.js';
 import { oneRow } from '../utils/present.js';
 
 /** The average length of a month in days (365.25 / 12). */
@@ -101,18 +102,6 @@ export interface GoalProgressPoint {
     total_from_accounts: string;
     total_from_budget_items: string;
     total_progress: string;
-}
-
-/**
- * `today` moved by `months`, or null past the last year a calendar date may be in
- * (CALENDAR_DAY_YEARS): a goal saving a cent a month toward a million would be met in the
- * year 8 million, which a Date can't hold (a RangeError: the goals list answered 500), and a
- * year past 9999 isn't a 'YYYY-MM-DD' date at all.
- */
-function projectedDay(today: string, months: number): string | null {
-    const { year, month } = yearMonthOf(today);
-    if (!Number.isFinite(months) || year + Math.floor((month - 1 + months) / 12) > CALENDAR_DAY_YEARS.max) return null;
-    return addMonths(today, months);
 }
 
 /** Months since year 0 of a calendar date's month: whole-month arithmetic without a Date. */
@@ -574,7 +563,7 @@ export class GoalService {
             throw new Error(`Goal not found with id: ${goalId}`);
         }
 
-        const estimatedMonthlyContribution = parseFloat(goal.estimated_monthly_contribution || '0');
+        const monthlyCents = numericToCents(goal.estimated_monthly_contribution ?? 0);
 
         // Current progress: reuse the caller's when it already computed it.
         const progress = knownProgress ?? await this.calculateCurrentProgress(goalId);
@@ -594,7 +583,8 @@ export class GoalService {
         }
         const targetAmount = centsToNumber(numericToCents(goal.target_amount));
         // In cents: as floats, 160.25 - 159.95 came out as 0.30000000000001137.
-        const remainingAmount = centsToNumber(numericToCents(goal.target_amount) - numericToCents(currentProgress));
+        const remainingCents = numericToCents(goal.target_amount) - numericToCents(currentProgress);
+        const remainingAmount = centsToNumber(remainingCents);
         const today = await appToday();
 
         // If already at or over target, return immediately
@@ -617,16 +607,17 @@ export class GoalService {
 
         if (growthRate !== null && growthRate > 0) {
             pastPerformanceMonths = Math.ceil(remainingAmount / growthRate);
-            pastPerformanceDate = projectedDay(today, pastPerformanceMonths);
+            pastPerformanceDate = projectedDay(today, pastPerformanceMonths, goal.target_date);
         }
 
         // Calculate based on planned contributions
         let plannedContributionMonths: number | null = null;
         let plannedContributionDate: string | null = null;
 
-        if (estimatedMonthlyContribution > 0) {
-            plannedContributionMonths = Math.ceil(remainingAmount / estimatedMonthlyContribution);
-            plannedContributionDate = projectedDay(today, plannedContributionMonths);
+        if (monthlyCents > 0) {
+            // In whole cents: as floats, 1.10 left at 0.10 a month came out as 12 months, not 11.
+            plannedContributionMonths = Math.ceil(remainingCents / monthlyCents);
+            plannedContributionDate = projectedDay(today, plannedContributionMonths, goal.target_date);
         }
 
         return {
@@ -892,7 +883,10 @@ export class GoalService {
             goals.push({
                 ...goal,
                 ...this.progressFigures(goal.target_amount, progress),
-                projected_completion_date: projection.pastPerformanceDate || projection.plannedContributionDate,
+                // At the planned monthly amount when there is one, as the goal's page reads its
+                // pace; at the recent growth only without a plan.
+                projected_completion_date:
+                    projection.plannedContributionMonths !== null ? projection.plannedContributionDate : projection.pastPerformanceDate,
             });
         }
         return goals;

@@ -1,7 +1,7 @@
 import React, { useId } from 'react';
 import { type UseFormReturn, Controller } from 'react-hook-form';
 import { toast } from 'react-hot-toast';
-import { Box, Button, Flex, Select, TextField, TextArea } from '@radix-ui/themes';
+import { Box, Button, Flex, Select, Text, TextField, TextArea } from '@radix-ui/themes';
 import { BUDGET_PRIORITIES, BUDGET_PRIORITY_LABELS } from '@nuggets/shared';
 import FormSelectRoot from './FormSelectRoot';
 import type { Category, Tag } from '../../services/api';
@@ -10,7 +10,10 @@ import CurrencyInput from '../CurrencyInput';
 import FormSection, { FormField, ToggleField, fieldHintId } from '../FormSection';
 import Notice from '../Notice';
 import { ledgerMoney } from '../LedgerMoneyFormat';
-import { requiredMonthlySavings } from '../../utils/envelopeSavings';
+import MonthlySuggestion from '../MonthlySuggestion';
+import { DEFINITION_LOCKED_REASON } from '../budget/DefinitionLock';
+import { useHouseholdToday } from '../../hooks/useHouseholdToday';
+import { monthlyToTarget, requiredMonthlySavings } from '../../utils/envelopeSavings';
 import { fieldErrorProps, fieldErrorDescribedBy } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
 import { AppearanceFields, AutoTagField, InstructionsField, NotesField, OptionalDate, TagFields, asBudgetItemForm } from './budgetItemFormParts';
@@ -58,8 +61,15 @@ interface ExpenseFormFieldsProps {
   currentBalance?: number | null;
   /** Something before the name, in the first group, which then has no heading: the add page's kind switch. */
   leading?: React.ReactNode;
-  /** Under the envelope switch: why it can't be changed (the edit page's rollover-locked note). */
-  envelopeNote?: React.ReactNode;
+  /** The item's history fixes its kind (the server's `definition_locked`): the envelope switch is disabled, with the reason. */
+  definitionLocked?: boolean;
+  /** Under the starting balance: where a change of it is filed when its month is closed (the edit page's). */
+  startingBalanceNote?: string | null;
+  /**
+   * Under the starting balance date, which it disables: why the date can't change (its month is
+   * closed, and the server refuses to move a starting balance across a closed month).
+   */
+  startingBalanceDateLock?: string | null;
   /** Whether "More" starts open: the edit page opens it, the add page leaves it folded. */
   moreOpen?: boolean;
 }
@@ -85,7 +95,9 @@ const ExpenseFormFields: React.FC<ExpenseFormFieldsProps> = ({
   budgetItemUuid = null,
   currentBalance = null,
   leading,
-  envelopeNote,
+  definitionLocked = false,
+  startingBalanceNote = null,
+  startingBalanceDateLock = null,
   moreOpen = false,
 }) => {
   const { register, control, watch, setValue, formState: { errors } } = form;
@@ -118,8 +130,14 @@ const ExpenseFormFields: React.FC<ExpenseFormFieldsProps> = ({
   const target = watchedTarget || 0;
   // The envelope's live balance when editing, else the starting balance entered.
   const balance = currentBalance ?? (watchedStarting || 0);
-  const required = isEnvelope && monthly > 0 ? requiredMonthlySavings(target, balance, watchedTargetDate) : null;
+  // Both sums count from the household's today, so the warning and the suggestion agree.
+  const { today } = useHouseholdToday();
+  const required = isEnvelope && monthly > 0 ? requiredMonthlySavings(target, balance, watchedTargetDate, today) : null;
   const shortfall = required && monthly < required.amount ? required : null;
+  // The monthly amount that gets there, shown as soon as there is a target and a date: with no
+  // amount entered yet there is nothing to warn about, only what to enter.
+  const plan = monthlyToTarget(isEnvelope ? target : null, balance, watchedTargetDate, today);
+  const suggests = !shortfall && (plan.state === 'needed' || plan.state === 'past');
 
   const moreHasError = Boolean(errors.description || errors.notes || errors.instructions || errors.icon || errors.color || errors.subtype);
 
@@ -201,12 +219,13 @@ const ExpenseFormFields: React.FC<ExpenseFormFieldsProps> = ({
         <ToggleField
           id={id('envelope')}
           label="Save in an envelope"
-          hint="What isn’t spent stays in the envelope and rolls into next month, so it builds up toward something."
+          hint={definitionLocked
+            ? DEFINITION_LOCKED_REASON
+            : 'What isn’t spent stays in the envelope and rolls into next month, so it builds up toward something.'}
           checked={isEnvelope}
           onCheckedChange={setEnvelope}
+          disabled={definitionLocked}
         />
-
-        {envelopeNote && <Box gridColumn="1 / -1">{envelopeNote}</Box>}
 
         {isEnvelope && (
           <>
@@ -249,7 +268,12 @@ const ExpenseFormFields: React.FC<ExpenseFormFieldsProps> = ({
               />
             </FormField>
 
-            <FormField label="Starting balance" htmlFor={id('starting')} error={errors.rollover_starting_balance?.message}>
+            <FormField
+              label="Starting balance"
+              htmlFor={id('starting')}
+              error={errors.rollover_starting_balance?.message}
+              {...(startingBalanceNote ? { hint: startingBalanceNote } : {})}
+            >
               <Controller
                 control={control}
                 name="rollover_starting_balance"
@@ -258,7 +282,7 @@ const ExpenseFormFields: React.FC<ExpenseFormFieldsProps> = ({
                     id={id('starting')}
                     name="rollover_starting_balance"
                     {...optionalAmountInput(field)}
-                    {...fieldErrorProps(id('starting'), errors.rollover_starting_balance)}
+                    {...fieldErrorProps(id('starting'), errors.rollover_starting_balance, startingBalanceNote ? fieldHintId(id('starting')) : undefined)}
                     size="3"
                     allowNegative
                   />
@@ -271,6 +295,7 @@ const ExpenseFormFields: React.FC<ExpenseFormFieldsProps> = ({
               htmlFor={id('starting-date')}
               labelId={id('starting-date-label')}
               error={errors.rollover_starting_balance_date?.message}
+              {...(startingBalanceDateLock ? { hint: startingBalanceDateLock } : {})}
             >
               <Controller
                 control={control}
@@ -282,12 +307,29 @@ const ExpenseFormFields: React.FC<ExpenseFormFieldsProps> = ({
                     value={field.value}
                     onChange={(day) => field.onChange(day || undefined)}
                     what="starting balance date"
-                    describedBy={fieldErrorDescribedBy(id('starting-date'), errors.rollover_starting_balance_date)}
+                    describedBy={fieldErrorDescribedBy(
+                      id('starting-date'),
+                      errors.rollover_starting_balance_date,
+                      startingBalanceDateLock ? fieldHintId(id('starting-date')) : undefined,
+                    )}
+                    disabled={!!startingBalanceDateLock}
                   />
                 )}
               />
             </FormField>
           </>
+        )}
+
+        {suggests && (
+          <Box gridColumn="1 / -1">
+            <Text as="p" size="2" color="gray">
+              <MonthlySuggestion
+                plan={plan}
+                monthly={monthly}
+                onUse={(amount) => setValue('default_budget_amount', amount, { shouldDirty: true, shouldValidate: true })}
+              />
+            </Text>
+          </Box>
         )}
 
         {shortfall && (

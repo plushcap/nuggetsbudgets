@@ -24,6 +24,8 @@ import {
   type transactionCreateSchema,
   type transactionUpdateSchema,
   transactionBulkEditResponseSchema,
+  transactionBulkTagResponseSchema,
+  type TransactionBulkTagResponse,
   transactionDetailResponseSchema,
   transactionPageResponseSchema,
   transactionResponseSchema,
@@ -251,6 +253,28 @@ export const applyTagToTransaction = async (transactionUuid: string, tagUuid: st
     parseAnswer(transactionTagDoneResponseSchema, await handleResponse<unknown>(response), 'transaction tag');
   } catch (error) {
     logger.error({ err: error, transactionUuid, tagUuid }, 'Failed to apply tag to transaction');
+    throw error;
+  }
+};
+
+/**
+ * Put each of the tags on each of the transactions, in one request: all of them, or (the
+ * request refused) none. A tag a transaction already has stays as it is.
+ *
+ * @param transactionUuids - The transactions' uuids (at most BULK_TAG_MAX_TRANSACTIONS)
+ * @param tagUuids - The tags' uuids (at most BULK_TAG_MAX_TAGS)
+ * @returns How many taggings were added
+ */
+export const applyTagsToTransactions = async (transactionUuids: string[], tagUuids: string[]): Promise<TransactionBulkTagResponse> => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/transactions/bulk/tags`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ transactionUuids, tagUuids }),
+    });
+    return parseAnswer(transactionBulkTagResponseSchema, await handleResponse<unknown>(response), 'bulk tag');
+  } catch (error) {
+    logger.error({ err: error, endpoint: '/transactions/bulk/tags' }, 'Failed to apply tags to transactions');
     throw error;
   }
 };

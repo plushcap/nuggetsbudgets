@@ -130,7 +130,7 @@ describe('Goal projection by past performance', () => {
     expect(p.remainingAmount).toBe(5500);
     const months = monthsToGo(5500, 2500, monthEnd(3));
     expect(p.pastPerformanceMonths).toBe(months);
-    expect(p.pastPerformanceDate).toBe(addMonths(today, months));
+    expect(p.pastPerformanceDate).toBe(firstOfMonth(addMonths(today, months)));
   });
 
   it('counts from the goal\'s first month end, not the balances before it began', async () => {

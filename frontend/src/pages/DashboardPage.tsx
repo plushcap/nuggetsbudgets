@@ -80,6 +80,8 @@ const DashboardPage: React.FC = () => {
       // The Tasks page's views: the person's own, and everyone's with the unassigned.
       myTasks: '/tasks?assignee=mine',
       allTasks: '/tasks?assignee=all',
+      // Everyone's tasks of a closed month (the list's `closedPeriod` filter).
+      closedPeriodTasks: '/tasks?assignee=all&closedPeriod=true',
     };
   }, [key]);
 

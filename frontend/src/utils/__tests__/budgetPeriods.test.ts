@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { periodChoices, periodsNewestFirst, periodKey, resolvePeriodIndex } from '../budgetPeriods';
+import { assignablePeriods, closedPeriodAmong, isPeriodClosed, periodChoices, periodOptionLabel, periodsNewestFirst, periodKey, resolvePeriodIndex } from '../budgetPeriods';
 
 const p = (year: number, month_number: number) => ({ year, month_number, name: `${year}-${month_number}` });
 
@@ -95,5 +95,41 @@ describe('periodChoices', () => {
     const snapshot = [...periods];
     periodChoices(periods, 2);
     expect(periods).toEqual(snapshot);
+  });
+});
+
+describe('assignablePeriods', () => {
+  const period = (id: number, month_number: number, state: { archived_at?: string | null; closed_at?: string | null } = {}) =>
+    ({ id, uuid: `uuid-${id}`, name: `2026-${month_number}`, year: 2026, month_number, archived_at: null, closed_at: null, ...state });
+  // Oldest first, as the API sends them: July is closed, August archived.
+  const periods = [
+    period(1, 7, { closed_at: '2026-08-03T12:00:00.000Z' }),
+    period(2, 8, { archived_at: '2026-11-01T12:00:00.000Z' }),
+    period(3, 9),
+    period(4, 10),
+  ];
+
+  it('offers the periods a transaction can be filed under: neither closed nor archived, newest first', () => {
+    expect(assignablePeriods(periods).map((p) => p.id)).toEqual([4, 3]);
+    expect(assignablePeriods(periods, null).map((p) => p.id)).toEqual([4, 3]);
+  });
+
+  it('keeps the closed period a transaction is already in, by its id or its uuid, marked Closed', () => {
+    expect(assignablePeriods(periods, 1).map((p) => p.id)).toEqual([4, 3, 1]);
+    expect(assignablePeriods(periods, 'uuid-1').map((p) => p.id)).toEqual([4, 3, 1]);
+    expect(assignablePeriods(periods, 1).map(periodOptionLabel)).toEqual(['2026-10', '2026-9', '2026-7 (Closed)']);
+  });
+
+  it('still lists a closed period where periods are only looked at, marked Closed', () => {
+    expect(periodChoices(periods).map(periodOptionLabel)).toEqual(['2026-10', '2026-9', '2026-7 (Closed)']);
+  });
+
+  it('tells a closed period, and finds the closed one among the periods a transaction and its splits are in', () => {
+    expect(isPeriodClosed(periods[0])).toBe(true);
+    expect(isPeriodClosed(periods[2])).toBe(false);
+    expect(isPeriodClosed(undefined)).toBe(false);
+    expect(closedPeriodAmong(periods, [3, null, 1])?.id).toBe(1);
+    expect(closedPeriodAmong(periods, [3, 4, undefined])).toBeNull();
+    expect(closedPeriodAmong(periods, [])).toBeNull();
   });
 });

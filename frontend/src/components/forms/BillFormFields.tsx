@@ -80,8 +80,16 @@ interface BillFormFieldsProps {
   currentBudgetData?: BillCurrentBudgetData | null;
   /** Something before the name, in the first group, which then has no heading: the add page's kind switch. */
   leading?: React.ReactNode;
-  /** Under the schedule: why its frequency can't change the bill's kind (the edit page's rollover-locked note). */
-  scheduleNote?: React.ReactNode;
+  /**
+   * The bill's history fixes its kind (the server's `definition_locked`): whether it saves up
+   * (`rollover`). A monthly bill is paid from the month's budget and a less frequent one saves
+   * up, so the frequencies that would make it the other kind are disabled, with the reason.
+   */
+  kindLocked?: { rollover: boolean } | null;
+  /** Under the starting balance: where a change of it is filed when its month is closed (the edit page's). */
+  startingBalanceNote?: string | null;
+  /** Under the starting balance date, which it disables: why the date can't change (its month is closed). */
+  startingBalanceDateLock?: string | null;
   /** Whether "More" starts open: the edit page opens it, the add page leaves it folded. */
   moreOpen?: boolean;
 }
@@ -91,6 +99,12 @@ const DEFAULT_ICON = 'Receipt';
 const DEFAULT_COLOR = '#F59E0B';
 
 /** How often a bill is due, in months. */
+/** Under the frequency of a bill whose history fixes its kind: which frequencies it keeps, and why. */
+const kindLockedHint = (rollover: boolean): string =>
+  `${rollover
+    ? 'This bill saves up between payments, so it can’t become monthly'
+    : 'This bill is paid from each month’s budget, so it can’t become less frequent'}: it has transactions or budget history, and past months would show differently. Make a new bill for the new schedule, and archive this one.`;
+
 const FREQUENCIES = [
   [1, 'Monthly'],
   [2, 'Every 2 Months'],
@@ -117,7 +131,9 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
   budgetItemUuid = null,
   currentBudgetData = null,
   leading,
-  scheduleNote,
+  kindLocked = null,
+  startingBalanceNote = null,
+  startingBalanceDateLock = null,
   moreOpen = false,
 }) => {
   const fieldId = useId();
@@ -277,7 +293,7 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
       </FormSection>
 
       <FormSection title="Schedule">
-        <FormField label="Frequency" htmlFor={id('frequency')}>
+        <FormField label="Frequency" htmlFor={id('frequency')} {...(kindLocked ? { hint: kindLockedHint(kindLocked.rollover) } : {})}>
           <Controller
             control={control}
             name="recurring_payment_frequency"
@@ -287,10 +303,10 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
                 onValueChange={(value) => field.onChange(parseInt(value))}
                 size="3"
               >
-                <Select.Trigger id={id('frequency')} />
+                <Select.Trigger id={id('frequency')} {...(kindLocked ? { 'aria-describedby': fieldHintId(id('frequency')) } : {})} />
                 <Select.Content>
                   {FREQUENCIES.map(([months, label]) => (
-                    <Select.Item key={months} value={String(months)}>{label}</Select.Item>
+                    <Select.Item key={months} value={String(months)} disabled={kindLocked != null && (months > 1) !== kindLocked.rollover}>{label}</Select.Item>
                   ))}
                 </Select.Content>
               </FormSelectRoot>
@@ -335,7 +351,6 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
           />
         </FormField>
 
-        {scheduleNote && <Flex direction="column" gridColumn="1 / -1">{scheduleNote}</Flex>}
 
         {tooLow && (
           <Flex direction="column" align="start" gap="2" gridColumn="1 / -1">
@@ -380,7 +395,12 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
             />
           </FormField>
 
-          <FormField label="Envelope starting balance" htmlFor={id('starting')} error={errors.rollover_starting_balance?.message}>
+          <FormField
+            label="Envelope starting balance"
+            htmlFor={id('starting')}
+            error={errors.rollover_starting_balance?.message}
+            {...(startingBalanceNote ? { hint: startingBalanceNote } : {})}
+          >
             <Controller
               control={control}
               name="rollover_starting_balance"
@@ -389,7 +409,7 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
                   id={id('starting')}
                   name="rollover_starting_balance"
                   {...optionalAmountInput(field)}
-                  {...fieldErrorProps(id('starting'), errors.rollover_starting_balance)}
+                  {...fieldErrorProps(id('starting'), errors.rollover_starting_balance, startingBalanceNote ? fieldHintId(id('starting')) : undefined)}
                   size="3"
                   allowNegative
                 />
@@ -402,6 +422,7 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
             htmlFor={id('starting-date')}
             labelId={id('starting-date-label')}
             error={errors.rollover_starting_balance_date?.message}
+            {...(startingBalanceDateLock ? { hint: startingBalanceDateLock } : {})}
           >
             <Controller
               control={control}
@@ -413,7 +434,12 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
                   value={field.value}
                   onChange={(day) => field.onChange(day || undefined)}
                   what="starting balance date"
-                  describedBy={fieldErrorDescribedBy(id('starting-date'), errors.rollover_starting_balance_date)}
+                  describedBy={fieldErrorDescribedBy(
+                    id('starting-date'),
+                    errors.rollover_starting_balance_date,
+                    startingBalanceDateLock ? fieldHintId(id('starting-date')) : undefined,
+                  )}
+                  disabled={!!startingBalanceDateLock}
                 />
               )}
             />

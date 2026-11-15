@@ -6,6 +6,7 @@ import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import { eyebrowText } from '../components/Eyebrow';
 import EmptyState from '../components/EmptyState';
+import Notice from '../components/Notice';
 import TransactionListCard from '../components/transactions/TransactionListCard';
 import TransactionPageActions from '../components/transactions/TransactionPageActions';
 import type { TransactionAssigneeFilter, TransactionFilters, TransactionFilterViews } from '../components/SharedTransactionFilter';
@@ -93,7 +94,7 @@ const TasksPage: React.FC = () => {
   const narrowed =
     !!list.filters.search || !!list.filters.accountId || !!list.filters.budgetPeriodId || !!list.filters.budgetItemId ||
     (list.filters.transactionType ?? 'all') !== 'all' || !!list.filters.dateFrom || !!list.filters.dateTo ||
-    list.filters.amountMin !== undefined || list.filters.amountMax !== undefined;
+    list.filters.amountMin !== undefined || list.filters.amountMax !== undefined || !!list.filters.closedPeriod;
   const elsewhere = open !== undefined && open > 0;
 
   return (
@@ -105,6 +106,28 @@ const TasksPage: React.FC = () => {
         actions={<TransactionPageActions accounts={list.accounts} accountId={list.filters.accountId} from="/tasks" />}
       />
       <PageStack roomy>
+        {list.filters.closedPeriod && (
+          <Notice
+            tone="info"
+            title="Tasks in a closed month"
+            actions={
+              <Button
+                variant="soft"
+                color="gray"
+                onClick={() => {
+                  const next = { ...list.filters };
+                  delete next.closedPeriod;
+                  list.setFilters(next);
+                }}
+              >
+                Show all tasks
+              </Button>
+            }
+          >
+            These transactions are dated in a budget period that is closed, or filed under one. A closed period takes no transaction: file each
+            under an open period and review it, or have an admin of this ledger reopen the month from Close-out.
+          </Notice>
+        )}
         <TransactionListCard
           list={list}
           views={views}

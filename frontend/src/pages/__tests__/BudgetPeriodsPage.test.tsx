@@ -15,14 +15,15 @@ const periods = [
   { id: 2, uuid: 'p2', name: 'November 2026', year: 2026, month_number: 11, start_date: '2026-11-01T00:00:00.000Z', end_date: '2026-11-30T00:00:00.000Z', archived_at: null, transaction_count: 0, budget_item_count: 0, budget_transaction_count: 0 },
 ];
 
-const mutations = vi.hoisted(() => ({ delete: vi.fn(), archive: vi.fn(), restore: vi.fn() }));
+const mutations = vi.hoisted(() => ({ delete: vi.fn(), archive: vi.fn(), restore: vi.fn(), closeEarlier: vi.fn() }));
 // The periods the page is given; a test may replace them.
-const listed = vi.hoisted(() => ({ periods: [] as unknown[] }));
+const listed = vi.hoisted(() => ({ periods: [] as unknown[], mayCloseEarlier: false }));
 // The household's zone, as the general settings give it; a test may set one.
 const household = vi.hoisted(() => ({ settings: undefined as { setting_key: string; setting_value: string }[] | undefined }));
 vi.mock('../../hooks/queries', () => ({
   useGeneralSettingsQuery: () => ({ data: household.settings }),
-  useBudgetPeriodsManagementQuery: () => ({ data: { periods: listed.periods, stats: null }, isLoading: false }),
+  useBudgetPeriodsManagementQuery: () => ({ data: { periods: listed.periods, stats: null, may_close_earlier: listed.mayCloseEarlier }, isLoading: false }),
+  useCloseEarlierBudgetPeriodsMutation: () => ({ mutateAsync: mutations.closeEarlier, isPending: false }),
   useDeleteBudgetPeriodMutation: () => ({ mutateAsync: mutations.delete, isPending: false }),
   useArchiveBudgetPeriodMutation: () => ({ mutateAsync: mutations.archive, isPending: false }),
   useRestoreBudgetPeriodMutation: () => ({ mutateAsync: mutations.restore, isPending: false }),
@@ -30,6 +31,8 @@ vi.mock('../../hooks/queries', () => ({
 
 beforeEach(() => {
   listed.periods = periods;
+  listed.mayCloseEarlier = false;
+  mutations.closeEarlier.mockReset().mockResolvedValue({ closed_periods: [{ uuid: 'p3', name: 'September 2026' }] });
   household.settings = undefined;
   mutations.delete.mockReset().mockResolvedValue({});
   mutations.archive.mockReset().mockResolvedValue({});
@@ -151,9 +154,24 @@ describe('The list of budget periods', () => {
     const status = (period: string) => within(screen.getByRole('row', { name: new RegExp(period) }));
     expect(status('November 2026').getByText('Upcoming')).toBeInTheDocument();
     expect(status('October 2026').getByText('Current')).toBeInTheDocument();
-    expect(status('September 2026').getByText('Past')).toBeInTheDocument();
+    expect(status('September 2026').getByText('Open')).toBeInTheDocument();
     await userEvent.click(button('Show archived (1)'));
     expect(status('August 2026').getAllByText('Archived').length).toBeGreaterThan(0);
+  });
+
+  it('says a closed period is Closed, and keeps Delete from it until it is reopened', async () => {
+    listed.periods = periods.map((p) => (p.uuid === 'p3' ? { ...p, closed_at: '2026-10-04T12:00:00.000Z' } : p));
+    renderPage();
+    const row = within(screen.getByRole('row', { name: /September 2026/ }));
+    expect(row.getByText('Closed')).toBeInTheDocument();
+    expect(row.queryByText('Open')).toBeNull();
+
+    await userEvent.click(button('More for September 2026'));
+    const remove = await screen.findByRole('menuitem', { name: 'Delete… (reopen it first)' });
+    expect(remove).toHaveAttribute('aria-disabled', 'true');
+    // Its close-out, where an admin reopens it, is one click away.
+    expect(screen.getByRole('menuitem', { name: 'Open its close-out' })).toHaveAttribute('href', '/close-out?period=2026-09');
+    expect(mutations.delete).not.toHaveBeenCalled();
   });
 
   it('archives and restores from the menu too, and opens the close-out', async () => {
@@ -162,5 +180,63 @@ describe('The list of budget periods', () => {
     expect(await screen.findByRole('menuitem', { name: 'Open its close-out' })).toHaveAttribute('href', '/close-out?period=2026-10');
     await userEvent.click(screen.getByRole('menuitem', { name: 'Archive' }));
     expect(mutations.archive).toHaveBeenCalledWith('p1');
+  });
+
+  // Periods are closed in order and reopened newest first; the server says each one's place.
+  describe('in the order periods are closed in', () => {
+    const september = { uuid: 'p3', name: 'September 2026', year: 2026, month_number: 9 };
+    const october = { uuid: 'p1', name: 'October 2026', year: 2026, month_number: 10 };
+    // August and September are closed (August as it was); October has ended and waits for nothing;
+    // November waits for October.
+    const ordered = () => periods.map((p) => {
+      if (p.uuid === 'p4') return { ...p, archived_at: null, closed_at: '2026-11-02T12:00:00.000Z', closed_unchecked: true, ended: true, reopen_first: september, close_first: null };
+      if (p.uuid === 'p3') return { ...p, closed_at: '2026-11-02T12:00:00.000Z', closed_unchecked: false, ended: true, reopen_first: null, close_first: null };
+      if (p.uuid === 'p1') return { ...p, ended: true, close_first: null, reopen_first: null, earlier_closable: 0 };
+      return { ...p, ended: true, close_first: october, reopen_first: null, earlier_closable: 1 };
+    });
+    // By the start of its name: November's row also names October, the period it waits for.
+    const row = (period: string) => within(screen.getByRole('row', { name: new RegExp(`^${period}`) }));
+
+    it('marks a period closed without checks, and says which period an ended one waits for', () => {
+      listed.periods = ordered();
+      renderPage();
+      expect(row('August 2026').getByText('Closed without checks')).toBeInTheDocument();
+      expect(row('September 2026').queryByText('Closed without checks')).toBeNull();
+      expect(row('November 2026').getByText('Close October 2026 first')).toBeInTheDocument();
+      expect(row('October 2026').queryByText(/first$/)).toBeNull();
+    });
+
+    it('links to the period to close first, and to the one to reopen first', async () => {
+      listed.periods = ordered();
+      renderPage();
+      await userEvent.click(button('More for November 2026'));
+      expect(await screen.findByRole('menuitem', { name: 'Close October 2026 first' })).toHaveAttribute('href', '/close-out?period=2026-10');
+      // A member isn't offered the admin's bulk close.
+      expect(screen.queryByRole('menuitem', { name: 'Close all earlier months as they are…' })).toBeNull();
+      await userEvent.keyboard('{Escape}');
+
+      await userEvent.click(button('More for August 2026'));
+      expect(await screen.findByRole('menuitem', { name: 'To reopen it, reopen September 2026 first' })).toHaveAttribute('href', '/close-out?period=2026-09');
+    });
+
+    it('lets an admin close all earlier months as they are from a period\'s menu, after the warning', async () => {
+      listed.periods = ordered();
+      listed.mayCloseEarlier = true;
+      renderPage();
+      // October has nothing open before it: no offer there.
+      await userEvent.click(button('More for October 2026'));
+      await screen.findByRole('menuitem', { name: 'Open its close-out' });
+      expect(screen.queryByRole('menuitem', { name: 'Close all earlier months as they are…' })).toBeNull();
+      await userEvent.keyboard('{Escape}');
+
+      await chooseInMenu('November 2026', 'Close all earlier months as they are…');
+      const dialog = await screen.findByRole('alertdialog');
+      expect(within(dialog).getByText('Close 1 month before November 2026?')).toBeInTheDocument();
+      expect(within(dialog).getByText(/Their close-out checks are skipped\./)).toBeInTheDocument();
+      expect(within(dialog).getByText('An admin of this ledger can reopen it, newest first')).toBeInTheDocument();
+      expect(mutations.closeEarlier).not.toHaveBeenCalled();
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Close 1 month' }));
+      expect(mutations.closeEarlier).toHaveBeenCalledWith('p2');
+    });
   });
 });

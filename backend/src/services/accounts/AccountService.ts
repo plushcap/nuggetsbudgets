@@ -2,6 +2,7 @@ import { sql } from 'kysely';
 import type { UpdateObject } from 'kysely';
 import type { DB } from '../../db/schema.generated.js';
 import { getDb, withSavepoint } from '../../db/withTenant.js';
+import { assertTransactionsOpen } from '../budgetPeriods/closedPeriods.js';
 import { accountCreateSchema, accountUpdateSchemaFor, accountGroup as accountGroups, accountType as accountTypes, assetType, transactionReviewStatus, transactionStatus, transactionType } from '@nuggets/shared';
 import type { z } from 'zod';
 import { errorCode } from '../../utils/errors.js';
@@ -366,6 +367,15 @@ export async function deleteAccount(uuid: string): Promise<{ name: string }> {
   // deleted with it. Its opening balance is the one transaction that goes, so delete it
   // here. A transaction added since the check above (an import) makes the delete fail,
   // and the account stays.
+  // An opening balance filed under a closed budget period stays (409 BUDGET_PERIOD_CLOSED).
+  const opening = await getDb()
+    .selectFrom('transactions')
+    .select('id')
+    .where('account_id', '=', accountId)
+    .where('type', '=', transactionType.enum['starting balance'])
+    .execute();
+  await assertTransactionsOpen(opening.map((row) => row.id));
+
   let deleted: bigint;
   try {
     deleted = await withSavepoint(async () => {

@@ -27,6 +27,8 @@ import TableCard, { ActionsCell, ActionsHeaderCell, MoneyCell, MoneyHeaderCell, 
 import SharedPagination from '../components/SharedPagination';
 import StatusDot, { type StatusTone } from '../components/StatusDot';
 import { rowClick } from '../components/StretchedLink';
+import { CLOSED_UNCHECKED_LABEL } from '../components/closeout/ClosedPeriodNotice';
+import { CLOSE_EARLIER_LABEL, useCloseEarlierMonths } from '../components/closeout/closeEarlier';
 import { useHideGlobalSearch } from '../components/shell/pageChrome';
 import { SMALL_TEXT } from '../components/templateStyles';
 
@@ -36,16 +38,21 @@ const ADD_PATH = '/settings/budget-periods/add';
 
 /** The Budget page, and the close-out, on a period's month. */
 const budgetPath = (period: BudgetPeriodManagement) => `/budgets?period=${periodKey(period)}`;
-const closeOutPath = (period: BudgetPeriodManagement) => `/close-out?period=${periodKey(period)}`;
+const closeOutPath = (period: { year: number; month_number: number }) => `/close-out?period=${periodKey(period)}`;
 
 /**
- * Where a period stands, in words, from its dates and the household's today: nothing stores a
- * period as closed, so a month that has ended is "Past".
+ * Where a period stands, in words: archived, closed (read-only since someone closed it), the
+ * current month, or, from its dates and the household's today, a month that has ended and is
+ * still open, or one to come.
  */
-export function periodStatus(period: Pick<BudgetPeriodManagement, 'start_date' | 'end_date' | 'archived_at'>, today: string): { word: string; tone: StatusTone } {
+export function periodStatus(
+  period: Pick<BudgetPeriodManagement, 'start_date' | 'end_date' | 'archived_at' | 'closed_at'>,
+  today: string,
+): { word: string; tone: StatusTone } {
   if (period.archived_at) return { word: 'Archived', tone: 'gray' };
+  if (period.closed_at) return { word: 'Closed', tone: 'gray' };
   if (isCalendarDateInRange(today, period.start_date, period.end_date)) return { word: 'Current', tone: 'green' };
-  return compareCalendarDates(period.end_date, today) < 0 ? { word: 'Past', tone: 'gray' } : { word: 'Upcoming', tone: 'gold' };
+  return compareCalendarDates(period.end_date, today) < 0 ? { word: 'Open', tone: 'amber' } : { word: 'Upcoming', tone: 'gold' };
 }
 
 // A period's first and last days are calendar dates, not UTC instants.
@@ -57,7 +64,10 @@ const countWords = (count: number, one: string, many: string) => `${count} ${cou
 const BudgetPeriodsPage: React.FC = () => {
   const navigate = useNavigate();
   const { confirmAsync, dialogProps } = useConfirmation();
+  const { closeEarlier } = useCloseEarlierMonths(confirmAsync);
   const { data, isLoading: loading } = useBudgetPeriodsManagementQuery();
+  // Closing earlier months as they are is an admin's, as the server says.
+  const mayCloseEarlier = data?.may_close_earlier === true;
   const budgetPeriods: BudgetPeriodManagement[] = data?.periods ?? EMPTY_LIST;
   const stats = data?.stats ?? null;
   const deletePeriodMutation = useDeleteBudgetPeriodMutation();
@@ -304,6 +314,12 @@ const BudgetPeriodsPage: React.FC = () => {
               const items = Number(period.budget_item_count);
               const events = Number(period.budget_transaction_count);
               const dates = formatDateRange(period.start_date, period.end_date);
+              // Its place in the closing order, as the server works it out: the open period to
+              // close before it, the closed one to reopen before it, the earlier months an
+              // admin may close as they are.
+              const closeFirst = period.closed_at ? null : (period.close_first ?? null);
+              const reopenFirst = period.closed_at ? (period.reopen_first ?? null) : null;
+              const earlierClosable = period.closed_at ? 0 : (period.earlier_closable ?? 0);
               const figure = (count: number) => (
                 <Text {...(count === 0 ? { color: 'gray' as const, weight: 'regular' as const } : {})}>{count}</Text>
               );
@@ -314,6 +330,8 @@ const BudgetPeriodsPage: React.FC = () => {
                       <Flex align="center" gap="2" wrap="wrap">
                         <RowLink to={budgetPath(period)}>{period.name}</RowLink>
                         {period.archived_at && <Badge color="gray">Archived</Badge>}
+                        {period.archived_at && period.closed_at && <Badge color="gray">Closed</Badge>}
+                        {period.closed_at && period.closed_unchecked && <Badge color="gray">{CLOSED_UNCHECKED_LABEL}</Badge>}
                       </Flex>
                       <Text color="gray" weight="regular" className={`${SMALL_TEXT} md:hidden`}>
                         {dates} · {countWords(transactions, 'transaction', 'transactions')} · {countWords(items, 'item', 'items')} ·{' '}
@@ -328,7 +346,15 @@ const BudgetPeriodsPage: React.FC = () => {
                   <MoneyCell className="max-md:hidden">{figure(items)}</MoneyCell>
                   <MoneyCell className="max-md:hidden">{figure(events)}</MoneyCell>
                   <Table.Cell className="whitespace-nowrap">
-                    <StatusDot tone={status.tone}>{status.word}</StatusDot>
+                    <Flex direction="column">
+                      <StatusDot tone={status.tone}>{status.word}</StatusDot>
+                      {/* Periods are closed in order: an ended month that waits for an earlier one says which. */}
+                      {closeFirst && period.ended && (
+                        <Text color="gray" className={SMALL_TEXT}>
+                          Close {closeFirst.name} first
+                        </Text>
+                      )}
+                    </Flex>
                   </Table.Cell>
                   <ActionsCell>
                     {period.archived_at ? (
@@ -353,14 +379,28 @@ const BudgetPeriodsPage: React.FC = () => {
                         <DropdownMenu.Item asChild>
                           <Link to={closeOutPath(period)}>Open its close-out</Link>
                         </DropdownMenu.Item>
+                        {closeFirst && (
+                          <DropdownMenu.Item asChild>
+                            <Link to={closeOutPath(closeFirst)}>Close {closeFirst.name} first</Link>
+                          </DropdownMenu.Item>
+                        )}
+                        {reopenFirst && (
+                          <DropdownMenu.Item asChild>
+                            <Link to={closeOutPath(reopenFirst)}>To reopen it, reopen {reopenFirst.name} first</Link>
+                          </DropdownMenu.Item>
+                        )}
+                        {mayCloseEarlier && earlierClosable > 0 && (
+                          <DropdownMenu.Item onSelect={() => void closeEarlier(period, earlierClosable)}>{CLOSE_EARLIER_LABEL}…</DropdownMenu.Item>
+                        )}
                         {period.archived_at ? (
                           <DropdownMenu.Item onSelect={() => void restorePeriod(period)}>Restore</DropdownMenu.Item>
                         ) : (
                           <DropdownMenu.Item onSelect={() => void archivePeriod(period)}>Archive</DropdownMenu.Item>
                         )}
                         <DropdownMenu.Separator />
-                        <DropdownMenu.Item color="red" onSelect={() => void handleDeletePeriod(period)}>
-                          Delete…
+                        {/* A closed period is kept (the server refuses the delete): reopen it first, from its close-out. */}
+                        <DropdownMenu.Item color="red" disabled={!!period.closed_at} onSelect={() => void handleDeletePeriod(period)}>
+                          {period.closed_at ? 'Delete… (reopen it first)' : 'Delete…'}
                         </DropdownMenu.Item>
                       </DropdownMenu.Content>
                     </DropdownMenu.Root>

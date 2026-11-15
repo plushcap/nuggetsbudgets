@@ -8,7 +8,7 @@ import FieldError, { fieldErrorProps } from './forms/FieldError';
 import RadixDatePicker from './RadixDatePicker';
 import { FilterChoice, FilterField } from './FilterBar';
 import { CARD_FLUSH, SMALL_TEXT, cx } from './templateStyles';
-import { periodChoices } from '../utils/budgetPeriods';
+import { periodChoices, periodOptionLabel } from '../utils/budgetPeriods';
 import { personName } from '../utils/personName';
 import { REVIEW_STATUSES, REVIEW_STATUS_LABELS, TRANSACTION_TYPE_LABELS, type TransactionReviewStatus, type TransactionType, formatMoney, budgetItemStatus } from '@nuggets/shared';
 import { TRANSACTION_TYPE_OPTIONS } from '../utils/vocabularyOptions';
@@ -35,6 +35,8 @@ export interface TransactionFilters {
   accountId?: number | null;
   /** Whose they are (the ledger's list and Tasks). */
   assignee?: TransactionAssigneeFilter;
+  /** Only the transactions that came into a closed month after it was closed (Home's warning links to Tasks with it); the bar has no control for it. */
+  closedPeriod?: boolean;
 }
 
 type AmountBound = 'amountMin' | 'amountMax';
@@ -338,7 +340,7 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
                   <Select.Item value="none">All periods</Select.Item>
                   {periodChoices(budgetPeriods, localFilters.budgetPeriodId).map(period => (
                     <Select.Item key={period.id} value={period.id.toString()}>
-                      {period.name}
+                      {periodOptionLabel(period)}
                     </Select.Item>
                   ))}
                 </Select.Content>

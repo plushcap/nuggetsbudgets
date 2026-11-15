@@ -301,7 +301,13 @@ export type SyncLog = z.infer<typeof syncLogResponseSchema>;
 export const syncLogPageResponseSchema = z.object({
   success: z.literal(true),
   syncLogs: z.array(syncLogResponseSchema),
+  /** `total` is how many entries match the filters asked for (every entry, without one). */
   pagination: z.object({ limit: z.number().int(), offset: z.number().int(), total: z.number().int() }),
+  /** The whole log, whatever the filters: how many entries it has, and how many completed and failed. */
+  counts: z.object({ total: z.number().int(), completed: z.number().int(), failed: z.number().int() }),
+  /** The statuses and the triggers there are in the whole log, in order: the filters' choices. */
+  statuses: z.array(z.string()),
+  triggers: z.array(z.string()),
 });
 export type SyncLogPage = z.infer<typeof syncLogPageResponseSchema>;
 
