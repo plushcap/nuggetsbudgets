@@ -6,12 +6,12 @@ import { goalCreateSchema } from '@nuggets/shared';
 import { logger } from '../utils/logger';
 import { compareCalendarDates, todayLocal } from '../utils/dateUtils';
 import { useNavigate } from 'react-router-dom';
-import { Target } from 'lucide-react';
 import { useCreateGoalMutation, useUploadGoalImageMutation } from '../hooks/queries/goals';
 import toast from 'react-hot-toast';
-import BudgetItemNamespaceTags from '../components/BudgetItemNamespaceTags';
 import PageHeader from '../components/PageHeader';
-import { Card, Flex, Box, Button } from '@radix-ui/themes';
+import FormCard from '../components/FormCard';
+import FormActions from '../components/FormActions';
+import { Button } from '@radix-ui/themes';
 import GoalFormFields, { type GoalFormData, createDefaultGoalForm } from '../components/forms/GoalFormFields';
 import PageContainer from '../components/PageContainer';
 
@@ -78,57 +78,31 @@ const AddGoalPage: React.FC = () => {
 
   return (
     <PageContainer width="form">
-      {/* Header */}
       <PageHeader
-        title="Create New Goal"
-        subtitle="Set up a new financial goal to track"
-        icon={<Target size={20} />}
+        eyebrow="Planning · Goals"
+        title="New goal"
+        subtitle="Something you’re saving toward. Link its accounts and envelopes once it is created."
         backPath="/goals"
+        backLabel="Back to goals"
       />
 
-      {/* Form */}
-      <Card>
-        <Flex asChild direction="column" gap="6">
-        <form onSubmit={handleSubmit(onSubmit)}>
-          <GoalFormFields
-            form={form}
-            imagePreview={imagePreview}
-            onImageChange={handleImageChange}
-            onRemoveImage={removeImage}
-          />
-
-          {/* Action Buttons */}
-          <Flex
-            gap="3"
-            pt="4"
-            className="border-t border-[var(--gray-6)]"
-          >
-            <Button
-              type="button"
-              variant="soft"
-              color="gray"
-              onClick={() => navigate('/goals')}
-              className="flex-1"
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              disabled={loading}
-              loading={loading}
-              className="flex-1"
-            >
-              Create Goal
-            </Button>
-          </Flex>
-        </form>
-        </Flex>
-      </Card>
-
-      {/* Report namespace tags — won't render selectors until the goal is saved */}
-      <Box mt="6">
-        <BudgetItemNamespaceTags budgetItemUuid={null} />
-      </Box>
+      <FormCard onSubmit={handleSubmit(onSubmit)}>
+        <GoalFormFields
+          form={form}
+          imagePreview={imagePreview}
+          onImageChange={handleImageChange}
+          onRemoveImage={removeImage}
+          mode="add"
+        />
+        <FormActions>
+          <Button size="3" type="button" variant="soft" color="gray" onClick={() => navigate('/goals')}>
+            Cancel
+          </Button>
+          <Button size="3" type="submit" disabled={loading} loading={loading}>
+            Create goal
+          </Button>
+        </FormActions>
+      </FormCard>
     </PageContainer>
   );
 };

@@ -91,9 +91,9 @@ describe('custom field names', () => {
         <RadixDatePicker aria-label="To" placeholder="To" value="2026-10-31" onChange={vi.fn()} />
       </Theme>,
     );
-    expect(screen.getByRole('button', { name: 'Start date October 1st, 2026' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start date Oct 1, 2026' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'From' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'To: October 31st, 2026' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'To: Oct 31, 2026' })).toBeInTheDocument();
   });
 
   it('a currency input takes an aria-label', () => {

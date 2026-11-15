@@ -51,8 +51,8 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useCategoriesQuery: () => ({ data: emptyArr, isLoading: false }),
     useTagsQuery: () => ({ data: tagsData, isLoading: tagsData === undefined }),
     useBudgetItemTagsQuery: () => ({ data: itemTagsData }),
-    // isLoading keeps the history sidebar on its spinner branch, avoiding the
-    // Radix ScrollArea jsdom render loop. The form under test is unaffected.
+    // The side panels stay on their loaders: the form is what these tests are about.
+    useBudgetEventHistoryQuery: () => ({ data: undefined, isLoading: true }),
     useBudgetItemTransactionsPage: () => ({ page: 1, setPage: vi.fn(), transactions: emptyArr, total: 0, loading: true, error: null }),
     useUpdateBudgetItemMutation: () => ({ mutateAsync: updateBudgetItem, isPending: false }),
     useBudgetItemUsageQuery: (uuid: string | null) => ({ data: uuid ? { history_before_current_period: historyBeforeCurrentPeriod } : undefined, isLoading: false }),
@@ -79,7 +79,7 @@ describe('EditExpensePage (react-hook-form)', () => {
     const nameInput = await screen.findByDisplayValue('Groceries');
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, 'Food');
-    await userEvent.click(screen.getByRole('button', { name: /update expense/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() => expect(updateBudgetItem).toHaveBeenCalledTimes(1));
     const arg = updateBudgetItem.mock.calls[0][0];
     expect(arg.uuid).toBe('expense-1');
@@ -95,7 +95,7 @@ describe('EditExpensePage (react-hook-form)', () => {
     // The form shows while only the item's tags are loading...
     ['the item\'s tags', () => { itemTagsData = undefined; }, () => screen.findByDisplayValue('Groceries')],
     // ...and the page's loader while the tag list is (the form's reset effect still runs).
-    ['the tag list', () => { tagsData = undefined; }, () => screen.findByText('Loading expense...')],
+    ['the tag list', () => { tagsData = undefined; }, () => screen.findByText('Loading expense…')],
   ])('renders without an update loop while %s are loading', async (_what, setLoading, find) => {
     setLoading();
     try {
@@ -110,18 +110,36 @@ describe('EditExpensePage (react-hook-form)', () => {
     }
   });
 
+  // A tag added or removed on this page is saved at once and reloads the tag list; the form
+  // was reset on that reload, so an amount or name typed but not yet saved was lost.
+  it('keeps what was typed when the tag list reloads', async () => {
+    const { rerender } = renderPage();
+    const nameInput = await screen.findByDisplayValue('Groceries');
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, 'Food');
+    try {
+      tagsData = [];
+      rerender(<Theme><EditExpensePage /></Theme>);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(screen.getByDisplayValue('Food')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+      await waitFor(() => expect(updateBudgetItem).toHaveBeenCalledTimes(1));
+      expect(updateBudgetItem.mock.calls[0][0].data.name).toBe('Food');
+    } finally {
+      tagsData = emptyArr;
+    }
+  });
+
   // Once it has money in an earlier period, Monthly ↔ Envelope is fixed. The page
-  // says so as soon as the other type is chosen, and sends nothing the server would refuse.
+  // says so as soon as the envelope switch is turned, and sends nothing the server would refuse.
   it('says, before saving, that its history keeps it monthly, and sends nothing', async () => {
-    Object.assign(window.HTMLElement.prototype, { hasPointerCapture: () => false, releasePointerCapture: () => {}, scrollIntoView: () => {} });
     historyBeforeCurrentPeriod = true;
     renderPage();
     await screen.findByDisplayValue('Groceries');
     expect(screen.queryByText(/has money recorded in an earlier period/)).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('combobox', { name: 'Type' }));
-    await userEvent.click(await screen.findByRole('option', { name: 'Envelope' }));
+    await userEvent.click(screen.getByRole('switch', { name: /save in an envelope/i }));
     expect(await screen.findByText(/Groceries has money recorded in an earlier period/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /update expense/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(updateBudgetItem).not.toHaveBeenCalled();
   });
@@ -130,7 +148,7 @@ describe('EditExpensePage (react-hook-form)', () => {
     renderPage();
     const nameInput = await screen.findByDisplayValue('Groceries');
     await userEvent.clear(nameInput);
-    await userEvent.click(screen.getByRole('button', { name: /update expense/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
     expect(await screen.findByText(/budget item name is required/i)).toBeInTheDocument();
     expect(updateBudgetItem).not.toHaveBeenCalled();
   });
@@ -140,10 +158,10 @@ describe('EditExpensePage (react-hook-form)', () => {
   it('refuses a default budget it can\'t read, beside the field, and sends nothing', async () => {
     renderPage();
     await screen.findByDisplayValue('Groceries');
-    const box = screen.getByLabelText(/monthly budget amount/i);
+    const box = screen.getByLabelText(/^monthly amount/i);
     await userEvent.clear(box);
     await userEvent.type(box, '15o');
-    const update = screen.getByRole('button', { name: /update expense/i });
+    const update = screen.getByRole('button', { name: /^save$/i });
     await userEvent.click(update);
     expect(await screen.findByText(UNREADABLE_AMOUNT_MESSAGE)).toBeInTheDocument();
     expect(box).toHaveAttribute('aria-invalid', 'true');
@@ -173,7 +191,7 @@ describe('EditExpensePage (react-hook-form)', () => {
       const box = screen.getByLabelText(/^starting balance$/i);
       await userEvent.clear(box);
       await userEvent.type(box, '-100000000000');
-      await userEvent.click(screen.getByRole('button', { name: /update expense/i }));
+      await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
       await waitFor(() => expect(box).toHaveAccessibleDescription('Enter an amount between -9,999,999,999.99 and 9,999,999,999.99.'));
       expect(box).toHaveAttribute('aria-invalid', 'true');
       expect(updateBudgetItem).not.toHaveBeenCalled();
@@ -183,10 +201,10 @@ describe('EditExpensePage (react-hook-form)', () => {
   });
 });
 
-// An expense's actual is pre-signed (negative when it spent), and the goal card
-// showed "Previously Spent" only for a positive one, so never for an expense that had spent.
+// An expense's actual is pre-signed (negative when it spent), and the progress card
+// showed what it spent only for a positive one, so never for an expense that had spent.
 describe('EditExpensePage goal progress', () => {
-  it('shows what the envelope spent this period as Previously Spent', async () => {
+  it('shows what the envelope spent this period', async () => {
     budgetItems[0] = { ...expenseItem, type: 'Envelope', rollover: true, rollover_target_amount: 900 };
     historyData = {
       budget_item_uuid: 'expense-1',
@@ -195,8 +213,8 @@ describe('EditExpensePage goal progress', () => {
     };
     try {
       renderPage();
-      expect(await screen.findByText('Progress Toward Goal')).toBeInTheDocument();
-      expect(screen.getByText('Previously Spent:').parentElement).toHaveTextContent('Previously Spent:-$45.50');
+      expect(await screen.findByText('Progress toward target')).toBeInTheDocument();
+      expect(screen.getByText('Spent this period').closest('.kv-row')).toHaveTextContent('Spent this period($45.50)');
     } finally {
       budgetItems[0] = expenseItem;
       historyData = undefined;

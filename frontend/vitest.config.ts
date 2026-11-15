@@ -32,16 +32,17 @@ export default defineConfig({
         // Test helpers, not the app.
         'src/test/**',
       ],
-      // Floors, so coverage can't drop unnoticed: about a point under what the
-      // suite measured over every source file when they were set (2026-11-03, on main:
-      // statements 50.28%, branches 47.38%, functions 42%, lines 51.63%). `npm run
-      // test:coverage` (CI) fails below them. Raise them as coverage grows; lowering one is a decision to
-      // make in review, not a way to get a change through.
+      // Floors, so coverage can't drop unnoticed: about two points under what the
+      // suite measured over every source file when they were set (2026-11-15, with the
+      // redesigned pages and their tests: statements 86.38%, branches 82.07%, functions
+      // 82.62%, lines 87.47%). `npm run test:coverage` (CI) fails below them. Raise them as
+      // coverage grows; lowering one is a decision to make in review, not a way to get a
+      // change through.
       thresholds: {
-        statements: 49,
-        branches: 46,
-        functions: 41,
-        lines: 50,
+        statements: 84,
+        branches: 80,
+        functions: 80,
+        lines: 85,
       },
     },
   },

@@ -1,44 +1,36 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, LucideIcon } from 'lucide-react';
-import { Flex, Heading, Text, IconButton, Box } from '@radix-ui/themes';
+import type { LucideIcon } from 'lucide-react';
+import PageHeader from './PageHeader';
 
 interface ReportHeaderProps {
-  icon: LucideIcon;
+  /** No longer drawn: the redesigned header has no icon. Kept so the reports that pass one still compile. */
+  icon?: LucideIcon;
   title: string;
   description: string;
+  /**
+   * The small capitals above the title: "Insights" unless the report says more
+   * ("Insights · Net worth"; `eyebrowText` joins the parts).
+   */
+  eyebrow?: React.ReactNode;
   showBackButton?: boolean;
+  /** The actions on the right: "Export CSV". */
+  actions?: React.ReactNode;
+  /** Content under the title: the tabs to the other reports, a range picker. */
+  children?: React.ReactNode;
 }
 
-const ReportHeader: React.FC<ReportHeaderProps> = ({
-  icon: Icon,
-  title,
-  description,
-  showBackButton = true
-}) => {
-  const navigate = useNavigate();
-
-  return (
-    <Box mb="6">
-      <Flex align="center" gap="3" mb="4">
-        {showBackButton && (
-          <IconButton
-            variant="soft"
-            color="gray"
-            size="3"
-            onClick={() => navigate('/reports')}
-            className="cursor-pointer"
-            aria-label="Back to reports"
-          >
-            <ArrowLeft size={20} />
-          </IconButton>
-        )}
-        <Icon size={32} className="text-[var(--gray-11)]" aria-hidden="true" />
-        <Heading as="h1" size="8" weight="bold" className="text-[var(--gray-12)]">{title}</Heading>
-      </Flex>
-      <Text size="3" className="text-[var(--gray-11)] ml-14">{description}</Text>
-    </Box>
-  );
-};
+/** A report's header, in the same language as PageHeader, which draws it; its way back is the Reports page. */
+const ReportHeader: React.FC<ReportHeaderProps> = ({ title, description, eyebrow = 'Insights', showBackButton = true, actions, children }) => (
+  <PageHeader
+    title={title}
+    eyebrow={eyebrow}
+    subtitle={description}
+    backLabel="Back to reports"
+    {...(showBackButton ? { backPath: '/reports' } : {})}
+    actions={actions}
+  >
+    {children}
+  </PageHeader>
+);
 
 export default ReportHeader;

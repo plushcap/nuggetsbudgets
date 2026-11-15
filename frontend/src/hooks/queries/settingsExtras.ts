@@ -130,8 +130,10 @@ export function useUpdateDeploymentSettingsMutation() {
 }
 
 // ---------------------------------------------------------------- onedrive
+/** OneDrive's status: set up for the deployment, and connected by this admin. */
+export const oneDriveStatusQueryKey = ['onedrive', 'status'] as const;
 export function useOneDriveStatusQuery(options?: QueryOverrides) {
-  return useQuery({ queryKey: ['onedrive', 'status'], queryFn: getOneDriveStatus, ...options });
+  return useQuery({ queryKey: oneDriveStatusQueryKey, queryFn: getOneDriveStatus, ...options });
 }
 
 // ---------------------------------------------------------------- passkeys

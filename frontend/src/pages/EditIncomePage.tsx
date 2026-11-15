@@ -7,19 +7,30 @@ import { logger } from '../utils/logger';
 import { apiErrorMessage } from '../utils/errors';
 import { sameOriginPath } from '../utils/safeUrls';
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
-import { DollarSign, Save, Archive } from 'lucide-react';
 import { toast } from 'react-hot-toast';
-import SettingsPageHeader from '../components/SettingsPageHeader';
+import { currentPeriodFigures } from '../services/api';
 import BudgetItemTransactionHistory from '../components/budget/BudgetItemTransactionHistory';
 import {
   useBudgetItemsQuery,
+  useBudgetItemHistoryQuery,
   useBudgetItemTransactionsPage,
   useTagsQuery,
   useUpdateBudgetItemMutation,
 } from '../hooks/queries';
-import { getIconByName } from '../utils/iconCatalog';
 import RetireBudgetItemDialog from '../components/budget/RetireBudgetItemDialog';
-import { Card, Flex, Box, Text, Button } from '@radix-ui/themes';
+import { BUDGET_STATUS_LABELS, BUDGET_STATUS_TONE, budgetStatus } from '../components/budget/budgetFigures';
+import { Button } from '@radix-ui/themes';
+import PageHeader from '../components/PageHeader';
+import PageLoader from '../components/PageLoader';
+import EmptyState from '../components/EmptyState';
+import DetailLayout from '../components/DetailLayout';
+import FormCard from '../components/FormCard';
+import FormActions from '../components/FormActions';
+import KeyValueList from '../components/KeyValueList';
+import Notice from '../components/Notice';
+import StatusDot from '../components/StatusDot';
+import { Money } from '../components/LedgerMoneyFormat';
+import { useBreadcrumb } from '../components/shell/pageChrome';
 import IncomeFormFields, { type IncomeFormData, createDefaultIncomeForm } from '../components/forms/IncomeFormFields';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { useBudgetItemTags } from '../hooks/useBudgetItemTags';
@@ -27,8 +38,9 @@ import PageContainer from '../components/PageContainer';
 
 
 
+
 /** Transactions per page in the history sidebar. */
-const HISTORY_PER_PAGE = 20;
+const HISTORY_PER_PAGE = 10;
 
 const EditIncomePage: React.FC = () => {
   const navigate = useNavigate();
@@ -84,7 +96,9 @@ const EditIncomePage: React.FC = () => {
       icon: incomeItem.icon || 'DollarSign',
       category_id: null,
     });
-  }, [incomeItem, tags, reset]);
+    // The item alone: the tag list reloads after each tag saved from this page, and resetting on
+    // it threw away what was typed but not yet saved.
+  }, [incomeItem, reset]);
 
   // Redirect when the income item can't be found after data has loaded.
   useEffect(() => {
@@ -96,13 +110,13 @@ const EditIncomePage: React.FC = () => {
 
 
 
-  const renderIcon = (iconName: string | undefined, size = 20) => {
-    if (!iconName) return <DollarSign size={size} />;
-    const iconOption = getIconByName(iconName);
-    if (!iconOption) return <DollarSign size={size} />;
-    const IconComponent = iconOption.component;
-    return <IconComponent size={size} />;
-  };
+  // This month's expected and received: the item's figures in the current period, from the
+  // event-sourced functions, one request.
+  const currentHistory = useBudgetItemHistoryQuery(incomeItem?.uuid, 1, { enabled: !!incomeItem });
+  const thisMonth = useMemo(() => currentPeriodFigures(currentHistory.data), [currentHistory.data]);
+
+  // The header's breadcrumb: Budgets / the item / Edit.
+  useBreadcrumb(incomeItem ? [{ label: incomeItem.name, to: `/budget-items/${incomeItem.uuid}/view` }] : [], 'Edit');
 
   const onSubmit = async () => {
     if (!incomeItem) return;
@@ -135,9 +149,7 @@ const EditIncomePage: React.FC = () => {
   if (loading) {
     return (
       <PageContainer width="editor">
-        <Flex align="center" justify="center" py="9">
-          <Text color="gray">Loading income...</Text>
-        </Flex>
+        <PageLoader label="Loading income…" />
       </PageContainer>
     );
   }
@@ -145,76 +157,48 @@ const EditIncomePage: React.FC = () => {
   if (!incomeItem) {
     return (
       <PageContainer width="editor">
-        <Flex align="center" justify="center" py="9">
-          <Text color="red">Income not found</Text>
-        </Flex>
+        <EmptyState title="Income not found" description="It may have been deleted, or the link is wrong." />
       </PageContainer>
     );
   }
 
+  // Received against expected, in the Budget page's own words.
+  const status = thisMonth ? budgetStatus(thisMonth.calculated_actual, thisMonth.calculated_budget, thisMonth.calculated_remaining, 'income') : null;
+
   return (
     <PageContainer width="editor">
-      <Flex direction={{ initial: 'column', lg: 'row' }} gap="6">
+      <PageHeader
+        eyebrow="Planning · Budget item"
+        title={`Edit ${incomeItem.name}`}
+        subtitle="Income"
+        backPath={returnUrl}
+        actions={
+          <Button size="3" type="button" variant="soft" color="gray" onClick={openRetire}>
+            Archive or delete…
+          </Button>
+        }
+      />
 
-        {/* Main Form Content */}
-        <Box flexGrow="1" minWidth="0">
-          {/* Header */}
-          <SettingsPageHeader
-            title="Edit Income"
-            subtitle="Modify your income source details"
-            icon={<div style={{ /* lint:guard colour: the income item's own colour */ color: incomeItem.color ?? undefined }}>{renderIcon(incomeItem.icon ?? undefined, 20)}</div>}
-            iconBackground="bg-[var(--green-3)]"
-            backPath={returnUrl}
-            hideBackButton={false}
-          />
+      <DetailLayout
+        side={
+          <>
+            {thisMonth && status ? (
+              <KeyValueList
+                title="This month"
+                items={[
+                  { label: 'Expected', value: <Money amount={thisMonth.calculated_budget} /> },
+                  { label: 'Received', value: <Money amount={thisMonth.calculated_actual} tone="negative" /> },
+                  {
+                    label: 'Status',
+                    value: <StatusDot tone={BUDGET_STATUS_TONE[status]}>{BUDGET_STATUS_LABELS[status]}</StatusDot>,
+                    total: true,
+                  },
+                ]}
+              />
+            ) : currentHistory.isError ? (
+              <Notice tone="danger">{apiErrorMessage(currentHistory.error, "Could not load this period's budget figures")}</Notice>
+            ) : null}
 
-          {/* Form */}
-          <Card>
-            <form onSubmit={handleSubmit(onSubmit)}>
-              <Flex direction="column" gap="6">
-                <IncomeFormFields
-                  form={form}
-                  loading={saving}
-                  tags={tags}
-                  selectedTags={selectedTags}
-                  onTagsChange={changeTags}
-                  autoTag={autoTag}
-                  onAutoTagChange={setAutoTag}
-                  budgetItemUuid={uuid}
-                />
-
-                {/* Form Actions */}
-                <Flex direction={{ initial: 'column', md: 'row' }} justify="between" gap="3" pt="6" className="border-t border-[var(--gray-6)]">
-                  {/* Archive or delete - stays on left */}
-                  <Button
-                    type="button"
-                    variant="outline"
-                    color="gray"
-                    onClick={openRetire}
-                  >
-                    <Archive size={16} />
-                    Archive or delete…
-                  </Button>
-
-                  {/* Cancel and Save buttons - grouped on right */}
-                  <Flex gap="3">
-                    <Button asChild variant="soft" color="gray" size="3">
-                      <Link to={returnUrl}>Cancel</Link>
-                    </Button>
-                    <Button type="submit" disabled={saving} loading={saving} size="3">
-                      <Save size={16} />
-                      Save Changes
-                    </Button>
-                  </Flex>
-                </Flex>
-              </Flex>
-            </form>
-          </Card>
-        </Box>
-
-        {/* Transaction History Sidebar - Desktop Only */}
-        <Box display={{ initial: 'none', md: 'block' }} width="320px">
-          <Box style={{ marginTop: '6rem' }}>
             <BudgetItemTransactionHistory
               transactions={historyPage.transactions}
               total={historyPage.total}
@@ -223,21 +207,41 @@ const EditIncomePage: React.FC = () => {
               loading={historyPage.loading}
               error={historyPage.error ? apiErrorMessage(historyPage.error, 'Could not load the transactions') : null}
               recordsPerPage={HISTORY_PER_PAGE}
-              emptyStateDescription="Income transactions will appear here once you start receiving income from this source"
+              emptyStateDescription="Income will appear here once this source pays in."
               fallbackMerchantName="Income Source"
             />
-          </Box>
-        </Box>
-      </Flex>
+          </>
+        }
+      >
+        <FormCard onSubmit={handleSubmit(onSubmit)}>
+          <IncomeFormFields
+            form={form}
+            loading={saving}
+            tags={tags}
+            selectedTags={selectedTags}
+            onTagsChange={changeTags}
+            autoTag={autoTag}
+            onAutoTagChange={setAutoTag}
+            budgetItemUuid={uuid}
+            // Folded, as the design has this editor, unless someone wrote notes there.
+            moreOpen={Boolean(incomeItem.notes)}
+          />
+          <FormActions>
+            <Button asChild size="3" variant="soft" color="gray">
+              <Link to={returnUrl}>Cancel</Link>
+            </Button>
+            <Button size="3" type="submit" disabled={saving} loading={saving}>
+              Save
+            </Button>
+          </FormActions>
+        </FormCard>
+      </DetailLayout>
 
-      {/* Confirmation Dialog */}
-      {incomeItem && (
-        <RetireBudgetItemDialog
-          item={retiring ? { uuid: incomeItem.uuid, name: incomeItem.name, income: true } : null}
-          onClose={() => setRetiring(false)}
-          onDone={(outcome) => outcome !== 'restored' && navigate(returnUrl)}
-        />
-      )}
+      <RetireBudgetItemDialog
+        item={retiring ? { uuid: incomeItem.uuid, name: incomeItem.name, income: true } : null}
+        onClose={() => setRetiring(false)}
+        onDone={(outcome) => outcome !== 'restored' && navigate(returnUrl)}
+      />
     </PageContainer>
   );
 };

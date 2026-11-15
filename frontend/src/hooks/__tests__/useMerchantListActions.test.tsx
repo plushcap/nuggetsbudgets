@@ -73,6 +73,21 @@ describe('useMerchantListActions', () => {
     expect(result.current).toMatchObject({ dialog: null, targetMerchant: null });
   });
 
+  // From the Admin menu the merge starts with neither merchant: the dialog chooses both.
+  it('merges a source chosen in the dialog, and not before there is one', async () => {
+    const { result } = setup();
+    act(() => result.current.openMergeChoice());
+    expect(result.current).toMatchObject({ dialog: 'merge', selectedMerchant: null });
+    act(() => result.current.setTargetMerchant('m-2'));
+    await act(() => result.current.mergeSelected());
+    expect(mergeMerchants).not.toHaveBeenCalled(); // no source yet
+
+    act(() => result.current.setMergeSource(acme));
+    await act(() => result.current.mergeSelected());
+    expect(mergeMerchants).toHaveBeenCalledWith('m-1', 'm-2');
+    expect(result.current).toMatchObject({ dialog: null, selectedMerchant: null, targetMerchant: null });
+  });
+
   it('removes the unused merchants only once confirmed', async () => {
     vi.mocked(removeUnusedMerchants).mockResolvedValue({ message: 'Removed 2 merchants', removedCount: 2 } as Awaited<ReturnType<typeof removeUnusedMerchants>>);
     const { result } = setup();

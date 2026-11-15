@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
@@ -12,6 +12,16 @@ const auth = vi.hoisted(() => ({ orgRole: 'admin' as string | null, isDeployment
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => auth }));
 
 const updateAccount = vi.fn().mockResolvedValue({});
+const disconnectBank = vi.hoisted(() => vi.fn());
+const discoverBankAccounts = vi.hoisted(() => vi.fn());
+const connectBank = vi.hoisted(() => vi.fn());
+vi.mock('../../services/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../services/api')>()),
+  disconnectBankAccount: disconnectBank,
+  getImportAccounts: discoverBankAccounts,
+  connectAccountToBank: connectBank,
+}));
+const updateImportSettings = vi.fn().mockResolvedValue({});
 
 // Stable reference so the seed effect (deps include `account`) doesn't re-fire
 // every render and loop.
@@ -46,14 +56,13 @@ const emptyArr: never[] = [];
 
 vi.mock('../../hooks/queries', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../hooks/queries')>();
-  const noop = () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false });
   return {
     ...actual,
     useAccountQuery: () => ({ data: account, isLoading: false }),
     useInstitutionsQuery: () => ({ data: emptyArr, isLoading: false }),
     useUsersQuery: () => ({ data: emptyArr, isLoading: false }),
     useUpdateAccountWithImageMutation: () => ({ mutateAsync: updateAccount, isPending: false }),
-    useUpdateAccountImportSettingsMutation: noop,
+    useUpdateAccountImportSettingsMutation: () => ({ mutateAsync: updateImportSettings, isPending: false }),
   };
 });
 
@@ -78,7 +87,7 @@ describe('EditAccountPage (react-hook-form)', () => {
     const nameInput = await screen.findByDisplayValue('Checking');
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, 'Primary Checking');
-    await userEvent.click(screen.getByRole('button', { name: /update account/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(1));
     const arg = updateAccount.mock.calls[0][0];
     expect(arg.uuid).toBe('account-1');
@@ -104,25 +113,148 @@ describe('EditAccountPage (react-hook-form)', () => {
     }
   });
 
-  it('draws the connected-to-bank tick in a circle at any theme radius', async () => {
+  // The bank connection is a section of its own: linked, it names the SimpleFin account and
+  // has the import switches; unlinking is one of the "Hide or close" buttons, and asks first.
+  it('shows the linked SimpleFin account, and disconnects it only once confirmed', async () => {
     const connected = account as { import_account_id: string | null };
     connected.import_account_id = 'ACT-1';
+    disconnectBank.mockReset().mockResolvedValue(undefined);
     try {
       renderPage();
-      const tile = (await screen.findByText('Connected to Bank')).parentElement?.previousElementSibling as HTMLElement;
-      // var(--radius-full) is 0px unless the theme's radius is "full": the tile was a square.
-      expect(tile.className).toMatch(/(?:^|\s)rounded-full(?:\s|$)/);
-      expect(tile.className).not.toMatch(/radius-full/);
+      const section = (await screen.findByRole('heading', { name: 'Bank connection' })).closest('section') as HTMLElement;
+      expect(within(section).getByLabelText('SimpleFin account')).toHaveValue('ACT-1');
+      expect(within(section).getByRole('switch', { name: /Import automatically/ })).not.toBeChecked();
+      expect(screen.queryByRole('button', { name: /discover bank accounts/i })).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole('button', { name: 'Disconnect bank' }));
+      const dialog = await screen.findByRole('alertdialog');
+      expect(dialog).toHaveTextContent('Disconnect Checking from the bank?');
+      expect(dialog).toHaveTextContent('Its transactions and balance stay as they are');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(disconnectBank).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getByRole('button', { name: 'Disconnect bank' }));
+      await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Disconnect bank' }));
+      await waitFor(() => expect(disconnectBank).toHaveBeenCalledWith('account-1'));
+      // Unlinked: the section offers the connection again, and the button is gone.
+      expect(await screen.findByRole('button', { name: /discover bank accounts/i })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Disconnect bank' })).not.toBeInTheDocument();
     } finally {
       connected.import_account_id = null;
     }
+  });
+
+  // Each import switch saves as it changes; "No one" clears the default assignee (null:
+  // left out of the body, the server answered "No valid settings provided").
+  it('saves an import setting as it changes', async () => {
+    const connected = account as { import_account_id: string | null; import_default_assigned_to?: number | null };
+    connected.import_account_id = 'ACT-1';
+    connected.import_default_assigned_to = 7;
+    updateImportSettings.mockClear();
+    try {
+      renderPage();
+      await userEvent.click(await screen.findByRole('switch', { name: /Import automatically/ }));
+      await waitFor(() => expect(updateImportSettings).toHaveBeenCalledWith({ uuid: 'account-1', settings: { import_enabled: true } }));
+      await waitFor(() => expect(screen.getByRole('switch', { name: /Import automatically/ })).toBeChecked());
+
+      await userEvent.click(screen.getByRole('switch', { name: /Mark as reviewed/ }));
+      await waitFor(() => expect(updateImportSettings).toHaveBeenCalledWith({ uuid: 'account-1', settings: { import_auto_review: true } }));
+      expect(updateAccount).not.toHaveBeenCalled();
+    } finally {
+      connected.import_account_id = null;
+      delete connected.import_default_assigned_to;
+    }
+  });
+
+  // An org admin finds the organization's bank accounts and links one. One already linked to
+  // another Nuggets account can't be chosen: it would import the same transactions twice.
+  it('lists the bank accounts found, and connects the one chosen', async () => {
+    discoverBankAccounts.mockReset().mockResolvedValue({
+      success: true,
+      errors: [],
+      connections: [],
+      accounts: [
+        { id: 'BANK-1', name: 'Joint checking', balance: '120.50', org: { name: 'First Bank' }, mappings: [] },
+        { id: 'BANK-2', name: 'Linked elsewhere', balance: '9.00', mappings: [{ accountUuid: 'account-9', accountName: 'Old checking', tenantUuid: 't-2', tenantName: 'Other ledger' }] },
+      ],
+    });
+    connectBank.mockReset().mockResolvedValue(undefined);
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: /discover bank accounts/i }));
+
+    const choices = await screen.findByRole('radiogroup', { name: 'Choose the bank account to connect' });
+    expect(within(choices).getByText('Already linked to Old checking in Other ledger')).toBeInTheDocument();
+    const [first, second] = within(choices).getAllByRole('radio');
+    expect(second).toBeDisabled();
+    const connect = screen.getByRole('button', { name: 'Connect selected account' });
+    expect(connect).toBeDisabled();
+
+    await userEvent.click(first);
+    await userEvent.click(connect);
+    await waitFor(() => expect(connectBank).toHaveBeenCalledWith('account-1', 'BANK-1'));
+    // Linked: the section names the SimpleFin account, with automatic import on.
+    expect(await screen.findByLabelText('SimpleFin account')).toHaveValue('BANK-1');
+    expect(screen.getByRole('switch', { name: /Import automatically/ })).toBeChecked();
+  });
+
+  it('offers no Disconnect bank on an account with no bank connection', async () => {
+    renderPage();
+    await screen.findByDisplayValue('Checking');
+    expect(screen.queryByRole('button', { name: 'Disconnect bank' })).not.toBeInTheDocument();
+  });
+
+  // Hiding and closing are flags saved by their own buttons: the account as it is stored
+  // with that flag changed, not the edits waiting in the form above.
+  it('closes the account once confirmed, as a flag, without the unsaved edits', async () => {
+    renderPage();
+    const nameInput = await screen.findByDisplayValue('Checking');
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, 'Not saved yet');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Close account' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('Close Checking?');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close account' }));
+
+    await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(1));
+    const { uuid, formData } = updateAccount.mock.calls[0][0] as { uuid: string; formData: FormData };
+    expect(uuid).toBe('account-1');
+    expect(formData.get('is_active')).toBe('false');
+    expect(formData.get('hide_account')).toBe('false');
+    expect(formData.get('name')).toBe('Checking');
+    // It stays on the page, which now offers to reopen it; the edit is still in the form.
+    expect(navigate).not.toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: 'Reopen account' })).toBeInTheDocument();
+    expect(nameInput).toHaveValue('Not saved yet');
+
+    // Reopening asks nothing.
+    await userEvent.click(screen.getByRole('button', { name: 'Reopen account' }));
+    await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(2));
+    expect((updateAccount.mock.calls[1][0] as { formData: FormData }).formData.get('is_active')).toBe('true');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('hides the account once confirmed, and sends nothing when the confirmation is cancelled', async () => {
+    renderPage();
+    await screen.findByDisplayValue('Checking');
+    await userEvent.click(screen.getByRole('button', { name: 'Hide account' }));
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
+    expect(updateAccount).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Hide account' }));
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Hide account' }));
+    await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(1));
+    const { formData } = updateAccount.mock.calls[0][0] as { formData: FormData };
+    expect(formData.get('hide_account')).toBe('true');
+    expect(formData.get('is_active')).toBe('true');
+    expect(await screen.findByRole('button', { name: 'Show account' })).toBeInTheDocument();
   });
 
   it('blocks save when the name is cleared', async () => {
     renderPage();
     const nameInput = await screen.findByDisplayValue('Checking');
     await userEvent.clear(nameInput);
-    await userEvent.click(screen.getByRole('button', { name: /update account/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/name is required/i)).toBeInTheDocument();
     expect(updateAccount).not.toHaveBeenCalled();
     // The blocked submit must surface feedback — the bug was a silent no-op (no toast).
@@ -137,7 +269,7 @@ describe('EditAccountPage (react-hook-form)', () => {
     try {
       renderPage();
       await screen.findByDisplayValue('Checking');
-      await userEvent.click(screen.getByRole('button', { name: /update account/i }));
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(1));
       expect(updateAccount.mock.calls[0][0].formData.get('type')).toBe('Asset');
       expect(toast.error).not.toHaveBeenCalled();
@@ -159,7 +291,7 @@ describe('EditAccountPage (react-hook-form)', () => {
     );
     renderPage();
     await screen.findByDisplayValue('Checking');
-    await userEvent.click(screen.getByRole('button', { name: /update account/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(reason));
     expect(navigate).not.toHaveBeenCalled();
   });
@@ -172,12 +304,12 @@ describe('EditAccountPage image', () => {
     const user = userEvent.setup({ applyAccept: false });
     renderPage();
     await screen.findByDisplayValue('Checking');
-    const button = screen.getByRole('button', { name: 'Upload Image' });
+    const button = screen.getByRole('button', { name: 'Choose image' });
     const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
     // The file dialog offers the four types the server takes, as My Profile's does, not image/*.
     expect(input).toHaveAttribute('accept', 'image/jpeg,image/png,image/gif,image/webp');
     await user.upload(input, new File(['svg'], 'logo.svg', { type: 'image/svg+xml' }));
-    expect(button).toHaveAccessibleDescription('Choose a JPEG, PNG, GIF or WebP image. JPG, PNG, GIF or WebP (max 5MB)');
+    expect(button).toHaveAccessibleDescription('Choose a JPEG, PNG, GIF or WebP image. JPEG, PNG, GIF or WebP, up to 5 MB.');
     const big = new File(['x'], 'logo.png', { type: 'image/png' });
     Object.defineProperty(big, 'size', { value: 5 * 1024 * 1024 + 1 });
     await user.upload(input, big);

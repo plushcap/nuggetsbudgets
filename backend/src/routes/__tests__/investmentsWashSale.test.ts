@@ -71,6 +71,8 @@ describe('Investments wash sale API', () => {
     const report = await request(app).get('/api/investments/reports/wash-sales').expect(200);
     expect(report.body.length).toBeGreaterThanOrEqual(1);
     expect(report.body[0].disallowed_loss).toBe(1000);
+    // The report names the day the replacement was bought, not the day the match was recorded under.
+    expect(report.body[0]).toMatchObject({ sell_date: '2025-02-15', detection_date: '2025-02-15', replacement_date: '2025-02-10' });
   });
 
   it('is no wash sale when the only purchase is of the shares sold', async () => {

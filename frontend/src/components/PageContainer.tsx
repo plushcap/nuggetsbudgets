@@ -1,5 +1,6 @@
 import React from 'react';
-import { Box, Container, type BoxProps } from '@radix-ui/themes';
+import { Box, Container, Flex, type BoxProps } from '@radix-ui/themes';
+import { BLOCK_GAP, ROOMY_GAP } from './templateStyles';
 
 /**
  * How wide a page is, by its kind:
@@ -49,3 +50,24 @@ const PageContainer: React.FC<PageContainerProps> = ({ width = 'wide', py, child
 };
 
 export default PageContainer;
+
+/**
+ * The blocks of a page, one under another at the design's rhythm: the tab bar, a summary band,
+ * a filter bar, cards, tables. 20px apart, as the design's templates are; `roomy` is the 24px
+ * of its bespoke screens (Home, Budget, Accounts, Bills, Goals, Close-out and their kin). It
+ * goes inside PageContainer, under the page header:
+ *
+ *   <PageContainer>
+ *     <PageHeader … />
+ *     <PageStack>
+ *       <InvestmentsTabs />
+ *       <FilterBar>…</FilterBar>
+ *       <TableCard>…</TableCard>
+ *     </PageStack>
+ *   </PageContainer>
+ */
+export const PageStack: React.FC<{ roomy?: boolean; children?: React.ReactNode }> = ({ roomy = false, children }) => (
+  <Flex direction="column" gap={roomy ? ROOMY_GAP : BLOCK_GAP} minWidth="0">
+    {children}
+  </Flex>
+);

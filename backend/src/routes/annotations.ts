@@ -59,11 +59,11 @@ export function createAnnotationsRoutes(): Router {
   }));
 
   // Manually resolve open thread(s) from the Activity page:
-  //   POST /api/annotations/manual-resolve   { uuid } | { scope: 'all' | 'reviewed' }
+  //   POST /api/annotations/manual-resolve   { uuid } | { uuids } | { scope: 'all' | 'reviewed' }
   router.post('/manual-resolve', validateBody(annotationManualResolveSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     const input = req.body as AnnotationManualResolveInput;
     const resolved = await annotations.manualResolve(input, req.user.userId);
-    logger.info({ userId: req.user.userId, scope: input.scope ?? 'single', resolved }, 'Annotation threads manually resolved');
+    logger.info({ userId: req.user.userId, scope: input.scope ?? (input.uuids ? 'listed' : 'single'), resolved }, 'Annotation threads manually resolved');
     res.json({ resolved });
   }));
 

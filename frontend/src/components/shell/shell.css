@@ -1,0 +1,870 @@
+/*
+ * The app shell (components/FlexLayout.tsx and components/shell/): the navy sidebar, the header,
+ * the settings menu, and the phone's top bar, tab bar and "More" sheet.
+ *
+ * Every colour is a theme variable, so the shell follows the appearance, the brand and, under
+ * the Radix theme, the person's own accent and gray. The sidebar and the phone's top bar are
+ * NavySurfaces: inside them the gray scale is the navy one and the accent is gold. Sizes are
+ * the design's own, in px.
+ *
+ * This file is outside the cascade layers (as index.css's own rules are), so its rules win
+ * over Radix's and Tailwind's whatever their specificity.
+ *
+ * The shell's buttons are Radix's ghost Button and IconButton: the variant that draws nothing
+ * of its own at rest. Radix gives them the reset, the disabled and pressed states and, on the
+ * period stepper, the colours; a class here adds what a ghost button has no prop for: the box
+ * (a ghost button is content-box, as tall as its content, with a negative margin as wide as
+ * its padding) and the surface it is drawn on. Most are `color="gray"`, which index.css's
+ * brand rules for a ghost button leave alone. That prop also makes gray the accent of what is
+ * inside the button, so the two with the accent inside (the person's picture) have no colour,
+ * and one rule below outranks the brand's fill for them.
+ */
+
+/* ---- Frame ---------------------------------------------------------------------------------- */
+
+.shell-frame {
+  display: flex;
+  min-height: 100vh;
+  background-color: var(--color-background);
+}
+
+.shell-column {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.shell-main {
+  flex: 1 1 auto;
+  outline: none;
+}
+
+/* The page's own PageContainer adds the side gutter: 16px on a phone, 32px from 768px. On a
+   wide screen 8px more makes the design's 40px. */
+.shell-page {
+  padding: 20px 0 calc(24px + 62px + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 1024px) {
+  .shell-page {
+    padding: 32px 8px 48px;
+  }
+}
+
+.shell-skip:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.shell-skip:focus {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 60;
+  padding: 8px 16px;
+  border-radius: var(--radius-2);
+  background-color: var(--accent-9);
+  color: var(--accent-contrast);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.shell-focusable:focus-visible,
+.shell-nav-link:focus-visible,
+.shell-ledger:focus-visible,
+.shell-user:focus-visible,
+.shell-tab:focus-visible,
+.shell-sheet-link:focus-visible,
+.shell-settings-link:focus-visible,
+.shell-settings-home:focus-visible,
+.shell-crumbs a:focus-visible,
+.shell-period-step:focus-visible,
+.shell-period-label:focus-visible,
+.shell-avatar-button:focus-visible {
+  outline: 2px solid var(--focus-8);
+  outline-offset: -2px;
+}
+
+/* ---- Sidebar (a NavySurface) ---------------------------------------------------------------- */
+
+.shell-sidebar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  flex: 0 0 256px;
+  flex-direction: column;
+  width: 256px;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  color: var(--gray-11);
+}
+
+.shell-brand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-height: 86px;
+  padding: 24px 24px 20px;
+  text-decoration: none;
+}
+
+.shell-sidebar-ledger {
+  flex: none;
+  padding: 0 16px 20px;
+}
+
+.shell-ledger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--gray-6);
+  border-radius: 6px;
+  background-color: var(--gray-3);
+  color: var(--gray-12);
+  text-align: left;
+}
+
+/* With several ledgers it is a button, which keeps the box above: its fill doesn't change on hover, its border does. */
+button.shell-ledger {
+  box-sizing: border-box;
+  height: auto;
+  margin: 0;
+}
+
+button.shell-ledger:hover,
+button.shell-ledger[data-state='open'] {
+  border-color: var(--gray-8);
+}
+
+.shell-ledger-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.shell-ledger-label {
+  color: color-mix(in srgb, var(--gray-11) 55%, var(--gray-10));
+  font-size: 11px;
+  line-height: 13px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.shell-ledger-name {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-ledger-chevron {
+  flex: none;
+  color: color-mix(in srgb, var(--gray-11) 55%, var(--gray-10));
+}
+
+.shell-nav {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 0;
+  padding: 0 12px 12px;
+  overflow-y: auto;
+}
+
+.shell-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.shell-nav-label {
+  margin: 0;
+  padding: 0 12px 6px;
+  color: var(--gray-10);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 20px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.shell-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shell-nav-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-left: 2px solid transparent;
+  border-radius: 0 4px 4px 0;
+  color: color-mix(in srgb, var(--gray-12) 45%, var(--gray-11));
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 17px;
+  text-decoration: none;
+}
+
+.shell-nav-link:hover {
+  background-color: var(--gray-4);
+  color: var(--gray-12);
+}
+
+.shell-nav-link[aria-current] {
+  border-left-color: var(--accent-9);
+  background-color: var(--gray-4);
+  color: var(--gray-12);
+  font-weight: 600;
+}
+
+.shell-nav-badge {
+  flex: none;
+  padding: 0 7px;
+  border-radius: 9px;
+  background-color: var(--accent-9);
+  color: var(--accent-contrast);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.shell-nav-beta {
+  flex: none;
+  padding: 0 7px;
+  color: color-mix(in srgb, var(--gray-11) 55%, var(--gray-10));
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.shell-sidebar-foot {
+  flex: none;
+  padding: 8px;
+  border-top: 1px solid var(--gray-5);
+}
+
+/* The person signed in: the whole row opens their menu. */
+.shell-user {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+  text-align: left;
+}
+
+/* Hovered, open or pressed, the row and the phone's picture stay as they are (the row's "more"
+   box answers instead), in the navy surface's ink. index.css gives a brand ghost button
+   without a colour its own text colour and fill, at (0,2,0): the element name outranks it. */
+button.shell-user.rt-BaseButton,
+button.shell-avatar-button.rt-BaseButton {
+  background-color: transparent;
+  color: var(--gray-12);
+}
+
+.shell-user:hover .shell-user-more,
+.shell-user[data-state='open'] .shell-user-more {
+  border-color: var(--gray-8);
+  color: var(--gray-12);
+}
+
+.shell-avatar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  overflow: hidden;
+  border-radius: 50%;
+  background-color: var(--accent-9);
+  color: var(--accent-contrast);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.shell-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.shell-user-text {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.shell-user-name {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-user-role {
+  overflow: hidden;
+  color: color-mix(in srgb, var(--gray-11) 55%, var(--gray-10));
+  font-size: 12px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-user-more {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--gray-6);
+  border-radius: 4px;
+  color: color-mix(in srgb, var(--gray-12) 45%, var(--gray-11));
+}
+
+/* ---- Header ---------------------------------------------------------------------------------- */
+
+.shell-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 64px;
+  padding: 0 40px;
+  border-bottom: 1px solid var(--hairline);
+  background-color: var(--color-panel-solid);
+}
+
+.shell-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  color: var(--gray-11);
+  font-size: 14px;
+  line-height: 20px;
+  list-style: none;
+}
+
+.shell-crumbs li {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.shell-crumbs li:last-child {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.shell-crumbs a {
+  border-radius: 2px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.shell-crumbs a:hover {
+  color: var(--gray-12);
+}
+
+.shell-crumb-separator {
+  color: var(--gray-8);
+}
+
+.shell-crumb-current {
+  overflow: hidden;
+  color: var(--gray-12);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.shell-header-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* The header's controls are all 36px high. */
+.shell-header-tools .rt-IconButton,
+.shell-header-tools .rt-BaseButton {
+  --base-button-height: 36px;
+}
+
+.shell-search-form {
+  flex: 0 1 200px;
+  width: 200px;
+  min-width: 0;
+}
+
+.shell-search {
+  --text-field-height: 36px;
+  width: 100%;
+}
+
+.shell-ledger-menu {
+  min-width: var(--radix-dropdown-menu-trigger-width);
+}
+
+/* ---- Period stepper ----------------------------------------------------------------------- */
+
+.shell-period {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  height: 36px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-2);
+  background-color: var(--color-panel-solid);
+}
+
+.shell-period-step {
+  box-sizing: border-box;
+  width: 34px;
+  height: auto;
+  margin: 0;
+  padding: 0;
+}
+
+.shell-period-step:first-child {
+  border-radius: var(--radius-2) 0 0 var(--radius-2);
+}
+
+.shell-period-step:last-child {
+  border-radius: 0 var(--radius-2) var(--radius-2) 0;
+}
+
+/* Pressed is as hovered: a tap can press without hovering, and Radix's pressed fill is another. */
+.shell-period-step:hover:not(:disabled),
+.shell-period-step:active:not(:disabled),
+.shell-period-label:hover,
+.shell-period-label:active,
+.shell-period-label[data-state='open'] {
+  background-color: var(--surface-subtle);
+  color: var(--gray-12);
+}
+
+.shell-period-label {
+  box-sizing: border-box;
+  min-width: 128px;
+  height: auto;
+  margin: 0;
+  padding: 0 8px;
+  border-right: 1px solid var(--hairline);
+  border-left: 1px solid var(--hairline);
+  border-radius: 0;
+  /* The design's own size, whatever the theme's scaling (a Button's type follows it). */
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+/* On a phone: a full-width strip under the navy bar. */
+.shell-period-strip {
+  display: flex;
+  justify-content: center;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--hairline);
+  background-color: var(--color-panel-solid);
+}
+
+.shell-period-strip .shell-period {
+  width: 100%;
+}
+
+.shell-period-strip .shell-period-label {
+  flex: 1 1 0;
+}
+
+.shell-period-strip .shell-period-step {
+  width: 44px;
+}
+
+/* ---- Settings menu and picker --------------------------------------------------------------- */
+
+.shell-settings {
+  display: flex;
+  align-items: flex-start;
+}
+
+.shell-settings-content {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* It starts where a page's content does (PageContainer's 32px gutter), and the page's own
+   gutter, less 4px, is the design's 28px between the two. It may run to the foot of the window
+   (it starts 96px down: the header and the page's 32px), over the page's 48px of bottom padding,
+   which its negative margin gives back: so a short page never scrolls because of the menu, and
+   the whole menu shows in a 900px window without a scrollbar of its own. */
+.shell-settings-nav {
+  position: sticky;
+  top: 88px;
+  display: flex;
+  flex: 0 0 210px;
+  flex-direction: column;
+  gap: 16px;
+  max-height: calc(100vh - 96px);
+  margin: 0 -4px -48px 32px;
+  overflow-y: auto;
+}
+
+.shell-settings-home {
+  align-self: flex-start;
+  border-radius: 2px;
+  color: var(--gray-12);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 20px;
+  text-decoration: none;
+}
+
+.shell-settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.shell-settings-label {
+  margin: 0;
+  padding: 0 10px 4px;
+  color: var(--gray-10);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.shell-settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shell-settings-link {
+  display: block;
+  padding: 6px 10px;
+  border-left: 2px solid transparent;
+  border-radius: 0 4px 4px 0;
+  color: color-mix(in srgb, var(--gray-12) 40%, var(--gray-11));
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  text-decoration: none;
+}
+
+.shell-settings-link:hover {
+  background-color: var(--gray-3);
+}
+
+.shell-settings-link[aria-current] {
+  border-left-color: var(--accent-9);
+  background-color: var(--color-panel-solid);
+  color: var(--gray-12);
+  font-weight: 700;
+}
+
+/* Below 1440px: one bar above the page, inside the page's gutters. */
+.shell-settings-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  max-width: 1536px;
+  margin: 0 16px 20px;
+  padding: 10px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background-color: var(--color-panel-solid);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+@media (min-width: 768px) {
+  .shell-settings-bar {
+    margin-right: 32px;
+    margin-left: 32px;
+  }
+}
+
+@media (min-width: 1664px) {
+  .shell-settings-bar {
+    margin-right: auto;
+    margin-left: auto;
+  }
+}
+
+.shell-settings-bar .shell-settings-home {
+  align-self: center;
+  font-size: 14px;
+}
+
+.shell-settings-bar-label {
+  color: var(--gray-11);
+  font-size: 13px;
+}
+
+/* ---- Phone: top bar (a NavySurface), tab bar, "More" sheet --------------------------------- */
+
+.shell-phone-top {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.shell-phone-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  padding-top: calc(14px + env(safe-area-inset-top));
+  border-bottom: 2px solid var(--accent-9);
+}
+
+.shell-phone-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--gray-12);
+  text-decoration: none;
+}
+
+.shell-phone-brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.shell-phone-name {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 18px;
+  letter-spacing: 0.18em;
+}
+
+.shell-phone-sub {
+  overflow: hidden;
+  color: color-mix(in srgb, var(--gray-11) 55%, var(--gray-10));
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-avatar-button {
+  margin: 0;
+  padding: 0;
+}
+
+/* The current tab's mark is the bar's accent: "More" is a gray button, whose own accent is gray. */
+.shell-tabbar {
+  --shell-tab-mark: var(--accent-9);
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 30;
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 1px solid var(--hairline);
+  background-color: var(--color-panel-solid);
+}
+
+.shell-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shell-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 60px;
+  margin: 0;
+  padding: 0;
+  border-top: 2px solid transparent;
+  border-radius: 0;
+  background-color: transparent;
+  color: var(--gray-11);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  letter-spacing: inherit;
+  text-decoration: none;
+}
+
+.shell-tab::before {
+  width: 6px;
+  height: 6px;
+  background-color: transparent;
+  content: '';
+  transform: rotate(45deg);
+}
+
+.shell-tab[aria-current],
+.shell-tab[aria-expanded='true'] {
+  border-top-color: var(--shell-tab-mark);
+  color: var(--gray-12);
+  font-weight: 700;
+}
+
+.shell-tab[aria-current]::before,
+.shell-tab[aria-expanded='true']::before {
+  background-color: var(--shell-tab-mark);
+}
+
+/* The sheet is a modal dialog drawn above the tab bar; its overlay dims the rest. */
+.rt-BaseDialogContent.shell-sheet {
+  position: fixed;
+  right: 0;
+  bottom: calc(62px + env(safe-area-inset-bottom));
+  left: 0;
+  width: 100%;
+  max-width: none;
+  max-height: calc(100dvh - 140px);
+  margin: 0;
+  padding: 12px 16px;
+  overflow-y: auto;
+  border-top: 1px solid var(--hairline);
+  border-radius: 0;
+  box-shadow: 0 -8px 24px rgb(12 26 46 / 12%);
+}
+
+.shell-sheet-ledger {
+  margin-bottom: 12px;
+}
+
+.shell-sheet-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shell-sheet-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 4px;
+  color: var(--gray-12);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  text-decoration: none;
+}
+
+.shell-sheet-link[aria-current] {
+  background-color: var(--gray-3);
+  font-weight: 600;
+}
+
+.shell-sheet-badge {
+  flex: none;
+  padding: 0 7px;
+  border-radius: 9px;
+  background-color: var(--accent-3);
+  color: var(--accent-12);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.shell-sheet-beta {
+  flex: none;
+  color: var(--gray-10);
+  font-size: 12px;
+}
+
+.shell-sheet-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline-soft);
+}
+
+/* ---- A message in the shell's page area: no ledger yet, the ledgers didn't load ------------ */
+
+.shell-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  padding: 48px 16px 56px;
+  border-radius: var(--radius-3);
+}
+
+.shell-panel-paper {
+  width: 100%;
+  max-width: 420px;
+}
+
+.shell-panel-card {
+  border-bottom: 3px solid var(--accent-9);
+}
+
+.shell-crumbs-nav {
+  flex: 1 1 auto;
+  min-width: 0;
+}

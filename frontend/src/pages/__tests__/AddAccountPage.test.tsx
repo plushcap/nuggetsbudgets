@@ -42,7 +42,7 @@ describe('AddAccountPage (react-hook-form)', () => {
   it('submits a FormData payload with the entered + default values', async () => {
     renderPage();
 
-    await userEvent.type(screen.getByPlaceholderText(/Primary Checking/i), 'My Checking');
+    await userEvent.type(screen.getByLabelText(/^Name/), 'My Checking');
     await userEvent.click(screen.getByRole('button', { name: /create account/i }));
 
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
@@ -57,10 +57,10 @@ describe('AddAccountPage (react-hook-form)', () => {
     expect(navigate).toHaveBeenCalledWith('/accounts');
   });
 
-  it('refuses an initial balance it can\'t read, beside the field, and sends nothing', async () => {
+  it('refuses an opening balance it can\'t read, beside the field, and sends nothing', async () => {
     renderPage();
-    await userEvent.type(screen.getByPlaceholderText(/Primary Checking/i), 'My Checking');
-    const box = screen.getByLabelText(/initial balance/i);
+    await userEvent.type(screen.getByLabelText(/^Name/), 'My Checking');
+    const box = screen.getByLabelText(/opening balance/i);
     await userEvent.type(box, '1,2oo');
     await userEvent.click(screen.getByRole('button', { name: /create account/i }));
     expect(await screen.findByText(UNREADABLE_AMOUNT_MESSAGE)).toBeInTheDocument();
@@ -75,6 +75,39 @@ describe('AddAccountPage (react-hook-form)', () => {
   });
 });
 
+// The add form asks for what POST /accounts keeps; the rest of it is folded under "More".
+describe('AddAccountPage sections', () => {
+  it('folds the rarely used fields under "More", and sends what is set there', async () => {
+    mutateAsync.mockClear();
+    renderPage();
+    const more = screen.getByRole('button', { name: /More \(optional\)/ });
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    // Folded, its fields stay in the form (their values are sent) but out of sight.
+    expect(screen.getByLabelText('Account number')).not.toBeVisible();
+
+    await userEvent.click(more);
+    expect(screen.getByLabelText('Account number')).toBeVisible();
+    await userEvent.type(screen.getByLabelText('Account number'), '4321');
+    await userEvent.click(screen.getByRole('switch', { name: /Exclude from net worth/ }));
+    await userEvent.type(screen.getByLabelText(/^Name/), 'My Checking');
+    await userEvent.click(screen.getByRole('button', { name: /create account/i }));
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    const fd = mutateAsync.mock.calls[0][0] as FormData;
+    expect(fd.get('account_number')).toBe('4321');
+    expect(fd.get('exclude_account_balance')).toBe('true');
+  });
+
+  // POST /accounts keeps no subtype, sort order or month-end rule: the edit form has them.
+  it('leaves out the fields only an update keeps', async () => {
+    renderPage();
+    await userEvent.click(screen.getByRole('button', { name: /More \(optional\)/ }));
+    expect(screen.queryByLabelText('Subtype')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Sort order')).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: /Zero balance at month-end/ })).not.toBeInTheDocument();
+  });
+});
+
 // The image's checks were toasts, and took any image type the server then refused; they
 // show beside its button, read with it, by the server's types, names and size.
 describe('AddAccountPage image', () => {
@@ -84,11 +117,13 @@ describe('AddAccountPage image', () => {
     vi.mocked(toast.error).mockClear();
     const user = userEvent.setup({ applyAccept: false });
     renderPage();
-    const button = screen.getByRole('button', { name: 'Upload Image' });
+    // The photo is one of the rarely used fields, folded under "More".
+    await user.click(screen.getByRole('button', { name: /More \(optional\)/ }));
+    const button = screen.getByRole('button', { name: 'Choose image' });
     const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
     // The file dialog offers the four types the server takes, as My Profile's does, not image/*.
     expect(input).toHaveAttribute('accept', 'image/jpeg,image/png,image/gif,image/webp');
-    const hint = 'JPG, PNG, GIF or WebP (max 5MB)';
+    const hint = 'JPEG, PNG, GIF or WebP, up to 5 MB.';
     await user.upload(input, new File(['svg'], 'logo.svg', { type: 'image/svg+xml' }));
     expect(button).toHaveAccessibleDescription(`Choose a JPEG, PNG, GIF or WebP image. ${hint}`);
     await user.upload(input, new File(['jpg'], 'logo.jfif', { type: 'image/jpeg' }));
@@ -97,7 +132,7 @@ describe('AddAccountPage image', () => {
 
     await user.upload(input, new File(['png'], 'logo.png', { type: 'image/png' }));
     expect(screen.queryByText(/isn't taken/)).not.toBeInTheDocument();
-    await user.type(screen.getByPlaceholderText(/Primary Checking/i), 'My Checking');
+    await user.type(screen.getByLabelText(/^Name/), 'My Checking');
     await user.click(screen.getByRole('button', { name: /create account/i }));
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
     expect(JSON.stringify([...(mutateAsync.mock.calls[0][0] as FormData).values()].map((v) => (v instanceof File ? v.name : v)))).toContain('logo.png');

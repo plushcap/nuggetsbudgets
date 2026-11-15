@@ -9,7 +9,9 @@ import { isUnreadableAmount, UNREADABLE_REQUIRED_AMOUNT_MESSAGE } from '../forms
  * The investment event pages' one form: what an event's field config says, and
  * what the form does with it, apart from drawing it (InvestmentEventForm.tsx).
  *
- * A config lists its fields in rows, in the order they're checked and focused. Each field
+ * A config lists its fields in the order they're shown, checked and focused: the form lays
+ * them two to a row from `sm` up (one to a row on a phone), a switch, a segmented choice and a
+ * custom field taking a row of their own. Each field
  * names the form value it edits and the DOM id of its control (its label, its message and the
  * focus go by the id), and may say when it shows and why its value can't be sent. A submit
  * is refused while a shown field has a problem; once none has, the request the config builds
@@ -48,14 +50,18 @@ interface ValueSpec<T, C> extends SpecBase<T> {
   problem?: (values: T, context: C) => string | null;
   /** Its problem shows as it is typed, before any submit. */
   live?: boolean;
-  /** A note under the field. */
+  /** A line of help under the field (a switch's: under its label). */
   note?: FieldText<T>;
+  /** Marks the label with the red asterisk: the form can't be sent without it. */
+  required?: boolean;
 }
 
 export interface SelectSpec<T, C> extends ValueSpec<T, C> {
   kind: 'select';
   options: (lists: OptionLists, values: T) => Option[];
   placeholder?: string;
+  /** A few fixed choices, all in sight: a row of buttons across the form, not a list (an action's kind). */
+  segmented?: boolean;
 }
 
 export interface DateSpec<T, C> extends ValueSpec<T, C> {
@@ -105,9 +111,11 @@ export interface CustomFieldProps<T extends FieldValues, C> {
   shown: (id: string) => string | null;
 }
 
-/** A field the config draws itself (a sale's lots), with problems on the ids it draws. */
+/** A field the config draws itself (a sale's lots, a buy's total), with problems on the ids it draws. */
 export interface CustomSpec<T extends FieldValues, C> extends SpecBase<T> {
   kind: 'custom';
+  /** What it draws is one field of the grid (a `FormField`); without it, it takes the whole row. */
+  cell?: boolean;
   problems?: (values: T, context: C) => ReadonlyArray<readonly [string, string | null]>;
   render: (props: CustomFieldProps<T, C>) => ReactNode;
 }
@@ -122,15 +130,17 @@ export type ValueFieldSpec<T, C> =
 
 export type FieldSpec<T extends FieldValues, C> = ValueFieldSpec<T, C> | RatioSpec<T, C> | CustomSpec<T, C>;
 
-/** One field across the row, or several side by side (from sm up). */
-export type FieldRow<T extends FieldValues, C> = FieldSpec<T, C> | readonly FieldSpec<T, C>[];
+/** What an event form keeps in the address: its account's and its security's uuid. */
+export interface EventAddress {
+  account?: string;
+  security?: string;
+}
 
 export interface InvestmentEventConfig<T extends FieldValues, C = undefined, B = unknown> {
   /** Starts the ids that aren't a field's own (the form-wide message's). */
   id: string;
   title: string;
   subtitle?: string;
-  icon: ReactNode;
   /** Where Cancel, the header's back link and a recorded event go. */
   backPath: string;
   submitLabel: string;
@@ -139,7 +149,14 @@ export interface InvestmentEventConfig<T extends FieldValues, C = undefined, B =
   failureMessage: string;
   /** The form's first values, from the page's query string. */
   defaults: (params: URLSearchParams) => T;
-  rows: readonly FieldRow<T, C>[];
+  /**
+   * The account and the security chosen, for the address (`?account=`, `?security=`): the form
+   * keeps them there as they change, so the event-type tabs carry them to the next form, whose
+   * `defaults` read them. A form names only what it has; '' takes the parameter out.
+   */
+  address?: (values: T) => EventAddress;
+  /** The fields, in the order they're shown, checked and focused. */
+  fields: readonly FieldSpec<T, C>[];
   /** Has an account field: the form asks for the accounts (the others never did). */
   accounts?: boolean;
   /** Lists every security, the inactive ones too (a price for one no longer held). */
@@ -162,21 +179,19 @@ export const formProblemId = (configId: string): string => `${configId}-form`;
 /** The label or note for these values. */
 export const textFor = <T>(text: FieldText<T>, values: T): string => (typeof text === 'function' ? text(values) : text);
 
-/** The fields shown for these values, in order: a row's side by side, a ratio's two parts. */
+/** The fields shown for these values, in order, a ratio as its two parts. */
 export function shownFields<T extends FieldValues, C>(
-  rows: readonly FieldRow<T, C>[],
+  fields: readonly FieldSpec<T, C>[],
   values: T,
 ): Array<ValueFieldSpec<T, C> | CustomSpec<T, C>> {
   const shows = (spec: { when?: (values: T) => boolean }) => spec.when?.(values) ?? true;
-  const fields: Array<ValueFieldSpec<T, C> | CustomSpec<T, C>> = [];
-  for (const row of rows) {
-    for (const spec of Array.isArray(row) ? (row as readonly FieldSpec<T, C>[]) : [row as FieldSpec<T, C>]) {
-      if (!shows(spec)) continue;
-      if (spec.kind === 'ratio') fields.push(...spec.parts.filter(shows));
-      else fields.push(spec);
-    }
+  const shown: Array<ValueFieldSpec<T, C> | CustomSpec<T, C>> = [];
+  for (const spec of fields) {
+    if (!shows(spec)) continue;
+    if (spec.kind === 'ratio') shown.push(...spec.parts.filter(shows));
+    else shown.push(spec);
   }
-  return fields;
+  return shown;
 }
 
 /**
@@ -190,7 +205,7 @@ export function investmentEventProblems<T extends FieldValues, C, B>(
   values: T,
   context: C,
 ): Array<[string, string]> {
-  const fields = shownFields(config.rows, values);
+  const fields = shownFields(config.fields, values);
   const found: Array<[string, string]> = [];
   for (const spec of fields) {
     if (spec.kind === 'custom') {

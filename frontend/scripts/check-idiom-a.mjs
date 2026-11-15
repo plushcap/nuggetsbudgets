@@ -3,34 +3,36 @@
  * Idiom A design-system guard, plus the calendar-date guard.
  *
  * Fails the build if banned styling patterns are reintroduced into the frontend
- * (see CLAUDE.md "UI / theming / a11y"). The whole app leads on Radix Themes:
+ * (see CLAUDE.md "UI / theming"). The whole app leads on Radix Themes:
  * colour must come from Radix props or `var(--*)` arbitrary classes — never from
  * `dark:` classes, static Tailwind palette classes, `bg-white`/`text-black`, a hex
  * chosen by `isDark` or the appearance, or the retired `accessible-*`/`dark-*` token
- * layers. Text isn't set in a step-9/10 colour, nor in step 11 of the scales whose step
- * 11 is under 4.5:1 on the app's gray-2 page in light mode; an icon (a lucide-react
- * component or an SVG element) may be, as it isn't text (3:1 is its bar). No colour goes in
- * an inline style (`style={…}` read through consts, functions and spreads), save one from
- * data (a user-chosen or a chart colour), which a comment on its property says why:
+ * layers. No colour goes in an inline style (`style={…}` read through consts, functions and
+ * spreads), save one from data (a user-chosen or a chart colour), which a comment on its
+ * property says why:
  * `/* lint:guard colour: <a few words> *\/`. A comment is the property's it comes before, on
  * that property's line or on a line of its own above it, or the property's it follows when it
  * ends that property's line: in `color: c, /* … *\/ backgroundColor: d` it marks backgroundColor
- * only. A colour written out can't be marked; only the FIXED_ARTWORK files (the Nuggets logo)
- * keep theirs. Browser confirm()/alert() are banned too.
+ * only. A colour written out can't be marked: a hex lives in a CSS file or an SVG asset, never
+ * in TSX (the Nuggets mark is assets/nuggets-mark.svg). Browser confirm()/alert() are banned too.
+ *
+ * Which step of a scale a text takes is the design's choice, not this guard's: it no longer
+ * reads text contrast (step 9/10 or 3-8 as text, step 11 without highContrast, `text-white` on a
+ * fill, a hand-written gray-3 hover). The Nuggets brand's look (index.css, `.nuggets-brand`)
+ * decides those.
  *
  * It also reads a style through a const map (`styles.card`),
  * `Object.assign`, the app's own imports, another style prop (`labelStyle`) and a DOM write
  * (`el.style.color =`); a template's const substitution, a same-file function's or useMemo's
- * return, an alias and destructuring behind a marker; step-9/10 text of any hue; steps 3–8 text,
- * `text-white`, <Badge>/<Callout.Text> colours, more appearance tests, vendor prefixes and code
- * after a leading block comment. It no longer flags a non-colour custom property, a colour word in
- * url(), a mask, or color-mix of a marked colour; a marker may start on the next line or sit
- * before `return ({ … })`, and one whose reason is under three words is an error.
+ * return, an alias and destructuring behind a marker; more appearance tests, vendor prefixes
+ * and code after a leading block comment. It doesn't flag a non-colour custom property, a colour
+ * word in url(), a mask, or color-mix of a marked colour; a marker may start on the next line or
+ * sit before `return ({ … })`, and one whose reason is under three words is an error.
  *
  * It catches, too, a colour written out beside data in color-mix()/light-dark(), a
  * custom property of data whose name isn't a measure's (`--swatch`), `el.style['color'] =`,
- * `el.style.cssText =` and `setAttribute('style', …)`, a <Callout.Root color>'s text, and a class
- * or colour read from a const map or a same-file function's result (`status.cardClass`).
+ * `el.style.cssText =` and `setAttribute('style', …)`, and a class read from a const map or a
+ * same-file function's result (`status.cardClass`).
  *
  * Also a colour written out in an object passed in a call or a prop
  * not named …Style (`renderIcon(v, { color: '#f00' })`), `<T.Dialog.Title color>` through a
@@ -79,7 +81,7 @@ const RULES = [
   { re: /accessible-(?:text|focus|bg|border)/, msg: 'Retired `accessible-*` token layer — use var(--gray-*)/var(--accent-*).' },
   { re: /\bdark-(?:text|bg|border)-/, msg: 'Retired `dark-*` token layer — use var(--*) (which self-swaps).' },
   { re: /window\.(?:confirm|alert)\s*\(/, msg: 'Browser confirm()/alert() — use ConfirmationDialog + useConfirmation.' },
-  // The rest of the static palette (only gray had a rule), and text a reader can't read.
+  // The rest of the static palette (only gray had a rule).
   {
     re: /\b(?:bg|text|border|ring|from|to|via|fill|stroke|divide|outline|placeholder|decoration|caret|accent|shadow)-(?:slate|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|mauve|olive|mist|taupe)-\d{2,3}\b/,
     msg: 'Static Tailwind palette colour — the theme picker can\'t change it; use a Radix color prop or var(--accent-*)/var(--red-*) etc.',
@@ -91,8 +93,6 @@ const RULES = [
     msg: 'Static Tailwind palette colour through a variable — the theme picker can\'t change it; use a Radix color prop or var(--accent-*)/var(--red-*) etc.',
   },
   { re: /\b(?:from|via|to)-white\b/, msg: 'Static white in a gradient — it stays white in dark mode; use var(--color-background) / var(--color-panel-solid).' },
-  // White text on a fill. A step-9 fill's text is its --<color>-contrast, which is
-  // dark on the light fills (amber, yellow, lime, mint, sky).
   // One money formatter. An Intl currency format written by hand hard-codes the
   // currency and locale the household setting will choose.
   {
@@ -100,52 +100,6 @@ const RULES = [
     exempt: (rel) => MONEY_FORMAT_PENDING.has(rel),
     re: /\bstyle:\s*['"]currency['"]/,
     msg: 'A money format written by hand — use formatMoney (@nuggets/shared), or formatCurrency (utils/currency.ts) for accounting parentheses.',
-  },
-  // A row's hover is the row-hover class (index.css): on it, a coloured badge's step-11 text goes
-  // to step 12, which a bare hover:bg-[var(--gray-3)] leaves under AA.
-  {
-    skipTests: true,
-    re: /(?<![\w-])hover:bg-\[var\(--gray-a?3\)\]/,
-    msg: '`hover:bg-[var(--gray-3)]` — use the row-hover class: on its hover a coloured badge\'s text goes to step 12, which stays readable on gray-3.',
-  },
-  { skipTests: true, re: /(?<![\w-]|\bdark:(?:[\w@*!-]+:)*)text-white(?![\w-])/, msg: '`text-white` — text on a step-9 fill is text-[var(--<color>-contrast)] (dark on amber, yellow, lime, mint and sky); elsewhere use var(--gray-12).' },
-];
-
-/**
- * A text colour, as a class or a `color:` style, ending in one of `steps` of a scale in
- * `scales`: text-[var(--red-9)], text-[color:var(--red-9)], Tailwind 3's text-[--red-9],
- * Tailwind 4's text-(--red-9) and text-(color:--red-9), an alpha step (-a9), and a `color:`
- * whose value holds the variable (a ternary, across lines too: a style's value ends at a
- * comma, semicolon or brace).
- */
-const textColour = (scales, steps, { classesOnly = false } = {}) => {
-  const variable = `--${scales}-a?(?:${steps})`;
-  const classes = `text-\\[(?:color:)?var\\(${variable}\\)\\]|text-\\[(?:color:)?${variable}\\]|text-\\((?:color:)?${variable}\\)`;
-  return new RegExp(classesOnly ? classes : `${classes}|(?:^|[^\\w-])color:\\s*[^,;}]*var\\(${variable}\\)`, 'g');
-};
-
-// Matched against the whole file; a match inside an icon's tag (a lucide-react component,
-// or an SVG element) is let through: an icon isn't text, so its bar is 3:1, which step 9
-// clears. So is one in a string held for an icon: the value of a property, variable or
-// attribute whose name says so (`iconClass: 'text-[var(--green-9)]'`, `const iconColor = …`).
-const TEXT_RULES = [
-  {
-    // A hue chosen at run time (`text-[var(--${c}-9)]`) is a step-9/10 text all the same.
-    re: textColour('(?:[a-z]+|\\$\\{[^}]*\\})', '9|10'),
-    msg: 'Text in a step-9/10 colour — those are fills, as low as 1.2:1 on the page (WCAG AA wants 4.5:1). Use step 11, or 12 (see the next rule). A chart series takes its colour from useChartTheme.',
-  },
-  {
-    re: textColour('(?:green|amber|yellow|orange|teal|jade)', '11'),
-    msg: 'Text in green/amber/yellow/orange/teal/jade step 11 — 4.26–4.46:1 on the app\'s gray-2 page in light mode, under AA. Use step 12.',
-  },
-  {
-    // Steps 3–8 are backgrounds and borders (gray-7 text is about 1.9:1); 1 and 2
-    // are text only on a step-12 fill (an inverted toast). An icon may be one, and so may a mark
-    // hidden from assistive technology (a separator bullet). A class only: an inline style's
-    // colour is the inline-colour rule's, and a stylesheet's (a disabled control's) is CSS's.
-    re: textColour('[a-z]+', '[3-8]', { classesOnly: true }),
-    msg: 'Text in a step 3–8 colour — those are backgrounds and borders, far under AA. Use step 11 or 12; a decorative mark (a separator) takes aria-hidden.',
-    letHidden: true,
   },
 ];
 
@@ -191,19 +145,6 @@ const FILE_RULES = [
     msg: 'A value picked from a map by appearance — the JS `dark:`; it ignores the accent and gray pickers. Read the theme (useChartTheme) or use var(--*).',
   },
 ];
-
-// A colour whose step 11 is under AA on the gray-2 page: in a color="…" or anywhere in a
-// color={…} expression (a ternary, `'amber' as const`, or the const it names).
-const LOW_CONTRAST_SCALES = new Set(['green', 'amber', 'yellow', 'orange', 'teal', 'jade']);
-// Radix's text components, which draw a color prop's step 11 unless highContrast (Strong, Em and
-// Quote don't take one, but a guard costs nothing). Read under an alias (`Text as RText`) or a
-// namespace (`Themes.Text`); a name imported from another package (lucide's Link icon, the
-// router's Link) isn't one.
-// A callout's root draws its text (its Callout.Text, a Heading in it) in its color's step 11 too,
-// on its own step-3 tint.
-const TEXT_COMPONENTS = new Set(['Text', 'Heading', 'Link', 'Code', 'Blockquote', 'Strong', 'Em', 'Quote', 'Badge', 'Callout.Root']);
-const TEXT_PROP_MSG =
-  '<Text color> (or <Heading>, <Link>, <Code>, <Badge>, <Callout.Root>, <Callout.Text>…) in green/amber/yellow/orange/teal/jade draws step 11, under AA on the gray-2 page — add highContrast, or use textColorProps() for a computed colour.';
 
 /** The file parsed as TypeScript (TSX for a .tsx file), with parent links. Its fileName is `rel`. */
 function parse(source, rel) {
@@ -596,24 +537,6 @@ function valueLiterals(expression, seen = new Set()) {
   return [];
 }
 
-/**
- * The colours a color={…} expression may hold: its string literals and, where it reads a
- * variable (`c`, `STATUS[s].color`), the strings the declaration that name refers to can give
- * (valueLiterals). In this file only: a prop or a parameter (but for its default) can't be
- * read, so a computed colour takes textColorProps().
- */
-function colourLiterals(expression) {
-  const found = literals(expression);
-  const root = rootIdentifier(expression);
-  if (root) {
-    for (const initializer of resolve(root)) {
-      if (initializer === PARAMETER || ts.isFunctionLike(initializer)) continue;
-      found.push(...valueLiterals(initializer));
-    }
-  }
-  return found;
-}
-
 // An inline style's colour. It belongs in a Radix prop, textColorProps() or a var(--*)
 // class, which the theme picker drives. A colour from data (a user's or a chart's) can't be a
 // class, so it may stay inline with a comment on its property (or on the object holding it)
@@ -692,15 +615,8 @@ function markerWords(comment) {
 }
 const isMarker = (comment) => (markerWords(comment)?.length ?? 0) >= 3;
 const SHORT_MARKER_MSG = 'A lint:guard colour marker with a reason under three words — it marks nothing. Say why the colour is from data: /* lint:guard colour: <a few words> */.';
-// Fixed artwork, the same in every theme: its written-out colours may stay inline.
-const FIXED_ARTWORK = new Map([
-  ['components/NuggetsLogo.tsx', 'the Nuggets logo, gold artwork the same in every theme'],
-  ['components/NuggetSpinner.tsx', 'the loading spinner, the Nuggets logo’s gold artwork'],
-]);
 const INLINE_COLOUR_MSG =
   'An inline colour style — the theme picker can\'t reach it. Use a Radix prop (color, highContrast, variant), textColorProps(), or a var(--*) class (text-[var(--gray-11)], bg-[var(--gray-3)], border-t border-[var(--gray-6)]). A colour from data (a user-chosen or a chart colour) may stay inline with a comment on its property saying why: /* lint:guard colour: <a few words> */.';
-const INLINE_HUE_TEXT_MSG =
-  'Text in a step-9/10 colour whatever its hue (`var(--${c}-9)`) — a marker can\'t keep it: those are fills. Use step 11, or textColorProps() with a color prop.';
 const INLINE_STATIC_MSG =
   'An inline colour style with its colour written out — a marker can\'t keep it: only a colour from data may stay inline. Use a Radix prop, textColorProps(), or a var(--*) class.';
 const PASSED_STATIC_MSG =
@@ -746,45 +662,6 @@ const RADIX_SCALES = new Set('gray mauve slate sage olive sand tomato red ruby c
 const COLOURS_PROP = /^(?:colors|[a-z]\w*Colors)$/;
 const CHART_STYLE_PROPS = new Set(['theme', 'legends', 'defs', 'markers', 'layers']);
 const DATA_COLOUR_PROP = /^(?:default|initial|preset|selected)[A-Z]|^presets$/;
-
-/** The innermost node of the parsed file that holds offset `index`. */
-function nodeAt(sf, index) {
-  let found = sf;
-  const visit = (node) => {
-    if (node.getStart(sf) <= index && index < node.end) {
-      found = node;
-      ts.forEachChild(node, visit);
-    }
-  };
-  ts.forEachChild(sf, visit);
-  return found;
-}
-
-/**
- * The name the string at offset `index` is held under: the property, variable or JSX attribute
- * whose value it is (through ternaries, `||`, template literals and `as const`), or null.
- */
-function holderName(sf, index) {
-  const node = nodeAt(sf, index);
-  if (!ts.isStringLiteralLike(node) && !ts.isTemplateLiteralToken(node)) return null;
-  for (let up = node.parent; up; up = up.parent) {
-    if (ts.isPropertyAssignment(up) || ts.isVariableDeclaration(up) || ts.isJsxAttribute(up)) {
-      return up.name.getText(sf);
-    }
-    if (
-      !ts.isConditionalExpression(up) &&
-      !ts.isBinaryExpression(up) &&
-      !ts.isParenthesizedExpression(up) &&
-      !ts.isTemplateExpression(up) &&
-      !ts.isTemplateSpan(up) &&
-      !ts.isAsExpression(up) &&
-      !ts.isJsxExpression(up)
-    ) {
-      return null;
-    }
-  }
-  return null;
-}
 
 const unwrap = (node) =>
   node && (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node) || ts.isTypeAssertionExpression(node))
@@ -1090,14 +967,12 @@ const isTestFile = (rel) => rel.startsWith('test/') || rel.includes('__tests__/'
  * another style prop (`labelStyle`, `contentStyle`), read through consts, maps,
  * functions, spreads, `Object.assign` and the app's own modules; a spread `{...{ style }}`; and a
  * DOM write (`el.style.color = …`, `el.style.setProperty('color', …)`, `Object.assign(el.style, …)`).
- * A colour written out is refused, marked or not, except in the FIXED_ARTWORK files; so is text in
- * a step-9/10 colour of any hue (`var(--${c}-9)`). Each property is reported once, where it's
+ * A colour written out is refused, marked or not. Each property is reported once, where it's
  * written; one in another module at the first place this file uses it.
  */
 function inlineColourStyles(sf, rel, lineOf) {
   const found = [];
   const reported = new Set();
-  const artwork = FIXED_ARTWORK.has(rel);
   // A test's object literals are the data it hands the code (a tag's colour in a fixture).
   const test = isTestFile(rel);
   const imports = importsOf(sf);
@@ -1113,9 +988,7 @@ function inlineColourStyles(sf, rel, lineOf) {
     const written = pieces.some((p) =>
       COLOUR_PROPERTY.test(key) && !p.includes('\0') ? !NOT_A_COLOUR.test(p) : p.split('\0').some((q) => COLOUR_IN_TEXT.test(q))
     );
-    if (written && !artwork) return INLINE_STATIC_MSG;
-    // Text in a fill step, whatever the hue: no marker keeps it.
-    if ((key === 'color' || bare === 'textFillColor') && parts.statics.some((p) => /var\(--(?:[\w-]*|\0)-a?(?:9|10)\)/.test(p))) return INLINE_HUE_TEXT_MSG;
+    if (written) return INLINE_STATIC_MSG;
     if (!parts.data || marked()) return null;
     if (custom && holdsMeasure(key)) return null;
     return INLINE_COLOUR_MSG;
@@ -1330,14 +1203,6 @@ function inlineColourStyles(sf, rel, lineOf) {
 /** The JSX element's own attribute `name` (not a nested element's), or undefined. */
 function attribute(element, name) {
   return element.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText() === name);
-}
-
-/** Whether the element is highContrast: a bare `highContrast`, or `={true}`. `={false}`, or an expression, may be off. */
-function isHighContrast(element) {
-  const attr = attribute(element, 'highContrast');
-  if (!attr) return false;
-  if (!attr.initializer) return true;
-  return ts.isJsxExpression(attr.initializer) && attr.initializer.expression?.kind === ts.SyntaxKind.TrueKeyword;
 }
 
 const CARD_FILL_MSG =
@@ -1947,32 +1812,6 @@ function tailwindLayoutProblems(sf, imports, lineOf) {
 // Radix's space tokens in px (at 100% scaling), for a negative inset written as its px.
 const RADIX_SPACE_PX = { 1: 4, 2: 8, 3: 12, 4: 16, 5: 24, 6: 32, 7: 40, 8: 48, 9: 64 };
 
-/** Each <Text color="green"> (or a kin) without highContrast in the parsed file, as { line, msg }. */
-function lowContrastTextProps(sf, imports, lineOf) {
-  const found = [];
-  const visit = (node) => {
-    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
-      const name = radixName(node.tagName, imports);
-      // A solid badge's text is its fill's --<color>-contrast, not step 11.
-      const solid = name === 'Badge' && attribute(node, 'variant')?.initializer?.text === 'solid';
-      const init = name && TEXT_COMPONENTS.has(name) && !solid ? attribute(node, 'color')?.initializer : undefined;
-      if (init) {
-        const values = ts.isStringLiteral(init)
-          ? [init.text]
-          : ts.isJsxExpression(init) && init.expression
-            ? colourLiterals(init.expression)
-            : [];
-        if (values.some((v) => LOW_CONTRAST_SCALES.has(v)) && !isHighContrast(node)) {
-          found.push({ line: lineOf(node.getStart(sf)), msg: TEXT_PROP_MSG });
-        }
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  return found;
-}
-
 // The page-width standard: a page's width comes from <PageContainer width=…> (wide by
 // default; form, editor or auth by its kind), never from a wrapper written in the page, and each
 // page component renders inside it in every state (loading, error, empty), so it doesn't change
@@ -2328,8 +2167,6 @@ function pageWidthProblems(sf, imports, lineOf) {
   return found;
 }
 
-const SVG_ELEMENTS = new Set(['svg', 'path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'ellipse', 'g']);
-
 // Instants (timestamptz) whose names end in `_date`; `new Date(...)` is right for them.
 const INSTANT_DATE_FIELDS = ['import_balance_date', 'import_posted_date', 'balance_date'];
 
@@ -2364,62 +2201,6 @@ const isComment = (line) => {
   if (t === '' && line.trim() !== '') return true;
   return t.startsWith('//') || t.startsWith('*') || t.startsWith('/*');
 };
-
-/** Whether the JSX element whose opening tag holds `index` is hidden from assistive technology (aria-hidden). */
-function ariaHiddenAt(sf, index) {
-  for (let node = nodeAt(sf, index); node; node = node.parent) {
-    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
-      const attr = attribute(node, 'aria-hidden');
-      if (!attr) return false;
-      if (!attr.initializer) return true;
-      const value = ts.isJsxExpression(attr.initializer) ? attr.initializer.expression : attr.initializer;
-      return value?.kind === ts.SyntaxKind.TrueKeyword || (ts.isStringLiteral(value) && value.text === 'true');
-    }
-    if (ts.isJsxElement(node) || ts.isJsxFragment(node)) return false;
-  }
-  return false;
-}
-
-/**
- * Where the JSX opening tag starting at `start` (its `<`) ends: the index after its `>`,
- * or -1. A `>` inside a `{…}` expression (an arrow function's `=>`, a comparison) or a
- * string doesn't end it.
- */
-export function tagEnd(text, start) {
-  let depth = 0;
-  let quote = null;
-  const limit = Math.min(text.length, start + 5000);
-  for (let i = start + 1; i < limit; i++) {
-    const ch = text[i];
-    if (quote) {
-      if (ch === '\\') i++;
-      else if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'" || ch === '`') {
-      quote = ch;
-    } else if (ch === '{') {
-      depth++;
-    } else if (ch === '}') {
-      depth--;
-    } else if (ch === '>' && depth === 0) {
-      return i + 1;
-    }
-  }
-  return -1;
-}
-
-/** The name of the JSX element whose opening tag holds `index` ('Text', 'Callout.Icon', 'svg'), or null. */
-function elementAt(text, index) {
-  for (let i = index; i >= 0 && i > index - 5000; i--) {
-    if (text[i] !== '<') continue;
-    const name = /^[A-Za-z][\w.]*/.exec(text.slice(i + 1, i + 80))?.[0];
-    if (!name) continue;
-    const end = tagEnd(text, i);
-    if (end > index) return name;
-    // The nearest tag before it is closed: `index` is in no tag's attributes.
-    return null;
-  }
-  return null;
-}
 
 /**
  * What the guards find in one file's text: `styling` (Idiom A), `dates` (the calendar-date
@@ -2460,18 +2241,6 @@ function findIn(source, rel) {
   });
 
   const imports = importsOf(sf);
-  const isIcon = (name) => name !== null && (imports.lucide.has(name) || SVG_ELEMENTS.has(name));
-  const heldForIcon = (index) => /icon/i.test(holderName(sf, index) ?? '');
-  for (const { re, msg, letHidden } of TEXT_RULES) {
-    for (const match of text.matchAll(re)) {
-      const line = lineOf(match.index);
-      if (isComment(lines[line - 1]) || isIcon(elementAt(text, match.index)) || heldForIcon(match.index)) continue;
-      if (letHidden && ariaHiddenAt(sf, match.index)) continue;
-      styling.push({ line, msg });
-    }
-  }
-
-  styling.push(...lowContrastTextProps(sf, imports, lineOf));
   styling.push(...cardFillProblems(sf, imports, lineOf));
   if (!isTest && /^(?:pages|components)\//.test(rel)) styling.push(...tailwindLayoutProblems(sf, imports, lineOf));
   if (!isTest && !MONEY_TEXT_EXEMPT.has(rel)) styling.push(...handFormattedMoney(sf, lineOf));
@@ -2545,7 +2314,7 @@ function main() {
   }
 
   if (violations > 0) {
-    console.error(`\n✖ Idiom A guard: ${violations} violation(s). See CLAUDE.md "UI / theming / a11y".`);
+    console.error(`\n✖ Idiom A guard: ${violations} violation(s). See CLAUDE.md "UI / theming".`);
   }
   if (dateViolations > 0) {
     console.error(`\n✖ Calendar-date guard: ${dateViolations} violation(s). See src/utils/dateUtils.ts and CLAUDE.md "Temporal types".`);

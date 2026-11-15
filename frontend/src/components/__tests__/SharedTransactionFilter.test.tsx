@@ -12,7 +12,7 @@ const bar = (filters: TransactionFilters, onFiltersChange = vi.fn()) => (
     <SharedTransactionFilter filters={filters} onFiltersChange={onFiltersChange} budgetPeriods={[]} budgetItems={[]} />
   </Theme>
 );
-const search = () => screen.getByPlaceholderText('Search transactions...');
+const search = () => screen.getByPlaceholderText('Search payee, account, item');
 
 describe('SharedTransactionFilter', () => {
   beforeEach(() => vi.useFakeTimers());
@@ -36,7 +36,7 @@ describe('SharedTransactionFilter', () => {
   it("keeps the amount bound it applied when the box's text isn't an amount, and says so", () => {
     const onFiltersChange = vi.fn();
     render(bar({ amountMin: 12 }, onFiltersChange));
-    fireEvent.click(screen.getByRole('button', { name: /^filters/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^more filters/i }));
     const min = screen.getByRole('textbox', { name: 'Minimum amount' });
     act(() => min.focus());
     fireEvent.change(min, { target: { value: '1o' } });
@@ -63,7 +63,7 @@ describe('SharedTransactionFilter', () => {
   it('applies no bound for an unreadable box that had none, and clearing the filters empties it', () => {
     const onFiltersChange = vi.fn();
     render(bar({ search: 'rent' }, onFiltersChange));
-    fireEvent.click(screen.getByRole('button', { name: /^filters/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^more filters/i }));
     const max = screen.getByRole('textbox', { name: 'Maximum amount' });
     act(() => max.focus());
     fireEvent.change(max, { target: { value: '5k' } });
@@ -82,7 +82,7 @@ describe('SharedTransactionFilter', () => {
   it('waits to say an accounting negative being typed is not an amount, and says so if left unclosed', () => {
     const onFiltersChange = vi.fn();
     render(bar({ amountMin: -5 }, onFiltersChange));
-    fireEvent.click(screen.getByRole('button', { name: /^filters/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^more filters/i }));
     const min = screen.getByRole('textbox', { name: 'Minimum amount' });
     act(() => min.focus());
     fireEvent.change(min, { target: { value: '(12' } });
@@ -105,7 +105,7 @@ describe('SharedTransactionFilter', () => {
   it('waits to say a grouped number being typed is not an amount, and says so if left unfinished', () => {
     const onFiltersChange = vi.fn();
     render(bar({ amountMax: 50 }, onFiltersChange));
-    fireEvent.click(screen.getByRole('button', { name: /^filters/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^more filters/i }));
     const max = screen.getByRole('textbox', { name: 'Maximum amount' });
     act(() => max.focus());
     for (const typed of ['1', '1 ', '1 2', '1 23']) {
@@ -131,5 +131,65 @@ describe('SharedTransactionFilter', () => {
     fireEvent.change(search(), { target: { value: 'typed' } });
     rerender(bar({ search: 'from the page' }));
     expect(search()).toHaveValue('from the page');
+  });
+
+  it('offers the views as presets of the filters, and reports one at once', () => {
+    const onFiltersChange = vi.fn();
+    const views = {
+      label: 'View',
+      options: [{ value: 'all', label: 'All' }, { value: 'transfers', label: 'Transfers' }],
+      value: 'all',
+      filtersFor: (value: string) => ({ transactionType: value === 'transfers' ? ('transfer' as const) : ('all' as const) }),
+    };
+    render(
+      <Theme>
+        <SharedTransactionFilter filters={{ search: 'rent' }} onFiltersChange={onFiltersChange} budgetPeriods={[]} budgetItems={[]} views={views} />
+      </Theme>,
+    );
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Transfers' }));
+    // No wait: a view is one click, not typing.
+    expect(onFiltersChange).toHaveBeenCalledTimes(1);
+    expect(onFiltersChange).toHaveBeenCalledWith({ search: 'rent', transactionType: 'transfer' });
+  });
+
+  it('draws bare rows for a table card, or a card of its own with the count', () => {
+    const { container, rerender } = render(
+      <Theme>
+        <SharedTransactionFilter variant="toolbar" filters={{}} onFiltersChange={vi.fn()} budgetPeriods={[]} budgetItems={[]} totalCount={12} filteredCount={12} />
+      </Theme>,
+    );
+    expect(container.querySelector('.rt-Card')).toBeNull();
+    expect(container.querySelectorAll('[data-filter-row]')).toHaveLength(2);
+    expect(screen.queryByText('12 transactions')).not.toBeInTheDocument();
+    rerender(
+      <Theme>
+        <SharedTransactionFilter filters={{}} onFiltersChange={vi.fn()} budgetPeriods={[]} budgetItems={[]} totalCount={12} filteredCount={12} />
+      </Theme>,
+    );
+    expect(container.querySelector('.rt-Card')).not.toBeNull();
+    expect(screen.getByText('12 transactions')).toBeInTheDocument();
+  });
+
+  it('counts the filters set under More filters, and clears back to the page\'s own', () => {
+    const onFiltersChange = vi.fn();
+    render(
+      <Theme>
+        <SharedTransactionFilter
+          filters={{ assignee: 'mine', dateFrom: '2026-10-01', search: 'rent' }}
+          onFiltersChange={onFiltersChange}
+          budgetPeriods={[]}
+          budgetItems={[]}
+          users={[]}
+          defaultFilters={{ assignee: 'mine-or-unassigned' }}
+        />
+      </Theme>,
+    );
+    // The assignee and the dates; the search isn't one of them.
+    expect(screen.getByRole('button', { name: /^more filters/i })).toHaveTextContent('2');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all filters' }));
+    act(() => vi.advanceTimersByTime(300));
+    expect(onFiltersChange).toHaveBeenLastCalledWith(expect.objectContaining({ assignee: 'mine-or-unassigned', dateFrom: '', search: '' }));
+    expect(screen.queryByRole('button', { name: 'Clear all filters' })).not.toBeInTheDocument();
   });
 });

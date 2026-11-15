@@ -1,30 +1,23 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { Navigate } from 'react-router-dom';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Eye, EyeOff, Shield, UserPlus } from 'lucide-react';
 import toast from 'react-hot-toast';
-import NuggetsLogo from '../components/NuggetsLogo';
-import NuggetSpinner from '../components/NuggetSpinner';
+import { Button, Code, Flex, TextField } from '@radix-ui/themes';
+import AuthCard from '../components/AuthCard';
+import AuthPage from '../components/AuthPage';
+import FormActions from '../components/FormActions';
+import { FormField, fieldHintId } from '../components/FormSection';
+import PageLoader from '../components/PageLoader';
+import PasswordInput from '../components/PasswordInput';
+import PasswordPolicyHint from '../components/PasswordPolicyHint';
 import { SetupStatusError } from '../components/SetupStatusError';
-import FieldError, { fieldErrorProps } from '../components/forms/FieldError';
+import { fieldErrorProps } from '../components/forms/FieldError';
 import { usePasswordPolicy, useSetupStatusQuery, useSetupAdminMutation } from '../hooks/queries';
-import { describePasswordPolicy, loginSchema, passwordProblem, type PasswordPolicy } from '@nuggets/shared';
+import { loginSchema, passwordProblem, type PasswordPolicy } from '@nuggets/shared';
 import { apiErrorMessage } from '../utils/errors';
 import { createDefaultAdminSetupForm, type AdminSetupFormData } from '../types/forms';
-import {
-  Card,
-  Flex,
-  Text,
-  Button,
-  IconButton,
-  TextField,
-  Callout,
-  Code,
-  Heading,
-} from '@radix-ui/themes';
-import PageContainer from '../components/PageContainer';
 
 /**
  * First-run setup's checks (react-hook-form), each beside its field: the setup
@@ -57,16 +50,16 @@ export const adminSetupFormSchema = (policy: PasswordPolicy) =>
     });
 
 const AdminSetupPage: React.FC = () => {
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const setupAdminMutation = useSetupAdminMutation();
   const isLoading = setupAdminMutation.isPending;
   const passwordPolicy = usePasswordPolicy();
   const schema = useMemo(() => adminSetupFormSchema(passwordPolicy), [passwordPolicy]);
-  const { register, handleSubmit, formState: { errors } } = useForm<AdminSetupFormData>({
+  const { register, handleSubmit, control, formState: { errors } } = useForm<AdminSetupFormData>({
     defaultValues: createDefaultAdminSetupForm(),
     resolver: zodResolver(schema),
   });
+  // The password as it is typed, for the line under it that says where it stands against the policy.
+  const [typedPassword, typedEmail] = useWatch({ control, name: ['password', 'email'] });
 
   // Whether setup already ran. Null while loading (the status screen) and when the probe
   // failed (a retry screen): only the server's answer may show the first-run form.
@@ -91,16 +84,9 @@ const AdminSetupPage: React.FC = () => {
   // Still loading setup status
   if (setupComplete === null) {
     return (
-      <Flex align="center" justify="center" className="bg-[var(--color-background)]" minHeight="100vh">
-        <PageContainer width="auth">
-          <Flex direction="column" align="center" gap="3">
-            <NuggetSpinner size={48} />
-            <Text size="2" color="gray">
-              Checking system status...
-            </Text>
-          </Flex>
-        </PageContainer>
-      </Flex>
+      <AuthPage>
+        <PageLoader label="Checking system status…" size={48} />
+      </AuthPage>
     );
   }
 
@@ -127,205 +113,111 @@ const AdminSetupPage: React.FC = () => {
   };
 
   return (
-    // A soft accent wash behind the card, from the theme so it follows the accent picker
-    // and the appearance; Radix has no gradient utility, so it's Tailwind's.
-    <Flex
-      align="center"
-      justify="center"
-      py="4"
-      className="bg-linear-to-br from-[var(--accent-3)] via-[var(--color-background)] to-[var(--accent-3)]"
-      minHeight="100vh"
-    >
-      <PageContainer width="auth">
-        {/* Header */}
-        <Flex direction="column" align="center" gap="3" mb="8">
-          <NuggetsLogo size={64} />
-          <Heading as="h1" size="8" align="center">
-            Welcome to Nuggets
-          </Heading>
-          <Text size="3" color="gray" align="center">
-            Set up your admin account to get started
-          </Text>
-        </Flex>
+    <AuthPage>
+      <AuthCard
+        title="Welcome to Nuggets"
+        subtitle="Create the first administrator."
+        footer="This account has full administrative access. After setup, administrators add everyone else from Settings."
+      >
+        <form noValidate onSubmit={handleSubmit(onSubmit)}>
+          <Flex direction="column" gap="3">
+            {/* The setup token comes first: only the operator, who can read the server log, has it. */}
+            <FormField
+              label="Setup token"
+              htmlFor="setupToken"
+              required
+              error={errors.setupToken?.message}
+              hint={
+                <>
+                  The backend prints a one-time setup token in its server log when it starts with no users (the line
+                  beginning &ldquo;First-run setup&rdquo;). To print a new one, run <Code>node dist/scripts/setup-token.js</Code>{' '}
+                  in the backend container.
+                </>
+              }
+            >
+              <TextField.Root
+                type="text"
+                id="setupToken"
+                size="3"
+                autoComplete="off"
+                spellCheck={false}
+                required
+                {...register('setupToken')}
+                {...fieldErrorProps('setupToken', errors.setupToken, fieldHintId('setupToken'))}
+              />
+            </FormField>
 
-        {/* Setup Form */}
-        <Card>
-          <Flex align="center" gap="2" mb="6">
-            <UserPlus size={20} className="text-[var(--accent-11)]" />
-            <Text size="5" weight="bold" color="gray" highContrast>
-              Create Admin Account
-            </Text>
-          </Flex>
+            <FormField label="First name" htmlFor="firstName" required error={errors.firstName?.message}>
+              <TextField.Root
+                type="text"
+                id="firstName"
+                size="3"
+                autoComplete="given-name"
+                required
+                {...register('firstName')}
+                {...fieldErrorProps('firstName', errors.firstName)}
+              />
+            </FormField>
 
-          <form noValidate onSubmit={handleSubmit(onSubmit)}>
-            <Flex direction="column" gap="5">
-              {/* Setup Token: only the operator, who can read the server log, has it */}
-              <Flex direction="column" gap="2">
-                <Text as="label" size="2" weight="medium" htmlFor="setupToken">
-                  Setup Token <Text as="span" color="red">*</Text>
-                </Text>
-                <TextField.Root
-                  type="text"
-                  id="setupToken"
-                  placeholder="Paste the setup token from the server log"
-                  size="3"
-                  autoComplete="off"
-                  spellCheck={false}
-                  required
-                  {...register('setupToken')}
-                  {...fieldErrorProps('setupToken', errors.setupToken, 'setupTokenHelp')}
+            <FormField label="Last name" htmlFor="lastName">
+              <TextField.Root type="text" id="lastName" size="3" autoComplete="family-name" {...register('lastName')} />
+            </FormField>
+
+            <FormField label="Email" htmlFor="email" required error={errors.email?.message}>
+              <TextField.Root
+                type="email"
+                id="email"
+                size="3"
+                autoComplete="username"
+                required
+                {...register('email')}
+                {...fieldErrorProps('email', errors.email)}
+              />
+            </FormField>
+
+            <FormField
+              label="Password"
+              htmlFor="password"
+              required
+              error={errors.password?.message}
+              hint={
+                <PasswordPolicyHint
+                  policy={passwordPolicy}
+                  password={typedPassword}
+                  email={typedEmail}
+                  // After a refused submit the field's own message says what is wrong.
+                  quietProblem={!!errors.password}
                 />
-                <FieldError fieldId="setupToken" message={errors.setupToken?.message ?? null} />
-                <Text id="setupTokenHelp" size="1" color="gray">
-                  The backend prints a one-time setup token in its server log when it starts with no
-                  users (the line beginning &ldquo;First-run setup&rdquo;). To print a new one, run{' '}
-                  <Code>node dist/scripts/setup-token.js</Code> in the backend container.
-                </Text>
-              </Flex>
+              }
+            >
+              <PasswordInput
+                id="password"
+                autoComplete="new-password"
+                required
+                {...register('password')}
+                {...fieldErrorProps('password', errors.password, fieldHintId('password'))}
+              />
+            </FormField>
 
-              {/* First Name */}
-              <Flex direction="column" gap="2">
-                <Text as="label" size="2" weight="medium" htmlFor="firstName">
-                  First Name <Text as="span" color="red">*</Text>
-                </Text>
-                <TextField.Root
-                  type="text"
-                  id="firstName"
-                  placeholder="Enter your first name"
-                  size="3"
-                  required
-                  {...register('firstName')}
-                  {...fieldErrorProps('firstName', errors.firstName)}
-                />
-                <FieldError fieldId="firstName" message={errors.firstName?.message ?? null} />
-              </Flex>
+            <FormField label="Confirm password" htmlFor="confirmPassword" required error={errors.confirmPassword?.message}>
+              <PasswordInput
+                id="confirmPassword"
+                autoComplete="new-password"
+                required
+                {...register('confirmPassword')}
+                {...fieldErrorProps('confirmPassword', errors.confirmPassword)}
+              />
+            </FormField>
 
-              {/* Last Name */}
-              <Flex direction="column" gap="2">
-                <Text as="label" size="2" weight="medium" htmlFor="lastName">
-                  Last Name
-                </Text>
-                <TextField.Root
-                  type="text"
-                  id="lastName"
-                  placeholder="Enter your last name"
-                  size="3"
-                  {...register('lastName')}
-                />
-              </Flex>
-
-              {/* Email */}
-              <Flex direction="column" gap="2">
-                <Text as="label" size="2" weight="medium" htmlFor="email">
-                  Email Address <Text as="span" color="red">*</Text>
-                </Text>
-                <TextField.Root
-                  type="email"
-                  id="email"
-                  placeholder="Enter your email address"
-                  size="3"
-                  required
-                  {...register('email')}
-                  {...fieldErrorProps('email', errors.email)}
-                />
-                <FieldError fieldId="email" message={errors.email?.message ?? null} />
-              </Flex>
-
-              {/* Password */}
-              <Flex direction="column" gap="2">
-                <Text as="label" size="2" weight="medium" htmlFor="password">
-                  Password <Text as="span" color="red">*</Text>
-                </Text>
-                <TextField.Root
-                  type={showPassword ? 'text' : 'password'}
-                  id="password"
-                  placeholder="Create a password"
-                  size="3"
-                  required
-                  {...register('password')}
-                  {...fieldErrorProps('password', errors.password, 'password-policy')}
-                >
-                  <TextField.Slot side="right">
-                    <IconButton
-                      type="button"
-                      variant="ghost"
-                      color="gray"
-                      size="2"
-                      onClick={() => setShowPassword(!showPassword)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    >
-                      {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                    </IconButton>
-                  </TextField.Slot>
-                </TextField.Root>
-                <FieldError fieldId="password" message={errors.password?.message ?? null} />
-                <Text id="password-policy" size="1" color="gray">
-                  {describePasswordPolicy(passwordPolicy)}
-                </Text>
-              </Flex>
-
-              {/* Confirm Password */}
-              <Flex direction="column" gap="2">
-                <Text as="label" size="2" weight="medium" htmlFor="confirmPassword">
-                  Confirm Password <Text as="span" color="red">*</Text>
-                </Text>
-                <TextField.Root
-                  type={showConfirmPassword ? 'text' : 'password'}
-                  id="confirmPassword"
-                  placeholder="Confirm your password"
-                  size="3"
-                  required
-                  {...register('confirmPassword')}
-                  {...fieldErrorProps('confirmPassword', errors.confirmPassword)}
-                >
-                  <TextField.Slot side="right">
-                    <IconButton
-                      type="button"
-                      variant="ghost"
-                      color="gray"
-                      size="2"
-                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                      aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
-                    >
-                      {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                    </IconButton>
-                  </TextField.Slot>
-                </TextField.Root>
-                <FieldError fieldId="confirmPassword" message={errors.confirmPassword?.message ?? null} />
-              </Flex>
-
-              {/* Submit Button */}
-              <Button type="submit" disabled={isLoading} size="3" >
-                {isLoading ? (
-                  <Flex align="center" gap="2">
-                    <NuggetSpinner size={18} />
-                    Creating Admin Account…
-                  </Flex>
-                ) : (
-                  'Create Admin Account'
-                )}
+            <FormActions>
+              <Button type="submit" size="3" disabled={isLoading} loading={isLoading}>
+                Create administrator
               </Button>
-            </Flex>
-          </form>
-
-          {/* Security Notice */}
-          <Callout.Root mt="6">
-            <Callout.Icon>
-              <Shield size={16} />
-            </Callout.Icon>
-            <Flex direction="column" gap="1">
-              <Text size="2" weight="medium">
-                Security Notice
-              </Text>
-              <Callout.Text>
-                This account will have full administrative access to manage users and system settings.
-                After setup, additional users can only be created by administrators from the settings page.
-              </Callout.Text>
-            </Flex>
-          </Callout.Root>
-        </Card>
-      </PageContainer>
-    </Flex>
+            </FormActions>
+          </Flex>
+        </form>
+      </AuthCard>
+    </AuthPage>
   );
 };
 

@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { buildAccountTransactionFilterParams, buildTransactionFilterParams, parseUrlFilters } from '../transactionFilterParams';
+import {
+  assigneeFilterParams,
+  buildAccountTransactionFilterParams,
+  buildTransactionFilterParams,
+  parseAssigneeFilter,
+  parseUrlFilters,
+} from '../transactionFilterParams';
 import { oneOf, TRANSACTION_TYPE_OPTIONS } from '../vocabularyOptions';
 import { TRANSACTION_TYPES } from '@nuggets/shared';
 
@@ -41,6 +47,40 @@ describe('transaction filters as query parameters', () => {
       type: 'transfer',
     });
     expect(buildTransactionFilterParams({ reviewStatus: 'all', transactionType: 'all' })).toEqual({});
+  });
+});
+
+// The ledger's list and Tasks filter by account and by whose the transactions are.
+describe('the account and assignee filters', () => {
+  it("reads an account id and an assignee from a page URL, and drops what isn't one", () => {
+    expect(parseUrlFilters(new URLSearchParams('accountId=12&assignee=mine-or-unassigned'))).toEqual({ accountId: 12, assignee: 'mine-or-unassigned' });
+    expect(parseUrlFilters(new URLSearchParams('assignee=user:7'))).toEqual({ assignee: 'user:7' });
+    expect(parseUrlFilters(new URLSearchParams('accountId=abc&assignee=somebody'))).toEqual({});
+    expect(parseAssigneeFilter('user:x')).toBeUndefined();
+    expect(parseAssigneeFilter(null)).toBeUndefined();
+    expect(parseAssigneeFilter('assigned')).toBe('assigned');
+  });
+
+  it("sends each assignee filter under the API's names, for the person signed in", () => {
+    expect(assigneeFilterParams('all', 7)).toEqual({});
+    expect(assigneeFilterParams(undefined, 7)).toEqual({});
+    expect(assigneeFilterParams('mine', 7)).toEqual({ assigned_to: '7' });
+    expect(assigneeFilterParams('mine-or-unassigned', 7)).toEqual({ assigned_to_or_unassigned: '7' });
+    expect(assigneeFilterParams('assigned', 7)).toEqual({ exclude_unassigned: 'true' });
+    expect(assigneeFilterParams('user:9', 7)).toEqual({ assigned_to: '9' });
+    // Nobody's: "member 0's or nobody's", and no member is 0.
+    expect(assigneeFilterParams('unassigned', 7)).toEqual({ assigned_to_or_unassigned: '0' });
+    // Without a person signed in, "mine" filters nothing rather than guess.
+    expect(assigneeFilterParams('mine', null)).toEqual({});
+  });
+
+  it('adds them to the list request beside the other filters', () => {
+    expect(buildTransactionFilterParams({ accountId: 12, assignee: 'mine', search: 'rent' }, 7)).toEqual({
+      account_id: '12',
+      assigned_to: '7',
+      search: 'rent',
+    });
+    expect(buildTransactionFilterParams({ accountId: null, assignee: 'all' }, 7)).toEqual({});
   });
 });
 

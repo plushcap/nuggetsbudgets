@@ -1,10 +1,14 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Controller, useForm, useWatch, type Control, type DefaultValues, type FieldValues } from 'react-hook-form';
-import { Box, Button, Callout, Card, Flex, Grid, Select, Switch, Text, TextField } from '@radix-ui/themes';
-import { Info } from 'lucide-react';
+import { Controller, useForm, useWatch, type Control, type DefaultValues, type FieldValues, type Path, type PathValue } from 'react-hook-form';
+import { Box, Button, Flex, Select, Text, TextField } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
 import PageHeader from '../PageHeader';
+import { PageStack } from '../PageContainer';
+import InvestmentEventTabs from '../InvestmentEventTabs';
+import FormCard from '../FormCard';
+import FormSection, { FormField, ToggleField } from '../FormSection';
+import FormActions from '../FormActions';
 import CurrencyInput from '../CurrencyInput';
 import RadixDatePicker from '../RadixDatePicker';
 import FieldError, { fieldErrorDescribedBy, fieldErrorProps } from '../forms/FieldError';
@@ -22,19 +26,33 @@ import {
   textFor,
   type AmountSpec,
   type DecimalSpec,
-  type FieldRow,
   type FieldSpec,
-  type FieldText,
   type InvestmentEventConfig,
   type OptionLists,
+  type SelectSpec,
   type ValueFieldSpec,
 } from './investmentEventForm';
 
 /**
- * The investment event pages' one form: a header and a card of the fields the
- * config lists (investmentEventConfigs.tsx), on react-hook-form. See investmentEventForm.ts
- * for how a submit is checked. A page renders it inside its PageContainer.
+ * The investment event pages' one form: the header, the event-type tabs (links between the
+ * six pages, InvestmentEventTabs) and a card of the fields the config lists
+ * (investmentEventConfigs.tsx), on react-hook-form. See investmentEventForm.ts for how a
+ * submit is checked. A page renders it inside its PageContainer.
  */
+
+/** Where the six pages sit, above each one's title. */
+const EYEBROW = 'Investments · Record event';
+
+/**
+ * A segmented choice's buttons, the chosen one in the primary fill and the others secondary
+ * (as a pill's are, templateStyles' pillProps, with a field's corners): apart, and wrapping, on
+ * a narrow screen; joined into one bar (square inner corners, one hairline between two) where
+ * the form is wide enough for all six of an action's kinds.
+ */
+const CHOSEN_SEGMENT = { variant: 'solid' } as const;
+const OTHER_SEGMENT = { variant: 'soft', color: 'gray' } as const;
+const SEGMENT =
+  'lg:rounded-none! lg:first:rounded-l-[var(--radius-2)]! lg:last:rounded-r-[var(--radius-2)]! lg:not-first:-ml-px lg:aria-pressed:z-1';
 
 /** Focuses a control by id, or the first focusable control inside it (a date picker's button). */
 const focusControl = (id: string) => {
@@ -54,14 +72,8 @@ interface FieldProps<T extends FieldValues, C> {
   shown: (id: string) => string | null;
 }
 
-const Note: React.FC<{ text: string }> = ({ text }) => (
-  <Callout.Root color="gray" variant="soft" mt="2">
-    <Callout.Icon><Info size={16} /></Callout.Icon>
-    <Callout.Text>{text}</Callout.Text>
-  </Callout.Root>
-);
-
-const noteFor = <T,>(note: FieldText<T> | undefined, values: T) => (note === undefined ? null : <Note text={textFor(note, values)} />);
+const noteFor = <T,>(spec: { note?: string | ((values: T) => string) }, values: T): { hint?: string } =>
+  spec.note === undefined ? {} : { hint: textFor(spec.note, values) };
 
 /** A share count or ratio box: text, sent as typed. */
 function DecimalControl<T extends FieldValues, C>({ spec, control, values, problem }: { spec: DecimalSpec<T, C>; control: Control<T>; values: T; problem: string | null }) {
@@ -72,12 +84,13 @@ function DecimalControl<T extends FieldValues, C>({ spec, control, values, probl
       render={({ field }) => (
         <TextField.Root
           id={spec.id}
+          size="3"
           type="number"
           min="0"
           step={spec.step}
           {...(spec.max !== undefined ? { max: spec.max } : {})}
           {...(spec.placeholder !== undefined ? { placeholder: spec.placeholder } : {})}
-          {...(spec.labelHidden ? { 'aria-label': textFor(spec.label, values), style: { width: 110 } } : {})}
+          {...(spec.labelHidden ? { 'aria-label': textFor(spec.label, values) } : {})}
           value={(field.value as string | undefined) ?? ''}
           onChange={(e) => field.onChange(e.target.value)}
           onBlur={field.onBlur}
@@ -96,13 +109,12 @@ function AmountControl<T extends FieldValues, C>({ spec, control, problem }: { s
       name={spec.name}
       render={({ field }) =>
         spec.optional ? (
-          <CurrencyInput id={spec.id} decimals={spec.decimals} placeholder="$0.00" {...optionalAmountInput(field)} {...fieldErrorProps(spec.id, problem)} />
+          <CurrencyInput id={spec.id} decimals={spec.decimals} {...optionalAmountInput(field)} {...fieldErrorProps(spec.id, problem)} />
         ) : (
           <CurrencyInput
             id={spec.id}
             ref={field.ref}
             decimals={spec.decimals}
-            placeholder="$0.00"
             {...nullableAmountInput(field.value as number | null, (amount) => field.onChange(amount))}
             onBlur={field.onBlur}
             {...fieldErrorProps(spec.id, problem)}
@@ -113,25 +125,61 @@ function AmountControl<T extends FieldValues, C>({ spec, control, problem }: { s
   );
 }
 
-function ValueField<T extends FieldValues, C>({ spec, control, values, lists, shown }: FieldProps<T, C> & { spec: ValueFieldSpec<T, C> }) {
+/**
+ * A select's few choices as a row of buttons, the chosen one filled: every choice in sight,
+ * wrapping on a narrow screen (an action's six kinds don't fit a phone as one bar).
+ */
+function SegmentedChoice<T extends FieldValues, C>({ spec, control, values, lists }: FieldProps<T, C> & { spec: SelectSpec<T, C> }) {
+  return (
+    <Controller
+      control={control}
+      name={spec.name}
+      render={({ field }) => (
+        <Flex id={spec.id} role="group" aria-labelledby={`${spec.id}-label`} gap={{ initial: '1', lg: '0' }} wrap="wrap">
+          {spec.options(lists, values).map((option) => (
+            <Button
+              key={option.value}
+              type="button"
+              size="3"
+              {...(option.value === field.value ? CHOSEN_SEGMENT : OTHER_SEGMENT)}
+              className={SEGMENT}
+              aria-pressed={option.value === field.value}
+              onClick={() => field.onChange(option.value)}
+            >
+              {option.label}
+            </Button>
+          ))}
+        </Flex>
+      )}
+    />
+  );
+}
+
+function ValueField<T extends FieldValues, C>(props: FieldProps<T, C> & { spec: ValueFieldSpec<T, C> }) {
+  const { spec, control, values, lists, shown } = props;
   const label = textFor(spec.label, values);
   const problem = shown(spec.id);
-  const message = <FieldError fieldId={spec.id} message={problem} />;
+  const required = spec.required === true;
 
   switch (spec.kind) {
     case 'select':
+      if (spec.segmented) {
+        return (
+          <FormField label={label} htmlFor={spec.id} labelId={`${spec.id}-label`} span="full" required={required} error={problem} {...noteFor(spec, values)}>
+            <SegmentedChoice {...props} spec={spec} />
+          </FormField>
+        );
+      }
       return (
-        <Flex direction="column" gap="1">
-          <Text as="label" htmlFor={spec.id} size="2" weight="medium">{label}</Text>
+        <FormField label={label} htmlFor={spec.id} required={required} error={problem} {...noteFor(spec, values)}>
           <Controller
             control={control}
             name={spec.name}
             render={({ field }) => (
-              <Select.Root value={field.value as string} onValueChange={field.onChange}>
+              <Select.Root size="3" value={field.value as string} onValueChange={field.onChange}>
                 <Select.Trigger
                   id={spec.id}
                   {...(spec.placeholder !== undefined ? { placeholder: spec.placeholder } : {})}
-                  style={{ width: '100%' }}
                   {...fieldErrorProps(spec.id, problem)}
                 />
                 <Select.Content>
@@ -140,21 +188,19 @@ function ValueField<T extends FieldValues, C>({ spec, control, values, lists, sh
               </Select.Root>
             )}
           />
-          {message}
-          {noteFor(spec.note, values)}
-        </Flex>
+        </FormField>
       );
     case 'date': {
       const describedBy = fieldErrorDescribedBy(spec.id, problem);
       return (
-        <Flex direction="column" gap="1">
-          <Text as="div" id={`${spec.id}-label`} size="2" weight="medium">{label}</Text>
+        <FormField label={label} htmlFor={spec.id} labelId={`${spec.id}-label`} required={required} error={problem}>
           <Controller
             control={control}
             name={spec.name}
             render={({ field }) => (
               <RadixDatePicker
                 id={spec.id}
+                size="3"
                 aria-labelledby={`${spec.id}-label`}
                 value={field.value as string}
                 onChange={field.onChange}
@@ -162,58 +208,41 @@ function ValueField<T extends FieldValues, C>({ spec, control, values, lists, sh
               />
             )}
           />
-          {message}
-        </Flex>
+        </FormField>
       );
     }
     case 'decimal':
       return (
-        <Flex direction="column" gap="1">
-          <Text as="label" htmlFor={spec.id} size="2" weight="medium">{label}</Text>
+        <FormField label={label} htmlFor={spec.id} required={required} error={problem} {...noteFor(spec, values)}>
           <DecimalControl spec={spec} control={control} values={values} problem={problem} />
-          {message}
-          {noteFor(spec.note, values)}
-        </Flex>
+        </FormField>
       );
     case 'amount':
       return (
-        <Flex direction="column" gap="1">
-          <Text as="label" htmlFor={spec.id} size="2" weight="medium">{label}</Text>
+        <FormField label={label} htmlFor={spec.id} required={required} error={problem} {...noteFor(spec, values)}>
           <AmountControl spec={spec} control={control} problem={problem} />
-          {message}
-          {noteFor(spec.note, values)}
-        </Flex>
+        </FormField>
       );
-    case 'switch': {
-      const toggle = (
-        <Flex align="center" gap="2" width="fit-content" asChild>
-          <label>
-            <Controller
-              control={control}
-              name={spec.name}
-              render={({ field }) => <Switch id={spec.id} checked={field.value as boolean} onCheckedChange={field.onChange} />}
-            />
-            <Text size="2">{label}</Text>
-          </label>
-        </Flex>
+    case 'switch':
+      return (
+        <Controller
+          control={control}
+          name={spec.name}
+          render={({ field }) => (
+            <ToggleField id={spec.id} label={label} checked={field.value as boolean} onCheckedChange={field.onChange} {...noteFor(spec, values)} />
+          )}
+        />
       );
-      return spec.note === undefined ? toggle : (
-        <Flex direction="column" gap="1">
-          {toggle}
-          {noteFor(spec.note, values)}
-        </Flex>
-      );
-    }
     case 'text':
       return (
-        <Flex direction="column" gap="1">
-          <Text as="label" htmlFor={spec.id} size="2" weight="medium">{label}</Text>
+        <FormField label={label} htmlFor={spec.id} required={required} error={problem}>
           <Controller
             control={control}
             name={spec.name}
             render={({ field }) => (
               <TextField.Root
                 id={spec.id}
+                size="3"
                 value={field.value as string}
                 onChange={(e) => field.onChange(e.target.value)}
                 onBlur={field.onBlur}
@@ -222,58 +251,51 @@ function ValueField<T extends FieldValues, C>({ spec, control, values, lists, sh
               />
             )}
           />
-          {message}
-        </Flex>
+        </FormField>
       );
   }
 }
 
 function Field<T extends FieldValues, C>(props: FieldProps<T, C> & { spec: FieldSpec<T, C> }) {
   const { spec, control, values, context, shown } = props;
-  if (spec.when && !spec.when(values)) return null;
-  if (spec.kind === 'custom') return <>{spec.render({ control, values, context, shown })}</>;
+  if (spec.kind === 'custom') {
+    const drawn = spec.render({ control, values, context, shown });
+    return spec.cell ? <>{drawn}</> : <Box gridColumn="1 / -1" minWidth="0">{drawn}</Box>;
+  }
   if (spec.kind === 'ratio') {
     const parts = spec.parts.filter((part) => part.when?.(values) ?? true);
     return (
-      <Flex direction="column" gap="2">
-        <Text as="div" id={`${spec.id}-label`} size="2" weight="medium">{spec.label}</Text>
+      <FormField label={spec.label} htmlFor={spec.id} labelId={`${spec.id}-label`} {...(spec.note !== undefined ? { hint: spec.note } : {})}>
         <Flex align="center" gap="2" role="group" aria-labelledby={`${spec.id}-label`}>
           {parts.map((part, index) => (
             <React.Fragment key={part.id}>
-              {index > 0 && <Text size="4" aria-hidden="true">:</Text>}
-              <DecimalControl spec={part} control={control} values={values} problem={shown(part.id)} />
+              {index > 0 && <Text size="4" color="gray" aria-hidden="true">:</Text>}
+              <Box flexGrow="1" flexBasis="0" minWidth="0">
+                <DecimalControl spec={part} control={control} values={values} problem={shown(part.id)} />
+              </Box>
             </React.Fragment>
           ))}
         </Flex>
         {parts.map((part) => <FieldError key={part.id} fieldId={part.id} message={shown(part.id)} />)}
-        {spec.note !== undefined && <Note text={spec.note} />}
-      </Flex>
+      </FormField>
     );
   }
   return <ValueField {...props} spec={spec} />;
 }
 
-function Row<T extends FieldValues, C>({ row, ...props }: FieldProps<T, C> & { row: FieldRow<T, C> }) {
-  if (!Array.isArray(row)) return <Field {...props} spec={row as FieldSpec<T, C>} />;
-  const specs = (row as readonly FieldSpec<T, C>[]).filter((spec) => spec.when?.(props.values) ?? true);
-  if (specs.length === 0) return null;
-  return (
-    <Grid columns={{ initial: '1', sm: '2' }} gap="3">
-      {specs.map((spec) => <Field key={spec.id} {...props} spec={spec} />)}
-    </Grid>
-  );
-}
-
 export function InvestmentEventForm<T extends FieldValues, C, B>({ config }: { config: InvestmentEventConfig<T, C, B> }) {
   const navigate = useNavigate();
-  const [params] = useSearchParams();
-  const { data: accounts = EMPTY_LIST } = useAccountsQuery(false, { enabled: config.accounts === true });
-  const { data: securities = EMPTY_LIST } = useSecuritiesQuery(config.allSecurities ?? false);
+  const [params, setParams] = useSearchParams();
+  const accountsQuery = useAccountsQuery(false, { enabled: config.accounts === true });
+  const securitiesQuery = useSecuritiesQuery(config.allSecurities ?? false);
+  const accounts = accountsQuery.data ?? EMPTY_LIST;
+  const securities = securitiesQuery.data ?? EMPTY_LIST;
   const lists = useMemo<OptionLists>(() => ({ accounts, securities }), [accounts, securities]);
+  const listsLoaded = securitiesQuery.isSuccess && (config.accounts !== true || accountsQuery.isSuccess);
   const send = config.useSend();
 
   const [defaultValues] = useState(() => config.defaults(params));
-  const { control, handleSubmit, getValues, formState: { submitCount, isSubmitting } } = useForm<T, C>({
+  const { control, handleSubmit, getValues, setValue, formState: { submitCount, isSubmitting } } = useForm<T, C>({
     defaultValues: defaultValues as DefaultValues<T>,
     // Given anew each render (react-hook-form reads the latest), with this render's lookups
     // (below) as its context: it runs only when a submit or a change is checked, after them.
@@ -286,9 +308,42 @@ export function InvestmentEventForm<T extends FieldValues, C, B>({ config }: { c
   // What else the form reads for its values (a sale's open lots).
   const lookups = config.useLookups(values);
 
+  // A choice the address carried that this form's lists don't offer (a security no longer held,
+  // from the price form's longer list; an account that isn't an investment account) is dropped
+  // once the lists are in: its select would show nothing chosen while the form sent it.
+  const carriedChecked = useRef(false);
+  useEffect(() => {
+    if (!listsLoaded || carriedChecked.current) return;
+    carriedChecked.current = true;
+    const current = getValues();
+    for (const spec of shownFields(config.fields, current)) {
+      if (spec.kind !== 'select') continue;
+      const chosen = (current as Record<string, unknown>)[spec.name];
+      if (typeof chosen !== 'string' || chosen === '') continue;
+      if (!spec.options(lists, current).some((option) => option.value === chosen)) setValue(spec.name, '' as PathValue<T, Path<T>>);
+    }
+  }, [listsLoaded, config, lists, getValues, setValue]);
+
+  // The account and security chosen stay in the address, so the event-type tabs (which keep the
+  // query string) open the next form with them.
+  const address = config.address?.(values);
+  const account = address?.account;
+  const security = address?.security;
+  useEffect(() => {
+    const next = new URLSearchParams(params);
+    let changed = false;
+    for (const [key, value] of [['account', account], ['security', security]] as const) {
+      if (value === undefined || (next.get(key) ?? '') === value) continue;
+      if (value) next.set(key, value);
+      else next.delete(key);
+      changed = true;
+    }
+    if (changed) setParams(next, { replace: true });
+  }, [account, security, params, setParams]);
+
   const problems = useMemo(() => new Map(investmentEventProblems(config, values, lookups)), [config, values, lookups]);
   const live = useMemo(
-    () => new Set(shownFields(config.rows, values).filter((spec) => spec.kind !== 'custom' && spec.live).map((spec) => spec.id)),
+    () => new Set(shownFields(config.fields, values).filter((spec) => spec.kind !== 'custom' && spec.live).map((spec) => spec.id)),
     [config, values],
   );
   // None until a submit is tried (a live field's from the start); then they follow the fields.
@@ -319,23 +374,29 @@ export function InvestmentEventForm<T extends FieldValues, C, B>({ config }: { c
   const fieldProps = { control, values, context: lookups, lists, shown };
   return (
     <>
-      <PageHeader title={config.title} {...(config.subtitle !== undefined ? { subtitle: config.subtitle } : {})} icon={config.icon} backPath={config.backPath} />
-      <Card>
-        <form noValidate onSubmit={handleSubmit(onValid, onInvalid)}>
-          <Flex direction="column" gap="4" p="2">
-            {config.rows.map((row, index) => <Row key={index} {...fieldProps} row={row} />)}
-            {shown(formId) && (
-              <Box id={formId} tabIndex={-1}>
-                <FieldError fieldId={formId} message={shown(formId)} />
-              </Box>
-            )}
-            <Flex gap="3" justify="end">
-              <Button type="button" variant="soft" color="gray" onClick={() => navigate(config.backPath)}>Cancel</Button>
-              <Button type="submit" disabled={isSubmitting}>{config.submitLabel}</Button>
-            </Flex>
-          </Flex>
-        </form>
-      </Card>
+      <PageHeader
+        eyebrow={EYEBROW}
+        title={config.title}
+        {...(config.subtitle !== undefined ? { subtitle: config.subtitle } : {})}
+        backPath={config.backPath}
+      />
+      <PageStack>
+        <InvestmentEventTabs />
+        <FormCard onSubmit={handleSubmit(onValid, onInvalid)}>
+          <FormSection>
+            {config.fields.filter((spec) => spec.when?.(values) ?? true).map((spec) => <Field key={spec.id} {...fieldProps} spec={spec} />)}
+          </FormSection>
+          {shown(formId) && (
+            <Box id={formId} tabIndex={-1}>
+              <FieldError fieldId={formId} message={shown(formId)} />
+            </Box>
+          )}
+          <FormActions>
+            <Button size="3" type="button" variant="soft" color="gray" onClick={() => navigate(config.backPath)}>Cancel</Button>
+            <Button size="3" type="submit" disabled={isSubmitting}>{config.submitLabel}</Button>
+          </FormActions>
+        </FormCard>
+      </PageStack>
     </>
   );
 }

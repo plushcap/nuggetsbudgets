@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Box, Button, Checkbox, Flex, Select, Text, TextField } from '@radix-ui/themes';
+import { Box, Button, Checkbox, Flex, IconButton, Select, Text, TextField } from '@radix-ui/themes';
 import FormSelectRoot from '../forms/FormSelectRoot';
-import { Plus, Trash2 } from 'lucide-react';
+import { X } from 'lucide-react';
 import { notificationFacts, type Condition, type ConditionRuleKind, type NotificationFactType } from '@nuggets/shared';
 
 /**
@@ -168,7 +168,7 @@ export function ConditionEditor({ value, onChange, kind, label, readOnly = false
   return (
     <Flex direction="column" gap="2" role="group" aria-label={label}>
       <Box>
-        <FormSelectRoot value={node} disabled={readOnly} onValueChange={(next) => onChange(convert(value, next as NodeKind, facts))}>
+        <FormSelectRoot size="2" value={node} disabled={readOnly} onValueChange={(next) => onChange(convert(value, next as NodeKind, facts))}>
           <Select.Trigger aria-label={`${label}: kind of condition`} />
           <Select.Content position="popper">
             {Object.entries(nodeKinds).map(([key, text]) => (
@@ -187,7 +187,7 @@ export function ConditionEditor({ value, onChange, kind, label, readOnly = false
       {'fact' in value ? (
         <ComparisonEditor value={value} onChange={onChange} facts={facts} label={label} readOnly={readOnly} />
       ) : 'not' in value ? (
-        <Box pl="4" className="border-l-2 border-[var(--gray-6)]">
+        <Box pl="3" className="border-l-2 border-[var(--hairline)]">
           <ConditionEditor value={value.not} onChange={(part) => onChange({ not: part })} kind={kind} label={`${label}, not`} readOnly={readOnly} />
         </Box>
       ) : (
@@ -231,11 +231,11 @@ function GroupEditor({
   const set = (next: Condition[]) => onChange(group === 'all' ? { all: next } : { any: next });
 
   return (
-    <Flex direction="column" gap="3" pl="4" className="border-l-2 border-[var(--gray-6)]">
+    <Flex direction="column" gap="3" pl="3" className="border-l-2 border-[var(--hairline)]">
       {parts.length === 0 && <Text size="2" color="gray">{group === 'all' ? 'Always.' : 'Never.'}</Text>}
       {parts.map((part, index) => (
-        <Flex key={partIds.ids[index]} gap="2" align="start" wrap="wrap">
-          <Box flexGrow="1">
+        <Flex key={partIds.ids[index]} gap="3" align="start">
+          <Box flexGrow="1" minWidth="0">
             <ConditionEditor
               value={part}
               onChange={(changed) => set(parts.map((existing, at) => (at === index ? changed : existing)))}
@@ -245,19 +245,20 @@ function GroupEditor({
             />
           </Box>
           {!readOnly && (
-            <Button
+            <IconButton
               type="button"
+              size="2"
               variant="ghost"
               color="gray"
               aria-label={`Remove ${label}, part ${index + 1}`}
+              title="Remove this part"
               onClick={() => {
                 partIds.removed(index);
                 set(parts.filter((_part, at) => at !== index));
               }}
             >
-              <Trash2 size={16} />
-              Remove
-            </Button>
+              <X size={15} />
+            </IconButton>
           )}
         </Flex>
       ))}
@@ -265,13 +266,14 @@ function GroupEditor({
         <Box>
           <Button
             type="button"
+            size="2"
             variant="soft"
+            color="gray"
             onClick={() => {
               partIds.added();
               set([...parts, emptyComparison(factsFor(kind)[0])]);
             }}
           >
-            <Plus size={16} />
             Add a part
           </Button>
         </Box>
@@ -307,6 +309,7 @@ function ComparisonEditor({ value, onChange, facts, label, readOnly }: PartProps
   return (
     <Flex gap="2" align="center" wrap="wrap">
       <FormSelectRoot
+        size="2"
         value={value.fact}
         disabled={readOnly}
         onValueChange={(next) => onChange(emptyComparison(facts.find((choice) => choice.fact === next) ?? facts[0]))}
@@ -322,6 +325,7 @@ function ComparisonEditor({ value, onChange, facts, label, readOnly }: PartProps
       </FormSelectRoot>
       {fact?.type === 'boolean' ? (
         <FormSelectRoot
+          size="2"
           value={'is' in value && value.is === false ? 'no' : 'yes'}
           disabled={readOnly}
           onValueChange={(next) => onChange({ fact: value.fact, is: next === 'yes' })}
@@ -357,6 +361,7 @@ function WordsInput({ value, onChange, label, readOnly }: PartProps) {
   const shown = typed.saved === saved ? typed.text : words.join(', ');
   return (
     <TextField.Root
+      size="2"
       readOnly={readOnly}
       aria-label={`${label}: has any of these words, separated by commas`}
       value={shown}
@@ -385,7 +390,7 @@ function NumberComparison({ value, onChange, label, readOnly }: PartProps) {
 
   return (
     <>
-      <FormSelectRoot value={shownOperator} disabled={readOnly} onValueChange={(next) => write(next, number)}>
+      <FormSelectRoot size="2" value={shownOperator} disabled={readOnly} onValueChange={(next) => write(next, number)}>
         <Select.Trigger aria-label={`${label}: comparison`} />
         <Select.Content position="popper">
           {Object.entries(numberOperators).map(([key, text]) => (
@@ -396,7 +401,9 @@ function NumberComparison({ value, onChange, label, readOnly }: PartProps) {
       </FormSelectRoot>
       {shownOperator !== 'none' && (
         <TextField.Root
+          size="2"
           inputMode="decimal"
+          className="w-28"
           readOnly={readOnly}
           aria-label={`${label}: number`}
           value={shown}

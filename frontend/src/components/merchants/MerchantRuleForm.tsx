@@ -1,13 +1,25 @@
 import React from 'react';
 import { Controller, useWatch, type UseFormReturn } from 'react-hook-form';
-import { Box, Button, Card, Flex, IconButton, Select, Text, TextField } from '@radix-ui/themes';
-import { Save, X } from 'lucide-react';
+import { Button, Dialog, Flex, Select, TextField } from '@radix-ui/themes';
 import type { MerchantRuleFormData } from '../../types/forms';
 import FormSelectRoot from '../forms/FormSelectRoot';
-import FieldError, { fieldErrorProps } from '../forms/FieldError';
-import { MERCHANT_RULE_METHOD_DESCRIPTIONS, MERCHANT_RULE_METHOD_LABELS } from './merchantFields';
+import { fieldErrorProps } from '../forms/FieldError';
+import FormActions from '../FormActions';
+import FormSection, { FormField, fieldHintId } from '../FormSection';
+import { MERCHANT_RULE_METHOD_DESCRIPTIONS } from './merchantFields';
+
+/** The methods, as the dialog's picker names them. */
+const METHOD_CHOICES: Readonly<Record<MerchantRuleFormData['method'], string>> = {
+  exact: 'Exact match',
+  contains: 'Contains text',
+  starts_with: 'Starts with',
+  ends_with: 'Ends with',
+  regex: 'Regular expression',
+};
 
 interface MerchantRuleFormProps {
+  /** Whether the dialog is showing. */
+  open: boolean;
   form: UseFormReturn<MerchantRuleFormData>;
   /** Whether it edits a rule (rather than adding one). */
   editing: boolean;
@@ -17,38 +29,30 @@ interface MerchantRuleFormProps {
   saving: boolean;
 }
 
-/** The merchant rules page's form for a new rule or the one being edited. */
-const MerchantRuleForm: React.FC<MerchantRuleFormProps> = ({ form, editing, onSave, onClose, saving }) => {
+/** The merchant rules page's dialog for a new rule or the one being edited. */
+const MerchantRuleForm: React.FC<MerchantRuleFormProps> = ({ open, form, editing, onSave, onClose, saving }) => {
   const { register, handleSubmit, control, formState: { errors } } = form;
   const method = useWatch({ control, name: 'method' });
 
   return (
-    <Card mb="4">
-      <Flex direction="column" gap="4">
-        <Flex align="center" justify="between">
-          <Text size="5" weight="bold" color="gray" highContrast>
-            {editing ? 'Edit Rule' : 'Add New Rule'}
-          </Text>
-          <IconButton variant="ghost" color="gray" onClick={onClose} aria-label="Close form">
-            <X size={20} />
-          </IconButton>
-        </Flex>
-
-        <form onSubmit={handleSubmit(onSave)}>
-          <Flex direction="column" gap="4">
-            <Flex direction={{ initial: 'column', md: 'row' }} gap="4">
-              <Box flexGrow="1" flexBasis="0%">
-                <Text as="label" htmlFor="merchant-rule-method" size="2" weight="medium" color="gray" highContrast>
-                  Matching Method
-                </Text>
+    <Dialog.Root open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+      <Dialog.Content maxWidth="560px">
+        <Dialog.Title>{editing ? 'Edit rule' : 'Add rule'}</Dialog.Title>
+        <Dialog.Description size="2" color="gray" mb="4">
+          Imported transactions whose bank description matches are given this merchant.
+        </Dialog.Description>
+        <form onSubmit={(event) => void handleSubmit(onSave)(event)} noValidate>
+          <Flex direction="column" gap="5">
+            <FormSection>
+              <FormField label="Matching method" htmlFor="merchant-rule-method" hint={MERCHANT_RULE_METHOD_DESCRIPTIONS[method]}>
                 <Controller
                   control={control}
                   name="method"
                   render={({ field }) => (
                     <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
-                      <Select.Trigger id="merchant-rule-method" mt="2" style={{ width: '100%' }} />
+                      <Select.Trigger id="merchant-rule-method" {...fieldErrorProps('merchant-rule-method', undefined, fieldHintId('merchant-rule-method'))} />
                       <Select.Content>
-                        {Object.entries(MERCHANT_RULE_METHOD_LABELS).map(([value, label]) => (
+                        {Object.entries(METHOD_CHOICES).map(([value, label]) => (
                           <Select.Item key={value} value={value}>
                             {label}
                           </Select.Item>
@@ -57,40 +61,29 @@ const MerchantRuleForm: React.FC<MerchantRuleFormProps> = ({ form, editing, onSa
                     </FormSelectRoot>
                   )}
                 />
-                <Text size="1" color="gray" mt="1">
-                  {MERCHANT_RULE_METHOD_DESCRIPTIONS[method]}
-                </Text>
-              </Box>
-
-              <Box flexGrow="1" flexBasis="0%">
-                <Text as="label" htmlFor="merchant-rule-text" size="2" weight="medium" color="gray" highContrast>
-                  Matching Text
-                </Text>
+              </FormField>
+              <FormField label="Matching text" htmlFor="merchant-rule-text" error={errors.matching_text?.message ?? null}>
                 <TextField.Root
                   id="merchant-rule-text"
                   {...register('matching_text')}
                   placeholder="Enter text to match"
                   size="3"
-                  mt="2"
                   {...fieldErrorProps('merchant-rule-text', errors.matching_text)}
                 />
-                <FieldError fieldId="merchant-rule-text" message={errors.matching_text?.message ?? null} />
-              </Box>
-            </Flex>
-
-            <Flex gap="3">
+              </FormField>
+            </FormSection>
+            <FormActions>
               <Button type="button" variant="soft" color="gray" onClick={onClose} size="3">
                 Cancel
               </Button>
-              <Button type="submit" color="blue" disabled={saving} loading={saving} size="3">
-                <Save size={16} />
-                {editing ? 'Update Rule' : 'Add Rule'}
+              <Button type="submit" disabled={saving} loading={saving} size="3">
+                {editing ? 'Save changes' : 'Add rule'}
               </Button>
-            </Flex>
+            </FormActions>
           </Flex>
         </form>
-      </Flex>
-    </Card>
+      </Dialog.Content>
+    </Dialog.Root>
   );
 };
 

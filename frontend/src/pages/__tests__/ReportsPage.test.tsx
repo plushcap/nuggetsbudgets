@@ -1,0 +1,234 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { screen, within, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { Routes, Route } from 'react-router-dom';
+import { Theme } from '@radix-ui/themes';
+import type { currentNetWorthAnswerSchema } from '@nuggets/shared';
+import type { z } from 'zod';
+import { renderWithProviders } from '../../test/renderWithProviders';
+import { apiError, mockApi, type ApiRoute } from '../../test/apiServer';
+import { budgetPeriod, budgetPeriodItem } from '../../test/fixtures';
+import { pinTimeZone } from '../../test/timeZone';
+import ReportsPage from '../ReportsPage';
+
+/**
+ * The Reports hub: the selected period's summary, worked out from its budget items (the same
+ * figures as the Budget page's "Actual" remaining), and a row per report with its latest
+ * figure. The amounts here are made up.
+ */
+
+const periods = [budgetPeriod(2026, 1), budgetPeriod(2026, 2), budgetPeriod(2026, 3)];
+const march = periods[2];
+
+const items = [
+  budgetPeriodItem(march, { id: 1, budget_item_name: 'Salary', expense_type: 'Income', type: 'Monthly', subtype: 'Paycheck', calculated_budget: '5000.00', calculated_actual: '5000.00' }),
+  budgetPeriodItem(march, { id: 2, budget_item_name: 'Rent', subtype: 'Fixed', calculated_budget: '1200.00', calculated_actual: '-1200.00' }),
+  // Flexible: one with a quarter of its plan left, one past its plan, one barely touched.
+  budgetPeriodItem(march, { id: 3, budget_item_name: 'Food', subtype: 'Flexible', calculated_budget: '400.00', calculated_actual: '-300.00', calculated_remaining: '100.00' }),
+  budgetPeriodItem(march, { id: 4, budget_item_name: 'Fuel', subtype: 'Flexible', calculated_budget: '100.00', calculated_actual: '-150.00', calculated_remaining: '-50.00' }),
+  budgetPeriodItem(march, { id: 5, budget_item_name: 'Books', subtype: 'Flexible', calculated_budget: '80.00', calculated_actual: '-8.00', calculated_remaining: '72.00' }),
+  budgetPeriodItem(march, { id: 6, budget_item_name: 'Car repairs', type: 'Envelope', subtype: null, calculated_budget: '500.00', calculated_remaining: '500.00' }),
+  budgetPeriodItem(march, { id: 7, budget_item_name: 'Holiday', expense_type: 'Savings', type: 'Envelope', subtype: null, calculated_budget: '1000.00' }),
+];
+
+const netWorth: z.input<typeof currentNetWorthAnswerSchema> = {
+  current_net_worth: {
+    snapshot_date: '2026-03-14',
+    total_assets: '90500.25',
+    total_liabilities: '12000.00',
+    net_worth: '78500.25',
+    account_count: 6,
+    active_account_count: 5,
+  },
+};
+
+const ROUTES: Record<string, ApiRoute> = {
+  'GET /budgets/periods': periods,
+  'GET /budgets/periods/:uuid/items': { success: true, data: items },
+  'GET /net-worth/current': netWorth,
+  'GET /settings/general': [],
+};
+
+let api: ReturnType<typeof mockApi>;
+const renderHub = (routes: Record<string, ApiRoute> = {}, route = '/reports?period=2026-03') => {
+  api = mockApi({ ...ROUTES, ...routes });
+  return renderWithProviders(
+    <Theme>
+      <Routes>
+        <Route path="/reports/*" element={<ReportsPage />} />
+      </Routes>
+    </Theme>,
+    { route },
+  );
+};
+
+const card = (name: string) => screen.findByRole('region', { name });
+/** A report's row in "All reports": one link, named by its title, its description and its figure. */
+const reportLink = (title: string) => within(screen.getByRole('region', { name: 'All reports' })).getByRole('link', { name: new RegExp(`^${title}`) });
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+});
+afterEach(() => {
+  expect(api.unhandled).toEqual([]);
+  vi.unstubAllGlobals();
+});
+
+describe('Reports hub', () => {
+  // A day in March 2026, the newest of the fixture's periods.
+  pinTimeZone('UTC', '2026-03-14T12:00:00Z');
+
+  it('is named for the period it shows', async () => {
+    renderHub();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Reports' })).toBeInTheDocument();
+    expect(await screen.findByText('Insights · March 2026')).toBeInTheDocument();
+    expect(screen.getByText('Where every dollar went this month.')).toBeInTheDocument();
+    await waitFor(() => expect(api.calls('GET /budgets/periods/:uuid/items')[0]?.params['uuid']).toBe(march.uuid));
+  });
+
+  it('opens on the household\'s month, and names another month when it shows one', async () => {
+    const { unmount } = renderHub({}, '/reports');
+    expect(await screen.findByText('Insights · March 2026')).toBeInTheDocument();
+    unmount();
+
+    renderHub({}, '/reports?period=2026-01');
+    expect(await screen.findByText('Insights · January 2026')).toBeInTheDocument();
+    expect(screen.getByText('Where every dollar went in January 2026.')).toBeInTheDocument();
+    await waitFor(() => expect(api.calls('GET /budgets/periods/:uuid/items')[0]?.params['uuid']).toBe(periods[0].uuid));
+    // What is left is "this month"'s only for the household's month today.
+    const income = within(await card('Where income went'));
+    expect(income.getByRole('progressbar', { name: 'Left in January 2026' })).toBeInTheDocument();
+    expect(income.queryByRole('progressbar', { name: 'Left this month' })).not.toBeInTheDocument();
+    // The money-flow report opens on the same month.
+    expect(reportLink('Money flow')).toHaveAttribute('href', '/reports/sankey?period=2026-01');
+    expect(within(reportLink('Money flow')).getByText('Income in Jan 2026')).toBeInTheDocument();
+  });
+
+  it('divides the income that came in among spending, envelopes, goals and what is left', async () => {
+    renderHub();
+    const income = within(await card('Where income went'));
+    expect(income.getByText('$5,000.00').parentElement).toHaveTextContent('of $5,000.00 income');
+    // Monthly spending is every monthly expense's actual: 1,200 + 300 + 150 + 8.
+    const bar = (name: string) => income.getByRole('progressbar', { name });
+    expect(bar('Monthly spending')).toHaveAttribute('aria-valuetext', '$1,658.00, 33.2% of income');
+    expect(bar('Envelopes')).toHaveAttribute('aria-valuetext', '$500.00, 10.0% of income');
+    expect(bar('Goals')).toHaveAttribute('aria-valuetext', '$1,000.00, 20.0% of income');
+    // 5,000 − 1,658 − 500 − 1,000: the Budget page's "Actual" remaining.
+    expect(bar('Left this month')).toHaveAttribute('aria-valuetext', '$1,842.00, 36.8% of income');
+    expect(bar('Monthly spending')).toHaveAttribute('aria-valuenow', '33');
+  });
+
+  it('rounds a share as the money-flow report does, half a tenth up', async () => {
+    renderHub({
+      'GET /budgets/periods/:uuid/items': {
+        success: true,
+        data: [
+          budgetPeriodItem(march, { id: 1, budget_item_name: 'Salary', expense_type: 'Income', calculated_actual: '100.00' }),
+          // 7.55% of the income: as a float it printed as 7.5%, where the report itself says 7.6%.
+          budgetPeriodItem(march, { id: 2, budget_item_name: 'Car repairs', type: 'Envelope', subtype: null, calculated_budget: '7.55' }),
+        ],
+      },
+    });
+    const income = within(await card('Where income went'));
+    expect(income.getByRole('progressbar', { name: 'Envelopes' })).toHaveAttribute('aria-valuetext', '$7.55, 7.6% of income');
+    expect(income.getByRole('progressbar', { name: 'Left this month' })).toHaveAttribute('aria-valuetext', '$92.45, 92.5% of income');
+  });
+
+  it('shows a month that spent more than came in as a negative remainder, without a share', async () => {
+    renderHub({
+      'GET /budgets/periods/:uuid/items': {
+        success: true,
+        data: [
+          budgetPeriodItem(march, { id: 1, budget_item_name: 'Salary', expense_type: 'Income', calculated_actual: '1000.00' }),
+          budgetPeriodItem(march, { id: 2, budget_item_name: 'Rent', subtype: 'Fixed', calculated_actual: '-1200.00' }),
+        ],
+      },
+    });
+    const income = within(await card('Where income went'));
+    const left = income.getByRole('progressbar', { name: 'Left this month' });
+    expect(left).toHaveAttribute('aria-valuetext', '($200.00)');
+    expect(left).toHaveAttribute('aria-valuenow', '0');
+    expect(income.getByText('($200.00)')).toBeInTheDocument();
+  });
+
+  it('lists the flexible monthly expenses, each spent of planned', async () => {
+    renderHub();
+    const flexible = within(await card('Flexible spending vs plan'));
+    const bars = flexible.getAllByRole('progressbar');
+    // By name, as the Budget page lists them; the fixed bill, the envelope and the goal aren't flexible spending.
+    expect(bars.map((bar) => bar.getAttribute('aria-label'))).toEqual(['Books', 'Food', 'Fuel']);
+    expect(flexible.getByRole('progressbar', { name: 'Food' })).toHaveAttribute('aria-valuetext', '$300.00 of $400.00');
+    expect(flexible.getByRole('progressbar', { name: 'Food' })).toHaveAttribute('aria-valuenow', '75');
+    expect(flexible.getByRole('progressbar', { name: 'Books' })).toHaveAttribute('aria-valuenow', '10');
+    // Past its plan: the bar is full and marked over.
+    const fuel = flexible.getByRole('progressbar', { name: 'Fuel' });
+    expect(fuel).toHaveAttribute('data-over', 'true');
+    expect(fuel).toHaveAttribute('aria-valuetext', '$150.00 of $100.00');
+    expect(flexible.getByRole('progressbar', { name: 'Food' })).not.toHaveAttribute('data-over');
+    expect(flexible.getByRole('link', { name: /Open budget/ })).toHaveAttribute('href', '/budgets?period=2026-03');
+  });
+
+  it('says so when the period has no flexible expenses or nothing recorded', async () => {
+    renderHub({ 'GET /budgets/periods/:uuid/items': { success: true, data: [] } });
+    expect(within(await card('Where income went')).getByText('No income or spending yet')).toBeInTheDocument();
+    expect(within(await card('Flexible spending vs plan')).getByText('No flexible expenses')).toBeInTheDocument();
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  });
+
+  it('lists the real reports, each with its latest figure', async () => {
+    renderHub();
+    await card('Where income went');
+    const netWorthRow = reportLink('Net worth report');
+    expect(netWorthRow).toHaveAttribute('href', '/reports/networth');
+    expect(await within(netWorthRow).findByText('$78,500.25')).toBeInTheDocument();
+    expect(within(netWorthRow).getByText('Net worth today')).toBeInTheDocument();
+
+    // Money flow opens on its default view, the budget method's, for the period shown, and
+    // shows the income that view divides up: the period's own, with no request of its own
+    // (afterEach fails on a request this file doesn't answer).
+    const flow = reportLink('Money flow');
+    expect(flow).toHaveAttribute('href', '/reports/sankey?period=2026-03');
+    expect(within(flow).getByText('$5,000.00')).toBeInTheDocument();
+    expect(within(flow).getByText('Income in Mar 2026')).toBeInTheDocument();
+
+    // Only the reports there are: the made-up investment report is gone from the hub (its old address still redirects).
+    expect(within(screen.getByRole('region', { name: 'All reports' })).getAllByRole('link')).toHaveLength(2);
+    expect(screen.queryByRole('link', { name: /investment performance/i })).not.toBeInTheDocument();
+  });
+
+  it('says a figure is unavailable rather than showing none', async () => {
+    renderHub({ 'GET /net-worth/current': apiError(500, 'Internal server error', 'INTERNAL_ERROR') });
+    await card('Where income went');
+    expect(await within(reportLink('Net worth report')).findByText('Unavailable')).toBeInTheDocument();
+    // The other report's figure is not affected.
+    expect(within(reportLink('Money flow')).getByText('$5,000.00')).toBeInTheDocument();
+  });
+
+  it('keeps the reports reachable when the period figures fail, and tries again', async () => {
+    let fail = true;
+    renderHub({
+      'GET /budgets/periods/:uuid/items': () => (fail ? apiError(500, 'Internal server error', 'INTERNAL_ERROR') : { success: true, data: items }),
+    });
+    expect(await screen.findByText("This period's figures didn't load")).toBeInTheDocument();
+    expect(reportLink('Net worth report')).toHaveAttribute('href', '/reports/networth');
+    expect(reportLink('Money flow')).toHaveAttribute('href', '/reports/sankey?period=2026-03');
+    expect(within(reportLink('Money flow')).getByText('Unavailable')).toBeInTheDocument();
+
+    fail = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await card('Where income went')).toBeInTheDocument();
+    expect(within(reportLink('Money flow')).getByText('$5,000.00')).toBeInTheDocument();
+  });
+
+  it('says so for a ledger with no budget period, and still lists the reports', async () => {
+    renderHub({ 'GET /budgets/periods': [] }, '/reports');
+    expect(await screen.findByText('No budget period yet')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open budget' })).toHaveAttribute('href', '/budgets');
+    expect(reportLink('Net worth report')).toHaveAttribute('href', '/reports/networth');
+    // Without a period the money-flow row has no month to total: it only links.
+    expect(reportLink('Money flow')).toHaveAttribute('href', '/reports/sankey');
+    expect(within(reportLink('Money flow')).queryByText(/Income in/)).not.toBeInTheDocument();
+    expect(api.calls('GET /budgets/periods/:uuid/items')).toEqual([]);
+  });
+});

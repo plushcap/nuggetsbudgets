@@ -52,9 +52,11 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useMerchantsQuery: () => ({ data: emptyArr }),
     useTagsQuery: () => ({ data: tagsData, isLoading: tagsData === undefined }),
     useBudgetItemTagsQuery: () => ({ data: itemTagsData }),
-    // isLoading keeps the history sidebar on its spinner branch, avoiding the
-    // Radix ScrollArea jsdom render loop. The form under test is unaffected.
+    // The history panel stays on its loader unless a test gives it a page.
     useBudgetItemTransactionsPage: () => historyPage,
+    // The side card of this month's due date: none in these tests.
+    useBillMonthQuery: () => ({ data: undefined, isLoading: false }),
+    useBillDueDatesQuery: () => ({ data: undefined, isLoading: false }),
     useBudgetEventHistoryQuery: () => ({ data: { data: emptyArr }, isLoading: true }),
     useCreateMerchantMutation: noop,
     useUpdateBudgetItemMutation: () => ({ mutateAsync: updateBudgetItem, isPending: false }),
@@ -84,7 +86,7 @@ describe('a bill saved with no budget amount', () => {
   it('derives the monthly budget of a $150.30 monthly bill', async () => {
     renderPage();
     await screen.findByDisplayValue('Electric');
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() => expect(updateBudgetItem).toHaveBeenCalledTimes(1));
     const arg = updateBudgetItem.mock.calls[0][0];
     expect(arg.data.default_budget_amount).toBe(150.3);

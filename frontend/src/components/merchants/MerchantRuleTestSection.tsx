@@ -1,84 +1,85 @@
 import React from 'react';
-import { Box, Button, Card, Flex, Text } from '@radix-ui/themes';
-import { Check, Search } from 'lucide-react';
+import { Box, Button, Table, Text, VisuallyHidden } from '@radix-ui/themes';
 import type { Merchant } from '../../services/api';
 import { useMerchantRuleTest } from '../../hooks/useMerchantRuleTest';
 import ConfirmationDialog from '../ConfirmationDialog';
-import RuleMatchRow from './RuleMatchRow';
+import EmptyState from '../EmptyState';
+import TableCard, { MoneyHeaderCell } from '../TableCard';
+import { SMALL_TEXT } from '../templateStyles';
+import RuleMatchRow, { RULE_COLUMN } from './RuleMatchRow';
 
 /**
- * The merchant rules page's "Test Rules" card: finds the transactions the rules match that
- * aren't the merchant's yet, and sets the merchant on the ones chosen.
+ * The merchant rules page's "Unassigned matches" card: finds the transactions the rules match
+ * that aren't the merchant's yet, and sets the merchant on the ones chosen.
  */
 const MerchantRuleTestSection: React.FC<{ merchant: Merchant }> = ({ merchant }) => {
   const test = useMerchantRuleTest(merchant);
   const matches = test.results?.matchingTransactions ?? [];
+  const find = (
+    <Button size="2" variant="soft" color="gray" onClick={() => void test.runTest()} disabled={test.testing} loading={test.testing}>
+      {test.results ? 'Find again' : 'Find transactions'}
+    </Button>
+  );
 
   return (
-    <Card mt="4">
-      <Flex direction="column" gap="4">
-        <Flex align="center" gap="2">
-          <Search size={20} className="text-[var(--gray-11)]" />
-          <Text size="5" weight="bold" color="gray" highContrast>
-            Test Rules
-          </Text>
-        </Flex>
-        <Text size="2" color="gray">
-          Test your rules to find transactions that match but aren't assigned to this merchant yet.
-        </Text>
-
-        <Flex direction="column" gap="4">
-          <Flex align="center" justify="between" wrap="wrap" gap="3">
-            <Button onClick={test.runTest} disabled={test.testing} loading={test.testing} color="blue" size="3">
-              <Search size={16} />
-              Test Rules
-            </Button>
-
+    <Box className="@container">
+      <TableCard
+        title="Unassigned matches"
+        minWidth="300px"
+        actions={
+          <>
             {matches.length > 0 && (
-              <Flex align="center" gap="3">
-                <Button variant="ghost" onClick={test.toggleAll} size="2">
-                  {test.allSelected ? 'Deselect All' : 'Select All'}
-                </Button>
-                {test.selected.size > 0 && (
-                  <Button onClick={test.applySelected} disabled={test.applying} loading={test.applying} color="green" size="3">
-                    <Check size={16} />
-                    Apply to {test.selected.size} Selected
-                  </Button>
-                )}
-              </Flex>
+              <Button variant="ghost" size="2" onClick={test.toggleAll}>
+                {test.allSelected ? 'Deselect all' : 'Select all'}
+              </Button>
             )}
-          </Flex>
-
-          {test.results && (
-            <Box p="4" className="bg-[var(--gray-2)] rounded-[var(--radius-3)]">
-              <Text size="2" color="gray" mb="3">
-                {test.results.message} (using {test.results.totalRules} rules)
-              </Text>
-
-              {matches.length > 0 ? (
-                <Flex direction="column" gap="3">
-                  {matches.map((match) => (
-                    <RuleMatchRow key={match.id} match={match} selected={test.selected.has(match.id)} onToggle={test.toggle} />
-                  ))}
-                </Flex>
-              ) : (
-                <Flex direction="column" align="center" gap="2" py="6">
-                  <Search size={32} className="text-[var(--gray-6)]" />
-                  <Text size="2" color="gray">
-                    No matching transactions found
-                  </Text>
-                  <Text size="1" color="gray">
-                    All transactions may already be assigned to this merchant
-                  </Text>
-                </Flex>
-              )}
-            </Box>
-          )}
-        </Flex>
-      </Flex>
-
+            {find}
+            {test.selected.size > 0 && (
+              <Button size="2" onClick={() => void test.applySelected()} disabled={test.applying} loading={test.applying}>
+                Apply to {test.selected.size} selected
+              </Button>
+            )}
+          </>
+        }
+        empty={
+          !test.results ? (
+            <EmptyState
+              bare
+              compact
+              level={3}
+              title="Find what these rules would catch"
+              description={`Transactions the rules match that aren’t assigned to ${merchant.name} yet. Nothing changes until you apply it.`}
+            />
+          ) : matches.length === 0 ? (
+            <EmptyState bare compact level={3} title="No matching transactions found" description="All transactions may already be assigned to this merchant." />
+          ) : undefined
+        }
+        footer={
+          test.results ? (
+            <Text color="gray" className={SMALL_TEXT} role="status">
+              {test.results.message} (using {test.results.totalRules} rules)
+            </Text>
+          ) : undefined
+        }
+      >
+        <Table.Header>
+          <Table.Row>
+            <Table.ColumnHeaderCell width="1%">
+              <VisuallyHidden>Select</VisuallyHidden>
+            </Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell>Transaction</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell className={RULE_COLUMN}>Rule</Table.ColumnHeaderCell>
+            <MoneyHeaderCell>Amount</MoneyHeaderCell>
+          </Table.Row>
+        </Table.Header>
+        <Table.Body>
+          {matches.map((match) => (
+            <RuleMatchRow key={match.id} match={match} selected={test.selected.has(match.id)} onToggle={test.toggle} />
+          ))}
+        </Table.Body>
+      </TableCard>
       <ConfirmationDialog {...test.confirmationProps} />
-    </Card>
+    </Box>
   );
 };
 

@@ -21,7 +21,7 @@ describe('the custom pickers, tied to their field', () => {
     expect(button).toHaveAttribute('id', 'bill-due');
     // Named by its label, then by the date it shows (its own id).
     expect(button).toHaveAttribute('aria-labelledby', 'due-label bill-due');
-    expect(button).toHaveAccessibleName('Due date October 15th, 2026');
+    expect(button).toHaveAccessibleName('Due date Oct 15, 2026');
 
     focusFirstError({ due: { type: 'required', message: 'Choose a date.' } }, [['due', '#bill-due']]);
     expect(button).toHaveFocus();

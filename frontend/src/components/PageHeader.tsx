@@ -1,36 +1,69 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
-import { Flex, Box, Heading, Text, IconButton } from '@radix-ui/themes';
+import { Flex, Heading, Text, IconButton } from '@radix-ui/themes';
+import Eyebrow from './Eyebrow';
+import './display.css';
 
-interface PageHeaderProps {
-  /** Page title */
+export interface PageHeaderProps {
+  /** The page's title: its one h1, which the shell focuses and names the tab after. */
   title: string;
-  /** Optional subtitle/description (string or node) */
+  /** The page's name where the title says something else (Home's greeting): the browser tab is named after it. */
+  pageName?: string;
+  /**
+   * The small gold capitals above the title: where the page sits and what it is about
+   * ("Planning · November 2026"; `eyebrowText` joins the parts). Any case; shown in capitals.
+   */
+  eyebrow?: React.ReactNode;
+  /** A line under the title (string or node). */
   subtitle?: React.ReactNode;
-  /** Optional icon rendered in an accent-themed tile */
+  /** Something beside the title: a status badge, "Beta". */
+  badge?: React.ReactNode;
+  /** No longer drawn: the redesigned header has no icon tile. Kept so the pages that pass one still compile. */
   icon?: React.ReactNode;
-  /** Right-aligned action slot (Radix Buttons/IconButtons) */
+  /** The actions on the right (Radix Buttons; `size="3"` is the design's 40px page action). */
   actions?: React.ReactNode;
   /** Back navigation path; renders a back button when set */
   backPath?: string;
   /** Custom back handler (takes precedence over backPath) */
   onBack?: () => void;
-  /** Optional secondary content rendered beneath the title/action row */
+  /** The back button's name ("Back to accounts"); "Go back" without one. */
+  backLabel?: string;
+  /** Content under the title and actions row: tabs, a filter row. */
   children?: React.ReactNode;
 }
 
+/** The back button: the design's small bordered square, level with the title. */
+export const HeaderBackButton: React.FC<{ onClick: () => void; label: string; lowered?: boolean }> = ({ onClick, label, lowered = false }) => (
+  <IconButton
+    onClick={onClick}
+    variant="soft"
+    color="gray"
+    aria-label={label}
+    title={label}
+    // An eyebrow is 12px of capitals and a 6px gap: the button drops by that much to meet the title.
+    {...(lowered ? { mt: '18px' } : {})}
+    className="shrink-0 [--base-button-height:calc(36px*var(--scaling))]"
+  >
+    <ArrowLeft size={16} aria-hidden="true" />
+  </IconButton>
+);
+
 /**
- * Shared, accent-driven page header for non-settings pages. Colour comes from
- * the theme (accent tile, gray title/subtitle) so it follows the theme picker.
+ * The header every page opens with: an optional eyebrow in small gold capitals, the title (the
+ * page's h1), a muted line under it, and the page's actions on the right, which drop under the
+ * title when there is no room beside it. All of its colour is the theme's.
  */
 const PageHeader: React.FC<PageHeaderProps> = ({
   title,
+  pageName,
+  eyebrow,
   subtitle,
-  icon,
+  badge,
   actions,
   backPath,
   onBack,
+  backLabel = 'Go back',
   children,
 }) => {
   const navigate = useNavigate();
@@ -41,51 +74,28 @@ const PageHeader: React.FC<PageHeaderProps> = ({
   };
 
   return (
-    <Flex direction="column" gap="4" mb="6">
-      <Flex
-        direction={{ initial: 'column', sm: 'row' }}
-        align={{ initial: 'stretch', sm: 'center' }}
-        justify="between"
-        gap="4"
-      >
-        <Flex align="center" gap="3" minWidth="0">
-          {showBack && (
-            <IconButton
-              onClick={handleBack}
-              variant="soft"
-              color="gray"
-              aria-label="Go back"
-              style={{ flexShrink: 0 }}
-            >
-              <ArrowLeft size={20} />
-            </IconButton>
-          )}
-          {icon && (
-            <Flex
-              align="center"
-              justify="center"
-              width="40px"
-              height="40px"
-              flexShrink="0"
-              className="bg-[var(--accent-3)] text-[var(--accent-11)] rounded-[var(--radius-3)]"
-            >
-              {icon}
+    <Flex direction="column" gap="4" mb="5">
+      <Flex wrap="wrap" align="end" justify="between" gap="4">
+        <Flex align="start" gap="3" minWidth="0">
+          {showBack && <HeaderBackButton onClick={handleBack} label={backLabel} lowered={!!eyebrow} />}
+          <Flex direction="column" gap="6px" minWidth="0">
+            {eyebrow && <Eyebrow as="div">{eyebrow}</Eyebrow>}
+            <Flex align="center" gap="3" wrap="wrap" minWidth="0">
+              <Heading as="h1" className="page-title" {...(pageName ? { 'data-page-name': pageName } : {})}>
+                {title}
+              </Heading>
+              {badge}
             </Flex>
-          )}
-          <Box minWidth="0">
-            <Heading size={{ initial: '5', sm: '6' }} truncate>
-              {title}
-            </Heading>
             {subtitle && (
               <Text as="p" size="2" color="gray">
                 {subtitle}
               </Text>
             )}
-          </Box>
+          </Flex>
         </Flex>
 
         {actions && (
-          <Flex gap="2" align="center" justify="end" width={{ initial: '100%', sm: 'auto' }}>
+          <Flex gap="2" align="center" wrap="wrap">
             {actions}
           </Flex>
         )}

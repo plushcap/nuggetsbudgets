@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button, Card, Flex, Heading, Text } from '@radix-ui/themes';
-import { Building2 } from 'lucide-react';
+import { Button, Text } from '@radix-ui/themes';
 import { invitationTokenSchema } from '@nuggets/shared';
 import { useAuth } from '../contexts/AuthContext';
 import { useAcceptInvitationMutation, useInvitationPreviewQuery } from '../hooks/queries/organizations';
+import AuthCard, { AuthSurface } from '../components/AuthCard';
+import FormActions from '../components/FormActions';
 import PageContainer from '../components/PageContainer';
 
 /**
@@ -36,7 +37,7 @@ const personName = (p: { firstName: string | null; lastName: string | null } | n
 
 const AcceptInvitationPage: React.FC = () => {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const [token] = useState(initialToken);
   const valid = invitationTokenSchema.safeParse({ token }).success;
 
@@ -76,30 +77,70 @@ const AcceptInvitationPage: React.FC = () => {
   }
 
   const canAccept = valid && preview.isSuccess && !accept.isSuccess;
+  // What accepting leads to, for a member: nothing of the organization's shows until a ledger admin adds them.
+  const memberNote = canAccept && !preview.data.isAdmin && !preview.data.alreadyMember;
+  // An invitation that has ended can't be revived: only its organization can send another.
+  const ended = valid && preview.isError && !accept.isSuccess;
 
   return (
-    <PageContainer width="auth" py="6">
-      <Card size="4">
-        <Flex direction="column" gap="4" align="center">
-          <Building2 size={40} className="text-[var(--accent-11)]" aria-hidden="true" />
-          <Heading size="5" align="center">{heading}</Heading>
-          {body && <Text size="2" color="gray" align="center">{body}</Text>}
-          {preview.isError && !accept.isSuccess && user?.email && (
-            <Text size="1" color="gray" align="center">You’re signed in as {user.email}.</Text>
+    <PageContainer>
+      <AuthSurface panel>
+        <AuthCard
+          title={heading}
+          {...(body ? { subtitle: body } : {})}
+          {...(user?.email
+            ? {
+                footer: (
+                  <>
+                    <span>You’re signed in as {user.email}.</span>
+                    {!accept.isSuccess && (
+                      <>
+                        {' '}
+                        Not you?{' '}
+                        <Button variant="ghost" size="2" className="align-baseline" onClick={() => void logout()}>
+                          Sign out
+                        </Button>
+                        , then open the invitation link again.
+                      </>
+                    )}
+                  </>
+                ),
+              }
+            : {})}
+        >
+          {memberNote && (
+            <Text as="p" size="2" color="gray">
+              Once you’ve joined, a ledger admin adds you to the ledgers you’ll share. You see only those.
+            </Text>
           )}
-          {accept.isError && <Text size="2" color="red" align="center" role="alert">{errorMessage(accept.error)}</Text>}
-          <Flex gap="3" justify="center" wrap="wrap">
-            {canAccept && (
-              <Button size="3" onClick={() => accept.mutate(token)} loading={accept.isPending}>
-                Accept invitation
+          {ended && (
+            <Text as="p" size="2" color="gray">
+              To get a new invitation, ask an admin of the organization to send one to the email address you sign in with.
+            </Text>
+          )}
+          {accept.isError && (
+            <Text as="p" size="2" color="red" role="alert">
+              {errorMessage(accept.error)}
+            </Text>
+          )}
+          <FormActions>
+            {canAccept ? (
+              <>
+                <Button size="3" variant="soft" color="gray" onClick={() => navigate('/')}>
+                  Not now
+                </Button>
+                <Button size="3" onClick={() => accept.mutate(token)} loading={accept.isPending}>
+                  Accept invitation
+                </Button>
+              </>
+            ) : (
+              <Button size="3" onClick={() => navigate('/')}>
+                {accept.isSuccess ? 'Open Nuggets' : 'Go to Nuggets'}
               </Button>
             )}
-            <Button size="3" variant={canAccept ? 'soft' : 'solid'} {...(canAccept ? { color: 'gray' as const } : {})} onClick={() => navigate('/')}>
-              {accept.isSuccess ? 'Open Nuggets' : canAccept ? 'Not now' : 'Go to Nuggets'}
-            </Button>
-          </Flex>
-        </Flex>
-      </Card>
+          </FormActions>
+        </AuthCard>
+      </AuthSurface>
     </PageContainer>
   );
 };

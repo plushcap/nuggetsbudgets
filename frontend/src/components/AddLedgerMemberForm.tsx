@@ -1,13 +1,15 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Controller, useForm } from 'react-hook-form';
 import { toast } from 'react-hot-toast';
-import { Button, Card, Flex, Link, Select, Switch, Text } from '@radix-ui/themes';
+import { Button, Link, Select, Text } from '@radix-ui/themes';
 import FormSelectRoot from './forms/FormSelectRoot';
-import { UserPlus } from 'lucide-react';
 import type { MemberCandidateDto } from '@nuggets/shared';
 import { useTenantMemberCandidatesQuery } from '../hooks/queries/tenants';
 import { createDefaultAddLedgerMemberForm, type AddLedgerMemberFormData } from '../types/forms';
+import { EMPTY_LIST } from '../utils/emptyList';
+import FormSection, { FormField, ToggleField } from './FormSection';
+import SettingsSection from './SettingsSection';
 
 const candidateName = (c: MemberCandidateDto) => [c.firstName, c.lastName].filter(Boolean).join(' ') || c.email;
 
@@ -25,7 +27,8 @@ interface AddLedgerMemberFormProps {
  * people join the organization by invitation.
  */
 const AddLedgerMemberForm: React.FC<AddLedgerMemberFormProps> = ({ organizationName, canInvite, onAdd }) => {
-  const { data: candidates = [], isLoading } = useTenantMemberCandidatesQuery();
+  const { data: candidates = EMPTY_LIST as MemberCandidateDto[], isLoading } = useTenantMemberCandidatesQuery();
+  const formId = useId();
   const {
     control,
     handleSubmit,
@@ -49,38 +52,43 @@ const AddLedgerMemberForm: React.FC<AddLedgerMemberFormProps> = ({ organizationN
     }
   };
 
+  // Someone who isn't in the organization yet is invited to it first.
   const inviteHint = (
-    <Text as="div" size="1" color="gray" mt="2">
+    <>
       Only members of {orgLabel} can be added.{' '}
       {canInvite ? (
-        <Link asChild size="1">
+        <Link asChild underline="always">
           <RouterLink to="/settings/organization">Invite someone to the organization</RouterLink>
         </Link>
       ) : (
         'An organization admin can invite someone new.'
       )}
-    </Text>
+    </>
   );
 
   if (!isLoading && candidates.length === 0) {
     return (
-      <Card mb="4">
-        <Text size="2" className="text-[var(--gray-12)]">
+      <SettingsSection title="Add a member" description={inviteHint}>
+        <Text as="p" size="2">
           Everyone in {orgLabel} is already in this ledger.
         </Text>
-        {inviteHint}
-      </Card>
+      </SettingsSection>
     );
   }
 
   return (
-    <Card mb="4">
-      <form onSubmit={handleSubmit(onSubmit)}>
-        <Flex direction={{ initial: 'column', sm: 'row' }} align={{ sm: 'end' }} gap="3">
-          <Flex direction="column" flexGrow="1">
-            <Text as="label" htmlFor="add-ledger-member" size="2" weight="medium" mb="1" className="text-[var(--gray-12)]" style={{ display: 'block' }}>
-              Add a member of {orgLabel}
-            </Text>
+    <SettingsSection
+      title="Add a member"
+      description={inviteHint}
+      actions={
+        <Button type="submit" form={formId} size="3" loading={isSubmitting} disabled={isLoading}>
+          Add
+        </Button>
+      }
+    >
+      <form id={formId} onSubmit={handleSubmit(onSubmit)} noValidate>
+        <FormSection columns={1}>
+          <FormField label={`Member of ${orgLabel}`} htmlFor="add-ledger-member">
             <Controller
               control={control}
               name="userUuid"
@@ -97,27 +105,22 @@ const AddLedgerMemberForm: React.FC<AddLedgerMemberFormProps> = ({ organizationN
                 </FormSelectRoot>
               )}
             />
-          </Flex>
+          </FormField>
           <Controller
             control={control}
             name="isAdmin"
             render={({ field }) => (
-              <Text as="label" size="2" className="text-[var(--gray-11)]">
-                <Flex align="center" gap="2" pb={{ sm: '2' }}>
-                  <Switch checked={field.value} onCheckedChange={field.onChange} />
-                  Admin
-                </Flex>
-              </Text>
+              <ToggleField
+                label="Admin"
+                hint="Admins rename the ledger, change its settings and manage its members."
+                checked={field.value}
+                onCheckedChange={field.onChange}
+              />
             )}
           />
-          <Button type="submit" size="3" loading={isSubmitting} disabled={isLoading}>
-            <UserPlus size={16} />
-            Add
-          </Button>
-        </Flex>
-        {inviteHint}
+        </FormSection>
       </form>
-    </Card>
+    </SettingsSection>
   );
 };
 

@@ -1,6 +1,7 @@
 import { formatMoney, budgetExpenseType } from '@nuggets/shared';
 import type { BudgetPeriodItem } from '../../services/api';
 import { centsOf } from '../../utils/currency';
+import type { BarTone, StatusTone } from '../displayTones';
 
 /**
  * The Budget page's per-item figures, worked out in whole cents: a
@@ -19,19 +20,46 @@ export type ExpenseStatus = 'over-budget' | 'spent' | 'critical' | 'warning' | '
 export type IncomeStatus = 'expected' | 'partly-received' | 'received' | 'above-plan';
 export type BudgetStatus = ExpenseStatus | IncomeStatus | 'funded';
 
+/** Each status in words (the budget item's own page shows these too). */
 export const BUDGET_STATUS_LABELS: Record<BudgetStatus, string> = {
-  'over-budget': 'Over Budget',
+  'over-budget': 'Over budget',
   spent: 'Spent',
   critical: 'Critical',
   warning: 'Warning',
-  'near-limit': 'Near Limit',
-  'on-track': 'On Track',
+  'near-limit': 'Near limit',
+  'on-track': 'On track',
   expected: 'Expected',
   'partly-received': 'Partly received',
   received: 'Received',
   'above-plan': 'Above plan',
   funded: 'Funded',
 };
+
+/** What each status says, as the colour of its dot and word: red over or nearly out, amber getting close, green fine or done, gray nothing yet. */
+export const BUDGET_STATUS_TONE: Record<BudgetStatus, StatusTone> = {
+  'over-budget': 'red',
+  spent: 'gray',
+  critical: 'red',
+  warning: 'amber',
+  'near-limit': 'amber',
+  'on-track': 'green',
+  expected: 'gray',
+  'partly-received': 'amber',
+  received: 'green',
+  'above-plan': 'green',
+  funded: 'green',
+};
+
+/**
+ * A status as a row of the Budget list shows it: its word and its tone. Over budget is "Over"
+ * beside the row's figures. A fixed expense (a bill) spent to the cent is Paid, in green:
+ * nothing of it is left to pay, which is what it was budgeted for.
+ */
+export function statusWord(status: BudgetStatus, item?: Pick<BudgetPeriodItem, 'subtype'>): { label: string; tone: StatusTone } {
+  if (status === 'over-budget') return { label: 'Over', tone: 'red' };
+  if (status === 'spent' && item?.subtype === 'Fixed') return { label: 'Paid', tone: 'green' };
+  return { label: BUDGET_STATUS_LABELS[status], tone: BUDGET_STATUS_TONE[status] };
+}
 
 /** What the server worked out the item has left (an envelope's balance, rollover and all). */
 export const remainingOf = (item: Pick<BudgetPeriodItem, 'calculated_remaining'>): number =>
@@ -114,61 +142,26 @@ export function envelopeTarget(
 
 export interface StyledAmount {
   text: string;
+  /** The amount's colour: red below zero, else none of its own (the text around it decides). */
   className: string;
 }
 
-const TONE = {
-  negative: 'text-[var(--red-11)]',
-  zero: 'text-[var(--gray-11)]',
-  amount: 'text-[var(--gray-12)]',
-  remaining: 'text-[var(--green-12)]',
-} as const;
+const NEGATIVE = 'text-[var(--red-11)]';
 
 /**
  * An amount in accounting style, red in parentheses below zero, coloured by its cents: -0.004
- * is $0.00 in gray, not red. A positive remaining is green.
+ * is $0.00 in the row's own ink, not red.
  */
-export function styledAmount(amount: unknown, kind: 'amount' | 'remaining' = 'amount'): StyledAmount {
+export function styledAmount(amount: unknown): StyledAmount {
   const cents = centsOf(amount);
   return {
     text: formatMoney(cents / 100, { negative: 'parentheses' }),
-    className: cents < 0 ? TONE.negative : cents === 0 ? TONE.zero : TONE[kind],
+    className: cents < 0 ? NEGATIVE : '',
   };
 }
 
-/** A section total's remaining: green from zero up, red below, by its cents. */
-export const remainingTone = (amount: unknown): string =>
-  centsOf(amount) < 0 ? TONE.negative : TONE.remaining;
-
-/** The status badge's colours. */
-export const STATUS_BADGE_CLASS: Record<BudgetStatus, string> = {
-  'over-budget': 'text-[var(--red-11)] bg-[var(--red-3)]',
-  spent: 'text-[var(--red-11)] bg-[var(--red-3)]',
-  critical: 'text-[var(--red-11)] bg-[var(--red-3)]',
-  warning: 'text-[var(--orange-12)] bg-[var(--orange-3)]',
-  'near-limit': 'text-[var(--yellow-12)] bg-[var(--yellow-3)]',
-  'on-track': 'text-[var(--green-12)] bg-[var(--green-3)]',
-  expected: 'text-[var(--gray-11)] bg-[var(--gray-3)]',
-  'partly-received': 'text-[var(--amber-12)] bg-[var(--amber-3)]',
-  received: 'text-[var(--green-12)] bg-[var(--green-3)]',
-  'above-plan': 'text-[var(--green-12)] bg-[var(--green-3)]',
-  funded: 'text-[var(--green-12)] bg-[var(--green-3)]',
-};
-
-/** A flexible monthly item's bar, coloured by how much of its budget is left. */
-export const STATUS_BAR_CLASS: Record<BudgetStatus, string> = {
-  'over-budget': 'bg-[var(--red-9)]',
-  spent: 'bg-[var(--red-9)]',
-  critical: 'bg-[var(--red-9)]',
-  warning: 'bg-[var(--orange-9)]',
-  'near-limit': 'bg-[var(--yellow-9)]',
-  'on-track': 'bg-[var(--green-9)]',
-  expected: 'bg-[var(--gray-9)]',
-  'partly-received': 'bg-[var(--amber-9)]',
-  received: 'bg-[var(--green-9)]',
-  'above-plan': 'bg-[var(--green-9)]',
-  funded: 'bg-[var(--green-9)]',
-};
+/** An amount in accounting style with no colour of its own: a row's Actual, a group's totals. */
+export const plainAmount = (amount: unknown): string => formatMoney(centsOf(amount) / 100, { negative: 'parentheses' });
 
 /** The kind of figures an item has, for budgetStatus: an income item's, or an expense's (a goal's too). */
 export const statusKind = (item: Pick<BudgetPeriodItem, 'expense_type'>): 'expense' | 'income' =>
@@ -186,22 +179,61 @@ export function goalStatus(item: Pick<BudgetPeriodItem, 'calculated_actual' | 'c
   return budgetStatus(Math.abs(savedCents) / 100, budget, item.calculated_remaining);
 }
 
-/** What a goal card shows: what it has saved (as a positive amount), what is left, its status and bar. */
+/** What a goal's row shows: what it has saved (as a positive amount), what is left, and its status. */
 export function goalFigures(item: BudgetPeriodItem, budget: number) {
-  // A goal's actual is pre-signed (money set aside is negative); the card shows its size.
+  // A goal's actual is pre-signed (money set aside is negative); the row shows its size.
   const actual = Math.abs(centsOf(item.calculated_actual)) / 100;
-  const status = goalStatus(item, budget);
   return {
     actual: styledAmount(actual),
-    remaining: styledAmount(remainingOf(item), 'remaining'),
-    status,
-    percent: progressPercentage(item, budget),
+    remaining: styledAmount(remainingOf(item)),
+    status: goalStatus(item, budget),
   };
 }
 
-/** Every other bar: red over budget, yellow near the limit; an income item's in its status's colour; else green. */
-export const plainBarClass = (status: BudgetStatus): string =>
-  status === 'over-budget' ? 'bg-[var(--red-9)]'
-    : status === 'near-limit' ? 'bg-[var(--yellow-9)]'
-      : status === 'expected' || status === 'partly-received' ? STATUS_BAR_CLASS[status]
-        : 'bg-[var(--green-9)]';
+/** Which of the page's groups an item is in: an income source, a savings goal, or an expense. */
+export type BudgetRowKind = 'income' | 'goal' | 'expense';
+
+export const rowKind = (item: Pick<BudgetPeriodItem, 'expense_type'>): BudgetRowKind =>
+  item.expense_type === budgetExpenseType.enum.Income ? 'income' : item.expense_type === budgetExpenseType.enum.Savings ? 'goal' : 'expense';
+
+export interface BudgetBar {
+  /** How full, 0 to 100. */
+  percent: number;
+  tone: BarTone;
+  /** Over its budget: the bar is full and red. */
+  over: boolean;
+}
+
+/**
+ * The bar under an item's row, from figures in whole cents:
+ * - income: what has come in of what was planned, green once it is all in;
+ * - a goal: what it has set aside of this period's budget, in gold;
+ * - an envelope: what it holds against its target, or its budget without one (progressPercentage), in gold;
+ * - any other expense: how much of its budget is used: ink while on track, amber from Near limit,
+ *   red when Critical, green once a bill is Paid; full and red over budget.
+ */
+export function budgetBar(
+  item: Pick<BudgetPeriodItem, 'expense_type' | 'type' | 'subtype' | 'rollover_target_amount' | 'calculated_actual' | 'calculated_remaining'>,
+  budget: unknown,
+  status: BudgetStatus,
+): BudgetBar {
+  const budgetCents = centsOf(budget);
+  const actualCents = centsOf(item.calculated_actual);
+  const share = (cents: number) => (budgetCents > 0 ? clampPercent((cents / budgetCents) * 100) : cents > 0 ? 100 : 0);
+  const kind = rowKind(item);
+  if (kind === 'income') {
+    return { percent: share(actualCents), tone: status === 'received' || status === 'above-plan' ? 'green' : 'ink', over: false };
+  }
+  // Pre-signed: money set aside is negative.
+  if (kind === 'goal') return { percent: share(-actualCents), tone: 'gold', over: false };
+  const over = centsOf(item.calculated_remaining) < 0;
+  if (item.type === 'Envelope') return { percent: progressPercentage(item, budget), tone: 'gold', over };
+  // What is left is the server's (it counts transfers and refunds); the rest of the budget is used.
+  const used = budgetCents > 0 ? 100 - progressPercentage(item, budget) : 0;
+  const tone: BarTone =
+    status === 'critical' ? 'red'
+      : status === 'warning' || status === 'near-limit' ? 'amber'
+        : status === 'spent' && statusWord(status, item).tone === 'green' ? 'green'
+          : 'ink';
+  return { percent: used, tone, over };
+}

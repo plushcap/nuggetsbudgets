@@ -47,7 +47,7 @@ describe('Edit Institution', () => {
     );
     const user = userEvent.setup();
     await user.clear(await screen.findByDisplayValue('old notes'));
-    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0]);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(api.calls('PUT /institutions/:uuid')).toHaveLength(1));
     expect(api.calls('PUT /institutions/:uuid')[0].body).toEqual({ name: 'Old Bank', notes: null });
@@ -62,6 +62,8 @@ describe('Edit Category', () => {
   it('sends a cleared description and notes, and the Undefined priority, as null', async () => {
     const api = mockApi({
       'GET /categories': [category],
+      // The list behind the edit dialog counts each category's budget items.
+      'GET /budgets/items': [],
       'PUT /categories/:uuid': (req: ApiRequest) => ({ ...category, ...(req.body as object) }),
     });
     renderWithProviders(<Theme><CategoriesPage /></Theme>, { route: `/${CATEGORY}/edit` });
@@ -140,8 +142,8 @@ describe('Budget Matching Rule bounds, merchant and active box', () => {
     const api = mockApi(routes(base));
     renderAt(`/${RULE}/edit`);
     const user = userEvent.setup();
-    await user.type(await screen.findByRole('textbox', { name: 'Minimum Amount' }), '12.50');
-    await user.type(screen.getByRole('textbox', { name: 'Maximum Amount' }), '1.234,56');
+    await user.type(await screen.findByRole('textbox', { name: 'Minimum amount' }), '12.50');
+    await user.type(screen.getByRole('textbox', { name: 'Maximum amount' }), '1.234,56');
     await save(user);
     await waitFor(() => expect(api.calls(PUT)).toHaveLength(1));
     expect(api.calls(PUT)[0].body).toMatchObject({ amount_min: 12.5, amount_max: 1234.56 });
@@ -151,7 +153,7 @@ describe('Budget Matching Rule bounds, merchant and active box', () => {
     const api = mockApi(routes(base));
     renderAt(`/${RULE}/edit`);
     const user = userEvent.setup();
-    await user.type(await screen.findByRole('textbox', { name: 'Minimum Amount' }), '0');
+    await user.type(await screen.findByRole('textbox', { name: 'Minimum amount' }), '0');
     await save(user);
     await waitFor(() => expect(api.calls(PUT)).toHaveLength(1));
     expect(api.calls(PUT)[0].body).toMatchObject({ amount_min: 0, amount_max: null });
@@ -161,8 +163,8 @@ describe('Budget Matching Rule bounds, merchant and active box', () => {
     const api = mockApi(routes({ ...base, amount_min: '0.00', amount_max: '50.00' }));
     renderAt(`/${RULE}/edit`);
     const user = userEvent.setup();
-    const max = await screen.findByRole('textbox', { name: 'Maximum Amount' });
-    expect(screen.getByRole('textbox', { name: 'Minimum Amount' })).toHaveValue('0.00');
+    const max = await screen.findByRole('textbox', { name: 'Maximum amount' });
+    expect(screen.getByRole('textbox', { name: 'Minimum amount' })).toHaveValue('0.00');
     expect(max).toHaveValue('50.00');
     await user.clear(max);
     await user.type(max, '5o');
@@ -199,13 +201,13 @@ describe('Budget Matching Rule bounds, merchant and active box', () => {
     expect(api.calls(PUT)[0].body).toMatchObject({ method: 'contains', merchant_id: 3 });
   });
 
-  // The add form's "Rule is active" box was left out of the body.
-  it('creates the rule inactive when the box is cleared', async () => {
+  // The add form's "Rule is active" switch was left out of the body.
+  it('creates the rule inactive when the switch is turned off', async () => {
     const api = mockApi(routes(base));
     renderAt('/add?budget_item_id=5');
     const user = userEvent.setup();
     await user.type(await screen.findByPlaceholderText(/text to match in transaction descriptions/i), 'SAMPLE STORE');
-    await user.click(screen.getByRole('checkbox', { name: /active/i }));
+    await user.click(screen.getByRole('switch', { name: /active/i }));
     await user.click(screen.getAllByRole('button', { name: /create rule/i })[0]);
     await waitFor(() => expect(api.calls('POST /budgets/item-matching-rules')).toHaveLength(1));
     expect(api.calls('POST /budgets/item-matching-rules')[0].body).toMatchObject({ matching_text: 'SAMPLE STORE', is_active: false, merchant_id: null });

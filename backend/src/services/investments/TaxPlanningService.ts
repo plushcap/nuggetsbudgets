@@ -12,6 +12,9 @@ import {
 } from './taxPlanning.js';
 import { invalidRequestError, notFoundError } from '../controlPlaneErrors.js';
 import { HoldingsService } from './HoldingsService.js';
+import { UNANALYZED_QUALITIES, WashSaleService } from './WashSaleService.js';
+import { WASH_SALE_WINDOW_DAYS } from './washSale.js';
+import { addDays } from '../../utils/calendarDate.js';
 import { CENTS, PER_SHARE, SHARES, numericUnits, unitsToNumber, type AnswerDecimal } from '../../utils/decimal.js';
 
 /**
@@ -115,8 +118,8 @@ export class TaxPlanningService {
   async findTaxLossHarvest(input: { accountUuid?: string; minLossCents?: number } = {}) {
     const accountId = input.accountUuid ? await this.accountIdByUuid(input.accountUuid) : null;
     // Open lots with shares (one with none has nothing to harvest, and its basis would read as a loss).
-    const rows = await sql<{ security_id: number; ticker: string; uuid: string; acquisition_date: string; holding_period_start: string; shares_remaining: string; cost_basis_per_share: string; total_cost_basis: string; close: string | null }>`
-      SELECT tl.security_id, s.ticker, tl.uuid, tl.acquisition_date, tl.holding_period_start,
+    const rows = await sql<{ id: number; security_id: number; security_uuid: string; today: string; ticker: string; uuid: string; data_quality: string; acquisition_date: string; holding_period_start: string; shares_remaining: string; cost_basis_per_share: string; total_cost_basis: string; close: string | null }>`
+      SELECT tl.id, tl.security_id, s.uuid AS security_uuid, app_today() AS today, s.ticker, tl.uuid, tl.data_quality, tl.acquisition_date, tl.holding_period_start,
              tl.shares_remaining, tl.cost_basis_per_share, tl.total_cost_basis,
              (SELECT close FROM security_prices sp WHERE sp.security_id = tl.security_id ORDER BY sp.price_date DESC LIMIT 1) AS close
       FROM tax_lots tl JOIN securities s ON s.id = tl.security_id
@@ -125,21 +128,51 @@ export class TaxPlanningService {
     `.execute(getDb());
 
     // Exact units: the market value and the loss are figured in cents.
-    const bySecurity = new Map<number, { ticker: string; price: bigint; lots: (AdvisoryLot & { uuid: string })[] }>();
+    const bySecurity = new Map<number, { ticker: string; securityUuid: string; price: bigint; lots: (AdvisoryLot & { uuid: string })[] }>();
     for (const r of rows.rows) {
       if (r.close == null) continue;
-      const e = bySecurity.get(r.security_id) ?? { ticker: r.ticker, price: numericUnits(r.close, PER_SHARE.scale), lots: [] };
+      const e = bySecurity.get(r.security_id) ?? { ticker: r.ticker, securityUuid: r.security_uuid, price: numericUnits(r.close, PER_SHARE.scale), lots: [] };
       e.lots.push({
-        id: 0, uuid: r.uuid, acquisitionDate: r.acquisition_date, holdingPeriodStart: r.holding_period_start,
+        id: r.id, uuid: r.uuid, acquisitionDate: r.acquisition_date, holdingPeriodStart: r.holding_period_start,
         sharesRemaining: numericUnits(r.shares_remaining, SHARES.scale), costBasisPerShare: numericUnits(r.cost_basis_per_share, PER_SHARE.scale),
         totalCostBasis: numericUnits(r.total_cost_basis, CENTS.scale),
       });
       bySecurity.set(r.security_id, e);
     }
-    const found: Array<{ lossCents: bigint; candidate: { security_id: number; ticker: string; lot_uuid: string; market_value: AnswerDecimal; unrealized_loss: AnswerDecimal } }> = [];
+    type Candidate = {
+      security_id: number; security_uuid: string; ticker: string; lot_uuid: string; acquisition_date: string;
+      market_value: AnswerDecimal; unrealized_loss: AnswerDecimal; wash_sale: { bought: string; until: string } | null;
+    };
+    const found: Array<{ lossCents: bigint; lotId: number; candidate: Candidate }> = [];
     for (const [securityId, e] of bySecurity) {
       for (const c of tlhCandidates(e.lots, e.price, input.minLossCents ?? 0)) {
-        found.push({ lossCents: c.lossCents, candidate: { security_id: securityId, ticker: e.ticker, lot_uuid: c.lot.uuid, market_value: c.marketValue, unrealized_loss: c.unrealizedLoss } });
+        found.push({
+          lossCents: c.lossCents,
+          lotId: c.lot.id,
+          candidate: {
+            security_id: securityId, security_uuid: e.securityUuid, ticker: e.ticker, lot_uuid: c.lot.uuid, acquisition_date: c.lot.acquisitionDate,
+            market_value: c.marketValue, unrealized_loss: c.unrealizedLoss, wash_sale: null,
+          },
+        });
+      }
+    }
+    // The wash-sale warning, by the rule a sale itself is checked with (WashSaleService): a lot's
+    // loss sold on the household's today is one while another lot of the security, acquired
+    // within the window, still has shares to replace it. Across every account, whatever the
+    // account asked for: the rule is the taxpayer's.
+    const today = rows.rows[0]?.today;
+    // A lot whose losses aren't analyzed (an aggregate, an unknown provenance) is never flagged.
+    const unanalyzed = new Set(rows.rows.filter((r) => UNANALYZED_QUALITIES.includes(r.data_quality)).map((r) => r.id));
+    if (today && found.length > 0) {
+      const replacements = await new WashSaleService().replacementsForSaleOn([...new Set(found.map((f) => f.candidate.security_id))], today);
+      for (const f of found) {
+        if (unanalyzed.has(f.lotId)) continue;
+        const bought = (replacements.get(f.candidate.security_id) ?? [])
+          .filter((r) => r.lotId !== f.lotId)
+          .map((r) => r.acquisitionDate)
+          .sort()
+          .at(-1);
+        if (bought) f.candidate.wash_sale = { bought, until: addDays(bought, WASH_SALE_WINDOW_DAYS) };
       }
     }
     // The largest loss first, compared in cents (a figure may be text); a stable sort.

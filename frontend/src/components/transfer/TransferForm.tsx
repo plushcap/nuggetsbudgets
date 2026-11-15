@@ -2,11 +2,12 @@ import React, { useEffect, useMemo, useId } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { TRANSACTION_TYPE_LABELS, transferCreateSchema, type TransferCreateInput, formatMoney } from '@nuggets/shared';
-import { Button, TextField, TextArea, Select, Flex, Text, Box, IconButton, Tooltip } from '@radix-ui/themes';
+import { TRANSACTION_TYPE_LABELS, transferCreateSchema, type TransferCreateInput } from '@nuggets/shared';
+import { Box, Button, Flex, IconButton, SegmentedControl, Select, TextField } from '@radix-ui/themes';
 import FormSelectRoot from '../forms/FormSelectRoot';
-import FieldError, { fieldErrorProps } from '../forms/FieldError';
-import { Info } from 'lucide-react';
+import { fieldErrorProps, fieldErrorDescribedBy } from '../forms/FieldError';
+import { LARGE_AMOUNT, SEGMENTS } from '../forms/entryFormStyles';
+import { ArrowLeftRight, ArrowUpDown } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { logger } from '../../utils/logger';
 import type { Account, BudgetPeriod } from '../../services/api';
@@ -14,6 +15,11 @@ import { useCreateTransferMutation } from '../../hooks/queries';
 import { useConfirmation } from '../../hooks/useConfirmation';
 import ConfirmationDialog from '../ConfirmationDialog';
 import CurrencyInput from '../CurrencyInput';
+import FormSection, { FormField, fieldHintId } from '../FormSection';
+import FormActions from '../FormActions';
+import { ledgerMoney } from '../LedgerMoneyFormat';
+import RadixDatePicker from '../RadixDatePicker';
+import { scaled } from '../templateStyles';
 import { nullableAmountInput, refuseAmountPastColumn } from '../forms/optionalAmount';
 import { periodChoices } from '../../utils/budgetPeriods';
 import { isCalendarDateInRange, todayLocal } from '../../utils/dateUtils';
@@ -59,6 +65,11 @@ interface TransferFormProps {
   initialValues?: Partial<TransferFormData> | undefined;
   onSuccess?: () => void;
   onCancel?: () => void;
+  /**
+   * The fields' columns on a wide screen: two (the page), or one for a narrow place such as
+   * a dialog. A phone always has one.
+   */
+  columns?: 1 | 2;
 }
 
 const currentPeriodId = (budgetPeriods: BudgetPeriod[]): number | null => {
@@ -66,11 +77,30 @@ const currentPeriodId = (budgetPeriods: BudgetPeriod[]): number | null => {
   return budgetPeriods.find((period) => isCalendarDateInRange(today, period.start_date, period.end_date))?.id ?? null;
 };
 
+/** The kinds in the order the switch shows them: the plain transfer, the default, first. */
+const KINDS: readonly TransferCreateInput['type'][] = [...transferCreateSchema.shape.type.options].sort((a) => (a === 'transfer' ? -1 : 1));
+
+/** What each kind records, said under the switch: POST /transfer names the merchant after the destination. */
+const kindNote = (kind: TransferCreateInput['type'], destination: string | undefined): string => {
+  const merchant = destination
+    ? `under the merchant “${TRANSACTION_TYPE_LABELS[kind]}: ${destination}”`
+    : `under a merchant named after the To account (“${TRANSACTION_TYPE_LABELS[kind]}: …”)`;
+  return kind === 'payment'
+    ? `For paying a card or a loan. Both sides are recorded as payments, ${merchant}.`
+    : `Money moved between your accounts. Both sides are recorded as transfers, ${merchant}.`;
+};
+
+/** An account in a picker: its institution, when it has one, then its name. */
+const accountLabel = (account: Account): string => (account.institution_name ? `${account.institution_name} · ${account.name}` : account.name);
+
 /**
  * Reusable transfer form: the field set, validation, confirmation, and submit
  * extracted from TransferMoneyPage so it can also be rendered prefilled inside a
  * modal (e.g. paying a credit card from Close-Out). The caller owns the queries,
  * page/modal chrome, and what happens onSuccess/onCancel.
+ *
+ * From and To share a row, with a button between them that swaps the two; the amount and
+ * the date follow, then the kind, which says what it records.
  *
  * react-hook-form with transferFormSchema: a refused submit shows each field's
  * message under it, ties it to the field (aria-invalid, aria-describedby) and focuses
@@ -82,6 +112,7 @@ const TransferForm: React.FC<TransferFormProps> = ({
   initialValues,
   onSuccess,
   onCancel,
+  columns = 2,
 }) => {
   const fieldId = useId();
   const ids = {
@@ -114,7 +145,7 @@ const TransferForm: React.FC<TransferFormProps> = ({
     handleSubmit,
     getValues,
     setValue,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, isSubmitted },
   } = useForm<TransferFormData>({
     defaultValues: {
       source_account_id: null,
@@ -130,7 +161,7 @@ const TransferForm: React.FC<TransferFormProps> = ({
     resolver: zodResolver(transferFormSchema) as never,
     shouldFocusError: false,
   });
-  const sourceAccountId = useWatch({ control, name: 'source_account_id' });
+  const [sourceAccountId, destinationAccountId, kind] = useWatch({ control, name: ['source_account_id', 'destination_account_id', 'type'] });
   const submitting = isSubmitting || createTransferMutation.isPending;
 
   // Periods that arrive after the form mounts: pick today's, if none is chosen yet.
@@ -145,8 +176,8 @@ const TransferForm: React.FC<TransferFormProps> = ({
     const amount = formData.amount as number;
 
     const confirmed = await confirmAsync({
-      title: 'Confirm Transfer',
-      message: `Transfer ${formatMoney(amount)} from ${sourceAccount?.name} to ${destAccount?.name}?`,
+      title: 'Confirm transfer',
+      message: `Transfer ${ledgerMoney(amount)} from ${sourceAccount?.name} to ${destAccount?.name}?`,
       variant: 'info',
       confirmText: 'Transfer',
     });
@@ -174,192 +205,205 @@ const TransferForm: React.FC<TransferFormProps> = ({
     ]);
   };
 
+  /** From becomes To and To becomes From. */
+  const swapAccounts = () => {
+    const { source_account_id: from, destination_account_id: to } = getValues();
+    setValue('source_account_id', to, { shouldValidate: isSubmitted });
+    setValue('destination_account_id', from, { shouldValidate: isSubmitted });
+  };
+
   const activeAccounts = accounts.filter((acc) => !acc.hide_account && !acc.close_account);
   const destinationAccounts = activeAccounts.filter((acc) => acc.id !== sourceAccountId);
+  const destinationName = accounts.find((acc) => acc.id === destinationAccountId)?.name;
   const accountValue = (id: number | null) => id?.toString() || 'null';
   const toAccountId = (value: string) => (value && value !== 'null' ? parseInt(value) : null);
+  // Where the swap button sits: over the gap between From and To when they share a row,
+  // at the right of To's label when To is under From (a phone, a dialog).
+  const sideBySide = columns === 2;
 
   return (
     <>
       <form onSubmit={handleSubmit(onSubmit, onInvalid)} noValidate>
-        <Flex direction="column" gap="4">
-          {/* Source Account */}
-          <Box>
-            <Text as="label" htmlFor={ids.from} size="2" weight="medium" mb="2" style={{ display: 'block' }}>
-              From Account <Text color="red">*</Text>
-            </Text>
-            <Controller
-              control={control}
-              name="source_account_id"
-              render={({ field }) => (
-                <FormSelectRoot value={accountValue(field.value)} onValueChange={(value) => field.onChange(toAccountId(value))} size="3">
-                  <Select.Trigger
-                    id={ids.from}
-                    placeholder="Select source account..."
-                    color={errors.source_account_id ? 'red' : undefined}
-                    {...fieldErrorProps(ids.from, errors.source_account_id)}
-                  />
-                  <Select.Content>
-                    <Select.Item value="null">Select source account...</Select.Item>
-                    {activeAccounts.map((account) => (
-                      <Select.Item key={account.id} value={account.id.toString()}>
-                        {account.name}
-                      </Select.Item>
-                    ))}
-                  </Select.Content>
-                </FormSelectRoot>
-              )}
-            />
-            <FieldError fieldId={ids.from} message={errors.source_account_id?.message} />
-          </Box>
+        <Flex direction="column" gap={scaled(22)}>
+          <FormSection columns={columns}>
+            <FormField label="From" htmlFor={ids.from} required error={errors.source_account_id?.message}>
+              <Controller
+                control={control}
+                name="source_account_id"
+                render={({ field }) => (
+                  <FormSelectRoot value={accountValue(field.value)} onValueChange={(value) => field.onChange(toAccountId(value))} size="3">
+                    <Select.Trigger
+                      id={ids.from}
+                      placeholder="Choose an account"
+                      color={errors.source_account_id ? 'red' : undefined}
+                      {...fieldErrorProps(ids.from, errors.source_account_id)}
+                    />
+                    <Select.Content>
+                      <Select.Item value="null">Choose an account</Select.Item>
+                      {activeAccounts.map((account) => (
+                        <Select.Item key={account.id} value={account.id.toString()}>
+                          {accountLabel(account)}
+                        </Select.Item>
+                      ))}
+                    </Select.Content>
+                  </FormSelectRoot>
+                )}
+              />
+            </FormField>
 
-          {/* Destination Account */}
-          <Box>
-            <Text as="label" htmlFor={ids.to} size="2" weight="medium" mb="2" style={{ display: 'block' }}>
-              To Account <Text color="red">*</Text>
-            </Text>
-            <Controller
-              control={control}
-              name="destination_account_id"
-              render={({ field }) => (
-                <FormSelectRoot
-                  value={accountValue(field.value)}
-                  onValueChange={(value) => field.onChange(toAccountId(value))}
-                  size="3"
-                  disabled={!sourceAccountId}
-                >
-                  <Select.Trigger
-                    id={ids.to}
-                    placeholder={sourceAccountId ? 'Select destination account...' : 'Select source account first...'}
-                    color={errors.destination_account_id ? 'red' : undefined}
-                    {...fieldErrorProps(ids.to, errors.destination_account_id)}
-                  />
-                  <Select.Content>
-                    <Select.Item value="null">Select destination account...</Select.Item>
-                    {destinationAccounts.map((account) => (
-                      <Select.Item key={account.id} value={account.id.toString()}>
-                        {account.name}
-                      </Select.Item>
-                    ))}
-                  </Select.Content>
-                </FormSelectRoot>
-              )}
-            />
-            <FieldError fieldId={ids.to} message={errors.destination_account_id?.message} />
-          </Box>
-
-          {/* Amount */}
-          <Box>
-            <Text as="label" htmlFor={ids.amount} size="2" weight="medium" mb="2" style={{ display: 'block' }}>
-              Amount <Text color="red">*</Text>
-            </Text>
-            <Controller
-              control={control}
-              name="amount"
-              render={({ field }) => (
-                <CurrencyInput
-                  id={ids.amount}
-                  {...nullableAmountInput(field.value, field.onChange)}
-                  onBlur={field.onBlur}
-                  size="3"
-                  color={errors.amount ? 'red' : undefined}
-                  {...fieldErrorProps(ids.amount, errors.amount)}
+            <Box position="relative" minWidth="0">
+              <FormField label="To" htmlFor={ids.to} required error={errors.destination_account_id?.message}>
+                <Controller
+                  control={control}
+                  name="destination_account_id"
+                  render={({ field }) => (
+                    <FormSelectRoot
+                      value={accountValue(field.value)}
+                      onValueChange={(value) => field.onChange(toAccountId(value))}
+                      size="3"
+                      disabled={!sourceAccountId}
+                    >
+                      <Select.Trigger
+                        id={ids.to}
+                        placeholder={sourceAccountId ? 'Choose an account' : 'Choose the From account first'}
+                        color={errors.destination_account_id ? 'red' : undefined}
+                        {...fieldErrorProps(ids.to, errors.destination_account_id)}
+                      />
+                      <Select.Content>
+                        <Select.Item value="null">Choose an account</Select.Item>
+                        {destinationAccounts.map((account) => (
+                          <Select.Item key={account.id} value={account.id.toString()}>
+                            {accountLabel(account)}
+                          </Select.Item>
+                        ))}
+                      </Select.Content>
+                    </FormSelectRoot>
+                  )}
                 />
-              )}
-            />
-            <FieldError fieldId={ids.amount} message={errors.amount?.message} />
-          </Box>
-
-          {/* Transaction Date */}
-          <Box>
-            <Text as="label" htmlFor={ids.date} size="2" weight="medium" mb="2" style={{ display: 'block' }}>
-              Date <Text color="red">*</Text>
-            </Text>
-            <TextField.Root
-              id={ids.date}
-              type="date"
-              {...register('transaction_date')}
-              {...fieldErrorProps(ids.date, errors.transaction_date)}
-              size="3"
-            />
-            <FieldError fieldId={ids.date} message={errors.transaction_date?.message} />
-          </Box>
-
-          {/* Budget Period */}
-          <Box>
-            <Text as="label" htmlFor={ids.period} size="2" weight="medium" mb="2" style={{ display: 'block' }}>
-              Budget Period
-            </Text>
-            <Controller
-              control={control}
-              name="budget_period_id"
-              render={({ field }) => (
-                <FormSelectRoot value={field.value?.toString() || 'null'} onValueChange={(value) => field.onChange(toAccountId(value))} size="3">
-                  <Select.Trigger id={ids.period} placeholder="No budget period" />
-                  <Select.Content>
-                    <Select.Item value="null">No budget period</Select.Item>
-                    {periodChoices(budgetPeriods, field.value).map((period) => (
-                      <Select.Item key={period.id} value={period.id.toString()}>
-                        {period.name}
-                      </Select.Item>
-                    ))}
-                  </Select.Content>
-                </FormSelectRoot>
-              )}
-            />
-          </Box>
-
-          {/* Transaction Type */}
-          <Box>
-            <Flex align="center" gap="2" mb="2">
-              <Text as="label" htmlFor={ids.type} size="2" weight="medium">
-                Type <Text color="red">*</Text>
-              </Text>
-              <Tooltip content="Payment: Creates a merchant from the destination account name for tracking. Transfer: Generic transfer between accounts without merchant tracking.">
-                <IconButton size="1" variant="ghost" type="button" aria-label="About the transfer types">
-                  <Info size={12} />
+              </FormField>
+              <Box
+                position="absolute"
+                top={sideBySide ? { initial: '-4px', sm: '32px' } : '-4px'}
+                right={sideBySide ? { initial: '0', sm: 'auto' } : '0'}
+                left={sideBySide ? { initial: 'auto', sm: '-20px' } : 'auto'}
+              >
+                <IconButton
+                  type="button"
+                  size="1"
+                  radius="full"
+                  variant="soft"
+                  color="gray"
+                  aria-label="Swap From and To"
+                  title="Swap From and To"
+                  onClick={swapAccounts}
+                  disabled={sourceAccountId == null && destinationAccountId == null}
+                >
+                  {/* Across when From and To share a row, down when To is under From. */}
+                  <Box asChild display={sideBySide ? { initial: 'none', sm: 'block' } : 'none'}>
+                    <ArrowLeftRight size={12} aria-hidden="true" />
+                  </Box>
+                  <Box asChild display={sideBySide ? { initial: 'block', sm: 'none' } : 'block'}>
+                    <ArrowUpDown size={12} aria-hidden="true" />
+                  </Box>
                 </IconButton>
-              </Tooltip>
-            </Flex>
-            <Controller
-              control={control}
-              name="type"
-              render={({ field }) => (
-                <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
-                  <Select.Trigger id={ids.type} />
-                  <Select.Content>
-                    {transferCreateSchema.shape.type.options.map((t) => (
-                      <Select.Item key={t} value={t}>{TRANSACTION_TYPE_LABELS[t]}</Select.Item>
-                    ))}
-                  </Select.Content>
-                </FormSelectRoot>
-              )}
-            />
-          </Box>
+              </Box>
+            </Box>
 
-          {/* Description */}
-          <Box>
-            <Text as="label" htmlFor={ids.description} size="2" weight="medium" mb="2" style={{ display: 'block' }}>
-              Description
-            </Text>
-            <TextArea
-              id={ids.description}
-              {...register('description')}
-              placeholder="Enter transaction description (optional)..."
-              size="3"
-              rows={3}
-            />
-          </Box>
+            <FormField label="Amount" htmlFor={ids.amount} required error={errors.amount?.message}>
+              <Controller
+                control={control}
+                name="amount"
+                render={({ field }) => (
+                  <CurrencyInput
+                    id={ids.amount}
+                    className={LARGE_AMOUNT}
+                    {...nullableAmountInput(field.value, field.onChange)}
+                    onBlur={field.onBlur}
+                    size="3"
+                    color={errors.amount ? 'red' : undefined}
+                    {...fieldErrorProps(ids.amount, errors.amount)}
+                  />
+                )}
+              />
+            </FormField>
 
-          {/* Actions */}
-          <Flex gap="3" justify="end" pt="4" className="border-t border-[var(--gray-6)]">
-            <Button type="button" variant="soft" onClick={() => onCancel?.()} disabled={submitting} size="3">
+            <FormField label="Date" htmlFor={ids.date} labelId={`${ids.date}-label`} required error={errors.transaction_date?.message}>
+              <Controller
+                control={control}
+                name="transaction_date"
+                render={({ field }) => (
+                  <RadixDatePicker
+                    id={ids.date}
+                    aria-labelledby={`${ids.date}-label`}
+                    aria-describedby={fieldErrorDescribedBy(ids.date, errors.transaction_date)}
+                    value={field.value}
+                    onChange={field.onChange}
+                    size="3"
+                  />
+                )}
+              />
+            </FormField>
+
+            <FormField label="Kind" htmlFor={ids.type} labelId={`${ids.type}-label`} span="full" hint={kindNote(kind, destinationName)}>
+              {/* A row lets the switch keep its own width; on a phone it takes the field's. */}
+              <Flex direction={{ initial: 'column', sm: 'row' }}>
+                <Controller
+                  control={control}
+                  name="type"
+                  render={({ field }) => (
+                    <SegmentedControl.Root
+                      id={ids.type}
+                      size="2"
+                      aria-labelledby={`${ids.type}-label`}
+                      aria-describedby={fieldHintId(ids.type)}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      className={SEGMENTS}
+                    >
+                      {KINDS.map((t) => (
+                        <SegmentedControl.Item key={t} value={t}>
+                          {TRANSACTION_TYPE_LABELS[t]}
+                        </SegmentedControl.Item>
+                      ))}
+                    </SegmentedControl.Root>
+                  )}
+                />
+              </Flex>
+            </FormField>
+
+            <FormField label="Budget period" htmlFor={ids.period}>
+              <Controller
+                control={control}
+                name="budget_period_id"
+                render={({ field }) => (
+                  <FormSelectRoot value={field.value?.toString() || 'null'} onValueChange={(value) => field.onChange(toAccountId(value))} size="3">
+                    <Select.Trigger id={ids.period} placeholder="No budget period" />
+                    <Select.Content>
+                      <Select.Item value="null">No budget period</Select.Item>
+                      {periodChoices(budgetPeriods, field.value).map((period) => (
+                        <Select.Item key={period.id} value={period.id.toString()}>
+                          {period.name}
+                        </Select.Item>
+                      ))}
+                    </Select.Content>
+                  </FormSelectRoot>
+                )}
+              />
+            </FormField>
+
+            <FormField label="Description" htmlFor={ids.description}>
+              <TextField.Root id={ids.description} size="3" placeholder="Optional" {...register('description')} />
+            </FormField>
+          </FormSection>
+
+          <FormActions>
+            <Button type="button" variant="soft" color="gray" onClick={() => onCancel?.()} disabled={submitting} size="3">
               Cancel
             </Button>
-            <Button type="submit" disabled={submitting} size="3">
-              {submitting ? 'Creating Transfer...' : 'Create Transfer'}
+            <Button type="submit" disabled={submitting} loading={submitting} size="3">
+              Transfer
             </Button>
-          </Flex>
+          </FormActions>
         </Flex>
       </form>
 

@@ -1,26 +1,48 @@
 import React, { useState, useId } from 'react';
-import { Card, Flex, Box, Text, Button, TextField, Heading, Badge, Link } from '@radix-ui/themes';
-import { Landmark, Link2, Link2Off } from 'lucide-react';
+import { Box, Button, Flex, Grid, Link, Text, TextField } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
 import ConfirmationDialog from './ConfirmationDialog';
+import SettingsSection from './SettingsSection';
+import { FormField } from './FormSection';
+import KeyValueList, { KeyValueRow } from './KeyValueList';
+import StatusDot, { type StatusTone } from './StatusDot';
+import { SMALL_TEXT } from './templateStyles';
 import { useConfirmation } from '../hooks/useConfirmation';
 import {
   useOrgSimpleFinConnectionQuery,
   useSaveOrgSimpleFinConnectionMutation,
   useDeleteOrgSimpleFinConnectionMutation,
 } from '../hooks/queries/organizations';
+import { formatInstantDate } from '../utils/dateUtils';
 import type { SimpleFinConnectionStatus } from '@nuggets/shared';
 
-const statusColor = (s: SimpleFinConnectionStatus): 'green' | 'amber' | 'red' =>
-  s === 'active' ? 'green' : s === 'error' ? 'red' : 'amber';
+/** The connection's status in a word, and its colour. */
+const STATUS: Record<SimpleFinConnectionStatus, { word: string; tone: StatusTone }> = {
+  active: { word: 'Active', tone: 'green' },
+  error: { word: 'Error', tone: 'red' },
+  disconnected: { word: 'Disconnected', tone: 'amber' },
+};
+
+/** The section's id, so the page can lead someone to it ("Go to Connection"). */
+export const CONNECTION_SECTION_ID = 'simplefin-connection';
+
+interface OrgSimpleFinConnectionCardProps {
+  orgUuid: string;
+  /** More buttons for the section's foot, before Disconnect: the page's "Test connection". */
+  extraActions?: React.ReactNode;
+}
 
 /**
- * Org-admin management of the organization's single SimpleFin bank connection.
- * The paid connection is shared by accounts across all the org's
- * ledgers. The access credential never reaches the client — only status/metadata.
+ * Org-admin management of the organization's single SimpleFin bank connection: the last
+ * section of the Bank connection page. The paid connection is shared by accounts across all
+ * the org's ledgers. The access credential never reaches the client — only status/metadata.
+ *
+ * A setup token connects it, and a new one replaces the stored credential (the accounts stay
+ * mapped). With a connection to remove, the section is the page's danger zone.
  */
-const OrgSimpleFinConnectionCard: React.FC<{ orgUuid: string }> = ({ orgUuid }) => {
+const OrgSimpleFinConnectionCard: React.FC<OrgSimpleFinConnectionCardProps> = ({ orgUuid, extraActions }) => {
   const fieldId = useId();
+  const tokenId = `${fieldId}-setup-token`;
   const confirmation = useConfirmation();
   const { data: connection, isLoading } = useOrgSimpleFinConnectionQuery(orgUuid);
   const save = useSaveOrgSimpleFinConnectionMutation();
@@ -60,78 +82,97 @@ const OrgSimpleFinConnectionCard: React.FC<{ orgUuid: string }> = ({ orgUuid }) 
     }
   };
 
+  const connected = !!connection;
+  const status = connection ? STATUS[connection.status] : null;
+
   return (
     <>
-      <Heading size="4" mb="3">Bank connection (SimpleFin)</Heading>
-      <Card mb="6">
-        <Flex direction="column" gap="3">
-          <Flex align="center" justify="between">
-            <Flex align="center" gap="2">
-              <Landmark size={16} className="text-[var(--accent-11)]" />
-              <Text size="2" weight="medium">Organization-wide connection</Text>
-            </Flex>
-            {connection && (
-              <Badge color={statusColor(connection.status)} variant="soft" radius="full">
-                {connection.status}
-              </Badge>
-            )}
-          </Flex>
-
-          <Text size="2" color="gray">
+      <SettingsSection
+        id={CONNECTION_SECTION_ID}
+        title="Connection"
+        danger={connected}
+        description={
+          connected
+            ? 'Disconnecting stops all imports for this organization.'
+            : 'One paid SimpleFin connection is shared by accounts across all of this organization’s ledgers.'
+        }
+        headerAction={status && <StatusDot tone={status.tone}>{status.word}</StatusDot>}
+        actions={
+          extraActions || connected ? (
+            <>
+              {extraActions}
+              {connected && (
+                <Button size="3" color="red" onClick={() => void handleDisconnect()} disabled={remove.isPending}>
+                  Disconnect
+                </Button>
+              )}
+            </>
+          ) : undefined
+        }
+      >
+        {connected && (
+          <Text as="p" color="gray" className={SMALL_TEXT}>
             One paid SimpleFin connection is shared by accounts across all of this organization&apos;s
-            ledgers. Map each ledger&apos;s accounts to it from that ledger&apos;s bank-import settings.
+            ledgers. Map each ledger&apos;s accounts to it on that ledger&apos;s Accounts tab.
           </Text>
+        )}
 
-          {isLoading ? (
-            <Text size="2" color="gray">Loading connection…</Text>
-          ) : connection ? (
-            <Box>
-              <Flex direction="column" gap="1" mb="3">
-                <Text size="2" color="gray">
-                  {connection.mappedAccountCount} account{connection.mappedAccountCount === 1 ? '' : 's'} mapped
-                  across the organization&apos;s ledgers
-                </Text>
-                <Text size="2" color="gray">
-                  Last synced:{' '}
-                  {connection.lastSyncedAt ? new Date(connection.lastSyncedAt).toLocaleString() : 'never'}
-                </Text>
-              </Flex>
-              <Button color="red" variant="soft" onClick={handleDisconnect} disabled={remove.isPending}>
-                <Link2Off size={16} />
-                Disconnect
-              </Button>
-            </Box>
-          ) : (
-            <Box>
-              <Text as="label" htmlFor={`${fieldId}-setup-token`} size="2" weight="medium" mb="1" style={{ display: 'block' }}>
-                SimpleFin setup token
-              </Text>
-              <Flex direction={{ initial: 'column', sm: 'row' }} gap="3" align={{ sm: 'center' }}>
-                <Box flexGrow="1">
+        {isLoading ? (
+          <Text as="p" color="gray" className={SMALL_TEXT}>Loading connection…</Text>
+        ) : (
+          <>
+            {connection && (
+              <KeyValueList>
+                <KeyValueRow
+                  label="Mapped accounts"
+                  value={`${connection.mappedAccountCount} across the organization’s ledgers`}
+                />
+                <KeyValueRow
+                  label="Last synced"
+                  value={
+                    connection.lastSyncedAt
+                      ? formatInstantDate(connection.lastSyncedAt, undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+                      : 'Never'
+                  }
+                />
+              </KeyValueList>
+            )}
+
+            <Flex direction="column" gap="2">
+              <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="2" align="end">
+                <FormField label="SimpleFin setup token" htmlFor={tokenId}>
                   <TextField.Root
-                    id={`${fieldId}-setup-token`}
+                    id={tokenId}
                     size="3"
-                    placeholder="Paste the setup token from your SimpleFin app"
+                    placeholder={connected ? 'Paste a new token to reconnect' : 'Paste the token from SimpleFin'}
                     value={setupToken}
                     onChange={(e) => setSetupToken(e.target.value)}
                   />
+                </FormField>
+                <Box>
+                  <Button
+                    size="3"
+                    {...(connected ? { variant: 'soft' as const, color: 'gray' as const } : {})}
+                    onClick={() => void handleConnect()}
+                    disabled={save.isPending || !setupToken.trim()}
+                    loading={save.isPending}
+                  >
+                    {connected ? 'Reconnect' : 'Connect'}
+                  </Button>
                 </Box>
-                <Button size="3" onClick={handleConnect} disabled={save.isPending || !setupToken.trim()}>
-                  <Link2 size={16} />
-                  Connect
-                </Button>
-              </Flex>
-              <Text as="div" size="1" color="gray" mt="2">
+              </Grid>
+              <Text as="p" size="1" color="gray">
                 Get a setup token from{' '}
                 <Link href="https://bridge.simplefin.org" target="_blank" rel="noreferrer">
                   bridge.simplefin.org
                 </Link>
-                . It&apos;s exchanged server-side and stored encrypted — the token and access URL never leave the server.
+                . It&apos;s exchanged on the server and stored encrypted: the token and access URL never leave the server.
+                {connected && ' A new token replaces the stored credential; accounts keep their mapping.'}
               </Text>
-            </Box>
-          )}
-        </Flex>
-      </Card>
+            </Flex>
+          </>
+        )}
+      </SettingsSection>
       <ConfirmationDialog {...confirmation.dialogProps} />
     </>
   );

@@ -32,6 +32,15 @@ describe('useTransactionActionsSheet', () => {
     expect(result.current.transaction).toBeNull();
   });
 
+  it("opens on one of its lists when asked (a row's Assign button)", () => {
+    const { result } = setup();
+    act(() => result.current.openFor(first, null, 'assignUser'));
+    expect(result.current).toMatchObject({ open: true, transaction: first, menu: 'assignUser' });
+    // Opened again the usual way, it starts from the main menu.
+    act(() => result.current.openFor(second));
+    expect(result.current.menu).toBe('main');
+  });
+
   // The close timer used to run on regardless, so reopening the sheet on another row within
   // 200 ms emptied it under the person.
   it('reopened on another row before the close finishes, keeps that row', () => {

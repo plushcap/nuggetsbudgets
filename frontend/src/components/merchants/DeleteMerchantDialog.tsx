@@ -1,13 +1,15 @@
 import React from 'react';
-import { Button, Dialog, Flex, Text } from '@radix-ui/themes';
-import { AlertTriangle, Trash2 } from 'lucide-react';
+import { Button, Dialog, Flex } from '@radix-ui/themes';
 import type { Merchant } from '../../services/api';
-import MerchantChoiceSelect from './MerchantChoiceSelect';
+import FormActions from '../FormActions';
+import Notice from '../Notice';
+import MerchantPickerField from './MerchantPickerField';
+import { counted } from './merchantListView';
 
 interface DeleteMerchantDialogProps {
   merchant: Merchant;
-  /** The merchants it may be replaced with (the others on the page). */
-  merchants: Merchant[];
+  /** The merchants it may be replaced with (the ledger's others). */
+  merchants: readonly Merchant[];
   replacementMerchant: string | null;
   onReplacementChange: (uuid: string | null) => void;
   onConfirm: () => void;
@@ -22,61 +24,50 @@ const DeleteMerchantDialog: React.FC<DeleteMerchantDialogProps> = ({
   onReplacementChange,
   onConfirm,
   onCancel,
-}) => (
-  <Dialog.Root open={true} onOpenChange={(open) => !open && onCancel()}>
-    <Dialog.Content maxWidth="500px">
-      <Dialog.Title>
-        <Flex align="center" gap="2">
-          <AlertTriangle size={20} className="text-[var(--red-11)]" />
-          Delete Merchant
-        </Flex>
-      </Dialog.Title>
+}) => {
+  const used = merchant.transaction_count ?? 0;
+  return (
+    <Dialog.Root open={true} onOpenChange={(open) => !open && onCancel()}>
+      <Dialog.Content maxWidth="480px">
+        <Dialog.Title>Delete merchant</Dialog.Title>
+        <Dialog.Description size="2" color="gray">
+          Delete <strong>{merchant.name}</strong> and its matching rules? This can’t be undone.
+        </Dialog.Description>
 
-      <Dialog.Description size="2" mb="4" color="gray">
-        <Flex direction="column" gap="3">
-          <Text>
-            Are you sure you want to delete <strong>{merchant.name}</strong>? This action cannot be undone.
-          </Text>
+        <Flex direction="column" gap="4" mt="4">
           {merchants.length > 0 && (
-            <Text size="2" color="orange" highContrast>
-              ⚠️ If this merchant is used in transactions or budget items, you should select a replacement merchant below.
-            </Text>
+            <>
+              {used > 0 && (
+                <Notice tone="warn">
+                  {merchant.name} has {counted(used, 'transaction')}. Choose the merchant they move to.
+                </Notice>
+              )}
+              <MerchantPickerField
+                label="Move what uses it to"
+                hint="Its transactions and budget items go to this merchant. Leave it empty for a merchant nothing uses."
+                value={replacementMerchant}
+                onChange={(picked) => onReplacementChange(picked?.uuid ?? null)}
+                merchants={merchants}
+                placeholder="No replacement"
+                clearable
+              />
+            </>
           )}
-        </Flex>
-      </Dialog.Description>
 
-      <Flex direction="column" gap="4">
-        {merchants.length > 0 && (
-          <Flex direction="column" gap="2">
-            <MerchantChoiceSelect
-              id="replacement-merchant"
-              label="Replace with (optional):"
-              value={replacementMerchant}
-              onChange={onReplacementChange}
-              merchants={merchants}
-              placeholder="Select replacement merchant..."
-              noneLabel="-- No replacement --"
-            />
-            <Text size="1" color="gray">
-              Transactions and budget items will be reassigned to this merchant.
-            </Text>
-          </Flex>
-        )}
-
-        <Flex gap="3" justify="end">
-          <Dialog.Close>
-            <Button variant="soft" color="gray" size="3">
-              Cancel
+          <FormActions>
+            <Dialog.Close>
+              <Button variant="soft" color="gray" size="3">
+                Cancel
+              </Button>
+            </Dialog.Close>
+            <Button onClick={onConfirm} color="red" size="3">
+              Delete merchant
             </Button>
-          </Dialog.Close>
-          <Button onClick={onConfirm} color="red" size="3">
-            <Trash2 size={16} />
-            Delete Merchant
-          </Button>
+          </FormActions>
         </Flex>
-      </Flex>
-    </Dialog.Content>
-  </Dialog.Root>
-);
+      </Dialog.Content>
+    </Dialog.Root>
+  );
+};
 
 export default DeleteMerchantDialog;

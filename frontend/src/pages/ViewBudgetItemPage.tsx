@@ -1,67 +1,102 @@
-import React, { useState, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { Card, Flex, Text, Heading, Button, IconButton, Box, Grid, Callout } from '@radix-ui/themes';
-import { Edit, ArrowLeft } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { Box, Button, Flex, Link as TextLink, Table, Text } from '@radix-ui/themes';
 import { ResponsiveBar, type BarCustomLayerProps } from '@nivo/bar';
-import { ResponsiveTreeMap } from '@nivo/treemap';
-import { currentPeriodFigures, type BudgetItem, type Transaction, type BudgetItemHistory } from '../services/api';
+import { budgetEventHistoryResponseSchema, budgetExpenseType, BUDGET_PRIORITY_LABELS, transactionReviewStatus, vocabularyLabel } from '@nuggets/shared';
+import type { z } from 'zod';
+import { currentPeriodFigures, type BudgetItem, type BudgetItemMatchingRule, type BudgetPeriodItem, type Transaction } from '../services/api';
 import {
-  useBudgetItemsQuery,
+  budgetKeys,
+  useBudgetEventHistoryQuery,
   useBudgetItemHistoryQuery,
-  useMerchantsQuery,
+  useBudgetItemMatchingRulesByItemQuery,
+  useBudgetItemsQuery,
+  useBudgetPeriodItemsQuery,
+  useBudgetPeriodsQuery,
   useCategoriesQuery,
+  useMerchantsQuery,
   useTransactionsWithFiltersQuery,
 } from '../hooks/queries';
-import { getIconByName } from '../utils/iconCatalog';
-import NuggetSpinner from '../components/NuggetSpinner';
-import PageLoader from '../components/PageLoader';
 import { useChartTheme } from '../hooks/useChartTheme';
-import ChartFigure from '../components/ChartFigure';
-import ProgressTowardGoalCard from '../components/ProgressTowardGoalCard';
-import RadixTransactionTable from '../components/RadixTransactionTable';
-import SharedPagination from '../components/SharedPagination';
-import { apiErrorMessage } from '../utils/errors';
-import { EMPTY_LIST } from '../utils/emptyList';
+import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { useSeededState } from '../hooks/useSeededState';
 import { usePageInRange } from '../hooks/usePageInRange';
 import { SMALLEST_TRANSACTION_PAGE_SIZE, TRANSACTION_PAGE_SIZES, useTransactionPageSize } from '../hooks/useTransactionPageSize';
+import PageContainer, { PageStack } from '../components/PageContainer';
+import PageHeader from '../components/PageHeader';
+import PageLoader from '../components/PageLoader';
+import LoadError from '../components/LoadError';
+import EmptyState from '../components/EmptyState';
+import { eyebrowText } from '../components/Eyebrow';
+import StatBand, { Stat } from '../components/StatBand';
+import DetailLayout from '../components/DetailLayout';
+import SectionCard from '../components/SectionCard';
+import ChartFigure from '../components/ChartFigure';
+import AllocationBar from '../components/AllocationBar';
+import ProgressBar from '../components/ProgressBar';
+import KeyValueList, { KeyValueRow } from '../components/KeyValueList';
+import Notice from '../components/Notice';
+import StatusDot from '../components/StatusDot';
+import FilterBar, { FilterChoice } from '../components/FilterBar';
+import TableCard, { ActionsCell, ActionsHeaderCell, MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../components/TableCard';
+import SharedPagination from '../components/SharedPagination';
+import BudgetTransferModal from '../components/BudgetTransferModal';
+import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
+import type { TextTone } from '../components/displayTones';
+import EnvelopeBalanceChart from '../components/entityDetail/EnvelopeBalanceChart';
+import {
+  CELL,
+  ChartTooltip,
+  FIRST_CELL,
+  LAST_CELL,
+  PHONE_ONLY,
+  TransactionRowButtons,
+  WIDE_ONLY,
+  rowDay,
+  transactionName,
+  useTransactionRowActions,
+} from '../components/entityDetail/transactionRowActions';
+import {
+  ITEM_KIND_LABELS,
+  activityRows,
+  itemKind,
+  percentOf,
+  spendingOf,
+  type ActivityRow,
+  type ItemKind,
+} from '../components/entityDetail/budgetItemActivity';
+import { BUDGET_STATUS_LABELS, budgetStatus, type BudgetStatus } from '../components/budget/budgetFigures';
+import { getIconByName } from '../utils/iconCatalog';
+import { apiErrorMessage } from '../utils/errors';
+import { EMPTY_LIST } from '../utils/emptyList';
+import { centsOf, centsToAmount } from '../utils/currency';
+import { amountSpent } from '../utils/budgetRemaining';
+import { nextDueDate } from '../utils/billSchedule';
+import { formatCalendarDate, formatInstantDate, parseCalendarDate, toCalendarDateString } from '../utils/dateUtils';
 import {
   type ChartRangeOption,
   CHART_RANGE_OPTIONS,
+  getBucketAxisLegend,
+  bucketCountText,
+  bucketWhenText,
+  getBucketKey,
   getChartRangeOption,
   getRangeStartDate,
-  getBucketKey,
-  getBucketAxisLegend,
 } from '../utils/chartRanges';
-import {
-  DateUtils,
-  compareCalendarDates,
-  formatCalendarDate,
-  parseCalendarDate,
-  toCalendarDateString,
-} from '../utils/dateUtils';
-import { calculateNextPaymentDate as calculateNextPaymentDateFor, nextDueDate } from '../utils/billSchedule';
-import { amountSpent } from '../utils/budgetRemaining';
-import PageContainer from '../components/PageContainer';
-import { formatMoney, budgetExpenseType } from '@nuggets/shared';
-import { centsOf, centsToAmount } from '../utils/currency';
 
-interface MonthlyTotal {
+interface BucketTotal {
   month: string;
   total: number;
   [key: string]: string | number; // Index signature for Nivo
 }
 
-interface MerchantSpending {
+interface MerchantTotal {
   name: string;
   value: number;
 }
 
-// The chart and table data for a budget item, from its transactions in the
-// selected window (already scoped to the item by the fetch). Split parents are
-// left out: their children carry the spending.
-const spendingOf = (item: BudgetItem, transactions: Transaction[]) =>
-  transactions.filter((t: Transaction) => t.budget_item_uuid === item.uuid && !t.is_split_parent);
+type BudgetEvent = z.infer<typeof budgetEventHistoryResponseSchema>['data'][number];
 
 // Amounts are pre-signed, so a bucket's total is the net of its transactions (an
 // expense refunded, a paycheck less what went out of it), drawn as its size. Added in whole
@@ -69,17 +104,13 @@ const spendingOf = (item: BudgetItem, transactions: Transaction[]) =>
 // drawn and listed at $0.00.
 
 /** Spending bucketed by day (1-month view), week (3-6 months) or month (longer), oldest first. */
-function transactionHistory(item: BudgetItem, transactions: Transaction[], range: ChartRangeOption): MonthlyTotal[] {
+function transactionHistory(item: BudgetItem, transactions: Transaction[], range: ChartRangeOption): BucketTotal[] {
   const buckets = new Map<string, { cents: number; sortKey: Date }>();
-  spendingOf(item, transactions).forEach((transaction: Transaction) => {
-    const date = parseCalendarDate(transaction.transaction_date);
-    const { label, sortKey } = getBucketKey(date, range.bucket);
+  spendingOf(item, transactions).forEach((transaction) => {
+    const { label, sortKey } = getBucketKey(parseCalendarDate(transaction.transaction_date), range.bucket);
     const current = buckets.get(label);
-    if (current) {
-      current.cents += centsOf(transaction.amount);
-    } else {
-      buckets.set(label, { cents: centsOf(transaction.amount), sortKey });
-    }
+    if (current) current.cents += centsOf(transaction.amount);
+    else buckets.set(label, { cents: centsOf(transaction.amount), sortKey });
   });
   return Array.from(buckets.entries())
     .map(([month, value]) => ({ month, total: centsToAmount(Math.abs(value.cents)), sortKey: value.sortKey }))
@@ -87,62 +118,136 @@ function transactionHistory(item: BudgetItem, transactions: Transaction[], range
     .map(({ month, total }) => ({ month, total }));
 }
 
-/** Spending grouped by merchant name, largest first, for the treemap. */
-function merchantSpending(item: BudgetItem, transactions: Transaction[]): { name: string; children: MerchantSpending[] } {
+/** Spending grouped by merchant name, largest first; a merchant whose spending came to nothing is left out. */
+function merchantSpending(item: BudgetItem, transactions: Transaction[]): MerchantTotal[] {
   const merchantCents = new Map<string, number>();
-  spendingOf(item, transactions).forEach((transaction: Transaction) => {
-    const name = transaction.merchant_name || 'No Merchant';
+  spendingOf(item, transactions).forEach((transaction) => {
+    const name = transaction.merchant_name || 'No merchant';
     merchantCents.set(name, (merchantCents.get(name) || 0) + centsOf(transaction.amount));
   });
-  const children: MerchantSpending[] = Array.from(merchantCents.entries())
+  return Array.from(merchantCents.entries())
     .map(([name, cents]) => ({ name, value: centsToAmount(Math.abs(cents)) }))
-    .filter(child => child.value > 0)
+    .filter((merchant) => merchant.value > 0)
     .sort((a, b) => b.value - a.value);
-  return { name: 'merchants', children };
 }
 
-/** The item's transactions, newest first. */
-const itemTransactions = (item: BudgetItem, transactions: Transaction[]): Transaction[] =>
-  spendingOf(item, transactions).sort((a, b) => compareCalendarDates(b.transaction_date, a.transaction_date));
+/** The merchants the proportion bar names; the rest are one "Other" share. */
+const MERCHANT_SHARES = 5;
 
-const NO_MERCHANT_SPENDING = { name: 'merchants', children: [] as MerchantSpending[] };
+/** The bar's shares: the largest merchants by name, and the rest together. */
+function merchantShares(merchants: readonly MerchantTotal[]): { label: string; amount: number }[] {
+  const named = merchants.slice(0, MERCHANT_SHARES).map((merchant) => ({ label: merchant.name, amount: merchant.value }));
+  const rest = merchants.slice(MERCHANT_SHARES);
+  if (rest.length === 0) return named;
+  const restCents = rest.reduce((sum, merchant) => sum + centsOf(merchant.value), 0);
+  return [...named, { label: `${rest.length} other ${rest.length === 1 ? 'merchant' : 'merchants'}`, amount: centsToAmount(restCents) }];
+}
+
+/** The least-squares line through the buckets' totals: where it starts and ends. */
+function trendLine(data: readonly BucketTotal[]): { start: number; end: number } | null {
+  const n = data.length;
+  if (n < 2) return null;
+  const sumX = data.reduce((sum, _, i) => sum + i, 0);
+  const sumY = data.reduce((sum, d) => sum + d.total, 0);
+  const sumXY = data.reduce((sum, d, i) => sum + i * d.total, 0);
+  const sumXX = data.reduce((sum, _, i) => sum + i * i, 0);
+  const slope = (n * sumXY - sumX * sumY) / (n * sumXX - sumX * sumX);
+  const intercept = (sumY - slope * sumX) / n;
+  return { start: intercept, end: slope * (n - 1) + intercept };
+}
 
 /** Periods of envelope balance the chart shows. */
 const ENVELOPE_HISTORY_PERIODS = 24;
 
-/** An amount the server sent as NUMERIC text, as a number to draw (0 when absent). */
-const amountOf = (value: number | string | null | undefined): number => Number(value ?? 0) || 0;
+/** The most budget events the log is asked for: the route's own ceiling. */
+const EVENT_LIMIT = 500;
 
-/** The envelope's remaining at each period, oldest first (the server orders by start_date). */
-const envelopeBalances = (history: BudgetItemHistory | undefined): MonthlyTotal[] =>
-  history ? history.periods.map((p) => ({ month: `${p.month} ${p.year}`, total: amountOf(p.remaining) })) : EMPTY_LIST;
+const ACTIVITY_VIEWS = [
+  { value: 'all', label: 'All' },
+  { value: 'transactions', label: 'Transactions' },
+  { value: 'budget', label: 'Budget changes' },
+] as const;
+type ActivityView = (typeof ACTIVITY_VIEWS)[number]['value'];
+
+const RANGE_CHOICES = CHART_RANGE_OPTIONS.map((option) => ({ value: option.key, label: option.label }));
+
+/** A calendar date (a target, a payment): its own day, not a UTC instant. */
+const longDay = (day: string): string => formatCalendarDate(day, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
+/** A status word's colour in the band. */
+const STATUS_TONES: Record<BudgetStatus, TextTone> = {
+  'over-budget': 'red',
+  spent: 'ink',
+  critical: 'red',
+  warning: 'amber',
+  'near-limit': 'amber',
+  'on-track': 'green',
+  expected: 'ink',
+  'partly-received': 'gold',
+  received: 'green',
+  'above-plan': 'green',
+  funded: 'green',
+};
+
+/** "On track", not "On Track": the status words in sentence case. */
+const statusWords = (status: BudgetStatus): string => {
+  const words = BUDGET_STATUS_LABELS[status];
+  return words.charAt(0) + words.slice(1).toLowerCase();
+};
+
+/** How an envelope with a target and a schedule is doing: what it should hold by its next payment. */
+interface Pace {
+  amount: number;
+  day: string;
+  status: 'success' | 'warning' | 'danger';
+}
+
+const PACE: Record<Pace['status'], { words: string; tone: TextTone }> = {
+  success: { words: 'On pace', tone: 'green' },
+  warning: { words: 'Just on pace', tone: 'amber' },
+  danger: { words: 'Behind pace', tone: 'red' },
+};
+
+/** The merchants an item's active rules name, for the automation note: "A and B", "A, B and 2 more". */
+function ruleMerchants(rules: readonly BudgetItemMatchingRule[]): string | null {
+  const names = [...new Set(rules.map((rule) => rule.merchant_name).filter((name): name is string => !!name))];
+  const [first, second, ...rest] = names;
+  if (!first) return null;
+  if (!second) return first;
+  return rest.length === 0 ? `${first} and ${second}` : `${first}, ${second} and ${rest.length} more`;
+}
 
 const ViewBudgetItemPage: React.FC = () => {
   const { budgetItemUuid } = useParams<{ budgetItemUuid: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
+  const queryClient = useQueryClient();
   const chart = useChartTheme();
+  // The household's day (the server's app_today()): when the next payment is, and how many months off.
+  const { today } = useHouseholdToday();
 
   // Reference data
-  const { data: allBudgetItems = EMPTY_LIST, isLoading: itemsLoading } = useBudgetItemsQuery();
-  const { data: categories = [] } = useCategoriesQuery();
-  const { data: merchants = [] } = useMerchantsQuery({ lite: true });
+  const itemsQuery = useBudgetItemsQuery();
+  const allBudgetItems = itemsQuery.data ?? EMPTY_LIST;
+  const { data: categories = EMPTY_LIST } = useCategoriesQuery();
+  const { data: merchants = EMPTY_LIST } = useMerchantsQuery({ lite: true });
+  const { data: budgetPeriods = EMPTY_LIST } = useBudgetPeriodsQuery();
   const budgetItem = useMemo(
     () => allBudgetItems.find((i: BudgetItem) => i.uuid === budgetItemUuid) ?? null,
     [allBudgetItems, budgetItemUuid],
   );
-  const isLoading = itemsLoading;
-  const error = !itemsLoading && budgetItemUuid && !budgetItem ? 'Budget item not found' : null;
 
-
-  // Bar graph time range (default: the first option, 1 month / daily bars, for a fast initial
-  // load; an unknown key such as '' resolves to it too, in getChartRangeOption)
+  // The window the history chart, the activity and the merchant shares cover (default: the
+  // first option, 1 month / daily bars, for a fast initial load; an unknown key such as ''
+  // resolves to it too, in getChartRangeOption).
   const [chartRangeKey, setChartRangeKey] = useState<string>(CHART_RANGE_OPTIONS[0]?.key ?? '');
   const chartRange = getChartRangeOption(chartRangeKey);
+  const [activityView, setActivityView] = useState<ActivityView>('all');
 
-  // Budget item transactions paging: back to page 1 only on a chart-range change
-  // (not on background refreshes).
-  const [transactionPage, setTransactionPage] = useSeededState(() => 1, [chartRangeKey]);
-  const [transactionsPerPage, setTransactionsPerPage] = useTransactionPageSize();
+  // Activity paging: back to page 1 on a window or view change (not on background refreshes).
+  const [activityPage, setActivityPage] = useSeededState(() => 1, [chartRangeKey, activityView]);
+  // The rows per page: this browser's choice for every transaction table.
+  const [activityPerPage, setActivityPerPage] = useTransactionPageSize();
 
   // Range-scoped transactions for this item (only the selected window is fetched;
   // include_children pulls split allocations). keepPreviousData keeps the chart/
@@ -157,151 +262,64 @@ const ViewBudgetItemPage: React.FC = () => {
     ? apiErrorMessage(rangeTxQuery.error, "Could not load this budget item's transactions")
     : null;
 
+  // The item's budget events (budgeted, moved, a starting balance): the log's latest.
+  const eventsQuery = useBudgetEventHistoryQuery(budgetItem?.uuid, undefined, EVENT_LIMIT);
+  const events: readonly BudgetEvent[] = eventsQuery.data?.data ?? EMPTY_LIST;
+
   // The transaction-derived sections, from the scoped data (empty until it loads).
   const scoped = rangeTxQuery.data;
-  const monthlyData = useMemo(
+  const historyData = useMemo(
     () => (budgetItem && scoped ? transactionHistory(budgetItem, scoped, chartRange) : EMPTY_LIST),
     [budgetItem, scoped, chartRange],
   );
-  const merchantSpendingData = useMemo(
-    () => (budgetItem && scoped ? merchantSpending(budgetItem, scoped) : NO_MERCHANT_SPENDING),
-    [budgetItem, scoped],
+  const merchantTotals = useMemo(() => (budgetItem && scoped ? merchantSpending(budgetItem, scoped) : EMPTY_LIST), [budgetItem, scoped]);
+  const stream = useMemo(
+    () => (budgetItem && scoped ? activityRows(budgetItem, scoped, events, budgetPeriods, rangeStartDate) : EMPTY_LIST),
+    [budgetItem, scoped, events, budgetPeriods, rangeStartDate],
   );
-  const budgetItemTransactions = useMemo(
-    () => (budgetItem && scoped ? itemTransactions(budgetItem, scoped) : EMPTY_LIST),
-    [budgetItem, scoped],
+  const transactionCount = stream.filter((row) => row.kind === 'transaction').length;
+  const eventCount = stream.length - transactionCount;
+  const viewRows = useMemo(
+    () =>
+      activityView === 'all' ? stream : stream.filter((row) => (activityView === 'transactions' ? row.kind === 'transaction' : row.kind === 'event')),
+    [stream, activityView],
   );
+  const activityPages = Math.ceil(viewRows.length / activityPerPage);
   // Back to the last page when the list shrinks under the one shown.
-  usePageInRange(
-    transactionPage,
-    scoped ? Math.ceil(budgetItemTransactions.length / transactionsPerPage) : undefined,
-    setTransactionPage,
-  );
+  usePageInRange(activityPage, scoped ? activityPages : undefined, setActivityPage);
+  const pageRows = viewRows.slice((activityPage - 1) * activityPerPage, activityPage * activityPerPage);
 
   // The item's figures in the current period and, for an envelope, its last 24 periods:
-  // one request, keyed under the item so a budget edit refreshes it.
-  const isEnvelopeType = budgetItem?.type === 'Envelope' || budgetItem?.type === 'Non-Monthly';
-  const historyQuery = useBudgetItemHistoryQuery(budgetItem?.uuid, isEnvelopeType ? ENVELOPE_HISTORY_PERIODS : 1, {
+  // one request, keyed under the item so a budget edit refreshes it. Every figure is worked
+  // out from the event log by the server; none is a stored total.
+  const kind: ItemKind = budgetItem ? itemKind(budgetItem) : 'expense';
+  const isEnvelope = kind === 'envelope';
+  const historyQuery = useBudgetItemHistoryQuery(budgetItem?.uuid, isEnvelope ? ENVELOPE_HISTORY_PERIODS : 1, {
     enabled: !!budgetItem,
   });
-  const isCurrentBudgetLoading = historyQuery.isLoading;
-  const isEnvelopeLoading = historyQuery.isLoading;
   const historyError = historyQuery.isError ? apiErrorMessage(historyQuery.error, "Could not load this budget item's period figures") : null;
-  const currentBudgetData = useMemo(() => currentPeriodFigures(historyQuery.data), [historyQuery.data]);
-  const envelopeBalanceData = useMemo(() => envelopeBalances(historyQuery.data), [historyQuery.data]);
+  const current = useMemo(() => currentPeriodFigures(historyQuery.data), [historyQuery.data]);
+  const currentPeriodUuid = historyQuery.data?.current?.period_uuid;
 
-  // Calculate linear regression trend line
-  const calculateTrendLine = (data: MonthlyTotal[]): { start: number; end: number } | null => {
-    if (data.length < 2) return null;
-    
-    const n = data.length;
-    const sumX = data.reduce((sum, _, i) => sum + i, 0);
-    const sumY = data.reduce((sum, d) => sum + d.total, 0);
-    const sumXY = data.reduce((sum, d, i) => sum + i * d.total, 0);
-    const sumXX = data.reduce((sum, _, i) => sum + i * i, 0);
-    
-    const slope = (n * sumXY - sumX * sumY) / (n * sumXX - sumX * sumX);
-    const intercept = (sumY - slope * sumX) / n;
-    
-    return {
-      start: intercept,
-      end: slope * (n - 1) + intercept
-    };
-  };
+  // The rules that file transactions here, for the automation note.
+  const rulesQuery = useBudgetItemMatchingRulesByItemQuery(budgetItem?.uuid, { meta: { suppressErrorToast: true } });
+  const activeRules = useMemo(() => (rulesQuery.data ?? EMPTY_LIST).filter((rule) => rule.is_active), [rulesQuery.data]);
 
-  const renderIcon = (iconName: string | undefined, size = 20, className?: string) => {
-    if (!iconName) return null;
-    const iconOption = getIconByName(iconName);
-    if (iconOption) {
-      const IconComponent = iconOption.component;
-      return <IconComponent size={size} {...(className ? { className } : {})} />;
-    }
-    return <Box width={`${size}px`} height={`${size}px`} className={`${className ?? ''} bg-[var(--gray-6)] rounded-[var(--radius-2)]`} />;
-  };
+  // Moving money between this month's items: the Budget page's own dialog, which wants the
+  // period's items. They are asked for when it opens.
+  const [transferOpen, setTransferOpen] = useState(false);
+  const periodItemsQuery = useBudgetPeriodItemsQuery(currentPeriodUuid, undefined, { enabled: transferOpen && !!currentPeriodUuid });
+  const periodItems: BudgetPeriodItem[] = periodItemsQuery.data?.data ?? EMPTY_LIST;
+  const ownPeriodItem = periodItems.find((periodItem) => periodItem.budget_item_uuid === budgetItem?.uuid);
 
+  const rowActions = useTransactionRowActions({
+    budgetItems: allBudgetItems,
+    // Refresh the scoped data in place (tags, review status, etc.) without a chart spinner
+    // flash or page reset.
+    onUpdated: () => void rangeTxQuery.refetch(),
+  });
 
-  // One-line text alternatives for the charts.
-  const historyTotal = centsToAmount(monthlyData.reduce((sum, row) => sum + centsOf(row.total), 0));
-  const historyPeak = monthlyData.reduce<MonthlyTotal | null>((top, row) => (!top || row.total > top.total ? row : top), null);
-  const historySummary = historyPeak
-    ? `${formatMoney(historyTotal)} in total across ${monthlyData.length} ${monthlyData.length === 1 ? 'period' : 'periods'}; the most, ${formatMoney(historyPeak.total)}, in ${historyPeak.month}.`
-    : 'No transactions in this range.';
-  const lastBalance = envelopeBalanceData[envelopeBalanceData.length - 1];
-  const envelopeSummary = lastBalance
-    ? `${formatMoney(lastBalance.total)} in ${lastBalance.month}${budgetItem?.rollover_target_amount ? `, against a target of ${formatMoney(budgetItem.rollover_target_amount)}` : ''}.`
-    : 'No balance history.';
-  const topMerchant = [...merchantSpendingData.children].sort((a, b) => b.value - a.value)[0];
-  const merchantSummary = topMerchant
-    ? `${merchantSpendingData.children.length} ${merchantSpendingData.children.length === 1 ? 'merchant' : 'merchants'}; the most at ${topMerchant.name}, ${formatMoney(topMerchant.value)}.`
-    : 'No merchant spending.';
-
-  // A calendar date (next/last payment): its own day, not a UTC instant.
-  const formatDate = (dateString: string): string =>
-    formatCalendarDate(dateString, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-
-  // Months between payments, or null for none: below 1 is no schedule (one stored before the API refused it).
-  const frequency = budgetItem?.recurring_payment_frequency;
-  const scheduledMonths = frequency != null && frequency >= 1 ? frequency : null;
-
-  // The next payment date: the bill schedule's first due day on or after today.
-  const calculateNextPaymentDate = (): Date | null =>
-    calculateNextPaymentDateFor(budgetItem?.recurring_next_payment_date, budgetItem?.recurring_payment_frequency);
-
-  // Calculate expected total by next payment date
-  const calculateExpectedTotal = (): { amount: number; status: 'success' | 'warning' | 'danger' } | null => {
-    if (!currentBudgetData || !budgetItem?.rollover_target_amount || budgetItem.rollover_target_amount <= 0) {
-      return null;
-    }
-    
-    const nextPaymentDate = calculateNextPaymentDate();
-    if (!nextPaymentDate) {
-      return null;
-    }
-    
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    
-    // Calculate months until next payment
-    const monthsUntilPayment = (nextPaymentDate.getFullYear() - today.getFullYear()) * 12 + 
-                               (nextPaymentDate.getMonth() - today.getMonth());
-    
-    // Expected total = current savings + (monthly budget * months remaining)
-    const currentSavings = Math.max(0, currentBudgetData.calculated_remaining);
-    const monthlyBudget = budgetItem.default_budget_amount || 0;
-    const expectedTotal = currentSavings + (monthlyBudget * monthsUntilPayment);
-    
-    // Determine status based on target amount
-    const targetAmount = budgetItem.rollover_target_amount;
-    let status: 'success' | 'warning' | 'danger';
-    
-    if (expectedTotal < targetAmount) {
-      status = 'danger'; // Red: won't have enough
-    } else if (expectedTotal < targetAmount * 1.05) {
-      status = 'warning'; // Yellow: within 5% buffer
-    } else {
-      status = 'success'; // Green: over the amount
-    }
-    
-    return { amount: expectedTotal, status };
-  };
-
-  // Budget items are edited through the unified route, which infers the kind
-  // (income / bill / expense) and renders the matching editor. The old per-kind
-  // `/settings/{income|bills|expenses}/edit/:uuid` paths are retired.
-  const getEditUrl = (): string => `/budget-items/${budgetItemUuid}/edit`;
-
-  const shouldShowProgressCard = (): boolean => {
-    if (!budgetItem) return false;
-    
-    // Show for:
-    // 1. Bills with rollover (non-monthly bills saving up)
-    // 2. Envelope type expenses (non-monthly expenses saving up)
-    return (budgetItem.rollover && budgetItem.isbill) || 
-           (budgetItem.type === 'Envelope' && budgetItem.expense_type === budgetExpenseType.enum.Expense) ||
-           (budgetItem.type === 'Non-Monthly' && budgetItem.expense_type === budgetExpenseType.enum.Expense);
-  };
-
-  if (isLoading) {
+  if (itemsQuery.isLoading) {
     return (
       <PageContainer>
         <PageLoader label="Loading budget item…" minHeight="100vh" />
@@ -309,98 +327,457 @@ const ViewBudgetItemPage: React.FC = () => {
     );
   }
 
-  if (error || !budgetItem) {
+  if (itemsQuery.isError && !budgetItem) {
+    return (
+      <LoadError
+        title="Couldn't load this budget item"
+        message="The budget items didn't load. Try again in a moment."
+        error={itemsQuery.error}
+        onRetry={() => void itemsQuery.refetch()}
+        retrying={itemsQuery.isFetching}
+      />
+    );
+  }
+
+  if (!budgetItem) {
     return (
       <PageContainer>
-        <Callout.Root color="red">
-          <Callout.Text>{error || 'Budget item not found'}</Callout.Text>
-        </Callout.Root>
+        <PageHeader eyebrow="Planning · Budget item" title="Budget item not found" onBack={() => navigate(-1)} />
+        <EmptyState
+          title="Budget item not found"
+          description="It may have been merged into another item or removed."
+          action={
+            <Button asChild variant="soft" color="gray">
+              <Link to="/budget-items">All budget items</Link>
+            </Button>
+          }
+        />
       </PageContainer>
     );
   }
 
+  const here = location.pathname + location.search;
+  const transactionHref = (transaction: Transaction) => `/transactions/${transaction.uuid}?returnTo=${encodeURIComponent(here)}`;
+  // Budget items are edited through the unified route, which infers the kind
+  // (income / bill / expense) and renders the matching editor.
+  const editHref = `/budget-items/${budgetItem.uuid}/edit`;
+  const rulesHref = `/budget-items/${budgetItem.uuid}/rules`;
+
+  const categoryName =
+    budgetItem.category_name ?? (budgetItem.category_id ? categories.find((c) => c.id === budgetItem.category_id)?.name : null) ?? null;
+  const merchantName = budgetItem.merchant_id ? (merchants.find((m) => m.id === budgetItem.merchant_id)?.name ?? null) : null;
+  const kindWords = [budgetItem.expense_type, budgetItem.type?.toLowerCase(), budgetItem.subtype?.toLowerCase()].filter(Boolean).join(' · ');
+  const icon = getIconByName(budgetItem.icon);
+
+  // Months between payments, or null for none: below 1 is no schedule (one stored before the API refused it).
+  const frequency = budgetItem.recurring_payment_frequency;
+  const scheduledMonths = frequency != null && frequency >= 1 ? frequency : null;
+  const nextPayment = nextDueDate(budgetItem.recurring_next_payment_date, budgetItem.recurring_payment_frequency, today);
+
+  const target = budgetItem.rollover_target_amount && budgetItem.rollover_target_amount > 0 ? budgetItem.rollover_target_amount : null;
+  // A target is tracked for what saves up: a bill with rollover, and an envelope expense.
+  const tracksTarget =
+    target !== null && ((budgetItem.rollover && budgetItem.isbill) || (isEnvelope && budgetItem.expense_type === budgetExpenseType.enum.Expense));
+  const saved = current ? Math.max(0, current.calculated_remaining) : 0;
+  // What is still to save toward the target, in whole cents.
+  const toGo = target === null ? 0 : centsToAmount(Math.max(0, centsOf(target) - centsOf(saved)));
+
+  // What the envelope should hold by its next payment: what it has, plus the monthly budget
+  // for each month until then. Short of the target is behind; within 5% over it, just on pace.
+  const pace = ((): Pace | null => {
+    if (!current || target === null) return null;
+    if (!nextPayment) return null;
+    // Whole months from the household's month to the payment's, and the money in whole cents.
+    const monthsUntil = (Number(nextPayment.slice(0, 4)) - Number(today.slice(0, 4))) * 12 + Number(nextPayment.slice(5, 7)) - Number(today.slice(5, 7));
+    const cents = centsOf(saved) + centsOf(budgetItem.default_budget_amount) * monthsUntil;
+    const targetCents = centsOf(target);
+    const status = cents < targetCents ? 'danger' : cents * 100 < targetCents * 105 ? 'warning' : 'success';
+    return { amount: centsToAmount(cents), day: longDay(nextPayment), status };
+  })();
+
+  // ---- The band: this month's figures, worded for the kind of item -------------------------
+  const spentThisMonth = current ? (amountSpent(current.calculated_actual) ?? 0) : 0;
+  const status = current
+    ? budgetStatus(current.calculated_actual, current.calculated_budget, current.calculated_remaining, kind === 'income' ? 'income' : 'expense')
+    : null;
+  const noFigures = historyQuery.isLoading
+    ? 'Loading this month’s figures…'
+    : historyQuery.isError
+      ? 'This month’s figures didn’t load'
+      : 'Not in this month’s budget';
+  const moved =
+    current && current.calculated_transfers !== 0
+      ? ` · ${ledgerMoney(Math.abs(current.calculated_transfers))} moved ${current.calculated_transfers > 0 ? 'in' : 'out'}`
+      : '';
+  const targetNote = target === null
+    ? 'No target set'
+    : `Target ${ledgerMoney(target)}${budgetItem.rollover_target_date ? ` by ${longDay(budgetItem.rollover_target_date)}` : pace ? ` by ${pace.day}` : ''}`;
+
+  const band = (() => {
+    if (kind === 'income') {
+      const stillExpected = current ? Math.max(0, centsToAmount(centsOf(current.calculated_budget) - centsOf(current.calculated_actual))) : 0;
+      return (
+        <StatBand label="This month">
+          <Stat
+            lead
+            label="Received this month"
+            value={<Money amount={current?.calculated_actual} />}
+            note={current ? `Of ${ledgerMoney(current.calculated_budget)} planned` : noFigures}
+          />
+          <Stat
+            label="Still expected"
+            value={<Money amount={current ? stillExpected : null} />}
+            note={current ? (stillExpected > 0 ? 'Before the month ends' : 'Received in full') : undefined}
+          />
+          <Stat
+            label="Progress"
+            value={(current && percentOf(current.calculated_actual, current.calculated_budget)) ?? '—'}
+            {...(status ? { tone: STATUS_TONES[status], note: statusWords(status) } : {})}
+          />
+        </StatBand>
+      );
+    }
+    const progress = tracksTarget && target !== null
+      ? {
+          value: current ? (percentOf(saved, target) ?? '—') : '—',
+          tone: pace ? PACE[pace.status].tone : ('green' as TextTone),
+          note: pace ? PACE[pace.status].words : current ? `${ledgerMoney(toGo)} to go` : undefined,
+        }
+      : {
+          value: (current && percentOf(spentThisMonth, current.calculated_budget)) ?? '—',
+          tone: (status ? STATUS_TONES[status] : 'ink') as TextTone,
+          note: status ? statusWords(status) : undefined,
+        };
+    return (
+      <StatBand label="This month">
+        {isEnvelope ? (
+          <Stat lead label="Envelope balance" value={<Money amount={current?.calculated_remaining} />} note={current ? targetNote : noFigures} />
+        ) : (
+          <Stat
+            lead
+            label="Left this month"
+            value={<Money amount={current?.calculated_remaining} />}
+            note={current ? `Of ${ledgerMoney(current.calculated_budget)} budgeted${moved}` : noFigures}
+          />
+        )}
+        {isEnvelope ? (
+          <Stat
+            label="This month"
+            value={<Money amount={current?.calculated_budget} />}
+            note={current ? `Budgeted · ${ledgerMoney(spentThisMonth)} spent${moved}` : undefined}
+          />
+        ) : (
+          <Stat
+            label={kind === 'savings' || kind === 'transfer' ? 'Set aside this month' : 'Spent this month'}
+            value={<Money amount={current?.calculated_actual} />}
+            note={current ? 'From this month’s transactions' : undefined}
+          />
+        )}
+        <Stat label={tracksTarget ? 'Progress' : 'Budget used'} value={progress.value} tone={progress.tone} note={progress.note} />
+      </StatBand>
+    );
+  })();
+
+  // ---- The charts' one-line text alternatives -------------------------------------------------
+  const historyTotal = centsToAmount(historyData.reduce((sum, row) => sum + centsOf(row.total), 0));
+  const historyPeak = historyData.reduce<BucketTotal | null>((top, row) => (!top || row.total > top.total ? row : top), null);
+  const historySummary = historyPeak
+    ? // A bar is a day, a week or a month, by the range: never a "period", which here is a budget month.
+      `${ledgerMoney(historyTotal)} in total ${bucketCountText(chartRange.bucket, historyData.length)}; the most, ${ledgerMoney(historyPeak.total)}, ${bucketWhenText(chartRange.bucket, historyPeak.month)}.`
+    : 'No transactions in this range.';
+  const topMerchant = merchantTotals[0];
+  const merchantSummary = topMerchant
+    ? `${merchantTotals.length} ${merchantTotals.length === 1 ? 'merchant' : 'merchants'}; the most at ${topMerchant.name}, ${ledgerMoney(topMerchant.value)}.`
+    : 'No merchant spending.';
+  const trend = trendLine(historyData);
+  const bucketLegend = getBucketAxisLegend(chartRange.bucket);
+
+  const transactionsNote = `${transactionCount} ${transactionCount === 1 ? 'transaction' : 'transactions'}`;
+  const activityNote = !scoped
+    ? `Last ${chartRange.label}`
+    : eventsQuery.isError
+      ? // The budget changes didn't load: none are counted.
+        `${transactionsNote} in the last ${chartRange.label}`
+      : `${transactionsNote} and ${eventCount} budget ${eventCount === 1 ? 'change' : 'changes'} in the last ${chartRange.label}`;
+
+  // The design's rows: the day in semibold ink, what happened in plain words, money in red
+  // when it left the item and green when it came in.
+  const dayCell = (row: ActivityRow) => (
+    <Table.Cell {...FIRST_CELL} className={`${WIDE_ONLY} whitespace-nowrap`}>
+      <Text weight="medium">{rowDay(row.day)}</Text>
+    </Table.Cell>
+  );
+  const eventCell = (row: ActivityRow) => (
+    <Table.Cell {...CELL} className={`${WIDE_ONLY} whitespace-nowrap`}>
+      <Text className="legend-text">{row.label}</Text>
+    </Table.Cell>
+  );
+  const amountCell = (row: ActivityRow) => (
+    <MoneyCell {...CELL}>
+      <Money amount={row.amount} tone="signed" plusSign />
+    </MoneyCell>
+  );
+
+  const activityRow = (row: ActivityRow) => {
+    if (row.kind === 'transaction') {
+      const review = row.transaction.review_status;
+      const flagged = review === transactionReviewStatus.enum.flagged;
+      const needsReview = review !== transactionReviewStatus.enum.reviewed;
+      return (
+        <TableRow key={row.key}>
+          {dayCell(row)}
+          <Table.RowHeaderCell {...CELL} pl={{ initial: '4', sm: '4' }}>
+            <RowLink to={transactionHref(row.transaction)}>{transactionName(row.transaction)}</RowLink>
+            <Flex align="center" gap="2" wrap="wrap">
+              <Text color="gray" weight="regular" className="note-text">
+                <span className={PHONE_ONLY}>
+                  {rowDay(row.day)} · {row.label}
+                  {row.transaction.account_name ? ' · ' : ''}
+                </span>
+                {row.transaction.account_name}
+              </Text>
+              {needsReview && (
+                <StatusDot tone={flagged ? 'red' : 'amber'} size="1">
+                  {flagged ? 'Flagged' : 'Needs review'}
+                </StatusDot>
+              )}
+            </Flex>
+          </Table.RowHeaderCell>
+          {eventCell(row)}
+          {amountCell(row)}
+          <ActionsCell {...LAST_CELL}>
+            <TransactionRowButtons transaction={row.transaction} actions={rowActions} />
+          </ActionsCell>
+        </TableRow>
+      );
+    }
+    return (
+      <TableRow key={row.key}>
+        {dayCell(row)}
+        <Table.RowHeaderCell {...CELL} pl={{ initial: '4', sm: '4' }}>
+          <Text weight="medium">{row.event.description || row.label}</Text>
+          <Text as="div" color="gray" weight="regular" className="note-text">
+            <span className={PHONE_ONLY}>
+              {rowDay(row.day)} · {row.label}
+              {row.event.periodName !== 'Unknown' ? ` · ${row.event.periodName}` : ''}
+            </span>
+            <span className={WIDE_ONLY}>
+              {[
+                row.event.periodName !== 'Unknown' && row.event.periodName,
+                `recorded ${formatInstantDate(row.event.timestamp, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })} by ${row.event.userName}`,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          </Text>
+        </Table.RowHeaderCell>
+        {eventCell(row)}
+        {amountCell(row)}
+        <Table.Cell {...LAST_CELL} />
+      </TableRow>
+    );
+  };
+
+  // The failure itself is said once, where the history chart goes.
+  const activityEmpty = transactionsError ? (
+    <EmptyState bare compact level="none" title="The activity didn’t load" description="The transactions couldn’t be read: see the message above." />
+  ) : isChartLoading ? (
+    <PageLoader label="Loading activity…" />
+  ) : viewRows.length === 0 ? (
+    <EmptyState
+      bare
+      compact
+      level="none"
+      title={activityView === 'budget' ? 'No budget changes in this range' : activityView === 'transactions' ? 'No transactions in this range' : 'No activity in this range'}
+      description={`Nothing in the last ${chartRange.label}. Choose a longer range above.`}
+    />
+  ) : undefined;
+
+  const side = (
+    <>
+      <KeyValueList title="Item">
+        <KeyValueRow label="Kind" value={kindWords || '—'} />
+        <KeyValueRow label="Category" value={categoryName ?? '—'} />
+        <KeyValueRow label="Priority" value={vocabularyLabel(BUDGET_PRIORITY_LABELS, budgetItem.priority)} />
+        {merchantName && <KeyValueRow label="Merchant" value={merchantName} />}
+        {budgetItem.default_budget_amount ? <KeyValueRow label="Monthly" value={<Money amount={budgetItem.default_budget_amount} />} /> : null}
+        {budgetItem.recurring_payment_amount ? (
+          <KeyValueRow label="Bill amount" value={<Money amount={budgetItem.recurring_payment_amount} />} />
+        ) : null}
+        {/* A frequency below 1 (one stored before the API refused it) is no schedule: such a
+            bill isn't on the Bills page. */}
+        {scheduledMonths !== null ? (
+          <KeyValueRow label="Payment frequency" value={scheduledMonths === 1 ? 'Every month' : `Every ${scheduledMonths} months`} />
+        ) : budgetItem.isbill ? (
+          <KeyValueRow label="Payment frequency" value="None set" note="The Bills page doesn’t list it. Edit the bill to choose one." />
+        ) : null}
+        {/* The schedule's next due day, not its anchor (which may be long past). */}
+        {budgetItem.recurring_next_payment_date && (
+          <KeyValueRow label="Next payment" value={longDay(nextPayment ?? budgetItem.recurring_next_payment_date)} />
+        )}
+        {budgetItem.recurring_last_payment_date && <KeyValueRow label="Last payment" value={longDay(budgetItem.recurring_last_payment_date)} />}
+        {budgetItem.rollover && budgetItem.rollover_starting_balance !== null && (
+          <KeyValueRow
+            label="Starting balance"
+            value={
+              <>
+                <Money amount={budgetItem.rollover_starting_balance} />
+                {budgetItem.rollover_starting_balance_date && ` (${longDay(budgetItem.rollover_starting_balance_date)})`}
+              </>
+            }
+          />
+        )}
+        {budgetItem.rollover && target !== null && <KeyValueRow label="Target" value={<Money amount={target} />} />}
+        {budgetItem.rollover && budgetItem.rollover_target_date && <KeyValueRow label="Target date" value={longDay(budgetItem.rollover_target_date)} />}
+        {(icon || budgetItem.color) && (
+          <KeyValueRow
+            label="Icon and colour"
+            value={
+              <Flex as="span" display="inline-flex" align="center" gap="2">
+                {icon && <icon.component size={16} aria-label={budgetItem.icon ?? undefined} />}
+                {budgetItem.color && (
+                  <Box
+                    as="span"
+                    display="inline-block"
+                    width="12px"
+                    height="12px"
+                    className="rounded-[2px] border border-[var(--hairline)]"
+                    title={budgetItem.color}
+                    style={{ /* lint:guard colour: a swatch of the item's own colour */ backgroundColor: budgetItem.color }}
+                  />
+                )}
+              </Flex>
+            }
+          />
+        )}
+      </KeyValueList>
+
+      {tracksTarget && target !== null && current && (
+        <SectionCard label="Toward the target" padded>
+          <Flex direction="column" gap="3">
+            <ProgressBar size="3" tone="gold" value={saved} max={target} over={false} label="Saved toward the target" />
+            <KeyValueList density="compact">
+              <KeyValueRow label="Saved so far" value={<Money amount={saved} />} />
+              <KeyValueRow label="Target" value={<Money amount={target} />} />
+              <KeyValueRow label="To go" value={<Money amount={toGo} />} />
+              {pace && (
+                <KeyValueRow label={`Expected by ${pace.day}`} value={<Money amount={pace.amount} />} tone={PACE[pace.status].tone} />
+              )}
+              <KeyValueRow label="Budgeted this month" value={<Money amount={current.calculated_budget} />} />
+              {spentThisMonth > 0 && <KeyValueRow label="Spent this month" value={<Money amount={-spentThisMonth} />} tone="red" />}
+              {current.calculated_transfers !== 0 && (
+                <KeyValueRow label="Moved this month" value={<Money amount={current.calculated_transfers} tone="signed" plusSign />} />
+              )}
+            </KeyValueList>
+          </Flex>
+        </SectionCard>
+      )}
+
+      <Notice title="Automation">
+        {rulesQuery.isLoading ? (
+          'Loading matching rules…'
+        ) : rulesQuery.isError ? (
+          'The matching rules didn’t load. '
+        ) : activeRules.length === 0 ? (
+          'No matching rules yet: imported transactions are filed here by hand or by the agent. '
+        ) : (
+          <>
+            {activeRules.length} matching {activeRules.length === 1 ? 'rule files' : 'rules file'} {ruleMerchants(activeRules) ?? 'matching transactions'} here
+            automatically.{' '}
+          </>
+        )}
+        {!rulesQuery.isLoading && (
+          <TextLink asChild weight="medium" underline="always">
+            <Link to={rulesHref}>{activeRules.length === 0 ? 'Add a rule' : 'Manage rules'}</Link>
+          </TextLink>
+        )}
+      </Notice>
+
+      {(budgetItem.description || budgetItem.notes) && (
+        <SectionCard label="Notes" padded>
+          <Flex direction="column" gap="2">
+            {budgetItem.description && (
+              <Text as="p" size="2">
+                {budgetItem.description}
+              </Text>
+            )}
+            {budgetItem.notes && (
+              <Text as="p" size="2" color="gray" className="whitespace-pre-wrap">
+                {budgetItem.notes}
+              </Text>
+            )}
+          </Flex>
+        </SectionCard>
+      )}
+    </>
+  );
+
   return (
     <PageContainer>
-      <Flex direction="column" gap="6">
-        {/* Custom identity header: budget item icon + name */}
-        <Flex align="center" justify="between" wrap="wrap" gap="2">
-          <Flex align="center" gap="3">
-            <IconButton
-              variant="soft"
-              color="gray"
-              aria-label="Go back"
-              onClick={() => navigate(-1)}
-            >
-              <ArrowLeft size={16} />
-            </IconButton>
-            <Flex align="center" gap="2">
-              {renderIcon(budgetItem.icon ?? undefined, 24)}
-              <Heading as="h1" size="6">{budgetItem.name}</Heading>
-            </Flex>
-          </Flex>
-          <Button onClick={() => navigate(getEditUrl())}>
-            <Edit size={16} />
-            Edit
-          </Button>
-        </Flex>
+      <PageHeader
+        // A bill saved up for is an envelope in its figures and a bill by name.
+        eyebrow={eyebrowText('Planning', budgetItem.isbill && kind === 'envelope' ? ITEM_KIND_LABELS.bill : ITEM_KIND_LABELS[kind])}
+        title={budgetItem.name}
+        subtitle={[budgetItem.expense_type, budgetItem.type?.toLowerCase(), categoryName !== budgetItem.expense_type && categoryName]
+          .filter(Boolean)
+          .join(' · ')}
+        onBack={() => navigate(-1)}
+        actions={
+          <>
+            {currentPeriodUuid && (
+              <Button size="3" variant="soft" color="gray" onClick={() => setTransferOpen(true)}>
+                Move money
+              </Button>
+            )}
+            <Button size="3" variant="soft" color="gray" asChild>
+              <Link to={rulesHref}>Rules</Link>
+            </Button>
+            <Button size="3" asChild>
+              <Link to={editHref}>Edit</Link>
+            </Button>
+          </>
+        }
+      />
+      <PageStack>
+        {historyError && <Notice tone="danger">{historyError}</Notice>}
+        {band}
+        <DetailLayout side={side}>
+          {isEnvelope && historyQuery.data && <EnvelopeBalanceChart periods={historyQuery.data.periods} target={target} />}
+          {isEnvelope && historyQuery.isLoading && (
+            <SectionCard label="Envelope balance, past 2 years" flush padded>
+              <PageLoader label="Loading the balance history…" />
+            </SectionCard>
+          )}
 
-        {/* Two column layout */}
-        <Grid columns={{ initial: '1', lg: '4' }} gap="6">
-          {/* Left column - Chart and Details (3/4 width) */}
-          <Flex direction="column" gap="6" gridColumn={{ lg: 'span 3' }}>
-          {/* Transaction History Chart */}
-          <Card>
-            <Box p="4">
-              <Flex justify="between" align="center" wrap="wrap" gap="2" mb="4">
-                <Heading size="4">
-                  Transaction History (Last {chartRange.label})
-                </Heading>
-                <Flex gap="1" wrap="wrap">
-                  {CHART_RANGE_OPTIONS.map(option => (
-                    <Button
-                      key={option.key}
-                      size="1"
-                      variant={option.key === chartRangeKey ? 'solid' : 'soft'}
-                      onClick={() => setChartRangeKey(option.key)}
-                      disabled={isChartLoading}
-                    >
-                      {option.label}
-                    </Button>
-                  ))}
-                </Flex>
-              </Flex>
-              <Box>
-                {transactionsError ? (
-                  <Flex align="center" justify="center" height="400px">
-                    <Callout.Root color="red" role="alert">
-                      <Callout.Text>{transactionsError}</Callout.Text>
-                    </Callout.Root>
-                  </Flex>
-                ) : isChartLoading ? (
-                  <Flex align="center" justify="center" height="400px">
-                    <NuggetSpinner size={48} />
-                  </Flex>
-                ) : monthlyData.length > 0 ? (
-                  <ChartFigure
-                  title={`Transaction history, last ${chartRange.label}`}
-                  summary={historySummary}
-                  columns={[getBucketAxisLegend(chartRange.bucket) || 'Period', 'Total']}
-                  rows={monthlyData.map((row) => [row.month, formatMoney(row.total)])}
-                >
-                  <Box height="400px">
-                    <ResponsiveBar
-                    data={monthlyData}
+          <SectionCard
+            label={`Transaction history, last ${chartRange.label}`}
+            flush
+            padded
+            aside={<FilterChoice label="Range" value={chartRange.key} onValueChange={setChartRangeKey} options={RANGE_CHOICES} />}
+          >
+            {transactionsError ? (
+              <Notice tone="danger">{transactionsError}</Notice>
+            ) : isChartLoading ? (
+              <PageLoader label="Loading transactions…" />
+            ) : historyData.length > 0 ? (
+              <ChartFigure
+                title={`Transaction history, last ${chartRange.label}`}
+                summary={historySummary}
+                columns={[bucketLegend || 'Period', 'Total']}
+                rows={historyData.map((row) => [row.month, ledgerMoney(row.total)])}
+              >
+                <Box height="240px">
+                  <ResponsiveBar
+                    data={historyData}
                     keys={['total']}
                     indexBy="month"
-                    margin={{ top: 20, right: 30, bottom: 80, left: 80 }}
-                    padding={0.3}
+                    margin={{ top: 12, right: 12, bottom: 44, left: 56 }}
+                    padding={0.25}
                     valueScale={{ type: 'linear' }}
                     indexScale={{ type: 'band', round: true }}
                     colors={chart.accent}
-                    borderColor={{
-                      from: 'color',
-                      modifiers: [['darker', 1.6]]
-                    }}
+                    enableGridY
+                    gridYValues={4}
                     layers={[
                       'grid',
                       'axes',
@@ -408,481 +785,121 @@ const ViewBudgetItemPage: React.FC = () => {
                       'markers',
                       'legends',
                       'annotations',
-                      // Custom trend line layer
-                      (props: BarCustomLayerProps<MonthlyTotal>) => {
-                        const trendLine = calculateTrendLine(monthlyData);
-                        if (!trendLine || monthlyData.length < 2) return null;
-                        
-                        const { bars, yScale } = props;
-                        const firstBar = bars?.[0];
-                        const lastBar = bars?.[bars.length - 1];
-                        if (!firstBar || !lastBar) return null;
-                        
-                        const x1 = firstBar.x + firstBar.width / 2;
-                        const y1 = yScale(trendLine.start);
-                        const x2 = lastBar.x + lastBar.width / 2;
-                        const y2 = yScale(trendLine.end);
-                        
+                      // The trend across the buckets, dashed.
+                      ({ bars, yScale }: BarCustomLayerProps<BucketTotal>) => {
+                        const first = bars[0];
+                        const last = bars[bars.length - 1];
+                        if (!trend || !first || !last) return null;
                         return (
                           <line
-                            x1={x1}
-                            y1={y1}
-                            x2={x2}
-                            y2={y2}
+                            x1={first.x + first.width / 2}
+                            y1={yScale(trend.start)}
+                            x2={last.x + last.width / 2}
+                            y2={yScale(trend.end)}
                             stroke={chart.warning}
                             strokeWidth={2}
                             strokeDasharray="5,5"
                             opacity={0.8}
                           />
                         );
-                      }
+                      },
                     ]}
                     axisTop={null}
                     axisRight={null}
-                    axisBottom={{
-                      tickSize: 5,
-                      tickPadding: 5,
-                      tickRotation: -45,
-                      legend: getBucketAxisLegend(chartRange.bucket),
-                      legendPosition: 'middle',
-                      legendOffset: 60
-                    }}
-                    axisLeft={{
-                      tickSize: 5,
-                      tickPadding: 5,
-                      tickRotation: 0,
-                      legend: '',
-                      legendPosition: 'middle',
-                      legendOffset: -60,
-                      format: (value) => formatMoney(value)
-                    }}
+                    axisBottom={{ tickSize: 0, tickPadding: 8, tickRotation: historyData.length > 5 ? -45 : 0 }}
+                    axisLeft={{ tickSize: 0, tickPadding: 10, tickValues: 4, format: (value) => ledgerMoney(Number(value), { compact: true }) }}
                     enableLabel={false}
                     theme={chart.nivo}
-                    tooltip={({ value, indexValue }) => (
-                      <Box px="3" py="2" className="rounded-[var(--radius-4)] shadow-lg bg-[var(--color-panel-solid)] border border-[var(--gray-6)]">
-                        <Box className="text-sm font-medium text-[var(--gray-12)]">
-                          {formatMoney(value as number)}
-                        </Box>
-                        <Box className="text-xs text-[var(--gray-11)]">
-                          {indexValue}
-                        </Box>
-                      </Box>
-                    )}
+                    tooltip={({ value, indexValue }) => <ChartTooltip value={ledgerMoney(Number(value))} label={indexValue} />}
                   />
-                  </Box>
-                  </ChartFigure>
-                ) : (
-                  <Flex align="center" justify="center" height="400px">
-                    <Text color="gray">No transaction history available</Text>
-                  </Flex>
-                )}
-              </Box>
-            </Box>
-          </Card>
-
-          {/* Envelope Balance Chart (only for envelope types) */}
-          {(budgetItem.type === 'Envelope' || budgetItem.type === 'Non-Monthly') && (
-            <Card>
-              <Box p="4">
-                <Heading size="4" mb="4">
-                  Envelope Balance (Past 2 Years)
-                </Heading>
-                <Box>
-                  {isEnvelopeLoading ? (
-                    <Flex align="center" justify="center" height="400px">
-                      <NuggetSpinner size={48} />
-                    </Flex>
-                  ) : historyError ? (
-                    <Flex align="center" justify="center" height="400px">
-                      <Callout.Root color="red" role="alert">
-                        <Callout.Text>{historyError}</Callout.Text>
-                      </Callout.Root>
-                    </Flex>
-                  ) : envelopeBalanceData.length > 0 ? (
-                    <ChartFigure
-                    title="Envelope balance, past 2 years"
-                    summary={envelopeSummary}
-                    columns={['Month', 'Balance']}
-                    rows={envelopeBalanceData.map((row) => [row.month, formatMoney(row.total)])}
-                  >
-                  <Box height="400px">
-                    <ResponsiveBar
-                      data={envelopeBalanceData}
-                      keys={['total']}
-                      indexBy="month"
-                      margin={{ top: 20, right: 30, bottom: 80, left: 80 }}
-                      padding={0.3}
-                      valueScale={{ 
-                        type: 'linear',
-                        min: 'auto',
-                        max: budgetItem.rollover_target_amount 
-                          ? Math.max(
-                              ...envelopeBalanceData.map(d => d.total),
-                              budgetItem.rollover_target_amount
-                            ) * 1.1  // Add 10% padding above the max
-                          : 'auto'
-                      }}
-                      indexScale={{ type: 'band', round: true }}
-                      colors={chart.positive}
-                      borderColor={{
-                        from: 'color',
-                        modifiers: [['darker', 1.6]]
-                      }}
-                      axisTop={null}
-                      axisRight={null}
-                      axisBottom={{
-                        tickSize: 5,
-                        tickPadding: 5,
-                        tickRotation: -45,
-                        legend: '',
-                        legendPosition: 'middle',
-                        legendOffset: 32
-                      }}
-                      axisLeft={{
-                        tickSize: 5,
-                        tickPadding: 5,
-                        tickRotation: 0,
-                        legend: '',
-                        legendPosition: 'middle',
-                        legendOffset: -60,
-                        format: (value) => formatMoney(value)
-                      }}
-                      enableLabel={false}
-                      markers={budgetItem.rollover_target_amount ? [
-                        {
-                          axis: 'y',
-                          value: budgetItem.rollover_target_amount,
-                          lineStyle: { 
-                            stroke: chart.warning,
-                            strokeWidth: 2,
-                            strokeDasharray: '6, 4'
-                          },
-                          legend: `Target: ${formatMoney(budgetItem.rollover_target_amount)}`,
-                          legendOrientation: 'horizontal',
-                          legendPosition: 'top-right',
-                          textStyle: {
-                            fill: chart.textStrong,
-                            fontSize: 12,
-                            fontWeight: 600
-                          }
-                        }
-                      ] : []}
-                      theme={chart.nivo}
-                      tooltip={({ value, indexValue }) => (
-                        <Box px="3" py="2" className="rounded-[var(--radius-4)] shadow-lg bg-[var(--color-panel-solid)] border border-[var(--gray-6)]">
-                          <Box className="text-sm font-medium text-[var(--gray-12)]">
-                            Balance: {formatMoney(value as number)}
-                          </Box>
-                          <Box className="text-xs text-[var(--gray-11)]">
-                            {indexValue}
-                          </Box>
-                        </Box>
-                      )}
-                    />
-                  </Box>
-                  </ChartFigure>
-                  ) : (
-                    <Flex align="center" justify="center" height="400px">
-                      <Text color="gray">No envelope balance history available</Text>
-                    </Flex>
-                  )}
                 </Box>
-              </Box>
-            </Card>
+              </ChartFigure>
+            ) : (
+              <EmptyState bare compact level="none" title="No transactions in this range" description="Choose a longer range to look further back." />
+            )}
+          </SectionCard>
+
+          {merchantTotals.length > 0 && (
+            <ChartFigure
+              card
+              title={kind === 'income' ? 'Received by merchant' : 'Spending by merchant'}
+              note={`Last ${chartRange.label}`}
+              summary={merchantSummary}
+              columns={['Merchant', kind === 'income' ? 'Received' : 'Spent']}
+              rows={merchantTotals.map((merchant) => [merchant.name, ledgerMoney(merchant.value)])}
+            >
+              <AllocationBar legend="list" size="2" label="Spending by merchant" segments={merchantShares(merchantTotals)} />
+            </ChartFigure>
           )}
 
-          {/* Merchant Spending TreeMap */}
-          <Card>
-            <Box p="4">
-              <Heading size="4" mb="4">
-                Spending by Merchant (Last {chartRange.label})
-              </Heading>
-              <Box>
-                {merchantSpendingData.children.length > 0 ? (
-                  <ChartFigure
-                  title={`Spending by merchant, last ${chartRange.label}`}
-                  summary={merchantSummary}
-                  columns={['Merchant', 'Spent']}
-                  rows={[...merchantSpendingData.children]
-                    .sort((a, b) => b.value - a.value)
-                    .map((m) => [m.name, formatMoney(m.value)])}
-                >
-                  <Box height="400px">
-                    <ResponsiveTreeMap
-                    data={merchantSpendingData}
-                    identity="name"
-                    value="value"
-                    valueFormat={(value: number) => formatMoney(value)}
-                    label={(node) => node.id}
-                    margin={{ top: 10, right: 10, bottom: 10, left: 10 }}
-                    labelSkipSize={12}
-                    labelTextColor={(node) => chart.textOn(node.color)}
-                    parentLabelPosition="left"
-                    parentLabelTextColor={(node) => chart.textOn(node.color)}
-                    borderColor={{
-                      from: 'color',
-                      modifiers: [['darker', 0.1]]
-                    }}
-                    colors={chart.series}
-                    theme={chart.nivo}
-                    tooltip={({ node }) => (
-                      <Box px="3" py="2" className="rounded-[var(--radius-4)] shadow-lg bg-[var(--color-panel-solid)] border border-[var(--gray-6)]">
-                        <Flex align="center" gap="2" mb="1">
-                          <Box
-                            width="12px" height="12px" className="rounded-[var(--radius-2)]"
-                            style={{ /* lint:guard colour: the chart slice's colour (nivo) */ backgroundColor: node.color }}
-                          />
-                          <Box className="text-sm font-medium text-[var(--gray-12)]">
-                            {node.id}
-                          </Box>
-                        </Flex>
-                        <Box className="text-sm font-bold text-[var(--gray-12)]">
-                          {formatMoney(node.value)}
-                        </Box>
-                      </Box>
-                    )}
-                  />
+          <TableCard
+            title="Activity"
+            note={activityNote}
+            minWidth="0"
+            toolbar={
+              <>
+                <FilterBar variant="row" label="Activity shown">
+                  <FilterChoice label="Show" shape="square" value={activityView} onValueChange={setActivityView} options={ACTIVITY_VIEWS} />
+                </FilterBar>
+                {eventsQuery.isError && (
+                  <Box px="4" py="3" className="border-b border-[var(--hairline)]">
+                    <Notice tone="warn">The budget changes didn’t load, so this list has the transactions only.</Notice>
                   </Box>
-                  </ChartFigure>
-                ) : (
-                  <Flex align="center" justify="center" height="400px">
-                    <Text color="gray">No merchant spending data available</Text>
-                  </Flex>
                 )}
-              </Box>
-            </Box>
-          </Card>
-
-          {/* Budget Item Transactions Table */}
-          {budgetItemTransactions.length > 0 && (
-            <Card mt="4" style={{ padding: 0 }}>
-              {/* Zero the Card's intrinsic padding and drive it with a responsive
-                  Box so the per-transaction cards (themselves Cards) aren't
-                  doubly inset on mobile. */}
-              <Box px={{ initial: '2', sm: '4' }} py="4">
-                <Box mb="4">
-                  <Text size="4" weight="bold" as="div" mb="1">
-                    Transactions
-                  </Text>
-                  <Text size="2" color="gray" as="div">
-                    {budgetItemTransactions.length} transaction{budgetItemTransactions.length !== 1 ? 's' : ''} in the last {chartRange.label}
-                  </Text>
-                </Box>
-
-                {/* Transactions for current page */}
-                <RadixTransactionTable
-                  transactions={budgetItemTransactions.slice(
-                    (transactionPage - 1) * transactionsPerPage,
-                    transactionPage * transactionsPerPage
-                  )}
-                  showCheckboxes={false}
-                  showAccount={false}
-                  showBalance={false}
-                  onTransactionClick={(transaction) => navigate(`/transactions/${transaction.uuid}`)}
-                  // Refresh the scoped data in place (tags, review status, etc.)
-                  // without a chart spinner flash or page reset, so it feels
-                  // dynamic instead of a full reload.
-                  onTransactionUpdated={() => rangeTxQuery.refetch()}
+              </>
+            }
+            empty={activityEmpty}
+            footer={
+              viewRows.length > 0 && !activityEmpty ? (
+                <SharedPagination
+                  variant="footer"
+                  currentPage={activityPage}
+                  totalPages={activityPages}
+                  totalItems={viewRows.length}
+                  itemsPerPage={activityPerPage}
+                  onPageChange={setActivityPage}
+                  itemLabel="entries"
+                  // The picker whenever the size could change what shows, so a choice can be taken back.
+                  {...(viewRows.length > SMALLEST_TRANSACTION_PAGE_SIZE
+                    ? { pageSizeOptions: TRANSACTION_PAGE_SIZES, onItemsPerPageChange: setActivityPerPage }
+                    : {})}
                 />
+              ) : undefined
+            }
+          >
+            <Table.Header>
+              <Table.Row>
+                <Table.ColumnHeaderCell {...FIRST_CELL} className={WIDE_ONLY}>
+                  Date
+                </Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell {...CELL} pl={{ initial: '4', sm: '4' }}>
+                  Description
+                </Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell {...CELL} className={WIDE_ONLY}>
+                  Event
+                </Table.ColumnHeaderCell>
+                <MoneyHeaderCell {...CELL}>Amount</MoneyHeaderCell>
+                <ActionsHeaderCell />
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>{pageRows.map(activityRow)}</Table.Body>
+          </TableCard>
 
-                {/* Pagination Controls: whenever the size could change what shows, so a choice can be taken back. */}
-                {budgetItemTransactions.length > SMALLEST_TRANSACTION_PAGE_SIZE && (
-                  <Box mt="4">
-                    <SharedPagination
-                      currentPage={transactionPage}
-                      totalPages={Math.ceil(budgetItemTransactions.length / transactionsPerPage)}
-                      totalItems={budgetItemTransactions.length}
-                      itemsPerPage={transactionsPerPage}
-                      onPageChange={setTransactionPage}
-                      itemLabel="transactions"
-                      pageSizeOptions={TRANSACTION_PAGE_SIZES}
-                      onItemsPerPageChange={setTransactionsPerPage}
-                    />
-                  </Box>
-                )}
-              </Box>
-            </Card>
-          )}
-        </Flex>
+        </DetailLayout>
+      </PageStack>
 
-        {/* Right column - Progress Card and Budget Item Details (1/3 width) */}
-        <Box gridColumn={{ lg: 'span 1' }}>
-          {/* Placeholder while the current-period budget numbers load */}
-          {shouldShowProgressCard() && budgetItem.rollover_target_amount && budgetItem.rollover_target_amount > 0 && isCurrentBudgetLoading && !currentBudgetData && (
-            <Card>
-              <Flex p="4" align="center" justify="center" minHeight="120px">
-                <NuggetSpinner size={32} />
-              </Flex>
-            </Card>
-          )}
-          {shouldShowProgressCard() && budgetItem.rollover_target_amount && budgetItem.rollover_target_amount > 0 && historyError && !isEnvelopeType && (
-            <Callout.Root color="red" role="alert">
-              <Callout.Text>{historyError}</Callout.Text>
-            </Callout.Root>
-          )}
-          {shouldShowProgressCard() && currentBudgetData && budgetItem.rollover_target_amount && budgetItem.rollover_target_amount > 0 && (
-            <ProgressTowardGoalCard
-              targetAmount={budgetItem.rollover_target_amount}
-              currentSavings={Math.max(0, currentBudgetData.calculated_remaining)}
-              monthlyBudget={currentBudgetData.calculated_budget}
-              monthlySpent={currentBudgetData.calculated_actual}
-              previouslySpent={amountSpent(currentBudgetData.calculated_actual)}
-              transfers={currentBudgetData.calculated_transfers !== 0 ? currentBudgetData.calculated_transfers : undefined}
-              expectedTotal={(() => {
-                const expectedTotal = calculateExpectedTotal();
-                const nextPaymentDate = calculateNextPaymentDate();
-                if (expectedTotal && nextPaymentDate) {
-                  return {
-                    amount: expectedTotal.amount,
-                    date: formatDate(toCalendarDateString(nextPaymentDate)),
-                    status: expectedTotal.status
-                  };
-                }
-                return null;
-              })()}
-            />
-          )}
+      {rowActions.dialog}
 
-          {/* Budget Item Details */}
-          <Card {...(shouldShowProgressCard() && currentBudgetData && budgetItem.rollover_target_amount && budgetItem.rollover_target_amount > 0 ? { mt: '4' as const } : {})}>
-            <Box p="4">
-              <Text size="3" weight="bold" mb="4">
-                Budget Item Details
-              </Text>
-              
-              <Flex direction="column" gap="3">
-                {/* Basic Information */}
-                <Flex direction="column" gap="2">
-                  <Text size="1">
-                    <span className="text-[var(--gray-11)]">Name:</span> {budgetItem.name}
-                  </Text>
-                  <Text size="1">
-                    <span className="text-[var(--gray-11)]">Type:</span> {budgetItem.type}
-                  </Text>
-                  <Text size="1">
-                    <span className="text-[var(--gray-11)]">Subtype:</span> {budgetItem.subtype}
-                  </Text>
-                  <Text size="1">
-                    <span className="text-[var(--gray-11)]">Priority:</span> {budgetItem.priority}
-                  </Text>
-                  <Text size="1">
-                    <span className="text-[var(--gray-11)]">Expense Type:</span> {budgetItem.expense_type}
-                  </Text>
-                  {budgetItem.merchant_id && (
-                    <Text size="1">
-                      <span className="text-[var(--gray-11)]">Merchant:</span> {merchants.find(m => m.id === budgetItem.merchant_id)?.name || 'Unknown'}
-                    </Text>
-                  )}
-                  {budgetItem.category_id && (
-                    <Text size="1">
-                      <span className="text-[var(--gray-11)]">Category:</span> {categories.find(c => c.id === budgetItem.category_id)?.name || 'Unknown'}
-                    </Text>
-                  )}
-                  <Text size="1">
-                    <span className="text-[var(--gray-11)]">Icon:</span> {renderIcon(budgetItem.icon ?? undefined, 12, 'inline-block ml-1')}
-                  </Text>
-                  <Text size="1">
-                    <span className="text-[var(--gray-11)]">Color:</span> 
-                    <Box as="span" display="inline-block" width="12px" height="12px" ml="1" className="rounded-[var(--radius-2)] align-middle border border-[var(--gray-6)]" style={{ /* lint:guard colour: a swatch of the item's own colour */ backgroundColor: budgetItem.color ?? undefined }}></Box>
-                    <Box as="span" display="inline" ml="1">{budgetItem.color}</Box>
-                  </Text>
-                </Flex>
-
-                {/* Description (if exists) */}
-                {budgetItem.description && (
-                  <Text size="1" className="pt-2 border-t border-[var(--gray-4)]">
-                    <span className="text-[var(--gray-11)]">Description:</span> {budgetItem.description}
-                  </Text>
-                )}
-
-                {/* Budget Amounts */}
-                {(budgetItem.default_budget_amount || budgetItem.recurring_payment_amount) && (
-                  <Box pt="2" className="border-t border-[var(--gray-4)]">
-                    <Flex direction="column" gap="2">
-                      {budgetItem.default_budget_amount && (
-                        <Text size="1">
-                          <span className="text-[var(--gray-11)]">Default Budget Amount:</span> {formatMoney(budgetItem.default_budget_amount)}
-                        </Text>
-                      )}
-                      {budgetItem.recurring_payment_amount && (
-                        <Text size="1">
-                          <span className="text-[var(--gray-11)]">Bill Amount:</span> {formatMoney(budgetItem.recurring_payment_amount)}
-                        </Text>
-                      )}
-                    </Flex>
-                  </Box>
-                )}
-
-                {/* Payment Information (if bill). A frequency below 1 (one stored before the API refused it)
-                    is no schedule: such a bill isn't on the Bills page, and `0 &&` showed a stray 0. */}
-                {(scheduledMonths !== null || budgetItem.isbill === true || !!budgetItem.recurring_next_payment_date || !!budgetItem.recurring_last_payment_date) && (
-                  <Box pt="2" className="border-t border-[var(--gray-4)]">
-                    <Flex direction="column" gap="2">
-                      {scheduledMonths !== null ? (
-                        <Text size="1">
-                          <span className="text-[var(--gray-11)]">Payment Frequency:</span> Every {scheduledMonths} month(s)
-                        </Text>
-                      ) : budgetItem.isbill === true && (
-                        <Text size="1">
-                          <span className="text-[var(--gray-11)]">Payment Frequency:</span> None set, so the Bills page doesn’t list it. Edit the bill to choose one.
-                        </Text>
-                      )}
-                      {budgetItem.recurring_next_payment_date && (
-                        <Text size="1">
-                          {/* The schedule's next due day, not its anchor (which may be long past). */}
-                          <span className="text-[var(--gray-11)]">Next Payment Date:</span>{' '}
-                          {formatDate(nextDueDate(budgetItem.recurring_next_payment_date, budgetItem.recurring_payment_frequency) ?? budgetItem.recurring_next_payment_date)}
-                        </Text>
-                      )}
-                      {budgetItem.recurring_last_payment_date && (
-                        <Text size="1">
-                          <span className="text-[var(--gray-11)]">Last Payment Date:</span> {formatDate(budgetItem.recurring_last_payment_date)}
-                        </Text>
-                      )}
-                    </Flex>
-                  </Box>
-                )}
-
-                {/* Rollover Information */}
-                {budgetItem.rollover && (
-                  <Box pt="2" className="border-t border-[var(--gray-4)]">
-                    <Flex direction="column" gap="2">
-                      {budgetItem.rollover_starting_balance !== null && budgetItem.rollover_starting_balance !== undefined && (
-                        <Text size="1">
-                          <span className="text-[var(--gray-11)]">Starting Balance:</span> {formatMoney(budgetItem.rollover_starting_balance)}
-                        </Text>
-                      )}
-                      {budgetItem.rollover_target_amount && (
-                        <Text size="1">
-                          <span className="text-[var(--gray-11)]">Target Amount:</span> {formatMoney(budgetItem.rollover_target_amount)}
-                        </Text>
-                      )}
-                      {budgetItem.rollover_target_date && (
-                        <Text size="1">
-                          <span className="text-[var(--gray-11)]">Target Date:</span> {DateUtils.formatForDisplay(budgetItem.rollover_target_date)}
-                        </Text>
-                      )}
-                      {budgetItem.rollover_starting_balance_date && (
-                        <Text size="1">
-                          <span className="text-[var(--gray-11)]">Starting Balance Date:</span> {DateUtils.formatForDisplay(budgetItem.rollover_starting_balance_date)}
-                        </Text>
-                      )}
-                    </Flex>
-                  </Box>
-                )}
-
-                {/* Notes (if exists) */}
-                {budgetItem.notes && (
-                  <Text size="1" className="pt-2 border-t border-[var(--gray-4)]">
-                    <span className="text-[var(--gray-11)]">Notes:</span> {budgetItem.notes}
-                  </Text>
-                )}
-              </Flex>
-            </Box>
-          </Card>
-        </Box>
-        </Grid>
-      </Flex>
+      {currentPeriodUuid && (
+        <BudgetTransferModal
+          isOpen={transferOpen && !periodItemsQuery.isLoading}
+          onClose={() => setTransferOpen(false)}
+          budgetPeriodItems={periodItems}
+          {...(ownPeriodItem ? { selectedItemId: ownPeriodItem.id } : {})}
+          periodUuid={currentPeriodUuid}
+          onSuccess={() => void queryClient.invalidateQueries({ queryKey: budgetKeys.all })}
+        />
+      )}
     </PageContainer>
   );
 };

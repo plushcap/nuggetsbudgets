@@ -139,10 +139,15 @@ export const applySpinoff = async (data: SpinoffActionInput) => parseAnswer(spin
 export const applyMergerCash = async (data: MergerCashInput) => parseAnswer(mergerCashResponseSchema, await apiPost<unknown>('/investments/corporate-actions/merger-cash', data), 'cash merger');
 export const applyMergerStock = async (data: MergerStockInput) => parseAnswer(mergerStockResponseSchema, await apiPost<unknown>('/investments/corporate-actions/merger-stock', data), 'stock merger');
 
-export const getDividendHistory = async (account?: string) =>
-  parseAnswer(dividendHistoryResponseSchema, await apiGet<unknown>(`/investments/reports/dividend-history${queryString(investmentRangeQuery, { account: account })}`), 'dividend history');
-export const getPerformance = async (account?: string) =>
-  parseAnswer(performanceResponseSchema, await apiGet<unknown>(`/investments/reports/performance${queryString(investmentRangeQuery, { account: account })}`), 'performance');
+/** The days a report covers (YYYY-MM-DD, both included); without one, that end is open. */
+export interface InvestmentDateRange {
+  start_date?: string | undefined;
+  end_date?: string | undefined;
+}
+export const getDividendHistory = async (account?: string, range: InvestmentDateRange = {}) =>
+  parseAnswer(dividendHistoryResponseSchema, await apiGet<unknown>(`/investments/reports/dividend-history${queryString(investmentRangeQuery, { account: account, start_date: range.start_date, end_date: range.end_date })}`), 'dividend history');
+export const getPerformance = async (account?: string, range: InvestmentDateRange = {}) =>
+  parseAnswer(performanceResponseSchema, await apiGet<unknown>(`/investments/reports/performance${queryString(investmentRangeQuery, { account: account, start_date: range.start_date, end_date: range.end_date })}`), 'performance');
 export const getReconciliation = async () => parseAnswer(reconciliationResponseSchema, await apiGet<unknown>('/investments/reports/reconciliation'), 'reconciliation');
 export const getValueSeries = async (startDate?: string) =>
   parseAnswer(valueSeriesResponseSchema, await apiGet<unknown>(`/investments/reports/value-series${queryString(valueSeriesQuery, { start_date: startDate })}`), 'value series');
@@ -166,15 +171,16 @@ export const recordSell = async (data: SellEventInput) => parseAnswer(sellRespon
 export const recordDividend = async (data: DividendEventInput) => parseAnswer(dividendResponseSchema, await apiPost<unknown>('/investments/events/dividend', data), 'dividend recorded');
 
 // --- reports ----------------------------------------------------------------
-export const getRealizedGainLoss = async (accountUuid?: string) =>
-  parseAnswer(z.array(realizedGainLossRowSchema), await apiGet<unknown>(`/investments/reports/realized-gain-loss${queryString(investmentRangeQuery, { account: accountUuid })}`), 'realized gain/loss');
+export const getRealizedGainLoss = async (accountUuid?: string, range: InvestmentDateRange = {}) =>
+  parseAnswer(z.array(realizedGainLossRowSchema), await apiGet<unknown>(`/investments/reports/realized-gain-loss${queryString(investmentRangeQuery, { account: accountUuid, start_date: range.start_date, end_date: range.end_date })}`), 'realized gain/loss');
 export const getLookthrough = async (dimension: string, accountUuid?: string) =>
   parseAnswer(lookThroughResponseSchema, await apiGet<unknown>(`/investments/reports/lookthrough${queryString(lookThroughQuery, { dimension, account: accountUuid })}`), 'look-through allocation');
 export const getCostOfOwnership = async (accountUuid?: string) =>
   parseAnswer(costOfOwnershipResponseSchema, await apiGet<unknown>(`/investments/reports/cost-of-ownership${queryString(holdingsQuery, { account: accountUuid })}`), 'cost of ownership');
 export const getFeesSummary = async (accountUuid?: string) =>
   parseAnswer(feesSummaryResponseSchema, await apiGet<unknown>(`/investments/reports/fees${queryString(investmentRangeQuery, { account: accountUuid })}`), 'fees');
-export const getWashSales = async () => parseAnswer(washSalesResponseSchema, await apiGet<unknown>('/investments/reports/wash-sales'), 'wash sales');
+export const getWashSales = async (range: InvestmentDateRange = {}) =>
+  parseAnswer(washSalesResponseSchema, await apiGet<unknown>(`/investments/reports/wash-sales${queryString(investmentRangeQuery, { start_date: range.start_date, end_date: range.end_date })}`), 'wash sales');
 export const getDataFreshness = async () => parseAnswer(dataFreshnessResponseSchema, await apiGet<unknown>('/investments/reports/data-freshness'), 'data freshness');
 export const getFundComposition = async (securityUuid: string) =>
   parseAnswer(fundCompositionResponseSchema, await apiGet<unknown>(`/investments/securities/${securityUuid}/composition`), 'fund composition');

@@ -1,10 +1,17 @@
 import React, { useState, useId } from 'react';
-import { Card, Flex, Box, Text, Button, TextField, IconButton, Table, Badge, Switch } from '@radix-ui/themes';
-import { Trash2, UserPlus, Mail, ShieldCheck } from 'lucide-react';
+import { Badge, Button, DropdownMenu, Flex, IconButton, Table, Text, TextField } from '@radix-ui/themes';
+import { MoreHorizontal, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { addMemberSchema, type MemberDto } from '@nuggets/shared';
 import { useConfirmation } from '../hooks/useConfirmation';
 import ConfirmationDialog from './ConfirmationDialog';
+import EmptyState from './EmptyState';
+import FormSection, { FormField, ToggleField } from './FormSection';
+import PageLoader from './PageLoader';
+import SettingsSection from './SettingsSection';
+import StatusDot, { type StatusTone } from './StatusDot';
+import TableCard, { ActionsCell, ActionsHeaderCell, TableRow } from './TableCard';
+import { SMALL_TEXT, cx } from './templateStyles';
 import { apiErrorMessage } from '../utils/errors';
 
 interface MembershipManagerProps {
@@ -12,26 +19,28 @@ interface MembershipManagerProps {
   loading: boolean;
   /** Whether the viewer may add/remove members and toggle admin. */
   canManage: boolean;
-  /** Marks the viewer's own row with "(You)". */
+  /** Marks the viewer's own row with "You". */
   currentUserUuid?: string | undefined;
-  /** Used in copy, e.g. "Remove … from this budget". */
+  /** Used in copy, e.g. "Remove … from this ledger". */
   entityLabel: string;
   /**
    * Add an existing user by email. When given (and `canManage`), an email form is
-   * shown; the org page passes it only to deployment admins, since an org's own
-   * admins invite people instead.
+   * shown under the table; the org page passes it only to deployment admins, since an
+   * org's own admins invite people instead.
    */
   onAddMember?: ((email: string, isAdmin: boolean) => Promise<void>) | undefined;
-  /** The line under the email form. */
+  /** The line under the email form's heading. */
   addMemberHint?: string | undefined;
-  /** Another way to add members (an invite dialog, a picker), shown above the list when `canManage`. */
+  /** Another way to add members (a picker in its own section), shown under the table when `canManage`. */
   addControl?: React.ReactNode;
   onToggleAdmin: (member: MemberDto, isAdmin: boolean) => Promise<void>;
   onRemoveMember: (member: MemberDto) => Promise<void>;
+  /** What else a removal takes with it, listed in its confirmation (the ledgers an organization's member loses). */
+  removalDetails?: string[] | undefined;
   /**
    * Whether the viewer may toggle the GLOBAL account flags (is_locked /
    * login_disabled) — reserved for org admins and deployment admins. When false,
-   * those flags are shown as read-only badges. Independent of `canManage`.
+   * those flags are only shown, in the Access column. Independent of `canManage`.
    */
   canManageUserFlags?: boolean | undefined;
   onToggleLocked?: ((member: MemberDto, locked: boolean) => Promise<void>) | undefined;
@@ -42,6 +51,26 @@ interface MembershipManagerProps {
 // another error's text.
 const errorMessage = (err: unknown): string => apiErrorMessage(err, 'Something went wrong');
 
+const fullName = (m: MemberDto) => [m.user.firstName, m.user.lastName].filter(Boolean).join(' ') || m.user.email;
+
+/**
+ * How the person's account can be used, from the two flags on it: locked (no sign-in, no
+ * tokens), sign-in disabled (a service account, which works through its tokens), or neither.
+ */
+const access = (m: MemberDto): { tone: StatusTone; words: string } =>
+  m.user.isLocked
+    ? { tone: 'red', words: 'Locked' }
+    : m.user.loginDisabled
+      ? { tone: 'amber', words: 'Tokens only' }
+      : { tone: 'green', words: 'Can sign in' };
+
+/**
+ * The members of an organization or a ledger: a table of who they are, their role and whether
+ * their account can sign in, with each row's changes (admin, lock, sign-in, remove) in its
+ * menu, each behind a confirmation where it takes something away. Under it, for someone who
+ * may add people: the page's own picker (`addControl`) and, when `onAddMember` is given, a
+ * form that adds an existing user by email.
+ */
 const MembershipManager: React.FC<MembershipManagerProps> = ({
   members,
   loading,
@@ -53,18 +82,17 @@ const MembershipManager: React.FC<MembershipManagerProps> = ({
   addControl,
   onToggleAdmin,
   onRemoveMember,
+  removalDetails,
   canManageUserFlags = false,
   onToggleLocked,
   onToggleLoginDisabled,
 }) => {
   const fieldId = useId();
+  const formId = `${fieldId}-form`;
   const [email, setEmail] = useState('');
   const [makeAdmin, setMakeAdmin] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const { confirmAsync, dialogProps } = useConfirmation();
-
-  const fullName = (m: MemberDto) =>
-    [m.user.firstName, m.user.lastName].filter(Boolean).join(' ') || m.user.email;
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -96,9 +124,13 @@ const MembershipManager: React.FC<MembershipManagerProps> = ({
   };
 
   const handleRemove = async (member: MemberDto) => {
+    const isSelf = member.user.uuid === currentUserUuid;
     const confirmed = await confirmAsync({
-      title: 'Remove member',
-      message: `Remove ${fullName(member)} from this ${entityLabel}?`,
+      title: isSelf ? `Leave this ${entityLabel}?` : 'Remove member',
+      message: isSelf
+        ? `You are removing yourself from this ${entityLabel}. You lose your access to it as soon as you confirm, and only one of its admins can add you back.`
+        : `Remove ${fullName(member)} from this ${entityLabel}?`,
+      details: removalDetails,
       variant: 'danger',
       confirmText: 'Remove',
       cancelText: 'Cancel',
@@ -112,12 +144,6 @@ const MembershipManager: React.FC<MembershipManagerProps> = ({
       toast.error(errorMessage(err));
     }
   };
-
-  const roleBadge = (m: MemberDto) => (
-    <Badge color={m.isAdmin ? 'iris' : 'gray'} variant="soft" radius="full">
-      {m.isAdmin ? 'Admin' : 'Member'}
-    </Badge>
-  );
 
   // These flags live on the global users row, so the change reaches the person
   // everywhere — the confirmation makes that explicit.
@@ -165,46 +191,126 @@ const MembershipManager: React.FC<MembershipManagerProps> = ({
     }
   };
 
-  const restrictionBadges = (m: MemberDto) =>
-    m.user.isLocked || m.user.loginDisabled ? (
-      <Flex align="center" gap="1" wrap="wrap" justify="end">
-        {m.user.isLocked && <Badge color="red" variant="soft" radius="full">Locked</Badge>}
-        {m.user.loginDisabled && <Badge highContrast color="amber" variant="soft" radius="full">No sign-in</Badge>}
-      </Flex>
-    ) : null;
+  const hasActions = canManage || canManageUserFlags;
 
-  const flagToggles = (m: MemberDto) => {
+  const rowMenu = (m: MemberDto) => {
     const isSelf = m.user.uuid === currentUserUuid;
     return (
-      <Flex direction="column" gap="2">
-        <Flex align="center" gap="2" width="fit-content" asChild>
-          <label>
-            <Switch size="1" color="red" checked={m.user.isLocked} disabled={isSelf} onCheckedChange={(c) => handleToggleLocked(m, c)} />
-            <Text size="1" color="gray">Locked</Text>
-          </label>
-        </Flex>
-        <Flex align="center" gap="2" width="fit-content" asChild>
-          <label>
-            <Switch size="1" color="amber" checked={m.user.loginDisabled} disabled={isSelf} onCheckedChange={(c) => handleToggleLoginDisabled(m, c)} />
-            <Text size="1" color="gray">No sign-in</Text>
-          </label>
-        </Flex>
-      </Flex>
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger>
+          <IconButton variant="ghost" color="gray" aria-label={`Actions for ${fullName(m)}`}>
+            <MoreHorizontal size={16} />
+          </IconButton>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="end">
+          {canManage && (
+            <DropdownMenu.Item onSelect={() => void handleToggle(m, !m.isAdmin)}>
+              {m.isAdmin ? 'Make a member' : 'Make an admin'}
+            </DropdownMenu.Item>
+          )}
+          {canManageUserFlags && (
+            <>
+              {canManage && <DropdownMenu.Separator />}
+              {/* Nobody locks themselves out from here. */}
+              <DropdownMenu.Item disabled={isSelf} onSelect={() => void handleToggleLocked(m, !m.user.isLocked)}>
+                {m.user.isLocked ? 'Unlock account' : 'Lock account'}
+              </DropdownMenu.Item>
+              <DropdownMenu.Item disabled={isSelf} onSelect={() => void handleToggleLoginDisabled(m, !m.user.loginDisabled)}>
+                {m.user.loginDisabled ? 'Enable sign-in' : 'Disable sign-in'}
+              </DropdownMenu.Item>
+            </>
+          )}
+          {canManage && (
+            <>
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item color="red" onSelect={() => void handleRemove(m)}>
+                {m.user.uuid === currentUserUuid ? `Leave this ${entityLabel}` : `Remove from this ${entityLabel}`}
+              </DropdownMenu.Item>
+            </>
+          )}
+        </DropdownMenu.Content>
+      </DropdownMenu.Root>
     );
   };
 
+  const empty = loading ? (
+    <PageLoader label="Loading members…" minHeight="8rem" />
+  ) : members.length === 0 ? (
+    <EmptyState bare compact title="No members yet" />
+  ) : undefined;
+
   return (
-    <Box>
+    <>
+      <TableCard
+        title="Members"
+        note={loading ? undefined : `${members.length} ${members.length === 1 ? 'member' : 'members'}`}
+        minWidth="0"
+        empty={empty}
+      >
+        <Table.Header>
+          <Table.Row>
+            <Table.ColumnHeaderCell className="sm:w-1/2">Member</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell>Role</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell className="max-sm:hidden">Access</Table.ColumnHeaderCell>
+            {hasActions && <ActionsHeaderCell />}
+          </Table.Row>
+        </Table.Header>
+        <Table.Body>
+          {members.map((m) => {
+            const name = fullName(m);
+            const state = access(m);
+            return (
+              <TableRow key={m.uuid} align="center">
+                <Table.RowHeaderCell>
+                  <Flex direction="column" minWidth="0">
+                    <Text size="2" weight="medium" className="break-words">
+                      {name}
+                      {m.user.uuid === currentUserUuid && (
+                        <Text weight="regular" color="gray">
+                          {' '}
+                          (You)
+                        </Text>
+                      )}
+                    </Text>
+                    {name !== m.user.email && (
+                      <Text color="gray" weight="regular" className={cx(SMALL_TEXT, '[overflow-wrap:anywhere]')}>
+                        {m.user.email}
+                      </Text>
+                    )}
+                    {/* On a phone the Access column is folded in here. */}
+                    <StatusDot tone={state.tone} className="sm:hidden">
+                      {state.words}
+                    </StatusDot>
+                  </Flex>
+                </Table.RowHeaderCell>
+                <Table.Cell>
+                  <Badge color="gray">{m.isAdmin ? 'Admin' : 'Member'}</Badge>
+                </Table.Cell>
+                <Table.Cell className="max-sm:hidden whitespace-nowrap">
+                  <StatusDot tone={state.tone}>{state.words}</StatusDot>
+                </Table.Cell>
+                {hasActions && <ActionsCell>{rowMenu(m)}</ActionsCell>}
+              </TableRow>
+            );
+          })}
+        </Table.Body>
+      </TableCard>
+
       {canManage && addControl}
 
       {canManage && onAddMember && (
-        <Card mb="4">
-          <form onSubmit={handleAdd}>
-            <Flex direction={{ initial: 'column', sm: 'row' }} align={{ sm: 'end' }} gap="3">
-              <Box flexGrow="1">
-                <Text as="label" htmlFor={`${fieldId}-email`} size="2" weight="medium" mb="1" className="text-[var(--gray-12)]" style={{ display: 'block' }}>
-                  Add a member by email
-                </Text>
+        <SettingsSection
+          title="Add an existing user"
+          description={addMemberHint}
+          actions={
+            <Button type="submit" form={formId} size="3" loading={submitting}>
+              Add
+            </Button>
+          }
+        >
+          <form id={formId} onSubmit={handleAdd} noValidate>
+            <FormSection columns={1}>
+              <FormField label="Email" htmlFor={`${fieldId}-email`}>
                 <TextField.Root
                   id={`${fieldId}-email`}
                   type="email"
@@ -212,166 +318,21 @@ const MembershipManager: React.FC<MembershipManagerProps> = ({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   size="3"
-                >
-                  <TextField.Slot>
-                    <Mail size={16} />
-                  </TextField.Slot>
-                </TextField.Root>
-              </Box>
-              <Flex align="center" gap="2" pb={{ sm: '2' }} width="fit-content" asChild>
-                <label>
-                  <Switch checked={makeAdmin} onCheckedChange={setMakeAdmin} />
-                  <Text size="2" className="text-[var(--gray-11)]">Admin</Text>
-                </label>
-              </Flex>
-              <Button type="submit" size="3" disabled={submitting}>
-                <UserPlus size={16} />
-                Add
-              </Button>
-            </Flex>
-            <Text as="div" size="1" color="gray" mt="2">
-              {addMemberHint}
-            </Text>
+                />
+              </FormField>
+              <ToggleField
+                label="Admin"
+                hint={`Admins manage this ${entityLabel} and its members.`}
+                checked={makeAdmin}
+                onCheckedChange={setMakeAdmin}
+              />
+            </FormSection>
           </form>
-        </Card>
-      )}
-
-      {loading ? (
-        <Card>
-          <Flex justify="center" py="6">
-            <Text size="2" color="gray">Loading members…</Text>
-          </Flex>
-        </Card>
-      ) : members.length === 0 ? (
-        <Card>
-          <Flex direction="column" align="center" gap="2" py="8">
-            <Text size="3" weight="bold" className="text-[var(--gray-12)]">No members yet</Text>
-          </Flex>
-        </Card>
-      ) : (
-        <>
-          {/* Mobile cards */}
-          <Card className="block md:hidden">
-            <Flex direction="column" gap="3">
-              {members.map((m) => (
-                <Card key={m.uuid} variant="surface">
-                  <Flex align="start" justify="between" gap="3">
-                    <Box minWidth="0">
-                      <Text as="div" weight="bold" truncate className="text-[var(--gray-12)]">
-                        {fullName(m)}
-                        {m.user.uuid === currentUserUuid && (
-                          <Text size="1" className="text-[var(--accent-11)]"> (You)</Text>
-                        )}
-                      </Text>
-                      <Text as="div" size="2" color="gray" truncate>{m.user.email}</Text>
-                    </Box>
-                    <Flex direction="column" align="end" gap="1">
-                      {!canManage && roleBadge(m)}
-                      {restrictionBadges(m)}
-                    </Flex>
-                  </Flex>
-                  {canManage && (
-                    <Flex align="center" justify="between" mt="3" pt="3" className="border-t border-[var(--gray-6)]">
-                      <Flex align="center" gap="2" width="fit-content" asChild>
-                        <label>
-                          <Switch checked={m.isAdmin} onCheckedChange={(checked) => handleToggle(m, checked)} />
-                          <Text size="2" className="text-[var(--gray-11)]">Admin</Text>
-                        </label>
-                      </Flex>
-                      <IconButton
-                        color="red"
-                        variant="soft"
-                        onClick={() => handleRemove(m)}
-                        aria-label={`Remove ${fullName(m)}`}
-                      >
-                        <Trash2 size={16} />
-                      </IconButton>
-                    </Flex>
-                  )}
-                  {canManageUserFlags && (
-                    <Box mt="3" pt="3" className="border-t border-[var(--gray-6)]">
-                      <Text as="div" size="1" color="gray" mb="2">
-                        Account access (applies everywhere)
-                      </Text>
-                      {flagToggles(m)}
-                    </Box>
-                  )}
-                </Card>
-              ))}
-            </Flex>
-          </Card>
-
-          {/* Desktop table */}
-          <Card className="hidden md:block">
-            <Table.Root size="2">
-              <Table.Header>
-                <Table.Row>
-                  <Table.ColumnHeaderCell>Member</Table.ColumnHeaderCell>
-                  <Table.ColumnHeaderCell>Email</Table.ColumnHeaderCell>
-                  <Table.ColumnHeaderCell>Role</Table.ColumnHeaderCell>
-                  <Table.ColumnHeaderCell>Access</Table.ColumnHeaderCell>
-                  {canManage && <Table.ColumnHeaderCell justify="end">Actions</Table.ColumnHeaderCell>}
-                </Table.Row>
-              </Table.Header>
-              <Table.Body>
-                {members.map((m) => (
-                  <Table.Row key={m.uuid}>
-                    <Table.Cell>
-                      <Flex align="center" gap="2">
-                        {m.isAdmin && <ShieldCheck size={16} className="text-[var(--iris-11)]" aria-hidden="true" />}
-                        <Text size="2" weight="medium">
-                          {fullName(m)}
-                          {m.user.uuid === currentUserUuid && (
-                            <Text size="1" className="text-[var(--accent-11)]"> (You)</Text>
-                          )}
-                        </Text>
-                      </Flex>
-                    </Table.Cell>
-                    <Table.Cell>
-                      <Flex align="center" gap="2">
-                        <Mail size={16} className="text-[var(--gray-11)]" />
-                        <Text size="2">{m.user.email}</Text>
-                      </Flex>
-                    </Table.Cell>
-                    <Table.Cell>
-                      {canManage ? (
-                        <Flex align="center" gap="2" width="fit-content" asChild>
-                          <label>
-                            <Switch checked={m.isAdmin} onCheckedChange={(checked) => handleToggle(m, checked)} />
-                            <Text size="1" color="gray">Admin</Text>
-                          </label>
-                        </Flex>
-                      ) : (
-                        roleBadge(m)
-                      )}
-                    </Table.Cell>
-                    <Table.Cell>
-                      {canManageUserFlags ? flagToggles(m) : (restrictionBadges(m) ?? <Text size="1" color="gray">—</Text>)}
-                    </Table.Cell>
-                    {canManage && (
-                      <Table.Cell justify="end">
-                        <Flex justify="end">
-                          <IconButton
-                            color="red"
-                            variant="ghost"
-                            onClick={() => handleRemove(m)}
-                            aria-label={`Remove ${fullName(m)}`}
-                          >
-                            <Trash2 size={16} />
-                          </IconButton>
-                        </Flex>
-                      </Table.Cell>
-                    )}
-                  </Table.Row>
-                ))}
-              </Table.Body>
-            </Table.Root>
-          </Card>
-        </>
+        </SettingsSection>
       )}
 
       <ConfirmationDialog {...dialogProps} />
-    </Box>
+    </>
   );
 };
 

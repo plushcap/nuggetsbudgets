@@ -1,174 +1,117 @@
 import React from 'react';
-import { Badge, Box, Button, Card, Flex, Heading, Text } from '@radix-ui/themes';
-import { Edit3, Plus, Split, X } from 'lucide-react';
-import { formatMoney, type TransactionSplitChild, type TransactionWithSplits } from '@nuggets/shared';
-import type { BudgetItem } from '../../services/api';
-import { chosenColourProps, textColorProps } from '../../utils/textColor';
-import type { Tag } from '../TagSelector';
-import { SplitEditor } from './SplitEditor';
-import type { UseConfirmationReturn } from '../../hooks/useConfirmation';
-import { useSplitEditor } from './useSplitEditor';
+import { Badge, Button, Flex, Text } from '@radix-ui/themes';
+import type { TransactionSplitChild, TransactionWithSplits } from '@nuggets/shared';
+import { chosenColourProps } from '../../utils/textColor';
+import LinkCard from '../LinkCard';
+import { Money } from '../LedgerMoneyFormat';
+import type { SplitEditor as SplitEditorState } from './useSplitEditor';
+
+/** Whether a transaction is one side of a transfer, which isn't split (the server refuses it, 409). */
+export const isTransferSide = (transaction: TransactionWithSplits): boolean => (transaction.transfer_transaction_id ?? null) !== null;
 
 /**
  * A split as the transaction lists it: its budget item, tags, note and share. Typed as the
  * split answer has it: a production build keeps an answer that didn't match its schema.
  */
-const SplitChildRow: React.FC<{ index: number; child: TransactionSplitChild; parent: TransactionWithSplits }> = ({
-  index,
-  child,
-  parent,
-}) => (
-  <Flex
-    direction={{ initial: 'column', sm: 'row' }}
-    align={{ sm: 'center' }}
-    justify={{ sm: 'between' }}
-    gap="3"
-    p="4"
-    className="rounded-[var(--radius-3)] bg-[var(--gray-2)] border border-[var(--gray-6)]"
-  >
-    <Box flexGrow="1">
-      <Flex align="center" gap="2" mb="1" wrap="wrap">
-        <Text size="2" weight="medium" color="gray" highContrast>
-          Split {index + 1}
+const SplitChildRow: React.FC<{ child: TransactionSplitChild; parent: TransactionWithSplits }> = ({ child, parent }) => (
+  <Flex asChild align="start" justify="between" gap="3" py="10px" className="border-b border-[var(--hairline-soft)]">
+    <li>
+      <Flex direction="column" gap="1" minWidth="0">
+        <Text size="2" weight="medium" {...(child.budget_item_name ? {} : { color: 'gray' as const })}>
+          {child.budget_item_name ?? 'No budget item'}
         </Text>
-        {child.budget_item_name && (
-          <Badge color="blue" size="1">
-            {child.budget_item_name}
-          </Badge>
+        {child.tags && child.tags.length > 0 && (
+          <Flex align="center" gap="1" wrap="wrap">
+            {child.tags.map((tag) => (
+              <Badge key={tag.id} size="1" {...chosenColourProps(tag.color)}>
+                {tag.name}
+              </Badge>
+            ))}
+          </Flex>
+        )}
+        {child.description && child.description !== parent.description && (
+          <Text as="p" color="gray" className="note-text">
+            {child.description}
+          </Text>
         )}
       </Flex>
-      {child.tags && child.tags.length > 0 && (
-        <Flex align="center" gap="1" wrap="wrap" mt="2">
-          {child.tags.map((tag) => (
-            <Badge key={tag.id} size="1" {...chosenColourProps(tag.color)}>
-              {tag.name}
-            </Badge>
-          ))}
-        </Flex>
-      )}
-      {child.description && child.description !== parent.description && (
-        <Text as="p" size="2" color="gray" mt="1">
-          {child.description}
+      <Flex direction="column" align="end" flexShrink="0">
+        <Text size="2" weight="medium">
+          <Money amount={child.amount} tone="negative" />
         </Text>
-      )}
-    </Box>
-    <Box className="text-right sm:text-left">
-      <Text as="div" size="4" weight="bold" {...textColorProps(child.amount < 0 ? 'red' : 'green')}>
-        {formatMoney(child.amount)}
-      </Text>
-      <Text as="div" size="1" color="gray">
-        {((Math.abs(child.amount) / Math.abs(parent.amount)) * 100).toFixed(1)}%
-      </Text>
-    </Box>
+        <Text color="gray" className="note-text">
+          {((Math.abs(child.amount) / Math.abs(parent.amount)) * 100).toFixed(1)}%
+        </Text>
+      </Flex>
+    </li>
   </Flex>
-);
-
-/** The card's title, with its icon. */
-const SplitHeading: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <Heading as="h2" size="4">
-    <Flex align="center" gap="2">
-      <Split size={20} className="text-[var(--gray-11)]" />
-      {children}
-    </Flex>
-  </Heading>
 );
 
 interface SplitAllocationsCardProps {
   transaction: TransactionWithSplits;
-  budgetItems: BudgetItem[];
-  tags: Tag[];
+  /** The page's split editor (useSplitEditor): Edit splits and Unsplit are its. */
+  editor: SplitEditorState;
   /** One of the page's writes is running. */
   saving: boolean;
-  /** Runs a write with the page's buttons waiting (useTransactionEditor). */
-  whileSaving: (write: () => Promise<void>) => Promise<void>;
-  confirmAsync: UseConfirmationReturn['confirmAsync'];
 }
 
 /**
- * A transaction's splits: Start Split for one that isn't split, its splits with Edit Splits
- * and Unsplit for one that is, and the inline editor while they're edited.
+ * The side card for a transaction's splits: "Not split" (the header's Split starts one), or
+ * its parts with Edit splits and Unsplit. The editor itself opens in a dialog (SplitEditorDialog).
  */
-export const SplitAllocationsCard: React.FC<SplitAllocationsCardProps> = ({
-  transaction,
-  budgetItems,
-  tags,
-  saving,
-  whileSaving,
-  confirmAsync,
-}) => {
-  const editor = useSplitEditor({ transaction, confirmAsync, whileSaving });
+export const SplitAllocationsCard: React.FC<SplitAllocationsCardProps> = ({ transaction, editor, saving }) => {
   // As the split answer types them (a production build keeps an answer that didn't match).
   const children: TransactionSplitChild[] = transaction.split_children ?? [];
+  // One split before the transfer rule keeps its splits, and can be unsplit.
+  const transferSide = isTransferSide(transaction);
 
-  // A side of a transfer isn't split: the server refuses it (409
-  // TRANSFER_SPLIT_REFUSED). One split before the rule keeps its splits, and can be unsplit.
-  const transferSide = (transaction.transfer_transaction_id ?? null) !== null;
-
-  if (!transaction.is_split_parent && !editor.isEditing) {
+  if (!transaction.is_split_parent || children.length === 0) {
     return (
-      <Card>
-        <Flex justify="between" align="center" gap="3" wrap="wrap">
-          <SplitHeading>Split Transaction</SplitHeading>
-          {!transferSide && (
-            <Button variant="soft" color="gray" onClick={editor.start} disabled={saving}>
-              <Plus size={16} />
-              Start Split
-            </Button>
-          )}
-        </Flex>
-        <Text as="p" size="2" color="gray" mt="3">
-          {transferSide
+      <LinkCard
+        title="Splits"
+        description={
+          transferSide
             ? "This is one side of a transfer, which moves money between two accounts and isn't split across budget items."
-            : 'Split this transaction into multiple budget allocations. Add splits one at a time until they equal the transaction amount.'}
-        </Text>
-      </Card>
+            : 'Split across budget items when one charge covers several things.'
+        }
+        metric="Not split"
+      />
     );
   }
 
-  if (!editor.isEditing && children.length === 0) return null;
-
   return (
-    <Card>
-      {/* On a phone the buttons go under the title rather than past the card's edge. */}
-      <Flex justify="between" align="center" gap="3" wrap="wrap" mb="4">
-        <SplitHeading>Split Allocations ({editor.isEditing ? editor.pendingSplits.length : children.length})</SplitHeading>
-        {!editor.isEditing && (
-          <Flex gap="2">
-            {!transferSide && (
-              <Button variant="soft" color="gray" size="2" onClick={editor.start} disabled={saving}>
-                <Edit3 size={16} />
-                Edit Splits
-              </Button>
-            )}
-            <Button variant="soft" color="orange" size="2" onClick={() => void editor.unsplit()} disabled={saving}>
-              <X size={16} />
-              Unsplit
-            </Button>
-          </Flex>
-        )}
-      </Flex>
-
-      {editor.isEditing ? (
-        <SplitEditor editor={editor} amount={transaction.amount} budgetItems={budgetItems} tags={tags} saving={saving} />
-      ) : (
+    <LinkCard
+      title="Splits"
+      description="Each part has its own budget item and tags."
+      metric={`${children.length} parts`}
+      actions={
         <>
-          <Flex direction="column" gap="3">
-            {children.map((child, index) => (
-              <SplitChildRow key={child.id} index={index} child={child} parent={transaction} />
-            ))}
-          </Flex>
-          <Box mt="4" pt="4" className="border-t border-[var(--gray-6)]">
-            <Flex justify="between" align="center">
-              <Text size="2" weight="medium" color="gray">
-                Total
-              </Text>
-              <Text size="4" weight="bold" color="gray" highContrast>
-                {formatMoney(transaction.amount)}
-              </Text>
-            </Flex>
-          </Box>
+          {!transferSide && (
+            <Button variant="soft" color="gray" size="2" onClick={editor.start} disabled={saving}>
+              Edit splits
+            </Button>
+          )}
+          <Button variant="soft" color="gray" size="2" onClick={() => void editor.unsplit()} disabled={saving}>
+            Unsplit
+          </Button>
         </>
-      )}
-    </Card>
+      }
+    >
+      <Flex asChild direction="column">
+        <ol aria-label="Splits">
+          {children.map((child) => (
+            <SplitChildRow key={child.id} child={child} parent={transaction} />
+          ))}
+        </ol>
+      </Flex>
+      <Flex justify="between" align="baseline" gap="3" pb="2">
+        <Text size="2" weight="bold">
+          Total
+        </Text>
+        <Text size="2" weight="bold">
+          <Money amount={transaction.amount} tone="negative" />
+        </Text>
+      </Flex>
+    </LinkCard>
   );
 };

@@ -54,6 +54,20 @@ describe('Investments API', () => {
     expect(res.body.pagination.total).toBeGreaterThanOrEqual(1); // 'Test Co' created above
   });
 
+  it('pages one type of security when asked, and refuses a type there is none of', async () => {
+    const stamp = Date.now() % 100000;
+    await request(app).post('/api/investments/securities').send({ ticker: `TYB${stamp}`, name: 'Typed Bond', security_type: 'bond' }).expect(201);
+    const page = (query: string) => request(app).get(`/api/investments/securities/paginated?limit=500&${query}`);
+    const bonds = (await page('type=bond').expect(200)).body;
+    expect(bonds.data.map((s: { security_type: string }) => s.security_type)).toEqual(bonds.data.map(() => 'bond'));
+    expect(bonds.data.map((s: { ticker: string }) => s.ticker)).toContain(`TYB${stamp}`);
+    expect(bonds.pagination.total).toBe(bonds.data.length);
+    // With the search, and no type as every type.
+    expect((await page(`type=stock&search=TYB${stamp}`).expect(200)).body.pagination.total).toBe(0);
+    expect((await page(`type=&search=TYB${stamp}`).expect(200)).body.pagination.total).toBe(1);
+    expect((await page('type=shares')).status).toBe(400);
+  });
+
   it('previews the unused pass-through cleanup set (shape only; tenant-wide DELETE not run here)', async () => {
     const res = await request(app)
       .get('/api/investments/securities/cleanup/pass-through-unused')

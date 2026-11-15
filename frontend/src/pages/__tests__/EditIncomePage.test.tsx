@@ -31,6 +31,9 @@ let tagsData: never[] | undefined = emptyArr;
 let itemTagsData: never[] | undefined = emptyArr;
 const resetLoading = () => { tagsData = emptyArr; itemTagsData = emptyArr; };
 
+// The current period's figures (GET /budget-items/:uuid/history), none unless a test sets them.
+let historyData: unknown;
+
 vi.mock('../../hooks/queries', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../hooks/queries')>();
   const noop = () => ({ mutateAsync: vi.fn().mockResolvedValue({}), isPending: false });
@@ -41,6 +44,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useBudgetItemTagsQuery: () => ({ data: itemTagsData }),
     // isLoading keeps the history sidebar on its spinner branch, avoiding the
     // Radix ScrollArea jsdom render loop. The form under test is unaffected.
+    useBudgetItemHistoryQuery: () => ({ data: historyData, isLoading: false, isError: false }),
     useBudgetItemTransactionsPage: () => ({ page: 1, setPage: vi.fn(), transactions: emptyArr, total: 0, loading: true, error: null }),
     useUpdateBudgetItemMutation: () => ({ mutateAsync: updateBudgetItem, isPending: false }),
     useDeleteBudgetItemMutation: noop,
@@ -66,7 +70,7 @@ describe('EditIncomePage (react-hook-form)', () => {
     const nameInput = await screen.findByDisplayValue('Salary');
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, 'New Salary');
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() => expect(updateBudgetItem).toHaveBeenCalledTimes(1));
     const arg = updateBudgetItem.mock.calls[0][0];
     expect(arg.uuid).toBe('income-1');
@@ -80,7 +84,7 @@ describe('EditIncomePage (react-hook-form)', () => {
     renderPage();
     const nameInput = await screen.findByDisplayValue('Salary');
     await userEvent.clear(nameInput);
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
     expect(await screen.findByText(/budget item name is required/i)).toBeInTheDocument();
     expect(updateBudgetItem).not.toHaveBeenCalled();
   });
@@ -88,10 +92,10 @@ describe('EditIncomePage (react-hook-form)', () => {
   it('refuses an income amount it can\'t read, beside the field, and sends nothing', async () => {
     renderPage();
     await screen.findByDisplayValue('Salary');
-    const box = screen.getByLabelText(/monthly income amount/i);
+    const box = screen.getByLabelText(/^monthly amount/i);
     await userEvent.clear(box);
     await userEvent.type(box, '42oo');
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
     expect(await screen.findByText(UNREADABLE_AMOUNT_MESSAGE)).toBeInTheDocument();
     await waitFor(() => expect(box).toHaveFocus());
     expect(updateBudgetItem).not.toHaveBeenCalled();
@@ -100,7 +104,7 @@ describe('EditIncomePage (react-hook-form)', () => {
   // loading; an effect that depends on it and sets state looped (React error #185).
   it.each([
     ['the item\'s tags', () => { itemTagsData = undefined; }, () => screen.findByDisplayValue('Salary')],
-    ['the tag list', () => { tagsData = undefined; }, () => screen.findByText('Loading income...')],
+    ['the tag list', () => { tagsData = undefined; }, () => screen.findByText('Loading income…')],
   ])('renders without an update loop while %s are loading', async (_what, setLoading, find) => {
     setLoading();
     try {
@@ -112,6 +116,33 @@ describe('EditIncomePage (react-hook-form)', () => {
     } finally {
       resetLoading();
     }
+  });
+});
+
+// The side card: what the source was expected to bring in this month, what came in, and
+// the Budget page's word for where that stands.
+describe('EditIncomePage this month', () => {
+  it('shows expected against received, with the status in words', async () => {
+    historyData = {
+      budget_item_uuid: 'income-1',
+      periods: [],
+      current: { period_uuid: 'p-1', budget: '5200.00', actual: '2600.00', transfers: '0.00', remaining: '2600.00' },
+    };
+    try {
+      renderPage();
+      expect(await screen.findByText('This month')).toBeInTheDocument();
+      expect(screen.getByText('Expected').closest('.kv-row')).toHaveTextContent('Expected$5,200.00');
+      expect(screen.getByText('Received').closest('.kv-row')).toHaveTextContent('Received$2,600.00');
+      expect(screen.getByText('Status').closest('.kv-row')).toHaveTextContent('Partly received');
+    } finally {
+      historyData = undefined;
+    }
+  });
+
+  it('shows no card for an item with no budget in the current period', async () => {
+    renderPage();
+    await screen.findByDisplayValue('Salary');
+    expect(screen.queryByText('This month')).not.toBeInTheDocument();
   });
 });
 
@@ -130,5 +161,33 @@ describe('EditIncomePage returnTo', () => {
     renderWithProviders(<Theme><EditIncomePage /></Theme>, { route: `/?returnTo=${encodeURIComponent(returnTo)}` });
     await screen.findByDisplayValue('Salary');
     expect(screen.getByRole('link', { name: /cancel/i })).toHaveAttribute('href', expected);
+  });
+});
+
+// "More" (icon, colour, tags, notes) is folded on this editor, as the design has it, unless
+// someone wrote notes there; folded fields stay in the form, and one click shows them.
+describe('EditIncomePage More', () => {
+  it('starts open for an item with notes', async () => {
+    renderPage();
+    await screen.findByDisplayValue('Salary');
+    expect(screen.getByRole('button', { name: 'More' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('Notes')).toBeVisible();
+  });
+
+  it('starts folded for an item without notes, and opens when asked', async () => {
+    const notes = incomeItem.notes;
+    incomeItem.notes = '';
+    try {
+      renderPage();
+      await screen.findByDisplayValue('Salary');
+      const more = screen.getByRole('button', { name: 'More' });
+      expect(more).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.getByLabelText('Notes')).not.toBeVisible();
+      await userEvent.click(more);
+      expect(more).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByLabelText('Notes')).toBeVisible();
+    } finally {
+      incomeItem.notes = notes;
+    }
   });
 });

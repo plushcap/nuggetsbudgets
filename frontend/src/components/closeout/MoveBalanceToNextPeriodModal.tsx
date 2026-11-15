@@ -3,12 +3,15 @@ import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useQueryClient } from '@tanstack/react-query';
-import { Dialog, Flex, Text, Button, Callout } from '@radix-ui/themes';
-import { ArrowRight, AlertTriangle } from 'lucide-react';
+import { Dialog, Flex, Text, Button } from '@radix-ui/themes';
+import { ArrowRight } from 'lucide-react';
 import toast from 'react-hot-toast';
 import CurrencyInput from '../CurrencyInput';
 import { nullableAmountInput, refuseAmountPastColumn } from '../forms/optionalAmount';
-import FieldError, { fieldErrorProps } from '../forms/FieldError';
+import { fieldErrorProps } from '../forms/FieldError';
+import { FormField, fieldHintId } from '../FormSection';
+import FormActions from '../FormActions';
+import Notice from '../Notice';
 import { moveBalanceToNextPeriod } from '../../services/api/closeout';
 import { logger } from '../../utils/logger';
 import { invalidateTransactionData } from '../../hooks/queries/invalidation';
@@ -101,63 +104,59 @@ const MoveBalanceToNextPeriodModal: React.FC<MoveBalanceToNextPeriodModalProps> 
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Content maxWidth="460px">
         <Dialog.Title>Move balance to next period</Dialog.Title>
-        <Dialog.Description size="2" mb="4" className="text-[var(--gray-11)]">
+        <Dialog.Description size="2" mb="4" color="gray">
           Move <strong>{accountName}</strong>'s balance forward to the next period. This adds a
           matching pair of transfer entries on this account — one out of {sourcePeriodName} and one
           into the next period — so both months reconcile.
         </Dialog.Description>
 
-        {!nextPeriodName ? (
-          <Callout.Root highContrast color="amber">
-            <Callout.Icon><AlertTriangle size={16} /></Callout.Icon>
-            <Callout.Text>
-              The next budget period doesn't exist yet. Create it first, then move the balance.
-            </Callout.Text>
-          </Callout.Root>
-        ) : (
-          <Flex direction="column" gap="3">
-            <Flex align="center" gap="2" wrap="wrap">
-              <Text size="2" weight="medium">{sourcePeriodName}</Text>
-              <ArrowRight size={16} className="text-[var(--gray-11)]" />
-              <Text size="2" weight="medium">{nextPeriodName}</Text>
-            </Flex>
+        <Flex direction="column" gap="4">
+          {!nextPeriodName ? (
+            <Notice tone="warn">The next budget period doesn't exist yet. Create it first, then move the balance.</Notice>
+          ) : (
+            <>
+              <Flex align="center" gap="2" wrap="wrap">
+                <Text size="2" weight="medium">{sourcePeriodName}</Text>
+                <ArrowRight size={16} className="text-[var(--gray-11)]" aria-hidden="true" />
+                <Text size="2" weight="medium">{nextPeriodName}</Text>
+              </Flex>
 
-            <Flex direction="column" gap="1">
-              <Text as="label" htmlFor={FIELD_ID} size="2" weight="medium" className="block">Amount to move</Text>
-              <Controller
-                control={control}
-                name="amount"
-                render={({ field }) => (
-                  <CurrencyInput
-                    id={FIELD_ID}
-                    {...nullableAmountInput(field.value, field.onChange)}
-                    onBlur={field.onBlur}
-                    allowNegative
-                    {...fieldErrorProps(FIELD_ID, errors.amount, `${FIELD_ID}-hint`)}
-                  />
-                )}
-              />
-              <FieldError fieldId={FIELD_ID} message={errors.amount?.message} />
-            </Flex>
+              <FormField
+                label="Amount to move"
+                htmlFor={FIELD_ID}
+                error={errors.amount?.message}
+                hint={`Defaulted to this account's ${sourcePeriodName} balance. Adjust it if you only want to move part of it.`}
+              >
+                <Controller
+                  control={control}
+                  name="amount"
+                  render={({ field }) => (
+                    <CurrencyInput
+                      id={FIELD_ID}
+                      {...nullableAmountInput(field.value, field.onChange)}
+                      onBlur={field.onBlur}
+                      allowNegative
+                      {...fieldErrorProps(FIELD_ID, errors.amount, fieldHintId(FIELD_ID))}
+                    />
+                  )}
+                />
+              </FormField>
+            </>
+          )}
 
-            <Text as="p" id={`${FIELD_ID}-hint`} size="1" className="text-[var(--gray-11)]">
-              Defaulted to this account's {sourcePeriodName} balance. Adjust it if you only want to
-              move part of it.
-            </Text>
-          </Flex>
-        )}
-
-        <Flex gap="3" mt="4" justify="end">
-          <Button variant="soft" color="gray" onClick={onClose} disabled={submitting}>
-            Cancel
-          </Button>
-          <Button
-            onClick={handleSubmit(onConfirm, () => document.getElementById(FIELD_ID)?.focus())}
-            disabled={!nextPeriodName || submitting}
-            loading={submitting}
-          >
-            Move balance
-          </Button>
+          <FormActions>
+            <Button size="3" variant="soft" color="gray" onClick={onClose} disabled={submitting}>
+              Cancel
+            </Button>
+            <Button
+              size="3"
+              onClick={handleSubmit(onConfirm, () => document.getElementById(FIELD_ID)?.focus())}
+              disabled={!nextPeriodName || submitting}
+              loading={submitting}
+            >
+              Move balance
+            </Button>
+          </FormActions>
         </Flex>
       </Dialog.Content>
     </Dialog.Root>

@@ -1,110 +1,205 @@
 import React from 'react';
-import { Flex, Grid, Card, Heading, Text, Table, Badge, Button } from '@radix-ui/themes';
-import { RefreshCw, Copy } from 'lucide-react';
-import toast from 'react-hot-toast';
+import { Link } from 'react-router-dom';
+import { Button, Flex, Link as TextLink, Table, Text } from '@radix-ui/themes';
+import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
+import { eyebrowText } from '../components/Eyebrow';
 import PageLoader from '../components/PageLoader';
-import { textColorProps } from '../utils/textColor';
+import LoadError from '../components/LoadError';
+import EmptyState from '../components/EmptyState';
+import InvestmentsTabs from '../components/InvestmentsTabs';
+import Notice from '../components/Notice';
+import TableCard, { ActionsCell, ActionsHeaderCell, MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../components/TableCard';
+import StatusDot from '../components/StatusDot';
+import CopyableCode from '../components/CopyableCode';
+import { Money } from '../components/LedgerMoneyFormat';
+import { cx } from '../components/templateStyles';
 import { useDataFreshnessQuery } from '../hooks/queries/investments';
-import PageContainer from '../components/PageContainer';
-import { formatMoney } from '@nuggets/shared';
+import { ageInDays, refreshPrompt } from '../utils/investmentText';
 
+/** "1 security", "3 securities". */
+const counted = (count: number, one: string, many: string): string => `${count.toLocaleString()} ${count === 1 ? one : many}`;
+
+/** Stale (there is data, but it is old) or missing (there never was any), in words. */
+const Status: React.FC<{ missing: boolean }> = ({ missing }) =>
+  missing ? <StatusDot tone="red">Missing</StatusDot> : <StatusDot tone="amber">Stale</StatusDot>;
+
+/** Columns a phone's table leaves out, and the line under the ticker that stands in for them. */
+const DESKTOP_ONLY = 'max-sm:hidden';
+const PHONE_ONLY = 'sm:hidden';
+
+const editPath = (uuid: string): string => `/investments/securities/${uuid}/edit`;
 
 const DataFreshnessPage: React.FC = () => {
-  const { data, isLoading } = useDataFreshnessQuery();
+  const { data, isLoading, isError, error, refetch, isFetching } = useDataFreshnessQuery();
 
-  const buildPrompt = (): string => {
-    if (!data) return '';
-    const lines: string[] = ['Please refresh stale Nuggets investment data via the MCP tools:'];
-    if (data.stale_prices.length) lines.push(`- Prices (${data.stale_prices.length}): ${data.stale_prices.map((p) => p.ticker).join(', ')}`);
-    if (data.stale_compositions.length) lines.push(`- Fund composition (${data.stale_compositions.length}): ${data.stale_compositions.map((c) => c.ticker).join(', ')}`);
-    if (data.missing_expense_ratios.length) lines.push(`- Expense ratios (${data.missing_expense_ratios.length}): ${data.missing_expense_ratios.map((e) => e.ticker).join(', ')}`);
-    return lines.join('\n');
-  };
-
-  const copyPrompt = async () => {
-    try {
-      await navigator.clipboard.writeText(buildPrompt());
-      toast.success('Refresh prompt copied — paste it to your AI agent');
-    } catch {
-      toast.error('Could not copy to clipboard');
-    }
-  };
-
-  const totalStale = (data?.summary.stale_price_count ?? 0) + (data?.summary.stale_composition_count ?? 0) + (data?.summary.missing_expense_ratio_count ?? 0);
+  const totalStale = data ? data.summary.stale_price_count + data.summary.stale_composition_count + data.summary.missing_expense_ratio_count : 0;
 
   return (
     <PageContainer>
       <PageHeader
-        title="Data freshness"
-        subtitle="Stale or missing reference data — refresh via your AI agent (MCP)"
-        icon={<RefreshCw />}
-        backPath="/investments"
-        actions={totalStale > 0 ? <Button onClick={copyPrompt}><Copy size={16} /> Copy refresh prompt</Button> : undefined}
+        eyebrow={eyebrowText('Investments', 'Data health')}
+        title="Data health"
+        subtitle="Prices, fund holdings and expense ratios that are stale or missing."
       />
-      {isLoading ? (
-        <PageLoader label="Checking freshness…" />
-      ) : totalStale === 0 ? (
-        <Card><Flex p="6" justify="center"><Text color="green" highContrast>All reference data is up to date.</Text></Flex></Card>
-      ) : (
-        <Flex direction="column" gap="3">
-          <Grid columns={{ initial: '1', sm: '3' }} gap="3">
-            <Card><Flex direction="column" gap="1" p="2"><Text size="1" color="gray">Stale prices</Text><Heading size="6" {...textColorProps(data!.summary.stale_price_count ? 'amber' : 'gray')}>{data!.summary.stale_price_count}</Heading></Flex></Card>
-            <Card><Flex direction="column" gap="1" p="2"><Text size="1" color="gray">Stale compositions</Text><Heading size="6" {...textColorProps(data!.summary.stale_composition_count ? 'amber' : 'gray')}>{data!.summary.stale_composition_count}</Heading></Flex></Card>
-            <Card><Flex direction="column" gap="1" p="2"><Text size="1" color="gray">Missing expense ratios</Text><Heading size="6" {...textColorProps(data!.summary.missing_expense_ratio_count ? 'amber' : 'gray')}>{data!.summary.missing_expense_ratio_count}</Heading></Flex></Card>
-          </Grid>
+      <PageStack>
+        <InvestmentsTabs />
 
-          {data!.stale_prices.length > 0 && (
-            <Card>
-              <Flex direction="column" gap="2" p="2">
-                <Heading size="3">Prices needing refresh</Heading>
-                <Table.Root variant="surface">
-                  <Table.Header><Table.Row><Table.ColumnHeaderCell>Security</Table.ColumnHeaderCell><Table.ColumnHeaderCell align="right">Holding value</Table.ColumnHeaderCell><Table.ColumnHeaderCell align="right">Age (days)</Table.ColumnHeaderCell><Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell></Table.Row></Table.Header>
-                  <Table.Body>
-                    {data!.stale_prices.map((p) => (
-                      <Table.Row key={p.security_uuid}>
-                        <Table.Cell><Flex align="center" gap="2">{p.ticker}{p.is_held && <Badge color="blue" variant="soft">held</Badge>}</Flex></Table.Cell>
-                        <Table.Cell align="right">{formatMoney(p.market_value)}</Table.Cell>
-                        <Table.Cell align="right">{p.price_age_days ?? '—'}</Table.Cell>
-                        <Table.Cell>{p.never_recorded ? <Badge highContrast color="red" variant="soft">never recorded</Badge> : <Badge highContrast color="amber" variant="soft">stale</Badge>}</Table.Cell>
-                      </Table.Row>
-                    ))}
-                  </Table.Body>
-                </Table.Root>
-              </Flex>
-            </Card>
-          )}
+        {isError ? (
+          <LoadError
+            title="Data health didn't load"
+            message="The check of prices and fund data didn't load. Nothing has changed; try again."
+            error={error}
+            onRetry={() => void refetch()}
+            retrying={isFetching}
+          />
+        ) : isLoading || !data ? (
+          <PageLoader label="Checking prices and fund data…" />
+        ) : totalStale === 0 ? (
+          <EmptyState
+            title="Everything is up to date"
+            description="Every price, fund composition and expense ratio is current. When one goes stale it is listed here, with a prompt for your agent."
+          />
+        ) : (
+          <>
+            <Notice title="Fix with your agent">
+              Ask your Nuggets agent to refresh these. The prompt below lists exactly what’s stale.
+            </Notice>
 
-          {data!.stale_compositions.length > 0 && (
-            <Card>
-              <Flex direction="column" gap="2" p="2">
-                <Heading size="3">Fund composition needing refresh</Heading>
-                <Table.Root variant="surface">
-                  <Table.Header><Table.Row><Table.ColumnHeaderCell>Fund</Table.ColumnHeaderCell><Table.ColumnHeaderCell align="right">Age (days)</Table.ColumnHeaderCell><Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell></Table.Row></Table.Header>
-                  <Table.Body>
-                    {data!.stale_compositions.map((c) => (
-                      <Table.Row key={c.security_uuid}>
-                        <Table.Cell>{c.ticker}</Table.Cell>
-                        <Table.Cell align="right">{c.composition_age_days ?? '—'}</Table.Cell>
-                        <Table.Cell>{c.never_recorded ? <Badge highContrast color="red" variant="soft">never recorded</Badge> : <Badge highContrast color="amber" variant="soft">stale</Badge>}</Table.Cell>
-                      </Table.Row>
-                    ))}
-                  </Table.Body>
-                </Table.Root>
-              </Flex>
-            </Card>
-          )}
+            {data.stale_prices.length > 0 && (
+              <TableCard title="Prices" note={counted(data.summary.stale_price_count, 'security', 'securities')} minWidth="0">
+                <Table.Header>
+                  <Table.Row>
+                    <Table.ColumnHeaderCell>Security</Table.ColumnHeaderCell>
+                    <MoneyHeaderCell>Holding value</MoneyHeaderCell>
+                    <MoneyHeaderCell className={DESKTOP_ONLY}>Age</MoneyHeaderCell>
+                    <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
+                    {/* A phone leaves this column out. */}
+                    <ActionsHeaderCell className={DESKTOP_ONLY} />
+                  </Table.Row>
+                </Table.Header>
+                <Table.Body>
+                  {data.stale_prices.map((price) => {
+                    const addPrice = `/investments/prices/add?security=${price.security_uuid}`;
+                    return (
+                      <TableRow key={price.security_uuid} align="center">
+                        <Table.RowHeaderCell>
+                          <Flex direction="column">
+                            <Text size="2">
+                              {/* A holding opens its position; a security nobody holds has none, so it opens the security. */}
+                              <RowLink to={price.is_held ? `/investments/positions/${price.security_uuid}` : editPath(price.security_uuid)}>{price.ticker}</RowLink>
+                            </Text>
+                            {/* A phone's table drops the age and the action columns: both move under the ticker. */}
+                            <Text color="gray" weight="regular" className={cx('note-text', PHONE_ONLY)}>
+                              {price.price_age_days === null ? 'No price yet' : price.price_age_days <= 0 ? 'Priced today' : `${ageInDays(price.price_age_days)} old`}
+                            </Text>
+                            <Text weight="regular" className={cx('note-text', PHONE_ONLY)}>
+                              <TextLink asChild underline="always">
+                                <Link to={addPrice}>Add price</Link>
+                              </TextLink>
+                            </Text>
+                          </Flex>
+                        </Table.RowHeaderCell>
+                        <MoneyCell>
+                          {!price.is_held ? (
+                            <Text color="gray" weight="regular">
+                              Not held
+                            </Text>
+                          ) : price.never_recorded ? (
+                            // Held, but with no price at all: its value can't be worked out.
+                            '—'
+                          ) : (
+                            <Money amount={price.market_value} />
+                          )}
+                        </MoneyCell>
+                        <Table.Cell justify="end" className={cx('whitespace-nowrap', DESKTOP_ONLY)}>
+                          {ageInDays(price.price_age_days)}
+                        </Table.Cell>
+                        <Table.Cell>
+                          <Status missing={price.never_recorded} />
+                        </Table.Cell>
+                        <ActionsCell className={DESKTOP_ONLY}>
+                          <Button size="2" variant="ghost" asChild>
+                            <Link to={addPrice} aria-label={`Add a price for ${price.ticker}`}>
+                              Add price
+                            </Link>
+                          </Button>
+                        </ActionsCell>
+                      </TableRow>
+                    );
+                  })}
+                </Table.Body>
+              </TableCard>
+            )}
 
-          {data!.missing_expense_ratios.length > 0 && (
-            <Card>
-              <Flex direction="column" gap="2" p="2">
-                <Heading size="3">Missing expense ratios</Heading>
-                <Flex gap="2" wrap="wrap">{data!.missing_expense_ratios.map((e) => <Badge key={e.security_uuid} variant="soft">{e.ticker}</Badge>)}</Flex>
-              </Flex>
-            </Card>
-          )}
-        </Flex>
-      )}
+            {data.stale_compositions.length > 0 && (
+              <TableCard title="Fund composition" note={counted(data.summary.stale_composition_count, 'fund', 'funds')} minWidth="0">
+                <Table.Header>
+                  <Table.Row>
+                    <Table.ColumnHeaderCell>Fund</Table.ColumnHeaderCell>
+                    <MoneyHeaderCell>Holdings age</MoneyHeaderCell>
+                    <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
+                    {/* A phone leaves this column out. */}
+                    <ActionsHeaderCell className={DESKTOP_ONLY} />
+                  </Table.Row>
+                </Table.Header>
+                <Table.Body>
+                  {data.stale_compositions.map((fund) => (
+                    <TableRow key={fund.security_uuid} align="center">
+                      <Table.RowHeaderCell>
+                        <Text size="2">
+                          <RowLink to={editPath(fund.security_uuid)}>{fund.ticker}</RowLink>
+                        </Text>
+                      </Table.RowHeaderCell>
+                      <Table.Cell justify="end" className="whitespace-nowrap">
+                        {ageInDays(fund.composition_age_days)}
+                      </Table.Cell>
+                      <Table.Cell>
+                        <Status missing={fund.never_recorded} />
+                      </Table.Cell>
+                      {/* The fund's own link opens the same page, so a phone's table leaves this column out. */}
+                      <ActionsCell className={DESKTOP_ONLY}>
+                        <Button size="2" variant="ghost" asChild>
+                          <Link to={editPath(fund.security_uuid)} aria-label={`Edit the composition of ${fund.ticker}`}>
+                            Edit composition
+                          </Link>
+                        </Button>
+                      </ActionsCell>
+                    </TableRow>
+                  ))}
+                </Table.Body>
+              </TableCard>
+            )}
+
+            {data.missing_expense_ratios.length > 0 && (
+              <TableCard title="Expense ratios" note={counted(data.summary.missing_expense_ratio_count, 'fund', 'funds')} minWidth="0">
+                <Table.Header>
+                  <Table.Row>
+                    <Table.ColumnHeaderCell>Fund</Table.ColumnHeaderCell>
+                    <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
+                  </Table.Row>
+                </Table.Header>
+                <Table.Body>
+                  {data.missing_expense_ratios.map((fund) => (
+                    <TableRow key={fund.security_uuid} align="center">
+                      <Table.RowHeaderCell>
+                        <Text size="2">
+                          <RowLink to={editPath(fund.security_uuid)}>{fund.ticker}</RowLink>
+                        </Text>
+                      </Table.RowHeaderCell>
+                      <Table.Cell>
+                        <Status missing />
+                      </Table.Cell>
+                    </TableRow>
+                  ))}
+                </Table.Body>
+              </TableCard>
+            )}
+
+            <CopyableCode title="Refresh prompt" description="Paste it to your AI agent, connected to Nuggets over MCP." code={refreshPrompt(data)} />
+          </>
+        )}
+      </PageStack>
     </PageContainer>
   );
 };

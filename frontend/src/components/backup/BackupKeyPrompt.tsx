@@ -3,7 +3,6 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Box, Button, Dialog, Flex, Text, TextField } from '@radix-ui/themes';
-import { KeyRound } from 'lucide-react';
 import { AGE_KEY_IN_OLD_KEY_FIELD, isAgePrivateKeyText } from '@nuggets/shared';
 import type { BackupKeyAnswer } from '../../services/api/backup';
 import { useFormReset } from '../../hooks/useFormReset';
@@ -11,6 +10,8 @@ import { apiErrorMessage } from '../../utils/errors';
 import { BackupKeyProblem, fileKeyFor, identitiesFromFile, identitiesFromPasted } from '../../utils/ageKeys';
 import FilePickerButton from '../forms/FilePickerButton';
 import FieldError, { fieldErrorDescribedBy, fieldErrorProps } from '../forms/FieldError';
+import FormActions from '../FormActions';
+import { FormField } from '../FormSection';
 
 /** What the prompt is for: a backup's format, its name, and how to get its age header. */
 export interface BackupKeyRequest {
@@ -134,25 +135,24 @@ const BackupKeyPrompt: React.FC<BackupKeyPromptProps> = ({ state, onClose }) => 
                   {state.fileName} is an older .enc backup, encrypted with the old backup key rather than your backup keys.
                 </Dialog.Description>
               </Box>
-              <Flex direction="column" gap="1">
-                <Text as="label" htmlFor={ids.oldKey} size="2" weight="medium">Old backup key (optional)</Text>
+              <FormField label="Old backup key (optional)" htmlFor={ids.oldKey} error={oldKeyError}>
                 <TextField.Root
                   id={ids.oldKey}
+                  size="3"
                   type="password"
                   {...NOT_A_PASSWORD}
                   {...oldKeyForm.register('oldKey')}
                   {...fieldErrorProps(ids.oldKey, oldKeyError, ids.oldKeyHint)}
                 />
-                <FieldError fieldId={ids.oldKey} message={oldKeyError} />
-                <Text id={ids.oldKeyHint} size="1" color="gray">
+                <Text as="p" id={ids.oldKeyHint} size="1" color="gray">
                   Leave it empty for a backup made with this server’s old key; otherwise paste the key it was made with. The app
                   restores only backups this server made: another server’s goes through the restore command.
                 </Text>
-              </Flex>
-              <Flex gap="3" justify="end">
-                <Button type="button" variant="soft" color="gray" onClick={() => finish(null)}>Cancel</Button>
-                <Button type="submit">Continue</Button>
-              </Flex>
+              </FormField>
+              <FormActions>
+                <Button size="3" type="button" variant="soft" color="gray" onClick={() => finish(null)}>Cancel</Button>
+                <Button size="3" type="submit">Continue</Button>
+              </FormActions>
             </Flex>
           </form>
         ) : (
@@ -174,9 +174,9 @@ const BackupKeyPrompt: React.FC<BackupKeyPromptProps> = ({ state, onClose }) => 
                 onFiles={([file]) => file && void unlock(() => identitiesFromFile(file), setFileProblem)}
                 aria-describedby={fieldErrorDescribedBy(ids.file, fileProblem, ids.hint)}
                 loading={busy}
+                size="3"
                 variant="solid"
               >
-                <KeyRound size={16} />
                 Choose key file
               </FilePickerButton>
               <FieldError fieldId={ids.file} message={fileProblem} />
@@ -187,12 +187,12 @@ const BackupKeyPrompt: React.FC<BackupKeyPromptProps> = ({ state, onClose }) => 
                 unlock(async () => identitiesFromPasted(pasted), (message) => pasteForm.setError('pasted', { message }, { shouldFocus: true }))
               )}
             >
-              <Flex direction="column" gap="1">
-                <Text as="label" htmlFor={ids.pasted} size="2" weight="medium">Or paste the private key</Text>
+              <FormField label="Or paste the private key" htmlFor={ids.pasted} error={pasteError}>
                 <Flex gap="2" direction={{ initial: 'column', sm: 'row' }}>
                   <Box flexGrow="1">
                     <TextField.Root
                       id={ids.pasted}
+                      size="3"
                       type="password"
                       placeholder="AGE-SECRET-KEY-…"
                       {...NOT_A_PASSWORD}
@@ -200,18 +200,17 @@ const BackupKeyPrompt: React.FC<BackupKeyPromptProps> = ({ state, onClose }) => 
                       {...fieldErrorProps(ids.pasted, pasteError)}
                     />
                   </Box>
-                  <Button type="submit" variant="soft" loading={busy}>Open the backup</Button>
+                  <Button size="3" type="submit" variant="soft" color="gray" loading={busy}>Open the backup</Button>
                 </Flex>
-                <FieldError fieldId={ids.pasted} message={pasteError} />
-              </Flex>
+              </FormField>
             </form>
             <Text size="1" color="gray">
               A hardware key, or a key you’d rather not use in a browser: decrypt the backup on your own computer
               (age -d) and use the restore command’s --decrypted.
             </Text>
-            <Flex justify="end">
-              <Button variant="soft" color="gray" onClick={() => finish(null)}>Cancel</Button>
-            </Flex>
+            <FormActions>
+              <Button size="3" variant="soft" color="gray" onClick={() => finish(null)}>Cancel</Button>
+            </FormActions>
           </Flex>
         )}
       </Dialog.Content>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Box, Flex, Text } from '@radix-ui/themes';
+import { Box, Flex, Link, Text } from '@radix-ui/themes';
 import { Check, ExternalLink } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useCreateMerchantMutation } from '../../hooks/queries';
@@ -73,31 +73,26 @@ export const MerchantField: React.FC<MerchantFieldProps> = ({
           {/* The chosen merchant, with a link to its rules */}
           {merchantId ? (
             <Flex align="center" justify="between" mt="2">
-              <Text size="1" color="green" highContrast>
+              <Text size="1" color="green">
                 <Flex as="span" align="center" gap="1">
                   <Check size={12} />
                   Using existing merchant
                 </Flex>
               </Text>
               {chosen ? (
-                <a
-                  href={`/settings/merchants/${chosen.uuid}/rules`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs text-[var(--accent-11)] hover:text-[var(--accent-12)]"
-                >
+                <Link href={`/settings/merchants/${chosen.uuid}/rules`} target="_blank" rel="noopener noreferrer" size="1" weight="medium">
                   <Flex as="span" align="center" gap="1">
-                    View Rules
+                    View rules
                     <ExternalLink size={12} />
                   </Flex>
-                </a>
+                </Link>
               ) : null}
             </Flex>
           ) : null}
         </Box>
       ) : (
         <ReadOnlyValue>
-          <Text color="gray" highContrast>{merchantName || 'No merchant'}</Text>
+          <Text {...(merchantName ? {} : { color: 'gray' as const })}>{merchantName || 'No merchant'}</Text>
         </ReadOnlyValue>
       )}
     </Box>

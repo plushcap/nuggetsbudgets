@@ -1,9 +1,9 @@
 import React, { useId, useState } from 'react';
 import { format } from 'date-fns';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight } from 'lucide-react';
-import { DayPicker } from 'react-day-picker';
-import { Popover, Box, Flex } from '@radix-ui/themes';
-import { DateUtils } from '../utils/dateUtils';
+import { DayPicker, useDayPicker, type MonthCaptionProps } from 'react-day-picker';
+import { Popover, Box, Button, Flex, Select, VisuallyHidden } from '@radix-ui/themes';
+import { DateUtils, todayLocal } from '../utils/dateUtils';
 
 export interface RadixDatePickerProps {
   value?: string; // ISO date string (YYYY-MM-DD)
@@ -11,6 +11,11 @@ export interface RadixDatePickerProps {
   placeholder?: string | undefined;
   disabled?: boolean | undefined;
   required?: boolean;
+  /**
+   * For an optional date: a Clear button under the calendar while a date is chosen, which
+   * calls `onChange('')` and closes the calendar.
+   */
+  clearable?: boolean;
   size?: '1' | '2' | '3';
   className?: string | undefined;
   /** The id of this field's visible label. The trigger is named by it, then by the date it shows. */
@@ -26,12 +31,69 @@ export interface RadixDatePickerProps {
   id?: string | undefined;
 }
 
+const MONTH_NAMES = Array.from({ length: 12 }, (_, month) => format(new Date(2021, month, 1), 'MMMM'));
+/** The first of a month; `new Date(45, …)` would be 1945. */
+const monthStart = (year: number, month: number): Date => {
+  const start = new Date(2000, month, 1);
+  start.setFullYear(year);
+  return start;
+};
+/** The years the caption's year list offers around this one; the arrows go further. */
+const YEARS_BACK = 30;
+const YEARS_AHEAD = 10;
+
+/**
+ * The calendar's caption: the month and the year it shows, each a list to jump with, so a date
+ * years back is two choices and a day instead of a click of the arrow per month. The month's
+ * name stays in the page for a screen reader, which hears it when the arrows change it.
+ */
+function JumpCaption({ calendarMonth, displayIndex, children, ...divProps }: MonthCaptionProps): React.JSX.Element {
+  // The calendar's own prop, not one a div takes.
+  void displayIndex;
+  const { goToMonth } = useDayPicker();
+  const month = calendarMonth.date.getMonth();
+  const year = calendarMonth.date.getFullYear();
+  const thisYear = Number(todayLocal().slice(0, 4));
+  // The year shown is always in its list, however far the arrows went.
+  const firstYear = Math.min(year, thisYear - YEARS_BACK);
+  const lastYear = Math.max(year, thisYear + YEARS_AHEAD);
+  const years = Array.from({ length: lastYear - firstYear + 1 }, (_, at) => firstYear + at);
+  return (
+    <div {...divProps}>
+      <VisuallyHidden>{children}</VisuallyHidden>
+      <Flex align="center" gap="4">
+        <Select.Root size="2" value={String(month)} onValueChange={(chosen) => goToMonth(monthStart(year, Number(chosen)))}>
+          <Select.Trigger variant="ghost" color="gray" aria-label="Month" className="font-medium" />
+          <Select.Content position="popper">
+            {MONTH_NAMES.map((name, at) => (
+              <Select.Item key={name} value={String(at)}>
+                {name}
+              </Select.Item>
+            ))}
+          </Select.Content>
+        </Select.Root>
+        <Select.Root size="2" value={String(year)} onValueChange={(chosen) => goToMonth(monthStart(Number(chosen), month))}>
+          <Select.Trigger variant="ghost" color="gray" aria-label="Year" className="font-medium tabular-nums" />
+          <Select.Content position="popper">
+            {years.map((each) => (
+              <Select.Item key={each} value={String(each)}>
+                {each}
+              </Select.Item>
+            ))}
+          </Select.Content>
+        </Select.Root>
+      </Flex>
+    </div>
+  );
+}
+
 const RadixDatePicker: React.FC<RadixDatePickerProps> = ({
   value,
   onChange,
   placeholder = 'Pick a date',
   disabled = false,
   required = false,
+  clearable = false,
   size = '3',
   className = '',
   'aria-labelledby': labelledBy,
@@ -55,7 +117,7 @@ const RadixDatePicker: React.FC<RadixDatePickerProps> = ({
     }
   };
 
-  const shown = value ? format(DateUtils.parseBusinessDate(value), 'PPP') : placeholder;
+  const shown = value ? format(DateUtils.parseBusinessDate(value), 'MMM d, yyyy') : placeholder;
 
   // Size mapping to match Radix TextField exactly (the 10px padding of size 2 has no space token).
   const sizeHeights = { '1': '24px', '2': '32px', '3': '40px' } as const;
@@ -78,6 +140,7 @@ const RadixDatePicker: React.FC<RadixDatePickerProps> = ({
           aria-describedby={describedBy}
           className={`
             ${sizeClasses[size]}
+            ${size === '3' ? 'picker-field' : ''}
             bg-[var(--color-surface)]
             field-border border border-[var(--gray-a7)]
             rounded-[var(--radius-3)]
@@ -178,10 +241,9 @@ const RadixDatePicker: React.FC<RadixDatePickerProps> = ({
               cursor: not-allowed;
             }
 
-            /* Caption label - positioned between nav buttons */
-            .rdp-custom .rdp-caption_label {
-              flex: 1;
-              text-align: center;
+            /* The caption's month and year lists sit between the nav buttons, in the caption's ink */
+            .rdp-custom .rdp-month_caption .rt-SelectTrigger {
+              color: var(--gray-12);
             }
 
             /* Month grid (table) */
@@ -258,15 +320,34 @@ const RadixDatePicker: React.FC<RadixDatePickerProps> = ({
               mode="single"
               selected={selectedDate}
               onSelect={handleSelect}
+              // Open on the chosen date's month, not on today's.
+              {...(selectedDate ? { defaultMonth: selectedDate } : {})}
               disabled={disabled ? { before: new Date(0) } : undefined}
               required={required}
               components={{
+                MonthCaption: JumpCaption,
                 Chevron: ({ orientation }) =>
                   orientation === 'left' ?
                     <ChevronLeft size={16} /> :
                     <ChevronRight size={16} />
               }}
             />
+            {clearable && value && (
+              <Flex justify="end" pt="2">
+                <Button
+                  type="button"
+                  size="1"
+                  variant="ghost"
+                  color="gray"
+                  onClick={() => {
+                    onChange('');
+                    setOpen(false);
+                  }}
+                >
+                  Clear
+                </Button>
+              </Flex>
+            )}
           </Box>
       </Popover.Content>
     </Popover.Root>

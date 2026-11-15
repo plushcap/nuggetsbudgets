@@ -1,308 +1,140 @@
 import React, { useMemo } from 'react';
-import { ResponsiveLine } from '@nivo/line';
-import { Box, Button, Flex, Text } from '@radix-ui/themes';
-import { useCurrentNetWorthQuery, useNetWorthHistoryQuery } from '../hooks/queries';
-import NuggetSpinner from './NuggetSpinner';
+import { Flex, Text } from '@radix-ui/themes';
+import type { NetWorthHistoryPoint } from '../services/api/networth';
 import { useChartTheme } from '../hooks/useChartTheme';
+import { formatCalendarDate } from '../utils/dateUtils';
 import ChartFigure from './ChartFigure';
-import { parseCalendarDate } from '../utils/dateUtils';
-import { formatMoney } from '@nuggets/shared';
+import EmptyState from './EmptyState';
+import SectionCard from './SectionCard';
+import { Money, ledgerMoney } from './LedgerMoneyFormat';
+import TrendChart, { LineKey } from './reports/TrendChart';
 
-interface NetWorthDataPoint {
-  x: string;
-  y: number;
+export type NetWorthPeriod = 'day' | 'week' | 'month' | 'year';
+
+/** One step of the history, oldest first, as the chart and the table under it both show it. */
+export interface NetWorthStep {
+  /** The step's first day ('YYYY-MM-DD'): a day, a week's Monday, a month's or a year's first. */
+  date: string;
+  /** How the step reads: "Oct 19", "Nov 2026", "2026". */
+  label: string;
+  assets: number;
+  liabilities: number;
+  netWorth: number;
 }
 
-interface NetWorthHistoryPoint {
-  snapshot_date: string;
-  net_worth: string | number;
+/** How a step of each period reads. A week is named by its first day; with the year once the range passes one. */
+const stepLabel = (date: string, period: NetWorthPeriod, limit: number): string => {
+  // snapshot_date is a calendar day: formatted on its own day, not as midnight UTC.
+  switch (period) {
+    case 'year':
+      return formatCalendarDate(date, 'en-US', { year: 'numeric' });
+    case 'month':
+      return formatCalendarDate(date, 'en-US', { month: 'short', year: 'numeric' });
+    case 'week':
+      return formatCalendarDate(date, 'en-US', limit > 52 ? { month: 'short', day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric' });
+    default:
+      return formatCalendarDate(date, 'en-US', limit > 365 ? { month: 'short', day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric' });
+  }
+};
+
+/**
+ * The history as the API answers it (GET /net-worth/history: newest first), as steps oldest
+ * first with their labels.
+ */
+export function netWorthSteps(history: readonly NetWorthHistoryPoint[], period: NetWorthPeriod, limit: number): NetWorthStep[] {
+  return history
+    .map((point) => ({
+      date: point.snapshot_date,
+      label: stepLabel(point.snapshot_date, period, limit),
+      assets: point.total_assets,
+      liabilities: point.total_liabilities,
+      netWorth: point.net_worth,
+    }))
+    .reverse();
 }
 
-type NetWorthPeriod = 'day' | 'week' | 'month' | 'year';
-
-interface NetWorthChartProps {
-  height?: number;
-  period?: NetWorthPeriod;
-  limit?: number;
-}
-
-// A line needs two points: with none nivo renders <path d="null"> (a console
-// error per path), with one a zero-length line.
-const MIN_CHART_POINTS = 2;
-
-const PERIOD_PLURALS: Record<NetWorthPeriod, string> = {
+/** "days", "weeks"…: what the history is counted in. */
+export const PERIOD_PLURALS: Record<NetWorthPeriod, string> = {
   day: 'days',
   week: 'weeks',
   month: 'months',
   year: 'years',
 };
 
-const NetWorthChart: React.FC<NetWorthChartProps> = ({
-  height = 400,
-  period = 'month',
-  limit = 90
-}) => {
+interface NetWorthChartProps {
+  /** GET /net-worth/history's points for `period` and `limit`, newest first. */
+  history: readonly NetWorthHistoryPoint[];
+  period: NetWorthPeriod;
+  limit: number;
+  /** Draw total assets as a dashed line beside net worth. Default: yes. */
+  showAssets?: boolean;
+  height?: number;
+}
+
+// A line needs two points: with none nivo renders <path d="null"> (a console
+// error per path), with one a zero-length line.
+const MIN_CHART_POINTS = 2;
+
+const TITLE = 'Net worth over time';
+
+/**
+ * Net worth over the chosen range, as a card: net worth as the solid line over a tinted area,
+ * total assets dashed beside it, and the same numbers as a table behind "Show data". With
+ * fewer than two steps it says so in place of the chart.
+ */
+const NetWorthChart: React.FC<NetWorthChartProps> = ({ history, period, limit, showAssets = true, height = 260 }) => {
   const chart = useChartTheme();
+  const steps = useMemo(() => netWorthSteps(history, period, limit), [history, period, limit]);
+  const first = steps[0];
+  const last = steps[steps.length - 1];
 
-  // Inline error UI below handles failures, so suppress the global error toast.
-  const currentQuery = useCurrentNetWorthQuery({ meta: { suppressErrorToast: true } });
-  const historyQuery = useNetWorthHistoryQuery(period, limit, true, { meta: { suppressErrorToast: true } });
-
-  const loading = currentQuery.isLoading || historyQuery.isLoading;
-  const error = currentQuery.isError || historyQuery.isError ? 'Failed to load net worth data' : null;
-
-  const currentNetWorth = useMemo(() => {
-    const netWorthValue = currentQuery.data?.current_net_worth?.net_worth ?? 0;
-    return typeof netWorthValue === 'string' ? parseFloat(netWorthValue) : netWorthValue;
-  }, [currentQuery.data]);
-
-  const data = useMemo<NetWorthDataPoint[]>(() => {
-    const history = historyQuery.data?.history;
-    if (history && Array.isArray(history)) {
-      return history
-        .map((point: NetWorthHistoryPoint) => {
-          // snapshot_date is a calendar day: local midnight, not midnight UTC.
-          const date = parseCalendarDate(point.snapshot_date);
-          let dateLabel: string;
-
-          // Format date labels based on period
-          switch (period) {
-                case 'day':
-                  if (limit <= 30) {
-                    // For 1 month: show "Jan 15"
-                    dateLabel = date.toLocaleDateString('en-US', {
-                      month: 'short',
-                      day: 'numeric'
-                    });
-                  } else {
-                    // For 3 months: show "Jan 15" or "1/15" for space
-                    dateLabel = date.toLocaleDateString('en-US', {
-                      month: 'short',
-                      day: 'numeric'
-                    });
-                  }
-                  break;
-                case 'week':
-                  // For weekly view: show week-specific format
-                  if (limit <= 15) {
-                    // For 3 months of weekly data: show "Week of Jan 15" or "Jan 15"
-                    dateLabel = date.toLocaleDateString('en-US', {
-                      month: 'short',
-                      day: 'numeric'
-                    });
-                  } else {
-                    // For longer weekly periods: show "Jan 2024"
-                    dateLabel = date.toLocaleDateString('en-US', {
-                      month: 'short',
-                      year: 'numeric'
-                    });
-                  }
-                  break;
-                case 'month':
-                  // For monthly view (past year and all-time): show appropriate format
-                  if (limit <= 12) {
-                    // For past year (12 months): show "Jan 2024"
-                    dateLabel = date.toLocaleDateString('en-US', {
-                      month: 'short',
-                      year: 'numeric'
-                    });
-                  } else {
-                    // For all-time view: show "Jan 2024"
-                    dateLabel = date.toLocaleDateString('en-US', {
-                      month: 'short',
-                      year: 'numeric'
-                    });
-                  }
-                  break;
-                case 'year':
-                  // For very long periods: show "2024"
-                  dateLabel = date.getFullYear().toString();
-                  break;
-                default:
-                  dateLabel = date.toLocaleDateString('en-US', {
-                    month: 'short',
-                    day: 'numeric'
-                  });
-              }
-              
-          return {
-            x: dateLabel,
-            y: typeof point.net_worth === 'number' ? point.net_worth : (parseFloat(point.net_worth) || 0),
-          };
-        })
-        .reverse(); // Reverse to show chronological order
-    }
-    return [];
-  }, [historyQuery.data, period, limit]);
-
-
-  // Calculate trend
-  const trend = data.length >= 2 ? 
-    ((data[data.length - 1]?.y || 0) - (data[0]?.y || 0)) / Math.abs(data[0]?.y || 1) * 100 : 0;
-
-  // Get period label for trend display
-  const getTrendPeriodLabel = (): string => {
-    if (limit <= 12 && period === 'month') return 'past year';
-    if (limit <= 30) return 'past month';
-    if (limit <= 90) return 'past 3 months';
-    if (limit <= 365) return 'past year';
-    return 'all time';
-  };
-
-  if (loading) {
+  if (steps.length < MIN_CHART_POINTS || !first || !last) {
     return (
-      <Flex align="center" justify="center" style={{ height }}>
-        <NuggetSpinner size={32} />
-        <Box as="span" display="inline" ml="3" className="text-[var(--gray-11)]">Loading net worth data...</Box>
-      </Flex>
+      <SectionCard label={TITLE} flush padded>
+        <EmptyState
+          bare
+          compact
+          level="none"
+          title="Not enough history to chart yet."
+          description={`This view needs net worth from at least two different ${PERIOD_PLURALS[period]}. Net worth is recorded each day your balances change.`}
+        />
+      </SectionCard>
     );
   }
 
-  if (error) {
-    return (
-      <Flex align="center" justify="center" style={{ height }}>
-        <Box className="text-center">
-          <Box mb="2" className="text-[var(--red-11)]">⚠️ {error}</Box>
-          <Button
-            variant="ghost"
-            size="2"
-            onClick={() => {
-              void currentQuery.refetch();
-              void historyQuery.refetch();
-            }}
-          >
-            Try again
-          </Button>
-        </Box>
-      </Flex>
-    );
-  }
-
-  // Header with current net worth
-  const header = (
-    <Box mb="5" className="text-center">
-      <Box mb="2" className="text-4xl font-bold text-[var(--gray-12)]">
-        {formatMoney(currentNetWorth, { wholeUnits: true })}
-      </Box>
-      <Flex align="center" justify="center" className="space-x-2">
-        <span className="text-[var(--gray-11)]">Net Worth</span>
-        {trend !== 0 && (
-          <>
-            <span className="text-[var(--gray-11)]">•</span>
-            <span className={`text-sm font-medium ${trend > 0 ? 'text-[var(--green-12)]' : 'text-[var(--red-11)]'}`}>
-              {trend > 0 ? '+' : ''}{trend.toFixed(1)}% {getTrendPeriodLabel()}
-            </span>
-          </>
-        )}
-      </Flex>
-    </Box>
-  );
-
-  const first = data[0];
-  const last = data[data.length - 1];
-  if (data.length < MIN_CHART_POINTS || !first || !last) {
-    return (
-      <Box width="100%">
-        {header}
-        <Flex direction="column" align="center" justify="center" gap="2" p="6" height={`${height}px`}>
-          <Text color="gray" align="center">Not enough history to chart yet.</Text>
-          <Text size="1" color="gray" align="center">
-            This view needs net worth from at least two different {PERIOD_PLURALS[period]}. Net worth
-            is recorded each day your balances change.
-          </Text>
-        </Flex>
-      </Box>
-    );
-  }
+  const series = [
+    { id: 'Net worth', data: steps.map((step) => ({ x: step.label, y: step.netWorth })) },
+    ...(showAssets ? [{ id: 'Assets', dashed: true, data: steps.map((step) => ({ x: step.label, y: step.assets })) }] : []),
+  ];
 
   return (
-    <Box width="100%">
-      {header}
-
-      <ChartFigure
-        title="Net worth over time"
-        summary={`${formatMoney(first.y, { wholeUnits: true })} on ${first.x}, ${formatMoney(last.y, { wholeUnits: true })} on ${last.x}; ${data.length} points.`}
-        columns={['Date', 'Net worth']}
-        rows={data.map((point) => [point.x, formatMoney(point.y, { wholeUnits: true })])}
-      >
-      <div style={{ height }}>
-        <ResponsiveLine
-          data={[{
-            id: 'net-worth',
-            data: data,
-          }]}
-          margin={{ top: 20, right: 40, bottom: 60, left: 80 }}
-          xScale={{ type: 'point' }}
-          yScale={{
-            type: 'linear',
-            min: 'auto',
-            max: 'auto',
-            stacked: false,
-            reverse: false
-          }}
-          curve="cardinal"
-          axisTop={null}
-          axisRight={null}
-          axisBottom={{
-            tickSize: 5,
-            tickPadding: 5,
-            tickRotation: -45,
-            legend: '',
-            legendOffset: 36,
-            legendPosition: 'middle'
-          }}
-          axisLeft={{
-            tickSize: 5,
-            tickPadding: 5,
-            tickRotation: 0,
-            legend: '',
-            legendOffset: -60,
-            legendPosition: 'middle',
-            format: (value: unknown) => {
-              const numericValue = typeof value === 'number' ? value : Number(value);
-              return formatMoney(Number.isFinite(numericValue) ? numericValue : 0, { wholeUnits: true });
-            }
-          }}
-          pointSize={6}
-          pointColor={chart.panel}
-          pointBorderWidth={3}
-          pointBorderColor={chart.accent}
-          pointLabelYOffset={-12}
-          enableArea={true}
-          areaOpacity={0.1}
-          useMesh={true}
-          colors={[chart.accent]}
-          lineWidth={3}
-          enableGridX={false}
-          enableGridY={true}
-          gridYValues={5}
-          theme={chart.nivo}
-          tooltip={({ point }: { point: { data: { x: string; y: number | string } } }) => (
-            <Box px="3" py="2" className="bg-[var(--color-panel-solid)] rounded-[var(--radius-4)] shadow-lg border border-[var(--gray-6)]">
-              <Box className="text-sm font-medium text-[var(--gray-12)]">
-                {formatMoney(typeof point.data.y === 'number' ? point.data.y : Number(point.data.y), { wholeUnits: true })}
-              </Box>
-              <Box className="text-xs text-[var(--gray-11)]">
-                {point.data.x}
-              </Box>
-            </Box>
+    <ChartFigure
+      card
+      title={TITLE}
+      note={
+        <Flex as="span" align="center" gapX="4" gapY="1" wrap="wrap" justify="end">
+          <Flex as="span" align="center" gap="2">
+            <LineKey color={chart.series[0] ?? chart.accent} />
+            <Text as="span">Net worth</Text>
+          </Flex>
+          {showAssets && (
+            <Flex as="span" align="center" gap="2">
+              <LineKey color={chart.series[1] ?? chart.accent} dashed />
+              <Text as="span">Assets</Text>
+            </Flex>
           )}
-          // Add gradient fill
-          defs={[
-            {
-              id: 'gradientA',
-              type: 'linearGradient',
-              colors: [
-                { offset: 0, color: chart.accent, opacity: 0.3 },
-                { offset: 100, color: chart.accent, opacity: 0.05 },
-              ],
-            },
-          ]}
-          fill={[{ match: '*', id: 'gradientA' }]}
-        />
-      </div>
-      </ChartFigure>
-    </Box>
+        </Flex>
+      }
+      summary={`${ledgerMoney(first.netWorth)} on ${first.label}, ${ledgerMoney(last.netWorth)} on ${last.label}; ${steps.length} points.`}
+      columns={['Date', 'Net worth', 'Assets']}
+      rows={steps.map((step) => [
+        step.label,
+        <Money key="net" amount={step.netWorth} tone="negative" />,
+        <Money key="assets" amount={step.assets} />,
+      ])}
+    >
+      <TrendChart series={series} height={height} />
+    </ChartFigure>
   );
 };
 

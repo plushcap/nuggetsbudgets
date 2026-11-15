@@ -1,6 +1,9 @@
-import React, { useId, useState } from 'react';
+import React, { isValidElement, useId, useMemo, useState } from 'react';
 import { Box, Button, Flex, Table, Text } from '@radix-ui/themes';
 import { ChevronDown, Table as TableIcon } from 'lucide-react';
+import SectionCard from './SectionCard';
+import { Money } from './LedgerMoneyFormat';
+import './display.css';
 
 export interface ChartFigureProps {
   /** What the chart shows ("Net worth over time"). */
@@ -9,10 +12,54 @@ export interface ChartFigureProps {
   summary: string;
   /** The data table's column headings. */
   columns: string[];
-  /** The data, as the person would read it: formatted values, one array per row. */
+  /**
+   * The data, as the person would read it: formatted values, one array per row. Money goes
+   * through `<Money>` or `ledgerMoney` (LedgerMoneyFormat), so a negative amount is in
+   * parentheses, as everywhere else.
+   */
   rows: React.ReactNode[][];
   /** The chart. */
   children: React.ReactNode;
+  /**
+   * Draw the figure as its own card: the title in small capitals as the card's header, `note`
+   * on its right, the chart in the padded body. Without it the figure is bare, for a page that
+   * has it in a card of its own already.
+   */
+  card?: boolean;
+  /** With `card`: the header's right end, a legend in words ("Navy = net worth, gold dashed = assets"). */
+  note?: React.ReactNode;
+  /**
+   * Which columns of the data table are figures, set flush right (0 is the first column).
+   * Default: each column after the first whose every cell reads as a number: money, a
+   * percentage, a count, or a `<Money>`.
+   */
+  numericColumns?: readonly number[];
+}
+
+/** Text that is a figure: "$1,234.56", "($12.50)", "+9.4%", "1.2K", "12"; not a date ("2026-11-14") or words. */
+const FIGURE_TEXT = /^[(+\-−]?\s*\p{Sc}?\s*\d[\d.,\s]*\s*(?:[KMBT%]|\p{Sc})?\)?$/u;
+
+/** Whether a cell is a figure, isn't one, or doesn't say (empty, a dash for "no value"). */
+const cellIsFigure = (cell: React.ReactNode): boolean | null => {
+  if (cell === null || cell === undefined || cell === false || cell === '') return null;
+  if (typeof cell === 'number') return true;
+  if (typeof cell === 'string') {
+    const text = cell.trim();
+    if (text === '' || text === '—' || text === '-') return null;
+    return FIGURE_TEXT.test(text);
+  }
+  return isValidElement(cell) && cell.type === Money;
+};
+
+/** The columns after the first whose cells are all figures (and at least one is). */
+export function figureColumns(rows: readonly React.ReactNode[][]): number[] {
+  const width = rows.reduce((most, row) => Math.max(most, row.length), 0);
+  const found: number[] = [];
+  for (let column = 1; column < width; column++) {
+    const cells = rows.map((row) => cellIsFigure(row[column]));
+    if (cells.some((is) => is === true) && !cells.some((is) => is === false)) found.push(column);
+  }
+  return found;
 }
 
 /**
@@ -20,50 +67,54 @@ export interface ChartFigureProps {
  * named by its title and described by the summary shown under it, and anyone can open
  * the numbers it draws as a table ("Show data"), which also serves people who can't tell
  * its colours apart.
+ *
+ * `card` puts it in a SectionCard, as the redesigned reports and detail pages show a chart.
  */
-const ChartFigure: React.FC<ChartFigureProps> = ({ title, summary, columns, rows, children }) => {
+const ChartFigure: React.FC<ChartFigureProps> = ({ title, summary, columns, rows, children, card = false, note, numericColumns }) => {
   const [showData, setShowData] = useState(false);
   const baseId = useId();
   const tableId = `${baseId}-data`;
   const summaryId = `${baseId}-summary`;
-  return (
+  const flushRight = useMemo(() => new Set(numericColumns ?? figureColumns(rows)), [numericColumns, rows]);
+  const numeric = (column: number) => flushRight.has(column);
+  const figure = (
     <Box asChild m="0">
       <figure>
         <Box role="img" aria-label={title} aria-describedby={summaryId}>
           {children}
         </Box>
-        <Flex asChild direction="column" gap="2" mt="2">
+        <Flex asChild justify="between" align="start" gap="3" wrap="wrap" mt="3">
           <figcaption>
-            <Text id={summaryId} size="1" color="gray">
+            <Text id={summaryId} color="gray" className="note-text">
               {summary}
             </Text>
             {rows.length > 0 && (
-              <Box>
-                <Button
-                  type="button"
-                  size="1"
-                  variant="ghost"
-                  color="gray"
-                  aria-expanded={showData}
-                  aria-controls={tableId}
-                  onClick={() => setShowData((shown) => !shown)}
-                >
-                  <TableIcon aria-hidden size={12} />
-                  {showData ? 'Hide data' : 'Show data'}
-                  <ChevronDown aria-hidden size={12} className={`transition-transform ${showData ? 'rotate-180' : ''}`} />
-                </Button>
-              </Box>
+              <Button
+                type="button"
+                size="1"
+                variant="ghost"
+                color="gray"
+                aria-expanded={showData}
+                aria-controls={tableId}
+                onClick={() => setShowData((shown) => !shown)}
+              >
+                <TableIcon aria-hidden size={12} />
+                {showData ? 'Hide data' : 'Show data'}
+                <ChevronDown aria-hidden size={12} className={`transition-transform ${showData ? 'rotate-180' : ''}`} />
+              </Button>
             )}
           </figcaption>
         </Flex>
-        <Box id={tableId} hidden={!showData} mt="2">
+        <Box id={tableId} hidden={!showData} mt="3">
           {showData && (
-            <Table.Root size="1" variant="surface">
+            <Table.Root size="1" variant="surface" className="tabular-nums">
               <caption className="sr-only">{title}</caption>
               <Table.Header>
                 <Table.Row>
-                  {columns.map((column) => (
-                    <Table.ColumnHeaderCell key={column}>{column}</Table.ColumnHeaderCell>
+                  {columns.map((column, at) => (
+                    <Table.ColumnHeaderCell key={column} {...(numeric(at) ? { justify: 'end' as const } : {})}>
+                      {column}
+                    </Table.ColumnHeaderCell>
                   ))}
                 </Table.Row>
               </Table.Header>
@@ -72,9 +123,13 @@ const ChartFigure: React.FC<ChartFigureProps> = ({ title, summary, columns, rows
                   <Table.Row key={i}>
                     {row.map((cell, j) =>
                       j === 0 ? (
-                        <Table.RowHeaderCell key={j}>{cell}</Table.RowHeaderCell>
+                        <Table.RowHeaderCell key={j} {...(numeric(j) ? { justify: 'end' as const } : {})}>
+                          {cell}
+                        </Table.RowHeaderCell>
                       ) : (
-                        <Table.Cell key={j}>{cell}</Table.Cell>
+                        <Table.Cell key={j} {...(numeric(j) ? { justify: 'end' as const } : {})}>
+                          {cell}
+                        </Table.Cell>
                       ),
                     )}
                   </Table.Row>
@@ -85,6 +140,17 @@ const ChartFigure: React.FC<ChartFigureProps> = ({ title, summary, columns, rows
         </Box>
       </figure>
     </Box>
+  );
+  if (!card) return figure;
+  return (
+    <SectionCard
+      label={title}
+      flush
+      padded
+      {...(note ? { aside: <Text color="gray" className="note-text">{note}</Text> } : {})}
+    >
+      {figure}
+    </SectionCard>
   );
 };
 

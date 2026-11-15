@@ -64,6 +64,8 @@ describe('Annotation answers', () => {
     fits(annotationTimelineResponseSchema, timeline.body);
     const threads = await request(app).get('/api/annotations/threads?status=all').expect(200);
     expect(threads.body.threads[0].reply_count).toBe('1');
+    // The Activity page reads an agent's confidence from the root's meta.
+    expect(threads.body.threads[0].meta).toEqual({ confidence: 0.4 });
     fits(annotationThreadsResponseSchema, threads.body);
     fits(annotationCountsResponseSchema, (await request(app).get('/api/annotations/counts').expect(200)).body);
     const inbox = await request(app).get('/api/annotations/inbox').expect(200);

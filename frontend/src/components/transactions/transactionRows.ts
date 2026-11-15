@@ -1,8 +1,10 @@
 import { Tag as TagIcon } from 'lucide-react';
 import type { Account, BudgetPeriod, Transaction, User } from '../../services/api';
-import { DateUtils } from '../../utils/dateUtils';
+import { DateUtils, calendarDatePart, formatCalendarDate, formatCalendarMonth, todayLocal } from '../../utils/dateUtils';
+import { periodKey } from '../../utils/budgetPeriods';
 import { getIconByName, type IconComponent } from '../../utils/iconCatalog';
-import { transactionStatus } from '@nuggets/shared';
+import { TRANSACTION_STATUS_LABELS, TRANSACTION_TYPE_LABELS, transactionReviewStatus, transactionStatus, transactionType, vocabularyLabel } from '@nuggets/shared';
+import type { StatusTone } from '../displayTones';
 
 /**
  * What the transaction table shows in its columns, worked out from a transaction and the
@@ -20,12 +22,52 @@ export const rowLabel = (transaction: Transaction): string =>
 export const selectLabel = (transaction: Transaction): string => `Select ${rowLabel(transaction)}`;
 
 /**
- * A status badge's colour: green once the bank has it (cleared, reconciled), gray while it's
- * pending or a value from before today's list (the database's lower-case values, compared
- * as they are, and shown with their label). The badge is highContrast, so its text is step 12.
+ * Whether the bank has the transaction: green once it is cleared or reconciled, gray while it's
+ * pending or a value from before today's list (the database's lower-case values, compared as
+ * they are, and shown with their label).
  */
 export const statusBadgeColor = (status: Transaction['status']): 'green' | 'gray' =>
   status === transactionStatus.enum.cleared || status === transactionStatus.enum.reconciled ? 'green' : 'gray';
+
+/** A status dot's tone: green once the bank has it, amber while it's pending, gray for a value from before today's list. */
+export const statusDotTone = (status: Transaction['status']): StatusTone =>
+  status === transactionStatus.enum.pending ? 'amber' : statusBadgeColor(status);
+
+/** The bank's status in its label ("Cleared"); a value from before today's list as it is. */
+export const statusLabel = (status: Transaction['status']): string => vocabularyLabel(TRANSACTION_STATUS_LABELS, status);
+
+/** The two types whose labels are too long for the type column, by the word the column shows. */
+const SHORT_TYPE_LABELS: Record<string, string> = {
+  [transactionType.enum['balance adjustment']]: 'Adjustment',
+  [transactionType.enum['starting balance']]: 'Starting',
+};
+
+/** A transaction's type in its label ("Expense", "Balance Adjustment"); a value from before today's list as it is. */
+export const typeLabel = (type: Transaction['type']): string => vocabularyLabel(TRANSACTION_TYPE_LABELS, type);
+
+/** The type as the table's badge shows it: its label, or a shorter word for the two long ones. */
+export const shortTypeLabel = (type: Transaction['type']): string => SHORT_TYPE_LABELS[type] ?? typeLabel(type);
+
+/**
+ * A row's date as the table shows it: "Nov 13", with the year for a day of another year
+ * ("Nov 13, 2025"). `today` is the browser's day unless given.
+ */
+export const shortDate = (date: string, today: string = todayLocal()): string => {
+  const day = calendarDatePart(date);
+  if (!day) return date;
+  const sameYear = day.slice(0, 4) === today.slice(0, 4);
+  return formatCalendarDate(day, 'en-US', sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+};
+
+/** Whether the transaction has been reviewed. */
+export const isReviewed = (transaction: Transaction): boolean => transaction.review_status === transactionReviewStatus.enum.reviewed;
+
+/** Whether the transaction is flagged for another look. */
+export const isFlagged = (transaction: Transaction): boolean => transaction.review_status === transactionReviewStatus.enum.flagged;
+
+/** What a click on the review circle does, for its name and tooltip. */
+export const reviewActionWords = (transaction: Transaction): string =>
+  isReviewed(transaction) ? 'Reviewed. Mark as not reviewed' : `${reviewStatusWords(transaction)}. Mark reviewed`;
 
 const REVIEW_STATUS_WORDS: Record<string, string> = { reviewed: 'Reviewed', flagged: 'Flagged' };
 
@@ -33,8 +75,9 @@ const REVIEW_STATUS_WORDS: Record<string, string> = { reviewed: 'Reviewed', flag
 export const reviewStatusWords = (transaction: Transaction): string =>
   REVIEW_STATUS_WORDS[transaction.review_status] ?? 'Needs review';
 
-/** An amount's colour: red going out, green coming in (amounts are pre-signed). */
-export const amountColor = (amount: number): 'red' | 'green' => (amount < 0 ? 'red' : 'green');
+/** Whether the amount is money coming in as income: the one amount shown green, with a plus. */
+export const isIncomeAmount = (transaction: Transaction): boolean =>
+  transaction.type === transactionType.enum.income && transaction.amount > 0;
 
 /** The periods the quick actions offer: the three latest not archived, newest first (the list is oldest first). */
 export const latestBudgetPeriods = (budgetPeriods: BudgetPeriod[]): BudgetPeriod[] =>
@@ -55,11 +98,24 @@ export interface TransactionRowViewProps {
   onSelect?: ((uuid: string) => void) | undefined;
   /** Opens the transaction (the page's onTransactionClick). */
   onEdit: (transaction: Transaction) => void;
+  /** Marks it reviewed, or not reviewed again (the review circle). */
+  onToggleReviewed: (transaction: Transaction) => void;
+  /** Where the row's name leads: the transaction's own page, coming back here. */
+  hrefFor: (transaction: Transaction) => string;
+  /** The transaction's open notes (agent or family), when the page knows them. */
+  notesFor: (transaction: Transaction) => TransactionNoteMark | null;
   /**
    * Opens the quick-actions sheet for it; `opener` (the button clicked) takes the focus back
    * when it closes. Safari doesn't focus a clicked button, so the focused element won't do.
+   * `menu` opens it on one of its lists (the row's Assign button: 'assignUser').
    */
-  onOpenActions: (transaction: Transaction, opener?: HTMLElement | null) => void;
+  onOpenActions: (transaction: Transaction, opener?: HTMLElement | null, menu?: 'main' | 'assignUser') => void;
+}
+
+/** A transaction's open notes, as a row marks them: how many, and whether an agent wrote one. */
+export interface TransactionNoteMark {
+  count: number;
+  fromAgent: boolean;
 }
 
 export interface TransactionRowLookups {
@@ -67,6 +123,8 @@ export interface TransactionRowLookups {
   assignedUser: (transaction: Transaction) => User | null;
   /** The name of the transaction's budget period, if it has one in the list. */
   budgetPeriodName: (transaction: Transaction) => string | null;
+  /** That period as a row's second line shows it ("Nov 2026"); its name when the list doesn't say its month. */
+  budgetPeriodShortName: (transaction: Transaction) => string | null;
   /** The account's name: the one the list sent, else the account's from the list. */
   accountName: (transaction: Transaction) => string | null;
   /** The running balance the server worked out (the account page's), or 0 without one. */
@@ -90,6 +148,12 @@ export function transactionRowLookups({
       (transaction.assigned_to && users.find((u) => u.id === transaction.assigned_to)) || null,
     budgetPeriodName: (transaction) =>
       (transaction.budget_period_id && budgetPeriods.find((p) => p.id === transaction.budget_period_id)?.name) || null,
+    budgetPeriodShortName: (transaction) => {
+      if (!transaction.budget_period_id) return null;
+      const period = budgetPeriods.find((p) => p.id === transaction.budget_period_id);
+      if (!period) return transaction.budget_period_name ?? null;
+      return Number.isFinite(period.year) && Number.isFinite(period.month_number) ? formatCalendarMonth(periodKey(period), 'en-US', { month: 'short', year: 'numeric' }) : period.name;
+    },
     accountName: (transaction) => {
       if (transaction.account_name) return transaction.account_name;
       if (!transaction.account_id) return null;

@@ -4,49 +4,40 @@ import { useTheme } from '../contexts/ThemeContext';
 
 interface ThemeToggleProps {
   variant?: 'icon' | 'button' | 'switch';
+  /** The icon button's Radix size (the header's other buttons choose it). */
+  size?: '1' | '2' | '3';
   className?: string;
 }
 
-export function ThemeToggle({ variant = 'icon', className = '' }: ThemeToggleProps) {
+/**
+ * Switches between light and dark. The icon button is the design's header button: the
+ * secondary look (a bordered button on the surface's own fill), with the icon in its text
+ * colour.
+ */
+export function ThemeToggle({ variant = 'icon', size = '2', className = '' }: ThemeToggleProps) {
   const { theme, toggleTheme } = useTheme();
   const isDark = theme === 'dark';
+  const label = `Switch to ${isDark ? 'light' : 'dark'} mode`;
 
   if (variant === 'icon') {
     return (
-      <IconButton
-        onClick={toggleTheme}
-        variant="ghost"
-        color="gray"
-        className={className}
-        aria-label={`Switch to ${isDark ? 'light' : 'dark'} mode`}
-        title={`Switch to ${isDark ? 'light' : 'dark'} mode`}
-      >
-        {isDark ? (
-          <Sun size={20} className="text-[var(--amber-12)]" />
-        ) : (
-          <Moon size={20} className="text-[var(--gray-11)]" />
-        )}
+      <IconButton onClick={toggleTheme} variant="soft" color="gray" size={size} className={className} aria-label={label} title={label}>
+        {isDark ? <Sun size={16} /> : <Moon size={16} />}
       </IconButton>
     );
   }
 
   if (variant === 'button') {
     return (
-      <Button
-        onClick={toggleTheme}
-        variant="soft"
-        color="gray"
-        className={className}
-        aria-label={`Switch to ${isDark ? 'light' : 'dark'} mode`}
-      >
+      <Button onClick={toggleTheme} variant="soft" color="gray" className={className} aria-label={label}>
         {isDark ? (
           <>
-            <Sun size={20} className="text-[var(--amber-12)]" />
+            <Sun size={16} />
             <span>Light Mode</span>
           </>
         ) : (
           <>
-            <Moon size={20} className="text-[var(--gray-11)]" />
+            <Moon size={16} />
             <span>Dark Mode</span>
           </>
         )}
@@ -55,12 +46,5 @@ export function ThemeToggle({ variant = 'icon', className = '' }: ThemeTogglePro
   }
 
   // Switch variant
-  return (
-    <Switch
-      checked={isDark}
-      onCheckedChange={toggleTheme}
-      className={className}
-      aria-label={`Switch to ${isDark ? 'light' : 'dark'} mode`}
-    />
-  );
+  return <Switch checked={isDark} onCheckedChange={toggleTheme} className={className} aria-label={label} />;
 }

@@ -20,6 +20,13 @@ import App from '../../App';
 // The ledger's money gate waits for its settings (LedgerMoneyFormat.test.tsx); this test serves
 // none, so its pages render as a USD ledger's would.
 vi.mock('../../components/LedgerMoneyFormat', () => ({ default: ({ children }: { children: import('react').ReactNode }) => children }));
+// The Settings page's cards each ask for a status (SettingsPage.test.tsx); this test serves none.
+vi.mock('../../hooks/queries', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/queries')>()),
+  useMcpTokensQuery: () => ({ data: undefined }),
+  useLatestImportSyncQuery: () => ({ data: undefined }),
+  useBackupRunsQuery: () => ({ data: undefined }),
+}));
 vi.mock('../MerchantManagementPage', () => ({ default: () => 'Merchants page' }));
 vi.mock('../CategoriesPage', () => ({ default: () => 'Categories page' }));
 vi.mock('../InstitutionsPage', () => ({ default: () => 'Institutions page' }));
@@ -143,7 +150,7 @@ const PAGES: Array<[path: string, page: string, refusal: string | null, outcomes
   ['/settings/test-data', 'Test data page', DEPLOYMENT_ADMINS, 'RRRP LLL'],
   // Bank import: GET /api/import/settings and /status and POST /api/import/sync are member
   // routes; the page shows its organization's connection to its admins only (the menu
-  // links it for them).
+  // lists it under the ledger, for the ledger's admins).
   ['/settings/import-settings', 'Bank import page', null, 'PPPP LLL'],
   // The active ledger's organization: /api/organizations/:uuid, price sync.
   ['/settings/organization', 'Organization page', ORG_ADMINS, 'RRPP LLL'],
@@ -170,36 +177,32 @@ const cases = SCENARIO_NAMES.flatMap((scenario) =>
   PAGES.map(([path, page, refusal, outcomes]) => ({ scenario, path, page, refusal, outcome: outcomeFor(outcomes, scenario) }))
 );
 
-/** The Settings menu's links for each scenario. */
+/**
+ * The Settings menu's links for each scenario, in the menu's order (shell/settingsMenu.ts):
+ * you, this ledger, its organization, the deployment.
+ */
+const LEDGER_MENU = [
+  '/settings/ledger', '/settings/general', '/settings/notification-rules', '/settings/import-settings',
+  '/settings/merchants', '/settings/categories', '/settings/institutions', '/settings/budget-matching',
+  '/settings/budget-periods', '/settings/export', '/settings/data-management',
+];
+const DEPLOYMENT_MENU = [
+  '/settings/organizations', '/settings/users', '/settings/notifications', '/settings/backup', '/settings/utilities',
+];
 const MENU: Record<Scenario, string[]> = {
   member: ['/profile', '/settings/mcp'],
-  'ledger admin': [
-    '/profile', '/settings/mcp',
-    '/settings/ledger', '/settings/general', '/settings/categories', '/settings/merchants', '/settings/institutions',
-    '/settings/budget-matching', '/settings/budget-periods', '/settings/notification-rules',
-    '/settings/export', '/settings/data-management',
-  ],
-  'organization admin': [
-    '/profile', '/settings/mcp',
-    '/settings/ledger', '/settings/general', '/settings/categories', '/settings/merchants', '/settings/institutions',
-    '/settings/budget-matching', '/settings/budget-periods', '/settings/notification-rules',
-    '/settings/export', '/settings/data-management',
-    '/settings/organization', '/settings/import-settings', '/settings/price-sync',
-  ],
+  'ledger admin': ['/profile', '/settings/mcp', ...LEDGER_MENU],
+  'organization admin': ['/profile', '/settings/mcp', ...LEDGER_MENU, '/settings/organization', '/settings/price-sync'],
   'deployment admin': [
     '/profile', '/settings/mcp',
-    '/settings/ledger', '/settings/general', '/settings/categories', '/settings/merchants', '/settings/institutions',
-    '/settings/budget-matching', '/settings/budget-periods', '/settings/notification-rules',
-    '/settings/export', '/settings/net-worth-reset', '/settings/data-management', '/settings/test-data',
-    '/settings/organization', '/settings/import-settings', '/settings/price-sync',
-    '/settings/organizations', '/settings/users', '/settings/notifications', '/settings/backup', '/settings/utilities',
+    ...LEDGER_MENU, '/settings/net-worth-reset',
+    '/settings/organization', '/settings/price-sync',
+    // Test data is a development build's page; the tests run as one.
+    ...DEPLOYMENT_MENU, '/settings/test-data',
   ],
   'member with no ledger': ['/profile', '/settings/mcp'],
   'organization admin with no ledger': ['/profile', '/settings/mcp'],
-  'deployment admin with no ledger': [
-    '/profile', '/settings/mcp',
-    '/settings/organizations', '/settings/users', '/settings/notifications', '/settings/backup', '/settings/utilities',
-  ],
+  'deployment admin with no ledger': ['/profile', '/settings/mcp', ...DEPLOYMENT_MENU],
 };
 
 async function expectOutcome(page: string, refusal: string | null, outcome: Outcome) {

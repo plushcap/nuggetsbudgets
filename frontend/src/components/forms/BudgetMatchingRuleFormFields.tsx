@@ -1,12 +1,13 @@
 import React, { useId } from 'react';
 import { type UseFormReturn, Controller } from 'react-hook-form';
-import { Flex, Text, TextField, TextArea, Select, Checkbox, Grid } from '@radix-ui/themes';
+import { Flex, TextField, TextArea, Select } from '@radix-ui/themes';
 import FormSelectRoot from './FormSelectRoot';
 import type { BudgetItem, MerchantLite } from '../../services/api';
 import RadixBudgetItemSelector from '../RadixBudgetItemSelector';
 import RadixMerchantSelector from '../RadixMerchantSelector';
 import { useSeededState } from '../../hooks/useSeededState';
-import FieldError, { fieldErrorDescribedBy, fieldErrorProps } from './FieldError';
+import { fieldErrorDescribedBy, fieldErrorProps } from './FieldError';
+import FormSection, { FormField, ToggleField, fieldHintId } from '../FormSection';
 import CurrencyInput from '../CurrencyInput';
 import { nullableAmountInput } from './optionalAmount';
 import type { BudgetItemMatchingRuleMethod } from '@nuggets/shared';
@@ -42,25 +43,29 @@ export const createDefaultBudgetMatchingRuleForm = (): BudgetMatchingRuleFormDat
 });
 
 const methodOptions = [
-  { value: 'contains', label: 'Contains', description: 'Transaction description contains the text' },
-  { value: 'exact', label: 'Exact Match', description: 'Transaction description exactly matches the text' },
-  { value: 'starts_with', label: 'Starts With', description: 'Transaction description starts with the text' },
-  { value: 'ends_with', label: 'Ends With', description: 'Transaction description ends with the text' },
-  { value: 'regex', label: 'Regex Pattern', description: 'Transaction description matches regular expression' },
-  { value: 'merchant_exact', label: 'Merchant Match', description: 'Transaction is from a specific merchant' },
+  { value: 'contains', label: 'Contains', description: 'The transaction’s description contains the text.' },
+  { value: 'exact', label: 'Exact match', description: 'The transaction’s description is exactly the text.' },
+  { value: 'starts_with', label: 'Starts with', description: 'The transaction’s description starts with the text.' },
+  { value: 'ends_with', label: 'Ends with', description: 'The transaction’s description ends with the text.' },
+  { value: 'regex', label: 'Regex pattern', description: 'The transaction’s description matches a regular expression.' },
+  { value: 'merchant_exact', label: 'Merchant match', description: 'The transaction is from one merchant.' },
 ];
 
 interface BudgetMatchingRuleFormFieldsProps {
   form: UseFormReturn<BudgetMatchingRuleFormData>;
   budgetItems: BudgetItem[];
   merchants: MerchantLite[];
-  /** Lock the budget-item selector (add page, pre-selected via query param). */
+  /** Lock the budget-item selector (a rule added for one budget item). */
   budgetItemDisabled?: boolean;
-  /** Show the "budget item pre-selected" helper text (add page). */
+  /** Show the "budget item pre-selected" helper text. */
   budgetItemPreselectedNote?: boolean;
 }
 
-/** Shared field block for the add/edit budget-matching-rule forms. */
+/**
+ * The fields of the add and edit budget-matching-rule form, as `FormSection`s: what the rule
+ * matches, the amounts it takes, and its order, notes and whether it runs. The dialog around
+ * them supplies the form element and the buttons.
+ */
 const BudgetMatchingRuleFormFields: React.FC<BudgetMatchingRuleFormFieldsProps> = ({
   form,
   budgetItems,
@@ -85,223 +90,178 @@ const BudgetMatchingRuleFormFields: React.FC<BudgetMatchingRuleFormFieldsProps> 
   const isTextBasedMethod = ['exact', 'contains', 'starts_with', 'ends_with', 'regex'].includes(watchedMethod);
   const isMerchantMethod = watchedMethod === 'merchant_exact';
 
+  const budgetItemField = `${fieldId}-budget-item-field`;
+  const merchantField = `${fieldId}-merchant-field`;
+  const methodField = `${fieldId}-method`;
+
   return (
     <Flex direction="column" gap="5">
-      {/* Active Status Toggle */}
-      <Flex direction="column" gap="2">
-        <Flex align="center" gap="2" asChild>
-          <Text as="label" htmlFor="is_active" size="2" weight="medium" color="gray" highContrast style={{ cursor: 'pointer' }}>
-            <Controller
-              control={control}
-              name="is_active"
-              render={({ field }) => (
-                <Checkbox
-                  id="is_active"
-                  checked={!!field.value}
-                  onCheckedChange={(checked) => field.onChange(checked === true)}
-                  size="2"
-                />
-              )}
-            />
-            Rule is active
-          </Text>
-        </Flex>
-        <Text size="2" color="gray">
-          Inactive rules will not be used for automatic budget assignment.
-        </Text>
-      </Flex>
-
-      {/* Budget Item Selection */}
-      <Flex direction="column" gap="2">
-        <Text as="div" id={`${fieldId}-budget-item`} size="2" weight="medium" color="gray" highContrast>
-          Budget Item <Text color="red">*</Text>
-        </Text>
-        <Controller
-          control={control}
-          name="budget_item_id"
-          render={({ field }) => (
-            <RadixBudgetItemSelector
-              aria-labelledby={`${fieldId}-budget-item`}
-              aria-describedby={fieldErrorDescribedBy(`${fieldId}-budget-item-field`, errors.budget_item_id)}
-              value={field.value}
-              onChange={(value) => field.onChange(value || 0)}
-              budgetItems={budgetItems}
-              placeholder="Select a budget item..."
-              disabled={budgetItemDisabled}
-            />
-          )}
-        />
-        <FieldError fieldId={`${fieldId}-budget-item-field`} message={errors.budget_item_id?.message as string | undefined} />
-        {budgetItemPreselectedNote && (
-          <Text size="2" color="gray">
-            Budget item pre-selected. This rule will be created for the specific budget item.
-          </Text>
-        )}
-      </Flex>
-
-      {/* Method Selection */}
-      <Flex direction="column" gap="2">
-        <Text as="label" size="2" weight="medium" htmlFor={`${fieldId}-method`} color="gray" highContrast>
-          Matching Method <Text color="red">*</Text>
-        </Text>
-        <Controller
-          control={control}
-          name="method"
-          render={({ field }) => (
-            <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
-              <Select.Trigger id={`${fieldId}-method`} placeholder="Select matching method..." />
-              <Select.Content>
-                {methodOptions.map(option => (
-                  <Select.Item key={option.value} value={option.value}>
-                    {option.label}
-                  </Select.Item>
-                ))}
-              </Select.Content>
-            </FormSelectRoot>
-          )}
-        />
-        {selectedMethod && (
-          <Text size="2" color="gray">
-            {selectedMethod.description}
-          </Text>
-        )}
-      </Flex>
-
-      {/* Matching Text (for text-based methods) */}
-      {isTextBasedMethod && (
-        <Flex direction="column" gap="2">
-          <Text as="label" size="2" weight="medium" htmlFor="matching_text" color="gray" highContrast>
-            Matching Text <Text color="red">*</Text>
-          </Text>
-          <TextField.Root
-            id="matching_text"
-            {...register('matching_text')}
-            placeholder={watchedMethod === 'regex' ? 'Regular expression pattern' : 'Text to match in transaction descriptions'}
-            size="3"
-            variant="surface"
-            className="font-mono"
-            {...fieldErrorProps('matching_text', errors.matching_text)}
+      <FormSection title="What it matches">
+        <FormField
+          label="Budget item"
+          htmlFor={budgetItemField}
+          labelId={`${fieldId}-budget-item`}
+          required
+          span="full"
+          error={errors.budget_item_id?.message as string | undefined}
+          hint={budgetItemPreselectedNote ? 'Budget item pre-selected. This rule will be created for the specific budget item.' : undefined}
+        >
+          <Controller
+            control={control}
+            name="budget_item_id"
+            render={({ field }) => (
+              <RadixBudgetItemSelector
+                aria-labelledby={`${fieldId}-budget-item`}
+                aria-describedby={fieldErrorDescribedBy(budgetItemField, errors.budget_item_id)}
+                value={field.value}
+                onChange={(value) => field.onChange(value || 0)}
+                budgetItems={budgetItems}
+                placeholder="Select a budget item..."
+                disabled={budgetItemDisabled}
+              />
+            )}
           />
-          <FieldError fieldId="matching_text" message={errors.matching_text?.message as string | undefined} />
-          <Text size="2" color="gray">
-            {watchedMethod === 'regex'
-              ? 'Enter a regular expression, up to 200 characters, with no repeat inside a repeat such as (a+)+'
-              : 'Enter the text to match in transaction descriptions (case-insensitive)'}
-          </Text>
-        </Flex>
-      )}
+        </FormField>
 
-      {/* Merchant Selection (for merchant method) */}
-      {isMerchantMethod && (
-        <Flex direction="column" gap="2">
-          <Text as="div" id={`${fieldId}-merchant`} size="2" weight="medium" color="gray" highContrast>
-            Merchant <Text color="red">*</Text>
-          </Text>
-          <RadixMerchantSelector
-            aria-labelledby={`${fieldId}-merchant`}
-            aria-describedby={fieldErrorDescribedBy(`${fieldId}-merchant-field`, errors.merchant_id)}
-            value={merchantSearch}
-            onChange={setMerchantSearch}
-            onSelectMerchant={(merchant) => setValue('merchant_id', merchant ? merchant.id : null, { shouldValidate: !!errors.merchant_id })}
-            merchants={merchants}
-            required={true}
-            placeholder="Start typing merchant name..."
-            size="3"
+        <FormField label="Matching method" htmlFor={methodField} required hint={selectedMethod?.description}>
+          <Controller
+            control={control}
+            name="method"
+            render={({ field }) => (
+              <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
+                <Select.Trigger id={methodField} placeholder="Select matching method..." />
+                <Select.Content>
+                  {methodOptions.map(option => (
+                    <Select.Item key={option.value} value={option.value}>
+                      {option.label}
+                    </Select.Item>
+                  ))}
+                </Select.Content>
+              </FormSelectRoot>
+            )}
           />
-          {/* The rule schema (shared) refuses merchant_exact without a merchant, on this field. */}
-          <FieldError fieldId={`${fieldId}-merchant-field`} message={errors.merchant_id?.message as string | undefined} />
-        </Flex>
-      )}
+        </FormField>
 
-      {/* Amount Range (optional) */}
-      <Flex direction="column" gap="2">
-        <Text as="div" id={`${fieldId}-amount-range`} size="2" weight="medium" color="gray" highContrast>
-          Amount Range (optional)
-        </Text>
-        <Grid role="group" aria-labelledby={`${fieldId}-amount-range`} columns={{ initial: '1', sm: '2' }} gap="4">
-          <Flex direction="column" gap="1">
-            <Text as="label" htmlFor="amount_min" size="1" color="gray">Minimum Amount</Text>
-            <Controller
-              control={control}
-              name="amount_min"
-              render={({ field }) => (
-                <CurrencyInput
-                  id="amount_min"
-                  ref={field.ref}
-                  {...nullableAmountInput(field.value, field.onChange)}
-                  onBlur={field.onBlur}
-                  hideOwnHint
-                  size="3"
-                  {...fieldErrorProps('amount_min', errors.amount_min)}
-                />
-              )}
-            />
-            <FieldError fieldId="amount_min" message={errors.amount_min?.message} />
-          </Flex>
-          <Flex direction="column" gap="1">
-            <Text as="label" htmlFor="amount_max" size="1" color="gray">Maximum Amount</Text>
-            <Controller
-              control={control}
-              name="amount_max"
-              render={({ field }) => (
-                <CurrencyInput
-                  id="amount_max"
-                  ref={field.ref}
-                  {...nullableAmountInput(field.value, field.onChange)}
-                  onBlur={field.onBlur}
-                  hideOwnHint
-                  size="3"
-                  {...fieldErrorProps('amount_max', errors.amount_max)}
-                />
-              )}
-            />
-            <FieldError fieldId="amount_max" message={errors.amount_max?.message} />
-          </Flex>
-        </Grid>
-        <Text size="2" color="gray">
-          Leave empty to match all amounts. Rule will only apply to transactions within this range.
-        </Text>
-      </Flex>
-
-      {/* Priority */}
-      <Flex direction="column" gap="2">
-        <Text as="label" size="2" weight="medium" htmlFor="priority" color="gray" highContrast>
-          Priority
-        </Text>
-        <Controller
-          control={control}
-          name="priority"
-          render={({ field }) => (
+        {/* Matching text (for the methods that read the description) */}
+        {isTextBasedMethod && (
+          <FormField
+            label="Matching text"
+            htmlFor="matching_text"
+            required
+            error={errors.matching_text?.message as string | undefined}
+            hint={
+              watchedMethod === 'regex'
+                ? 'A regular expression, up to 200 characters, with no repeat inside a repeat such as (a+)+'
+                : 'Upper and lower case are treated the same.'
+            }
+          >
             <TextField.Root
-              id="priority"
-              min="1"
-              max="999"
-              value={field.value?.toString() || '100'}
-              onChange={(e) => field.onChange(parseInt(e.target.value) || 100)}
+              id="matching_text"
+              {...register('matching_text')}
+              placeholder={watchedMethod === 'regex' ? 'Regular expression pattern' : 'Text to match in transaction descriptions'}
               size="3"
-              variant="surface"
+              className="font-mono"
+              {...fieldErrorProps('matching_text', errors.matching_text, fieldHintId('matching_text'))}
+            />
+          </FormField>
+        )}
+
+        {/* Merchant (for the merchant method) */}
+        {isMerchantMethod && (
+          <FormField
+            label="Merchant"
+            htmlFor={merchantField}
+            labelId={`${fieldId}-merchant`}
+            required
+            // The rule schema (shared) refuses merchant_exact without a merchant, on this field.
+            error={errors.merchant_id?.message as string | undefined}
+          >
+            <RadixMerchantSelector
+              aria-labelledby={`${fieldId}-merchant`}
+              aria-describedby={fieldErrorDescribedBy(merchantField, errors.merchant_id)}
+              value={merchantSearch}
+              onChange={setMerchantSearch}
+              onSelectMerchant={(merchant) => setValue('merchant_id', merchant ? merchant.id : null, { shouldValidate: !!errors.merchant_id })}
+              merchants={merchants}
+              required={true}
+              placeholder="Start typing merchant name..."
+              size="3"
+            />
+          </FormField>
+        )}
+      </FormSection>
+
+      <FormSection title="Amount range (optional)" description="Leave both empty to match every amount. With a range, the rule only takes transactions inside it.">
+        <FormField label="Minimum amount" htmlFor="amount_min" error={errors.amount_min?.message}>
+          <Controller
+            control={control}
+            name="amount_min"
+            render={({ field }) => (
+              <CurrencyInput
+                id="amount_min"
+                ref={field.ref}
+                {...nullableAmountInput(field.value, field.onChange)}
+                onBlur={field.onBlur}
+                hideOwnHint
+                size="3"
+                {...fieldErrorProps('amount_min', errors.amount_min)}
+              />
+            )}
+          />
+        </FormField>
+        <FormField label="Maximum amount" htmlFor="amount_max" error={errors.amount_max?.message}>
+          <Controller
+            control={control}
+            name="amount_max"
+            render={({ field }) => (
+              <CurrencyInput
+                id="amount_max"
+                ref={field.ref}
+                {...nullableAmountInput(field.value, field.onChange)}
+                onBlur={field.onBlur}
+                hideOwnHint
+                size="3"
+                {...fieldErrorProps('amount_max', errors.amount_max)}
+              />
+            )}
+          />
+        </FormField>
+      </FormSection>
+
+      <FormSection title="Order and notes">
+        <FormField label="Priority" htmlFor="priority" hint="Lower numbers run first.">
+          <Controller
+            control={control}
+            name="priority"
+            render={({ field }) => (
+              <TextField.Root
+                id="priority"
+                inputMode="numeric"
+                value={field.value?.toString() || '100'}
+                onChange={(e) => field.onChange(parseInt(e.target.value) || 100)}
+                size="3"
+                {...fieldErrorProps('priority', undefined, fieldHintId('priority'))}
+              />
+            )}
+          />
+        </FormField>
+        <FormField label="Notes (optional)" htmlFor="notes" span="full">
+          <TextArea id="notes" rows={3} {...register('notes')} placeholder="Add any notes about this rule..." size="3" />
+        </FormField>
+        <Controller
+          control={control}
+          name="is_active"
+          render={({ field }) => (
+            <ToggleField
+              id="is_active"
+              label="Rule is active"
+              hint="A paused rule stays in the list but isn’t used for automatic assignment."
+              checked={!!field.value}
+              onCheckedChange={(checked) => field.onChange(checked === true)}
             />
           )}
         />
-        <Text size="2" color="gray">
-          Lower numbers have higher priority. Rules are processed in priority order.
-        </Text>
-      </Flex>
-
-      {/* Notes */}
-      <Flex direction="column" gap="2">
-        <Text as="label" size="2" weight="medium" htmlFor="notes" color="gray" highContrast>
-          Notes (optional)
-        </Text>
-        <TextArea
-          id="notes"
-          rows={3}
-          {...register('notes')}
-          placeholder="Add any notes about this rule..."
-          size="3"
-          variant="surface"
-        />
-      </Flex>
+      </FormSection>
     </Flex>
   );
 };

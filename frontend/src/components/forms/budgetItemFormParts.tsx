@@ -1,0 +1,193 @@
+import React from 'react';
+import { Controller, type UseFormReturn } from 'react-hook-form';
+import { X } from 'lucide-react';
+import { Flex, IconButton, TextArea } from '@radix-ui/themes';
+import type { Tag } from '../../services/api';
+import type { BudgetItemFormData } from '../../types/forms';
+import { FormField, fieldHintId } from '../FormSection';
+import RadixIconPicker from '../RadixIconPicker';
+import RadixColorPicker from '../RadixColorPicker';
+import RadixDatePicker from '../RadixDatePicker';
+import TagSelector from '../TagSelector';
+import SingleTagSelector from '../SingleTagSelector';
+import BudgetItemNamespaceTags from '../BudgetItemNamespaceTags';
+import { fieldErrorProps } from './FieldError';
+
+/**
+ * The fields the income, expense and bill forms share, each as a `FormField` for a
+ * `FormSection`: the icon and colour, the tags, the auto-tag, the notes and the agent's
+ * instructions. The three forms differ in what leads; these are what they fold under "More".
+ */
+
+/** A budget item form of any kind, as these shared fields read it. */
+export type AnyBudgetItemForm = UseFormReturn<BudgetItemFormData>;
+
+/** An income, expense or bill form, read as the budget item form it extends. */
+export const asBudgetItemForm = <T extends BudgetItemFormData>(form: UseFormReturn<T>): AnyBudgetItemForm =>
+  form as unknown as AnyBudgetItemForm;
+
+interface AppearanceFieldsProps {
+  form: AnyBudgetItemForm;
+  /** The form's id prefix (`useId()`), so two forms on a page don't share ids. */
+  idPrefix: string;
+  /** What the pickers show for an item that has neither yet: the kind's defaults. */
+  defaultIcon: string;
+  defaultColor: string;
+  disabled?: boolean | undefined;
+}
+
+/** The item's icon and its colour, side by side. */
+export const AppearanceFields: React.FC<AppearanceFieldsProps> = ({ form, idPrefix, defaultIcon, defaultColor, disabled }) => {
+  const { control, watch } = form;
+  const color = watch('color');
+  return (
+    <>
+      <FormField label="Icon" htmlFor={`${idPrefix}-icon`} labelId={`${idPrefix}-icon-label`}>
+        <Controller
+          control={control}
+          name="icon"
+          render={({ field }) => (
+            <RadixIconPicker
+              value={field.value || defaultIcon}
+              onChange={field.onChange}
+              color={color || defaultColor}
+              disabled={disabled}
+              aria-labelledby={`${idPrefix}-icon-label`}
+            />
+          )}
+        />
+      </FormField>
+      <FormField label="Color" htmlFor={`${idPrefix}-color`} labelId={`${idPrefix}-color-label`}>
+        <Controller
+          control={control}
+          name="color"
+          render={({ field }) => (
+            <RadixColorPicker
+              value={field.value || defaultColor}
+              onChange={field.onChange}
+              disabled={disabled}
+              aria-labelledby={`${idPrefix}-color-label`}
+            />
+          )}
+        />
+      </FormField>
+    </>
+  );
+};
+
+interface TagFieldsProps {
+  idPrefix: string;
+  tags: Tag[];
+  selectedTags: Tag[];
+  onTagsChange: (tags: Tag[]) => void;
+  /** The item's uuid, for its report tags; null until it is created. */
+  budgetItemUuid: string | null | undefined;
+}
+
+/** The item's tags, then its tag in each report namespace. */
+export const TagFields: React.FC<TagFieldsProps> = ({ idPrefix, tags, selectedTags, onTagsChange, budgetItemUuid }) => (
+  <>
+    <FormField label="Tags" htmlFor={`${idPrefix}-tags`} labelId={`${idPrefix}-tags-label`} span="full">
+      <TagSelector
+        aria-labelledby={`${idPrefix}-tags-label`}
+        selectedTags={selectedTags}
+        onChange={onTagsChange}
+        tags={tags}
+        placeholder="None"
+      />
+    </FormField>
+    <BudgetItemNamespaceTags budgetItemUuid={budgetItemUuid} variant="fields" />
+  </>
+);
+
+interface AutoTagFieldProps {
+  idPrefix: string;
+  tags: Tag[];
+  autoTag: Tag | null;
+  onAutoTagChange: (tag: Tag | null) => void;
+  /** What the tag lands on: "this expense", "this bill", "this income". */
+  what: string;
+  span?: 'full';
+}
+
+/** The tag every transaction filed under the item gets. */
+export const AutoTagField: React.FC<AutoTagFieldProps> = ({ idPrefix, tags, autoTag, onAutoTagChange, what, span }) => (
+  <FormField
+    label="Auto-tag"
+    htmlFor={`${idPrefix}-auto-tag`}
+    labelId={`${idPrefix}-auto-tag-label`}
+    hint={`Added to every transaction filed under ${what}.`}
+    {...(span ? { span } : {})}
+  >
+    <SingleTagSelector
+      aria-labelledby={`${idPrefix}-auto-tag-label`}
+      aria-describedby={fieldHintId(`${idPrefix}-auto-tag`)}
+      selectedTag={autoTag}
+      onChange={onAutoTagChange}
+      tags={tags}
+      placeholder="None"
+    />
+  </FormField>
+);
+
+/** The notes people keep about the item. */
+export const NotesField: React.FC<{ form: AnyBudgetItemForm; idPrefix: string }> = ({ form, idPrefix }) => (
+  <FormField label="Notes" htmlFor={`${idPrefix}-notes`} span="full">
+    <TextArea id={`${idPrefix}-notes`} size="3" rows={3} {...form.register('notes')} />
+  </FormField>
+);
+
+/** What the ledger's agent reads when it files or questions transactions under the item. */
+export const InstructionsField: React.FC<{ form: AnyBudgetItemForm; idPrefix: string }> = ({ form, idPrefix }) => (
+  <FormField
+    label="AI instructions"
+    htmlFor={`${idPrefix}-instructions`}
+    span="full"
+    hint="Read by your Nuggets agent when it files or questions transactions here."
+  >
+    <TextArea
+      id={`${idPrefix}-instructions`}
+      size="3"
+      rows={3}
+      placeholder="Tell the agent how to treat this (optional)"
+      {...form.register('instructions')}
+      {...fieldErrorProps(`${idPrefix}-instructions`, undefined, fieldHintId(`${idPrefix}-instructions`))}
+    />
+  </FormField>
+);
+
+interface OptionalDateProps {
+  /** The picker's id. */
+  id: string;
+  /** The id of the field's label (`FormField`'s `labelId`). */
+  labelId: string;
+  /** The day, 'YYYY-MM-DD'; empty or null for none. */
+  value: string | null | undefined;
+  /** The day picked, or '' once it is cleared. */
+  onChange: (day: string) => void;
+  /** What the clear button takes away ("target date"). */
+  what: string;
+  describedBy?: string | undefined;
+}
+
+/** A date that may be left empty: the date picker, with a button that clears a day once one is set. */
+export const OptionalDate: React.FC<OptionalDateProps> = ({ id, labelId, value, onChange, what, describedBy }) => (
+  <Flex align="center" gap="2">
+    <Flex direction="column" flexGrow="1" minWidth="0">
+      <RadixDatePicker
+        id={id}
+        size="3"
+        value={value || ''}
+        onChange={onChange}
+        placeholder="No date"
+        aria-labelledby={labelId}
+        aria-describedby={describedBy}
+      />
+    </Flex>
+    {value && (
+      <IconButton type="button" size="3" variant="ghost" color="gray" aria-label={`Clear the ${what}`} onClick={() => onChange('')}>
+        <X size={16} aria-hidden="true" />
+      </IconButton>
+    )}
+  </Flex>
+);

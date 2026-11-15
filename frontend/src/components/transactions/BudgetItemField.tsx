@@ -1,6 +1,6 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
-import { Badge, Box, Flex, Text } from '@radix-ui/themes';
+import { Link as RouterLink } from 'react-router-dom';
+import { Badge, Box, Flex, Link, Text } from '@radix-ui/themes';
 import { Check, ExternalLink, Tag as TagIcon } from 'lucide-react';
 import type { BudgetItem } from '../../services/api';
 import RadixBudgetItemSelector from '../RadixBudgetItemSelector';
@@ -39,7 +39,7 @@ export const BudgetItemField: React.FC<BudgetItemFieldProps> = ({
   return (
     <Box>
       <FieldCaption id={CAPTION_ID}>
-        Budget Item
+        Budget item
         <FieldStatus {...status} />
         {isSplitParent && (
           <Badge color="gray" size="1" ml="2">
@@ -59,24 +59,19 @@ export const BudgetItemField: React.FC<BudgetItemFieldProps> = ({
           {/* The chosen budget item, with a link to its rules */}
           {value ? (
             <Flex align="center" justify="between" mt="2">
-              <Text size="1" color="green" highContrast>
+              <Text size="1" color="green">
                 <Flex as="span" align="center" gap="1">
                   <Check size={12} />
                   Budget item selected
                 </Flex>
               </Text>
               {chosenUuid && (
-                <a
-                  href={`/budget-items/${chosenUuid}/rules`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs text-[var(--accent-11)] hover:text-[var(--accent-12)]"
-                >
+                <Link href={`/budget-items/${chosenUuid}/rules`} target="_blank" rel="noopener noreferrer" size="1" weight="medium">
                   <Flex as="span" align="center" gap="1">
-                    View Rules
+                    View rules
                     <ExternalLink size={12} />
                   </Flex>
-                </a>
+                </Link>
               )}
             </Flex>
           ) : null}
@@ -84,22 +79,18 @@ export const BudgetItemField: React.FC<BudgetItemFieldProps> = ({
       ) : (
         <ReadOnlyValue>
           {isSplitParent ? (
-            <Text color="gray">Each split has its own budget item. Use Edit Splits below to change them.</Text>
+            <Text color="gray">Each split has its own budget item. Use Edit splits, on the Splits card, to change them.</Text>
           ) : budgetItemName ? (
             <Flex align="center" justify="between">
               <Flex align="center" gap="2">
-                <TagIcon size={16} className="text-[var(--green-12)]" />
-                <Text weight="medium" color="gray" highContrast>
-                  {budgetItemName}
-                </Text>
+                <TagIcon size={16} className="text-[var(--gray-11)]" />
+                <Text weight="medium">{budgetItemName}</Text>
               </Flex>
               {budgetItemUuid && (
-                <Link
-                  to={`/budget-items/${budgetItemUuid}/rules`}
-                  className="text-sm font-medium transition-colors text-[var(--accent-11)] hover:text-[var(--accent-12)]"
-                  title="View automatic assignment rules for this budget item"
-                >
-                  View Rules
+                <Link asChild size="2" weight="medium">
+                  <RouterLink to={`/budget-items/${budgetItemUuid}/rules`} title="View automatic assignment rules for this budget item">
+                    View rules
+                  </RouterLink>
                 </Link>
               )}
             </Flex>

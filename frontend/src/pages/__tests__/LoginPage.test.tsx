@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { Theme } from '@radix-ui/themes';
@@ -66,18 +66,47 @@ describe('LoginPage', () => {
     expect(setup.refetch).toHaveBeenCalled();
   });
 
+  it("names a server error's request id on that screen, so a report can quote it", () => {
+    auth.user = null;
+    const error = Object.assign(new Error('Internal error'), { status: 500, requestId: 'req-setup-1' });
+    setup.query = { isLoading: false, isError: true, error, data: undefined, isFetching: false, refetch: setup.refetch };
+    renderLogin();
+    expect(screen.getByRole('alert')).toHaveTextContent('Reference req-setup-1');
+    expect(screen.queryByLabelText('Email')).not.toBeInTheDocument();
+  });
+
+  // jsdom has no WebAuthn: the page is the password form alone.
+  it('is the password form alone where the browser has no passkeys', async () => {
+    auth.user = null;
+    renderLogin();
+    await screen.findByLabelText('Email');
+    expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['Sign in']);
+    expect(screen.queryByRole('button', { name: 'Sign in with a passkey' })).not.toBeInTheDocument();
+    expect(screen.queryByText('or use your password')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign in' })).toHaveAttribute('type', 'submit');
+  });
+
+  it('shows and hides the password as typed', async () => {
+    auth.user = null;
+    renderLogin();
+    const password = await screen.findByLabelText('Password');
+    expect(password).toHaveAttribute('type', 'password');
+    screen.getByRole('button', { name: 'Show password' }).click();
+    await waitFor(() => expect(password).toHaveAttribute('type', 'text'));
+  });
+
   it('fills in a remembered email, with "Remember my email" ticked', async () => {
     auth.user = null;
     localStorage.setItem('nuggets_remembered_email', 'ada@example.com');
     renderLogin();
-    expect(await screen.findByLabelText('Email address')).toHaveValue('ada@example.com');
+    expect(await screen.findByLabelText('Email')).toHaveValue('ada@example.com');
     expect(screen.getByRole('checkbox', { name: 'Remember my email' })).toBeChecked();
   });
 
   it('starts empty without one', async () => {
     auth.user = null;
     renderLogin();
-    expect(await screen.findByLabelText('Email address')).toHaveValue('');
+    expect(await screen.findByLabelText('Email')).toHaveValue('');
     expect(screen.getByRole('checkbox', { name: 'Remember my email' })).not.toBeChecked();
   });
 

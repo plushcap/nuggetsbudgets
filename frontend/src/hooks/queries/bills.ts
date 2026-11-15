@@ -20,8 +20,8 @@ export const billKeys = {
 };
 
 /** The bills due in `month` ('YYYY-MM'), with their status and the month's totals. */
-export function useBillMonthQuery(month: string) {
-  return useQuery({ queryKey: billKeys.month(month), queryFn: () => getBillMonth(month) });
+export function useBillMonthQuery(month: string, options?: { meta?: Record<string, unknown> }) {
+  return useQuery({ queryKey: billKeys.month(month), queryFn: () => getBillMonth(month), ...options });
 }
 
 export function useBillForecastQuery(months = 12) {

@@ -37,10 +37,10 @@ describe('BillFormFields budget check', () => {
         <Bill values={{ recurring_payment_amount: 150.3, recurring_payment_frequency: 1, default_budget_amount: 100 }} />
       </Theme>,
     );
-    expect(screen.getByText('Insufficient Budget Amount')).toBeInTheDocument();
+    expect(screen.getByText('Monthly budget is too low')).toBeInTheDocument();
     // One month, not "1 months".
     expect(screen.getByText(/÷ 1 month until payment = \$150\.30$/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Fix Budget Amounts' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Set to $150.30 a month' }));
     expect(billForm.getValues('default_budget_amount')).toBe(150.3);
   });
 

@@ -1,0 +1,307 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { Routes, Route, useLocation } from 'react-router-dom';
+import { Theme } from '@radix-ui/themes';
+import { renderWithProviders } from '../../test/renderWithProviders';
+import { mockApi } from '../../test/apiServer';
+import { account, transaction, transactionsPage, type AccountWire } from '../../test/fixtures';
+import { usePageChrome } from '../../components/shell/pageChrome';
+import type { Account } from '../../services/api';
+import AccountDetailPage, { accountUpdateBody } from '../AccountDetailPage';
+
+// The chart needs a laid-out DOM; the figures around it are what is checked.
+vi.mock('@nivo/line', () => ({ ResponsiveLine: () => null }));
+vi.mock('react-hot-toast', () => {
+  const toast = Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() });
+  return { default: toast, toast };
+});
+
+// Radix Select uses pointer capture and scrollIntoView, which jsdom doesn't implement.
+Object.assign(Element.prototype, {
+  hasPointerCapture: () => false,
+  setPointerCapture: () => {},
+  releasePointerCapture: () => {},
+  scrollIntoView: () => {},
+});
+
+/** A checking account a sync has reported a balance for. */
+const connected = (overrides: Partial<AccountWire> = {}) =>
+  account({
+    id: 7,
+    name: 'Everyday',
+    institution_name: 'Harbor Bank',
+    calculated_balance: '900.00',
+    import_provider: 'simplefin',
+    import_enabled: true,
+    import_account_id: 'ACT-7',
+    import_balance: '1000.25',
+    import_available_balance: '950.00',
+    import_balance_date: new Date().toISOString(),
+    import_last_sync: new Date().toISOString(),
+    custom_sort: 3,
+    subtype: null,
+    ...overrides,
+  });
+
+const api = (one: AccountWire, balance: string | null = '900.00') =>
+  mockApi({
+    'GET /accounts/:uuid': one,
+    'GET /accounts/:uuid/balance': { account_id: one.id, balance, balance_unavailable: balance === null },
+    'GET /accounts/:uuid/balance-history': {
+      account_id: one.id,
+      balance_history: [
+        { account_id: one.id, balance_date: '2026-11-14', balance: 900 },
+        { account_id: one.id, balance_date: '2026-10-31', balance: 640.5 },
+      ],
+    },
+    'GET /accounts/:uuid/transactions': transactionsPage([transaction({ id: 1, description: 'Corner shop' })], { limit: 25 }),
+    'GET /budgets/periods': [],
+    'GET /budgets/items': [],
+    'GET /tenants/current/users': [],
+    'GET /tags': [],
+    'PUT /accounts/:uuid': { status: 500, body: { error: 'not under test', code: 'INTERNAL_ERROR', requestId: 'req-500' } },
+    'POST /accounts/:uuid/disconnect-bank': { success: true },
+  });
+
+/** The address the page is at, and what it asks of the header. */
+const Probe = () => {
+  const location = useLocation();
+  const chrome = usePageChrome();
+  return (
+    <>
+      <output data-testid="search">{location.search}</output>
+      <output data-testid="hides-search">{String(chrome.hidesSearch)}</output>
+    </>
+  );
+};
+
+const renderPage = (one: AccountWire, query = '') =>
+  renderWithProviders(
+    <Theme>
+      <Probe />
+      <Routes>
+        <Route path="/accounts/:uuid" element={<AccountDetailPage />} />
+        <Route path="/accounts/edit/:uuid" element={<p>The edit page</p>} />
+      </Routes>
+    </Theme>,
+    { route: `/accounts/${one.uuid}${query}` },
+  );
+
+const band = async () => within(await screen.findByRole('group', { name: /against the bank$/ }));
+const openMenu = async () => userEvent.click(await screen.findByRole('button', { name: 'More account actions' }));
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('AccountDetailPage', () => {
+  it("sets Nuggets' balance beside the bank's, and says in words how they differ", async () => {
+    const server = api(connected());
+    renderPage(connected());
+    const figures = await band();
+    expect(await figures.findByText('$900.00')).toBeInTheDocument();
+    expect(figures.getByText('$1,000.25')).toBeInTheDocument();
+    expect(figures.getByText('$950.00')).toBeInTheDocument(); // available
+    expect(figures.getByText('$100.25')).toBeInTheDocument();
+    expect(figures.getByText('Nuggets is below the bank')).toBeInTheDocument();
+    const note = screen.getByRole('note');
+    expect(note).toHaveTextContent('Balances don’t match');
+    expect(note).toHaveTextContent(/Nuggets is \$100\.25 below the bank’s balance of/);
+    expect(screen.getByRole('heading', { level: 1, name: 'Harbor Bank · Everyday' })).toBeInTheDocument();
+    expect(screen.getByText(/connected via SimpleFin · last synced/)).toBeInTheDocument();
+    expect(server.calls('GET /accounts/:uuid/balance-history')[0].query.get('limit')).toBe('12');
+  });
+
+  it('says the balances match when they do, with no warning', async () => {
+    api(connected({ import_balance: '900.00' }));
+    renderPage(connected({ import_balance: '900.00' }));
+    const figures = await band();
+    expect(await figures.findByText('The balances match')).toBeInTheDocument();
+    expect(figures.getByText('$0.00')).toBeInTheDocument();
+    expect(screen.queryByText('Balances don’t match')).not.toBeInTheDocument();
+  });
+
+  // The broker's total is securities plus cash and the balance in Nuggets the cash alone: a "mismatch"
+  // of the holdings' value, with advice to adjust the balance by it, would be wrong.
+  it('does not compare an investment account’s cash with the broker’s total, and points at the reconciliation', async () => {
+    const brokerage = connected({ account_type: 'investment', account_group: 'investments', import_account_rebalance: false });
+    api(brokerage);
+    renderPage(brokerage);
+    const figures = await band();
+    expect(await figures.findByText('Not compared: the broker’s total includes holdings')).toBeInTheDocument();
+    expect(figures.queryByText('$100.25')).not.toBeInTheDocument();
+    expect(screen.queryByText('Balances don’t match')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Reconciliation compares/ })).toHaveAttribute('href', '/investments/reconciliation');
+  });
+
+  // An account that rebalances to the imported balance holds the broker's total, so the two do compare.
+  it('still compares an investment account that rebalances to the imported balance', async () => {
+    const brokerage = connected({ account_type: 'investment', account_group: 'investments', import_account_rebalance: true });
+    api(brokerage);
+    renderPage(brokerage);
+    expect(await (await band()).findByText('Nuggets is below the bank')).toBeInTheDocument();
+    expect(screen.getByText('Balances don’t match')).toBeInTheDocument();
+  });
+
+  it('words a debt the way it reads: the bank shows more owed, or less', async () => {
+    const loan = connected({ type: 'Liability', account_type: 'loan', account_group: 'loans', import_balance: '-1200.00', import_available_balance: null });
+    api(loan, '-1000.00');
+    renderPage(loan);
+    const figures = await band();
+    expect(await figures.findByText('The bank shows more owed')).toBeInTheDocument();
+    expect(figures.getByText('$200.00')).toBeInTheDocument();
+    expect(screen.getByRole('note')).toHaveTextContent(/Nuggets shows \$200\.00 less owed than the bank/);
+  });
+
+  it('has nothing to compare for an account no bank reports on, and never shows an unavailable balance as zero', async () => {
+    const manual = account({ id: 8, name: 'Cash tin', calculated_balance: null, balance_unavailable: true });
+    api(manual, null);
+    renderPage(manual);
+    const figures = await band();
+    expect(await figures.findByText('Unavailable')).toBeInTheDocument();
+    expect(figures.getByText('Not connected to a bank')).toBeInTheDocument();
+    expect(figures.getByText('Nothing to compare with')).toBeInTheDocument();
+    expect(figures.queryByText('$0.00')).not.toBeInTheDocument();
+    await openMenu();
+    expect(await screen.findByRole('menuitem', { name: 'Hide account' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Disconnect from bank' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Sync transactions' })).not.toBeInTheDocument();
+  });
+
+  it("reads the register's filters from the address, sends them to the API and writes changes back", async () => {
+    const server = api(connected());
+    renderPage(connected(), '?search=shop&reviewStatus=flagged&dateFrom=2026-10-01&page=2');
+    expect(await screen.findByRole('searchbox', { name: 'Search this account' })).toHaveValue('shop');
+    await waitFor(() => expect(server.calls('GET /accounts/:uuid/transactions').length).toBeGreaterThan(0));
+    const first = server.calls('GET /accounts/:uuid/transactions')[0].query;
+    expect(Object.fromEntries(first)).toEqual({ page: '2', limit: '50', search: 'shop', review_status: 'flagged', date_from: '2026-10-01' });
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Type' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Income' }));
+    await waitFor(() => expect(screen.getByTestId('search')).toHaveTextContent('transactionType=income'));
+    // A new filter starts from the first page.
+    expect(screen.getByTestId('search')).not.toHaveTextContent('page=');
+    await waitFor(() => {
+      const calls = server.calls('GET /accounts/:uuid/transactions');
+      const last = calls[calls.length - 1].query;
+      expect(last.get('type')).toBe('income');
+      expect(last.get('page')).toBe('1');
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await waitFor(() => expect(screen.getByTestId('search')).toHaveTextContent(/^$/));
+    expect(screen.getByRole('searchbox', { name: 'Search this account' })).toHaveValue('');
+  });
+
+  it('keeps the budget and amount filters behind More filters, open when the address has one', async () => {
+    api(connected());
+    const { unmount } = renderPage(connected());
+    await band();
+    expect(screen.queryByRole('combobox', { name: 'Budget period' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'More filters' }));
+    expect(screen.getByRole('combobox', { name: 'Budget period' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Budget item' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Minimum amount' })).toBeInTheDocument();
+    unmount();
+
+    renderPage(connected(), '?amountMin=12.5');
+    expect(await screen.findByRole('textbox', { name: 'Minimum amount' })).toHaveValue('12.50');
+  });
+
+  it('hides the header search: the register has its own', async () => {
+    api(connected());
+    renderPage(connected());
+    await band();
+    expect(screen.getByTestId('hides-search')).toHaveTextContent('true');
+  });
+
+  it('hides the account from its menu, after asking, sending the account as it is with that one flag changed', async () => {
+    const server = api(connected());
+    renderPage(connected());
+    await openMenu();
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Hide account' }));
+    const dialog = within(await screen.findByRole('alertdialog'));
+    expect(dialog.getByText('Hide Everyday?')).toBeInTheDocument();
+    expect(server.calls('PUT /accounts/:uuid')).toHaveLength(0);
+    await userEvent.click(dialog.getByRole('button', { name: 'Hide account' }));
+    await waitFor(() => expect(server.calls('PUT /accounts/:uuid')).toHaveLength(1));
+    const sent = Object.fromEntries((server.calls('PUT /accounts/:uuid')[0].body as FormData).entries());
+    expect(sent).toMatchObject({ name: 'Everyday', account_type: 'checking', hide_account: 'true', is_active: 'true', custom_sort: '3' });
+  });
+
+  it('offers to show a hidden account and reopen a closed one, and marks both beside the title', async () => {
+    const shut = connected({ hide_account: true, close_account: true });
+    const server = api(shut);
+    renderPage(shut);
+    expect(await screen.findByText('Hidden')).toBeInTheDocument();
+    expect(screen.getByText('Closed')).toBeInTheDocument();
+    await openMenu();
+    expect(await screen.findByRole('menuitem', { name: 'Show account' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Reopen account' }));
+    await waitFor(() => expect(server.calls('PUT /accounts/:uuid')).toHaveLength(1));
+    const sent = Object.fromEntries((server.calls('PUT /accounts/:uuid')[0].body as FormData).entries());
+    expect(sent).toMatchObject({ is_active: 'true', hide_account: 'true' });
+  });
+
+  it('disconnects the account from the bank, after asking', async () => {
+    const server = api(connected());
+    renderPage(connected());
+    await openMenu();
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Disconnect from bank' }));
+    const dialog = within(await screen.findByRole('alertdialog'));
+    await userEvent.click(dialog.getByRole('button', { name: 'Disconnect' }));
+    await waitFor(() => expect(server.calls('POST /accounts/:uuid/disconnect-bank')).toHaveLength(1));
+  });
+
+  it('leads to the edit page from its menu and its side card', async () => {
+    api(connected());
+    renderPage(connected());
+    expect(await screen.findByRole('link', { name: 'Edit account' })).toHaveAttribute('href', `/accounts/edit/${connected().uuid}`);
+    expect(screen.getByRole('link', { name: 'Add transaction' })).toHaveAttribute('href', `/accounts/${connected().uuid}/add-transaction`);
+    await openMenu();
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit account' }));
+    expect(await screen.findByText('The edit page')).toBeInTheDocument();
+  });
+
+  it("opens Adjust balance with Nuggets' balance, and offers the bank's as the new one", async () => {
+    api(connected());
+    renderPage(connected());
+    await band();
+    await userEvent.click(screen.getByRole('button', { name: 'Adjust balance' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Adjust balance' }));
+    expect(dialog.getByText('$900.00')).toBeInTheDocument();
+    expect(dialog.getByRole('textbox', { name: 'New balance' })).toHaveValue('');
+    await userEvent.click(dialog.getByRole('button', { name: 'Use the bank’s balance' }));
+    expect(dialog.getByRole('textbox', { name: 'New balance' })).toHaveValue('1,000.25');
+    expect(dialog.getByText('+$100.25')).toBeInTheDocument();
+  });
+
+  it("says when the account didn't load, and offers to try again", async () => {
+    mockApi({ 'GET /accounts/:uuid': { status: 500, body: { error: 'Something went wrong', code: 'INTERNAL_ERROR', requestId: 'req-500' } } });
+    renderPage(connected());
+    expect(await screen.findByRole('heading', { level: 1, name: "This account didn't load" })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument();
+  });
+});
+
+describe('accountUpdateBody', () => {
+  const stored = {
+    name: 'Card', type: 'Liability', account_type: 'credit_card', account_group: 'credit cards', icon: 'CreditCard',
+    close_account: false, hide_transactions: true, hide_account: false, exclude_account_balance: true,
+    is_envelope_account: false, require_zero_balance: true, default_pay_from_account_id: 4, custom_sort: null, subtype: 'rewards',
+    notes: 'kept', instructions: 'kept', institution_id: 9, account_number: '1234',
+  } as unknown as Account;
+
+  it('sends every field the route would otherwise reset, as stored, with the change applied', () => {
+    expect(Object.fromEntries(accountUpdateBody(stored, { close_account: true }).entries())).toEqual({
+      name: 'Card', type: 'Liability', account_type: 'credit_card', account_group: 'credit cards', icon: 'CreditCard',
+      is_active: 'false', hide_transactions: 'true', hide_account: 'false', exclude_account_balance: 'true',
+      is_envelope_account: 'false', require_zero_balance: 'true', default_pay_from_account_id: '4', subtype: 'rewards',
+    });
+  });
+
+  it('sends an empty pay-from account for none, which the route reads as none', () => {
+    const body = accountUpdateBody({ ...stored, default_pay_from_account_id: null }, { hide_account: true });
+    expect(body.get('default_pay_from_account_id')).toBe('');
+    expect(body.get('hide_account')).toBe('true');
+  });
+});

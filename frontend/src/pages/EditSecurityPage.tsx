@@ -1,38 +1,36 @@
 import React, { useEffect } from 'react';
-import { useForm, Controller } from 'react-hook-form';
-import { useNavigate, useParams } from 'react-router-dom';
-import { Card, Flex, Grid, Box, Text, TextField, TextArea, Select, Switch, Button } from '@radix-ui/themes';
-import FormSelectRoot from '../components/forms/FormSelectRoot';
-import { Layers } from 'lucide-react';
+import { useForm } from 'react-hook-form';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
+import { Button } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
 import PageHeader from '../components/PageHeader';
+import { eyebrowText } from '../components/Eyebrow';
 import PageLoader from '../components/PageLoader';
+import LoadError from '../components/LoadError';
+import EmptyState from '../components/EmptyState';
+import FormCard from '../components/FormCard';
+import FormActions from '../components/FormActions';
 import FundCompositionEditor from '../components/FundCompositionEditor';
+import SecurityFormFields, { type SecurityFormData, createDefaultSecurityForm } from '../components/forms/SecurityFormFields';
+import { useBreadcrumb } from '../components/shell/pageChrome';
 import { useSecurityQuery, useUpdateSecurityMutation } from '../hooks/queries/investments';
 import { logger } from '../utils/logger';
-import { SECURITY_TYPES, SECURITY_TYPE_LABELS, type SecurityType } from '@nuggets/shared';
-import FieldError, { fieldErrorProps } from '../components/forms/FieldError';
-import { apiErrorMessage } from '../utils/errors';
-import PageContainer from '../components/PageContainer';
+import type { SecurityType } from '@nuggets/shared';
+import { apiErrorMessage, errorCode, errorStatus } from '../utils/errors';
+import PageContainer, { PageStack } from '../components/PageContainer';
 
-interface SecurityForm {
-  ticker: string;
-  name: string;
-  security_type: SecurityType;
-  notes: string;
-  is_pass_through: boolean;
-  is_active: boolean;
-}
-
+const LIST_PATH = '/investments/securities';
+const TRAIL = [{ label: 'Securities', to: LIST_PATH }];
+const EYEBROW = eyebrowText('Investments', 'Securities');
 
 const EditSecurityPage: React.FC = () => {
   const navigate = useNavigate();
   const { uuid } = useParams<{ uuid: string }>();
-  const { data: security, isLoading } = useSecurityQuery(uuid);
+  const { data: security, isLoading, isError, error, refetch, isRefetching } = useSecurityQuery(uuid);
   const updateMutation = useUpdateSecurityMutation();
-  const { register, handleSubmit, control, reset, formState: { errors, isSubmitting } } = useForm<SecurityForm>({
-    defaultValues: { ticker: '', name: '', security_type: 'stock', notes: '', is_pass_through: false, is_active: true },
-  });
+  const form = useForm<SecurityFormData>({ defaultValues: createDefaultSecurityForm() });
+  const { handleSubmit, reset, setError, formState: { isSubmitting } } = form;
+  useBreadcrumb(TRAIL);
 
   useEffect(() => {
     if (security) {
@@ -47,70 +45,84 @@ const EditSecurityPage: React.FC = () => {
     }
   }, [security, reset]);
 
-  const onSubmit = async (data: SecurityForm) => {
+  const onSubmit = async (data: SecurityFormData) => {
     if (!uuid) return;
     try {
       await updateMutation.mutateAsync({ uuid, data: { ...data, notes: data.notes.trim() || null } });
       toast.success('Security updated');
-      navigate('/investments/securities');
+      navigate(LIST_PATH);
     } catch (err) {
       logger.error({ err }, 'Failed to update security');
-      toast.error(apiErrorMessage(err, 'Failed to update security'));
+      const message = apiErrorMessage(err, 'Failed to update security');
+      // A ticker another security has is said beside the ticker, where it is fixed.
+      if (errorCode(err) === 'SECURITY_EXISTS') setError('ticker', { message }, { shouldFocus: true });
+      else toast.error(message);
     }
   };
 
-  if (isLoading) return <PageContainer width="form"><PageLoader label="Loading security…" /></PageContainer>;
+  const header = (title: string) => <PageHeader eyebrow={EYEBROW} title={title} backPath={LIST_PATH} backLabel="Back to securities" />;
+
+  if (isLoading) {
+    return (
+      <PageContainer width="form">
+        {header('Edit security')}
+        <PageLoader label="Loading security" />
+      </PageContainer>
+    );
+  }
+
+  if (isError && ![400, 404].includes(errorStatus(error) ?? 0)) {
+    return (
+      <PageContainer width="form">
+        <LoadError
+          title="The security didn't load"
+          message="The server couldn't be reached, or it failed. The security is unchanged."
+          error={error}
+          onRetry={() => void refetch()}
+          retrying={isRefetching}
+        />
+      </PageContainer>
+    );
+  }
+
+  if (!uuid || !security) {
+    return (
+      <PageContainer width="form">
+        {header('Edit security')}
+        <EmptyState
+          title="Security not found"
+          description="It may have been deleted, or the address is for another ledger."
+          action={
+            <Button asChild>
+              <RouterLink to={LIST_PATH}>Back to securities</RouterLink>
+            </Button>
+          }
+        />
+      </PageContainer>
+    );
+  }
 
   return (
     <PageContainer width="form">
-      <PageHeader title="Edit security" icon={<Layers />} backPath="/investments/securities" />
-      <Card>
-        <form onSubmit={handleSubmit(onSubmit)}>
-          <Flex direction="column" gap="4" p="2">
-            <Grid columns={{ initial: '1', sm: '2' }} gap="3">
-              <Box>
-                <Text as="label" htmlFor="edit-security-ticker" size="2" mb="1" weight="medium" style={{ display: 'block' }}>Ticker</Text>
-                <TextField.Root id="edit-security-ticker" {...register('ticker', { required: 'Ticker is required' })} {...fieldErrorProps('edit-security-ticker', errors.ticker)} />
-                <FieldError fieldId="edit-security-ticker" message={errors.ticker?.message} />
-              </Box>
-              <Box>
-                <Text as="label" htmlFor="edit-security-name" size="2" mb="1" weight="medium" style={{ display: 'block' }}>Name</Text>
-                <TextField.Root id="edit-security-name" {...register('name', { required: 'Name is required' })} {...fieldErrorProps('edit-security-name', errors.name)} />
-                <FieldError fieldId="edit-security-name" message={errors.name?.message} />
-              </Box>
-            </Grid>
-            <Controller control={control} name="security_type" render={({ field }) => (
-              <label>
-                <Text as="div" size="2" mb="1" weight="medium">Type</Text>
-                <FormSelectRoot value={field.value} onValueChange={field.onChange}>
-                  <Select.Trigger style={{ width: '100%' }} />
-                  <Select.Content>{SECURITY_TYPES.map((t) => <Select.Item key={t} value={t}>{SECURITY_TYPE_LABELS[t]}</Select.Item>)}</Select.Content>
-                </FormSelectRoot>
-              </label>
-            )} />
-            <label>
-              <Text as="div" size="2" mb="1" weight="medium">Notes</Text>
-              <TextArea {...register('notes')} placeholder="e.g. Category: Large Blend" rows={2} />
-            </label>
-            <Controller control={control} name="is_pass_through" render={({ field }) => (
-              <Flex align="center" gap="2" width="fit-content" asChild><label><Switch checked={field.value} onCheckedChange={field.onChange} /><Text size="2">Pass-through fund (split into multiple weighted categories)</Text></label></Flex>
-            )} />
-            <Controller control={control} name="is_active" render={({ field }) => (
-              <Flex align="center" gap="2" width="fit-content" asChild><label><Switch checked={field.value} onCheckedChange={field.onChange} /><Text size="2">Active</Text></label></Flex>
-            )} />
-            <Flex gap="3" justify="end">
-              <Button type="button" variant="soft" color="gray" onClick={() => navigate('/investments/securities')}>Cancel</Button>
-              <Button type="submit" disabled={isSubmitting}>Save</Button>
-            </Flex>
-          </Flex>
-        </form>
-      </Card>
+      {header(`Edit ${security.ticker}`)}
+      <PageStack>
+        <FormCard onSubmit={handleSubmit(onSubmit)}>
+          <SecurityFormFields
+            form={form}
+            idPrefix="edit-security"
+            showActive
+            // Open when a switch is away from its default, so what is set is seen.
+            moreOpen={security.is_pass_through || !security.is_active}
+          />
+          <FormActions>
+            <Button size="3" type="submit" loading={isSubmitting}>
+              Save
+            </Button>
+          </FormActions>
+        </FormCard>
 
-      {uuid && security && (
-        <Box mt="4">
-          <FundCompositionEditor securityUuid={uuid} isPassThrough={security.is_pass_through} securityType={security.security_type} />
-        </Box>
-      )}
+        <FundCompositionEditor securityUuid={uuid} isPassThrough={security.is_pass_through} securityType={security.security_type} />
+      </PageStack>
     </PageContainer>
   );
 };

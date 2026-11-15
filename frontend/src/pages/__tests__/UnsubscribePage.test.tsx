@@ -33,9 +33,14 @@ describe('UnsubscribePage', () => {
     expect(api.inspect).toHaveBeenCalledWith(token);
     expect(api.unsubscribe).not.toHaveBeenCalled();
     expect(window.location.hash).toBe('');
+    // The other way out is offered beside it, in every state.
+    expect(screen.getByRole('button', { name: 'Open my notification settings' })).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Stop these emails' }));
-    expect(await screen.findByRole('heading', { name: 'You won’t get these any more' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'You’re unsubscribed' })).toBeInTheDocument();
+    expect(screen.getByText(/You won’t get “A large purchase” emails any more/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Stop these emails' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open my notification settings' })).toBeInTheDocument();
     expect(api.unsubscribe).toHaveBeenCalledWith(token);
   });
 

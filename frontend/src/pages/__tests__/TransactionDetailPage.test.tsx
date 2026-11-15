@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
@@ -8,6 +8,11 @@ import TransactionDetailPage from '../TransactionDetailPage';
 
 const updateTransaction = vi.fn().mockResolvedValue({});
 const uploadAttachments = vi.hoisted(() => vi.fn().mockResolvedValue({}));
+const deleteTransaction = vi.hoisted(() => vi.fn().mockResolvedValue({}));
+// What the account's register is asked, and what it answers (the balance impact reads it).
+const registerAsked = vi.hoisted(() => vi.fn());
+let registerAnswer: { data: unknown; isLoading: boolean; isPlaceholderData?: boolean } = { data: undefined, isLoading: false };
+let attachmentsData: Record<string, unknown>[] = [];
 
 // Stable reference so the seed effect (guarded by seededTxIdRef) doesn't loop.
 const transaction = {
@@ -50,11 +55,15 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useUsersQuery: () => ({ data: emptyArr }),
     useTagsQuery: () => ({ data: emptyArr }),
     useTransactionTagsQuery: () => ({ data: txTagsData }),
-    useTransactionAttachmentsQuery: () => ({ data: { attachments: emptyArr } }),
+    useTransactionAttachmentsQuery: () => ({ data: { attachments: attachmentsData } }),
+    useAccountTransactionsQuery: (accountUuid: string | undefined, params: unknown) => {
+      registerAsked(accountUuid, params);
+      return accountUuid ? registerAnswer : { data: undefined, isLoading: false };
+    },
     useUploadAttachmentsMutation: () => ({ mutateAsync: uploadAttachments, isPending: false }),
     useDeleteAttachmentMutation: noop,
     useUpdateTransactionMutation: () => ({ mutateAsync: updateTransaction, isPending: false }),
-    useDeleteTransactionMutation: noop,
+    useDeleteTransactionMutation: () => ({ mutateAsync: deleteTransaction, isPending: false }),
     useSplitTransactionMutation: noop,
     useUnsplitTransactionMutation: noop,
     useCreateMerchantMutation: noop,
@@ -225,7 +234,7 @@ describe('TransactionDetailPage (react-hook-form autosave)', () => {
 
     it('offers no Income on a liability account', async () => {
       transaction.account_class = 'Liability';
-      expect(await typesOffered()).toEqual(['Expense', 'Payment', 'Transfer', 'Starting Balance', 'Balance Adjustment']);
+      expect(await typesOffered()).toEqual(['Expense', 'Payment', 'Transfer', 'Starting balance', 'Balance adjustment']);
     });
 
     it('keeps an income from before the rule shown as Income on a liability account, so it saves as it is', async () => {
@@ -254,20 +263,31 @@ describe('TransactionDetailPage (react-hook-form autosave)', () => {
     }
   });
   // A side of a transfer isn't split; the server refuses one (409).
-  it("doesn't offer Start Split on a side of a transfer, and says why", async () => {
+  it("doesn't offer Split on a side of a transfer, and says why", async () => {
     Object.assign(transaction, { type: 'transfer', transfer_transaction_id: 12 });
     try {
       renderPage('/');
       expect(await screen.findByText(/one side of a transfer/)).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /Start Split/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Split' })).not.toBeInTheDocument();
     } finally {
       Object.assign(transaction, { type: 'expense', transfer_transaction_id: undefined });
     }
   });
 
-  it('offers Start Split on a transaction that is no side of a transfer', async () => {
+  it('offers Split on a transaction that is no side of a transfer, and opens the split editor', async () => {
     renderPage('/');
-    expect(await screen.findByRole('button', { name: /Start Split/ })).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', { name: 'Split' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Split transaction' });
+    // Nothing saves until the parts add up to the transaction (the database checks it again).
+    expect(within(dialog).getByRole('button', { name: 'Save splits' })).toBeDisabled();
+    expect(within(dialog).getByRole('status')).toHaveTextContent('$42.50 is left to assign');
+  });
+
+  // Tasks opens the page in edit mode: a split is still one click away there.
+  it('keeps Split while the fields are edited', async () => {
+    renderPage();
+    await screen.findByDisplayValue('orig note');
+    expect(screen.getByRole('button', { name: 'Split' })).toBeInTheDocument();
   });
 
   it("keeps a transfer side's splits from before the rule, with Unsplit but no Edit Splits", async () => {
@@ -282,9 +302,10 @@ describe('TransactionDetailPage (react-hook-form autosave)', () => {
     });
     try {
       renderPage('/');
-      expect(await screen.findByText(/Split Allocations \(2\)/)).toBeInTheDocument();
+      expect(await screen.findByText('2 parts')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Unsplit/ })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /Edit Splits/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Edit splits/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Split' })).not.toBeInTheDocument();
     } finally {
       Object.assign(transaction, { type: 'expense', transfer_transaction_id: undefined, is_split_parent: false, split_children: undefined });
     }
@@ -346,6 +367,138 @@ describe('TransactionDetailPage (react-hook-form autosave)', () => {
     } finally {
       resetLoading();
     }
+  });
+});
+
+// The redesigned record: who and how much in the title, the facts as a list, the actions in
+// the header, and what the transaction did to its account's balance beside them.
+describe('TransactionDetailPage as a record', () => {
+  beforeEach(() => { updateTransaction.mockClear(); navigate.mockClear(); deleteTransaction.mockClear(); registerAsked.mockClear(); });
+  afterEach(() => {
+    registerAnswer = { data: undefined, isLoading: false };
+    attachmentsData = [];
+    for (const key of ['account_uuid', 'account_name', 'description', 'budget_item_name', 'budget_period_name']) {
+      delete (transaction as Record<string, unknown>)[key];
+    }
+    transaction.review_status = 'needs review';
+  });
+
+  it('titles the page with the payee and the amount, and says the day, account and status under it', async () => {
+    Object.assign(transaction, { account_name: 'Everyday' });
+    renderPage('/');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Corner Store · ($42.50)' })).toBeInTheDocument();
+    expect(screen.getByText('May 1, 2026 · Everyday · Pending')).toBeInTheDocument();
+  });
+
+  it('lists the details, each value with its label', async () => {
+    Object.assign(transaction, { description: 'POS 0042 CORNER', account_name: 'Everyday' });
+    renderPage('/');
+    await screen.findByRole('heading', { level: 1 });
+    const details = within(screen.getByRole('region', { name: 'Details' }));
+    const valueOf = (label: string) => details.getByText(label).closest('.kv-row')?.querySelector('dd');
+    expect(valueOf('Merchant')).toHaveTextContent('Corner Store');
+    expect(valueOf('Description')).toHaveTextContent('POS 0042 CORNER');
+    expect(valueOf('Account')).toHaveTextContent('Everyday');
+    expect(valueOf('Date')).toHaveTextContent('May 1, 2026');
+    expect(valueOf('Budget item')).toHaveTextContent('No budget item');
+    expect(valueOf('Type')).toHaveTextContent('Expense');
+    expect(valueOf('Status')).toHaveTextContent('Pending');
+    expect(valueOf('Assigned to')).toHaveTextContent('Unassigned');
+    expect(valueOf('Review')).toHaveTextContent('Needs review');
+    expect(valueOf('Notes')).toHaveTextContent('orig note');
+  });
+
+  it('says so when it has a budget period without a budget item', async () => {
+    Object.assign(transaction, { budget_period_name: 'May 2026' });
+    renderPage('/');
+    expect(await screen.findByText(/Partial budget assignment/)).toBeInTheDocument();
+  });
+
+  it('marks it reviewed from the header, and not reviewed again', async () => {
+    const { rerender } = renderPage('/');
+    await userEvent.click(await screen.findByRole('button', { name: 'Mark reviewed' }));
+    await waitFor(() => expect(updateTransaction).toHaveBeenCalledWith({ uuid: 'tx-1', data: { review_status: 'reviewed' } }));
+
+    transaction.review_status = 'reviewed';
+    rerender(<Theme><TransactionDetailPage /></Theme>);
+    await userEvent.click(await screen.findByRole('button', { name: 'Mark not reviewed' }));
+    await waitFor(() => expect(updateTransaction).toHaveBeenCalledWith({ uuid: 'tx-1', data: { review_status: 'needs review' } }));
+  });
+
+  it('deletes it from the header once confirmed, and goes back', async () => {
+    renderPage('/');
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('Amount: ($42.50)');
+    expect(deleteTransaction).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete transaction' }));
+    await waitFor(() => expect(deleteTransaction).toHaveBeenCalledWith('tx-1'));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/transactions'));
+  });
+
+  // The balance after it is the account register's on its row; before it, that less its
+  // amount, in whole cents.
+  it("shows what it did to its account's balance, from the account's register", async () => {
+    Object.assign(transaction, { account_uuid: '0190a000-0000-7000-8000-0000000000c3', account_name: 'Everyday' });
+    registerAnswer = {
+      isLoading: false,
+      data: {
+        transactions: [
+          { uuid: 'tx-twin', amount: -42.5, running_account_balance: 900.1 },
+          { uuid: 'tx-1', amount: -42.5, running_account_balance: 857.6 },
+        ],
+      },
+    };
+    renderPage('/');
+    await screen.findByRole('heading', { level: 1 });
+    const impact = within(screen.getByRole('region', { name: 'Balance impact' }));
+    const valueOf = (label: string) => impact.getByText(label).closest('.kv-row')?.querySelector('dd');
+    expect(valueOf('Everyday before')).toHaveTextContent('$900.10');
+    expect(valueOf('This transaction')).toHaveTextContent('($42.50)');
+    expect(valueOf('After')).toHaveTextContent('$857.60');
+    // Asked for its own day and amount only, so its row is on the first page.
+    expect(registerAsked).toHaveBeenCalledWith('0190a000-0000-7000-8000-0000000000c3', {
+      date_from: '2026-05-01', date_to: '2026-05-01', amount_min: '42.5', amount_max: '42.5', limit: 200,
+    });
+  });
+
+  it("shows no balance impact when the register doesn't list it, rather than guess one", async () => {
+    Object.assign(transaction, { account_uuid: '0190a000-0000-7000-8000-0000000000c3', account_name: 'Everyday' });
+    registerAnswer = { isLoading: false, data: { transactions: [{ uuid: 'tx-twin', amount: -42.5, running_account_balance: 900.1 }] } };
+    renderPage('/');
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('region', { name: 'Balance impact' })).not.toBeInTheDocument();
+  });
+
+  // The register query keeps its last rows up while another filter's load: those are the
+  // answer to the amount or day the transaction had before, not to this one.
+  it('shows no figures from the rows of an earlier question while the register is asked again', async () => {
+    Object.assign(transaction, { account_uuid: '0190a000-0000-7000-8000-0000000000c3', account_name: 'Everyday' });
+    registerAnswer = {
+      isLoading: false,
+      isPlaceholderData: true,
+      data: { transactions: [{ uuid: 'tx-1', amount: -40, running_account_balance: 860.1 }] },
+    };
+    renderPage('/');
+    await screen.findByRole('heading', { level: 1 });
+    const impact = within(screen.getByRole('region', { name: 'Balance impact' }));
+    const valueOf = (label: string) => impact.getByText(label).closest('.kv-row')?.querySelector('dd');
+    expect(valueOf('Everyday before')).toHaveTextContent('—');
+    expect(valueOf('This transaction')).toHaveTextContent('($42.50)');
+    expect(valueOf('After')).toHaveTextContent('—');
+  });
+
+  it('lists its attachments, each with its own View and Delete', async () => {
+    attachmentsData = [
+      { uuid: 'att-1', name: 'receipt.pdf', original_filename: 'receipt.pdf', file_extension: 'pdf', file_size: 2048, date_uploaded: '2026-05-02T12:00:00.000Z' },
+    ];
+    renderPage('/');
+    const files = within(await screen.findByRole('list', { name: 'Attachments' }));
+    expect(files.getByText('receipt.pdf')).toBeInTheDocument();
+    expect(files.getByText(/PDF · .* · 2\.0 KB/)).toBeInTheDocument();
+    expect(files.getByRole('button', { name: 'View receipt.pdf' })).toBeInTheDocument();
+    expect(files.getByRole('button', { name: 'Delete receipt.pdf' })).toBeInTheDocument();
+    expect(screen.getByText('1 file')).toBeInTheDocument();
   });
 });
 
@@ -547,6 +700,19 @@ describe('TransactionDetailPage attachments', () => {
     expect([...formData.keys()]).toEqual(['transaction_id', 'attachments']);
     expect(toast.error).toHaveBeenCalledWith('File type .exe not allowed');
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('1 file uploaded'));
+  });
+
+  // "Drop a receipt or photo here": a file dropped on the card is uploaded as a picked one is.
+  it('uploads a file dropped on the card', async () => {
+    uploadAttachments.mockClear();
+    const { container } = renderPage('/');
+    await screen.findByRole('heading', { level: 1 });
+    const card = container.querySelector('[data-drop-target]') as HTMLElement;
+    const photo = new File(['JPG'], 'photo.jpg', { type: 'image/jpeg' });
+    fireEvent.drop(card, { dataTransfer: { types: ['Files'], files: [photo] } });
+    await waitFor(() => expect(uploadAttachments).toHaveBeenCalledTimes(1));
+    const formData = uploadAttachments.mock.calls[0][0].formData as FormData;
+    expect(formData.getAll('attachments').map((f) => (f as File).name)).toEqual(['photo.jpg']);
   });
 });
 

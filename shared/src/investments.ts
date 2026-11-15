@@ -33,7 +33,8 @@ const positive = (field: string) => [isPositiveDecimal, `${field} must be greate
 const nonNegative = (field: string) => [isNonNegativeDecimal, `${field} must be zero or more`] as const;
 
 // --- enums ------------------------------------------------------------------
-export const securityType = z.enum(['stock', 'etf', 'mutual_fund', 'bond', 'money_market', 'crypto', 'other']);
+const SECURITY_TYPE_VALUES = ['stock', 'etf', 'mutual_fund', 'bond', 'money_market', 'crypto', 'other'] as const;
+export const securityType = z.enum(SECURITY_TYPE_VALUES);
 export type SecurityType = z.infer<typeof securityType>;
 
 // NOTE: asset class (and sector) are no longer a single column on a security.
@@ -666,11 +667,12 @@ export const securityListQuery = z.object({
 });
 export type SecurityListQuery = z.infer<typeof securityListQuery>;
 
-/** GET /securities/paginated: a page of the catalog, searched by ticker or name. */
+/** GET /securities/paginated: a page of the catalog, searched by ticker or name, of one type when asked. */
 export const securityPageQuery = z.object({
   ...pageQuery({ defaultLimit: 100, maxLimit: 500 }),
   include_inactive: queryBoolean({ default: false }),
   search: searchQuery(),
+  type: queryEnum(SECURITY_TYPE_VALUES),
 });
 export type SecurityPageQuery = z.infer<typeof securityPageQuery>;
 

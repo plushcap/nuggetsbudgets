@@ -53,6 +53,33 @@ describe('useBudgetItemTags', () => {
     expect(toast.error).toHaveBeenCalledWith('Tag not found');
   });
 
+  // Each tag saved from the page reloads the tag list; the auto-tag chosen but not yet
+  // saved went back to the item's on that reload.
+  it('keeps an unsaved auto-tag when the tag list reloads, and follows the item when it changes', () => {
+    const { result, rerender } = renderHook(({ current, tags }) => useBudgetItemTags(current, tags), {
+      initialProps: { current: item, tags: allTags },
+    });
+    act(() => result.current.setAutoTag(weekly));
+    expect(result.current.autoTag).toEqual(weekly);
+
+    rerender({ current: item, tags: [...allTags] });
+    expect(result.current.autoTag).toEqual(weekly);
+
+    act(() => result.current.setAutoTag(null));
+    rerender({ current: item, tags: [...allTags] });
+    expect(result.current.autoTag).toBeNull();
+
+    rerender({ current: { ...item, transaction_auto_tag_id: 1 }, tags: allTags });
+    expect(result.current.autoTag).toEqual(groceries);
+  });
+
+  it("shows the item's auto-tag once the tag list has loaded", () => {
+    const { result, rerender } = renderHook(({ tags }) => useBudgetItemTags(item, tags), { initialProps: { tags: [] as Tag[] } });
+    expect(result.current.autoTag).toBeNull();
+    rerender({ tags: allTags });
+    expect(result.current.autoTag).toEqual(shared);
+  });
+
   it('does nothing before the item has loaded', async () => {
     const { result } = renderHook(() => useBudgetItemTags(null, allTags));
     expect(result.current.selectedTags).toEqual([]);

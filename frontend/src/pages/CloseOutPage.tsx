@@ -1,5 +1,7 @@
 import React, { useState, useMemo } from 'react';
-import { budgetExpenseType, envelopeReconciliation, formatMoney } from '@nuggets/shared';
+import { Link } from 'react-router-dom';
+import { Button, Grid } from '@radix-ui/themes';
+import { budgetExpenseType, envelopeReconciliation } from '@nuggets/shared';
 import { type BudgetPeriodItem } from '../services/api';
 import {
   useAccountsQuery,
@@ -13,38 +15,41 @@ import ZeroBalanceAccountsSection from '../components/closeout/ZeroBalanceAccoun
 import EnvelopeReconciliationSection, { type EnvelopeUnavailable } from '../components/closeout/EnvelopeReconciliationSection';
 import EnvelopeSavingsTransferSection from '../components/closeout/EnvelopeSavingsTransferSection';
 import OverspentItemsModal from '../components/closeout/OverspentItemsModal';
-import { Box, Flex, Heading, Text, Callout, Card, Select, Grid } from '@radix-ui/themes';
-import DashboardSummaryCard from '../components/DashboardSummaryCard';
-import { TrendingDown, Wallet } from 'lucide-react';
-import { periodChoices, periodKey } from '../utils/budgetPeriods';
-import { useBudgetPeriodSelection } from '../hooks/useBudgetPeriodSelection';
+import OverspentSummaryCard from '../components/closeout/OverspentSummaryCard';
+import { closeOutSteps } from '../components/closeout/closeOutSteps';
+import { periodMonth } from '../components/closeout/periodMonth';
+import { periodLabel, useBudgetPeriodSelection } from '../hooks/useBudgetPeriodSelection';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { centsOf, centsToAmount } from '../utils/currency';
+import { periodKey } from '../utils/budgetPeriods';
+import { centsOf } from '../utils/currency';
 import { calculateActualRemaining } from '../utils/budgetRemaining';
-import PageContainer from '../components/PageContainer';
+import PageContainer, { PageStack } from '../components/PageContainer';
+import PageHeader from '../components/PageHeader';
+import { eyebrowText } from '../components/Eyebrow';
+import StepList from '../components/StepList';
+import SectionCard from '../components/SectionCard';
+import KeyValueList, { KeyValueRow } from '../components/KeyValueList';
+import DetailLayout from '../components/DetailLayout';
+import Notice from '../components/Notice';
+import EmptyState from '../components/EmptyState';
+import PageLoader from '../components/PageLoader';
+import LoadError from '../components/LoadError';
+import { Money } from '../components/LedgerMoneyFormat';
+import { ROOMY_GAP } from '../components/templateStyles';
 
-/** A figure of the month: its label, and the figure beside it; a total is larger, by its sign. */
-const StatusLine: React.FC<{ label: string; amount: number; total?: boolean }> = ({ label, amount, total = false }) =>
-  total ? (
-    <Flex justify="between" align="center">
-      <Text size="3" weight="bold" className="text-[var(--gray-12)]">{label}</Text>
-      <Text size="3" weight="bold" className={amount >= 0 ? 'text-[var(--green-12)]' : 'text-[var(--red-11)]'}>
-        {formatMoney(amount)}
-      </Text>
-    </Flex>
-  ) : (
-    <Flex justify="between" align="center">
-      <span>{label}</span>
-      <Text weight="bold">{formatMoney(amount)}</Text>
-    </Flex>
-  );
+const NO_ZERO_BALANCE_SUMMARY = { total_accounts: 0, balanced_count: 0, needs_adjustment_count: 0, total_adjustment_amount: 0 };
 
 const CloseOutPage: React.FC = () => {
-  const { data: budgetPeriods = EMPTY_LIST } = useBudgetPeriodsQuery();
+  const periodsQuery = useBudgetPeriodsQuery();
+  const budgetPeriods = periodsQuery.data ?? EMPTY_LIST;
   const [overspentModal, setOverspentModal] = useState<'monthly' | 'envelope' | null>(null);
 
-  // The URL's `period` (else the one chosen last in this tab, else today's month).
-  const { currentPeriod, selectPeriod, isCurrentMonth } = useBudgetPeriodSelection(budgetPeriods, 'closeout-selected-period');
+  // The one selected period: the URL's `period`, else the one chosen last in this tab, else
+  // today's month. Reading it puts the period stepper in the header.
+  const { currentPeriod } = useBudgetPeriodSelection(budgetPeriods);
+  // The Budget page on the period shown here: the address's period isn't saved to the session,
+  // so a bare /budgets could open another month than the items listed.
+  const budgetPath = currentPeriod ? `/budgets?period=${periodKey(currentPeriod)}` : '/budgets';
 
   const zeroBalanceQuery = useZeroBalanceAccountsQuery(currentPeriod?.uuid);
   const zeroBalanceData = zeroBalanceQuery.data;
@@ -61,7 +66,7 @@ const CloseOutPage: React.FC = () => {
   );
   // The accounts count too: until they load, the envelope section would say that no
   // envelope account is configured.
-  const loading = accountsQuery.isLoading
+  const loading = periodsQuery.isLoading || accountsQuery.isLoading
     || (!!currentPeriod && (budgetItemsQuery.isLoading || zeroBalanceQuery.isLoading || envelopeBalanceQuery.isLoading));
 
   const budgetPeriodItems: BudgetPeriodItem[] = useMemo(
@@ -71,13 +76,22 @@ const CloseOutPage: React.FC = () => {
 
   // The month's figures: the same formula, in whole cents, as the Budget page's Actual box and
   // the Dashboard card. Close-Out had kept a copy that counted every Envelope item's plan.
-  const calculateBudgetStatus = () => {
-    if (!budgetPeriodItems || budgetPeriodItems.length === 0) {
-      return null;
-    }
+  const statement = useMemo(() => {
+    if (budgetPeriodItems.length === 0) return null;
     const { remaining, ...figures } = calculateActualRemaining(budgetPeriodItems);
     return { ...figures, actualRemaining: remaining };
-  };
+  }, [budgetPeriodItems]);
+
+  // In whole cents: an item a cent over is overspent, as the Dashboard counts it.
+  const overspentMonthly = useMemo(
+    () => budgetPeriodItems.filter((item) =>
+      item.type === 'Monthly' && item.expense_type === budgetExpenseType.enum.Expense && centsOf(item.calculated_remaining) < 0),
+    [budgetPeriodItems],
+  );
+  const overspentEnvelopes = useMemo(
+    () => budgetPeriodItems.filter((item) => item.type === 'Envelope' && centsOf(item.calculated_remaining) < 0),
+    [budgetPeriodItems],
+  );
 
   // The envelope accounts' money against what the envelopes should hold: the same figures, in
   // whole cents, as the Budget page's Envelope Comparison (envelopeReconciliation, @nuggets/shared).
@@ -105,165 +119,155 @@ const CloseOutPage: React.FC = () => {
   const envelopeUnavailable: EnvelopeUnavailable | null =
     loadFailed && envelopeAccountMayExist ? 'failed' : envelopeBalanceUnavailable ? 'balance' : null;
 
-  const budgetStatus = calculateBudgetStatus();
+  // The month after the period shown, when the ledger has it: the envelope transfer's advice names it.
+  const nextPeriod = useMemo(() => {
+    if (!currentPeriod) return null;
+    const later = budgetPeriods
+      .filter((p) => p.year > currentPeriod.year || (p.year === currentPeriod.year && p.month_number > currentPeriod.month_number))
+      .sort((a, b) => a.year - b.year || a.month_number - b.month_number);
+    return later[0] ?? null;
+  }, [budgetPeriods, currentPeriod]);
+
+  const header = (
+    <PageHeader
+      eyebrow={eyebrowText('Planning', currentPeriod && periodLabel(currentPeriod))}
+      title="Monthly close-out"
+      subtitle="Reconcile every account, then close the period."
+    />
+  );
+
+  // The periods themselves didn't load: there is no month to close out.
+  if (periodsQuery.isError) {
+    return (
+      <PageContainer>
+        <LoadError
+          title="Close-out didn't load"
+          message="The budget periods didn't load, so there is no month to close out yet."
+          error={periodsQuery.error}
+          onRetry={() => void periodsQuery.refetch()}
+          retrying={periodsQuery.isFetching}
+        />
+      </PageContainer>
+    );
+  }
+
+  if (!loading && !currentPeriod) {
+    return (
+      <PageContainer>
+        {header}
+        <EmptyState
+          title="No budget period to close out"
+          description="Close-out works through one budget period at a time. Create the first one on the Budget page."
+          action={
+            <Button asChild variant="soft" color="gray">
+              <Link to="/budgets">Open budget</Link>
+            </Button>
+          }
+        />
+      </PageContainer>
+    );
+  }
+
+  const steps = closeOutSteps({
+    loading,
+    failed: loadFailed,
+    itemCount: budgetPeriodItems.length,
+    overspentCount: overspentMonthly.length + overspentEnvelopes.length,
+    zeroBalanceAccounts: closeOutData?.zero_balance.accounts ?? EMPTY_LIST,
+    envelope: closeOutData?.envelope ?? null,
+    envelopeUnavailable: envelopeUnavailable !== null,
+    hasEnvelopeAccount: accounts.some((a) => a.is_envelope_account),
+  });
 
   return (
     <PageContainer>
-      <Flex direction="column" gap="6">
-      {/* Header with Period Selector and Budget Status */}
-      {/* A past or future period's header in yellow (the Card's fill is --card-background-color) */}
-      <Card size="2" className={isCurrentMonth ? '' : '[--card-background-color:var(--yellow-3)]'}>
-        <Flex direction="column" gap="4">
-          {/* Title and Period Selector Row */}
-          <Flex
-            direction={{ initial: 'column', sm: 'row' }}
-            align={{ initial: 'stretch', sm: 'center' }}
-            justify="between"
-            gap="4"
-          >
-            <Flex direction="column" gap="1">
-              <Heading as="h1" size="6" weight="bold">Monthly Close-Out</Heading>
-              <Text size="2" color="gray">Reconcile accounts and close the month</Text>
-            </Flex>
+      {header}
+      <PageStack roomy>
+        <StepList label="Close-out steps" steps={steps} />
 
-            {/* Period Picker */}
-            {currentPeriod && (
-              <Select.Root
-                value={periodKey(currentPeriod)}
-                onValueChange={(value) => {
-                  const period = budgetPeriods.find((p) => periodKey(p) === value);
-                  if (period) {
-                    selectPeriod(period);
-                  }
-                }}
-                size="3"
-              >
-                <Select.Trigger className="min-w-[180px]" aria-label="Budget period" />
-                <Select.Content>
-                  {periodChoices(budgetPeriods, currentPeriod.id).map(period => (
-                    <Select.Item key={period.id} value={periodKey(period)}>
-                      {new Date(period.year, period.month_number - 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
-                    </Select.Item>
-                  ))}
-                </Select.Content>
-              </Select.Root>
-            )}
-          </Flex>
+        {error && <Notice tone="danger">{error}</Notice>}
 
-          {/* The month's figures. What comes off shows as the signed amount it adds: a
-              literal '-' before it showed -$0.00 for nothing, and --$5.00 below zero. */}
-          {!loading && budgetStatus && (
-            <Flex direction="column" gap="1" pt="2" className="text-sm text-[var(--gray-11)] border-t border-[var(--gray-6)]">
-              <StatusLine label="Actual Income:" amount={budgetStatus.actualIncome} />
-              <StatusLine label="Spent (Monthly Expenses):" amount={budgetStatus.monthlyActual} />
-              <StatusLine label="Planned (Envelopes):" amount={-budgetStatus.envelopeBudgetAmount} />
-              <StatusLine label="Saved (Goals):" amount={-budgetStatus.savingsBudgetAmount} />
-              <Box pt="1" className="border-t border-[var(--gray-6)]">
-                <StatusLine label="Actual Remaining:" amount={budgetStatus.actualRemaining} total />
-              </Box>
-              <Box pt="2">
-                <StatusLine label="Unpaid Bills (Remaining Fixed):" amount={-budgetStatus.fixedRemaining} />
-              </Box>
-              <Box pt="1" className="border-t border-[var(--gray-6)]">
-                <StatusLine label="Estimated Remaining:" amount={budgetStatus.estimatedRemaining} total />
-              </Box>
-            </Flex>
-          )}
-        </Flex>
-      </Card>
-
-      {/* Overspent Summary Cards */}
-      {!loading && budgetPeriodItems.length > 0 && (() => {
-        // In whole cents: an item a cent over is overspent, as the Dashboard counts it.
-        const overspentMonthly = budgetPeriodItems.filter(item =>
-          item.type === 'Monthly' && item.expense_type === budgetExpenseType.enum.Expense && centsOf(item.calculated_remaining) < 0
-        );
-        const overspentEnvelopes = budgetPeriodItems.filter(item =>
-          item.type === 'Envelope' && centsOf(item.calculated_remaining) < 0
-        );
-        const overspentTotal = (items: BudgetPeriodItem[]) =>
-          centsToAmount(items.reduce((sum, item) => sum + centsOf(item.calculated_remaining), 0));
-        return (
+        {loading ? (
+          <PageLoader label="Loading…" />
+        ) : (
           <>
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-              <DashboardSummaryCard
-                icon={TrendingDown}
-                label="Overspent Monthly Expenses"
-                value={overspentMonthly.length}
-                subtitle={overspentMonthly.length > 0
-                  ? formatMoney(overspentTotal(overspentMonthly))
-                  : 'All on track'}
-                borderColor={overspentMonthly.length > 0 ? 'red' : 'green'}
-                {...(overspentMonthly.length > 0 ? { amount: overspentTotal(overspentMonthly) } : {})}
-                {...(overspentMonthly.length > 0 ? { onClick: () => setOverspentModal('monthly'), actionLabel: 'View items →' } : {})}
-              />
-              <DashboardSummaryCard
-                icon={Wallet}
-                label="Overspent Envelopes"
-                value={overspentEnvelopes.length}
-                subtitle={overspentEnvelopes.length > 0
-                  ? formatMoney(overspentTotal(overspentEnvelopes))
-                  : 'All on track'}
-                borderColor={overspentEnvelopes.length > 0 ? 'red' : 'green'}
-                {...(overspentEnvelopes.length > 0 ? { amount: overspentTotal(overspentEnvelopes) } : {})}
-                {...(overspentEnvelopes.length > 0 ? { onClick: () => setOverspentModal('envelope'), actionLabel: 'View items →' } : {})}
-              />
-            </Grid>
+            {statement && (
+              <DetailLayout
+                roomy
+                side={
+                  <>
+                    <OverspentSummaryCard
+                      label="Overspent monthly expenses"
+                      items={overspentMonthly}
+                      onReview={() => setOverspentModal('monthly')}
+                    />
+                    <OverspentSummaryCard
+                      label="Overspent envelopes"
+                      items={overspentEnvelopes}
+                      onReview={() => setOverspentModal('envelope')}
+                    />
+                  </>
+                }
+              >
+                {/* What comes off shows as the signed amount it adds: a literal "less" sign
+                    before it showed -$0.00 for nothing, and a doubled sign below zero. */}
+                <SectionCard label="Period statement" padded>
+                  <KeyValueList>
+                    <KeyValueRow plain label="Actual income" value={<Money amount={statement.actualIncome} />} />
+                    <KeyValueRow label="Less: spent, monthly expenses" value={<Money amount={statement.monthlyActual} />} />
+                    <KeyValueRow label="Less: planned envelopes" value={<Money amount={-statement.envelopeBudgetAmount} />} />
+                    <KeyValueRow label="Less: saved to goals" value={<Money amount={-statement.savingsBudgetAmount} />} rule="ink" />
+                    <KeyValueRow total label="Actual remaining" value={<Money amount={statement.actualRemaining} tone="negative" />} />
+                    <KeyValueRow label="Less: unpaid fixed bills" value={<Money amount={-statement.fixedRemaining} />} rule="double" />
+                    <KeyValueRow total large label="Estimated remaining" value={<Money amount={statement.estimatedRemaining} tone="negative" />} />
+                  </KeyValueList>
+                </SectionCard>
+              </DetailLayout>
+            )}
 
             <OverspentItemsModal
               open={overspentModal === 'monthly'}
               onClose={() => setOverspentModal(null)}
-              title="Overspent Monthly Expenses"
+              title="Overspent monthly expenses"
               items={overspentMonthly}
+              budgetPath={budgetPath}
             />
             <OverspentItemsModal
               open={overspentModal === 'envelope'}
               onClose={() => setOverspentModal(null)}
-              title="Overspent Envelopes"
+              title="Overspent envelopes"
               items={overspentEnvelopes}
+              budgetPath={budgetPath}
             />
+
+            <ZeroBalanceAccountsSection
+              accounts={closeOutData?.zero_balance.accounts ?? []}
+              summary={closeOutData?.zero_balance.summary ?? NO_ZERO_BALANCE_SUMMARY}
+              periodId={currentPeriod?.uuid ?? ''}
+              failed={zeroBalanceQuery.isError}
+              fullAccounts={accounts}
+              budgetPeriods={budgetPeriods}
+            />
+
+            <Grid columns="repeat(auto-fit, minmax(min(100%, 420px), 1fr))" gap={ROOMY_GAP}>
+              <EnvelopeReconciliationSection
+                reconciliation={closeOutData?.envelope ?? null}
+                unavailable={envelopeUnavailable}
+                fullAccounts={accounts}
+                budgetPeriods={budgetPeriods}
+                periodId={currentPeriod?.uuid ?? ''}
+              />
+              <EnvelopeSavingsTransferSection
+                budgetPeriodItems={budgetPeriodItems}
+                periodUuid={currentPeriod?.uuid ?? ''}
+                isLoading={false}
+                itemsFailed={budgetItemsQuery.isError}
+                nextMonth={nextPeriod ? periodMonth(nextPeriod) : null}
+              />
+            </Grid>
           </>
-        );
-      })()}
-
-      {/* Main Content */}
-      {error && (
-        <Callout.Root color="red">
-          <Callout.Text>{error}</Callout.Text>
-        </Callout.Root>
-      )}
-
-      <Flex direction="column" gap="6">
-        <ZeroBalanceAccountsSection
-          accounts={closeOutData?.zero_balance.accounts || []}
-          summary={closeOutData?.zero_balance.summary || {
-            total_accounts: 0,
-            balanced_count: 0,
-            needs_adjustment_count: 0,
-            total_adjustment_amount: 0,
-          }}
-          periodId={currentPeriod?.uuid || ''}
-          isLoading={loading}
-          fullAccounts={accounts}
-          budgetPeriods={budgetPeriods}
-        />
-
-        <EnvelopeReconciliationSection
-          reconciliation={closeOutData?.envelope || null}
-          unavailable={envelopeUnavailable}
-          isLoading={loading}
-          fullAccounts={accounts}
-          budgetPeriods={budgetPeriods}
-          periodId={currentPeriod?.uuid || ''}
-        />
-
-        <EnvelopeSavingsTransferSection
-          budgetPeriodItems={budgetPeriodItems}
-          periodUuid={currentPeriod?.uuid || ''}
-          isLoading={loading}
-        />
-      </Flex>
-      </Flex>
+        )}
+      </PageStack>
     </PageContainer>
   );
 };

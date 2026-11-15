@@ -37,6 +37,33 @@ describe('useChartTheme', () => {
     expect(result.current.textOn('#1e3a8a')).toBe('#ffffff');
   });
 
+  // The Nuggets brand's theme sets its chart series (index.css, --chart-1 to --chart-12).
+  it("draws with the Nuggets brand's palette where the theme sets one, the first series for a lone one", async () => {
+    const palette = ['#0c1a2e', '#c8a24a', '#7f9bc4', '#33496e', '#9c7522', '#2e8b5e', '#6e2a47', '#b9b3a6', '#1f4e79', '#c0392b', '#e3c677', '#5a7099'];
+    setVars(Object.fromEntries(palette.map((color, at) => [`--chart-${at + 1}`, color])));
+    const { result } = renderHook(() => useChartTheme());
+    expect(result.current.series).toEqual(palette);
+    // Navy for a lone series, not the accent (gold, pale on paper); text on each by contrast.
+    expect(result.current.accent).toBe('#0c1a2e');
+    expect(result.current.textOn('#0c1a2e')).toBe('#ffffff');
+    expect(result.current.seriesText[0]).toBe('#ffffff');
+    expect(result.current.seriesText[1]).toBe('#000000');
+    // The roles that aren't series stay the theme's.
+    expect(result.current.text).toBe('#60646c');
+    expect(result.current.positive).toBe('#30a46c');
+
+    // Choosing the Radix theme takes the palette away: the hues and the accent again.
+    await act(async () => {
+      for (let at = 1; at <= 12; at++) root.style.removeProperty(`--chart-${at}`);
+      root.setAttribute('data-accent-color', 'indigo');
+      root.className = 'radix';
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(result.current.accent).toBe('#3e63dd');
+    expect(result.current.series).toHaveLength(12);
+    expect(result.current.series).not.toContain('#0c1a2e');
+  });
+
   it('follows the accent picker: a change to the theme element re-reads the colours', async () => {
     const { result } = renderHook(() => useChartTheme());
     expect(result.current.accent).toBe('#3e63dd');

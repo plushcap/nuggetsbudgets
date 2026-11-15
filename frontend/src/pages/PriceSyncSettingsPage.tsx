@@ -1,11 +1,14 @@
 import React from 'react';
-import { Card, Flex, Text } from '@radix-ui/themes';
-import { TrendingUp, Shield } from 'lucide-react';
+import { Link as RouterLink } from 'react-router-dom';
+import { Link, Text } from '@radix-ui/themes';
 import { useAuth } from '../contexts/AuthContext';
 import SettingsPageHeader from '../components/SettingsPageHeader';
 import PriceSyncCard from '../components/PriceSyncCard';
 import SecuritiesCleanupCard from '../components/SecuritiesCleanupCard';
-import PageContainer from '../components/PageContainer';
+import EmptyState from '../components/EmptyState';
+import Notice from '../components/Notice';
+import { SMALL_TEXT } from '../components/templateStyles';
+import PageContainer, { PageStack } from '../components/PageContainer';
 
 /**
  * Organization-level investments administration: scheduled EOD price sync
@@ -19,11 +22,9 @@ const PriceSyncSettingsPage: React.FC = () => {
 
   const header = (
     <SettingsPageHeader
-      title="Investments"
-      subtitle="Price sync schedule and securities-catalog maintenance"
-      icon={<TrendingUp size={20} className="text-[var(--accent-11)]" />}
-      iconBackground="bg-[var(--accent-3)]"
-      backPath="/settings"
+      eyebrow="Settings · Organization"
+      title="Price sync"
+      subtitle="Daily prices for every security, and catalog cleanup."
     />
   );
 
@@ -31,16 +32,9 @@ const PriceSyncSettingsPage: React.FC = () => {
     return (
       <PageContainer width="form">
         {header}
-        <Card>
-          <Flex direction="column" align="center" gap="2" py="6">
-            <Shield size={48} className="text-[var(--red-11)]" />
-            <Text size="3" weight="medium">Organization admins only</Text>
-            <Text size="2" align="center" color="gray">
-              Investment administration affects the whole organization, so only an
-              organization admin can manage it.
-            </Text>
-          </Flex>
-        </Card>
+        <Notice tone="warn" title="Organization admins only">
+          Price sync affects the whole organization, so only an organization admin can manage it.
+        </Notice>
       </PageContainer>
     );
   }
@@ -48,21 +42,24 @@ const PriceSyncSettingsPage: React.FC = () => {
   return (
     <PageContainer width="form">
       {header}
-      <Flex direction="column" gap="4">
+      <PageStack>
         {orgUuid ? (
           <PriceSyncCard orgUuid={orgUuid} />
         ) : (
-          <Card>
-            <Flex direction="column" align="center" gap="2" py="6">
-              <Text size="3" weight="medium">No organization selected</Text>
-              <Text size="2" align="center" color="gray">
-                Choose a ledger from the switcher to manage its organization&apos;s price sync.
-              </Text>
-            </Flex>
-          </Card>
+          <EmptyState
+            title="No organization selected"
+            description="Choose a ledger from the switcher to manage its organization's price sync."
+          />
         )}
         <SecuritiesCleanupCard />
-      </Flex>
+        <Text as="p" color="gray" className={SMALL_TEXT}>
+          Which lots a sale uses is set per account, not here:{' '}
+          <Link asChild>
+            <RouterLink to="/investments/settings">Cost-basis settings</RouterLink>
+          </Link>
+          .
+        </Text>
+      </PageStack>
     </PageContainer>
   );
 };

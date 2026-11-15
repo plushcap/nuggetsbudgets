@@ -1,14 +1,24 @@
 import React, { useState, useRef, useId } from 'react';
-import { Search, Filter, X, Calendar, DollarSign, Tag, ChevronDown } from 'lucide-react';
-import { BudgetItem, BudgetPeriod } from '../services/api';
+import { Search, Filter, X } from 'lucide-react';
+import type { Account, BudgetItem, BudgetPeriod, User } from '../services/api';
 import { useSeededState } from '../hooks/useSeededState';
-import { Card, TextField, Select, Button, Flex, Text, Badge, Box, Grid } from '@radix-ui/themes';
+import { Badge, Box, Button, Card, Flex, Select, Text, TextField } from '@radix-ui/themes';
 import CurrencyInput from './CurrencyInput';
 import FieldError, { fieldErrorProps } from './forms/FieldError';
 import RadixDatePicker from './RadixDatePicker';
+import { FilterChoice, FilterField } from './FilterBar';
+import { CARD_FLUSH, SMALL_TEXT, cx } from './templateStyles';
 import { periodChoices } from '../utils/budgetPeriods';
+import { personName } from '../utils/personName';
 import { REVIEW_STATUSES, REVIEW_STATUS_LABELS, TRANSACTION_TYPE_LABELS, type TransactionReviewStatus, type TransactionType, formatMoney, budgetItemStatus } from '@nuggets/shared';
 import { TRANSACTION_TYPE_OPTIONS } from '../utils/vocabularyOptions';
+
+/**
+ * Whose transactions: anyone's (`all`), the person signed in (`mine`), theirs and nobody's
+ * (`mine-or-unassigned`, the Tasks page's start), nobody's (`unassigned`), anybody's but
+ * nobody's (`assigned`), or one member's (`user:<id>`).
+ */
+export type TransactionAssigneeFilter = 'all' | 'mine' | 'mine-or-unassigned' | 'unassigned' | 'assigned' | `user:${number}`;
 
 export interface TransactionFilters {
   search?: string;
@@ -21,6 +31,10 @@ export interface TransactionFilters {
   budgetItemId?: number | null;
   amountMin?: number | undefined;
   amountMax?: number | undefined;
+  /** One account's transactions (the ledger's list; an account's own page has no use for it). */
+  accountId?: number | null;
+  /** Whose they are (the ledger's list and Tasks). */
+  assignee?: TransactionAssigneeFilter;
 }
 
 type AmountBound = 'amountMin' | 'amountMax';
@@ -33,6 +47,17 @@ function keptBoundMessage(applied: number | undefined): string {
   return applied === undefined
     ? "Not an amount: enter it like 1,234.56. The filter doesn't use it until it is one."
     : `Not an amount: enter it like 1,234.56. The filter still uses ${formatMoney(applied)}.`;
+}
+
+/** A row of views above the filters: presets of them, one chosen at a time (All · Needs review · Expenses). */
+export interface TransactionFilterViews {
+  /** What the views are of ("View", "Tasks"): the group's name. */
+  label: string;
+  options: readonly { value: string; label: string }[];
+  /** The view the filters make now, or null when they make none of them. */
+  value: string | null;
+  /** The filters a view stands for, merged into the bar's (and reported at once, not debounced). */
+  filtersFor: (value: string) => Partial<TransactionFilters>;
 }
 
 export interface SharedTransactionFilterProps {
@@ -54,8 +79,57 @@ export interface SharedTransactionFilterProps {
     budgetItem?: boolean;
     amountRange?: boolean;
   };
+  /**
+   * `card` (the default): a card of its own, above a transaction table. `toolbar`: bare rows
+   * with hairlines, for the table's own card (`RadixTransactionTable`'s `toolbar`).
+   */
+  variant?: 'card' | 'toolbar';
+  /** The views shown before the search box. */
+  views?: TransactionFilterViews;
+  /** With accounts: an "Account" filter of them. */
+  accounts?: Account[];
+  /** With members: an "Assigned to" filter, under More filters. `currentUserId` is who "Me" is. */
+  users?: User[];
+  currentUserId?: number | null;
+  /** The right end of the filter row: the table's bulk-action bar. */
+  actions?: React.ReactNode;
+  /** The filters "Clear" goes back to, and against which a filter counts as set; none set unless given. */
+  defaultFilters?: TransactionFilters;
 }
 
+/** No filter set. */
+const NO_FILTERS: TransactionFilters = {
+  search: '',
+  reviewStatus: 'all',
+  dateFrom: '',
+  dateTo: '',
+  transactionType: 'all',
+  budgetPeriodId: null,
+  budgetItemId: null,
+  amountMin: undefined,
+  amountMax: undefined,
+};
+
+const ALL_SHOWN = {
+  search: true,
+  reviewStatus: true,
+  dateRange: true,
+  transactionType: true,
+  budgetPeriod: true,
+  budgetItem: true,
+  amountRange: true,
+};
+
+/** A row of the bar: the design's 16px at the sides, a hairline under it. */
+const ROW = 'border-b border-[var(--hairline)]';
+
+
+/**
+ * The transaction lists' filters, always in sight: the views and the search box, then a tinted
+ * row of Type, Account and Period with "More filters" (review status, assignee, dates, budget
+ * item and amounts, which open as a third row). What is typed shows at once and is reported
+ * 300ms after the last change; filters the page sets replace what is shown.
+ */
 const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
   filters,
   onFiltersChange,
@@ -65,15 +139,14 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
   totalCount = 0,
   filteredCount = 0,
   className = '',
-  showFilters = {
-    search: true,
-    reviewStatus: true,
-    dateRange: true,
-    transactionType: true,
-    budgetPeriod: true,
-    budgetItem: true,
-    amountRange: true,
-  }
+  showFilters = ALL_SHOWN,
+  variant = 'card',
+  views,
+  accounts,
+  users,
+  currentUserId,
+  actions,
+  defaultFilters,
 }) => {
   const fieldId = useId();
   const [isExpanded, setIsExpanded] = useState(false);
@@ -92,16 +165,20 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
     setPendingBounds((prev) => (prev[key] === pending ? prev : { ...prev, [key]: pending }));
 
   // Debounced filter updates
-  const updateFilters = (newFilters: TransactionFilters) => {
+  const updateFilters = (newFilters: TransactionFilters, wait = 300) => {
     setLocalFilters(newFilters);
 
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
     }
-
+    if (wait === 0) {
+      onFiltersChange(newFilters);
+      return;
+    }
     debounceTimerRef.current = setTimeout(() => {
       onFiltersChange(newFilters);
-    }, 300);
+    }, wait);
   };
 
   // Handle individual filter changes
@@ -115,170 +192,260 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
     if (!unreadable) handleFilterChange(key, parsed ?? undefined);
   };
 
+  const showAccount = !!accounts && accounts.length > 0;
+  const showAssignee = !!users;
+
+  // The filters the view chosen stands for: they are the view's to change, so they don't count
+  // as filters set, and "Clear" leaves them (it clears the filters, not the view).
+  const viewKeys = (views && views.value !== null ? Object.keys(views.filtersFor(views.value)) : []) as (keyof TransactionFilters)[];
+  const ofView = (key: keyof TransactionFilters) => viewKeys.includes(key);
+
+  // What "Clear" goes back to.
+  const cleared: TransactionFilters = {
+    ...NO_FILTERS,
+    ...(showAccount ? { accountId: null } : {}),
+    ...(showAssignee ? { assignee: 'all' as const } : {}),
+    ...defaultFilters,
+    ...Object.fromEntries(viewKeys.map((key) => [key, localFilters[key]])),
+  };
+
   // Clear all filters
   const clearAllFilters = () => {
     setUnreadableBounds({ amountMin: false, amountMax: false });
     setPendingBounds({ amountMin: false, amountMax: false });
-    const clearedFilters: TransactionFilters = {
-      search: '',
-      reviewStatus: 'all',
-      dateFrom: '',
-      dateTo: '',
-      transactionType: 'all',
-      budgetPeriodId: null,
-      budgetItemId: null,
-      amountMin: undefined,
-      amountMax: undefined
-    };
-    updateFilters(clearedFilters);
+    updateFilters(cleared);
   };
 
-  // Check if any filters are active
-  const hasActiveFilters = () => {
-    return !!(
-      localFilters.search ||
-      (localFilters.reviewStatus && localFilters.reviewStatus !== 'all') ||
-      localFilters.dateFrom ||
-      localFilters.dateTo ||
-      (localFilters.transactionType && localFilters.transactionType !== 'all') ||
-      localFilters.budgetPeriodId ||
-      localFilters.budgetItemId ||
-      localFilters.amountMin ||
-      localFilters.amountMax
-    );
+  // Which filters are set (differ from what "Clear" goes back to).
+  const set = {
+    search: (localFilters.search || '') !== (cleared.search || ''),
+    reviewStatus: !ofView('reviewStatus') && (localFilters.reviewStatus || 'all') !== (cleared.reviewStatus || 'all'),
+    dateRange: (localFilters.dateFrom || '') !== (cleared.dateFrom || '') || (localFilters.dateTo || '') !== (cleared.dateTo || ''),
+    transactionType: !ofView('transactionType') && (localFilters.transactionType || 'all') !== (cleared.transactionType || 'all'),
+    budgetPeriod: (localFilters.budgetPeriodId || null) !== (cleared.budgetPeriodId || null),
+    budgetItem: (localFilters.budgetItemId || null) !== (cleared.budgetItemId || null),
+    amountRange: (localFilters.amountMin || undefined) !== (cleared.amountMin || undefined) || (localFilters.amountMax || undefined) !== (cleared.amountMax || undefined),
+    account: showAccount && (localFilters.accountId || null) !== (cleared.accountId || null),
+    assignee: showAssignee && !ofView('assignee') && (localFilters.assignee || 'all') !== (cleared.assignee || 'all'),
   };
+  const hasActiveFilters = Object.values(set).some(Boolean);
+  // The filters behind "More filters": how many of them are set, for its badge.
+  const moreShown = !!(showFilters.reviewStatus || showFilters.dateRange || showFilters.budgetItem || showFilters.amountRange || showAssignee);
+  const moreCount = [
+    showFilters.reviewStatus && set.reviewStatus,
+    showFilters.dateRange && set.dateRange,
+    showFilters.budgetItem && set.budgetItem,
+    showFilters.amountRange && set.amountRange,
+    set.assignee,
+  ].filter(Boolean).length;
+  const moreId = `${fieldId}-more`;
 
-  // Count active filters
-  const activeFilterCount = () => {
-    let count = 0;
-    if (localFilters.search) count++;
-    if (localFilters.reviewStatus && localFilters.reviewStatus !== 'all') count++;
-    if (localFilters.dateFrom || localFilters.dateTo) count++;
-    if (localFilters.transactionType && localFilters.transactionType !== 'all') count++;
-    if (localFilters.budgetPeriodId) count++;
-    if (localFilters.budgetItemId) count++;
-    if (localFilters.amountMin || localFilters.amountMax) count++;
-    return count;
-  };
+  const searchBox = showFilters.search && (
+    <Box
+      flexBasis="300px"
+      flexShrink="1"
+      flexGrow={views ? { initial: '1', sm: '0' } : '1'}
+      minWidth="180px"
+      {...(views ? { ml: 'auto' as const } : {})}
+    >
+      <TextField.Root
+        type="search"
+        size="2"
+        aria-label="Search transactions"
+        placeholder="Search payee, account, item"
+        value={localFilters.search || ''}
+        onChange={(e) => handleFilterChange('search', e.target.value)}
+        className="[--text-field-height:calc(36px*var(--scaling))]"
+      >
+        <TextField.Slot>
+          <Search size={14} aria-hidden="true" />
+        </TextField.Slot>
+      </TextField.Root>
+    </Box>
+  );
 
-  const activeCount = activeFilterCount();
-
-  return (
-    <Card className={className}>
-      {/* Always visible filter bar */}
-      <Flex direction="column" gap="3" p="4">
-        {/* Search */}
-        {showFilters.search && (
-          <TextField.Root
-            aria-label="Search transactions"
-            placeholder="Search transactions..."
-            value={localFilters.search || ''}
-            onChange={(e) => handleFilterChange('search', e.target.value)}
-            size="3"
-          >
-            <TextField.Slot>
-              <Search size={16} />
-            </TextField.Slot>
-          </TextField.Root>
-        )}
-
-        {/* Quick Filters Row */}
-        <Flex direction={{ initial: 'column', sm: 'row' }} gap="3">
-          {/* Left: Quick filter dropdowns */}
-          <Flex direction={{ initial: 'column', sm: 'row' }} gap="3" flexGrow="1" flexBasis="0%">
-            {/* Review Status Quick Filter */}
-            {showFilters.reviewStatus && (
-              <Select.Root
-                value={localFilters.reviewStatus || 'all'}
-                onValueChange={(value) => handleFilterChange('reviewStatus', value as TransactionFilters['reviewStatus'])}
-                size="3"
-              >
-                <Select.Trigger aria-label="Review status" style={{ minWidth: '150px' }} />
-                <Select.Content>
-                  <Select.Item value="all">All Reviews</Select.Item>
-                  {REVIEW_STATUSES.map((s) => (
-                    <Select.Item key={s} value={s}>{REVIEW_STATUS_LABELS[s]}</Select.Item>
-                  ))}
-                </Select.Content>
-              </Select.Root>
+  const rows = (
+    <>
+      {/* Views and search */}
+      {(views || showFilters.search) && (
+        <Box px="4" py="14px" className={ROW} data-filter-row="row">
+          <Flex align="center" gap="3" wrap="wrap">
+            {views && (
+              <FilterChoice
+                label={views.label}
+                shape="square"
+                // A value no option has leaves every view unpressed: the filters make none of them.
+                value={views.value ?? ''}
+                onValueChange={(value) => updateFilters({ ...localFilters, ...views.filtersFor(value) }, 0)}
+                options={views.options}
+              />
             )}
+            {searchBox}
+          </Flex>
+        </Box>
+      )}
 
-            {/* Transaction Type Quick Filter */}
-            {showFilters.transactionType && (
+      {/* Type, account, period, more */}
+      <Box px="4" py="10px" className={cx(ROW, 'bg-[var(--surface-subtle)]')} data-filter-row="tinted">
+        <Flex role="group" aria-label="Filter transactions" align="center" gap="2" wrap="wrap">
+          {showFilters.transactionType && (
+            <FilterField label="Type" htmlFor={`${fieldId}-type`}>
               <Select.Root
                 value={localFilters.transactionType || 'all'}
                 onValueChange={(value) => handleFilterChange('transactionType', value as TransactionFilters['transactionType'])}
-                size="3"
+                size="2"
               >
-                <Select.Trigger aria-label="Transaction type" style={{ minWidth: '150px' }} />
+                <Select.Trigger id={`${fieldId}-type`} />
                 <Select.Content>
-                  <Select.Item value="all">All Types</Select.Item>
+                  <Select.Item value="all">All types</Select.Item>
                   {TRANSACTION_TYPE_OPTIONS.map((t) => (
                     <Select.Item key={t} value={t}>{TRANSACTION_TYPE_LABELS[t]}</Select.Item>
                   ))}
                 </Select.Content>
               </Select.Root>
-            )}
-          </Flex>
+            </FilterField>
+          )}
 
-          {/* Right: Action buttons */}
-          <Flex gap="3" justify={{ initial: 'between', sm: 'end' }}>
-            {/* Advanced filters toggle */}
+          {showAccount && (
+            <FilterField label="Account" htmlFor={`${fieldId}-account`}>
+              <Select.Root
+                value={localFilters.accountId?.toString() || 'none'}
+                onValueChange={(value) => handleFilterChange('accountId', value === 'none' ? null : parseInt(value))}
+                size="2"
+              >
+                <Select.Trigger id={`${fieldId}-account`} className="max-w-[220px]" />
+                <Select.Content>
+                  <Select.Item value="none">All {accounts.length} accounts</Select.Item>
+                  {accounts.map((account) => (
+                    <Select.Item key={account.id} value={account.id.toString()}>
+                      {account.name}
+                    </Select.Item>
+                  ))}
+                </Select.Content>
+              </Select.Root>
+            </FilterField>
+          )}
+
+          {showFilters.budgetPeriod && (
+            <FilterField label="Period" htmlFor={`${fieldId}-budget-period`}>
+              <Select.Root
+                value={localFilters.budgetPeriodId?.toString() || 'none'}
+                onValueChange={(value) => handleFilterChange('budgetPeriodId', value === 'none' ? null : parseInt(value))}
+                size="2"
+              >
+                <Select.Trigger id={`${fieldId}-budget-period`} />
+                <Select.Content>
+                  <Select.Item value="none">All periods</Select.Item>
+                  {periodChoices(budgetPeriods, localFilters.budgetPeriodId).map(period => (
+                    <Select.Item key={period.id} value={period.id.toString()}>
+                      {period.name}
+                    </Select.Item>
+                  ))}
+                </Select.Content>
+              </Select.Root>
+            </FilterField>
+          )}
+
+          {moreShown && (
             <Button
-              variant={hasActiveFilters() ? 'soft' : 'outline'}
-              {...(hasActiveFilters() ? {} : { color: 'gray' as const })}
+              type="button"
+              size="2"
+              variant="soft"
+              color="gray"
               onClick={() => setIsExpanded(!isExpanded)}
-              style={{ flex: '1 1 auto' }}
+              aria-expanded={isExpanded}
+              aria-controls={moreId}
             >
-              <Filter size={16} />
-              Filters
-              {activeCount > 0 && (
-                <Badge size="1" ml="1">
-                  {activeCount}
+              <Filter size={13} aria-hidden="true" />
+              More filters
+              {moreCount > 0 && (
+                <Badge size="1" variant="solid" radius="full">
+                  {moreCount}
                 </Badge>
               )}
-              <ChevronDown size={16} className={`transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
             </Button>
+          )}
 
-            {/* Clear filters */}
-            {hasActiveFilters() && (
-              <Button
-                variant="outline"
-                color="red"
-                onClick={clearAllFilters}
-                aria-label="Clear all filters"
-              >
-                <X size={16} />
-                <Box as="span" className="hidden sm:inline">Clear</Box>
-              </Button>
-            )}
-          </Flex>
-        </Flex>
+          {hasActiveFilters && (
+            <Button type="button" size="2" variant="ghost" color="gray" mx="1" onClick={clearAllFilters} aria-label="Clear all filters">
+              <X size={14} aria-hidden="true" />
+              Clear
+            </Button>
+          )}
 
-        {/* Filter stats */}
-        {!loading && (
-          <Text size="2" color="gray" align={{ initial: 'center', sm: 'left' }}>
-            {filteredCount !== totalCount ? (
-              <>Showing {filteredCount} of {totalCount} transactions</>
-            ) : (
-              <>{totalCount} transactions</>
-            )}
-          </Text>
-        )}
-      </Flex>
-
-      {/* Expanded filters */}
-      {isExpanded && (
-        <Box p="4" className="border-t border-[var(--gray-6)]">
-          <Grid columns={{ initial: '1', md: '2', lg: '4' }} gap="4">
-            {/* Date Range */}
-            {showFilters.dateRange && (
-              <Flex direction="column" gap="2">
-                <Text as="div" id={`${fieldId}-date-range`} size="2" weight="medium">
-                  <Calendar size={16} className="inline mr-1" />
-                  Date Range
+          {(actions || variant === 'card') && (
+            <Flex align="center" gap="2" ml="auto">
+              {actions}
+              {/* The count, where the bar stands alone (inside a table's card its pager says it). */}
+              {variant === 'card' && !actions && !loading && (
+                <Text color="gray" className={SMALL_TEXT}>
+                  {filteredCount !== totalCount ? (
+                    <>Showing {filteredCount} of {totalCount} transactions</>
+                  ) : (
+                    <>{totalCount} transactions</>
+                  )}
                 </Text>
-                <Grid columns="2" gap="2" role="group" aria-labelledby={`${fieldId}-date-range`}>
+              )}
+            </Flex>
+          )}
+        </Flex>
+      </Box>
+
+      {/* More filters */}
+      {moreShown && isExpanded && (
+        <Box id={moreId} px="4" py="10px" className={cx(ROW, 'bg-[var(--surface-subtle)]')} data-filter-row="more">
+          <Flex role="group" aria-label="More filters" align="start" gap="3" wrap="wrap">
+            {showFilters.reviewStatus && (
+              <FilterField label="Review status" htmlFor={`${fieldId}-review`}>
+                <Select.Root
+                  value={localFilters.reviewStatus || 'all'}
+                  onValueChange={(value) => handleFilterChange('reviewStatus', value as TransactionFilters['reviewStatus'])}
+                  size="2"
+                >
+                  <Select.Trigger id={`${fieldId}-review`} />
+                  <Select.Content>
+                    <Select.Item value="all">All reviews</Select.Item>
+                    {REVIEW_STATUSES.map((s) => (
+                      <Select.Item key={s} value={s}>{REVIEW_STATUS_LABELS[s]}</Select.Item>
+                    ))}
+                  </Select.Content>
+                </Select.Root>
+              </FilterField>
+            )}
+
+            {showAssignee && (
+              <FilterField label="Assigned to" htmlFor={`${fieldId}-assignee`}>
+                <Select.Root
+                  value={localFilters.assignee || 'all'}
+                  onValueChange={(value) => handleFilterChange('assignee', value as TransactionAssigneeFilter)}
+                  size="2"
+                >
+                  <Select.Trigger id={`${fieldId}-assignee`} />
+                  <Select.Content>
+                    <Select.Item value="all">Anyone</Select.Item>
+                    <Select.Item value="mine">Me</Select.Item>
+                    <Select.Item value="mine-or-unassigned">Me or nobody</Select.Item>
+                    <Select.Item value="unassigned">Nobody (unassigned)</Select.Item>
+                    <Select.Item value="assigned">Anyone assigned</Select.Item>
+                    {users.filter((user) => user.id !== currentUserId).length > 0 && <Select.Separator />}
+                    {users
+                      .filter((user) => user.id !== currentUserId)
+                      .map((user) => (
+                        <Select.Item key={user.id} value={`user:${user.id}`}>
+                          {personName(user)}
+                        </Select.Item>
+                      ))}
+                  </Select.Content>
+                </Select.Root>
+              </FilterField>
+            )}
+
+            {showFilters.dateRange && (
+              <Flex align="center" gap="2" wrap="wrap" role="group" aria-labelledby={`${fieldId}-date-range`}>
+                <Text as="span" id={`${fieldId}-date-range`} color="gray" className={SMALL_TEXT}>
+                  Dates
+                </Text>
+                <Box width="140px">
                   <RadixDatePicker
                     aria-label="From"
                     placeholder="From"
@@ -286,6 +453,8 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
                     onChange={(value) => handleFilterChange('dateFrom', value)}
                     size="2"
                   />
+                </Box>
+                <Box width="140px">
                   <RadixDatePicker
                     aria-label="To"
                     placeholder="To"
@@ -293,50 +462,20 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
                     onChange={(value) => handleFilterChange('dateTo', value)}
                     size="2"
                   />
-                </Grid>
+                </Box>
               </Flex>
             )}
 
-            {/* Budget Period */}
-            {showFilters.budgetPeriod && (
-              <Flex direction="column" gap="2">
-                <Text as="label" htmlFor={`${fieldId}-budget-period`} size="2" weight="medium">
-                  <Calendar size={16} className="inline mr-1" />
-                  Budget Period
-                </Text>
-                <Select.Root
-                  value={localFilters.budgetPeriodId?.toString() || 'none'}
-                  onValueChange={(value) => handleFilterChange('budgetPeriodId', value === 'none' ? null : parseInt(value))}
-                  size="2"
-                >
-                  <Select.Trigger id={`${fieldId}-budget-period`} />
-                  <Select.Content>
-                    <Select.Item value="none">All Periods</Select.Item>
-                    {periodChoices(budgetPeriods, localFilters.budgetPeriodId).map(period => (
-                      <Select.Item key={period.id} value={period.id.toString()}>
-                        {period.name}
-                      </Select.Item>
-                    ))}
-                  </Select.Content>
-                </Select.Root>
-              </Flex>
-            )}
-
-            {/* Budget Item */}
             {showFilters.budgetItem && (
-              <Flex direction="column" gap="2">
-                <Text as="label" htmlFor={`${fieldId}-budget-item`} size="2" weight="medium">
-                  <Tag size={16} className="inline mr-1" />
-                  Budget Item
-                </Text>
+              <FilterField label="Budget item" htmlFor={`${fieldId}-budget-item`}>
                 <Select.Root
                   value={localFilters.budgetItemId?.toString() || 'none'}
                   onValueChange={(value) => handleFilterChange('budgetItemId', value === 'none' ? null : parseInt(value))}
                   size="2"
                 >
-                  <Select.Trigger id={`${fieldId}-budget-item`} />
+                  <Select.Trigger id={`${fieldId}-budget-item`} className="max-w-[220px]" />
                   <Select.Content>
-                    <Select.Item value="none">All Items</Select.Item>
+                    <Select.Item value="none">All items</Select.Item>
                     {budgetItems.map(item => (
                       <Select.Item key={item.id} value={item.id.toString()}>
                         {item.name}{item.status === budgetItemStatus.enum.archived ? ' (archived)' : ''}
@@ -344,46 +483,51 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
                     ))}
                   </Select.Content>
                 </Select.Root>
-              </Flex>
+              </FilterField>
             )}
 
-            {/* Amount Range */}
             {showFilters.amountRange && (
-              <Flex direction="column" gap="2">
-                <Text as="div" id={`${fieldId}-amount-range`} size="2" weight="medium">
-                  <DollarSign size={16} className="inline mr-1" />
-                  Amount Range
-                </Text>
-                <Grid columns="2" gap="2" role="group" aria-labelledby={`${fieldId}-amount-range`}>
-                  {([['amountMin', 'Minimum amount', 'Min'], ['amountMax', 'Maximum amount', 'Max']] as const).map(([key, label, placeholder]) => {
-                    const boxId = `${fieldId}-${key}`;
-                    const kept = unreadableBounds[key] && !pendingBounds[key] ? keptBoundMessage(localFilters[key]) : null;
-                    return (
-                      <Flex key={key} direction="column" gap="1">
-                        <CurrencyInput
-                          id={boxId}
-                          aria-label={label}
-                          placeholder={placeholder}
-                          // NaN while it can't be read: the text stays in sight after it loses focus,
-                          // and a reset to no bound is a change the box sees.
-                          value={unreadableBounds[key] ? Number.NaN : (localFilters[key] ?? null)}
-                          onChange={handleAmountBound(key)}
-                          onPendingChange={handlePendingBound(key)}
-                          size="2"
-                          allowNegative
-                          hideOwnHint
-                          {...fieldErrorProps(boxId, kept)}
-                        />
-                        <FieldError fieldId={boxId} message={kept} />
-                      </Flex>
-                    );
-                  })}
-                </Grid>
+              <Flex align="start" gap="2" wrap="wrap" role="group" aria-labelledby={`${fieldId}-amount-range`}>
+                <Flex align="center" height="32px">
+                  <Text as="span" id={`${fieldId}-amount-range`} color="gray" className={SMALL_TEXT}>
+                    Amount
+                  </Text>
+                </Flex>
+                {([['amountMin', 'Minimum amount', 'Min'], ['amountMax', 'Maximum amount', 'Max']] as const).map(([key, label, placeholder]) => {
+                  const boxId = `${fieldId}-${key}`;
+                  const kept = unreadableBounds[key] && !pendingBounds[key] ? keptBoundMessage(localFilters[key]) : null;
+                  return (
+                    <Flex key={key} direction="column" gap="1" width="120px">
+                      <CurrencyInput
+                        id={boxId}
+                        aria-label={label}
+                        placeholder={placeholder}
+                        // NaN while it can't be read: the text stays in sight after it loses focus,
+                        // and a reset to no bound is a change the box sees.
+                        value={unreadableBounds[key] ? Number.NaN : (localFilters[key] ?? null)}
+                        onChange={handleAmountBound(key)}
+                        onPendingChange={handlePendingBound(key)}
+                        size="2"
+                        allowNegative
+                        hideOwnHint
+                        {...fieldErrorProps(boxId, kept)}
+                      />
+                      <FieldError fieldId={boxId} message={kept} />
+                    </Flex>
+                  );
+                })}
               </Flex>
             )}
-          </Grid>
+          </Flex>
         </Box>
       )}
+    </>
+  );
+
+  if (variant === 'toolbar') return rows;
+  return (
+    <Card className={cx(CARD_FLUSH, '[&>*:last-child]:border-b-0', className)}>
+      {rows}
     </Card>
   );
 };

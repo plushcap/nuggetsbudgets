@@ -38,9 +38,32 @@ const TRANSACTION_DERIVED = [
   investmentKeys.all,
 ];
 
-/** Refresh every screen a transaction write (create, edit, delete, tag, split, import, rule) can change. */
-export function invalidateTransactionData(qc: QueryClient): void {
-  for (const queryKey of TRANSACTION_DERIVED) void qc.invalidateQueries({ queryKey });
+/** Whether a query is about the record with this uuid: its key names it, at any depth. */
+const namesRecord = (query: Query, uuid: string) => JSON.stringify(query.queryKey).includes(uuid);
+
+/**
+ * Invalidate everything under each key. `removedUuid` names a record the write deleted or
+ * merged away: the page still showing it (until it has navigated on) would refetch its
+ * queries and get only 404s, so those are marked stale without a refetch. Opening the
+ * record again fetches it, and shows it gone.
+ */
+export function invalidateKeys(qc: QueryClient, queryKeys: readonly QueryKey[], removedUuid?: string): void {
+  for (const queryKey of queryKeys) {
+    if (!removedUuid) {
+      void qc.invalidateQueries({ queryKey });
+      continue;
+    }
+    void qc.invalidateQueries({ queryKey, predicate: (query) => !namesRecord(query, removedUuid) });
+    void qc.invalidateQueries({ queryKey, predicate: (query) => namesRecord(query, removedUuid), refetchType: 'none' });
+  }
+}
+
+/**
+ * Refresh every screen a transaction write (create, edit, delete, tag, split, import, rule)
+ * can change. `removedUuid`: a record the write deleted or merged away (invalidateKeys).
+ */
+export function invalidateTransactionData(qc: QueryClient, removedUuid?: string): void {
+  invalidateKeys(qc, TRANSACTION_DERIVED, removedUuid);
 }
 
 const AUTH_ROOT = authKeys.me()[0];

@@ -1,14 +1,17 @@
 import React, { useEffect, useId } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'react-hot-toast';
-import { Button, Callout, Dialog, Flex, Select, Text } from '@radix-ui/themes';
+import { Button, Dialog, Flex, Select } from '@radix-ui/themes';
 import FormSelectRoot from '../forms/FormSelectRoot';
 import { useBudgetItemUsageQuery, useUpdateBudgetItemMutation } from '../../hooks/queries';
 import { formatCurrency } from '../../utils/currency';
 import CurrencyInput from '../CurrencyInput';
 import { amountRangeProblem, nullableAmountInput } from '../forms/optionalAmount';
 import RadixDatePicker from '../RadixDatePicker';
-import FieldError, { fieldErrorProps, fieldErrorDescribedBy } from '../forms/FieldError';
+import { fieldErrorProps, fieldErrorDescribedBy } from '../forms/FieldError';
+import FormSection, { FormField } from '../FormSection';
+import FormActions from '../FormActions';
+import Notice from '../Notice';
 import { RolloverLockedNote } from '../budget/RolloverLockedNote';
 
 interface ConvertValues {
@@ -91,67 +94,65 @@ const ConvertToBillDialog: React.FC<ConvertToBillDialogProps> = ({ open, onClose
     <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
       <Dialog.Content maxWidth="480px">
         <Dialog.Title>Convert to a bill</Dialog.Title>
-        <Dialog.Description size="2" mb="4">
+        <Dialog.Description size="2" color="gray" mb="4">
           {item.name} keeps its transactions and budget history, and shows on the Bills page and in the forecast. Unsaved changes on this page aren’t kept.
         </Dialog.Description>
-        <form onSubmit={handleSubmit(onSubmit)}>
-          <Flex direction="column" gap="3">
-            <Flex direction="column" gap="1">
-              <Text as="label" htmlFor="convert-amount" size="2" weight="medium">Bill amount</Text>
-              <Controller
-                control={control}
-                name="amount"
-                rules={{ validate: (value) => (value != null && value > 0 ? (amountRangeProblem(value) ?? true) : 'Give the bill’s amount.') }}
-                render={({ field }) => <CurrencyInput id="convert-amount" {...nullableAmountInput(field.value, field.onChange)} {...fieldErrorProps('convert-amount', errors.amount)} />}
-              />
-              <FieldError fieldId="convert-amount" message={errors.amount?.message} />
-            </Flex>
-            <Flex direction="column" gap="1">
-              <Text as="label" htmlFor={`${fieldId}-frequency`} size="2" weight="medium" id="convert-frequency-label">How often it’s due</Text>
-              <Controller
-                control={control}
-                name="frequency"
-                render={({ field }) => (
-                  <FormSelectRoot value={String(field.value)} onValueChange={(value) => field.onChange(Number(value))}>
-                    <Select.Trigger id={`${fieldId}-frequency`} aria-labelledby="convert-frequency-label" />
-                    <Select.Content>
-                      {frequencies.map(([months, label]) => (
-                        <Select.Item key={months} value={String(months)}>{label}</Select.Item>
-                      ))}
-                    </Select.Content>
-                  </FormSelectRoot>
-                )}
-              />
-            </Flex>
-            <Flex direction="column" gap="1">
-              <Text as="div" id={`${fieldId}-next-due`} size="2" weight="medium">Next due date</Text>
-              <Controller
-                control={control}
-                name="dueDate"
-                rules={{ required: 'Give its next due date.' }}
-                render={({ field }) => (
-                  <RadixDatePicker
-                    aria-labelledby={`${fieldId}-next-due`}
-                    aria-describedby={fieldErrorDescribedBy(`${fieldId}-due-date`, errors.dueDate)}
-                    value={field.value}
-                    onChange={(value) => field.onChange(value || '')}
-                  />
-                )}
-              />
-              <FieldError fieldId={`${fieldId}-due-date`} message={errors.dueDate?.message} />
-            </Flex>
+        <form onSubmit={handleSubmit(onSubmit)} noValidate>
+          <Flex direction="column" gap="4">
+            <FormSection columns={1}>
+              <FormField label="Bill amount" htmlFor="convert-amount" error={errors.amount?.message}>
+                <Controller
+                  control={control}
+                  name="amount"
+                  rules={{ validate: (value) => (value != null && value > 0 ? (amountRangeProblem(value) ?? true) : 'Give the bill’s amount.') }}
+                  render={({ field }) => (
+                    <CurrencyInput id="convert-amount" size="3" {...nullableAmountInput(field.value, field.onChange)} {...fieldErrorProps('convert-amount', errors.amount)} />
+                  )}
+                />
+              </FormField>
+              <FormField label="How often it’s due" htmlFor={`${fieldId}-frequency`}>
+                <Controller
+                  control={control}
+                  name="frequency"
+                  render={({ field }) => (
+                    <FormSelectRoot size="3" value={String(field.value)} onValueChange={(value) => field.onChange(Number(value))}>
+                      <Select.Trigger id={`${fieldId}-frequency`} />
+                      <Select.Content>
+                        {frequencies.map(([months, label]) => (
+                          <Select.Item key={months} value={String(months)}>{label}</Select.Item>
+                        ))}
+                      </Select.Content>
+                    </FormSelectRoot>
+                  )}
+                />
+              </FormField>
+              <FormField label="Next due date" htmlFor={`${fieldId}-due-date`} labelId={`${fieldId}-next-due`} error={errors.dueDate?.message}>
+                <Controller
+                  control={control}
+                  name="dueDate"
+                  rules={{ required: 'Give its next due date.' }}
+                  render={({ field }) => (
+                    <RadixDatePicker
+                      size="3"
+                      aria-labelledby={`${fieldId}-next-due`}
+                      aria-describedby={fieldErrorDescribedBy(`${fieldId}-due-date`, errors.dueDate)}
+                      value={field.value}
+                      onChange={(value) => field.onChange(value || '')}
+                    />
+                  )}
+                />
+              </FormField>
+            </FormSection>
             {rolloverLocked && <RolloverLockedNote name={item.name} />}
             {holdsMoney && !rolloverLocked && (
-              <Callout.Root highContrast color="amber">
-                <Callout.Text>
-                  It holds {formatCurrency(balance)}. A monthly bill doesn’t save up, so transfer that to another budget item from the Budget page first, or pick a longer frequency.
-                </Callout.Text>
-              </Callout.Root>
+              <Notice tone="warn">
+                It holds {formatCurrency(balance)}. A monthly bill doesn’t save up, so transfer that to another budget item from the Budget page first, or pick a longer frequency.
+              </Notice>
             )}
-            <Flex justify="end" gap="2" mt="2">
-              <Dialog.Close><Button type="button" variant="soft" color="gray">Cancel</Button></Dialog.Close>
-              <Button type="submit" loading={update.isPending} disabled={blocked || usage.isLoading}>Convert</Button>
-            </Flex>
+            <FormActions>
+              <Dialog.Close><Button size="3" type="button" variant="soft" color="gray">Cancel</Button></Dialog.Close>
+              <Button size="3" type="submit" loading={update.isPending} disabled={blocked || usage.isLoading}>Convert</Button>
+            </FormActions>
           </Flex>
         </form>
       </Dialog.Content>

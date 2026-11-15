@@ -1,5 +1,9 @@
 /** The colour picker's preset swatches (RadixColorPicker). */
 export const colorPresets = [
+  // The brand's own: navies, slate blues, golds, and the design's forest, brick and plum
+  '#0C1A2E', '#14263F', '#33496E', '#7F9BC4', '#C8A24A',
+  '#E3C677', '#9C7522', '#2E8B5E', '#C0392B', '#6E2A47',
+
   // Blues
   '#3B82F6', '#2563EB', '#1D4ED8', '#1E40AF', '#1E3A8A',
   '#60A5FA', '#93C5FD', '#DBEAFE', '#0EA5E9', '#0284C7',
@@ -14,7 +18,7 @@ export const colorPresets = [
   
   // Reds & Oranges
   '#EF4444', '#DC2626', '#B91C1C', '#991B1B', '#7F1D1D',
-  '#F87171', '#FCA5A5', '#FECACA', '#F59E0B', '#D97706',
+  '#F87171', '#FCA5A5', '#FECACA', '#F97316', '#D97706',
   
   // Yellows & Ambers
   '#EAB308', '#CA8A04', '#A16207', '#854D0E', '#713F12',

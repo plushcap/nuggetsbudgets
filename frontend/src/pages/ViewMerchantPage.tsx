@@ -1,11 +1,12 @@
-import React, { useState, useMemo } from 'react';
-import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import React, { useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { Card, Flex, Text, Heading, Button, IconButton, Box, Grid, Checkbox, Dialog, DropdownMenu, Callout } from '@radix-ui/themes';
-import { Edit, ArrowLeft, Settings, Shield } from 'lucide-react';
+import { Box, Button, DropdownMenu, IconButton, Link as TextLink, Table, Text } from '@radix-ui/themes';
+import { MoreHorizontal } from 'lucide-react';
 import { ResponsiveBar } from '@nivo/bar';
-import { ResponsiveTreeMap } from '@nivo/treemap';
-import { mergeMerchants, getTransactionsWithFilters, type BudgetItem, type Merchant, type MerchantSpending } from '../services/api';
+import { toast } from 'react-hot-toast';
+import { transactionReviewStatus } from '@nuggets/shared';
+import { mergeMerchants, getTransactionsWithFilters, type BudgetItem, type Merchant, type MerchantSpending, type Transaction } from '../services/api';
 import {
   useMerchantQuery,
   useMerchantsQuery,
@@ -13,68 +14,173 @@ import {
   usePaginatedTransactionsQuery,
   useBudgetItemsQuery,
   useBulkUpdateTransactionsMutation,
+  useDeleteMerchantMutation,
+  useTagsQuery,
   invalidateTransactionData,
 } from '../hooks/queries';
-import PageLoader from '../components/PageLoader';
 import { useChartTheme } from '../hooks/useChartTheme';
-import ChartFigure from '../components/ChartFigure';
-import { toast } from 'react-hot-toast';
-import RadixTransactionTable from '../components/RadixTransactionTable';
-import SharedPagination from '../components/SharedPagination';
-import RadixBudgetItemSelector from '../components/RadixBudgetItemSelector';
-import { logger } from '../utils/logger';
-import { EMPTY_LIST } from '../utils/emptyList';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useSeededState } from '../hooks/useSeededState';
 import { usePageInRange } from '../hooks/usePageInRange';
 import { SMALLEST_TRANSACTION_PAGE_SIZE, TRANSACTION_PAGE_SIZES, useTransactionPageSize } from '../hooks/useTransactionPageSize';
+import PageContainer, { PageStack } from '../components/PageContainer';
+import PageHeader from '../components/PageHeader';
+import PageLoader from '../components/PageLoader';
+import LoadError from '../components/LoadError';
+import EmptyState from '../components/EmptyState';
+import StatBand, { Stat } from '../components/StatBand';
+import DetailLayout from '../components/DetailLayout';
+import SectionCard from '../components/SectionCard';
+import ChartFigure from '../components/ChartFigure';
+import AllocationBar from '../components/AllocationBar';
+import KeyValueList, { KeyValueRow } from '../components/KeyValueList';
+import LinkCard from '../components/LinkCard';
+import Notice from '../components/Notice';
+import StatusDot from '../components/StatusDot';
+import TableCard, { ActionsCell, ActionsHeaderCell, MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../components/TableCard';
+import SharedPagination from '../components/SharedPagination';
+import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
+import {
+  CELL,
+  ChartTooltip,
+  FIRST_CELL,
+  LAST_CELL,
+  PHONE_ONLY,
+  TransactionRowButtons,
+  WIDE_ONLY,
+  rowDay,
+  useTransactionRowActions,
+} from '../components/entityDetail/transactionRowActions';
+import { percentOf } from '../components/entityDetail/budgetItemActivity';
+import AssignBudgetItemDialog from '../components/merchants/AssignBudgetItemDialog';
+import DeleteMerchantDialog from '../components/merchants/DeleteMerchantDialog';
+import MergeDuplicatesDialog, { type DuplicateCandidate } from '../components/merchants/MergeDuplicatesDialog';
+import MergeMerchantDialog from '../components/merchants/MergeMerchantDialog';
+import { merchantPaths } from '../components/merchants/merchantFields';
+import { logger } from '../utils/logger';
+import { EMPTY_LIST } from '../utils/emptyList';
 import { websiteHref } from '../utils/safeUrls';
-import { formatCalendarMonth } from '../utils/dateUtils';
-import { apiErrorMessage, errorStatus } from '../utils/errors';
-import PageContainer from '../components/PageContainer';
-import { formatMoney } from '@nuggets/shared';
+import { centsOf, centsToAmount } from '../utils/currency';
+import { formatCalendarMonth, formatInstantDate } from '../utils/dateUtils';
+import { apiErrorMessage, errorMessage, errorStatus } from '../utils/errors';
 
 interface MonthlyTotal {
+  /** The month's 'YYYY-MM' key. */
+  key: string;
   month: string;
   total: number;
   [key: string]: string | number; // Index signature for Nivo
 }
 
-interface BudgetItemSpending {
+interface BudgetItemTotal {
   name: string;
   value: number;
 }
 
-/** A merchant the duplicates card offers to merge: what the lite list has of it, without counts. */
-type DuplicateCandidate = Pick<Merchant, 'id' | 'uuid' | 'name'>;
+/**
+ * Which way the merchant's money runs: `out` for somewhere the household spends (the net of its
+ * pre-signed amounts over the 24 months is below zero, or nothing), `in` for one that pays it.
+ */
+export type MerchantFlow = 'out' | 'in';
 
-/** The summary's months, oldest first, labelled for the axis. Totals arrive as NUMERIC text. */
-function monthlyTotals(spending: MerchantSpending | undefined): MonthlyTotal[] {
+export const merchantFlow = (spending: MerchantSpending | undefined): MerchantFlow =>
+  (spending?.monthly ?? []).reduce((sum, month) => sum + centsOf(month.net), 0) > 0 ? 'in' : 'out';
+
+/**
+ * A net of pre-signed amounts as the page shows it: what was spent (or, for a merchant that
+ * pays the household, received) as a positive amount. A refund takes from spending and a
+ * transfer's two sides cancel; the sum of the sizes counted the first as more and the second twice.
+ */
+const flowAmount = (net: number, flow: MerchantFlow): number => centsToAmount(flow === 'out' ? -centsOf(net) : centsOf(net));
+
+/** The page's words for each way. */
+const FLOW_WORDS = {
+  out: { band: 'Spending at this merchant', total: 'Past 24 months', month: 'This month', share: 'of spending', monthly: 'Monthly spending', byItem: 'Spending by budget item', column: 'Spent', none: 'No spending' },
+  in: { band: 'Income from this merchant', total: 'Received, past 24 months', month: 'Received this month', share: 'of income', monthly: 'Monthly income', byItem: 'Income by budget item', column: 'Received', none: 'No income' },
+} as const;
+
+/** The summary's months, oldest first, labelled for the axis: each month's net, as spent or received. */
+export function monthlyTotals(spending: MerchantSpending | undefined, flow: MerchantFlow = merchantFlow(spending)): MonthlyTotal[] {
   if (!spending) return [];
   return spending.monthly.map((m) => ({
+    key: m.month,
     month: formatCalendarMonth(m.month, 'en-US', { month: 'short', year: 'numeric' }),
-    total: Number(m.total) || 0,
+    total: flowAmount(m.net, flow),
   }));
 }
 
-/** The summary's per-budget-item totals, largest first, for the treemap. */
-function budgetItemTotals(
+/** The budget items the merchant's money went under (or came in under), by their net, largest first. */
+export function budgetItemTotals(
   spending: MerchantSpending | undefined,
   budgetItems: readonly BudgetItem[],
-): { name: string; children: BudgetItemSpending[] } {
+  flow: MerchantFlow = merchantFlow(spending),
+): BudgetItemTotal[] {
   // Names from the live budget items when they're loaded (a rename refreshes them), else the summary's.
   const nameOf = (uuid: string, fallback: string | null) =>
-    budgetItems.find((b) => b.uuid === uuid)?.name || fallback || 'Unknown Budget Item';
-  const children = (spending?.by_budget_item ?? [])
-    .map((b) => ({ name: b.budget_item_uuid ? nameOf(b.budget_item_uuid, b.budget_item_name) : 'No Budget Item', value: Number(b.total) || 0 }))
-    .filter((item) => item.value > 0);
-  return { name: 'budgetItems', children };
+    budgetItems.find((b) => b.uuid === uuid)?.name || fallback || 'Unknown budget item';
+  return (spending?.by_budget_item ?? [])
+    .map((b) => ({ name: b.budget_item_uuid ? nameOf(b.budget_item_uuid, b.budget_item_name) : 'No budget item', value: flowAmount(b.net, flow) }))
+    // One whose net runs the other way (refunds alone) is no share of the spending.
+    .filter((item) => item.value > 0)
+    .sort((a, b) => b.value - a.value);
 }
+
+/** The budget items the proportion bar names; the rest are one "Other" share. */
+const ITEM_SHARES = 5;
+
+/** The bar's shares: the largest budget items by name, and the rest together. */
+function itemShares(items: readonly BudgetItemTotal[]): { label: string; amount: number }[] {
+  const named = items.slice(0, ITEM_SHARES).map((item) => ({ label: item.name, amount: item.value }));
+  const rest = items.slice(ITEM_SHARES);
+  if (rest.length === 0) return named;
+  const restCents = rest.reduce((sum, item) => sum + centsOf(item.value), 0);
+  return [...named, { label: `${rest.length} other budget ${rest.length === 1 ? 'item' : 'items'}`, amount: centsToAmount(restCents) }];
+}
+
+/**
+ * The household's month today ('YYYY-MM'), from the summary: it counts from 24 months before
+ * the household's today, so its first day's month two years on is this month.
+ */
+const currentMonthKey = (since: string): string => `${Number(since.slice(0, 4)) + 2}${since.slice(4, 7)}`;
+
+/** A website as the header shows it: its host, without the scheme or a leading www. */
+function websiteName(website: string): string {
+  return website.replace(/^[a-z]+:\/\//i, '').replace(/^www\./i, '').replace(/\/+$/, '');
+}
+
+/**
+ * A month's label under its bar ("Jun 2026"), cut to the room the bars leave: "Jun ’26" for a
+ * few bars, "Jun" for a year of them, "J" for two years. The tooltip and the data table name
+ * the month in full.
+ */
+function monthTick(label: string, bars: number, narrow = false): string {
+  const [month = '', year = ''] = label.split(' ');
+  // A phone has about half the room: it shortens the labels at half as many bars.
+  const crowding = narrow ? bars * 2 : bars;
+  if (crowding > 12) return month.slice(0, 1);
+  return crowding > 6 ? month : `${month} ’${year.slice(2)}`;
+}
+
+/** Where the monthly chart is too narrow for a year on each label. */
+const NARROW_CHART = '(max-width: 519px)';
+
+/** "1 transaction", "24 transactions". */
+const plural = (count: number, one: string, many: string): string => `${count.toLocaleString()} ${count === 1 ? one : many}`;
+
+/** The last day of a month ('YYYY-MM'), as 'YYYY-MM-DD': counted, never parsed from a date string. */
+function monthEnd(month: string): string {
+  const days = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
+  return `${month}-${String(days).padStart(2, '0')}`;
+}
+
+type OpenDialog = 'assign' | 'duplicates' | 'merge' | 'delete' | null;
 
 const ViewMerchantPage: React.FC = () => {
   const { merchantUuid } = useParams<{ merchantUuid: string }>();
   const navigate = useNavigate();
   const location = useLocation();
   const chart = useChartTheme();
+  const narrowChart = useMediaQuery(NARROW_CHART);
 
   const queryClient = useQueryClient();
   // One merchant by uuid for the header; the names (lite: no per-merchant counts) only to
@@ -84,12 +190,14 @@ const ViewMerchantPage: React.FC = () => {
   const merchant = merchantQuery.data ?? null;
   const { data: allMerchants = EMPTY_LIST } = useMerchantsQuery({ lite: true });
   const { data: budgetItems = EMPTY_LIST } = useBudgetItemsQuery();
+  const { data: tags = EMPTY_LIST } = useTagsQuery();
   const spendingQuery = useMerchantSpendingQuery(merchantUuid);
   const spending = spendingQuery.data;
-  // The full list (with each merchant's transaction count) only while a merge is being
-  // confirmed, so the destructive dialog says how many transactions each one carries.
-  const [showMergeConfirmation, setShowMergeConfirmation] = useState(false);
-  const { data: mergeCandidates = EMPTY_LIST } = useMerchantsQuery(undefined, { enabled: showMergeConfirmation });
+  const [dialog, setDialog] = useState<OpenDialog>(null);
+  // The full list (with each merchant's transaction count) only while a merge or a delete is
+  // being confirmed, so the dialog says how many transactions each one carries.
+  const needsFullList = dialog === 'duplicates' || dialog === 'merge' || dialog === 'delete';
+  const { data: fullMerchants = EMPTY_LIST } = useMerchantsQuery(undefined, { enabled: needsFullList });
 
   // Pagination for the merchant transactions table: back to the first page when
   // switching merchants.
@@ -101,46 +209,56 @@ const ViewMerchantPage: React.FC = () => {
     { merchant_uuid: merchantUuid ?? '' },
     { enabled: !!merchantUuid, meta: { suppressErrorToast: true } },
   );
-  const pageTransactions = transactionsQuery.data?.transactions ?? EMPTY_LIST;
+  const pageTransactions: Transaction[] = transactionsQuery.data?.transactions ?? EMPTY_LIST;
   const totalTransactions = transactionsQuery.data?.pagination.total ?? 0;
+  const totalPages = Math.ceil(totalTransactions / transactionsPerPage);
   // Back to the last page when the list shrinks under the one shown.
-  usePageInRange(
-    transactionPage,
-    transactionsQuery.data && !transactionsQuery.isFetching ? Math.ceil(totalTransactions / transactionsPerPage) : undefined,
-    setTransactionPage,
-  );
-  // The count for the assign dialog: unknown until the page has loaded (the action itself
-  // asks for every uuid when it runs).
-  const assignCount = transactionsQuery.data ? `${totalTransactions} transaction(s)` : 'all transaction(s)';
+  usePageInRange(transactionPage, transactionsQuery.data && !transactionsQuery.isFetching ? totalPages : undefined, setTransactionPage);
 
-  const isLoading = merchantQuery.isLoading;
-  const error = merchantQuery.isError
-    ? (errorStatus(merchantQuery.error) === 404 ? 'Merchant not found' : apiErrorMessage(merchantQuery.error, 'Could not load the merchant'))
-    : null;
+  // This month's transactions, counted by the server (one row asked for; its total is the count):
+  // the calendar month the band's total is for, so a transaction dated ahead isn't counted in.
+  const thisMonth = spending ? currentMonthKey(spending.since) : null;
+  const monthCountQuery = usePaginatedTransactionsQuery(
+    1,
+    1,
+    { merchant_uuid: merchantUuid ?? '', date_from: `${thisMonth ?? ''}-01`, ...(thisMonth ? { date_to: monthEnd(thisMonth) } : {}) },
+    { enabled: !!merchantUuid && !!thisMonth, meta: { suppressErrorToast: true } },
+  );
+  const monthCount = thisMonth ? monthCountQuery.data?.pagination.total : undefined;
+
   const spendingError = spendingQuery.isError ? apiErrorMessage(spendingQuery.error, 'Could not load the spending charts') : null;
   const transactionsError = transactionsQuery.isError ? apiErrorMessage(transactionsQuery.error, 'Could not load the transactions') : null;
 
   const [selectedMerchantsToMerge, setSelectedMerchantsToMerge] = useState<Set<string>>(new Set());
   const [isMerging, setIsMerging] = useState(false);
+  // The more-menu's merge (this merchant into another, unless the dialog's own picker names
+  // another to merge away) and delete (with a replacement).
+  const [mergeSource, setMergeSource] = useState<Merchant | null>(null);
+  const [mergeTarget, setMergeTarget] = useState<string | null>(null);
+  const [replacement, setReplacement] = useState<string | null>(null);
+  const deleteMerchantMutation = useDeleteMerchantMutation();
 
   // Assign budget item state
-  const [showAssignBudgetItem, setShowAssignBudgetItem] = useState(false);
   const [selectedBudgetItemId, setSelectedBudgetItemId] = useState<number | null>(null);
   const bulkUpdateMutation = useBulkUpdateTransactionsMutation();
   const [collectingUuids, setCollectingUuids] = useState(false);
   const isAssigning = collectingUuids || bulkUpdateMutation.isPending;
 
+  const rowActions = useTransactionRowActions({ budgetItems });
+
   // Derived chart/table data. Memoized on exact inputs (no state-mirroring, no
   // extra render): each value recomputes only when its own inputs change.
 
   // Monthly spending over the last 24 months (bar chart), from the server's summary.
-  const monthlyData = useMemo<MonthlyTotal[]>(() => monthlyTotals(spending), [spending]);
+  const flow = merchantFlow(spending);
+  const words = FLOW_WORDS[flow];
+  const monthlyData = useMemo<MonthlyTotal[]>(() => monthlyTotals(spending, flow), [spending, flow]);
 
-  // Spending grouped by budget item over the same 24 months (treemap).
-  const budgetItemSpendingData = useMemo(() => budgetItemTotals(spending, budgetItems), [spending, budgetItems]);
+  // Spending grouped by budget item over the same 24 months (proportion bar).
+  const itemTotals = useMemo(() => budgetItemTotals(spending, budgetItems, flow), [spending, budgetItems, flow]);
 
   // Possible duplicate merchants (name similarity) offered for merging: names from the lite
-  // list, which has no counts (the merge confirmation states each one's).
+  // list, which has no counts (the merge dialog states each one's).
   const similarMerchants = useMemo<DuplicateCandidate[]>(() => {
     if (!merchant) return [];
     const currentName = merchant.name.toLowerCase().trim();
@@ -162,14 +280,31 @@ const ViewMerchantPage: React.FC = () => {
       return sharedWords.length >= minSharedWords;
     }).map(({ id, uuid, name }) => ({ id, uuid, name }));
   }, [merchant, allMerchants]);
+  // The same candidates with their counts, once the full list has loaded (the dialog is open).
+  const duplicateCandidates = useMemo<DuplicateCandidate[]>(
+    () =>
+      similarMerchants.map((candidate) => {
+        const counted = fullMerchants.find((m) => m.uuid === candidate.uuid);
+        return counted ? { ...candidate, transaction_count: counted.transaction_count, rule_count: counted.rule_count } : candidate;
+      }),
+    [similarMerchants, fullMerchants],
+  );
+  const otherMerchants = useMemo(() => fullMerchants.filter((m) => m.uuid !== merchant?.uuid), [fullMerchants, merchant]);
 
-  const handleMergeCheckboxChange = (merchantUuid: string) => {
+  const closeDialog = () => {
+    setDialog(null);
+    setMergeSource(null);
+    setMergeTarget(null);
+    setReplacement(null);
+  };
+
+  const handleMergeCheckboxChange = (uuid: string) => {
     setSelectedMerchantsToMerge(prev => {
       const newSet = new Set(prev);
-      if (newSet.has(merchantUuid)) {
-        newSet.delete(merchantUuid);
+      if (newSet.has(uuid)) {
+        newSet.delete(uuid);
       } else {
-        newSet.add(merchantUuid);
+        newSet.add(uuid);
       }
       return newSet;
     });
@@ -198,8 +333,8 @@ const ViewMerchantPage: React.FC = () => {
       // Bulk update all transactions (invalidation refreshes the lists)
       await bulkUpdateMutation.mutateAsync([transactionUuids, { budget_item_id: selectedBudgetItemId }]);
 
-      toast.success(`Assigned ${transactionUuids.length} transaction(s) to budget item`);
-      setShowAssignBudgetItem(false);
+      toast.success(`Assigned ${plural(transactionUuids.length, 'transaction', 'transactions')} to the budget item`);
+      setDialog(null);
       setSelectedBudgetItemId(null);
     } catch (err) {
       logger.error({ err, merchantUuid }, 'Failed to assign budget item');
@@ -207,6 +342,7 @@ const ViewMerchantPage: React.FC = () => {
     }
   };
 
+  // Merge the ticked duplicates into this merchant.
   const handleMergeConfirm = async () => {
     if (!merchant || selectedMerchantsToMerge.size === 0) return;
 
@@ -218,12 +354,12 @@ const ViewMerchantPage: React.FC = () => {
         await mergeMerchants(sourceMerchantUuid, merchant.uuid);
       }
 
-      toast.success(`Successfully merged ${selectedMerchantsToMerge.size} merchant(s)`);
+      toast.success(`Merged ${plural(selectedMerchantsToMerge.size, 'merchant', 'merchants')} into ${merchant.name}`);
 
       // Merges change merchants and the transactions reassigned to the target.
       invalidateTransactionData(queryClient);
       setSelectedMerchantsToMerge(new Set());
-      setShowMergeConfirmation(false);
+      setDialog(null);
     } catch (err) {
       logger.error({ err, merchantUuid }, 'Failed to merge merchants');
       toast.error('Failed to merge merchants');
@@ -232,20 +368,42 @@ const ViewMerchantPage: React.FC = () => {
     }
   };
 
+  // Merge a merchant into another. When it is this one, it is deleted, so the page moves to
+  // the one kept.
+  const handleMergeInto = async () => {
+    if (!merchant || !mergeSource || !mergeTarget) return;
+    try {
+      await mergeMerchants(mergeSource.uuid, mergeTarget);
+      toast.success('Merchants merged successfully');
+      const target = mergeTarget;
+      const source = mergeSource.uuid;
+      const mergedAway = source === merchant.uuid;
+      closeDialog();
+      if (mergedAway) navigate(merchantPaths.view({ uuid: target }), { replace: true });
+      // The merged merchant is deleted: its own queries aren't refetched (they'd answer 404).
+      invalidateTransactionData(queryClient, source);
+    } catch (err) {
+      toast.error(errorMessage(err, 'Failed to merge merchants'));
+    }
+  };
 
-  // One-line text alternatives for the charts.
-  const monthlyTotal = monthlyData.reduce((sum, row) => sum + row.total, 0);
-  const firstMonth = monthlyData[0];
-  const lastMonth = monthlyData[monthlyData.length - 1];
-  const monthlySummary = firstMonth && lastMonth
-    ? `${formatMoney(monthlyTotal)} over ${monthlyData.length} ${monthlyData.length === 1 ? 'month' : 'months'}, from ${firstMonth.month} to ${lastMonth.month}.`
-    : 'No spending in the past 24 months.';
-  const topItem = [...budgetItemSpendingData.children].sort((a, b) => b.value - a.value)[0];
-  const budgetItemSummary = topItem
-    ? `${budgetItemSpendingData.children.length} ${budgetItemSpendingData.children.length === 1 ? 'budget item' : 'budget items'}; the most under ${topItem.name}, ${formatMoney(topItem.value)}.`
-    : 'No spending by budget item.';
+  const handleDelete = async () => {
+    if (!merchant) return;
+    try {
+      await deleteMerchantMutation.mutateAsync({ uuid: merchant.uuid, ...(replacement ? { replacementMerchantUuid: replacement } : {}) });
+      toast.success('Merchant deleted successfully');
+      closeDialog();
+      navigate(merchantPaths.list, { replace: true });
+    } catch (err) {
+      if (errorMessage(err, '').includes('Merchant in use')) {
+        toast.error('This merchant is in use. Please select a replacement merchant.');
+      } else {
+        toast.error('Failed to delete merchant');
+      }
+    }
+  };
 
-  if (isLoading) {
+  if (merchantQuery.isLoading) {
     return (
       <PageContainer>
         <PageLoader label="Loading merchant…" minHeight="100vh" />
@@ -253,485 +411,420 @@ const ViewMerchantPage: React.FC = () => {
     );
   }
 
-  if (error || !merchant) {
+  if (merchantQuery.isError && errorStatus(merchantQuery.error) !== 404) {
+    return (
+      <LoadError
+        title="Couldn't load this merchant"
+        message={apiErrorMessage(merchantQuery.error, 'Could not load the merchant')}
+        error={merchantQuery.error}
+        onRetry={() => void merchantQuery.refetch()}
+        retrying={merchantQuery.isFetching}
+      />
+    );
+  }
+
+  if (!merchant) {
     return (
       <PageContainer>
-        <Callout.Root color="red">
-          <Callout.Text>{error || 'Merchant not found'}</Callout.Text>
-          <Box mt="2">
-            <Button variant="soft" color="red" onClick={() => navigate('/settings/merchants')}>
-              <ArrowLeft size={16} />
-              Back to Merchants
+        <PageHeader eyebrow="Settings · Merchant" title="Merchant not found" backPath={merchantPaths.list} backLabel="Back to merchants" />
+        <EmptyState
+          title="Merchant not found"
+          description="It may have been merged into another merchant or deleted."
+          action={
+            <Button asChild variant="soft" color="gray">
+              <Link to={merchantPaths.list}>Back to merchants</Link>
             </Button>
-          </Box>
-        </Callout.Root>
+          }
+        />
       </PageContainer>
     );
   }
 
+  const here = location.pathname + location.search;
+  // Back returns here, not to the transactions list.
+  const transactionHref = (transaction: Transaction) => `/transactions/${transaction.uuid}?returnTo=${encodeURIComponent(here)}`;
+  const rulesHref = merchantPaths.rules(merchant);
+
+  // ---- The band ---------------------------------------------------------------------------
+  // The summary's nets: the plain sum of the pre-signed amounts, shown as what was spent (or received).
+  const totalCents = monthlyData.reduce((sum, row) => sum + centsOf(row.total), 0);
+  const monthTotal = thisMonth ? (monthlyData.find((row) => row.key === thisMonth)?.total ?? 0) : null;
+  // Months to draw: none when every month's money in and out cancel (a transfer's two sides).
+  const hasMonthly = monthlyData.some((row) => centsOf(row.total) !== 0);
+  const noMonthly = monthlyData.length > 0 ? 'Money in and out cancel in the past 24 months' : `${words.none} in the past 24 months`;
+  const topItem = itemTotals[0];
+  const itemsCents = itemTotals.reduce((sum, item) => sum + centsOf(item.value), 0);
+  // The merchant's transactions as the table counts them (a split once, not once per part);
+  // unknown until its first page loads.
+  const transactionCount = transactionsQuery.data ? totalTransactions : undefined;
+
+  const website = merchant.merchant_website;
+  const websiteLink = website ? websiteHref(website) : null;
+  const autoTag = merchant.transaction_auto_tag_id ? tags.find((tag) => tag.id === merchant.transaction_auto_tag_id) : undefined;
+
+  // ---- The charts' one-line text alternatives ----------------------------------------------
+  const firstMonth = monthlyData[0];
+  const lastMonth = monthlyData[monthlyData.length - 1];
+  const monthlySummary = firstMonth && lastMonth
+    ? `${ledgerMoney(centsToAmount(totalCents))} over ${monthlyData.length} ${monthlyData.length === 1 ? 'month' : 'months'}, from ${firstMonth.month} to ${lastMonth.month}.`
+    : `${words.none} in the past 24 months.`;
+  const budgetItemSummary = topItem
+    ? `${itemTotals.length} ${itemTotals.length === 1 ? 'budget item' : 'budget items'}; the most under ${topItem.name}, ${ledgerMoney(topItem.value)}.`
+    : `${words.none} by budget item.`;
+
+  const chartState = (empty: string) =>
+    spendingError ? (
+      <Notice tone="danger">{spendingError}</Notice>
+    ) : spendingQuery.isLoading ? (
+      <PageLoader label="Loading spending…" />
+    ) : (
+      <EmptyState bare compact level="none" title={empty} />
+    );
+
+  const duplicateNames = similarMerchants.slice(0, 2).map((m) => `“${m.name}”`);
+  const duplicatesText =
+    similarMerchants.length === 1
+      ? `${duplicateNames[0]} looks like this merchant.`
+      : similarMerchants.length === 2
+        ? `${duplicateNames.join(' and ')} look like this merchant.`
+        : `${duplicateNames.join(', ')} and ${similarMerchants.length - 2} more look like this merchant.`;
+
+  const side = (
+    <>
+      <KeyValueList title="Merchant">
+        <KeyValueRow
+          label="Website"
+          value={
+            !website ? (
+              '—'
+            ) : websiteLink ? (
+              <TextLink href={websiteLink} target="_blank" rel="noopener noreferrer" underline="always" className="break-all">
+                {websiteName(website)}
+              </TextLink>
+            ) : (
+              <span className="break-all">{website}</span>
+            )
+          }
+        />
+        {merchant.merchant_accountid && <KeyValueRow label="Account ID" value={merchant.merchant_accountid} />}
+        <KeyValueRow label="Auto-tag" value={autoTag?.name ?? '—'} />
+        <KeyValueRow
+          label="Rules"
+          value={
+            <TextLink asChild underline="always">
+              <Link to={rulesHref}>{spending ? plural(spending.rule_count, 'matching rule', 'matching rules') : 'Matching rules'}</Link>
+            </TextLink>
+          }
+        />
+        {transactionCount !== undefined && <KeyValueRow label="Transactions" value={transactionCount.toLocaleString()} />}
+        <KeyValueRow label="Added" value={formatInstantDate(merchant.created_at, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })} />
+      </KeyValueList>
+
+      {merchant.notes && (
+        <SectionCard label="Notes" padded>
+          <Text as="p" size="2" className="whitespace-pre-wrap">
+            {merchant.notes}
+          </Text>
+        </SectionCard>
+      )}
+
+      {similarMerchants.length > 0 && (
+        <LinkCard title="Possible duplicates" edge="gold" description={duplicatesText}>
+          <Box mt="auto" pt="1">
+            {/* The card's figure in the design: the action itself, in a figure's type. */}
+            <Button variant="ghost" size="3" onClick={() => setDialog('duplicates')}>
+              <span className="figure-3">Review merge</span>
+            </Button>
+          </Box>
+        </LinkCard>
+      )}
+    </>
+  );
+
   return (
     <PageContainer>
-      <Flex direction="column" gap="6">
-        {/* Custom identity header: merchant name + actions */}
-        <Flex justify="between" align="center" wrap="wrap" gap="2">
-          <Flex align="center" gap="3">
-            <IconButton
-              variant="soft"
-              color="gray"
-              aria-label="Go back"
-              onClick={() => navigate(-1)}
-            >
-              <ArrowLeft size={16} />
-            </IconButton>
-            <Heading as="h1" size="6">{merchant.name}</Heading>
-          </Flex>
-          <Flex gap="2">
-            {/* Admin Menu */}
+      <PageHeader
+        eyebrow="Settings · Merchant"
+        title={merchant.name}
+        subtitle={[
+          website && websiteName(website),
+          transactionCount !== undefined && plural(transactionCount, 'transaction', 'transactions'),
+          spending && plural(spending.rule_count, 'matching rule', 'matching rules'),
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        onBack={() => navigate(-1)}
+        actions={
+          <>
             <DropdownMenu.Root>
               <DropdownMenu.Trigger>
-                <IconButton variant="soft" aria-label="Administrative actions">
-                  <Settings size={16} />
+                <IconButton size="3" variant="soft" color="gray" aria-label="More actions">
+                  <MoreHorizontal size={18} aria-hidden="true" />
                 </IconButton>
               </DropdownMenu.Trigger>
-              <DropdownMenu.Content>
-                <DropdownMenu.Label>
-                  <Flex align="center" gap="2">
-                    <Shield size={16} />
-                    <Text size="2">Administrative Actions</Text>
-                  </Flex>
-                </DropdownMenu.Label>
+              <DropdownMenu.Content align="end">
+                <DropdownMenu.Item onSelect={() => setDialog('assign')}>Assign a budget item to all…</DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    setMergeSource(merchant);
+                    setDialog('merge');
+                  }}
+                >
+                  Merge into another merchant…
+                </DropdownMenu.Item>
                 <DropdownMenu.Separator />
-                <DropdownMenu.Item onClick={() => setShowAssignBudgetItem(true)}>
-                  <Text size="2" weight="medium">Assign Budget Item to All</Text>
+                <DropdownMenu.Item color="red" onSelect={() => setDialog('delete')}>
+                  Delete merchant…
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Root>
-
-            {/* Edit Button */}
-            <Button
-              onClick={() => navigate(`/settings/merchants/${merchant.uuid}/edit`)}
-            >
-              <Edit size={16} />
-              Edit
+            <Button size="3" variant="soft" color="gray" asChild>
+              <Link to={rulesHref}>Rules</Link>
             </Button>
-          </Flex>
-        </Flex>
+            <Button size="3" asChild>
+              <Link to={merchantPaths.edit(merchant)}>Edit</Link>
+            </Button>
+          </>
+        }
+      />
+      <PageStack>
+        <StatBand label={words.band}>
+          <Stat
+            lead
+            label={words.total}
+            value={<Money amount={spending ? centsToAmount(totalCents) : null} />}
+            note={transactionCount === undefined ? undefined : `${plural(transactionCount, 'transaction', 'transactions')} in all`}
+          />
+          <Stat
+            label={words.month}
+            value={<Money amount={monthTotal} />}
+            note={monthCount === undefined ? undefined : plural(monthCount, 'transaction', 'transactions')}
+          />
+          <Stat
+            label="Mostly"
+            labelTone="gold"
+            tone="gold"
+            value={topItem?.name ?? '—'}
+            note={topItem ? `${percentOf(topItem.value, centsToAmount(itemsCents)) ?? '—'} ${words.share}` : undefined}
+          />
+        </StatBand>
 
-        {/* Main Grid Layout */}
-        <Grid columns={{ initial: '1', lg: '3' }} gap="6">
-          {/* Left column - Charts (2/3 width) */}
-          <Flex direction="column" gap="6" gridColumn={{ lg: 'span 2' }}>
-          {/* Monthly Spending Chart */}
-          <Card>
-            <Box p="4">
-              <Heading size="4" mb="4">
-                Monthly Spending (Past 24 Months)
-              </Heading>
-              <Box>
-                {spendingError ? (
-                  <Flex align="center" justify="center" height="400px">
-                    <Callout.Root color="red" role="alert">
-                      <Callout.Text>{spendingError}</Callout.Text>
-                    </Callout.Root>
-                  </Flex>
-                ) : spendingQuery.isLoading ? (
-                  <Flex align="center" justify="center" height="400px">
-                    <PageLoader label="Loading spending…" />
-                  </Flex>
-                ) : monthlyData.length > 0 ? (
-                  <ChartFigure
-                  title="Monthly spending, past 24 months"
-                  summary={monthlySummary}
-                  columns={['Month', 'Spent']}
-                  rows={monthlyData.map((row) => [row.month, formatMoney(row.total)])}
-                >
-                  <Box height="400px">
-                    <ResponsiveBar
-                    data={monthlyData}
-                    keys={['total']}
-                    indexBy="month"
-                    margin={{ top: 20, right: 20, bottom: 60, left: 80 }}
-                    padding={0.3}
-                    valueScale={{ type: 'linear' }}
-                    indexScale={{ type: 'band', round: true }}
-                    colors={chart.accent}
-                    borderColor={{
-                      from: 'color',
-                      modifiers: [['darker', 1.6]]
-                    }}
-                    axisTop={null}
-                    axisRight={null}
-                    axisBottom={{
-                      tickSize: 5,
-                      tickPadding: 5,
-                      tickRotation: -45,
-                      legend: 'Month',
-                      legendPosition: 'middle',
-                      legendOffset: 50
-                    }}
-                    axisLeft={{
-                      tickSize: 5,
-                      tickPadding: 5,
-                      tickRotation: 0,
-                      legend: 'Amount',
-                      legendPosition: 'middle',
-                      legendOffset: -60,
-                      format: (value) => formatMoney(value)
-                    }}
-                    enableLabel={false}
-                    theme={chart.nivo}
-                    tooltip={({ value }) => (
-                      <Box px="3" py="2" className="rounded-[var(--radius-4)] shadow-lg bg-[var(--color-panel-solid)] border border-[var(--gray-6)]">
-                        <Box className="text-sm font-bold text-[var(--gray-12)]">
-                          {formatMoney(value as number)}
-                        </Box>
-                      </Box>
-                    )}
-                  />
-                  </Box>
-                  </ChartFigure>
-                ) : (
-                  <Flex align="center" justify="center" height="400px">
-                    <Text color="gray">No transaction history available</Text>
-                  </Flex>
-                )}
-              </Box>
-            </Box>
-          </Card>
-
-          {/* Budget Item Spending TreeMap */}
-          <Card>
-            <Box p="4">
-              <Heading size="4" mb="4">
-                Spending by Budget Item (Past 2 Years)
-              </Heading>
-              <Box>
-                {spendingError ? (
-                  <Flex align="center" justify="center" height="400px">
-                    <Callout.Root color="red" role="alert">
-                      <Callout.Text>{spendingError}</Callout.Text>
-                    </Callout.Root>
-                  </Flex>
-                ) : spendingQuery.isLoading ? (
-                  <Flex align="center" justify="center" height="400px">
-                    <PageLoader label="Loading spending…" />
-                  </Flex>
-                ) : budgetItemSpendingData.children.length > 0 ? (
-                  <ChartFigure
-                  title="Spending by budget item, past 2 years"
-                  summary={budgetItemSummary}
-                  columns={['Budget item', 'Spent']}
-                  rows={[...budgetItemSpendingData.children]
-                    .sort((a, b) => b.value - a.value)
-                    .map((item) => [item.name, formatMoney(item.value)])}
-                >
-                  <Box height="400px">
-                    <ResponsiveTreeMap
-                    data={budgetItemSpendingData}
-                    identity="name"
-                    value="value"
-                    valueFormat={(value: number) => formatMoney(value)}
-                    label={(node) => node.id}
-                    margin={{ top: 10, right: 10, bottom: 10, left: 10 }}
-                    labelSkipSize={12}
-                    labelTextColor={(node) => chart.textOn(node.color)}
-                    parentLabelPosition="left"
-                    parentLabelTextColor={(node) => chart.textOn(node.color)}
-                    borderColor={{
-                      from: 'color',
-                      modifiers: [['darker', 0.1]]
-                    }}
-                    colors={chart.series}
-                    theme={chart.nivo}
-                    tooltip={({ node }) => (
-                      <Box px="3" py="2" className="rounded-[var(--radius-4)] shadow-lg bg-[var(--color-panel-solid)] border border-[var(--gray-6)]">
-                        <Flex align="center" gap="2" mb="1">
-                          <Box
-                            width="12px" height="12px" className="rounded-[var(--radius-2)]"
-                            style={{ /* lint:guard colour: the chart slice's colour (nivo) */ backgroundColor: node.color }}
-                          />
-                          <Box className="text-sm font-medium text-[var(--gray-12)]">
-                            {node.id}
-                          </Box>
-                        </Flex>
-                        <Box className="text-sm font-bold text-[var(--gray-12)]">
-                          {formatMoney(node.value)}
-                        </Box>
-                      </Box>
-                    )}
-                  />
-                  </Box>
-                  </ChartFigure>
-                ) : (
-                  <Flex align="center" justify="center" height="400px">
-                    <Text color="gray">No budget item spending data available</Text>
-                  </Flex>
-                )}
-              </Box>
-            </Box>
-          </Card>
-
-          {/* Merchant Transactions Table */}
-          {transactionsError ? (
-            <Callout.Root color="red" role="alert" mt="4">
-              <Callout.Text>{transactionsError}</Callout.Text>
-            </Callout.Root>
-          ) : totalTransactions > 0 && (
-            <Card mt="4">
-              <Box p="4">
-                <Box mb="4">
-                  <Text size="4" weight="bold" as="div" mb="1">
-                    Transactions
-                  </Text>
-                  <Text size="2" color="gray" as="div">
-                    {totalTransactions} transaction{totalTransactions !== 1 ? 's' : ''}
-                  </Text>
-                </Box>
-
-                {/* Transactions for current page */}
-                <RadixTransactionTable
-                  transactions={pageTransactions}
-                  showCheckboxes={false}
-                  showAccount={false}
-                  showBalance={false}
-                  onTransactionClick={(transaction) =>
-                    // Back returns here, not to the transactions list.
-                    navigate(`/transactions/${transaction.uuid}?returnTo=${encodeURIComponent(location.pathname + location.search)}`)
-                  }
+        <DetailLayout side={side}>
+          {hasMonthly ? (
+            <ChartFigure
+              card
+              title={`${words.monthly}, past 24 months`}
+              note="This month highlighted"
+              summary={monthlySummary}
+              columns={['Month', words.column]}
+              rows={monthlyData.map((row) => [row.month, ledgerMoney(row.total)])}
+            >
+              <Box height="240px">
+                <ResponsiveBar
+                  data={monthlyData}
+                  keys={['total']}
+                  indexBy="month"
+                  margin={{ top: 12, right: 12, bottom: 28, left: 56 }}
+                  padding={0.2}
+                  valueScale={{ type: 'linear' }}
+                  indexScale={{ type: 'band', round: true }}
+                  // A month in the chart's one-series colour, this month in the next of the
+                  // palette (navy and gold on paper). Resolved colours, not variables: nivo
+                  // animates a bar's colour and can't read `var(--…)`.
+                  colors={(bar) => (bar.data.key === thisMonth ? (chart.series[1] ?? chart.warning) : chart.accent)}
+                  enableGridY
+                  gridYValues={4}
+                  axisTop={null}
+                  axisRight={null}
+                  axisBottom={{ tickSize: 0, tickPadding: 8, format: (label) => monthTick(String(label), monthlyData.length, narrowChart) }}
+                  axisLeft={{ tickSize: 0, tickPadding: 10, tickValues: 4, format: (value) => ledgerMoney(Number(value), { compact: true }) }}
+                  enableLabel={false}
+                  theme={chart.nivo}
+                  tooltip={({ value, indexValue }) => <ChartTooltip value={ledgerMoney(Number(value))} label={indexValue} />}
                 />
-
-                {/* Pagination Controls: whenever the size could change what shows, so a choice can be taken back. */}
-                {totalTransactions > SMALLEST_TRANSACTION_PAGE_SIZE && (
-                  <Box mt="4">
-                    <SharedPagination
-                      currentPage={transactionPage}
-                      totalPages={Math.ceil(totalTransactions / transactionsPerPage)}
-                      totalItems={totalTransactions}
-                      itemsPerPage={transactionsPerPage}
-                      onPageChange={setTransactionPage}
-                      itemLabel="transactions"
-                      pageSizeOptions={TRANSACTION_PAGE_SIZES}
-                      onItemsPerPageChange={setTransactionsPerPage}
-                    />
-                  </Box>
-                )}
               </Box>
-            </Card>
+            </ChartFigure>
+          ) : (
+            <SectionCard label={`${words.monthly}, past 24 months`} flush padded>
+              {chartState(noMonthly)}
+            </SectionCard>
           )}
-        </Flex>
 
-        {/* Right column - Merchant Details (1/3 width) */}
-        <Box gridColumn={{ lg: 'span 1' }}>
-          {/* Merchant Details */}
-          <Card>
-            <Box p="4">
-              <Text size="3" weight="bold" mb="4">
-                Merchant Details
-              </Text>
+          {itemTotals.length > 0 ? (
+            <ChartFigure
+              card
+              title={words.byItem}
+              note="Past 2 years"
+              summary={budgetItemSummary}
+              columns={['Budget item', words.column]}
+              rows={itemTotals.map((item) => [item.name, ledgerMoney(item.value)])}
+            >
+              <AllocationBar legend="list" size="2" label={words.byItem} segments={itemShares(itemTotals)} />
+            </ChartFigure>
+          ) : (
+            <SectionCard label={words.byItem} flush padded>
+              {chartState(`${words.none} by budget item`)}
+            </SectionCard>
+          )}
 
-              <Flex direction="column" gap="3">
-                {/* Basic Information */}
-                <Flex direction="column" gap="2">
-                  <Text size="1">
-                    <span className="text-[var(--gray-11)]">Name:</span> {merchant.name}
-                  </Text>
-                  {merchant.merchant_website && (
-                    <Text size="1">
-                      <span className="text-[var(--gray-11)]">Website:</span>{' '}
-                      {websiteHref(merchant.merchant_website) ? (
-                        <a
-                          href={websiteHref(merchant.merchant_website)!}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-[var(--accent-11)] hover:underline"
-                        >
-                          {merchant.merchant_website}
-                        </a>
-                      ) : (
-                        merchant.merchant_website
+          <TableCard
+            title="Transactions"
+            {...(transactionCount !== undefined ? { note: plural(transactionCount, 'transaction', 'transactions') } : {})}
+            minWidth="0"
+            empty={
+              transactionsError ? (
+                <Box p="4">
+                  <Notice tone="danger">{transactionsError}</Notice>
+                </Box>
+              ) : transactionsQuery.isLoading ? (
+                <PageLoader label="Loading transactions…" />
+              ) : totalTransactions === 0 ? (
+                <EmptyState bare compact level="none" title="No transactions yet" description="Transactions matched to this merchant are listed here." />
+              ) : undefined
+            }
+            footer={
+              totalTransactions > 0 && !transactionsError ? (
+                <SharedPagination
+                  variant="footer"
+                  currentPage={transactionPage}
+                  totalPages={totalPages}
+                  totalItems={totalTransactions}
+                  itemsPerPage={transactionsPerPage}
+                  onPageChange={setTransactionPage}
+                  itemLabel="transactions"
+                  // The picker whenever the size could change what shows, so a choice can be taken back.
+                  {...(totalTransactions > SMALLEST_TRANSACTION_PAGE_SIZE
+                    ? { pageSizeOptions: TRANSACTION_PAGE_SIZES, onItemsPerPageChange: setTransactionsPerPage }
+                    : {})}
+                />
+              ) : undefined
+            }
+          >
+            <Table.Header>
+              <Table.Row>
+                <Table.ColumnHeaderCell {...FIRST_CELL}>Date</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell {...CELL} className={WIDE_ONLY}>
+                  Account
+                </Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell {...CELL} className={WIDE_ONLY}>
+                  Budget item
+                </Table.ColumnHeaderCell>
+                <MoneyHeaderCell {...CELL}>Amount</MoneyHeaderCell>
+                <ActionsHeaderCell />
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
+              {pageTransactions.map((transaction) => {
+                const reviewed = transaction.review_status === transactionReviewStatus.enum.reviewed;
+                const flagged = transaction.review_status === transactionReviewStatus.enum.flagged;
+                const filedUnder = (
+                  <>
+                    {transaction.is_split_parent ? (
+                      <Text color="gray">Split</Text>
+                    ) : transaction.budget_item_uuid && transaction.budget_item_name ? (
+                      <TextLink asChild>
+                        <Link to={`/budget-items/${transaction.budget_item_uuid}/view`}>{transaction.budget_item_name}</Link>
+                      </TextLink>
+                    ) : (
+                      <Text color="gray">No budget item</Text>
+                    )}
+                    {!reviewed && (
+                      <Box>
+                        <StatusDot tone={flagged ? 'red' : 'amber'} size="1">
+                          {flagged ? 'Flagged' : 'Needs review'}
+                        </StatusDot>
+                      </Box>
+                    )}
+                  </>
+                );
+                return (
+                  <TableRow key={transaction.uuid}>
+                    <Table.RowHeaderCell {...FIRST_CELL}>
+                      <span className="whitespace-nowrap">
+                        <RowLink to={transactionHref(transaction)}>{rowDay(transaction.transaction_date)}</RowLink>
+                      </span>
+                      {transaction.account_name && (
+                        <Text as="div" color="gray" weight="regular" className={`note-text ${PHONE_ONLY}`}>
+                          {transaction.account_name}
+                        </Text>
                       )}
-                    </Text>
-                  )}
-                  {merchant.merchant_accountid && (
-                    <Text size="1">
-                      <span className="text-[var(--gray-11)]">Account ID:</span> {merchant.merchant_accountid}
-                    </Text>
-                  )}
-                  {spending && (
-                    <Text size="1">
-                      <span className="text-[var(--gray-11)]">Total Transactions:</span> {spending.transaction_count}
-                    </Text>
-                  )}
-                  {spending && (
-                    <Text size="1">
-                      <span className="text-[var(--gray-11)]">Matching Rules:</span> {spending.rule_count}
-                    </Text>
-                  )}
-                </Flex>
-
-                {/* Notes (if exists) */}
-                {merchant.notes && (
-                  <Text size="1" className="pt-2 border-t border-[var(--gray-4)]">
-                    <span className="text-[var(--gray-11)]">Notes:</span> {merchant.notes}
-                  </Text>
-                )}
-              </Flex>
-            </Box>
-          </Card>
-
-          {/* Merchant Duplicates */}
-          {similarMerchants.length > 0 && (
-            <Card mt="4">
-              <Box p="4">
-                <Flex justify="between" align="center" mb="4">
-                  <Text size="3" weight="bold">
-                    Merchant Duplicates
-                  </Text>
-                  <Button
-                    size="2"
-                    disabled={selectedMerchantsToMerge.size === 0}
-                    onClick={() => setShowMergeConfirmation(true)}
-                  >
-                    Merge ({selectedMerchantsToMerge.size})
-                  </Button>
-                </Flex>
-
-                <Text size="2" color="gray" mb="3" as="div">
-                  Select merchants to merge into {merchant.name}
-                </Text>
-
-                <Flex direction="column" gap="2">
-                  {similarMerchants.map((similarMerchant) => (
-                    <Flex
-                      asChild
-                      align="center"
-                      gap="2"
-                      p="2"
-                      className="rounded-[var(--radius-2)] cursor-pointer row-hover"
-                    >
-                      <label key={similarMerchant.uuid}>
-                        <Checkbox
-                          checked={selectedMerchantsToMerge.has(similarMerchant.uuid)}
-                          onCheckedChange={() => handleMergeCheckboxChange(similarMerchant.uuid)}
-                          aria-labelledby={`similar-merchant-${similarMerchant.uuid}`}
-                        />
-                        <Box flexGrow="1" minWidth="0">
-                          <Text id={`similar-merchant-${similarMerchant.uuid}`} size="2" weight="medium" as="div" className="truncate">
-                            {similarMerchant.name}
-                          </Text>
-                        </Box>
-                      </label>
-                    </Flex>
-                  ))}
-                </Flex>
-              </Box>
-            </Card>
-          )}
-        </Box>
-        </Grid>
-
-      {/* Merge Confirmation Dialog */}
-      <Dialog.Root open={showMergeConfirmation} onOpenChange={setShowMergeConfirmation}>
-        <Dialog.Content maxWidth="500px">
-          <Dialog.Title>Confirm Merchant Merge</Dialog.Title>
-          <Dialog.Description size="2" mb="4">
-            Are you sure you want to merge the selected merchant(s) into <strong>{merchant?.name}</strong>?
-          </Dialog.Description>
-
-          <Box mb="4">
-            <Text size="2" weight="bold" mb="2" as="div">
-              Merchants to be merged and deleted:
-            </Text>
-            <Flex direction="column" gap="1">
-              {Array.from(selectedMerchantsToMerge).map((uuid) => {
-                const merchantToMerge = mergeCandidates.find((m) => m.uuid === uuid) ?? allMerchants.find((m) => m.uuid === uuid);
-                return merchantToMerge ? (
-                  <Text key={uuid} size="2" color="red" as="div">
-                    • {merchantToMerge.name}{'transaction_count' in merchantToMerge && merchantToMerge.transaction_count !== undefined ? ` (${merchantToMerge.transaction_count} transactions)` : ''}
-                  </Text>
-                ) : null;
+                      {/* A phone has no room for a Budget item column: it reads under the account. */}
+                      <Box className={`font-normal ${PHONE_ONLY}`}>{filedUnder}</Box>
+                    </Table.RowHeaderCell>
+                    <Table.Cell {...CELL} className={WIDE_ONLY}>
+                      {transaction.account_name ?? '—'}
+                    </Table.Cell>
+                    <Table.Cell {...CELL} className={`whitespace-nowrap ${WIDE_ONLY}`}>
+                      {filedUnder}
+                    </Table.Cell>
+                    <MoneyCell {...CELL}>
+                      <Money amount={transaction.amount} tone="signed" plusSign />
+                    </MoneyCell>
+                    <ActionsCell {...LAST_CELL}>
+                      <TransactionRowButtons transaction={transaction} actions={rowActions} />
+                    </ActionsCell>
+                  </TableRow>
+                );
               })}
-            </Flex>
-          </Box>
+            </Table.Body>
+          </TableCard>
+        </DetailLayout>
+      </PageStack>
 
-          <Box p="3" mb="4" className="bg-[var(--gray-3)] rounded-[var(--radius-4)]">
-            <Text size="2" as="div">
-              <strong>This action will:</strong>
-            </Text>
-            <Text size="2" as="div" mt="2">
-              • Move all transactions from selected merchants to <strong>{merchant?.name}</strong>
-            </Text>
-            <Text size="2" as="div">
-              • Delete the selected merchants
-            </Text>
-            <Text size="2" as="div">
-              • This action cannot be undone
-            </Text>
-          </Box>
+      {rowActions.dialog}
 
-          <Flex gap="3" justify="end">
-            <Dialog.Close>
-              <Button variant="soft" color="gray">
-                Cancel
-              </Button>
-            </Dialog.Close>
-            <Button
-              color="red"
-              onClick={handleMergeConfirm}
-              disabled={isMerging}
-            >
-              {isMerging ? 'Merging...' : 'Confirm Merge'}
-            </Button>
-          </Flex>
-        </Dialog.Content>
-      </Dialog.Root>
+      <AssignBudgetItemDialog
+        open={dialog === 'assign'}
+        onOpenChange={(open) => setDialog(open ? 'assign' : null)}
+        merchantName={merchant.name}
+        // Unknown until the page has loaded (the action itself asks for every uuid when it runs).
+        transactionCount={transactionCount}
+        budgetItems={budgetItems}
+        value={selectedBudgetItemId}
+        onChange={setSelectedBudgetItemId}
+        onConfirm={() => void handleAssignBudgetItemToAll()}
+        assigning={isAssigning}
+      />
 
-      {/* Assign Budget Item Dialog */}
-      <Dialog.Root open={showAssignBudgetItem} onOpenChange={setShowAssignBudgetItem}>
-        <Dialog.Content maxWidth="500px">
-          <Dialog.Title>Assign Budget Item to All Transactions</Dialog.Title>
-          <Dialog.Description size="2" mb="4">
-            Assign {transactionsQuery.data ? `all ${assignCount}` : assignCount} for {merchant?.name} to a specific budget item.
-          </Dialog.Description>
+      <MergeDuplicatesDialog
+        open={dialog === 'duplicates'}
+        onOpenChange={(open) => setDialog(open ? 'duplicates' : null)}
+        merchant={merchant}
+        merchantTransactions={spending?.transaction_count}
+        // The merchant lists count each part of a split; the page's table counts a split once.
+        {...(spending && transactionCount !== undefined && spending.transaction_count !== transactionCount
+          ? { countsNote: 'These counts include each part of a split transaction.' }
+          : {})}
+        candidates={duplicateCandidates}
+        selected={selectedMerchantsToMerge}
+        onToggle={handleMergeCheckboxChange}
+        onConfirm={() => void handleMergeConfirm()}
+        merging={isMerging}
+      />
 
-          <Box mb="4">
-            <Text as="div" id="merchant-assign-budget-item" size="2" weight="medium" mb="2">
-              Select Budget Item
-            </Text>
-            <RadixBudgetItemSelector
-              aria-labelledby="merchant-assign-budget-item"
-              value={selectedBudgetItemId}
-              onChange={setSelectedBudgetItemId}
-              budgetItems={budgetItems}
-              placeholder="Select a budget item..."
-            />
-          </Box>
+      {dialog === 'merge' && (
+        <MergeMerchantDialog
+          sourceMerchant={mergeSource}
+          onSourceChange={setMergeSource}
+          merchants={fullMerchants}
+          targetMerchant={mergeTarget}
+          onTargetChange={setMergeTarget}
+          onConfirm={() => void handleMergeInto()}
+          onCancel={closeDialog}
+        />
+      )}
 
-          <Box p="3" mb="4" className="bg-[var(--amber-3)] border border-[var(--amber-6)] rounded-[var(--radius-4)]">
-            <Text size="2" weight="bold" as="div" mb="2" color="amber" highContrast>
-              ⚠️ Warning
-            </Text>
-            <Text size="2" as="div" color="amber" highContrast>
-              This will update <strong>{assignCount}</strong> and assign them to the selected budget item. Existing budget item assignments will be overwritten.
-            </Text>
-          </Box>
-
-          <Flex gap="3" justify="end">
-            <Dialog.Close>
-              <Button variant="soft" color="gray">
-                Cancel
-              </Button>
-            </Dialog.Close>
-            <Button
-              onClick={handleAssignBudgetItemToAll}
-              disabled={isAssigning || selectedBudgetItemId === null}
-            >
-              {isAssigning ? 'Assigning...' : 'Assign to All'}
-            </Button>
-          </Flex>
-        </Dialog.Content>
-      </Dialog.Root>
-      </Flex>
+      {dialog === 'delete' && (
+        <DeleteMerchantDialog
+          // The list's copy has its transaction count, which the dialog warns by.
+          merchant={fullMerchants.find((m) => m.uuid === merchant.uuid) ?? merchant}
+          merchants={otherMerchants}
+          replacementMerchant={replacement}
+          onReplacementChange={setReplacement}
+          onConfirm={() => void handleDelete()}
+          onCancel={closeDialog}
+        />
+      )}
     </PageContainer>
   );
 };

@@ -223,7 +223,8 @@ These are the patterns most likely to be violated. Treat them as hard rules.
 - **A regex someone typed never runs on the main thread.** Saving a regex rule checks
   it with `regexRuleProblem` (`@nuggets/shared`: length, nested repeats; the rule schemas and
   `answerInvalidPattern` use it); running one goes through `matchUserPatterns`
-  (`utils/userRegex.ts`, a worker with a per-pattern time limit). In Postgres (`~*`) it runs
+  (`utils/userRegex.ts`, a worker with a per-pattern time limit; the frontend has its own, a
+  Web Worker, for the rules pages' test panels). In Postgres (`~*`) it runs
   under a short statement timeout in a savepoint (`runRegexPreview`, `services/merchants/regexPreview.ts`).
 - **Uploads:** multer gets count and size limits (`IMAGE_UPLOAD_LIMITS`,
   `ATTACHMENT_UPLOAD_LIMITS`) and runs after the auth guard. An image is stored through
@@ -479,21 +480,19 @@ download) checks the answer with `assertOk(response)`, not its own `if (!respons
 - IDs are numbers, not strings. Use `null` for "no selection", `''` for empty text.
   Don't `parseInt` values already typed as numbers; don't `.trim()` a possibly-null
   field without `?.`.
-- Every field has a name (a `<label htmlFor>`, or `aria-labelledby` for the custom
-  pickers; `controlNames.test.ts` checks), and its error is tied to it: show it
-  with `<FieldError fieldId message>` and spread `fieldErrorProps(fieldId, error)` on the
-  control (`aria-invalid` + `aria-describedby`; pickers take `fieldErrorDescribedBy`).
-  Keep the submit button enabled and focus the first invalid field on a refused submit
-  (`focusFirstError` for fields react-hook-form can't focus). A dialog's form starts
-  over with `useFormReset` when it opens.
+- A dialog's form starts over with `useFormReset` when it opens.
 - Money is entered with `CurrencyInput`, never `type="number"`; it reads `1,234.56` and
   `1.234,56` and refuses an ambiguous amount rather than cut it (`utils/parseAmount.ts`).
 
-### UI / theming / a11y — Radix-led design system
+### UI / theming — Radix-led design system
 
-The app **leads on Radix Themes**. The runtime theme picker (accent / gray / radius /
-appearance) only works if every surface gets its color from the theme, so color must come
-from Radix, never from static Tailwind. Three layers, in priority order:
+The app **leads on Radix Themes**, drawn in one of two themes (`contexts/ThemeContext.tsx`,
+chosen in Settings → General): **Nuggets**, the brand's navy and gold on paper (`index.css`
+redraws Radix's gold and slate scales and restyles its components under `.nuggets-brand`; the
+default), or **Radix**, Radix's own scales with a runtime picker (accent / gray). Both have
+light and dark, a radius and a scaling. Either works only if every surface gets its color from
+the theme, so color must come from Radix, never from static Tailwind. Three layers, in
+priority order:
 
 - **Radix Themes — the default for anything it provides.** Layout (`Flex`/`Grid`/`Box`/
   `Container`/`Section`), typography (`Heading`/`Text`), all controls (`Button`,
@@ -512,15 +511,23 @@ from Radix, never from static Tailwind. Three layers, in priority order:
   `SharedPagination`, `ConfirmationDialog`, `NuggetSpinner`/`NuggetsLogo`; `@nivo` charts;
   `react-hot-toast`. These must follow the same color rules internally.
 - **One searchable picker: `Combobox`.** The merchant, budget-item and tag pickers
-  are built on it (Radix Popover; the WAI-ARIA combobox pattern: a `role="combobox"` search
-  box, `aria-activedescendant`, focus back on the trigger on close). A new searchable picker
-  is another wrapper around it, not another dropdown; `Combobox.test.tsx` drives it by keyboard.
+  are built on it (Radix Popover). A new searchable picker is another wrapper around it, not
+  another dropdown.
+- **Pages are built from the shared page components** in `frontend/src/components/`, not from
+  cards drawn in the page: `StatBand`/`Stat` (a page's figures, on `NavySurface` or a card),
+  `SectionCard`, `TableCard` (with `RowLink`, `MoneyCell`, `ActionsCell`), `FilterBar`,
+  `KeyValueList`, `AttentionList`, `LinkCard`, `Notice`, `EmptyState`, `LoadError`,
+  `SettingsSection`, `FormCard`/`FormSection`/`FormField`/`ToggleField`/`FormActions`,
+  `DetailLayout`, `AuthCard`, and `TabNav`/`ParamTabs` for a set of pages or one page's tabs
+  (`InvestmentsTabs`, `ReportTabs`, `BankConnectionTabs`, `InvestmentEventTabs`). Their CSS is
+  `components/display.css`; the shell (sidebar, header, breadcrumb, period stepper, settings
+  menu) is `components/shell/`.
 
 Color rules (Idiom A):
 - **No `dark:` color classes** — Radix vars self-swap with appearance; `dark:` is an
   anti-pattern now. Retire static `gray-*`, `bg-white`, `text-black`, and the
   `accessible-*`/`dark-*` token layers.
-- Decorative `blue-*`/`purple-*` → `var(--accent-*)` so the picker drives them. Keep
+- Decorative `blue-*`/`purple-*` → `var(--accent-*)` so the theme drives them. Keep
   `red`/`green`/`amber` (via `var(--red-11)` etc.) only where **semantic**.
 - Color goes in Radix props or `var(--*)` arbitrary classes — **never** inline `style`. A colour
   from data (a tag's, a budget item's, a person's, a chart slice's) may stay inline, with
@@ -529,16 +536,8 @@ Color rules (Idiom A):
   (`lint:guard` refuses the inline colours it can trace, through consts, maps, functions,
   spreads, destructuring and the app's own imports, and in a DOM `el.style` write, and a marked
   literal). A colour a chosen fill falls back to goes in classes (`chosenColourProps`).
-- **Text is step 11, or 12**: steps 9–10 are fills (as low as 1.2:1 on the page). On
-  the app's light gray-2 page, step 11 of green, amber, yellow, orange, teal and jade is
-  4.26–4.46:1, under AA, so their text is step 12 (`color="green" highContrast`, or
-  `textColorProps(color)` for a computed one). Text on a step-9 fill is
-  `var(--<color>-contrast)`, never `text-white`. Steps 3–8 aren't text at all (an icon may be,
-  and a separator with `aria-hidden`). `npm run lint:guard` enforces all of these, on
-  `<Badge>` and `<Callout.Text>` too.
 - **Charts** take colours from `useChartTheme()` (`hooks/useChartTheme.ts`: the theme's values,
-  resolved for nivo, and `chart.nivo` for `theme`), never an `isDark` hex. Each chart sits in a
-  `ChartFigure` (title, a one-sentence summary, and its numbers as a table behind "Show data").
+  resolved for nivo, and `chart.nivo` for `theme`), never an `isDark` hex.
 
 Layout & width:
 - Structural layout is **Radix primitives**, not `div` + Tailwind flex/grid/spacing.
@@ -558,31 +557,23 @@ Layout & width:
 - Mobile-first: cards on mobile, tables on desktop; bottom tabs vs sidebar nav. Two-up form
   fields via `<Grid columns={{ initial: '1', sm: '2' }} gap>`.
 
-Components & a11y:
-- Buttons/links are Radix `Button`/`IconButton` (icon-only needs `aria-label`) — no
-  hand-rolled `<button>` styling. Inputs are Radix or the sanctioned selectors — no raw
+Components:
+- Buttons/links are Radix `Button`/`IconButton` — no hand-rolled `<button>` styling. Inputs are Radix or the sanctioned selectors — no raw
   `<input>/<select>/<textarea>` in pages.
 - Overlays are Radix; no hand-rolled portal menus/modals. No browser `confirm()`/`alert()`
   — use `ConfirmationDialog` + `useConfirmation`.
 - Loading uses the shared `PageLoader`; page headers use `PageHeader` /
-  `SettingsPageHeader`.
-- Accessibility is mandatory: Atkinson Hyperlegible font, WCAG-compliant contrast (avoid
-  `text-gray-400/500`; prefer `var(--gray-11/12)`), Radix focus rings (don't kill them with
-  `outline-none`), ARIA labels.
-- What a mouse can open, the keyboard can: no `onClick` on a `Card`, `Box` or
-  `Table.Row` alone. A card that leads somewhere puts its title in a `StretchedLink`
-  (controls inside it take `ABOVE_STRETCHED_LINK`); a table row puts a `Link` in its name
-  cell and keeps `rowClick(...)` for the mouse; a right-click `ContextMenu` needs a button
-  that opens the same actions.
+  `SettingsPageHeader` / `ReportHeader`: an eyebrow in small capitals (where the page sits:
+  `eyebrowText('Planning', 'November 2026')`), the title, a line under it, the page's actions.
 - **A settings page states who may open it:** a new page under `/settings` gets an entry
   in `components/settingsAccess.ts` (the lowest role that may open it, the level the backend
   sets for the routes it calls, and whether it needs a ledger) and is wrapped with `guard(…)`
   in `SettingsPage.tsx`. Someone below that role sees a `Callout` saying so, never a blank page
   or a 403 toast; the settings menu shows only the pages a person can open.
 - Every page has one `<h1>`: `PageHeader`, `SettingsPageHeader` and `ReportHeader` render
-  it. After a navigation the shell (`useRouteFocus` in `FlexLayout`) focuses it and sets
-  `document.title` to "`<h1>` – Nuggets"; without one, a screen reader lands on an unnamed
-  `main`. Menu links take `aria-current` from `navCurrent` (`components/navigation.ts`).
+  it. After a navigation the shell (`useRouteFocus` in `FlexLayout`) sets `document.title`
+  to "`<h1>` – Nuggets" from it (or from the header's `pageName`, where the title says
+  something else: Home's greeting), and the header's breadcrumb ends with it.
 - Shareable state in URL params; transient UI state in `sessionStorage`; never put
   navigation state in `localStorage`. Read and write storage through `utils/storage.ts`,
   which never throws (storage can be blocked or full).

@@ -1,5 +1,6 @@
 import React from 'react';
-import { Callout } from '@radix-ui/themes';
+import { Box } from '@radix-ui/themes';
+import Notice from '../Notice';
 import { useBudgetItemUsageQuery } from '../../hooks/queries';
 
 /**
@@ -22,7 +23,9 @@ export const rolloverLockedText = (name: string): string =>
 
 /** Shown where a choice would change whether the item rolls over, once its history fixes that. */
 export const RolloverLockedNote: React.FC<{ name: string; id?: string }> = ({ name, id }) => (
-  <Callout.Root highContrast color="amber" role="status" {...(id ? { id } : {})}>
-    <Callout.Text>{rolloverLockedText(name)}</Callout.Text>
-  </Callout.Root>
+  <Box {...(id ? { id } : {})}>
+    <Notice tone="warn" title="This can’t change any more">
+      {rolloverLockedText(name)}
+    </Notice>
+  </Box>
 );

@@ -73,7 +73,7 @@ describe('InvestmentEventForm', () => {
     await waitFor(() => expect(securityField).toHaveFocus());
     expect(record).toBeEnabled();
     expect(securityField).toHaveAccessibleDescription('Choose a security.');
-    expect(screen.getByRole('textbox', { name: 'Total amount' })).toHaveAccessibleDescription('Enter the total amount paid, more than 0.');
+    expect(screen.getByRole('textbox', { name: 'Amount' })).toHaveAccessibleDescription('Enter the total amount paid, more than 0.');
     const price = screen.getByRole('textbox', { name: 'Reinvestment price per share' });
     expect(price).toHaveAccessibleDescription('Enter the price the dividend was reinvested at, more than 0.');
 
@@ -112,6 +112,53 @@ describe('InvestmentEventForm', () => {
     expect(api.calls('POST /investments/prices')[0]!.body).toMatchObject({ close: 12345678.1234 });
     // A form with no account field doesn't ask for the accounts, as the page never did.
     expect(api.unhandled).toEqual([]);
+  });
+
+  it('has the event-type tabs, which carry the account and security chosen to the next type', async () => {
+    mockApi({
+      'GET /accounts': accountsResponse([brokerage]),
+      'GET /investments/securities': [stockFund],
+    });
+    const user = userEvent.setup();
+    const { container } = render('/investments/dividend', <RecordDividendPage />);
+    const tab = (path: string) => container.querySelector<HTMLAnchorElement>(`a[href^="${path}"]`);
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Record dividend' })).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'Event type' })).toBeInTheDocument();
+    expect(tab('/investments/sell')).toHaveAttribute('href', '/investments/sell');
+
+    await choose(user, /Account/, 'Brokerage');
+    await choose(user, /Security/, /STKIDX/);
+    const carried = `?account=${brokerage.uuid}&security=${stockFund.uuid}`;
+    await waitFor(() => expect(tab('/investments/sell')).toHaveAttribute('href', `/investments/sell${carried}`));
+    for (const path of ['/investments/buy', '/investments/fee', '/investments/prices/add', '/investments/corporate-action']) {
+      expect(tab(path)).toHaveAttribute('href', `${path}${carried}`);
+    }
+    // Still the dividend form, with what was chosen.
+    expect(screen.getByRole('combobox', { name: /Account/ })).toHaveTextContent('Brokerage');
+    expect(screen.queryByText('Elsewhere')).toBeNull();
+  });
+
+  it("drops a security the address carried that this form's list doesn't have, and asks for one", async () => {
+    // The price form lists securities no longer held; a buy's list doesn't. Its select showed
+    // nothing chosen while the form would have sent the uuid.
+    const api = mockApi({
+      'GET /accounts': accountsResponse([brokerage]),
+      'GET /investments/securities': [stockFund],
+      'POST /investments/prices': created(investmentAnswers.price),
+    });
+    const user = userEvent.setup();
+    const gone = security({ id: 9, ticker: 'GONE', name: 'No Longer Held' });
+    render('/investments/prices/add', <AddPricePage />, `/investments/prices/add?security=${gone.uuid}`);
+
+    const chosen = await screen.findByRole('combobox', { name: /Security/ });
+    await waitFor(() => expect(api.calls('GET /investments/securities')).toHaveLength(1));
+    await user.type(screen.getByRole('textbox', { name: 'Close price' }), '10');
+    await user.click(screen.getByRole('button', { name: 'Save price' }));
+
+    await waitFor(() => expect(chosen).toHaveFocus());
+    expect(chosen).toHaveAccessibleDescription('Choose a security.');
+    expect(api.calls('POST /investments/prices')).toHaveLength(0);
   });
 
   it("stays on the form and gives the server's reason when the API refuses", async () => {

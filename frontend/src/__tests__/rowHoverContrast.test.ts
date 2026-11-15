@@ -36,7 +36,8 @@ describe('coloured text on a gray-3 hover row', () => {
     expect(selectors).not.toContain("[data-accent-color='red']");
   });
 
-  it.each(['components/transactions/TransactionTableRow.tsx', 'components/merchants/MerchantTable.tsx'])(
+  // The merchant list was the other one, until it became a grid of cards.
+  it.each(['components/transactions/TransactionTableRow.tsx'])(
     '%s marks its gray-3 hover rows',
     (file) => {
       const source = fs.readFileSync(path.join(src, file), 'utf8');

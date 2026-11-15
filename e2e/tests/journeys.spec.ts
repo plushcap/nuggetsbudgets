@@ -113,6 +113,9 @@ const todayMDY = () => {
 const thisMonth = () =>
   new Date(`${today}T12:00:00Z`).toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
+/** A budget item's status, as its row says it. */
+const STATUS = /^(On track|Near limit|Warning|Critical|Over|Spent|Paid|Expected|Partly received|Received|Above plan|Funded)$/;
+
 /**
  * The text of a budget item's row under each of the budget's column headers (Planned,
  * Actual, Remaining), by where each value sits under its header: the budget grid is laid
@@ -123,14 +126,15 @@ async function budgetRow(name: string): Promise<Record<'Planned' | 'Actual' | 'R
   const main = page.getByRole('main');
   const line = await main.getByRole('link', { name, exact: true }).filter({ visible: true }).boundingBox();
   if (!line) throw new Error(`no budget row for ${name}`);
-  // Everything on the row's line: the amounts, and the status badge.
-  const texts = await main.locator('p, span, button').filter({ visible: true }).evaluateAll((elements, [top, bottom]) =>
+  // Everything on the row's line: the amounts, and the status word (which has a dot inside it).
+  const texts = await main.locator('p, span, button').filter({ visible: true }).evaluateAll((elements, [top, bottom, status]) =>
     elements
-      .filter((el) => el.children.length === 0 || el.tagName === 'BUTTON')
-      .map((el) => ({ text: el.textContent?.trim() ?? '', box: el.getBoundingClientRect() }))
-      .filter(({ text, box }) => text !== '' && box.bottom > top && box.top < bottom)
+      .map((el) => ({ el, text: el.textContent?.trim() ?? '' }))
+      .filter(({ el, text }) => el.children.length === 0 || el.tagName === 'BUTTON' || new RegExp(status as string).test(text))
+      .map(({ el, text }) => ({ text, box: el.getBoundingClientRect() }))
+      .filter(({ text, box }) => text !== '' && box.bottom > (top as number) && box.top < (bottom as number))
       .map(({ text, box }) => ({ text, left: box.left, right: box.right })),
-  [line.y, line.y + line.height]);
+  [line.y, line.y + line.height, STATUS.source] as const);
   const row = { Planned: '', Actual: '', Remaining: '', Status: '' };
   // The column headers: the row of them that holds "Planned" (the summary above has an
   // "Actual" of its own).
@@ -143,7 +147,7 @@ async function budgetRow(name: string): Promise<Record<'Planned' | 'Actual' | 'R
       .map(({ text }) => text)
       .join(' ');
   }
-  row.Status = texts.find(({ text }) => /^(On Track|Near Limit|Warning|Critical|Over Budget|Spent|Expected|Partly received|Received|Above plan|Funded)$/.test(text))?.text ?? '';
+  row.Status = texts.find(({ text }) => STATUS.test(text))?.text ?? '';
   return row;
 }
 
@@ -235,20 +239,21 @@ test('the app is served with its Content-Security-Policy, and a fresh deployment
   expect(response?.status()).toBe(200);
   expect(response?.headers()['content-security-policy']).toMatch(/default-src 'self';.*script-src 'self'/);
   await expect(page).toHaveURL(/\/admin-setup$/);
-  await expect(page.getByRole('button', { name: 'Create Admin Account' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create administrator' })).toBeVisible();
 });
 
 test('first-run setup creates the admin and signs them in', async () => {
-  await page.getByLabel('Setup Token').fill(setupToken());
-  await page.getByLabel('First Name').fill(ADMIN.firstName);
-  await page.getByLabel('Last Name').fill(ADMIN.lastName);
-  await page.getByLabel('Email Address').fill(ADMIN.email);
-  await page.getByLabel('Password *', { exact: true }).fill(ADMIN.password);
-  await page.getByLabel('Confirm Password').fill(ADMIN.password);
-  await page.getByRole('button', { name: 'Create Admin Account' }).click();
+  await page.getByLabel('Setup token').fill(setupToken());
+  await page.getByLabel('First name').fill(ADMIN.firstName);
+  await page.getByLabel('Last name').fill(ADMIN.lastName);
+  await page.getByRole('textbox', { name: 'Email', exact: true }).fill(ADMIN.email);
+  await page.getByRole('textbox', { name: 'Password', exact: true }).fill(ADMIN.password);
+  await page.getByRole('textbox', { name: 'Confirm password', exact: true }).fill(ADMIN.password);
+  await page.getByRole('button', { name: 'Create administrator' }).click();
 
   await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
+  // Home greets the person by name.
+  await expect(page.getByRole('heading', { level: 1, name: new RegExp(`, ${ADMIN.firstName}$`) })).toBeVisible();
   await expect(page.getByRole('button', { name: 'User menu' })).toContainText(ADMIN.firstName);
 });
 
@@ -270,7 +275,7 @@ test('signing out ends the session, and signing in starts a new one', async () =
 
 test('a new ledger, switched to, starts empty', async () => {
   await page.goto('/settings/organization');
-  await page.getByRole('button', { name: 'New ledger' }).click();
+  await page.getByRole('region', { name: 'New ledger' }).getByRole('button', { name: 'Create ledger' }).click();
   const dialog = page.getByRole('dialog', { name: 'Create ledger' });
   await dialog.getByLabel('Name').fill(LEDGER);
   await dialog.getByRole('button', { name: 'Create ledger' }).click();
@@ -286,10 +291,10 @@ test('a new ledger, switched to, starts empty', async () => {
 });
 
 test('an account opens with its starting balance', async () => {
-  await page.getByRole('link', { name: 'Add Account' }).click();
-  await page.getByLabel('Account Name').fill(ACCOUNT);
-  await page.getByLabel('Initial Balance').fill('1,000.00');
-  await page.getByRole('button', { name: 'Create Account' }).click();
+  await page.getByRole('main').getByRole('link', { name: 'Add account' }).first().click();
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill(ACCOUNT);
+  await page.getByRole('textbox', { name: 'Opening balance' }).fill('1,000.00');
+  await page.getByRole('button', { name: 'Create account' }).click();
 
   await expect(page).toHaveURL(/\/accounts$/);
   await expect(page.getByRole('link', { name: ACCOUNT })).toBeVisible();
@@ -299,36 +304,37 @@ test('an account opens with its starting balance', async () => {
 test('a budget: an income, an expense item and a goal, then this month\'s period', async () => {
   await page.goto('/budget-items/add');
   await page.getByRole('radio', { name: 'Income' }).click();
-  await page.getByLabel('Income Name').fill(INCOME_ITEM);
-  await page.getByLabel('Monthly Income Amount').fill('5,000.00');
-  await page.getByRole('button', { name: 'Create Income' }).click();
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill(INCOME_ITEM);
+  await page.getByRole('textbox', { name: 'Monthly amount' }).fill('5,000.00');
+  await page.getByRole('button', { name: 'Create income' }).click();
   await expect(page).toHaveURL(/\/budgets$/);
 
   await page.goto('/budget-items/add');
-  await page.getByLabel('Expense Name').fill(BUDGET_ITEM);
-  await page.getByLabel('Monthly Budget Amount').fill('400.00');
-  await page.getByRole('button', { name: 'Create Expense' }).click();
+  await page.getByRole('radio', { name: 'Expense' }).click();
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill(BUDGET_ITEM);
+  await page.getByRole('textbox', { name: 'Monthly amount' }).fill('400.00');
+  await page.getByRole('button', { name: 'Create expense' }).click();
   await expect(page).not.toHaveURL(/\/budget-items\/add$/);
 
   await page.goto('/goals/add');
-  await page.getByLabel('Goal Name').fill(GOAL);
-  await page.getByLabel('Target Amount').fill('1,000.00');
-  await page.getByRole('button', { name: /^Target Date/ }).click();
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill(GOAL);
+  await page.getByRole('textbox', { name: 'Target', exact: true }).fill('1,000.00');
+  await page.getByRole('button', { name: /^By\b/ }).click();
   await page.getByRole('button', { name: /^Today, / }).click();
-  await page.getByLabel('Estimated Monthly Contribution').fill('50.00');
-  await page.getByRole('button', { name: 'Create Goal' }).click();
+  await page.getByRole('textbox', { name: 'Monthly contribution' }).fill('50.00');
+  await page.getByRole('button', { name: 'Create goal' }).click();
   await expect(page).toHaveURL(/\/goals$/);
 
   await page.goto('/settings/budget-periods/add');
   // The month the page offers is the current one.
-  await page.getByRole('button', { name: 'Create Budget Period' }).click();
+  await page.getByRole('button', { name: `Create ${thisMonth()}` }).click();
   await expect(page).not.toHaveURL(/\/budget-periods\/add$/);
 
   await page.goto('/budgets');
   const main = page.getByRole('main');
   await expect(main).toContainText(thisMonth());
-  await expect.poll(() => budgetRow(BUDGET_ITEM)).toEqual({ Planned: '$400.00', Actual: '$0.00', Remaining: '$400.00', Status: 'On Track' });
-  // Pay not in yet is Expected, not Over Budget.
+  await expect.poll(() => budgetRow(BUDGET_ITEM)).toEqual({ Planned: '$400.00', Actual: '$0.00', Remaining: '$400.00', Status: 'On track' });
+  // Pay not in yet is Expected, not Over.
   await expect.poll(() => budgetRow(INCOME_ITEM)).toMatchObject({ Planned: '$5,000.00', Actual: '$0.00', Status: 'Expected' });
   await expect.poll(() => budgetRow(GOAL)).toMatchObject({ Planned: '$50.00', Actual: '$0.00', Remaining: '$50.00' });
 });
@@ -347,7 +353,7 @@ test("the budget's figures and totals sit under their column headings on a wide 
       [INCOME_ITEM, main.getByRole('link', { name: INCOME_ITEM, exact: true })],
       [GOAL, main.getByRole('link', { name: GOAL, exact: true })],
       [BUDGET_ITEM, main.getByRole('link', { name: BUDGET_ITEM, exact: true })],
-      ...['Income', 'Goals', 'Expenses', 'Monthly', 'Flexible'].map(
+      ...['Income', 'Goals', 'Monthly · Flexible'].map(
         (section): [string, Locator] => [`${section} totals`, main.getByRole('button', { name: section, exact: true })],
       ),
     ];
@@ -372,17 +378,17 @@ test('a transaction shows in the account, the transaction list and the budget', 
   await page.goto('/accounts');
   await page.getByRole('link', { name: ACCOUNT }).click();
   await expect(page.getByRole('heading', { level: 1, name: ACCOUNT })).toBeVisible();
-  await page.getByRole('button', { name: 'Add transaction' }).click();
+  await page.getByRole('link', { name: 'Add transaction' }).click();
 
-  await page.getByLabel('Amount').fill('82.50');
-  await page.getByRole('button', { name: /^Merchant Name/ }).click();
+  await page.getByRole('textbox', { name: 'Amount', exact: true }).fill('82.50');
+  await page.getByRole('button', { name: /^Merchant/ }).click();
   await page.getByLabel('Search merchants', { exact: true }).fill(MERCHANT);
   await page.getByRole('option', { name: `Add "${MERCHANT}"` }).click();
-  await page.getByRole('combobox', { name: 'Budget Period' }).click();
+  await page.getByRole('combobox', { name: 'Budget period' }).click();
   await page.getByRole('option', { name: new RegExp(thisMonth()) }).click();
-  await page.getByRole('combobox', { name: 'Budget Item' }).click();
+  await page.getByRole('combobox', { name: 'Budget item' }).click();
   await page.getByRole('option', { name: new RegExp(BUDGET_ITEM) }).click();
-  await page.getByRole('button', { name: 'Create Transaction' }).click();
+  await page.getByRole('button', { name: 'Add transaction', exact: true }).click();
 
   // The account: the expense (shown in accounting style), dated today, and the running
   // balance after it: 1,000.00 - 82.50.
@@ -398,7 +404,7 @@ test('a transaction shows in the account, the transaction list and the budget', 
 
   // The budget: the item's planned, actual and remaining (400.00 - 82.50).
   await page.goto('/budgets');
-  await expect.poll(() => budgetRow(BUDGET_ITEM)).toEqual({ Planned: '$400.00', Actual: '($82.50)', Remaining: '$317.50', Status: 'On Track' });
+  await expect.poll(() => budgetRow(BUDGET_ITEM)).toEqual({ Planned: '$400.00', Actual: '($82.50)', Remaining: '$317.50', Status: 'On track' });
 });
 
 // Save Changes on the edit page sent the status as its label ('Cleared'), which the
@@ -429,27 +435,27 @@ test('a transaction edited and saved keeps the edit: its status and a note', asy
   const main = page.getByRole('main');
   await expect(main).toContainText(NOTE);
   await expect(main.getByText('Cleared', { exact: true }).first()).toBeVisible();
-  await expect(main).toContainText(usd(-82.5));
+  await expect(main).toContainText(`(${usd(82.5)})`);
 });
 
 test('a transfer to a second account moves the money: both balances, and both sides listed', async () => {
   // A second account, with 500.00 to start.
   await page.goto('/accounts');
-  await page.getByRole('link', { name: 'Add Account' }).click();
-  await page.getByLabel('Account Name').fill(SAVINGS);
-  await page.getByLabel('Initial Balance').fill('500.00');
-  await page.getByRole('button', { name: 'Create Account' }).click();
+  await page.getByRole('main').getByRole('link', { name: 'Add account' }).first().click();
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill(SAVINGS);
+  await page.getByRole('textbox', { name: 'Opening balance' }).fill('500.00');
+  await page.getByRole('button', { name: 'Create account' }).click();
   await expect(page).toHaveURL(/\/accounts$/);
   await expect(accountCard(SAVINGS)).toContainText(usd(500));
 
   // 200.00 from checking to savings, on the transfer page.
   await page.goto('/transfertransaction');
-  await page.getByRole('combobox', { name: /^From Account/ }).click();
+  await page.getByRole('combobox', { name: /^From/ }).click();
   await page.getByRole('option', { name: ACCOUNT, exact: true }).click();
-  await page.getByRole('combobox', { name: /^To Account/ }).click();
+  await page.getByRole('combobox', { name: /^To/ }).click();
   await page.getByRole('option', { name: SAVINGS, exact: true }).click();
   await page.getByRole('textbox', { name: /^Amount/ }).fill('200.00');
-  await page.getByRole('button', { name: 'Create Transfer' }).click();
+  await page.getByRole('button', { name: 'Transfer', exact: true }).click();
   const confirm = page.getByRole('alertdialog');
   await expect(confirm).toContainText(`from ${ACCOUNT} to ${SAVINGS}`);
   await confirm.getByRole('button', { name: 'Transfer', exact: true }).click();
@@ -483,9 +489,11 @@ test("a deployment admin's pages answer from /api/admin: the users, and the orga
   const users = answered('/api/admin/users');
   await page.goto('/settings/users');
   expect((await users).status()).toBe(200);
-  await expect(page.getByRole('heading', { level: 1, name: 'User Management' })).toBeVisible();
-  // The admin, from first-run setup, is the one user.
-  await expect(page.getByRole('row', { name: new RegExp(ADMIN.email) })).toContainText(`${ADMIN.firstName} ${ADMIN.lastName}`);
+  await expect(page.getByRole('heading', { level: 1, name: 'Users' })).toBeVisible();
+  // The admin, from first-run setup, is the one user. The list shows an address up to its @.
+  const listedEmail = `${ADMIN.email.slice(0, ADMIN.email.indexOf('@'))}@…`;
+  await expect(page.getByRole('row', { name: new RegExp(listedEmail) })).toContainText(`${ADMIN.firstName} ${ADMIN.lastName}`);
+  await expect(page.getByRole('main').getByRole('row')).toHaveCount(2);
 
   const organizations = answered('/api/admin/organizations');
   await page.goto('/settings/organizations');
@@ -550,10 +558,10 @@ const webauthnOutcomesOnceLoaded = async (): Promise<string[] | null> => {
 
 /** Adds a passkey on the profile page, confirming the password if the page asks. */
 async function addPasskeyOnProfile(name: string) {
-  await page.getByRole('button', { name: 'Add Passkey' }).click();
-  const add = page.getByRole('dialog', { name: 'Add New Passkey' });
-  await add.getByLabel('Device Name').fill(name);
-  await add.getByRole('button', { name: 'Add Passkey' }).click();
+  await page.getByRole('button', { name: 'Add passkey', exact: true }).click();
+  const add = page.getByRole('dialog', { name: 'Add passkey' });
+  await add.getByLabel('Device name').fill(name);
+  await add.getByRole('button', { name: 'Add passkey', exact: true }).click();
   const added = page.getByText('Passkey added successfully!');
   const confirm = page.getByRole('dialog', { name: 'Confirm it’s you' });
   await expect(added.or(confirm)).toBeVisible();
@@ -563,7 +571,7 @@ async function addPasskeyOnProfile(name: string) {
   }
   await expect(added).toBeVisible();
   // The toast shows before the dialog closes. While the dialog is open the page behind it is
-  // hidden from the accessibility tree, so the next "Add Passkey" click would land on this
+  // hidden from the accessibility tree, so the next "Add passkey" click would land on this
   // dialog's own button and register a second passkey under this name.
   await expect(add).toBeHidden();
 }
@@ -701,7 +709,7 @@ test('a passkey from before is replaced as the profile page says: a new one adde
     const note = page.getByText(/Signing in with a passkey no longer asks for your email/);
     await expect(note).toContainText("One of your passkeys isn't known to work that way");
     await expect(note).toContainText('add a new one on that device or key, then delete the old one');
-    const oldCard = page.locator('.rt-Card').filter({ hasText: 'Old key' }).filter({ hasNotText: 'Test laptop' });
+    const oldCard = page.getByRole('listitem').filter({ hasText: 'Old key' });
     await expect(oldCard).toContainText('Not yet known to sign in without your email');
 
     // Added beside it: the device holds both.
@@ -710,8 +718,8 @@ test('a passkey from before is replaced as the profile page says: a new one adde
     expect(credentials.map((c) => c.isResidentCredential)).toEqual([true, true]);
 
     // Then the old one deleted: the note goes.
-    await oldCard.getByRole('button', { name: 'Delete passkey' }).click();
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete Passkey' }).click();
+    await oldCard.getByRole('button', { name: 'Delete passkey Old key' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete passkey' }).click();
     await expect(page.getByText('Passkey deleted successfully')).toBeVisible();
     await expect(page.getByText(/no longer asks for your email/)).toHaveCount(0);
     const stored = execFileSync(
@@ -776,10 +784,10 @@ test('a passkey deleted on the profile page is taken off the device; the others 
     await page.route('**/api/passkeys/register/verify', (route) => {
       held.push(route);
     });
-    await page.getByRole('button', { name: 'Add Passkey' }).click();
-    const add = page.getByRole('dialog', { name: 'Add New Passkey' });
-    await add.getByLabel('Device Name').fill('Race key');
-    await add.getByRole('button', { name: 'Add Passkey' }).click();
+    await page.getByRole('button', { name: 'Add passkey', exact: true }).click();
+    const add = page.getByRole('dialog', { name: 'Add passkey' });
+    await add.getByLabel('Device name').fill('Race key');
+    await add.getByRole('button', { name: 'Add passkey', exact: true }).click();
     const confirm = page.getByRole('dialog', { name: 'Confirm it’s you' });
     await expect.poll(async () => held.length > 0 || (await confirm.isVisible())).toBe(true);
     if (held.length === 0) {
@@ -818,9 +826,9 @@ test('a passkey deleted on the profile page is taken off the device; the others 
 
     // "Spare key" deleted in the second tab: the browser drops it alone.
     await second.goto('/profile');
-    const spareCard = second.locator('.rt-Card').filter({ hasText: 'Spare key' }).filter({ hasNotText: 'Test laptop' });
-    await spareCard.getByRole('button', { name: 'Delete passkey' }).click();
-    await second.getByRole('alertdialog').getByRole('button', { name: 'Delete Passkey' }).click();
+    const spareCard = second.getByRole('listitem').filter({ hasText: 'Spare key' });
+    await spareCard.getByRole('button', { name: 'Delete passkey Spare key' }).click();
+    await second.getByRole('alertdialog').getByRole('button', { name: 'Delete passkey' }).click();
     await expect(spareCard).toHaveCount(0);
     const kept = [[otherId], [race!.credentialId]];
     await expect.poll(heldNow).toEqual(kept);

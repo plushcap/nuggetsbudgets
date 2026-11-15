@@ -62,6 +62,9 @@ vi.mock('../../hooks/queries', async (importOriginal) => ({
   useUpdateTagMutation: () => ({ mutateAsync: tags.update, isPending: false }),
   useDeleteTagMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useUpdateTagReportRootMutation: () => ({ mutateAsync: tags.reportRoot, isPending: false }),
+  // The Tags page's figures and the period they are for: none here.
+  useTagSummariesQuery: () => ({ data: undefined, isError: false }),
+  useBudgetPeriodsQuery: () => ({ data: [], isPending: false }),
   useUserPasskeysQuery: () => ({ data: [], isLoading: false, refetch: vi.fn() }),
   usePasswordPolicy: () => ({ minLength: 12, maxBytes: 72, requireComplexity: false }),
 }));
@@ -151,14 +154,14 @@ describe('the tag dialogs', () => {
   it('creates a sub-tag with the whole form', async () => {
     const user = userEvent.setup();
     renderWithProviders(<Theme><TagsPage /></Theme>, { route: '/tags' });
-    const row = (await screen.findByText('Groceries')).closest('[draggable]') as HTMLElement;
-    await user.click(within(row).getByRole('button', { name: 'Tag actions' }));
+    const row = (await screen.findByText('Groceries')).closest('li') as HTMLElement;
+    await user.click(within(row).getByRole('button', { name: 'More for Groceries' }));
     await user.click(await screen.findByRole('menuitem', { name: /add sub-tag/i }));
-    const dialog = await screen.findByRole('dialog', { name: 'Add New Tag' });
+    const dialog = await screen.findByRole('dialog', { name: 'New tag' });
     await user.type(within(dialog).getByRole('textbox', { name: /Name/ }), ' Produce ');
     await user.type(within(dialog).getByRole('textbox', { name: /Description/ }), 'fruit and veg');
-    await user.click(within(dialog).getByRole('checkbox', { name: /Active/ }));
-    await user.click(within(dialog).getByRole('button', { name: 'Create Tag' }));
+    await user.click(within(dialog).getByRole('switch', { name: /Active/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Create tag' }));
 
     await waitFor(() => expect(tags.create).toHaveBeenCalledTimes(1));
     expect(tags.create.mock.calls[0]![0]).toEqual({
@@ -172,23 +175,23 @@ describe('the tag dialogs', () => {
   it('refuses a tag without a name beside the field, and starts each dialog over', async () => {
     const user = userEvent.setup();
     renderWithProviders(<Theme><TagsPage /></Theme>, { route: '/tags?edit=tag-5' });
-    const edit = await screen.findByRole('dialog', { name: 'Edit Tag' });
+    const edit = await screen.findByRole('dialog', { name: 'Edit tag' });
     const editName = within(edit).getByRole('textbox', { name: /Name/ });
     await user.clear(editName);
-    await user.click(within(edit).getByRole('button', { name: 'Save Changes' }));
+    await user.click(within(edit).getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(editName).toHaveFocus());
     expect(editName).toHaveAccessibleDescription('Name is required');
     expect(tags.update).not.toHaveBeenCalled();
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
-    await user.click(screen.getByRole('button', { name: /Add/ }));
-    const add = await screen.findByRole('dialog', { name: 'Add New Tag' });
+    await user.click(screen.getByRole('button', { name: 'New tag' }));
+    const add = await screen.findByRole('dialog', { name: 'New tag' });
     const addName = within(add).getByRole('textbox', { name: /Name/ });
     expect(addName).toHaveValue('');
     expect(addName).not.toHaveAttribute('aria-invalid');
     await user.type(addName, '   ');
-    await user.click(within(add).getByRole('button', { name: 'Create Tag' }));
+    await user.click(within(add).getByRole('button', { name: 'Create tag' }));
     await waitFor(() => expect(addName).toHaveAccessibleDescription('Name is required'));
     expect(tags.create).not.toHaveBeenCalled();
   });
@@ -196,13 +199,13 @@ describe('the tag dialogs', () => {
   it('saves an edit, then the namespace flag on its own', async () => {
     const user = userEvent.setup();
     renderWithProviders(<Theme><TagsPage /></Theme>, { route: '/tags?edit=tag-5' });
-    const dialog = await screen.findByRole('dialog', { name: 'Edit Tag' });
+    const dialog = await screen.findByRole('dialog', { name: 'Edit tag' });
     const name = within(dialog).getByRole('textbox', { name: /Name/ });
     await user.clear(name);
     await user.type(name, 'Food');
-    await user.click(within(dialog).getByRole('checkbox', { name: /report namespace/ }));
+    await user.click(within(dialog).getByRole('switch', { name: /report namespace/ }));
     await user.click(within(dialog).getByRole('radio', { name: /Actual/ }));
-    await user.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
 
     await waitFor(() => expect(tags.reportRoot).toHaveBeenCalledTimes(1));
     expect(tags.update.mock.calls[0]![0]).toEqual({
@@ -224,12 +227,12 @@ describe('the profile forms', () => {
   it('saves the profile as multipart, with a new picture', async () => {
     const user = userEvent.setup();
     renderWithProviders(<Theme><ProfilePage /></Theme>, { route: '/profile' });
-    const first = await screen.findByRole('textbox', { name: /First Name/ });
+    const first = await screen.findByRole('textbox', { name: /First name/ });
     await user.clear(first);
     await user.type(first, 'Augusta');
     const picture = new File(['png'], 'face.png', { type: 'image/png' });
     await user.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, picture);
-    await user.click(screen.getByRole('button', { name: /Save Changes/ }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(profile.updateProfile).toHaveBeenCalledTimes(1));
     expect(entries(profile.updateProfile.mock.calls[0]![0])).toEqual([
@@ -241,7 +244,7 @@ describe('the profile forms', () => {
     const user = userEvent.setup();
     renderWithProviders(<Theme><ProfilePage /></Theme>, { route: '/profile' });
     await user.click(await screen.findByRole('button', { name: 'Remove image' }));
-    await user.click(screen.getByRole('button', { name: /Save Changes/ }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(profile.updateProfile).toHaveBeenCalledTimes(1));
     expect(entries(profile.updateProfile.mock.calls[0]![0])).toEqual([
@@ -252,11 +255,11 @@ describe('the profile forms', () => {
   it('changes the password with the current one', async () => {
     const user = userEvent.setup();
     renderWithProviders(<Theme><ProfilePage /></Theme>, { route: '/profile' });
-    await user.click(await screen.findByRole('button', { name: /Change Password/ }));
-    await user.type(screen.getByLabelText(/Current Password/), 'old secret words');
-    await user.type(screen.getByLabelText(/^New Password/), 'a much longer passphrase');
-    await user.type(screen.getByLabelText(/Confirm New Password/), 'a much longer passphrase');
-    const changeButtons = screen.getAllByRole('button', { name: /Change Password/ });
+    await user.click(await screen.findByRole('button', { name: /Change password/ }));
+    await user.type(screen.getByLabelText(/Current password/), 'old secret words');
+    await user.type(screen.getByLabelText(/^New password/), 'a much longer passphrase');
+    await user.type(screen.getByLabelText(/Confirm new password/), 'a much longer passphrase');
+    const changeButtons = screen.getAllByRole('button', { name: /Change password/ });
     await user.click(changeButtons[changeButtons.length - 1]!);
 
     await waitFor(() => expect(profile.changePassword).toHaveBeenCalledTimes(1));
@@ -267,10 +270,10 @@ describe('the profile forms', () => {
   it('names a new passkey', async () => {
     const user = userEvent.setup();
     renderWithProviders(<Theme><ProfilePage /></Theme>, { route: '/profile' });
-    await user.click(await screen.findByRole('button', { name: /Add Passkey/ }));
-    const dialog = await screen.findByRole('dialog', { name: 'Add New Passkey' });
-    await user.type(within(dialog).getByLabelText('Device Name'), 'Work laptop');
-    await user.click(within(dialog).getByRole('button', { name: /Add Passkey/ }));
+    await user.click(await screen.findByRole('button', { name: /Add passkey/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add passkey' });
+    await user.type(within(dialog).getByLabelText('Device name'), 'Work laptop');
+    await user.click(within(dialog).getByRole('button', { name: /Add passkey/ }));
 
     await waitFor(() => expect(profile.registerPasskey).toHaveBeenCalledWith('Work laptop'));
   });

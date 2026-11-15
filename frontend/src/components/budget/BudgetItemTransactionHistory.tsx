@@ -1,15 +1,19 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
-import { Receipt, ChevronLeft, ChevronRight } from 'lucide-react';
-import { Card, Callout, Flex, Text, ScrollArea, IconButton, Box } from '@radix-ui/themes';
-import { textColorProps } from '../../utils/textColor';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { Flex, IconButton, Table, Text } from '@radix-ui/themes';
 import type { Transaction } from '../../services/api';
 import { calendarMonthKey, formatCalendarDate, formatCalendarMonth } from '../../utils/dateUtils';
-import { formatMoney } from '@nuggets/shared';
+import TableCard, { MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../TableCard';
+import EmptyState from '../EmptyState';
+import Notice from '../Notice';
+import PageLoader from '../PageLoader';
+import { Money } from '../LedgerMoneyFormat';
+import { CapsLabel } from '../Eyebrow';
+import { SMALL_TEXT } from '../templateStyles';
 
 /**
  * Transaction-history sidebar shared by the budget-item edit pages (Income, Expense
- * and Bill). Renders one page of the item's transactions grouped by month, newest
+ * and Bill). A small table of one page of the item's transactions grouped by month, newest
  * first; the page comes from the server (useBudgetItemTransactionsPage). Pulled out of EditIncomePage/EditExpensePage,
  * which carried near-identical copies; the bill page's own widget
  * went too.
@@ -43,9 +47,9 @@ const merchantLabel = (tx: Transaction, fallback: string): string => {
   return fallback;
 };
 
-// transaction_date is a calendar day ('YYYY-MM-DD' or 'YYYY-MM-DDT…').
+// transaction_date is a calendar day ('YYYY-MM-DD' or 'YYYY-MM-DDT…'); its month heads the group.
 const formatTxDate = (raw: string): string =>
-  formatCalendarDate(raw, 'en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+  formatCalendarDate(raw, 'en-US', { month: 'short', day: 'numeric' });
 
 const monthLabel = (monthKey: string): string =>
   formatCalendarMonth(monthKey, 'en-US', { year: 'numeric', month: 'long' });
@@ -62,128 +66,115 @@ const BudgetItemTransactionHistory: React.FC<BudgetItemTransactionHistoryProps> 
   fallbackMerchantName = 'Unknown Merchant',
 }) => {
   const totalPages = Math.ceil(total / recordsPerPage);
-  const pageTransactions = transactions;
 
   // Group the current page's transactions by 'YYYY-MM' month, newest month first.
-  const groupedByMonth = pageTransactions.reduce<Record<string, Transaction[]>>((groups, tx) => {
+  const groupedByMonth = transactions.reduce<Record<string, Transaction[]>>((groups, tx) => {
     const key = calendarMonthKey(tx.transaction_date) ?? '';
     (groups[key] ||= []).push(tx);
     return groups;
   }, {});
   const sortedGroups = Object.entries(groupedByMonth).sort(([a], [b]) => b.localeCompare(a));
 
-  return (
-    <Card>
-      <Flex direction="column" gap="4">
-        <Text size="5" weight="bold">History</Text>
+  // Where a transaction's page returns to: this editor, as it is now.
+  const returnTo = encodeURIComponent(window.location.pathname + window.location.search);
 
-        <Flex align="center" justify="between">
-          <Text size="2" weight="medium">Transactions ({total})</Text>
-        </Flex>
+  const instead = error ? (
+    <Flex direction="column" p="4">
+      <Notice tone="danger">{error}</Notice>
+    </Flex>
+  ) : loading ? (
+    <PageLoader label="Loading transactions…" minHeight="9rem" size={28} />
+  ) : total === 0 ? (
+    <EmptyState bare compact level={3} title="No transactions yet" description={emptyStateDescription} />
+  ) : undefined;
 
-        {error ? (
-          <Callout.Root color="red" role="alert">
-            <Callout.Text>{error}</Callout.Text>
-          </Callout.Root>
-        ) : loading ? (
-          <Flex direction="column" align="center" gap="3" py="8">
-            <Box height="24px" width="24px" className="animate-spin rounded-full border-b-2 border-[var(--blue-9)]" />
-            <Text size="2" color="gray">Loading transactions...</Text>
-          </Flex>
-        ) : (
-          <Flex direction="column" gap="4">
-            <ScrollArea style={{ maxHeight: '40rem' }}>
-              {total === 0 ? (
-                <Flex direction="column" align="center" gap="3" py="8">
-                  <Receipt className="text-[var(--gray-11)]" size={48} />
-                  <Text size="2" weight="medium" align="center">No transactions yet</Text>
-                  <Text size="2" color="gray" align="center">
-                    {emptyStateDescription}
-                  </Text>
-                </Flex>
-              ) : (
-                <Flex direction="column" gap="4">
-                  {sortedGroups.map(([month, monthTransactions]) => (
-                    <Flex direction="column" gap="2" key={month}>
-                      {/* Month header */}
-                      <Flex direction="column" gap="1" pb="2" className="border-b border-[var(--gray-6)]">
-                        <Text size="2" weight="bold">{monthLabel(month)}</Text>
-                        <Text size="1" color="gray">
-                          {monthTransactions.length} transaction{monthTransactions.length !== 1 ? 's' : ''}
-                        </Text>
-                      </Flex>
-
-                      {/* Transactions for this month */}
-                      <Flex direction="column" gap="2">
-                        {monthTransactions.map((transaction) => (
-                          <Card key={transaction.id} className="[--card-background-color:var(--gray-2)]">
-                            <Flex direction="column" gap="2">
-                              <Link
-                                to={`/transactions/${transaction.uuid}?edit=true&returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title="Edit transaction (opens in new tab)"
-                              >
-                                <Text size="2" weight="medium" className="hover:underline text-[var(--accent-11)]" truncate>
-                                  {merchantLabel(transaction, fallbackMerchantName)}
-                                </Text>
-                              </Link>
-
-                              <Flex justify="between" align="center">
-                                <Text size="1" color="gray" truncate>
-                                  {formatTxDate(transaction.transaction_date)}
-                                  {transaction.account_name && ` • ${transaction.account_name}`}
-                                </Text>
-                                <Text size="2" weight="bold" {...textColorProps(transaction.amount > 0 ? 'green' : 'red')}>
-                                  {transaction.amount > 0 ? '+' : '-'}
-                                  {formatMoney(Number(Math.abs(transaction.amount)) || 0)}
-                                </Text>
-                              </Flex>
-                            </Flex>
-                          </Card>
-                        ))}
-                      </Flex>
-                    </Flex>
-                  ))}
-                </Flex>
-              )}
-            </ScrollArea>
-
-            {/* Pagination */}
-            {totalPages > 1 && (
-              <Flex direction="column" gap="3" pt="4" className="border-t border-[var(--gray-6)]">
-                <Text size="1" align="center" color="gray">
-                  Showing {((page - 1) * recordsPerPage) + 1} to {Math.min(page * recordsPerPage, total)} of {total}
-                </Text>
-                <Flex justify="center" align="center" gap="3">
-                  <IconButton
-                    onClick={() => onPageChange(Math.max(1, page - 1))}
-                    disabled={page === 1}
-                    variant="soft"
-                    size="2"
-                    title="Previous page"
-                    aria-label="Previous page"
-                  >
-                    <ChevronLeft />
-                  </IconButton>
-                  <Text size="2" weight="medium">Page {page} of {totalPages}</Text>
-                  <IconButton
-                    onClick={() => onPageChange(Math.min(totalPages, page + 1))}
-                    disabled={page === totalPages}
-                    variant="soft"
-                    size="2"
-                    title="Next page"
-                    aria-label="Next page"
-                  >
-                    <ChevronRight />
-                  </IconButton>
-                </Flex>
-              </Flex>
-            )}
-          </Flex>
-        )}
+  const pager = totalPages > 1 && !error && !loading ? (
+    <Flex align="center" justify="between" gap="3">
+      <Text color="gray" className={SMALL_TEXT}>
+        {((page - 1) * recordsPerPage) + 1}–{Math.min(page * recordsPerPage, total)} of {total}
+      </Text>
+      <Flex align="center" gap="3">
+        <IconButton
+          type="button"
+          onClick={() => onPageChange(Math.max(1, page - 1))}
+          disabled={page === 1}
+          variant="ghost"
+          color="gray"
+          size="2"
+          aria-label="Previous page"
+        >
+          <ChevronLeft size={16} aria-hidden="true" />
+        </IconButton>
+        <Text weight="medium" className={SMALL_TEXT}>Page {page} of {totalPages}</Text>
+        <IconButton
+          type="button"
+          onClick={() => onPageChange(Math.min(totalPages, page + 1))}
+          disabled={page === totalPages}
+          variant="ghost"
+          color="gray"
+          size="2"
+          aria-label="Next page"
+        >
+          <ChevronRight size={16} aria-hidden="true" />
+        </IconButton>
       </Flex>
-    </Card>
+    </Flex>
+  ) : undefined;
+
+  return (
+    <TableCard
+      title="History"
+      {...(error || loading ? {} : { note: `${total} transaction${total === 1 ? '' : 's'}` })}
+      minWidth="0"
+      {...(instead ? { empty: instead } : {})}
+      {...(pager ? { footer: pager } : {})}
+    >
+      <Table.Header>
+        <Table.Row>
+          <Table.ColumnHeaderCell>Date</Table.ColumnHeaderCell>
+          <Table.ColumnHeaderCell>Transaction</Table.ColumnHeaderCell>
+          <MoneyHeaderCell>Amount</MoneyHeaderCell>
+        </Table.Row>
+      </Table.Header>
+      <Table.Body>
+        {sortedGroups.map(([month, monthTransactions]) => (
+          <React.Fragment key={month}>
+            <Table.Row>
+              <Table.Cell colSpan={3} className="bg-[var(--surface-subtle)]">
+                <CapsLabel>{monthLabel(month)}</CapsLabel>
+              </Table.Cell>
+            </Table.Row>
+            {monthTransactions.map((transaction) => (
+              <TableRow key={transaction.id}>
+                <Table.Cell className="whitespace-nowrap text-[var(--gray-11)]">{formatTxDate(transaction.transaction_date)}</Table.Cell>
+                <Table.RowHeaderCell maxWidth="0px" width="100%">
+                  <Flex direction="column" minWidth="0">
+                    <Text truncate>
+                      <RowLink
+                        to={`/transactions/${transaction.uuid}?edit=true&returnTo=${returnTo}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Edit transaction (opens in new tab)"
+                      >
+                        {merchantLabel(transaction, fallbackMerchantName)}
+                      </RowLink>
+                    </Text>
+                    {transaction.account_name && (
+                      <Text truncate color="gray" weight="regular" className={SMALL_TEXT}>
+                        {transaction.account_name}
+                      </Text>
+                    )}
+                  </Flex>
+                </Table.RowHeaderCell>
+                <MoneyCell>
+                  <Money amount={transaction.amount} tone="signed" plusSign />
+                </MoneyCell>
+              </TableRow>
+            ))}
+          </React.Fragment>
+        ))}
+      </Table.Body>
+    </TableCard>
   );
 };
 

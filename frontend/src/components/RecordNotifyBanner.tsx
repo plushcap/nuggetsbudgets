@@ -1,23 +1,19 @@
 import React from 'react';
-import { Callout, Flex, Box, Text, Button } from '@radix-ui/themes';
-import { Bot, TriangleAlert } from 'lucide-react';
+import { Button, Flex } from '@radix-ui/themes';
+import { annotationAuthorKind, annotationStatus } from '@nuggets/shared';
+import Notice, { type NoticeTone } from './Notice';
 import { useAnnotationsQuery, useUpdateAnnotationMutation } from '../hooks/queries/annotations';
 import type { Annotation } from '../services/api/annotations';
-import { annotationAuthorKind, annotationStatus } from '@nuggets/shared';
 
 interface RecordNotifyBannerProps {
   subjectType: string;
   subjectUuid: string;
 }
 
-type CalloutColor = React.ComponentProps<typeof Callout.Root>['color'];
+// A banner's tone by how much it asks: the page's notices, with its buttons.
+const SEVERITY_TONE: Record<string, NoticeTone> = { action_required: 'danger', warning: 'warn', question: 'warn', info: 'info' };
 
-const SEVERITY_COLOR: Record<string, CalloutColor> = {
-  action_required: 'red',
-  warning: 'amber',
-  question: 'amber',
-  info: 'blue',
-};
+const toneOf = (a: Annotation): NoticeTone => SEVERITY_TONE[a.severity ?? 'question'] ?? 'warn';
 
 /**
  * Surfaces open annotations flagged `notify` (e.g. an agent question) as a
@@ -39,40 +35,23 @@ export const RecordNotifyBanner: React.FC<RecordNotifyBannerProps> = ({ subjectT
   return (
     <Flex direction="column" gap="2">
       {banners.map((a) => (
-        <Callout.Root highContrast key={a.uuid} color={SEVERITY_COLOR[a.severity ?? 'question'] ?? 'amber'}>
-          <Callout.Icon>
-            {a.author_kind === annotationAuthorKind.enum.agent ? <Bot size={16} /> : <TriangleAlert size={16} />}
-          </Callout.Icon>
-          <Callout.Text>
-            <Flex direction="column" gap="2">
-              <Box>
-                <Text weight="medium">{a.author_kind === annotationAuthorKind.enum.agent ? (a.agent_name || 'Agent') : 'Note'}: </Text>
-                <Text style={{ whiteSpace: 'pre-wrap' }}>{a.body}</Text>
-              </Box>
-              <Flex gap="2">
-                <Button
-                  type="button"
-                  size="1"
-                  variant="soft"
-                  onClick={() => setStatus(a.uuid, 'acknowledged')}
-                  disabled={updateMutation.isPending}
-                >
-                  Acknowledge
-                </Button>
-                <Button
-                  type="button"
-                  size="1"
-                  variant="soft"
-                  color="gray"
-                  onClick={() => setStatus(a.uuid, 'dismissed')}
-                  disabled={updateMutation.isPending}
-                >
-                  Dismiss
-                </Button>
-              </Flex>
-            </Flex>
-          </Callout.Text>
-        </Callout.Root>
+        <Notice
+          key={a.uuid}
+          tone={toneOf(a)}
+          title={a.author_kind === annotationAuthorKind.enum.agent ? a.agent_name || 'Agent' : 'Note'}
+          actions={
+            <>
+              <Button type="button" size="2" variant="soft" color="gray" onClick={() => setStatus(a.uuid, 'acknowledged')} disabled={updateMutation.isPending}>
+                Acknowledge
+              </Button>
+              <Button type="button" size="2" variant="ghost" color="gray" onClick={() => setStatus(a.uuid, 'dismissed')} disabled={updateMutation.isPending}>
+                Dismiss
+              </Button>
+            </>
+          }
+        >
+          <span className="whitespace-pre-wrap">{a.body}</span>
+        </Notice>
       ))}
     </Flex>
   );

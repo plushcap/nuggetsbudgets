@@ -22,7 +22,7 @@
 export const accountKeys = {
   all: ['accounts'] as const,
   lists: () => [...accountKeys.all, 'list'] as const,
-  list: (showHidden: boolean) => [...accountKeys.lists(), { showHidden }] as const,
+  list: (showHidden: boolean, showClosed = false) => [...accountKeys.lists(), { showHidden, showClosed }] as const,
   details: () => [...accountKeys.all, 'detail'] as const,
   detail: (uuid: string) => [...accountKeys.details(), uuid] as const,
   balance: (uuid: string) => [...accountKeys.detail(uuid), 'balance'] as const,

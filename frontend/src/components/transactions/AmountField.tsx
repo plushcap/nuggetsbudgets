@@ -1,9 +1,8 @@
 import React from 'react';
 import { Badge, Box, Text } from '@radix-ui/themes';
-import { formatMoney } from '@nuggets/shared';
 import CurrencyInput from '../CurrencyInput';
 import FieldError, { fieldErrorProps } from '../forms/FieldError';
-import { textColorProps } from '../../utils/textColor';
+import { Money } from '../LedgerMoneyFormat';
 import { FieldCaption, FieldStatus, ReadOnlyValue, type FieldSaveStatus } from './TransactionFieldParts';
 
 /** The amount box's id: Save Changes focuses it when its text isn't an amount. */
@@ -50,8 +49,8 @@ export const AmountField: React.FC<AmountFieldProps> = ({ editing, status, isSpl
       </>
     ) : (
       <ReadOnlyValue>
-        <Text size="4" weight="bold" {...textColorProps(savedAmount >= 0 ? 'green' : 'red')}>
-          {formatMoney(savedAmount)}
+        <Text size="4" weight="bold">
+          <Money amount={savedAmount} tone="signed" />
         </Text>
         {isSplitParent && editing && (
           <Text as="div" size="1" color="gray" mt="1">

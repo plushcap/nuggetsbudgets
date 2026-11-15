@@ -30,7 +30,7 @@ export const ExternalIdField: React.FC<ExternalIdFieldProps> = ({ editing, statu
   editing || value ? (
     <Box>
       <FieldCaption htmlFor={editing ? 'external_transaction_id' : undefined}>
-        External Transaction ID
+        External transaction ID
         <FieldStatus {...status} />
       </FieldCaption>
       {editing ? (
@@ -101,7 +101,7 @@ export const ExternalLinkField: React.FC<ExternalLinkFieldProps> = ({ editing, s
   return (
     <Box>
       <FieldCaption htmlFor={editing ? LINK_FIELD_ID : undefined}>
-        External Link
+        External link
         <FieldStatus {...status} />
       </FieldCaption>
       {editing ? (

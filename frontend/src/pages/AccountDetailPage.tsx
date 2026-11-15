@@ -1,44 +1,316 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { Badge, Box, Button, DropdownMenu, Flex, IconButton, Link, Select, Text } from '@radix-ui/themes';
+import { MoreHorizontal } from 'lucide-react';
+import { ResponsiveLine } from '@nivo/line';
+import toast from 'react-hot-toast';
+import {
+  ACCOUNT_TYPE_LABELS,
+  REVIEW_STATUSES,
+  REVIEW_STATUS_LABELS,
+  TRANSACTION_TYPE_LABELS,
+  assetType,
+  budgetItemStatus,
+  type AccountType,
+} from '@nuggets/shared';
 import { logger } from '../utils/logger';
 import { syncFailureMessage, syncOutcomeNotice } from '../utils/importSyncMessages';
+import { disconnectBankAccount, type Account, type BudgetItem, type BudgetPeriod, type Transaction } from '../services/api';
 import {
-  ArrowLeft, Edit3, Plus, RefreshCw, Settings, ChevronDown, Scale
-} from 'lucide-react';
-import {
-  type Transaction,
-} from '../services/api';
-import {
-  useAccountQuery,
+  accountKeys,
+  useAccountBalanceHistoryQuery,
   useAccountBalanceQuery,
+  useAccountQuery,
   useAccountTransactionsQuery,
-  useBudgetPeriodsQuery,
   useBudgetItemsQuery,
-  useUsersQuery,
+  useBudgetPeriodsQuery,
   useSyncAccountMutation,
+  useUpdateAccountWithImageMutation,
+  useUsersQuery,
 } from '../hooks/queries';
-import RadixTransactionTable from '../components/RadixTransactionTable';
-import AdjustBalanceModal from '../components/AdjustBalanceModal';
-import SharedTransactionFilter, { TransactionFilters } from '../components/SharedTransactionFilter';
-import SharedPagination from '../components/SharedPagination';
-import { buildAccountTransactionFilterParams, parseUrlFilters } from '../utils/transactionFilterParams';
-import toast from 'react-hot-toast';
-import { config } from '../config/environment';
-import { Flex, Heading, Text, Button, DropdownMenu, Box } from '@radix-ui/themes';
-import { formatMoney } from '@nuggets/shared';
-import { textColorProps } from '../utils/textColor';
-import PageLoader from '../components/PageLoader';
+import { useChartTheme } from '../hooks/useChartTheme';
+import { useConfirmation } from '../hooks/useConfirmation';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { usePageInRange } from '../hooks/usePageInRange';
 import { TRANSACTION_PAGE_SIZES, useTransactionPageSize } from '../hooks/useTransactionPageSize';
-import PageContainer from '../components/PageContainer';
+import { buildAccountTransactionFilterParams, parseUrlFilters } from '../utils/transactionFilterParams';
+import { TRANSACTION_TYPE_OPTIONS } from '../utils/vocabularyOptions';
+import { periodChoices } from '../utils/budgetPeriods';
+import { toCents, centsToAmount } from '../utils/currency';
+import { INVESTMENT_RECONCILIATION_PATH, bankTotalIncludesHoldings } from '../utils/accountBankComparison';
+import { formatCalendarDate, formatInstantDate } from '../utils/dateUtils';
+import { apiErrorMessage, errorStatus } from '../utils/errors';
+import { EMPTY_LIST } from '../utils/emptyList';
+import PageContainer, { PageStack } from '../components/PageContainer';
+import PageHeader from '../components/PageHeader';
+import PageLoader from '../components/PageLoader';
+import LoadError from '../components/LoadError';
+import EmptyState from '../components/EmptyState';
+import StatBand, { Stat } from '../components/StatBand';
+import DetailLayout from '../components/DetailLayout';
+import ChartFigure from '../components/ChartFigure';
+import SectionCard from '../components/SectionCard';
+import KeyValueList from '../components/KeyValueList';
+import LinkCard from '../components/LinkCard';
+import Notice from '../components/Notice';
+import NuggetSpinner from '../components/NuggetSpinner';
+import StatusDot from '../components/StatusDot';
+import FilterBar, { FilterField, FilterSearch } from '../components/FilterBar';
+import CurrencyInput from '../components/CurrencyInput';
+import RadixDatePicker from '../components/RadixDatePicker';
+import RadixTransactionTable from '../components/RadixTransactionTable';
+import SharedPagination from '../components/SharedPagination';
+import ConfirmationDialog from '../components/ConfirmationDialog';
+import AdjustBalanceModal from '../components/AdjustBalanceModal';
+import { BANK_CONNECTION_PATH, CONNECTION_LABEL, CONNECTION_TONE, accountConnectionHealth } from '../components/AccountConnectionPill';
+import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
+import type { TransactionFilters } from '../components/SharedTransactionFilter';
+import { eyebrowText } from '../components/Eyebrow';
+import { useHideGlobalSearch } from '../components/shell/pageChrome';
+import { SMALL_TEXT, scaled } from '../components/templateStyles';
+
+const HISTORY_POINTS = 12;
+/** The chart's height on a phone, and the least it is anywhere. */
+const CHART_HEIGHT = 240;
+/**
+ * Beside the side column the chart grows with the Account card's rows, so the two columns end
+ * on one line and the register starts under both: 41px a row, on the 102px the two cards' own
+ * frames differ by.
+ */
+const chartHeightBeside = (sideRows: number) => scaled(Math.max(CHART_HEIGHT, 102 + 41 * sideRows));
+const NO_FILTERS: TransactionFilters = {
+  search: '',
+  reviewStatus: 'all',
+  dateFrom: '',
+  dateTo: '',
+  transactionType: 'all',
+  budgetPeriodId: null,
+  budgetItemId: null,
+};
+
+/** A filter's value that narrows the list (not empty, not "all"). */
+const narrows = (value: unknown) => value !== null && value !== undefined && value !== '' && value !== 'all';
+
+/** The provider's name as people write it. */
+const providerName = (provider: string | null) => (!provider || provider === 'simplefin' ? 'SimpleFin' : provider);
+
+/** An instant as a day and a time ("Nov 14, 6:00 AM"), in the person's zone. */
+const dayAndTime = (instant: string | null | undefined) => {
+  if (!instant) return '';
+  const date = new Date(instant);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+};
+
+/** An account number with only its last four characters in sight. */
+const maskedNumber = (number: string) => {
+  const kept = number.replace(/\s+/g, '').slice(-4);
+  return kept ? `•••• ${kept}` : '';
+};
+
+/**
+ * PUT /api/accounts/:uuid's body for the account as it is, with `change` applied. The route
+ * replaces the fields that have a default, so each is sent as stored; what isn't sent (the
+ * institution, the numbers, the notes, the instructions, the picture) stays as it is.
+ */
+export function accountUpdateBody(account: Account, change: Partial<Pick<Account, 'hide_account' | 'close_account'>>): FormData {
+  const next = { ...account, ...change };
+  const body = new FormData();
+  body.append('name', next.name);
+  body.append('type', next.type || 'Asset');
+  body.append('account_type', next.account_type);
+  body.append('account_group', next.account_group);
+  body.append('icon', next.icon || 'CreditCard');
+  body.append('is_active', String(!next.close_account));
+  body.append('hide_transactions', String(next.hide_transactions));
+  body.append('hide_account', String(next.hide_account));
+  body.append('exclude_account_balance', String(next.exclude_account_balance));
+  body.append('is_envelope_account', String(next.is_envelope_account));
+  body.append('require_zero_balance', String(next.require_zero_balance));
+  // Always sent: left out, the route would clear it.
+  body.append('default_pay_from_account_id', next.default_pay_from_account_id === null ? '' : String(next.default_pay_from_account_id));
+  if (next.custom_sort !== null && next.custom_sort !== undefined) body.append('custom_sort', String(next.custom_sort));
+  if (next.subtype) body.append('subtype', next.subtype);
+  return body;
+}
+
+interface RegisterFiltersProps {
+  filters: TransactionFilters;
+  onChange: (filters: TransactionFilters) => void;
+  budgetPeriods: readonly BudgetPeriod[];
+  budgetItems: readonly BudgetItem[];
+  /** How many transactions the filters leave, once known. */
+  count: number | undefined;
+}
+
+/**
+ * The register's filters, in one bar: search, review, type and the date range in sight; the
+ * budget period, the budget item and an amount range behind "More filters". The search waits for
+ * a pause in the typing; everything else applies at once.
+ */
+const RegisterFilters: React.FC<RegisterFiltersProps> = ({ filters, onChange, budgetPeriods, budgetItems, count }) => {
+  const id = useId();
+  const [search, setSearch] = useState(filters.search ?? '');
+  const hasMore = narrows(filters.budgetPeriodId) || narrows(filters.budgetItemId) || filters.amountMin !== undefined || filters.amountMax !== undefined;
+  const [showMore, setShowMore] = useState(hasMore);
+  // An amount box whose text isn't an amount leaves the filter as it was.
+  const [unreadable, setUnreadable] = useState({ amountMin: false, amountMax: false });
+
+  // The search applies once the typing pauses.
+  useEffect(() => {
+    if (search === (filters.search ?? '')) return undefined;
+    const timer = setTimeout(() => onChange({ ...filters, search }), 300);
+    return () => clearTimeout(timer);
+  }, [search, filters, onChange]);
+
+  const set = <K extends keyof TransactionFilters>(key: K, value: TransactionFilters[K]) => onChange({ ...filters, search, [key]: value });
+  const setBound = (key: 'amountMin' | 'amountMax') => (parsed: number | null, bad: boolean) => {
+    setUnreadable((was) => (was[key] === bad ? was : { ...was, [key]: bad }));
+    if (bad) return;
+    const next = { ...filters, search };
+    delete next[key];
+    onChange(parsed === null ? next : { ...next, [key]: parsed });
+  };
+  const clear = () => {
+    setSearch('');
+    setUnreadable({ amountMin: false, amountMax: false });
+    onChange(NO_FILTERS);
+  };
+  const active = Object.values(filters).some(narrows) || search !== '';
+
+  return (
+    <FilterBar
+      label="Filter transactions"
+      actions={
+        <>
+          {count !== undefined && (
+            <Text color="gray" className={SMALL_TEXT}>
+              {count.toLocaleString()} {count === 1 ? 'transaction' : 'transactions'}
+            </Text>
+          )}
+          {active && (
+            <Button size="2" variant="ghost" color="gray" onClick={clear}>
+              Clear filters
+            </Button>
+          )}
+        </>
+      }
+    >
+      <FilterSearch label="Search this account" value={search} onChange={setSearch} />
+      <FilterField label="Review" htmlFor={`${id}-review`}>
+        <Select.Root size="2" value={filters.reviewStatus ?? 'all'} onValueChange={(value) => set('reviewStatus', value as TransactionFilters['reviewStatus'])}>
+          <Select.Trigger id={`${id}-review`} />
+          <Select.Content>
+            <Select.Item value="all">All</Select.Item>
+            {REVIEW_STATUSES.map((status) => (
+              <Select.Item key={status} value={status}>
+                {REVIEW_STATUS_LABELS[status]}
+              </Select.Item>
+            ))}
+          </Select.Content>
+        </Select.Root>
+      </FilterField>
+      <FilterField label="Type" htmlFor={`${id}-type`}>
+        <Select.Root size="2" value={filters.transactionType ?? 'all'} onValueChange={(value) => set('transactionType', value as TransactionFilters['transactionType'])}>
+          <Select.Trigger id={`${id}-type`} />
+          <Select.Content>
+            <Select.Item value="all">All</Select.Item>
+            {TRANSACTION_TYPE_OPTIONS.map((type) => (
+              <Select.Item key={type} value={type}>
+                {TRANSACTION_TYPE_LABELS[type]}
+              </Select.Item>
+            ))}
+          </Select.Content>
+        </Select.Root>
+      </FilterField>
+      <FilterField label="From" htmlFor={`${id}-from`}>
+        <RadixDatePicker id={`${id}-from`} aria-label="From" size="2" placeholder="Any day" value={filters.dateFrom ?? ''} onChange={(day) => set('dateFrom', day)} />
+      </FilterField>
+      <FilterField label="To" htmlFor={`${id}-to`}>
+        <RadixDatePicker id={`${id}-to`} aria-label="To" size="2" placeholder="Any day" value={filters.dateTo ?? ''} onChange={(day) => set('dateTo', day)} />
+      </FilterField>
+      <Button size="2" variant="soft" color="gray" aria-expanded={showMore} onClick={() => setShowMore((shown) => !shown)}>
+        {showMore ? 'Fewer filters' : 'More filters'}
+      </Button>
+      {showMore && (
+        <>
+          {/* A second row: the rest wrap onto it, and the count stays at its right end. */}
+          <Box width="100%" height="0" mt="-2" aria-hidden="true" />
+          <FilterField label="Budget period" htmlFor={`${id}-period`}>
+            <Select.Root
+              size="2"
+              value={filters.budgetPeriodId?.toString() ?? 'all'}
+              onValueChange={(value) => set('budgetPeriodId', value === 'all' ? null : parseInt(value, 10))}
+            >
+              <Select.Trigger id={`${id}-period`} />
+              <Select.Content>
+                <Select.Item value="all">All</Select.Item>
+                {periodChoices(budgetPeriods, filters.budgetPeriodId).map((period) => (
+                  <Select.Item key={period.id} value={period.id.toString()}>
+                    {period.name}
+                  </Select.Item>
+                ))}
+              </Select.Content>
+            </Select.Root>
+          </FilterField>
+          <FilterField label="Budget item" htmlFor={`${id}-item`}>
+            <Select.Root
+              size="2"
+              value={filters.budgetItemId?.toString() ?? 'all'}
+              onValueChange={(value) => set('budgetItemId', value === 'all' ? null : parseInt(value, 10))}
+            >
+              <Select.Trigger id={`${id}-item`} />
+              <Select.Content>
+                <Select.Item value="all">All</Select.Item>
+                {budgetItems.map((item) => (
+                  <Select.Item key={item.id} value={item.id.toString()}>
+                    {item.name}
+                    {item.status === budgetItemStatus.enum.archived ? ' (archived)' : ''}
+                  </Select.Item>
+                ))}
+              </Select.Content>
+            </Select.Root>
+          </FilterField>
+          {(
+            [
+              ['amountMin', 'Amount from', 'Minimum amount'],
+              ['amountMax', 'to', 'Maximum amount'],
+            ] as const
+          ).map(([key, label, name]) => (
+            <FilterField key={key} label={label} htmlFor={`${id}-${key}`}>
+              <Box width="120px">
+                <CurrencyInput
+                  id={`${id}-${key}`}
+                  aria-label={name}
+                  size="2"
+                  placeholder="Any"
+                  allowNegative
+                  // NaN while it can't be read: the text stays in sight, and Clear filters empties it.
+                  value={unreadable[key] ? Number.NaN : (filters[key] ?? null)}
+                  onChange={setBound(key)}
+                />
+              </Box>
+            </FilterField>
+          ))}
+        </>
+      )}
+    </FilterBar>
+  );
+};
 
 const AccountDetailPage: React.FC = () => {
+  // The register has its own search box.
+  useHideGlobalSearch();
   const { uuid } = useParams<{ uuid: string }>();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const chart = useChartTheme();
+  const narrow = useMediaQuery('(max-width: 519px)');
+  const { confirmAsync, dialogProps } = useConfirmation();
   const [searchParams, setSearchParams] = useSearchParams();
   const [currentPage, setCurrentPage] = useState(parseInt(searchParams.get('page') || '1'));
 
-  // Initialize filter state from URL parameters
+  // The filters start from the address, and the address follows them (below).
   const [filters, setFilters] = useState<TransactionFilters>(() => {
     const urlFilters = parseUrlFilters(searchParams);
     return {
@@ -55,25 +327,25 @@ const AccountDetailPage: React.FC = () => {
     };
   });
 
-  // Transaction selection state
-  const [selectedTransactions, setSelectedTransactions] = useState<Set<string>>(new Set());
-
-  // Manual balance-adjustment modal
   const [adjustBalanceOpen, setAdjustBalanceOpen] = useState(false);
 
-  // Account + reference data
-  const { data: account = null } = useAccountQuery(uuid);
+  // The rows ticked for the table's bulk actions. A new page or filter starts with none.
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const clearSelection = useCallback(() => setSelected((was) => (was.size === 0 ? was : new Set())), []);
+
+  // The account, its balance and the lists its pickers and table read.
+  const accountQuery = useAccountQuery(uuid);
+  const account = accountQuery.data ?? null;
   const { data: balanceData } = useAccountBalanceQuery(uuid);
-  // null = unavailable: render "Unavailable", never $0.
+  // null = unavailable: "Unavailable", never $0.
   const balanceUnavailable = balanceData?.balance.balance_unavailable === true;
   const eventBasedBalance = balanceData?.balance.calculated_balance ?? null;
-  const { data: budgetPeriods = [] } = useBudgetPeriodsQuery();
-  const { data: budgetItems = [] } = useBudgetItemsQuery();
-  const { data: users = [] } = useUsersQuery();
+  const historyQuery = useAccountBalanceHistoryQuery(uuid, HISTORY_POINTS, { meta: { suppressErrorToast: true } });
+  const { data: budgetPeriods = EMPTY_LIST } = useBudgetPeriodsQuery();
+  const { data: budgetItems = EMPTY_LIST } = useBudgetItemsQuery();
+  const { data: users = EMPTY_LIST } = useUsersQuery();
 
-  // Account transactions. Uses the global React Query defaults
-  // (refetchOnWindowFocus: false); mutation invalidation already refreshes this
-  // list after in-app edits, so the per-focus refetch override was redundant.
+  // The rows per page: this browser's choice for every transaction table.
   const [pageSize, setPageSize] = useTransactionPageSize();
   const transactionParams = useMemo(
     () => ({ page: currentPage, limit: pageSize, ...buildAccountTransactionFilterParams(filters) }),
@@ -91,72 +363,108 @@ const AccountDetailPage: React.FC = () => {
   );
   const transactions = useMemo(() => transactionsQuery.data?.transactions ?? [], [transactionsQuery.data]);
   const loading = transactionsQuery.isLoading;
-  const pagination = {
-    totalTransactions: transactionsQuery.data?.pagination.total ?? 0,
-    totalPages: transactionsQuery.data?.pagination.totalPages ?? 0,
-    currentPage,
-  };
+  const totalTransactions = transactionsQuery.data?.pagination.total;
+  const totalPages = transactionsQuery.data?.pagination.totalPages ?? 0;
 
-  // Mutations
   const syncMutation = useSyncAccountMutation();
-  const syncLoading = syncMutation.isPending;
+  const updateMutation = useUpdateAccountWithImageMutation();
+  const [disconnecting, setDisconnecting] = useState(false);
 
-  // Handle page change
-  const handlePageChange = (newPage: number) => {
-    setCurrentPage(newPage);
+  const handleFiltersChange = useCallback(
+    (newFilters: TransactionFilters) => {
+      setFilters(newFilters);
+      setCurrentPage(1);
+      clearSelection();
+    },
+    [clearSelection],
+  );
+  const handlePageChange = (page: number) => {
+    setCurrentPage(page);
+    clearSelection();
   };
-
-  // Handle filter changes with page reset
-  const handleFiltersChange = useCallback((newFilters: TransactionFilters) => {
-    setFilters(newFilters);
-    setCurrentPage(1);
-  }, []);
+  const toggleSelected = (transactionUuid: string) =>
+    setSelected((was) => {
+      const next = new Set(was);
+      if (!next.delete(transactionUuid)) next.add(transactionUuid);
+      return next;
+    });
+  // The heading's box: every row of the page shown, or none when they all are already.
+  const toggleAll = () =>
+    setSelected((was) => (transactions.length > 0 && transactions.every((each) => was.has(each.uuid)) ? new Set() : new Set(transactions.map((each) => each.uuid))));
 
   // Keep the URL in sync with filters + current page.
   useEffect(() => {
     const params = new URLSearchParams();
     Object.entries(filters).forEach(([key, value]) => {
-      if (value !== null && value !== undefined && value !== '' && value !== 'all') {
-        params.set(key, value.toString());
-      }
+      if (narrows(value)) params.set(key, String(value));
     });
     if (currentPage > 1) params.set('page', currentPage.toString());
-    if (window.location.search.slice(1) !== params.toString()) {
+    if (searchParams.toString() !== params.toString()) {
       setSearchParams(params, { replace: true });
     }
-  }, [filters, currentPage, setSearchParams]);
+  }, [filters, currentPage, searchParams, setSearchParams]);
 
-  // Transaction selection handlers
-  const handleTransactionSelect = (transactionUuid: string) => {
-    setSelectedTransactions(prev => {
-      const newSet = new Set(prev);
-      if (newSet.has(transactionUuid)) {
-        newSet.delete(transactionUuid);
-      } else {
-        newSet.add(transactionUuid);
-      }
-      return newSet;
-    });
-  };
-
-  const handleSelectAll = () => {
-    if (selectedTransactions.size === transactions.length) {
-      setSelectedTransactions(new Set());
-    } else {
-      setSelectedTransactions(new Set(transactions.map(t => t.uuid)));
-    }
-  };
-
-  // Handle navigation to transaction detail preserving current state (matching TransactionsPage)
+  // Open a transaction for editing, coming back to this page as it is.
   const handleTransactionClick = (transaction: Transaction) => {
-    // Encode the current page URL to return to after editing
     const returnTo = encodeURIComponent(window.location.pathname + window.location.search);
     navigate(`/transactions/${transaction.uuid}?edit=true&returnTo=${returnTo}`);
   };
 
-  const handleSyncAccount = async () => {
-    if (!account) return;
+  // The balance at each month's end, oldest first; the last point is today's.
+  const history = useMemo(() => [...(historyQuery.data ?? [])].reverse(), [historyQuery.data]);
+  const historyChart = useMemo(() => {
+    const values = history.map((point) => point.balance);
+    if (values.length === 0) return null;
+    const low = Math.min(...values);
+    const high = Math.max(...values);
+    // Room under the line, without crossing zero for a balance that never does.
+    const pad = (high - low || Math.abs(high) || 1) * 0.15;
+    const floor = low >= 0 ? Math.max(0, low - pad) : low - pad;
+    const first = history[0];
+    const last = history[history.length - 1];
+    return { floor, ceiling: high + pad, first, last };
+  }, [history]);
 
+  if (accountQuery.isError && errorStatus(accountQuery.error) !== 404) {
+    return (
+      <PageContainer>
+        <LoadError
+          title="This account didn't load"
+          message="Its details didn't arrive. Try again, or go back to Accounts."
+          error={accountQuery.error}
+          onRetry={() => void accountQuery.refetch()}
+          retrying={accountQuery.isFetching}
+        />
+      </PageContainer>
+    );
+  }
+
+  if (accountQuery.isError) {
+    return (
+      <PageContainer>
+        <PageHeader eyebrow="Ledger · Account" title="Account not found" backPath="/accounts" backLabel="Back to accounts" />
+        <EmptyState
+          title="Account not found"
+          description="It may have been deleted, or it belongs to another ledger."
+          action={
+            <Button asChild variant="soft" color="gray">
+              <RouterLink to="/accounts">Back to accounts</RouterLink>
+            </Button>
+          }
+        />
+      </PageContainer>
+    );
+  }
+
+  if (!account) {
+    return (
+      <PageContainer>
+        <PageLoader label="Loading account details…" />
+      </PageContainer>
+    );
+  }
+
+  const handleSyncAccount = async () => {
     try {
       // Sync invalidates account + transaction caches, refreshing this page.
       const result = await syncMutation.mutateAsync([account.uuid]);
@@ -174,221 +482,397 @@ const AccountDetailPage: React.FC = () => {
     }
   };
 
-  if (!account) {
-    return (
-      <PageContainer>
-        <PageLoader label="Loading account details…" />
-      </PageContainer>
-    );
-  }
-
-  // Helper to render the Nuggets balance with sign-aware coloring + parentheses
-  // for negative values. Used in the account header.
-  const renderInlineBalance = (amount: number | null) => {
-    if (amount === null) {
-      return <Text size="4" weight="bold" color="gray">Unavailable</Text>;
+  /** Hide or show, close or reopen: the account as it is, with that one flag changed. */
+  const changeFlag = async (change: Partial<Pick<Account, 'hide_account' | 'close_account'>>, done: string) => {
+    try {
+      await updateMutation.mutateAsync({ uuid: account.uuid, formData: accountUpdateBody(account, change) });
+      toast.success(done);
+    } catch (error) {
+      logger.error({ err: error, accountUuid: account.uuid }, 'Failed to update account');
+      toast.error(apiErrorMessage(error, "The account wasn't changed."));
     }
-    const absAmount = Math.abs(amount);
-    const formatted = formatMoney(absAmount);
-    return (
-      <Text size="4" weight="bold" {...textColorProps(amount < 0 ? 'red' : 'green')}>
-        {amount < 0 ? `(${formatted})` : formatted}
-      </Text>
-    );
   };
 
-  const nuggetsBalance: number | null = balanceUnavailable
-    ? null
-    : (eventBasedBalance ?? account.calculated_balance ?? null);
-  const bankBalance = account.import_balance;
-  const bankBalanceDate = account.import_balance_date;
+  const toggleHidden = async () => {
+    if (account.hide_account) return changeFlag({ hide_account: false }, 'Account shown again');
+    const confirmed = await confirmAsync({
+      title: `Hide ${account.name}?`,
+      message: 'A hidden account leaves the Accounts page and the account pickers, and no longer counts toward net worth. Its transactions stay.',
+      details: ['Show it again from this page’s menu, or from Edit account.'],
+      confirmText: 'Hide account',
+      variant: 'warning',
+    });
+    if (confirmed) await changeFlag({ hide_account: true }, 'Account hidden');
+  };
+
+  const toggleClosed = async () => {
+    if (account.close_account) return changeFlag({ close_account: false }, 'Account reopened');
+    const confirmed = await confirmAsync({
+      title: `Close ${account.name}?`,
+      message: 'A closed account leaves the Accounts page and the account pickers. Its transactions stay, and its balance still counts toward net worth.',
+      details: ['To reopen it, choose “Show hidden and closed” on the Accounts page and open it from there.'],
+      confirmText: 'Close account',
+      variant: 'warning',
+    });
+    if (confirmed) await changeFlag({ close_account: true }, 'Account closed');
+  };
+
+  const disconnect = async () => {
+    const confirmed = await confirmAsync({
+      title: `Disconnect ${account.name} from the bank?`,
+      message: 'Syncing stops for this account. Its transactions and its balance stay as they are.',
+      details: ['An organization admin can connect it again from Edit account.'],
+      confirmText: 'Disconnect',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+    setDisconnecting(true);
+    try {
+      await disconnectBankAccount(account.uuid);
+      void queryClient.invalidateQueries({ queryKey: accountKeys.all });
+      toast.success('Bank account disconnected');
+    } catch (error) {
+      logger.error({ err: error, accountUuid: account.uuid }, 'Failed to disconnect bank account');
+      toast.error(apiErrorMessage(error, 'Failed to disconnect bank account'));
+    } finally {
+      setDisconnecting(false);
+    }
+  };
+
+  const nuggetsBalance: number | null = balanceUnavailable ? null : (eventBasedBalance ?? account.calculated_balance ?? null);
+  // The bank's own figure, which a sync writes; none until one has.
+  const bankBalance = account.import_balance_date ? account.import_balance : null;
+  const bankDay = formatInstantDate(account.import_balance_date, undefined, { month: 'short', day: 'numeric' });
+  // A broker's total is securities plus cash, and the balance here the account's cash alone: their
+  // difference is the holdings' value, which the investments' reconciliation accounts for.
+  const withHoldings = bankTotalIncludesHoldings(account);
+  // The bank's balance minus Nuggets', in whole cents: above zero, Nuggets is below the bank.
+  const differenceCents = bankBalance === null || nuggetsBalance === null || withHoldings ? null : toCents(bankBalance) - toCents(nuggetsBalance);
+  const gap = differenceCents === null ? null : centsToAmount(Math.abs(differenceCents));
+  // How the two differ, in words. A debt's balances are below zero, so "below" would read
+  // backwards: there the bank shows more owed, or less.
+  const owed = account.type === assetType.enum.Liability && (nuggetsBalance ?? 0) <= 0 && (bankBalance ?? 0) <= 0;
+  const differs =
+    differenceCents === null || differenceCents === 0
+      ? null
+      : owed
+        ? differenceCents < 0
+          ? { note: 'The bank shows more owed', text: `Nuggets shows ${ledgerMoney(gap)} less owed than the bank’s balance of ${bankDay}.` }
+          : { note: 'The bank shows less owed', text: `Nuggets shows ${ledgerMoney(gap)} more owed than the bank’s balance of ${bankDay}.` }
+        : differenceCents > 0
+          ? { note: 'Nuggets is below the bank', text: `Nuggets is ${ledgerMoney(gap)} below the bank’s balance of ${bankDay}.` }
+          : { note: 'Nuggets is above the bank', text: `Nuggets is ${ledgerMoney(gap)} above the bank’s balance of ${bankDay}.` };
+
+  const connected = !!account.import_account_id;
+  const health = accountConnectionHealth(account);
+  const typeLabel = ACCOUNT_TYPE_LABELS[account.account_type as AccountType] ?? account.account_type.replace(/_/g, ' ');
+  const lastSync = dayAndTime(account.import_last_sync);
+  const subtitle = eyebrowText(
+    typeLabel,
+    connected ? `connected via ${providerName(account.import_provider)}` : 'not connected to a bank',
+    connected && lastSync && `last synced ${lastSync}`,
+  );
+  const assignee = users.find((user) => user.id === account.import_default_assigned_to);
+  const assigneeName = assignee ? [assignee.first_name, assignee.last_name].filter(Boolean).join(' ') : '';
+  const busy = updateMutation.isPending || disconnecting;
+  const filtersNarrow = Object.values(filters).some(narrows);
+
+  const accountFacts = [
+    { label: 'Institution', value: account.institution_name || '—' },
+    { label: 'Type', value: typeLabel },
+    ...(account.account_number ? [{ label: 'Number', value: maskedNumber(account.account_number) }] : []),
+    { label: 'Opened in Nuggets', value: formatInstantDate(account.created_at, 'en-US', { month: 'short', year: 'numeric' }) || '—' },
+    ...(health
+      ? [
+          {
+            label: 'Connection',
+            value: (
+              <StatusDot tone={CONNECTION_TONE[health.status]} weight="regular">
+                {CONNECTION_LABEL[health.status]}
+              </StatusDot>
+            ),
+          },
+        ]
+      : []),
+    ...(connected ? [{ label: 'Default assignee', value: assigneeName || '—' }] : []),
+  ];
+  // A phone stacks the columns: the chart keeps its least height there.
+  const chartHeight = { initial: `${CHART_HEIGHT}px`, md: chartHeightBeside(accountFacts.length) };
+
+  const monthName = (day: string) => formatCalendarDate(day, 'en-US', { month: 'short' });
+  const historySummary = historyChart?.first && historyChart.last
+    ? `${ledgerMoney(historyChart.last.balance)} today, from ${ledgerMoney(historyChart.first.balance)} at the end of ${formatCalendarDate(historyChart.first.balance_date, 'en-US', { month: 'long', year: 'numeric' })}.`
+    : 'No balance history yet.';
 
   return (
     <PageContainer>
-      <Flex direction="column" gap="6">
-
-        {/* Custom Account Detail Header */}
-        <div>
-          {/* Back Button */}
-          <Box mb="5">
-            <Button
-              variant="ghost"
-              color="gray"
-              onClick={() => navigate('/accounts')}
-              aria-label="Back to accounts"
-            >
-              <ArrowLeft size={20} />
-              Back to Accounts
-            </Button>
-          </Box>
-
-          {/* Account Header Section */}
-          <Flex
-            direction={{ initial: 'column', sm: 'row' }}
-            align={{ sm: 'center' }}
-            justify="between"
-            gap="4"
-          >
-            {/* Left: Account Info with Inline Balance */}
-            <Flex align="center" gap="4" flexGrow="1" flexBasis="0%" minWidth="0px">
-              {account.account_image && (
-                <Box asChild flexShrink="0"><img
-                  src={`${config.backendBaseUrl}${account.account_image}`}
-                  alt={account.name}
-                  className="border border-[var(--gray-5)] object-cover rounded-[var(--radius-3)]"
-                  style={{ width: 56, height: 56 }}
-                /></Box>
-              )}
-
-              <Box flexGrow="1" flexBasis="0%" minWidth="0px">
-                {/* Title row with balance */}
-                <Flex align="baseline" gap="3" wrap="wrap" mb="1">
-                  <Heading as="h1" size="5" weight="bold" color="gray" highContrast>
-                    {account.name}
-                  </Heading>
-                  {renderInlineBalance(nuggetsBalance)}
+      <PageHeader
+        eyebrow="Ledger · Account"
+        title={account.institution_name ? `${account.institution_name} · ${account.name}` : account.name}
+        subtitle={subtitle}
+        backPath="/accounts"
+        backLabel="Back to accounts"
+        {...(account.close_account || account.hide_account
+          ? {
+              badge: (
+                <Flex gap="2">
+                  {account.close_account && <Badge color="gray">Closed</Badge>}
+                  {account.hide_account && <Badge color="gray">Hidden</Badge>}
                 </Flex>
-
-                {/* Metadata */}
-                <Flex align="center" gap="2" wrap="wrap">
-                  <Text size="2" weight="medium" color="gray">
-                    {account.institution_name}
-                  </Text>
-                  <Text size="2" className="hidden sm:inline text-[var(--gray-7)]" aria-hidden="true">•</Text>
-                  <Text size="2" className="hidden sm:inline capitalize" color="gray">
-                    {account.account_type?.replace(/_/g, ' ')}
-                  </Text>
-                  {bankBalance !== null && bankBalance !== undefined && bankBalanceDate && (
-                    <>
-                      <Text size="2" className="text-[var(--gray-7)]" aria-hidden="true">•</Text>
-                      <Text
-                        size="1" color="gray"
-                        title={`Bank balance as of ${new Date(bankBalanceDate).toLocaleDateString()}`}
-                      >
-                        Bank: {(() => {
-                          const abs = Math.abs(bankBalance);
-                          const f = formatMoney(abs);
-                          return bankBalance < 0 ? `(${f})` : f;
-                        })()}
-                      </Text>
-                    </>
-                  )}
-                </Flex>
-              </Box>
-            </Flex>
-
-            {/* Right: Action Buttons. Add Transaction is the primary CTA (full
-                width on mobile); Adjust Balance + Manage share a second row on
-                mobile and sit inline with it on desktop. */}
-            <Flex
-              direction={{ initial: 'column', sm: 'row' }}
-              gap="2"
-              width={{ initial: '100%', sm: 'auto' }}
-            >
-              <Button
-                onClick={() => navigate(`/accounts/${account.uuid}/add-transaction`)}
-                aria-label="Add transaction"
-                size="3"
-              >
-                <Plus size={16} />
-                Add Transaction
-              </Button>
-
-              <Flex gap="2" wrap="wrap">
-                <Button
-                  variant="soft"
-                  color="gray"
-                  size="3"
-                  onClick={() => setAdjustBalanceOpen(true)}
-                  aria-label="Adjust balance"
-                >
-                  <Scale size={16} />
-                  Adjust Balance
-                </Button>
-
-                <DropdownMenu.Root>
-                  <DropdownMenu.Trigger>
-                    <Button variant="soft" color="gray" size="3" aria-label="Account actions menu">
-                      <Settings size={16} />
-                      Manage
-                      <ChevronDown size={16} />
-                    </Button>
-                  </DropdownMenu.Trigger>
-                  <DropdownMenu.Content align="end" sideOffset={8} style={{ minWidth: 200 }}>
-                    <DropdownMenu.Item onSelect={() => navigate(`/accounts/edit/${account.uuid}`)}>
-                      <Flex align="center" gap="2">
-                        <Edit3 size={16} className="text-[var(--accent-11)]" />
-                        Edit Account
-                      </Flex>
+              ),
+            }
+          : {})}
+        actions={
+          <>
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger>
+                <IconButton size="3" variant="soft" color="gray" aria-label="More account actions" disabled={busy}>
+                  <MoreHorizontal size={18} aria-hidden="true" />
+                </IconButton>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content align="end" sideOffset={6}>
+                <DropdownMenu.Item onSelect={() => navigate(`/accounts/edit/${account.uuid}`)}>Edit account</DropdownMenu.Item>
+                {connected && (
+                  <DropdownMenu.Item onSelect={() => void handleSyncAccount()} disabled={syncMutation.isPending}>
+                    {syncMutation.isPending ? 'Syncing…' : 'Sync transactions'}
+                  </DropdownMenu.Item>
+                )}
+                <DropdownMenu.Separator />
+                <DropdownMenu.Item onSelect={() => void toggleHidden()}>{account.hide_account ? 'Show account' : 'Hide account'}</DropdownMenu.Item>
+                <DropdownMenu.Item onSelect={() => void toggleClosed()}>{account.close_account ? 'Reopen account' : 'Close account'}</DropdownMenu.Item>
+                {connected && (
+                  <>
+                    <DropdownMenu.Separator />
+                    <DropdownMenu.Item color="red" onSelect={() => void disconnect()}>
+                      Disconnect from bank
                     </DropdownMenu.Item>
-                    {account.import_account_id && (
-                      <DropdownMenu.Item onSelect={() => handleSyncAccount()} disabled={syncLoading}>
-                        <Flex align="center" gap="2">
-                          <RefreshCw
-                            size={16}
-                            className={`text-[var(--green-12)] ${syncLoading ? 'animate-spin' : ''}`}
-                          />
-                          {syncLoading ? 'Syncing…' : 'Sync Transactions'}
-                        </Flex>
-                      </DropdownMenu.Item>
-                    )}
-                  </DropdownMenu.Content>
-                </DropdownMenu.Root>
+                  </>
+                )}
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
+            <Button size="3" variant="soft" color="gray" onClick={() => setAdjustBalanceOpen(true)}>
+              Adjust balance
+            </Button>
+            <Button size="3" asChild>
+              <RouterLink to={`/accounts/${account.uuid}/add-transaction`}>Add transaction</RouterLink>
+            </Button>
+          </>
+        }
+      />
+      <PageStack>
+        <StatBand label={`${account.name} against the bank`}>
+          <Stat
+            lead
+            label="In Nuggets"
+            value={nuggetsBalance === null ? 'Unavailable' : <Money amount={nuggetsBalance} />}
+            note={nuggetsBalance === null ? 'The balance couldn’t be worked out' : 'Sum of recorded transactions'}
+            {...(nuggetsBalance === null ? { tone: 'gray' as const } : {})}
+          />
+          <Stat
+            label="At the bank"
+            labelTone="gold"
+            tone="gold"
+            value={<Money amount={bankBalance} />}
+            note={
+              bankBalance === null ? (
+                connected ? 'No balance from the bank yet' : 'Not connected to a bank'
+              ) : account.import_available_balance === null ? (
+                bankDay
+              ) : (
+                <>
+                  {bankDay} · available <Money amount={account.import_available_balance} />
+                </>
+              )
+            }
+          />
+          <Stat
+            label="Difference"
+            tone={differenceCents === null ? 'gray' : differenceCents === 0 ? 'green' : 'red'}
+            value={<Money amount={gap} />}
+            note={
+              withHoldings && bankBalance !== null
+                ? 'Not compared: the broker’s total includes holdings'
+                : differenceCents === null
+                  ? 'Nothing to compare with'
+                  : differs
+                    ? differs.note
+                    : 'The balances match'
+            }
+          />
+        </StatBand>
+
+        {withHoldings && bankBalance !== null && (
+          <Notice title="The broker’s balance includes holdings">
+            The broker reports securities and cash together; the balance in Nuggets is this account’s cash. The two aren’t compared here.{' '}
+            <Link asChild underline="always">
+              <RouterLink to={INVESTMENT_RECONCILIATION_PATH}>Reconciliation compares the broker’s total with holdings plus cash.</RouterLink>
+            </Link>
+          </Notice>
+        )}
+
+        {differs && (
+          <Notice tone="warn" title="Balances don’t match">
+            {differs.text} A transaction the bank has and Nuggets doesn’t, or one still pending, is the usual reason. If the gap stays, Adjust
+            balance records it as one transaction.
+          </Notice>
+        )}
+        {health && health.status !== 'connected' && (
+          <Notice tone={health.status === 'disconnected' ? 'danger' : 'warn'} title={`Bank connection: ${CONNECTION_LABEL[health.status].toLowerCase()}`}>
+            {health.reason}.{' '}
+            {health.needsReconnect && (
+              <Link asChild underline="always">
+                <RouterLink to={BANK_CONNECTION_PATH}>Reconnect it on the Bank connection page.</RouterLink>
+              </Link>
+            )}
+          </Notice>
+        )}
+
+        <DetailLayout
+          side={
+            <>
+              <KeyValueList title="Account" items={accountFacts} />
+              <LinkCard to={`/accounts/edit/${account.uuid}`} title="Edit account" description="Name, type, connection, AI instructions" />
+            </>
+          }
+        >
+          <SectionCard
+            label={`Balance, last ${HISTORY_POINTS} months`}
+            flush
+            padded
+            aside={
+              <Text color="gray" className={SMALL_TEXT}>
+                Nuggets balance at month end
+              </Text>
+            }
+          >
+            {historyQuery.isLoading ? (
+              <Flex align="center" justify="center" height={chartHeight}>
+                <NuggetSpinner size={40} />
               </Flex>
-            </Flex>
-          </Flex>
-        </div>
+            ) : historyQuery.isError || !historyChart ? (
+              <Flex align="center" justify="center" height={chartHeight}>
+                <Text size="2" color="gray">
+                  {historyQuery.isError ? 'The balance history didn’t load.' : 'No balance history yet.'}
+                </Text>
+              </Flex>
+            ) : (
+              <ChartFigure
+                title={`Balance, last ${HISTORY_POINTS} months`}
+                summary={historySummary}
+                columns={['Day', 'Balance']}
+                rows={history.map((point) => [
+                  formatCalendarDate(point.balance_date, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+                  <Money key="balance" amount={point.balance} tone="negative" />,
+                ])}
+              >
+                <Box height={chartHeight}>
+                  <ResponsiveLine
+                    data={[{ id: 'balance', data: history.map((point) => ({ x: point.balance_date, y: point.balance })) }]}
+                    margin={{ top: 8, right: 12, bottom: 28, left: 56 }}
+                    xScale={{ type: 'point' }}
+                    yScale={{ type: 'linear', min: historyChart.floor, max: historyChart.ceiling }}
+                    axisTop={null}
+                    axisRight={null}
+                    axisBottom={{
+                      tickSize: 0,
+                      tickPadding: 8,
+                      // Every month has room on a desktop; a phone names every other one, ending with today's.
+                      tickValues: history.filter((_, at) => !narrow || (history.length - 1 - at) % 2 === 0).map((point) => point.balance_date),
+                      format: (day) => monthName(String(day)),
+                    }}
+                    axisLeft={{ tickSize: 0, tickPadding: 8, tickValues: 4, format: (value) => ledgerMoney(Number(value), { compact: true }) }}
+                    enableGridX={false}
+                    gridYValues={4}
+                    colors={[chart.accent]}
+                    lineWidth={2.5}
+                    enablePoints={false}
+                    enableArea
+                    areaBaselineValue={historyChart.floor}
+                    areaOpacity={1}
+                    // The design's wash under the line: the theme's gold, thinned.
+                    defs={[
+                      {
+                        id: 'balance-wash',
+                        type: 'linearGradient',
+                        colors: [
+                          { offset: 0, color: 'var(--accent-9)', opacity: 0.28 },
+                          { offset: 100, color: 'var(--accent-9)', opacity: 0.12 },
+                        ],
+                      },
+                    ]}
+                    fill={[{ match: '*', id: 'balance-wash' }]}
+                    useMesh
+                    theme={chart.nivo}
+                    tooltip={({ point }) => (
+                      <Box px="3" py="2" className="whitespace-nowrap rounded-[var(--radius-3)] bg-[var(--color-panel-solid)] border border-[var(--gray-6)] text-[var(--gray-12)]">
+                        <Text as="div" size="1" weight="bold">
+                          {formatCalendarDate(String(point.data.x), 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                        </Text>
+                        <Text as="div" size="1">
+                          {ledgerMoney(Number(point.data.y))}
+                        </Text>
+                      </Box>
+                    )}
+                  />
+                </Box>
+              </ChartFigure>
+            )}
+          </SectionCard>
+        </DetailLayout>
 
-          <AdjustBalanceModal
-            open={adjustBalanceOpen}
-            onOpenChange={setAdjustBalanceOpen}
-            accountUuid={account.uuid}
-            accountName={account.name}
-            currentBalance={nuggetsBalance}
-          />
+        {/* Under both columns: the register has more columns than the main one holds. */}
+        <RegisterFilters filters={filters} onChange={handleFiltersChange} budgetPeriods={budgetPeriods} budgetItems={budgetItems} count={totalTransactions} />
 
-          {/* Transaction Filters */}
-          <SharedTransactionFilter
-            filters={filters}
-            onFiltersChange={handleFiltersChange}
-            budgetPeriods={budgetPeriods}
-            budgetItems={budgetItems}
-            loading={loading}
-            totalCount={pagination.totalTransactions}
-            filteredCount={pagination.totalTransactions}
-          />
-
-
-          {/* Transaction Table */}
-          <RadixTransactionTable
-            transactions={transactions}
-            loading={loading}
-            selectedTransactions={selectedTransactions}
-            onTransactionSelect={handleTransactionSelect}
-            onSelectAll={handleSelectAll}
-            onTransactionClick={handleTransactionClick}
-            budgetPeriods={budgetPeriods}
-            users={users}
-            budgetItems={budgetItems}
-            showCheckboxes={true}
-            showBalance={true}
-            accountBalance={nuggetsBalance ?? undefined}
-          />
-
-          {/* Pagination - Mobile Friendly */}
-          {!loading && transactions.length > 0 && (
-            <SharedPagination
-              currentPage={pagination.currentPage}
-              totalPages={pagination.totalPages}
-              totalItems={pagination.totalTransactions}
-              itemsPerPage={pageSize}
-              onPageChange={handlePageChange}
-              itemLabel="transactions"
-              pageSizeOptions={TRANSACTION_PAGE_SIZES}
-              onItemsPerPageChange={setPageSize}
+        <RadixTransactionTable
+          transactions={transactions}
+          loading={loading}
+          onTransactionClick={handleTransactionClick}
+          budgetPeriods={budgetPeriods}
+          users={users}
+          budgetItems={budgetItems}
+          showCheckboxes={true}
+          selectedTransactions={selected}
+          onTransactionSelect={toggleSelected}
+          onSelectAll={toggleAll}
+          onClearSelection={clearSelection}
+          showBalance={true}
+          accountBalance={nuggetsBalance ?? undefined}
+          label={`${account.name} transactions`}
+          emptyState={
+            <EmptyState
+              bare
+              level="none"
+              title={filtersNarrow ? 'No transactions match these filters' : 'No transactions yet'}
+              description={filtersNarrow ? 'Change or clear the filters to see more.' : 'Add one, or sync the account with its bank.'}
             />
-          )}
-      </Flex>
+          }
+          footer={
+            !loading && transactions.length > 0 ? (
+              <SharedPagination
+                variant="footer"
+                currentPage={currentPage}
+                totalPages={totalPages}
+                totalItems={totalTransactions ?? 0}
+                itemsPerPage={pageSize}
+                onPageChange={handlePageChange}
+                itemLabel="transactions"
+                pageSizeOptions={TRANSACTION_PAGE_SIZES}
+                onItemsPerPageChange={setPageSize}
+              />
+            ) : undefined
+          }
+        />
+      </PageStack>
+
+      <AdjustBalanceModal
+        open={adjustBalanceOpen}
+        onOpenChange={setAdjustBalanceOpen}
+        accountUuid={account.uuid}
+        accountName={account.name}
+        currentBalance={nuggetsBalance}
+        bankBalance={bankBalance}
+      />
+      <ConfirmationDialog {...dialogProps} />
     </PageContainer>
   );
 };

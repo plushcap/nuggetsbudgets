@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { pinTimeZone } from '../../test/timeZone';
+import { pickDate } from '../../test/datePicker';
 import { apiError, mockApi, type ApiRequest } from '../../test/apiServer';
 import { deletionPreview, deletionResult, type DeletionPreviewWire } from '../../test/fixtures';
 import DataDeletionSettingsPage from '../DataDeletionSettingsPage';
@@ -50,14 +51,21 @@ const routes = (preview: DeletionPreviewWire = found) => ({
   'POST /data-management/delete-transactions': deleted(preview, { backupCreated: true, backupFileName: 'before-delete.dump' }),
 });
 
-const setRange = (from: string, to: string) => {
-  // A date input takes its value whole; typing into one isn't how jsdom fills it.
-  fireEvent.change(screen.getByLabelText(/Start Date/), { target: { value: from } });
-  fireEvent.change(screen.getByLabelText(/End Date/), { target: { value: to } });
+/** Choose the range in the two date pickers' calendars. */
+const setRange = async (from: string, to: string) => {
+  await pickDate(screen.getByRole('button', { name: /^Start date/ }), from);
+  await pickDate(screen.getByRole('button', { name: /^End date/ }), to);
 };
 
-/** The figure in the preview table's row headed `label`. */
-const previewFigure = (label: string) => within(screen.getByRole('row', { name: new RegExp(`^${label}`) })).getByRole('cell').textContent;
+/** The figure the preview shows for `label`. */
+const previewFigure = (label: string) =>
+  within(screen.getByRole('region', { name: 'Preview' }))
+    .getAllByRole('term')
+    .find((term) => term.textContent === label)?.nextElementSibling?.textContent;
+// "Delete transactions" until a preview has counted them, then "Delete 42 transactions".
+const deleteButton = () => screen.getByRole('button', { name: /^Delete( [\d,]+)? transactions?$/ });
+/** The last step's field, there once a preview has found something. */
+const confirmationField = () => screen.findByLabelText(/^Type DELETE [\d,]+ to confirm$/);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -71,9 +79,9 @@ describe('DataDeletionSettingsPage', () => {
     const user = userEvent.setup();
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
 
-    expect(screen.getByRole('button', { name: /Delete Transactions/ })).toBeDisabled();
-    setRange('2026-01-01', '2026-01-31');
-    await user.click(screen.getByRole('button', { name: 'Preview Deletion' }));
+    expect(deleteButton()).toBeDisabled();
+    await setRange('2026-01-01', '2026-01-31');
+    await user.click(screen.getByRole('button', { name: 'Preview' }));
 
     await waitFor(() => expect(api.calls('POST /data-management/preview-delete-transactions')).toHaveLength(1));
     expect(api.calls('POST /data-management/preview-delete-transactions')[0].body).toEqual({
@@ -81,31 +89,33 @@ describe('DataDeletionSettingsPage', () => {
       dateTo: '2026-01-31',
       excludeBudgetPeriod: true,
     });
-    await waitFor(() => expect(previewFigure('Transactions to Delete')).toBe('42'));
-    expect(previewFigure('Affected Accounts')).toBe('3');
-    expect(previewFigure('Total Income')).toBe('$2,500.50');
-    expect(previewFigure('Total Expenses')).toBe('-$1,234.56');
+    await waitFor(() => expect(previewFigure('Transactions')).toBe('42'));
+    expect(previewFigure('Accounts affected')).toBe('3');
+    expect(previewFigure('Total income')).toBe('$2,500.50');
+    expect(previewFigure('Total expenses')).toBe('($1,234.56)');
+    expect(previewFigure('Oldest')).toBe('Jan 2, 2026');
+    expect(previewFigure('Newest')).toBe('Jan 30, 2026');
     // Previewing deletes nothing.
     expect(api.calls('POST /data-management/delete-transactions')).toHaveLength(0);
   });
 
-  it('deletes the previewed range only once the member confirms it is permanent', async () => {
+  it('deletes the previewed range only once the member types the word and its count', async () => {
     api = mockApi(routes());
     const user = userEvent.setup();
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
 
-    setRange('2026-01-01', '2026-01-31');
-    await user.click(screen.getByRole('button', { name: 'Preview Deletion' }));
-    const remove = screen.getByRole('button', { name: /Delete Transactions/ });
-    await waitFor(() => expect(remove).toBeEnabled());
-    await user.click(remove);
+    await setRange('2026-01-01', '2026-01-31');
+    await user.click(screen.getByRole('button', { name: 'Preview' }));
+    const field = await confirmationField();
+    const remove = screen.getByRole('button', { name: 'Delete 42 transactions' });
+    expect(screen.getByRole('region', { name: 'Delete' })).toHaveTextContent('42 transactions');
+    expect(remove).toBeDisabled();
 
-    const dialog = await screen.findByRole('alertdialog');
-    expect(dialog).toHaveTextContent('42 transactions');
-    const confirm = within(dialog).getByRole('button', { name: 'Confirm Delete' });
-    expect(confirm).toBeDisabled();
-    await user.click(within(dialog).getByRole('checkbox', { name: /I understand this action is permanent/ }));
-    await user.click(confirm);
+    await user.type(field, 'DELETE 4');
+    expect(remove).toBeDisabled();
+    await user.type(field, '2');
+    expect(remove).toBeEnabled();
+    await user.click(remove);
 
     await waitFor(() => expect(api.calls('POST /data-management/delete-transactions')).toHaveLength(1));
     const [request] = api.calls('POST /data-management/delete-transactions');
@@ -126,11 +136,12 @@ describe('DataDeletionSettingsPage', () => {
     const user = userEvent.setup();
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
 
-    setRange('2025-01-01', '2025-01-31');
-    await user.click(screen.getByRole('button', { name: 'Preview Deletion' }));
+    await setRange('2025-01-01', '2025-01-31');
+    await user.click(screen.getByRole('button', { name: 'Preview' }));
 
-    expect(await screen.findByText('No Transactions Found')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Delete Transactions/ })).toBeDisabled();
+    expect(await screen.findByText('No transactions found')).toBeInTheDocument();
+    expect(deleteButton()).toBeDisabled();
+    expect(screen.queryByLabelText(/^Type DELETE/)).toBeNull();
   });
 
   it('refuses a range that reaches into the future, without asking the API', async () => {
@@ -138,8 +149,9 @@ describe('DataDeletionSettingsPage', () => {
     const user = userEvent.setup();
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
 
-    setRange('2026-01-01', '2099-12-31');
-    await user.click(screen.getByRole('button', { name: 'Preview Deletion' }));
+    // Tomorrow: the first day the page refuses.
+    await setRange('2026-01-01', '2026-10-16');
+    await user.click(screen.getByRole('button', { name: 'Preview' }));
 
     const { default: toast } = await import('react-hot-toast');
     expect(toast.error).toHaveBeenCalledWith('Cannot delete transactions in the future');
@@ -154,14 +166,17 @@ describe('DataDeletionSettingsPage', () => {
     const user = userEvent.setup();
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
 
-    setRange('2026-01-01', '2026-01-31');
-    await user.click(screen.getByRole('button', { name: 'Preview Deletion' }));
-    await waitFor(() => expect(previewFigure('Transactions to Delete')).toBe('42'));
+    await setRange('2026-01-01', '2026-01-31');
+    await user.click(screen.getByRole('button', { name: 'Preview' }));
+    await waitFor(() => expect(previewFigure('Transactions')).toBe('42'));
+    await user.type(await confirmationField(), 'DELETE 42');
+    expect(deleteButton()).toBeEnabled();
 
-    setRange('2026-01-01', '2026-02-28');
+    await setRange('2026-01-01', '2026-02-28');
 
-    await waitFor(() => expect(screen.getByRole('button', { name: /Delete Transactions/ })).toBeDisabled());
-    expect(screen.queryByRole('row', { name: /^Transactions to Delete/ })).toBeNull();
+    await waitFor(() => expect(deleteButton()).toBeDisabled());
+    expect(screen.queryByRole('region', { name: 'Preview' })).toBeNull();
+    expect(screen.queryByLabelText(/^Type DELETE/)).toBeNull();
     expect(api.calls('POST /data-management/delete-transactions')).toHaveLength(0);
   });
 
@@ -179,23 +194,18 @@ describe('DataDeletionSettingsPage', () => {
     const user = userEvent.setup();
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
 
-    setRange('2026-01-01', '2026-01-31');
-    await user.click(screen.getByRole('button', { name: 'Preview Deletion' }));
-    const remove = screen.getByRole('button', { name: /Delete Transactions/ });
-    await waitFor(() => expect(remove).toBeEnabled());
-    await user.click(remove);
-    const dialog = await screen.findByRole('alertdialog');
-    await user.click(within(dialog).getByRole('checkbox', { name: /I understand this action is permanent/ }));
-    await user.click(within(dialog).getByRole('button', { name: 'Confirm Delete' }));
+    await setRange('2026-01-01', '2026-01-31');
+    await user.click(screen.getByRole('button', { name: 'Preview' }));
+    await user.type(await confirmationField(), 'DELETE 42');
+    await user.click(deleteButton());
 
     // The old counts go; the reason and a way forward show.
     expect(await screen.findByText(outdated)).toBeInTheDocument();
-    expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(screen.queryByRole('row', { name: /^Transactions to Delete/ })).toBeNull();
-    expect(screen.getByRole('button', { name: /Delete Transactions/ })).toBeDisabled();
+    expect(screen.queryByRole('region', { name: 'Preview' })).toBeNull();
+    expect(deleteButton()).toBeDisabled();
 
     await user.click(screen.getByRole('button', { name: 'Preview again' }));
-    await waitFor(() => expect(previewFigure('Transactions to Delete')).toBe('42'));
+    await waitFor(() => expect(previewFigure('Transactions')).toBe('42'));
     expect(api.calls('POST /data-management/preview-delete-transactions')).toHaveLength(2);
     expect(api.calls('POST /data-management/preview-delete-transactions')[1].body).toEqual({
       dateFrom: '2026-01-01',
@@ -203,13 +213,12 @@ describe('DataDeletionSettingsPage', () => {
       excludeBudgetPeriod: true,
     });
 
-    // The next delete sends the new preview's key, not the refused one.
-    const again = screen.getByRole('button', { name: /Delete Transactions/ });
-    await waitFor(() => expect(again).toBeEnabled());
-    await user.click(again);
-    const second = await screen.findByRole('alertdialog');
-    await user.click(within(second).getByRole('checkbox', { name: /I understand this action is permanent/ }));
-    await user.click(within(second).getByRole('button', { name: 'Confirm Delete' }));
+    // The next delete is confirmed afresh, and sends the new preview's key, not the refused one.
+    const again = await confirmationField();
+    expect(again).toHaveValue('');
+    expect(deleteButton()).toBeDisabled();
+    await user.type(again, 'DELETE 42');
+    await user.click(deleteButton());
     await waitFor(() => expect(api.calls('POST /data-management/delete-transactions')).toHaveLength(2));
     expect(api.calls('POST /data-management/delete-transactions').map((c) => (c.body as { selectionKey: string }).selectionKey))
       .toEqual([setKey(1), setKey(2)]);
@@ -218,17 +227,17 @@ describe('DataDeletionSettingsPage', () => {
   // A backup holds every ledger on the server, and a ledger admin could start one from
   // here. Only a deployment admin is offered it now, and the server refuses others.
   describe('the backup first', () => {
-    const backupOption = () => screen.queryByRole('checkbox', { name: /Create automatic backup before deletion/ });
+    const backupOption = () => screen.queryByRole('checkbox', { name: /Back up first/ });
+    /** Preview the range and type the confirmation: the last step, ready to delete. */
+    const readyToDelete = async (user: ReturnType<typeof userEvent.setup>) => {
+      await setRange('2026-01-01', '2026-01-31');
+      await user.click(screen.getByRole('button', { name: 'Preview' }));
+      await user.type(await confirmationField(), 'DELETE 42');
+      return screen.getByRole('region', { name: 'Delete' });
+    };
     const deletePreviewed = async (user: ReturnType<typeof userEvent.setup>) => {
-      setRange('2026-01-01', '2026-01-31');
-      await user.click(screen.getByRole('button', { name: 'Preview Deletion' }));
-      const remove = screen.getByRole('button', { name: /Delete Transactions/ });
-      await waitFor(() => expect(remove).toBeEnabled());
-      await user.click(remove);
-      const dialog = await screen.findByRole('alertdialog');
-      await user.click(within(dialog).getByRole('checkbox', { name: /I understand this action is permanent/ }));
-      await user.click(within(dialog).getByRole('button', { name: 'Confirm Delete' }));
-      return dialog;
+      await readyToDelete(user);
+      await user.click(deleteButton());
     };
 
     it('is offered to a deployment admin, on by default', async () => {
@@ -236,6 +245,33 @@ describe('DataDeletionSettingsPage', () => {
       renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
       expect(backupOption()).toBeChecked();
       expect(screen.queryByText(/only a deployment admin can create one/)).toBeNull();
+    });
+
+    it('asks again before it is turned off, and then says no backup will be made', async () => {
+      api = mockApi(routes());
+      const user = userEvent.setup();
+      renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
+
+      // Keeping it leaves it on.
+      await user.click(backupOption()!);
+      const asked = await screen.findByRole('alertdialog');
+      expect(asked).toHaveTextContent('Delete without a backup?');
+      await user.click(within(asked).getByRole('button', { name: 'Keep the backup' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(backupOption()).toBeChecked();
+      expect(screen.queryByText('No backup will be made')).toBeNull();
+
+      // Skipping it turns it off, with a standing warning, and the delete goes without one.
+      await user.click(backupOption()!);
+      await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Skip the backup' }));
+      await waitFor(() => expect(backupOption()).not.toBeChecked());
+      expect(screen.getByText('No backup will be made')).toBeInTheDocument();
+
+      const step = await readyToDelete(user);
+      expect(step).toHaveTextContent('No backup is made first.');
+      await user.click(deleteButton());
+      await waitFor(() => expect(api.calls('POST /data-management/delete-transactions')).toHaveLength(1));
+      expect(api.calls('POST /data-management/delete-transactions')[0].body).toMatchObject({ createBackup: false });
     });
 
     it('is not offered to a ledger admin, who deletes without one', async () => {
@@ -246,8 +282,10 @@ describe('DataDeletionSettingsPage', () => {
       expect(backupOption()).toBeNull();
       expect(screen.getByText(/a backup holds every ledger on this server, so only a deployment admin can create one/)).toBeInTheDocument();
 
-      const dialog = await deletePreviewed(user);
-      expect(dialog).not.toHaveTextContent('Backup will be created');
+      const step = await readyToDelete(user);
+      expect(step).not.toHaveTextContent('A backup is made first');
+      expect(step).toHaveTextContent('No backup is made first: only a deployment admin can create one.');
+      await user.click(deleteButton());
       await waitFor(() => expect(api.calls('POST /data-management/delete-transactions')).toHaveLength(1));
       expect(api.calls('POST /data-management/delete-transactions')[0].body).toMatchObject({ createBackup: false });
     });

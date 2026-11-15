@@ -1,11 +1,19 @@
 import React, { useState } from 'react';
-import { useParams } from 'react-router-dom';
-import { Card, Flex, Box, Text, Button, TextField, Heading, Badge, Table, Dialog } from '@radix-ui/themes';
-import { Building2, Save, Plus, Shield, Wallet } from 'lucide-react';
+import { Link as RouterLink, useParams } from 'react-router-dom';
+import { Badge, Button, Dialog, DropdownMenu, Flex, IconButton, Table, Text, TextField } from '@radix-ui/themes';
+import { MoreHorizontal } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../contexts/AuthContext';
 import SettingsPageHeader from '../components/SettingsPageHeader';
 import PageLoader from '../components/PageLoader';
+import LoadError from '../components/LoadError';
+import EmptyState from '../components/EmptyState';
+import DetailLayout from '../components/DetailLayout';
+import SettingsSection from '../components/SettingsSection';
+import FormSection, { FormField } from '../components/FormSection';
+import FormActions from '../components/FormActions';
+import StatusDot, { statusTone } from '../components/StatusDot';
+import TableCard, { ActionsCell, ActionsHeaderCell, MoneyCell, MoneyHeaderCell, TableRow } from '../components/TableCard';
 import MembershipManager from '../components/MembershipManager';
 import InviteMemberDialog from '../components/InviteMemberDialog';
 import PendingInvitations from '../components/PendingInvitations';
@@ -19,12 +27,19 @@ import {
   useSetOrgMemberFlagsMutation,
   useRemoveOrgMemberMutation,
 } from '../hooks/queries/organizations';
-import type { TenantStatus } from '@nuggets/shared';
+import type { MemberDto, OrgTenantSummary } from '@nuggets/shared';
 import { useSeededState } from '../hooks/useSeededState';
+import { EMPTY_LIST } from '../utils/emptyList';
 import PageContainer from '../components/PageContainer';
 
-const statusColor = (s: TenantStatus): 'green' | 'amber' | 'red' =>
-  s === 'active' ? 'green' : s === 'suspended' ? 'amber' : 'red';
+const EYEBROW = 'Settings · Organization';
+
+/** A status as the page writes it: "active" is "Active". */
+const statusWord = (status: string): string => status.charAt(0).toUpperCase() + status.slice(1);
+
+/** "A", "A and B", "A, B and C": the ledgers a removal names. */
+const listNames = (names: string[]): string =>
+  names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1] ?? ''}`;
 
 /**
  * Manage one organization: rename, its ledgers (+ create), and members. Targets the
@@ -34,7 +49,7 @@ const statusColor = (s: TenantStatus): 'green' | 'amber' | 'red' =>
  * add an existing user directly.
  */
 const OrganizationSettingsPage: React.FC = () => {
-  const { user, activeOrganization, orgRole, isDeploymentAdmin, organizations } = useAuth();
+  const { user, activeOrganization, activeTenant, tenants, switchTenant, orgRole, isDeploymentAdmin, organizations } = useAuth();
   // A specific org when opened via the console (/settings/organizations/:uuid),
   // else the active ledger's organization.
   const { uuid: routeUuid } = useParams();
@@ -47,8 +62,8 @@ const OrganizationSettingsPage: React.FC = () => {
     (!!orgUuid && orgUuid === activeOrganization?.uuid && orgRole === 'admin') ||
     (!!routeUuid && organizations.some((org) => org.uuid === routeUuid && org.role === 'admin'));
 
-  const { data: org, isLoading } = useOrganizationQuery(canManage ? orgUuid : undefined);
-  const { data: members = [], isLoading: membersLoading } = useOrgMembersQuery(canManage ? orgUuid : undefined);
+  const { data: org, isLoading, error, refetch, isRefetching } = useOrganizationQuery(canManage ? orgUuid : undefined);
+  const { data: members = EMPTY_LIST as MemberDto[], isLoading: membersLoading } = useOrgMembersQuery(canManage ? orgUuid : undefined);
 
   const updateOrg = useUpdateOrganizationMutation();
   const createBudget = useCreateOrgBudgetMutation();
@@ -61,20 +76,18 @@ const OrganizationSettingsPage: React.FC = () => {
   const [name, setName] = useSeededState<string>((current) => org?.name || current || '', [org?.name]);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
   const [budgetName, setBudgetName] = useState('');
+
+  // Opened from the Organizations console, which only a deployment admin may open: back goes
+  // there. An organization admin who followed the address has the settings menu to go back to.
+  const backPath = routeUuid && isDeploymentAdmin ? '/settings/organizations' : '/settings';
 
   if (!canManage) {
     return (
       <PageContainer>
-        <Card>
-          <Flex direction="column" align="center" gap="4" py="9">
-            <Shield size={64} className="text-[var(--red-11)]" />
-            <Flex direction="column" align="center" gap="2">
-              <Text size="6" weight="bold">Access Denied</Text>
-              <Text size="2" color="gray">You need organization admin privileges to manage the organization.</Text>
-            </Flex>
-          </Flex>
-        </Card>
+        <SettingsPageHeader eyebrow={EYEBROW} title="Organization" backPath={backPath} />
+        <EmptyState title="Access denied" description="You need organization admin privileges to manage the organization." />
       </PageContainer>
     );
   }
@@ -82,13 +95,8 @@ const OrganizationSettingsPage: React.FC = () => {
   if (!orgUuid) {
     return (
       <PageContainer>
-        <SettingsPageHeader title="Organization" icon={<Building2 size={20} className="text-[var(--accent-11)]" />} backPath="/settings" />
-        <Card>
-          <Flex direction="column" align="center" gap="2" py="9">
-            <Text size="4" weight="bold" className="text-[var(--gray-12)]">No organization selected</Text>
-            <Text size="2" color="gray">Choose a ledger from the switcher to manage its organization.</Text>
-          </Flex>
-        </Card>
+        <SettingsPageHeader eyebrow={EYEBROW} title="Organization" backPath={backPath} />
+        <EmptyState title="No organization selected" description="Choose a ledger from the switcher to manage its organization." />
       </PageContainer>
     );
   }
@@ -96,8 +104,21 @@ const OrganizationSettingsPage: React.FC = () => {
   if (isLoading) {
     return (
       <PageContainer>
+        <SettingsPageHeader eyebrow={EYEBROW} title="Organization" backPath={backPath} />
         <PageLoader label="Loading organization…" />
       </PageContainer>
+    );
+  }
+
+  if (error && !org) {
+    return (
+      <LoadError
+        title="The organization didn't load"
+        message="The server couldn't be reached, or it failed. Nothing was changed."
+        error={error}
+        onRetry={() => void refetch()}
+        retrying={isRefetching}
+      />
     );
   }
 
@@ -128,147 +149,229 @@ const OrganizationSettingsPage: React.FC = () => {
     }
   };
 
+  const ledgers = org?.tenants ?? (EMPTY_LIST as OrgTenantSummary[]);
+  // The ledgers this person can open, which the switcher lists too: only those can be switched to.
+  const mine = new Set(tenants.map((tenant) => tenant.uuid));
+  const ledgerNames = ledgers.map((ledger) => ledger.name);
+
   return (
     <PageContainer>
       <SettingsPageHeader
-        title="Organization"
-        subtitle={org ? `${org.tenants.length} ledger${org.tenants.length === 1 ? '' : 's'} · ${org.memberCount} member${org.memberCount === 1 ? '' : 's'}` : undefined}
-        icon={<Building2 size={20} className="text-[var(--accent-11)]" />}
-        backPath={routeUuid ? '/settings/organizations' : '/settings'}
+        eyebrow={EYEBROW}
+        title={org ? `${org.name} organization` : 'Organization'}
+        subtitle="Ledgers in this organization and the people who belong to it."
+        backPath={backPath}
+        primaryAction={{ label: 'Invite member', onClick: () => setInviteOpen(true) }}
       />
 
-      <Card mb="6">
-        <Flex direction="column" gap="3">
-          <Flex align="center" justify="between">
-            <Heading size="3" id="organization-name-heading">Organization name</Heading>
-            {org && <Badge color={statusColor(org.status)} variant="soft" radius="full">{org.status}</Badge>}
-          </Flex>
-          <Flex direction={{ initial: 'column', sm: 'row' }} gap="3" align={{ sm: 'center' }}>
-            <Box flexGrow="1">
-              <TextField.Root
-                aria-labelledby="organization-name-heading"
-                size="3"
-                value={name}
-                maxLength={100}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </Box>
-            <Button size="3" onClick={handleRename} disabled={updateOrg.isPending || !name.trim() || name.trim() === org?.name}>
-              <Save size={16} />
-              Save
-            </Button>
-          </Flex>
-        </Flex>
-      </Card>
-
-      <Flex align="center" justify="between" mb="3">
-        <Heading size="4">Ledgers</Heading>
-        <Dialog.Root open={createOpen} onOpenChange={setCreateOpen}>
-          <Dialog.Trigger>
-            <Button>
-              <Plus size={16} />
-              New ledger
-            </Button>
-          </Dialog.Trigger>
-          <Dialog.Content maxWidth="420px">
-            <Dialog.Title>Create ledger</Dialog.Title>
-            <Dialog.Description size="2" mb="4" color="gray">
-              A new ledger starts empty — set up its accounts and categories after switching to it.
-            </Dialog.Description>
-            <Box mb="4">
-              <Text as="label" htmlFor="organization-name" size="2" weight="medium" mb="1" style={{ display: 'block' }}>Name</Text>
-              <TextField.Root
-                id="organization-name"
-                size="3"
-                placeholder="e.g. Household Ledger"
-                value={budgetName}
-                maxLength={100}
-                onChange={(e) => setBudgetName(e.target.value)}
-              />
-            </Box>
-            <Flex gap="3" justify="end">
-              <Dialog.Close>
-                <Button variant="soft" color="gray">Cancel</Button>
-              </Dialog.Close>
-              <Button onClick={handleCreateBudget} disabled={createBudget.isPending || !budgetName.trim()}>
-                Create ledger
-              </Button>
-            </Flex>
-          </Dialog.Content>
-        </Dialog.Root>
-      </Flex>
-
-      <Card mb="6">
-        {org && org.tenants.length > 0 ? (
-          <Table.Root size="2">
-            <Table.Header>
-              <Table.Row>
-                <Table.ColumnHeaderCell>Ledger</Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell>Members</Table.ColumnHeaderCell>
-              </Table.Row>
-            </Table.Header>
-            <Table.Body>
-              {org.tenants.map((t) => (
-                <Table.Row key={t.uuid}>
-                  <Table.Cell>
-                    <Flex align="center" gap="2">
-                      <Wallet size={16} className="text-[var(--gray-11)]" />
-                      <Text size="2" weight="medium">{t.name}</Text>
-                    </Flex>
-                  </Table.Cell>
-                  <Table.Cell>
-                    <Badge color={statusColor(t.status)} variant="soft" radius="full">{t.status}</Badge>
-                  </Table.Cell>
-                  <Table.Cell>
-                    <Text size="2" color="gray">{t.memberCount}</Text>
-                  </Table.Cell>
-                </Table.Row>
-              ))}
-            </Table.Body>
-          </Table.Root>
-        ) : (
-          <Flex direction="column" align="center" gap="2" py="6">
-            <Text size="2" color="gray">No ledgers in this organization yet.</Text>
-          </Flex>
-        )}
-      </Card>
-
-      <Flex align="center" justify="between" gap="3" mb="3">
-        <Heading size="4">Organization members</Heading>
-        <InviteMemberDialog orgUuid={orgUuid} orgName={org?.name} />
-      </Flex>
-      <MembershipManager
-        members={members}
-        loading={membersLoading}
-        canManage={canManage}
-        currentUserUuid={user?.uuid}
-        entityLabel="organization"
-        onAddMember={
-          isDeploymentAdmin
-            ? async (email, isAdmin) => {
-                await addMember.mutateAsync({ uuid: orgUuid, input: { email, isAdmin } });
+      <DetailLayout
+        side={
+          <>
+            <SettingsSection
+              title="Organization name"
+              headerAction={org && <StatusDot tone={statusTone(org.status)}>{statusWord(org.status)}</StatusDot>}
+              actions={
+                <Button
+                  type="submit"
+                  form="organization-name-form"
+                  size="3"
+                  loading={updateOrg.isPending}
+                  disabled={!name.trim() || name.trim() === org?.name}
+                >
+                  Save
+                </Button>
               }
-            : undefined
-        }
-        addMemberHint="As a deployment admin you can add an existing user directly, without an invitation."
-        onToggleAdmin={async (m, isAdmin) => {
-          await setAdmin.mutateAsync({ uuid: orgUuid, memberUuid: m.uuid, isAdmin });
-        }}
-        onRemoveMember={async (m) => {
-          await removeMember.mutateAsync({ uuid: orgUuid, memberUuid: m.uuid });
-        }}
-        canManageUserFlags={canManage}
-        onToggleLocked={async (m, locked) => {
-          await setFlags.mutateAsync({ uuid: orgUuid, memberUuid: m.uuid, flags: { isLocked: locked } });
-        }}
-        onToggleLoginDisabled={async (m, disabled) => {
-          await setFlags.mutateAsync({ uuid: orgUuid, memberUuid: m.uuid, flags: { loginDisabled: disabled } });
-        }}
-      />
+            >
+              <form
+                id="organization-name-form"
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void handleRename();
+                }}
+              >
+                <FormSection columns={1}>
+                  <FormField label="Name" htmlFor="organization-name">
+                    <TextField.Root
+                      id="organization-name"
+                      size="3"
+                      value={name}
+                      maxLength={100}
+                      onChange={(e) => setName(e.target.value)}
+                    />
+                  </FormField>
+                </FormSection>
+              </form>
+            </SettingsSection>
 
-      <Heading size="4" mt="6" mb="3">Open invitations</Heading>
-      <PendingInvitations orgUuid={orgUuid} />
+            <SettingsSection
+              title="New ledger"
+              description="A separate set of accounts and budgets, for a child or a business. It starts empty."
+              actions={
+                <Button size="3" variant="soft" color="gray" onClick={() => setCreateOpen(true)}>
+                  Create ledger
+                </Button>
+              }
+            />
+          </>
+        }
+      >
+        <TableCard
+          title="Ledgers"
+          note={`${ledgers.length} ${ledgers.length === 1 ? 'ledger' : 'ledgers'}`}
+          minWidth="0"
+          empty={
+            ledgers.length === 0 ? (
+              <EmptyState
+                bare
+                compact
+                level="none"
+                title="No ledgers yet"
+                description="A ledger is one shared set of accounts, budgets and transactions."
+                action={
+                  <Button variant="soft" color="gray" onClick={() => setCreateOpen(true)}>
+                    Create ledger
+                  </Button>
+                }
+              />
+            ) : undefined
+          }
+        >
+          <Table.Header>
+            <Table.Row>
+              <Table.ColumnHeaderCell>Ledger</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
+              <MoneyHeaderCell>Members</MoneyHeaderCell>
+              <ActionsHeaderCell />
+            </Table.Row>
+          </Table.Header>
+          <Table.Body>
+            {ledgers.map((ledger) => {
+              const current = ledger.uuid === activeTenant?.uuid;
+              return (
+                <TableRow key={ledger.uuid} align="center">
+                  <Table.RowHeaderCell>
+                    <Flex align="center" gap="2" wrap="wrap">
+                      <Text size="2" weight="medium" className="break-words">
+                        {ledger.name}
+                      </Text>
+                      {current && <Badge color="gold">Current</Badge>}
+                    </Flex>
+                  </Table.RowHeaderCell>
+                  <Table.Cell>
+                    <StatusDot tone={statusTone(ledger.status)}>{statusWord(ledger.status)}</StatusDot>
+                  </Table.Cell>
+                  <MoneyCell>{ledger.memberCount}</MoneyCell>
+                  <ActionsCell>
+                    {(current || mine.has(ledger.uuid)) && (
+                      <DropdownMenu.Root>
+                        <DropdownMenu.Trigger>
+                          <IconButton variant="ghost" color="gray" aria-label={`Actions for ${ledger.name}`}>
+                            <MoreHorizontal size={16} />
+                          </IconButton>
+                        </DropdownMenu.Trigger>
+                        <DropdownMenu.Content align="end">
+                          {current ? (
+                            <DropdownMenu.Item asChild>
+                              <RouterLink to="/settings/ledger">Ledger &amp; members</RouterLink>
+                            </DropdownMenu.Item>
+                          ) : (
+                            // It answers with its own toast, and says so when it can't.
+                            <DropdownMenu.Item onSelect={() => void switchTenant(ledger.uuid)}>Switch to this ledger</DropdownMenu.Item>
+                          )}
+                        </DropdownMenu.Content>
+                      </DropdownMenu.Root>
+                    )}
+                  </ActionsCell>
+                </TableRow>
+              );
+            })}
+          </Table.Body>
+        </TableCard>
+
+        <MembershipManager
+          members={members}
+          loading={membersLoading}
+          canManage={canManage}
+          currentUserUuid={user?.uuid}
+          entityLabel="organization"
+          onAddMember={
+            isDeploymentAdmin
+              ? async (email, isAdmin) => {
+                  await addMember.mutateAsync({ uuid: orgUuid, input: { email, isAdmin } });
+                }
+              : undefined
+          }
+          addMemberHint="As a deployment admin you can add an existing user directly, without an invitation."
+          onToggleAdmin={async (m, isAdmin) => {
+            await setAdmin.mutateAsync({ uuid: orgUuid, memberUuid: m.uuid, isAdmin });
+          }}
+          onRemoveMember={async (m) => {
+            await removeMember.mutateAsync({ uuid: orgUuid, memberUuid: m.uuid });
+          }}
+          // What the server takes with the membership (removeOrgMember).
+          removalDetails={[
+            ledgerNames.length > 0
+              ? `They are removed from each of this organization’s ledgers they belong to (${listNames(ledgerNames)}).`
+              : 'They are removed from each of this organization’s ledgers they belong to.',
+            'Their MCP tokens for those ledgers stop working, and open invitations to their address are withdrawn.',
+          ]}
+          canManageUserFlags={canManage}
+          onToggleLocked={async (m, locked) => {
+            await setFlags.mutateAsync({ uuid: orgUuid, memberUuid: m.uuid, flags: { isLocked: locked } });
+          }}
+          onToggleLoginDisabled={async (m, disabled) => {
+            await setFlags.mutateAsync({ uuid: orgUuid, memberUuid: m.uuid, flags: { loginDisabled: disabled } });
+          }}
+        />
+
+        <PendingInvitations orgUuid={orgUuid} />
+      </DetailLayout>
+
+      <InviteMemberDialog orgUuid={orgUuid} orgName={org?.name} open={inviteOpen} onOpenChange={setInviteOpen} />
+
+      <Dialog.Root open={createOpen} onOpenChange={setCreateOpen}>
+        <Dialog.Content maxWidth="420px">
+          <form
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handleCreateBudget();
+            }}
+          >
+            <Flex direction="column" gap="4">
+              <Flex direction="column" gap="1">
+                <Dialog.Title mb="0">Create ledger</Dialog.Title>
+                <Dialog.Description size="2" color="gray">
+                  A new ledger starts empty — set up its accounts and categories after switching to it.
+                </Dialog.Description>
+              </Flex>
+              <FormSection columns={1}>
+                <FormField label="Name" htmlFor="new-ledger-name">
+                  <TextField.Root
+                    id="new-ledger-name"
+                    size="3"
+                    placeholder="e.g. Household Ledger"
+                    value={budgetName}
+                    maxLength={100}
+                    onChange={(e) => setBudgetName(e.target.value)}
+                  />
+                </FormField>
+              </FormSection>
+              <FormActions>
+                <Dialog.Close>
+                  <Button size="3" type="button" variant="soft" color="gray">
+                    Cancel
+                  </Button>
+                </Dialog.Close>
+                <Button size="3" type="submit" loading={createBudget.isPending} disabled={!budgetName.trim()}>
+                  Create ledger
+                </Button>
+              </FormActions>
+            </Flex>
+          </form>
+        </Dialog.Content>
+      </Dialog.Root>
     </PageContainer>
   );
 };

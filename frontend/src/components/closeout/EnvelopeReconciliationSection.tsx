@@ -1,15 +1,19 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { TrendingUp, TrendingDown, Wallet, CheckCircle2 } from 'lucide-react';
-import { formatMoney } from '@nuggets/shared';
+import { Link as RouterLink } from 'react-router-dom';
 import type { Account, BudgetPeriod, EnvelopeReconciliation } from '../../services/api';
-import { Box, Callout, Card, Flex, Grid, Text, Button } from '@radix-ui/themes';
+import { periodKey } from '../../utils/budgetPeriods';
+import { Button, Flex, Link, Text } from '@radix-ui/themes';
 import TransferModal from '../transfer/TransferModal';
 import InfoPopover from '../InfoPopover';
-import { CARD_CORNERS } from './cardCorners';
+import SectionCard from '../SectionCard';
+import EmptyState from '../EmptyState';
+import PageLoader from '../PageLoader';
+import { Money, ledgerMoney } from '../LedgerMoneyFormat';
 import type { TransferFormData } from '../transfer/TransferForm';
 import { todayLocal } from '../../utils/dateUtils';
 import { centsToAmount, toCents } from '../../utils/currency';
+import { TONE_TEXT, type TextTone } from '../displayTones';
+import { cx } from '../templateStyles';
 
 /**
  * Why the envelope account isn't reconciled, as the page's banner says it: its balance
@@ -39,40 +43,50 @@ const UNAVAILABLE_TEXT: Record<EnvelopeUnavailable, { title: string; body: (acco
   },
 };
 
-/** The section's title and its tip, in every state (the loading and empty states had a bare icon). */
+/** The section's card, its title and its tip, in every state (loading, nothing to reconcile, the figures). */
 const Section: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <Flex direction="column" gap="4">
-    <Flex align="center" gap="2">
-      <Text size="5" weight="bold" className="text-[var(--gray-12)]">
-        Envelope Account Reconciliation
-      </Text>
+  <SectionCard
+    title="Envelope reconciliation"
+    aside={
       <InfoPopover label="About envelope account reconciliation">
         Verify that your envelope account's money through this month matches the sum of all envelope budget items.
       </InfoPopover>
-    </Flex>
+    }
+  >
     {children}
+  </SectionCard>
+);
+
+/** A link in the row of actions: underlined text, as the design's "Envelope account". */
+const ActionLink: React.FC<{ to: string; children: React.ReactNode }> = ({ to, children }) => (
+  <Link asChild size="2" weight="medium" underline="always">
+    <RouterLink to={to}>{children}</RouterLink>
+  </Link>
+);
+
+/**
+ * One of the three figures: its name in small capitals, the amount, and a line under it. The
+ * amount is a card's figure (22px, as the design draws these three), not a band's: three of
+ * them share half the page's width, and a six-figure balance at a band's size ran into the
+ * next. It never breaks; where three don't fit side by side, the last ones wrap under.
+ */
+const Figure: React.FC<{ label: string; value: React.ReactNode; note: React.ReactNode; tone?: TextTone }> = ({
+  label,
+  value,
+  note,
+  tone = 'ink',
+}) => (
+  <Flex direction="column" gap="1" flexGrow="1" flexShrink="1" flexBasis="130px">
+    <Text as="span" color="gray" className="caps-label">
+      {label}
+    </Text>
+    <Text as="span" className={cx('figure-2 whitespace-nowrap', TONE_TEXT[tone])}>
+      {value}
+    </Text>
+    <Text as="span" color="gray" className="note-text">
+      {note}
+    </Text>
   </Flex>
-);
-
-/** Why there is nothing to reconcile, and where to go about it. */
-const EmptyState: React.FC<{ title: string; body: string; action?: React.ReactNode }> = ({ title, body, action }) => (
-  <Card size="5" className={CARD_CORNERS}>
-    <Flex direction="column" align="center" className="text-center">
-      <Wallet size={64} className="text-[var(--gray-11)]" aria-hidden="true" />
-      <Text as="p" size="4" weight="medium" mt="4" mb="2" className="text-[var(--gray-12)]">{title}</Text>
-      <Text as="p" size="2" className="text-[var(--gray-11)]">{body}</Text>
-      {action && <Box mt="5">{action}</Box>}
-    </Flex>
-  </Card>
-);
-
-/** One of the three figures: its label, the amount, and what it is of. */
-const Figure: React.FC<{ label: string; children: React.ReactNode; note?: string }> = ({ label, children, note }) => (
-  <Box className="text-center">
-    <Text as="div" size="2" weight="medium" mb="2" className="text-[var(--gray-11)]">{label}</Text>
-    {children}
-    {note && <Text as="div" size="1" mt="1" className="text-[var(--gray-11)]">{note}</Text>}
-  </Box>
 );
 
 const EnvelopeReconciliationSection: React.FC<EnvelopeReconciliationSectionProps> = ({
@@ -83,15 +97,12 @@ const EnvelopeReconciliationSection: React.FC<EnvelopeReconciliationSectionProps
   budgetPeriods = [],
   periodId = '',
 }) => {
-  const navigate = useNavigate();
   const [transferOpen, setTransferOpen] = useState(false);
 
   if (isLoading) {
     return (
       <Section>
-        <Card size="3" className={`animate-pulse ${CARD_CORNERS}`}>
-          <Box height="10rem" className="bg-[var(--gray-3)] rounded-[var(--radius-2)]" />
-        </Card>
+        <PageLoader label="Loading…" minHeight="8rem" />
       </Section>
     );
   }
@@ -99,7 +110,9 @@ const EnvelopeReconciliationSection: React.FC<EnvelopeReconciliationSectionProps
   if (!reconciliation || !reconciliation.envelope_account) {
     const configured = fullAccounts.find((a) => a.is_envelope_account);
     const viewConfigured = configured && (
-      <Button onClick={() => navigate(`/accounts/${configured.uuid}`)}>View Envelope Account</Button>
+      <Button asChild variant="soft" color="gray">
+        <RouterLink to={`/accounts/${configured.uuid}`}>View envelope account</RouterLink>
+      </Button>
     );
     // Not reconciled for a reason says that reason, whether or not the account is known: when
     // the accounts didn't load, there is none to find, and none configured is not the case.
@@ -107,7 +120,7 @@ const EnvelopeReconciliationSection: React.FC<EnvelopeReconciliationSectionProps
       const why = UNAVAILABLE_TEXT[unavailable];
       return (
         <Section>
-          <EmptyState title={why.title} body={why.body(configured?.name ?? 'The envelope account')} action={viewConfigured} />
+          <EmptyState bare compact level={3} title={why.title} description={why.body(configured?.name ?? 'The envelope account')} action={viewConfigured} />
         </Section>
       );
     }
@@ -115,8 +128,11 @@ const EnvelopeReconciliationSection: React.FC<EnvelopeReconciliationSectionProps
       return (
         <Section>
           <EmptyState
+            bare
+            compact
+            level={3}
             title="Nothing to reconcile yet"
-            body={`This period has no budget items to reconcile ${configured.name} against.`}
+            description={`This period has no budget items to reconcile ${configured.name} against.`}
             action={viewConfigured}
           />
         </Section>
@@ -125,9 +141,16 @@ const EnvelopeReconciliationSection: React.FC<EnvelopeReconciliationSectionProps
     return (
       <Section>
         <EmptyState
+          bare
+          compact
+          level={3}
           title="No envelope account configured"
-          body="Designate a savings account as your envelope account to track budget reconciliation."
-          action={<Button onClick={() => navigate('/accounts')}>Configure Envelope Account</Button>}
+          description="Designate a savings account as your envelope account to track budget reconciliation."
+          action={
+            <Button asChild variant="soft" color="gray">
+              <RouterLink to="/accounts">Configure envelope account</RouterLink>
+            </Button>
+          }
         />
       </Section>
     );
@@ -143,30 +166,26 @@ const EnvelopeReconciliationSection: React.FC<EnvelopeReconciliationSectionProps
   const getVarianceText = () => {
     if (!variance) return 'Unknown';
     if (variance.status === 'balanced') {
-      return 'Perfectly balanced!';
+      return `${envelope_account.name} holds exactly what the envelopes expect.`;
     }
     if (variance.status === 'overfunded') {
       return `Record unbudgeted income (e.g. interest), or withdraw the excess from ${envelope_account.name}`;
     }
     // Underfunded: the account genuinely needs topping up to cover the envelopes.
-    return `Deposit ${formatMoney(Math.abs(variance.amount))} into ${envelope_account.name}`;
+    return `Deposit ${ledgerMoney(Math.abs(variance.amount))} into ${envelope_account.name}`;
   };
 
-  // Banner styling mirrors the variance status: green when balanced, red when the
-  // account is short, and the theme accent for an overfunded (informational) case.
-  const varianceColor: 'green' | 'red' | undefined =
-    variance?.status === 'balanced' ? 'green'
-      : variance?.status === 'underfunded' ? 'red'
-      : undefined;
-  const VarianceIcon =
-    variance?.status === 'balanced' ? CheckCircle2
-      : variance?.status === 'underfunded' ? TrendingDown
-      : TrendingUp;
+  // The variance in its status's colour: green when the account has what the envelopes expect
+  // or more, red when it is short.
+  const varianceTone = variance?.status === 'underfunded' ? 'red' : 'green';
+  const varianceNote =
+    variance?.status === 'balanced' ? 'Balanced' : variance?.status === 'underfunded' ? 'Less than expected' : 'More than expected';
 
   // The reconciliation payload's envelope_account only carries name/uuid/balance;
   // resolve the full row for the numeric id + the configured default transfer account.
   const fullEnvelope = fullAccounts.find((a) => a.uuid === envelope_account.uuid);
   const canTransfer = !!fullEnvelope && !!variance && variance.status !== 'balanced';
+  const overfunded = variance?.status === 'overfunded';
 
   // Direction follows the variance: underfunded → deposit INTO the envelope (the
   // counterparty is the source); overfunded → withdraw the excess OUT of it (the
@@ -202,82 +221,59 @@ const EnvelopeReconciliationSection: React.FC<EnvelopeReconciliationSectionProps
 
   return (
     <Section>
-      <Card size="3" className={CARD_CORNERS}>
-        {/* Variance guidance banner (shown for every status) */}
-        <Callout.Root {...(varianceColor ? { color: varianceColor } : {})} mb="6">
-          <Callout.Icon>
-            <VarianceIcon size={16} />
-          </Callout.Icon>
-          <Callout.Text>{getVarianceText()}</Callout.Text>
-        </Callout.Root>
-
-        <Grid columns={{ initial: '1', sm: '3' }} gap="5">
-          <Figure label="Actual Envelope Balance" note={period ? `${envelope_account.name}, through ${period.name}` : envelope_account.name}>
-            <Text size="8" weight="bold" className="text-[var(--gray-12)]">
-              {formatMoney(envelope_account.actual_balance)}
-            </Text>
-          </Figure>
-
-          <Figure label="Expected Budget Balance" note={`${budget_summary?.envelope_items_count || 0} envelope items`}>
-            <Text size="8" weight="bold" className="text-[var(--gray-12)]">
-              {formatMoney(budget_summary?.expected_balance || 0)}
-            </Text>
-          </Figure>
-
-          <Figure label="Variance">
-            <Flex align="center" justify="center" gap="2">
-              {variance && variance.status === 'overfunded' && (
-                <TrendingUp size={24} className="text-[var(--gray-11)]" />
-              )}
-              {variance && variance.status === 'underfunded' && (
-                <TrendingDown size={24} className="text-[var(--red-11)]" />
-              )}
-              {variance && variance.status === 'balanced' && (
-                <TrendingUp size={24} className="text-[var(--green-12)]" />
-              )}
-              <Text size="8" weight="bold" className={
-                variance?.status === 'balanced' ? 'text-[var(--green-12)]' :
-                variance?.status === 'underfunded' ? 'text-[var(--red-11)]' :
-                'text-[var(--gray-12)]'
-              }>
-                {formatMoney(variance ? Math.abs(variance.amount) : 0)}
-              </Text>
-            </Flex>
-          </Figure>
-        </Grid>
-
-        {/* The actions share the row equally on a wide screen, stacked on a narrow one. */}
-        <Grid columns={{ initial: '1', sm: canTransfer ? '3' : '2' }} gap="3" mt="6">
-          {canTransfer && (
-            <Button onClick={() => setTransferOpen(true)}>
-              Submit Transfer
-            </Button>
-          )}
-          <Button
-            onClick={() => navigate(`/accounts/${envelope_account.uuid}`)}
-            variant={canTransfer ? 'soft' : 'solid'}
-          >
-            View Envelope Account
-          </Button>
-          <Button
-            onClick={() => navigate('/budgets?filter=envelope')}
-            variant="outline"
-          >
-            View Envelope Budget
-          </Button>
-        </Grid>
-
-        {fullEnvelope && (
-          <TransferModal
-            open={transferOpen}
-            onClose={() => setTransferOpen(false)}
-            accounts={fullAccounts}
-            budgetPeriods={budgetPeriods}
-            initialValues={buildTransferInitialValues()}
-            onSuccess={() => setTransferOpen(false)}
+      <Flex direction="column" gap="4" p="20px">
+        <Flex gap="4" wrap="wrap">
+          <Figure
+            label="Actual"
+            value={<Money amount={envelope_account.actual_balance} />}
+            note={period ? `${envelope_account.name}, through ${period.name}` : envelope_account.name}
           />
-        )}
-      </Card>
+          <Figure
+            label="Expected"
+            value={<Money amount={budget_summary?.expected_balance ?? 0} />}
+            note={`${budget_summary?.envelope_items_count ?? 0} envelope items`}
+          />
+          <Figure label="Variance" tone={varianceTone} value={<Money amount={variance?.amount ?? 0} plusSign />} note={varianceNote} />
+        </Flex>
+
+        {/* What to do about the variance, in every status. */}
+        <Text as="p" color="gray" className="note-text">
+          {getVarianceText()}
+        </Text>
+
+        <Flex align="center" gap="4" wrap="wrap">
+          {/* More than expected is often income nobody budgeted (interest): recording it, on the
+              envelope account's own add-transaction page, comes first; withdrawing it is the other way. */}
+          {(overfunded || canTransfer) && (
+            <Flex align="center" gap="2" wrap="wrap">
+              {overfunded && (
+                <Button asChild size="2">
+                  <RouterLink to={`/accounts/${envelope_account.uuid}/add-transaction`}>Record income</RouterLink>
+                </Button>
+              )}
+              {canTransfer && (
+                <Button size="2" {...(overfunded ? { variant: 'soft' as const, color: 'gray' as const } : {})} onClick={() => setTransferOpen(true)}>
+                  {overfunded ? 'Withdraw excess' : 'Deposit shortfall'}
+                </Button>
+              )}
+            </Flex>
+          )}
+          <ActionLink to={`/accounts/${envelope_account.uuid}`}>Envelope account</ActionLink>
+          {/* The budget of the period being closed (the Budget page reads `?period=`). */}
+          <ActionLink to={period ? `/budgets?period=${periodKey(period)}` : '/budgets'}>Envelope budget</ActionLink>
+        </Flex>
+      </Flex>
+
+      {fullEnvelope && (
+        <TransferModal
+          open={transferOpen}
+          onClose={() => setTransferOpen(false)}
+          accounts={fullAccounts}
+          budgetPeriods={budgetPeriods}
+          initialValues={buildTransferInitialValues()}
+          onSuccess={() => setTransferOpen(false)}
+        />
+      )}
     </Section>
   );
 };

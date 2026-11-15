@@ -1,26 +1,57 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Controller, useForm, type FieldErrors } from 'react-hook-form';
+import { Controller, useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Flex, Grid, Card, Heading, Text, Table, Select, TextField, Button, Badge } from '@radix-ui/themes';
-import { Calculator } from 'lucide-react';
+import { Box, Button, Flex, Grid, Select, Table, Text, TextField } from '@radix-ui/themes';
+import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
+import InvestmentsTabs from '../components/InvestmentsTabs';
+import SettingsSection from '../components/SettingsSection';
+import SectionCard from '../components/SectionCard';
+import FormSection, { FormField } from '../components/FormSection';
+import KeyValueList, { KeyValueRow } from '../components/KeyValueList';
+import TableCard, { MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../components/TableCard';
+import EmptyState from '../components/EmptyState';
+import StatusDot from '../components/StatusDot';
 import AdvisoryDisclaimer from '../components/AdvisoryDisclaimer';
-import FieldError, { fieldErrorProps } from '../components/forms/FieldError';
+import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
+import { BLOCK_GAP, cx } from '../components/templateStyles';
+import { fieldErrorProps } from '../components/forms/FieldError';
+import { DAY_FORMAT, DESKTOP_ONLY, PHONE_ONLY, sumCents } from '../components/investments/reportFigures';
 import { useAccountsQuery } from '../hooks/queries/accounts';
 import { useSecuritiesQuery, useSellTaxImpactQuery, useTaxLossHarvestQuery, useConcentrationQuery } from '../hooks/queries/investments';
-import { textColorProps } from '../utils/textColor';
+import type { SellTaxImpactParams } from '../services/api/investments';
 import { apiErrorMessage } from '../utils/errors';
+import { centsOf } from '../utils/currency';
+import { formatCalendarDate } from '../utils/dateUtils';
 import { decimalTextProblem } from '../utils/decimalText';
 import { focusFirstError } from '../utils/focusFirstError';
 import { EMPTY_LIST } from '../utils/emptyList';
-import type { SellTaxImpactParams } from '../services/api/investments';
-import { COST_BASIS_METHODS, COST_BASIS_METHOD_LABELS, type CostBasisMethod, formatMoney, sellTaxImpactQuery, accountGroup, accountType } from '@nuggets/shared';
+import { COST_BASIS_METHODS, COST_BASIS_METHOD_LABELS, type CostBasisMethod, sellTaxImpactQuery, accountGroup, accountType } from '@nuggets/shared';
 import { oneOf } from '../utils/vocabularyOptions';
-import PageContainer from '../components/PageContainer';
 
-const glColor = (n: number): 'gray' | 'green' | 'red' => (n === 0 ? 'gray' : n > 0 ? 'green' : 'red');
+/** What each method does to a sale, under its picker: which shares it sells. */
+const METHOD_HINTS: Record<CostBasisMethod, string> = {
+  fifo: 'Sells the shares you have held longest first.',
+  lifo: 'Sells the shares you bought most recently first.',
+  hifo: 'Sells the shares that cost the most first, for the smallest gain.',
+  specific_id: "Needs the lots named one by one, which an estimate can't do: choose another method here.",
+  average_cost: 'Gives every share the holding’s average cost.',
+};
+/** The method as the result's basis line names it. */
+const METHOD_SHORT: Record<CostBasisMethod, string> = {
+  fifo: 'FIFO',
+  lifo: 'LIFO',
+  hifo: 'highest cost',
+  specific_id: 'specific lots',
+  average_cost: 'average cost',
+};
+
+const dayText = (day: string) => formatCalendarDate(day, undefined, DAY_FORMAT);
+/** A day within weeks of today, without its year: "Dec 2". */
+const shortDay = (day: string) => formatCalendarDate(day, undefined, { month: 'short', day: 'numeric' });
+/** A rate typed as a fraction (0.24) as "24%". */
+const rateText = (rate: unknown): string => `${Number((Number(rate) * 100).toFixed(2))}%`;
 
 /** The sell-tax calculator's inputs, as typed (react-hook-form). */
 export interface SellTaxFormData {
@@ -74,8 +105,9 @@ const sellTaxParams = (form: SellTaxFormData): SellTaxImpactParams => ({
   lt_rate: Number(form.lt_rate),
 });
 
+const FORM_ID = 'sell-tax-form';
+
 const InvestmentPlanningPage: React.FC = () => {
-  const navigate = useNavigate();
   const { data: accounts = EMPTY_LIST } = useAccountsQuery();
   const { data: securities = EMPTY_LIST } = useSecuritiesQuery();
   const investmentAccounts = accounts.filter((a) => a.account_type === accountType.enum.investment || a.account_group === accountGroup.enum.investments);
@@ -87,9 +119,10 @@ const InvestmentPlanningPage: React.FC = () => {
     // The selects are buttons react-hook-form doesn't focus: focusFirstError, in the fields' order.
     shouldFocusError: false,
   });
+  const method = useWatch({ control, name: 'method' });
   const [submitted, setSubmitted] = useState<SellTaxImpactParams | null>(null);
 
-  const { data: impact, isError, error } = useSellTaxImpactQuery(submitted);
+  const { data: impact, isError, error, isFetching } = useSellTaxImpactQuery(submitted);
   const { data: tlh } = useTaxLossHarvestQuery();
   const { data: concentration } = useConcentrationQuery(10);
 
@@ -104,124 +137,215 @@ const InvestmentPlanningPage: React.FC = () => {
     ]);
   const problem = (field: keyof SellTaxFormData) => errors[field]?.message ?? null;
 
+  // The harvest candidates are lots. Each comes with its security's page, the day it was
+  // bought and the wash-sale warning, which the server decides by the rule it checks a sale
+  // with, on the household's day.
+  const candidates = tlh?.candidates ?? EMPTY_LIST;
+  // A security the pickers don't list (an inactive one) has no page to open.
+  const listed = new Set(securities.map((security) => security.uuid));
+  // What the portfolio is worth, as the concentration check counts it: every priced holding.
+  const portfolioCents = sumCents((concentration?.rows ?? EMPTY_LIST).map((row) => row.marketValue));
+
   return (
     <PageContainer>
-      <PageHeader title="Tax planning" subtitle="Sell-tax preview, loss harvesting, and concentration" icon={<Calculator />} backPath="/investments" />
-      <Flex direction="column" gap="3">
-        <AdvisoryDisclaimer />
+      <PageHeader eyebrow="Investments · Planning" title="Tax planning" subtitle="Preview the tax on a sale, find losses to harvest, watch concentration." />
+      <PageStack>
+        <InvestmentsTabs />
+        {/* DetailLayout's two columns, in three areas: on a phone the result comes right under the calculator, before the candidates. */}
+        <Grid
+          columns={{ initial: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) minmax(260px, 340px)' }}
+          rows={{ initial: 'auto', md: 'auto 1fr' }}
+          areas={{ initial: '"calculator" "result" "candidates"', md: '"calculator result" "candidates result"' }}
+          gap={BLOCK_GAP}
+          align="start"
+        >
+          <Box gridArea="calculator" minWidth="0">
+            <SettingsSection
+              title="Sell-tax calculator"
+              actions={
+                <Button size="3" type="submit" form={FORM_ID}>
+                  Calculate
+                </Button>
+              }
+            >
+              <form id={FORM_ID} noValidate onSubmit={handleSubmit(calculate, refused)}>
+                <FormSection>
+                  <FormField label="Account" htmlFor="tax-account" error={problem('account')}>
+                    <Controller control={control} name="account" render={({ field }) => (
+                      <Select.Root size="3" value={field.value} onValueChange={field.onChange}>
+                        <Select.Trigger ref={field.ref} id="tax-account" placeholder="Choose an account" {...fieldErrorProps('tax-account', problem('account'))} />
+                        <Select.Content>{investmentAccounts.map((a) => <Select.Item key={a.uuid} value={a.uuid}>{a.name}</Select.Item>)}</Select.Content>
+                      </Select.Root>
+                    )} />
+                  </FormField>
+                  <FormField label="Security" htmlFor="tax-security" error={problem('security')}>
+                    <Controller control={control} name="security" render={({ field }) => (
+                      <Select.Root size="3" value={field.value} onValueChange={field.onChange}>
+                        <Select.Trigger ref={field.ref} id="tax-security" placeholder="Choose a security" {...fieldErrorProps('tax-security', problem('security'))} />
+                        <Select.Content>{securities.map((s) => <Select.Item key={s.uuid} value={s.uuid}>{s.ticker}</Select.Item>)}</Select.Content>
+                      </Select.Root>
+                    )} />
+                  </FormField>
+                  <FormField label="Shares" htmlFor="tax-shares" error={problem('shares')}>
+                    <TextField.Root id="tax-shares" size="3" type="number" min="0" step="0.000001" placeholder="100" {...register('shares')} {...fieldErrorProps('tax-shares', problem('shares'))} />
+                  </FormField>
+                  <FormField label="Method" htmlFor="tax-method" hint={METHOD_HINTS[method]}>
+                    <Controller control={control} name="method" render={({ field }) => (
+                      <Select.Root size="3" value={field.value} onValueChange={(v) => field.onChange(oneOf(COST_BASIS_METHODS, v) ?? 'fifo')}>
+                        <Select.Trigger ref={field.ref} id="tax-method" />
+                        <Select.Content>{COST_BASIS_METHODS.map((m) => <Select.Item key={m} value={m}>{COST_BASIS_METHOD_LABELS[m]}</Select.Item>)}</Select.Content>
+                      </Select.Root>
+                    )} />
+                  </FormField>
+                  <FormField label="Short-term rate" htmlFor="tax-st-rate" error={problem('st_rate')} hint="Your marginal rate as a fraction: 0.24 is 24%.">
+                    <TextField.Root id="tax-st-rate" size="3" type="number" min="0" max="1" step="0.01" placeholder="0.24" {...register('st_rate')} {...fieldErrorProps('tax-st-rate', problem('st_rate'))} />
+                  </FormField>
+                  <FormField label="Long-term rate" htmlFor="tax-lt-rate" error={problem('lt_rate')} hint="For shares held over a year: 0.15 is 15%.">
+                    <TextField.Root id="tax-lt-rate" size="3" type="number" min="0" max="1" step="0.01" placeholder="0.15" {...register('lt_rate')} {...fieldErrorProps('tax-lt-rate', problem('lt_rate'))} />
+                  </FormField>
+                </FormSection>
+              </form>
+            </SettingsSection>
+          </Box>
 
-        {/* Sell-tax calculator */}
-        <Card>
-          <form noValidate onSubmit={handleSubmit(calculate, refused)}>
-          <Flex direction="column" gap="3" p="2">
-            <Heading size="3">Sell-tax impact calculator</Heading>
-            <Grid columns={{ initial: '1', sm: '3' }} gap="3">
-              <Flex direction="column" gap="1">
-                <Text as="label" htmlFor="tax-account" size="2" weight="medium">Account</Text>
-                <Controller control={control} name="account" render={({ field }) => (
-                  <Select.Root value={field.value} onValueChange={field.onChange}>
-                    <Select.Trigger ref={field.ref} id="tax-account" placeholder="Account" style={{ width: '100%' }} {...fieldErrorProps('tax-account', problem('account'))} />
-                    <Select.Content>{investmentAccounts.map((a) => <Select.Item key={a.uuid} value={a.uuid}>{a.name}</Select.Item>)}</Select.Content>
-                  </Select.Root>
-                )} />
-                <FieldError fieldId="tax-account" message={problem('account')} />
-              </Flex>
-              <Flex direction="column" gap="1">
-                <Text as="label" htmlFor="tax-security" size="2" weight="medium">Security</Text>
-                <Controller control={control} name="security" render={({ field }) => (
-                  <Select.Root value={field.value} onValueChange={field.onChange}>
-                    <Select.Trigger ref={field.ref} id="tax-security" placeholder="Security" style={{ width: '100%' }} {...fieldErrorProps('tax-security', problem('security'))} />
-                    <Select.Content>{securities.map((s) => <Select.Item key={s.uuid} value={s.uuid}>{s.ticker}</Select.Item>)}</Select.Content>
-                  </Select.Root>
-                )} />
-                <FieldError fieldId="tax-security" message={problem('security')} />
-              </Flex>
-              <Flex direction="column" gap="1">
-                <Text as="label" htmlFor="tax-shares" size="2" weight="medium">Shares</Text>
-                <TextField.Root id="tax-shares" type="number" min="0" step="0.000001" placeholder="100" {...register('shares')} {...fieldErrorProps('tax-shares', problem('shares'))} />
-                <FieldError fieldId="tax-shares" message={problem('shares')} />
-              </Flex>
-            </Grid>
-            <Grid columns={{ initial: '1', sm: '3' }} gap="3">
-              <Flex direction="column" gap="1">
-                <Text as="label" htmlFor="tax-method" size="2" weight="medium">Method</Text>
-                <Controller control={control} name="method" render={({ field }) => (
-                  <Select.Root value={field.value} onValueChange={(v) => field.onChange(oneOf(COST_BASIS_METHODS, v) ?? 'fifo')}>
-                    <Select.Trigger ref={field.ref} id="tax-method" style={{ width: '100%' }} />
-                    <Select.Content>{COST_BASIS_METHODS.map((m) => <Select.Item key={m} value={m}>{COST_BASIS_METHOD_LABELS[m]}</Select.Item>)}</Select.Content>
-                  </Select.Root>
-                )} />
-              </Flex>
-              <Flex direction="column" gap="1">
-                <Text as="label" htmlFor="tax-st-rate" size="2" weight="medium">Short-term rate</Text>
-                <TextField.Root id="tax-st-rate" type="number" min="0" max="1" step="0.01" {...register('st_rate')} {...fieldErrorProps('tax-st-rate', problem('st_rate'))} />
-                <FieldError fieldId="tax-st-rate" message={problem('st_rate')} />
-              </Flex>
-              <Flex direction="column" gap="1">
-                <Text as="label" htmlFor="tax-lt-rate" size="2" weight="medium">Long-term rate</Text>
-                <TextField.Root id="tax-lt-rate" type="number" min="0" max="1" step="0.01" {...register('lt_rate')} {...fieldErrorProps('tax-lt-rate', problem('lt_rate'))} />
-                <FieldError fieldId="tax-lt-rate" message={problem('lt_rate')} />
-              </Flex>
-            </Grid>
-            <Flex justify="end"><Button type="submit">Calculate</Button></Flex>
-
-            {/* The API's reason, or this, never an error's own text ("Failed to fetch"). */}
-            {isError && <Text size="2" color="red">{apiErrorMessage(error, 'Could not calculate — check that a price exists.')}</Text>}
-            {impact && (
-              <Grid columns={{ initial: '2', md: '4' }} gap="3">
-                <Card variant="surface"><Flex direction="column" gap="1" p="2"><Text size="1" color="gray">Proceeds</Text><Heading size="5">{formatMoney(impact.plan.totalProceeds)}</Heading></Flex></Card>
-                <Card variant="surface"><Flex direction="column" gap="1" p="2"><Text size="1" color="gray">Realized G/L</Text><Heading size="5" {...textColorProps(glColor(impact.plan.totalRealized))}>{formatMoney(impact.plan.totalRealized)}</Heading><Text size="1" color="gray">LT {formatMoney(impact.plan.longTermRealized)} · ST {formatMoney(impact.plan.shortTermRealized)}</Text></Flex></Card>
-                <Card variant="surface"><Flex direction="column" gap="1" p="2"><Text size="1" color="gray">Est. tax</Text><Heading size="5" {...textColorProps(glColor(impact.tax.estimatedTotalTax))}>{formatMoney(impact.tax.estimatedTotalTax)}</Heading></Flex></Card>
-                <Card variant="surface"><Flex direction="column" gap="1" p="2"><Text size="1" color="gray">Net after tax</Text><Heading size="5">{formatMoney(impact.tax.netProceedsAfterTax)}</Heading></Flex></Card>
-              </Grid>
-            )}
+          <Flex asChild gridArea="result" direction="column" gap="4" minWidth="0">
+            <aside>
+              <SectionCard label="Estimated result" padded>
+                {/* The API's reason, or this, never an error's own text ("Failed to fetch"). */}
+                {isError ? (
+                  <Text as="p" size="2" color="red" role="alert">
+                    {apiErrorMessage(error, 'Could not calculate — check that a price exists.')}
+                  </Text>
+                ) : impact && submitted ? (
+                  <KeyValueList>
+                    <KeyValueRow
+                      label="Proceeds"
+                      value={<Money amount={impact.plan.totalProceeds} />}
+                      note={`${Number(submitted.shares).toLocaleString(undefined, { maximumFractionDigits: 6 })} shares at ${ledgerMoney(impact.price_per_share)}`}
+                    />
+                    <KeyValueRow label={`Basis (${METHOD_SHORT[impact.method]})`} value={<Money amount={impact.plan.totalBasis} />} />
+                    <KeyValueRow
+                      label={centsOf(impact.plan.totalRealized) < 0 ? 'Loss' : 'Gain'}
+                      value={<Money amount={impact.plan.totalRealized} tone="signed" plusSign />}
+                      note={`Long-term ${ledgerMoney(impact.plan.longTermRealized)} · short-term ${ledgerMoney(impact.plan.shortTermRealized)}`}
+                    />
+                    <KeyValueRow
+                      total
+                      label="Estimated tax"
+                      value={<Money amount={impact.tax.estimatedTotalTax} />}
+                      note={`Long-term at ${rateText(submitted.lt_rate)}, short-term at ${rateText(submitted.st_rate)}`}
+                    />
+                    <KeyValueRow label="Net after tax" value={<Money amount={impact.tax.netProceedsAfterTax} />} />
+                  </KeyValueList>
+                ) : (
+                  <Text as="p" size="2" color="gray">
+                    {isFetching ? 'Calculating…' : 'Fill in the sale and press Calculate: its proceeds, gain and estimated tax appear here.'}
+                  </Text>
+                )}
+              </SectionCard>
+              <AdvisoryDisclaimer />
+              <SectionCard label="Concentration" description={`More than ${concentration?.threshold_pct ?? 10}% of the portfolio in one security is flagged.`}>
+                {!concentration || concentration.rows.length === 0 ? (
+                  <EmptyState bare compact level="none" title="No holdings." />
+                ) : (
+                  <Flex asChild direction="column" m="0" p="0">
+                    <ul className="list-none">
+                      {concentration.rows.map((row) => (
+                        <Flex asChild key={row.securityId} justify="between" align="center" gap="3" px="20px" py="10px" className="border-b border-[var(--hairline-soft)] last:border-b-0">
+                          <li>
+                            <Flex direction="column" minWidth="0">
+                              <Text size="2" weight="medium">
+                                {row.ticker}
+                              </Text>
+                              {row.exceedsThreshold && <StatusDot tone="amber">Concentrated</StatusDot>}
+                            </Flex>
+                            <Flex direction="column" align="end">
+                              <Text size="2" weight={row.exceedsThreshold ? 'bold' : 'regular'} className="tabular-nums">
+                                {row.portfolioPct.toFixed(1)}%
+                              </Text>
+                              <Text color="gray" className="note-text">
+                                <Money amount={row.marketValue} />
+                              </Text>
+                            </Flex>
+                          </li>
+                        </Flex>
+                      ))}
+                    </ul>
+                  </Flex>
+                )}
+              </SectionCard>
+            </aside>
           </Flex>
-          </form>
-        </Card>
 
-        {/* Tax-loss-harvest candidates */}
-        <Card>
-          <Flex direction="column" gap="2" p="2">
-            <Heading size="3">Tax-loss-harvest candidates</Heading>
-            {!tlh || tlh.candidates.length === 0 ? <Text size="2" color="gray">No lots are currently at a loss.</Text> : (
-              <>
-                <Table.Root variant="surface">
-                  <Table.Header><Table.Row><Table.ColumnHeaderCell>Security</Table.ColumnHeaderCell><Table.ColumnHeaderCell align="right">Market value</Table.ColumnHeaderCell><Table.ColumnHeaderCell align="right">Unrealized loss</Table.ColumnHeaderCell></Table.Row></Table.Header>
-                  <Table.Body>
-                    {tlh.candidates.map((c) => (
-                      <Table.Row key={c.lot_uuid}><Table.Cell>{c.ticker}</Table.Cell><Table.Cell align="right">{formatMoney(c.market_value)}</Table.Cell><Table.Cell align="right"><Text color="red">{formatMoney(c.unrealized_loss)}</Text></Table.Cell></Table.Row>
-                    ))}
-                  </Table.Body>
-                </Table.Root>
-                <Text size="1" color="amber" highContrast>{tlh.note}</Text>
-              </>
-            )}
-          </Flex>
-        </Card>
-
-        {/* Concentration */}
-        <Card>
-          <Flex direction="column" gap="2" p="2">
-            <Heading size="3">Concentration (&gt; {concentration?.threshold_pct ?? 10}% flagged)</Heading>
-            {!concentration || concentration.rows.length === 0 ? <Text size="2" color="gray">No holdings.</Text> : (
-              <Table.Root variant="surface">
-                <Table.Header><Table.Row><Table.ColumnHeaderCell>Security</Table.ColumnHeaderCell><Table.ColumnHeaderCell align="right">Market value</Table.ColumnHeaderCell><Table.ColumnHeaderCell align="right">% of portfolio</Table.ColumnHeaderCell></Table.Row></Table.Header>
-                <Table.Body>
-                  {concentration.rows.map((r) => (
-                    <Table.Row key={r.securityId}>
-                      <Table.Cell><Flex align="center" gap="2">{r.ticker}{r.exceedsThreshold && <Badge highContrast color="amber" variant="soft">concentrated</Badge>}</Flex></Table.Cell>
-                      <Table.Cell align="right">{formatMoney(r.marketValue)}</Table.Cell>
-                      <Table.Cell align="right">{r.portfolioPct.toFixed(1)}%</Table.Cell>
-                    </Table.Row>
-                  ))}
-                </Table.Body>
-              </Table.Root>
-            )}
-          </Flex>
-        </Card>
-
-        <Flex><Button variant="ghost" onClick={() => navigate('/investments')}>← Back to investments</Button></Flex>
-      </Flex>
+          <Box gridArea="candidates" minWidth="0">
+            <TableCard
+              title="Loss-harvest candidates"
+              minWidth="0"
+              {...(candidates.length === 0 ? { empty: <EmptyState bare compact level="none" title="No lots are currently at a loss." /> } : {})}
+              {...(tlh && candidates.length > 0
+                ? {
+                    footer: (
+                      <StatusDot tone="amber" variant="plain">
+                        {tlh.note}
+                      </StatusDot>
+                    ),
+                  }
+                : {})}
+            >
+              <Table.Header>
+                <Table.Row>
+                  <Table.ColumnHeaderCell>Security</Table.ColumnHeaderCell>
+                  <MoneyHeaderCell className={cx(DESKTOP_ONLY, 'whitespace-nowrap')}>Market value</MoneyHeaderCell>
+                  <MoneyHeaderCell className="sm:whitespace-nowrap">Unrealized loss</MoneyHeaderCell>
+                  <MoneyHeaderCell className={cx(DESKTOP_ONLY, 'whitespace-nowrap')}>% of portfolio</MoneyHeaderCell>
+                </Table.Row>
+              </Table.Header>
+              <Table.Body>
+                {candidates.map((candidate) => {
+                  const wash = candidate.wash_sale;
+                  return (
+                    <TableRow key={candidate.lot_uuid} align="center">
+                      <Table.RowHeaderCell>
+                        <Flex direction="column">
+                          <Text size="2">
+                            {listed.has(candidate.security_uuid) ? (
+                              <RowLink to={`/investments/positions/${candidate.security_uuid}`}>{candidate.ticker}</RowLink>
+                            ) : (
+                              <Text weight="medium">{candidate.ticker}</Text>
+                            )}
+                          </Text>
+                          <Text color="gray" className="note-text">
+                            Lot bought {dayText(candidate.acquisition_date)}
+                          </Text>
+                          {wash && (
+                            <Text color="amber" weight="medium" className="note-text">
+                              Wash sale until {shortDay(wash.until)}: more bought {shortDay(wash.bought)}
+                            </Text>
+                          )}
+                        </Flex>
+                      </Table.RowHeaderCell>
+                      <MoneyCell className={DESKTOP_ONLY}>
+                        <Money amount={candidate.market_value} />
+                      </MoneyCell>
+                      <MoneyCell>
+                        <Flex direction="column" align="end">
+                          {/* The API sends the size of the loss: shown as the loss it is. */}
+                          <Money amount={-candidate.unrealized_loss} tone="negative" />
+                          {/* A phone's table leaves the other two columns out: the lot's value goes under its loss. */}
+                          <Text color="gray" weight="regular" className={cx('note-text', PHONE_ONLY)}>
+                            of <Money amount={candidate.market_value} />
+                          </Text>
+                        </Flex>
+                      </MoneyCell>
+                      <MoneyCell className={DESKTOP_ONLY}>{portfolioCents > 0 ? `${((centsOf(candidate.market_value) / portfolioCents) * 100).toFixed(1)}%` : '—'}</MoneyCell>
+                    </TableRow>
+                  );
+                })}
+              </Table.Body>
+            </TableCard>
+          </Box>
+        </Grid>
+      </PageStack>
     </PageContainer>
   );
 };

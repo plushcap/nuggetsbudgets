@@ -2,8 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Card } from '@radix-ui/themes';
-import { Save, Store } from 'lucide-react';
+import { Button } from '@radix-ui/themes';
 import { toast } from 'react-hot-toast';
 import { merchantCreateSchema } from '@nuggets/shared';
 import type { Tag } from '../services/api';
@@ -11,13 +10,15 @@ import { useCreateMerchantMutation, useTagsQuery } from '../hooks/queries';
 import { useMerchantImageUpload } from '../hooks/useMerchantImageUpload';
 import SettingsPageHeader from '../components/SettingsPageHeader';
 import PageContainer from '../components/PageContainer';
+import FormCard from '../components/FormCard';
+import FormActions from '../components/FormActions';
 import MerchantFormFields, { type MerchantFormData, createDefaultMerchantForm } from '../components/forms/MerchantFormFields';
 import MerchantImageField from '../components/merchants/MerchantImageField';
 import { merchantFields, merchantPaths } from '../components/merchants/merchantFields';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { errorMessage } from '../utils/errors';
 
-/** A new merchant: its details, auto-tag and image (uploaded once the merchant is saved). */
+/** A new merchant: its logo (uploaded once the merchant is saved), details, auto-tag and instructions. */
 const AddMerchantPage: React.FC = () => {
   const navigate = useNavigate();
   const [autoTag, setAutoTag] = useState<Tag | null>(null);
@@ -48,35 +49,25 @@ const AddMerchantPage: React.FC = () => {
 
   return (
     <PageContainer width="form">
-      <SettingsPageHeader
-        title="Add Merchant"
-        subtitle="Create a new merchant profile"
-        icon={<Store size={20} className="text-[var(--accent-11)]" />}
-        iconBackground="bg-[var(--accent-3)]"
-        backPath={merchantPaths.list}
-        primaryAction={{
-          label: 'Create Merchant',
-          onClick: (e) => {
-            e?.preventDefault();
-            void handleSubmit(onSubmit)();
-          },
-          icon: <Save size={16} />,
-          disabled: saving,
-          loading: saving,
-        }}
-      />
+      <SettingsPageHeader eyebrow="Settings · Merchants" title="Add merchant" backPath={merchantPaths.list} />
 
-      <Card>
-        <form onSubmit={handleSubmit(onSubmit)}>
-          <MerchantFormFields
-            form={form}
-            tags={tags}
-            autoTag={autoTag}
-            onAutoTagChange={setAutoTag}
-            imageSlot={<MerchantImageField upload={image} />}
-          />
-        </form>
-      </Card>
+      <FormCard onSubmit={handleSubmit(onSubmit)}>
+        <MerchantFormFields
+          form={form}
+          tags={tags}
+          autoTag={autoTag}
+          onAutoTagChange={setAutoTag}
+          imageSlot={<MerchantImageField upload={image} />}
+        />
+        <FormActions>
+          <Button size="3" type="button" variant="soft" color="gray" onClick={() => navigate(merchantPaths.list)}>
+            Cancel
+          </Button>
+          <Button size="3" type="submit" disabled={saving} loading={saving}>
+            Add merchant
+          </Button>
+        </FormActions>
+      </FormCard>
     </PageContainer>
   );
 };

@@ -71,6 +71,22 @@ export interface BreakdownSlice {
   count: number;
 }
 
+/**
+ * A tag's summary as get_tag_transaction_summary answers it: the count and the pre-signed
+ * totals of the transactions carrying the tag or a tag below it, each once (NUMERIC and
+ * bigint as text).
+ */
+export interface TagSummaryRow {
+  tag_id: number;
+  tag_name: string;
+  tag_uuid: string;
+  hierarchy_path: string | null;
+  transaction_count: string;
+  total_amount: string;
+  income_amount: string;
+  expense_amount: string;
+}
+
 /** The slice a tag belongs to: the direct sub-tag whose branch it is in, or the viewed tag. */
 export type Branch = number | 'parent';
 
@@ -220,20 +236,28 @@ export class TagReportService {
     // The function raises for a tag that doesn't exist.
     if ((await tagIdOf(uuid)) === null) throw tagSummaryNotFound();
 
-    const result = await sql<{
-      tag_id: number;
-      tag_name: string;
-      tag_uuid: string;
-      hierarchy_path: string | null;
-      transaction_count: string;
-      total_amount: string;
-      income_amount: string;
-      expense_amount: string;
-    }>`
+    const result = await sql<TagSummaryRow>`
       SELECT * FROM get_tag_transaction_summary(${uuid}, ${range.start ?? null}::date, ${range.end ?? null}::date)
     `.execute(getDb());
     if (result.rows.length === 0) throw tagNotFound();
     return result.rows[0];
+  }
+
+  /**
+   * Every tag's summary in the range, by level, then order, then name: what
+   * {@link summary} answers for one tag (the same get_tag_transaction_summary, so the tag
+   * list's figures and a tag's own page can't disagree), in one query. A tag nothing in
+   * the range carries answers zeros.
+   */
+  async summaries(range: DateRange): Promise<TagSummaryRow[]> {
+    const result = await sql<TagSummaryRow>`
+      SELECT s.tag_id, s.tag_name, s.tag_uuid, s.hierarchy_path,
+             s.transaction_count, s.total_amount, s.income_amount, s.expense_amount
+        FROM tags t
+       CROSS JOIN LATERAL get_tag_transaction_summary(t.uuid, ${range.start ?? null}::date, ${range.end ?? null}::date) s
+       ORDER BY t.level, t.sort_order, t.name, t.id
+    `.execute(getDb());
+    return result.rows;
   }
 
   /**

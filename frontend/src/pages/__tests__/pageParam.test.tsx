@@ -17,8 +17,9 @@ const empty = vi.hoisted(() => [] as never[]);
 
 vi.mock('../../hooks/queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/queries')>()),
-  usePaginatedTransactionsQuery: (page: number, _limit: number, params: unknown) => {
-    paged(page, params);
+  usePaginatedTransactionsQuery: (page: number, limit: number, params: unknown) => {
+    // The list's own request; Tasks also counts the open tasks with a one-row page.
+    if (limit > 1) paged(page, params);
     // Ten pages, so the page asked for is in range (usePageInRange brings one past the end back).
     return { data: { transactions: empty, pagination: { total: 300, totalPages: 10 } }, isLoading: false };
   },
@@ -46,17 +47,17 @@ describe('?page= on the transaction lists', () => {
     sessionStorage.clear();
   });
 
-  it('Tasks opens on the URL page, and goes back to page 1 when a switch changes', async () => {
+  it('Tasks opens on the URL page, and goes back to page 1 when the view changes', async () => {
     at('/tasks?page=3', <TasksPage />);
     expect(lastPage()).toBe(3);
-    await userEvent.click(screen.getByRole('switch', { name: /Include Unassigned/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Everyone' }));
     await waitFor(() => expect(lastPage()).toBe(1));
   });
 
   it('Transactions opens on the URL page, and goes back to page 1 when the filters change', async () => {
     at('/transactions?page=4', <TransactionsPage />);
     expect(lastPage()).toBe(4);
-    await userEvent.type(screen.getByPlaceholderText('Search transactions...'), 'rent');
+    await userEvent.type(screen.getByPlaceholderText('Search payee, account, item'), 'rent');
     await waitFor(() => expect(lastPage()).toBe(1));
   });
 });

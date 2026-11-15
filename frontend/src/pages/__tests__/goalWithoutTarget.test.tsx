@@ -47,10 +47,12 @@ describe('a goal with no target or date', () => {
     const api = mockApi({ 'GET /goals': { goals: [listed] } });
     renderWithProviders(<Theme><GoalsPage /></Theme>);
     expect(await screen.findByText('Made as an item')).toBeInTheDocument();
-    expect(screen.getByText('No target')).toBeInTheDocument();
-    expect(screen.getAllByText('None')).toHaveLength(2); // the target, and the target date
-    expect(screen.queryByText('Days Left')).toBeNull();
+    expect(screen.getByText('No target')).toBeInTheDocument(); // in place of a percentage
+    expect(screen.getByText('None')).toBeInTheDocument(); // the target
+    expect(screen.getByText('No target date')).toBeInTheDocument();
+    expect(screen.queryByText(/days? left/)).toBeNull();
     expect(screen.queryByText('Overdue')).toBeNull();
+    expect(screen.queryByText(/per month/)).toBeNull();
     expect(document.body.textContent).not.toMatch(/NaN|Infinity/);
     expect(api.unhandled).toEqual([]);
   });

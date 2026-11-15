@@ -1,0 +1,403 @@
+import React, { useId, useMemo, useState } from 'react';
+import { Box, Button, DropdownMenu, Flex, IconButton, Select, Table, Text } from '@radix-ui/themes';
+import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { toast } from 'react-hot-toast';
+import { budgetItemStatus } from '@nuggets/shared';
+import type { BudgetItem, BudgetItemMatchingRule, MerchantLite } from '../../services/api';
+import { useDeleteBudgetItemMatchingRuleMutation } from '../../hooks/queries';
+import { useConfirmation } from '../../hooks/useConfirmation';
+import { errorMessage } from '../../utils/errors';
+import ConfirmationDialog from '../ConfirmationDialog';
+import DetailLayout from '../DetailLayout';
+import EmptyState from '../EmptyState';
+import FilterBar, { FilterField, FilterSearch } from '../FilterBar';
+import { ledgerMoney } from '../LedgerMoneyFormat';
+import Notice from '../Notice';
+import SharedPagination from '../SharedPagination';
+import TableCard, { ActionsCell, ActionsHeaderCell, MoneyHeaderCell, RowLink, TableRow } from '../TableCard';
+import { SMALL_TEXT, cx } from '../templateStyles';
+import BudgetRuleDialog, { type RuleEditorMode } from './BudgetRuleDialog';
+import BudgetRuleTestPanel from './BudgetRuleTestPanel';
+import { MatchingRuleStatusBadge, useToggleMatchingRuleActive } from './matchingRuleStatus';
+import { RULE_METHOD_LABELS } from './matchingRuleTest';
+
+/** How many rules a page of the table shows. */
+const PAGE_SIZE = 25;
+
+/** The status filter: whether a rule is switched on (`is_active`). A rule has no status list of its own. */
+const STATUS_FILTERS = [
+  { value: 'all', label: 'All' },
+  { value: 'on', label: 'Active' },
+  { value: 'off', label: 'Paused' },
+] as const;
+type StatusFilter = (typeof STATUS_FILTERS)[number]['value'];
+
+const ALL_ITEMS = 'all';
+
+/**
+ * The table follows its card's width, not the window's (beside the settings menu and the test
+ * panel the card is narrow on a wide screen): from 672px it has the Text and Merchant columns;
+ * under that they fold into the Matches cell, so the status and the actions stay in view.
+ */
+const WIDE_ONLY = '@max-2xl:hidden';
+const NARROW_ONLY = '@2xl:hidden';
+/** On a phone the Priority and Budget item columns fold in too. */
+const NOT_PHONE = '@max-md:hidden';
+const PHONE_ONLY = '@md:hidden';
+
+/** A rule's amount bounds in words ("$20.00 to $80.00", "$20.00 or more"), or null without any. */
+function amountRange(rule: BudgetItemMatchingRule): string | null {
+  const min = rule.amount_min == null ? null : ledgerMoney(rule.amount_min);
+  const max = rule.amount_max == null ? null : ledgerMoney(rule.amount_max);
+  if (min && max) return `${min} to ${max}`;
+  if (min) return `${min} or more`;
+  if (max) return `Up to ${max}`;
+  return null;
+}
+
+const includesText = (value: string | null | undefined, needle: string): boolean => !!value && value.toLowerCase().includes(needle);
+
+interface BudgetRulesManagerProps {
+  /** Every matching rule of the ledger (the test panel needs them all; the table shows the scope's). */
+  rules: readonly BudgetItemMatchingRule[];
+  budgetItems: BudgetItem[];
+  merchants: MerchantLite[];
+  /** A budget item's own page: only its rules are listed, and the Budget item column is left out. */
+  scopeItem?: BudgetItem | undefined;
+  /** The rule being added or edited, in the dialog; null when it is closed. */
+  editor: RuleEditorMode | null;
+  onAdd: () => void;
+  onEdit: (rule: BudgetItemMatchingRule) => void;
+  onCloseEditor: () => void;
+}
+
+/**
+ * The budget matching rules, managed: the rules in a table (search, status and, across the
+ * ledger, budget item filters), each rule's edit, pause and delete, the add and edit dialog,
+ * and beside the table a panel that tries a sample transaction against the rules. A budget
+ * item's Rules page and Settings > Budget matching both draw it, over the same rules.
+ */
+const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetItems, merchants, scopeItem, editor, onAdd, onEdit, onCloseEditor }) => {
+  const filterId = useId();
+  const [searchTerm, setSearchTerm] = useState('');
+  const [status, setStatus] = useState<StatusFilter>('all');
+  const [itemFilter, setItemFilter] = useState(ALL_ITEMS);
+  const [page, setPage] = useState(1);
+  const deleteRuleMutation = useDeleteBudgetItemMatchingRuleMutation();
+  const toggleActive = useToggleMatchingRuleActive();
+  const { confirmAsync, dialogProps } = useConfirmation();
+
+  const scoped = useMemo(() => (scopeItem ? rules.filter((rule) => rule.budget_item_id === scopeItem.id) : rules), [rules, scopeItem]);
+
+  // The budget items that have rules, for the filter (a rule's item may be archived or gone from the list).
+  const itemChoices = useMemo(() => {
+    const byUuid = new Map<string, string>();
+    for (const rule of scoped) {
+      if (rule.budget_item_uuid) byUuid.set(rule.budget_item_uuid, rule.budget_item_name ?? 'Unknown');
+    }
+    return [...byUuid].map(([uuid, name]) => ({ uuid, name })).sort((a, b) => a.name.localeCompare(b.name));
+  }, [scoped]);
+
+  const needle = searchTerm.trim().toLowerCase();
+  const filteredRules = scoped.filter((rule) => {
+    if (status === 'on' && !rule.is_active) return false;
+    if (status === 'off' && rule.is_active) return false;
+    if (itemFilter !== ALL_ITEMS && rule.budget_item_uuid !== itemFilter) return false;
+    if (!needle) return true;
+    return (
+      includesText(rule.budget_item_name, needle) ||
+      includesText(rule.merchant_name, needle) ||
+      includesText(rule.matching_text, needle) ||
+      includesText(rule.method, needle) ||
+      includesText(RULE_METHOD_LABELS[rule.method], needle) ||
+      includesText(rule.notes, needle)
+    );
+  });
+  const filtering = needle !== '' || status !== 'all' || itemFilter !== ALL_ITEMS;
+
+  const totalPages = Math.max(1, Math.ceil(filteredRules.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const shownRules = filteredRules.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const activeCount = filteredRules.filter((rule) => rule.is_active).length;
+
+  const archivedItemIds = useMemo(() => new Set(budgetItems.filter((item) => item.status === budgetItemStatus.enum.archived).map((item) => item.id)), [budgetItems]);
+
+  const handleDeleteRule = async (rule: BudgetItemMatchingRule) => {
+    const confirmed = await confirmAsync({
+      title: 'Delete matching rule',
+      message: `Are you sure you want to delete this budget matching rule?\n\nRule: ${rule.method} "${rule.matching_text || 'N/A'}"\nBudget item: ${rule.budget_item_name}`,
+      variant: 'danger',
+      confirmText: 'Delete rule',
+      cancelText: 'Keep rule',
+      icon: <Trash2 size={24} />,
+      details: [
+        'This will stop automatic assignment for matching transactions',
+        'Existing transaction assignments will not be affected',
+        'This action cannot be undone. To stop a rule for a while, pause it instead',
+      ],
+    });
+    if (!confirmed) return;
+
+    try {
+      await deleteRuleMutation.mutateAsync(rule.uuid);
+      toast.success('Budget matching rule deleted successfully');
+    } catch (error) {
+      toast.error(errorMessage(error, 'Failed to delete rule'));
+    }
+  };
+
+  /** The budget item a rule files under: its colour and a link to its own rules. */
+  const budgetItemOf = (rule: BudgetItemMatchingRule) => (
+    <Flex align="center" gap="2">
+      <Box
+        width="10px"
+        height="10px"
+        flexShrink="0"
+        aria-hidden="true"
+        className="rounded-[2px]"
+        style={{ /* lint:guard colour: the budget item's own colour */ backgroundColor: rule.budget_item_color || 'var(--accent-9)' }}
+      />
+      {rule.budget_item_uuid ? (
+        <RowLink to={`/budget-items/${rule.budget_item_uuid}/rules`} title={`View rules for ${rule.budget_item_name}`}>
+          {rule.budget_item_name || 'Unknown'}
+        </RowLink>
+      ) : (
+        <Text>{rule.budget_item_name || 'Unknown'}</Text>
+      )}
+    </Flex>
+  );
+
+  const search = (
+    <FilterSearch
+      label="Search rules"
+      value={searchTerm}
+      onChange={(text) => {
+        setSearchTerm(text);
+        setPage(1);
+      }}
+    />
+  );
+  const statusField = (
+    <FilterField label="Status" htmlFor={`${filterId}-status`}>
+      <Select.Root
+        size="2"
+        value={status}
+        onValueChange={(value) => {
+          setStatus(value as StatusFilter);
+          setPage(1);
+        }}
+      >
+        <Select.Trigger id={`${filterId}-status`} />
+        <Select.Content>
+          {STATUS_FILTERS.map((option) => (
+            <Select.Item key={option.value} value={option.value}>
+              {option.label}
+            </Select.Item>
+          ))}
+        </Select.Content>
+      </Select.Root>
+    </FilterField>
+  );
+
+  const empty =
+    filteredRules.length > 0 ? undefined : filtering ? (
+      <EmptyState bare title="No rules match" description="Try other words, or clear the filters." />
+    ) : (
+      <EmptyState
+        bare
+        title="No matching rules yet"
+        description={
+          scopeItem
+            ? `Add a rule to file imported transactions under ${scopeItem.name} automatically.`
+            : 'Add a rule to file imported transactions under a budget item automatically.'
+        }
+        action={
+          <Button variant="soft" color="gray" onClick={onAdd}>
+            Add your first rule
+          </Button>
+        }
+      />
+    );
+
+  const footer =
+    filteredRules.length === 0 ? undefined : totalPages > 1 ? (
+      <SharedPagination
+        variant="footer"
+        currentPage={currentPage}
+        totalPages={totalPages}
+        totalItems={filteredRules.length}
+        itemsPerPage={PAGE_SIZE}
+        onPageChange={setPage}
+        itemLabel="rules"
+      />
+    ) : (
+      <Flex align="center" justify="between" gap="3" wrap="wrap">
+        <Text color="gray" className={SMALL_TEXT}>
+          {filtering ? `Showing ${filteredRules.length} of ${scoped.length} rules` : `${scoped.length} ${scoped.length === 1 ? 'rule' : 'rules'}`}
+        </Text>
+        <Text color="gray" className={SMALL_TEXT}>
+          {activeCount} active · {filteredRules.length - activeCount} paused
+        </Text>
+      </Flex>
+    );
+
+  return (
+    <>
+      <DetailLayout
+        side={
+          <BudgetRuleTestPanel
+            title={scopeItem ? 'Test these rules' : 'Test all rules'}
+            rules={rules}
+            archivedItemIds={archivedItemIds}
+            focusItem={scopeItem ? { id: scopeItem.id, name: scopeItem.name } : undefined}
+          />
+        }
+      >
+        {scopeItem?.status === budgetItemStatus.enum.archived && (
+          <Notice tone="warn" title="This budget item is archived">
+            Its rules are kept, but nothing new is filed under an archived item, so they don’t run.
+          </Notice>
+        )}
+        {!scopeItem && (
+          <FilterBar label="Filter rules">
+            {search}
+            <FilterField label="Budget item" htmlFor={`${filterId}-item`}>
+              <Select.Root
+                size="2"
+                value={itemFilter}
+                onValueChange={(value) => {
+                  setItemFilter(value);
+                  setPage(1);
+                }}
+              >
+                <Select.Trigger id={`${filterId}-item`} />
+                <Select.Content>
+                  <Select.Item value={ALL_ITEMS}>All</Select.Item>
+                  {itemChoices.map((item) => (
+                    <Select.Item key={item.uuid} value={item.uuid}>
+                      {item.name}
+                    </Select.Item>
+                  ))}
+                </Select.Content>
+              </Select.Root>
+            </FilterField>
+            {statusField}
+          </FilterBar>
+        )}
+        <Box className="@container">
+        <TableCard
+          label="Rules"
+          minWidth="300px"
+          {...(scopeItem && scoped.length > 0
+            ? {
+                toolbar: (
+                  <FilterBar variant="row" label="Filter rules">
+                    {search}
+                    {statusField}
+                  </FilterBar>
+                ),
+              }
+            : {})}
+          empty={empty}
+          footer={footer}
+        >
+          <Table.Header>
+            <Table.Row>
+              <MoneyHeaderCell width="1%" className={NOT_PHONE}>Priority</MoneyHeaderCell>
+              <Table.ColumnHeaderCell>Matches</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell className={WIDE_ONLY}>Text</Table.ColumnHeaderCell>
+              {!scopeItem && <Table.ColumnHeaderCell className={NOT_PHONE}>Budget item</Table.ColumnHeaderCell>}
+              <Table.ColumnHeaderCell className={WIDE_ONLY}>Merchant</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
+              <ActionsHeaderCell />
+            </Table.Row>
+          </Table.Header>
+          <Table.Body>
+            {shownRules.map((rule) => {
+              const range = amountRange(rule);
+              const name = rule.matching_text || rule.merchant_name || RULE_METHOD_LABELS[rule.method];
+              return (
+                <TableRow key={rule.id} align="center">
+                  <Table.Cell justify="end" className={NOT_PHONE}>{rule.priority ?? '—'}</Table.Cell>
+                  <Table.RowHeaderCell {...(rule.notes ? { title: rule.notes } : {})}>
+                    <Flex direction="column" minWidth="0">
+                      <Text>{RULE_METHOD_LABELS[rule.method]}</Text>
+                      {/* In a narrow card the Text and Merchant columns fold in here. */}
+                      {rule.matching_text && (
+                        <Text weight="medium" className={cx('break-words', NARROW_ONLY)}>
+                          {rule.matching_text}
+                        </Text>
+                      )}
+                      {rule.merchant_name && (
+                        <Text weight={rule.method === 'merchant_exact' ? 'medium' : 'regular'} className={NARROW_ONLY}>
+                          {rule.merchant_name}
+                        </Text>
+                      )}
+                      {range && (
+                        <Text color="gray" className={cx(SMALL_TEXT, NARROW_ONLY)}>
+                          {range}
+                        </Text>
+                      )}
+                      <Text color="gray" className={cx(SMALL_TEXT, PHONE_ONLY)}>
+                        Priority {rule.priority ?? '—'}
+                      </Text>
+                      {/* On a phone the Budget item column folds in too, so no cell wraps a word a line. */}
+                      {!scopeItem && <Box mt="1" className={PHONE_ONLY}>{budgetItemOf(rule)}</Box>}
+                    </Flex>
+                  </Table.RowHeaderCell>
+                  <Table.Cell className={WIDE_ONLY} {...(rule.notes ? { title: rule.notes } : {})}>
+                    <Flex direction="column" minWidth="0">
+                      {rule.matching_text ? (
+                        <Text weight="medium" className="break-words">
+                          {rule.matching_text}
+                        </Text>
+                      ) : (
+                        <Text color="gray">—</Text>
+                      )}
+                      {range && (
+                        <Text color="gray" className={SMALL_TEXT}>
+                          {range}
+                        </Text>
+                      )}
+                    </Flex>
+                  </Table.Cell>
+                  {!scopeItem && <Table.Cell className={NOT_PHONE}>{budgetItemOf(rule)}</Table.Cell>}
+                  <Table.Cell className={WIDE_ONLY}>{rule.merchant_name ? <Text>{rule.merchant_name}</Text> : <Text color="gray">—</Text>}</Table.Cell>
+                  <Table.Cell className="whitespace-nowrap">
+                    <MatchingRuleStatusBadge active={rule.is_active} />
+                  </Table.Cell>
+                  <ActionsCell>
+                    <IconButton variant="ghost" color="gray" aria-label="Edit rule" title={`Edit rule: ${name}`} onClick={() => onEdit(rule)}>
+                      <Pencil size={15} />
+                    </IconButton>
+                    <DropdownMenu.Root>
+                      <DropdownMenu.Trigger>
+                        <IconButton variant="ghost" color="gray" aria-label="More actions" title={`More for rule: ${name}`}>
+                          <MoreHorizontal size={16} />
+                        </IconButton>
+                      </DropdownMenu.Trigger>
+                      <DropdownMenu.Content align="end">
+                        <DropdownMenu.Item onSelect={() => onEdit(rule)}>Edit rule</DropdownMenu.Item>
+                        <DropdownMenu.Item onSelect={() => void toggleActive(rule)}>{rule.is_active ? 'Pause rule' : 'Resume rule'}</DropdownMenu.Item>
+                        <DropdownMenu.Separator />
+                        <DropdownMenu.Item color="red" onSelect={() => void handleDeleteRule(rule)}>
+                          Delete rule
+                        </DropdownMenu.Item>
+                      </DropdownMenu.Content>
+                    </DropdownMenu.Root>
+                  </ActionsCell>
+                </TableRow>
+              );
+            })}
+          </Table.Body>
+        </TableCard>
+        </Box>
+      </DetailLayout>
+
+      <BudgetRuleDialog mode={editor} budgetItems={budgetItems} merchants={merchants} onClose={onCloseEditor} />
+      <ConfirmationDialog {...dialogProps} />
+    </>
+  );
+};
+
+export default BudgetRulesManager;

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
+import { pickDate } from '../../test/datePicker';
 import { handleResponse } from '../../services/api/base';
 import DataDeletionSettingsPage from '../DataDeletionSettingsPage';
 import { accountKeys, transactionKeys } from '../../hooks/queries/keys';
@@ -25,25 +26,29 @@ const removed = { success: true, count: 2, affectedAccounts: 1, totalIncome: 0, 
 const answer = <T,>(status: number, body: unknown) =>
   handleResponse<T>(new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
 
-const dateInputs = () => {
-  const [from, to] = document.querySelectorAll<HTMLInputElement>('input[type="date"]');
-  return { from, to };
+/** The two date pickers' buttons: each is named by its label, then the date it shows. */
+const datePickers = () => ({
+  from: screen.getByRole('button', { name: /^Start date/ }),
+  to: screen.getByRole('button', { name: /^End date/ }),
+});
+const setRange = async (dateFrom: string, dateTo: string) => {
+  await pickDate(datePickers().from, dateFrom);
+  await pickDate(datePickers().to, dateTo);
 };
-const setRange = (dateFrom: string, dateTo: string) => {
-  const { from, to } = dateInputs();
-  fireEvent.change(from, { target: { value: dateFrom } });
-  fireEvent.change(to, { target: { value: dateTo } });
-};
-const deleteButton = () => screen.getByRole('button', { name: /Delete Transactions/ });
+// "Delete transactions" until a preview has counted them, then "Delete 2 transactions".
+const deleteButton = () => screen.getByRole('button', { name: /^Delete( [\d,]+)? transactions?$/ });
+/** The last step's field, there once a preview has found something: "Type DELETE 2 to confirm". */
+const confirmationField = () => screen.findByLabelText(/^Type DELETE [\d,]+ to confirm$/);
+const previewed = () => screen.queryByRole('region', { name: 'Preview' });
 const preview = async () => {
-  fireEvent.click(screen.getByRole('button', { name: 'Preview Deletion' }));
-  await waitFor(() => expect(deleteButton()).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+  await confirmationField();
 };
-const confirmDelete = async () => {
+/** Type what the last step asks for (the word and the preview's count), then delete. */
+const confirmDelete = async (count: number = found.count) => {
+  fireEvent.change(await confirmationField(), { target: { value: `DELETE ${count}` } });
+  expect(deleteButton()).toBeEnabled();
   fireEvent.click(deleteButton());
-  const dialog = await screen.findByRole('alertdialog');
-  fireEvent.click(within(dialog).getByRole('checkbox', { name: /I understand this action is permanent/ }));
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm Delete' }));
   await waitFor(() => expect(deleteTransactions).toHaveBeenCalled());
 };
 
@@ -57,12 +62,13 @@ describe('DataDeletionSettingsPage', () => {
   // preview was deleted without ever being previewed.
   it('takes the preview away when the range changes, so Delete waits for a new one', async () => {
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
-    setRange('2026-01-01', '2026-01-31');
+    await setRange('2026-01-01', '2026-01-31');
     await preview();
 
-    fireEvent.change(dateInputs().to, { target: { value: '2026-03-31' } });
+    await pickDate(datePickers().to, '2026-03-31');
     expect(deleteButton()).toBeDisabled();
-    expect(screen.queryByText('Preview Results')).not.toBeInTheDocument();
+    expect(previewed()).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Type DELETE/)).not.toBeInTheDocument();
 
     await preview();
     expect(previewDeleteTransactions).toHaveBeenLastCalledWith({ dateFrom: '2026-01-01', dateTo: '2026-03-31', excludeBudgetPeriod: true });
@@ -73,10 +79,10 @@ describe('DataDeletionSettingsPage', () => {
 
   it('takes the preview away when whether to keep budgeted transactions changes', async () => {
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
-    setRange('2026-01-01', '2026-01-31');
+    await setRange('2026-01-01', '2026-01-31');
     await preview();
 
-    fireEvent.click(screen.getByRole('checkbox', { name: /Exclude transactions assigned to budget periods/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Skip transactions in budget periods/ }));
     expect(deleteButton()).toBeDisabled();
     await preview();
     expect(previewDeleteTransactions).toHaveBeenLastCalledWith({ dateFrom: '2026-01-01', dateTo: '2026-01-31', excludeBudgetPeriod: false });
@@ -87,18 +93,24 @@ describe('DataDeletionSettingsPage', () => {
   it('confirms with the previewed counts and range, and deletes exactly what was previewed', async () => {
     vi.mocked(previewDeleteTransactions).mockResolvedValue({ ...found, count: 14, affectedAccounts: 3 });
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
-    setRange('2026-01-01', '2026-01-31');
+    await setRange('2026-01-01', '2026-01-31');
     await preview();
 
-    fireEvent.click(deleteButton());
-    const dialog = await screen.findByRole('alertdialog');
-    expect(dialog).toHaveTextContent('14 transactions');
-    expect(dialog).toHaveTextContent('Affecting 3 accounts');
-    expect(dialog).toHaveTextContent('Dated January 1, 2026 to January 31, 2026');
-    expect(dialog).toHaveTextContent('except those assigned to a budget period');
+    const step = screen.getByRole('region', { name: 'Delete' });
+    expect(step).toHaveTextContent('14 transactions');
+    expect(step).toHaveTextContent('in 3 accounts');
+    expect(step).toHaveTextContent('dated January 1, 2026 to January 31, 2026');
+    expect(step).toHaveTextContent('except those assigned to a budget period');
+    expect(within(step).getByRole('button', { name: 'Delete 14 transactions' })).toBeDisabled();
 
-    fireEvent.click(within(dialog).getByRole('checkbox', { name: /I understand this action is permanent/ }));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm Delete' }));
+    // Only the word with the previewed count confirms it.
+    const field = within(step).getByLabelText('Type DELETE 14 to confirm');
+    fireEvent.change(field, { target: { value: 'DELETE 41' } });
+    expect(deleteButton()).toBeDisabled();
+    fireEvent.change(field, { target: { value: 'DELETE' } });
+    expect(deleteButton()).toBeDisabled();
+    fireEvent.change(field, { target: { value: 'delete 14' } });
+    fireEvent.click(deleteButton());
     await waitFor(() =>
       expect(deleteTransactions).toHaveBeenCalledWith({ dateFrom: '2026-01-01', dateTo: '2026-01-31', excludeBudgetPeriod: true, createBackup: true, selectionKey: found.selectionKey }),
     );
@@ -111,29 +123,30 @@ describe('DataDeletionSettingsPage', () => {
     const reason = 'The transactions in this range have changed since the preview, so nothing was deleted. Preview again to see what would be deleted now.';
     vi.mocked(deleteTransactions).mockImplementationOnce(() => answer(409, { error: reason, code: 'PREVIEW_OUTDATED' }));
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
-    setRange('2026-01-01', '2026-01-31');
+    await setRange('2026-01-01', '2026-01-31');
     await preview();
     await confirmDelete();
     expect(deleteTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ selectionKey: found.selectionKey }));
 
-    // The dialog closes, the old counts go, and Delete waits for a new preview.
+    // The old counts and what was typed for them go, and Delete waits for a new preview.
     const notice = await screen.findByText(/changed since the preview, so nothing was deleted/);
     expect(notice.closest('.rt-CalloutRoot')).not.toBeNull();
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-    expect(screen.queryByText('Preview Results')).not.toBeInTheDocument();
+    expect(previewed()).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Type DELETE/)).not.toBeInTheDocument();
     expect(deleteButton()).toBeDisabled();
 
     // Previewing again counts the range as it is now, and Delete sends that preview's key.
     const now = { ...found, count: 3, selectionKey: 'n'.repeat(64) };
     vi.mocked(previewDeleteTransactions).mockResolvedValueOnce(now);
     fireEvent.click(screen.getByRole('button', { name: 'Preview again' }));
-    await waitFor(() => expect(deleteButton()).toBeEnabled());
+    // The new preview's count is the one to type; the refused one's text didn't carry over.
+    expect(await screen.findByLabelText('Type DELETE 3 to confirm')).toHaveValue('');
     expect(previewDeleteTransactions).toHaveBeenLastCalledWith({ dateFrom: '2026-01-01', dateTo: '2026-01-31', excludeBudgetPeriod: true });
     expect(screen.queryByText(/changed since the preview/)).not.toBeInTheDocument();
-    expect(screen.getByText('Preview Results')).toBeInTheDocument();
+    expect(previewed()).toBeInTheDocument();
 
     vi.mocked(deleteTransactions).mockClear();
-    await confirmDelete();
+    await confirmDelete(3);
     expect(deleteTransactions).toHaveBeenCalledWith({ dateFrom: '2026-01-01', dateTo: '2026-01-31', excludeBudgetPeriod: true, createBackup: true, selectionKey: now.selectionKey });
   });
 
@@ -143,17 +156,17 @@ describe('DataDeletionSettingsPage', () => {
     const reason = 'Another change to these transactions was being saved at the same time, so nothing was deleted. Try again.';
     vi.mocked(deleteTransactions).mockImplementationOnce(() => answer(409, { error: reason, code: 'DELETION_CONFLICT' }));
     renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
-    setRange('2026-01-01', '2026-01-31');
+    await setRange('2026-01-01', '2026-01-31');
     await preview();
     await confirmDelete();
 
     const { default: toast } = await import('react-hot-toast');
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(reason, { duration: 6000 }));
-    // The dialog and the preview stay: Confirm Delete sends the same preview again.
-    const dialog = screen.getByRole('alertdialog');
-    expect(screen.getByText('Preview Results')).toBeInTheDocument();
+    // The preview and what was typed stay: Delete sends the same preview again.
+    expect(previewed()).toBeInTheDocument();
+    await waitFor(() => expect(deleteButton()).toBeEnabled());
     vi.mocked(deleteTransactions).mockClear();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm Delete' }));
+    fireEvent.click(deleteButton());
     await waitFor(() =>
       expect(deleteTransactions).toHaveBeenCalledWith({ dateFrom: '2026-01-01', dateTo: '2026-01-31', excludeBudgetPeriod: true, createBackup: true, selectionKey: found.selectionKey }),
     );
@@ -163,21 +176,14 @@ describe('DataDeletionSettingsPage', () => {
   it('refreshes every transaction-derived screen after deleting', async () => {
     vi.mocked(previewDeleteTransactions).mockResolvedValue(found);
     vi.mocked(deleteTransactions).mockResolvedValue(removed);
-    const { client, container } = renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
+    const { client } = renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
     client.setQueryData(accountKeys.list(false), [{ uuid: 'a1' }]);
     client.setQueryData(transactionKeys.detail('t1'), { uuid: 't1' });
 
-    const [from, to] = container.querySelectorAll('input[type="date"]');
-    fireEvent.change(from, { target: { value: '2026-01-01' } });
-    fireEvent.change(to, { target: { value: '2026-01-31' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Preview Deletion' }));
-    const remove = screen.getByRole('button', { name: /Delete Transactions/ });
-    await waitFor(() => expect(remove).toBeEnabled());
-    fireEvent.click(remove);
-    fireEvent.click(await screen.findByRole('checkbox', { name: /I understand this action is permanent/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm Delete' }));
+    await setRange('2026-01-01', '2026-01-31');
+    await preview();
+    await confirmDelete();
 
-    await waitFor(() => expect(deleteTransactions).toHaveBeenCalled());
     await waitFor(() => expect(client.getQueryState(accountKeys.list(false))?.isInvalidated).toBe(true));
     expect(client.getQueryState(transactionKeys.detail('t1'))?.isInvalidated).toBe(true);
   });

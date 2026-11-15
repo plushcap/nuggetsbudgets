@@ -20,7 +20,7 @@ Object.assign(window.HTMLElement.prototype, {
   scrollIntoView: () => {},
 });
 
-// The desktop row and the mobile card both mount an editor that focuses itself; jsdom has
+// The wide list's row and the phone's both mount an editor that focuses itself; jsdom has
 // no CSS to hide one, so the second would take the focus and the first's blur would save.
 vi.mock('../../utils/focusOnMount', () => ({ focusOnMount: () => {} }));
 
@@ -69,6 +69,7 @@ const state = vi.hoisted(() => ({
   periods: [] as unknown[],
   periodsError: null as Error | null,
   items: [] as unknown[],
+  itemsLoading: false,
   refetchPeriods: vi.fn(),
   updateAmount: vi.fn(),
 }));
@@ -85,7 +86,10 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
       isFetching: false,
       refetch: state.refetchPeriods,
     }),
-    useBudgetPeriodItemsQuery: () => ({ data: { success: true, data: state.items }, isLoading: false, isError: false }),
+    useBudgetPeriodItemsQuery: () =>
+      state.itemsLoading
+        ? { data: undefined, isLoading: true, isError: false }
+        : { data: { success: true, data: state.items }, isLoading: false, isError: false },
     useAccountsQuery: () => ({ data: empty }),
     useBudgetItemsQuery: () => ({ data: empty }),
     useCreateBudgetPeriodMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -117,6 +121,7 @@ beforeEach(() => {
   state.periods = [period];
   state.periodsError = null;
   state.items = [item];
+  state.itemsLoading = false;
   state.refetchPeriods.mockReset();
   state.updateAmount.mockReset();
   toastError.mockReset();
@@ -129,7 +134,7 @@ describe('BudgetPage when things fail', () => {
     await typeBudget('450');
     await userEvent.keyboard('{Enter}');
     await waitFor(() => expect(toastError).toHaveBeenCalledWith('Budget period is closed'));
-    expect(screen.getByRole('heading', { name: 'Budget Plan' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Budget plan' })).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Edit budget for Groceries, $400.00' }).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: 'Edit budget for Groceries, $450.00' })).not.toBeInTheDocument();
   });
@@ -149,9 +154,35 @@ describe('BudgetPage when things fail', () => {
     state.periods = [];
     state.items = [];
     renderPage();
-    expect(screen.getByRole('heading', { name: 'Budget Plan', level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Budget plan', level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'No budget periods yet' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Create budget period' }));
-    expect(within(screen.getByRole('dialog')).getByRole('heading', { name: 'Create Budget Period' })).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog')).getByRole('heading', { name: 'Create budget period' })).toBeInTheDocument();
+  });
+
+  it('says a period has no items yet, with a way to add one back to this view, and no totals of nothing', () => {
+    state.items = [];
+    renderPage();
+    expect(screen.getByRole('heading', { name: 'Budget plan', level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'No budget items in this period' })).toBeInTheDocument();
+    for (const link of screen.getAllByRole('link', { name: 'Add budget item' })) {
+      expect(link).toHaveAttribute('href', `/budget-items/add?returnTo=${encodeURIComponent('/budgets?period=2026-02')}`);
+    }
+    // An empty period isn't $0.00 left: the side panel waits for items.
+    expect(screen.queryByRole('region', { name: 'Plan balance' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Actual remaining' })).not.toBeInTheDocument();
+  });
+
+  // The periods are here and this one's items aren't yet (the first load, or a step to another
+  // period in the header): the page said the period had no items until they arrived.
+  it("shows a loader while a period's items load, not that it has none", () => {
+    state.items = [];
+    state.itemsLoading = true;
+    renderPage();
+    expect(screen.getByRole('heading', { name: 'Budget plan', level: 1 })).toBeInTheDocument();
+    expect(screen.getByText('Loading budget…')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'No budget items in this period' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Plan balance' })).not.toBeInTheDocument();
   });
 
   it('a failed load of the periods is a retry, not "no periods"', async () => {

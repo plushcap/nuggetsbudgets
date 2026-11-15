@@ -205,6 +205,7 @@ const Combobox: React.FC<ComboboxProps> = ({
             minHeight="40px"
             width="100%"
             className={`
+              picker-field
               bg-[var(--color-surface)]
               border rounded-[var(--radius-3)]
               ${error ? 'border-[var(--red-8)]' : 'field-border border-[var(--gray-a7)] hover:border-[var(--gray-a8)]'}

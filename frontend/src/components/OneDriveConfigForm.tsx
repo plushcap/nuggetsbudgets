@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Flex, Text, Button, TextField, Callout } from '@radix-ui/themes';
-import { Settings } from 'lucide-react';
+import { Button, TextField } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
 import { getOneDriveConfig, saveOneDriveConfig } from '../services/api';
 import { logger } from '../utils/logger';
+import FormActions from './FormActions';
+import FormSection, { FormField } from './FormSection';
 
 interface OneDriveConfigFormProps {
   /** Called after a successful save so the parent can refresh OneDrive status. */
@@ -73,68 +74,53 @@ const OneDriveConfigForm: React.FC<OneDriveConfigFormProps> = ({ onSaved }) => {
   };
 
   return (
-    <Flex direction="column" gap="3">
-      <Flex align="center" gap="2">
-        <Settings size={16} className="text-[var(--gray-11)]" />
-        <Text size="3" weight="bold" color="gray" highContrast>
-          OneDrive app registration
-        </Text>
-      </Flex>
+    <>
+      <FormSection
+        title="OneDrive app registration"
+        description="Enter your Microsoft (Azure) app registration so this server can connect to OneDrive. The client ID and secret are stored encrypted; the secret is never shown again after saving."
+        columns={1}
+      >
+        <FormField label="Client ID" htmlFor="onedrive-client-id">
+          <TextField.Root
+            id="onedrive-client-id"
+            size="3"
+            value={clientId}
+            onChange={(e) => setClientId(e.target.value)}
+            placeholder="00000000-0000-0000-0000-000000000000"
+            disabled={loading || saving}
+          />
+        </FormField>
 
-      <Callout.Root color="gray">
-        <Callout.Text>
-          Enter your Microsoft (Azure) app registration so this server can connect to
-          OneDrive. The client ID and secret are stored encrypted; the secret is never
-          shown again after saving.
-        </Callout.Text>
-      </Callout.Root>
+        <FormField label="Client secret" htmlFor="onedrive-client-secret">
+          <TextField.Root
+            id="onedrive-client-secret"
+            size="3"
+            type="password"
+            value={clientSecret}
+            onChange={(e) => setClientSecret(e.target.value)}
+            placeholder={secretSet ? '•••••••• (configured — leave blank to keep)' : 'Client secret value'}
+            disabled={loading || saving}
+          />
+        </FormField>
 
-      <Flex direction="column" gap="1">
-        <Text as="label" htmlFor="onedrive-client-id" size="2" color="gray">
-          Client ID
-        </Text>
-        <TextField.Root
-          id="onedrive-client-id"
-          value={clientId}
-          onChange={(e) => setClientId(e.target.value)}
-          placeholder="00000000-0000-0000-0000-000000000000"
-          disabled={loading || saving}
-        />
-      </Flex>
+        <FormField label="Redirect URI" htmlFor="onedrive-redirect-uri">
+          <TextField.Root
+            id="onedrive-redirect-uri"
+            size="3"
+            value={redirectUri}
+            onChange={(e) => setRedirectUri(e.target.value)}
+            placeholder="https://app.example.com/api/onedrive/callback"
+            disabled={loading || saving}
+          />
+        </FormField>
+      </FormSection>
 
-      <Flex direction="column" gap="1">
-        <Text as="label" htmlFor="onedrive-client-secret" size="2" color="gray">
-          Client Secret
-        </Text>
-        <TextField.Root
-          id="onedrive-client-secret"
-          type="password"
-          value={clientSecret}
-          onChange={(e) => setClientSecret(e.target.value)}
-          placeholder={secretSet ? '•••••••• (configured — leave blank to keep)' : 'Client secret value'}
-          disabled={loading || saving}
-        />
-      </Flex>
-
-      <Flex direction="column" gap="1">
-        <Text as="label" htmlFor="onedrive-redirect-uri" size="2" color="gray">
-          Redirect URI
-        </Text>
-        <TextField.Root
-          id="onedrive-redirect-uri"
-          value={redirectUri}
-          onChange={(e) => setRedirectUri(e.target.value)}
-          placeholder="https://app.example.com/api/onedrive/callback"
-          disabled={loading || saving}
-        />
-      </Flex>
-
-      <Flex>
-        <Button onClick={handleSave} disabled={loading || saving}>
+      <FormActions>
+        <Button size="3" onClick={() => void handleSave()} disabled={loading || saving} loading={saving}>
           {saving ? 'Saving…' : 'Save OneDrive settings'}
         </Button>
-      </Flex>
-    </Flex>
+      </FormActions>
+    </>
   );
 };
 

@@ -346,6 +346,7 @@ member          GET    /api/tags/budget-items/:budgetItemUuid/tags
 member          POST   /api/tags/budget-items/:budgetItemUuid/tags
 member          DELETE /api/tags/budget-items/:budgetItemUuid/tags/:tagId
 member          GET    /api/tags/report-roots
+member          GET    /api/tags/summaries
 member          GET    /api/tags/transaction/:transactionUuid
 member          POST   /api/tags/transaction/:transactionUuid
 member          DELETE /api/tags/transaction/:transactionUuid/tag/:tagId

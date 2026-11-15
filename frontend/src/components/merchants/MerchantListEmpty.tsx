@@ -1,34 +1,33 @@
 import React from 'react';
-import { Button, Card, Flex, Text } from '@radix-ui/themes';
-import { Plus, Store } from 'lucide-react';
+import { Button } from '@radix-ui/themes';
+import EmptyState from '../EmptyState';
 
 interface MerchantListEmptyProps {
-  /** Whether a search found nothing (rather than the ledger having no merchants). */
-  searching: boolean;
+  /** Whether a search or a cleanup view found nothing (rather than the ledger having no merchants). */
+  filtered: boolean;
   onAdd: () => void;
+  /** Back to every merchant. */
+  onClear: () => void;
 }
 
-/** The merchant list with nothing in it: no merchants yet, or none the search finds. */
-const MerchantListEmpty: React.FC<MerchantListEmptyProps> = ({ searching, onAdd }) => (
-  <Card>
-    <Flex direction="column" align="center" gap="4" py="9">
-      <Store size={64} className="text-[var(--gray-6)]" />
-      <Flex direction="column" align="center" gap="2">
-        <Text size="5" weight="medium" color="gray" highContrast>
-          {searching ? 'No merchants found' : 'No merchants yet'}
-        </Text>
-        <Text size="2" color="gray">
-          {searching ? 'Try adjusting your search terms' : 'Add your first merchant to get started'}
-        </Text>
-      </Flex>
-      {!searching && (
-        <Button size="3" onClick={onAdd}>
-          <Plus size={20} />
-          Add Merchant
+/** The merchant list with nothing in it: no merchants yet, or none in this search or view. */
+const MerchantListEmpty: React.FC<MerchantListEmptyProps> = ({ filtered, onAdd, onClear }) =>
+  filtered ? (
+    <EmptyState
+      title="No merchants here"
+      description="Nothing matches this search and view."
+      action={
+        <Button variant="soft" color="gray" onClick={onClear}>
+          Show all merchants
         </Button>
-      )}
-    </Flex>
-  </Card>
-);
+      }
+    />
+  ) : (
+    <EmptyState
+      title="No merchants yet"
+      description="Merchants are added as transactions are imported. You can also add one yourself."
+      action={<Button onClick={onAdd}>Add merchant</Button>}
+    />
+  );
 
 export default MerchantListEmpty;

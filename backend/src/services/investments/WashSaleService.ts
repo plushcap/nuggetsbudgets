@@ -73,7 +73,7 @@ export const NO_WASH_SALE = (): WashSaleOutcome => ({ flagged: 0, disallowed: 0,
 const PREVIEW_LOT_ID = 0;
 
 /** The data qualities whose lots aren't analyzed as losses. */
-const UNANALYZED_QUALITIES = ['aggregate_only', 'unknown_provenance'];
+export const UNANALYZED_QUALITIES = ['aggregate_only', 'unknown_provenance'];
 
 /** A lot a sale consumes shares of, as a dry run of it works out (costBasis.ts planSell). */
 export interface PlannedConsumption {
@@ -273,6 +273,26 @@ export class WashSaleService {
     return unmatchedOnly ? losses.filter((l) => l.matchedMicro < l.sharesMicro) : losses;
   }
 
+  /**
+   * The lots that would replace shares sold at a loss on `saleDate`, by security: what a sale
+   * that day would be matched against (the window, the acquisitions, held and not yet matched),
+   * read without the lock, for an estimate. The lot sold from is among them: its other shares
+   * never replace its own (matchWashSales), so a caller asking about one lot leaves it out.
+   */
+  async replacementsForSaleOn(securityIds: number[], saleDate: string): Promise<Map<number, Array<{ lotId: number; acquisitionDate: string }>>> {
+    const bySecurity = new Map<number, Array<{ lotId: number; acquisitionDate: string }>>();
+    if (securityIds.length === 0) return bySecurity;
+    const candidates = await this.replacementCandidates(sql`
+      tl.security_id IN (${sql.join(securityIds)})
+      AND tl.acquisition_date BETWEEN ${addDays(saleDate, -WASH_SALE_WINDOW_DAYS)} AND ${addDays(saleDate, WASH_SALE_WINDOW_DAYS)}
+    `);
+    for (const candidate of candidates) {
+      if (replacementOf(candidate).availableMicro <= 0n) continue;
+      bySecurity.set(candidate.securityId, [...(bySecurity.get(candidate.securityId) ?? []), { lotId: candidate.lotId, acquisitionDate: candidate.acquisitionDate }]);
+    }
+    return bySecurity;
+  }
+
   /** Acquired lots with shares that can still replace sold ones: not yet matched, and still held. */
   private async replacementLots(where: RawBuilder<unknown>): Promise<ReplacementLot[]> {
     return (await this.replacementCandidates(where)).map(replacementOf).filter((r) => r.availableMicro > 0n);
@@ -280,8 +300,8 @@ export class WashSaleService {
 
   /** Acquired lots still held, with the shares they hold and the shares not yet matched to a loss. */
   private async replacementCandidates(where: RawBuilder<unknown>): Promise<ReplacementCandidate[]> {
-    const rows = await sql<{ id: number; acquisition_date: string; shares_original: string; shares_remaining: string; used: string }>`
-      SELECT tl.id, tl.acquisition_date, tl.shares_original, tl.shares_remaining,
+    const rows = await sql<{ id: number; security_id: number; acquisition_date: string; shares_original: string; shares_remaining: string; used: string }>`
+      SELECT tl.id, tl.security_id, tl.acquisition_date, tl.shares_original, tl.shares_remaining,
              COALESCE((SELECT SUM(w.replacement_shares) FROM wash_sale_records w WHERE w.replacement_lot_id = tl.id), 0) AS used
       FROM tax_lots tl
       JOIN holding_events he ON he.id = tl.created_by_event_id
@@ -291,6 +311,7 @@ export class WashSaleService {
     `.execute(getDb());
     return rows.rows.map((r) => ({
       lotId: r.id,
+      securityId: r.security_id,
       acquisitionDate: r.acquisition_date,
       heldMicro: numericUnits(r.shares_remaining, SHARES.scale),
       unmatchedMicro: numericUnits(r.shares_original, SHARES.scale) - numericUnits(r.used, SHARES.scale),
@@ -348,16 +369,22 @@ export class WashSaleService {
     return result;
   }
 
-  /** Wash sale report for a period (joined to securities for display). */
+  /**
+   * Wash sale report for a period (joined to securities for display). `replacement_date` is the
+   * day the replacement shares were acquired, before or after the sale; `detection_date` is only
+   * the day the match was recorded under (the sale's, or the new lot's), so it says nothing of when.
+   */
   async getReport(opts: { startDate?: string; endDate?: string } = {}) {
     const rows = await sql<{
-      ticker: string; detection_date: string; disallowed_loss: string; sell_date: string;
+      ticker: string; detection_date: string; disallowed_loss: string; sell_date: string; replacement_date: string | null;
     }>`
-      SELECT s.ticker, wsr.detection_date, wsr.disallowed_loss, he.event_date AS sell_date
+      SELECT s.ticker, wsr.detection_date, wsr.disallowed_loss, he.event_date AS sell_date,
+             tl.acquisition_date AS replacement_date
       FROM wash_sale_records wsr
       JOIN lot_consumptions lc ON lc.id = wsr.loss_lot_consumption_id
       JOIN holding_events he ON he.id = lc.sell_event_id
       JOIN securities s ON s.id = he.security_id
+      LEFT JOIN tax_lots tl ON tl.id = wsr.replacement_lot_id
       WHERE 1=1
         ${opts.startDate ? sql`AND he.event_date >= ${opts.startDate}` : sql``}
         ${opts.endDate ? sql`AND he.event_date <= ${opts.endDate}` : sql``}
@@ -370,6 +397,7 @@ export class WashSaleService {
 /** A lot that can replace sold shares, before its held and unmatched shares are compared. */
 interface ReplacementCandidate {
   lotId: number;
+  securityId: number;
   acquisitionDate: string;
   /** Millionths of a share it holds. */
   heldMicro: bigint;

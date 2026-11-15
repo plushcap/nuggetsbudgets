@@ -2,11 +2,10 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { withUnreadableAmounts } from '../components/forms/optionalAmount';
-import { budgetItemCreateSchema, formatMoney, budgetEventTransactionType } from '@nuggets/shared';
+import { budgetItemCreateSchema, billStatuses } from '@nuggets/shared';
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
-import { Receipt, Save, Archive, ArrowLeftRight } from 'lucide-react';
 import { toast } from 'react-hot-toast';
-import { currentPeriodFigures, type BudgetEventHistory, type BudgetItem } from '../services/api';
+import { currentPeriodFigures, type BudgetItem } from '../services/api';
 import {
   useBudgetItemsQuery,
   useBudgetItemHistoryQuery,
@@ -14,17 +13,31 @@ import {
   useBudgetItemTransactionsPage,
   useBudgetEventHistoryQuery,
   useUpdateBudgetItemMutation,
+  useBillMonthQuery,
+  useBillDueDatesQuery,
 } from '../hooks/queries';
 import { logger } from '../utils/logger';
 import RetireBudgetItemDialog from '../components/budget/RetireBudgetItemDialog';
 import ConvertToExpenseDialog from '../components/bills/ConvertToExpenseDialog';
+import { BillStatusDot } from '../components/bills/BillDialogs';
 import { RolloverLockedNote, rolloverLockedText, useRolloverLocked } from '../components/budget/RolloverLockedNote';
-import { DateUtils, formatInstantDate, toCalendarDateString } from '../utils/dateUtils';
-import { Callout, Card, Flex, Box, Text, Button, ScrollArea } from '@radix-ui/themes';
-import { textColorProps } from '../utils/textColor';
-import SettingsPageHeader from '../components/SettingsPageHeader';
+import { DateUtils, formatCalendarDate, toCalendarDateString, todayLocal } from '../utils/dateUtils';
+import { Button } from '@radix-ui/themes';
+import PageHeader from '../components/PageHeader';
+import PageLoader from '../components/PageLoader';
+import EmptyState from '../components/EmptyState';
+import DetailLayout from '../components/DetailLayout';
+import FormCard from '../components/FormCard';
+import FormActions from '../components/FormActions';
+import KeyValueList, { KeyValueRow } from '../components/KeyValueList';
+import LinkCard from '../components/LinkCard';
+import Notice from '../components/Notice';
+import SectionCard from '../components/SectionCard';
+import { Money } from '../components/LedgerMoneyFormat';
+import { useBreadcrumb } from '../components/shell/pageChrome';
 import ProgressTowardGoalCard from '../components/ProgressTowardGoalCard';
 import BudgetItemTransactionHistory from '../components/budget/BudgetItemTransactionHistory';
+import BudgetChangeHistory from '../components/budget/BudgetChangeHistory';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { apiErrorMessage } from '../utils/errors';
 import { sameOriginPath } from '../utils/safeUrls';
@@ -33,7 +46,7 @@ import BillFormFields, {
   type BillFormData,
   createDefaultBillForm,
 } from '../components/forms/BillFormFields';
-import { calculateNextPaymentDate } from '../utils/billSchedule';
+import { calculateNextPaymentDate, nextDueDate } from '../utils/billSchedule';
 import { amountSpent } from '../utils/budgetRemaining';
 import { centsToAmount, perMonthRoundedUp, toCents } from '../utils/currency';
 import PageContainer from '../components/PageContainer';
@@ -66,6 +79,30 @@ export function billKindAfterSave(
   if ((frequency > 1) !== (saved > 1)) return { type: frequency > 1 ? 'Envelope' : 'Monthly', rollover: frequency > 1 };
   return { type: bill.type, rollover: bill.rollover === true };
 }
+
+/** How often a bill is due, as the header's line says it. */
+const FREQUENCY_WORDS: Record<number, string> = {
+  1: 'monthly',
+  2: 'every 2 months',
+  3: 'quarterly',
+  6: 'every 6 months',
+  12: 'yearly',
+  24: 'every 2 years',
+};
+
+/** A bill's schedule in a few words: "due monthly, next Dec 13, 2026". Nothing without a first due date. */
+export function billScheduleWords(bill: Pick<BudgetItem, 'recurring_payment_frequency' | 'recurring_next_payment_date'>): string | null {
+  const months = formFrequency(bill.recurring_payment_frequency);
+  const next = nextDueDate(bill.recurring_next_payment_date, months);
+  if (!next) return null;
+  return `due ${FREQUENCY_WORDS[months] ?? `every ${months} months`}, next ${DateUtils.formatForDisplay(next)}`;
+}
+
+/** A due date as a side card shows it: "Nov 13". */
+const shortDay = (day: string): string => formatCalendarDate(day, 'en-US', { month: 'short', day: 'numeric' });
+
+/** The statuses of a due date nothing is owed on any more. */
+const SETTLED: readonly (typeof billStatuses)[number][] = ['paid', 'skipped'];
 
 const EditBillsPage: React.FC = () => {
   const navigate = useNavigate();
@@ -111,8 +148,15 @@ const EditBillsPage: React.FC = () => {
   const [retiring, setRetiring] = useState(false);
   const [converting, setConverting] = useState(false);
 
-  // The item's budget event history (budget set, moved, rolled over).
-  const budgetTransactions: BudgetEventHistory[] = eventHistory?.data || [];
+  // This month's due date of the bill, with its status and what is paid (the Bills page's own
+  // figures); a bill not due this month shows its next open due date instead.
+  const billMonth = useBillMonthQuery(todayLocal().slice(0, 7));
+  const dueDates = useBillDueDatesQuery(billItem?.uuid ?? null);
+  const dueThisMonth = billMonth.data?.occurrences.find((occurrence) => occurrence.bill.uuid === billItem?.uuid) ?? null;
+  const nextOpenDue = dueDates.data?.find((due) => !SETTLED.includes(due.status)) ?? null;
+
+  // The header's breadcrumb: Budgets / the bill / Edit.
+  useBreadcrumb(billItem ? [{ label: billItem.name, to: `/budget-items/${billItem.uuid}/view` }] : [], 'Edit');
 
   // Where Back, Cancel and leaving go: the returnTo parameter if it is a path on this app, else the list.
   const returnUrl = sameOriginPath(searchParams.get('returnTo')) ?? '/settings/bills';
@@ -141,7 +185,9 @@ const EditBillsPage: React.FC = () => {
       notes: billItem.notes,
       ...(billItem.instructions != null ? { instructions: billItem.instructions } : {}),
     });
-  }, [billItem, tags, reset]);
+    // The item alone: the tag list reloads after each tag saved from this page, and resetting on
+    // it threw away what was typed but not yet saved.
+  }, [billItem, reset]);
 
   // Redirect when the bill can't be found after data has loaded.
   useEffect(() => {
@@ -159,9 +205,6 @@ const EditBillsPage: React.FC = () => {
 
 
 
-
-  // Use common date formatting utility
-  const formatDate = (dateString: string) => DateUtils.formatDateUS(dateString);
 
   // Calculate expected total by next payment date
   const calculateExpectedTotal = (): { amount: number; status: 'success' | 'warning' | 'danger' } | null => {
@@ -254,9 +297,7 @@ const EditBillsPage: React.FC = () => {
   if (loading) {
     return (
       <PageContainer width="editor">
-        <Flex align="center" justify="center" py="9">
-          <Text color="gray">Loading bill...</Text>
-        </Flex>
+        <PageLoader label="Loading bill…" />
       </PageContainer>
     );
   }
@@ -264,97 +305,61 @@ const EditBillsPage: React.FC = () => {
   if (!billItem) {
     return (
       <PageContainer width="editor">
-        <Flex align="center" justify="center" py="9">
-          <Text color="red">Bill not found</Text>
-        </Flex>
+        <EmptyState title="Bill not found" description="It may have been deleted, or it is no longer a bill." />
       </PageContainer>
     );
   }
 
+  const hasTarget = !!watchedTarget && watchedTarget > 0;
+  const schedule = billScheduleWords(billItem);
+  // What the envelope should hold by its next payment at this month's pace.
+  const pace = hasTarget ? calculateExpectedTotal() : null;
+  const paceDay = pace ? calculateNextPaymentDate(watchedNextDate, watchedFrequency) : null;
+
   return (
     <PageContainer width="editor">
-      {/* Header */}
-      <SettingsPageHeader
-        title="Edit Bill"
-        subtitle="Update bill information and settings"
-        icon={<Receipt size={20} className="text-[var(--orange-12)]" />}
-        iconBackground="bg-[var(--orange-3)]"
+      <PageHeader
+        eyebrow="Planning · Budget item"
+        title={`Edit ${billItem.name}`}
+        subtitle={schedule ? `Bill · ${schedule}` : 'Bill'}
         backPath={returnUrl}
+        actions={
+          <Button size="3" type="button" variant="soft" color="gray" onClick={openRetire}>
+            Archive or delete…
+          </Button>
+        }
       />
 
-      <Flex direction={{ initial: 'column', lg: 'row' }} gap="6">
-
-        {/* Main Form Content */}
-        <Box flexGrow="1" minWidth="0">
-          {/* Form */}
-          <Card>
-              <form onSubmit={handleSubmit(onSubmit)}>
-                <Flex direction="column" gap="6">
-                  <BillFormFields
-                    form={form}
-                    loading={saving}
-                    tags={tags}
-                    selectedTags={selectedTags}
-                    onTagsChange={changeTags}
-                    autoTag={autoTag}
-                    onAutoTagChange={setAutoTag}
-                    budgetItemUuid={uuid}
-                    currentBudgetData={currentBudgetData}
+      <DetailLayout
+        side={
+          <>
+            {dueThisMonth ? (
+              <SectionCard label="This month" viewTo="/bills" viewLabel="All bills" padded>
+                <KeyValueList>
+                  <KeyValueRow label="Due" value={shortDay(dueThisMonth.due_date)} />
+                  <KeyValueRow label="Status" value={<BillStatusDot status={dueThisMonth.status} />} />
+                  <KeyValueRow label="Expected" value={<Money amount={dueThisMonth.expected} />} />
+                  <KeyValueRow
+                    label="Paid"
+                    value={Number(dueThisMonth.paid) > 0 ? <Money amount={dueThisMonth.paid} /> : '—'}
+                    {...(dueThisMonth.paid_date ? { note: `On ${shortDay(dueThisMonth.paid_date)}` } : {})}
                   />
-                  {changesLockedRollover && billItem && <RolloverLockedNote name={billItem.name} />}
+                </KeyValueList>
+              </SectionCard>
+            ) : nextOpenDue ? (
+              <SectionCard label="Next due" viewTo="/bills" viewLabel="All bills" padded>
+                <KeyValueList>
+                  <KeyValueRow label="Due" value={DateUtils.formatForDisplay(nextOpenDue.due_date)} />
+                  <KeyValueRow label="Status" value={<BillStatusDot status={nextOpenDue.status} />} />
+                  <KeyValueRow label="Expected" value={<Money amount={nextOpenDue.expected} />} />
+                </KeyValueList>
+              </SectionCard>
+            ) : null}
 
-
-                {/* Form Actions */}
-                <Flex direction={{ initial: 'column', md: 'row' }} justify="between" gap="3" pt="6" className="border-t border-[var(--gray-6)]">
-                  <Flex direction={{ initial: 'column', md: 'row' }} gap="3">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      color="gray"
-                      onClick={openRetire}
-                    >
-                      <Archive size={16} />
-                      Archive or delete…
-                    </Button>
-                    <Button type="button" variant="soft" onClick={() => setConverting(true)}>
-                      <ArrowLeftRight size={16} />
-                      Convert to expense
-                    </Button>
-                  </Flex>
-
-                  <Flex gap="3" direction={{ initial: 'column-reverse', md: 'row' }}>
-                    <Button asChild variant="soft" color="gray" size="3">
-                      <Link to={returnUrl}>
-                        Cancel
-                      </Link>
-                    </Button>
-                    <Button
-                      type="submit"
-                      disabled={saving}
-                      loading={saving}
-                      size="3"
-                    >
-                      <Save size={16} />
-                      Save Changes
-                    </Button>
-                  </Flex>
-                </Flex>
-              </Flex>
-            </form>
-          </Card>
-        </Box>
-
-        {/* Right Sidebar - Desktop only */}
-        <Box display={{ initial: 'none', md: 'block' }} width="320px">
-          <Flex direction="column" gap="6">
-            
-            {/* Progress Toward Goal Box */}
-            {watchedTarget && watchedTarget > 0 && currentHistory.isError && (
-              <Callout.Root color="red" role="alert">
-                <Callout.Text>{apiErrorMessage(currentHistory.error, "Could not load this period's budget figures")}</Callout.Text>
-              </Callout.Root>
+            {hasTarget && currentHistory.isError && (
+              <Notice tone="danger">{apiErrorMessage(currentHistory.error, "Could not load this period's budget figures")}</Notice>
             )}
-            {watchedTarget && watchedTarget > 0 && currentBudgetData && (
+            {hasTarget && currentBudgetData && (
               <ProgressTowardGoalCard
                 targetAmount={watchedTarget}
                 currentSavings={Math.max(0, currentBudgetData.calculated_remaining)}
@@ -362,21 +367,12 @@ const EditBillsPage: React.FC = () => {
                 monthlySpent={currentBudgetData.calculated_actual}
                 previouslySpent={amountSpent(currentBudgetData.calculated_actual)}
                 transfers={currentBudgetData.calculated_transfers !== 0 ? currentBudgetData.calculated_transfers : undefined}
-                expectedTotal={(() => {
-                  const expectedTotal = calculateExpectedTotal();
-                  const nextPaymentDate = calculateNextPaymentDate(watchedNextDate, watchedFrequency);
-                  if (expectedTotal && nextPaymentDate) {
-                    return {
-                      amount: expectedTotal.amount,
-                      date: formatDate(toCalendarDateString(nextPaymentDate)),
-                      status: expectedTotal.status
-                    };
-                  }
-                  return null;
-                })()}
+                expectedTotal={pace && paceDay
+                  ? { amount: pace.amount, date: DateUtils.formatForDisplay(toCalendarDateString(paceDay)), status: pace.status }
+                  : null}
               />
             )}
-            
+
             {/* History: the bill's transactions, a page at a time (the edit pages' shared panel) */}
             <BudgetItemTransactionHistory
               transactions={historyPage.transactions}
@@ -386,112 +382,63 @@ const EditBillsPage: React.FC = () => {
               loading={historyPage.loading}
               error={historyPage.error ? apiErrorMessage(historyPage.error, 'Could not load the transactions') : null}
               recordsPerPage={HISTORY_PER_PAGE}
-              emptyStateDescription="Transactions will appear here once this bill is paid"
+              emptyStateDescription="Transactions will appear here once this bill is paid."
             />
 
-            {/* Budget changes, by period */}
-            <Card>
-              <Flex direction="column" gap="4">
-                <Text size="5" weight="bold">Budget Changes</Text>
-                <ScrollArea style={{ maxHeight: '24rem' }}>
-                  {eventHistoryLoading ? (
-                    <Flex direction="column" align="center" gap="3" py="8">
-                      <Box height="24px" width="24px" className="animate-spin rounded-full border-b-2 border-[var(--accent-9)]" />
-                      <Text size="2" color="gray">Loading history...</Text>
-                    </Flex>
-                  ) : (
-                    budgetTransactions.length > 0 ? (
-                      // Group transactions by period for better organization
-                      (() => {
-                        const groupedTransactions = budgetTransactions.reduce<Record<string, BudgetEventHistory[]>>((groups, transaction) => {
-                          const periodName = transaction.periodName || 'No Period';
-                          if (!groups[periodName]) {
-                            groups[periodName] = [];
-                          }
-                          groups[periodName].push(transaction);
-                          return groups;
-                        }, {});
+            <BudgetChangeHistory
+              events={eventHistory?.data ?? EMPTY_LIST}
+              loading={eventHistoryLoading}
+              emptyText="Each change to this bill’s budget is listed here."
+            />
 
-                        return (
-                          <Flex direction="column" gap="4">
-                            {Object.entries(groupedTransactions)
-                              .slice(0, 3) // Limit to recent 3 periods
-                              .map(([periodName, transactions]) => (
-                                <Flex direction="column" gap="2" key={periodName}>
-                                  {/* Period Header */}
-                                  <Text size="1" weight="bold" color="gray" className="border-b border-[var(--gray-6)]" style={{ paddingBottom: '4px' }}>
-                                    {periodName}
-                                  </Text>
-                                
-                                  {/* Transactions in this period */}
-                                  <Flex direction="column" gap="3" ml="2">
-                                    {transactions.slice(0, 5).map((budgetTransaction, index) => (
-                                      <Flex direction="column" gap="1" key={`${budgetTransaction.eventId}-${index}`}>
-                                        <Flex justify="between" align="start">
-                                          <Flex direction="column" gap="1" flexGrow="1" flexBasis="0%" minWidth="0">
-                                            <Text size="2" weight="medium">
-                                              {budgetTransaction.eventType.replace('_', ' ').toUpperCase()}
-                                            </Text>
-                                            <Text size="1" color="gray" truncate>
-                                              {budgetTransaction.description}
-                                            </Text>
-                                            <Text size="1" color="gray">
-                                              {formatInstantDate(budgetTransaction.timestamp, 'en-US', { month: '2-digit', day: '2-digit', year: 'numeric' })}
-                                              {budgetTransaction.userName && ` • ${budgetTransaction.userName}`}
-                                            </Text>
-                                          </Flex>
-                                          <Text
-                                            size="2"
-                                            weight="bold"
-                                            {...textColorProps(
-                                              budgetTransaction.transactionType === budgetEventTransactionType.enum.add || budgetTransaction.transactionType === budgetEventTransactionType.enum.move_in
-                                                ? 'green'
-                                                : 'red',
-                                            )}
-                                            ml="2"
-                                          >
-                                            {budgetTransaction.transactionType === budgetEventTransactionType.enum.add || budgetTransaction.transactionType === budgetEventTransactionType.enum.move_in ? '+' : '-'}
-                                            {formatMoney(Math.abs(budgetTransaction.amount))}
-                                          </Text>
-                                        </Flex>
-                                      </Flex>
-                                    ))}
-                                  </Flex>
-                                </Flex>
-                              ))}
-                          </Flex>
-                        );
-                      })()
-                    ) : (
-                      <Flex direction="column" align="center" gap="3" py="8">
-                        <Text size="2" color="gray">
-                          No budget changes found for this bill
-                        </Text>
-                      </Flex>
-                    )
-                  )}
-                </ScrollArea>
-              </Flex>
-            </Card>
-          </Flex>
-        </Box>
-      </Flex>
+            <LinkCard
+              title="Convert to expense"
+              description="If it has no fixed due date. It keeps its transactions and budget history."
+              metric={
+                <Button size="2" type="button" variant="soft" color="gray" onClick={() => setConverting(true)}>
+                  Convert
+                </Button>
+              }
+            />
+          </>
+        }
+      >
+        <FormCard onSubmit={handleSubmit(onSubmit)}>
+          <BillFormFields
+            form={form}
+            loading={saving}
+            tags={tags}
+            selectedTags={selectedTags}
+            onTagsChange={changeTags}
+            autoTag={autoTag}
+            onAutoTagChange={setAutoTag}
+            budgetItemUuid={uuid}
+            currentBudgetData={currentBudgetData}
+            scheduleNote={changesLockedRollover ? <RolloverLockedNote name={billItem.name} /> : undefined}
+            // Folded, as the design has this editor, unless the bill has something written there.
+            moreOpen={Boolean(billItem.notes || billItem.instructions || billItem.transaction_auto_tag_id)}
+          />
+          <FormActions>
+            <Button asChild size="3" variant="soft" color="gray">
+              <Link to={returnUrl}>Cancel</Link>
+            </Button>
+            <Button size="3" type="submit" disabled={saving} loading={saving}>
+              Save
+            </Button>
+          </FormActions>
+        </FormCard>
+      </DetailLayout>
 
-      {/* Confirmation Dialog */}
-      {billItem && (
-        <RetireBudgetItemDialog
-          item={retiring ? { uuid: billItem.uuid, name: billItem.name, income: false } : null}
-          onClose={() => setRetiring(false)}
-          onDone={(outcome) => outcome !== 'restored' && navigate(returnUrl)}
-        />
-      )}
-      {billItem && (
-        <ConvertToExpenseDialog
-          open={converting}
-          onClose={() => setConverting(false)}
-          item={{ uuid: billItem.uuid, name: billItem.name, rollover: billItem.rollover === true }}
-        />
-      )}
+      <RetireBudgetItemDialog
+        item={retiring ? { uuid: billItem.uuid, name: billItem.name, income: false } : null}
+        onClose={() => setRetiring(false)}
+        onDone={(outcome) => outcome !== 'restored' && navigate(returnUrl)}
+      />
+      <ConvertToExpenseDialog
+        open={converting}
+        onClose={() => setConverting(false)}
+        item={{ uuid: billItem.uuid, name: billItem.name, rollover: billItem.rollover === true }}
+      />
     </PageContainer>
   );
 };

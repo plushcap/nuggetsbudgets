@@ -78,6 +78,9 @@ export function parseCalendarDate(value: DateInput): Date {
   return part ? localDate(...splitDatePart(part)) : new Date(NaN);
 }
 
+/** A day as the app's tables and lists write one: "Nov 14, 2026". Pass it as the formatters' `options`. */
+export const MEDIUM_DATE: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' };
+
 /**
  * Format a calendar date like `toLocaleDateString(locale, options)` does, on its
  * own day. '' when there is no value; the value unchanged when it is not a date.

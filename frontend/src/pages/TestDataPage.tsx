@@ -1,169 +1,103 @@
 import React, { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Database, Trash2, Play, AlertTriangle, CheckCircle } from 'lucide-react';
+import { Button, Text } from '@radix-ui/themes';
 import { toast } from 'react-hot-toast';
 import { clearAllTestData, generateAllTestData, generateTestAccountInstitutions, generateTestAccounts, generateTestBudgetItems, generateTestBudgetPeriods, generateTestCategories, generateTestTransactions } from '../services/api';
 import { logger } from '../utils/logger';
+import { useAuth } from '../contexts/AuthContext';
 import { useConfirmation } from '../hooks/useConfirmation';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import SettingsPageHeader from '../components/SettingsPageHeader';
-import { Card, Flex, Text, Button, Callout, Grid, Spinner } from '@radix-ui/themes';
-import PageContainer from '../components/PageContainer';
+import SettingsSection from '../components/SettingsSection';
+import SettingsCheckField from '../components/SettingsCheckField';
+import FormSection from '../components/FormSection';
+import { SMALL_TEXT } from '../components/templateStyles';
+import PageContainer, { PageStack } from '../components/PageContainer';
 
+/** The budget periods the generator makes when asked for them alone. */
+const SAMPLE_MONTHS = [
+  { year: 2024, monthNumber: 1 },
+  { year: 2024, monthNumber: 2 },
+  { year: 2024, monthNumber: 3 },
+];
+
+/**
+ * The kinds of sample data, in the order they are generated: each builds on the ones before it
+ * (accounts belong to institutions, transactions to accounts and budget items).
+ */
+const PARTS = [
+  { key: 'categories', label: 'Categories', hint: 'Groups for budget items.', run: () => generateTestCategories() },
+  { key: 'account-institutions', label: 'Institutions', hint: 'Banks, card issuers and brokerages for the accounts.', run: () => generateTestAccountInstitutions() },
+  { key: 'accounts', label: 'Accounts', hint: 'Checking, savings, a credit card and an investment account.', run: () => generateTestAccounts() },
+  { key: 'budget-periods', label: 'Budget periods', hint: 'January to March 2024.', run: () => generateTestBudgetPeriods(SAMPLE_MONTHS) },
+  { key: 'budget-items', label: 'Budget items', hint: 'Utilities, transportation, insurance and an income.', run: () => generateTestBudgetItems() },
+  { key: 'transactions', label: 'Transactions', hint: 'Income, expenses, starting balances and transfers.', run: () => generateTestTransactions() },
+] as const;
+
+type PartKey = (typeof PARTS)[number]['key'];
+
+const everyPart = (chosen: boolean): Record<PartKey, boolean> =>
+  Object.fromEntries(PARTS.map((part) => [part.key, chosen])) as Record<PartKey, boolean>;
+
+/**
+ * Settings → Test data, in development builds only: fill this ledger with made-up sample data,
+ * or delete everything in it.
+ */
 const TestDataPage: React.FC = () => {
   const queryClient = useQueryClient();
-  const [loading, setLoading] = useState(false);
-  const [operationType, setOperationType] = useState<string | null>(null);
+  const { activeTenant } = useAuth();
+  const [chosen, setChosen] = useState<Record<PartKey, boolean>>(() => everyPart(true));
+  // What is running: the whole set, one part of a chosen few, or the clear.
+  const [running, setRunning] = useState<'all' | PartKey | 'clear' | null>(null);
 
-  // Confirmation dialog
   const { confirmAsync, dialogProps } = useConfirmation();
 
-  const handleGenerateAllTestData = async () => {
-    setLoading(true);
-    setOperationType('generate-all');
-    
+  const wanted = PARTS.filter((part) => chosen[part.key]);
+  const everything = wanted.length === PARTS.length;
+  const generating = running !== null && running !== 'clear';
+
+  const handleGenerate = async () => {
     try {
-      const result = await generateAllTestData();
-      toast.success('All test data generated successfully!');
-      logger.info({ result }, 'Test data generated successfully');
+      if (everything) {
+        // The whole sample set, made by the server in one request.
+        setRunning('all');
+        const result = await generateAllTestData();
+        toast.success('All test data generated successfully!');
+        logger.info({ result }, 'Test data generated successfully');
+      } else {
+        // Only the ticked kinds, one request each, in the order they depend on each other.
+        for (const part of wanted) {
+          setRunning(part.key);
+          try {
+            const result = await part.run();
+            logger.info({ result, part: part.key }, 'Test data generated successfully');
+          } catch (error) {
+            logger.error({ err: error, part: part.key }, 'Failed to generate test data');
+            toast.error(`Failed to generate ${part.label.toLowerCase()}`);
+            return;
+          }
+        }
+        toast.success(`Generated ${wanted.map((part) => part.label.toLowerCase()).join(', ')}`);
+      }
     } catch (error) {
       logger.error({ err: error }, 'Failed to generate test data');
       toast.error('Failed to generate test data');
     } finally {
       // Generated or cleared data touches every screen, even when the call failed partway.
       void queryClient.invalidateQueries();
-      setLoading(false);
-      setOperationType(null);
+      setRunning(null);
     }
   };
 
-  const handleGenerateBudgetPeriods = async () => {
-    setLoading(true);
-    setOperationType('budget-periods');
-    
-    try {
-      const months = [
-        { year: 2024, monthNumber: 1 },
-        { year: 2024, monthNumber: 2 },
-        { year: 2024, monthNumber: 3 }
-      ];
-      const result = await generateTestBudgetPeriods(months);
-      toast.success('Budget periods created successfully!');
-      logger.info({ result }, 'Budget periods generated successfully');
-    } catch (error) {
-      logger.error({ err: error }, 'Failed to generate budget periods');
-      toast.error('Failed to generate budget periods');
-    } finally {
-      // Generated or cleared data touches every screen, even when the call failed partway.
-      void queryClient.invalidateQueries();
-      setLoading(false);
-      setOperationType(null);
-    }
-  };
-
-  const handleGenerateBudgetItems = async () => {
-    setLoading(true);
-    setOperationType('budget-items');
-    
-    try {
-      const result = await generateTestBudgetItems();
-      toast.success('Budget items created successfully!');
-      logger.info({ result }, 'Budget items generated successfully');
-    } catch (error) {
-      logger.error({ err: error }, 'Failed to generate budget items');
-      toast.error('Failed to generate budget items');
-    } finally {
-      // Generated or cleared data touches every screen, even when the call failed partway.
-      void queryClient.invalidateQueries();
-      setLoading(false);
-      setOperationType(null);
-    }
-  };
-
-  const handleGenerateTransactions = async () => {
-    setLoading(true);
-    setOperationType('transactions');
-    
-    try {
-      const result = await generateTestTransactions();
-      toast.success('Test transactions created successfully!');
-      logger.info({ result }, 'Transactions generated successfully');
-    } catch (error) {
-      logger.error({ err: error }, 'Failed to generate transactions');
-      toast.error('Failed to generate transactions');
-    } finally {
-      // Generated or cleared data touches every screen, even when the call failed partway.
-      void queryClient.invalidateQueries();
-      setLoading(false);
-      setOperationType(null);
-    }
-  };
-
-  const handleGenerateCategories = async () => {
-    setLoading(true);
-    setOperationType('categories');
-    
-    try {
-      const result = await generateTestCategories();
-      toast.success('Test categories created successfully!');
-      logger.info({ result }, 'Categories generated successfully');
-    } catch (error) {
-      logger.error({ err: error }, 'Failed to generate categories');
-      toast.error('Failed to generate categories');
-    } finally {
-      // Generated or cleared data touches every screen, even when the call failed partway.
-      void queryClient.invalidateQueries();
-      setLoading(false);
-      setOperationType(null);
-    }
-  };
-
-  const handleGenerateAccountInstitutions = async () => {
-    setLoading(true);
-    setOperationType('account-institutions');
-    
-    try {
-      const result = await generateTestAccountInstitutions();
-      toast.success('Test account institutions created successfully!');
-      logger.info({ result }, 'Account institutions generated successfully');
-    } catch (error) {
-      logger.error({ err: error }, 'Failed to generate account institutions');
-      toast.error('Failed to generate account institutions');
-    } finally {
-      // Generated or cleared data touches every screen, even when the call failed partway.
-      void queryClient.invalidateQueries();
-      setLoading(false);
-      setOperationType(null);
-    }
-  };
-
-  const handleGenerateAccounts = async () => {
-    setLoading(true);
-    setOperationType('accounts');
-    
-    try {
-      const result = await generateTestAccounts();
-      toast.success('Test accounts created successfully!');
-      logger.info({ result }, 'Accounts generated successfully');
-    } catch (error) {
-      logger.error({ err: error }, 'Failed to generate accounts');
-      toast.error('Failed to generate accounts');
-    } finally {
-      // Generated or cleared data touches every screen, even when the call failed partway.
-      void queryClient.invalidateQueries();
-      setLoading(false);
-      setOperationType(null);
-    }
-  };
+  const ledgerName = activeTenant?.name;
 
   const handleClearAllTestData = async () => {
     const confirmed = await confirmAsync({
-      title: "Delete all of this ledger's data",
-      message: "This deletes every account, transaction, budget item, budget period, category and institution in this ledger, not only generated test data. It can't be undone.",
+      title: ledgerName ? `Delete all of ${ledgerName}'s data` : "Delete all of this ledger's data",
+      message: `This deletes every account, transaction, budget item, budget period, category and institution in ${ledgerName ?? 'this ledger'}, not only generated test data. It can't be undone.`,
       variant: 'danger',
       confirmText: 'Delete everything',
       cancelText: 'Cancel',
-      icon: <AlertTriangle size={24} />,
       details: [
         'Every account in this ledger',
         'Every transaction',
@@ -174,9 +108,7 @@ const TestDataPage: React.FC = () => {
 
     if (!confirmed) return;
 
-    setLoading(true);
-    setOperationType('clear-all');
-    
+    setRunning('clear');
     try {
       await clearAllTestData();
       toast.success("All of this ledger's data was deleted");
@@ -186,233 +118,79 @@ const TestDataPage: React.FC = () => {
     } finally {
       // Generated or cleared data touches every screen, even when the call failed partway.
       void queryClient.invalidateQueries();
-      setLoading(false);
-      setOperationType(null);
+      setRunning(null);
     }
   };
 
-  const isOperationLoading = (operation: string) => loading && operationType === operation;
+  const runningPart = PARTS.find((part) => part.key === running);
 
   return (
-    <PageContainer>
-      {/* Header */}
+    <PageContainer width="form">
       <SettingsPageHeader
-        title="Test Data Generator"
-        subtitle="Generate sample data for development and testing"
-        icon={<Database size={20} className="text-[var(--red-11)]" />}
-        iconBackground="bg-[var(--red-3)]"
-        backPath="/settings"
+        eyebrow="Settings · Deployment · Dev only"
+        title="Test data"
+        subtitle="Generate sample data for development. Never shown in production."
       />
 
-      {/* Warning Card */}
-      <Callout.Root highContrast color="yellow" className="mb-6 sm:mb-8">
-        <Callout.Icon>
-          <AlertTriangle size={20} className="sm:w-6 sm:h-6" />
-        </Callout.Icon>
-        <Callout.Text>
-          <Flex direction="column" gap="2">
-            <Text size="4" weight="bold">Important Notes</Text>
-            <Flex direction="column" gap="1" style={{ fontSize: '0.875rem' }}>
-              <Text>• Test data generation requires an admin user to be logged in</Text>
-              <Text>• This will create sample budget periods, items, and transactions</Text>
-              <Text>• Only use this feature in development or demonstration environments</Text>
-              <Text>• Clearing test data will remove all financial data - use with caution</Text>
-            </Flex>
-          </Flex>
-        </Callout.Text>
-      </Callout.Root>
-
-      <Grid columns={{ initial: '1', lg: '2' }} gap="4" className="sm:gap-6 lg:gap-8">
-        {/* Generate Data Section */}
-        <Card>
-          <Flex direction="column" gap="4">
-            <Flex align="center" gap="3">
-              <Flex 
-                align="center" 
-                justify="center" 
-                width="40px"
-                height="40px"
-                className="bg-[var(--green-3)] rounded-[var(--radius-4)]"
-              >
-                <Play size={20} className="text-[var(--green-12)]" />
-              </Flex>
-              <Text size="5" weight="bold">Generate Test Data</Text>
-            </Flex>
-
-            <Flex direction="column" gap="4">
-              {/* Generate All Button */}
-              <Button
-                onClick={handleGenerateAllTestData}
-                disabled={loading}
-                size="3"
-                color="green"
-                style={{ width: '100%' }}
-              >
-                {isOperationLoading('generate-all') ? (
-                  <Spinner />
-                ) : (
-                  <CheckCircle size={20} />
-                )}
-                Generate All Test Data
-              </Button>
-
-              <Text align="center" size="2" color="gray">
-                or generate components individually:
-              </Text>
-
-              {/* Individual Generation Buttons */}
-              <Flex direction="column" gap="3">
-                <Button
-                  onClick={handleGenerateCategories}
-                  disabled={loading}
-                  size="3"
-                  color="purple"
-                  style={{ width: '100%' }}
-                >
-                  {isOperationLoading('categories') && <Spinner />}
-                  Generate Categories
-                </Button>
-
-                <Button
-                  onClick={handleGenerateAccountInstitutions}
-                  disabled={loading}
-                  size="3"
-                  color="indigo"
-                  style={{ width: '100%' }}
-                >
-                  {isOperationLoading('account-institutions') && <Spinner />}
-                  Generate Account Institutions
-                </Button>
-
-                <Button
-                  onClick={handleGenerateAccounts}
-                  disabled={loading}
-                  size="3"
-                  color="cyan"
-                  style={{ width: '100%' }}
-                >
-                  {isOperationLoading('accounts') && <Spinner />}
-                  Generate Test Accounts
-                </Button>
-
-                <Button
-                  onClick={handleGenerateBudgetPeriods}
-                  disabled={loading}
-                  size="3"
-                  style={{ width: '100%' }}
-                >
-                  {isOperationLoading('budget-periods') && <Spinner />}
-                  Generate Budget Periods (Jan-Mar 2024)
-                </Button>
-
-                <Button
-                  onClick={handleGenerateBudgetItems}
-                  disabled={loading}
-                  size="3"
-                  style={{ width: '100%' }}
-                >
-                  {isOperationLoading('budget-items') && <Spinner />}
-                  Generate Budget Items
-                </Button>
-
-                <Button
-                  onClick={handleGenerateTransactions}
-                  disabled={loading}
-                  size="3"
-                  style={{ width: '100%' }}
-                >
-                  {isOperationLoading('transactions') && <Spinner />}
-                  Generate Test Transactions
-                </Button>
-              </Flex>
-            </Flex>
-          </Flex>
-        </Card>
-
-        {/* Clear Data Section */}
-        <Card>
-          <Flex direction="column" gap="4">
-            <Flex align="center" gap="3">
-              <Flex 
-                align="center" 
-                justify="center" 
-                width="40px"
-                height="40px"
-                className="bg-[var(--red-3)] rounded-[var(--radius-4)]"
-              >
-                <Trash2 size={20} className="text-[var(--red-11)]" />
-              </Flex>
-              <Text size="5" weight="bold">Clear Test Data</Text>
-            </Flex>
-
-            <Callout.Root color="red">
-              <Callout.Text>
-                <Flex direction="column" gap="2">
-                  <Text weight="bold">⚠️ Destructive Action</Text>
-                  <Text size="2">
-                    This will permanently delete all budget periods, budget items, transactions, and related data.
-                    This action cannot be undone.
-                  </Text>
-                </Flex>
-              </Callout.Text>
-            </Callout.Root>
-
+      <PageStack>
+        <SettingsSection
+          title="Generate"
+          description="Made-up accounts, budgets and transactions, added to this ledger. Use it only in a development or demonstration ledger."
+          actionsStart={
             <Button
-              onClick={handleClearAllTestData}
-              disabled={loading}
               size="3"
-              color="red"
-              style={{ width: '100%' }}
+              variant="ghost"
+              color="gray"
+              disabled={running !== null}
+              onClick={() => setChosen(everyPart(!everything))}
             >
-              {isOperationLoading('clear-all') ? (
-                <Spinner />
-              ) : (
-                <Trash2 size={20} />
-              )}
+              {everything ? 'Select none' : 'Select all'}
+            </Button>
+          }
+          actions={
+            <Button size="3" onClick={() => void handleGenerate()} disabled={running !== null || wanted.length === 0} loading={generating}>
+              Generate test data
+            </Button>
+          }
+        >
+          <FormSection>
+            {PARTS.map((part) => (
+              <SettingsCheckField
+                key={part.key}
+                id={`test-data-${part.key}`}
+                label={part.label}
+                hint={part.hint}
+                checked={chosen[part.key]}
+                disabled={running !== null}
+                onCheckedChange={(checked) => setChosen((current) => ({ ...current, [part.key]: checked }))}
+              />
+            ))}
+          </FormSection>
+          <Text as="p" color="gray" className={SMALL_TEXT} role="status">
+            {running === 'all'
+              ? 'Generating the whole sample set…'
+              : runningPart
+                ? `Generating ${runningPart.label.toLowerCase()}…`
+                : everything
+                  ? 'With every box ticked, the whole sample set is made in one step.'
+                  : wanted.length === 0
+                    ? 'Tick what to generate.'
+                    : 'The ticked kinds are made one after another, in the order shown: each builds on the ones before it.'}
+          </Text>
+        </SettingsSection>
+
+        <SettingsSection
+          danger
+          title="Clear"
+          description="Deletes all of this ledger's data: every account, transaction, budget item, budget period, category and institution, not only generated test data. It can't be undone."
+          actions={
+            <Button size="3" color="red" onClick={() => void handleClearAllTestData()} disabled={running !== null} loading={running === 'clear'}>
               Delete all of this ledger&apos;s data
             </Button>
-          </Flex>
-        </Card>
-      </Grid>
+          }
+        />
+      </PageStack>
 
-      {/* Generated Data Info */}
-      <Callout.Root color="blue" className="mt-6 sm:mt-8">
-        <Callout.Text>
-          <Flex direction="column" gap="3">
-            <Text size="4" weight="bold">What Gets Generated:</Text>
-            <Grid columns={{ initial: '1', md: '2' }} gap="4">
-              <Flex direction="column" gap="2">
-                <Text weight="medium">Budget Periods</Text>
-                <Flex direction="column" gap="1" style={{ fontSize: '0.875rem' }}>
-                  <Text>• January 2024</Text>
-                  <Text>• February 2024</Text>
-                  <Text>• March 2024</Text>
-                </Flex>
-              </Flex>
-              <Flex direction="column" gap="2">
-                <Text weight="medium">Budget Items</Text>
-                <Flex direction="column" gap="1" style={{ fontSize: '0.875rem' }}>
-                  <Text>• Utilities ($200/month)</Text>
-                  <Text>• Transportation ($300/month)</Text>
-                  <Text>• Insurance ($180/month)</Text>
-                  <Text>• Income ($5000/month)</Text>
-                </Flex>
-              </Flex>
-              <Flex direction="column" gap="2">
-                <Text weight="medium">Transactions</Text>
-                <Flex direction="column" gap="1" style={{ fontSize: '0.875rem' }}>
-                  <Text>• Sample income transactions</Text>
-                  <Text>• Expense transactions for each category</Text>
-                  <Text>• Account starting balances</Text>
-                  <Text>• Transfer transactions</Text>
-                </Flex>
-              </Flex>
-            </Grid>
-          </Flex>
-        </Callout.Text>
-      </Callout.Root>
-      
-      {/* Confirmation Dialog */}
       <ConfirmationDialog {...dialogProps} />
     </PageContainer>
   );

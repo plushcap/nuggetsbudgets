@@ -53,7 +53,7 @@ const renderLogin = () =>
 
 const signIn = async (email: string, password: string) => {
   const user = userEvent.setup();
-  await user.type(await screen.findByLabelText('Email address'), email);
+  await user.type(await screen.findByLabelText('Email'), email);
   await user.type(screen.getByLabelText('Password'), password);
   await user.click(screen.getByRole('button', { name: 'Sign in' }));
 };

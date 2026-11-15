@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import type { BudgetPeriodItem } from '../../services/api';
@@ -44,13 +44,13 @@ const amountBox = () => screen.getByRole('textbox', { name: 'Amount' });
 describe('BudgetTransferModal prefill', () => {
   it('opened on an overspent item, covers its overage: it is the destination and the amount is filled', () => {
     render(renderModal(true, 2));
-    expect(screen.getByText('Cover Budget Overage')).toBeInTheDocument();
+    expect(screen.getByText('Cover budget overage')).toBeInTheDocument();
     expect(amountBox()).toHaveValue('35.50');
   });
 
   it('opened on an item with money left, moves money from it', () => {
     render(renderModal(true, 1));
-    expect(screen.getByText('Transfer Between Categories')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Move money' })).toBeInTheDocument();
     expect(screen.getByText('Available: $120.00')).toBeInTheDocument();
     expect(amountBox()).toHaveValue('');
   });
@@ -67,31 +67,53 @@ describe('BudgetTransferModal prefill', () => {
 
     rerender(renderModal(false, 1));
     rerender(renderModal(true, 2));
-    expect(screen.getByText('Cover Budget Overage')).toBeInTheDocument();
+    expect(screen.getByText('Cover budget overage')).toBeInTheDocument();
     expect(amountBox()).toHaveValue('35.50');
+  });
+});
+
+// It opened on the swap button, the first thing in it that takes focus, whose tooltip then
+// covered the description (from the phone's row menu, where focus arrives by the keyboard's rules).
+describe('BudgetTransferModal opening focus', () => {
+  it.each([
+    ['the To picker, when it moves money out of an item', 1, /^To budget item/],
+    ['the From picker, when it covers an overage', 2, /^From budget item/],
+    ['the From picker, opened for no item', undefined, /^From budget item/],
+  ] as const)('opens on %s', async (_, selectedItemId, name) => {
+    render(renderModal(true, selectedItemId));
+    await waitFor(() => expect(screen.getByRole('button', { name })).toHaveFocus());
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  });
+
+  it('says what an overspent source has left in the ledger\'s style, in parentheses', async () => {
+    render(renderModal(true, 1));
+    await userEvent.click(screen.getByRole('button', { name: 'Swap From and To' }));
+    await userEvent.click(screen.getByRole('button', { name: /^From budget item/ }));
+    await userEvent.click(await screen.findByRole('option', { name: /Dining/ }));
+    expect(screen.getByText('Available: ($35.50)')).toBeInTheDocument();
   });
 });
 
 describe('BudgetTransferModal fields', () => {
   it('names each field by its label, and swaps From and To from a labelled button', async () => {
     render(renderModal(true, 1));
-    expect(screen.getByRole('button', { name: 'From Budget Item Selected: Monthly: Groceries' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^To Budget Item Select destination/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'From budget item Selected: Monthly: Groceries' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^To budget item Select destination/ })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Amount' })).toBe(amountBox());
 
     await userEvent.click(screen.getByRole('button', { name: 'Swap From and To' }));
-    expect(screen.getByRole('button', { name: /^From Budget Item Select source/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'To Budget Item Selected: Monthly: Groceries' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^From budget item Select source/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'To budget item Selected: Monthly: Groceries' })).toBeInTheDocument();
   });
 
   // A refused transfer focused a picker by an aria-labelledby prefix; each picker's
   // trigger takes the field's id, which its message is named for, and the focus by it.
   it.each([
-    ['From', undefined, /^From Budget Item/, 'Choose the budget item the money comes from.'],
-    ['To', 1, /^To Budget Item/, 'Choose the budget item the money goes to.'],
+    ['From', undefined, /^From budget item/, 'Choose the budget item the money comes from.'],
+    ['To', 1, /^To budget item/, 'Choose the budget item the money goes to.'],
   ] as const)('focuses the %s picker, by its own id, when it is the first field missing', async (_, selectedItemId, name, message) => {
     render(renderModal(true, selectedItemId));
-    await userEvent.click(screen.getByRole('button', { name: 'Move Money' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Move money' }));
     const picker = screen.getByRole('button', { name });
     expect(picker).toHaveFocus();
     expect(document.getElementById(`${picker.id}-error`)).toHaveTextContent(message);
@@ -123,7 +145,7 @@ describe('BudgetTransferModal with an amount it cannot read', () => {
   it('refuses it as no amount, in its own words', async () => {
     render(withLeft(120));
     await userEvent.type(amountBox(), '12o');
-    await userEvent.click(screen.getByRole('button', { name: 'Move Money' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Move money' }));
     expect(await screen.findByText('Enter an amount greater than zero.')).toBeInTheDocument();
     expect(amountBox()).toHaveAttribute('aria-invalid', 'true');
   });

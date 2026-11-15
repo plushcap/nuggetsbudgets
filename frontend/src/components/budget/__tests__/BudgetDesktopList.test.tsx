@@ -1,24 +1,26 @@
 import { describe, it, expect, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../../test/renderWithProviders';
 import { budgetPeriod, budgetPeriodItem } from '../../../test/fixtures';
 import type { BudgetPeriodItem } from '../../../services/api';
-import { calculateSubtotals, computeAllSubtotals, deriveBudgetSections } from '../../../pages/budgetPageCalcs';
-import BudgetDesktopList, { BudgetColumnHeaders } from '../BudgetDesktopList';
+import { computeAllSubtotals, deriveBudgetSections } from '../../../pages/budgetPageCalcs';
+import BudgetDesktopList from '../BudgetDesktopList';
+import BudgetMobileList from '../BudgetMobileList';
+import { BUDGET_COLUMNS } from '../BudgetItemParts';
+import { budgetGroups } from '../budgetGroups';
 import type { BudgetCollapse } from '../useBudgetCollapse';
 import type { BudgetRowActions } from '../budgetRowActions';
 
 /**
- * The desktop Budget grid's columns. Measured in a browser at 1440px,
- * nothing lined up with the column headings: the section and type totals sat 20px right of
- * them, the income rows' figures 8px, the goal rows' 32px (no actions column), the expense rows'
- * 4px left (their box's right padding), and the Planned figures were centred in their button.
+ * The wide Budget list's columns. Measured in a browser at 1440px, nothing once lined up with
+ * the column headings: the totals sat 20px right of them, the income rows' figures 8px, the goal
+ * rows' 32px, and the Planned figures were centred in their button.
  *
- * jsdom lays nothing out, so this checks what the browser showed the columns hang on: every line
- * of the grid (the headings, every header's totals and every row) ends in its three 6rem figure
- * cells, then the 24px actions column, with the same right-hand spacing (a row card's margin and
- * padding) between them and the grid's edge. The browser measured them equal with it.
+ * jsdom lays nothing out, so this checks what the browser's layout hangs on: the headings, every
+ * group's totals and every row are grids of the same columns, with the same padding out to the
+ * card's edge, so each figure is in its heading's column whatever the line.
  */
 
 const october = budgetPeriod(2026, 10);
@@ -30,6 +32,10 @@ const items = [
   budgetPeriodItem(october, {
     id: 2, budget_item_name: 'Rent', expense_type: 'Expense', type: 'Monthly', subtype: 'Fixed',
     calculated_budget: '1500.10', calculated_actual: '-1500.10', calculated_remaining: '0.00',
+  }),
+  budgetPeriodItem(october, {
+    id: 3, budget_item_name: 'Vacation', expense_type: 'Expense', type: 'Envelope', subtype: 'Flexible',
+    calculated_budget: '250.00', calculated_actual: '0.00', calculated_remaining: '650.00', rollover_target_amount: '1000.00',
   }),
   budgetPeriodItem(october, {
     id: 4, budget_item_name: 'Emergency fund', expense_type: 'Savings', type: 'Goal', subtype: 'Goal',
@@ -47,111 +53,159 @@ const edit = {
   blur: vi.fn(),
 };
 const actions: BudgetRowActions = {
-  edit, searchParamsString: '', view: vi.fn(), editItem: vi.fn(), retire: vi.fn(), transfer: vi.fn(), activity: vi.fn(),
+  edit, view: vi.fn(), editItem: vi.fn(), retire: vi.fn(), transfer: vi.fn(), activity: vi.fn(),
 };
-const expanded: BudgetCollapse = {
-  section: () => false, type: () => false, subtype: () => false,
-  toggleSection: vi.fn(), toggleType: vi.fn(), toggleSubtype: vi.fn(),
+const collapseWith = (folded: string[] = []): BudgetCollapse => ({
+  section: (name) => folded.includes(name),
+  type: () => false,
+  subtype: (section, type, subtype) => folded.includes(`${section}-${type}-${subtype}`),
+  toggleSection: vi.fn(),
+  toggleType: vi.fn(),
+  toggleSubtype: vi.fn(),
+});
+
+const groupsFor = (collapse: BudgetCollapse) => {
+  const sections = deriveBudgetSections(items);
+  return budgetGroups(sections, computeAllSubtotals(sections, {}), collapse);
 };
 
-const renderGrid = () => {
-  const sections = deriveBudgetSections(items);
-  const goals = sections.savings;
-  return renderWithProviders(
+const renderGrid = (collapse: BudgetCollapse = collapseWith()) =>
+  renderWithProviders(
     <Theme>
       <div data-testid="grid">
-        <BudgetColumnHeaders />
-        <BudgetDesktopList
-          sections={sections}
-          subtotals={computeAllSubtotals(sections, {})}
-          goals={goals}
-          goalTotals={calculateSubtotals(goals, {})}
-          actions={actions}
-          goalActions={actions}
-          collapse={expanded}
-        />
+        <BudgetDesktopList groups={groupsFor(collapse)} actions={actions} goalActions={actions} />
       </div>
     </Theme>,
   );
-};
 
-const widthOf = (el: Element | null) => (el instanceof HTMLElement ? el.style.getPropertyValue('--width') : '');
+/** The columns of a Radix Grid, as it sets them. */
+const columnsOf = (el: Element | null) => (el instanceof HTMLElement ? el.style.getPropertyValue('--grid-template-columns') : '');
 
-/** Radix's space scale (`rt-r-pr-3` is 12px) and Tailwind's (`pr-3` is 12px). */
-const RADIX_SPACE = [0, 4, 8, 12, 16, 24, 32, 40, 48, 64];
-/** What an element puts between its content and its right edge: margin and padding on the right. */
-const rightSpacing = (el: HTMLElement): number => {
-  let px = 0;
-  let padded = false;
-  for (const name of el.classList) {
-    const radix = /^rt-r-(m|p)(r|x)?-(\d)$/.exec(name);
-    if (radix) {
-      px += RADIX_SPACE[Number(radix[3])];
-      if (radix[1] === 'p') padded = true;
-    }
-    const tailwind = /^(m|p)(r|x)?-(\d+)$/.exec(name);
-    if (tailwind) {
-      px += Number(tailwind[3]) * 4;
-      if (tailwind[1] === 'p') padded = true;
-    }
-  }
-  // A Radix card's own padding (size 1), unless a class sets it.
-  if (el.classList.contains('rt-Card') && !padded) px += 12;
-  return px;
-};
+/** What a Radix element pads on the left and right, from its padding properties. */
+const sidePadding = (el: HTMLElement | null) => [el?.style.getPropertyValue('--pl'), el?.style.getPropertyValue('--pr')];
 
-/** Each line of figures: the three cells' row, its name, and its spacing out to the grid's edge. */
-const figureLines = (grid: HTMLElement) => {
-  const cells = [...grid.querySelectorAll<HTMLElement>('.rt-Box')].filter((el) => widthOf(el) === '6rem');
-  const lines = [...new Set(cells.map((cell) => cell.parentElement as HTMLElement))];
-  return lines.map((line) => {
-    let spacing = 0;
-    for (let el: HTMLElement | null = line; el && el !== grid; el = el.parentElement) spacing += rightSpacing(el);
-    const figures = [...line.children].filter((child) => widthOf(child) === '6rem');
-    return {
+/** Every line of the grid that has figure columns: the grid element, its text, and the element that pads it out to the card's edge. */
+const figureLines = (grid: HTMLElement) =>
+  [...grid.querySelectorAll<HTMLElement>('.rt-Grid')]
+    .filter((line) => columnsOf(line) !== '')
+    .map((line) => ({
       name: (line.textContent ?? '').replace(/\s+/g, ' ').trim(),
-      figures: figures.length,
-      // What follows the last figure: the actions column, 24px, after the line's gap.
-      after: widthOf(figures[figures.length - 1]?.nextElementSibling ?? null),
-      gap: line.classList.contains('rt-r-gap-2'),
-      spacing,
-    };
-  });
-};
+      columns: columnsOf(line),
+      cells: line.children.length,
+      // The headings and a group's header pad themselves; a row's grid sits in its padded row.
+      padding: sidePadding(line.hasAttribute('data-budget-group') || line.classList.contains('caps-label') ? line : line.parentElement),
+    }));
 
 describe('BudgetDesktopList columns', () => {
-  it('ends every line in its three figures and the actions column, the same distance from the edge', () => {
+  it('lays the headings, every group header and every row out in the same five columns, the same distance from the edge', () => {
     renderGrid();
     const lines = figureLines(screen.getByTestId('grid'));
-    // The headings, the Income, Goals and Expenses totals, Monthly and Fixed, and the three rows.
+    // The headings; Income, Goals, Monthly · Fixed and Envelopes · Flexible; and the four rows.
     expect(lines).toHaveLength(9);
-    const headings = lines[0];
-    expect(headings.name).toBe('PlannedActualRemaining');
+    expect(lines[0].name).toBe('ItemPlannedActualRemaining');
     for (const line of lines) {
-      expect({ name: line.name, figures: line.figures, after: line.after, gap: line.gap, spacing: line.spacing })
-        .toEqual({ name: line.name, figures: 3, after: '24px', gap: true, spacing: headings.spacing });
-    }
-    // A row card's margin and padding, 12px each.
-    expect(headings.spacing).toBe(24);
-  });
-
-  it("keeps the goal row's figures in the columns though it has no menu, and the rows' menus in the actions column", () => {
-    renderGrid();
-    const goalLine = figureLines(screen.getByTestId('grid')).find((line) => line.name.startsWith('$400.00'));
-    expect(goalLine?.after).toBe('24px');
-    for (const menu of screen.getAllByRole('button', { name: 'Budget item actions' })) {
-      expect(widthOf(menu.parentElement)).toBe('24px');
+      expect({ name: line.name, columns: line.columns, cells: line.cells, padding: line.padding })
+        .toEqual({ name: line.name, columns: BUDGET_COLUMNS, cells: 5, padding: ['20px', '20px'] });
     }
   });
 
-  it('puts a row\'s Planned figure at its column\'s right edge, as its heading is, not in the middle', () => {
+  it('names the columns in one row, each its own element', () => {
     renderGrid();
-    for (const button of screen.getAllByRole('button', { name: /^Edit budget for / })) {
-      expect(button).toHaveClass('justify-end');
+    const planned = screen.getByText('Planned');
+    expect([...(planned.parentElement?.children ?? [])].map((heading) => heading.textContent)).toEqual(['Item', 'Planned', 'Actual', 'Remaining', '']);
+  });
+
+  it("puts a row's Planned figure at its column's right edge, as its heading is, not in the middle", () => {
+    renderGrid();
+    const buttons = screen.getAllByRole('button', { name: /^Edit budget for / });
+    expect(buttons).toHaveLength(4);
+    for (const button of buttons) expect(button).toHaveClass('w-full', 'justify-end');
+  });
+
+  it('gives each group one line of totals, in the order the page lists them', () => {
+    renderGrid();
+    const headers = [...screen.getByTestId('grid').querySelectorAll('[data-budget-group]')].map((header) => header.textContent);
+    expect(headers).toEqual([
+      'Income$5,000.00$5,000.00$0.00',
+      // What the goals set aside, as a size.
+      'Goals$400.00$300.00$100.00',
+      'Monthly · Fixed$1,500.10($1,500.10)$0.00',
+      'Envelopes · Flexible$250.00$0.00$650.00',
+    ]);
+  });
+
+  it('shows each kind of row its own actions: Activity for every row, Move money for an expense only', () => {
+    renderGrid();
+    const row = (name: string) => screen.getByRole('link', { name }).closest('[data-budget-row]') as HTMLElement;
+    for (const name of ['Rent', 'Vacation']) {
+      expect(within(row(name)).getByRole('button', { name: 'Transfer money' })).toBeInTheDocument();
+      expect(within(row(name)).getByRole('button', { name: 'View activity' })).toBeInTheDocument();
     }
-    // No cell keeps its text off the right edge any more: the button's padding is outside it.
-    const grid = screen.getByTestId('grid');
-    const cells = [...grid.querySelectorAll<HTMLElement>('.rt-Box')].filter((el) => widthOf(el) === '6rem');
-    expect(cells.filter((cell) => [...cell.classList].some((name) => /^rt-r-pr-/.test(name)))).toEqual([]);
+    for (const name of ['Paycheck', 'Emergency fund']) {
+      expect(within(row(name)).queryByRole('button', { name: 'Transfer money' })).toBeNull();
+      expect(within(row(name)).getByRole('button', { name: 'View activity' })).toBeInTheDocument();
+      expect(within(row(name)).getByRole('button', { name: 'Budget item actions' })).toBeInTheDocument();
+    }
+    // An envelope says what it holds against its target.
+    expect(within(row('Vacation')).getByText('$650.00 of $1,000.00 · 65%')).toBeInTheDocument();
+  });
+
+  it('opens Move money and Activity for the row they are on', async () => {
+    renderGrid();
+    const rent = screen.getByRole('link', { name: 'Rent' }).closest('[data-budget-row]') as HTMLElement;
+    await userEvent.click(within(rent).getByRole('button', { name: 'Transfer money' }));
+    expect(actions.transfer).toHaveBeenCalledWith(items[1]);
+    await userEvent.click(within(rent).getByRole('button', { name: 'View activity' }));
+    expect(actions.activity).toHaveBeenCalledWith(items[1]);
+  });
+});
+
+describe('the Budget lists fold a group under its header', () => {
+  it.each([
+    ['the wide list', BudgetDesktopList],
+    ["the phone's list", BudgetMobileList],
+  ])('in %s: a folded group keeps its header and totals, and drops its rows', async (_list, List) => {
+    const collapse = collapseWith(['Income', 'Expense-Monthly-Fixed']);
+    renderWithProviders(<Theme><List groups={groupsFor(collapse)} actions={actions} goalActions={actions} /></Theme>);
+    expect(screen.queryByRole('link', { name: 'Paycheck' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Rent' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Vacation' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Emergency fund' })).toBeInTheDocument();
+
+    const income = screen.getByRole('button', { name: 'Income' });
+    expect(income).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: 'Goals' })).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(income);
+    expect(collapse.toggleSection).toHaveBeenCalledWith('Income');
+    await userEvent.click(screen.getByRole('button', { name: 'Monthly · Fixed' }));
+    expect(collapse.toggleSubtype).toHaveBeenCalledWith('Expense', 'Monthly', 'Fixed');
+  });
+
+  // An expense whose type or subtype the page has no name for was in the Expenses total and in
+  // no list. It gets a group of its own, after the known ones.
+  it('lists an expense of an unknown type or subtype in a group of its own, after the known ones', () => {
+    const odd = budgetPeriodItem(october, {
+      id: 9, budget_item_name: 'Odd one', expense_type: 'Expense', type: 'Monthly', subtype: null,
+      calculated_budget: '10.00', calculated_actual: '-4.00', calculated_remaining: '6.00',
+    }) as unknown as BudgetPeriodItem;
+    const sections = deriveBudgetSections([...items, odd]);
+    const groups = budgetGroups(sections, computeAllSubtotals(sections, {}), collapseWith());
+    expect(groups.map((group) => group.title)).toEqual(['Income', 'Goals', 'Monthly · Fixed', 'Monthly · Other', 'Envelopes · Flexible']);
+    const other = groups.find((group) => group.title === 'Monthly · Other');
+    expect(other?.items.map((item) => item.budget_item_name)).toEqual(['Odd one']);
+    expect(other?.totals).toMatchObject({ budget: 10, actual: -4, remaining: 6 });
+    // Every expense is in exactly one group.
+    const expenseRows = groups.filter((group) => group.key.startsWith('Expense-')).flatMap((group) => group.items);
+    expect(expenseRows).toHaveLength(sections.expenseItems.length);
+  });
+
+  it("shows what each group has left in the phone's headers", () => {
+    renderWithProviders(<Theme><BudgetMobileList groups={groupsFor(collapseWith())} actions={actions} goalActions={actions} /></Theme>);
+    expect([...document.querySelectorAll('[data-budget-group]')].map((header) => header.textContent)).toEqual([
+      'Income$0.00',
+      'Goals$100.00',
+      'Monthly · Fixed$0.00',
+      'Envelopes · Flexible$650.00',
+    ]);
   });
 });

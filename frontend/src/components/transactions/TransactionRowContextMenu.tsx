@@ -31,12 +31,12 @@ const TransactionRowContextMenu: React.FC<TransactionRowContextMenuProps> = ({
 }) => (
   <ContextMenu.Content>
     <ContextMenu.Item onClick={() => actions.toggleReviewed(transaction)}>
-      {transaction.review_status === transactionReviewStatus.enum.reviewed ? 'Mark as Needs Review' : 'Mark as Reviewed'}
+      {transaction.review_status === transactionReviewStatus.enum.reviewed ? 'Mark as needs review' : 'Mark as reviewed'}
     </ContextMenu.Item>
 
     {budgetPeriods.length > 0 && (
       <ContextMenu.Sub>
-        <ContextMenu.SubTrigger>Budget Period</ContextMenu.SubTrigger>
+        <ContextMenu.SubTrigger>Budget period</ContextMenu.SubTrigger>
         <ContextMenu.SubContent>
           {latestBudgetPeriods(budgetPeriods).map((period) => (
             <ContextMenu.Item key={period.id} onClick={() => actions.changeBudgetPeriod(transaction, period.id)}>
@@ -45,7 +45,7 @@ const TransactionRowContextMenu: React.FC<TransactionRowContextMenuProps> = ({
           ))}
           <ContextMenu.Separator />
           <ContextMenu.Item onClick={() => actions.changeBudgetPeriod(transaction, null)}>
-            Clear Budget Period
+            Clear budget period
           </ContextMenu.Item>
         </ContextMenu.SubContent>
       </ContextMenu.Sub>
@@ -53,7 +53,7 @@ const TransactionRowContextMenu: React.FC<TransactionRowContextMenuProps> = ({
 
     {budgetItems.length > 0 && (
       <ContextMenu.Sub>
-        <ContextMenu.SubTrigger>Budget Item</ContextMenu.SubTrigger>
+        <ContextMenu.SubTrigger>Budget item</ContextMenu.SubTrigger>
         <ContextMenu.SubContent>
           {assignableBudgetItems(budgetItems).map((item) => (
             <ContextMenu.Item key={item.id} onClick={() => actions.changeBudgetItem(transaction, item.id)}>
@@ -62,7 +62,7 @@ const TransactionRowContextMenu: React.FC<TransactionRowContextMenuProps> = ({
           ))}
           <ContextMenu.Separator />
           <ContextMenu.Item onClick={() => actions.changeBudgetItem(transaction, null)}>
-            Clear Budget Item
+            Clear budget item
           </ContextMenu.Item>
         </ContextMenu.SubContent>
       </ContextMenu.Sub>
@@ -70,7 +70,7 @@ const TransactionRowContextMenu: React.FC<TransactionRowContextMenuProps> = ({
 
     {users.length > 0 && (
       <ContextMenu.Sub>
-        <ContextMenu.SubTrigger>Assign To</ContextMenu.SubTrigger>
+        <ContextMenu.SubTrigger>Assign to</ContextMenu.SubTrigger>
         <ContextMenu.SubContent>
           {users.map((user) => (
             <ContextMenu.Item key={user.id} onClick={() => actions.assignUser(transaction, user.id)}>
@@ -87,7 +87,7 @@ const TransactionRowContextMenu: React.FC<TransactionRowContextMenuProps> = ({
 
     {tags.length > 0 && (
       <ContextMenu.Sub>
-        <ContextMenu.SubTrigger>Apply Tag</ContextMenu.SubTrigger>
+        <ContextMenu.SubTrigger>Apply tag</ContextMenu.SubTrigger>
         <ContextMenu.SubContent>
           {tags.map((tag) => {
             const IconComponent = tagIconComponent(tag);

@@ -1,9 +1,13 @@
-import React, { useEffect, useState } from 'react';
-import { Box, Button, Card, Flex, Heading, Text } from '@radix-ui/themes';
-import { AlertTriangle, ChevronRight, Download } from 'lucide-react';
-import { formatMoney } from '@nuggets/shared';
+import React, { useEffect, useId, useState } from 'react';
+import { Button, Flex, Text } from '@radix-ui/themes';
+import { ChevronDown } from 'lucide-react';
 import type { Transaction } from '../../services/api';
 import { formatTimestampInApplicationTimezone } from '../../utils/timezone';
+import KeyValueList, { KeyValueRow } from '../KeyValueList';
+import { Money } from '../LedgerMoneyFormat';
+import SectionCard from '../SectionCard';
+import StatusDot from '../StatusDot';
+import { cx } from '../templateStyles';
 
 /** The import's instants, in the household's time zone. */
 interface ImportTimes {
@@ -12,18 +16,26 @@ interface ImportTimes {
   postedDate?: string;
 }
 
-/** One line of what the import said: its caption above its value. */
-const ImportDetail: React.FC<{ caption: string; children: React.ReactNode }> = ({ caption, children }) => (
-  <Box>
-    <Text size="1" color="gray" mb="1" as="div">{caption}</Text>
-    {children}
-  </Box>
+/**
+ * A long value from the bank (its text, an id), under its caption rather than beside it: the
+ * side column is narrow, and the text wraps anywhere rather than widen the card.
+ */
+const LongDetail: React.FC<{ caption: string; mono?: boolean; children: React.ReactNode }> = ({ caption, mono = false, children }) => (
+  <Flex direction="column" gap="1">
+    <Text as="div" color="gray" className="note-text">
+      {caption}
+    </Text>
+    <Text as="div" size="2" className={cx('break-all', mono && 'font-mono')}>
+      {children}
+    </Text>
+  </Flex>
 );
 
 /** What the bank's import said about a transaction, and how it differs from it now. */
 export const ImportInformationCard: React.FC<{ transaction: Transaction }> = ({ transaction }) => {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [times, setTimes] = useState<ImportTimes>({});
+  const advancedId = useId();
 
   useEffect(() => {
     const formatTimes = async () => {
@@ -44,123 +56,63 @@ export const ImportInformationCard: React.FC<{ transaction: Transaction }> = ({ 
 
   const extra = transaction.import_extra;
   const hasExtra = !!extra && typeof extra === 'object' && Object.keys(extra as Record<string, unknown>).length > 0;
+  const hasAdvanced = !!(transaction.import_provider || transaction.import_transaction_id || transaction.import_imported_at);
+  const amountDiffers = transaction.import_amount != null && transaction.import_amount !== transaction.amount;
 
   return (
-    <Card>
-      <Heading as="h3" size="3" mb="4">
-        <Flex align="center" gap="2">
-          <Download size={16} className="text-[var(--accent-11)]" />
-          Import Information
-        </Flex>
-      </Heading>
-
+    <SectionCard label="Import information" padded>
       <Flex direction="column" gap="3">
-        {transaction.import_description && (
-          <ImportDetail caption="Original Import Text">
-            <Text size="2" color="gray" highContrast as="div">
-              {transaction.import_description}
-            </Text>
-          </ImportDetail>
-        )}
+        <KeyValueList>
+          <KeyValueRow label="Source" value={transaction.is_import ? 'Imported transaction' : 'Manually created'} />
+          {amountDiffers && (
+            <KeyValueRow label="Original amount" note="Different from current amount" value={<Money amount={transaction.import_amount} tone="negative" />} />
+          )}
+          {transaction.import_posted_date && (
+            <KeyValueRow label="Posted" value={times.postedDate || new Date(transaction.import_posted_date).toLocaleString()} />
+          )}
+          {transaction.import_transacted_at && (
+            <KeyValueRow label="Transaction time" value={times.transactedAt || new Date(transaction.import_transacted_at).toLocaleString()} />
+          )}
+          {transaction.import_pending && <KeyValueRow label="Bank status" value={<StatusDot tone="amber">Pending at bank</StatusDot>} />}
+        </KeyValueList>
 
-        {transaction.import_amount != null && transaction.import_amount !== transaction.amount && (
-          <ImportDetail caption="Original Import Amount">
-            <Text size="2" weight="medium" color="gray" highContrast as="div">
-              {formatMoney(transaction.import_amount)}
-            </Text>
-            <Text size="1" color="orange" highContrast mt="1" as="div">
-              Different from current amount
-            </Text>
-          </ImportDetail>
-        )}
-
-        {transaction.import_posted_date && (
-          <ImportDetail caption="Import Posted Date">
-            <Text size="2" color="gray" highContrast as="div">
-              {times.postedDate || new Date(transaction.import_posted_date).toLocaleString()}
-            </Text>
-          </ImportDetail>
-        )}
-
-        {transaction.import_transacted_at && (
-          <ImportDetail caption="Import Transaction Time">
-            <Text size="2" color="gray" highContrast as="div">
-              {times.transactedAt || new Date(transaction.import_transacted_at).toLocaleString()}
-            </Text>
-          </ImportDetail>
-        )}
-
-        {transaction.import_pending && (
-          <ImportDetail caption="Import Status">
-            <Flex align="center" gap="2">
-              <AlertTriangle size={12} className="text-[var(--yellow-12)]" />
-              <Text size="2" weight="medium" color="yellow" highContrast>
-                Pending at Bank
-              </Text>
-            </Flex>
-          </ImportDetail>
-        )}
+        {transaction.import_description && <LongDetail caption="Original text">{transaction.import_description}</LongDetail>}
 
         {hasExtra ? (
-          <ImportDetail caption="Additional Import Data">
-            <pre className="text-xs text-[var(--gray-12)] whitespace-pre-wrap font-mono">{JSON.stringify(extra, null, 2)}</pre>
-          </ImportDetail>
+          <LongDetail caption="Additional data" mono>
+            <pre className="note-text whitespace-pre-wrap font-mono">{JSON.stringify(extra, null, 2)}</pre>
+          </LongDetail>
         ) : null}
 
-        {/* Advanced: expandable */}
-        {(transaction.import_provider || transaction.import_transaction_id || transaction.import_imported_at) && (
-          <Box pt="3" className="border-t border-[var(--gray-6)]">
-            <Button variant="ghost" color="gray" onClick={() => setShowAdvanced(!showAdvanced)} className="w-full">
-              <Flex align="center" justify="between" width="100%">
-                <Text size="2" weight="medium">Advanced</Text>
-                <ChevronRight size={16} className={`text-[var(--gray-11)] transition-transform ${showAdvanced ? 'rotate-90' : ''}`} />
-              </Flex>
-            </Button>
-
+        {hasAdvanced && (
+          <Flex direction="column" gap="3" pt="3" className="border-t border-[var(--hairline-soft)]">
+            <Flex>
+              <Button type="button" variant="ghost" color="gray" size="2" aria-expanded={showAdvanced} aria-controls={advancedId} onClick={() => setShowAdvanced(!showAdvanced)}>
+                Advanced
+                <ChevronDown size={14} aria-hidden="true" className={cx('transition-transform', showAdvanced && 'rotate-180')} />
+              </Button>
+            </Flex>
             {showAdvanced && (
-              <Flex direction="column" gap="3" mt="3" pl="2">
-                {transaction.import_provider && (
-                  <ImportDetail caption="Import Provider">
-                    <Text size="2" weight="medium" color="gray" highContrast style={{ textTransform: 'capitalize' }} as="div">
-                      {transaction.import_provider}
-                    </Text>
-                  </ImportDetail>
-                )}
-
-                {transaction.import_payee && (
-                  <ImportDetail caption="Import Payee">
-                    <Text size="2" weight="medium" color="gray" highContrast as="div">
-                      {transaction.import_payee}
-                    </Text>
-                  </ImportDetail>
-                )}
-
+              <Flex id={advancedId} direction="column" gap="3">
+                <KeyValueList>
+                  {transaction.import_provider && (
+                    <KeyValueRow label="Provider" value={<span className="capitalize">{transaction.import_provider}</span>} />
+                  )}
+                  {transaction.import_imported_at && (
+                    <KeyValueRow label="Imported" value={times.importedAt || new Date(transaction.import_imported_at).toLocaleString()} />
+                  )}
+                </KeyValueList>
+                {transaction.import_payee && <LongDetail caption="Payee">{transaction.import_payee}</LongDetail>}
                 {transaction.import_transaction_id && (
-                  <ImportDetail caption="Import Transaction ID">
-                    <Text size="2" color="gray" highContrast style={{ fontFamily: 'monospace', wordBreak: 'break-all' }} as="div">
-                      {transaction.import_transaction_id}
-                    </Text>
-                  </ImportDetail>
-                )}
-
-                {transaction.import_imported_at && (
-                  <ImportDetail caption="Import Date">
-                    <Text size="2" color="gray" highContrast as="div">
-                      {times.importedAt || new Date(transaction.import_imported_at).toLocaleString()}
-                    </Text>
-                  </ImportDetail>
+                  <LongDetail caption="Transaction ID" mono>
+                    {transaction.import_transaction_id}
+                  </LongDetail>
                 )}
               </Flex>
             )}
-          </Box>
+          </Flex>
         )}
-
-        <Box pt="2" className="text-center border-t border-[var(--gray-6)]">
-          <Text size="1" color="gray">
-            {transaction.is_import ? 'Imported Transaction' : 'Manually Created'}
-          </Text>
-        </Box>
       </Flex>
-    </Card>
+    </SectionCard>
   );
 };

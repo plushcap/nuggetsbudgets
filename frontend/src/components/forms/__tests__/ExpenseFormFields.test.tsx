@@ -38,19 +38,19 @@ const renderEnvelope = (values: Partial<ExpenseFormData>, currentBalance?: numbe
 describe('ExpenseFormFields envelope savings check', () => {
   it("doesn't ask for the whole target in one month when there's no target date", () => {
     renderEnvelope({ default_budget_amount: 15, rollover_target_amount: 175 });
-    expect(screen.getByLabelText('Target Date')).toBeInTheDocument();
-    expect(screen.queryByText('Insufficient Savings Amount')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Target date/ })).toBeInTheDocument();
+    expect(screen.queryByText('Monthly amount is too low')).not.toBeInTheDocument();
   });
 
   it('accepts a monthly amount that reaches the target by the target date', () => {
     // $175 over 12 months is $14.59 a month.
     renderEnvelope({ default_budget_amount: 15, rollover_target_amount: 175, rollover_target_date: monthsAhead(12) });
-    expect(screen.queryByText('Insufficient Savings Amount')).not.toBeInTheDocument();
+    expect(screen.queryByText('Monthly amount is too low')).not.toBeInTheDocument();
   });
 
   it("warns when the monthly amount won't get there, dividing by the months left", () => {
     renderEnvelope({ default_budget_amount: 15, rollover_target_amount: 175, rollover_target_date: monthsAhead(2) });
-    expect(screen.getByText('Insufficient Savings Amount')).toBeInTheDocument();
+    expect(screen.getByText('Monthly amount is too low')).toBeInTheDocument();
     expect(screen.getByText(/÷ 2 months until the target date = \$87\.50/)).toBeInTheDocument();
   });
 
@@ -63,6 +63,6 @@ describe('ExpenseFormFields envelope savings check', () => {
   it("measures an existing envelope from what's in it now", () => {
     renderEnvelope({ default_budget_amount: 15, rollover_target_amount: 175, rollover_starting_balance: 0, rollover_target_date: monthsAhead(2) }, 145);
     // ($175 - $145) ÷ 2 = $15: enough.
-    expect(screen.queryByText('Insufficient Savings Amount')).not.toBeInTheDocument();
+    expect(screen.queryByText('Monthly amount is too low')).not.toBeInTheDocument();
   });
 });

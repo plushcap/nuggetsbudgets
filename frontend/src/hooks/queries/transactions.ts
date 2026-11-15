@@ -83,6 +83,30 @@ export function useApplyTagToTransactionMutation() {
   const invalidate = useInvalidateTransactions();
   return useMutation({ mutationFn: (args: Parameters<typeof applyTagToTransaction>) => applyTagToTransaction(...args), onSuccess: invalidate });
 }
+/**
+ * Tags applied to many transactions at once: one request a tag and transaction (the API has
+ * no bulk tag), one after another, and the lists refreshed once when they are all done, not
+ * after each. A failure doesn't stop the rest: the answer counts them and keeps the last.
+ */
+export function useApplyTagsToTransactionsMutation() {
+  const invalidate = useInvalidateTransactions();
+  return useMutation({
+    mutationFn: async (pairs: ReadonlyArray<Parameters<typeof applyTagToTransaction>>) => {
+      let failed = 0;
+      let lastError: unknown;
+      for (const pair of pairs) {
+        try {
+          await applyTagToTransaction(...pair);
+        } catch (error) {
+          failed += 1;
+          lastError = error;
+        }
+      }
+      return { failed, lastError };
+    },
+    onSettled: invalidate,
+  });
+}
 export function useRemoveTagFromTransactionMutation() {
   const invalidate = useInvalidateTransactions();
   return useMutation({ mutationFn: (args: Parameters<typeof removeTagFromTransaction>) => removeTagFromTransaction(...args), onSuccess: invalidate });

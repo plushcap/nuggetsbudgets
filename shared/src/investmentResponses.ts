@@ -394,6 +394,12 @@ export const washSaleRowSchema = z.object({
   detection_date: dayText,
   disallowed_loss: responseAmount,
   sell_date: dayText,
+  /**
+   * The day the replacement shares were acquired, up to 30 days before or after the sale; null
+   * when the record names no replacement lot. `detection_date` is the day the match was recorded
+   * under, not this. Optional for a server that doesn't send it yet.
+   */
+  replacement_date: dayText.nullable().optional(),
 });
 export type WashSaleRow = z.infer<typeof washSaleRowSchema>;
 export const washSalesResponseSchema = z.array(washSaleRowSchema);
@@ -482,11 +488,20 @@ export const taxLossHarvestResponseSchema = z.object({
   candidates: z.array(
     z.object({
       security_id: z.number().int(),
+      security_uuid: z.uuid(),
       ticker: z.string(),
       lot_uuid: z.uuid(),
+      /** The day the lot was bought. */
+      acquisition_date: dayText,
       market_value: responseAmount,
       /** The size of the loss (positive). */
       unrealized_loss: responseAmount,
+      /**
+       * Set when the lot's loss, sold on the household's today, would be a wash sale: `bought` is
+       * the latest day more of the security was acquired within the window (a lot still held, with
+       * shares no loss has been matched to yet), and `until` the last day a sale would still be one.
+       */
+      wash_sale: z.object({ bought: dayText, until: dayText }).nullable(),
     })
   ),
   note: z.string(),

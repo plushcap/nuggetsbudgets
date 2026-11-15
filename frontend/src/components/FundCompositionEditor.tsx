@@ -1,17 +1,24 @@
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Controller, useFieldArray, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Card, Flex, Box, Grid, Text, TextField, Select, Button, IconButton, Badge, Callout } from '@radix-ui/themes';
-import { Plus, Trash2, Save, Info } from 'lucide-react';
+import { Box, Flex, Text, TextField, Select, Button, IconButton, Table } from '@radix-ui/themes';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { compositionUpsertSchema, type CompositionUpsertInput, securityType as securityTypes } from '@nuggets/shared';
 import RadixDatePicker from './RadixDatePicker';
+import TableCard, { ActionsCell, ActionsHeaderCell, MoneyCell, MoneyHeaderCell, TableRow } from './TableCard';
+import SettingsSection from './SettingsSection';
+import FormSection, { FormField } from './FormSection';
+import Notice from './Notice';
+import PageLoader from './PageLoader';
+import { TONE_TEXT } from './displayTones';
+import { BLOCK_GAP, cx } from './templateStyles';
 import { useFundCompositionQuery, useUpsertCompositionMutation } from '../hooks/queries/investments';
 import type { FundCompositionRow } from '../services/api/investments';
 import { logger } from '../utils/logger';
 import { apiErrorMessage } from '../utils/errors';
-import { todayLocal } from '../utils/dateUtils';
+import { formatCalendarDate, todayLocal } from '../utils/dateUtils';
 import { useFormReset } from '../hooks/useFormReset';
 import FieldError, { fieldErrorProps } from './forms/FieldError';
 
@@ -211,6 +218,18 @@ export const fundCompositionSchema = (securityUuid: string, dimension: string, s
       }
     });
 
+/** The rows of the dimension the form below is editing: tinted, so the two read as one. */
+const CURRENT_ROW = 'bg-[var(--surface-subtle)]';
+
+/** A dimension's name as people read it ("Asset class"). */
+const dimensionLabel = (dimension: string): string => DIM_META[dimension]?.label ?? dimension.replace(/_/g, ' ');
+
+/** A saved weight as the table shows it: "31.2%". */
+const weightText = (weight: number | string): string => `${Number(weight).toLocaleString('en-US', { maximumFractionDigits: 2 })}%`;
+
+/** A snapshot's day: "Oct 15, 2026". */
+const dayText = (day: string): string => formatCalendarDate(day, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
 const FundCompositionEditor: React.FC<{ securityUuid: string; isPassThrough: boolean; securityType: string }> = ({ securityUuid, isPassThrough, securityType }) => {
   const { data: composition, isLoading } = useFundCompositionQuery(securityUuid);
   const upsert = useUpsertCompositionMutation();
@@ -332,162 +351,303 @@ const FundCompositionEditor: React.FC<{ securityUuid: string; isPassThrough: boo
   const suggestions = SUGGESTIONS[dimension] ?? [];
   const fit = applicability(securityType, dimension);
 
+  // The table: every dimension this security can have, with what is saved for it (the latest
+  // snapshot), then any saved one that no longer applies (the security's type changed since).
+  const saved = composition ?? [];
+  const savedFor = (d: string) => saved.filter((r) => r.dimension === d);
+  const tableDimensions = [
+    ...applicableDimensions,
+    ...[...new Set(saved.map((r) => r.dimension))].filter((d) => !applicableDimensions.includes(d as (typeof DIMENSIONS)[number])),
+  ];
+  const classifiedCount = applicableDimensions.filter((d) => savedFor(d).length > 0).length;
+
+  const dimensionSelectId = `${idBase}-dimension`;
+  const editorRef = useRef<HTMLDivElement>(null);
+  /** A row's Edit: the form below starts on that dimension, in view, with the focus on its picker. */
+  const editDimension = (d: string) => {
+    setChosenDimension(d);
+    editorRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    document.getElementById(dimensionSelectId)?.focus({ preventScroll: true });
+  };
+
   return (
-    <Card>
-      <form noValidate onSubmit={handleSubmit(onSave, onRefused)}>
-        <Flex direction="column" gap="4" p="2">
-          <Box>
-            <Text as="div" size="3" weight="bold">Classification {singleMode ? '' : '(look-through)'}</Text>
-            <Text as="div" size="2" color="gray">
-              {singleMode
-                ? 'Pick one category per dimension. To split this into multiple weighted categories (e.g. a target-date fund), mark it as a pass-through fund above and save.'
-                : `Split this fund into weighted categories per dimension. Weights should total ~100% (${WEIGHT_MIN}–${WEIGHT_MAX}% allowed); any shortfall lands in the allocation report's "Unknown" bucket.`}
-            </Text>
-          </Box>
+    <Flex direction="column" gap={BLOCK_GAP} minWidth="0">
+      <TableCard
+        title="Classification"
+        minWidth="0"
+        {...(isLoading ? {} : { note: `${classifiedCount} of ${applicableDimensions.length} dimensions set` })}
+        {...(isLoading ? { empty: <PageLoader label="Loading classification" minHeight="8rem" size={28} /> } : {})}
+      >
+        <Table.Header>
+          <Table.Row>
+            <Table.ColumnHeaderCell>Dimension</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell>Category</Table.ColumnHeaderCell>
+            <MoneyHeaderCell>Weight</MoneyHeaderCell>
+            <ActionsHeaderCell />
+          </Table.Row>
+        </Table.Header>
+        <Table.Body>
+          {tableDimensions.flatMap((d) => {
+            const dimensionRows = savedFor(d);
+            const label = dimensionLabel(d);
+            const editable = applicableDimensions.includes(d as (typeof DIMENSIONS)[number]);
+            const total = Math.round(dimensionRows.reduce((sum, r) => sum + Number(r.weight_percentage), 0) * 10) / 10;
+            const edit = editable && (
+              <IconButton
+                type="button"
+                variant="ghost"
+                color="gray"
+                aria-label={`${dimensionRows.length > 0 ? 'Edit' : 'Set'} ${label.toLowerCase()}`}
+                onClick={() => editDimension(d)}
+              >
+                <Pencil size={15} />
+              </IconButton>
+            );
+            // One name cell (and one Edit) for the dimension, beside all its categories.
+            const span = Math.max(dimensionRows.length, 1);
+            const nameCell = (
+              <Table.RowHeaderCell rowSpan={span}>
+                <Flex direction="column">
+                  <Text size="2" weight="medium">
+                    {label}
+                  </Text>
+                  {dimensionRows[0] && (
+                    <Text as="span" weight="regular" color="gray" className="note-text">
+                      As of {dayText(dimensionRows[0].snapshot_date)}
+                    </Text>
+                  )}
+                  {dimensionRows.length > 1 && (
+                    <Text as="span" weight="regular" color="gray" className="note-text">
+                      Totals {weightText(total)}
+                    </Text>
+                  )}
+                  {dimensionRows[0] && !editable && (
+                    <Text as="span" weight="regular" color="gray" className="note-text">
+                      No longer applies to this type
+                    </Text>
+                  )}
+                </Flex>
+              </Table.RowHeaderCell>
+            );
+            if (dimensionRows.length === 0) {
+              return [
+                <TableRow key={d} className={cx(d === dimension && CURRENT_ROW)}>
+                  {nameCell}
+                  <Table.Cell>
+                    <Text color="gray">Not set</Text>
+                  </Table.Cell>
+                  <MoneyCell>
+                    <Text color="gray" weight="regular">
+                      —
+                    </Text>
+                  </MoneyCell>
+                  <ActionsCell>{edit}</ActionsCell>
+                </TableRow>,
+              ];
+            }
+            return dimensionRows.map((row, i) => (
+              <TableRow key={`${d}:${row.dimension_value}`} className={cx(d === dimension && CURRENT_ROW)}>
+                {i === 0 && nameCell}
+                <Table.Cell>{row.dimension_value}</Table.Cell>
+                <MoneyCell>{weightText(row.weight_percentage)}</MoneyCell>
+                {i === 0 && <ActionsCell rowSpan={span}>{edit}</ActionsCell>}
+              </TableRow>
+            ));
+          })}
+        </Table.Body>
+      </TableCard>
 
-          <Grid columns={{ initial: '1', sm: '2' }} gap="3">
-            <label>
-              <Text as="div" size="2" mb="1" weight="medium">Dimension</Text>
-              <Select.Root value={dimension} onValueChange={setChosenDimension}>
-                <Select.Trigger style={{ width: '100%' }} />
-                <Select.Content>
-                  {applicableDimensions.map((d) => <Select.Item key={d} value={d}>{DIM_META[d]?.label ?? d.replace('_', ' ')}</Select.Item>)}
-                </Select.Content>
-              </Select.Root>
-            </label>
-            <Box>
-              <Text as="div" id={`${idBase}-as-of-label`} size="2" mb="1" weight="medium">As-of date</Text>
-              <Controller
-                control={control}
-                name="snapshot_date"
-                render={({ field }) => <RadixDatePicker aria-labelledby={`${idBase}-as-of-label`} value={field.value} onChange={field.onChange} />}
-              />
-            </Box>
-          </Grid>
+      <Box ref={editorRef} minWidth="0">
+        <form noValidate onSubmit={handleSubmit(onSave, onRefused)} aria-label="Edit classification">
+          <SettingsSection
+            title={`Edit ${dimensionLabel(dimension).toLowerCase()}`}
+            description={
+              singleMode
+                ? 'Pick one category per dimension. To split this security into several weighted categories (a target-date fund, say), turn on “Pass-through fund” under More above and save.'
+                : `Split this fund into weighted categories per dimension. Weights should total about 100% (${WEIGHT_MIN}–${WEIGHT_MAX}% allowed); any shortfall lands in the allocation report’s “Unknown” bucket.`
+            }
+            actions={
+              /* Enabled: a save it can't make says why, beside the field (CLAUDE.md's form rules). */
+              <Button size="3" type="submit" loading={upsert.isPending}>
+                Save classification
+              </Button>
+            }
+          >
+            <FormSection>
+              <FormField label="Dimension" htmlFor={dimensionSelectId}>
+                <Select.Root size="3" value={dimension} onValueChange={setChosenDimension}>
+                  <Select.Trigger id={dimensionSelectId} />
+                  <Select.Content>
+                    {applicableDimensions.map((d) => (
+                      <Select.Item key={d} value={d}>
+                        {dimensionLabel(d)}
+                      </Select.Item>
+                    ))}
+                  </Select.Content>
+                </Select.Root>
+              </FormField>
+              <FormField label="As-of date" htmlFor={`${idBase}-as-of`} labelId={`${idBase}-as-of-label`}>
+                <Controller
+                  control={control}
+                  name="snapshot_date"
+                  render={({ field }) => (
+                    <RadixDatePicker id={`${idBase}-as-of`} size="3" aria-labelledby={`${idBase}-as-of-label`} value={field.value} onChange={field.onChange} />
+                  )}
+                />
+              </FormField>
+            </FormSection>
 
-          {/* Teach what this dimension is and which holdings it applies to. */}
-          <Callout.Root highContrast color={fit.state === 'sleeve' ? 'amber' : 'gray'}>
-            <Callout.Icon><Info size={16} /></Callout.Icon>
-            <Callout.Text>
-              <Text as="span" weight="medium">{DIM_META[dimension]?.label ?? dimension}:</Text>{' '}
+            {/* Teach what this dimension is and which holdings it applies to. */}
+            <Notice tone={fit.state === 'sleeve' ? 'warn' : 'neutral'} title={dimensionLabel(dimension)}>
               {DIM_META[dimension]?.help}
               {fit.note ? ` ${fit.note}` : ''}
-              {fit.state === 'sleeve'
-                ? ` Enter each weight as a share of the whole fund and use "Fill remaining" for the rest of the fund.`
-                : ''}
-            </Callout.Text>
-          </Callout.Root>
+              {fit.state === 'sleeve' ? ' Enter each weight as a share of the whole fund and use “Fill remaining” for the rest of the fund.' : ''}
+            </Notice>
 
-          {suggestions.length > 0 && (
-            <Flex gap="2" wrap="wrap" align="center">
-              <Text size="1" color="gray">Quick {singleMode ? 'pick' : 'add'}:</Text>
-              {suggestions.map((s) => (
-                <Button key={s} type="button" size="1" variant="soft" onClick={() => addSuggestion(s)}>
-                  <Plus size={12} />{s}
-                </Button>
-              ))}
-            </Flex>
-          )}
+            {suggestions.length > 0 && (
+              <Flex gap="2" wrap="wrap" align="center">
+                <Text color="gray" className="note-text">
+                  Quick {singleMode ? 'pick' : 'add'}
+                </Text>
+                {suggestions.map((s) => (
+                  <Button key={s} type="button" size="1" radius="full" variant="soft" color="gray" onClick={() => addSuggestion(s)}>
+                    {s}
+                  </Button>
+                ))}
+              </Flex>
+            )}
 
-          {isLoading ? (
-            <Text size="2" color="gray">Loading classification…</Text>
-          ) : singleMode ? (
-            <Flex direction="column" gap="1">
-              <Text as="label" htmlFor={categoryId} size="2" weight="medium">Category</Text>
-              <Controller
-                control={control}
-                name="rows.0.value"
-                render={({ field }) => (
-                  <TextField.Root
-                    id={categoryId}
-                    placeholder="e.g. Domestic Stock"
-                    value={field.value ?? ''}
-                    onChange={(e) => field.onChange(e.target.value)}
-                    onBlur={field.onBlur}
-                    {...fieldErrorProps(categoryId, shown(categoryId))}
+            {isLoading ? (
+              <Text size="2" color="gray">
+                Loading classification…
+              </Text>
+            ) : singleMode ? (
+              <FormSection columns={1}>
+                <FormField label="Category" htmlFor={categoryId} error={shown(categoryId)}>
+                  <Controller
+                    control={control}
+                    name="rows.0.value"
+                    render={({ field }) => (
+                      <TextField.Root
+                        id={categoryId}
+                        size="3"
+                        placeholder="e.g. Domestic Stock"
+                        value={field.value ?? ''}
+                        onChange={(e) => field.onChange(e.target.value)}
+                        onBlur={field.onBlur}
+                        {...fieldErrorProps(categoryId, shown(categoryId))}
+                      />
+                    )}
                   />
-                )}
-              />
-              <FieldError fieldId={categoryId} message={shown(categoryId)} />
-            </Flex>
-          ) : (
-            <Flex direction="column" gap="2">
-              {fields.map((row, i) => (
-                <Box key={row.id}>
-                  <Flex gap="2" align="center">
-                    <Box flexGrow="1">
-                      <Controller
-                        control={control}
-                        name={`rows.${i}.value`}
-                        render={({ field }) => (
-                          <TextField.Root
-                            id={rowCategoryId(i)}
-                            aria-label={`Category ${i + 1}`}
-                            placeholder="e.g. Domestic Stock"
-                            value={field.value}
-                            onChange={(e) => field.onChange(e.target.value)}
-                            onBlur={field.onBlur}
-                            {...fieldErrorProps(rowCategoryId(i), shown(rowCategoryId(i)))}
-                          />
-                        )}
-                      />
-                    </Box>
-                    <Box width="110px">
-                      <Controller
-                        control={control}
-                        name={`rows.${i}.weight`}
-                        render={({ field }) => (
-                          <TextField.Root
-                            id={weightId(i)}
-                            aria-label={`Category ${i + 1} weight`}
-                            type="number"
-                            inputMode="decimal"
-                            placeholder="%"
-                            value={field.value}
-                            onChange={(e) => field.onChange(e.target.value)}
-                            onBlur={field.onBlur}
-                            {...fieldErrorProps(weightId(i), shown(weightId(i)))}
-                          >
-                            <TextField.Slot side="right">%</TextField.Slot>
-                          </TextField.Root>
-                        )}
-                      />
-                    </Box>
-                    <IconButton type="button" variant="soft" color="gray" aria-label="Remove row" onClick={() => removeRow(i)}>
-                      <Trash2 size={16} />
-                    </IconButton>
-                  </Flex>
-                  <FieldError fieldId={rowCategoryId(i)} message={shown(rowCategoryId(i))} />
-                  <FieldError fieldId={weightId(i)} message={shown(weightId(i))} />
-                </Box>
-              ))}
-              <Flex justify="between" align="center" mt="1" wrap="wrap" gap="2">
+                </FormField>
+              </FormSection>
+            ) : (
+              <Flex direction="column" gap="3">
+                <Table.Root variant="surface" size="1" className="[--table-cell-padding:var(--space-2)_var(--space-3)]">
+                  <Table.Header>
+                    <Table.Row>
+                      <Table.ColumnHeaderCell>Category</Table.ColumnHeaderCell>
+                      <Table.ColumnHeaderCell width="132px">Weight</Table.ColumnHeaderCell>
+                      <ActionsHeaderCell label="Remove" />
+                    </Table.Row>
+                  </Table.Header>
+                  <Table.Body>
+                    {fields.map((row, i) => (
+                      <Table.Row key={row.id} align="start">
+                        <Table.Cell>
+                          <Flex direction="column" gap="1">
+                            <Controller
+                              control={control}
+                              name={`rows.${i}.value`}
+                              render={({ field }) => (
+                                <TextField.Root
+                                  id={rowCategoryId(i)}
+                                  size="2"
+                                  aria-label={`Category ${i + 1}`}
+                                  placeholder="e.g. Domestic Stock"
+                                  value={field.value}
+                                  onChange={(e) => field.onChange(e.target.value)}
+                                  onBlur={field.onBlur}
+                                  {...fieldErrorProps(rowCategoryId(i), shown(rowCategoryId(i)))}
+                                />
+                              )}
+                            />
+                            <FieldError fieldId={rowCategoryId(i)} message={shown(rowCategoryId(i))} />
+                          </Flex>
+                        </Table.Cell>
+                        <Table.Cell>
+                          <Flex direction="column" gap="1">
+                            <Controller
+                              control={control}
+                              name={`rows.${i}.weight`}
+                              render={({ field }) => (
+                                <TextField.Root
+                                  id={weightId(i)}
+                                  size="2"
+                                  aria-label={`Category ${i + 1} weight`}
+                                  type="number"
+                                  inputMode="decimal"
+                                  placeholder="0"
+                                  value={field.value}
+                                  onChange={(e) => field.onChange(e.target.value)}
+                                  onBlur={field.onBlur}
+                                  className="[&_input]:text-right"
+                                  {...fieldErrorProps(weightId(i), shown(weightId(i)))}
+                                >
+                                  <TextField.Slot side="right">%</TextField.Slot>
+                                </TextField.Root>
+                              )}
+                            />
+                            <FieldError fieldId={weightId(i)} message={shown(weightId(i))} />
+                          </Flex>
+                        </Table.Cell>
+                        <ActionsCell>
+                          <IconButton type="button" size="2" variant="ghost" color="gray" aria-label="Remove row" onClick={() => removeRow(i)}>
+                            <Trash2 size={15} />
+                          </IconButton>
+                        </ActionsCell>
+                      </Table.Row>
+                    ))}
+                    <Table.Row>
+                      <Table.RowHeaderCell>
+                        <Text weight="bold">Total</Text>
+                      </Table.RowHeaderCell>
+                      <Table.Cell>
+                        {/* Under the weights' own figures: past the boxes' "%" slot. */}
+                        <Flex justify="end" pr="2">
+                          <Text weight="bold" className={withinTolerance ? TONE_TEXT.green : TONE_TEXT.amber}>
+                            {totalRounded}%
+                          </Text>
+                        </Flex>
+                      </Table.Cell>
+                      <Table.Cell />
+                    </Table.Row>
+                  </Table.Body>
+                </Table.Root>
                 <Flex gap="2" wrap="wrap">
-                  <Button type="button" size="1" variant="soft" color="gray" onClick={addRow}>
-                    <Plus size={12} />Add row
+                  <Button type="button" size="2" variant="soft" color="gray" onClick={addRow}>
+                    <Plus size={14} />
+                    Add row
                   </Button>
                   {remainder >= 0.5 && nonResidualTotal > 0 && (
-                    <Button type="button" size="1" variant="soft" onClick={fillRemainder}>
-                      <Plus size={12} />Fill remaining {remainder}% as &ldquo;{residualLabel}&rdquo;
+                    <Button type="button" size="2" variant="soft" color="gray" onClick={fillRemainder}>
+                      <Plus size={14} />
+                      Fill remaining {remainder}% as &ldquo;{residualLabel}&rdquo;
                     </Button>
                   )}
                 </Flex>
-                <Badge highContrast color={withinTolerance ? 'green' : 'amber'} variant="soft" radius="full">Total: {totalRounded}%</Badge>
+                {/* Focused, with its message, when a save is refused for the total. */}
+                {totalProblem && (
+                  <Text as="p" id={totalId} tabIndex={-1} size="1" color="amber">
+                    {totalProblem}
+                  </Text>
+                )}
               </Flex>
-              {/* Focused, with its message, when a save is refused for the total. */}
-              {totalProblem && <Text as="p" id={totalId} tabIndex={-1} size="1" color="amber" highContrast>{totalProblem}</Text>}
-            </Flex>
-          )}
-
-          <Flex justify="end">
-            {/* Enabled: a save it can't make says why, beside the field (CLAUDE.md's form rules). */}
-            <Button type="submit" loading={upsert.isPending}>
-              <Save size={16} />Save classification
-            </Button>
-          </Flex>
-        </Flex>
-      </form>
-    </Card>
+            )}
+          </SettingsSection>
+        </form>
+      </Box>
+    </Flex>
   );
 };
 

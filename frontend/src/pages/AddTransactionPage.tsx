@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -8,6 +8,7 @@ import {
   TRANSACTION_STATUSES,
   TRANSACTION_STATUS_LABELS,
   TRANSACTION_TYPE_LABELS,
+  type TransactionType,
   transactionType,
   transactionStatus,
   transactionReviewStatus,
@@ -18,9 +19,6 @@ import { logger } from '../utils/logger';
 import { apiErrorMessage } from '../utils/errors';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft, Check, AlertTriangle
-} from 'lucide-react';
-import {
   useAccountQuery,
   useBudgetItemsQuery,
   useBudgetPeriodsQuery,
@@ -28,23 +26,31 @@ import {
   useCreateMerchantMutation,
   useCreateTransactionMutation,
 } from '../hooks/queries';
+import type { Account, BudgetItem, BudgetPeriod, MerchantLite } from '../services/api';
 import toast from 'react-hot-toast';
 import { CreateTransactionFormData, createDefaultTransactionForm } from '../types/forms';
-import { Card, Select, TextArea, Badge, Flex, Grid, Box, Heading, Text, Button } from '@radix-ui/themes';
+import { Button, Flex, Grid, SegmentedControl, Select, TextField } from '@radix-ui/themes';
 import FormSelectRoot from '../components/forms/FormSelectRoot';
-import FieldError, { fieldErrorProps, fieldErrorDescribedBy } from '../components/forms/FieldError';
+import { fieldErrorProps, fieldErrorDescribedBy } from '../components/forms/FieldError';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
+import EmptyState from '../components/EmptyState';
+import FormCard from '../components/FormCard';
+import FormSection, { FormField, fieldHintId } from '../components/FormSection';
+import FormActions from '../components/FormActions';
+import { SEGMENTS } from '../components/forms/entryFormStyles';
+import { scaled } from '../components/templateStyles';
+import { useBreadcrumb } from '../components/shell/pageChrome';
 import RadixMerchantSelector from '../components/RadixMerchantSelector';
 import RadixDatePicker from '../components/RadixDatePicker';
 import CurrencyInput from '../components/CurrencyInput';
 import { nullableAmountInput, refuseAmountPastColumn } from '../components/forms/optionalAmount';
 import { periodChoices } from '../utils/budgetPeriods';
 import { assignableBudgetItems } from '../utils/budgetItems';
+import { isCalendarDateInRange } from '../utils/dateUtils';
 import { focusFirstError } from '../utils/focusFirstError';
 import { EMPTY_LIST } from '../utils/emptyList';
 import PageContainer from '../components/PageContainer';
-import { formatCurrency } from '../utils/currency';
 
 /**
  * What Add Transaction accepts: a merchant, an amount other than zero and a date,
@@ -68,15 +74,6 @@ export const addTransactionFormSchema = z.object({
   budget_period_id: z.number().nullable(),
 });
 
-const TYPE_COLOR: Record<string, 'green' | 'red' | 'purple' | 'blue' | 'orange' | 'gray'> = {
-  income: 'green',
-  expense: 'red',
-  payment: 'purple',
-  transfer: 'blue',
-  'balance adjustment': 'orange',
-};
-
-
 /** Each field's control, in the order the form shows them: the first with an error gets the focus. */
 const FIELD_ORDER = [
   ['type', '#add-tx-type'],
@@ -85,6 +82,19 @@ const FIELD_ORDER = [
   ['transaction_date', '#add-tx-date-field'],
   ['description', '#add-tx-description'],
 ] as const;
+
+/** The type switch's last segment: the types it has no segment for, picked from a list under it. */
+const MORE_TYPES = 'more';
+
+/** The budget period a calendar date falls in (an archived one isn't offered), or none. */
+const periodOf = (budgetPeriods: readonly BudgetPeriod[], date: string): number | null =>
+  budgetPeriods.find((period) => !period.archived_at && isCalendarDateInRange(date, period.start_date, period.end_date))?.id ?? null;
+
+/** The form as it opens: today's defaults, in the budget period of its date. */
+const startingValues = (budgetPeriods: readonly BudgetPeriod[]): CreateTransactionFormData => {
+  const defaults = createDefaultTransactionForm();
+  return { ...defaults, budget_period_id: periodOf(budgetPeriods, defaults.transaction_date) };
+};
 
 const AddTransactionPage: React.FC = () => {
   const { accountUuid } = useParams<{ accountUuid: string }>();
@@ -96,6 +106,56 @@ const AddTransactionPage: React.FC = () => {
   const { data: budgetPeriods = EMPTY_LIST, isLoading: budgetPeriodsLoading } = useBudgetPeriodsQuery();
   const { data: merchants = EMPTY_LIST, isLoading: merchantsLoading } = useMerchantsQuery({ lite: true });
   const loading = accountLoading || budgetItemsLoading || budgetPeriodsLoading || merchantsLoading;
+  // … / Accounts / <the account> / Add transaction
+  useBreadcrumb(account ? [{ label: account.name, to: `/accounts/${account.uuid}` }] : []);
+
+  // Redirect when no account was provided in the route.
+  useEffect(() => {
+    if (!accountUuid) {
+      toast.error('Account not found');
+      navigate('/accounts');
+    }
+  }, [accountUuid, navigate]);
+
+  if (loading) {
+    return (
+      <PageContainer width="form">
+        <PageLoader label="Loading…" />
+      </PageContainer>
+    );
+  }
+
+  if (!account) {
+    return (
+      <PageContainer width="form">
+        <PageHeader eyebrow="Ledger · Transactions" title="Add transaction" backPath="/accounts" backLabel="Back to accounts" />
+        <EmptyState
+          title="Account not found"
+          description="The account you're looking for doesn't exist or may have been deleted."
+          action={
+            <Button variant="soft" color="gray" onClick={() => navigate('/accounts')}>
+              Go to accounts
+            </Button>
+          }
+        />
+      </PageContainer>
+    );
+  }
+
+  // The form mounts once its lists have loaded, so it starts in the budget period of its date.
+  return <AddTransactionForm account={account} budgetItems={budgetItems} budgetPeriods={budgetPeriods} merchants={merchants} />;
+};
+
+interface AddTransactionFormProps {
+  account: Account;
+  budgetItems: BudgetItem[];
+  budgetPeriods: BudgetPeriod[];
+  merchants: MerchantLite[];
+}
+
+const AddTransactionForm: React.FC<AddTransactionFormProps> = ({ account, budgetItems, budgetPeriods, merchants }) => {
+  const navigate = useNavigate();
+  const accountPath = `/accounts/${account.uuid}`;
 
   const createMerchantMutation = useCreateMerchantMutation();
   const createTransactionMutation = useCreateTransactionMutation();
@@ -105,23 +165,45 @@ const AddTransactionPage: React.FC = () => {
     register,
     handleSubmit,
     setValue,
+    reset,
     formState: { errors, isSubmitting },
   } = useForm<CreateTransactionFormData>({
-    defaultValues: createDefaultTransactionForm(),
+    defaultValues: startingValues(budgetPeriods),
     resolver: zodResolver(addTransactionFormSchema) as never,
     // Most fields here are custom controls; focusFirstError (below) focuses them.
     shouldFocusError: false,
   });
-  const [type, amount, merchantId] = useWatch({ control, name: ['type', 'amount', 'merchant_id'] });
+  const [type, merchantName, merchantId] = useWatch({ control, name: ['type', 'merchant_name', 'merchant_id'] });
   const saving = isSubmitting || createMerchantMutation.isPending;
-
-  // Redirect when no account was provided in the route.
+  // The budget period follows the date until someone picks one.
+  const periodPicked = useRef(false);
+  // "Add another" saved one: once the emptied form has rendered, the amount takes the focus
+  // (focused before that, the box would start from the amount just saved).
+  const [added, setAdded] = useState(0);
   useEffect(() => {
-    if (!accountUuid) {
-      toast.error('Account not found');
-      navigate('/accounts');
+    if (added > 0) document.querySelector<HTMLElement>('#add-tx-amount')?.focus();
+  }, [added]);
+
+  // The switch's own types: an expense, and money coming in (income, or on a card or a loan,
+  // which takes no income, a payment). A transfer between two accounts has a form of its
+  // own, which writes both sides; the rest are picked from a list under the switch. A
+  // starting balance is the account's opening balance, which its form sets.
+  const isLiability = account.type === assetType.enum.Liability;
+  const switchTypes: TransactionType[] = [transactionType.enum.expense, isLiability ? transactionType.enum.payment : transactionType.enum.income];
+  const otherTypes = TRANSACTION_TYPE_OPTIONS.filter(
+    (t) => t !== transactionType.enum['starting balance'] && !switchTypes.includes(t) && (t !== transactionType.enum.income || !isLiability),
+  );
+  const onSwitch = switchTypes.includes(type);
+
+  const chooseType = (value: string) => {
+    if (value === transactionType.enum.transfer) {
+      // The transfer form goes back to this account, saved or cancelled.
+      navigate(`/transfertransaction?source=${account.uuid}`, { state: { from: accountPath } });
+      return;
     }
-  }, [accountUuid, navigate]);
+    const next = value === MORE_TYPES ? otherTypes[0] : switchTypes.find((t) => t === value);
+    if (next) setValue('type', next, { shouldValidate: true });
+  };
 
   const handleCreateNewMerchant = async (name: string) => {
     try {
@@ -138,12 +220,8 @@ const AddTransactionPage: React.FC = () => {
     }
   };
 
-  const onSubmit = async (formData: CreateTransactionFormData) => {
-    if (!account?.uuid) {
-      toast.error('Account not found');
-      return;
-    }
-
+  /** Save the transaction, then go back to the account, or (`another`) start the next one here. */
+  const onSubmit = async (formData: CreateTransactionFormData, another: boolean) => {
     try {
       // If merchant name exists but no merchant_id, create the merchant first
       let merchantId = formData.merchant_id;
@@ -179,336 +257,290 @@ const AddTransactionPage: React.FC = () => {
       });
 
       toast.success('Transaction created successfully');
-      navigate(`/accounts/${account.uuid}`);
+      if (another) {
+        // The next one of a pile: the same account, date, type, period and statuses.
+        reset({
+          ...createDefaultTransactionForm(),
+          transaction_date: formData.transaction_date,
+          type: formData.type,
+          status: formData.status,
+          review_status: formData.review_status,
+          budget_period_id: formData.budget_period_id,
+        });
+        setAdded((count) => count + 1);
+      } else {
+        navigate(accountPath);
+      }
     } catch (error) {
       logger.error({ err: error }, 'Failed to create transaction');
       toast.error(apiErrorMessage(error, 'Failed to create transaction'));
     }
   };
+  const save = (another: boolean) =>
+    handleSubmit(
+      (formData) => onSubmit(formData, another),
+      (formErrors) => focusFirstError(formErrors, FIELD_ORDER),
+    );
 
   const handleCancel = () => {
-    navigate(`/accounts/${account?.uuid || ''}`);
+    navigate(accountPath);
   };
-
-  if (loading) {
-    return (
-      <PageContainer width="form">
-        <PageLoader label="Loading…" />
-      </PageContainer>
-    );
-  }
-
-  if (!account) {
-    return (
-      <PageContainer width="form">
-        <Flex direction="column" align="center" justify="center" gap="4" py="9">
-          <AlertTriangle size={64} className="text-[var(--gray-11)]" />
-          <Heading size="5">Account not found</Heading>
-          <Text color="gray" align="center">The account you're looking for doesn't exist or may have been deleted.</Text>
-          <Button onClick={() => navigate('/accounts')}>
-            <ArrowLeft size={16} />
-            Go to Accounts
-          </Button>
-        </Flex>
-      </PageContainer>
-    );
-  }
 
   return (
     <PageContainer width="form">
-      {/* Header - Consistent with Transaction Details */}
       <PageHeader
-        title="Add Transaction"
-        subtitle={`${account.name} • ${account.account_type}`}
+        eyebrow="Ledger · Transactions"
+        title="Add transaction"
+        subtitle={account.name}
         onBack={handleCancel}
+        backLabel="Back to the account"
       />
 
-      {/* Form Content */}
-      <Card>
-        <Heading as="h2" size="4" mb="6">Transaction Information</Heading>
-
-        <Flex asChild direction="column" gap="6">
-        <form onSubmit={handleSubmit(onSubmit, (formErrors) => focusFirstError(formErrors, FIELD_ORDER))} noValidate>
-
-          {/* Basic Information */}
-          <Flex direction="column" gap="3">
-            <Heading as="h3" size="2">Basic Information</Heading>
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-              {/* Transaction Type */}
-              <Flex direction="column">
-                <Text as="label" htmlFor="add-tx-type" size="2" weight="medium" mb="2" style={{ display: 'block' }}>
-                  Transaction Type
-                </Text>
-                <Controller
-                  control={control}
-                  name="type"
-                  render={({ field }) => (
-                    <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
-                      <Select.Trigger id="add-tx-type" {...fieldErrorProps('add-tx-type', errors.type)} />
-                      <Select.Content>
-                        {/* A liability account takes no income (the server refuses one). A
-                            starting balance is the account's opening balance, which its form sets. */}
-                        {TRANSACTION_TYPE_OPTIONS.filter(
-                          (t) => t !== 'starting balance' && (t !== 'income' || account.type !== assetType.enum.Liability),
-                        ).map((t) => (
-                          <Select.Item key={t} value={t}>{TRANSACTION_TYPE_LABELS[t]}</Select.Item>
-                        ))}
-                      </Select.Content>
-                    </FormSelectRoot>
-                  )}
-                />
-                <FieldError fieldId="add-tx-type" message={errors.type?.message} />
-                <Box mt="2" aria-hidden="true">
-                  <Badge color={TYPE_COLOR[type] ?? 'gray'} variant="soft">
-                    {TRANSACTION_TYPE_LABELS[type]}
-                  </Badge>
-                </Box>
+      <FormCard onSubmit={save(false)}>
+        <Flex direction="column" gap={scaled(22)} minWidth="0">
+          <FormSection>
+            <FormField label="Type" htmlFor="add-tx-type" labelId="add-tx-type-label" span="full" error={errors.type?.message}>
+              {/* A row lets the switch keep its own width; on a phone it takes the field's. */}
+              <Flex direction={{ initial: 'column', sm: 'row' }}>
+                <SegmentedControl.Root
+                  id="add-tx-type"
+                  size="2"
+                  aria-labelledby="add-tx-type-label"
+                  value={onSwitch ? type : MORE_TYPES}
+                  onValueChange={chooseType}
+                  className={SEGMENTS}
+                >
+                  {switchTypes.map((t) => (
+                    <SegmentedControl.Item key={t} value={t}>
+                      {TRANSACTION_TYPE_LABELS[t]}
+                    </SegmentedControl.Item>
+                  ))}
+                  <SegmentedControl.Item value={transactionType.enum.transfer}>{TRANSACTION_TYPE_LABELS.transfer}</SegmentedControl.Item>
+                  <SegmentedControl.Item value={MORE_TYPES}>Other</SegmentedControl.Item>
+                </SegmentedControl.Root>
               </Flex>
+            </FormField>
 
-              {/* Amount */}
-              <Box>
-                <Text as="label" htmlFor="add-tx-amount" size="2" weight="medium" mb="2" style={{ display: 'block' }}>
-                  Amount *
-                </Text>
-                <Controller
-                  control={control}
-                  name="amount"
-                  render={({ field }) => (
-                    <CurrencyInput
-                      id="add-tx-amount"
-                      required
-                      {...nullableAmountInput(field.value, field.onChange)}
-                      onBlur={field.onBlur}
-                      size="3"
-                      allowNegative
-                      {...fieldErrorProps('add-tx-amount', errors.amount)}
-                    />
-                  )}
-                />
-                <FieldError fieldId="add-tx-amount" message={errors.amount?.message} />
-                {amount !== null && Number.isFinite(amount) && amount !== 0 && (
-                  <Text as="div" size="2" color="gray" mt="2">
-                    Preview: {formatCurrency(amount)}
-                  </Text>
+            {!onSwitch && (
+              <FormField
+                label="Record as"
+                htmlFor="add-tx-other-type"
+                span="full"
+                hint="These keep the sign you enter: money leaving the account is a negative amount. A transfer recorded here has this side only; to move money between two of your accounts, choose Transfer above."
+              >
+                {/* The list is one column wide, as the fields under it are. */}
+                <Grid columns={{ initial: '1', sm: '2' }} gapX="4">
+                  <Controller
+                    control={control}
+                    name="type"
+                    render={({ field }) => (
+                      <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
+                        <Select.Trigger id="add-tx-other-type" {...fieldErrorProps('add-tx-other-type', undefined, fieldHintId('add-tx-other-type'))} />
+                        <Select.Content>
+                          {otherTypes.map((t) => (
+                            <Select.Item key={t} value={t}>
+                              {t === transactionType.enum.transfer ? `${TRANSACTION_TYPE_LABELS[t]} (this account only)` : TRANSACTION_TYPE_LABELS[t]}
+                            </Select.Item>
+                          ))}
+                        </Select.Content>
+                      </FormSelectRoot>
+                    )}
+                  />
+                </Grid>
+              </FormField>
+            )}
+
+            <FormField label="Amount" htmlFor="add-tx-amount" required error={errors.amount?.message}>
+              <Controller
+                control={control}
+                name="amount"
+                render={({ field }) => (
+                  <CurrencyInput
+                    id="add-tx-amount"
+                    required
+                    {...nullableAmountInput(field.value, field.onChange)}
+                    onBlur={field.onBlur}
+                    size="3"
+                    allowNegative
+                    {...fieldErrorProps('add-tx-amount', errors.amount)}
+                  />
                 )}
-              </Box>
-            </Grid>
-          </Flex>
+              />
+            </FormField>
 
-          {/* Merchant and Date */}
-          <Flex direction="column" gap="3" pt="2" className="border-t border-[var(--gray-6)]">
-            <Heading as="h3" size="2">Merchant and Date</Heading>
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-              {/* Merchant Name */}
-              <Box>
-                <Text as="div" id="add-tx-merchant" size="2" weight="medium" mb="2">
-                  Merchant Name *
-                </Text>
-                <Controller
-                  control={control}
-                  name="merchant_name"
-                  render={({ field }) => (
-                    <RadixMerchantSelector
-                      id="add-tx-merchant-field"
-                      aria-labelledby="add-tx-merchant"
-                      clearable
-                      value={field.value}
-                      onChange={(value) => {
-                        // A typed name isn't an existing merchant (yet).
-                        field.onChange(value);
-                        setValue('merchant_id', null);
-                      }}
-                      onSelectMerchant={(merchant) => {
-                        if (!merchant) return;
-                        field.onChange(merchant.name);
-                        setValue('merchant_id', merchant.id);
-                      }}
-                      onCreateNew={handleCreateNewMerchant}
-                      merchants={merchants}
-                      loading={loading}
-                      required={true}
-                      error={errors.merchant_name?.message}
-                      size="3"
-                    />
-                  )}
-                />
-                {merchantId && (
-                  <Text as="div" size="1" color="green" mt="2" className="flex items-center gap-1" highContrast>
-                    <Check size={12} aria-hidden="true" />
-                    Using existing merchant
-                  </Text>
-                )}
-              </Box>
-
-              {/* Transaction Date */}
-              <Box>
-                <Text as="div" id="add-tx-date" size="2" weight="medium" mb="2">
-                  Transaction Date *
-                </Text>
-                <Controller
-                  control={control}
-                  name="transaction_date"
-                  render={({ field }) => (
-                    <RadixDatePicker
-                      id="add-tx-date-field"
-                      aria-labelledby="add-tx-date"
-                      aria-describedby={fieldErrorDescribedBy('add-tx-date-field', errors.transaction_date)}
-                      value={field.value}
-                      onChange={field.onChange}
-                      placeholder="Select transaction date"
-                      size="3"
-                    />
-                  )}
-                />
-                <FieldError fieldId="add-tx-date-field" message={errors.transaction_date?.message} />
-              </Box>
-            </Grid>
-          </Flex>
-
-          {/* Description */}
-          <Box pt="2" className="border-t border-[var(--gray-6)]">
-            <Text as="label" htmlFor="add-tx-description" size="2" weight="medium" mb="2" style={{ display: 'block' }}>
-              Description
-            </Text>
-            <TextArea
-              id="add-tx-description"
-              {...register('description')}
-              placeholder="Enter description (optional)"
-              rows={3}
-              size="3"
-              variant="surface"
-            />
-          </Box>
-
-          {/* Budget Information */}
-          <Flex direction="column" gap="3" pt="2" className="border-t border-[var(--gray-6)]">
-            <Heading as="h3" size="2">Budget Information</Heading>
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-              {/* Budget Period */}
-              <Flex direction="column">
-                <Text as="label" htmlFor="add-tx-budget-period" size="2" weight="medium" mb="2" style={{ display: 'block' }}>
-                  Budget Period
-                </Text>
-                <Controller
-                  control={control}
-                  name="budget_period_id"
-                  render={({ field }) => (
-                    <FormSelectRoot
-                      value={field.value?.toString() || 'none'}
-                      onValueChange={(value) => field.onChange(value === 'none' ? null : Number(value))}
-                      size="3"
-                    >
-                      <Select.Trigger id="add-tx-budget-period" />
-                      <Select.Content>
-                        <Select.Item value="none">Select budget period (optional)</Select.Item>
-                        {periodChoices(budgetPeriods, field.value).map(period => (
-                          <Select.Item key={period.id} value={period.id.toString()}>
-                            {period.name}
-                          </Select.Item>
-                        ))}
-                      </Select.Content>
-                    </FormSelectRoot>
-                  )}
-                />
-              </Flex>
-
-              {/* Budget Item */}
-              <Flex direction="column">
-                <Text as="label" htmlFor="add-tx-budget-item" size="2" weight="medium" mb="2" style={{ display: 'block' }}>
-                  Budget Item
-                </Text>
-                <Controller
-                  control={control}
-                  name="budget_item_id"
-                  render={({ field }) => (
-                    <FormSelectRoot
-                      value={field.value?.toString() || 'none'}
-                      onValueChange={(value) => field.onChange(value === 'none' ? null : Number(value))}
-                      size="3"
-                    >
-                      <Select.Trigger id="add-tx-budget-item" />
-                      <Select.Content>
-                        <Select.Item value="none">Select budget item (optional)</Select.Item>
-                        {assignableBudgetItems(budgetItems).map(item => (
-                          <Select.Item key={item.id} value={item.id.toString()}>
-                            {item.name}
-                          </Select.Item>
-                        ))}
-                      </Select.Content>
-                    </FormSelectRoot>
-                  )}
-                />
-              </Flex>
-            </Grid>
-          </Flex>
-
-          {/* Transaction Settings */}
-          <Flex direction="column" gap="3" pt="2" className="border-t border-[var(--gray-6)]">
-            <Heading as="h3" size="2">Transaction Settings</Heading>
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-              {/* Status */}
-              <Flex direction="column">
-                <Text as="label" htmlFor="add-tx-status" size="2" weight="medium" mb="2" style={{ display: 'block' }}>
-                  Status
-                </Text>
-                <Controller
-                  control={control}
-                  name="status"
-                  render={({ field }) => (
-                    <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
-                      <Select.Trigger id="add-tx-status" />
-                      <Select.Content>
-                        {TRANSACTION_STATUSES.map((s) => (
-                          <Select.Item key={s} value={s}>{TRANSACTION_STATUS_LABELS[s]}</Select.Item>
-                        ))}
-                      </Select.Content>
-                    </FormSelectRoot>
-                  )}
-                />
-              </Flex>
-
-              {/* Review Status */}
-              <Flex direction="column">
-                <Text as="label" htmlFor="add-tx-review-status" size="2" weight="medium" mb="2" style={{ display: 'block' }}>
-                  Review Status
-                </Text>
-                <Controller
-                  control={control}
-                  name="review_status"
-                  render={({ field }) => (
-                    <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
-                      <Select.Trigger id="add-tx-review-status" />
-                      <Select.Content>
-                        {REVIEW_STATUSES.map((s) => (
-                          <Select.Item key={s} value={s}>{REVIEW_STATUS_LABELS[s]}</Select.Item>
-                        ))}
-                      </Select.Content>
-                    </FormSelectRoot>
-                  )}
-                />
-              </Flex>
-            </Grid>
-          </Flex>
-
-          {/* Form Actions. The button stays enabled: a refused submit names what's missing
-              at each field and focuses the first one. */}
-          <Flex align="center" justify="end" gap="3" pt="4" className="border-t border-[var(--gray-6)]">
-            <Button
-              type="button"
-              variant="soft"
-              color="gray"
-              onClick={handleCancel}
+            <FormField
+              label="Merchant"
+              htmlFor="add-tx-merchant-field"
+              labelId="add-tx-merchant"
+              required
+              hint={
+                merchantId
+                  ? 'One of your merchants.'
+                  : merchantName?.trim()
+                    ? `“${merchantName.trim()}” will be added as a new merchant.`
+                    : 'Start typing to search or add.'
+              }
             >
-              Cancel
-            </Button>
-            <Button type="submit" disabled={saving} loading={saving}>
-              <Check size={16} />
-              Create Transaction
-            </Button>
-          </Flex>
-        </form>
+              <Controller
+                control={control}
+                name="merchant_name"
+                render={({ field }) => (
+                  <RadixMerchantSelector
+                    id="add-tx-merchant-field"
+                    aria-labelledby="add-tx-merchant"
+                    aria-describedby={fieldHintId('add-tx-merchant-field')}
+                    clearable
+                    value={field.value}
+                    onChange={(value) => {
+                      // A typed name isn't an existing merchant (yet).
+                      field.onChange(value);
+                      setValue('merchant_id', null);
+                    }}
+                    onSelectMerchant={(merchant) => {
+                      if (!merchant) return;
+                      field.onChange(merchant.name);
+                      setValue('merchant_id', merchant.id);
+                    }}
+                    onCreateNew={handleCreateNewMerchant}
+                    merchants={merchants}
+                    required={true}
+                    error={errors.merchant_name?.message}
+                    size="3"
+                  />
+                )}
+              />
+            </FormField>
+
+            <FormField label="Date" htmlFor="add-tx-date-field" labelId="add-tx-date" required error={errors.transaction_date?.message}>
+              <Controller
+                control={control}
+                name="transaction_date"
+                render={({ field }) => (
+                  <RadixDatePicker
+                    id="add-tx-date-field"
+                    aria-labelledby="add-tx-date"
+                    aria-describedby={fieldErrorDescribedBy('add-tx-date-field', errors.transaction_date)}
+                    value={field.value}
+                    onChange={(date) => {
+                      field.onChange(date);
+                      if (!periodPicked.current) setValue('budget_period_id', periodOf(budgetPeriods, date));
+                    }}
+                    placeholder="Select transaction date"
+                    size="3"
+                  />
+                )}
+              />
+            </FormField>
+          </FormSection>
+
+          <FormSection title="Budget">
+            <FormField label="Budget item" htmlFor="add-tx-budget-item">
+              <Controller
+                control={control}
+                name="budget_item_id"
+                render={({ field }) => (
+                  <FormSelectRoot
+                    value={field.value?.toString() || 'none'}
+                    onValueChange={(value) => field.onChange(value === 'none' ? null : Number(value))}
+                    size="3"
+                  >
+                    <Select.Trigger id="add-tx-budget-item" />
+                    <Select.Content>
+                      <Select.Item value="none">None</Select.Item>
+                      {assignableBudgetItems(budgetItems).map(item => (
+                        <Select.Item key={item.id} value={item.id.toString()}>
+                          {item.name}
+                        </Select.Item>
+                      ))}
+                    </Select.Content>
+                  </FormSelectRoot>
+                )}
+              />
+            </FormField>
+
+            <FormField label="Budget period" htmlFor="add-tx-budget-period" hint="Follows the date until you pick one.">
+              <Controller
+                control={control}
+                name="budget_period_id"
+                render={({ field }) => (
+                  <FormSelectRoot
+                    value={field.value?.toString() || 'none'}
+                    onValueChange={(value) => {
+                      periodPicked.current = true;
+                      field.onChange(value === 'none' ? null : Number(value));
+                    }}
+                    size="3"
+                  >
+                    <Select.Trigger id="add-tx-budget-period" {...fieldErrorProps('add-tx-budget-period', undefined, fieldHintId('add-tx-budget-period'))} />
+                    <Select.Content>
+                      <Select.Item value="none">None</Select.Item>
+                      {periodChoices(budgetPeriods, field.value).map(period => (
+                        <Select.Item key={period.id} value={period.id.toString()}>
+                          {period.name}
+                        </Select.Item>
+                      ))}
+                    </Select.Content>
+                  </FormSelectRoot>
+                )}
+              />
+            </FormField>
+          </FormSection>
+
+          <FormSection title="More" collapsible forceOpen={!!errors.description}>
+            <FormField label="Description" htmlFor="add-tx-description" span="full" error={errors.description?.message}>
+              <TextField.Root id="add-tx-description" size="3" {...register('description')} {...fieldErrorProps('add-tx-description', errors.description)} />
+            </FormField>
+
+            <FormField label="Status" htmlFor="add-tx-status">
+              <Controller
+                control={control}
+                name="status"
+                render={({ field }) => (
+                  <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
+                    <Select.Trigger id="add-tx-status" />
+                    <Select.Content>
+                      {TRANSACTION_STATUSES.map((s) => (
+                        <Select.Item key={s} value={s}>{TRANSACTION_STATUS_LABELS[s]}</Select.Item>
+                      ))}
+                    </Select.Content>
+                  </FormSelectRoot>
+                )}
+              />
+            </FormField>
+
+            <FormField label="Review status" htmlFor="add-tx-review-status">
+              <Controller
+                control={control}
+                name="review_status"
+                render={({ field }) => (
+                  <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
+                    <Select.Trigger id="add-tx-review-status" />
+                    <Select.Content>
+                      {REVIEW_STATUSES.map((s) => (
+                        <Select.Item key={s} value={s}>{REVIEW_STATUS_LABELS[s]}</Select.Item>
+                      ))}
+                    </Select.Content>
+                  </FormSelectRoot>
+                )}
+              />
+            </FormField>
+          </FormSection>
         </Flex>
-      </Card>
+
+        {/* The buttons stay enabled: a refused submit names what's missing at each field and
+            focuses the first one. */}
+        <FormActions>
+          <Button size="3" type="button" variant="soft" color="gray" onClick={handleCancel}>
+            Cancel
+          </Button>
+          <Button size="3" type="button" variant="soft" color="gray" disabled={saving} onClick={() => void save(true)()}>
+            Add another
+          </Button>
+          <Button size="3" type="submit" disabled={saving} loading={saving}>
+            Add transaction
+          </Button>
+        </FormActions>
+      </FormCard>
     </PageContainer>
   );
 };

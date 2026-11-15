@@ -1,23 +1,19 @@
 import React from 'react';
-import { Badge } from '@radix-ui/themes';
+import StatusDot from '../StatusDot';
 import { toast } from 'react-hot-toast';
 import type { BudgetItemMatchingRule } from '../../services/api';
 import { useUpdateBudgetItemMatchingRuleMutation } from '../../hooks/queries';
 import { errorMessage } from '../../utils/errors';
 
 /**
- * A matching rule's status, in words: the rules lists answer inactive rules too, so the
+ * A matching rule's status, in words: the rules lists answer paused rules too, so the
  * pages say which is which (an icon with a title said it to the mouse only).
  */
 export const MatchingRuleStatusBadge: React.FC<{ active: boolean }> = ({ active }) =>
-  active ? (
-    <Badge color="green" highContrast variant="soft">Active</Badge>
-  ) : (
-    <Badge color="gray" variant="soft">Inactive</Badge>
-  );
+  active ? <StatusDot tone="green">Active</StatusDot> : <StatusDot tone="gray">Paused</StatusDot>;
 
 /**
- * Switches a rule on or off from a list (an inactive rule couldn't be reached to switch it
+ * Pauses or resumes a rule from a list (a paused rule couldn't be reached to switch it
  * on again). A PUT replaces the rule, so the whole rule goes, as the list has it, with only
  * `is_active` changed; a bound is sent as the number the list read it as (0 is a bound).
  */
@@ -39,9 +35,9 @@ export function useToggleMatchingRuleActive(): (rule: BudgetItemMatchingRule) =>
           notes: rule.notes ?? null,
         },
       ]);
-      toast.success(rule.is_active ? 'Rule switched off' : 'Rule switched on');
+      toast.success(rule.is_active ? 'Rule paused' : 'Rule resumed');
     } catch (error) {
-      toast.error(errorMessage(error, rule.is_active ? 'Failed to switch the rule off' : 'Failed to switch the rule on'));
+      toast.error(errorMessage(error, rule.is_active ? 'Failed to pause the rule' : 'Failed to resume the rule'));
     }
   };
 }

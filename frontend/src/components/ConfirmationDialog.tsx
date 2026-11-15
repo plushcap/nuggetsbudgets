@@ -16,6 +16,20 @@ export interface ConfirmationDialogProps {
   isLoading?: boolean | undefined;
 }
 
+// Each kind's icon tile (a tint with the icon in its text colour) and its confirm button: red
+// for something that deletes, the primary button for the rest.
+const VARIANTS = {
+  danger: { tile: 'bg-[var(--red-3)] text-[var(--red-11)]', buttonColor: 'red' as const, defaultIcon: <Trash2 size={20} /> },
+  warning: { tile: 'bg-[var(--amber-3)] text-[var(--amber-11)]', buttonColor: undefined, defaultIcon: <AlertTriangle size={20} /> },
+  info: { tile: 'bg-[var(--gray-3)] text-[var(--gray-12)]', buttonColor: undefined, defaultIcon: <Info size={20} /> },
+  success: { tile: 'bg-[var(--green-3)] text-[var(--green-11)]', buttonColor: undefined, defaultIcon: <Check size={20} /> },
+};
+
+/**
+ * The app's confirmation: a small dialog that says what is about to happen and what it will
+ * change, with Cancel and the confirming button at the bottom right. Cancel has the focus when
+ * it opens, and Escape or a click outside cancels (not while the action is running).
+ */
 const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
   isOpen,
   title,
@@ -29,77 +43,50 @@ const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
   onCancel,
   isLoading = false
 }) => {
-  // Variant configurations
-  const variantConfig = {
-    danger: {
-      iconColor: 'text-[var(--red-11)]',
-      iconBg: 'bg-[var(--red-3)]',
-      buttonColor: 'red' as const,
-      defaultIcon: <Trash2 size={24} />
-    },
-    warning: {
-      iconColor: 'text-[var(--amber-12)]',
-      iconBg: 'bg-[var(--amber-3)]',
-      buttonColor: 'amber' as const,
-      defaultIcon: <AlertTriangle size={24} />
-    },
-    info: {
-      iconColor: 'text-[var(--accent-11)]',
-      iconBg: 'bg-[var(--accent-3)]',
-      buttonColor: undefined as 'red' | 'amber' | 'green' | undefined,
-      defaultIcon: <Info size={24} />
-    },
-    success: {
-      iconColor: 'text-[var(--green-12)]',
-      iconBg: 'bg-[var(--green-3)]',
-      buttonColor: 'green' as const,
-      defaultIcon: <Check size={24} />
-    }
-  };
-
-  const config = variantConfig[variant];
+  const config = VARIANTS[variant];
 
   return (
     <AlertDialog.Root open={isOpen} onOpenChange={(open) => !open && !isLoading && onCancel()}>
-      <AlertDialog.Content maxWidth="450px">
-        {/* Icon */}
-        <Flex mx="auto" mb="4" width="64px" height="64px" align="center" justify="center" className={`rounded-full ${config.iconBg}`}>
-          <div className={config.iconColor}>
+      <AlertDialog.Content maxWidth="460px">
+        <Flex gap="4" align="start">
+          <Flex width="40px" height="40px" flexShrink="0" align="center" justify="center" className={`rounded-full ${config.tile}`} aria-hidden="true">
             {icon || config.defaultIcon}
-          </div>
+          </Flex>
+
+          <Box flexGrow="1" minWidth="0">
+            <AlertDialog.Title size="4" mb="1">
+              {title}
+            </AlertDialog.Title>
+
+            <AlertDialog.Description size="2" color="gray">
+              <RadixText as="span" className="whitespace-pre-line block">
+                {message}
+              </RadixText>
+            </AlertDialog.Description>
+
+            {details && details.length > 0 && (
+              <Box mt="3" p="3" className="bg-[var(--surface-subtle)] border border-[var(--hairline-soft)] rounded-[var(--radius-2)]">
+                <RadixText as="div" color="gray" mb="2" className="caps-label">
+                  Details
+                </RadixText>
+                <Flex asChild direction="column" gap="1">
+                  <ul>
+                    {details.map((detail, index) => (
+                      <Flex asChild key={index} align="start" gap="2">
+                        <li>
+                          <RadixText size="2" color="gray" aria-hidden="true">•</RadixText>
+                          <RadixText size="2">{detail}</RadixText>
+                        </li>
+                      </Flex>
+                    ))}
+                  </ul>
+                </Flex>
+              </Box>
+            )}
+          </Box>
         </Flex>
 
-        {/* Title */}
-        <AlertDialog.Title align="center">
-          {title}
-        </AlertDialog.Title>
-
-        {/* Message */}
-        <AlertDialog.Description align="center">
-          <RadixText as="span" className="whitespace-pre-line block">
-            {message}
-          </RadixText>
-
-          {/* Details */}
-          {details && details.length > 0 && (
-            <Box mt="4" p="4" className="bg-[var(--gray-3)] rounded-[var(--radius-4)] text-left">
-              <RadixText size="1" weight="medium" as="div" mb="2" className="text-[var(--gray-11)] uppercase tracking-wide">
-                Details:
-              </RadixText>
-              <ul className="text-sm text-[var(--gray-11)] space-y-1">
-                {details.map((detail, index) => (
-                  <Flex asChild key={index} align="start"><li>
-                    <Box as="span" display="inline" mr="2" className="text-[var(--gray-11)]">•</Box>
-                    <span>{detail}</span>
-                  </li></Flex>
-                ))}
-              </ul>
-            </Box>
-          )}
-        </AlertDialog.Description>
-
-        {/* Buttons */}
-        <Flex gap="3" mt="4" justify="end">
+        <Flex gap="2" mt="5" justify="end" wrap="wrap">
           <AlertDialog.Cancel>
             <Button variant="soft" color="gray" disabled={isLoading}>
               {cancelText}

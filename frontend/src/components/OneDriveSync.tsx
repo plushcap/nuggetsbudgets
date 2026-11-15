@@ -1,7 +1,6 @@
-import React, { useState, useEffect, useId, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Cloud, CloudOff, CheckCircle, Loader, ExternalLink, Settings } from 'lucide-react';
-import { Card, Flex, Text, Button, Switch, Badge, Callout } from '@radix-ui/themes';
+import { Box, Flex, Text, Button } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
 import {
   startOneDriveAuth,
@@ -13,7 +12,17 @@ import { useOneDriveStatusQuery } from '../hooks/queries';
 import { logger } from '../utils/logger';
 import { useConfirmation } from '../hooks/useConfirmation';
 import ConfirmationDialog from './ConfirmationDialog';
+import { ToggleField } from './FormSection';
+import KeyValueList from './KeyValueList';
+import Notice from './Notice';
+import NuggetSpinner from './NuggetSpinner';
 import OneDriveConfigForm from './OneDriveConfigForm';
+import SettingsSection from './SettingsSection';
+import StatusDot from './StatusDot';
+import { SMALL_TEXT } from './templateStyles';
+
+/** What the section says OneDrive is for, in each of its states. */
+const ABOUT = 'Copies of your backups in Microsoft OneDrive, for secure off-site storage.';
 
 const ONEDRIVE_FAILED = "OneDrive didn't connect. Check its settings and try again.";
 
@@ -22,7 +31,6 @@ interface OneDriveSyncProps {
 }
 
 const OneDriveSync: React.FC<OneDriveSyncProps> = () => {
-  const autoSyncId = useId();
   const { confirmAsync, dialogProps } = useConfirmation();
   const statusQuery = useOneDriveStatusQuery();
   const status = statusQuery.data ?? null;
@@ -186,12 +194,14 @@ const OneDriveSync: React.FC<OneDriveSyncProps> = () => {
 
   if (loading) {
     return (
-      <Card className="p-6">
-        <Flex align="center" gap="2">
-          <Loader size={20} className="animate-spin" />
-          <Text>Loading OneDrive status...</Text>
+      <SettingsSection title="OneDrive" description={ABOUT}>
+        <Flex align="center" gap="3" py="2">
+          <NuggetSpinner size={24} />
+          <Text color="gray" className={SMALL_TEXT}>
+            Loading OneDrive status...
+          </Text>
         </Flex>
-      </Card>
+      </SettingsSection>
     );
   }
 
@@ -199,169 +209,95 @@ const OneDriveSync: React.FC<OneDriveSyncProps> = () => {
   // can be entered in-app (stored encrypted in the DB) rather than via env vars.
   if (!status?.configured) {
     return (
-      <Card className="p-6">
-        <Flex direction="column" gap="4">
-          <Flex align="center" gap="2">
-            <CloudOff size={24} className="text-[var(--gray-11)]" />
-            <Text size="4" weight="bold" color="gray" highContrast>
-              Cloud Storage Sync
-            </Text>
-          </Flex>
-          <OneDriveConfigForm onSaved={loadStatus} />
-        </Flex>
-      </Card>
+      <SettingsSection title="OneDrive" description={ABOUT} headerAction={<StatusDot tone="gray">Not set up</StatusDot>}>
+        <OneDriveConfigForm onSaved={loadStatus} />
+      </SettingsSection>
     );
   }
+
+  const editRegistration = (
+    <Button size="3" variant="soft" color="gray" onClick={() => setShowConfig((v) => !v)} disabled={status.connected && actionLoading}>
+      {showConfig ? 'Hide app registration' : 'Edit app registration'}
+    </Button>
+  );
+  const registration = showConfig && (
+    <OneDriveConfigForm onSaved={() => { setShowConfig(false); loadStatus(); }} />
+  );
 
   // OneDrive configured but not connected
   if (!status?.connected) {
     return (
-      <Card className="p-6">
-        <Flex direction="column" gap="4">
-          <Flex align="center" gap="2">
-            <Cloud size={24} className="text-[var(--accent-11)]" />
-            <Text size="4" weight="bold" color="gray" highContrast>
-              Cloud Storage Sync
-            </Text>
-            <Badge color="gray">Not Connected</Badge>
-          </Flex>
-
-          <Text color="gray">
-            Automatically sync your database backups to Microsoft OneDrive for secure off-site storage.
-          </Text>
-
-          <Callout.Root color="blue">
-            <Callout.Text>
-              <strong>What happens when you connect:</strong>
-              <br />
-              • All existing backups will be uploaded to OneDrive
-              <br />
-              • New backups will sync automatically
-              <br />
-              • Files stored in /Backups/Nuggets/ folder
-            </Callout.Text>
-          </Callout.Root>
-
-          <Flex gap="3">
-            <Button
-              onClick={handleConnect}
-              disabled={actionLoading}
-            >
-              {actionLoading ? (
-                <>
-                  <Loader size={16} className="animate-spin" />
-                  Connecting...
-                </>
-              ) : (
-                <>
-                  <ExternalLink size={16} />
-                  Connect to OneDrive
-                </>
-              )}
-            </Button>
-            <Button variant="soft" color="gray" onClick={() => setShowConfig((v) => !v)}>
-              <Settings size={16} />
-              {showConfig ? 'Hide app registration' : 'Edit app registration'}
-            </Button>
-          </Flex>
-
-          {showConfig && (
-            <OneDriveConfigForm onSaved={() => { setShowConfig(false); loadStatus(); }} />
-          )}
-        </Flex>
+      <>
+        <SettingsSection
+          title="OneDrive"
+          description={ABOUT}
+          headerAction={<StatusDot tone="amber">Not connected</StatusDot>}
+          actions={
+            <>
+              {editRegistration}
+              {/* One primary button: while the registration is being edited, it is that form's Save. */}
+              <Button
+                size="3"
+                onClick={() => void handleConnect()}
+                disabled={actionLoading}
+                loading={actionLoading}
+                {...(showConfig ? { variant: 'soft' as const, color: 'gray' as const } : {})}
+              >
+                {actionLoading ? 'Connecting...' : 'Connect to OneDrive'}
+              </Button>
+            </>
+          }
+        >
+          <Notice tone="info" title="What happens when you connect">
+            All existing backups are uploaded to OneDrive, new backups sync automatically, and the files are stored in
+            the /Backups/Nuggets/ folder.
+          </Notice>
+          {registration}
+        </SettingsSection>
         <ConfirmationDialog {...dialogProps} />
-      </Card>
+      </>
     );
   }
 
   // OneDrive connected
   return (
-    <Card className="p-6">
-      <Flex direction="column" gap="4">
-        {/* Header */}
-        <Flex align="center" justify="between">
-          <Flex align="center" gap="2">
-            <Cloud size={24} className="text-[var(--green-12)]" />
-            <Text size="4" weight="bold" color="gray" highContrast>
-              Cloud Storage Sync
-            </Text>
-            <Badge highContrast color="green">
-              <CheckCircle size={12} />
-              Connected
-            </Badge>
-          </Flex>
-        </Flex>
-
-        {/* Connection Info */}
-        <Flex direction="column" gap="2">
-          {status.email && (
-            <Text size="2" color="gray">
-              Account: <strong>{status.email}</strong>
-            </Text>
-          )}
-          <Text size="2" color="gray">
-            Folder: <strong>{status.folderPath}</strong>
-          </Text>
-        </Flex>
-
-        {/* Auto-Sync Toggle */}
-        <Flex
-          align="center"
-          justify="between"
-          p="3"
-          className="bg-[var(--gray-2)] border border-[var(--gray-4)] rounded-[var(--radius-4)]"
-        >
-          <Flex direction="column" gap="1">
-            <Text id={`${autoSyncId}-label`} weight="medium" color="gray" highContrast>
-              Automatic Backup Sync
-            </Text>
-            <Text id={`${autoSyncId}-hint`} size="2" color="gray">
-              Upload new backups to OneDrive automatically
-            </Text>
-          </Flex>
-          <Switch
-            aria-labelledby={`${autoSyncId}-label`}
-            aria-describedby={`${autoSyncId}-hint`}
-            checked={status.autoSyncEnabled}
-            onCheckedChange={handleAutoSyncToggle}
-          />
-        </Flex>
-
-        {/* Actions */}
-        <Flex gap="3" wrap="wrap">
-          <Button
-            variant="outline"
-            onClick={handleTestConnection}
-            disabled={actionLoading}
-          >
-            Test Connection
-          </Button>
-          <Button
-            variant="outline"
-            color="gray"
-            onClick={() => setShowConfig((v) => !v)}
-            disabled={actionLoading}
-          >
-            <Settings size={16} />
-            {showConfig ? 'Hide app registration' : 'Edit app registration'}
-          </Button>
-          <Button
-            variant="outline"
-            color="red"
-            onClick={handleDisconnect}
-            disabled={actionLoading}
-          >
-            <CloudOff size={16} />
+    <>
+      <SettingsSection
+        title="OneDrive"
+        description={ABOUT}
+        headerAction={<StatusDot tone="green">Connected</StatusDot>}
+        actionsStart={
+          <Button size="3" variant="soft" color="red" onClick={() => void handleDisconnect()} disabled={actionLoading}>
             Disconnect
           </Button>
-        </Flex>
-
-        {showConfig && (
-          <OneDriveConfigForm onSaved={() => { setShowConfig(false); loadStatus(); }} />
-        )}
-      </Flex>
+        }
+        actions={
+          <>
+            {editRegistration}
+            <Button size="3" variant="soft" color="gray" onClick={() => void handleTestConnection()} disabled={actionLoading}>
+              Test connection
+            </Button>
+          </>
+        }
+      >
+        <Box>
+          <KeyValueList
+            items={[
+              ...(status.email ? [{ label: 'Account', value: status.email }] : []),
+              { label: 'Folder', value: status.folderPath ?? '—' },
+            ]}
+          />
+        </Box>
+        <ToggleField
+          label="Automatic backup sync"
+          hint="Upload new backups to OneDrive automatically"
+          checked={status.autoSyncEnabled ?? false}
+          onCheckedChange={(enabled) => void handleAutoSyncToggle(enabled)}
+        />
+        {registration}
+      </SettingsSection>
       <ConfirmationDialog {...dialogProps} />
-    </Card>
+    </>
   );
 };
 

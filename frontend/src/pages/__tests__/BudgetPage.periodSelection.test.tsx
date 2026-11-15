@@ -7,15 +7,19 @@ import { Theme } from '@radix-ui/themes';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { makeTestQueryClient } from '../../test/renderWithProviders';
 import { apiErrorFrom } from '../../services/api/base';
+import PeriodStepper from '../../components/shell/PeriodStepper';
 import BudgetPage from '../BudgetPage';
 
 /**
  * Which period the Budget page shows. The URL's `period` names it (a uuid or
  * YYYY-MM), else this session's saved choice, else today's month; the page writes
  * the shown period's YYYY-MM back into the URL, and a choice goes into both.
+ *
+ * The page has no period control of its own: the header's stepper changes the one selected
+ * period, so it is rendered beside the page here, as the shell does.
  */
 
-// jsdom lacks the pointer-capture and scroll APIs Radix Select calls.
+// jsdom lacks the pointer-capture and scroll APIs Radix Select and DropdownMenu call.
 Object.assign(window.HTMLElement.prototype, {
   hasPointerCapture: () => false,
   releasePointerCapture: () => {},
@@ -83,6 +87,7 @@ const renderAt = (route: string) =>
     <QueryClientProvider client={makeTestQueryClient()}>
       <Theme>
         <MemoryRouter initialEntries={[route]}>
+          <PeriodStepper />
           <BudgetPage />
           <LocationProbe />
         </MemoryRouter>
@@ -90,7 +95,12 @@ const renderAt = (route: string) =>
     </QueryClientProvider>,
   );
 
-const shownPeriod = () => screen.getByRole('combobox', { name: 'Budget period' });
+/** The period the page shows: its header's eyebrow names it ("Planning · March 2026"). */
+const shownPeriod = () => screen.getByText(/^Planning · /);
+/** The header's button that opens the create dialog: it names the month the dialog opens on ("Create December period"). */
+const CREATE_PERIOD = /^Create (\w+ )?period$/;
+/** The header stepper's label, which opens the list of periods. */
+const periodPicker = () => screen.getByRole('button', { name: /^Budget period: / });
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -108,7 +118,7 @@ describe('BudgetPage period selection', () => {
   });
 
   it("shows this session's saved period when the URL names none, and puts it in the URL", async () => {
-    sessionStorage.setItem('budget-selected-period', '2026-01');
+    sessionStorage.setItem('selected-budget-period', '2026-01');
     renderAt('/budgets');
     await waitFor(() => expect(shownPeriod()).toHaveTextContent('January 2026'));
     await waitFor(() => expect(location).toBe('?period=2026-01'));
@@ -120,13 +130,13 @@ describe('BudgetPage period selection', () => {
     await waitFor(() => expect(location).toBe('?period=2026-01'));
   });
 
-  // An archived period (Settings → Budget Periods) leaves the picker, but a URL can still
-  // name it, and the picker then lists it, as the period shown.
-  it("leaves an archived period out of the picker, unless it's the one shown", async () => {
+  // An archived period (Settings → Budget Periods) leaves the stepper's list, but a URL can
+  // still name it, and the list then has it, as the period shown.
+  it("leaves an archived period out of the stepper's list, unless it's the one shown", async () => {
     query.periods = periods.map((p) => (p.month_number === 2 ? { ...p, archived_at: '2026-11-01T12:00:00.000Z' } : p));
     const options = async () => {
-      await userEvent.click(shownPeriod());
-      const names = (await screen.findAllByRole('option')).map((option) => option.textContent);
+      await userEvent.click(periodPicker());
+      const names = (await screen.findAllByRole('menuitemradio')).map((option) => option.textContent);
       await userEvent.keyboard('{Escape}');
       return names;
     };
@@ -148,14 +158,14 @@ describe('BudgetPage period selection', () => {
     renderAt('/budgets?period=2026-01');
     await waitFor(() => expect(shownPeriod()).toHaveTextContent('January 2026'));
 
-    await userEvent.click(screen.getByRole('button', { name: 'Create Period' }));
+    await userEvent.click(screen.getByRole('button', { name: CREATE_PERIOD }));
     const dialog = await screen.findByRole('dialog');
     const [monthPicker, yearPicker] = within(dialog).getAllByRole('combobox');
     await userEvent.click(monthPicker!);
     await userEvent.click(await screen.findByRole('option', { name: 'February' }));
     await userEvent.click(yearPicker!);
     await userEvent.click(await screen.findByRole('option', { name: '2026' }));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Create Period' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create period' }));
 
     await waitFor(() => expect(shownPeriod()).toHaveTextContent('February 2026'));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -165,14 +175,36 @@ describe('BudgetPage period selection', () => {
     );
   });
 
-  it('a chosen period goes into the URL and the session', async () => {
+  it("a period chosen in the header's stepper shows on the page, and goes into the URL and the session", async () => {
     renderAt('/budgets?period=2026-01');
     await waitFor(() => expect(shownPeriod()).toHaveTextContent('January 2026'));
-    await userEvent.click(shownPeriod());
-    await userEvent.click(await screen.findByRole('option', { name: 'February 2026' }));
+    await userEvent.click(periodPicker());
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'February 2026' }));
     await waitFor(() => expect(shownPeriod()).toHaveTextContent('February 2026'));
     await waitFor(() => expect(location).toBe('?period=2026-02'));
-    expect(sessionStorage.getItem('budget-selected-period')).toBe('2026-02');
+    expect(sessionStorage.getItem('selected-budget-period')).toBe('2026-02');
+  });
+
+  // The month usually wanted is the next one without a period: the button names it and the
+  // dialog opens on it, so creating it is two clicks. Any other month is still a choice.
+  it('offers the next month without a period, and creates it as offered', async () => {
+    const now = new Date();
+    const [year, month] = [now.getFullYear(), now.getMonth() + 1];
+    const next = month === 12 ? { year: year + 1, month: 1 } : { year, month: month + 1 };
+    const name = (m: number) => new Date(2000, m - 1).toLocaleDateString('en-US', { month: 'long' });
+    // This month has its period, so the one after it is offered.
+    query.periods = [...periods.filter((p) => !(p.year === year && p.month_number === month)), { ...periods[0], id: 50, uuid: 'uuid-now', year, month_number: month }];
+    createPeriod.mockResolvedValue({ id: 51, budgetItemsCreated: 0 });
+    renderAt('/budgets?period=2026-01');
+    await waitFor(() => expect(shownPeriod()).toHaveTextContent('January 2026'));
+
+    await userEvent.click(screen.getByRole('button', { name: `Create ${name(next.month)} period` }));
+    const dialog = await screen.findByRole('dialog');
+    const [monthPicker, yearPicker] = within(dialog).getAllByRole('combobox');
+    expect(monthPicker).toHaveTextContent(name(next.month));
+    expect(yearPicker).toHaveTextContent(String(next.year));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create period' }));
+    expect(createPeriod).toHaveBeenCalledWith([next.year, next.month]);
   });
 
   // POST /budgets/periods answers with the period row itself; the page looked for a
@@ -187,11 +219,11 @@ describe('BudgetPage period selection', () => {
     renderAt('/budgets?period=2026-01');
     await waitFor(() => expect(shownPeriod()).toHaveTextContent('January 2026'));
 
-    await userEvent.click(screen.getByRole('button', { name: 'Create Period' }));
+    await userEvent.click(screen.getByRole('button', { name: CREATE_PERIOD }));
     const dialog = await screen.findByRole('dialog');
     await userEvent.click(within(dialog).getAllByRole('combobox')[0]);
     await userEvent.click(await screen.findByRole('option', { name: 'June' }));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Create Period' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create period' }));
 
     expect(createPeriod).toHaveBeenCalledWith([year, 6]);
     await waitFor(() => expect(shownPeriod()).toHaveTextContent(`June ${year}`));
@@ -210,11 +242,11 @@ describe('BudgetPage period selection', () => {
     renderAt('/budgets?period=2026-01');
     await waitFor(() => expect(shownPeriod()).toHaveTextContent('January 2026'));
 
-    await userEvent.click(screen.getByRole('button', { name: 'Create Period' }));
+    await userEvent.click(screen.getByRole('button', { name: CREATE_PERIOD }));
     const dialog = await screen.findByRole('dialog');
     await userEvent.click(within(dialog).getAllByRole('combobox')[0]);
     await userEvent.click(await screen.findByRole('option', { name: 'July' }));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Create Period' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create period' }));
 
     await waitFor(() => expect(shownPeriod()).toHaveTextContent(`July ${year}`));
     await waitFor(() => expect(location).toBe(`?period=${year}-07`));
@@ -229,11 +261,11 @@ describe('BudgetPage period selection', () => {
     renderAt('/budgets?period=2026-01');
     await waitFor(() => expect(shownPeriod()).toHaveTextContent('January 2026'));
 
-    await userEvent.click(screen.getByRole('button', { name: 'Create Period' }));
+    await userEvent.click(screen.getByRole('button', { name: CREATE_PERIOD }));
     const dialog = await screen.findByRole('dialog');
     await userEvent.click(within(dialog).getAllByRole('combobox')[0]);
     await userEvent.click(await screen.findByRole('option', { name: 'August' }));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Create Period' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create period' }));
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(reason));
     expect(screen.getByRole('dialog')).toBeInTheDocument();

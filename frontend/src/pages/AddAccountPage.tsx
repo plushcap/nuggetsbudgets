@@ -1,7 +1,4 @@
-import React, { useState } from 'react';
-import FilePickerButton from '../components/forms/FilePickerButton';
-import FieldError, { fieldErrorDescribedBy } from '../components/forms/FieldError';
-import { IMAGE_UPLOAD_TYPES, imageUploadProblem } from '../utils/imageUploads';
+import React from 'react';
 import { useForm, type FieldErrors } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { withUnreadableAmounts } from '../components/forms/optionalAmount';
@@ -10,16 +7,19 @@ import { logger } from '../utils/logger';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import { useInstitutionsQuery, useCreateAccountWithImageMutation } from '../hooks/queries';
-import { Card, Flex, Box, Heading, Text, Button, IconButton } from '@radix-ui/themes';
-import { X, Upload, Image as ImageIcon } from 'lucide-react';
+import { Button } from '@radix-ui/themes';
 import PageHeader from '../components/PageHeader';
-import AccountFormFields, { type AccountFormData, createDefaultAccountForm } from '../components/forms/AccountFormFields';
+import FormCard from '../components/FormCard';
+import FormActions from '../components/FormActions';
+import AccountFormFields, { ACCOUNT_FIELD_LABELS, type AccountFormData, createDefaultAccountForm } from '../components/forms/AccountFormFields';
+import AccountImageField, { useAccountImage } from '../components/forms/AccountImageField';
 import PageContainer from '../components/PageContainer';
+import { EMPTY_LIST } from '../utils/emptyList';
 
 const AddAccountPage: React.FC = () => {
   const navigate = useNavigate();
 
-  const { data: institutions = [], isLoading: loadingInstitutions } = useInstitutionsQuery();
+  const { data: institutions = EMPTY_LIST, isLoading: loadingInstitutions } = useInstitutionsQuery();
   const createAccountMutation = useCreateAccountWithImageMutation();
   const isSubmitting = createAccountMutation.isPending;
 
@@ -33,42 +33,14 @@ const AddAccountPage: React.FC = () => {
   });
   const { handleSubmit, getValues } = form;
 
-  // Image is a File — kept outside RHF (files don't round-trip cleanly).
-  const [accountImage, setAccountImage] = useState<File | null>(null);
-  const [imagePreview, setImagePreview] = useState<string | null>(null);
-  // Why a picked image wasn't taken, beside its button: it was a toast, and checked
-  // less than the server does (any image type).
-  const [imageProblem, setImageProblem] = useState<string | null>(null);
-
-  const handleImageUpload = (file: File) => {
-    const problem = imageUploadProblem(file);
-    setImageProblem(problem);
-    if (problem) return;
-    setAccountImage(file);
-    const reader = new FileReader();
-    reader.onload = () => setImagePreview(reader.result as string);
-    reader.readAsDataURL(file);
-  };
-
-  const removeImage = () => {
-    setAccountImage(null);
-    setImagePreview(null);
-    setImageProblem(null);
-  };
+  // The photo is a File, kept outside react-hook-form.
+  const image = useAccountImage();
 
   // Surface validation failures so a blocked submit isn't silent (no onSubmit, no
   // toast). Mirrors EditAccountPage.
   const onInvalid = (formErrors: FieldErrors<AccountFormData>) => {
-    const fieldLabels: Partial<Record<keyof AccountFormData, string>> = {
-      name: 'Account Name',
-      account_group: 'Account Group',
-      type: 'Account Category',
-      account_type: 'Account Type',
-      icon: 'Account Icon',
-      initial_balance: 'Initial Balance',
-    };
     const invalid = Object.keys(formErrors)
-      .map((key) => fieldLabels[key as keyof AccountFormData] || key)
+      .map((key) => ACCOUNT_FIELD_LABELS[key as keyof AccountFormData] || key)
       .join(', ');
     // Log only field→message; the raw RHF error objects carry DOM/fiber refs.
     const messages = Object.fromEntries(
@@ -120,13 +92,13 @@ const AddAccountPage: React.FC = () => {
         formDataToSend.append('routing_number', formData.routing_number);
       }
 
-      if (accountImage) {
-        formDataToSend.append('account_image', accountImage);
+      if (image.file) {
+        formDataToSend.append('account_image', image.file);
       }
 
       await createAccountMutation.mutateAsync(formDataToSend);
 
-      toast.success('Account created successfully!');
+      toast.success('Account created');
       navigate('/accounts');
     } catch (error) {
       logger.error({ err: error }, 'Failed to create account');
@@ -137,97 +109,30 @@ const AddAccountPage: React.FC = () => {
   return (
     <PageContainer width="form">
       <PageHeader
-        title="Add New Account"
-        subtitle="Create a new financial account"
+        eyebrow="Ledger · Accounts"
+        title="Add account"
+        subtitle="A bank, card, loan or investment account."
         backPath="/accounts"
+        backLabel="Back to accounts"
       />
 
-      {/* Form */}
-      <Card>
-        <Heading size="4" mb="4">Account Information</Heading>
-
-        <Flex asChild direction="column" gap="6">
-        <form onSubmit={onSubmit}>
-          {/* Image Upload Section */}
-          <Flex direction="column" gap="3">
-            <Text as="p" size="2" weight="medium">
-              Account Image
-            </Text>
-
-            <Flex align="center" gap="4">
-              {/* Image Preview */}
-              <Box position="relative">
-                {imagePreview ? (
-                  <Box position="relative">
-                    <Box asChild width="80px" height="80px"><img
-                      src={imagePreview}
-                      alt="Account preview"
-                      className="rounded-full object-cover border-2 border-[var(--gray-6)] shadow-xs"
-                    /></Box>
-                    <IconButton
-                      type="button"
-                      onClick={removeImage}
-                      color="red"
-                      radius="full"
-                      size="1"
-                      aria-label="Remove image"
-                      style={{ position: 'absolute', top: -4, right: -4 }}
-                    >
-                      <X size={12} />
-                    </IconButton>
-                  </Box>
-                ) : (
-                  <Flex
-                    align="center"
-                    justify="center"
-                    width="80px" height="80px" className="rounded-full bg-[var(--gray-3)] border-2 border-[var(--gray-6)] shadow-xs"
-                  >
-                    <ImageIcon size={24} className="text-[var(--gray-11)]" />
-                  </Flex>
-                )}
-              </Box>
-
-              {/* Upload Button */}
-              <Box flexGrow="1">
-                <FilePickerButton
-                  accept={IMAGE_UPLOAD_TYPES.join(',')}
-                  onFiles={([file]) => file && handleImageUpload(file)}
-                  aria-describedby={fieldErrorDescribedBy('account-image', imageProblem, 'account-image-hint')}
-                  color="gray"
-                >
-                  <Upload size={16} />
-                  Upload Image
-                </FilePickerButton>
-                <Text as="p" id="account-image-hint" size="1" color="gray" mt="1">
-                  JPG, PNG, GIF or WebP (max 5MB)
-                </Text>
-                {/* Said as it appears: the chooser leaves the focus on the button. */}
-                <Box aria-live="polite">
-                  <FieldError fieldId="account-image" message={imageProblem} />
-                </Box>
-              </Box>
-            </Flex>
-          </Flex>
-
-          <AccountFormFields form={form} institutions={institutions} loadingInstitutions={loadingInstitutions} />
-
-          {/* Form Actions */}
-          <Flex align="center" justify="end" gap="3" pt="4" className="border-t border-[var(--gray-6)]">
-            <Button
-              type="button"
-              variant="soft"
-              color="gray"
-              onClick={() => navigate('/accounts')}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" disabled={isSubmitting} loading={isSubmitting}>
-              Create Account
-            </Button>
-          </Flex>
-        </form>
-        </Flex>
-      </Card>
+      <FormCard onSubmit={onSubmit}>
+        <AccountFormFields
+          form={form}
+          mode="add"
+          institutions={institutions}
+          loadingInstitutions={loadingInstitutions}
+          imageSlot={<AccountImageField image={image} />}
+        />
+        <FormActions>
+          <Button size="3" type="button" variant="soft" color="gray" onClick={() => navigate('/accounts')}>
+            Cancel
+          </Button>
+          <Button size="3" type="submit" disabled={isSubmitting} loading={isSubmitting}>
+            Create account
+          </Button>
+        </FormActions>
+      </FormCard>
     </PageContainer>
   );
 };

@@ -1,26 +1,37 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Box, Button, Card, Flex, Heading } from '@radix-ui/themes';
-import { Save, Store } from 'lucide-react';
+import { Button } from '@radix-ui/themes';
 import { toast } from 'react-hot-toast';
 import { merchantCreateSchema } from '@nuggets/shared';
 import { useMerchantQuery, useTagsQuery, useUpdateMerchantMutation } from '../hooks/queries';
 import { useMerchantImageUpload } from '../hooks/useMerchantImageUpload';
 import { useSeededState } from '../hooks/useSeededState';
+import { useBreadcrumb } from '../components/shell/pageChrome';
 import SettingsPageHeader from '../components/SettingsPageHeader';
 import PageContainer from '../components/PageContainer';
+import PageLoader from '../components/PageLoader';
+import EmptyState from '../components/EmptyState';
+import FormCard from '../components/FormCard';
+import FormActions from '../components/FormActions';
 import MerchantFormFields, { type MerchantFormData, createDefaultMerchantForm } from '../components/forms/MerchantFormFields';
 import MerchantImageField from '../components/merchants/MerchantImageField';
 import { merchantFields, merchantFormValues, merchantPaths } from '../components/merchants/merchantFields';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { errorMessage } from '../utils/errors';
 
+/** Where the page was opened from, when the list said so (its page, order and view): a path of the merchant pages. */
+const returnPath = (state: unknown): string | null => {
+  const path = (state as { returnTo?: unknown } | null)?.returnTo;
+  return typeof path === 'string' && path.startsWith(merchantPaths.list) ? path : null;
+};
+
 /** A merchant's details, auto-tag and image, seeded from the merchant once it loads. */
 const EditMerchantPage: React.FC = () => {
   const { uuid } = useParams<{ uuid: string }>();
   const navigate = useNavigate();
+  const cameFrom = returnPath(useLocation().state);
   const [saving, setSaving] = useState(false);
   const image = useMerchantImageUpload();
   const { data: merchant = null, isLoading: loading, isError } = useMerchantQuery(uuid);
@@ -67,7 +78,7 @@ const EditMerchantPage: React.FC = () => {
       await updateMerchantMutation.mutateAsync({ uuid: merchant.uuid, data: merchantFields(getValues(), autoTagId, 'clear') });
       await image.uploadFor(merchant, 'Merchant updated but image upload failed');
       toast.success('Merchant updated successfully');
-      navigate(merchantPaths.list);
+      navigate(cameFrom ?? merchantPaths.list);
     } catch (error) {
       toast.error(errorMessage(error, 'Failed to update merchant'));
     } finally {
@@ -75,13 +86,13 @@ const EditMerchantPage: React.FC = () => {
     }
   };
 
+  // Under the merchant in the header's breadcrumb: … / Merchants / <merchant> / Edit.
+  useBreadcrumb(merchant ? [{ label: merchant.name, to: merchantPaths.view(merchant) }] : [], 'Edit');
+
   if (loading) {
     return (
       <PageContainer width="form">
-        <Flex direction="column" gap="4">
-          <Box height="32px" width="25%" className="rounded-[var(--radius-2)] animate-pulse bg-[var(--gray-3)]" />
-          <Box height="384px" className="rounded-[var(--radius-5)] animate-pulse bg-[var(--gray-3)]" />
-        </Flex>
+        <PageLoader label="Loading merchant" />
       </PageContainer>
     );
   }
@@ -89,56 +100,51 @@ const EditMerchantPage: React.FC = () => {
   if (!merchant) {
     return (
       <PageContainer width="form">
-        <Flex direction="column" align="center" gap="2" py="9">
-          <Heading size="6">Merchant not found</Heading>
-          <Button variant="ghost" asChild>
-            <Link to={merchantPaths.list}>Return to merchants</Link>
-          </Button>
-        </Flex>
+        <EmptyState
+          level={2}
+          title="Merchant not found"
+          description="It may have been deleted or merged into another merchant."
+          action={
+            <Button variant="soft" color="gray" asChild>
+              <Link to={merchantPaths.list}>Return to merchants</Link>
+            </Button>
+          }
+        />
       </PageContainer>
     );
   }
 
+  // Back and Cancel: the list as it was when it opened this page, else the merchant's own page.
+  const back = cameFrom ?? merchantPaths.view(merchant);
+
   return (
     <PageContainer width="form">
-      <SettingsPageHeader
-        title="Edit Merchant"
-        subtitle="Update merchant information"
-        icon={<Store size={20} />}
-        iconBackground="bg-[var(--orange-3)]"
-        backPath={merchantPaths.list}
-        hideBackButton={false}
-      />
+      <SettingsPageHeader eyebrow="Settings · Merchants" title={`Edit ${merchant.name}`} backPath={back} />
 
-      <Card>
-        <form onSubmit={handleSubmit(onSubmit)}>
-          <Flex direction="column" gap="4" p="4">
-            <MerchantFormFields
-              form={form}
-              tags={tags}
-              autoTag={autoTag}
-              onAutoTagChange={(tag) => setAutoTagId(tag?.id ?? null)}
-              imageSlot={(
-                <MerchantImageField
-                  upload={image}
-                  currentImageUrl={currentImageUrl}
-                  onCurrentImageError={() => setCurrentImageUrl(null)}
-                />
-              )}
+      <FormCard onSubmit={handleSubmit(onSubmit)}>
+        <MerchantFormFields
+          form={form}
+          tags={tags}
+          autoTag={autoTag}
+          onAutoTagChange={(tag) => setAutoTagId(tag?.id ?? null)}
+          moreOpen={Boolean(merchant.merchant_accountid || merchant.notes)}
+          imageSlot={(
+            <MerchantImageField
+              upload={image}
+              currentImageUrl={currentImageUrl}
+              onCurrentImageError={() => setCurrentImageUrl(null)}
             />
-
-            <Flex gap="3" mt="4">
-              <Button type="button" variant="soft" color="gray" style={{ flex: 1 }} onClick={() => navigate(merchantPaths.list)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={saving} loading={saving} style={{ flex: 1 }}>
-                <Save size={16} />
-                <span>Save Changes</span>
-              </Button>
-            </Flex>
-          </Flex>
-        </form>
-      </Card>
+          )}
+        />
+        <FormActions>
+          <Button size="3" type="button" variant="soft" color="gray" onClick={() => navigate(back)}>
+            Cancel
+          </Button>
+          <Button size="3" type="submit" disabled={saving} loading={saving}>
+            Save
+          </Button>
+        </FormActions>
+      </FormCard>
     </PageContainer>
   );
 };

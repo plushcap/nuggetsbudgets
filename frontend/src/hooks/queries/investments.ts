@@ -41,6 +41,7 @@ import {
   getValueSeries,
   setCostBasisMethod,
   type HoldingEventsFilters,
+  type InvestmentDateRange,
 } from '../../services/api/investments';
 import type { SecurityUpdateInput } from '@nuggets/shared';
 import { investmentKeys, accountKeys, netWorthKeys, dashboardKeys } from './keys';
@@ -64,8 +65,9 @@ export function useDeleteUnusedPassThroughMutation() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: investmentKeys.all }),
   });
 }
-export function useSecuritiesQuery(includeInactive = false) {
-  return useQuery({ queryKey: investmentKeys.securities(includeInactive), queryFn: () => getSecurities(includeInactive) });
+/** Every security (the pickers' list). `options.enabled: false` holds the request until it is wanted. */
+export function useSecuritiesQuery(includeInactive = false, options?: { enabled?: boolean }) {
+  return useQuery({ queryKey: investmentKeys.securities(includeInactive), queryFn: () => getSecurities(includeInactive), ...options });
 }
 export function useHoldingsQuery(accountUuid?: string) {
   return useQuery({ queryKey: investmentKeys.holdings(accountUuid), queryFn: () => getHoldings(accountUuid) });
@@ -77,8 +79,10 @@ export function useLotsQuery(securityUuid: string | undefined, accountUuid?: str
     enabled: !!securityUuid,
   });
 }
-export function useRealizedGainLossQuery(accountUuid?: string) {
-  return useQuery({ queryKey: investmentKeys.realized(accountUuid), queryFn: () => getRealizedGainLoss(accountUuid) });
+/** A range's part of a query key: its two days, null for an open end. */
+const rangeKey = (range: InvestmentDateRange) => [range.start_date ?? null, range.end_date ?? null] as const;
+export function useRealizedGainLossQuery(accountUuid?: string, range: InvestmentDateRange = {}) {
+  return useQuery({ queryKey: [...investmentKeys.realized(accountUuid), ...rangeKey(range)], queryFn: () => getRealizedGainLoss(accountUuid, range) });
 }
 export function useLookthroughQuery(dimension: string, accountUuid?: string) {
   return useQuery({ queryKey: investmentKeys.lookthrough(dimension, accountUuid), queryFn: () => getLookthrough(dimension, accountUuid) });
@@ -89,14 +93,24 @@ export function useCostOfOwnershipQuery(accountUuid?: string) {
 export function useFeesSummaryQuery(accountUuid?: string) {
   return useQuery({ queryKey: investmentKeys.fees(accountUuid), queryFn: () => getFeesSummary(accountUuid) });
 }
-export function useWashSalesQuery() {
-  return useQuery({ queryKey: investmentKeys.washSales(), queryFn: () => getWashSales() });
+export function useWashSalesQuery(range: InvestmentDateRange = {}) {
+  return useQuery({ queryKey: [...investmentKeys.washSales(), ...rangeKey(range)], queryFn: () => getWashSales(range) });
 }
 export function useDataFreshnessQuery() {
   return useQuery({ queryKey: investmentKeys.freshness(), queryFn: () => getDataFreshness() });
 }
-export function useHoldingEventsQuery(filters: HoldingEventsFilters = {}) {
-  return useQuery({ queryKey: investmentKeys.events(filters as Record<string, unknown>), queryFn: () => getHoldingEvents(filters) });
+/**
+ * A page of the holding-events ledger. `keepPrevious` keeps the page shown on screen while the
+ * next page or filter loads (a paged list); leave it off where the filters name whose list it is
+ * (one position's history), so another position never shows the last one's events.
+ */
+export function useHoldingEventsQuery(filters: HoldingEventsFilters = {}, options: { keepPrevious?: boolean } = {}) {
+  const keepPreviousPage = useKeepPreviousLedgerData<Awaited<ReturnType<typeof getHoldingEvents>>>();
+  return useQuery({
+    queryKey: investmentKeys.events(filters as Record<string, unknown>),
+    queryFn: () => getHoldingEvents(filters),
+    ...(options.keepPrevious ? { placeholderData: keepPreviousPage } : {}),
+  });
 }
 export function useSellTaxImpactQuery(params: SellTaxImpactParams | null) {
   return useQuery({
@@ -202,17 +216,18 @@ export function useApplyMergerStockMutation() {
   const qc = useQueryClient();
   return useMutation({ mutationFn: applyMergerStock, onSuccess: () => invalidateTrade(qc) });
 }
-export function useDividendHistoryQuery(account?: string) {
-  return useQuery({ queryKey: [...investmentKeys.all, 'dividends', account ?? null], queryFn: () => getDividendHistory(account) });
+export function useDividendHistoryQuery(account?: string, range: InvestmentDateRange = {}) {
+  return useQuery({ queryKey: [...investmentKeys.all, 'dividends', account ?? null, ...rangeKey(range)], queryFn: () => getDividendHistory(account, range) });
 }
-export function usePerformanceQuery(account?: string) {
-  return useQuery({ queryKey: [...investmentKeys.all, 'performance', account ?? null], queryFn: () => getPerformance(account) });
+export function usePerformanceQuery(account?: string, range: InvestmentDateRange = {}) {
+  return useQuery({ queryKey: [...investmentKeys.all, 'performance', account ?? null, ...rangeKey(range)], queryFn: () => getPerformance(account, range) });
 }
 export function useReconciliationQuery() {
   return useQuery({ queryKey: [...investmentKeys.all, 'reconciliation'], queryFn: () => getReconciliation() });
 }
-export function useValueSeriesQuery(startDate?: string) {
-  return useQuery({ queryKey: [...investmentKeys.all, 'valueSeries', startDate ?? null], queryFn: () => getValueSeries(startDate) });
+/** The portfolio's recorded daily values, from `startDate` on. `options.enabled: false` holds the request until it is wanted. */
+export function useValueSeriesQuery(startDate?: string, options?: { enabled?: boolean }) {
+  return useQuery({ queryKey: [...investmentKeys.all, 'valueSeries', startDate ?? null], queryFn: () => getValueSeries(startDate), ...options });
 }
 export function useSetCostBasisMethodMutation() {
   const qc = useQueryClient();

@@ -1,21 +1,43 @@
 import React from 'react';
-import { Badge, Checkbox, ContextMenu, Flex, IconButton, Table, Text } from '@radix-ui/themes';
-import { Edit, MoreHorizontal, Split } from 'lucide-react';
-import { formatCurrency } from '../../utils/currency';
-import { DateUtils } from '../../utils/dateUtils';
-import { textColorProps } from '../../utils/textColor';
-import { amountColor, payeeOf, rowLabel, selectLabel, type TransactionRowViewProps } from './transactionRows';
-import { Assignee, BudgetItemLabel, ReviewStatusIcon, StatusBadge, TagIcons } from './TransactionCells';
+import { useNavigate } from 'react-router-dom';
+import { Checkbox, ContextMenu, Flex, IconButton, Table, Text } from '@radix-ui/themes';
+import { MoreHorizontal, Pencil } from 'lucide-react';
+import { rowClick } from '../StretchedLink';
+import { Money } from '../LedgerMoneyFormat';
+import { SMALL_TEXT, cx } from '../templateStyles';
+import { isReviewed, rowLabel, selectLabel, type TransactionRowViewProps } from './transactionRows';
+import {
+  AmountText,
+  AssignChip,
+  Assignee,
+  BudgetItemLabel,
+  EmptyMark,
+  NoteChip,
+  PayeeLink,
+  ReviewToggle,
+  RowDate,
+  StatusBadge,
+  TagIcons,
+  TypeBadge,
+} from './TransactionCells';
 
 interface TransactionTableRowProps extends TransactionRowViewProps {
   /** The row's right-click menu (a ContextMenu.Content). */
   menu: React.ReactNode;
+  /** The class of the columns a narrow card leaves out (Type, Status). */
+  optional: string;
 }
 
+/** A cell that takes the width its content needs, on one line. */
+const TIGHT = 'whitespace-nowrap';
+/** A cell that shares the spare width and cuts its text short (the `max-width: 0` of an auto-layout table). */
+const FLUID = { maxWidth: '0px' } as const;
+
 /**
- * A desktop row. It has no click of its own (a row can't hold a stretched link): its
- * Edit and Quick actions buttons are what the keyboard and a screen reader reach, and the
- * right-click menu offers the same quick actions as the button.
+ * A desktop row: select, review circle, date, payee over account, type, budget item over
+ * period, tags, assignee, status, amount, then Edit and More. A click on the row opens the
+ * transaction, as the payee's link does for the keyboard; the right-click menu offers the same
+ * quick actions as the More button.
  */
 const TransactionTableRow: React.FC<TransactionTableRowProps> = ({
   transaction,
@@ -27,104 +49,120 @@ const TransactionTableRow: React.FC<TransactionTableRowProps> = ({
   onSelect,
   onEdit,
   onOpenActions,
+  onToggleReviewed,
+  hrefFor,
+  notesFor,
   menu,
+  optional,
 }) => {
+  const navigate = useNavigate();
+  const href = hrefFor(transaction);
   const accountName = showAccount ? lookups.accountName(transaction) : null;
-  const budgetPeriodName = lookups.budgetPeriodName(transaction);
+  const note = notesFor(transaction);
+  const hasTags = !!transaction.tags && transaction.tags.length > 0;
+  // A task nobody has taken: the row offers to assign it.
+  const canAssign = !transaction.assigned_to && !isReviewed(transaction);
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger>
-        <Table.Row className="row-hover transition-colors">
+        <Table.Row
+          align="center"
+          onClick={rowClick(() => navigate(href))}
+          className="row-hover transition-colors cursor-pointer data-[selected]:bg-[var(--accent-2)]"
+          {...(selected ? { 'data-selected': '' } : {})}
+        >
           {showCheckboxes && (
-            <Table.Cell>
-              <Checkbox
-                aria-label={selectLabel(transaction)}
-                checked={selected}
-                onCheckedChange={() => onSelect?.(transaction.uuid)}
-              />
+            <Table.Cell className={TIGHT}>
+              <Flex align="center">
+                <Checkbox
+                  aria-label={selectLabel(transaction)}
+                  checked={selected}
+                  onCheckedChange={() => onSelect?.(transaction.uuid)}
+                />
+              </Flex>
             </Table.Cell>
           )}
-          <Table.Cell>
-            <ReviewStatusIcon transaction={transaction} />
+          <Table.Cell className={TIGHT}>
+            <ReviewToggle transaction={transaction} onToggle={onToggleReviewed} />
           </Table.Cell>
-          <Table.Cell>
-            <Assignee user={lookups.assignedUser(transaction)} />
+          <Table.Cell className={TIGHT}>
+            <Text size="2" color="gray">
+              <RowDate date={transaction.transaction_date} />
+            </Text>
           </Table.Cell>
-          <Table.Cell>
-            <Text size="2">{DateUtils.formatDateUS(transaction.transaction_date)}</Text>
-          </Table.Cell>
-          {showAccount && (
-            <Table.Cell>
-              {accountName ? <Text size="2">{accountName}</Text> : <Text size="2" color="gray">-</Text>}
-            </Table.Cell>
-          )}
-          <Table.Cell>
-            <Text size="2">{payeeOf(transaction)}</Text>
-          </Table.Cell>
-          <Table.Cell>
-            <Badge variant="soft" size="1" color="gray">
-              {transaction.type}
-            </Badge>
-          </Table.Cell>
-          <Table.Cell>
-            {budgetPeriodName ? <Text size="2">{budgetPeriodName}</Text> : <Text size="2" color="gray">-</Text>}
-          </Table.Cell>
-          <Table.Cell>
-            <Flex gap="1" align="center" wrap="wrap">
-              <BudgetItemLabel transaction={transaction} emptySize="2" />
-            </Flex>
-          </Table.Cell>
-          <Table.Cell>
-            <Flex gap="1" wrap="wrap" align="center">
-              <TagIcons tags={transaction.tags} />
-            </Flex>
-          </Table.Cell>
-          <Table.Cell>
-            <Flex gap="2" align="center">
-              <Text size="2" weight="medium" {...textColorProps(amountColor(transaction.amount))}>
-                {formatCurrency(transaction.amount)}
-              </Text>
-              {transaction.is_split_parent && (
-                <Split size={14} className="text-[var(--gray-11)]" aria-label="Split transaction" />
+          <Table.RowHeaderCell {...FLUID}>
+            <Flex direction="column" minWidth="0">
+              <PayeeLink transaction={transaction} to={href} />
+              {accountName && (
+                <Text as="span" color="gray" truncate className={SMALL_TEXT}>
+                  {accountName}
+                </Text>
               )}
             </Flex>
+          </Table.RowHeaderCell>
+          <Table.Cell className={cx(TIGHT, optional)}>
+            <TypeBadge type={transaction.type} />
           </Table.Cell>
-          {showBalance && (
-            <Table.Cell>
-              <Text size="2" weight="medium">
-                {formatCurrency(lookups.runningBalance(transaction))}
-              </Text>
-            </Table.Cell>
-          )}
-          <Table.Cell>
+          <Table.Cell {...FLUID}>
+            <BudgetItemLabel transaction={transaction} periodName={lookups.budgetPeriodShortName(transaction)} />
+          </Table.Cell>
+          <Table.Cell className={TIGHT}>
+            <Flex gap="6px" align="center">
+              <TagIcons tags={transaction.tags} />
+              {note && <NoteChip transaction={transaction} note={note} to={href} />}
+              {canAssign && <AssignChip transaction={transaction} onAssign={(opener) => onOpenActions(transaction, opener, 'assignUser')} />}
+              {!hasTags && !note && !canAssign && <EmptyMark />}
+            </Flex>
+          </Table.Cell>
+          <Table.Cell className={TIGHT}>
+            <Assignee user={lookups.assignedUser(transaction)} />
+          </Table.Cell>
+          <Table.Cell className={cx(TIGHT, optional)}>
             <StatusBadge status={transaction.status} />
           </Table.Cell>
-          <Table.Cell>
-            <Flex gap="3" align="center">
-              <IconButton
-                variant="ghost"
-                size="1"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onEdit(transaction);
-                }}
-                title="Edit transaction"
-                aria-label={`Edit ${rowLabel(transaction)}`}
-              >
-                <Edit size={16} />
-              </IconButton>
+          <Table.Cell justify="end" className={TIGHT}>
+            <AmountText transaction={transaction} className="font-semibold" />
+          </Table.Cell>
+          {showBalance && (
+            <Table.Cell justify="end" className={TIGHT}>
+              <Money amount={lookups.runningBalance(transaction)} tone="negative" />
+            </Table.Cell>
+          )}
+          <Table.Cell justify="end" className={TIGHT}>
+            {/* Each ghost button in a 28px box: a ghost button's own margins are negative, and two would overlap. */}
+            <Flex gap="2px" align="center" justify="end">
+              <Flex align="center" justify="center" width="28px" height="28px" flexShrink="0">
+                <IconButton
+                  variant="ghost"
+                  color="gray"
+                  size="2"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onEdit(transaction);
+                  }}
+                  title="Edit transaction"
+                  aria-label={`Edit ${rowLabel(transaction)}`}
+                >
+                  <Pencil size={15} aria-hidden="true" />
+                </IconButton>
+              </Flex>
               {/* The right-click menu's actions, for the keyboard (and anyone without a right button). */}
-              <IconButton
-                variant="ghost"
-                size="1"
-                color="gray"
-                onClick={(e) => onOpenActions(transaction, e.currentTarget)}
-                title="Quick actions"
-                aria-label={`Quick actions for ${rowLabel(transaction)}`}
-                aria-haspopup="dialog"
-              >
-                <MoreHorizontal size={16} />
-              </IconButton>
+              <Flex align="center" justify="center" width="28px" height="28px" flexShrink="0">
+                <IconButton
+                  variant="ghost"
+                  color="gray"
+                  size="2"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenActions(transaction, e.currentTarget);
+                  }}
+                  title="Quick actions"
+                  aria-label={`Quick actions for ${rowLabel(transaction)}`}
+                  aria-haspopup="dialog"
+                >
+                  <MoreHorizontal size={16} aria-hidden="true" />
+                </IconButton>
+              </Flex>
             </Flex>
           </Table.Cell>
         </Table.Row>

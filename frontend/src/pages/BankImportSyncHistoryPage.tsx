@@ -1,289 +1,359 @@
-import React, { useState, useMemo } from 'react';
-import {
-  Activity, RefreshCw, Search, CheckCircle, XCircle,
-  AlertCircle, User, Calendar, Timer, HardDrive
-} from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { Box, Button, Flex, IconButton, Select, Table, Text } from '@radix-ui/themes';
+import type { SyncLog } from '@nuggets/shared';
 import { useImportSyncLogQuery } from '../hooks/queries/imports';
+import { useAccountsQuery } from '../hooks/queries';
+import { useInstitutionsQuery } from '../hooks/queries/referenceData';
+import { formatInstantDate } from '../utils/dateUtils';
+import { EMPTY_LIST } from '../utils/emptyList';
 import SettingsPageHeader from '../components/SettingsPageHeader';
-import { Box, Card, ScrollArea, TextField, Flex, Text, Button, Table, Badge } from '@radix-ui/themes';
-import PageContainer from '../components/PageContainer';
+import PageContainer, { PageStack } from '../components/PageContainer';
+import PageLoader from '../components/PageLoader';
+import LoadError from '../components/LoadError';
+import EmptyState from '../components/EmptyState';
+import BankConnectionTabs from '../components/BankConnectionTabs';
+import FilterBar, { FilterField, FilterSearch } from '../components/FilterBar';
+import TableCard, { ActionsCell, ActionsHeaderCell, TableRow } from '../components/TableCard';
+import SharedPagination from '../components/SharedPagination';
+import StatusDot, { statusTone } from '../components/StatusDot';
+import KeyValueList, { KeyValueRow } from '../components/KeyValueList';
+import { useHideGlobalSearch } from '../components/shell/pageChrome';
+import { SMALL_TEXT, cx } from '../components/templateStyles';
+
+/** How many of the latest syncs the page reads (the API's most in one answer), and a page of the table. */
+const LOADED = 500;
+const PAGE_SIZE = 25;
+const ALL = 'all';
+
+// A sync's outcome and what started it are the sync log's own words (not a list's): the ones
+// the importer writes get a plainer word, any other is shown as it is.
+const STATUS_WORDS: Record<string, string> = { completed: 'Completed', partial: 'Partial', failed: 'Failed', started: 'Running' };
+const TRIGGER_WORDS: Record<string, string> = { user: 'Manual', schedule: 'Scheduled', api: 'API' };
+const capitalize = (word: string): string => (word ? word.charAt(0).toUpperCase() + word.slice(1) : word);
+const statusWord = (log: SyncLog): string => STATUS_WORDS[log.sync_status] ?? capitalize(log.sync_status);
+const triggerWord = (trigger: string): string => TRIGGER_WORDS[trigger] ?? capitalize(trigger);
+
+const formatDuration = (startTime: string | null, endTime: string | null): string => {
+  if (!endTime) return 'In progress…';
+  if (!startTime) return '—';
+  const duration = new Date(endTime).getTime() - new Date(startTime).getTime();
+  if (duration < 1000) return `${duration} ms`;
+  if (duration < 60000) return `${(duration / 1000).toFixed(1)} s`;
+  return `${(duration / 60000).toFixed(1)} min`;
+};
+
+const formatStarted = (startTime: string | null): string =>
+  startTime ? formatInstantDate(startTime, undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
+
+const counted = (count: number | null, one: string, many: string): string | null =>
+  count && count > 0 ? `${count} ${count === 1 ? one : many}` : null;
+
+/** What a sync did, in words: its counts that aren't zero, or that it brought nothing new. */
+const resultWords = (log: SyncLog): string => {
+  const parts = [
+    counted(log.accounts_synced, 'account', 'accounts'),
+    counted(log.transactions_imported, 'imported', 'imported'),
+    counted(log.transactions_updated, 'updated', 'updated'),
+    counted(log.balance_adjustments_created, 'balance adjustment', 'balance adjustments'),
+  ].filter((part): part is string => part !== null);
+  if (parts.length > 0) return parts.join(' · ');
+  if (log.sync_status === 'started') return 'Still running';
+  return log.sync_status === 'failed' ? 'Nothing was imported' : 'Nothing new';
+};
 
 const BankImportSyncHistoryPage: React.FC = () => {
-  // Sync Logs State
-  const [syncSearchTerm, setSyncSearchTerm] = useState('');
-  const { data, isLoading: loadingSyncLogs, refetch } = useImportSyncLogQuery(100, 0);
-  const syncLogs = useMemo(() => data?.syncLogs ?? [], [data]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [status, setStatus] = useState(ALL);
+  const [trigger, setTrigger] = useState(ALL);
+  const [page, setPage] = useState(1);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  useHideGlobalSearch();
 
-  // Filter sync logs based on search term
+  const { data, isLoading, isFetching, error, refetch } = useImportSyncLogQuery(LOADED, 0);
+  const syncLogs: SyncLog[] = data?.syncLogs ?? EMPTY_LIST;
+  const total = data?.pagination.total ?? syncLogs.length;
+
+  // A log names its account and institution by id: their names, for the row's detail.
+  const { data: accounts } = useAccountsQuery(true, { meta: { suppressErrorToast: true } });
+  const { data: institutions } = useInstitutionsQuery({ meta: { suppressErrorToast: true } });
+  const accountName = (id: number | null) => (id === null ? null : accounts?.find((account) => account.id === id)?.name ?? null);
+  const institutionName = (id: number | null) => (id === null ? null : institutions?.find((institution) => institution.id === id)?.name ?? null);
+
+  // The statuses and triggers there are in the log, for the two selects.
+  const statuses = useMemo(() => [...new Set(syncLogs.map((log) => log.sync_status))].sort(), [syncLogs]);
+  const triggers = useMemo(() => [...new Set(syncLogs.map((log) => log.sync_trigger))].sort(), [syncLogs]);
+
   const filteredSyncLogs = useMemo(() => {
-    if (!syncSearchTerm.trim()) return syncLogs;
-    const term = syncSearchTerm.toLowerCase();
-    return syncLogs.filter(log =>
-      log.sync_type.toLowerCase().includes(term) ||
-      log.sync_status.toLowerCase().includes(term) ||
-      log.sync_trigger.toLowerCase().includes(term) ||
-      log.import_provider.toLowerCase().includes(term) ||
-      (log.error_message && log.error_message.toLowerCase().includes(term))
+    const term = searchTerm.trim().toLowerCase();
+    return syncLogs.filter((log) => {
+      if (status !== ALL && log.sync_status !== status) return false;
+      if (trigger !== ALL && log.sync_trigger !== trigger) return false;
+      if (!term) return true;
+      return [log.sync_type, log.sync_status, statusWord(log), log.sync_trigger, triggerWord(log.sync_trigger), log.import_provider, log.error_message]
+        .some((text) => text?.toLowerCase().includes(term));
+    });
+  }, [syncLogs, searchTerm, status, trigger]);
+
+  const filtered = searchTerm.trim() !== '' || status !== ALL || trigger !== ALL;
+  // How the listed syncs ended, said beside the filters: a failure shows without filtering for it.
+  const withStatus = (wanted: string) => syncLogs.filter((log) => log.sync_status === wanted).length;
+  const summary = [
+    `${syncLogs.length} ${syncLogs.length === 1 ? 'sync' : 'syncs'}`,
+    `${withStatus('completed')} completed`,
+    `${withStatus('failed')} failed`,
+    ...(filtered ? [`${filteredSyncLogs.length} shown`] : []),
+  ].join(' · ');
+  const totalPages = Math.max(1, Math.ceil(filteredSyncLogs.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const rows = filteredSyncLogs.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+
+  const firstPage = <Value,>(set: (value: Value) => void) => (value: Value) => {
+    set(value);
+    setPage(1);
+  };
+  const clearFilters = () => {
+    setSearchTerm('');
+    setStatus(ALL);
+    setTrigger(ALL);
+    setPage(1);
+  };
+  const toggle = (uuid: string) =>
+    setExpanded((open) => {
+      const next = new Set(open);
+      if (!next.delete(uuid)) next.add(uuid);
+      return next;
+    });
+
+  if (error && !data) {
+    return (
+      <LoadError
+        title="The sync history didn't load"
+        message="The server couldn't be reached, or it failed. Nothing about your bank connection changed."
+        error={error}
+        onRetry={() => void refetch()}
+        retrying={isFetching}
+      />
     );
-  }, [syncLogs, syncSearchTerm]);
+  }
 
-  // A sync's outcome (the sync log's own words, not a list's).
-  const getSyncStatusIcon = (status: 'completed' | 'failed' | 'started' | 'partial' | (string & {})) => {
-    switch (status) {
-      case 'completed': return <CheckCircle size={16} className="text-[var(--green-12)]" />;
-      case 'failed':    return <XCircle size={16} className="text-[var(--red-11)]" />;
-      case 'started':   return <Activity size={16} className="animate-pulse text-[var(--accent-11)]" />;
-      case 'partial':   return <AlertCircle size={16} className="text-[var(--yellow-12)]" />;
-      default:          return <AlertCircle size={16} className="text-[var(--gray-11)]" />;
-    }
-  };
+  const header = (
+    <SettingsPageHeader
+      eyebrow="Settings · Bank connection"
+      title="Sync history"
+      subtitle="Every SimpleFin sync, what it brought in, and what failed."
+    />
+  );
 
-  const getSyncTriggerIcon = (trigger: string) => {
-    switch (trigger) {
-      case 'user':     return <User size={16} className="text-[var(--accent-11)]" />;
-      case 'schedule': return <Calendar size={16} className="text-[var(--green-12)]" />;
-      case 'api':      return <Activity size={16} className="text-[var(--purple-11)]" />;
-      default:         return <Activity size={16} className="text-[var(--gray-11)]" />;
-    }
-  };
+  if (isLoading) {
+    return (
+      <PageContainer>
+        {header}
+        <PageStack>
+          <BankConnectionTabs />
+          <PageLoader label="Loading sync history" />
+        </PageStack>
+      </PageContainer>
+    );
+  }
 
-  const formatDuration = (startTime: string | null, endTime: string | null) => {
-    if (!endTime) return 'In progress...';
-    if (!startTime) return '';
-
-    const start = new Date(startTime);
-    const end = new Date(endTime);
-    const duration = end.getTime() - start.getTime();
-
-    if (duration < 1000) return `${duration}ms`;
-    if (duration < 60000) return `${(duration / 1000).toFixed(1)}s`;
-    return `${(duration / 60000).toFixed(1)}m`;
-  };
+  const empty =
+    filteredSyncLogs.length > 0 ? undefined : filtered ? (
+      <EmptyState
+        bare
+        title="No syncs match"
+        description="Try other words, or another status or trigger."
+        action={
+          <Button variant="soft" color="gray" onClick={clearFilters}>
+            Clear filters
+          </Button>
+        }
+      />
+    ) : (
+      <EmptyState bare title="No sync history yet" description="Each bank sync is listed here once it has run. Syncs are kept for a year." />
+    );
 
   return (
     <PageContainer>
-      {/* Header */}
-      <SettingsPageHeader
-        title="Bank Import Sync History"
-        subtitle="View and monitor your bank import synchronization logs"
-        icon={<Activity size={20} className="text-[var(--purple-11)]" />}
-        iconBackground="bg-[var(--purple-3)]"
-        backPath="/settings/import-settings"
-        primaryAction={{
-          label: 'Refresh',
-          onClick: () => refetch(),
-          icon: <RefreshCw size={16} className={loadingSyncLogs ? 'animate-spin' : ''} />,
-          disabled: loadingSyncLogs,
-          loading: loadingSyncLogs
-        }}
-      />
+      {header}
+      <PageStack>
+        <BankConnectionTabs />
 
-      {/* Search and Stats */}
-      <Card mb="5">
-        <Flex direction="column" gap="4">
-          <TextField.Root
-            aria-label="Search sync logs"
-            placeholder="Search sync logs..."
-            value={syncSearchTerm}
-            onChange={(e) => setSyncSearchTerm(e.target.value)}
-            size="3"
-          >
-            <TextField.Slot>
-              <Search size={16} />
-            </TextField.Slot>
-          </TextField.Root>
-          <Flex wrap="wrap" gap="3" align="center">
-            <Text size="2" color="gray">Total: {syncLogs.length}</Text>
-            {syncSearchTerm && (
-              <Text size="2" color="gray">Filtered: {filteredSyncLogs.length}</Text>
-            )}
-            <Text size="2" color="green" highContrast>
-              Completed: {syncLogs.filter(log => log.sync_status === 'completed').length}
-            </Text>
-            <Text size="2" color="red">
-              Failed: {syncLogs.filter(log => log.sync_status === 'failed').length}
-            </Text>
-          </Flex>
-        </Flex>
-      </Card>
-
-      {/* Content */}
-      <Card>
-        {loadingSyncLogs ? (
-          <Flex align="center" justify="center" py="6" gap="2">
-            <RefreshCw size={24} className="animate-spin text-[var(--accent-11)]" />
-            <Text size="2" color="gray">Loading sync logs...</Text>
-          </Flex>
-        ) : filteredSyncLogs.length === 0 ? (
-          <Flex direction="column" align="center" gap="3" py="8" className="text-center">
-            <Activity size={64} className="opacity-50 text-[var(--gray-11)]" />
-            <Text size="4" weight="medium" color="gray" highContrast>
-              {syncSearchTerm ? 'No Matching Sync Logs' : 'No Sync History'}
-            </Text>
-            <Text size="2" color="gray">
-              {syncSearchTerm
-                ? 'Try adjusting your search terms to find sync logs.'
-                : 'Sync operations will appear here when they are performed.'}
-            </Text>
-            {syncSearchTerm && (
-              <Button onClick={() => setSyncSearchTerm('')} size="2">
-                Clear Search
+        <FilterBar
+          label="Filter syncs"
+          actions={
+            <>
+              {syncLogs.length > 0 && (
+                <Text color="gray" className={SMALL_TEXT}>
+                  {summary}
+                </Text>
+              )}
+              <Button size="2" variant="soft" color="gray" onClick={() => void refetch()} loading={isFetching}>
+                Refresh
               </Button>
-            )}
-          </Flex>
-        ) : (
-          <>
-            {/* Mobile Card View */}
-            <Flex direction="column" gap="4" className="block md:hidden">
-              {filteredSyncLogs.map((log) => (
-                <Card key={log.uuid}>
-                  <Flex direction="column" gap="3">
-                    <Flex align="start" justify="between">
-                      <Flex direction="column" gap="2" flexGrow="1" flexBasis="0%" minWidth="0px">
-                        <Flex align="center" gap="2">
-                          {getSyncStatusIcon(log.sync_status)}
-                          <Text size="2" weight="medium" className="capitalize">{log.sync_status}</Text>
-                          <Text size="1" color="gray">•</Text>
-                          <Text size="2" className="capitalize" color="gray">{log.sync_type}</Text>
-                        </Flex>
-                        <Flex align="center" gap="2">
-                          {getSyncTriggerIcon(log.sync_trigger)}
-                          <Text size="1" className="capitalize" color="gray">{log.sync_trigger}</Text>
-                          <Text size="1" color="gray">•</Text>
-                          <Timer size={12} className="text-[var(--gray-11)]" />
-                          <Text size="1" color="gray">
-                            {formatDuration(log.sync_start_time, log.sync_end_time)}
-                          </Text>
-                        </Flex>
-                        <Flex align="center" gap="2">
-                          <HardDrive size={12} className="text-[var(--gray-11)]" />
-                          <Text size="1" className="capitalize" color="gray">{log.import_provider}</Text>
-                          <Text size="1" color="gray">•</Text>
-                          <Text size="1" color="gray">
-                            {log.sync_start_time && new Date(log.sync_start_time).toLocaleDateString('en-US', {
-                              month: 'short',
-                              day: 'numeric',
-                              hour: '2-digit',
-                              minute: '2-digit'
-                            })}
-                          </Text>
-                        </Flex>
-                      </Flex>
-                    </Flex>
-                    <Flex wrap="wrap" gap="2">
-                      {(log.accounts_synced ?? 0) > 0 && (
-                        <Badge color="blue" variant="soft">{log.accounts_synced} accounts</Badge>
-                      )}
-                      {(log.transactions_imported ?? 0) > 0 && (
-                        <Badge highContrast color="green" variant="soft">{log.transactions_imported} imported</Badge>
-                      )}
-                      {(log.transactions_updated ?? 0) > 0 && (
-                        <Badge highContrast color="yellow" variant="soft">{log.transactions_updated} updated</Badge>
-                      )}
-                      {(log.balance_adjustments_created ?? 0) > 0 && (
-                        <Badge color="purple" variant="soft">{log.balance_adjustments_created} adjustments</Badge>
-                      )}
-                    </Flex>
-                    {log.error_message && (
-                      <Card className="[--card-background-color:var(--red-3)]">
-                        <Text size="1" color="red">
-                          Error: {log.error_message}
-                        </Text>
-                      </Card>
-                    )}
-                  </Flex>
-                </Card>
-              ))}
-            </Flex>
+            </>
+          }
+        >
+          <FilterSearch label="Search sync logs" value={searchTerm} onChange={firstPage(setSearchTerm)} />
+          <FilterField label="Status" htmlFor="sync-status">
+            <Select.Root size="2" value={status} onValueChange={firstPage(setStatus)}>
+              <Select.Trigger id="sync-status" />
+              <Select.Content>
+                <Select.Item value={ALL}>All</Select.Item>
+                {statuses.map((value) => (
+                  <Select.Item key={value} value={value}>
+                    {STATUS_WORDS[value] ?? capitalize(value)}
+                  </Select.Item>
+                ))}
+              </Select.Content>
+            </Select.Root>
+          </FilterField>
+          <FilterField label="Trigger" htmlFor="sync-trigger">
+            <Select.Root size="2" value={trigger} onValueChange={firstPage(setTrigger)}>
+              <Select.Trigger id="sync-trigger" />
+              <Select.Content>
+                <Select.Item value={ALL}>All</Select.Item>
+                {triggers.map((value) => (
+                  <Select.Item key={value} value={value}>
+                    {triggerWord(value)}
+                  </Select.Item>
+                ))}
+              </Select.Content>
+            </Select.Root>
+          </FilterField>
+        </FilterBar>
 
-            {/* Desktop Table View */}
-            <Box display={{ initial: 'none', sm: 'block' }}>
-              <ScrollArea scrollbars="horizontal">
-                <Table.Root>
-                <Table.Header>
-                  <Table.Row>
-                    <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
-                    <Table.ColumnHeaderCell>Type</Table.ColumnHeaderCell>
-                    <Table.ColumnHeaderCell>Trigger</Table.ColumnHeaderCell>
-                    <Table.ColumnHeaderCell>Duration</Table.ColumnHeaderCell>
-                    <Table.ColumnHeaderCell>Results</Table.ColumnHeaderCell>
-                    <Table.ColumnHeaderCell>Started</Table.ColumnHeaderCell>
-                    <Table.ColumnHeaderCell>Provider</Table.ColumnHeaderCell>
-                  </Table.Row>
-                </Table.Header>
-                <Table.Body>
-                  {filteredSyncLogs.map((log) => (
-                    <Table.Row key={log.uuid}>
-                      <Table.Cell>
-                        <Flex align="center" gap="2">
-                          {getSyncStatusIcon(log.sync_status)}
-                          <Text size="2" className="capitalize">{log.sync_status}</Text>
-                        </Flex>
-                      </Table.Cell>
-                      <Table.Cell>
-                        <Text size="2" className="capitalize">{log.sync_type}</Text>
-                      </Table.Cell>
-                      <Table.Cell>
-                        <Flex align="center" gap="2">
-                          {getSyncTriggerIcon(log.sync_trigger)}
-                          <Text size="2" className="capitalize">{log.sync_trigger}</Text>
-                        </Flex>
-                      </Table.Cell>
-                      <Table.Cell>
-                        <Flex align="center" gap="1">
-                          <Timer size={12} className="text-[var(--gray-11)]" />
-                          <Text size="2" color="gray">
-                            {formatDuration(log.sync_start_time, log.sync_end_time)}
-                          </Text>
-                        </Flex>
-                      </Table.Cell>
-                      <Table.Cell>
-                        <Flex direction="column" gap="1">
-                          {(log.accounts_synced ?? 0) > 0 && (
-                            <Text size="1" className="text-[var(--accent-11)]">{log.accounts_synced} accounts</Text>
-                          )}
-                          {(log.transactions_imported ?? 0) > 0 && (
-                            <Text size="1" color="green" highContrast>{log.transactions_imported} imported</Text>
-                          )}
-                          {(log.transactions_updated ?? 0) > 0 && (
-                            <Text size="1" color="yellow" highContrast>{log.transactions_updated} updated</Text>
-                          )}
-                          {(log.balance_adjustments_created ?? 0) > 0 && (
-                            <Text size="1" color="purple">{log.balance_adjustments_created} adjustments</Text>
-                          )}
-                          {log.error_message && (
-                            <Text size="1" color="red" className="max-w-xs truncate" title={log.error_message}>
-                              Error: {log.error_message}
-                            </Text>
-                          )}
-                        </Flex>
-                      </Table.Cell>
-                      <Table.Cell>
-                        <Text size="2" color="gray">
-                          {log.sync_start_time && new Date(log.sync_start_time).toLocaleDateString('en-US', {
-                            year: 'numeric',
-                            month: 'short',
-                            day: 'numeric',
-                            hour: '2-digit',
-                            minute: '2-digit'
-                          })}
+        <TableCard
+          label="Sync history"
+          minWidth="0"
+          empty={empty}
+          footer={
+            totalPages > 1 || total > syncLogs.length ? (
+              <Flex direction="column" gap="2">
+                {totalPages > 1 && (
+                  <SharedPagination
+                    variant="footer"
+                    currentPage={currentPage}
+                    totalPages={totalPages}
+                    totalItems={filteredSyncLogs.length}
+                    itemsPerPage={PAGE_SIZE}
+                    onPageChange={setPage}
+                    itemLabel="syncs"
+                  />
+                )}
+                {total > syncLogs.length && (
+                  <Text color="gray" className={SMALL_TEXT}>
+                    The latest {syncLogs.length} of {total} syncs are listed.
+                  </Text>
+                )}
+              </Flex>
+            ) : undefined
+          }
+        >
+          <Table.Header>
+            <Table.Row>
+              <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell>Started</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell className="max-md:hidden">Trigger</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell className="max-md:hidden">Duration</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell className="max-sm:hidden" width="45%">Results</Table.ColumnHeaderCell>
+              <ActionsHeaderCell label="Details" />
+            </Table.Row>
+          </Table.Header>
+          <Table.Body>
+            {rows.map((log) => {
+              const word = statusWord(log);
+              const open = expanded.has(log.uuid);
+              const detailId = `sync-${log.uuid}`;
+              const account = accountName(log.account_id);
+              const institution = institutionName(log.institution_id);
+              const started = formatStarted(log.sync_start_time);
+              return (
+                <React.Fragment key={log.uuid}>
+                  <TableRow align="center" className={cx(open && '[--table-row-box-shadow:none]')}>
+                    <Table.RowHeaderCell className="whitespace-nowrap">
+                      <StatusDot tone={statusTone(word)}>{word}</StatusDot>
+                    </Table.RowHeaderCell>
+                    <Table.Cell>
+                      <Flex direction="column" minWidth="0">
+                        <Text className="whitespace-nowrap">{started}</Text>
+                        <Text color="gray" className={`${SMALL_TEXT} sm:hidden`}>
+                          {resultWords(log)}
                         </Text>
-                      </Table.Cell>
-                      <Table.Cell>
-                        <Flex align="center" gap="1">
-                          <HardDrive size={12} className="text-[var(--gray-11)]" />
-                          <Text size="2" className="capitalize" color="gray">{log.import_provider}</Text>
+                        {/* A phone has no Results column: why a sync failed is said here, whole. */}
+                        {log.error_message && !open && (
+                          <Text color="red" className={`${SMALL_TEXT} sm:hidden`}>
+                            {log.error_message}
+                          </Text>
+                        )}
+                      </Flex>
+                    </Table.Cell>
+                    <Table.Cell className="max-md:hidden">
+                      <Text color="gray">{triggerWord(log.sync_trigger)}</Text>
+                    </Table.Cell>
+                    <Table.Cell className="max-md:hidden whitespace-nowrap">
+                      <Text color="gray">{formatDuration(log.sync_start_time, log.sync_end_time)}</Text>
+                    </Table.Cell>
+                    <Table.Cell className="max-sm:hidden">
+                      <Flex direction="column" minWidth="0">
+                        <Text>{resultWords(log)}</Text>
+                        {log.error_message && !open && (
+                          <Text color="red" className={`${SMALL_TEXT} line-clamp-1`}>
+                            {log.error_message}
+                          </Text>
+                        )}
+                      </Flex>
+                    </Table.Cell>
+                    <ActionsCell>
+                      <IconButton
+                        variant="ghost"
+                        color="gray"
+                        aria-expanded={open}
+                        aria-controls={detailId}
+                        aria-label={`${open ? 'Hide' : 'Show'} details of the ${word.toLowerCase()} sync started ${started}`}
+                        onClick={() => toggle(log.uuid)}
+                      >
+                        <ChevronDown size={16} className={cx('transition-transform', open && 'rotate-180')} />
+                      </IconButton>
+                    </ActionsCell>
+                  </TableRow>
+                  {open && (
+                    <Table.Row id={detailId} className="[--table-row-background-color:var(--surface-subtle)]">
+                      <Table.Cell colSpan={6}>
+                        <Flex direction="column" gap="3" py="1">
+                          {log.error_message && (
+                            <Box>
+                              <Text as="div" color="gray" className="caps-label">
+                                What went wrong
+                              </Text>
+                              <Text as="p" color="red">
+                                {log.error_message}
+                              </Text>
+                            </Box>
+                          )}
+                          <Box maxWidth="560px">
+                            <KeyValueList density="compact">
+                              {account && <KeyValueRow label="Account" value={account} />}
+                              {institution && <KeyValueRow label="Institution" value={institution} />}
+                              <KeyValueRow label="Type" value={capitalize(log.sync_type)} />
+                              <KeyValueRow label="Provider" value={capitalize(log.import_provider)} />
+                              <KeyValueRow label="Trigger" value={triggerWord(log.sync_trigger)} />
+                              <KeyValueRow label="Duration" value={formatDuration(log.sync_start_time, log.sync_end_time)} />
+                              <KeyValueRow label="Results" value={resultWords(log)} />
+                              {log.records_processed !== null && <KeyValueRow label="Records processed" value={log.records_processed} />}
+                              {log.api_response_time_ms !== null && <KeyValueRow label="Bank answered in" value={`${log.api_response_time_ms} ms`} />}
+                            </KeyValueList>
+                          </Box>
                         </Flex>
                       </Table.Cell>
                     </Table.Row>
-                  ))}
-                </Table.Body>
-                </Table.Root>
-              </ScrollArea>
-            </Box>
-          </>
-        )}
-      </Card>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </Table.Body>
+        </TableCard>
+      </PageStack>
     </PageContainer>
   );
 };

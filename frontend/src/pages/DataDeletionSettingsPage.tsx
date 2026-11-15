@@ -1,9 +1,18 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Box, Card, Flex, Text, Button, TextField, Callout, AlertDialog, Checkbox, Table, ScrollArea } from '@radix-ui/themes';
-import { Trash2, TriangleAlert, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Button, Checkbox, Flex, Text, TextField } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
 import SettingsPageHeader from '../components/SettingsPageHeader';
+import SettingsSection from '../components/SettingsSection';
+import RadixDatePicker from '../components/RadixDatePicker';
+import FormSection, { FormField, fieldHintId } from '../components/FormSection';
+import { fieldErrorProps } from '../components/forms/FieldError';
+import KeyValueList, { KeyValueRow } from '../components/KeyValueList';
+import Notice from '../components/Notice';
+import EmptyState from '../components/EmptyState';
+import ConfirmationDialog from '../components/ConfirmationDialog';
+import { Money } from '../components/LedgerMoneyFormat';
+import { useConfirmation } from '../hooks/useConfirmation';
 import { logger } from '../utils/logger';
 import { apiErrorMessage, errorCode, errorMessage } from '../utils/errors';
 import { calendarDatePart, formatCalendarDate, todayLocal } from '../utils/dateUtils';
@@ -15,8 +24,7 @@ import {
 } from '../services/api/data-management';
 import { invalidateTransactionData } from '../hooks/queries/invalidation';
 import { useAuth } from '../contexts/AuthContext';
-import PageContainer from '../components/PageContainer';
-import { formatMoney } from '@nuggets/shared';
+import PageContainer, { PageStack } from '../components/PageContainer';
 
 /** What a preview counted: the criteria it sent, and what the server found for them. */
 interface Preview {
@@ -45,16 +53,33 @@ export default function DataDeletionSettingsPage() {
   // preview found (a bank sync, another member), so it deleted nothing. Its text.
   const [outdated, setOutdated] = useState<string | null>(null);
 
-  // Deletion state
+  // Deletion state. The last step is typed: "DELETE" and the count the preview found.
   const [deleting, setDeleting] = useState(false);
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [confirmationChecked, setConfirmationChecked] = useState(false);
+  const [confirmation, setConfirmation] = useState('');
+  // Turning the backup off asks first.
+  const backupConfirmation = useConfirmation();
 
-  /** Change what to delete: the preview no longer counts it. */
+  /** Change what to delete: the preview no longer counts it, and what was typed for it no longer confirms. */
   const changeCriteria = (change: () => void) => {
     change();
     setPreview(null);
     setOutdated(null);
+    setConfirmation('');
+  };
+
+  /** Turn the backup on, or off once the member has said they mean it. */
+  const chooseBackup = async (wanted: boolean) => {
+    if (!wanted) {
+      const sure = await backupConfirmation.confirmAsync({
+        title: 'Delete without a backup?',
+        message: 'A backup is the only way to bring deleted transactions back. Without one, what you delete here is gone for good.',
+        confirmText: 'Skip the backup',
+        cancelText: 'Keep the backup',
+        variant: 'warning',
+      });
+      if (!sure) return;
+    }
+    setCreateBackup(wanted);
   };
 
   /**
@@ -99,6 +124,7 @@ export default function DataDeletionSettingsPage() {
       setPreviewing(true);
       setPreview(null);
       setOutdated(null);
+      setConfirmation('');
 
       const criteria = { dateFrom, dateTo, excludeBudgetPeriod };
       const result = await previewDeleteTransactions(criteria);
@@ -125,29 +151,11 @@ export default function DataDeletionSettingsPage() {
   };
 
   /**
-   * Open confirmation dialog
-   */
-  const handleDelete = () => {
-    if (!previewData || previewData.count === 0) {
-      toast.error('Please preview the deletion first');
-      return;
-    }
-
-    setConfirmationChecked(false);
-    setDeleteDialogOpen(true);
-  };
-
-  /**
    * Execute actual deletion
    */
   const handleConfirmDelete = async () => {
-    if (!confirmationChecked) {
-      toast.error('Please confirm you understand this action is permanent');
-      return;
-    }
-
-    if (!preview?.result.selectionKey) {
-      toast.error('Preview data not available');
+    if (!preview?.result.selectionKey || preview.result.count === 0) {
+      toast.error('Please preview the deletion first');
       return;
     }
 
@@ -158,7 +166,6 @@ export default function DataDeletionSettingsPage() {
       // of the set it found, which the server checks is still the range's.
       const result = await deleteTransactions({ ...preview.criteria, createBackup, selectionKey: preview.result.selectionKey });
 
-      setDeleteDialogOpen(false);
       // Balances, budgets and every total built on the deleted transactions changed.
       invalidateTransactionData(queryClient);
 
@@ -180,7 +187,7 @@ export default function DataDeletionSettingsPage() {
       setDateFrom('');
       setDateTo('');
       setPreview(null);
-      setConfirmationChecked(false);
+      setConfirmation('');
 
     } catch (error) {
       logger.error({ err: error }, 'Failed to delete transactions');
@@ -191,14 +198,13 @@ export default function DataDeletionSettingsPage() {
       } else if (errorCode(error) === 'PREVIEW_OUTDATED') {
         // Nothing was deleted. Its counts are out of date: take them away until a new preview.
         const text = apiErrorMessage(error, 'The transactions in this range have changed since the preview, so nothing was deleted.');
-        setDeleteDialogOpen(false);
-        setConfirmationChecked(false);
+        setConfirmation('');
         setPreview(null);
         setOutdated(text);
         toast.error(text, { duration: 6000 });
       } else if (errorCode(error) === 'DELETION_CONFLICT') {
         // Nothing was deleted: another change to these transactions was saved at the same
-        // time. The preview and the dialog stay, so Confirm Delete tries again.
+        // time. The preview and what was typed stay, so the Delete button tries again.
         toast.error(apiErrorMessage(error, 'Another change to these transactions was being saved at the same time, so nothing was deleted. Try again.'), { duration: 6000 });
       // Check if error message mentions backup failure
       } else if (errorMessage(error, '').toLowerCase().includes('backup')) {
@@ -219,7 +225,7 @@ export default function DataDeletionSettingsPage() {
     setDateTo('');
     setPreview(null);
     setOutdated(null);
-    setConfirmationChecked(false);
+    setConfirmation('');
     setExcludeBudgetPeriod(true);
     setCreateBackup(true);
   };
@@ -228,350 +234,219 @@ export default function DataDeletionSettingsPage() {
   /**
    * Format a transaction date (a calendar day)
    */
-  const formatDate = (dateStr: string | null): string => {
+  const formatDate = (dateStr: string | null, month: 'long' | 'short' = 'long'): string => {
     if (!dateStr) return 'N/A';
     return formatCalendarDate(dateStr, 'en-US', {
       year: 'numeric',
-      month: 'long',
+      month,
       day: 'numeric'
     });
   };
 
+  const count = previewData?.count ?? 0;
+  const canDelete = !!previewData && count > 0;
+  const busy = previewing || deleting;
+  const countWords = `${count.toLocaleString('en-US')} transaction${count !== 1 ? 's' : ''}`;
+  // What to type: the word and the count, as the preview shows it. Case, spaces and the
+  // thousands separator don't matter; the word and every digit do.
+  const confirmationPhrase = `DELETE ${count.toLocaleString('en-US')}`;
+  const sameLetters = (text: string) => text.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const confirmationTyped = canDelete && sameLetters(confirmation) === sameLetters(confirmationPhrase);
+
   return (
     <PageContainer width="form">
       <SettingsPageHeader
-        title="Data Management"
-        subtitle="Safely delete transaction data with automatic backups"
-        icon={<Trash2 size={20} className="text-[var(--red-11)]" />}
-        iconBackground="bg-[var(--red-3)]"
-        backPath="/settings"
+        eyebrow="Settings · This ledger"
+        title="Data management"
+        subtitle="Delete transactions in a date range, with a backup first."
       />
 
-      <Flex direction="column" gap="6">
-        {/* Warning Callout */}
-        <Callout.Root color="red" size="2">
-          <Callout.Icon>
-            <TriangleAlert size={16} />
-          </Callout.Icon>
-          <Callout.Text>
-            <Text weight="bold">Warning:</Text> Data deletion is permanent and includes both imported and manual transactions.{' '}
-            {isDeploymentAdmin ? 'Always create a backup first.' : 'Ask a deployment admin for a backup first.'}
-          </Callout.Text>
-        </Callout.Root>
+      <PageStack>
+        <Notice tone="danger" title="Permanent">
+          Deleted transactions can&apos;t be recovered from Nuggets, imported and manual ones alike.{' '}
+          {createBackup
+            ? 'A backup is made first so a deployment admin can restore.'
+            : isDeploymentAdmin
+              ? 'No backup is made first: turn “Back up first” on unless you already have one.'
+              : 'Ask a deployment admin for a backup first.'}
+        </Notice>
 
-        {/* Delete Transactions Form */}
-        <Card>
-          <Flex direction="column" gap="4">
-            <Box>
-              <Text size="5" weight="bold">Delete Transactions</Text>
-              <Text size="2" color="gray" mt="1">
-                Delete ALL transactions (imported and manual) within a date range
-              </Text>
-            </Box>
+        {/* 1. Choose */}
+        <SettingsSection
+          title="Choose what to delete"
+          description="Every transaction dated in the range is deleted, imported and manual alike."
+          actionsStart={
+            <Button size="3" variant="soft" color="gray" onClick={resetForm} disabled={busy}>
+              Reset
+            </Button>
+          }
+          actions={
+            <Button size="3" onClick={() => void handlePreview()} disabled={busy} loading={previewing}>
+              Preview
+            </Button>
+          }
+        >
+          <FormSection>
+            <FormField label="Start date" htmlFor="delete-date-from" labelId="delete-date-from-label" required>
+              <RadixDatePicker
+                id="delete-date-from"
+                aria-labelledby="delete-date-from-label"
+                size="3"
+                value={dateFrom}
+                onChange={(day) => changeCriteria(() => setDateFrom(day))}
+                disabled={busy}
+                required
+              />
+            </FormField>
 
-            <Flex direction="column" gap="3" mt="2">
-              {/* Date From */}
-              <Box>
-                <Text as="label" htmlFor="delete-date-from" size="2" weight="medium" mb="1">
-                  Start Date <span aria-hidden="true" className="text-[var(--red-11)]">*</span>
-                </Text>
-                <TextField.Root
-                  id="delete-date-from"
-                  aria-required="true"
-                  type="date"
-                  value={dateFrom}
-                  onChange={(e) => changeCriteria(() => setDateFrom(e.target.value))}
-                  placeholder="Select start date"
-                  disabled={previewing || deleting}
-                />
-              </Box>
+            <FormField label="End date" htmlFor="delete-date-to" labelId="delete-date-to-label" required>
+              <RadixDatePicker
+                id="delete-date-to"
+                aria-labelledby="delete-date-to-label"
+                size="3"
+                value={dateTo}
+                onChange={(day) => changeCriteria(() => setDateTo(day))}
+                disabled={busy}
+                required
+              />
+            </FormField>
 
-              {/* Date To */}
-              <Box>
-                <Text as="label" htmlFor="delete-date-to" size="2" weight="medium" mb="1">
-                  End Date <span aria-hidden="true" className="text-[var(--red-11)]">*</span>
-                </Text>
-                <TextField.Root
-                  id="delete-date-to"
-                  aria-required="true"
-                  type="date"
-                  value={dateTo}
-                  onChange={(e) => changeCriteria(() => setDateTo(e.target.value))}
-                  placeholder="Select end date"
-                  disabled={previewing || deleting}
-                />
-              </Box>
-
-              {/* Exclude Budget Period Checkbox */}
-              <Flex asChild align="start" gap="2">
-                <label style={{ cursor: 'pointer' }}>
+            <Flex direction="column" gap="1" minWidth="0">
+              <Text as="label" size="2">
+                <Flex align="center" gap="2">
                   <Checkbox
                     checked={excludeBudgetPeriod}
-                    onCheckedChange={(checked) => changeCriteria(() => setExcludeBudgetPeriod(checked as boolean))}
-                    disabled={previewing || deleting}
-                    aria-labelledby="exclude-budget-period-label"
+                    onCheckedChange={(checked) => changeCriteria(() => setExcludeBudgetPeriod(checked === true))}
+                    disabled={busy}
                     aria-describedby="exclude-budget-period-hint"
                   />
-                  <Box as="span" flexGrow="1" flexBasis="0%">
-                    <Text id="exclude-budget-period-label" size="2" weight="medium" style={{ display: 'block' }}>
-                      Exclude transactions assigned to budget periods
-                    </Text>
-                    <Text id="exclude-budget-period-hint" size="1" color="gray" mt="1" style={{ display: 'block' }}>
-                      Skip deletion of transactions that have been assigned to a budget period
-                    </Text>
-                  </Box>
-                </label>
-              </Flex>
+                  Skip transactions in budget periods
+                </Flex>
+              </Text>
+              <Text as="p" id="exclude-budget-period-hint" size="1" color="gray">
+                Keeps every transaction that has been assigned to a budget period.
+              </Text>
+            </Flex>
 
-              {/* Create Backup Checkbox: deployment admins only */}
-              {isDeploymentAdmin ? (
-                <Flex asChild align="start" gap="2">
-                  <label style={{ cursor: 'pointer' }}>
+            {/* A backup first: deployment admins only */}
+            {isDeploymentAdmin ? (
+              <Flex direction="column" gap="1" minWidth="0">
+                <Text as="label" size="2">
+                  <Flex align="center" gap="2">
                     <Checkbox
                       checked={createBackup}
-                      onCheckedChange={(checked) => setCreateBackup(checked as boolean)}
-                      disabled={previewing || deleting}
-                      aria-labelledby="create-backup-label"
+                      onCheckedChange={(checked) => void chooseBackup(checked === true)}
+                      disabled={busy}
                       aria-describedby="create-backup-hint"
                     />
-                    <Box as="span" flexGrow="1" flexBasis="0%">
-                      <Text id="create-backup-label" size="2" weight="medium" style={{ display: 'block' }}>
-                        Create automatic backup before deletion
-                      </Text>
-                      <Text id="create-backup-hint" size="1" color="gray" mt="1" style={{ display: 'block' }}>
-                        <strong>Recommended.</strong> A backup will be created before any data is deleted. Deletion will be blocked if backup fails.
-                      </Text>
-                    </Box>
-                  </label>
-                </Flex>
-              ) : (
-                <Text id="create-backup-unavailable" size="1" color="gray">
-                  No backup is made first: a backup holds every ledger on this server, so only a deployment admin can create one.
+                    Back up first
+                  </Flex>
                 </Text>
-              )}
-            </Flex>
+                <Text as="p" id="create-backup-hint" size="1" color="gray">
+                  Recommended. The backup is made before anything is deleted, and nothing is deleted if it fails.
+                </Text>
+              </Flex>
+            ) : (
+              <Text as="p" id="create-backup-unavailable" size="1" color="gray">
+                No backup is made first: a backup holds every ledger on this server, so only a deployment admin can create one.
+              </Text>
+            )}
+          </FormSection>
 
-            {/* Action Buttons */}
-            <Flex gap="3" mt="4">
-              <Button
-                variant="soft"
-                color="gray"
-                onClick={handlePreview}
-                disabled={previewing || deleting}
-              >
-                {previewing ? 'Previewing...' : 'Preview Deletion'}
-              </Button>
-
-              <Button
-                color="red"
-                onClick={handleDelete}
-                disabled={!previewData || previewData.count === 0 || previewing || deleting}
-              >
-                <Trash2 size={16} />
-                Delete Transactions
-              </Button>
-
-              <Button
-                variant="outline"
-                color="gray"
-                onClick={resetForm}
-                disabled={previewing || deleting}
-              >
-                Reset
-              </Button>
-            </Flex>
-          </Flex>
-        </Card>
+          {isDeploymentAdmin && !createBackup && (
+            <Notice tone="warn" title="No backup will be made">
+              Without one, what you delete here can&apos;t be brought back. This is not recommended.
+            </Notice>
+          )}
+        </SettingsSection>
 
         {/* The transactions changed after the preview: nothing was deleted. */}
         {outdated && (
-          <Callout.Root highContrast color="amber" size="2">
-            <Callout.Icon>
-              <AlertCircle size={16} />
-            </Callout.Icon>
-            <Callout.Text>{outdated}</Callout.Text>
-            <Box>
-              <Button variant="soft" color="amber" onClick={handlePreview} disabled={previewing}>
-                {previewing ? 'Previewing...' : 'Preview again'}
+          <Notice tone="warn" title="Nothing was deleted">
+            {outdated}
+            <Flex pt="2">
+              <Button size="2" variant="soft" color="amber" onClick={() => void handlePreview()} disabled={previewing} loading={previewing}>
+                Preview again
               </Button>
-            </Box>
-          </Callout.Root>
+            </Flex>
+          </Notice>
         )}
 
-        {/* Preview Results */}
-        {previewData && previewData.count > 0 && (
-          <Card className="border-[var(--amber-7)]" style={{ borderWidth: '2px' }}>
-            <Flex direction="column" gap="3">
-              <Flex align="center" gap="2">
-                <AlertCircle size={20} className="text-[var(--amber-12)]" />
-                <Text size="5" weight="bold" color="amber" highContrast>
-                  Preview Results
-                </Text>
-              </Flex>
-
-              <Callout.Root highContrast color="amber" size="2">
-                <Callout.Icon>
-                  <TriangleAlert size={16} />
-                </Callout.Icon>
-                <Callout.Text>
-                  The following transactions will be <strong>permanently deleted</strong> when you confirm.
-                </Callout.Text>
-              </Callout.Root>
-
-              <ScrollArea scrollbars="horizontal">
-                <Table.Root variant="surface">
-                <Table.Body>
-                  <Table.Row>
-                    <Table.RowHeaderCell>Transactions to Delete</Table.RowHeaderCell>
-                    <Table.Cell>
-                      <Text weight="bold" size="3">{previewData.count}</Text>
-                    </Table.Cell>
-                  </Table.Row>
-                  <Table.Row>
-                    <Table.RowHeaderCell>Affected Accounts</Table.RowHeaderCell>
-                    <Table.Cell>
-                      <Text weight="bold" size="3">{previewData.affectedAccounts}</Text>
-                    </Table.Cell>
-                  </Table.Row>
-                  <Table.Row>
-                    <Table.RowHeaderCell>Total Income</Table.RowHeaderCell>
-                    <Table.Cell>
-                      <Text weight="bold" size="3" color="green" highContrast>
-                        {formatMoney(previewData.totalIncome)}
-                      </Text>
-                    </Table.Cell>
-                  </Table.Row>
-                  <Table.Row>
-                    <Table.RowHeaderCell>Total Expenses</Table.RowHeaderCell>
-                    <Table.Cell>
-                      <Text weight="bold" size="3" color="red">
-                        {formatMoney(previewData.totalExpenses)}
-                      </Text>
-                    </Table.Cell>
-                  </Table.Row>
-                  <Table.Row>
-                    <Table.RowHeaderCell>Date Range</Table.RowHeaderCell>
-                    <Table.Cell>
-                      <Text size="2">
-                        {formatDate(previewData.earliestDate)} to {formatDate(previewData.latestDate)}
-                      </Text>
-                    </Table.Cell>
-                  </Table.Row>
-                </Table.Body>
-                </Table.Root>
-              </ScrollArea>
-
-              <Callout.Root color="blue" size="2">
-                <Callout.Icon>
-                  <CheckCircle2 size={16} />
-                </Callout.Icon>
-                <Callout.Text>
-                  {createBackup
-                    ? 'A backup will be created automatically before deletion.'
-                    : isDeploymentAdmin
-                      ? 'No backup will be created. This is not recommended.'
-                      : 'No backup will be created: only a deployment admin can create one.'}
-                </Callout.Text>
-              </Callout.Root>
-            </Flex>
-          </Card>
+        {/* 2. Preview */}
+        {previewData && count > 0 && (
+          <KeyValueList title="Preview">
+            <KeyValueRow label="Transactions" value={count.toLocaleString('en-US')} total />
+            <KeyValueRow label="Accounts affected" value={previewData.affectedAccounts.toLocaleString('en-US')} />
+            {/* Both totals are sums of amounts as the server adds them: the expenses' a size, not a negative. */}
+            <KeyValueRow label="Total income" tone="green" value={<Money amount={previewData.totalIncome} />} />
+            <KeyValueRow label="Total expenses" tone="red" value={<Money amount={previewData.totalExpenses} />} />
+            <KeyValueRow label="Oldest" value={formatDate(previewData.earliestDate, 'short')} />
+            <KeyValueRow label="Newest" value={formatDate(previewData.latestDate, 'short')} />
+          </KeyValueList>
         )}
 
         {/* No Transactions Found */}
-        {previewData && previewData.count === 0 && (
-          <Card>
-            <Flex align="center" gap="3" p="4">
-              <AlertCircle size={20} className="text-[var(--gray-11)]" />
-              <Box>
-                <Text size="3" weight="bold">No Transactions Found</Text>
-                <Text size="2" color="gray">
-                  No transactions exist in the specified date range with the current filters.
-                </Text>
-              </Box>
-            </Flex>
-          </Card>
+        {previewData && count === 0 && (
+          <EmptyState
+            compact
+            title="No transactions found"
+            description="No transactions exist in the specified date range with the current filters."
+          />
         )}
-      </Flex>
 
-      {/* Confirmation Dialog */}
-      <AlertDialog.Root open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-        <AlertDialog.Content maxWidth="500px">
-          <AlertDialog.Title>Confirm Transaction Deletion</AlertDialog.Title>
-          <AlertDialog.Description size="2" mb="3">
-            You are about to <strong>permanently delete</strong> the following:
-          </AlertDialog.Description>
-          <Flex direction="column" gap="3" mb="4">
-                <ul style={{ paddingLeft: '20px', margin: 0 }}>
-                  <li>
-                    <strong>{previewData?.count}</strong> transaction{previewData?.count !== 1 ? 's' : ''}
-                  </li>
-                  {preview && (
-                    <li>
-                      Dated <strong>{formatDate(preview.criteria.dateFrom)}</strong> to{' '}
-                      <strong>{formatDate(preview.criteria.dateTo)}</strong>
-                      {preview.criteria.excludeBudgetPeriod
-                        ? ', except those assigned to a budget period'
-                        : ', including those assigned to a budget period'}
-                    </li>
-                  )}
-                  <li>
-                    Affecting <strong>{previewData?.affectedAccounts}</strong> account{previewData?.affectedAccounts !== 1 ? 's' : ''}
-                  </li>
-                  <li>
-                    Total income: <strong>{formatMoney(previewData?.totalIncome || 0)}</strong>
-                  </li>
-                  <li>
-                    Total expenses: <strong>{formatMoney(previewData?.totalExpenses || 0)}</strong>
-                  </li>
-                  {createBackup && (
-                    <li className="text-[var(--green-12)]">
-                      ✓ Backup will be created before deletion
-                    </li>
-                  )}
-                  <li className="text-[var(--accent-11)]">
-                    ✓ Account balances will be automatically recalculated
-                  </li>
-                </ul>
-
-                <Callout.Root color="red" size="1">
-                  <Callout.Icon>
-                    <TriangleAlert size={12} />
-                  </Callout.Icon>
-                  <Callout.Text>
-                    This action cannot be undone. Deleted transactions cannot be recovered except from a backup.
-                  </Callout.Text>
-                </Callout.Root>
-
-                <Flex asChild align="center" gap="2">
-                  <label style={{ cursor: 'pointer' }}>
-                    <Checkbox
-                      checked={confirmationChecked}
-                      onCheckedChange={(checked) => setConfirmationChecked(checked as boolean)}
-                      disabled={deleting}
-                    />
-                    <Text size="2" weight="medium">
-                      I understand this action is permanent
-                    </Text>
-                  </label>
-                </Flex>
-          </Flex>
-
-          <Flex gap="3" justify="end" mt="4">
-            <AlertDialog.Cancel>
-              <Button variant="soft" color="gray" disabled={deleting}>
-                Cancel
-              </Button>
-            </AlertDialog.Cancel>
-            <Button
-              color="red"
-              onClick={handleConfirmDelete}
-              disabled={!confirmationChecked || deleting}
-            >
-              {deleting ? 'Deleting...' : 'Confirm Delete'}
+        {/* 3. Confirm */}
+        <SettingsSection
+          danger
+          title="Delete"
+          description={
+            canDelete && preview ? (
+              <>
+                Permanently deletes <strong>{countWords}</strong> dated <strong>{formatDate(preview.criteria.dateFrom)}</strong> to{' '}
+                <strong>{formatDate(preview.criteria.dateTo)}</strong>
+                {preview.criteria.excludeBudgetPeriod ? ', except those assigned to a budget period' : ', including those assigned to a budget period'}
+                , in <strong>{previewData.affectedAccounts.toLocaleString('en-US')} account{previewData.affectedAccounts !== 1 ? 's' : ''}</strong>.{' '}
+                {createBackup
+                  ? 'A backup is made first. '
+                  : isDeploymentAdmin
+                    ? 'No backup is made first. '
+                    : 'No backup is made first: only a deployment admin can create one. '}
+                Account balances are recalculated.
+              </>
+            ) : (
+              'Preview a range first: only what a preview has counted can be deleted.'
+            )
+          }
+          actions={
+            <Button size="3" color="red" onClick={() => void handleConfirmDelete()} disabled={!confirmationTyped || busy} loading={deleting}>
+              {canDelete ? `Delete ${countWords}` : 'Delete transactions'}
             </Button>
-          </Flex>
-        </AlertDialog.Content>
-      </AlertDialog.Root>
+          }
+        >
+          {canDelete && (
+            <FormSection>
+              <FormField
+                label={`Type ${confirmationPhrase} to confirm`}
+                htmlFor="delete-confirmation"
+                hint="This can’t be undone. Deleted transactions come back only from a backup."
+              >
+                <TextField.Root
+                  id="delete-confirmation"
+                  size="3"
+                  value={confirmation}
+                  onChange={(e) => setConfirmation(e.target.value)}
+                  placeholder={confirmationPhrase}
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={deleting}
+                  {...fieldErrorProps('delete-confirmation', undefined, fieldHintId('delete-confirmation'))}
+                />
+              </FormField>
+            </FormSection>
+          )}
+        </SettingsSection>
+      </PageStack>
+
+      <ConfirmationDialog {...backupConfirmation.dialogProps} />
     </PageContainer>
   );
 }

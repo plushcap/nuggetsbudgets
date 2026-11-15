@@ -1,3 +1,4 @@
+import { useCallback, useMemo } from 'react';
 import { toast } from 'react-hot-toast';
 import type { BudgetItem, Tag } from '../services/api';
 import { useAddTagToBudgetItemMutation, useBudgetItemTagsQuery, useRemoveTagFromBudgetItemMutation } from './queries';
@@ -10,7 +11,7 @@ import { logger } from '../utils/logger';
  * A budget item's tags and auto-tag as its edit page edits them (the income,
  * expense and bill pages held identical copies). The tags start from the item's and follow
  * them when they reload; a change is saved at once, tag by tag. The auto-tag starts from the
- * item's and is saved with the form.
+ * item's and is saved with the form: a tag saved meanwhile leaves the choice alone.
  *
  * `item` is the loaded item (null until it loads); `tags` is the ledger's tag list.
  */
@@ -23,10 +24,14 @@ export function useBudgetItemTags(item: BudgetItem | null, tags: Tag[]) {
   // The item's tags as the query has them, and its auto-tag once the item loads (both
   // again when the data changes).
   const [selectedTags, setSelectedTags] = useSeededState<Tag[]>(() => itemTags, [itemTags]);
-  const [autoTag, setAutoTag] = useSeededState<Tag | null>(
-    (current) => (item ? tags.find((tag) => tag.id === item.transaction_auto_tag_id) ?? null : (current ?? null)),
-    [item, tags],
+  // The auto-tag by id, seeded from the item alone: the tag list reloads after every tag saved
+  // here, and seeding from it too threw away an auto-tag chosen but not yet saved.
+  const [autoTagId, setAutoTagId] = useSeededState<number | null>(
+    (current) => (item ? item.transaction_auto_tag_id ?? null : (current ?? null)),
+    [item],
   );
+  const autoTag = useMemo(() => tags.find((tag) => tag.id === autoTagId) ?? null, [tags, autoTagId]);
+  const setAutoTag = useCallback((tag: Tag | null) => setAutoTagId(tag?.id ?? null), [setAutoTagId]);
 
   const changeTags = async (newTags: Tag[]) => {
     if (!uuid) return;

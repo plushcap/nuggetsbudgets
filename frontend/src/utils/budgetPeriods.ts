@@ -3,10 +3,9 @@ import type { BudgetPeriodResponse } from '@nuggets/shared';
  * Budget-period display helpers.
  *
  * The API returns budget periods in ascending chronological order (year, then
- * month), and several places depend on that: the Budget and Close-Out pages
- * navigate periods by array INDEX with prev/next arrows, and DashboardSummary
- * falls back to `periods[periods.length - 1]` to mean "newest". So the fetched
- * order must be left alone.
+ * month), and the header's period stepper depends on that: it moves through the
+ * periods by array INDEX with its prev/next arrows. So the fetched order must be
+ * left alone.
  *
  * Selection dropdowns want the opposite: the newest period first, so the one
  * you almost always want is at the top instead of the bottom of a long scroll.

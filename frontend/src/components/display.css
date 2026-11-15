@@ -1,0 +1,285 @@
+/*
+ * The shared display components' own styles (PageHeader, StatBand, AllocationBar, ProgressBar,
+ * SectionCard and their kin): the sizes the Radix type scale has no step for, and the colours
+ * their bars draw data with. Each component that needs them imports this file.
+ *
+ * It sits outside any cascade layer, like index.css's own rules, so it wins over Radix (layer
+ * `base`) and the utilities. Colour here is the theme's: a Radix step, an index.css token, or
+ * one of the bar colours below, which are the Radix theme's nearest steps and, under the
+ * Nuggets brand, the design's (the hexes live here, never in TSX).
+ */
+
+/* ---- Bar colours: the fills of a ProgressBar, an AllocationBar's segments, a legend swatch. */
+.radix-themes {
+  --bar-ink: var(--gray-12);
+  --bar-gold: var(--accent-9);
+  --bar-blue: var(--indigo-8);
+  --bar-muted: var(--gray-7);
+  --bar-muted-edge: transparent;
+  --bar-plum: var(--plum-9);
+  --bar-track: var(--gray-a4);
+}
+
+/* Paper: navy ink, the brand gold, slate blue, warm gray, plum. */
+.nuggets-brand.light,
+.nuggets-brand .light {
+  --bar-ink: #0c1a2e;
+  --bar-gold: var(--gold-9);
+  --bar-blue: #7f9bc4;
+  --bar-muted: #b9b3a6;
+  --bar-muted-edge: transparent;
+  --bar-plum: #6e2a47;
+  --bar-track: #eeebe4;
+}
+
+/* Navy: white where paper has ink, and a muted segment that needs an edge to show on navy. */
+.nuggets-brand.dark,
+.nuggets-brand .dark {
+  --bar-ink: #ffffff;
+  --bar-gold: var(--gold-9);
+  --bar-blue: #7f9bc4;
+  --bar-muted: #33496e;
+  --bar-muted-edge: #5a7099;
+  --bar-plum: #d7a6c4;
+  --bar-track: #253a5c;
+}
+
+/* ---- Type the Radix scale has no step for. Each follows the theme's scaling. ---------------- */
+
+/* A page's h1: 24px on a phone, 32px on a desktop. */
+.page-title {
+  font-size: clamp(calc(24px * var(--scaling)), 3vw, calc(32px * var(--scaling)));
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  /* A title with a name in it ("Edit <a person>") breaks a word longer than the page rather than widen it. */
+  overflow-wrap: anywhere;
+}
+
+/* The second line of a row, a figure's note, a legend: 13px. */
+.note-text {
+  font-size: calc(13px * var(--scaling));
+  line-height: calc(18px * var(--scaling));
+  letter-spacing: 0;
+}
+
+/* A legend's or a statement's secondary text: between muted and ink (on navy, the design's pale blue-gray). */
+.legend-text {
+  color: color-mix(in srgb, var(--gray-12) 45%, var(--gray-11));
+}
+
+/* Figures: a band's lead figure, a band's or a strip's figure, a card's, a small one. */
+.figure-lead,
+.figure-1,
+.figure-2,
+.figure-3 {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.figure-lead {
+  font-size: clamp(calc(30px * var(--scaling)), 4.4vw, calc(44px * var(--scaling)));
+  line-height: 1.05;
+  letter-spacing: -0.015em;
+}
+.figure-1 {
+  font-size: calc(26px * var(--scaling));
+  line-height: 1.1;
+  letter-spacing: -0.005em;
+}
+.figure-2 {
+  font-size: calc(22px * var(--scaling));
+  line-height: 1.15;
+}
+.figure-3 {
+  font-size: calc(18px * var(--scaling));
+  line-height: 1.2;
+}
+
+/* ---- StatBand ------------------------------------------------------------------------------
+ * The navy band's figures sit in a wrapping row with a hairline before each. The row is pulled
+ * left by a figure's own inset and clipped, so the figure that starts a row (the first, or one
+ * that wrapped) shows no hairline and lines up with the band's edge.
+ *
+ * A figure is never narrower than its amount (a `Money` doesn't wrap) or its longest word: an
+ * amount stays whole, cents and all, and a word isn't broken, and in a band too narrow for them
+ * all the figures that no
+ * longer fit drop to the next row. The band answers to its own width (a container), so a band
+ * with a lead figure can give it the first row whole below a width (`leadAlone`), instead of
+ * leaving the last figure alone under the rest.
+ */
+.stat-band-clip {
+  overflow: hidden;
+  container-type: inline-size;
+}
+.stat-band-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(22px * var(--scaling)) 0;
+  margin-left: calc(-1 * (var(--stat-inset) + 1px));
+  --stat-inset: calc(24px * var(--scaling));
+}
+.stat-band-row > .stat {
+  flex: 1 1 calc(150px * var(--scaling));
+  min-width: min-content;
+  max-width: calc(100% + var(--stat-inset) + 1px);
+  padding-left: var(--stat-inset);
+  padding-right: calc(20px * var(--scaling));
+  border-left: 1px solid var(--hairline);
+}
+.stat-band-row > .stat-lead {
+  flex: 2 1 calc(300px * var(--scaling));
+}
+@container (max-width: 56rem) {
+  .stat-band-row[data-lead-alone] > .stat-lead {
+    flex-basis: 100%;
+  }
+}
+@container (max-width: 63rem) {
+  .stat-band-row[data-lead-alone='wide'] > .stat-lead {
+    flex-basis: 100%;
+  }
+}
+/* On a phone's band a figure and its label stay on one line where the band has the width: a
+   cell is as wide as they are (or the band, if they are wider still) and takes a row of its own
+   when it doesn't fit beside another, rather than break "Not set up" over two lines. The note
+   under the figure doesn't count: it wraps to the cell's width. */
+@container (max-width: 30rem) {
+  .stat-band-row > .stat {
+    min-width: fit-content;
+  }
+  .stat-band-row > .stat > .note-text {
+    width: 0;
+    min-width: 100%;
+  }
+}
+
+/* The strip on a card (Accounts, Bills): equal cells with a soft hairline between them, each
+   with its own padding, so one of them can be navy from edge to edge. */
+.stat-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(200px * var(--scaling))), 1fr));
+  margin: 0 -1px -1px 0;
+}
+.stat-strip > .stat {
+  min-width: 0;
+  padding: calc(20px * var(--scaling)) calc(24px * var(--scaling));
+  border-right: 1px solid var(--hairline-soft);
+  border-bottom: 1px solid var(--hairline-soft);
+}
+
+/* A figure that is a link: the whole cell follows it; its label takes the pointer. */
+.stat {
+  position: relative;
+}
+.stat-link {
+  color: inherit;
+  text-decoration: none;
+}
+.stat-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+@media (hover: hover) {
+  .stat:has(.stat-link:hover) .stat-value {
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 4px;
+    text-decoration-color: var(--accent-9);
+  }
+}
+.stat-link:focus-visible {
+  outline: none;
+}
+.stat-link:focus-visible::after {
+  outline: 2px solid var(--accent-8);
+  outline-offset: -2px;
+  border-radius: var(--radius-2);
+}
+/* On the band the cell starts under the clip (its hairline's side): the ring starts inside it. */
+.stat-band-row > .stat .stat-link:focus-visible::after {
+  left: calc(var(--stat-inset) - 8px * var(--scaling));
+}
+
+/* ---- Rows that are links (AttentionList) ---------------------------------------------------- */
+.link-row {
+  color: inherit;
+  text-decoration: none;
+}
+@media (hover: hover) {
+  .link-row:hover {
+    background-color: var(--surface-subtle);
+  }
+}
+.link-row:focus-visible {
+  outline: 2px solid var(--accent-8);
+  outline-offset: -2px;
+}
+
+/* ---- KeyValueList: a statement's lines, the rules between them ------------------------------ */
+.kv-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+.kv-list dd {
+  margin: 0;
+}
+.kv-list > .kv-row {
+  padding: calc(10px * var(--scaling)) 0;
+}
+/* A list with `labels="whole"`: the label keeps its line, and the value takes the wrapping. */
+.kv-row-whole-label > dt {
+  flex: none;
+  white-space: nowrap;
+}
+.kv-row-whole-label > dd {
+  min-width: 0;
+}
+.kv-rule-soft {
+  border-bottom: 1px solid var(--hairline-soft);
+}
+.kv-rule-ink {
+  border-bottom: 1px solid var(--gray-12);
+}
+.kv-rule-double {
+  border-bottom: 3px double var(--gray-12);
+}
+/* Compact: 6px between lines; a line with a rule under it keeps the regular room around the rule. */
+.kv-list[data-density='compact'] > .kv-row {
+  padding: calc(3px * var(--scaling)) 0;
+}
+.kv-list[data-density='compact'] > :is(.kv-rule-soft, .kv-rule-ink, .kv-rule-double) {
+  padding-bottom: calc(10px * var(--scaling));
+}
+.kv-list[data-density='compact'] > :is(.kv-rule-soft, .kv-rule-ink, .kv-rule-double) + .kv-row {
+  padding-top: calc(10px * var(--scaling));
+}
+/* The first line starts at the list's edge, and the last ends at it with no rule under it. */
+.kv-list > .kv-row:first-child {
+  padding-top: 0;
+}
+.kv-list > .kv-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+/*
+ * A TableCard on a phone: 8px either side of a cell instead of 16px, so two columns sit 16px
+ * apart and the name column keeps the width (a count or a price column was taking a third of
+ * the card). The first and last cells shown keep the card's 16px inset: the first and last
+ * that aren't a column the phone leaves out (`max-sm:hidden`, `@max-md:hidden` and the like).
+ */
+@media (width < 640px) {
+  .table-card .rt-TableCell {
+    padding-inline: var(--space-2);
+  }
+
+  .table-card .rt-TableCell:nth-child(1 of :not([class*='max-'][class*=':hidden'])) {
+    padding-inline-start: var(--space-4);
+  }
+
+  .table-card .rt-TableCell:nth-last-child(1 of :not([class*='max-'][class*=':hidden'])) {
+    padding-inline-end: var(--space-4);
+  }
+}

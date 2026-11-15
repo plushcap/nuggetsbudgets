@@ -102,6 +102,8 @@ export class AnnotationService {
         'a.subject_type',
         'a.kind',
         'a.body',
+        // The root's structured context (an agent's confidence), as the timeline answers it.
+        'a.meta',
         'a.status',
         'a.notify',
         'a.severity',
@@ -360,7 +362,7 @@ export class AnnotationService {
    * open roots, so running it again is a no-op rather than another answer on settled
    * threads. Answers how many were resolved.
    */
-  async manualResolve({ uuid, scope }: AnnotationManualResolveInput, userId: number): Promise<number> {
+  async manualResolve({ uuid, uuids, scope }: AnnotationManualResolveInput, userId: number): Promise<number> {
     let targets = getDb()
       .selectFrom('annotations as a')
       .leftJoin('transactions as t', (join) =>
@@ -378,6 +380,9 @@ export class AnnotationService {
 
     if (uuid) {
       targets = targets.where('a.uuid', '=', uuid);
+    } else if (uuids) {
+      // The ones of these still open: one settled meanwhile is left as it is.
+      targets = targets.where('a.uuid', 'in', uuids);
     } else if (scope === 'reviewed') {
       // Only threads hanging off a transaction that has already been reviewed.
       targets = targets.where('t.review_status', '=', transactionReviewStatus.enum.reviewed);

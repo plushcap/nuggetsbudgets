@@ -2,9 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
-import { CheckCircle } from 'lucide-react';
 import { renderWithProviders } from '../../test/renderWithProviders';
-import DashboardSummaryCard from '../DashboardSummaryCard';
 import RadixTransactionTable from '../RadixTransactionTable';
 import EnvelopeReconciliationSection from '../closeout/EnvelopeReconciliationSection';
 import ZeroBalanceAccountsSection from '../closeout/ZeroBalanceAccountsSection';
@@ -32,31 +30,6 @@ vi.mock('../../services/api', async (importOriginal) => {
  * reader names.
  */
 describe('cards and rows reach the keyboard', () => {
-  it('a dashboard card that leads somewhere is a link named by its label, described by its value', () => {
-    renderWithProviders(
-      <Theme>
-        <DashboardSummaryCard icon={CheckCircle} label="Tasks Assigned To Me" value={3} subtitle="Transactions needing review" borderColor="green" to="/tasks" />
-      </Theme>,
-    );
-    const link = screen.getByRole('link', { name: 'Tasks Assigned To Me' });
-    expect(link).toHaveAttribute('href', '/tasks');
-    expect(link).toHaveAccessibleDescription('3 Transactions needing review');
-  });
-
-  it('a dashboard card that opens something is a button', async () => {
-    const onClick = vi.fn();
-    renderWithProviders(
-      <Theme>
-        <DashboardSummaryCard icon={CheckCircle} label="Overspent Envelopes" value={2} borderColor="red" onClick={onClick} actionLabel="View items →" />
-      </Theme>,
-    );
-    const button = screen.getByRole('button', { name: 'View items' });
-    expect(button).toHaveAccessibleDescription('Overspent Envelopes 2');
-    button.focus();
-    await userEvent.keyboard('{Enter}');
-    expect(onClick).toHaveBeenCalledTimes(1);
-  });
-
   it("a desktop transaction row's right-click actions also open from a named button", async () => {
     const transaction = {
       id: 1,
@@ -86,7 +59,7 @@ describe('cards and rows reach the keyboard', () => {
 
     rowButton.focus();
     await userEvent.keyboard('{Enter}');
-    const dialog = await screen.findByRole('dialog', { name: 'Transaction Actions' });
+    const dialog = await screen.findByRole('dialog', { name: 'Transaction actions' });
     expect(within(dialog).getByRole('button', { name: /budget period/i })).toBeInTheDocument();
   });
 });

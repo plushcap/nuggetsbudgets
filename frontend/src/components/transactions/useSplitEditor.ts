@@ -115,7 +115,7 @@ export function useSplitEditor({ transaction, confirmAsync, whileSaving }: Split
   /** Put the transaction back together, once confirmed. */
   const unsplit = async () => {
     const confirmed = await confirmAsync({
-      title: 'Unsplit Transaction',
+      title: 'Unsplit transaction',
       message:
         'This will remove all splits and restore the original transaction. The original budget assignment will need to be reassigned. Continue?',
       variant: 'warning',

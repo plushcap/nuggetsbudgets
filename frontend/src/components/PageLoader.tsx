@@ -12,14 +12,15 @@ interface PageLoaderProps {
 }
 
 /**
- * Shared full-area loading indicator. Centers the brand NuggetSpinner and
- * replaces the ad-hoc `animate-spin` / skeleton blocks scattered across pages.
+ * Shared full-area loading indicator. Centers the brand NuggetSpinner (the mark in a turning
+ * gold ring) and replaces the ad-hoc `animate-spin` / skeleton blocks scattered across pages.
+ * Its label is in the small spaced capitals the rest of the page labels things with.
  */
 const PageLoader: React.FC<PageLoaderProps> = ({ label, size = 40, minHeight = '16rem' }) => (
-  <Flex direction="column" align="center" justify="center" gap="3" minHeight={minHeight}>
+  <Flex direction="column" align="center" justify="center" gap="4" minHeight={minHeight}>
     <NuggetSpinner size={size} />
     {label && (
-      <Text size="2" color="gray">
+      <Text color="gray" className="caps-label">
         {label}
       </Text>
     )}

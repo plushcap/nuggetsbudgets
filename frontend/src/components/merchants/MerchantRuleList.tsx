@@ -1,7 +1,8 @@
 import React from 'react';
-import { Button, Card, Flex, Text } from '@radix-ui/themes';
-import { Plus, Settings } from 'lucide-react';
+import { Button, Table } from '@radix-ui/themes';
 import type { MerchantRule } from '../../services/api';
+import EmptyState from '../EmptyState';
+import TableCard, { ActionsHeaderCell } from '../TableCard';
 import MerchantRuleItem from './MerchantRuleItem';
 
 interface MerchantRuleListProps {
@@ -11,42 +12,40 @@ interface MerchantRuleListProps {
   onDelete: (rule: MerchantRule) => void;
 }
 
-/** A merchant's matching rules, or an invitation to add the first. */
+/** A merchant's matching rules in a table, or an invitation to add the first. */
 const MerchantRuleList: React.FC<MerchantRuleListProps> = ({ rules, onAdd, onEdit, onDelete }) => (
-  <Card>
-    <Flex direction="column" gap="2" mb="4">
-      <Text size="5" weight="bold" color="gray" highContrast>
-        Current Rules
-      </Text>
-      <Text size="2" color="gray">
-        These rules will automatically assign transactions to this merchant
-      </Text>
-    </Flex>
-
-    {rules.length === 0 ? (
-      <Flex direction="column" align="center" gap="4" py="9">
-        <Settings size={64} className="text-[var(--gray-6)]" />
-        <Flex direction="column" align="center" gap="2">
-          <Text size="4" weight="bold" color="gray" highContrast>
-            No rules yet
-          </Text>
-          <Text size="2" color="gray">
-            Add your first matching rule to automatically categorize transactions
-          </Text>
-        </Flex>
-        <Button color="blue" size="3" onClick={onAdd}>
-          <Plus size={20} />
-          Add Rule
-        </Button>
-      </Flex>
-    ) : (
-      <Flex direction="column" gap="4">
-        {rules.map((rule) => (
-          <MerchantRuleItem key={rule.id} rule={rule} onEdit={onEdit} onDelete={onDelete} />
-        ))}
-      </Flex>
-    )}
-  </Card>
+  <TableCard
+    label="Rules"
+    minWidth="340px"
+    empty={
+      rules.length === 0 ? (
+        <EmptyState
+          bare
+          title="No rules yet"
+          description="Add a rule to give imported transactions this merchant automatically."
+          action={
+            <Button variant="soft" color="gray" onClick={onAdd}>
+              Add your first rule
+            </Button>
+          }
+        />
+      ) : undefined
+    }
+  >
+    <Table.Header>
+      <Table.Row>
+        <Table.ColumnHeaderCell>Method</Table.ColumnHeaderCell>
+        <Table.ColumnHeaderCell>Text</Table.ColumnHeaderCell>
+        <Table.ColumnHeaderCell>Added</Table.ColumnHeaderCell>
+        <ActionsHeaderCell />
+      </Table.Row>
+    </Table.Header>
+    <Table.Body>
+      {rules.map((rule) => (
+        <MerchantRuleItem key={rule.id} rule={rule} onEdit={onEdit} onDelete={onDelete} />
+      ))}
+    </Table.Body>
+  </TableCard>
 );
 
 export default MerchantRuleList;

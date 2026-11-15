@@ -53,6 +53,37 @@ describe('useMerchantListPaging', () => {
     expect(result.current.location.search).toBe(search);
   });
 
+  it("reads the order and the cleanup view from the URL, and leaves the defaults out of it", () => {
+    const result = setup('/settings/merchants?sort=used&show=no-rules&page=3');
+    expect(result.current.paging).toMatchObject({ sort: 'used', show: 'no-rules', currentPage: 3 });
+    // A new order or view starts from its first page.
+    act(() => result.current.paging.setShow('no-logo'));
+    expect(result.current.location.search).toBe('?sort=used&show=no-logo');
+    act(() => result.current.paging.setCurrentPage(2));
+    act(() => result.current.paging.setSort('newest'));
+    expect(result.current.location.search).toBe('?sort=newest&show=no-logo');
+    act(() => result.current.paging.setSort('name'));
+    act(() => result.current.paging.setShow('all'));
+    expect(result.current.location.search).toBe('');
+    expect(result.current.paging).toMatchObject({ sort: 'name', show: 'all', currentPage: 1 });
+  });
+
+  it.each(['?sort=price', '?show=everything', '?sort=&show='])('reads %j as every merchant by name', (search) => {
+    const result = setup(`/settings/merchants${search}`);
+    expect(result.current.paging).toMatchObject({ sort: 'name', show: 'all' });
+  });
+
+  it('clears the search, the order, the view and the page at once', () => {
+    vi.useFakeTimers();
+    const result = setup('/settings/merchants?sort=used&show=no-rules&page=2');
+    act(() => result.current.paging.setSearchTerm('ac'));
+    act(() => vi.advanceTimersByTime(MERCHANT_SEARCH_DEBOUNCE_MS));
+    expect(result.current.paging.debouncedSearchTerm).toBe('ac');
+    act(() => result.current.paging.clear());
+    expect(result.current.paging).toMatchObject({ searchTerm: '', debouncedSearchTerm: '', sort: 'name', show: 'all', currentPage: 1 });
+    expect(result.current.location.search).toBe('');
+  });
+
   it.each(['?page=abc', '?page=0', '?page=-2', '?page=1.5'])('reads %j as page 1', (search) => {
     const result = setup(`/settings/merchants${search}`);
     expect(result.current.paging.currentPage).toBe(1);

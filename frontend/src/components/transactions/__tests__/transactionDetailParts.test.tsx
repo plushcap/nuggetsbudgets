@@ -36,29 +36,29 @@ describe('the split editor', () => {
   it('reads an amount pasted with a thousands separator, either way round', async () => {
     const user = userEvent.setup();
     render(<Theme><Editing /></Theme>);
-    const amount = await screen.findByRole('textbox', { name: 'Amount *' });
+    const amount = await screen.findByRole('textbox', { name: 'Amount' });
 
     await user.click(amount);
     await user.paste('1,234.56');
-    await user.click(screen.getByRole('button', { name: 'Add Split' }));
+    await user.click(screen.getByRole('button', { name: 'Add split' }));
     expect(screen.getByText('Split 1')).toBeInTheDocument();
 
     await user.click(amount);
     await user.paste('765,44');
-    await user.click(screen.getByRole('button', { name: 'Add Split' }));
+    await user.click(screen.getByRole('button', { name: 'Add split' }));
     expect(screen.getByText('Split 2')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Update Split' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Save splits' })).toBeEnabled();
   });
 
   it('keeps text that is no amount in the box, explained, and adds nothing', async () => {
     const user = userEvent.setup();
     render(<Theme><Editing /></Theme>);
-    const amount = await screen.findByRole('textbox', { name: 'Amount *' });
+    const amount = await screen.findByRole('textbox', { name: 'Amount' });
 
     await user.type(amount, '12.345');
     expect(amount).toHaveValue('12.345');
     expect(amount).toHaveAccessibleDescription(/Not an amount/);
-    expect(screen.getByRole('button', { name: 'Add Split' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add split' })).toBeDisabled();
   });
 });
 
@@ -82,11 +82,11 @@ describe('BudgetItemField', () => {
   it('links to the chosen item’s rules once the items have loaded, and not before', () => {
     const { rerender } = render(field([]));
     expect(screen.getByText('Budget item selected')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /View Rules/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /View rules/ })).not.toBeInTheDocument();
 
     const uuid = '0190a000-0000-7000-8000-0000000000b7';
     rerender(field([budgetItem({ id: 7, uuid, name: 'Groceries' })] as unknown as BudgetItem[]));
-    expect(screen.getByRole('link', { name: /View Rules/ })).toHaveAttribute('href', `/budget-items/${uuid}/rules`);
+    expect(screen.getByRole('link', { name: /View rules/ })).toHaveAttribute('href', `/budget-items/${uuid}/rules`);
   });
 });
 
@@ -107,7 +107,7 @@ describe('ExternalLinkField', () => {
     const user = userEvent.setup();
     const onCommit = vi.fn();
     render(<Field onCommit={onCommit} />);
-    const box = screen.getByRole('textbox', { name: 'External Link' });
+    const box = screen.getByRole('textbox', { name: 'External link' });
 
     await user.type(box, 'javascript:alert(1)');
     await user.tab();
@@ -126,7 +126,7 @@ describe('ExternalLinkField', () => {
     const user = userEvent.setup();
     const onCommit = vi.fn();
     render(<Field onCommit={onCommit} />);
-    const box = screen.getByRole('textbox', { name: 'External Link' });
+    const box = screen.getByRole('textbox', { name: 'External link' });
 
     await user.type(box, 'example.com/r/1');
     await user.tab();

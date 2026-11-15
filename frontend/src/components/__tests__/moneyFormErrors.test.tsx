@@ -30,14 +30,14 @@ describe('money-entry forms tie their errors to their fields', () => {
   it('TransferForm', async () => {
     const accounts = [{ id: 1, name: 'Checking' }, { id: 2, name: 'Savings' }] as unknown as Account[];
     renderWithProviders(<Theme><TransferForm accounts={accounts} budgetPeriods={[]} /></Theme>);
-    await userEvent.click(screen.getByRole('button', { name: 'Create Transfer' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Transfer' }));
 
-    const from = screen.getByRole('combobox', { name: 'From Account *' });
+    const from = screen.getByRole('combobox', { name: 'From' });
     await waitFor(() => expect(from).toHaveAttribute('aria-invalid', 'true'));
     expect(from).toHaveAccessibleDescription('Source account is required');
     expect(from).toHaveFocus();
-    expect(screen.getByRole('combobox', { name: 'To Account *' })).toHaveAccessibleDescription('Destination account is required');
-    const amount = screen.getByRole('textbox', { name: 'Amount *' });
+    expect(screen.getByRole('combobox', { name: 'To' })).toHaveAccessibleDescription('Destination account is required');
+    const amount = screen.getByRole('textbox', { name: 'Amount' });
     expect(amount).toHaveAttribute('aria-invalid', 'true');
     expect(amount).toHaveAccessibleDescription('Amount must be greater than zero');
     expect(createTransfer).not.toHaveBeenCalled();
@@ -55,10 +55,10 @@ describe('money-entry forms tie their errors to their fields', () => {
     );
     const amount = screen.getByRole('textbox', { name: 'Amount' });
     await userEvent.type(amount, '25');
-    await userEvent.click(screen.getByRole('button', { name: 'Move Money' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Move money' }));
     await waitFor(() => expect(amount).toHaveAttribute('aria-invalid', 'true'));
     expect(amount).toHaveAccessibleDescription('Insufficient funds. Available: $10.00');
-    expect(screen.getByRole('button', { name: /^To Budget Item/ })).toHaveAccessibleDescription(
+    expect(screen.getByRole('button', { name: /^To budget item/ })).toHaveAccessibleDescription(
       'Choose the budget item the money goes to.'
     );
   });

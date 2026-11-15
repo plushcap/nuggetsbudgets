@@ -1,54 +1,76 @@
-import type { LucideIcon } from 'lucide-react';
-import {
-  Home,
-  CreditCard,
-  Target,
-  BarChart3,
-  CheckSquare,
-  Wallet,
-  FileSliders,
-  Receipt,
-  CheckCircle,
-  Tag,
-  TrendingUp,
-  MessageSquare,
-} from 'lucide-react';
+/** The groups the main menu is divided into, in the order it shows them. */
+export type NavSectionKey = 'overview' | 'planning' | 'ledger' | 'insights';
 
 export interface NavItem {
   name: string;
   href: string;
-  icon: LucideIcon;
-  /** Other path prefixes that belong to this section (e.g. a budget item's pages to Budgets). */
+  /** The menu group it is listed under. */
+  section: NavSectionKey;
+  /** Its shorter name in the phone's tab bar ("Activity"). */
+  tab?: string;
+  /** Other path prefixes that belong to this entry (e.g. a budget item's pages to Budgets). */
   also?: string[];
-  /** A section still in beta: the menu marks it with a small Beta tag. */
+  /** Still in beta: the menu marks it with a small Beta tag. */
   beta?: boolean;
-  /** The menu sets it apart from the entries above it, with a gap and a line. */
-  separated?: boolean;
+  /**
+   * Its own page (`href` itself) shows a budget period, so the header has the period stepper
+   * there from the first paint. Any other page gets it by calling `useBudgetPeriodSelection`.
+   */
+  period?: boolean;
+  /**
+   * Its own page has a search box of its own, so the header's is left out there. Any other
+   * page says so with `useHideGlobalSearch()`.
+   */
+  ownSearch?: boolean;
 }
 
-/** The main menu: the sidebar on a wide screen, the drawer on a narrow one. */
-export const NAV_ITEMS: NavItem[] = [
-  { name: 'Home', href: '/dashboard', icon: Home },
-  { name: 'Budgets', href: '/budgets', icon: FileSliders, also: ['/budget-items'] },
-  { name: 'Tasks', href: '/tasks', icon: CheckSquare },
-  { name: 'Close-Out', href: '/close-out', icon: CheckCircle },
-  { name: 'Goals', href: '/goals', icon: Target },
-  { name: 'Bills', href: '/bills', icon: Receipt },
-  { name: 'Accounts', href: '/accounts', icon: Wallet },
-  { name: 'Transactions', href: '/transactions', icon: CreditCard, also: ['/transfertransaction'] },
-  { name: 'Agent Activity', href: '/activity', icon: MessageSquare },
-  { name: 'Tags', href: '/tags', icon: Tag },
-  { name: 'Investments', href: '/investments', icon: TrendingUp, beta: true },
-  { name: 'Reports', href: '/reports', icon: BarChart3, separated: true },
+export const NAV_SECTIONS: { key: NavSectionKey; label: string }[] = [
+  { key: 'overview', label: 'Overview' },
+  { key: 'planning', label: 'Planning' },
+  { key: 'ledger', label: 'Ledger' },
+  { key: 'insights', label: 'Insights' },
 ];
 
-/** The thumb-reachable destinations in the bottom tab bar on a narrow screen. */
-export const BOTTOM_TAB_HREFS = ['/dashboard', '/goals', '/tasks', '/budgets'];
+/** The main menu, in order: the sidebar on a wide screen, the "More" sheet on a phone. */
+export const NAV_ITEMS: NavItem[] = [
+  { name: 'Home', href: '/dashboard', section: 'overview' },
+  { name: 'Tasks', href: '/tasks', section: 'overview', ownSearch: true },
+  { name: 'Agent Activity', href: '/activity', section: 'overview' },
+  { name: 'Budgets', href: '/budgets', section: 'planning', also: ['/budget-items'], period: true },
+  { name: 'Goals', href: '/goals', section: 'planning' },
+  { name: 'Bills', href: '/bills', section: 'planning' },
+  { name: 'Close-Out', href: '/close-out', section: 'planning', period: true },
+  { name: 'Accounts', href: '/accounts', section: 'ledger' },
+  { name: 'Transactions', href: '/transactions', section: 'ledger', tab: 'Activity', also: ['/transfertransaction'], ownSearch: true },
+  { name: 'Tags', href: '/tags', section: 'ledger' },
+  { name: 'Investments', href: '/investments', section: 'ledger', beta: true },
+  { name: 'Reports', href: '/reports', section: 'insights' },
+];
 
-/** The settings pages, reached from the header's Settings link. */
-export const SETTINGS_PREFIXES = ['/settings', '/categories', '/import'];
+/** The menu as its groups, each with its entries. */
+export const NAV_GROUPS: { key: NavSectionKey; label: string; items: NavItem[] }[] = NAV_SECTIONS.map((section) => ({
+  ...section,
+  items: NAV_ITEMS.filter((item) => item.section === section.key),
+}));
 
-const within = (pathname: string, prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`);
+/**
+ * The thumb-reachable destinations in the phone's bottom tab bar, in order; "More" follows them.
+ * The design's "Activity" tab is the ledger's activity, the Transactions page (its `tab` name);
+ * Agent Activity is in "More".
+ */
+export const BOTTOM_TAB_HREFS = ['/dashboard', '/budgets', '/transactions', '/tasks'];
+
+/**
+ * The settings area: the pages the header's Settings link leads to, which get the settings
+ * menu beside them (shell/SettingsLayout). The profile page is the first entry of that menu.
+ */
+export const SETTINGS_PREFIXES = ['/settings', '/categories', '/import', '/profile'];
+
+/** Where the header's search sends a query: the Transactions page reads `search` from its address. */
+export const SEARCH_ROUTE = '/transactions';
+export const SEARCH_PARAM = 'search';
+
+export const within = (pathname: string, prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`);
 
 /**
  * How a menu link relates to the page shown, as its `aria-current`: 'page' when it
@@ -60,7 +82,13 @@ export function navCurrent(pathname: string, href: string, also: string[] = []):
   return [href, ...also].some((prefix) => within(pathname, prefix)) ? true : undefined;
 }
 
-/** The menu section the page belongs to, if any. */
+/** The menu entry the page belongs to, if any. */
 export function navSectionFor(pathname: string): NavItem | undefined {
   return NAV_ITEMS.find((item) => navCurrent(pathname, item.href, item.also) !== undefined);
 }
+
+/** Whether the page is in the settings area. */
+export const inSettingsArea = (pathname: string): boolean => SETTINGS_PREFIXES.some((prefix) => within(pathname, prefix));
+
+/** The label of a menu group ("Planning"). */
+export const navSectionLabel = (key: NavSectionKey): string => NAV_SECTIONS.find((section) => section.key === key)?.label ?? '';

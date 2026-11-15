@@ -231,6 +231,9 @@ export type BudgetItemMatchingRuleMethod = z.infer<typeof budgetItemMatchingRule
 /** The methods that match a transaction's description, and so need matching_text. */
 export const BUDGET_ITEM_TEXT_MATCHING_METHODS: readonly BudgetItemMatchingRuleMethod[] = ['exact', 'contains', 'starts_with', 'ends_with', 'regex'];
 
+/** What a rule whose minimum amount is above its maximum is told, on the maximum. */
+export const RULE_AMOUNT_BOUNDS_MESSAGE = 'Maximum amount can’t be less than the minimum amount';
+
 /** A rule's amount bound: a number or decimal text, as sent; null, '' or absent for none. */
 const ruleAmountBound = (field: string) =>
   z.preprocess((value) => (value === '' ? null : value), moneyInput(`${field} must be a number`).nullable()).optional();
@@ -240,7 +243,8 @@ const ruleAmountBound = (field: string) =>
  * body: one check for both, since a PUT replaces the rule. A budget item (its id,
  * or its uuid) and a method are required; a text method needs matching_text (trimmed, at
  * most 255 characters, the column's), and merchant_exact a merchant (its id or uuid). The
- * amount bounds are money (moneyInput; the service reads them in cents). Ids and uuids that
+ * amount bounds are money (moneyInput; the service reads them in cents), the minimum no more
+ * than the maximum when both are given. Ids and uuids that
  * name nothing in the ledger are the service's 400 INVALID_REFERENCE, and a regex that
  * could stall the server its 400 INVALID_PATTERN.
  */
@@ -274,6 +278,10 @@ export const budgetItemMatchingRuleSchema = z
     }
     if (rule.method === 'merchant_exact' && rule.merchant_id == null && rule.merchant_uuid == null) {
       ctx.addIssue({ code: 'custom', path: ['merchant_id'], message: 'Merchant is required for merchant_exact method' });
+    }
+    // A minimum above the maximum matches no amount: the rule was stored, and never ran.
+    if (rule.amount_min != null && rule.amount_max != null && Number(rule.amount_min) > Number(rule.amount_max)) {
+      ctx.addIssue({ code: 'custom', path: ['amount_max'], message: RULE_AMOUNT_BOUNDS_MESSAGE });
     }
   });
 export type BudgetItemMatchingRuleInput = z.input<typeof budgetItemMatchingRuleSchema>;

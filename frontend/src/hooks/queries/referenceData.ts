@@ -12,11 +12,12 @@ import {
   // tags
   getTags, getTag, createTag, updateTag, deleteTag, getReportRoots, updateTagReportRoot,
   getBudgetItemTags, addTagToBudgetItem, removeTagFromBudgetItem,
-  getTagSummary, getTagTransactions, getTagBreakdown, getTagTimeseries,
+  getTagSummary, getTagSummaries, getTagTransactions, getTagBreakdown, getTagTimeseries,
 } from '../../services/api';
 import {
   institutionKeys, accountKeys, categoryKeys, merchantKeys, tagKeys, transactionKeys,
 } from './keys';
+import { invalidateKeys } from './invalidation';
 
 /**
  * Shared hooks for the "reference data" domains: institutions, categories,
@@ -120,9 +121,13 @@ export function useUpdateMerchantMutation() {
   const invalidate = useInvalidateMerchants();
   return useMutation({ mutationFn: ({ uuid, data }: { uuid: string; data: Parameters<typeof updateMerchant>[1] }) => updateMerchant(uuid, data), onSuccess: invalidate });
 }
+// The deleted merchant's own queries aren't refetched: its page is still on screen, and they'd answer 404.
 export function useDeleteMerchantMutation() {
-  const invalidate = useInvalidateMerchants();
-  return useMutation({ mutationFn: ({ uuid, replacementMerchantUuid }: { uuid: string; replacementMerchantUuid?: string }) => deleteMerchant(uuid, replacementMerchantUuid), onSuccess: invalidate });
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ uuid, replacementMerchantUuid }: { uuid: string; replacementMerchantUuid?: string }) => deleteMerchant(uuid, replacementMerchantUuid),
+    onSuccess: (_answer, { uuid }) => invalidateKeys(qc, [merchantKeys.all, transactionKeys.all], uuid),
+  });
 }
 export function useCreateMerchantRuleMutation() {
   const invalidate = useInvalidateMerchants();
@@ -148,6 +153,14 @@ export function useTagQuery(uuid: string | undefined, options?: QueryOverrides) 
 export function useTagSummaryQuery(uuid: string | undefined, options?: QueryOverrides) {
   return useQuery({ queryKey: [...tagKeys.detail(uuid ?? ''), 'summary'], queryFn: () => getTagSummary(uuid as string), enabled: !!uuid, ...options });
 }
+/**
+ * Every tag's summary in a range of calendar days (all time without one), for the figures of
+ * the tag list. Under the tags' key, so a tag or transaction write refreshes it.
+ */
+export function useTagSummariesQuery(params?: Parameters<typeof getTagSummaries>[0], options?: QueryOverrides) {
+  return useQuery({ queryKey: [...tagKeys.all, 'summaries', params ?? {}], queryFn: () => getTagSummaries(params), ...options });
+}
+
 const tagOf = (queryKey: QueryKey): string => String(queryKey[2] ?? '');
 
 /**

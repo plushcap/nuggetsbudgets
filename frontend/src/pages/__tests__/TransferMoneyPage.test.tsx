@@ -68,10 +68,10 @@ describe('TransferMoneyPage', () => {
     const user = userEvent.setup();
     renderPage();
 
-    await choose(user, /From Account/, 'Everyday checking');
-    await choose(user, /To Account/, 'Rainy day savings');
+    await choose(user, /^From/, 'Everyday checking');
+    await choose(user, /^To/, 'Rainy day savings');
     await user.type(screen.getByRole('textbox', { name: /Amount/ }), '1,250.75');
-    await user.click(screen.getByRole('button', { name: 'Create Transfer' }));
+    await user.click(screen.getByRole('button', { name: 'Transfer' }));
 
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog).toHaveTextContent('Transfer $1,250.75 from Everyday checking to Rainy day savings?');
@@ -96,11 +96,11 @@ describe('TransferMoneyPage', () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(await screen.findByRole('combobox', { name: /From Account/ }));
+    await user.click(await screen.findByRole('combobox', { name: /^From/ }));
     expect(screen.queryByRole('option', { name: 'Old checking' })).toBeNull();
     await user.click(screen.getByRole('option', { name: 'Everyday checking' }));
 
-    await user.click(screen.getByRole('combobox', { name: /To Account/ }));
+    await user.click(screen.getByRole('combobox', { name: /^To/ }));
     const offered = screen.getAllByRole('option').map((option) => option.textContent);
     expect(offered).toContain('Rainy day savings');
     expect(offered).not.toContain('Everyday checking');
@@ -111,7 +111,7 @@ describe('TransferMoneyPage', () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(await screen.findByRole('button', { name: 'Create Transfer' }));
+    await user.click(await screen.findByRole('button', { name: 'Transfer' }));
 
     expect(await screen.findByText('Source account is required')).toBeInTheDocument();
     expect(screen.getByText('Destination account is required')).toBeInTheDocument();
@@ -125,24 +125,64 @@ describe('TransferMoneyPage', () => {
     const user = userEvent.setup();
     renderPage();
 
-    await choose(user, /From Account/, 'Everyday checking');
-    await choose(user, /To Account/, 'Travel card');
+    await choose(user, /^From/, 'Everyday checking');
+    await choose(user, /^To/, 'Travel card');
     await user.type(screen.getByRole('textbox', { name: /Amount/ }), '300');
-    await user.click(screen.getByRole('button', { name: 'Create Transfer' }));
+    await user.click(screen.getByRole('button', { name: 'Transfer' }));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Transfer' }));
 
     expect(await screen.findByText('Destination account is closed')).toBeInTheDocument();
     expect(screen.queryByText('Transactions list')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Create Transfer' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Transfer' })).toBeEnabled();
+  });
+
+  // From and To share a row, with a button between them that swaps the two.
+  it('swaps From and To', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await choose(user, /^From/, 'Everyday checking');
+    await choose(user, /^To/, 'Travel card');
+    await user.click(screen.getByRole('button', { name: 'Swap From and To' }));
+    expect(screen.getByRole('combobox', { name: /^From/ })).toHaveTextContent('Travel card');
+    expect(screen.getByRole('combobox', { name: /^To/ })).toHaveTextContent('Everyday checking');
+
+    await user.type(screen.getByRole('textbox', { name: /Amount/ }), '75');
+    await user.click(screen.getByRole('button', { name: 'Transfer' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('Transfer $75.00 from Travel card to Everyday checking?');
+    await user.click(within(dialog).getByRole('button', { name: 'Transfer' }));
+    await waitFor(() => expect(api.calls('POST /transfer')).toHaveLength(1));
+    expect(api.calls('POST /transfer')[0].body).toMatchObject({ source_account_id: card.id, destination_account_id: checking.id });
+  });
+
+  // The kind is a switch that says what it records: the server names the merchant after the destination.
+  it('sends the kind chosen, and says what each records', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await choose(user, /^From/, 'Everyday checking');
+    await choose(user, /^To/, 'Travel card');
+    const kind = screen.getByRole('radiogroup', { name: 'Kind' });
+    expect(within(kind).getByRole('radio', { name: 'Transfer' })).toBeChecked();
+    expect(kind).toHaveAccessibleDescription(/recorded as transfers, under the merchant “Transfer: Travel card”/);
+    await user.click(within(kind).getByRole('radio', { name: 'Payment' }));
+    expect(kind).toHaveAccessibleDescription(/recorded as payments, under the merchant “Payment: Travel card”/);
+
+    await user.type(screen.getByRole('textbox', { name: /Amount/ }), '300');
+    await user.click(screen.getByRole('button', { name: 'Transfer' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Transfer' }));
+    await waitFor(() => expect(api.calls('POST /transfer')).toHaveLength(1));
+    expect(api.calls('POST /transfer')[0].body).toMatchObject({ type: 'payment' });
   });
 
   it('starts from the account a link names as the source', async () => {
     const user = userEvent.setup();
     renderPage(`/transfertransaction?source=${savings.uuid}`);
 
-    await choose(user, /To Account/, 'Everyday checking');
+    await choose(user, /^To/, 'Everyday checking');
     await user.type(screen.getByRole('textbox', { name: /Amount/ }), '20');
-    await user.click(screen.getByRole('button', { name: 'Create Transfer' }));
+    await user.click(screen.getByRole('button', { name: 'Transfer' }));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Transfer' }));
 
     await waitFor(() => expect(api.calls('POST /transfer')).toHaveLength(1));

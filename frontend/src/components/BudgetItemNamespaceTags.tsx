@@ -1,6 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Box, Card, Flex, Text } from '@radix-ui/themes';
-import { Layers } from 'lucide-react';
+import React, { useId, useMemo, useState } from 'react';
+import { Flex, Select, Text } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
 import {
   setBudgetItemNamespaceTag,
@@ -10,11 +9,22 @@ import {
 import { useReportRootsQuery, useTagsQuery, useBudgetItemTagsQuery } from '../hooks/queries';
 import { logger } from '../utils/logger';
 import { errorMessage, errorResponseMessage } from '../utils/errors';
+import SectionCard from './SectionCard';
+import { FormField, fieldHintId } from './FormSection';
+import { SMALL_TEXT } from './templateStyles';
 
 interface Props {
   /** Budget item UUID. When null/undefined, the section renders disabled with an explanation. */
   budgetItemUuid?: string | null | undefined;
+  /**
+   * `card` (the default): a side card of its own, titled "Report tags". `fields`: the selects
+   * alone, each a `FormField`, for a `FormSection` of a form that already has a card.
+   */
+  variant?: 'card' | 'fields';
 }
+
+/** The select's "no tag" choice: a Radix Select.Item's value can't be empty. */
+const NO_TAG = 'none';
 
 interface NamespaceState {
   selectedTagUuid: string | null;
@@ -29,7 +39,8 @@ interface NamespaceState {
  * section explains that and stays hidden until after save — keeps the UX
  * simple instead of buffering selections client-side.
  */
-const BudgetItemNamespaceTags: React.FC<Props> = ({ budgetItemUuid }) => {
+const BudgetItemNamespaceTags: React.FC<Props> = ({ budgetItemUuid, variant = 'card' }) => {
+  const idPrefix = useId();
   const { data: reportRoots = [], isLoading: rootsLoading } = useReportRootsQuery();
   const { data: allTags = [], isLoading: tagsLoading } = useTagsQuery();
   const loading = rootsLoading || tagsLoading;
@@ -88,7 +99,7 @@ const BudgetItemNamespaceTags: React.FC<Props> = ({ budgetItemUuid }) => {
 
   const handleChange = async (root: ReportRoot, tagUuid: string) => {
     if (!budgetItemUuid) return;
-    const normalized = tagUuid === '' ? null : tagUuid;
+    const normalized = tagUuid === '' || tagUuid === NO_TAG ? null : tagUuid;
     setByNamespace(prev => ({
       ...prev,
       [root.uuid]: { selectedTagUuid: normalized, saving: true }
@@ -119,86 +130,66 @@ const BudgetItemNamespaceTags: React.FC<Props> = ({ budgetItemUuid }) => {
     }
   };
 
-  if (loading) {
-    return (
-      <Card>
-        <Flex align="center" gap="2">
-          <Layers size={16} className="text-[var(--gray-11)]" />
-          <Text size="2" color="gray">Loading tags…</Text>
-        </Flex>
-      </Card>
-    );
-  }
-
-  if (reportRoots.length === 0) {
-    return null; // Quiet when no namespaces exist yet
-  }
+  // Quiet while loading and when the ledger has no namespaces yet.
+  if (loading || reportRoots.length === 0) return null;
 
   if (!budgetItemUuid) {
-    return (
-      <Card>
-        <Flex direction="column" gap="2">
-          <Flex align="center" gap="2">
-            <Layers size={16} className="text-[var(--purple-11)]" />
-            <Text size="3" weight="bold" color="gray" highContrast>Report tags</Text>
-          </Flex>
-          <Text size="2" color="gray">
-            Save this item first, then come back to assign it within {reportRoots.length === 1 && reportRoots[0]
-              ? `the "${reportRoots[0].name}" namespace`
-              : `${reportRoots.length} report namespaces`}.
-          </Text>
-        </Flex>
-      </Card>
+    const note = (
+      <Text as="p" color="gray" className={SMALL_TEXT}>
+        Save this item first, then come back to assign it within {reportRoots.length === 1 && reportRoots[0]
+          ? `the "${reportRoots[0].name}" namespace`
+          : `${reportRoots.length} report namespaces`}.
+      </Text>
     );
+    if (variant === 'fields') {
+      return (
+        <Flex direction="column" gap="6px" gridColumn="1 / -1">
+          <Text as="div" weight="medium" className={SMALL_TEXT}>Report tags</Text>
+          {note}
+        </Flex>
+      );
+    }
+    return <SectionCard label="Report tags" padded>{note}</SectionCard>;
   }
 
-  return (
-    <Card>
-      <Flex direction="column" gap="3">
-        <Flex align="center" gap="2">
-          <Layers size={16} className="text-[var(--purple-11)]" />
-          <Text size="3" weight="bold" color="gray" highContrast>Report tags</Text>
-        </Flex>
-        <Text size="2" color="gray">
-          Assign one tag per namespace. Used by the Sankey report to roll up this item's contribution.
-        </Text>
+  const fields = reportRoots.map((root, at) => {
+    const state = byNamespace[root.uuid] || { selectedTagUuid: null, saving: false };
+    const options = (descendantsByRootId[root.id] || [])
+      .slice()
+      .sort((a, b) => (a.hierarchy_path || a.name).localeCompare(b.hierarchy_path || b.name));
+    const id = `${idPrefix}-${root.uuid}`;
+    // The form's first select says what these are for; the card says it once, above them.
+    const hint = state.saving ? 'Saving…' : variant === 'fields' && at === 0 ? 'Where this item counts in Reports’ money flow. Saved as you choose.' : undefined;
+    return (
+      <FormField key={root.uuid} label={variant === 'fields' ? `Report tag: ${root.name}` : root.name} htmlFor={id} {...(hint ? { hint } : {})}>
+        <Select.Root
+          size="3"
+          value={state.selectedTagUuid || NO_TAG}
+          disabled={state.saving}
+          onValueChange={(value) => void handleChange(root, value)}
+        >
+          <Select.Trigger id={id} {...(hint ? { 'aria-describedby': fieldHintId(id) } : {})} />
+          <Select.Content>
+            <Select.Item value={NO_TAG}>None</Select.Item>
+            {options.map((tag) => (
+              <Select.Item key={tag.id} value={tag.uuid}>
+                {tag.hierarchy_path || tag.name}
+              </Select.Item>
+            ))}
+          </Select.Content>
+        </Select.Root>
+      </FormField>
+    );
+  });
 
-        {reportRoots.map(root => {
-          const state = byNamespace[root.uuid] || { selectedTagUuid: null, saving: false };
-          const options = descendantsByRootId[root.id] || [];
-          return (
-            <div key={root.uuid}>
-              <label>
-                <Text size="2" weight="medium" color="gray" highContrast>
-                  {root.name}
-                </Text>
-                <Box asChild width="100%" mt="1" px="3" py="2" display="inline-block">
-                <select
-                  value={state.selectedTagUuid || ''}
-                  disabled={state.saving}
-                  onChange={(e) => handleChange(root, e.target.value)}
-                  className="field-border border border-[var(--gray-a7)] rounded-[var(--radius-3)] bg-[var(--color-surface)] text-[var(--gray-12)] focus:ring-2 focus:ring-[var(--accent-8)]"
-                >
-                  <option value="">— None —</option>
-                  {options
-                    .slice()
-                    .sort((a, b) => (a.hierarchy_path || a.name).localeCompare(b.hierarchy_path || b.name))
-                    .map(t => (
-                      <option key={t.id} value={t.uuid}>
-                        {t.hierarchy_path || t.name}
-                      </option>
-                    ))}
-                </select>
-                </Box>
-              </label>
-              {state.saving && (
-                <Text size="1" color="gray" mt="1" as="div">Saving…</Text>
-              )}
-            </div>
-          );
-        })}
+  if (variant === 'fields') return <>{fields}</>;
+
+  return (
+    <SectionCard label="Report tags" description="One tag per namespace: where this counts in Reports’ money flow. Saved as you choose." padded>
+      <Flex direction="column" gap="3">
+        {fields}
       </Flex>
-    </Card>
+    </SectionCard>
   );
 };
 

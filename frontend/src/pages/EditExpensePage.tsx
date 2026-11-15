@@ -2,9 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { withUnreadableAmounts } from '../components/forms/optionalAmount';
-import { budgetItemCreateSchema, formatMoney, budgetExpenseType } from '@nuggets/shared';
+import { budgetItemCreateSchema, budgetExpenseType } from '@nuggets/shared';
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
-import { CreditCard, Receipt, Save, Archive } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { currentPeriodFigures } from '../services/api';
 import {
@@ -13,17 +12,29 @@ import {
   useCategoriesQuery,
   useTagsQuery,
   useBudgetItemTransactionsPage,
+  useBudgetEventHistoryQuery,
   useUpdateBudgetItemMutation,
 } from '../hooks/queries';
 import RetireBudgetItemDialog from '../components/budget/RetireBudgetItemDialog';
-import NuggetSpinner from '../components/NuggetSpinner';
 import { logger } from '../utils/logger';
 import { apiErrorMessage } from '../utils/errors';
 import { sameOriginPath } from '../utils/safeUrls';
-import { Callout, Card, Flex, Box, Text, Button } from '@radix-ui/themes';
-import { textColorProps } from '../utils/textColor';
-import SettingsPageHeader from '../components/SettingsPageHeader';
+import { Button, Text } from '@radix-ui/themes';
+import PageHeader from '../components/PageHeader';
+import PageLoader from '../components/PageLoader';
+import EmptyState from '../components/EmptyState';
+import DetailLayout from '../components/DetailLayout';
+import FormCard from '../components/FormCard';
+import FormActions from '../components/FormActions';
+import KeyValueList from '../components/KeyValueList';
+import LinkCard from '../components/LinkCard';
+import Notice from '../components/Notice';
+import SectionCard from '../components/SectionCard';
+import { Money } from '../components/LedgerMoneyFormat';
+import { useBreadcrumb } from '../components/shell/pageChrome';
+import ProgressTowardGoalCard from '../components/ProgressTowardGoalCard';
 import BudgetItemTransactionHistory from '../components/budget/BudgetItemTransactionHistory';
+import BudgetChangeHistory from '../components/budget/BudgetChangeHistory';
 import ExpenseFormFields, { type ExpenseFormData, createDefaultExpenseForm } from '../components/forms/ExpenseFormFields';
 import ConvertToBillDialog from '../components/bills/ConvertToBillDialog';
 import { RolloverLockedNote, rolloverLockedText, useRolloverLocked } from '../components/budget/RolloverLockedNote';
@@ -33,7 +44,7 @@ import { amountSpent } from '../utils/budgetRemaining';
 import PageContainer from '../components/PageContainer';
 
 /** Transactions per page in the history sidebar. */
-const HISTORY_PER_PAGE = 30;
+const HISTORY_PER_PAGE = 10;
 
 /** The day of a date the API sent as 'YYYY-MM-DD' or as a timestamp ('YYYY-MM-DDT…'). */
 // split always returns a first part, so [0] is there.
@@ -100,7 +111,9 @@ const EditExpensePage: React.FC = () => {
       icon: expenseItem.icon || 'CreditCard',
       category_id: expenseItem.category_id || null,
     });
-  }, [expenseItem, tags, reset]);
+    // The item alone: the tag list reloads after each tag saved from this page, and resetting on
+    // it threw away what was typed but not yet saved.
+  }, [expenseItem, reset]);
 
   // Redirect when the expense can't be found after data has loaded.
   useEffect(() => {
@@ -115,7 +128,11 @@ const EditExpensePage: React.FC = () => {
   // edit (which invalidates budgetKeys.all) refreshes it.
   const currentHistory = useBudgetItemHistoryQuery(expenseItem?.uuid, 1, { enabled: !!expenseItem });
   const currentBudgetData = useMemo(() => currentPeriodFigures(currentHistory.data), [currentHistory.data]);
-  const spent = currentBudgetData ? amountSpent(currentBudgetData.calculated_actual) : undefined;
+  // The item's budget events (budget set, moved, rolled over): appended by the server, read here.
+  const { data: eventHistory, isLoading: eventHistoryLoading } = useBudgetEventHistoryQuery(expenseItem?.uuid as string);
+
+  // The header's breadcrumb: Budgets / the item / Edit.
+  useBreadcrumb(expenseItem ? [{ label: expenseItem.name, to: `/budget-items/${expenseItem.uuid}/view` }] : [], 'Edit');
 
 
 
@@ -163,10 +180,7 @@ const EditExpensePage: React.FC = () => {
   if (loading) {
     return (
       <PageContainer width="editor">
-        <Flex direction="column" align="center" justify="center" gap="3" py="9">
-          <NuggetSpinner size={48} />
-          <Text color="gray">Loading expense...</Text>
-        </Flex>
+        <PageLoader label="Loading expense…" />
       </PageContainer>
     );
   }
@@ -174,170 +188,69 @@ const EditExpensePage: React.FC = () => {
   if (!expenseItem) {
     return (
       <PageContainer width="editor">
-        <Flex align="center" justify="center" py="9">
-          <Text color="red">Expense not found</Text>
-        </Flex>
+        <EmptyState title="Expense not found" description="It may have been deleted, or the link is wrong." />
       </PageContainer>
     );
   }
 
+  const hasTarget = !!watchedTarget && watchedTarget > 0;
+  const isIncome = expenseItem.expense_type === budgetExpenseType.enum.Income;
+  // A goal is a savings item of the Goal type (GoalService): its target, date, photo and links
+  // have a page of their own.
+  const isGoal = expenseItem.expense_type === budgetExpenseType.enum.Savings && expenseItem.type === 'Goal';
+  // The header's line: what kind of item it is, in its own words.
+  const kindWords = `${expenseItem.expense_type && expenseItem.expense_type !== budgetExpenseType.enum.Expense ? expenseItem.expense_type : 'Expense'} · ${
+    expenseItem.rollover ? 'envelope' : isGoal ? 'goal' : 'monthly'
+  }`;
+
   return (
     <PageContainer width="editor">
-      {/* Header */}
-        <SettingsPageHeader
-          title="Edit Expense"
-          subtitle="Update expense information and settings"
-          icon={<CreditCard size={20} className="text-[var(--purple-11)]" />}
-          iconBackground="bg-[var(--purple-3)]"
-          backPath={returnUrl}
-        />
+      <PageHeader
+        eyebrow="Planning · Budget item"
+        title={`Edit ${expenseItem.name}`}
+        subtitle={kindWords}
+        backPath={returnUrl}
+        actions={
+          <Button size="3" type="button" variant="soft" color="gray" onClick={openRetire}>
+            Archive or delete…
+          </Button>
+        }
+      />
 
-        <Flex direction={{ initial: 'column', lg: 'row' }} gap={{ lg: '8' }}>
-
-          {/* Main Form Content */}
-          <Box flexGrow="1" minWidth="0">
-            {/* Form */}
-            <Card>
-              <Box asChild p={{ initial: '4', sm: '5' }}><form onSubmit={handleSubmit(onSubmit)} >
-                <Flex direction="column" gap="6">
-                  <ExpenseFormFields
-                    form={form}
-                    categories={categories}
-                    loading={loading}
-                    tags={tags}
-                    selectedTags={selectedTags}
-                    onTagsChange={changeTags}
-                    autoTag={autoTag}
-                    onAutoTagChange={setAutoTag}
-                    budgetItemUuid={uuid}
-                    currentBalance={currentBudgetData ? Math.max(0, currentBudgetData.calculated_remaining) : null}
-                  />
-                  {changesLockedRollover && expenseItem && <RolloverLockedNote name={expenseItem.name} />}
-
-
-                  {/* Form Actions */}
-                  <Flex direction={{ initial: 'column', sm: 'row' }} justify="between" gap="3" pt="6" className="border-t border-[var(--gray-6)]">
-                    <Flex direction={{ initial: 'column', sm: 'row' }} gap="3">
-                      <Button
-                    type="button"
-                    variant="outline"
-                    color="gray"
-                    onClick={openRetire}
-                  >
-                    <Archive size={16} />
-                    Archive or delete…
-                  </Button>
-                      {expenseItem && expenseItem.expense_type !== budgetExpenseType.enum.Income && (
-                        <Button type="button" variant="soft" onClick={() => setConverting(true)}>
-                          <Receipt size={16} />
-                          Convert to bill
-                        </Button>
-                      )}
-                    </Flex>
-
-                    <Flex direction={{ initial: 'column', sm: 'row' }} gap="3">
-                      <Button asChild variant="soft" color="gray">
-                        <Link to={returnUrl}>Cancel</Link>
-                      </Button>
-                      <Button
-                        type="submit"
-                        disabled={saving}
-                        loading={saving}
-                      >
-                        <Save size={16} />
-                        Update Expense
-                      </Button>
-                    </Flex>
-                  </Flex>
-                </Flex>
-              </form></Box>
-            </Card>
-          </Box>
-
-          {/* Right Sidebar - History */}
-          <Box display={{ initial: 'none', md: 'block' }} width="320px">
-            <Flex direction="column" gap="6">
-            
-            {/* Progress Toward Goal Box */}
-            {watchedTarget && watchedTarget > 0 && (
-              <Card>
-                <Flex direction="column" gap="4">
-                  <Text size="4" weight="bold">Progress Toward Goal</Text>
-                
-                {currentBudgetData ? (
-                  <Flex direction="column" gap="4">
-                    {/* Goal Progress */}
-                    <Flex direction="column" gap="2">
-                      <Flex justify="between" align="center">
-                        <Text size="2" color="gray">Target Amount</Text>
-                        <Text size="2" weight="bold">
-                          {formatMoney(Number(watchedTarget) || 0)}
-                        </Text>
-                      </Flex>
-                      <Flex justify="between" align="center">
-                        <Text size="2" color="gray">Current Savings</Text>
-                        <Text size="2" weight="bold" color="green" highContrast>
-                          {formatMoney(Number(Math.max(0, currentBudgetData.calculated_remaining)) || 0)}
-                        </Text>
-                      </Flex>
-                      
-                      {/* Progress Bar */}
-                      <Box width="100%" height="12px" mb="2" className="rounded-full bg-[var(--gray-4)]">
-                        <Box
-                          height="12px" className="rounded-full transition-all duration-300 bg-[var(--green-9)]"
-                          style={{
-                            width: `${Math.min(100, Math.max(0, (Math.max(0, currentBudgetData.calculated_remaining) / watchedTarget) * 100))}%`,
-                          }}
-                        />
-                      </Box>
-                      
-                      <Flex justify="between" align="center">
-                        <Text size="1" color="gray">
-                          {Math.round((Math.max(0, currentBudgetData.calculated_remaining) / watchedTarget) * 100)}% Complete
-                        </Text>
-                        <Text size="1" color="gray">
-                          {formatMoney(Number(watchedTarget - Math.max(0, currentBudgetData.calculated_remaining)) || 0)} to go
-                        </Text>
-                      </Flex>
-                    </Flex>
-                    
-                    {/* Budget Breakdown */}
-                    <Flex direction="column" gap="1" pt="4" className="border-t border-[var(--gray-4)]">
-                      {spent !== undefined && (
-                        <Flex justify="between">
-                          <Text size="1" color="gray">Previously Spent:</Text>
-                          <Text size="1" weight="medium" color="red">
-                            -{formatMoney(Number(spent) || 0)}
-                          </Text>
-                        </Flex>
-                      )}
-                      {currentBudgetData.calculated_transfers !== 0 && (
-                        <Flex justify="between">
-                          <Text size="1" color="gray">Transfers:</Text>
-                          <Text size="1" weight="medium" {...textColorProps(currentBudgetData.calculated_transfers >= 0 ? 'green' : 'red')}>
-                            {currentBudgetData.calculated_transfers >= 0 ? '+' : ''}{formatMoney(Number(currentBudgetData.calculated_transfers) || 0)}
-                          </Text>
-                        </Flex>
-                      )}
-                    </Flex>
-                  </Flex>
-                ) : currentHistory.isError ? (
-                  <Callout.Root color="red" role="alert">
-                    <Callout.Text>{apiErrorMessage(currentHistory.error, "Could not load this period's budget figures")}</Callout.Text>
-                  </Callout.Root>
-                ) : currentHistory.isLoading ? (
-                  <Text color="gray" align="center">
-                    Loading budget data...
-                  </Text>
-                ) : (
-                  <Text color="gray" align="center">
-                    No budget for this item in the current period
-                  </Text>
-                )}
-                </Flex>
-              </Card>
+      <DetailLayout
+        side={
+          <>
+            {/* An envelope with a target: how far along it is. Any other expense: this month's figures. */}
+            {hasTarget && currentBudgetData ? (
+              <ProgressTowardGoalCard
+                targetAmount={watchedTarget}
+                currentSavings={Math.max(0, currentBudgetData.calculated_remaining)}
+                monthlyBudget={currentBudgetData.calculated_budget}
+                previouslySpent={amountSpent(currentBudgetData.calculated_actual)}
+                transfers={currentBudgetData.calculated_transfers !== 0 ? currentBudgetData.calculated_transfers : undefined}
+              />
+            ) : currentBudgetData ? (
+              <KeyValueList
+                title="This month"
+                items={[
+                  { label: 'Budgeted', value: <Money amount={currentBudgetData.calculated_budget} /> },
+                  { label: 'Spent', value: <Money amount={currentBudgetData.calculated_actual} tone="negative" /> },
+                  ...(currentBudgetData.calculated_transfers !== 0
+                    ? [{ label: 'Transfers', value: <Money amount={currentBudgetData.calculated_transfers} tone="signed" plusSign /> }]
+                    : []),
+                  { label: 'Left', value: <Money amount={currentBudgetData.calculated_remaining} tone="negative" />, total: true },
+                ]}
+              />
+            ) : currentHistory.isError ? (
+              <Notice tone="danger">{apiErrorMessage(currentHistory.error, "Could not load this period's budget figures")}</Notice>
+            ) : (
+              <SectionCard label={hasTarget ? 'Progress toward target' : 'This month'} padded>
+                <Text as="p" color="gray" className="note-text">
+                  {currentHistory.isLoading ? 'Loading budget figures…' : 'No budget for this item in the current period.'}
+                </Text>
+              </SectionCard>
             )}
-            
+
             <BudgetItemTransactionHistory
               transactions={historyPage.transactions}
               total={historyPage.total}
@@ -346,35 +259,80 @@ const EditExpensePage: React.FC = () => {
               loading={historyPage.loading}
               error={historyPage.error ? apiErrorMessage(historyPage.error, 'Could not load the transactions') : null}
               recordsPerPage={HISTORY_PER_PAGE}
-              emptyStateDescription="Transactions will appear here once you start spending from this category"
+              emptyStateDescription="Transactions will appear here once you start spending from this item."
             />
-            
-            </Flex>
-          </Box>
-        </Flex>
 
-        {/* Confirmation Dialog */}
-      {expenseItem && (
-        <RetireBudgetItemDialog
-          item={retiring ? { uuid: expenseItem.uuid, name: expenseItem.name, income: expenseItem.expense_type === budgetExpenseType.enum.Income } : null}
-          onClose={() => setRetiring(false)}
-          onDone={(outcome) => outcome !== 'restored' && navigate(returnUrl)}
-        />
-      )}
-        {expenseItem && (
-          <ConvertToBillDialog
-            open={converting}
-            onClose={() => setConverting(false)}
-            item={{ uuid: expenseItem.uuid, name: expenseItem.name, rollover: expenseItem.rollover === true }}
-            defaults={expenseItem.rollover
-              ? {
-                amount: expenseItem.rollover_target_amount ?? null,
-                dueDate: expenseItem.rollover_target_date ? dayPart(expenseItem.rollover_target_date) : null,
-              }
-              : { amount: expenseItem.default_budget_amount ?? null, frequency: 1 }}
+            <BudgetChangeHistory
+              events={eventHistory?.data ?? EMPTY_LIST}
+              loading={eventHistoryLoading}
+              emptyText="Each change to this item’s budget is listed here."
+            />
+
+            {isGoal && (
+              <LinkCard
+                to={`/goals/${expenseItem.uuid}/edit`}
+                title="Goal settings"
+                description="Its target, date, photo and the accounts and envelopes that count toward it."
+              />
+            )}
+
+            {!isIncome && (
+              <LinkCard
+                title="Convert to bill"
+                description="If this has a due date and an amount. It keeps its transactions and budget history."
+                metric={
+                  <Button size="2" type="button" variant="soft" color="gray" onClick={() => setConverting(true)}>
+                    Convert
+                  </Button>
+                }
+              />
+            )}
+          </>
+        }
+      >
+        <FormCard onSubmit={handleSubmit(onSubmit)}>
+          <ExpenseFormFields
+            form={form}
+            categories={categories}
+            loading={loading}
+            tags={tags}
+            selectedTags={selectedTags}
+            onTagsChange={changeTags}
+            autoTag={autoTag}
+            onAutoTagChange={setAutoTag}
+            budgetItemUuid={uuid}
+            currentBalance={currentBudgetData ? Math.max(0, currentBudgetData.calculated_remaining) : null}
+            envelopeNote={changesLockedRollover ? <RolloverLockedNote name={expenseItem.name} /> : undefined}
+            moreOpen
           />
-        )}
-      </PageContainer>
+          <FormActions>
+            <Button asChild size="3" variant="soft" color="gray">
+              <Link to={returnUrl}>Cancel</Link>
+            </Button>
+            <Button size="3" type="submit" disabled={saving} loading={saving}>
+              Save
+            </Button>
+          </FormActions>
+        </FormCard>
+      </DetailLayout>
+
+      <RetireBudgetItemDialog
+        item={retiring ? { uuid: expenseItem.uuid, name: expenseItem.name, income: isIncome } : null}
+        onClose={() => setRetiring(false)}
+        onDone={(outcome) => outcome !== 'restored' && navigate(returnUrl)}
+      />
+      <ConvertToBillDialog
+        open={converting}
+        onClose={() => setConverting(false)}
+        item={{ uuid: expenseItem.uuid, name: expenseItem.name, rollover: expenseItem.rollover === true }}
+        defaults={expenseItem.rollover
+          ? {
+            amount: expenseItem.rollover_target_amount ?? null,
+            dueDate: expenseItem.rollover_target_date ? dayPart(expenseItem.rollover_target_date) : null,
+          }
+          : { amount: expenseItem.default_budget_amount ?? null, frequency: 1 }}
+      />
+    </PageContainer>
   );
 };
 

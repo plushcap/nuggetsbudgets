@@ -30,8 +30,9 @@ describe('AddUserPage (react-hook-form)', () => {
 
   it('blocks submit and shows shared-schema validation on an empty form', async () => {
     renderPage();
-    await userEvent.click(screen.getByRole('button', { name: /create user/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add user' }));
     expect(await screen.findByText(/first name is required/i)).toBeInTheDocument();
+    expect(screen.getByText(/last name is required/i)).toBeInTheDocument();
     expect(screen.getByText(/valid email is required/i)).toBeInTheDocument();
     expect(screen.getByText(/at least 12 characters long/i)).toBeInTheDocument();
     expect(mutateAsync).not.toHaveBeenCalled();
@@ -39,29 +40,54 @@ describe('AddUserPage (react-hook-form)', () => {
 
   it('ties each message to its field, so a screen reader reads it there', async () => {
     renderPage();
-    await userEvent.click(screen.getByRole('button', { name: /create user/i }));
-    const firstName = screen.getByRole('textbox', { name: 'First Name *' });
+    await userEvent.click(screen.getByRole('button', { name: 'Add user' }));
+    const firstName = screen.getByRole('textbox', { name: 'First name' });
     await waitFor(() => expect(firstName).toHaveAttribute('aria-invalid', 'true'));
     expect(firstName).toHaveAccessibleDescription(/first name is required/i);
-    expect(screen.getByRole('textbox', { name: 'Email Address *' })).toHaveAccessibleDescription(/valid email is required/i);
-    // The password's hint gives way to its error.
-    expect(screen.getByLabelText('Password *')).toHaveAccessibleDescription(/at least 12 characters long/i);
+    expect(screen.getByRole('textbox', { name: 'Email' })).toHaveAccessibleDescription(/valid email is required/i);
+    // The password's error is read first, then its hint.
+    expect(screen.getByLabelText(/Temporary password/)).toHaveAccessibleDescription(/^Password must be at least 12 characters long.*first sign-in\.$/i);
   });
 
   it('submits the user fields on a valid fill', async () => {
     renderPage();
     // Each field is found by its label.
-    await userEvent.type(screen.getByLabelText(/First Name/), 'John');
-    await userEvent.type(screen.getByLabelText(/Last Name/), 'Doe');
-    await userEvent.type(screen.getByLabelText(/Email Address/), 'John@Example.com');
-    await userEvent.type(screen.getByLabelText(/Password/), 'tall green marmot 42');
-    await userEvent.click(screen.getByRole('button', { name: /create user/i }));
+    await userEvent.type(screen.getByLabelText(/First name/), 'John');
+    await userEvent.type(screen.getByLabelText(/Last name/), 'Doe');
+    await userEvent.type(screen.getByLabelText(/Email/), 'John@Example.com');
+    await userEvent.type(screen.getByLabelText(/Temporary password/), 'tall green marmot 42');
+    await userEvent.click(screen.getByRole('button', { name: 'Add user' }));
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
     const arg = mutateAsync.mock.calls[0][0];
     expect(arg.first_name).toBe('John');
     expect(arg.email).toBe('john@example.com'); // lowercased by schema
     expect(arg.password).toBe('tall green marmot 42');
     expect(navigate).toHaveBeenCalledWith('/settings/users');
+  });
+
+  it('says an invitation is usually better, and that the password is replaced at first sign-in', () => {
+    renderPage();
+    expect(screen.getByRole('heading', { level: 1, name: 'Add user' })).toBeInTheDocument();
+    expect(screen.getByText('An invitation is usually better')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Organization' })).toHaveAttribute('href', '/settings/organization');
+    expect(screen.getByLabelText(/Temporary password/)).toHaveAccessibleDescription(/asked to change it at first sign-in/);
+  });
+
+  it('shows the temporary password on request, to read it to its user', async () => {
+    renderPage();
+    const password = screen.getByLabelText(/Temporary password/);
+    expect(password).toHaveAttribute('type', 'password');
+    await userEvent.click(screen.getByRole('button', { name: 'Show password' }));
+    expect(password).toHaveAttribute('type', 'text');
+    await userEvent.click(screen.getByRole('button', { name: 'Hide password' }));
+    expect(password).toHaveAttribute('type', 'password');
+  });
+
+  it('goes back to the list on Cancel, creating nothing', async () => {
+    renderPage();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(navigate).toHaveBeenCalledWith('/settings/users');
+    expect(mutateAsync).not.toHaveBeenCalled();
   });
 
   // The page read `response.data.error` itself, so it showed "Validation failed"
@@ -75,11 +101,11 @@ describe('AddUserPage (react-hook-form)', () => {
     ).catch((error: unknown) => error);
     mutateAsync.mockRejectedValueOnce(refused);
     renderPage();
-    await userEvent.type(screen.getByLabelText(/First Name/), 'John');
-    await userEvent.type(screen.getByLabelText(/Last Name/), 'Doe');
-    await userEvent.type(screen.getByLabelText(/Email Address/), 'john@example.com');
-    await userEvent.type(screen.getByLabelText(/Password/), 'tall green marmot 42');
-    await userEvent.click(screen.getByRole('button', { name: /create user/i }));
+    await userEvent.type(screen.getByLabelText(/First name/), 'John');
+    await userEvent.type(screen.getByLabelText(/Last name/), 'Doe');
+    await userEvent.type(screen.getByLabelText(/Email/), 'john@example.com');
+    await userEvent.type(screen.getByLabelText(/Temporary password/), 'tall green marmot 42');
+    await userEvent.click(screen.getByRole('button', { name: 'Add user' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('That person is already a member of this ledger.'));
     expect(navigate).not.toHaveBeenCalled();
   });

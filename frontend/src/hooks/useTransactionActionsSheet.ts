@@ -17,8 +17,11 @@ export interface TransactionActionsSheet {
   setMenu: (menu: TransactionActionsMenu) => void;
   /** The transaction's tags as the tag picker shows them, changed at once (before they save). */
   tags: TransactionTag[];
-  /** Open the sheet for `transaction`; `opener` (else the focused element) takes the focus back when it closes. */
-  openFor: (transaction: Transaction, opener?: HTMLElement | null) => void;
+  /**
+   * Open the sheet for `transaction`; `opener` (else the focused element) takes the focus back
+   * when it closes. `menu` opens it on one of its lists (a row's Assign button: 'assignUser').
+   */
+  openFor: (transaction: Transaction, opener?: HTMLElement | null, menu?: TransactionActionsMenu) => void;
   close: () => void;
   /**
    * The dialog's onCloseAutoFocus: the focus goes back to the button that opened the
@@ -54,13 +57,13 @@ export function useTransactionActionsSheet(
   useEffect(() => () => clearTimeout(clearTimer.current), []);
   const opener = useRef<HTMLElement | null>(null);
 
-  const openFor = (next: Transaction, from?: HTMLElement | null) => {
+  const openFor = (next: Transaction, from?: HTMLElement | null, startMenu: TransactionActionsMenu = 'main') => {
     const focused = document.activeElement;
     opener.current = from ?? (focused instanceof HTMLElement && focused !== document.body ? focused : null);
     clearTimeout(clearTimer.current);
     setTransaction(next);
     setTags(next.tags ?? []);
-    setMenu('main');
+    setMenu(startMenu);
     setOpen(true);
   };
 

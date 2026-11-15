@@ -5,7 +5,7 @@ import { Theme } from '@radix-ui/themes';
 import { Route, Routes } from 'react-router-dom';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { mockApi, type ApiRequest } from '../../test/apiServer';
-import { account, accountsResponse, transaction, transactionsPage, user as userFixture } from '../../test/fixtures';
+import { account, accountsResponse, generalSetting, transaction, transactionsPage, user as userFixture } from '../../test/fixtures';
 import AccountDetailPage from '../AccountDetailPage';
 import TasksPage from '../TasksPage';
 
@@ -47,8 +47,12 @@ beforeEach(() => {
     'GET /accounts': accountsResponse([checking]),
     'GET /accounts/:uuid': checking,
     'GET /accounts/:uuid/balance': { account_id: 1, balance: '1234.56', balance_unavailable: false },
+    'GET /accounts/:uuid/balance-history': { account_id: 1, balance_history: [] },
     'GET /accounts/:uuid/transactions': page,
     'GET /transactions/paginated': page,
+    // What the pages read beside their lists: the household's settings, and the open notes.
+    'GET /settings/general': [generalSetting()],
+    'GET /annotations/threads': { threads: [] },
   });
 });
 afterEach(() => {
@@ -56,8 +60,10 @@ afterEach(() => {
   localStorage.removeItem(KEY);
 });
 
+// The newest request for a page of the list. Tasks also counts the transactions waiting for a
+// review with a request for one row, which isn't a page of its list.
 const lastQuery = (route: string) => {
-  const calls = api.calls(route);
+  const calls = api.calls(route).filter((call) => call.query.get('limit') !== '1');
   return Object.fromEntries(calls[calls.length - 1]?.query ?? []);
 };
 

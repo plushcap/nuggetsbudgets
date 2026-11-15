@@ -5,7 +5,8 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#FFA500" />
+    <!-- The brand's navy: the phone's top bar is navy in light and dark alike -->
+    <meta name="theme-color" content="#0C1A2E" />
     <meta
       name="description"
       content="Nuggets - Your family's finances, shared"
@@ -19,29 +20,31 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>Nuggets</title>
     <style>
-      /* Prevent flash of unstyled content while CSS loads */
+      /* Prevent flash of unstyled content while CSS loads: the Nuggets brand's page colours
+         (index.css: paper in light, the navy scale's first step in dark) */
       body {
         margin: 0;
         padding: 0;
-        background-color: #ffffff;
+        background-color: #f4f2ed;
+        color: #0f1a2b;
       }
 
       /* Dark mode detection */
       @media (prefers-color-scheme: dark) {
         body {
-          background-color: #111827;
-          color: #ffffff;
+          background-color: #08111f;
+          color: #eef1f6;
         }
       }
 
       /* The appearance the user chose (ThemeContext sets it on <html>) wins over the system's */
       html.dark body {
-        background-color: #111827;
-        color: #ffffff;
+        background-color: #08111f;
+        color: #eef1f6;
       }
       html.light body {
-        background-color: #ffffff;
-        color: inherit;
+        background-color: #f4f2ed;
+        color: #0f1a2b;
       }
 
       #root {

@@ -1,9 +1,10 @@
 import React, { useId } from 'react';
 import { type UseFormReturn, Controller } from 'react-hook-form';
-import { Flex, Text, TextField, TextArea, Select } from '@radix-ui/themes';
+import { TextField, TextArea, Select } from '@radix-ui/themes';
 import FormSelectRoot from './FormSelectRoot';
 import RadixIconPicker from '../RadixIconPicker';
-import FieldError, { fieldErrorProps } from './FieldError';
+import { fieldErrorProps } from './FieldError';
+import FormSection, { FormField, fieldHintId } from '../FormSection';
 
 /**
  * Category form shape + defaults, co-located with the shared fields component.
@@ -36,56 +37,50 @@ interface CategoryFormFieldsProps {
 /**
  * The shared field block for the add and edit category forms. The parent owns
  * `useForm` (with the shared `categoryCreateSchema` resolver), the submit
- * mutation, and the page chrome; this renders the inputs + the icon picker.
+ * mutation, and the dialog around it; this renders the inputs + the icon picker.
  */
 const CategoryFormFields: React.FC<CategoryFormFieldsProps> = ({ form }) => {
   const fieldId = useId();
   const { register, control, formState: { errors } } = form;
+  const nameId = `${fieldId}-name`;
+  const descriptionId = `${fieldId}-description`;
+  const priorityId = `${fieldId}-priority`;
+  const iconId = `${fieldId}-icon`;
+  const notesId = `${fieldId}-notes`;
 
   return (
-    <Flex direction="column" gap="6">
-      {/* Category Name */}
-      <Flex direction="column" gap="2">
-        <Text as="label" htmlFor={`${fieldId}-name`} size="2" weight="medium" color="gray" highContrast>
-          Category Name <span className="text-[var(--red-11)]">*</span>
-        </Text>
+    <FormSection>
+      <FormField label="Category name" htmlFor={nameId} required error={errors.name?.message as string | undefined} span="full">
         <TextField.Root
-          id={`${fieldId}-name`}
-          {...fieldErrorProps(`${fieldId}-name`, errors.name)}
+          id={nameId}
+          {...fieldErrorProps(nameId, errors.name)}
           {...register('name')}
           placeholder="Enter category name"
           size="3"
-          variant="surface"
           maxLength={255}
         />
-        <FieldError fieldId={`${fieldId}-name`} message={errors.name?.message as string | undefined} />
-      </Flex>
+      </FormField>
 
-      {/* Description */}
-      <Flex direction="column" gap="2">
-        <Text as="label" htmlFor={`${fieldId}-description`} size="2" weight="medium" color="gray" highContrast>
-          Description
-        </Text>
+      <FormField label="Description" htmlFor={descriptionId} span="full">
         <TextField.Root
-          id={`${fieldId}-description`}
+          id={descriptionId}
           {...register('description')}
           placeholder="Brief description of the category"
           size="3"
-          variant="surface"
         />
-      </Flex>
+      </FormField>
 
-      {/* Priority */}
-      <Flex direction="column" gap="2">
-        <Text as="label" htmlFor={`${fieldId}-priority`} size="2" weight="medium" color="gray" highContrast>
-          Priority
-        </Text>
+      <FormField
+        label="Priority"
+        htmlFor={priorityId}
+        hint="Essential: must-pay expenses (rent, utilities, insurance). Optional: can be reduced or dropped (dining out, entertainment)."
+      >
         <Controller
           control={control}
           name="priority"
           render={({ field }) => (
             <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
-              <Select.Trigger id={`${fieldId}-priority`} placeholder="Select priority" />
+              <Select.Trigger id={priorityId} placeholder="Select priority" aria-describedby={fieldHintId(priorityId)} />
               <Select.Content>
                 <Select.Item value="Undefined">Undefined</Select.Item>
                 <Select.Item value="Essential">Essential</Select.Item>
@@ -94,41 +89,34 @@ const CategoryFormFields: React.FC<CategoryFormFieldsProps> = ({ form }) => {
             </FormSelectRoot>
           )}
         />
-        <Text size="1" color="gray">
-          Essential: Must-pay expenses (rent, utilities, insurance){'\n'}
-          Optional: Can be reduced or eliminated (dining out, entertainment)
-        </Text>
-      </Flex>
+      </FormField>
 
-      {/* Icon — shared app-wide picker (search + categories + grid over iconCatalog) */}
-      <Controller
-        control={control}
-        name="icon"
-        render={({ field }) => (
-          <RadixIconPicker
-            value={field.value || 'Tag'}
-            onChange={field.onChange}
-            label="Icon"
-          />
-        )}
-      />
+      {/* Icon: the shared app-wide picker (search + categories + grid over iconCatalog) */}
+      <FormField label="Icon" htmlFor={iconId} labelId={`${iconId}-label`}>
+        <Controller
+          control={control}
+          name="icon"
+          render={({ field }) => (
+            <RadixIconPicker
+              value={field.value || 'Tag'}
+              onChange={field.onChange}
+              aria-labelledby={`${iconId}-label`}
+            />
+          )}
+        />
+      </FormField>
 
-      {/* Notes */}
-      <Flex direction="column" gap="2">
-        <Text as="label" htmlFor={`${fieldId}-notes`} size="2" weight="medium" color="gray" highContrast>
-          Notes
-        </Text>
+      <FormField label="Notes" htmlFor={notesId} span="full">
         <TextArea
-          id={`${fieldId}-notes`}
+          id={notesId}
           {...register('notes')}
           rows={3}
           size="3"
-          variant="surface"
           placeholder="Additional notes about this category"
           className="resize-none"
         />
-      </Flex>
-    </Flex>
+      </FormField>
+    </FormSection>
   );
 };
 

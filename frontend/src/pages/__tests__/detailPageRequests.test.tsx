@@ -20,7 +20,11 @@ import { budgetItem, budgetPeriod, budgetPeriodItem, merchant, merchantLite, typ
 
 vi.mock('@nivo/bar', () => ({ ResponsiveBar: () => null }));
 vi.mock('@nivo/treemap', () => ({ ResponsiveTreeMap: () => null }));
-vi.mock('../../contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light' }) }));
+vi.mock('@nivo/line', () => ({ ResponsiveLine: () => null }));
+vi.mock('../../contexts/ThemeContext', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../contexts/ThemeContext')>()),
+  useTheme: () => ({ theme: 'light' }),
+}));
 
 const ITEM_UUID = '0190a000-0000-7000-8000-0000000000b1';
 const MERCHANT_UUID = '0190a000-0000-7000-8000-0000000000c1';
@@ -67,6 +71,19 @@ const periodItem = budgetPeriodItem(periods[29], {
   calculated_remaining: '80.00',
 });
 
+/** The item's figures in a period, as GET /budget-items/:uuid/history sends them: the period's own fields, then the amounts. */
+const periodFigures = (p: (typeof periods)[number]) => ({
+  period_uuid: p.uuid,
+  period_name: p.name,
+  month: p.month,
+  month_number: p.month_number,
+  year: p.year,
+  start_date: p.start_date,
+  end_date: p.end_date,
+  status: p.status,
+  ...figures,
+});
+
 let currentItem = item({});
 const requests: string[] = [];
 /** Paths (no query) answered 500, to show each page's error state. */
@@ -80,10 +97,11 @@ function respond(url: string): unknown {
   if (path === `/api/budget-items/${ITEM_UUID}/history`) {
     return {
       budget_item_uuid: ITEM_UUID,
-      periods: periods.slice(-24).map((p) => ({ period_uuid: p.uuid, period_name: p.name, ...p, ...figures })),
-      current: { period_uuid: periods[29].uuid, ...periods[29], ...figures },
+      periods: periods.slice(-24).map(periodFigures),
+      current: periodFigures(periods[29]),
     };
   }
+  if (path === '/api/budgets/events') return { success: true, data: [], message: 'No events' };
   if (path === '/api/transactions/paginated') return { transactions: [], pagination: { total: 0, totalPages: 0, page: 1, limit: 25 } };
   if (path === `/api/merchants/${MERCHANT_UUID}`) return merchant({ id: 7, uuid: MERCHANT_UUID, name: 'Corner Garage' });
   if (path === '/api/merchants') {
@@ -161,11 +179,20 @@ describe('detail-page requests', () => {
     currentItem = item({});
     const sent = await requestsOf('/b/:budgetItemUuid', `/b/${ITEM_UUID}`, <ViewBudgetItemPage />);
     expect(sent.filter(isPeriodItems)).toEqual([]);
-    expect(sent.filter((u) => u.startsWith('/api/budgets/periods'))).toEqual([]);
+    // The list of periods once (a budget event is dated by its period), never a call per period.
+    expect(sent.filter((u) => u.startsWith('/api/budgets/periods'))).toEqual(['/api/budgets/periods']);
     expect(sent.filter((u) => u.startsWith(`/api/budget-items/${ITEM_UUID}/history`))).toEqual([
       `/api/budget-items/${ITEM_UUID}/history?periods=24`,
     ]);
-    expect(sent).toHaveLength(5); // items, categories, merchants (lite), transactions in the chart window, history
+    // The item's budget events for the activity stream, and its rules for the automation note: one request each.
+    expect(sent.filter((u) => u.startsWith('/api/budgets/events'))).toEqual([`/api/budgets/events?budget_item_uuid=${ITEM_UUID}&limit=500`]);
+    expect(sent.filter((u) => u.startsWith('/api/budgets/item-matching-rules'))).toHaveLength(1);
+    expect(sent.filter(isAllTransactions)).toHaveLength(1);
+    // items, categories, merchants (lite), transactions in the chart window, history; then the
+    // events, the rules, the periods, the people and tags the rows' quick actions name, and
+    // the general settings for the household's day (the shell's own query, cached in the app).
+    expect(sent.filter((u) => u.startsWith('/api/settings'))).toHaveLength(1);
+    expect(sent).toHaveLength(11);
   });
 
   it('ViewMerchantPage: the merchant by uuid, one summary, one page of transactions', async () => {
@@ -174,10 +201,15 @@ describe('detail-page requests', () => {
     expect(sent).toContain('/api/merchants?fields=lite');
     expect(sent).not.toContain('/api/merchants'); // the full list, with per-merchant counts
     expect(sent.filter(isAllTransactions)).toEqual([]);
-    expect(sent.filter((u) => u.startsWith('/api/transactions/paginated'))).toHaveLength(1);
-    // One page of the transaction tables' default size (no size chosen in this browser).
-    expect(sent.find((u) => u.startsWith('/api/transactions/paginated'))).toMatch(/limit=50(&|$)/);
-    expect(sent).toHaveLength(5); // merchant, lite names, budget items, spending, one page
+    // One page of its transactions, and this month's count (one row asked for, from the month's first day).
+    const pages = sent.filter((u) => u.startsWith('/api/transactions/paginated'));
+    expect(pages).toHaveLength(2);
+    // The list's page is of the transaction tables' default size (no size chosen in this browser).
+    expect(pages.filter((u) => /limit=50(&|$)/.test(u))).toHaveLength(1);
+    expect(pages.filter((u) => /date_from=2026-11-01/.test(u) && /limit=1(&|$)/.test(u))).toHaveLength(1);
+    // merchant, lite names, budget items, spending, one page; then the month's count, and the
+    // periods, people and tags the rows' quick actions name (the tags name its auto-tag too).
+    expect(sent).toHaveLength(9);
   });
 
   it('EditExpensePage (rollover): one history request and one page of transactions', async () => {
@@ -191,16 +223,21 @@ describe('detail-page requests', () => {
     expect(sent.filter(isBudgetItems)).toHaveLength(1);
     // Its usage: whether its history fixes its rolling over.
     expect(sent.filter((u) => u.endsWith(`/api/budgets/items/${ITEM_UUID}/usage`))).toHaveLength(1);
-    expect(sent).toHaveLength(8); // was 6 + one per period up to today's (30 with 30 periods), then the usage
+    // Its budget events, for the Budget changes card beside the form: one request.
+    expect(sent.filter((u) => u.startsWith('/api/budgets/events'))).toHaveLength(1);
+    expect(sent).toHaveLength(9); // was 6 + one per period up to today's (30 with 30 periods), then the usage and the events
   });
 
-  it('EditIncomePage: one page of transactions', async () => {
+  it('EditIncomePage: one history request and one page of transactions', async () => {
     currentItem = item({ type: 'Income', expense_type: 'Income', rollover: false });
     const sent = await requestsOf('/i/:uuid', `/i/${ITEM_UUID}`, <EditIncomePage />);
     expect(sent.filter(isAllTransactions)).toEqual([]);
     expect(sent.filter((u) => u.startsWith('/api/transactions/paginated'))).toHaveLength(1);
     expect(sent.filter(isBudgetItems)).toHaveLength(1);
-    expect(sent).toHaveLength(5);
+    // This month's expected and received, for the card beside the form: the current period alone.
+    expect(sent.filter((u) => u.includes('/history?periods=1'))).toHaveLength(1);
+    expect(sent.filter(isPeriodItems)).toEqual([]);
+    expect(sent).toHaveLength(6);
   });
 
   it('EditBillsPage: one history request and the ten newest transactions', async () => {
@@ -212,7 +249,10 @@ describe('detail-page requests', () => {
     expect(sent.find((u) => u.startsWith('/api/transactions/paginated'))).toMatch(/limit=10/);
     expect(sent.filter(isBudgetItems)).toHaveLength(1);
     expect(sent.filter((u) => u.endsWith(`/api/budgets/items/${ITEM_UUID}/usage`))).toHaveLength(1);
-    expect(sent).toHaveLength(10); // with its usage
+    // The due date card beside the form: this month's bills and the bill's own due dates, once each.
+    expect(sent.filter((u) => /^\/api\/bills\?month=\d{4}-\d{2}$/.test(u))).toHaveLength(1);
+    expect(sent.filter((u) => u === `/api/bills/${ITEM_UUID}/due-dates`)).toHaveLength(1);
+    expect(sent).toHaveLength(12); // with its usage and the two for its due date
   });
 });
 

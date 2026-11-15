@@ -7,7 +7,12 @@ type PartialTheme = NonNullable<ComponentProps<typeof ResponsiveLine>['theme']>;
 
 /**
  * The colours a chart draws with, read from the Radix theme, so a chart follows
- * the accent, gray and appearance the person picked, as the rest of the page does.
+ * the theme, accent, gray and appearance the person picked, as the rest of the page does.
+ *
+ * Under the Nuggets brand the series are the brand's palette (index.css, `--chart-1` to
+ * `--chart-12`: navy, gold, slate blue and their neighbours on paper; gold first on navy), and
+ * the one-series colour is the first of them. Under the Radix theme they are Radix's hues and
+ * the accent.
  *
  * Nivo can't take `var(--…)`: it derives shades from a colour string and some charts
  * paint a canvas. So these are the variables' values, resolved in the theme's element
@@ -26,7 +31,7 @@ export interface ChartColors {
   panel: string;
   /** Tooltip border. */
   border: string;
-  /** One series' colour: the accent, step 9. */
+  /** One series' colour: the brand palette's first (navy on paper, gold on navy), or the Radix theme's accent, step 9. */
   accent: string;
   /** Income, a gain: green 9. */
   positive: string;
@@ -34,9 +39,9 @@ export interface ChartColors {
   negative: string;
   /** A target or limit line: amber 9. */
   warning: string;
-  /** Distinct colours for categories (pie slices, Sankey nodes), all step 9. */
+  /** Distinct colours for categories (pie slices, Sankey nodes): the brand's palette, or Radix's hues at step 9. */
   series: string[];
-  /** The text colour to put on each `series` colour (Radix's `--{hue}-contrast`). */
+  /** The text colour to put on each `series` colour (Radix's `--{hue}-contrast`; black or white on a brand colour). */
   seriesText: string[];
   /** The text for a label on `color`: Radix's contrast colour for a role or series colour, else black or white by WCAG contrast. */
   textOn: (color: string) => string;
@@ -59,6 +64,9 @@ const ROLES = {
 
 /** Hues far enough apart to tell neighbours apart, in both appearances. */
 export const SERIES_HUES = ['blue', 'orange', 'grass', 'purple', 'cyan', 'crimson', 'amber', 'teal', 'pink', 'brown', 'indigo', 'lime'];
+
+/** The Nuggets brand's series colours (index.css sets them on the brand's theme, per appearance). */
+export const BRAND_SERIES = SERIES_HUES.map((_, at) => `--chart-${at + 1}`);
 
 const channel = (v: number) => {
   const c = v / 255;
@@ -165,10 +173,13 @@ export const readChartColors = (): ChartColors => {
     keyof typeof ROLES,
     string
   >;
-  const series = SERIES_HUES.map((hue) => read(`--${hue}-9`));
-  const seriesText = SERIES_HUES.map((hue) => read(`--${hue}-contrast`));
+  // The brand's palette is there when its first colour is: the brand's theme sets all twelve.
+  const brand = style.getPropertyValue(BRAND_SERIES[0] ?? '').trim() !== '';
+  const series = brand ? BRAND_SERIES.map(read) : SERIES_HUES.map((hue) => read(`--${hue}-9`));
+  const seriesText = brand ? series.map((color) => readableOn(color)) : SERIES_HUES.map((hue) => read(`--${hue}-contrast`));
+  if (brand && series[0] !== undefined) roles.accent = series[0];
   const onColor = new Map<string, string>([
-    [roles.accent, read('--accent-contrast')],
+    [roles.accent, brand ? readableOn(roles.accent) : read('--accent-contrast')],
     [roles.positive, read('--green-contrast')],
     [roles.negative, read('--red-contrast')],
     [roles.warning, read('--amber-contrast')],

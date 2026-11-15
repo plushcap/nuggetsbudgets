@@ -1,7 +1,6 @@
 import React, { useId, useMemo } from 'react';
 import { toast } from 'react-hot-toast';
-import { Archive, ArchiveRestore, Merge, Trash2 } from 'lucide-react';
-import { Box, Button, Callout, Checkbox, Dialog, Flex, Heading, Separator, Text } from '@radix-ui/themes';
+import { Box, Button, Checkbox, Dialog, Flex, Heading, Separator, Text } from '@radix-ui/themes';
 import {
   useArchiveBudgetItemMutation,
   useBudgetItemUsageQuery,
@@ -12,6 +11,8 @@ import {
 } from '../../hooks/queries';
 import RadixBudgetItemSelector from '../RadixBudgetItemSelector';
 import PageLoader from '../PageLoader';
+import Notice from '../Notice';
+import FormActions from '../FormActions';
 import { formatCurrency } from '../../utils/currency';
 import { DateUtils } from '../../utils/dateUtils';
 import { useSeededState } from '../../hooks/useSeededState';
@@ -89,7 +90,7 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
         <Dialog.Title>{data?.archived ? 'Restore' : 'Archive or delete'} {item?.name}</Dialog.Title>
         {!data ? (
           usage.isError
-            ? <Callout.Root color="red"><Callout.Text>{errorMessage(usage.error, 'Couldn’t load this budget item.')}</Callout.Text></Callout.Root>
+            ? <Notice tone="danger">{errorMessage(usage.error, 'Couldn’t load this budget item.')}</Notice>
             : <PageLoader minHeight="8rem" />
         ) : (
           <Flex direction="column" gap="4">
@@ -108,18 +109,16 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
                 <Text size="2">It’s archived: hidden from the budget page, new periods and the budget-item pickers. Restoring brings it back, including in periods created since.</Text>
                 <Box>
                   <Button loading={restore.isPending} disabled={busy} onClick={() => item && run(() => restore.mutateAsync(item.uuid), 'restored', `${item.name} restored`, 'Couldn’t restore it')}>
-                    <ArchiveRestore size={16} /> Restore
+                    Restore
                   </Button>
                 </Box>
               </Flex>
             ) : (
               <>
                 {funded && (
-                  <Callout.Root highContrast color="amber">
-                    <Callout.Text>
-                      It holds {formatCurrency(data.balance)}. Transfer that to another budget item from the Budget page first; an envelope with money in it can’t be archived or merged.
-                    </Callout.Text>
-                  </Callout.Root>
+                  <Notice tone="warn">
+                    It holds {formatCurrency(data.balance)}. Transfer that to another budget item from the Budget page first; an envelope with money in it can’t be archived or merged.
+                  </Notice>
                 )}
 
                 <Flex direction="column" gap="2">
@@ -128,8 +127,8 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
                     Hides it from the budget page, new periods and the budget-item pickers, and stops new transactions matching to it. Its transactions, budget history and reports stay, and you can restore it.
                   </Text>
                   <Box>
-                    <Button variant="soft" disabled={funded || busy} loading={archive.isPending} onClick={() => item && run(() => archive.mutateAsync(item.uuid), 'archived', `${item.name} archived`, 'Couldn’t archive it')}>
-                      <Archive size={16} /> Archive
+                    <Button variant="soft" color="gray" disabled={funded || busy} loading={archive.isPending} onClick={() => item && run(() => archive.mutateAsync(item.uuid), 'archived', `${item.name} archived`, 'Couldn’t archive it')}>
+                      Archive
                     </Button>
                   </Box>
                 </Flex>
@@ -156,15 +155,14 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
                     </Text>
                   )}
                   {into && unlinksGoals && (
-                    <Callout.Root highContrast color="amber" role="status">
-                      <Callout.Text>
-                        {mergeUnlinksGoalsMessage(item?.name ?? '', into.name, data.linked_goals)}
-                      </Callout.Text>
-                    </Callout.Root>
+                    <Notice tone="warn">
+                      {mergeUnlinksGoalsMessage(item?.name ?? '', into.name, data.linked_goals)}
+                    </Notice>
                   )}
                   <Box>
                     <Button
                       variant="soft"
+                      color="gray"
                       disabled={!into || funded || unlinksGoals || busy}
                       loading={merge.isPending}
                       onClick={() => item && into && run(
@@ -174,7 +172,7 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
                         'Couldn’t merge it',
                       )}
                     >
-                      <Merge size={16} /> Merge and archive
+                      Merge and archive
                     </Button>
                   </Box>
                 </Flex>
@@ -188,7 +186,7 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
                       <Text size="2" color="gray">Nothing uses it, so it can be deleted for good.</Text>
                       <Box>
                         <Button color="red" variant="soft" disabled={busy} loading={remove.isPending} onClick={() => item && run(() => remove.mutateAsync(item.uuid), 'deleted', `${item.name} deleted`, 'Couldn’t delete it')}>
-                          <Trash2 size={16} /> Delete for good
+                          Delete for good
                         </Button>
                       </Box>
                     </>
@@ -199,9 +197,9 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
               </>
             )}
 
-            <Flex justify="end">
-              <Dialog.Close><Button variant="soft" color="gray">Close</Button></Dialog.Close>
-            </Flex>
+            <FormActions>
+              <Dialog.Close><Button size="3" variant="soft" color="gray">Close</Button></Dialog.Close>
+            </FormActions>
           </Flex>
         )}
       </Dialog.Content>

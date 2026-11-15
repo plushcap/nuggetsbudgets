@@ -1,10 +1,11 @@
-import React, { useEffect, useId, useState } from 'react';
-import { Button, Callout, Card, Flex, Separator, Switch, Text } from '@radix-ui/themes';
-import { Info, Send } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Button, Flex, Text } from '@radix-ui/themes';
 import { toast } from 'react-hot-toast';
 import { usePushDeviceCountQuery, useSendTestPushMutation } from '../hooks/queries/push';
 import { disablePush, enablePush, getPushState, type PushState } from '../utils/pushNotifications';
 import { logger } from '../utils/logger';
+import FormSection, { ToggleField } from './FormSection';
+import Notice from './Notice';
 
 const UNAVAILABLE: Partial<Record<PushState, string>> = {
   unsupported: "This browser can't show Nuggets notifications.",
@@ -18,11 +19,11 @@ const UNAVAILABLE: Partial<Record<PushState, string>> = {
 /**
  * Turns push notifications on or off for the browser or installed app the
  * person is using now. Which notifications come this way is chosen per rule
- * in the card above it.
+ * in the group under it. A group of the profile's "Notifications for you" section: it
+ * draws no card of its own.
  */
 export const PushNotificationsCard: React.FC = () => {
   const [state, setState] = useState<PushState | null>(null);
-  const toggleId = useId();
   const [busy, setBusy] = useState(false);
   const deviceCount = usePushDeviceCountQuery();
   const testMutation = useSendTestPushMutation();
@@ -75,54 +76,29 @@ export const PushNotificationsCard: React.FC = () => {
   const devices = deviceCount.data?.count ?? 0;
 
   return (
-    <Card>
-      <Flex direction="column" gap="4" p="4">
-        <Flex direction="column" gap="1">
-          <Text size="4" weight="bold" color="gray" highContrast>Phone & browser notifications</Text>
+    <FormSection title="This device" columns={1}>
+      {unavailable ? (
+        <Notice tone="neutral">{unavailable}</Notice>
+      ) : (
+        <ToggleField
+          label="Push on this device"
+          hint="Get your notifications here, even when Nuggets isn't open. Turn this on separately on each phone or computer you use."
+          checked={state === 'enabled'}
+          disabled={state === null || busy}
+          onCheckedChange={(checked) => void handleToggle(checked)}
+        />
+      )}
+
+      {devices > 0 && (
+        <Flex align="center" justify="between" gap="3" wrap="wrap">
           <Text size="2" color="gray">
-            Get your Nuggets notifications on this device, even when Nuggets isn't open.
+            On for {devices} device{devices === 1 ? '' : 's'}.
           </Text>
+          <Button size="2" variant="soft" color="gray" onClick={() => void handleTest()} loading={testMutation.isPending}>
+            Send a test
+          </Button>
         </Flex>
-
-        <Separator size="4" />
-
-        {unavailable ? (
-          <Callout.Root color="gray">
-            <Callout.Icon><Info size={16} /></Callout.Icon>
-            <Callout.Text>{unavailable}</Callout.Text>
-          </Callout.Root>
-        ) : (
-          <Text as="label" size="3">
-            <Flex align="center" justify="between" gap="4">
-              <Flex direction="column" gap="1">
-                <Text id={`${toggleId}-label`} weight="medium" color="gray" highContrast>Notifications on this device</Text>
-                <Text id={`${toggleId}-hint`} size="2" color="gray">
-                  Turn this on separately on each phone or computer you use.
-                </Text>
-              </Flex>
-              <Switch
-                aria-labelledby={`${toggleId}-label`}
-                aria-describedby={`${toggleId}-hint`}
-                checked={state === 'enabled'}
-                disabled={state === null || busy}
-                onCheckedChange={(checked) => void handleToggle(checked)}
-              />
-            </Flex>
-          </Text>
-        )}
-
-        {devices > 0 && (
-          <Flex align="center" justify="between" gap="4" wrap="wrap">
-            <Text size="2" color="gray">
-              On for {devices} device{devices === 1 ? '' : 's'}.
-            </Text>
-            <Button variant="soft" onClick={() => void handleTest()} loading={testMutation.isPending}>
-              <Send size={16} />
-              Send a test
-            </Button>
-          </Flex>
-        )}
-      </Flex>
-    </Card>
+      )}
+    </FormSection>
   );
 };

@@ -1,14 +1,17 @@
 import React, { useState } from 'react';
 import toast from 'react-hot-toast';
-import { Button, Callout, Card, Flex, Heading, Text, TextField } from '@radix-ui/themes';
-import { KeyRound } from 'lucide-react';
-import { describePasswordPolicy, passwordProblem } from '@nuggets/shared';
-import NuggetsLogo from '../components/NuggetsLogo';
+import { Button, Flex } from '@radix-ui/themes';
+import { passwordProblem } from '@nuggets/shared';
+import AuthCard from '../components/AuthCard';
+import AuthPage from '../components/AuthPage';
+import FormActions from '../components/FormActions';
+import { FormField, fieldHintId } from '../components/FormSection';
+import PasswordInput from '../components/PasswordInput';
+import PasswordPolicyHint from '../components/PasswordPolicyHint';
 import { useAuth } from '../contexts/AuthContext';
 import { usePasswordPolicy } from '../hooks/queries';
 import { changePassword } from '../services/api';
 import { errorMessage } from '../utils/errors';
-import PageContainer from '../components/PageContainer';
 
 /**
  * Shown instead of the app to someone whose password an admin set: a new account, or a
@@ -53,91 +56,69 @@ const ChangePasswordRequiredPage: React.FC = () => {
   };
 
   return (
-    <Flex align="center" justify="center" className="bg-[var(--gray-2)]" minHeight="100vh" py="9">
-      <PageContainer width="auth">
-        <Card size="4">
-          <form onSubmit={handleSubmit}>
-            <Flex direction="column" gap="5">
-              <Flex direction="column" align="center" gap="3">
-                <NuggetsLogo size={64} />
-                <Heading size="6" align="center">
-                  Choose a new password
-                </Heading>
-                <Text size="2" color="gray" align="center">
-                  An administrator set the password you signed in with. Replace it with one only you know to
-                  continue.
-                </Text>
-              </Flex>
+    <AuthPage>
+      <AuthCard
+        title="Choose a new password"
+        subtitle="An administrator set the password you signed in with. Replace it with one only you know to continue."
+        footer="Changing it signs you out everywhere. You then sign in with the new password."
+      >
+        <form onSubmit={handleSubmit}>
+          <Flex direction="column" gap="3">
+            <FormField label="Current password" htmlFor="required-current-password" required>
+              <PasswordInput
+                id="required-current-password"
+                autoComplete="current-password"
+                required
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                disabled={saving}
+              />
+            </FormField>
 
-              <Callout.Root color="gray" variant="surface">
-                <Callout.Icon>
-                  <KeyRound size={16} />
-                </Callout.Icon>
-                <Callout.Text>{describePasswordPolicy(passwordPolicy)}</Callout.Text>
-              </Callout.Root>
+            <FormField
+              label="New password"
+              htmlFor="required-new-password"
+              required
+              hint={<PasswordPolicyHint policy={passwordPolicy} password={newPassword} email={user?.email ?? null} />}
+            >
+              <PasswordInput
+                id="required-new-password"
+                autoComplete="new-password"
+                required
+                minLength={passwordPolicy.minLength}
+                aria-describedby={fieldHintId('required-new-password')}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                disabled={saving}
+              />
+            </FormField>
 
-              <Flex direction="column" gap="2">
-                <Text as="label" size="2" weight="medium" htmlFor="required-current-password">
-                  Current password
-                </Text>
-                <TextField.Root
-                  id="required-current-password"
-                  type="password"
-                  autoComplete="current-password"
-                  size="3"
-                  required
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  disabled={saving}
-                />
-              </Flex>
+            <FormField label="Confirm new password" htmlFor="required-confirm-password" required>
+              <PasswordInput
+                id="required-confirm-password"
+                autoComplete="new-password"
+                required
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                disabled={saving}
+              />
+            </FormField>
 
-              <Flex direction="column" gap="2">
-                <Text as="label" size="2" weight="medium" htmlFor="required-new-password">
-                  New password
-                </Text>
-                <TextField.Root
-                  id="required-new-password"
-                  type="password"
-                  autoComplete="new-password"
-                  size="3"
-                  required
-                  minLength={passwordPolicy.minLength}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  disabled={saving}
-                />
-              </Flex>
-
-              <Flex direction="column" gap="2">
-                <Text as="label" size="2" weight="medium" htmlFor="required-confirm-password">
-                  Confirm new password
-                </Text>
-                <TextField.Root
-                  id="required-confirm-password"
-                  type="password"
-                  autoComplete="new-password"
-                  size="3"
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  disabled={saving}
-                />
-              </Flex>
-
-              <Flex direction="column" gap="3">
-                <Button type="submit" size="3" loading={saving} disabled={saving}>
-                  Change password
-                </Button>
+            <FormActions
+              start={
                 <Button type="button" size="3" variant="soft" color="gray" onClick={() => void logout()} disabled={saving}>
                   Sign out
                 </Button>
-              </Flex>
-            </Flex>
-          </form>
-        </Card>
-      </PageContainer>
-    </Flex>
+              }
+            >
+              <Button type="submit" size="3" loading={saving} disabled={saving}>
+                Change password
+              </Button>
+            </FormActions>
+          </Flex>
+        </form>
+      </AuthCard>
+    </AuthPage>
   );
 };
 
