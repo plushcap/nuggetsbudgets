@@ -21,8 +21,8 @@
  *   after about 90 days, hence the 120-day floor.
  * - The sync logs are the Bank Import and price-sync history pages; the newest row is
  *   kept so they still show when a sync last ran.
- * - An image counts as pointed at when one of the ledger's accounts, budget items (goals)
- *   or merchants names its `/api/images/<uuid>` (ImageService.tenantImageReferences, which
+ * - An image counts as pointed at when one of the ledger's accounts, budget items (goals),
+ *   merchants or institutions names its `/api/images/<uuid>` (ImageService.tenantImageReferences, which
  *   replacing an image checks too). The day's grace covers an upload whose row is written
  *   in a later statement. Profile pictures aren't stored_images
  *   (user_profile_images, one per user, deleted with the user).

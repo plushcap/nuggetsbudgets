@@ -129,6 +129,7 @@ export function account(overrides: Partial<AccountWire> & { id: number; name: st
     institution_uuid: null,
     institution_name: null,
     institution_notes: null,
+    institution_image: null,
     calculated_balance: '0.00',
     balance_unavailable: false,
     ...overrides,
@@ -802,6 +803,7 @@ export function institution(overrides: Partial<InstitutionWire> & { id: number; 
   return checked(institutionResponseSchema, `institution ${overrides.name}`, {
     uuid: uuidFor(36, overrides.id),
     notes: null,
+    institution_image: null,
     created_at: STAMP,
     ...overrides,
   });

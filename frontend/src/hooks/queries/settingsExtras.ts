@@ -6,8 +6,9 @@ import {
   getUserPasskeys, getAdminUserPasskeys, getSimpleFinAccounts, getSimpleFinAccountTransactions,
   getNotificationStatus, getNotificationSettings, getNotificationHistory,
   updateNotificationSettings, notificationSchedulerAction,
-  clearNotificationHistory, sendTestNotification,
+  clearNotificationHistory, sendTestNotification, retryNotification,
   getNotificationRules, saveNotificationRules, getNotificationPreferences, setNotificationPreferences,
+  addStarterNotificationRules,
 } from '../../services/api';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
@@ -32,6 +33,17 @@ export function useSaveNotificationRulesMutation() {
     onSuccess: (saved) => {
       qc.setQueryData(notificationKeys.rules(), saved);
       // Which rules a person can choose about follows the rules.
+      void qc.invalidateQueries({ queryKey: notificationKeys.preferences() });
+    },
+  });
+}
+/** Add the starter rules the ledger doesn't have, in one request; the rules are then its answer. */
+export function useAddStarterNotificationRulesMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => addStarterNotificationRules(),
+    onSuccess: (saved) => {
+      qc.setQueryData(notificationKeys.rules(), saved);
       void qc.invalidateQueries({ queryKey: notificationKeys.preferences() });
     },
   });
@@ -79,6 +91,17 @@ export function useClearNotificationHistoryMutation() {
   return useMutation({
     mutationFn: () => clearNotificationHistory(),
     onSuccess: () => void qc.invalidateQueries({ queryKey: notificationKeys.all }),
+  });
+}
+/**
+ * Send a failed notification again. Done or refused (a double click's second answer: it was
+ * already retried), the history and the queue's counts are read again.
+ */
+export function useRetryNotificationMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (uuid: string) => retryNotification(uuid),
+    onSettled: () => void qc.invalidateQueries({ queryKey: notificationKeys.all }),
   });
 }
 export function useSendTestNotificationMutation() {

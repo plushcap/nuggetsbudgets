@@ -1,7 +1,9 @@
 import { Router, Response } from 'express';
 import {
   notificationHistoryQuery,
+  notificationStatus,
   notificationSettingsUpdateSchema,
+  type NotificationRetryResponse,
   saveNotificationRulesRequestSchema,
   setNotificationPreferencesRequestSchema,
   testNotificationEmailRequestSchema,
@@ -12,14 +14,29 @@ import {
 } from '@nuggets/shared';
 import type { RouteDependencies } from './dependencies.js';
 import { EmailDeliveryService } from '../services/EmailDeliveryService.js';
+import { EmailTemplateService } from '../services/EmailTemplateService.js';
+import { NotificationQueueService } from '../services/NotificationQueueService.js';
+import { NotificationRulesEngine } from '../services/NotificationRulesEngine.js';
+import { PushNotificationService } from '../services/PushNotificationService.js';
 import { NotificationAdminService } from '../services/notifications/NotificationAdminService.js';
 import { clearNotificationHistory, notificationHistory } from '../services/notifications/history.js';
 import { requireTenantAdmin } from '../middleware/tenant.js';
 import { parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
-import { authHandler, tenantHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
+import { authHandler, tenantHandler, tenantNetworkHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
 import { createLogger } from '../utils/logger.js';
 
 const logger = createLogger({ service: 'NotificationRoute' });
+
+/** A retried notification's answer: its status now, and that in words (its stored reason, which the history shows too). */
+function retryAnswer({ status, errorMessage }: { status: string | null; errorMessage: string | null }): NotificationRetryResponse {
+  const why = errorMessage ? `: ${errorMessage}` : '';
+  const message =
+    status === notificationStatus.enum.sent ? 'Sent'
+    : status === notificationStatus.enum.pending ? `Not sent yet${why}. The queue tries it again.`
+    : status === notificationStatus.enum.processing ? 'Being sent'
+    : `Not sent${why || ': the server log has the details'}`;
+  return { success: true, status, sent: status === notificationStatus.enum.sent, message };
+}
 
 /**
  * The email preview's Content-Security-Policy, in place of the backend's deny-all one
@@ -38,9 +55,14 @@ export const EMAIL_PREVIEW_CSP =
  * them, and (for its admins) what was sent. The deployment's own settings are
  * {@link createNotificationAdminRoutes}'.
  */
-export function createNotificationRoutes({ notificationRuleService: ruleService }: Pick<RouteDependencies, 'notificationRuleService'>): Router {
+export function createNotificationRoutes({
+  notificationRuleService: ruleService,
+  pushService = new PushNotificationService(),
+}: Pick<RouteDependencies, 'notificationRuleService'> & Partial<Pick<RouteDependencies, 'pushService'>>): Router {
   const router = Router();
   const emailService = new EmailDeliveryService();
+  // Sends a failed notification again, as the queue sends one (the retry route).
+  const engine = new NotificationRulesEngine(new NotificationQueueService(), new EmailTemplateService(), emailService, pushService, ruleService);
 
   /**
    * The active tenant's notification rules (its saved ones, or the defaults).
@@ -56,6 +78,16 @@ export function createNotificationRoutes({ notificationRuleService: ruleService 
    */
   router.put('/rules', requireTenantAdmin, validateBody(saveNotificationRulesRequestSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     res.json(await ruleService.saveRules(req.body as NotificationRules, req.user.userId));
+  }));
+
+  /**
+   * Add the starter rules (a bill due soon, a budget item over budget, transactions waiting
+   * for review) the active tenant doesn't have yet, and answer its rules as GET does. Adding
+   * them twice adds them once.
+   * POST /api/notifications/rules/starter — tenant admins. No body.
+   */
+  router.post('/rules/starter', requireTenantAdmin, tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json((await ruleService.addStarterRules(req.user.userId)).rules);
   }));
 
   /**
@@ -83,6 +115,17 @@ export function createNotificationRoutes({ notificationRuleService: ruleService 
    */
   router.get('/history', requireTenantAdmin, validateQuery(notificationHistoryQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     res.json({ success: true, ...(await notificationHistory(parsedQuery(req, notificationHistoryQuery))) });
+  }));
+
+  /**
+   * Send one of the tenant's failed notifications again, now, as the queue would (it checks
+   * again that it still applies). Waits on the mail server, so with no transaction open
+   * (tenantNetworkHandler). A retry already claimed it, or it isn't failed: 400; not the
+   * tenant's: 404; the deployment's notifications off: 409.
+   * POST /api/notifications/history/:uuid/retry — tenant admins, as the history is.
+   */
+  router.post('/history/:uuid/retry', requireTenantAdmin, tenantNetworkHandler(async (req: AuthenticatedRequest, res: Response, tenantId) => {
+    res.json(retryAnswer(await engine.retryFailedNotification(tenantId, String(req.params.uuid))));
   }));
 
   /**

@@ -171,7 +171,9 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['PATCH /api/tenants/current/members/:uuid', 'tenantAdmin'],
   ['DELETE /api/tenants/current/members/:uuid', 'tenantAdmin'],
   ['PUT /api/notifications/rules', 'tenantAdmin'],
+  ['POST /api/notifications/rules/starter', 'tenantAdmin'],
   ['* /api/notifications/history', 'tenantAdmin'],
+  ['POST /api/notifications/history/:uuid/retry', 'tenantAdmin'], // a failed notification sent again: as the history is
   ['POST /api/settings/general', 'tenantAdmin'], // the ledger's own time zone
   ['POST /api/budget-periods/:uuid/reopen', 'tenantAdmin'], // a closed month opened again; closing it is a member's
   ['POST /api/budget-periods/:uuid/close-earlier', 'tenantAdmin'], // every earlier month closed without its checks

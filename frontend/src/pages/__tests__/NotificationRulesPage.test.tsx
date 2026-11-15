@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
-import { defaultNotificationRules, type NotificationRules } from '@nuggets/shared';
+import { defaultNotificationRules, starterNotificationRules, type NotificationRules } from '@nuggets/shared';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import NotificationRulesPage from '../NotificationRulesPage';
 
@@ -12,13 +12,14 @@ Object.assign(window.HTMLElement.prototype, {
   scrollIntoView: () => {},
 });
 
-const api = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn(), starter: vi.fn() }));
 vi.mock('../../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/api')>();
   return {
     ...actual,
     getNotificationRules: () => api.get(),
     saveNotificationRules: (rules: unknown) => api.save(rules),
+    addStarterNotificationRules: (...args: unknown[]) => api.starter(...args),
   };
 });
 
@@ -35,6 +36,61 @@ describe('NotificationRulesPage', () => {
     auth.tenantRole = 'admin';
     api.get.mockResolvedValue(defaultNotificationRules);
     api.save.mockImplementation(async (rules: NotificationRules) => rules);
+    api.starter.mockResolvedValue({ rules: [...starterNotificationRules] });
+  });
+
+  describe('a ledger whose rules were all removed', () => {
+    beforeEach(() => api.get.mockResolvedValue({ rules: [] }));
+
+    it('offers the three starter rules, adds them in one request, and shows each to change or remove', async () => {
+      renderPage();
+      expect(await screen.findByRole('heading', { name: 'No rules, so no notifications.' })).toBeInTheDocument();
+      expect(screen.getByText(/a bill due soon; a budget item over budget; transactions waiting for review/)).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole('button', { name: 'Add these' }));
+      await waitFor(() => expect(api.starter).toHaveBeenCalledTimes(1));
+      // Added and saved by that one request, not by a save of the form.
+      expect(api.save).not.toHaveBeenCalled();
+      for (const label of ['A bill due soon', 'A budget item over budget', 'Transactions waiting for review']) {
+        const rule = await screen.findByRole('group', { name: label });
+        expect(within(rule).getByRole('button', { name: `Remove ${label}` })).toBeInTheDocument();
+        expect(within(rule).getByRole('textbox', { name: `Name for ${label}` })).not.toHaveAttribute('readonly');
+      }
+      expect(screen.queryByRole('button', { name: 'Add these' })).not.toBeInTheDocument();
+      expect(screen.getByText('Added and saved the starter rules.')).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole('heading', { name: 'A bill due soon' })).toHaveFocus());
+
+      // Each can be edited and saved as any rule is.
+      await userEvent.click(screen.getByRole('button', { name: 'Remove Transactions waiting for review' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Save the rules' }));
+      await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
+      expect((api.save.mock.calls[0][0] as NotificationRules).rules.map((rule) => rule.key)).toEqual(['bill_due_soon', 'over_budget']);
+    });
+
+    it('says so when the starter rules aren’t added, and keeps offering them', async () => {
+      api.starter.mockRejectedValue(new Error('offline'));
+      renderPage();
+      await userEvent.click(await screen.findByRole('button', { name: 'Add these' }));
+      expect(await screen.findByText('The starter rules weren’t added. Try again.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Add these' })).toBeInTheDocument();
+    });
+
+    it('offers nothing to a member who can’t change the rules', async () => {
+      auth.tenantRole = 'member';
+      renderPage();
+      expect(await screen.findByRole('heading', { name: 'No rules, so no notifications.' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Add these' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('doesn’t offer the starter rules to a ledger that has rules, nor once an admin removes them all here', async () => {
+    api.get.mockResolvedValue({ rules: [defaultNotificationRules.rules[1]] });
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove A budget item over budget' }));
+    // Emptied in the form, not saved: the plain empty state, and the save to make it so.
+    expect(screen.getByRole('heading', { name: 'No rules, so no notifications.' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add these' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save the rules' })).toBeEnabled();
   });
 
   it('shows a member the rules without letting them change any', async () => {

@@ -213,6 +213,7 @@ describe('Retention', () => {
       const ofAccount = await image(a, 48);
       const ofGoal = await image(a, 48);
       const ofMerchant = await image(a, 48);
+      const ofInstitution = await image(a, 48);
       // Named only by another ledger's row: that ledger can't show it (RLS), so it goes.
       const namedByOtherTenant = await image(a, 48);
       const orphanB = await image(b, 48);
@@ -221,10 +222,11 @@ describe('Retention', () => {
       // Matched whatever the case and form of the URL.
       await insert(a, 'budget_items', { name: `Retention goal ${Date.now()}`, image_path: `https://nuggets.example.com${url(ofGoal).toUpperCase()}` });
       await insert(a, 'merchants', { name: `Retention merchant ${Date.now()}`, merchant_image: url(ofMerchant) });
+      await insert(a, 'account_institutions', { name: `Retention bank ${Date.now()}`, institution_image: url(ofInstitution) });
       await insert(b, 'merchants', { name: `Retention merchant B ${Date.now()}`, merchant_image: url(namedByOtherTenant) });
       Object.assign(fixtures, {
         orphanOld: orphanOld.id, orphanNew: orphanNew.id, ofAccount: ofAccount.id, ofGoal: ofGoal.id,
-        ofMerchant: ofMerchant.id, namedByOtherTenant: namedByOtherTenant.id, orphanB: orphanB.id,
+        ofMerchant: ofMerchant.id, ofInstitution: ofInstitution.id, namedByOtherTenant: namedByOtherTenant.id, orphanB: orphanB.id,
       });
     });
 
@@ -241,8 +243,8 @@ describe('Retention', () => {
         .toEqual([f.pendingOld, f.processingOld, f.noStatusOld, f.sentRecent, f.sentOldB]);
       expect(await idsIn('notification_deliveries', [f.deliveryOld, f.deliveryRecent, f.deliveryOldB])).toEqual([f.deliveryRecent, f.deliveryOldB]);
       expect(await idsIn('import_sync_log', [f.syncOld, f.syncOlder, f.syncRecent, f.syncOnlyB])).toEqual([f.syncRecent, f.syncOnlyB]);
-      expect(await idsIn('stored_images', [f.orphanOld, f.orphanNew, f.ofAccount, f.ofGoal, f.ofMerchant, f.namedByOtherTenant, f.orphanB]))
-        .toEqual([f.orphanNew, f.ofAccount, f.ofGoal, f.ofMerchant, f.orphanB]);
+      expect(await idsIn('stored_images', [f.orphanOld, f.orphanNew, f.ofAccount, f.ofGoal, f.ofMerchant, f.ofInstitution, f.namedByOtherTenant, f.orphanB]))
+        .toEqual([f.orphanNew, f.ofAccount, f.ofGoal, f.ofMerchant, f.ofInstitution, f.orphanB]);
     });
 
     it('stops between batches when asked to', async () => {

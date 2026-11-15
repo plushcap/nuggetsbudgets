@@ -30,6 +30,35 @@ export interface QueuedNotification {
   createdAt: Date;
 }
 
+/** The columns a queued notification is read with, and the row as one. */
+const QUEUED_COLUMNS = [
+  'id', 'uuid', 'user_id', 'recipient_email', 'notification_type', 'rule_key',
+  'subject', 'template_data', 'status', 'scheduled_for', 'priority',
+  'retry_count', 'max_retries', 'last_attempt_at', 'created_at',
+] as const;
+
+const toQueued = (row: {
+  id: number; uuid: unknown; user_id: number; recipient_email: string; notification_type: string;
+  rule_key: string | null; subject: string; template_data: unknown; status: unknown; scheduled_for: unknown;
+  priority: unknown; retry_count: unknown; max_retries: unknown; last_attempt_at: Date | null; created_at: unknown;
+}): QueuedNotification => ({
+  id: row.id,
+  uuid: row.uuid as string,
+  userId: row.user_id,
+  recipientEmail: row.recipient_email,
+  notificationType: row.notification_type,
+  ruleKey: row.rule_key,
+  subject: row.subject,
+  templateData: row.template_data as Record<string, unknown>,
+  status: row.status as string,
+  scheduledFor: row.scheduled_for as Date,
+  priority: row.priority as number,
+  retryCount: row.retry_count as number,
+  maxRetries: row.max_retries as number,
+  lastAttemptAt: row.last_attempt_at,
+  createdAt: row.created_at as Date,
+});
+
 /**
  * NotificationQueueService
  *
@@ -68,11 +97,7 @@ export class NotificationQueueService {
     try {
       const rows = await getDb()
         .selectFrom('notifications')
-        .select([
-          'id', 'uuid', 'user_id', 'recipient_email', 'notification_type', 'rule_key',
-          'subject', 'template_data', 'status', 'scheduled_for', 'priority',
-          'retry_count', 'max_retries', 'last_attempt_at', 'created_at',
-        ])
+        .select(QUEUED_COLUMNS)
         .where('tenant_id', '=', currentTenant)
         .where((eb) => eb.or([
           eb('status', '=', notificationStatus.enum.pending),
@@ -89,23 +114,7 @@ export class NotificationQueueService {
         .skipLocked()
         .execute();
 
-      const notifications = rows.map(row => ({
-        id: row.id,
-        uuid: row.uuid as string,
-        userId: row.user_id,
-        recipientEmail: row.recipient_email,
-        notificationType: row.notification_type,
-        ruleKey: row.rule_key,
-        subject: row.subject,
-        templateData: row.template_data as Record<string, unknown>,
-        status: row.status as string,
-        scheduledFor: row.scheduled_for as Date,
-        priority: row.priority as number,
-        retryCount: row.retry_count as number,
-        maxRetries: row.max_retries as number,
-        lastAttemptAt: row.last_attempt_at,
-        createdAt: row.created_at as Date,
-      }));
+      const notifications = rows.map(toQueued);
 
       logger.debug({ count: notifications.length, batchSize }, 'Retrieved notification batch');
 
@@ -115,6 +124,24 @@ export class NotificationQueueService {
       logger.error({ err: error }, 'Failed to get notification batch');
       throw error;
     }
+  }
+
+  /**
+   * One failed notification of the active tenant, by its uuid, locked (FOR UPDATE) for the
+   * caller to claim in the same transaction; null when it isn't failed (or isn't the
+   * tenant's). A second caller waits for the first's transaction, then reads the row as that
+   * one left it: no longer failed, so null, and the notification goes once.
+   */
+  async lockFailed(uuid: string): Promise<QueuedNotification | null> {
+    const row = await getDb()
+      .selectFrom('notifications')
+      .select(QUEUED_COLUMNS)
+      .where('tenant_id', '=', currentTenant)
+      .where('uuid', '=', uuid)
+      .where('status', '=', notificationStatus.enum.failed)
+      .forUpdate()
+      .executeTakeFirst();
+    return row ? toQueued(row) : null;
   }
 
   /**

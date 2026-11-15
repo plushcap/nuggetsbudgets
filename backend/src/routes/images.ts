@@ -6,7 +6,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /**
  * Serves images stored in the DB. Runs under `tenantHandler`, whose transaction
- * ImageService reads on (getDb(), RLS-scoped): a ledger's image (account/goal/merchant)
+ * ImageService reads on (getDb(), RLS-scoped): a ledger's image (account/goal/merchant/institution)
  * is visible only in that ledger. A profile picture (user_profile_images, no ledger) is served to its owner
  * and to people who share an organization or a ledger with them. A browser
  * `<img src="/api/images/:uuid">` carries the httpOnly session cookie

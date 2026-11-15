@@ -42,3 +42,10 @@ export function rowsToCsv(rows: Array<Record<string, unknown>>, headers: string[
     .join('\n');
   return `${csvHeaders}\n${csvRows}`;
 }
+
+/**
+ * The response header of a CSV export (GET /api/export/...) naming how many rows it holds,
+ * counted before the first is written: the page's progress, since a streamed download has no
+ * length up front. At most that many: a row deleted while the export streams is left out.
+ */
+export const EXPORT_ROWS_HEADER = 'X-Export-Rows';

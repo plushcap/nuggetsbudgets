@@ -14,7 +14,7 @@ import Notice from '../components/Notice';
 import StatBand, { Stat } from '../components/StatBand';
 import SectionCard from '../components/SectionCard';
 import AttentionList, { type AttentionItem } from '../components/AttentionList';
-import MonogramTile from '../components/MonogramTile';
+import InstitutionLogo from '../components/institutions/InstitutionLogo';
 import StretchedLink from '../components/StretchedLink';
 import AccountConnectionPill, {
   BANK_CONNECTION_PATH,
@@ -174,7 +174,8 @@ const AccountRow: React.FC<{ account: Account }> = ({ account }) => {
               />
             </Box>
           ) : (
-            <MonogramTile name={account.institution_name || account.name} />
+            // No picture of its own: its institution's logo, else the institution's (or its own) monogram.
+            <InstitutionLogo name={account.institution_name || account.name} image={account.institution_image} side={scaled(36)} />
           )}
         </Flex>
 

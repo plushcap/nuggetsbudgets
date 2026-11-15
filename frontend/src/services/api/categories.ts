@@ -78,13 +78,16 @@ export const updateCategory = async (uuid: string, data: CategoryWriteBody): Pro
 };
 
 /**
- * Delete a transaction category (204, no body)
+ * Delete a transaction category (204, no body).
  *
  * @param uuid - Category UUID
+ * @param moveTo - Where its budget items go, in the same request: another category's uuid, or
+ *   `'none'` for no category. Left out, a category budget items are in is refused (409).
  */
-export const deleteCategory = async (uuid: string): Promise<void> => {
+export const deleteCategory = async (uuid: string, moveTo?: string): Promise<void> => {
+  const query = moveTo === undefined ? '' : `?${new URLSearchParams({ move_to: moveTo }).toString()}`;
   try {
-    const response = await fetch(`${API_BASE_URL}/categories/${uuid}`, {
+    const response = await fetch(`${API_BASE_URL}/categories/${encodeURIComponent(uuid)}${query}`, {
       method: 'DELETE',
       headers: getAuthHeaders(),
     });

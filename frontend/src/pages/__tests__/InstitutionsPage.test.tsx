@@ -46,6 +46,23 @@ describe('InstitutionsPage', () => {
     expect(screen.getByRole('link', { name: 'Sample Brokerage' })).toBeInTheDocument();
   });
 
+  it("shows an institution's logo before its name, its monogram when it has none, and never another site's image", () => {
+    listed.institutions = [
+      { ...institutions[0], institution_image: '/api/images/0190b0a0-0000-7000-8000-000000000001' },
+      { ...institutions[1], institution_image: null },
+      { id: 3, uuid: 'inst-3', name: 'Elsewhere Bank', notes: null, created_at: '2026-03-05T12:00:00.000Z', account_count: 0, institution_image: 'https://example.com/logo.png' },
+    ];
+    renderPage();
+    const rowOf = (name: string) => screen.getByRole('row', { name: new RegExp(name) });
+    const logo = rowOf('Example Bank').querySelector('img');
+    expect(logo).not.toBeNull();
+    expect(logo).toHaveAttribute('src', `${window.location.origin}/api/images/0190b0a0-0000-7000-8000-000000000001`);
+    expect(rowOf('Sample Brokerage').querySelector('img')).toBeNull();
+    expect(within(rowOf('Sample Brokerage')).getByText('SB')).toBeInTheDocument();
+    expect(rowOf('Elsewhere Bank').querySelector('img')).toBeNull();
+    expect(within(rowOf('Elsewhere Bank')).getByText('EB')).toBeInTheDocument();
+  });
+
   it('narrows the list as the search is typed, by name or notes', async () => {
     renderPage();
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search institutions' }), 'made-up');

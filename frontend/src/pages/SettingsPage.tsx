@@ -5,12 +5,12 @@ import RequireSettingsAccess from '../components/RequireSettingsAccess';
 import { type SettingsPageKey } from '../components/settingsAccess';
 import { useSettingsMenu, type SettingsGroupKey, type SettingsMenuItem } from '../components/shell/settingsMenu';
 import { Flex } from '@radix-ui/themes';
-import { backupRunOutcome } from '@nuggets/shared';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import LinkCard, { LinkCardGrid } from '../components/LinkCard';
+import StatusDot from '../components/StatusDot';
+import { backupStatus, bankSyncStatus, mcpTokensStatus, type CardStatus } from '../components/settingsHubStatus';
 import { useBackupRunsQuery, useLatestImportSyncQuery, useMcpTokensQuery } from '../hooks/queries';
-import { formatInstantDate } from '../utils/dateUtils';
 
 // Lazy load the pages to avoid circular dependencies
 const MerchantManagementPage = lazy(() => import('./MerchantManagementPage'));
@@ -41,67 +41,46 @@ const OrganizationsConsolePage = lazy(() => import('./OrganizationsConsolePage')
 const PriceSyncSettingsPage = lazy(() => import('./PriceSyncSettingsPage'));
 const NotFoundPage = lazy(() => import('./NotFoundPage'));
 
-/**
- * When something last happened, short enough for a card's badge: `today` (the time of day, or
- * the word) if that was today here, else the day ("Nov 3"; with its year when that isn't this
- * one). Undefined for no instant or one that doesn't parse.
- */
-function shortWhen(instant: string | null | undefined, today: 'time' | 'word'): string | undefined {
-  if (!instant) return undefined;
-  const then = new Date(instant);
-  if (Number.isNaN(then.getTime())) return undefined;
-  const now = new Date();
-  if (then.toDateString() === now.toDateString()) {
-    return today === 'word' ? 'today' : then.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-  }
-  return formatInstantDate(instant, undefined, {
-    month: 'short',
-    day: 'numeric',
-    ...(then.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
-  });
-}
-
-type SettingsCardProps = { item: SettingsMenuItem; badge?: string | undefined };
+type SettingsCardProps = { item: SettingsMenuItem; status?: CardStatus | undefined };
 
 /**
- * A settings page's card on the hub: its name in the menu, one line about it, and a gold top
- * edge, red for a page that deletes data.
+ * A settings page's card on the hub: its name in the menu, one line about it, a status line
+ * when it has one, and a gold top edge, red for a page that deletes data.
  */
-const SettingsCard: React.FC<SettingsCardProps> = ({ item, badge }) => (
-  <LinkCard
-    to={item.href}
-    title={item.name}
-    description={item.description}
-    edge={item.danger ? 'danger' : 'gold'}
-    {...(badge ? { badge } : {})}
-  />
+const SettingsCard: React.FC<SettingsCardProps> = ({ item, status }) => (
+  <LinkCard to={item.href} title={item.name} description={item.description} edge={item.danger ? 'danger' : 'gold'}>
+    {status && (
+      // Muted words beside the tone's dot while all is well; the words in the tone when not.
+      <StatusDot tone={status.tone} variant={status.tone === 'green' || status.tone === 'blue' ? 'plain' : 'status'}>
+        {status.text}
+      </StatusDot>
+    )}
+  </LinkCard>
 );
 
-// The three cards below add a status to their corner. Each asks the page's own endpoint, only
-// while its card is shown (so only for someone who may open the page), and a status that
-// couldn't be loaded is left out without a word: the card still leads to the page that says why.
+// The three cards below add a status line. Each asks its page's own endpoint (reads of this
+// app's database: none reaches the bank, OneDrive or a mail server), only while its card is
+// shown, so only for someone who may open the page, and shares the page's cached answer. A
+// status that couldn't be loaded is left out without a word: the card still leads to the page
+// that says why.
 const quiet = { meta: { suppressErrorToast: true } };
 
-/** MCP access: how many of your tokens still work. */
+/** MCP access: how many of your tokens still work, and when the first to stop soon stops. */
 const McpAccessCard: React.FC<SettingsCardProps> = ({ item }) => {
   const { data: tokens } = useMcpTokensQuery(quiet);
-  return <SettingsCard item={item} badge={tokens?.length ? `${tokens.length} active` : undefined} />;
+  return <SettingsCard item={item} status={mcpTokensStatus(tokens)} />;
 };
 
-/** Bank connection: when this ledger's newest import finished, or that it failed. */
+/** Bank connection: when this ledger's newest sync was, and how it went. */
 const BankConnectionCard: React.FC<SettingsCardProps> = ({ item }) => {
   const { data: latest } = useLatestImportSyncQuery(quiet);
-  const ran = latest?.sync_status === 'completed' || latest?.sync_status === 'partial';
-  const finished = ran ? shortWhen(latest?.sync_end_time, 'time') : undefined;
-  const badge = finished ? `Synced ${finished}` : latest?.sync_status === 'failed' ? 'Sync failed' : undefined;
-  return <SettingsCard item={item} badge={badge} />;
+  return <SettingsCard item={item} status={bankSyncStatus(latest)} />;
 };
 
-/** Backups: when the newest backup that succeeded was made. */
+/** Backups: the newest backup and its verify, or that one failed or is overdue. */
 const BackupsCard: React.FC<SettingsCardProps> = ({ item }) => {
   const { data } = useBackupRunsQuery(quiet);
-  const made = shortWhen(data?.runs.find((run) => run.outcome === backupRunOutcome.enum.succeeded)?.finishedAt, 'word');
-  return <SettingsCard item={item} badge={made ? `Last: ${made}` : undefined} />;
+  return <SettingsCard item={item} status={backupStatus(data)} />;
 };
 
 /** The cards that show a status, by the page they lead to. */

@@ -5,6 +5,7 @@ import {
   defaultNotificationRules,
   notificationRulesSchema,
   sendsBy,
+  starterNotificationRules,
   type NotificationPreferences,
   type NotificationRule,
   type NotificationRules,
@@ -37,9 +38,12 @@ export const defaultRuleKey = '*';
 // that bypasses RLS (the CI database role is a superuser) from mixing tenants.
 const currentTenant = sql<number>`current_setting('app.current_tenant_id', true)::int`;
 
-/** A request that names a rule the tenant doesn't have, or an unsubscribe link that doesn't work: answered `{ error, code, message }` with its status. */
+/**
+ * A request that names a rule the tenant doesn't have, an unsubscribe link that doesn't work,
+ * or starter rules that can't be added: answered `{ error, code, message }` with its status.
+ */
 export class NotificationRuleError extends DomainError {
-  constructor(message: string, status: 400 | 404) {
+  constructor(message: string, status: 400 | 404 | 409) {
     super(status, defaultErrorCode(status), message);
   }
 }
@@ -91,6 +95,39 @@ export class NotificationRuleService {
       .execute();
     logger.info({ userId, rules: rules.rules.map(({ key, enabled }) => ({ key, enabled })) }, 'Notification rules saved');
     return (await this.readRules()).rules;
+  }
+
+  /**
+   * Add the starter rules (starterNotificationRules) the tenant doesn't have yet, by key,
+   * after its own, and save them; a tenant that has every one of them is left as it is, so
+   * asking twice adds them once. The tenant's saved rules are locked first, so a save
+   * meanwhile isn't lost (a tenant with none saved has the defaults, which hold all three).
+   * A refusal when the rules would then be more than a tenant may have, or when the saved
+   * rules no longer validate (readRules sends none then): adding to them would replace them
+   * without a word, so that takes a save of the whole list.
+   */
+  async addStarterRules(userId: number): Promise<{ rules: NotificationRules; added: string[] }> {
+    await getDb()
+      .selectFrom('notification_rule_sets')
+      .select('id')
+      .where('tenant_id', '=', currentTenant)
+      .forUpdate()
+      .executeTakeFirst();
+    const { rules, fits } = await this.readRules();
+    if (!fits) {
+      throw new NotificationRuleError('The saved rules can’t be read, so none are sent. Save the rules from this page to replace them.', 409);
+    }
+    const keys = new Set(rules.rules.map((rule) => rule.key));
+    const missing = starterNotificationRules.filter((rule) => !keys.has(rule.key));
+    if (missing.length === 0) return { rules, added: [] };
+
+    const next = notificationRulesSchema.safeParse({ rules: [...rules.rules, ...missing] });
+    if (!next.success) {
+      throw new NotificationRuleError('A tenant can have up to 20 rules. Remove some to add the starter rules.', 400);
+    }
+    const added = missing.map((rule) => rule.key);
+    logger.info({ userId, added }, 'Starter notification rules added');
+    return { rules: await this.saveRules(next.data, userId), added };
   }
 
   /** Every choice of `userId` in this tenant, as `${userId}:${ruleKey}` (see {@link choiceFor}). */

@@ -30,6 +30,8 @@ export const institutionRowResponseSchema = z.object({
   uuid: z.uuid(),
   name: z.string(),
   notes: z.string().nullable(),
+  /** Its logo, /api/images/<uuid> (served to the ledger's members), or null for none. */
+  institution_image: z.string().nullable(),
   created_at: instant,
 });
 
@@ -41,6 +43,9 @@ export type InstitutionResponse = z.infer<typeof institutionResponseSchema>;
 
 /** GET /api/institutions: every institution by name, each with its account count. */
 export const institutionListResponseSchema = z.array(institutionResponseSchema.required({ account_count: true }));
+
+/** POST /api/institutions/:uuid/logo and DELETE /api/institutions/:uuid/logo: the institution, with its new logo or none. */
+export const institutionLogoResponseSchema = institutionRowResponseSchema;
 
 /** DELETE /api/institutions/:uuid: the institution deleted. */
 export const institutionDeletedResponseSchema = z.object({

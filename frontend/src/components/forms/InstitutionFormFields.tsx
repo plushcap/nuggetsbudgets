@@ -27,12 +27,14 @@ interface InstitutionFormFieldsProps {
    * branches may share a name.
    */
   otherNames?: readonly string[];
+  /** The logo field (InstitutionLogoField), between the name and the notes. */
+  logo?: React.ReactNode;
 }
 
 const sameName = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** Shared field block for the add/edit institution forms: one `FormSection`, one field to a row. */
-const InstitutionFormFields: React.FC<InstitutionFormFieldsProps> = ({ form, otherNames = [] }) => {
+const InstitutionFormFields: React.FC<InstitutionFormFieldsProps> = ({ form, otherNames = [], logo }) => {
   const { register, control, formState: { errors } } = form;
   const name = useWatch({ control, name: 'name' }) ?? '';
   const duplicate = name.trim() ? otherNames.find((other) => sameName(other, name)) : undefined;
@@ -61,6 +63,8 @@ const InstitutionFormFields: React.FC<InstitutionFormFieldsProps> = ({ form, oth
           {...register('name')}
         />
       </FormField>
+
+      {logo}
 
       <FormField label="Notes" htmlFor="notes">
         <TextArea id="notes" size="3" rows={3} {...register('notes')} />

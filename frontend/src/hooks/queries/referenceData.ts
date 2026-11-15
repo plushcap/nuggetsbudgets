@@ -5,6 +5,7 @@ import { useKeepPreviousLedgerData } from './invalidation';
 import {
   // institutions
   getInstitutions, getInstitution, createInstitution, updateInstitution, deleteInstitution,
+  uploadInstitutionLogo, deleteInstitutionLogo,
   // categories
   getCategories, createCategory, updateCategory, deleteCategory,
   // merchants
@@ -16,7 +17,7 @@ import {
   getTagSummary, getTagSummaries, getTagTransactions, getTagBreakdown, getTagTimeseries,
 } from '../../services/api';
 import {
-  institutionKeys, accountKeys, categoryKeys, merchantKeys, tagKeys, transactionKeys,
+  institutionKeys, accountKeys, budgetKeys, categoryKeys, merchantKeys, tagKeys, transactionKeys,
 } from './keys';
 import { invalidateKeys } from './invalidation';
 
@@ -57,6 +58,15 @@ export function useDeleteInstitutionMutation() {
   const invalidate = useInvalidateInstitutions();
   return useMutation({ mutationFn: (uuid: string) => deleteInstitution(uuid), onSuccess: invalidate });
 }
+/** Upload (or replace) an institution's logo; the accounts at it show it too, so they are refetched. */
+export function useUploadInstitutionLogoMutation() {
+  const invalidate = useInvalidateInstitutions();
+  return useMutation({ mutationFn: ({ uuid, logo }: { uuid: string; logo: File }) => uploadInstitutionLogo(uuid, logo), onSuccess: invalidate });
+}
+export function useDeleteInstitutionLogoMutation() {
+  const invalidate = useInvalidateInstitutions();
+  return useMutation({ mutationFn: (uuid: string) => deleteInstitutionLogo(uuid), onSuccess: invalidate });
+}
 
 // ------------------------------------------------------------------ categories
 
@@ -78,9 +88,18 @@ export function useUpdateCategoryMutation() {
   const invalidate = useInvalidateCategories();
   return useMutation({ mutationFn: ({ uuid, data }: { uuid: string; data: Parameters<typeof updateCategory>[1] }) => updateCategory(uuid, data), onSuccess: invalidate });
 }
+/** Delete a category; with `moveTo` (another category's uuid, or 'none') its budget items are moved in the same request. */
 export function useDeleteCategoryMutation() {
   const invalidate = useInvalidateCategories();
-  return useMutation({ mutationFn: (uuid: string) => deleteCategory(uuid), onSuccess: invalidate });
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ uuid, moveTo }: { uuid: string; moveTo?: string }) => deleteCategory(uuid, moveTo),
+    onSuccess: () => {
+      invalidate();
+      // The budget items moved carry their new category.
+      void qc.invalidateQueries({ queryKey: budgetKeys.all });
+    },
+  });
 }
 
 // ------------------------------------------------------------------- merchants

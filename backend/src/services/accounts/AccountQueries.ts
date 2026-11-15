@@ -68,6 +68,7 @@ interface AccountListRow {
   institution_uuid: string | null;
   institution_name: string | null;
   institution_notes: string | null;
+  institution_image: string | null;
 }
 
 /** Which accounts the list leaves out. */
@@ -128,7 +129,8 @@ export async function listAccounts(filters: AccountListFilters) {
       ai.id as institution_id,
       ai.uuid as institution_uuid,
       ai.name as institution_name,
-      ai.notes as institution_notes
+      ai.notes as institution_notes,
+      ai.institution_image
     FROM accounts a
     LEFT JOIN account_institutions ai ON a.institution_id = ai.id
     ${whereClause}
@@ -160,7 +162,8 @@ export async function getAccount(uuid: string) {
       ai.id as institution_id,
       ai.uuid as institution_uuid,
       ai.name as institution_name,
-      ai.notes as institution_notes
+      ai.notes as institution_notes,
+      ai.institution_image
     FROM accounts a
     LEFT JOIN account_institutions ai ON a.institution_id = ai.id
     WHERE a.id = ${accountId}

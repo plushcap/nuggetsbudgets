@@ -1,14 +1,15 @@
 import { Router, Response } from 'express';
 import { tenantHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
-import { validateBody } from '../middleware/validate.js';
-import { categoryCreateSchema, categoryUpdateSchema, type CategoryWriteInput } from '@nuggets/shared';
+import { parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
+import { categoryCreateSchema, categoryDeleteQuery, categoryUpdateSchema, type CategoryWriteInput } from '@nuggets/shared';
 import { createLogger } from '../utils/logger.js';
 import { CategoryService } from '../services/categories/CategoryService.js';
 
 const logger = createLogger({ service: 'CategoriesRoute' });
 
 /**
- * A ledger's categories (/api/categories): list, create, rename, delete. The handlers
+ * A ledger's categories (/api/categories): list, create, rename, delete (moving its budget
+ * items to another category, or to none, when `?move_to=` says where). The handlers
  * check the body (categoryCreateSchema / categoryUpdateSchema) and call CategoryService;
  * its refusals (CategoryError: not found, a name taken, a category in use) are answered by
  * the route wrapper. Log lines carry ids, never a category's name.
@@ -34,10 +35,11 @@ export function createCategoriesRoutes(): Router {
     res.json(updated);
   }));
 
-  router.delete('/:uuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+  router.delete('/:uuid', validateQuery(categoryDeleteQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     const uuid = String(req.params.uuid);
-    const categoryId = await categories.remove(uuid);
-    logger.info({ userId: req.user.userId, categoryUuid: uuid, categoryId }, 'Category deleted');
+    const { move_to: moveTo } = parsedQuery(req, categoryDeleteQuery);
+    const { id: categoryId, moved } = await categories.remove(uuid, moveTo);
+    logger.info({ userId: req.user.userId, categoryUuid: uuid, categoryId, movedBudgetItems: moved }, 'Category deleted');
     res.status(204).send();
   }));
 

@@ -19,7 +19,7 @@ import EmptyState from '../components/EmptyState';
 import FilterBar, { FilterSearch } from '../components/FilterBar';
 import TableCard, { ActionsCell, ActionsHeaderCell, MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../components/TableCard';
 import SharedPagination from '../components/SharedPagination';
-import MonogramTile from '../components/MonogramTile';
+import InstitutionLogo from '../components/institutions/InstitutionLogo';
 import { rowClick } from '../components/StretchedLink';
 import { useHideGlobalSearch } from '../components/shell/pageChrome';
 import { SMALL_TEXT } from '../components/templateStyles';
@@ -221,7 +221,7 @@ const InstitutionsPage: React.FC = () => {
                 <TableRow key={institution.uuid} align="center" onClick={rowClick(() => navigate(editPath(institution)))}>
                   <Table.RowHeaderCell>
                     <Flex align="center" gap="3" minWidth="0">
-                      <MonogramTile name={institution.name} size="1" />
+                      <InstitutionLogo name={institution.name} image={institution.institution_image} size="1" />
                       <Flex direction="column" minWidth="0">
                         <RowLink to={editPath(institution)}>{institution.name}</RowLink>
                         {institution.notes && (

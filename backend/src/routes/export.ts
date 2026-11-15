@@ -1,5 +1,5 @@
 import { Router, Response } from 'express';
-import { escapeCsvValue, exportDateRangeQuery } from '@nuggets/shared';
+import { EXPORT_ROWS_HEADER, escapeCsvValue, exportDateRangeQuery } from '@nuggets/shared';
 import { tenantNetworkHandler, type AuthenticatedRequest } from '../utils/routeHandler.js';
 import { createLogger } from '../utils/logger.js';
 import { parsedQuery, validateQuery } from '../middleware/validate.js';
@@ -44,9 +44,9 @@ function drained(res: Response): Promise<void> {
  * on the client. The status and headers go out with the first batch; a failure after
  * that cuts the connection, so a client never takes a truncated file for a whole one.
  */
-async function streamCsv(res: Response, { filename, headers, batches }: CsvExport): Promise<void> {
+async function streamCsv(res: Response, { filename, headers, rowCount, batches }: CsvExport): Promise<void> {
   try {
-    await writeCsv(res, filename, headers, batches);
+    await writeCsv(res, filename, headers, rowCount, batches);
   } catch (err) {
     // A download already under way: its status has gone, so cut it (the wrapper logs it).
     if (res.headersSent) res.destroy();
@@ -54,7 +54,13 @@ async function streamCsv(res: Response, { filename, headers, batches }: CsvExpor
   }
 }
 
-async function writeCsv(res: Response, filename: string, headers: CsvExport['headers'], batches: CsvExport['batches']): Promise<void> {
+async function writeCsv(
+  res: Response,
+  filename: string,
+  headers: CsvExport['headers'],
+  total: number,
+  batches: CsvExport['batches']
+): Promise<void> {
   const csvLine = (row: Record<string, unknown>) => headers.map((h) => escapeCsvValue(row[h])).join(',');
   let rowCount = 0;
   let first = true;
@@ -66,6 +72,8 @@ async function writeCsv(res: Response, filename: string, headers: CsvExport['hea
       if (missing.length > 0) throw new Error(`Export columns not selected by the query: ${missing.join(', ')}`);
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', contentDisposition('attachment', filename));
+      // The rows to expect, for the page's progress: the length isn't known up front.
+      res.setHeader(EXPORT_ROWS_HEADER, String(total));
       res.write(`${headers.join(',')}\n`);
     }
     if (rows.length === 0) continue;

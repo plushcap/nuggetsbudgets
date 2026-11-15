@@ -99,6 +99,32 @@ describe('DataDeletionSettingsPage', () => {
     expect(api.calls('POST /data-management/delete-transactions')).toHaveLength(0);
   });
 
+  it('takes only the phrase exactly as shown: the word in capitals and the count with its separators', async () => {
+    const many = deletionPreview({ ...found, count: 1204, selectionKey: setKey(2) });
+    api = mockApi(routes(many));
+    const user = userEvent.setup();
+    renderWithProviders(<Theme><DataDeletionSettingsPage /></Theme>);
+
+    await setRange('2026-01-01', '2026-01-31');
+    await user.click(screen.getByRole('button', { name: 'Preview' }));
+    const field = await screen.findByLabelText('Type DELETE 1,204 to confirm');
+    const remove = screen.getByRole('button', { name: 'Delete 1,204 transactions' });
+
+    // Near misses leave Delete off: the case, the spaces, the separator, another count.
+    for (const typed of ['delete 1,204', 'DELETE 1204', 'DELETE1,204', 'DELETE  1,204', 'DELETE 1.204', 'DELETE 1,205', 'DELETE 1,2045', '1,204']) {
+      await user.clear(field);
+      await user.type(field, typed);
+      expect(remove, typed).toBeDisabled();
+    }
+    // Spaces around it, as a paste may bring, are let go.
+    await user.clear(field);
+    await user.type(field, ' DELETE 1,204 ');
+    expect(remove).toBeEnabled();
+    await user.click(remove);
+    await waitFor(() => expect(api.calls('POST /data-management/delete-transactions')).toHaveLength(1));
+    expect(api.calls('POST /data-management/delete-transactions')[0].body).toMatchObject({ selectionKey: setKey(2) });
+  });
+
   it('deletes the previewed range only once the member types the word and its count', async () => {
     api = mockApi(routes());
     const user = userEvent.setup();

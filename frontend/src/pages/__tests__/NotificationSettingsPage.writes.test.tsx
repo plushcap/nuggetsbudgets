@@ -9,7 +9,7 @@ import NotificationSettingsPage from '../NotificationSettingsPage';
 /**
  * What the email-delivery page writes: the SMTP settings (only what changed, and the password
  * only when one was typed), the scheduler's start, stop and restart, a test email, and
- * clearing the ledger's history behind a confirmation.
+ * clearing the ledger's history behind a confirmation, and sending a failed email again.
  */
 
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }));
@@ -23,6 +23,7 @@ const api = vi.hoisted(() => ({
   scheduler: vi.fn(),
   clear: vi.fn(),
   test: vi.fn(),
+  retry: vi.fn(),
 }));
 vi.mock('../../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/api')>();
@@ -35,6 +36,7 @@ vi.mock('../../services/api', async (importOriginal) => {
     notificationSchedulerAction: (action: unknown) => api.scheduler(action),
     clearNotificationHistory: () => api.clear(),
     sendTestNotification: (body: unknown) => api.test(body),
+    retryNotification: (uuid: unknown) => api.retry(uuid),
   };
 });
 
@@ -209,5 +211,69 @@ describe('NotificationSettingsPage writes', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Clear All' }));
     await waitFor(() => expect(api.clear).toHaveBeenCalledTimes(1));
     expect(toast.success).toHaveBeenCalledWith('History cleared');
+  });
+
+  describe('Retry from a failed email\'s menu', () => {
+    const FAILED = '0193a1c0-0000-7000-8000-000000000002';
+    const email = (over: Record<string, unknown>) => ({
+      id: 1, uuid: '0193a1c0-0000-7000-8000-000000000001', user_name: 'Pat Smith', user_email: 'pat@example.com',
+      notification_type: 'budget_item', status: 'sent', error_message: null, created_at: '2026-10-01T12:00:00.000Z', retry_count: 0, ...over,
+    });
+    beforeEach(() => {
+      api.history.mockResolvedValue({
+        notifications: [
+          email({}),
+          email({ id: 2, uuid: FAILED, user_name: 'Sam Lee', user_email: 'sam@example.com', status: 'failed', error_message: 'The mail server could not be reached', retry_count: 3 }),
+        ],
+        pagination: { page: 1, limit: 20, totalPages: 1, totalCount: 2 },
+      });
+    });
+    const openMenu = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(await screen.findByRole('button', { name: 'More for the email to Sam Lee' }));
+      return screen.findByRole('menuitem', { name: 'Retry' });
+    };
+
+    it('is on failed rows only', async () => {
+      await renderPage();
+      expect(await screen.findByRole('button', { name: 'More for the email to Sam Lee' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'More for the email to Pat Smith' })).toBeNull();
+    });
+
+    it('sends that email again, says so, and reads the history again', async () => {
+      api.retry.mockResolvedValue({ success: true, status: 'sent', sent: true, message: 'Sent' });
+      const user = await renderPage();
+      const asked = api.history.mock.calls.length;
+      await user.click(await openMenu(user));
+      await waitFor(() => expect(api.retry).toHaveBeenCalledWith(FAILED));
+      expect(api.retry).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Sent again'));
+      await waitFor(() => expect(api.history.mock.calls.length).toBeGreaterThan(asked));
+    });
+
+    it("says why it failed again, in the server's words", async () => {
+      api.retry.mockResolvedValue({ success: true, status: 'failed', sent: false, message: 'Not sent: The mail server refused the recipient address' });
+      const user = await renderPage();
+      await user.click(await openMenu(user));
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Not sent: The mail server refused the recipient address'));
+    });
+
+    it("shows the server's refusal (it was retried already) and reads the history again", async () => {
+      api.retry.mockRejectedValue(refusal(400, 'Only a failed notification can be retried', 'NOTIFICATION_NOT_FAILED'));
+      const user = await renderPage();
+      const asked = api.history.mock.calls.length;
+      await user.click(await openMenu(user));
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Only a failed notification can be retried'));
+      await waitFor(() => expect(api.history.mock.calls.length).toBeGreaterThan(asked));
+    });
+
+    it("is off, saying why, while the deployment's notifications are off", async () => {
+      api.status.mockResolvedValue({ ...status(true), enabled: false });
+      const user = await renderPage();
+      const item = await openMenu(user);
+      expect(item).toHaveAttribute('data-disabled');
+      expect(screen.getByText('Notifications are off for this deployment')).toBeInTheDocument();
+      await user.click(item);
+      expect(api.retry).not.toHaveBeenCalled();
+    });
   });
 });
