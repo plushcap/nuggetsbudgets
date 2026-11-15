@@ -97,3 +97,17 @@ describe('vocabularyOptions', () => {
     expect(oneOf(['a b', 'c'], undefined)).toBeUndefined();
   });
 });
+
+describe('the closed-month filter', () => {
+  it('asks the API for the transactions of a closed month only when it is set', () => {
+    expect(buildTransactionFilterParams({ closedPeriod: true })).toEqual({ closed_period: 'true' });
+    expect(buildTransactionFilterParams({ closedPeriod: false })).toEqual({});
+    expect(buildTransactionFilterParams({})).toEqual({});
+  });
+
+  it("reads it from the address only as 'true'", () => {
+    expect(parseUrlFilters(new URLSearchParams('closedPeriod=true'))).toEqual({ closedPeriod: true });
+    expect(parseUrlFilters(new URLSearchParams('closedPeriod=1'))).toEqual({});
+    expect(parseUrlFilters(new URLSearchParams(''))).toEqual({});
+  });
+});

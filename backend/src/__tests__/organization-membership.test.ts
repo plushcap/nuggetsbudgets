@@ -210,6 +210,16 @@ describeDb('Organization membership', () => {
     await as(b.userId).delete(`/api/organizations/${bOrg}/members/${aInB}`).expect(200);
   });
 
+  // organization_invitations.email is varchar(255): a longer address reached the database,
+  // which refused it, and the request answered 500.
+  it('refuses an invitation to an address longer than an email can be with 400, and keeps none', async () => {
+    const long = `${'a'.repeat(250)}-${stamp}@test.local`;
+    const res = await invite(a.userId, aOrg, long);
+    expect(res.status, JSON.stringify(res.body)).toBe(400);
+    expect(res.body).toMatchObject({ code: 'VALIDATION_ERROR', message: 'Keep the email to 254 characters' });
+    expect((await owner.query('SELECT 1 FROM organization_invitations WHERE email = $1', [long])).rowCount).toBe(0);
+  });
+
   it('answers an invitation the same whatever the address, and keeps only a hash of its token', async () => {
     const outsider = await addUser('InviteOutsider');
     const answers = [

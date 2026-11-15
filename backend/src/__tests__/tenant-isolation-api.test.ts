@@ -762,6 +762,11 @@ describeDb('Tenant isolation through the API', () => {
     // A key that isn't an import setting is refused; the import settings B may set are its own
     // ledger's.
     await refused('POST /api/import/settings', 'POST', '/api/import/settings', { settings: { [probeSetting]: HIJACK } }, [400]);
+    // A's transaction and tag, by uuid, in a body: neither is in B's ledger, so nothing is tagged.
+    await refused('POST /api/transactions/bulk/tags', 'POST', '/api/transactions/bulk/tags', {
+      transactionUuids: [seed.transaction.uuid],
+      tagUuids: [seed.tag.uuid],
+    }, [400]);
     // Adding a user from another organization takes their consent or a deployment admin.
     await refused('POST /api/organizations/:uuid/members', 'POST', `/api/organizations/${ids.bOrgUuid}/members`, {
       email: a.userEmail,

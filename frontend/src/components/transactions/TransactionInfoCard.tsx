@@ -14,7 +14,7 @@ import {
 } from '@nuggets/shared';
 import type { BudgetItem, BudgetPeriod, MerchantLite, User } from '../../services/api';
 import type { EditTransactionFormData } from '../../types/forms';
-import { periodChoices } from '../../utils/budgetPeriods';
+import { assignablePeriods, periodOptionLabel } from '../../utils/budgetPeriods';
 import { DateUtils } from '../../utils/dateUtils';
 import { personName } from '../../utils/personName';
 import { websiteHref } from '../../utils/safeUrls';
@@ -82,6 +82,12 @@ interface TransactionInfoCardProps {
   users: User[];
   tags: Tag[];
   onDelete: () => void;
+  /**
+   * The closed budget period it (or one of its splits) is filed under, by name: the server
+   * keeps its money, day, budget and review status, so editing offers only what still changes
+   * (the assignee, tags, reference, link and notes) under its facts.
+   */
+  lockedBy?: string | undefined;
 }
 
 /** The transaction's facts, a label and its value to a line. */
@@ -223,8 +229,10 @@ export const TransactionInfoCard: React.FC<TransactionInfoCardProps> = ({
   users,
   tags,
   onDelete,
+  lockedBy,
 }) => {
   const { values, isEditing: editing, fieldStatus, changeField } = editor;
+  const locked = lockedBy !== undefined;
 
   if (!editing) {
     return (
@@ -250,12 +258,15 @@ export const TransactionInfoCard: React.FC<TransactionInfoCardProps> = ({
       padded
       aside={
         <Text color="gray" className="note-text">
-          Each field saves as you change it
+          {locked ? `${lockedBy} is closed: only these fields change` : 'Each field saves as you change it'}
         </Text>
       }
     >
       <Flex direction="column" gap="5">
+        {locked && <TransactionFacts transaction={transaction} merchants={merchants} selectedTags={editor.selectedTags} />}
         <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="4">
+          {!locked && (
+          <>
           <MerchantField
             editing
             status={fieldStatus('merchant_id')}
@@ -322,7 +333,7 @@ export const TransactionInfoCard: React.FC<TransactionInfoCardProps> = ({
             value={idOrNone(values.budget_period_id)}
             options={[
               { value: NONE, label: 'No budget period' },
-              ...periodChoices(budgetPeriods, values.budget_period_id).map((period) => ({ value: period.id.toString(), label: period.name })),
+              ...assignablePeriods(budgetPeriods, values.budget_period_id).map((period) => ({ value: period.id.toString(), label: periodOptionLabel(period) })),
             ]}
             placeholder="No budget period"
             onChange={(value) => changeField('budget_period_id', idFromChoice(value), true)}
@@ -354,6 +365,8 @@ export const TransactionInfoCard: React.FC<TransactionInfoCardProps> = ({
             onChange={(value) => changeField('review_status', value as EditTransactionFormData['review_status'], true)}
             display={null}
           />
+          </>
+          )}
 
           <TransactionSelectField
             id="transaction-assigned-to"
@@ -407,11 +420,15 @@ export const TransactionInfoCard: React.FC<TransactionInfoCardProps> = ({
         </Grid>
 
         <FormActions
-          start={
-            <Button type="button" variant="soft" color="red" size="3" onClick={onDelete} disabled={editor.saving}>
-              Delete
-            </Button>
-          }
+          {...(locked
+            ? {}
+            : {
+                start: (
+                  <Button type="button" variant="soft" color="red" size="3" onClick={onDelete} disabled={editor.saving}>
+                    Delete
+                  </Button>
+                ),
+              })}
         >
           <Button type="button" variant="soft" color="gray" size="3" onClick={editor.cancel}>
             Cancel

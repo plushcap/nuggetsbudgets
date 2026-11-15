@@ -1,29 +1,24 @@
+import { sql } from 'kysely';
+import { budgetExpenseType } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
-import { centsToAmount, centsToNumber } from '../../utils/money.js';
+import { centsToAmount, centsToNumber, numericToCents } from '../../utils/money.js';
 import { TYPE_CHANGE_SOURCE } from '../BudgetService.js';
-import { DomainError } from '../domainErrors.js';
+import { assertPeriodItemsOpen } from '../budgetPeriods/closedPeriods.js';
 import {
-  BudgetItemArchiveError, currentPeriodItem, dropOpenBillDueDates, envelopeBalance, hasHistoryBeforeCurrentPeriod, remainingCents,
+  BudgetItemArchiveError, currentPeriodItem, dropOpenBillDueDates, envelopeBalance, remainingCents,
 } from './BudgetItemArchiveService.js';
 import { tenantMoneyText } from '../tenantMoneyFormat.js';
 
 const logger = createLogger({ service: 'BudgetItemTypeChange' });
 
-/**
- * A change of whether an item rolls over, refused because the item has history:
- * money recorded in a period before the current one. 409 ROLLOVER_LOCKED.
- */
-export class RolloverLockedError extends DomainError {
-  constructor(name: string) {
-    super(
-      409,
-      'ROLLOVER_LOCKED',
-      `${name} has money recorded in an earlier period (a budget change or a transaction in a period before this one), ` +
-        'so whether it rolls over can’t change: that would change what those periods show. ' +
-        'Keep it as it is, or make a new budget item for the new way.',
-    );
-  }
+/** A period item's budget and spending within its own month (as a monthly item's are counted), in cents. */
+async function monthFigures(periodItemId: number): Promise<{ budgetCents: number; actualCents: number }> {
+  const { rows } = await sql<{ budget: string | null; actual: string | null }>`
+    SELECT calculate_budget_for_period_item(${periodItemId}::int) AS budget,
+           calculate_actual_for_period_item(${periodItemId}::int) AS actual
+  `.execute(getDb());
+  return { budgetCents: numericToCents(rows[0]?.budget), actualCents: numericToCents(rows[0]?.actual) };
 }
 
 interface Before {
@@ -31,17 +26,22 @@ interface Before {
   name: string;
   rollover: boolean | null;
   isbill: boolean | null;
+  expense_type: string | null;
 }
 
 interface Changes {
   rollover?: unknown;
   isbill?: unknown;
+  expense_type?: unknown;
 }
 
 /**
  * Changing what kind of budget item something is (monthly ↔ envelope, expense
  * ↔ bill) without breaking its history. Whether an item rolls over is read
- * live by the budget functions, so flipping it re-reads every past period:
+ * live by the budget functions, so flipping it re-reads every past period. Once the
+ * item has history the change is refused before this runs (definitionLock.ts,
+ * refuseLockedDefinitionChange, which the editor calls first), so what is left here is for
+ * an item that has, at most, the plan of one month that hasn't ended:
  *
  * - envelope → monthly would make its balance vanish, so it's refused while
  *   the envelope holds money (transfer it first, as for archiving);
@@ -49,7 +49,11 @@ interface Changes {
  *   into the new envelope's balance, so a carry-over event resets it to what
  *   this month had left. That fixes this month and the ones after it; a
  *   period before it, viewed afterwards, shows the running balance as if the
- *   item had always been an envelope (accepted, not stored);
+ *   item had always been an envelope (accepted, not stored). With the lock above the
+ *   two readings agree for an item that gets this far once a period has started (it has
+ *   nothing in a month gone by), so the event is written only where they differ: in a
+ *   ledger whose periods are all ahead, where the latest stands for the current one and
+ *   the item's one plan is in an earlier one;
  * - bill → not a bill drops its open due dates ahead; past ones stay, and come
  *   back if it becomes a bill again.
  *
@@ -57,18 +61,17 @@ interface Changes {
  * inside the same transaction.
  */
 export class BudgetItemTypeChange {
-  /** The month's leftover as a monthly item, in cents, and the row it is kept on. */
-  private carry: { periodItemId: number; cents: number } | null = null;
+  /**
+   * The month's budget and spending as a monthly item, in cents, and the row they are on:
+   * what it has left is worked out from them once the item is saved, as the kind it then is
+   * (an income item's is what came in less the budget, the other way round from an expense's).
+   */
+  private carry: { periodItemId: number; budgetCents: number; actualCents: number } | null = null;
 
   private constructor(private readonly item: Before, private readonly changes: Changes) {}
 
   static async before(item: Before, changes: Changes): Promise<BudgetItemTypeChange> {
     const change = new BudgetItemTypeChange(item, changes);
-    // Once the item has history, whether it rolls over doesn't change at all, by
-    // design: flipping it re-reads every past period.
-    if ((change.turnsMonthly || change.turnsEnvelope) && await hasHistoryBeforeCurrentPeriod(item.id)) {
-      throw new RolloverLockedError(item.name);
-    }
     if (change.turnsMonthly) {
       const balance = await envelopeBalance(item.id);
       if (balance !== 0) {
@@ -80,7 +83,7 @@ export class BudgetItemTypeChange {
     }
     if (change.turnsEnvelope) {
       const periodItemId = await currentPeriodItem(item.id);
-      if (periodItemId != null) change.carry = { periodItemId, cents: await remainingCents(periodItemId) };
+      if (periodItemId != null) change.carry = { periodItemId, ...await monthFigures(periodItemId) };
     }
     return change;
   }
@@ -103,9 +106,14 @@ export class BudgetItemTypeChange {
       // brings it back to what this month had left as a monthly item. In cents
       // (utils/money.ts); the log line names the item and whether an event was
       // booked, not the amounts.
-      const { periodItemId, cents } = this.carry;
-      const adjustment = cents - await remainingCents(periodItemId);
+      const { periodItemId, budgetCents, actualCents } = this.carry;
+      const income = (this.changes.expense_type !== undefined ? this.changes.expense_type : this.item.expense_type) === budgetExpenseType.enum.Income;
+      const cents = income ? actualCents - budgetCents : budgetCents + actualCents;
+      // What the event adds to the envelope's budget: an income item's remaining falls as its budget rises.
+      const adjustment = (cents - await remainingCents(periodItemId)) * (income ? -1 : 1);
       if (adjustment !== 0) {
+        // The event goes in the current period: not while that one is closed (409 BUDGET_PERIOD_CLOSED).
+        await assertPeriodItemsOpen([periodItemId]);
         await getDb().insertInto('budget_period_transactions').values({
           budget_period_item_id: periodItemId,
           budget_item_id: this.item.id,

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import express, { Express } from 'express';
 import { sql } from 'kysely';
+import { BudgetItemTypeChange } from '../../services/budgetItems/BudgetItemTypeChange.js';
 import { createBudgetRoutes } from '../budgets.js';
 import { testTenantContext } from '../../test/tenantContext.js';
 import { globalDb, withTenant, getDb } from '../../db/withTenant.js';
@@ -97,9 +98,24 @@ describe('Budget items: changing their kind', () => {
     await globalDb.deleteFrom('users').where('id', '=', userId).execute();
   });
 
+  /** The change of kind as the editor makes it once the lock lets it through: before, the UPDATE, after. */
+  const changeKind = (item: { id: number }, to: { rollover: boolean; type: string }) => inTenant(async () => {
+    const before = await getDb().selectFrom('budget_items').select(['id', 'name', 'rollover', 'isbill', 'expense_type']).where('id', '=', item.id).executeTakeFirstOrThrow();
+    const change = await BudgetItemTypeChange.before(before, to);
+    await getDb().updateTable('budget_items').set(to).where('id', '=', item.id).execute();
+    await change.after(userId);
+  });
+
+  it('refuses the change through the route once the item has history: 409 BUDGET_ITEM_DEFINITION_LOCKED', async () => {
+    const res = await request(app).put(`/api/budgets/items/${items.groceries.uuid}`).send({ type: 'Envelope', rollover: true }).expect(409);
+    expect(res.body.code).toBe('BUDGET_ITEM_DEFINITION_LOCKED');
+    expect(await remaining(items.groceries.id, periods.current)).toBe(30);
+  });
+
+  // The route no longer gets here for an item with history; the carry-over stays right should it ever.
   it("monthly to envelope: the envelope starts with this month's leftover, not every past month's", async () => {
     expect(await remaining(items.groceries.id, periods.current)).toBe(30);
-    await request(app).put(`/api/budgets/items/${items.groceries.uuid}`).send({ type: 'Envelope', rollover: true }).expect(200);
+    await changeKind(items.groceries, { type: 'Envelope', rollover: true });
     // Without the carry-over it would be 70 + 30 = 100.
     expect(await remaining(items.groceries.id, periods.current)).toBe(30);
   });
@@ -117,7 +133,7 @@ describe('Budget items: changing their kind', () => {
   });
 
   it('envelope to monthly: allowed once it is empty', async () => {
-    await request(app).put(`/api/budgets/items/${items.groceries.uuid}`).send({ type: 'Monthly', rollover: false }).expect(409);
+    await expect(changeKind(items.groceries, { type: 'Monthly', rollover: false })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('holds $30.00') });
     await inTenant(async () => {
       await getDb().insertInto('transactions').values({
         account_id: await fixtureAccountId(getDb()),
@@ -125,7 +141,9 @@ describe('Budget items: changing their kind', () => {
         budget_period_id: periods.current, description: 'Spend',
       }).execute();
     });
-    await request(app).put(`/api/budgets/items/${items.groceries.uuid}`).send({ type: 'Monthly', rollover: false }).expect(200);
+    await changeKind(items.groceries, { type: 'Monthly', rollover: false });
+    expect(await inTenant(() => getDb().selectFrom('budget_items').select(['type', 'rollover']).where('id', '=', items.groceries.id).executeTakeFirstOrThrow()))
+      .toEqual({ type: 'Monthly', rollover: false });
   });
 
   it('bill to expense: drops its open due dates ahead, keeps the ones someone decided', async () => {

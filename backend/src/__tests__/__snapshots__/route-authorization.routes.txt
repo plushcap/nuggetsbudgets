@@ -119,7 +119,12 @@ member          POST   /api/budget-periods
 member          POST   /api/budget-periods/:periodUuid/transfer
 member          DELETE /api/budget-periods/:uuid
 member          POST   /api/budget-periods/:uuid/archive
+member          POST   /api/budget-periods/:uuid/close
+tenantAdmin     POST   /api/budget-periods/:uuid/close-earlier
+member          GET    /api/budget-periods/:uuid/close-out
+tenantAdmin     POST   /api/budget-periods/:uuid/reopen
 member          POST   /api/budget-periods/:uuid/restore
+member          GET    /api/budget-periods/closed-review-count
 member          GET    /api/budget-periods/items/:budgetPeriodItemUuid/budget-activity
 member          GET    /api/budget-periods/items/:budgetPeriodItemUuid/transactions
 member          GET    /api/budget-periods/management
@@ -372,6 +377,7 @@ member          POST   /api/transactions/:uuid/tags/:tagUuid
 member          DELETE /api/transactions/:uuid/unsplit
 member          POST   /api/transactions/bulk
 member          PUT    /api/transactions/bulk
+member          POST   /api/transactions/bulk/tags
 member          GET    /api/transactions/paginated
 member          POST   /api/transfer
 member          POST   /api/transfer/period

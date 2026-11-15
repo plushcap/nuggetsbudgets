@@ -58,6 +58,7 @@ const PeriodStepper: React.FC = () => {
             {choices.map((period) => (
               <DropdownMenu.RadioItem key={period.id} value={periodKey(period)}>
                 {periodLabel(period)}
+                {period.closed_at ? ' · Closed' : ''}
               </DropdownMenu.RadioItem>
             ))}
           </DropdownMenu.RadioGroup>

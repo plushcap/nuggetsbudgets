@@ -20,7 +20,13 @@ import { logger } from '../utils/logger';
 import RetireBudgetItemDialog from '../components/budget/RetireBudgetItemDialog';
 import ConvertToExpenseDialog from '../components/bills/ConvertToExpenseDialog';
 import { BillStatusDot } from '../components/bills/BillDialogs';
-import { RolloverLockedNote, rolloverLockedText, useRolloverLocked } from '../components/budget/RolloverLockedNote';
+import {
+  definitionLockedText,
+  startingBalanceCorrectionText,
+  startingBalanceDateLockText,
+  startingBalanceFilingText,
+  useDefinitionLock,
+} from '../components/budget/DefinitionLock';
 import { DateUtils, formatCalendarDate, toCalendarDateString, todayLocal } from '../utils/dateUtils';
 import { Button } from '@radix-ui/themes';
 import PageHeader from '../components/PageHeader';
@@ -133,9 +139,11 @@ const EditBillsPage: React.FC = () => {
   // across monthly changes that: a bill made through the API or MCP may hold either,
   // and every save sent `frequency > 1`, so such a bill with history refused even a name change.
   // A change its history fixes is refused.
-  const rolloverLock = useRolloverLocked(billItem?.uuid);
+  const definitionLocked = billItem?.definition_locked === true;
   const kindAfter = billItem ? billKindAfterSave(billItem, watchedFrequency || 1) : null;
-  const changesLockedRollover = !!billItem && !!kindAfter && rolloverLock.locked && kindAfter.rollover !== (billItem.rollover === true);
+  const changesLockedKind = !!billItem && !!kindAfter && definitionLocked && kindAfter.rollover !== (billItem.rollover === true);
+  // Where a change of its envelope's starting balance is filed, when its month is closed.
+  const { startingBalanceFiling } = useDefinitionLock(billItem?.rollover ? billItem.uuid : null);
 
   // The item's tags (saved as they change) and auto-tag (saved with the form).
   const { selectedTags, changeTags, autoTag, setAutoTag } = useBudgetItemTags(billItem, tags);
@@ -248,9 +256,9 @@ const EditBillsPage: React.FC = () => {
   // frequency that can't be read is left out there (withUnreadableAmounts).
   const onSubmit = async (formData: BillFormData) => {
     if (!billItem) return;
-    // Its history fixes whether it rolls over: the note says so; nothing is sent.
-    if (changesLockedRollover) {
-      toast.error(rolloverLockedText(billItem.name));
+    // Its history fixes its kind: the frequencies that would change it are disabled; nothing is sent.
+    if (changesLockedKind) {
+      toast.error(definitionLockedText(billItem.name));
       return;
     }
 
@@ -272,22 +280,26 @@ const EditBillsPage: React.FC = () => {
         // Bill-specific defaults
         recurring_payment: true,
         isbill: true,
-        expense_type: 'Expense' as const,
+        // Once its history fixes its kind, what the bill holds is sent back as it is.
+        expense_type: definitionLocked ? billItem.expense_type : ('Expense' as const),
         subtype: 'Fixed' as const,
         // Its kind (type and rollover): kept, unless the frequency moves across monthly.
-        ...billKindAfterSave(billItem, frequency),
+        ...(definitionLocked ? { type: billItem.type, rollover: billItem.rollover } : billKindAfterSave(billItem, frequency)),
         recurring_payment_frequency: frequency,
         // Left out when the form has none.
         ...(defaultBudgetAmount !== undefined ? { default_budget_amount: defaultBudgetAmount } : {}),
         transaction_auto_tag_id: autoTag?.id || null,
       };
 
-      await updateBudgetItemMutation.mutateAsync({ uuid: billItem.uuid, data: submitData });
-      toast.success('Bill updated successfully');
+      const saved = await updateBudgetItemMutation.mutateAsync({ uuid: billItem.uuid, data: submitData });
+      // A starting balance changed while its month is closed: say where the correction went.
+      const correction = startingBalanceCorrectionText(saved.starting_balance_correction);
+      toast.success(correction ? `Bill updated. ${correction}` : 'Bill updated successfully', correction ? { duration: 8000 } : undefined);
       navigate(returnUrl);
     } catch (err) {
+      // The server's refusal (its kind is fixed, its month is closed) in its own words.
       logger.error({ err, uuid }, 'Failed to update bill');
-      toast.error((err instanceof Error && err.message) || 'Failed to update bill');
+      toast.error(apiErrorMessage(err, 'Failed to update bill'));
     }
   };
 
@@ -414,7 +426,9 @@ const EditBillsPage: React.FC = () => {
             onAutoTagChange={setAutoTag}
             budgetItemUuid={uuid}
             currentBudgetData={currentBudgetData}
-            scheduleNote={changesLockedRollover ? <RolloverLockedNote name={billItem.name} /> : undefined}
+            kindLocked={definitionLocked ? { rollover: billItem.rollover === true } : null}
+            startingBalanceNote={startingBalanceFilingText(startingBalanceFiling)}
+            startingBalanceDateLock={startingBalanceDateLockText(startingBalanceFiling)}
             // Folded, as the design has this editor, unless the bill has something written there.
             moreOpen={Boolean(billItem.notes || billItem.instructions || billItem.transaction_auto_tag_id)}
           />

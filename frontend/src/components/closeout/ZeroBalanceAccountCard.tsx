@@ -23,6 +23,8 @@ interface ZeroBalanceAccountCardProps {
   /** Full account rows, to resolve this account's id/type/default-pay-from for the transfer. */
   fullAccounts: Account[];
   budgetPeriods: BudgetPeriod[];
+  /** The period is closed: only what reads (its transactions) is offered, not the moves and transfers. */
+  readOnly?: boolean;
 }
 
 /**
@@ -37,6 +39,7 @@ const ZeroBalanceAccountCard: React.FC<ZeroBalanceAccountCardProps> = ({
   periodId,
   fullAccounts,
   budgetPeriods,
+  readOnly = false,
 }) => {
   const [transferOpen, setTransferOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
@@ -161,7 +164,7 @@ const ZeroBalanceAccountCard: React.FC<ZeroBalanceAccountCardProps> = ({
           <Button asChild size="2" variant="soft" color="gray">
             <Link to={`/accounts/${account.uuid}`}>Transactions</Link>
           </Button>
-          {account.is_balanced ? (
+          {readOnly ? null : account.is_balanced ? (
             <DropdownMenu.Root>
               <DropdownMenu.Trigger>
                 <IconButton size="2" variant="soft" color="gray" aria-label={`More for ${account.name}`}>

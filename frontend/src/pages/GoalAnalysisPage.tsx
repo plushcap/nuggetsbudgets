@@ -6,7 +6,7 @@ import { ACCOUNT_TYPE_LABELS, BUDGET_ITEM_STATUS_LABELS, budgetItemStatus, vocab
 import { type Goal } from '../services/api';
 import { useGoalQuery, useGoalBalanceHistoryQuery, useGoalAccountBalanceHistoryQuery } from '../hooks/queries';
 import { useChartTheme } from '../hooks/useChartTheme';
-import { calendarDatePart, calendarDaysBetween, formatCalendarDate, todayLocal } from '../utils/dateUtils';
+import { calendarDatePart, calendarDaysBetween, formatCalendarDate } from '../utils/dateUtils';
 import { centsOf, centsToAmount, toCents } from '../utils/currency';
 import { EMPTY_LIST } from '../utils/emptyList';
 import PageContainer, { PageStack } from '../components/PageContainer';
@@ -20,6 +20,10 @@ import EmptyState from '../components/EmptyState';
 import AllocationBar, { allocationShares } from '../components/AllocationBar';
 import KeyValueList from '../components/KeyValueList';
 import StatusDot from '../components/StatusDot';
+import Notice, { type NoticeTone } from '../components/Notice';
+import MonthlySuggestion, { fallsShort } from '../components/MonthlySuggestion';
+import { useHouseholdToday } from '../hooks/useHouseholdToday';
+import { type MonthlyToTarget, monthlyToTarget } from '../utils/envelopeSavings';
 import { RowLink } from '../components/TableCard';
 import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
 import { BAR_FILL, BAR_SERIES, SWATCH_EDGE, type BarTone, type StatusTone, type TextTone } from '../components/displayTones';
@@ -65,22 +69,6 @@ const TWO_UP = `repeat(auto-fit, minmax(min(100%, ${scaled(360)}), 1fr))`;
 // The goal's target date is a calendar day, not an instant.
 const formatDay = (day: string): string => formatCalendarDate(day, 'en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 
-/**
- * Whole monthly steps from `from` that land on or before `to` (both 'YYYY-MM-DD'), as the
- * server projects a goal: a step lands on the same day of a later month, or that month's last
- * day when it is shorter.
- */
-const wholeMonthsUntil = (from: string, to: string): number => {
-  const [fromYear = NaN, fromMonth = NaN, fromDay = NaN] = from.split('-').map(Number);
-  const [toYear = NaN, toMonth = NaN, toDay = NaN] = to.split('-').map(Number);
-  const months = (toYear - fromYear) * 12 + (toMonth - fromMonth);
-  // The days in the target's month (day 0 of the month after it).
-  const lastDay = new Date(toYear, toMonth, 0).getDate();
-  const landsLate = Math.min(fromDay, lastDay) > toDay;
-  const whole = landsLate ? months - 1 : months;
-  return Number.isFinite(whole) ? Math.max(0, whole) : 0;
-};
-
 interface Verdict {
   value: React.ReactNode;
   note: React.ReactNode;
@@ -88,35 +76,46 @@ interface Verdict {
 }
 
 /**
- * Whether the goal is on pace, from what the server projects for it (GET /goals/:uuid's
- * `projection`): the day the planned monthly contribution reaches the target, or, without
- * one, the day its recent growth does, against the target date. Behind the plan, it says by how
- * much the plan falls short on the target date.
+ * Whether the goal is on pace, from the same sum as the monthly amount the page suggests
+ * (`plan`, monthlyToTarget: what is left over the calendar months left to save in), so the two
+ * can't disagree: on pace exactly when the planned monthly contribution covers the amount
+ * suggested. Without a planned contribution, it is the months the server projects at the
+ * goal's recent growth against those same months. Behind the plan, it says by how much the
+ * plan falls short over them. The day it is reached by is the server's (GET /goals/:uuid's
+ * `projection`), counted the same way.
  */
-const goalVerdict = (goal: Goal, today: string): Verdict => {
-  const target = goal.target_amount;
-  const remaining = goal.remaining_amount ?? null;
-  if (target == null) return { value: 'No target', note: 'Set a target amount and date to track its pace.', tone: 'ink' };
-  if (remaining !== null && toCents(remaining) <= 0) return { value: 'Funded', note: 'The target is reached.', tone: 'green' };
+const goalVerdict = (goal: Goal, plan: MonthlyToTarget): Verdict => {
+  if (goal.target_amount == null || plan.state === 'no-target') {
+    return { value: 'No target', note: 'Set a target amount and date to track its pace.', tone: 'ink' };
+  }
+  if (plan.state === 'funded') return { value: 'Funded', note: 'The target is reached.', tone: 'green' };
   if (goal.status !== budgetItemStatus.enum.active) {
     return { value: BUDGET_ITEM_STATUS_LABELS[goal.status], note: 'Its pace is not tracked while it is not active.', tone: 'amber' };
   }
-  const targetDay = calendarDatePart(goal.target_date);
-  if (!targetDay) return { value: 'No target date', note: 'Add a date to see whether it is on pace.', tone: 'ink' };
-  if (calendarDaysBetween(today, targetDay) < 0) return { value: 'Overdue', note: `The target date was ${formatDay(targetDay)}.`, tone: 'red' };
+  if (plan.state === 'no-date') return { value: 'No target date', note: 'Add a date to see whether it is on pace.', tone: 'ink' };
+  if (plan.state === 'past') return { value: 'Overdue', note: `The target date was ${formatDay(plan.targetDate)}.`, tone: 'red' };
 
-  const planned = calendarDatePart(goal.projection?.plannedContributionDate);
-  const projected = planned ?? calendarDatePart(goal.projection?.pastPerformanceDate);
-  if (!projected) return { value: 'No pace yet', note: 'No monthly contribution is planned.', tone: 'amber' };
+  const monthlyCents = toCents(goal.estimated_monthly_contribution ?? 0);
+  const planned = monthlyCents > 0;
+  const recentMonths = goal.projection?.pastPerformanceMonths ?? null;
+  if (!planned && recentMonths === null) return { value: 'No pace yet', note: 'No monthly contribution is planned.', tone: 'amber' };
+
   const basis = planned ? 'at the planned monthly amount' : 'at its recent pace';
-  if (projected <= targetDay) return { value: 'On pace', note: `Reached by ${formatDay(projected)} ${basis}.`, tone: 'green' };
+  const projected = calendarDatePart(planned ? goal.projection?.plannedContributionDate : goal.projection?.pastPerformanceDate);
+  const onPace = planned ? !fallsShort(plan, goal.estimated_monthly_contribution) : (recentMonths ?? Infinity) <= plan.months;
+  if (onPace) {
+    // The server's day is on or before the target date when it counted from the same today.
+    const by = projected && projected <= plan.targetDate ? projected : plan.targetDate;
+    return { value: 'On pace', note: `Reached by ${formatDay(by)} ${basis}.`, tone: 'green' };
+  }
 
-  // What the plan still adds by the target date, against what is left to save.
-  const monthly = goal.estimated_monthly_contribution ?? 0;
-  const shortCents = planned && remaining !== null ? toCents(remaining) - toCents(monthly) * wholeMonthsUntil(today, targetDay) : 0;
+  // What the plan still adds over the months left, against what is left to save.
+  const shortCents = planned ? toCents(plan.remaining) - monthlyCents * plan.months : 0;
+  const reached = projected && projected > plan.targetDate ? `Reached ${formatDay(projected)} ${basis}. ` : '';
   return {
-    value: shortCents > 0 ? `Short by ${ledgerMoney(centsToAmount(shortCents), { wholeUnits: true })}` : 'Behind',
-    note: `Reached ${formatDay(projected)} ${basis}. ${planned ? 'Raise it' : 'Save more each month'} or move the date.`,
+    // In whole dollars, but for less than a dollar: "Short by $0" says nothing is missing.
+    value: shortCents > 0 ? `Short by ${ledgerMoney(centsToAmount(shortCents), { wholeUnits: shortCents >= 100 })}` : 'Behind',
+    note: `${reached}${planned ? 'Raise it' : 'Save more each month'} or move the date.`,
     tone: 'red',
   };
 };
@@ -230,6 +229,16 @@ const GoalAnalysisPage: React.FC = () => {
     [accountHistoryQuery.data, range.dateFormat],
   );
 
+  // The household's today, as the server counts the goal's days and projects its pace.
+  const { today } = useHouseholdToday();
+  // What it takes each month from now to reach the target by its date, from the same "saved"
+  // the band shows (linked accounts and envelopes together), over the calendar months left: the
+  // sum the "On pace?" verdict is read from too.
+  const savedSoFar = goal
+    ? (goal.current_progress ?? centsToAmount(toCents(goal.total_from_accounts ?? 0) + toCents(goal.total_from_budget_items ?? 0)))
+    : null;
+  const monthlyPlan = monthlyToTarget(goal?.target_amount, savedSoFar, goal?.target_date, today);
+
   if (isLoading || !goal) {
     return (
       <PageContainer>
@@ -238,13 +247,11 @@ const GoalAnalysisPage: React.FC = () => {
     );
   }
 
-  const today = todayLocal();
   const accounts = goal.associated_accounts ?? EMPTY_LIST;
   const envelopes = goal.associated_budget_items ?? EMPTY_LIST;
-  const fromAccounts = goal.total_from_accounts ?? 0;
   const fromEnvelopes = goal.total_from_budget_items ?? 0;
   // What the goal has saved: its linked accounts and envelopes together, as the Goals page counts it.
-  const saved = goal.current_progress ?? centsToAmount(toCents(fromAccounts) + toCents(fromEnvelopes));
+  const saved = savedSoFar ?? 0;
   // A goal made as a budget item has no target: no share of it and nothing left.
   const targetAmount = goal.target_amount;
   const progress = targetAmount == null ? null : targetAmount > 0 ? (saved / targetAmount) * 100 : 0;
@@ -253,7 +260,17 @@ const GoalAnalysisPage: React.FC = () => {
   const targetDay = calendarDatePart(goal.target_date);
   const daysLeft = targetDay ? calendarDaysBetween(today, targetDay) : null;
   const monthly = goal.estimated_monthly_contribution ?? 0;
-  const verdict = goalVerdict(goal, today);
+  const verdict = goalVerdict(goal, monthlyPlan);
+  // A completed or archived goal is no longer being saved for: no monthly amount to suggest.
+  const savingStill = goal.status === budgetItemStatus.enum.active || goal.status === budgetItemStatus.enum.paused;
+  const suggestionTone: NoticeTone =
+    monthlyPlan.state === 'funded'
+      ? 'success'
+      : monthlyPlan.state === 'past' || fallsShort(monthlyPlan, monthly)
+        ? 'warn'
+        : monthlyPlan.state === 'needed'
+          ? 'success'
+          : 'neutral';
 
   const daysText =
     daysLeft === null
@@ -469,6 +486,12 @@ const GoalAnalysisPage: React.FC = () => {
           <Stat label="Monthly" labelTone="gold" tone="gold" value={<Money amount={monthly} />} note={monthlyNote} />
           <Stat label="On pace?" value={verdict.value} tone={verdict.tone} note={verdict.note} />
         </StatBand>
+
+        {savingStill && (
+          <Notice tone={suggestionTone} title="Monthly amount needed">
+            <MonthlySuggestion plan={monthlyPlan} monthly={monthly} detail="summary" />
+          </Notice>
+        )}
 
         <FilterBar label="Range">
           <FilterChoice label="Range" value={range.value} onValueChange={setRange} options={RANGES} />

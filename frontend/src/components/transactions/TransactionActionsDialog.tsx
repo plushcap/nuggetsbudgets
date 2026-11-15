@@ -6,7 +6,8 @@ import type { TransactionQuickActions } from '../../hooks/useTransactionQuickAct
 import type { TransactionActionsSheet } from '../../hooks/useTransactionActionsSheet';
 import RadixBudgetItemSelector from '../RadixBudgetItemSelector';
 import TagSelector from '../TagSelector';
-import { latestBudgetPeriods, payeeOf, shortDate } from './transactionRows';
+import { closedPeriodNameOf, latestBudgetPeriods, payeeOf, shortDate } from './transactionRows';
+import Notice from '../Notice';
 import { AmountText, PersonInitials } from './TransactionCells';
 import { transactionReviewStatus } from '@nuggets/shared';
 import { personInitials, personName } from '../../utils/personName';
@@ -42,8 +43,8 @@ const BackButton: React.FC<{ onClick: () => void; gap: '1' | '2'; spaced?: boole
 );
 
 /** A submenu button that opens one of the sheet's lists or pickers. */
-const SubmenuButton: React.FC<{ onClick: () => void; children: React.ReactNode }> = ({ onClick, children }) => (
-  <Button variant="soft" color="gray" size="3" onClick={onClick} style={{ justifyContent: 'space-between' }}>
+const SubmenuButton: React.FC<{ onClick: () => void; disabled?: boolean; children: React.ReactNode }> = ({ onClick, disabled = false, children }) => (
+  <Button variant="soft" color="gray" size="3" disabled={disabled} onClick={onClick} style={{ justifyContent: 'space-between' }}>
     {children}
     <ChevronRight size={16} aria-hidden="true" />
   </Button>
@@ -55,7 +56,8 @@ const CHOICE_STYLE: React.CSSProperties = { justifyContent: 'flex-start', width:
 /**
  * The transaction table's quick-actions sheet: the same actions as a desktop row's right-click
  * menu (review, budget period, budget item, assignee, tags) and Edit, for a phone and the
- * keyboard. While a picker is open the on-screen keyboard covers much of the screen, so the
+ * keyboard. On a transaction a closed budget period locks it says so, and review, budget
+ * period and budget item are off (the server would refuse them). While a picker is open the on-screen keyboard covers much of the screen, so the
  * header collapses to a single Back row and the sheet pins to the top.
  */
 const TransactionActionsDialog: React.FC<TransactionActionsDialogProps> = ({
@@ -69,6 +71,8 @@ const TransactionActionsDialog: React.FC<TransactionActionsDialogProps> = ({
 }) => {
   const pickerLabelId = useId();
   const { transaction, menu, setMenu, runAndClose } = sheet;
+  const closedPeriod = transaction ? closedPeriodNameOf(transaction) : null;
+  const locked = closedPeriod !== null;
   const isPicker = menu === 'budgetItem' || menu === 'applyTag';
   const pickerLabel = menu === 'budgetItem' ? 'Budget item' : 'Tags';
   const pickerHeader = (
@@ -133,10 +137,16 @@ const TransactionActionsDialog: React.FC<TransactionActionsDialogProps> = ({
 
             {menu === 'main' && (
               <Flex direction="column" gap="2">
+                {locked && (
+                  <Notice tone="neutral" title={`${closedPeriod} is closed`}>
+                    Its amount, date, budget and review status stay as they are. It can still be assigned and tagged.
+                  </Notice>
+                )}
                 <Button
                   variant="soft"
                   color="gold"
                   size="3"
+                  disabled={locked}
                   onClick={() => runAndClose(() => actions.toggleReviewed(transaction))}
                   style={{ justifyContent: 'flex-start' }}
                 >
@@ -149,12 +159,12 @@ const TransactionActionsDialog: React.FC<TransactionActionsDialogProps> = ({
                 </Button>
 
                 {budgetPeriods.length > 0 && (
-                  <SubmenuButton onClick={() => setMenu('budgetPeriod')}>
+                  <SubmenuButton disabled={locked} onClick={() => setMenu('budgetPeriod')}>
                     <Text>Budget period</Text>
                   </SubmenuButton>
                 )}
                 {budgetItems.length > 0 && (
-                  <SubmenuButton onClick={() => setMenu('budgetItem')}>
+                  <SubmenuButton disabled={locked} onClick={() => setMenu('budgetItem')}>
                     <Text>Budget item</Text>
                   </SubmenuButton>
                 )}

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { Button } from '@radix-ui/themes';
+import { Button, Link } from '@radix-ui/themes';
 import type { TransactionWithSplits } from '@nuggets/shared';
 import {
   useTransactionQuery,
@@ -38,6 +38,8 @@ import { EMPTY_LIST } from '../utils/emptyList';
 import { errorStatus } from '../utils/errors';
 import { logger } from '../utils/logger';
 import { sameOriginPath } from '../utils/safeUrls';
+import { closedPeriodAmong, isPeriodClosed, periodKey } from '../utils/budgetPeriods';
+import Notice from '../components/Notice';
 
 interface TransactionRecordProps {
   transaction: TransactionWithSplits;
@@ -52,6 +54,17 @@ interface TransactionRecordProps {
   onBack: () => void;
   onDelete: () => void;
 }
+
+/**
+ * The closed budget period the transaction, or one of its splits, is filed under, or null. The
+ * server keeps such a transaction as it is until an admin reopens the period; the page shows
+ * it locked, and why.
+ */
+const closedPeriodOf = (transaction: TransactionWithSplits, budgetPeriods: BudgetPeriod[]): BudgetPeriod | null =>
+  closedPeriodAmong(budgetPeriods, [
+    transaction.budget_period_id,
+    ...(transaction.split_children ?? []).map((split) => split.budget_period_id),
+  ]);
 
 /**
  * The record once it has loaded: the header with its actions, then two columns: the details
@@ -75,7 +88,12 @@ const TransactionRecord: React.FC<TransactionRecordProps> = ({
   const splitEditor = useSplitEditor({ transaction, confirmAsync, whileSaving: editor.whileSaving });
   // A side of a transfer isn't split (the server refuses it), and one split already is edited
   // from its card.
-  const canStartSplit = !transaction.is_split_parent && !isTransferSide(transaction);
+  // The server's word comes first: it also locks a side of a transfer by the other side's
+  // period, and a split by its parent's, which the row's own periods don't show.
+  const closedName = transaction.closed_period_name ?? closedPeriodOf(transaction, budgetPeriods)?.name ?? null;
+  const closedPeriod = closedName === null ? null : (budgetPeriods.find((period) => isPeriodClosed(period) && period.name === closedName) ?? null);
+  const locked = closedName !== null;
+  const canStartSplit = !locked && !transaction.is_split_parent && !isTransferSide(transaction);
 
   return (
     <>
@@ -88,11 +106,30 @@ const TransactionRecord: React.FC<TransactionRecordProps> = ({
         onEdit={editor.startEditing}
         onDelete={onDelete}
         onSplit={canStartSplit ? splitEditor.start : undefined}
+        locked={locked}
       />
 
       <PageStack>
         {/* Agent notify banner (open questions/flags) for this transaction */}
         <RecordNotifyBanner subjectType="transaction" subjectUuid={transaction.uuid} />
+
+        {closedName !== null && (
+          <Notice
+            tone="info"
+            title={`${closedName} is closed`}
+            actions={
+              closedPeriod ? (
+                <Link asChild size="2" weight="medium" underline="always">
+                  <RouterLink to={`/close-out?period=${periodKey(closedPeriod)}`}>Open close-out</RouterLink>
+                </Link>
+              ) : undefined
+            }
+          >
+            This transaction, a split of it or the other side of its transfer is filed under a closed budget period, so its amount, date,
+            budget and review status stay as they are. Its notes, tags, attachments and assignee can still change. An admin of this ledger
+            can reopen {closedName} from Close-out.
+          </Notice>
+        )}
 
         <DetailLayout
           side={
@@ -102,6 +139,7 @@ const TransactionRecord: React.FC<TransactionRecordProps> = ({
               splitEditor={splitEditor}
               saving={editor.saving}
               confirmAsync={confirmAsync}
+              locked={locked}
             />
           }
         >
@@ -114,6 +152,7 @@ const TransactionRecord: React.FC<TransactionRecordProps> = ({
             users={users}
             tags={tags}
             onDelete={onDelete}
+            lockedBy={closedName ?? undefined}
           />
           {/* Agent & human activity / reasoning log for this transaction */}
           <RecordActivity subjectType="transaction" subjectUuid={transaction.uuid} />

@@ -63,6 +63,7 @@ import { websiteHref } from '../utils/safeUrls';
 import { centsOf, centsToAmount } from '../utils/currency';
 import { formatCalendarMonth, formatInstantDate } from '../utils/dateUtils';
 import { apiErrorMessage, errorMessage, errorStatus } from '../utils/errors';
+import { isLockedByClosedPeriod } from '../components/transactions/transactionRows';
 
 interface MonthlyTotal {
   /** The month's 'YYYY-MM' key. */
@@ -319,21 +320,26 @@ const ViewMerchantPage: React.FC = () => {
     try {
       // Every one of the merchant's transactions, asked for only now (the table holds one page).
       setCollectingUuids(true);
-      let transactionUuids: string[];
+      let all: Transaction[];
       try {
-        transactionUuids = (await getTransactionsWithFilters({ merchant_uuid: merchant.uuid })).map((t) => t.uuid);
+        all = await getTransactionsWithFilters({ merchant_uuid: merchant.uuid });
       } finally {
         setCollectingUuids(false);
       }
+      // A closed budget period's transactions keep their budget item, and the server refuses a
+      // request that names one: they are left out, and the message says how many.
+      const transactionUuids = all.filter((t) => !isLockedByClosedPeriod(t)).map((t) => t.uuid);
+      const lockedCount = all.length - transactionUuids.length;
+      const left = lockedCount === 0 ? '' : `. ${plural(lockedCount, 'transaction', 'transactions')} in a closed budget period ${lockedCount === 1 ? 'stays as it is' : 'stay as they are'}.`;
       if (transactionUuids.length === 0) {
-        toast.error('No transactions to update');
+        toast.error(lockedCount === 0 ? 'No transactions to update' : 'Every transaction of this merchant is in a closed budget period, so none was changed');
         return;
       }
 
       // Bulk update all transactions (invalidation refreshes the lists)
       await bulkUpdateMutation.mutateAsync([transactionUuids, { budget_item_id: selectedBudgetItemId }]);
 
-      toast.success(`Assigned ${plural(transactionUuids.length, 'transaction', 'transactions')} to the budget item`);
+      toast.success(`Assigned ${plural(transactionUuids.length, 'transaction', 'transactions')} to the budget item${left}`);
       setDialog(null);
       setSelectedBudgetItemId(null);
     } catch (err) {

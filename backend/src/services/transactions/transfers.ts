@@ -6,6 +6,7 @@ import { toCents, centsToAmount, invalidAmountAnswer, readCents } from '../../ut
 import { firstMissingReference } from '../tenantReferences.js';
 import { badRequest, invalidReference, notFound, TransactionRefusal, transferAmountZero } from './refusal.js';
 import { transactionType } from '@nuggets/shared';
+import { assertPeriodsOpen } from '../budgetPeriods/closedPeriods.js';
 
 /**
  * Transfers: money moved between two accounts (POST /api/transfer), and a period's
@@ -107,6 +108,8 @@ export async function createTransfer(input: TransferInput): Promise<TransferResu
     budget_period_id: budgetPeriodId,
   });
   if (missing) throw invalidReference(missing);
+  // Not filed under a closed period (409 BUDGET_PERIOD_CLOSED).
+  await assertPeriodsOpen([budgetPeriodId]);
 
   // Whole cents: both sides are written from the same exact amount.
   const amountCents = toCents(amount);
@@ -177,6 +180,8 @@ export async function movePeriodBalance(
     .where('start_date', '>', source.start_date)
     .orderBy('start_date', 'asc').limit(1).executeTakeFirst();
   if (!next) throw badRequest("The next budget period doesn't exist yet. Create it first, then move the balance.");
+  // One side lands in each period, so both are open (409 BUDGET_PERIOD_CLOSED).
+  await assertPeriodsOpen([source.id, next.id]);
 
   // Under its own merchant, so these read as a "Budget Period Transfer" in the ledger. The
   // source period loses `cents`, the next gains it.

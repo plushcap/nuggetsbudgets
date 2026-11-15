@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { UNREADABLE_AMOUNT_MESSAGE } from '../../components/forms/optionalAmount';
+import { formatMoney } from '@nuggets/shared';
 import EditGoalPage from '../EditGoalPage';
 
 const updateGoal = vi.fn().mockResolvedValue({});
@@ -47,6 +48,7 @@ vi.mock('react-router-dom', async (importOriginal) => {
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }));
 
 const renderPage = () => renderWithProviders(<Theme><EditGoalPage /></Theme>);
+const ledgerAmount = (amount: number) => formatMoney(amount);
 
 describe('EditGoalPage (react-hook-form)', () => {
   beforeEach(() => { updateGoal.mockClear(); navigate.mockClear(); });
@@ -95,6 +97,45 @@ describe('EditGoalPage suggested monthly contribution', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Use it' }));
     expect(box).not.toHaveValue('200.00');
     // With the suggestion in the box there is nothing left to suggest.
+    expect(screen.queryByRole('button', { name: 'Use it' })).not.toBeInTheDocument();
+  });
+});
+
+// The suggestion follows the form: a new target (or date) is a new monthly amount, before saving.
+describe('EditGoalPage suggested monthly contribution as the target changes', () => {
+  const suggested = () => screen.getByText(/a month gets there by/).textContent ?? '';
+
+  it('works the monthly amount out again when the target changes, and takes it when asked', async () => {
+    renderPage();
+    await screen.findByDisplayValue('Vacation');
+    const before = suggested();
+    const target = screen.getByRole('textbox', { name: /^target/i });
+    await userEvent.clear(target);
+    await userEvent.type(target, '9000');
+    await userEvent.tab();
+    // $8,000 left where $4,000 was: twice as much each month, over the same months.
+    await waitFor(() => expect(suggested()).not.toBe(before));
+    await userEvent.click(screen.getByRole('button', { name: 'Use it' }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(updateGoal).toHaveBeenCalledTimes(1));
+    const sent = updateGoal.mock.calls[0][0].data;
+    expect(sent.target_amount).toBe(9000);
+    expect(suggested()).toContain(ledgerAmount(sent.estimated_monthly_contribution));
+    // In whole cents, and no more than a cent a month over an even split of what is left.
+    expect(Number.isInteger(Math.round(sent.estimated_monthly_contribution * 100))).toBe(true);
+    expect(sent.estimated_monthly_contribution).toBeGreaterThan(200);
+    updateGoal.mockClear();
+  });
+
+  it('suggests nothing once the target is no more than what is saved', async () => {
+    renderPage();
+    await screen.findByDisplayValue('Vacation');
+    const target = screen.getByRole('textbox', { name: /^target/i });
+    await userEvent.clear(target);
+    await userEvent.type(target, '1000');
+    await userEvent.tab();
+    await waitFor(() => expect(screen.queryByText(/a month gets there by/)).not.toBeInTheDocument());
+    expect(screen.getByText('Optional: what you plan to put toward it each month.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Use it' })).not.toBeInTheDocument();
   });
 });

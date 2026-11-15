@@ -16,6 +16,13 @@ import { registerTool, type ToolContext } from './helpers.js';
  * truth for conventional values.
  */
 
+/** Said on each field an item's history fixes (the backend's definitionLock.ts). */
+const DEFINITION_LOCK_NOTE =
+  'On update it can’t change once the item has history (`definition_locked: true` in `list_budget_items`: a ' +
+  'transaction, money moved or a starting balance, a planned amount in more than one period or in a past or ' +
+  'closed one, or a goal that counts it); a change is then refused with 409 BUDGET_ITEM_DEFINITION_LOCKED. ' +
+  'Sending the value it already has is fine.';
+
 // Field set shared by create + update. Values pass straight through to the
 // backend as the request body, so keys stay snake_case.
 const budgetItemFields = {
@@ -29,7 +36,7 @@ const budgetItemFields = {
     .describe(
       "The item's top-level kind: 'Income' (money in, e.g. a paycheck) or 'Expense' (money out). " +
         'A "bill" is an Expense with `isbill: true` plus the recurring_* fields. Set this — it drives ' +
-        'how the item is grouped and budgeted.',
+        'how the item is grouped and budgeted. ' + DEFINITION_LOCK_NOTE,
     ),
   type: z
     .string()
@@ -37,7 +44,8 @@ const budgetItemFields = {
     .describe(
       "Grouping/behavior label for the row. Common values: 'Monthly' (budgeted every period), " +
         "'Envelope' (accumulates a balance across periods — pair with rollover), 'Goal' (a savings goal), " +
-        "'Fixed'. ('Non-Monthly' is legacy.) For income items this is typically the income label.",
+        "'Fixed'. ('Non-Monthly' is legacy.) For income items this is typically the income label. " +
+        DEFINITION_LOCK_NOTE,
     ),
   subtype: z
     .string()
@@ -56,8 +64,7 @@ const budgetItemFields = {
     .describe(
       'Envelope behavior: when true, the unspent (or overspent) balance carries forward into the next ' +
         'period instead of resetting. Use for sinking funds / envelopes and for bills paid less often than monthly. ' +
-        'It can only change while the item has no money recorded in a period before the current one (a budget ' +
-        'change or a transaction); after that a change is refused with 409 ROLLOVER_LOCKED.',
+        DEFINITION_LOCK_NOTE,
     ),
   isbill: z
     .boolean()
@@ -110,7 +117,10 @@ const budgetItemFields = {
     .describe(
       'Opening balance for a rollover envelope: the whole balance it starts with. On create this records a ' +
         'starting-balance event in the period of rollover_starting_balance_date (the current period when none); ' +
-        'an update records the change. Only applied when `rollover` is true, and needs a budget period to exist.',
+        'an update records the change. Only applied when `rollover` is true, and needs a budget period to exist. ' +
+        'When the period the starting balance is in (or one after it) is closed, the change is filed in the current ' +
+        'open period instead, and the answer says so in `starting_balance_correction` (amount, closed_period_name, ' +
+        'filed_in_period_name): tell the user where it went. With no open period to take it: 409 NO_OPEN_BUDGET_PERIOD.',
     ),
   rollover_starting_balance_date: z
     .string()
@@ -194,8 +204,12 @@ export function registerBudgetItemTools(server: McpServer, ctx: ToolContext): vo
     title: 'Update budget item',
     description:
       'Update fields on an existing budget item. Only supplied fields change. Useful for setting the AI ' +
-      '`instructions` field, retargeting an envelope, or reclassifying. See `create_budget_item` for the ' +
-      'envelope / event-sourced budget model and field conventions.',
+      '`instructions` field, retargeting an envelope, or recategorizing. See `create_budget_item` for the ' +
+      'envelope / event-sourced budget model and field conventions. An item\'s kind (`expense_type`, `type`) ' +
+      'and `rollover` can’t change once it has transactions or budget history (`definition_locked` in ' +
+      '`list_budget_items`): the change is refused with 409 BUDGET_ITEM_DEFINITION_LOCKED, since it would restate ' +
+      'past months. Don’t retry or work around it: tell the user, who can make a new budget item for the new way ' +
+      '(`create_budget_item`) and archive the old one in the app.',
     inputSchema: {
       uuid: z.string().uuid().describe('Public uuid of the budget item to update (from `list_budget_items`).'),
       name: z.string().min(1).optional().describe('New display name.'),

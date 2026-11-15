@@ -5,6 +5,7 @@ import { merchantRuleExactMatch, merchantRuleLikeMatch } from '../merchantRuleMa
 import { regexRuleCapReached } from '../regexRuleCap.js';
 import { merchantNotFound, merchantNotFoundBrief, ruleExists as ruleExistsError, ruleNotFound, tooManyRegexRules } from './MerchantError.js';
 import { lockTransactions } from '../transactions/locks.js';
+import { transactionsInClosedPeriods } from '../budgetPeriods/closedPeriods.js';
 import { merchantIdOf } from './MerchantService.js';
 import { runRegexPreview, type RegexPreviewSkip } from './regexPreview.js';
 
@@ -178,20 +179,27 @@ export class MerchantRuleService {
     return { ruleCount: rules.length, matchingTransactions, skippedRules };
   }
 
-  /** Gives the transactions `transactionIds` to the merchant `merchantUuid` names; how many, and its name. */
-  async apply(merchantUuid: string, transactionIds: number[]): Promise<{ updatedCount: number; merchantName: string }> {
+  /**
+   * Gives the transactions `transactionIds` to the merchant `merchantUuid` names; how many, and
+   * its name. The ones filed under a closed budget period keep their merchant: they are left
+   * out and counted (`skippedClosedCount`), the others go on.
+   */
+  async apply(merchantUuid: string, transactionIds: number[]): Promise<{ updatedCount: number; skippedClosedCount: number; merchantName: string }> {
     const merchantId = await merchantIdOf(merchantUuid);
     if (!merchantId) throw merchantNotFoundBrief();
 
     const { name } = await getDb().selectFrom('merchants').select('name').where('id', '=', merchantId).executeTakeFirstOrThrow();
     // In id order, as every write of several transactions locks them.
     if (transactionIds.length > 0) await lockTransactions((eb) => eb('id', 'in', transactionIds));
-    const updated = await getDb()
+    const closed = await transactionsInClosedPeriods(transactionIds);
+    const open = transactionIds.filter((id) => !closed.has(id));
+    const updated = open.length === 0 ? [] : await getDb()
       .updateTable('transactions')
       .set({ merchant_id: merchantId, updated_at: sql<Date>`CURRENT_TIMESTAMP` })
-      .where('id', 'in', transactionIds)
+      .where('id', 'in', open)
       .returning(['id', 'description'])
       .execute();
-    return { updatedCount: updated.length, merchantName: name };
+    if (closed.size > 0) logger.info({ merchantId, skipped: closed.size }, 'Left transactions of closed budget periods with their merchant');
+    return { updatedCount: updated.length, skippedClosedCount: closed.size, merchantName: name };
   }
 }

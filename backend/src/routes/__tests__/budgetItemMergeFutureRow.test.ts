@@ -11,11 +11,12 @@ import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
 /**
  * A merge whose merged item S has rows only in a period after the target T's current one.
- * The merge keeps T's balance this month at what it had plus what S had
+ * The merge keeps an envelope T's balance this month at what it had plus what S had
  * left this month (mergeShortfallCents). S's "this month" was its own current row, which, with
- * no row in a period that has started, is its latest: a future one. So S's 30.00 there was
- * booked into T this month as well as moved with S's row into next month: T showed 80.00 now
- * and 110.00 next month, where it should show 50.00 and 80.00.
+ * no row in a period that has started, is its latest: a future one. So money S had there was
+ * booked into T this month as well as moved with S's row into next month. (That showed with
+ * a monthly S merged into an envelope, which is refused now: an item merges only into one of
+ * its own kind, 409 BUDGET_ITEM_KIND_MISMATCH. An envelope S is empty when merged.)
  *
  * The API gives every active item a row in every period (a new item, a new period, a restore),
  * so these rows are written here in SQL: data from before restores filled the periods an item
@@ -56,21 +57,22 @@ describe('A budget item merge whose merged item has a row only in a future perio
     await tenant?.cleanup();
   });
 
-  /** An item with a row in each of `budgets`' periods (by offset), and that budget in it. */
-  async function item(kind: 'envelope' | 'monthly', budgets: Record<number, number>) {
+  /** An item with a row in each of `budgets`' periods (by offset), and those budget changes in it (a negative one taken out). */
+  async function item(kind: 'envelope' | 'monthly', budgets: Record<number, number | number[]>) {
     const created = await one<{ id: number; uuid: string }>(
       `INSERT INTO budget_items (name, expense_type, rollover, type) VALUES ($1, 'Expense', $2, $3) RETURNING id, uuid`,
       [`${kind} ${++seq}`, kind === 'envelope', kind === 'envelope' ? 'Envelope' : 'Monthly']
     );
-    for (const [offset, amount] of Object.entries(budgets)) {
+    for (const [offset, amounts] of Object.entries(budgets)) {
       const row = await one<{ id: number }>(
         'INSERT INTO budget_period_items (budget_period_id, budget_item_id) VALUES ($1, $2) RETURNING id', [periods[Number(offset)]!.id, created.id]
       );
-      if (amount !== 0) {
+      for (const amount of [amounts].flat()) {
+        if (amount === 0) continue;
         await one(
           `INSERT INTO budget_period_transactions (budget_period_item_id, budget_item_id, transaction_type, type, amount)
-           VALUES ($1, $2, 'add', 'budget_update', $3) RETURNING id`,
-          [row.id, created.id, amount]
+           VALUES ($1, $2, $3, 'budget_update', $4) RETURNING id`,
+          [row.id, created.id, amount > 0 ? 'add' : 'remove', Math.abs(amount)]
         );
       }
     }
@@ -80,25 +82,32 @@ describe('A budget item merge whose merged item has a row only in a future perio
   const merge = (s: { uuid: string }, t: { uuid: string }) =>
     request(app).post(`/api/budgets/items/${s.uuid}/merge`).send({ into_uuid: t.uuid }).then((r) => r);
 
-  // A monthly item: an envelope holding money isn't merged (it is emptied first), and an empty
-  // one adds nothing either way.
-  it("a monthly item's 30.00 next month counts in the target from next month only", async () => {
-    const t = await item('envelope', { 0: 50, 1: 0 });
+  it("a monthly item's 30.00 next month counts in a monthly target next month only", async () => {
+    const t = await item('monthly', { 0: 50, 1: 0 });
     const s = await item('monthly', { 1: 30 });
     const res = await merge(s, t);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(await left(t.id, 0)).toBe('50.00');
-    expect(await left(t.id, 1)).toBe('80.00');
+    expect(await left(t.id, 1)).toBe('30.00');
   });
 
-  // The same item with a row this month too, as the API makes it: what it has left this month
-  // is kept, as before.
-  it('keeps what a merged item with a row this month has left this month', async () => {
+  // An envelope is empty when merged: 30.00 put in and taken out next month, its only row.
+  it("an empty envelope's row next month leaves the target envelope's balance as it was, this month and next", async () => {
     const t = await item('envelope', { 0: 50, 1: 0 });
-    const s = await item('monthly', { 0: 20, 1: 30 });
+    const s = await item('envelope', { 1: [30, -30] });
     const res = await merge(s, t);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(await left(t.id, 0)).toBe('70.00');
-    expect(await left(t.id, 1)).toBe('100.00');
+    expect(await left(t.id, 0)).toBe('50.00');
+    expect(await left(t.id, 1)).toBe('50.00');
+  });
+
+  it('refuses a monthly item into an envelope, so its 30.00 next month is never booked this month', async () => {
+    const t = await item('envelope', { 0: 50, 1: 0 });
+    const s = await item('monthly', { 1: 30 });
+    const res = await merge(s, t);
+    expect([res.status, res.body.code]).toEqual([409, 'BUDGET_ITEM_KIND_MISMATCH']);
+    expect(await left(t.id, 0)).toBe('50.00');
+    expect(await left(t.id, 1)).toBe('50.00');
+    expect(await left(s.id, 1)).toBe('30.00');
   });
 });

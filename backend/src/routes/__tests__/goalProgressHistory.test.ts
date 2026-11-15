@@ -242,12 +242,12 @@ describeDb('Goal progress history', () => {
       currentProgress: 2185.25,
       remainingAmount: 2814.75,
       pastPerformanceMonths: months,
-      pastPerformanceDate: addMonths(today, months),
+      pastPerformanceDate: firstOfMonth(addMonths(today, months)),
     });
     const listed = await h.call(member, 'get', '/api/goals');
     expect(listed.body.goals.find((g: { uuid: string }) => g.uuid === goal.uuid)).toMatchObject({
       current_progress: 2185.25,
-      projected_completion_date: addMonths(today, months),
+      projected_completion_date: firstOfMonth(addMonths(today, months)),
     });
   });
 

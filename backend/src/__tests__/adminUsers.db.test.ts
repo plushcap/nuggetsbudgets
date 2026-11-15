@@ -109,6 +109,55 @@ describe('Deployment admin: the Users page', () => {
       expect((await owner.query('SELECT 1 FROM users WHERE email = $1', [email])).rowCount).toBe(0);
     });
 
+    // users.first_name and last_name are varchar(100): a longer one reached the database,
+    // which refused it, and the request answered 500.
+    it('refuses a first or last name over 100 characters with 400 VALIDATION_ERROR, and creates nothing', async () => {
+      const email = `${RUN}-long-name@test.local`;
+      const long = 'n'.repeat(101);
+      const first = await create({ email, password: PASSWORD, first_name: long, last_name: 'Short' });
+      expect(first.status, JSON.stringify(first.body)).toBe(400);
+      expect(first.body).toMatchObject({
+        code: 'VALIDATION_ERROR',
+        error: 'Validation failed',
+        message: 'Keep the first name to 100 characters',
+        details: [{ field: 'first_name', message: 'Keep the first name to 100 characters' }],
+      });
+
+      const last = await create({ email, password: PASSWORD, first_name: 'Short', last_name: 'n'.repeat(127) });
+      expect(last.status, JSON.stringify(last.body)).toBe(400);
+      expect(last.body).toMatchObject({
+        code: 'VALIDATION_ERROR',
+        message: 'Keep the last name to 100 characters',
+        details: [{ field: 'last_name', message: 'Keep the last name to 100 characters' }],
+      });
+      expect((await owner.query('SELECT 1 FROM users WHERE email = $1', [email])).rowCount).toBe(0);
+
+      // Exactly 100 is kept, and the length is counted after the trim.
+      const fits = await create({ email, password: PASSWORD, first_name: ` ${'f'.repeat(100)} `, last_name: 'l'.repeat(100) });
+      expect(fits.status, JSON.stringify(fits.body)).toBe(201);
+      userIds.push(fits.body.user.id);
+      expect(fits.body.user).toMatchObject({ first_name: 'f'.repeat(100), last_name: 'l'.repeat(100) });
+    });
+
+    // A name sent as an array or a number was stored as '' (first name) with a 201.
+    it('refuses a field that is not text with 400 VALIDATION_ERROR, and creates nothing', async () => {
+      const email = `${RUN}-not-text@test.local`;
+      const good = { email, password: PASSWORD, first_name: 'Ada', last_name: 'L' };
+      for (const [field, value, message] of [
+        ['first_name', ['Ada'], 'First name must be text'],
+        ['first_name', 0, 'First name must be text'],
+        ['last_name', 123, 'Last name must be text'],
+        ['last_name', { a: 1 }, 'Last name must be text'],
+        ['email', [email], 'Email must be text'],
+        ['password', [PASSWORD], 'Password must be text'],
+      ] as const) {
+        const res = await create({ ...good, [field]: value });
+        expect(res.status, `${field}: ${JSON.stringify(res.body)}`).toBe(400);
+        expect(res.body).toMatchObject({ code: 'VALIDATION_ERROR', error: 'Validation failed', message, details: [{ field, message }] });
+      }
+      expect((await owner.query('SELECT 1 FROM users WHERE email = $1', [email])).rowCount).toBe(0);
+    });
+
     it('creates one with a lower-cased email and trimmed names, no membership, that must change its password', async () => {
       const res = await create({ email: `${RUN}-NEW@test.local`, password: PASSWORD, first_name: ' <b>Ada</b> ', last_name: 'Lovelace ' });
       expect(res.status, JSON.stringify(res.body)).toBe(201);
@@ -148,6 +197,79 @@ describe('Deployment admin: the Users page', () => {
       expect(Object.keys(res.body.user).sort()).toEqual(
         ['created_at', 'default_color', 'email', 'first_name', 'icon', 'id', 'is_locked', 'last_name', 'login_disabled', 'profile_image', 'uuid']
       );
+    });
+
+    // The same columns, and users.icon (varchar(100)): each answered 500.
+    it('refuses a name or an icon over 100 characters with 400 VALIDATION_ERROR, and changes nothing', async () => {
+      const user = await addUser('long-edit');
+      const before = await userRow(user.id);
+      const long = 'n'.repeat(101);
+      for (const [field, body, message] of [
+        ['first_name', { first_name: long, last_name: 'Changed', is_locked: true }, 'Keep the first name to 100 characters'],
+        ['last_name', { first_name: 'Changed', last_name: 'n'.repeat(127) }, 'Keep the last name to 100 characters'],
+        ['icon', { first_name: 'Changed', icon: long }, 'Keep the icon name to 100 characters'],
+      ] as const) {
+        const res = await edit(user.uuid, body);
+        expect(res.status, `${field}: ${JSON.stringify(res.body)}`).toBe(400);
+        expect(res.body).toMatchObject({ code: 'VALIDATION_ERROR', error: 'Validation failed', message, details: [{ field, message }] });
+      }
+      // Nothing of a refused edit is kept: not its other fields, not its lock.
+      expect(await userRow(user.id)).toEqual(before);
+
+      // The form's own request is multipart; the same refusal.
+      const multipart = await as(request(server).put(`/api/admin/users/${user.uuid}`)).field('first_name', 'Changed').field('last_name', long);
+      expect(multipart.status, JSON.stringify(multipart.body)).toBe(400);
+      expect(multipart.body.code).toBe('VALIDATION_ERROR');
+      expect(await userRow(user.id)).toEqual(before);
+
+      const fits = await edit(user.uuid, { first_name: 'f'.repeat(100), last_name: ` ${'l'.repeat(100)} `, icon: 'i'.repeat(100) });
+      expect(fits.status, JSON.stringify(fits.body)).toBe(200);
+      expect(fits.body.user).toMatchObject({ first_name: 'f'.repeat(100), last_name: 'l'.repeat(100), icon: 'i'.repeat(100) });
+    });
+
+    // `{ first_name: ['x'] }` and `{ last_name: 123 }` stored '' and answered 200.
+    it('refuses a name, an icon or a colour that is not text with 400 VALIDATION_ERROR, and changes nothing', async () => {
+      const user = await addUser('not-text');
+      const before = await userRow(user.id);
+      for (const [field, body, message] of [
+        ['first_name', { first_name: ['x'], last_name: 'Changed', is_locked: true }, 'First name must be text'],
+        ['first_name', { first_name: 0, last_name: 'Changed' }, 'First name must be text'],
+        ['last_name', { first_name: 'Changed', last_name: 123 }, 'Last name must be text'],
+        ['last_name', { last_name: { a: 1 } }, 'Last name must be text'],
+        ['last_name', { last_name: false }, 'Last name must be text'],
+        ['icon', { first_name: 'Changed', icon: ['star'] }, 'Icon must be text'],
+        ['default_color', { first_name: 'Changed', default_color: 123456 }, 'Colour must be text'],
+      ] as const) {
+        const res = await edit(user.uuid, body);
+        expect(res.status, `${field}: ${JSON.stringify(res.body)}`).toBe(400);
+        expect(res.body).toMatchObject({ code: 'VALIDATION_ERROR', error: 'Validation failed', message, details: [{ field, message }] });
+      }
+      expect(await userRow(user.id)).toEqual(before);
+
+      // The form's request is multipart, where a field sent twice arrives as an array.
+      const twice = await as(request(server).put(`/api/admin/users/${user.uuid}`)).field('first_name', 'One').field('first_name', 'Two');
+      expect(twice.status, JSON.stringify(twice.body)).toBe(400);
+      expect(twice.body).toMatchObject({ code: 'VALIDATION_ERROR', details: [{ field: 'first_name' }] });
+      expect(await userRow(user.id)).toEqual(before);
+    });
+
+    // Text keeps what it always did: an empty first name isn't a change, an empty last name
+    // (and a null one) clears it, and a name of only spaces is stored empty.
+    it('leaves the first name on an empty one, and clears the last name on an empty or null one', async () => {
+      const user = await addUser('empty-names');
+      const before = await userRow(user.id);
+      const cleared = await edit(user.uuid, { first_name: '', last_name: '' });
+      expect(cleared.status, JSON.stringify(cleared.body)).toBe(200);
+      expect(await userRow(user.id)).toMatchObject({ first_name: before.first_name, last_name: '' });
+
+      await owner.query(`UPDATE users SET last_name = 'Back' WHERE id = $1`, [user.id]);
+      const nulled = await edit(user.uuid, { first_name: null, last_name: null });
+      expect(nulled.status, JSON.stringify(nulled.body)).toBe(200);
+      expect(await userRow(user.id)).toMatchObject({ first_name: before.first_name, last_name: '' });
+
+      const spaces = await edit(user.uuid, { first_name: '   ' });
+      expect(spaces.status, JSON.stringify(spaces.body)).toBe(200);
+      expect((await userRow(user.id)).first_name).toBe('');
     });
 
     it('ignores an invalid colour and string flags, and refuses an edit with nothing valid in it', async () => {

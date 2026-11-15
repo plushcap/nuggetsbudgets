@@ -4,7 +4,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { UNREADABLE_REQUIRED_AMOUNT_MESSAGE, withUnreadableAmounts } from '../components/forms/optionalAmount';
 import { goalCreateSchema } from '@nuggets/shared';
 import { logger } from '../utils/logger';
-import { compareCalendarDates, todayLocal } from '../utils/dateUtils';
+import { compareCalendarDates } from '../utils/dateUtils';
+import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { useNavigate } from 'react-router-dom';
 import { useCreateGoalMutation, useUploadGoalImageMutation } from '../hooks/queries/goals';
 import toast from 'react-hot-toast';
@@ -25,6 +26,7 @@ const AddGoalPage: React.FC = () => {
   const [goalImage, setGoalImage] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
 
+  const { today } = useHouseholdToday();
   const form = useForm<GoalFormData>({
     defaultValues: createDefaultGoalForm(),
     resolver: withUnreadableAmounts(zodResolver(goalCreateSchema), { target_amount: UNREADABLE_REQUIRED_AMOUNT_MESSAGE }) as never,
@@ -49,8 +51,8 @@ const AddGoalPage: React.FC = () => {
     // The future-date check stays here (it's not part of the API schema).
     const formData = { ...getValues(), goal_image: goalImage };
 
-    // Calendar days, compared as such: today itself is allowed.
-    if (compareCalendarDates(formData.target_date, todayLocal()) < 0) {
+    // Calendar days, compared as such, against the household's day: today itself is allowed.
+    if (compareCalendarDates(formData.target_date, today) < 0) {
       toast.error('Target date must be in the future');
       return;
     }

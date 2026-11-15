@@ -1,3 +1,4 @@
+import type React from 'react';
 import type { BudgetPeriodItem } from '../../services/api';
 import { rowKind } from './budgetFigures';
 import type { InlineBudgetEdit } from './useInlineBudgetEdit';
@@ -11,10 +12,20 @@ export interface BudgetRowActions {
   editItem: (item: BudgetPeriodItem) => void;
   /** Archive, merge or delete it. */
   retire: (item: BudgetPeriodItem) => void;
-  /** Move budget to or from it. */
+  /** Move budget to or from it, in the page's dialog. */
   transfer: (item: BudgetPeriodItem) => void;
+  /**
+   * Move budget to or from it in a popover anchored to `trigger`, the wide row's own button for
+   * it: `trigger` wrapped in that popover. Where a page provides none, the button calls `transfer`.
+   */
+  transferPopover?: (item: BudgetPeriodItem, trigger: React.ReactElement) => React.ReactNode;
   /** Show its budget changes. */
   activity: (item: BudgetPeriodItem) => void;
+  /**
+   * The period is closed: its plan is read-only (the server refuses a change), so a row shows
+   * its budget as a figure, not a field, and offers no Move money and no Archive.
+   */
+  readOnly?: boolean;
 }
 
 /** A goal's page. */

@@ -36,8 +36,8 @@ const BudgetItemMobileRow: React.FC<{ item: BudgetPeriodItem; actions: BudgetRow
             <BudgetItemRowMenu
               onView={() => actions.view(item)}
               onEdit={() => actions.editItem(item)}
-              onRetire={kind === 'goal' ? undefined : () => actions.retire(item)}
-              onTransfer={expense ? () => actions.transfer(item) : undefined}
+              onRetire={kind === 'goal' || actions.readOnly ? undefined : () => actions.retire(item)}
+              onTransfer={expense && !actions.readOnly ? () => actions.transfer(item) : undefined}
               onActivity={() => actions.activity(item)}
             />
           </Flex>
@@ -48,7 +48,7 @@ const BudgetItemMobileRow: React.FC<{ item: BudgetPeriodItem; actions: BudgetRow
         <Text color="gray" className="note-text tabular-nums">{actualOf}</Text>
         {/* A flex box, so the ghost button sits on the text's line (a block's line box would raise it). */}
         <Flex align="center" className={ABOVE_STRETCHED_LINK}>
-          <BudgetAmountField item={item} edit={actions.edit} fieldId={`budget-mobile-${item.uuid}`} inline />
+          <BudgetAmountField item={item} edit={actions.edit} fieldId={`budget-mobile-${item.uuid}`} inline readOnly={actions.readOnly === true} />
         </Flex>
       </Flex>
     </Flex>

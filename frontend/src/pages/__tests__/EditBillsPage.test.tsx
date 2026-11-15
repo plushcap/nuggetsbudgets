@@ -42,8 +42,6 @@ const emptyArr: never[] = [];
 let tagsData: never[] | undefined = emptyArr;
 let itemTagsData: never[] | undefined = emptyArr;
 const resetLoading = () => { tagsData = emptyArr; itemTagsData = emptyArr; };
-// What the usage answer says of its history.
-let historyLocked = false;
 
 // The month's bills (GET /bills) and the bill's due dates (GET /bills/:uuid/due-dates).
 let billMonthData: unknown;
@@ -68,7 +66,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useBudgetEventHistoryQuery: () => ({ data: { data: emptyArr }, isLoading: true }),
     useCreateMerchantMutation: noop,
     useUpdateBudgetItemMutation: () => ({ mutateAsync: updateBudgetItem, isPending: false }),
-    useBudgetItemUsageQuery: (uuid: string | null) => ({ data: uuid ? { history_before_current_period: historyLocked } : undefined, isLoading: false }),
+    useBudgetItemUsageQuery: (uuid: string | null) => ({ data: uuid ? { definition_locked: true, starting_balance_filing: null } : undefined, isLoading: false }),
     useDeleteBudgetItemMutation: noop,
     useAddTagToBudgetItemMutation: noop,
     useRemoveTagFromBudgetItemMutation: noop,
@@ -113,12 +111,14 @@ describe('EditBillsPage (react-hook-form)', () => {
   // through the API or MCP), once it had history, showed the locked note and refused every save.
   it("keeps a bill's kind unless its frequency moves across monthly, so a bill with history saves", async () => {
     const saved = budgetItems[0];
-    budgetItems[0] = { ...billItem, rollover: true, type: 'Envelope' };
-    historyLocked = true;
+    budgetItems[0] = { ...billItem, rollover: true, type: 'Envelope', definition_locked: true };
     try {
       renderPage();
       const nameInput = await screen.findByDisplayValue('Electric');
-      expect(screen.queryByText(/has money recorded in an earlier period/)).not.toBeInTheDocument();
+      // Its history fixes its kind: the frequency says which way it can't go, and why.
+      expect(screen.getByRole('combobox', { name: /frequency/i })).toHaveAccessibleDescription(
+        /This bill saves up between payments, so it can’t become monthly: it has transactions or budget history/,
+      );
       await userEvent.clear(nameInput);
       await userEvent.type(nameInput, 'Power Bill');
       await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
@@ -126,7 +126,6 @@ describe('EditBillsPage (react-hook-form)', () => {
       expect(updateBudgetItem.mock.calls[0][0].data).toMatchObject({ name: 'Power Bill', rollover: true, type: 'Envelope', recurring_payment_frequency: 1 });
     } finally {
       budgetItems[0] = saved!;
-      historyLocked = false;
     }
   });
 

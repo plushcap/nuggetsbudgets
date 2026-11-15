@@ -5,7 +5,7 @@ import {
   runManualSync, syncAccount, testImportConnection,
 } from '../../services/api';
 import { importKeys } from './keys';
-import { invalidateTransactionData } from './invalidation';
+import { invalidateTransactionData, useKeepPreviousLedgerData } from './invalidation';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
 
@@ -15,8 +15,14 @@ export function useImportSettingsQuery(options?: QueryOverrides) {
 export function useImportUsersQuery(options?: QueryOverrides) {
   return useQuery({ queryKey: [...importKeys.all, 'users'], queryFn: getImportUsers, ...options });
 }
+/** A page of the sync log, filtered. The page on screen stays while the next page or filter loads. */
 export function useImportSyncLogQuery(...args: Parameters<typeof getImportSyncLog>) {
-  return useQuery({ queryKey: [...importKeys.all, 'syncLog', args], queryFn: () => getImportSyncLog(...args) });
+  const keepPreviousPage = useKeepPreviousLedgerData<Awaited<ReturnType<typeof getImportSyncLog>>>();
+  return useQuery({
+    queryKey: [...importKeys.all, 'syncLog', args],
+    queryFn: () => getImportSyncLog(...args),
+    placeholderData: keepPreviousPage,
+  });
 }
 export function useImportStatusQuery(...args: Parameters<typeof getImportStatus>) {
   return useQuery({ queryKey: [...importKeys.all, 'status', args], queryFn: () => getImportStatus(...args) });

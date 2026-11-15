@@ -37,7 +37,12 @@ import BudgetItemTransactionHistory from '../components/budget/BudgetItemTransac
 import BudgetChangeHistory from '../components/budget/BudgetChangeHistory';
 import ExpenseFormFields, { type ExpenseFormData, createDefaultExpenseForm } from '../components/forms/ExpenseFormFields';
 import ConvertToBillDialog from '../components/bills/ConvertToBillDialog';
-import { RolloverLockedNote, rolloverLockedText, useRolloverLocked } from '../components/budget/RolloverLockedNote';
+import {
+  startingBalanceCorrectionText,
+  startingBalanceDateLockText,
+  startingBalanceFilingText,
+  useDefinitionLock,
+} from '../components/budget/DefinitionLock';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { useBudgetItemTags } from '../hooks/useBudgetItemTags';
 import { amountSpent } from '../utils/budgetRemaining';
@@ -137,30 +142,30 @@ const EditExpensePage: React.FC = () => {
 
 
   const onSubmit = async () => {
-    // Its history fixes whether it rolls over: the note above the buttons says so,
-    // and nothing is sent that the server would refuse.
-    if (changesLockedRollover) {
-      toast.error(rolloverLockedText(expenseItem!.name));
-      return;
-    }
     try {
       const expenseData = {
         ...getValues(),
         isbill: false, // Always false for expenses
         recurring_payment: false, // Always false for expenses
         transaction_auto_tag_id: autoTag?.id || null,
+        // Its history fixes its kind (the switch is disabled): what the item holds is sent
+        // back as it is, not the form's reading of it. The server refuses a change either way.
+        ...(definitionLocked ? { expense_type: expenseItem!.expense_type, type: expenseItem!.type, rollover: expenseItem!.rollover } : {}),
       };
       // Remove recurring payment fields since they're not used for expenses
       delete expenseData.recurring_payment_amount;
       delete expenseData.recurring_payment_frequency;
       delete expenseData.recurring_next_payment_date;
 
-      await updateBudgetItemMutation.mutateAsync({ uuid: expenseItem!.uuid, data: expenseData });
-      toast.success('Expense updated successfully!');
+      const saved = await updateBudgetItemMutation.mutateAsync({ uuid: expenseItem!.uuid, data: expenseData });
+      // A starting balance changed while its month is closed: say where the correction went.
+      const correction = startingBalanceCorrectionText(saved.starting_balance_correction);
+      toast.success(correction ? `Expense updated. ${correction}` : 'Expense updated successfully!', correction ? { duration: 8000 } : undefined);
       navigate(returnUrl);
     } catch (error) {
+      // The server's refusal (its kind is fixed, its month is closed) in its own words.
       logger.error({ err: error, uuid }, 'Failed to update expense');
-      toast.error((error instanceof Error && error.message) || 'Failed to update expense');
+      toast.error(apiErrorMessage(error, 'Failed to update expense'));
     }
   };
 
@@ -172,10 +177,10 @@ const EditExpensePage: React.FC = () => {
 
   // Used by the "Progress Toward Goal" sidebar (envelope items only).
   const watchedTarget = useWatch({ control, name: 'rollover_target_amount' });
-  // Monthly ↔ Envelope changes whether it rolls over, which its history may fix.
-  const watchedRollover = useWatch({ control, name: 'rollover' });
-  const rolloverLock = useRolloverLocked(expenseItem?.uuid);
-  const changesLockedRollover = !!expenseItem && rolloverLock.locked && !!watchedRollover !== !!expenseItem.rollover;
+  // Monthly ↔ Envelope changes its kind, which its history fixes: the server says so on the item.
+  const definitionLocked = expenseItem?.definition_locked === true;
+  // Where a change of its starting balance is filed, when its month is closed.
+  const { startingBalanceFiling } = useDefinitionLock(expenseItem?.rollover ? expenseItem.uuid : null);
 
   if (loading) {
     return (
@@ -302,7 +307,9 @@ const EditExpensePage: React.FC = () => {
             onAutoTagChange={setAutoTag}
             budgetItemUuid={uuid}
             currentBalance={currentBudgetData ? Math.max(0, currentBudgetData.calculated_remaining) : null}
-            envelopeNote={changesLockedRollover ? <RolloverLockedNote name={expenseItem.name} /> : undefined}
+            definitionLocked={definitionLocked}
+            startingBalanceNote={startingBalanceFilingText(startingBalanceFiling)}
+            startingBalanceDateLock={startingBalanceDateLockText(startingBalanceFiling)}
             moreOpen
           />
           <FormActions>

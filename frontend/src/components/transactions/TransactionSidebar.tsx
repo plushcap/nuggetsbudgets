@@ -39,17 +39,19 @@ interface TransactionSidebarProps {
   /** One of the page's writes is running. */
   saving: boolean;
   confirmAsync: UseConfirmationReturn['confirmAsync'];
+  /** It is filed under a closed budget period: its splits stay as they are. */
+  locked?: boolean;
 }
 
 /**
  * The page's side column (below the details and the activity on a phone): what the transaction
  * did to its account's balance, its attachments, its splits, and what its import said.
  */
-export const TransactionSidebar: React.FC<TransactionSidebarProps> = ({ transaction, attachments, splitEditor, saving, confirmAsync }) => (
+export const TransactionSidebar: React.FC<TransactionSidebarProps> = ({ transaction, attachments, splitEditor, saving, confirmAsync, locked = false }) => (
   <>
     <BalanceImpactCard transaction={transaction} />
     <TransactionAttachmentsCard transaction={transaction} attachments={attachments} confirmAsync={confirmAsync} />
-    <SplitAllocationsCard transaction={transaction} editor={splitEditor} saving={saving} />
+    <SplitAllocationsCard transaction={transaction} editor={splitEditor} saving={saving || locked} />
     {(transaction.is_import || transaction.import_transaction_id || transaction.import_description) && (
       <ImportInformationCard transaction={transaction} />
     )}

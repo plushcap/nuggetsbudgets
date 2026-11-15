@@ -79,6 +79,25 @@ export const budgetItemResponseSchema = z.object({
   updated_at: nullableInstant,
   /** The list only. */
   category_name: z.string().nullable().optional(),
+  /**
+   * Whether its history fixes its definition: a change of expense_type, type or rollover is
+   * refused, 409 BUDGET_ITEM_DEFINITION_LOCKED. The pages disable those controls by it.
+   */
+  definition_locked: z.boolean().optional(),
+  /**
+   * On a create or an update that changed an envelope's starting balance while the period it
+   * is in (or one after it) is closed: the difference (signed) was filed in the current open
+   * period instead, so the closed months keep their figures.
+   */
+  starting_balance_correction: z
+    .object({
+      amount: responseAmount,
+      closed_period_name: z.string(),
+      closed_period_uuid: z.uuid(),
+      filed_in_period_name: z.string(),
+      filed_in_period_uuid: z.uuid(),
+    })
+    .optional(),
 });
 export type BudgetItemResponse = z.infer<typeof budgetItemResponseSchema>;
 
@@ -96,6 +115,14 @@ export const budgetPeriodResponseSchema = z.object({
   status: storedValue(['active', 'closed', 'upcoming'] as const).nullable(),
   /** When a member archived it, which hides it from the period pickers; null while it is shown. */
   archived_at: nullableInstant,
+  /** When it was closed, which makes its budget and transactions read-only; null while it is open. */
+  closed_at: nullableInstant.optional(),
+  closed_by: z.number().int().nullable().optional(),
+  /** Whether it was closed as it was, without its close-out checks. */
+  closed_unchecked: z.boolean().optional(),
+  /** When an admin last reopened it; null when it never was. */
+  reopened_at: nullableInstant.optional(),
+  reopened_by: z.number().int().nullable().optional(),
   created_at: instant,
   updated_at: nullableInstant,
 });
@@ -193,7 +220,14 @@ export const goalProgressSnapshotResponseSchema = z.object({
   total_progress: z.string(),
 });
 
-/** When a goal's target is reached at its past pace and at its planned contribution. */
+/**
+ * When a goal's target is reached at its past pace and at its planned contribution. The months
+ * are calendar months, counted as `monthsToSaveIn` counts the months to the target date: one
+ * monthly amount in each budget month, this month's first. A date is the first day of the month
+ * after them (the target date itself, when one amount this month meets a date in this month), so
+ * it is on or before the goal's target date exactly when the months are no more than
+ * `monthsToSaveIn(today, target_date)`: the goal is on pace.
+ */
 export const goalProjectionResponseSchema = z.object({
   currentProgress: responseAmount,
   /** null for a goal with no target (one made through the budget item routes), and then so are the rest. */
@@ -277,18 +311,68 @@ export const budgetItemUsageResponseSchema = z.object({
   /** Nothing references it, so it can be deleted outright. */
   can_delete: z.boolean(),
   /**
-   * It has money recorded in a period before the current one (a budget event or a transaction
-   * the figures count), so whether it rolls over can't change: 409
-   * ROLLOVER_LOCKED.
+   * It has history (a transaction, money moved or a starting balance, a planned amount in more
+   * than one period or in one that is closed or over, a goal that counts it), so its kind
+   * (expense_type, type) and whether it rolls over can't change: 409
+   * BUDGET_ITEM_DEFINITION_LOCKED.
    */
-  history_before_current_period: z.boolean(),
+  definition_locked: z.boolean(),
+  /**
+   * An envelope whose starting balance is in a closed period (or has a closed period after it):
+   * a change of the starting balance is filed in `filed_in_period_name` instead, the current
+   * open period, so the closed months keep their figures; null there when no open period
+   * can take it (the change is refused, 409 NO_OPEN_BUDGET_PERIOD). Null when the change goes
+   * where the starting balance is, and for an item that doesn't roll over.
+   */
+  starting_balance_filing: z
+    .object({ closed_period_name: z.string(), filed_in_period_name: z.string().nullable() })
+    .nullable(),
   /**
    * The goals that link it, now or before (any range), each once, by name: while there are any,
-   * a merge into an item that doesn't roll over is refused, 409 MERGE_UNLINKS_GOALS.
+   * a merge into an item that doesn't roll over is refused, 409 MERGE_UNLINKS_GOALS (for an
+   * envelope such a merge is refused anyway, as one into another kind).
    */
   linked_goals: z.array(linkedGoalResponseSchema),
+  /**
+   * Its kind: the three fields its history is counted by. It merges only into an item whose
+   * three are the same ({@link sameBudgetItemKind}); any other merge is refused, 409
+   * BUDGET_ITEM_KIND_MISMATCH. The merge dialog offers its targets by this.
+   */
+  kind: z.object({
+    expense_type: z.string().nullable(),
+    type: z.string().nullable(),
+    rollover: z.boolean(),
+  }),
 });
 export type BudgetItemUsage = z.infer<typeof budgetItemUsageResponseSchema>;
+
+/** The fields that make a budget item's kind: the ones its history fixes (the definition lock's). */
+export const BUDGET_ITEM_KIND_FIELDS = ['expense_type', 'type', 'rollover'] as const;
+export type BudgetItemKindField = (typeof BUDGET_ITEM_KIND_FIELDS)[number];
+/** A budget item's kind, as its row holds it. */
+export interface BudgetItemKind {
+  expense_type?: string | null | undefined;
+  type?: string | null | undefined;
+  rollover?: boolean | null | undefined;
+}
+
+/**
+ * The kind fields two budget items differ in. The stored values are compared as they are, as
+ * the figures and the pages read them (`expense_type = 'Income'`, `type === 'Envelope'`):
+ * the text exactly, case and spelling included, a missing one equal only to a missing one;
+ * `rollover` as on or not on. So two items holding the same older `type` (`Fixed`, say) are
+ * one kind, and an older spelling is another kind than today's word for it (`Non-Monthly`
+ * and `Envelope`): the Budget page files the two in different sections.
+ */
+export function budgetItemKindDifferences(a: BudgetItemKind, b: BudgetItemKind): BudgetItemKindField[] {
+  return BUDGET_ITEM_KIND_FIELDS.filter((field) =>
+    field === 'rollover' ? (a.rollover === true) !== (b.rollover === true) : (a[field] ?? null) !== (b[field] ?? null));
+}
+
+/** Whether two budget items are of one kind, so one may be merged into the other. */
+export function sameBudgetItemKind(a: BudgetItemKind, b: BudgetItemKind): boolean {
+  return budgetItemKindDifferences(a, b).length === 0;
+}
 
 /**
  * The words of a MERGE_UNLINKS_GOALS refusal, which the merge dialog shows before the person
@@ -350,6 +434,19 @@ export const budgetPeriodCreatedResponseSchema = budgetPeriodResponseSchema.exte
   budgetItemsCreated: z.number().int(),
 });
 
+/**
+ * A period as the order of closing names it: budget periods are closed oldest first and
+ * reopened newest first, so a refusal or a status names the period to close or reopen first,
+ * with its month for a link to it.
+ */
+export const budgetPeriodInOrderSchema = z.object({
+  uuid: z.uuid(),
+  name: z.string(),
+  year: z.number().int(),
+  month_number: z.number().int(),
+});
+export type BudgetPeriodInOrder = z.infer<typeof budgetPeriodInOrderSchema>;
+
 /** One period of `GET /api/budget-periods/management`, with its counts (COUNT(*), sent as text). */
 export const budgetPeriodManagementRowResponseSchema = z.object({
   id: z.number().int(),
@@ -360,6 +457,18 @@ export const budgetPeriodManagementRowResponseSchema = z.object({
   start_date: dayText,
   end_date: dayText,
   archived_at: nullableInstant,
+  /** When it was closed (read-only since); null while it is open. */
+  closed_at: nullableInstant.optional(),
+  /** Whether it was closed as it was, without its close-out checks. */
+  closed_unchecked: z.boolean().optional(),
+  /** Whether its last day has passed (the household's today is after it). */
+  ended: z.boolean().optional(),
+  /** For an open period: the earliest open period before it, which is closed first; null when it is the next to close. */
+  close_first: budgetPeriodInOrderSchema.nullable().optional(),
+  /** For a closed period: the newest closed period after it, which is reopened first; null when it is the next to reopen. */
+  reopen_first: budgetPeriodInOrderSchema.nullable().optional(),
+  /** How many open periods before it "close all earlier months" would close (ended ones, oldest first). */
+  earlier_closable: z.number().int().optional(),
   transaction_count: countText,
   budget_item_count: countText,
   budget_transaction_count: countText,
@@ -369,6 +478,8 @@ export type BudgetPeriodManagement = z.infer<typeof budgetPeriodManagementRowRes
 /** GET /api/budget-periods/management: every period with its counts, and their span (null years without periods). */
 export const budgetPeriodManagementResponseSchema = z.object({
   periods: z.array(budgetPeriodManagementRowResponseSchema),
+  /** Whether the person asking may close earlier months as they are (an admin of the ledger). */
+  may_close_earlier: z.boolean().optional(),
   stats: z.object({
     total_periods: countText,
     earliest_year: z.number().int().nullable(),
@@ -557,3 +668,81 @@ export const goalImageResponseSchema = z.object({ message: z.string(), image_pat
 
 // POST /api/transfer/period (Close-Out's "Budget Period Transfer") answers transfers.ts's
 // budgetPeriodTransferResponseSchema.
+
+// ---- Closing a period ---------------------------------------------------------------------
+
+/** One close-out check, as the server worked it out: the Close-out page shows it, and closing enforces it. */
+export const closeOutStepResponseSchema = z.object({
+  key: z.enum(['statement', 'accounts', 'envelopes']),
+  title: z.string(),
+  complete: z.boolean(),
+  note: z.string(),
+});
+export type CloseOutStepResponse = z.infer<typeof closeOutStepResponseSchema>;
+
+/**
+ * `GET /api/budget-periods/:uuid/close-out`, and what closing or reopening the period answers:
+ * the checks, whether the period is closed (by whom, since when), and why it can't be closed yet.
+ */
+export const closeOutStatusResponseSchema = z.object({
+  period: z.object({
+    uuid: z.uuid(),
+    name: z.string(),
+    start_date: dayText,
+    end_date: dayText,
+    closed_at: nullableInstant,
+    closed_by_name: z.string().nullable(),
+    /** Whether it was closed as it was, without these checks (an admin closing every earlier month). */
+    closed_unchecked: z.boolean(),
+    reopened_at: nullableInstant,
+    reopened_by_name: z.string().nullable(),
+  }),
+  closed: z.boolean(),
+  steps: z.array(closeOutStepResponseSchema),
+  steps_complete: z.boolean(),
+  /** Whether the period's last day has passed. */
+  ended: z.boolean(),
+  can_close: z.boolean(),
+  /** Why it can't be closed, one line each; empty when it can be, or is closed. The order's line comes first. */
+  blockers: z.array(z.string()),
+  /** The earliest open period before it, which is closed first; null when there is none, or it is closed. */
+  close_first: budgetPeriodInOrderSchema.nullable(),
+  /** How many periods before it are open. */
+  earlier_open: z.number().int(),
+  /** How many of them "close all earlier months" would close: the ended ones, oldest first, up to the first still running. */
+  earlier_closable: z.number().int(),
+  /** Whether the person asking may close them as they are (an admin of the ledger, with some to close). */
+  can_close_earlier: z.boolean(),
+  /** The newest closed period after it, which is reopened first; null when there is none, or it is open. */
+  reopen_first: budgetPeriodInOrderSchema.nullable(),
+  /** Why a closed period can't be reopened yet, in a line; null when it can be, or is open. */
+  reopen_blocker: z.string().nullable(),
+  /**
+   * Whether the person asking may reopen it now: it is closed, no later period is closed, and
+   * they are an admin of the ledger.
+   */
+  can_reopen: z.boolean(),
+  /** Whether the person asking is one who reopens periods (an admin of the ledger), whatever this one's state. */
+  may_reopen: z.boolean(),
+});
+export type CloseOutStatusResponse = z.infer<typeof closeOutStatusResponseSchema>;
+
+/** `POST /api/budget-periods/:uuid/close-earlier`: the chosen period's status, and the periods closed as they were, oldest first. */
+export const closeEarlierPeriodsResponseSchema = closeOutStatusResponseSchema.extend({
+  closed_periods: z.array(z.object({ uuid: z.uuid(), name: z.string() })),
+});
+export type CloseEarlierPeriodsResponse = z.infer<typeof closeEarlierPeriodsResponseSchema>;
+
+/** `GET /api/budget-periods/closed-review-count`: the transactions needing review that came into a closed month after it was closed. */
+export const closedPeriodReviewCountResponseSchema = z.object({ count: z.number().int() });
+export type ClosedPeriodReviewCountResponse = z.infer<typeof closedPeriodReviewCountResponseSchema>;
+
+/** The `code` of the 409 closing a period answers while an earlier one is open (`close_first` names it). */
+export const EARLIER_PERIOD_OPEN_CODE = 'EARLIER_PERIOD_OPEN';
+/** The `code` of the 409 reopening a period answers while a later one is closed (`reopen_first` names it). */
+export const LATER_PERIOD_CLOSED_CODE = 'LATER_PERIOD_CLOSED';
+/** The `code` of the 409 creating a period answers when a later period is closed. */
+export const PERIOD_BEFORE_CLOSED_CODE = 'PERIOD_BEFORE_CLOSED';
+
+/** The `code` of the 409 a write to a closed budget period answers. */
+export const BUDGET_PERIOD_CLOSED_CODE = 'BUDGET_PERIOD_CLOSED';

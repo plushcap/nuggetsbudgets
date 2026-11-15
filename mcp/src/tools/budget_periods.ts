@@ -9,10 +9,17 @@ export function registerBudgetPeriodTools(server: McpServer, ctx: ToolContext): 
     name: 'list_budget_periods',
     title: 'List budget periods',
     description:
-      'Return every budget period (monthly or custom), with status and dates. Use this to find the current/active period id before classifying. A period with archived_at set was archived by a member: the app hides it from its period pickers, so prefer the others.',
-    inputSchema: {},
+      'Return every budget period (monthly or custom), with status and dates. Use this to find the current/active period id before classifying. ' +
+      'A period with closed_at set is closed: read-only, and no transaction can be filed under it (a write that names it fails with code BUDGET_PERIOD_CLOSED). ' +
+      'Periods are closed oldest first, so the closed ones are the earliest months and every open one comes after them; closed_unchecked marks one an admin closed without its close-out checks. ' +
+      'A period with archived_at set was archived by a member: the app hides it from its period pickers. ' +
+      'Pass openOnly: true for only the periods a transaction can be filed under (neither closed nor archived).',
+    inputSchema: {
+      openOnly: z.boolean().optional().describe('true: only the periods a transaction can be filed under (not closed, not archived).'),
+    },
     readOnly: true,
-    handler: async (_args, { client }) => client.get('/api/budget-periods/management'),
+    handler: async ({ openOnly }, { client }) =>
+      openOnly ? client.get('/api/budget-periods/management', { open: 'true' }) : client.get('/api/budget-periods/management'),
   });
 
   registerTool(server, ctx, {

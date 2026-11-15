@@ -5,6 +5,7 @@ import { rowErrorFields } from '../utils/logSafeErrors.js';
 import { appToday } from '../utils/appDate.js';
 import { tenantMoneyText } from './tenantMoneyFormat.js';
 import type { UnsavedRows } from './import/unsavedRows.js';
+import { openPeriodForImport } from './budgetPeriods/closedPeriods.js';
 import { transactionReviewStatus, transactionStatus, transactionType } from '@nuggets/shared';
 
 const logger = createLogger({ service: 'BalanceRebalanceService' });
@@ -208,6 +209,14 @@ export class BalanceRebalanceService {
         }
       } else {
         logger.debug({ budgetPeriodId: finalBudgetPeriodId }, 'Using provided budget period for balance adjustment');
+      }
+
+      // Never into a closed period: the adjustment is then filed under none, rather than fail
+      // (a bank sync makes these). The open one stays locked open until this commits.
+      if (finalBudgetPeriodId !== null) {
+        const openPeriodId = await openPeriodForImport(finalBudgetPeriodId);
+        if (openPeriodId === null) logger.info({ budgetPeriodId: finalBudgetPeriodId }, 'Budget period is closed; balance adjustment filed under no period');
+        finalBudgetPeriodId = openPeriodId;
       }
 
       // The ledger-configured merchant for balance adjustments (null when unset).

@@ -30,6 +30,8 @@ interface EnvelopeReconciliationSectionProps {
   fullAccounts?: Account[];
   budgetPeriods?: BudgetPeriod[];
   periodId?: string;
+  /** The period is closed: the figures show, without the buttons that record income or move money. */
+  readOnly?: boolean;
 }
 
 const UNAVAILABLE_TEXT: Record<EnvelopeUnavailable, { title: string; body: (account: string) => string }> = {
@@ -96,6 +98,7 @@ const EnvelopeReconciliationSection: React.FC<EnvelopeReconciliationSectionProps
   fullAccounts = [],
   budgetPeriods = [],
   periodId = '',
+  readOnly = false,
 }) => {
   const [transferOpen, setTransferOpen] = useState(false);
 
@@ -244,7 +247,7 @@ const EnvelopeReconciliationSection: React.FC<EnvelopeReconciliationSectionProps
         <Flex align="center" gap="4" wrap="wrap">
           {/* More than expected is often income nobody budgeted (interest): recording it, on the
               envelope account's own add-transaction page, comes first; withdrawing it is the other way. */}
-          {(overfunded || canTransfer) && (
+          {!readOnly && (overfunded || canTransfer) && (
             <Flex align="center" gap="2" wrap="wrap">
               {overfunded && (
                 <Button asChild size="2">

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { instant, nullableInstant } from './responses.js';
-import { membershipSummarySchema } from './organizations.js';
+import { EMAIL_MAX_LENGTH, EMAIL_TOO_LONG, membershipSummarySchema } from './organizations.js';
 import { personalAccessTokenScope } from './vocabulary.js';
 import {
   DEFAULT_PASSWORD_POLICY,
@@ -9,19 +9,36 @@ import {
   type PasswordPolicy,
 } from './passwordPolicy.js';
 
+/** The longest first or last name an account keeps: `users.first_name` and `last_name` are varchar(100). */
+export const USER_NAME_MAX_LENGTH = 100;
+/** What a longer name is refused with, by the forms and by the server alike. */
+export const FIRST_NAME_TOO_LONG = `Keep the first name to ${USER_NAME_MAX_LENGTH} characters`;
+export const LAST_NAME_TOO_LONG = `Keep the last name to ${USER_NAME_MAX_LENGTH} characters`;
+
 /** POST /api/admin/users body under a password policy (the server's, from
  * GET /api/auth/password-policy): first/last name required, valid email
  * (lowercased like signup), and a password the policy accepts, for that email
- * too. Loose so any extra fields pass through. */
+ * too. A name is at most its column's 100 characters, trimmed. Loose so any extra fields
+ * pass through. */
 export const createUserCreateSchema = (policy: PasswordPolicy) =>
   z
     .looseObject({
-      first_name: z.string({ error: 'First name is required' }).trim().min(1, 'First name is required'),
-      last_name: z.string({ error: 'Last name is required' }).trim().min(1, 'Last name is required'),
+      first_name: z
+        .string({ error: 'First name is required' })
+        .trim()
+        .min(1, 'First name is required')
+        .max(USER_NAME_MAX_LENGTH, FIRST_NAME_TOO_LONG),
+      last_name: z
+        .string({ error: 'Last name is required' })
+        .trim()
+        .min(1, 'Last name is required')
+        .max(USER_NAME_MAX_LENGTH, LAST_NAME_TOO_LONG),
+      // The server refuses a longer address (INVALID_EMAIL), so the form does too.
       email: z
         .string()
         .trim()
         .toLowerCase()
+        .max(EMAIL_MAX_LENGTH, EMAIL_TOO_LONG)
         .pipe(z.email({ error: 'Valid email is required' })),
       password: createNewPasswordSchema(policy),
     })
@@ -37,10 +54,15 @@ export type UserCreateInput = z.infer<typeof userCreateSchema>;
 
 /** PUT /api/admin/users/:uuid body (profile edit). Email is immutable and the
  * password is changed through a separate endpoint, so only first_name is
- * required here. Loose so last_name, icon/color, and the notification
- * preference fields pass through. */
+ * required here; a name is at most its column's 100 characters, trimmed. Loose so
+ * icon/color and the notification preference fields pass through. */
 export const userUpdateSchema = z.looseObject({
-  first_name: z.string({ error: 'First name is required' }).trim().min(1, 'First name is required'),
+  first_name: z
+    .string({ error: 'First name is required' })
+    .trim()
+    .min(1, 'First name is required')
+    .max(USER_NAME_MAX_LENGTH, FIRST_NAME_TOO_LONG),
+  last_name: z.string({ error: 'last_name must be text' }).trim().max(USER_NAME_MAX_LENGTH, LAST_NAME_TOO_LONG).optional(),
 });
 export type UserUpdateInput = z.infer<typeof userUpdateSchema>;
 

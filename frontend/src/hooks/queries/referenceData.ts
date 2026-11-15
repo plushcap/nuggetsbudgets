@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient, type QueryKey, type UseQueryResult } from '@tanstack/react-query';
+import type { MerchantShow, MerchantSort } from '@nuggets/shared';
 import type { Merchant, MerchantLite } from '../../services/api';
 import { useKeepPreviousLedgerData } from './invalidation';
 import {
@@ -90,13 +91,16 @@ export function useMerchantsQuery(opts?: { lite?: false }, options?: QueryOverri
 export function useMerchantsQuery(opts?: { lite?: boolean }, options?: QueryOverrides): UseQueryResult<Merchant[] | MerchantLite[]> {
   return useQuery({ queryKey: [...merchantKeys.list(), opts ?? {}], queryFn: () => getMerchants(opts), staleTime: REFERENCE_STALE_TIME, ...options });
 }
+/** A page of the merchant list as the server chooses it; the page before stays up while the next loads. */
 export function usePaginatedMerchantsQuery(
-  params: { page: number; limit: number; search?: string },
+  params: { page: number; limit: number; search?: string; sort?: MerchantSort; show?: MerchantShow },
   options?: QueryOverrides,
 ) {
+  const keepPreviousPage = useKeepPreviousLedgerData<Awaited<ReturnType<typeof getPaginatedMerchants>>>();
   return useQuery({
     queryKey: [...merchantKeys.all, 'paginated', params],
-    queryFn: () => getPaginatedMerchants(params.page, params.limit, params.search),
+    queryFn: () => getPaginatedMerchants(params.page, params.limit, params.search, { sort: params.sort, show: params.show }),
+    placeholderData: keepPreviousPage,
     ...options,
   });
 }

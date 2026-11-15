@@ -225,7 +225,11 @@ describe('detail-page requests', () => {
     expect(sent.filter((u) => u.endsWith(`/api/budgets/items/${ITEM_UUID}/usage`))).toHaveLength(1);
     // Its budget events, for the Budget changes card beside the form: one request.
     expect(sent.filter((u) => u.startsWith('/api/budgets/events'))).toHaveLength(1);
-    expect(sent).toHaveLength(9); // was 6 + one per period up to today's (30 with 30 periods), then the usage and the events
+    // The household's today, for the envelope's suggested monthly amount: the ledger's general
+    // settings, which the app's shell has already loaded (LedgerMoneyFormat) and this bare page asks for.
+    expect(sent.filter((u) => u === '/api/settings/general')).toHaveLength(1);
+    // was 6 + one per period up to today's (30 with 30 periods), then the usage and the events
+    expect(sent.filter((u) => u !== '/api/settings/general')).toHaveLength(9);
   });
 
   it('EditIncomePage: one history request and one page of transactions', async () => {

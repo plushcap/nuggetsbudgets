@@ -332,6 +332,92 @@ describe('RadixTransactionTable row actions', () => {
   });
 });
 
+// A row a closed budget period locks (the list's `closed_period_name`, the server's word)
+// looks locked before the click: the server would only refuse the change.
+describe('RadixTransactionTable rows of a closed budget period', () => {
+  const locked = { ...transaction, id: 2, uuid: 't-2', description: 'Old shop', closed_period_name: 'September 2026' } as unknown as Transaction;
+  const REASON = 'September 2026 is closed: the amount, date, budget and review status stay as they are';
+  const renderRows = () =>
+    renderWithProviders(
+      <Theme>
+        <RadixTransactionTable transactions={[transaction, locked]} users={users} budgetPeriods={budgetPeriods} budgetItems={[{ id: 4, uuid: 'bi-4', name: 'Groceries', type: 'Monthly', status: 'active' }] as never} />
+      </Theme>,
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(updateTransaction).mockResolvedValue({} as Awaited<ReturnType<typeof updateTransaction>>);
+  });
+
+  it('marks the row with a padlock that says why, and turns its review circle off', async () => {
+    renderRows();
+    const [, open, closed] = screen.getAllByRole('row');
+    // The padlock: its reason as a tooltip and for a screen reader.
+    const mark = closed.querySelector('[data-locked]');
+    expect(mark).toHaveAttribute('title', REASON);
+    expect(mark).toHaveTextContent(REASON);
+    expect(open.querySelector('[data-locked]')).toBeNull();
+
+    // The circle still shows the status, and says why it stays.
+    const circle = within(closed).getByRole('button', { name: /^Needs review\. September 2026 is closed: Old shop/ });
+    expect(circle).toBeDisabled();
+    await userEvent.click(circle);
+    expect(updateTransaction).not.toHaveBeenCalled();
+    expect(within(open).getByRole('button', { name: /^Needs review\. Mark reviewed/ })).toBeEnabled();
+
+    // The row still opens: its name is the link to its page, and Edit and More stay.
+    expect(within(closed).getByRole('link', { name: 'Old shop' })).toHaveAttribute('href', expect.stringContaining('/transactions/t-2'));
+    expect(within(closed).getByRole('button', { name: /^Edit Old shop/ })).toBeEnabled();
+    expect(within(closed).getByRole('button', { name: /^Quick actions for Old shop/ })).toBeEnabled();
+  });
+
+  it('shows the same on a phone row: the padlock with "Closed" where "Mark reviewed" was', () => {
+    renderRows();
+    const [open, closed] = Array.from(document.querySelectorAll<HTMLElement>('[data-transaction-row]'));
+    expect(within(open).getByRole('button', { name: /^Mark reviewed: Corner store/ })).toBeEnabled();
+    expect(within(closed).queryByRole('button', { name: /^Mark reviewed:/ })).not.toBeInTheDocument();
+    const mark = closed.querySelector('[data-locked]');
+    expect(mark).toHaveAttribute('title', REASON);
+    expect(mark).toHaveTextContent('Closed');
+    expect(within(closed).getByRole('button', { name: /^Needs review\. September 2026 is closed/ })).toBeDisabled();
+  });
+
+  it('turns off review, budget period and budget item in the right-click menu, and keeps assigning and tagging', async () => {
+    renderRows();
+    fireEvent.contextMenu(screen.getAllByText('Old shop')[0]);
+    expect(await screen.findByText('September 2026 is closed')).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Mark as reviewed' })).toHaveAttribute('data-disabled');
+    expect(screen.getByRole('menuitem', { name: 'Budget period' })).toHaveAttribute('data-disabled');
+    expect(screen.getByRole('menuitem', { name: 'Budget item' })).toHaveAttribute('data-disabled');
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Assign to' }));
+    await userEvent.click(await screen.findByText('Alice Smith'));
+    await waitFor(() => expect(updateTransaction).toHaveBeenCalledWith('t-2', { assigned_to: 7 }));
+  });
+
+  it('turns the same off in the quick-actions sheet, with the reason, and keeps Assign and Edit', async () => {
+    renderRows();
+    const [, , closed] = screen.getAllByRole('row');
+    await userEvent.click(within(closed).getByRole('button', { name: /^Quick actions for Old shop/ }));
+    const sheet = await screen.findByRole('dialog', { name: 'Transaction actions' });
+    expect(within(sheet).getByRole('note')).toHaveTextContent('September 2026 is closed');
+    expect(within(sheet).getByRole('button', { name: 'Mark as reviewed' })).toBeDisabled();
+    expect(within(sheet).getByRole('button', { name: 'Budget period' })).toBeDisabled();
+    expect(within(sheet).getByRole('button', { name: 'Budget item' })).toBeDisabled();
+    expect(within(sheet).getByRole('button', { name: 'Assign to' })).toBeEnabled();
+    expect(within(sheet).getByRole('button', { name: 'Edit transaction' })).toBeEnabled();
+  });
+
+  it('leaves the sheet of a row that is not locked as it was', async () => {
+    renderRows();
+    const [, open] = screen.getAllByRole('row');
+    await userEvent.click(within(open).getByRole('button', { name: /^Quick actions for Corner store/ }));
+    const sheet = await screen.findByRole('dialog', { name: 'Transaction actions' });
+    expect(within(sheet).queryByRole('note')).not.toBeInTheDocument();
+    expect(within(sheet).getByRole('button', { name: 'Mark as reviewed' })).toBeEnabled();
+    expect(within(sheet).getByRole('button', { name: 'Budget item' })).toBeEnabled();
+  });
+});
+
 describe('RadixTransactionTable card', () => {
   it('draws the filters above the rows and the pager under them, in one named card', () => {
     renderWithProviders(

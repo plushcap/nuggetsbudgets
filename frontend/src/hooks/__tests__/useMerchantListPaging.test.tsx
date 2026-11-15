@@ -29,7 +29,7 @@ describe('useMerchantListPaging', () => {
     expect(result.current.location.search).toBe('');
   });
 
-  it('asks for a search once the typing settles, and goes back to page 1 then', () => {
+  it('asks for a search once the typing settles, keeps it in the URL, and goes back to page 1 then', () => {
     vi.useFakeTimers();
     const result = setup('/settings/merchants?page=3');
     act(() => result.current.paging.setSearchTerm('ac'));
@@ -39,6 +39,47 @@ describe('useMerchantListPaging', () => {
     act(() => result.current.paging.setSearchTerm('acm'));
     act(() => vi.advanceTimersByTime(MERCHANT_SEARCH_DEBOUNCE_MS));
     expect(result.current.paging).toMatchObject({ debouncedSearchTerm: 'acm', currentPage: 1 });
+    expect(result.current.location.search).toBe('?q=acm');
+
+    // Emptied: no search, and no `q`.
+    act(() => result.current.paging.setSearchTerm(''));
+    act(() => vi.advanceTimersByTime(MERCHANT_SEARCH_DEBOUNCE_MS));
+    expect(result.current.paging.debouncedSearchTerm).toBe('');
+    expect(result.current.location.search).toBe('');
+  });
+
+  it("starts from the URL's search, and keeps the order and the view when it changes", () => {
+    vi.useFakeTimers();
+    const result = setup('/settings/merchants?q=50%25+off&sort=used&show=no-rules&page=2');
+    expect(result.current.paging).toMatchObject({ searchTerm: '50% off', debouncedSearchTerm: '50% off', currentPage: 2 });
+    // Nothing typed: nothing asked, and the page stays.
+    act(() => vi.advanceTimersByTime(MERCHANT_SEARCH_DEBOUNCE_MS * 2));
+    expect(result.current.paging.currentPage).toBe(2);
+
+    act(() => result.current.paging.setSearchTerm('50%'));
+    act(() => vi.advanceTimersByTime(MERCHANT_SEARCH_DEBOUNCE_MS));
+    expect(result.current.location.search).toBe('?q=50%25&sort=used&show=no-rules');
+  });
+
+  it('reads spaces alone as no search, and leaves them in the box', () => {
+    vi.useFakeTimers();
+    const result = setup('/settings/merchants?page=2');
+    act(() => result.current.paging.setSearchTerm('  '));
+    act(() => vi.advanceTimersByTime(MERCHANT_SEARCH_DEBOUNCE_MS * 2));
+    expect(result.current.paging).toMatchObject({ searchTerm: '  ', debouncedSearchTerm: '', currentPage: 2 });
+    expect(result.current.location.search).toBe('?page=2');
+  });
+
+  it('shows the search of a link followed while the list is open', () => {
+    vi.useFakeTimers();
+    const result = setup('/settings/merchants?q=acme');
+    act(() => { void result.current.navigate('/settings/merchants?q=bolt&page=2'); });
+    expect(result.current.paging).toMatchObject({ searchTerm: 'bolt', debouncedSearchTerm: 'bolt', currentPage: 2 });
+    act(() => { void result.current.navigate('/settings/merchants'); });
+    expect(result.current.paging).toMatchObject({ searchTerm: '', debouncedSearchTerm: '' });
+    // The box followed the link; it doesn't write the old search back.
+    act(() => vi.advanceTimersByTime(MERCHANT_SEARCH_DEBOUNCE_MS * 2));
+    expect(result.current.location.search).toBe('');
   });
 
   // The page was kept in state, seeded from the URL once, so a link to the list (or to
@@ -79,6 +120,7 @@ describe('useMerchantListPaging', () => {
     act(() => result.current.paging.setSearchTerm('ac'));
     act(() => vi.advanceTimersByTime(MERCHANT_SEARCH_DEBOUNCE_MS));
     expect(result.current.paging.debouncedSearchTerm).toBe('ac');
+    expect(result.current.location.search).toBe('?sort=used&show=no-rules&q=ac');
     act(() => result.current.paging.clear());
     expect(result.current.paging).toMatchObject({ searchTerm: '', debouncedSearchTerm: '', sort: 'name', show: 'all', currentPage: 1 });
     expect(result.current.location.search).toBe('');

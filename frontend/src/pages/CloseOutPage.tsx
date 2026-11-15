@@ -7,6 +7,7 @@ import {
   useAccountsQuery,
   useBudgetPeriodsQuery,
   useBudgetPeriodItemsQuery,
+  useCloseOutStatusQuery,
   useEnvelopeBalanceQuery,
   useZeroBalanceAccountsQuery,
 } from '../hooks/queries';
@@ -17,6 +18,8 @@ import EnvelopeSavingsTransferSection from '../components/closeout/EnvelopeSavin
 import OverspentItemsModal from '../components/closeout/OverspentItemsModal';
 import OverspentSummaryCard from '../components/closeout/OverspentSummaryCard';
 import { closeOutSteps } from '../components/closeout/closeOutSteps';
+import ClosePeriodCard from '../components/closeout/ClosePeriodCard';
+import ClosedPeriodNotice from '../components/closeout/ClosedPeriodNotice';
 import { periodMonth } from '../components/closeout/periodMonth';
 import { periodLabel, useBudgetPeriodSelection } from '../hooks/useBudgetPeriodSelection';
 import { EMPTY_LIST } from '../utils/emptyList';
@@ -60,6 +63,12 @@ const CloseOutPage: React.FC = () => {
   // counted as its envelopes are, by the period a transaction is filed under. Its balance today
   // made a past month disagree by everything since.
   const envelopeBalanceQuery = useEnvelopeBalanceQuery(currentPeriod?.uuid);
+  // The checks as the server works them out, which closing enforces: the steps and the Close
+  // button read these, never figures worked out again here.
+  const statusQuery = useCloseOutStatusQuery(currentPeriod?.uuid);
+  const closeOutStatus = statusQuery.data;
+  // Closed (the periods list says so first; the status once it has loaded): read-only.
+  const periodClosed = closeOutStatus?.closed ?? !!currentPeriod?.closed_at;
   const periodAccounts = useMemo(
     () => withEnvelopeBalances(accounts, envelopeBalanceQuery.data?.data),
     [accounts, envelopeBalanceQuery.data],
@@ -168,22 +177,19 @@ const CloseOutPage: React.FC = () => {
     );
   }
 
-  const steps = closeOutSteps({
-    loading,
-    failed: loadFailed,
-    itemCount: budgetPeriodItems.length,
-    overspentCount: overspentMonthly.length + overspentEnvelopes.length,
-    zeroBalanceAccounts: closeOutData?.zero_balance.accounts ?? EMPTY_LIST,
-    envelope: closeOutData?.envelope ?? null,
-    envelopeUnavailable: envelopeUnavailable !== null,
-    hasEnvelopeAccount: accounts.some((a) => a.is_envelope_account),
-  });
+  const steps = closeOutSteps(
+    closeOutStatus
+      ? { state: 'ready', status: closeOutStatus }
+      : statusQuery.isError ? { state: 'failed' } : { state: 'loading' },
+  );
 
   return (
     <PageContainer>
       {header}
       <PageStack roomy>
         <StepList label="Close-out steps" steps={steps} />
+
+        <ClosedPeriodNotice period={currentPeriod} />
 
         {error && <Notice tone="danger">{error}</Notice>}
 
@@ -247,6 +253,7 @@ const CloseOutPage: React.FC = () => {
               failed={zeroBalanceQuery.isError}
               fullAccounts={accounts}
               budgetPeriods={budgetPeriods}
+              readOnly={periodClosed}
             />
 
             <Grid columns="repeat(auto-fit, minmax(min(100%, 420px), 1fr))" gap={ROOMY_GAP}>
@@ -256,6 +263,7 @@ const CloseOutPage: React.FC = () => {
                 fullAccounts={accounts}
                 budgetPeriods={budgetPeriods}
                 periodId={currentPeriod?.uuid ?? ''}
+                readOnly={periodClosed}
               />
               <EnvelopeSavingsTransferSection
                 budgetPeriodItems={budgetPeriodItems}
@@ -265,6 +273,16 @@ const CloseOutPage: React.FC = () => {
                 nextMonth={nextPeriod ? periodMonth(nextPeriod) : null}
               />
             </Grid>
+
+            {currentPeriod && (
+              <ClosePeriodCard
+                periodName={currentPeriod.name}
+                month={periodMonth(currentPeriod)}
+                periodUuid={currentPeriod.uuid}
+                status={closeOutStatus}
+                failed={statusQuery.isError}
+              />
+            )}
           </>
         )}
       </PageStack>

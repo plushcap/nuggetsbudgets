@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createPeriodLabel, monthName, nextPeriodMonth } from '../CreatePeriodDialog';
+import { missingNextMonth, monthName, nextPeriodMonth } from '../CreatePeriodDialog';
 
 const period = (year: number, month_number: number) => ({ year, month_number });
 
@@ -25,15 +25,26 @@ describe('nextPeriodMonth', () => {
   });
 });
 
-describe('createPeriodLabel', () => {
-  it('names the month the dialog opens on', () => {
-    expect(createPeriodLabel([period(2031, 11)], '2031-11-14')).toBe('Create December period');
-    expect(createPeriodLabel([], '2031-11-14')).toBe('Create November period');
+describe('missingNextMonth', () => {
+  it('is the month after the period shown, while the ledger has no period for it', () => {
+    expect(missingNextMonth([period(2031, 11)], period(2031, 11))).toEqual({ year: 2031, month: 12 });
+    // Not the month after the newest period: a gap after the one shown is what the stepper can't reach.
+    expect(missingNextMonth([period(2031, 5), period(2031, 7)], period(2031, 5))).toEqual({ year: 2031, month: 6 });
   });
 
-  it('names no month when the one it would open on is taken', () => {
-    const all = Array.from({ length: 13 }, (_, ahead) => period(2031 + Math.floor((4 + ahead) / 12), ((4 + ahead) % 12) + 1));
-    expect(createPeriodLabel(all, '2031-05-20')).toBe('Create period');
+  it('goes into next year past December', () => {
+    expect(missingNextMonth([period(2031, 12)], period(2031, 12))).toEqual({ year: 2032, month: 1 });
+    expect(missingNextMonth([period(2031, 12), period(2032, 1)], period(2031, 12))).toBeNull();
+  });
+
+  it('is none when the next month has a period, whatever the date and the later months', () => {
+    expect(missingNextMonth([period(2031, 5), period(2031, 6)], period(2031, 5))).toBeNull();
+    expect(missingNextMonth([period(2031, 5), period(2031, 6)], period(2031, 6))).toEqual({ year: 2031, month: 7 });
+  });
+
+  it("counts an archived period: it still holds its month", () => {
+    const archived = { ...period(2031, 6), archived_at: '2031-06-20T12:00:00.000Z' };
+    expect(missingNextMonth([period(2031, 5), archived], period(2031, 5))).toBeNull();
   });
 });
 

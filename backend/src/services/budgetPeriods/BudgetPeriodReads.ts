@@ -7,6 +7,7 @@ import { BudgetService } from '../BudgetService.js';
 import { BudgetItemNotFoundError } from '../budgetItems/BudgetItemEditor.js';
 import { noEnvelopeAccount } from './BudgetPeriodError.js';
 import { budgetPeriodIdOf, budgetPeriodItemIdOf } from './periodLookups.js';
+import type { OrderedPeriod } from './periodOrder.js';
 
 /**
  * What the budget page, the budget-period settings page and the budget-item pages read
@@ -29,6 +30,18 @@ interface ManagedBudgetPeriodRow {
   end_date: string;
   /** When it was archived (pg reads a timestamptz as a Date), null while it is shown. */
   archived_at: Date | null;
+  /** When it was closed (read-only since), null while it is open. */
+  closed_at: Date | null;
+  /** Whether it was closed as it was, without its close-out checks. */
+  closed_unchecked: boolean;
+  /** Whether its last day has passed. */
+  ended: boolean;
+  /** For an open period, the earliest open period before it (closed first); else null. */
+  close_first: OrderedPeriod | null;
+  /** For a closed period, the newest closed period after it (reopened first); else null. */
+  reopen_first: OrderedPeriod | null;
+  /** How many open periods before it closeEarlierPeriods would close. */
+  earlier_closable: number;
   transaction_count: string;
   budget_item_count: string;
   budget_transaction_count: string;
@@ -41,9 +54,14 @@ interface BudgetPeriodStatsRow {
   latest_year: number | null;
 }
 
-/** Every period of the ledger, oldest first. */
-export async function listBudgetPeriods() {
-  return getDb().selectFrom('budget_period').selectAll().orderBy('year', 'asc').orderBy('month_number', 'asc').execute();
+/**
+ * Every period of the ledger, oldest first; with `openOnly`, the ones a transaction can be
+ * filed under: neither closed (read-only, periodClose.ts) nor archived.
+ */
+export async function listBudgetPeriods(openOnly = false) {
+  let query = getDb().selectFrom('budget_period').selectAll();
+  if (openOnly) query = query.where('closed_at', 'is', null).where('archived_at', 'is', null);
+  return query.orderBy('year', 'asc').orderBy('month_number', 'asc').execute();
 }
 
 /** A period's figures per item (get_budget_period_summary). */
@@ -193,8 +211,12 @@ export async function envelopeBalanceThroughPeriod(periodUuid: string) {
   return { accounts: rows.map((row) => ({ uuid: row.uuid, balance: centsToNumber(numericToCents(row.balance)) })) };
 }
 
-/** Every period with its counts of transactions, items and budget events, and the periods' span, for the settings page. */
-export async function budgetPeriodsForManagement() {
+/**
+ * Every period with its counts of transactions, items and budget events, and the periods' span,
+ * for the settings page; with `openOnly`, the open ones (neither closed nor archived), as
+ * {@link listBudgetPeriods} picks them. The span is always every period's.
+ */
+export async function budgetPeriodsForManagement(openOnly = false) {
   // Raw sql: an aggregate of several grouped subqueries.
   const periods = await sql<ManagedBudgetPeriodRow>`
     SELECT
@@ -206,6 +228,9 @@ export async function budgetPeriodsForManagement() {
       bp.start_date,
       bp.end_date,
       bp.archived_at,
+      bp.closed_at,
+      bp.closed_at IS NOT NULL AND bp.closed_unchecked AS closed_unchecked,
+      bp.end_date < app_today() AS ended,
       COALESCE(t_count.transaction_count, 0) as transaction_count,
       COALESCE(bpi_count.budget_item_count, 0) as budget_item_count,
       COALESCE(bpt_count.budget_transaction_count, 0) as budget_transaction_count
@@ -229,6 +254,7 @@ export async function budgetPeriodsForManagement() {
       LEFT JOIN budget_period_transactions bpt ON bpi.id = bpt.budget_period_item_id
       GROUP BY bpi.budget_period_id
     ) bpt_count ON bp.id = bpt_count.budget_period_id
+    WHERE ${openOnly ? sql`bp.closed_at IS NULL AND bp.archived_at IS NULL` : sql`TRUE`}
     ORDER BY bp.year, bp.month_number
   `.execute(getDb());
 
@@ -242,9 +268,54 @@ export async function budgetPeriodsForManagement() {
 
   const currentYear = yearMonthOf(await appToday()).year;
   return {
-    periods: periods.rows,
+    periods: withOrder(periods.rows, await periodsInOrder()),
     stats: stats.rows[0] || { total_periods: 0, earliest_year: currentYear, latest_year: currentYear },
   };
+}
+
+/** Every period of the ledger in the order they are closed in (first day, then id), with what the order reads. */
+async function periodsInOrder() {
+  const { rows } = await sql<OrderedPeriod & { id: number; closed: boolean; ended: boolean }>`
+    SELECT bp.id, bp.uuid, bp.name, bp.year, bp.month_number,
+           bp.closed_at IS NOT NULL AS closed,
+           bp.end_date < app_today() AS ended
+      FROM budget_period bp
+     ORDER BY bp.start_date, bp.id
+  `.execute(getDb());
+  return rows;
+}
+
+/**
+ * The rows with their place in the closing order (periodOrder.ts), the same answers a
+ * period's close-out status gives: an open period's `close_first` and `earlier_closable`, a
+ * closed one's `reopen_first`. Worked out over every period of the ledger, whichever the rows are.
+ */
+function withOrder<T extends { id: number }>(
+  rows: T[],
+  ordered: (OrderedPeriod & { id: number; closed: boolean; ended: boolean })[],
+): (T & { close_first: OrderedPeriod | null; reopen_first: OrderedPeriod | null; earlier_closable: number })[] {
+  const name = (period: OrderedPeriod): OrderedPeriod =>
+    ({ uuid: period.uuid, name: period.name, year: period.year, month_number: period.month_number });
+  const place = new Map<number, { close_first: OrderedPeriod | null; reopen_first: OrderedPeriod | null; earlier_closable: number }>();
+  // Oldest first: the earliest open period so far, and how many open ones in a row have ended.
+  let firstOpen: OrderedPeriod | null = null;
+  let closable = 0;
+  let running = false;
+  for (const period of ordered) {
+    place.set(period.id, { close_first: period.closed ? null : firstOpen, reopen_first: null, earlier_closable: period.closed ? 0 : closable });
+    if (period.closed) continue;
+    firstOpen ??= name(period);
+    if (period.ended && !running) closable += 1;
+    else running = true;
+  }
+  // Newest first: the newest closed period so far.
+  let newestClosed: OrderedPeriod | null = null;
+  for (const period of [...ordered].reverse()) {
+    const own = place.get(period.id);
+    if (own && period.closed) own.reopen_first = newestClosed;
+    if (period.closed) newestClosed ??= name(period);
+  }
+  return rows.map((row) => ({ ...row, ...(place.get(row.id) ?? { close_first: null, reopen_first: null, earlier_closable: 0 }) }));
 }
 
 /** A period item's budget events (budget changes and transfers), newest first. */

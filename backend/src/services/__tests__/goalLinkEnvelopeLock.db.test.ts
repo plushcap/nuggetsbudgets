@@ -143,7 +143,7 @@ describe('linking an envelope to a goal', () => {
     expect(await openLinks(g)).toEqual([]);
   });
 
-  it('made while the envelope is merged into that goal (the goal\'s id lower), waits for the merge and is refused', async () => {
+  it('made while a merge of the envelope into that goal waits (the goal\'s id lower): no deadlock, the merge refused, the link made', async () => {
     const g = await goal();
     const e = await envelope();
     expect(g.id).toBeLessThan(e.id);
@@ -162,9 +162,11 @@ describe('linking an envelope to a goal', () => {
       holder.client.release();
     }
     // The link took the envelope first, then waited for the goal the merge held, while the merge
-    // waited for the envelope: a deadlock, which the link answered with a 500.
-    expect({ merge: await merging, link: await linking }).toEqual({ merge: 'ok', link: '400 BUDGET_ITEM_ARCHIVED' });
-    expect(await openLinks(g)).toEqual([]);
+    // waited for the envelope: a deadlock, which the link answered with a 500. Now the two take
+    // the rows in one order; the merge, under its locks, is refused (an envelope and a goal are
+    // different kinds), and the link is made.
+    expect({ merge: await merging, link: await linking }).toEqual({ merge: '409 BUDGET_ITEM_KIND_MISMATCH', link: 'ok' });
+    expect(await openLinks(g)).toEqual([{ budget_item_id: e.id }]);
   }, 30_000);
 
   it('made while an item the goal links is merged into the envelope, waits for the merge, and both finish', async () => {

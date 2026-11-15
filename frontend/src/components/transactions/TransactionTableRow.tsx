@@ -5,13 +5,14 @@ import { MoreHorizontal, Pencil } from 'lucide-react';
 import { rowClick } from '../StretchedLink';
 import { Money } from '../LedgerMoneyFormat';
 import { SMALL_TEXT, cx } from '../templateStyles';
-import { isReviewed, rowLabel, selectLabel, type TransactionRowViewProps } from './transactionRows';
+import { isLockedByClosedPeriod, isReviewed, rowLabel, selectLabel, type TransactionRowViewProps } from './transactionRows';
 import {
   AmountText,
   AssignChip,
   Assignee,
   BudgetItemLabel,
   EmptyMark,
+  LockMark,
   NoteChip,
   PayeeLink,
   ReviewToggle,
@@ -35,7 +36,8 @@ const FLUID = { maxWidth: '0px' } as const;
 
 /**
  * A desktop row: select, review circle, date, payee over account, type, budget item over
- * period, tags, assignee, status, amount, then Edit and More. A click on the row opens the
+ * period, tags (and a padlock on a row a closed budget period locks), assignee, status,
+ * amount, then Edit and More. A click on the row opens the
  * transaction, as the payee's link does for the keyboard; the right-click menu offers the same
  * quick actions as the More button.
  */
@@ -62,6 +64,7 @@ const TransactionTableRow: React.FC<TransactionTableRowProps> = ({
   const hasTags = !!transaction.tags && transaction.tags.length > 0;
   // A task nobody has taken: the row offers to assign it.
   const canAssign = !transaction.assigned_to && !isReviewed(transaction);
+  const locked = isLockedByClosedPeriod(transaction);
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger>
@@ -108,10 +111,11 @@ const TransactionTableRow: React.FC<TransactionTableRowProps> = ({
           </Table.Cell>
           <Table.Cell className={TIGHT}>
             <Flex gap="6px" align="center">
+              <LockMark transaction={transaction} />
               <TagIcons tags={transaction.tags} />
               {note && <NoteChip transaction={transaction} note={note} to={href} />}
               {canAssign && <AssignChip transaction={transaction} onAssign={(opener) => onOpenActions(transaction, opener, 'assignUser')} />}
-              {!hasTags && !note && !canAssign && <EmptyMark />}
+              {!hasTags && !note && !canAssign && !locked && <EmptyMark />}
             </Flex>
           </Table.Cell>
           <Table.Cell className={TIGHT}>

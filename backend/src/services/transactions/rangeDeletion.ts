@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 import type { TransactionRangePreviewInput } from '@nuggets/shared';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
+import { assertTransactionsOpen } from '../budgetPeriods/closedPeriods.js';
 import { errorCode } from '../../utils/errors.js';
 import { appToday } from '../../utils/appDate.js';
 import { accountBalanceService } from '../AccountBalanceService.js';
@@ -215,6 +216,8 @@ export async function selectionKeyNow(range: DeletionRange): Promise<string> {
 export async function previewRangeDeletion(range: DeletionRange): Promise<DeletionTotals & { selectionKey: string }> {
   await assertNotFuture(range);
   const now = await deletionNow(range);
+  // Nothing of a closed budget period is deleted (409 BUDGET_PERIOD_CLOSED): said at the preview.
+  await assertTransactionsOpen(now.ids);
   logger.info({ count: now.count, affectedAccounts: now.affected_accounts }, 'Transaction deletion preview completed');
   return { ...totalsOf(now), selectionKey: selectionKeyOf(now.ids, now.contents) };
 }
@@ -291,6 +294,9 @@ export async function deleteRange(
       // transaction gone. So none is deleted below that this didn't read.
       const locked = await deletionNow(range);
       if (selectionKeyOf(locked.ids, locked.contents) !== selectionKey) throw previewOutdated(locked.count);
+      // A period closed since the preview keeps its transactions (409 BUDGET_PERIOD_CLOSED,
+      // nothing deleted); the others' periods stay locked open until this commits.
+      await assertTransactionsOpen(locked.ids);
       if (locked.count === 0) {
         logger.info('No transactions found to delete');
         return totalsOf(locked, 0);

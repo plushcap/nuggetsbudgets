@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ChevronDown } from 'lucide-react';
 import { Box, Button, Flex, IconButton, Select, Table, Text } from '@radix-ui/themes';
-import type { SyncLog } from '@nuggets/shared';
+import { SYNC_LOG_SEARCH_MAX, type SyncLog } from '@nuggets/shared';
 import { useImportSyncLogQuery } from '../hooks/queries/imports';
 import { useAccountsQuery } from '../hooks/queries';
 import { useInstitutionsQuery } from '../hooks/queries/referenceData';
@@ -21,10 +22,21 @@ import KeyValueList, { KeyValueRow } from '../components/KeyValueList';
 import { useHideGlobalSearch } from '../components/shell/pageChrome';
 import { SMALL_TEXT, cx } from '../components/templateStyles';
 
-/** How many of the latest syncs the page reads (the API's most in one answer), and a page of the table. */
-const LOADED = 500;
-const PAGE_SIZE = 25;
+/** A page of the table until another size is chosen, and the sizes its footer offers. */
+const DEFAULT_PAGE_SIZE = 25;
+const PAGE_SIZES = [25, 50, 100] as const;
+/** How long the search waits after the last keystroke before it asks the server. */
+export const SYNC_SEARCH_DEBOUNCE_MS = 300;
 const ALL = 'all';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The URL's `page`: a whole number from 1, else 1. */
+const pageOf = (param: string | null): number => {
+  const page = Number(param);
+  return Number.isInteger(page) && page >= 1 ? page : 1;
+};
+/** A status or trigger from the URL: the log's word (at most its column's 50 characters), else every one. */
+const wordOf = (param: string | null): string => (param && param.length <= 50 ? param : ALL);
 
 // A sync's outcome and what started it are the sync log's own words (not a list's): the ones
 // the importer writes get a plainer word, any other is shown as it is.
@@ -62,61 +74,111 @@ const resultWords = (log: SyncLog): string => {
   return log.sync_status === 'failed' ? 'Nothing was imported' : 'Nothing new';
 };
 
+/**
+ * The ledger's bank syncs, newest first. The server filters, counts and pages them: the page
+ * asks for one page of the syncs its filters leave, and shows the whole log's counts beside
+ * them. The filters and the page are in the address (`?q=&status=&trigger=&account=&page=`,
+ * each left out at its default), so a filtered view can be linked to and survives a reload.
+ */
 const BankImportSyncHistoryPage: React.FC = () => {
-  const [searchTerm, setSearchTerm] = useState('');
-  const [status, setStatus] = useState(ALL);
-  const [trigger, setTrigger] = useState(ALL);
-  const [page, setPage] = useState(1);
+  const [params, setSearchParams] = useSearchParams();
+  const search = (params.get('q') ?? '').trim().slice(0, SYNC_LOG_SEARCH_MAX);
+  const status = wordOf(params.get('status'));
+  const trigger = wordOf(params.get('trigger'));
+  const accountParam = params.get('account');
+  const account = accountParam && UUID.test(accountParam) ? accountParam : ALL;
+  const page = pageOf(params.get('page'));
+  // The search box's text as typed; the address (and the request) gets it once the typing settles.
+  const [searchTerm, setSearchTerm] = useState(search);
+  /** The search the box last agreed with: what it wrote to the address, or what it was last filled from. */
+  const settled = useRef(search);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   useHideGlobalSearch();
 
-  const { data, isLoading, isFetching, error, refetch } = useImportSyncLogQuery(LOADED, 0);
-  const syncLogs: SyncLog[] = data?.syncLogs ?? EMPTY_LIST;
-  const total = data?.pagination.total ?? syncLogs.length;
+  /** Sets (or, with null, removes) URL params; the list's own changes replace the URL, so Back leaves the list. */
+  const setParams = useCallback(
+    (changes: Record<string, string | null>) =>
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          for (const [name, value] of Object.entries(changes)) {
+            if (value === null) next.delete(name);
+            else next.set(name, value);
+          }
+          return next;
+        },
+        { replace: true },
+      ),
+    [setSearchParams],
+  );
+  const setPage = (next: number) => setParams({ page: next > 1 ? String(next) : null });
+  /** A filter's new choice, from the first page of what it leaves. */
+  const setFilter = (name: 'status' | 'trigger' | 'account') => (value: string) =>
+    setParams({ [name]: value === ALL ? null : value, page: null });
+
+  // A search the box didn't write (a link to the list followed while it is open, such as its
+  // own tab): the box shows it. Compared with the address alone, the box wrote its old text back.
+  useEffect(() => {
+    if (search === settled.current) return;
+    settled.current = search;
+    setSearchTerm(search);
+  }, [search]);
+
+  const typed = searchTerm.trim().slice(0, SYNC_LOG_SEARCH_MAX);
+  useEffect(() => {
+    if (typed === settled.current) return undefined;
+    const timer = setTimeout(() => {
+      settled.current = typed;
+      setParams({ q: typed === '' ? null : typed, page: null });
+    }, SYNC_SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [typed, setParams]);
+
+  const { data, isLoading, isFetching, isPlaceholderData, error, refetch } = useImportSyncLogQuery(pageSize, (page - 1) * pageSize, {
+    ...(status === ALL ? {} : { status }),
+    ...(trigger === ALL ? {} : { trigger }),
+    ...(account === ALL ? {} : { account }),
+    ...(search === '' ? {} : { search }),
+  });
+  const rows: SyncLog[] = data?.syncLogs ?? EMPTY_LIST;
+  const counts = data?.counts ?? { total: 0, completed: 0, failed: 0 };
+  const matching = data?.pagination.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(matching / pageSize));
+
+  // A page past the last (a link to one, or syncs deleted since): the last page there is.
+  const pastTheEnd = data !== undefined && !isPlaceholderData && page > totalPages;
+  useEffect(() => {
+    if (pastTheEnd) setParams({ page: totalPages > 1 ? String(totalPages) : null });
+  }, [pastTheEnd, totalPages, setParams]);
 
   // A log names its account and institution by id: their names, for the row's detail.
   const { data: accounts } = useAccountsQuery(true, { meta: { suppressErrorToast: true } });
   const { data: institutions } = useInstitutionsQuery({ meta: { suppressErrorToast: true } });
-  const accountName = (id: number | null) => (id === null ? null : accounts?.find((account) => account.id === id)?.name ?? null);
+  const accountName = (id: number | null) => (id === null ? null : accounts?.find((item) => item.id === id)?.name ?? null);
   const institutionName = (id: number | null) => (id === null ? null : institutions?.find((institution) => institution.id === id)?.name ?? null);
+  // The accounts a sync can be for: those linked to the bank, and the one the address names.
+  const syncedAccounts = (accounts ?? EMPTY_LIST).filter((item) => item.import_account_id !== null || item.uuid === account);
 
-  // The statuses and triggers there are in the log, for the two selects.
-  const statuses = useMemo(() => [...new Set(syncLogs.map((log) => log.sync_status))].sort(), [syncLogs]);
-  const triggers = useMemo(() => [...new Set(syncLogs.map((log) => log.sync_trigger))].sort(), [syncLogs]);
+  // The statuses and triggers there are in the log (the server's lists), and the one chosen.
+  const withChosen = (values: readonly string[], chosen: string) =>
+    chosen === ALL || values.includes(chosen) ? values : [...values, chosen].sort();
+  const statuses = withChosen(data?.statuses ?? EMPTY_LIST, status);
+  const triggers = withChosen(data?.triggers ?? EMPTY_LIST, trigger);
 
-  const filteredSyncLogs = useMemo(() => {
-    const term = searchTerm.trim().toLowerCase();
-    return syncLogs.filter((log) => {
-      if (status !== ALL && log.sync_status !== status) return false;
-      if (trigger !== ALL && log.sync_trigger !== trigger) return false;
-      if (!term) return true;
-      return [log.sync_type, log.sync_status, statusWord(log), log.sync_trigger, triggerWord(log.sync_trigger), log.import_provider, log.error_message]
-        .some((text) => text?.toLowerCase().includes(term));
-    });
-  }, [syncLogs, searchTerm, status, trigger]);
-
-  const filtered = searchTerm.trim() !== '' || status !== ALL || trigger !== ALL;
-  // How the listed syncs ended, said beside the filters: a failure shows without filtering for it.
-  const withStatus = (wanted: string) => syncLogs.filter((log) => log.sync_status === wanted).length;
+  const filtered = search !== '' || status !== ALL || trigger !== ALL || account !== ALL;
+  // How the ledger's syncs ended, said beside the filters: a failure shows without filtering for it.
   const summary = [
-    `${syncLogs.length} ${syncLogs.length === 1 ? 'sync' : 'syncs'}`,
-    `${withStatus('completed')} completed`,
-    `${withStatus('failed')} failed`,
-    ...(filtered ? [`${filteredSyncLogs.length} shown`] : []),
+    `${counts.total.toLocaleString()} ${counts.total === 1 ? 'sync' : 'syncs'}`,
+    `${counts.completed.toLocaleString()} completed`,
+    `${counts.failed.toLocaleString()} failed`,
+    ...(filtered ? [`${matching.toLocaleString()} matching`] : []),
   ].join(' · ');
-  const totalPages = Math.max(1, Math.ceil(filteredSyncLogs.length / PAGE_SIZE));
-  const currentPage = Math.min(page, totalPages);
-  const rows = filteredSyncLogs.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
-  const firstPage = <Value,>(set: (value: Value) => void) => (value: Value) => {
-    set(value);
-    setPage(1);
-  };
   const clearFilters = () => {
+    settled.current = '';
     setSearchTerm('');
-    setStatus(ALL);
-    setTrigger(ALL);
-    setPage(1);
+    setParams({ q: null, status: null, trigger: null, account: null, page: null });
   };
   const toggle = (uuid: string) =>
     setExpanded((open) => {
@@ -158,11 +220,11 @@ const BankImportSyncHistoryPage: React.FC = () => {
   }
 
   const empty =
-    filteredSyncLogs.length > 0 ? undefined : filtered ? (
+    matching > 0 ? undefined : filtered ? (
       <EmptyState
         bare
         title="No syncs match"
-        description="Try other words, or another status or trigger."
+        description="Try other words, or another status, trigger or account."
         action={
           <Button variant="soft" color="gray" onClick={clearFilters}>
             Clear filters
@@ -183,7 +245,7 @@ const BankImportSyncHistoryPage: React.FC = () => {
           label="Filter syncs"
           actions={
             <>
-              {syncLogs.length > 0 && (
+              {counts.total > 0 && (
                 <Text color="gray" className={SMALL_TEXT}>
                   {summary}
                 </Text>
@@ -194,9 +256,9 @@ const BankImportSyncHistoryPage: React.FC = () => {
             </>
           }
         >
-          <FilterSearch label="Search sync logs" value={searchTerm} onChange={firstPage(setSearchTerm)} />
+          <FilterSearch label="Search sync logs" value={searchTerm} onChange={setSearchTerm} />
           <FilterField label="Status" htmlFor="sync-status">
-            <Select.Root size="2" value={status} onValueChange={firstPage(setStatus)}>
+            <Select.Root size="2" value={status} onValueChange={setFilter('status')}>
               <Select.Trigger id="sync-status" />
               <Select.Content>
                 <Select.Item value={ALL}>All</Select.Item>
@@ -209,7 +271,7 @@ const BankImportSyncHistoryPage: React.FC = () => {
             </Select.Root>
           </FilterField>
           <FilterField label="Trigger" htmlFor="sync-trigger">
-            <Select.Root size="2" value={trigger} onValueChange={firstPage(setTrigger)}>
+            <Select.Root size="2" value={trigger} onValueChange={setFilter('trigger')}>
               <Select.Trigger id="sync-trigger" />
               <Select.Content>
                 <Select.Item value={ALL}>All</Select.Item>
@@ -221,6 +283,21 @@ const BankImportSyncHistoryPage: React.FC = () => {
               </Select.Content>
             </Select.Root>
           </FilterField>
+          {syncedAccounts.length > 0 && (
+            <FilterField label="Account" htmlFor="sync-account">
+              <Select.Root size="2" value={account} onValueChange={setFilter('account')}>
+                <Select.Trigger id="sync-account" />
+                <Select.Content>
+                  <Select.Item value={ALL}>All</Select.Item>
+                  {syncedAccounts.map((item) => (
+                    <Select.Item key={item.uuid} value={item.uuid}>
+                      {item.name}
+                    </Select.Item>
+                  ))}
+                </Select.Content>
+              </Select.Root>
+            </FilterField>
+          )}
         </FilterBar>
 
         <TableCard
@@ -228,25 +305,18 @@ const BankImportSyncHistoryPage: React.FC = () => {
           minWidth="0"
           empty={empty}
           footer={
-            totalPages > 1 || total > syncLogs.length ? (
-              <Flex direction="column" gap="2">
-                {totalPages > 1 && (
-                  <SharedPagination
-                    variant="footer"
-                    currentPage={currentPage}
-                    totalPages={totalPages}
-                    totalItems={filteredSyncLogs.length}
-                    itemsPerPage={PAGE_SIZE}
-                    onPageChange={setPage}
-                    itemLabel="syncs"
-                  />
-                )}
-                {total > syncLogs.length && (
-                  <Text color="gray" className={SMALL_TEXT}>
-                    The latest {syncLogs.length} of {total} syncs are listed.
-                  </Text>
-                )}
-              </Flex>
+            matching > 0 ? (
+              <SharedPagination
+                variant="footer"
+                className={isFetching ? 'opacity-60' : ''}
+                currentPage={Math.min(page, totalPages)}
+                totalPages={totalPages}
+                totalItems={matching}
+                itemsPerPage={pageSize}
+                onPageChange={setPage}
+                {...(matching > PAGE_SIZES[0] ? { pageSizeOptions: PAGE_SIZES, onItemsPerPageChange: setPageSize } : {})}
+                itemLabel="syncs"
+              />
             ) : undefined
           }
         >

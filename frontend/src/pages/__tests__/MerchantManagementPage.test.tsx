@@ -24,8 +24,8 @@ const merchant = {
 const emptyArr: never[] = [];
 const merchantsPage = vi.hoisted(() => vi.fn());
 /** The paged list as the server answers it: this page's merchants, and how many pages there are. */
-const listed = vi.hoisted(() => ({ merchants: [] as unknown[], totalPages: 1 }));
-/** The ledger's whole list (GET /merchants), and each request for it. */
+const listed = vi.hoisted(() => ({ merchants: [] as unknown[], totalPages: 1, previous: false }));
+/** The ledger's whole list (GET /merchants), which only the dialogs read, and each request for it. */
 const wholeList = vi.hoisted(() => ({ merchants: [] as unknown[], asked: [] as boolean[] }));
 /** The tags list as it has loaded: none until a test sets them (still loading, or failed). */
 const tagList = vi.hoisted(() => ({ tags: [] as unknown[] }));
@@ -40,6 +40,8 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
       return {
         data: { merchants: listed.merchants.length ? listed.merchants : emptyArr, pagination: { total: listed.merchants.length, totalPages: listed.totalPages } },
         isLoading: false,
+        // The page before, kept on screen while the one asked for loads.
+        isPlaceholderData: listed.previous,
       };
     },
     useMerchantsQuery: (_opts?: unknown, options?: { enabled?: boolean }) => {
@@ -76,6 +78,7 @@ describe('MerchantManagementPage list', () => {
   });
   afterEach(() => {
     listed.totalPages = 1;
+    listed.previous = false;
   });
   const lastPage = () =>
     merchantsPage.mock.calls[merchantsPage.mock.calls.length - 1]?.[0] as { page: number; search: string };
@@ -94,6 +97,18 @@ describe('MerchantManagementPage list', () => {
     listed.totalPages = 2;
     renderAt('/settings/merchants?page=7');
     await waitFor(() => expect(lastPage()).toMatchObject({ page: 2 }));
+  });
+
+  // While the page asked for loads, the page before is still shown, with the page count of the
+  // view it came from (a search with one page, say): that count says nothing about this one.
+  it("keeps the URL's page while the page before is still shown, whatever its count of pages", async () => {
+    listed.totalPages = 1;
+    listed.previous = true;
+    renderAt('/settings/merchants?page=3');
+    await screen.findByRole('searchbox', { name: 'Search merchants' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(merchantsPage.mock.calls.map(([params]) => (params as { page: number }).page)).not.toContain(1);
+    expect(lastPage()).toMatchObject({ page: 3 });
   });
 
   it('says there are none yet, and offers to add one', async () => {
@@ -115,56 +130,77 @@ describe('MerchantManagementPage list: order and cleanup views', () => {
     listed.merchants = [acme, bolt, cove];
     wholeList.merchants = [acme, bolt, cove];
     wholeList.asked = [];
+    // Enough pages for the ones the URLs below name (a page past the last goes to the last).
+    listed.totalPages = 5;
   });
   afterEach(() => {
     listed.merchants = [];
     wholeList.merchants = [];
+    listed.totalPages = 1;
   });
   const names = () => screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent);
+  /** What the page last asked the server's paged list for. */
+  const asked = () => merchantsPage.mock.calls[merchantsPage.mock.calls.length - 1]?.[0] as Record<string, unknown>;
+  /** The whole list is the dialogs' alone: the list page never loads it to filter or order. */
+  const wholeListLeftAlone = () => wholeList.asked.every((enabled) => !enabled);
 
-  it('shows each merchant with its counts, and a badge while it has no rule', () => {
+  it('shows each merchant with its counts, in the order the server sent, and a badge while it has no rule', () => {
+    listed.merchants = [bolt, cove, acme];
     renderAt('/settings/merchants');
-    expect(names()).toEqual(['Acme', 'Bolt', 'Cove']);
+    expect(names()).toEqual(['Bolt', 'Cove', 'Acme']);
     expect(screen.getByText('4 transactions · 1 rule')).toBeInTheDocument();
     expect(screen.getByText('9 transactions · 0 rules')).toBeInTheDocument();
     expect(screen.getAllByText('No rules', { selector: '.rt-Badge' })).toHaveLength(2);
-    // Every merchant by name is the server's paged list: the whole list isn't asked for.
-    expect(wholeList.asked.every((enabled) => !enabled)).toBe(true);
+    // Every merchant by name: the defaults aren't sent.
+    expect(asked()).toEqual({ page: 1, limit: 48, search: '' });
+    expect(wholeListLeftAlone()).toBe(true);
   });
 
-  it('a cleanup view reads the whole list, and is the URL\'s `show`', async () => {
-    renderAt('/settings/merchants?show=no-logo');
-    expect(merchantsPage).not.toHaveBeenCalled();
-    expect(names()).toEqual(['Acme', 'Cove']);
+  it("asks the server for a cleanup view, which is the URL's `show`", async () => {
+    renderAt('/settings/merchants?show=no-logo&page=2');
+    expect(asked()).toEqual({ page: 2, limit: 48, search: '', show: 'no-logo' });
     expect(screen.getByRole('button', { name: 'No logo' })).toHaveAttribute('aria-pressed', 'true');
+    // The page shows what the server answered: nothing is filtered here.
+    expect(names()).toEqual(['Acme', 'Bolt', 'Cove']);
 
     await userEvent.click(screen.getByRole('button', { name: 'No transactions' }));
-    expect(names()).toEqual(['Cove']);
+    expect(asked()).toEqual({ page: 1, limit: 48, search: '', show: 'no-transactions' });
     await userEvent.click(screen.getByRole('button', { name: 'No rules' }));
-    expect(names()).toEqual(['Bolt', 'Cove']);
+    expect(asked()).toEqual({ page: 1, limit: 48, search: '', show: 'no-rules' });
     await userEvent.click(screen.getByRole('button', { name: 'All' }));
-    expect(names()).toEqual(['Acme', 'Bolt', 'Cove']);
-    expect(merchantsPage).toHaveBeenCalled();
+    expect(asked()).toEqual({ page: 1, limit: 48, search: '' });
+    expect(wholeListLeftAlone()).toBe(true);
   });
 
-  it.each([
-    ['used', ['Bolt', 'Acme', 'Cove']],
-    ['newest', ['Bolt', 'Cove', 'Acme']],
-  ])('orders by %s from the whole list', (sort, order) => {
-    renderAt(`/settings/merchants?sort=${sort}`);
-    expect(names()).toEqual(order);
+  it.each(['used', 'newest'])('asks the server for the order %s, with the view and the page', (sort) => {
+    renderAt(`/settings/merchants?sort=${sort}&show=no-rules&page=3`);
+    expect(asked()).toEqual({ page: 3, limit: 48, search: '', sort, show: 'no-rules' });
+    expect(wholeListLeftAlone()).toBe(true);
   });
 
-  it('searches a view as the server searches the list, and offers the way back when nothing matches', async () => {
-    // The name, the website or the notes, ignoring case: Acme's website, Cove's notes.
-    renderAt('/settings/merchants?sort=used');
-    await userEvent.type(screen.getByRole('searchbox', { name: 'Search merchants' }), 'ACME.TEST');
-    await waitFor(() => expect(names()).toEqual(['Acme', 'Cove']));
-    await userEvent.type(screen.getByRole('searchbox', { name: 'Search merchants' }), ' shop');
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'No merchants here' })).toBeInTheDocument());
+  it("opens on the URL's search, and asks for a new one with the order kept", async () => {
+    renderAt('/settings/merchants?q=acme&sort=used&page=2');
+    const box = screen.getByRole('searchbox', { name: 'Search merchants' });
+    expect(box).toHaveValue('acme');
+    expect(asked()).toEqual({ page: 2, limit: 48, search: 'acme', sort: 'used' });
+    await userEvent.type(box, '.TEST');
+    await waitFor(() => expect(asked()).toEqual({ page: 1, limit: 48, search: 'acme.TEST', sort: 'used' }));
+    expect(wholeListLeftAlone()).toBe(true);
+  });
+
+  it('offers the way back when a search and a view find nothing', async () => {
+    listed.merchants = [];
+    renderAt('/settings/merchants?q=shop&sort=used&show=no-logo');
+    expect(screen.getByRole('heading', { name: 'No merchants here' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Show all merchants' }));
-    expect(names()).toEqual(['Acme', 'Bolt', 'Cove']);
+    expect(asked()).toEqual({ page: 1, limit: 48, search: '' });
     expect(screen.getByRole('searchbox', { name: 'Search merchants' })).toHaveValue('');
+  });
+
+  it('pages with the server\'s count of pages', () => {
+    renderAt('/settings/merchants?page=2');
+    expect(screen.getByRole('navigation', { name: 'Pagination' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Page 5' })).toBeInTheDocument();
   });
 });
 

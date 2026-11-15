@@ -95,12 +95,13 @@ describe('Budget items: archive, restore, delete, merge', () => {
     const coffee = (await request(app).get(`/api/budgets/items/${items.coffee.uuid}/usage`).expect(200)).body;
     expect(coffee).toEqual({
       transactions: 2, first_transaction_date: `${year}-01-05`, last_transaction_date: `${year}-01-06`,
-      rules: 1, budget_periods: 0, attachments: 0, balance: 0, archived: false, can_delete: false, history_before_current_period: false, linked_goals: [],
+      rules: 1, budget_periods: 0, attachments: 0, balance: 0, archived: false, can_delete: false, definition_locked: true, starting_balance_filing: null, linked_goals: [],
+      kind: { expense_type: 'Expense', type: 'Monthly', rollover: false },
     });
     // Exactly what the frontend's shared schema reads.
     expect(answerProblem(budgetItemUsageResponseSchema, coffee)).toBeNull();
     const vacation = (await request(app).get(`/api/budgets/items/${items.vacation.uuid}/usage`).expect(200)).body;
-    expect(vacation).toMatchObject({ balance: 100, budget_periods: 1 });
+    expect(vacation).toMatchObject({ balance: 100, budget_periods: 1, kind: { expense_type: 'Expense', type: 'Envelope', rollover: true } });
     expect(answerProblem(budgetItemUsageResponseSchema, vacation)).toBeNull();
     expect((await request(app).get(`/api/budgets/items/${items.typo.uuid}/usage`).expect(200)).body).toMatchObject({ can_delete: true });
   });
@@ -159,12 +160,21 @@ describe('Budget items: archive, restore, delete, merge', () => {
     expect((await request(app).get(`/api/budgets/items/${items.coffee.uuid}/usage`).expect(200)).body.can_delete).toBe(true);
   });
 
-  it('refuses a merge into the wrong kind of item, an archived one, or out of a funded envelope', async () => {
-    expect((await request(app).post(`/api/budgets/items/${items.dining.uuid}/merge`).send({ into_uuid: items.salary.uuid }).expect(400)).body.error)
-      .toBe('Merge income into income, and expenses into expenses.');
+  it('refuses a merge into another kind of item, an archived one, or itself', async () => {
+    const income = (await request(app).post(`/api/budgets/items/${items.dining.uuid}/merge`).send({ into_uuid: items.salary.uuid }).expect(409)).body;
+    expect(income).toMatchObject({
+      code: 'BUDGET_ITEM_KIND_MISMATCH',
+      fields: ['expense_type'],
+      error: `Dining ${stamp} and Salary ${stamp} are different kinds of budget item`,
+      message: `Dining ${stamp} can’t be merged into Salary ${stamp}: Dining ${stamp} is filed as Expense and Salary ${stamp} as Income. ` +
+        `A merge moves Dining ${stamp}’s history under Salary ${stamp}, where it would be counted Salary ${stamp}’s way and change what past months show. ` +
+        'Merge it into a budget item of the same kind, or archive it.',
+    });
     expect((await request(app).post(`/api/budgets/items/${items.dining.uuid}/merge`).send({ into_uuid: items.coffee.uuid }).expect(400)).body.error)
       .toBe(`Coffee ${stamp} is archived. Restore it first, or merge into another item.`);
-    await request(app).post(`/api/budgets/items/${items.vacation.uuid}/merge`).send({ into_uuid: items.dining.uuid }).expect(409);
+    // An envelope into a monthly item: another kind (before, refused only while it held money).
+    expect((await request(app).post(`/api/budgets/items/${items.vacation.uuid}/merge`).send({ into_uuid: items.dining.uuid }).expect(409)).body)
+      .toMatchObject({ code: 'BUDGET_ITEM_KIND_MISMATCH', fields: ['type', 'rollover'] });
     await request(app).post(`/api/budgets/items/${items.dining.uuid}/merge`).send({ into_uuid: items.dining.uuid }).expect(400);
     await request(app).post(`/api/budgets/items/${items.dining.uuid}/merge`).send({}).expect(400);
   });

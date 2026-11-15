@@ -20,7 +20,7 @@ export function registerGoalTools(server: McpServer, ctx: ToolContext): void {
   registerTool(server, ctx, {
     name: 'get_goal',
     title: 'Get goal',
-    description: 'Fetch a goal by UUID, including the accounts and budget items linked to it now, each with linked_since (the day it counts from). A goal with no target (one made as a budget item) has target_amount, target_date, progress_percentage, remaining_amount and the projection’s figures and dates null.',
+    description: 'Fetch a goal by UUID, including the accounts and budget items linked to it now, each with linked_since (the day it counts from). A goal with no target (one made as a budget item) has target_amount, target_date, progress_percentage, remaining_amount and the projection’s figures and dates null. The projection counts calendar months, one monthly amount in each from this month on: plannedContributionMonths (at the planned monthly amount) and pastPerformanceMonths (at its recent growth) are the months it takes, and each date is the first day of the month after them (target_date itself when one amount this month meets a target in this month; today, with 0 months, once the target is reached). The goal is on pace when plannedContributionDate is on or before target_date, or pastPerformanceDate when no monthly amount is planned; the goals list’s projected_completion_date is that same date.',
     inputSchema: { uuid: z.string().uuid() },
     readOnly: true,
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/goals/${uuid}`),

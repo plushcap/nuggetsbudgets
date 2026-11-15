@@ -61,12 +61,26 @@ export const BUDGET_ROW = 'row-hover border-b border-[var(--hairline-soft)]';
  * One item's row in the wide Budget list, for an income source, a goal or an expense: its name
  * (the link to its page) and status, its three figures under their headings, its actions, and
  * its bar. Every row has Activity (its budget changes and its transactions this period); Move
- * money is an expense's, the only kind budget moves between; a goal's menu has no Archive (its
+ * money is an expense's, the only kind budget moves between, and opens in a popover on its button; a goal's menu has no Archive (its
  * own page retires it).
  */
 const BudgetItemDesktopRow: React.FC<{ item: BudgetPeriodItem; actions: BudgetRowActions }> = ({ item, actions }) => {
   const { budget, actual, remaining, status, showStatus } = rowFigures(item, actions);
   const kind = rowKind(item);
+  const { transferPopover } = actions;
+  // Move money opens in a popover on this button where the page has one, else the page's dialog.
+  const transferButton = (
+    <IconButton
+      variant="ghost"
+      color="gray"
+      size="2"
+      aria-label="Transfer money"
+      title="Move money"
+      {...(transferPopover ? {} : { onClick: () => actions.transfer(item) })}
+    >
+      <ArrowRightLeft size={15} />
+    </IconButton>
+  );
   return (
     <Flex direction="column" gap="2" px="20px" py="13px" className={BUDGET_ROW} data-budget-row={kind}>
       <Grid columns={BUDGET_COLUMNS} gap={BUDGET_COLUMN_GAP} align="center" minHeight="28px">
@@ -78,23 +92,19 @@ const BudgetItemDesktopRow: React.FC<{ item: BudgetPeriodItem; actions: BudgetRo
           <BudgetItemNotes item={item} />
         </Flex>
         <Flex justify="end" minWidth="0">
-          <BudgetAmountField item={item} edit={actions.edit} fieldId={`budget-${item.uuid}`} />
+          <BudgetAmountField item={item} edit={actions.edit} fieldId={`budget-${item.uuid}`} readOnly={actions.readOnly === true} />
         </Flex>
         <Text as="p" size="2" align="right" className="tabular-nums">{actual}</Text>
         <Text as="p" size="2" weight="medium" align="right" className={cx('tabular-nums', remaining.className)}>{remaining.text}</Text>
         <Flex align="center" justify="end" gap="3">
-          {kind === 'expense' && (
-            <IconButton variant="ghost" color="gray" size="2" aria-label="Transfer money" title="Move money" onClick={() => actions.transfer(item)}>
-              <ArrowRightLeft size={15} />
-            </IconButton>
-          )}
+          {kind === 'expense' && !actions.readOnly && (transferPopover ? transferPopover(item, transferButton) : transferButton)}
           <IconButton variant="ghost" color="gray" size="2" aria-label="View activity" title="Activity" onClick={() => actions.activity(item)}>
             <Activity size={15} />
           </IconButton>
           <BudgetItemRowMenu
             onView={() => actions.view(item)}
             onEdit={() => actions.editItem(item)}
-            onRetire={kind === 'goal' ? undefined : () => actions.retire(item)}
+            onRetire={kind === 'goal' || actions.readOnly ? undefined : () => actions.retire(item)}
           />
         </Flex>
       </Grid>

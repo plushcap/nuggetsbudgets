@@ -13,7 +13,7 @@ import request from 'supertest';
 import express, { type Express } from 'express';
 import { createBudgetRoutes } from '../budgets.js';
 import { createGoalRoutes } from '../goals.js';
-import { withTenant } from '../../db/withTenant.js';
+import { getDb, withTenant } from '../../db/withTenant.js';
 import { GoalService } from '../../services/GoalService.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
@@ -261,21 +261,40 @@ describe('Merging an envelope a goal links', () => {
 
   // By design, a goal counts only envelopes, so a merge into a monthly
   // item took the merged envelope's money out of the goal's history (100 / 150 / 0 became
-  // 0 / 0 / 0). While a goal links it, now or before, such a merge is refused, naming the goals.
+  // 0 / 0 / 0). An envelope no longer merges into a monthly item at all (another kind: 409
+  // BUDGET_ITEM_KIND_MISMATCH, a goal or not). The goals' own refusal (MERGE_UNLINKS_GOALS)
+  // is left for an item that stopped rolling over while a goal linked it, which only data
+  // from before the definition lock can hold: `stoppedRolling` writes one here in SQL.
   const monthlyItem = () =>
     one(`INSERT INTO budget_items (name, expense_type, type, rollover) VALUES ($1, 'Expense', 'Monthly', false) RETURNING id, uuid`, [`Gifts ${++seq}`]);
+  const stoppedRolling = (item: Ref) => tenant.pool.query(`UPDATE budget_items SET type = 'Monthly', rollover = false WHERE id = $1`, [item.id]);
   const status = (item: Ref) => one<{ status: string; events: number }>(
     `SELECT bi.status, (SELECT COUNT(*)::int FROM budget_period_transactions WHERE budget_item_id = bi.id) AS events FROM budget_items bi WHERE bi.id = $1`,
     [item.id],
   );
 
-  it('refuses to merge an envelope a goal links into an item that is not an envelope: 409, naming the goal, nothing merged', async () => {
+  it('refuses to merge an envelope a goal links into an item that is not an envelope: 409, another kind, nothing merged', async () => {
     const { source } = await sourceAndTarget();
     const monthly = await monthlyItem();
     const g = await goal();
     await link(g, source, longAgo);
     const before = await history(g);
     expect(before).toEqual(['100.00', '150.00', '0.00', 0]);
+
+    const res = await merge(source, monthly);
+    expect([res.status, res.body.code, res.body.fields]).toEqual([409, 'BUDGET_ITEM_KIND_MISMATCH', ['type', 'rollover']]);
+    expect(await status(source)).toEqual({ status: 'active', events: 3 });
+    expect(await links(g)).toEqual([{ budget_item_id: source.id, valid_from: longAgo, valid_to: null }]);
+    expect(await history(g)).toEqual(before);
+  });
+
+  it('refuses to merge an item that stopped rolling over while a goal linked it: 409, naming the goal, nothing merged', async () => {
+    const { source } = await sourceAndTarget();
+    const monthly = await monthlyItem();
+    const g = await goal();
+    await link(g, source, longAgo);
+    await stoppedRolling(source);
+    const before = await history(g);
 
     const res = await merge(source, monthly);
     expect([res.status, res.body.code]).toEqual([409, 'MERGE_UNLINKS_GOALS']);
@@ -294,6 +313,8 @@ describe('Merging an envelope a goal links', () => {
     await tenant.pool.query('INSERT INTO goal_budget_items (goal_id, budget_item_id, valid_from, valid_to) VALUES ($1, $2, $3, $4)', [g.id, source.id, longAgo, days.firstOfLastMonth]);
     const name = (await one<{ name: string }>('SELECT name FROM budget_items WHERE id = $1', [g.id])).name;
     expect((await request(app).get(`/api/budgets/items/${source.uuid}/usage`).expect(200)).body.linked_goals).toEqual([{ uuid: g.uuid, name, deleted: false }]);
+    expect((await merge(source, monthly)).body.code).toBe('BUDGET_ITEM_KIND_MISMATCH');
+    await stoppedRolling(source);
     expect((await merge(source, monthly)).body.code).toBe('MERGE_UNLINKS_GOALS');
     expect(await status(source)).toEqual({ status: 'active', events: 3 });
   });
@@ -301,7 +322,7 @@ describe('Merging an envelope a goal links', () => {
   // By design, DELETE /api/goals/:uuid archives a goal and keeps its
   // links, and a goal that ever linked the envelope blocks the merge, a deleted one too. The
   // refusal marks it deleted and says the way through (an envelope); the usage answer does too.
-  it('refuses it for a deleted goal, marked as deleted, and still merges into an envelope', async () => {
+  it('refuses it for a deleted goal, marked as deleted, and merges the envelope into an envelope', async () => {
     const { source, target } = await sourceAndTarget();
     const monthly = await monthlyItem();
     const trip = await one(`INSERT INTO budget_items (name, expense_type, type, subtype, goal_target_amount, goal_target_date)
@@ -312,13 +333,15 @@ describe('Merging an envelope a goal links', () => {
 
     const goals = [{ uuid: trip.uuid, name: 'Old trip', deleted: true }];
     expect((await request(app).get(`/api/budgets/items/${source.uuid}/usage`).expect(200)).body.linked_goals).toEqual(goals);
+    await stoppedRolling(source);
     const res = await merge(source, monthly);
     expect([res.status, res.body.code, res.body.goals]).toEqual([409, 'MERGE_UNLINKS_GOALS', goals]);
     expect(res.body.error).toMatch(/^.+ counts toward the goal Old trip \(deleted\), and .+ isn’t an envelope/);
     expect(res.body.error).toContain('so merge it into an envelope instead');
     expect(res.body.error).toContain('A deleted goal keeps its history, so it counts as well');
     expect(await status(source)).toEqual({ status: 'active', events: 3 });
-    // The way through it names.
+    // As the envelope it was, it merges into an envelope, a deleted goal's links and all.
+    await tenant.pool.query(`UPDATE budget_items SET type = 'Envelope', rollover = true WHERE id = $1`, [source.id]);
     await merge(source, target).expect(200);
   });
 
@@ -331,6 +354,7 @@ describe('Merging an envelope a goal links', () => {
     const [a, b] = [await dup(), await dup()];
     await link(a, source, longAgo);
     await link(b, source, days.firstOfLastMonth);
+    await stoppedRolling(source);
     const res = await merge(source, monthly);
     expect(res.body.goals.map((g: { uuid: string }) => g.uuid).sort()).toEqual([a.uuid, b.uuid].sort());
     expect(res.body.error).toContain('counts toward the goals Dup goal, Dup goal, and');
@@ -350,6 +374,8 @@ describe('Merging an envelope a goal links', () => {
     const linking = new Promise<void>((resolve) => (linked = resolve));
     const holder = withTenant(tenant.tenantId, async () => {
       await new GoalService().associateBudgetItem(g2.id, source.id);
+      // And it stops rolling over in the same change (data from before the definition lock), so the goals' refusal is the one read.
+      await getDb().updateTable('budget_items').set({ type: 'Monthly', rollover: false }).where('id', '=', source.id).execute();
       linked();
       await held;
     });
@@ -364,10 +390,12 @@ describe('Merging an envelope a goal links', () => {
     expect(await status(source)).toEqual({ status: 'active', events: 3 });
   });
 
-  it('merges an envelope no goal links into a monthly item', async () => {
+  it('refuses an envelope no goal links into a monthly item too: another kind', async () => {
     const { source } = await sourceAndTarget();
     expect((await request(app).get(`/api/budgets/items/${source.uuid}/usage`).expect(200)).body.linked_goals).toEqual([]);
-    await merge(source, await monthlyItem()).expect(200);
+    const res = await merge(source, await monthlyItem());
+    expect([res.status, res.body.code]).toEqual([409, 'BUDGET_ITEM_KIND_MISMATCH']);
+    expect(await status(source)).toEqual({ status: 'active', events: 3 });
   });
 
   // By design, a merge combines the two histories, so a goal that links only the target

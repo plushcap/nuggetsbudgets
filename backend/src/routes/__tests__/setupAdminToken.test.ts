@@ -151,6 +151,39 @@ describe('POST /api/auth/setup-admin needs the setup token', () => {
     expect(res.body.code).toBe('INVALID_SETUP_TOKEN');
   });
 
+  // users.first_name and last_name are varchar(100): a longer one was a 500 from the database.
+  it('refuses a name over 100 characters with 400, creating nobody and keeping the token', async () => {
+    const token = (await issueSetupToken(db))!;
+    const first = await setup(body({ setup_token: token, first_name: 'n'.repeat(101) })).expect(400);
+    expect(first.body).toMatchObject({ code: 'VALIDATION_ERROR', message: 'Keep the first name to 100 characters' });
+    const last = await setup(body({ setup_token: token, last_name: 'n'.repeat(101) })).expect(400);
+    expect(last.body).toMatchObject({ code: 'VALIDATION_ERROR', message: 'Keep the last name to 100 characters' });
+    expect(await userCount()).toBe(0);
+    // The token still works for a name that fits.
+    await setup(body({ setup_token: token, first_name: 'f'.repeat(100), last_name: 'l'.repeat(100) })).expect(201);
+    expect(await userCount()).toBe(1);
+  });
+
+  // A name sent as an array or a number made an admin with an empty name.
+  it('refuses a field that is not text with 400, creating nobody and keeping the token', async () => {
+    const token = (await issueSetupToken(db))!;
+    for (const [field, value, message] of [
+      ['first_name', ['Ada'], 'First name must be text'],
+      ['last_name', 123, 'Last name must be text'],
+      ['email', { a: 1 }, 'Email must be text'],
+      ['password', 12345678901234, 'Password must be text'],
+    ] as const) {
+      const res = await setup(body({ setup_token: token, [field]: value }));
+      expect({ field, status: res.status, body: res.body }).toMatchObject({
+        status: 400,
+        body: { code: 'VALIDATION_ERROR', message, details: [{ field, message }] },
+      });
+    }
+    expect(await userCount()).toBe(0);
+    await setup(body({ setup_token: token })).expect(201);
+    expect(await userCount()).toBe(1);
+  });
+
   it('creates the first admin with the token, once', async () => {
     const token = (await issueSetupToken(db))!;
     // Pasted from a log line, with whitespace around it.

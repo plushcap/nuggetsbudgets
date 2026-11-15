@@ -213,11 +213,11 @@ export function createImportRoutes({
     });
   }));
 
-  // GET /api/import/sync-log - Get sync log history
+  // GET /api/import/sync-log - a page of the sync log, filtered, with the whole log's counts
   router.get('/sync-log', validateQuery(importSyncLogQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const { limit, offset } = parsedQuery(req, importSyncLogQuery);
-    const { syncLogs, total } = await readSyncLog({ limit, offset });
-    res.json({ success: true, syncLogs, pagination: { limit, offset, total } });
+    const { limit, offset, ...filters } = parsedQuery(req, importSyncLogQuery);
+    const { syncLogs, total, counts, statuses, triggers } = await readSyncLog({ limit, offset, ...filters });
+    res.json({ success: true, syncLogs, pagination: { limit, offset, total }, counts, statuses, triggers });
   }));
 
   // IMPORT SETTINGS ROUTES

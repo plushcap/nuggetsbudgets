@@ -78,7 +78,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
     name: 'classify_transaction',
     title: 'Classify a transaction',
     description:
-      'Update the classification fields on a transaction — budget item, period, merchant — and optionally attach tags, WITHOUT marking it reviewed. Tags are added idempotently (existing tags are kept; use remove_tag_from_transaction to detach). Use accept_task for "classify and accept" in one call.',
+      'Update the classification fields on a transaction — budget item, period, merchant — and optionally attach tags, WITHOUT marking it reviewed. Tags are added idempotently (existing tags are kept; use remove_tag_from_transaction to detach). Use accept_task for "classify and accept" in one call. A closed budget period (closed_at set in list_budget_periods) takes no transaction, and a transaction filed under one keeps its amount, date, budget and review status: such a call fails with code BUDGET_PERIOD_CLOSED. Don’t retry; leave it for a person.',
     inputSchema: {
       uuid: z.string().uuid(),
       budgetItemId: z.coerce.number().int().nullable().optional(),
@@ -118,7 +118,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
     name: 'update_transaction',
     title: 'Edit transaction fields',
     description:
-      'Edit non-classification fields on a transaction (description, amount, date, notes, assignment, and external transaction id/link). Does not mark the transaction reviewed. A split transaction\'s amount (or one split\'s) can\'t be changed here: use split_transaction. Changing the amount of one side of a transfer changes the other side to match.',
+      'Edit non-classification fields on a transaction (description, amount, date, notes, assignment, and external transaction id/link). Does not mark the transaction reviewed. A split transaction\'s amount (or one split\'s) can\'t be changed here: use split_transaction. Changing the amount of one side of a transfer changes the other side to match. A transaction filed under a closed budget period keeps everything but its notes, assignee and links (code BUDGET_PERIOD_CLOSED): don’t retry.',
     inputSchema: {
       uuid: z.string().uuid(),
       description: z.string().optional(),
@@ -159,7 +159,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
     name: 'create_transaction',
     title: 'Create a transaction',
     description:
-      'Manually record a new transaction on an account. Required: accountUuid, amount (always positive — the backend will negate it for expenses automatically), transactionDate (YYYY-MM-DD), and type. Optional: description, merchantUuid, budgetItemUuid + budgetPeriodUuid (the backend auto-links the right budget_period_item), tagUuids (attached after insert), reviewStatus (defaults to "needs review" so it appears in the classification inbox). For a transaction that needs to be split across multiple budget items, create it first and then call split_transaction. For statement/CSV backfills of many rows, use create_transactions (bulk, idempotent) instead.',
+      'Manually record a new transaction on an account. Required: accountUuid, amount (always positive — the backend will negate it for expenses automatically), transactionDate (YYYY-MM-DD), and type. Optional: description, merchantUuid, budgetItemUuid + budgetPeriodUuid (the backend auto-links the right budget_period_item), tagUuids (attached after insert), reviewStatus (defaults to "needs review" so it appears in the classification inbox). For a transaction that needs to be split across multiple budget items, create it first and then call split_transaction. For statement/CSV backfills of many rows, use create_transactions (bulk, idempotent) instead. A closed budget period takes no transaction (code BUDGET_PERIOD_CLOSED): pick an open one (list_budget_periods with openOnly) or leave the period out; don’t retry with the closed one.',
     inputSchema: {
       accountUuid: z.string().uuid(),
       amount: z.coerce.number().describe('Magnitude of the transaction. For income/expense the backend will sign it correctly; for payment/transfer/balance adjustment the sign is preserved.'),
@@ -199,7 +199,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
     title: 'Bulk-create transactions',
     description:
       'Create up to 500 transactions in one call — the batch path for statement/CSV backfills (the banking counterpart of batch_import_lots). Each row is account-scoped. ' +
-      'Rows whose externalTransactionId already exists on that account are skipped, so re-running an import is safe (idempotent); rows with unresolvable account/merchant/budget uuids are reported as failed per-row without aborting the batch. ' +
+      'Rows whose externalTransactionId already exists on that account are skipped, so re-running an import is safe (idempotent); rows with unresolvable account/merchant/budget uuids, or filed under a closed budget period, are reported as failed per-row without aborting the batch. ' +
       'Pass dryRun=true to preview per-row results without persisting — dry-run validates exactly what the real write validates. ' +
       'Returns { total, created, skipped, failed, results: [{index, status, transaction_uuid?, reason?}] }. For a single entry use create_transaction.',
     inputSchema: {
@@ -244,7 +244,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
     name: 'split_transaction',
     title: 'Split a transaction across budget items',
     description:
-      'Split an existing transaction into 2+ child transactions, each with its own amount, budget item, and optional tags. Children inherit the parent’s account, merchant, date, type, and review status. The split amounts must sum to the parent’s amount exactly, to the cent, with at most 2 decimal places each. Re-splitting an already-split transaction replaces the existing children. A side of a transfer (one with a transfer_transaction_id) is not split: the server answers 409 TRANSFER_SPLIT_REFUSED. Nor is one split (a child) split again: 409 SPLIT_OF_SPLIT_REFUSED; split its parent instead. Use this when a single charge covers multiple categories (e.g. a Target run that’s part Groceries, part Household).',
+      'Split an existing transaction into 2+ child transactions, each with its own amount, budget item, and optional tags. Children inherit the parent’s account, merchant, date, type, and review status. The split amounts must sum to the parent’s amount exactly, to the cent, with at most 2 decimal places each. Re-splitting an already-split transaction replaces the existing children. A side of a transfer (one with a transfer_transaction_id) is not split: the server answers 409 TRANSFER_SPLIT_REFUSED. Nor is one split (a child) split again: 409 SPLIT_OF_SPLIT_REFUSED; split its parent instead. Use this when a single charge covers multiple categories (e.g. a Target run that’s part Groceries, part Household). A transaction of a closed budget period isn’t split, and no split is filed under one (409 BUDGET_PERIOD_CLOSED): don’t retry.',
     inputSchema: {
       uuid: z.string().uuid().describe('UUID of the parent transaction to split.'),
       splits: z
@@ -278,7 +278,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
     name: 'bulk_classify',
     title: 'Bulk classify transactions',
     description:
-      'Apply the same classification updates to multiple transactions at once. Reuses the backend bulk-update endpoint.',
+      'Apply the same classification updates to multiple transactions at once. Reuses the backend bulk-update endpoint. If one of them is filed under a closed budget period, or the period named is closed, none is changed (code BUDGET_PERIOD_CLOSED): don’t retry with the same set; leave the closed ones for a person.',
     inputSchema: {
       uuids: z.array(z.string().uuid()).min(1),
       budgetItemId: z.coerce.number().int().nullable().optional(),

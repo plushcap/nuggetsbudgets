@@ -35,3 +35,4 @@ export * from './errors.js';
 export * from './vocabulary.js';
 export * from './formatMoney.js';
 export * from './queryString.js';
+export * from './savingMonths.js';

@@ -3,12 +3,13 @@ import { Badge, Button, Checkbox, Flex, IconButton, Text } from '@radix-ui/theme
 import { MoreHorizontal, Pencil } from 'lucide-react';
 import { Money } from '../LedgerMoneyFormat';
 import { SMALL_TEXT, cx } from '../templateStyles';
-import { isFlagged, isReviewed, rowLabel, selectLabel, type TransactionRowViewProps } from './transactionRows';
+import { isFlagged, isLockedByClosedPeriod, isReviewed, rowLabel, selectLabel, type TransactionRowViewProps } from './transactionRows';
 import {
   AmountText,
   AssignChip,
   Assignee,
   BudgetItemLabel,
+  LockMark,
   NoteChip,
   PayeeLink,
   ReviewToggle,
@@ -21,7 +22,8 @@ import {
 /**
  * A transaction on a phone: a row of the list's card. The payee (a link to the transaction) and
  * the amount, the date and account, the budget item and period, then who has it and its
- * actions: "Mark reviewed" while it waits for a review, Edit, and More, which opens the quick
+ * actions: "Mark reviewed" while it waits for a review (on a row a closed budget period locks,
+ * a padlock and "Closed" by its review status instead), Edit, and More, which opens the quick
  * actions. There is intentionally no long-press gesture, which used to fire by accident while
  * scrolling.
  */
@@ -116,7 +118,8 @@ const TransactionCard: React.FC<TransactionRowViewProps> = ({
           )}
         </Flex>
         <Flex gap="1" align="center">
-          {isReviewed(transaction) ? (
+          <LockMark transaction={transaction} label />
+          {isReviewed(transaction) || isLockedByClosedPeriod(transaction) ? (
             <ReviewToggle transaction={transaction} onToggle={onToggleReviewed} />
           ) : (
             <Button

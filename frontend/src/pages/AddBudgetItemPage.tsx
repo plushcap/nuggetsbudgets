@@ -19,7 +19,9 @@ import {
   useTagsQuery,
   useAddTagToBudgetItemMutation,
 } from '../hooks/queries';
-import type { Tag } from '../services/api';
+import type { BudgetItem, Tag } from '../services/api';
+import { apiErrorMessage } from '../utils/errors';
+import { startingBalanceCorrectionText } from '../components/budget/DefinitionLock';
 import IncomeFormFields, { type IncomeFormData, createDefaultIncomeForm } from '../components/forms/IncomeFormFields';
 import ExpenseFormFields, { type ExpenseFormData, createDefaultExpenseForm } from '../components/forms/ExpenseFormFields';
 import BillFormFields, { type BillFormData, createDefaultBillForm } from '../components/forms/BillFormFields';
@@ -50,7 +52,7 @@ function useSubmitNewBudgetItem(returnTo: string) {
   const addTagMutation = useAddTagToBudgetItemMutation();
 
   return async (
-    create: () => Promise<{ uuid: string }>,
+    create: () => Promise<Pick<BudgetItem, 'uuid' | 'starting_balance_correction'>>,
     tags: Tag[],
     messages: { success: string; error: string },
   ) => {
@@ -59,11 +61,13 @@ function useSubmitNewBudgetItem(returnTo: string) {
       for (const tag of tags) {
         await addTagMutation.mutateAsync({ budgetItemUuid: created.uuid, tagId: tag.id });
       }
-      toast.success(messages.success);
+      // A starting balance dated in a closed month: say where it was filed instead.
+      const correction = startingBalanceCorrectionText(created.starting_balance_correction);
+      toast.success(correction ? `${messages.success} ${correction}` : messages.success, correction ? { duration: 8000 } : undefined);
       navigate(returnTo);
     } catch (err) {
       logger.error({ err }, messages.error);
-      toast.error(messages.error);
+      toast.error(apiErrorMessage(err, messages.error));
     }
   };
 }

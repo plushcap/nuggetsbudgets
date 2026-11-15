@@ -9,8 +9,11 @@ import { periodLabel, useBudgetPeriodSelection } from '../hooks/useBudgetPeriodS
 import RetireBudgetItemDialog, { type RetiringItem } from '../components/budget/RetireBudgetItemDialog';
 import BudgetTransferModal from '../components/BudgetTransferModal';
 import BudgetItemActivityModal from '../components/BudgetItemActivityModal';
-import CreatePeriodDialog, { createPeriodLabel } from '../components/budget/CreatePeriodDialog';
+import CreatePeriodDialog, { missingNextMonth, monthName } from '../components/budget/CreatePeriodDialog';
+import BudgetTransferPopover from '../components/budget/BudgetTransferPopover';
 import ArchivedBudgetItemsCard from '../components/budget/ArchivedBudgetItemsCard';
+import ClosedPeriodNotice from '../components/closeout/ClosedPeriodNotice';
+import { isPeriodClosed } from '../utils/budgetPeriods';
 import BudgetMobileList from '../components/budget/BudgetMobileList';
 import BudgetDesktopList from '../components/budget/BudgetDesktopList';
 import { PHONE_LIST_ONLY, WIDE_LIST_ONLY, WIDE_LIST_TRACKS } from '../components/budget/BudgetItemParts';
@@ -111,17 +114,32 @@ const BudgetPage: React.FC = () => {
     if (period) selectPeriod(period);
   };
 
+  const refreshItems = () => void budgetPeriodItemsQuery.refetch();
+
   // Edit and add pages come back to this view of the budget.
   const returnTo = () => encodeURIComponent(`/budgets?${searchParams.toString()}`);
   const retire = (uuid: string, name: string, expenseType: string | null | undefined) =>
     setRetiring({ uuid, name, income: expenseType === budgetExpenseType.enum.Income });
 
+  // A closed period's plan is read-only (the server refuses a change): the rows show figures,
+  // without the inline edit, Move money or Archive, and the page says who closed it.
+  const closed = isPeriodClosed(currentPeriod);
+
   const actions: BudgetRowActions = {
+    readOnly: closed,
     edit,
     view: (item) => navigate(`/budget-items/${item.budget_item_uuid}/view`),
     editItem: (item) => navigate(`/budget-items/${item.budget_item_uuid}/edit?returnTo=${returnTo()}`),
     retire: (item) => retire(item.budget_item_uuid, item.budget_item_name, item.expense_type),
     transfer: (item) => setTransfer({ open: true, itemId: item.id }),
+    // The wide row's button opens the form in a popover on itself; the phone's row menu, with
+    // no button to anchor one to, opens the dialog (`transfer`).
+    transferPopover: (item, trigger) =>
+      currentPeriod && (
+        <BudgetTransferPopover item={item} budgetPeriodItems={budgetPeriodItems} periodUuid={currentPeriod.uuid} onSuccess={refreshItems}>
+          {trigger}
+        </BudgetTransferPopover>
+      ),
     activity: (item) => setActivity({ open: true, itemId: item.id }),
   };
   const goalActions: BudgetRowActions = {
@@ -130,8 +148,8 @@ const BudgetPage: React.FC = () => {
     editItem: (item) => navigate(goalEditHref(item)),
   };
 
-  const createPeriodDialog = (trigger: React.ReactElement) => (
-    <CreatePeriodDialog trigger={trigger} budgetPeriods={budgetPeriods} showPeriod={showPeriod} />
+  const createPeriodDialog = (trigger: React.ReactElement, month?: { year: number; month: number }) => (
+    <CreatePeriodDialog trigger={trigger} budgetPeriods={budgetPeriods} showPeriod={showPeriod} month={month} />
   );
 
   if (loading && budgetPeriods.length === 0) {
@@ -181,6 +199,8 @@ const BudgetPage: React.FC = () => {
 
   const hasItems = budgetPeriodItems.length > 0;
   const activityItem = budgetPeriodItems.find((item) => item.id === activity.itemId);
+  // The month after the one shown, while the ledger has no period for it: the header offers to create it.
+  const nextMonth = missingNextMonth(budgetPeriods, currentPeriod);
   const addItemHref = `/budget-items/add?returnTo=${returnTo()}`;
 
   return (
@@ -196,17 +216,21 @@ const BudgetPage: React.FC = () => {
                 {showArchived ? 'Hide archived' : `Archived (${archivedItems.length})`}
               </Button>
             )}
-            {/* Named for the month the dialog opens on, the next one without a period; any other can be chosen in it. */}
-            {createPeriodDialog(<Button size="3" variant="soft" color="gray">{createPeriodLabel(budgetPeriods)}</Button>)}
-            <Button size="3" asChild>
-              <Link to={addItemHref}>Add budget item</Link>
-            </Button>
+            {/* Only where the stepper can't go: named for the month the dialog opens on; any other can be chosen in it. */}
+            {nextMonth && createPeriodDialog(<Button size="3" variant="soft" color="gray">{`Create ${monthName(nextMonth.month)} period`}</Button>, nextMonth)}
+            {!closed && (
+              <Button size="3" asChild>
+                <Link to={addItemHref}>Add budget item</Link>
+              </Button>
+            )}
           </>
         }
       />
 
       <Box className="@container">
         <PageStack roomy>
+          <ClosedPeriodNotice period={currentPeriod} />
+
           {showArchived && archivedItems.length > 0 && (
             <ArchivedBudgetItemsCard
               items={archivedItems}
@@ -247,12 +271,16 @@ const BudgetPage: React.FC = () => {
           ) : (
             <EmptyState
               title="No budget items in this period"
-              description="Add an income source, a goal or an expense to start this month's plan."
-              action={
-                <Button variant="soft" color="gray" asChild>
-                  <Link to={addItemHref}>Add budget item</Link>
-                </Button>
-              }
+              description={closed ? 'This period is closed, and it had no budget items.' : "Add an income source, a goal or an expense to start this month's plan."}
+              {...(closed
+                ? {}
+                : {
+                    action: (
+                      <Button variant="soft" color="gray" asChild>
+                        <Link to={addItemHref}>Add budget item</Link>
+                      </Button>
+                    ),
+                  })}
             />
           )}
         </PageStack>
@@ -264,9 +292,7 @@ const BudgetPage: React.FC = () => {
         budgetPeriodItems={budgetPeriodItems}
         {...(transfer.itemId !== undefined ? { selectedItemId: transfer.itemId } : {})}
         periodUuid={currentPeriod.uuid}
-        onSuccess={async () => {
-          await budgetPeriodItemsQuery.refetch();
-        }}
+        onSuccess={refreshItems}
       />
 
       <BudgetItemActivityModal

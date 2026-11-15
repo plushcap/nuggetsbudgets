@@ -325,7 +325,9 @@ describe('The budget event log', () => {
       expect(await remaining(car, january)).toBe('530.00');
     });
 
-    it("keeps an envelope's balance when a monthly item is merged into it, adding what that had left this month", async () => {
+    // A monthly item's past months would become the envelope's balance (January's 30.00 left
+    // over, gone at the month's end), so the two kinds don't merge.
+    it("refuses a monthly item merged into an envelope: 409 BUDGET_ITEM_KIND_MISMATCH, both as they were", async () => {
       const coffee = await createItem('Coffee', { default_budget_amount: 50 });
       const fun = await createItem('Fun', { type: 'Envelope', rollover: true, default_budget_amount: 30 });
       const year = nextYear++;
@@ -337,11 +339,11 @@ describe('The budget event log', () => {
       expect(await remaining(fun, february)).toBe('45.00');
       expect(await remaining(coffee, february)).toBe('40.00');
 
-      await merge(coffee, fun).expect(200);
-      // Coffee's $30 left over in January was gone at the month's end; February's $40 moves.
-      expect(await remaining(fun, february)).toBe('85.00');
-      expect(await figures(fun, february)).toMatchObject({ budget: '80.00', actual: '-25.00' });
-      expect((await request(app).get(`/api/budgets/items/${coffee.uuid}/usage`).expect(200)).body).toMatchObject({ balance: 0, archived: true });
+      const res = await merge(coffee, fun).expect(409);
+      expect(res.body).toMatchObject({ code: 'BUDGET_ITEM_KIND_MISMATCH', fields: ['type', 'rollover'] });
+      expect(await remaining(fun, february)).toBe('45.00');
+      expect(await remaining(coffee, february)).toBe('40.00');
+      expect((await request(app).get(`/api/budgets/items/${coffee.uuid}/usage`).expect(200)).body).toMatchObject({ transactions: 2, archived: false });
     });
 
     it("sums a monthly item's budgets and spending into a monthly target, period by period", async () => {

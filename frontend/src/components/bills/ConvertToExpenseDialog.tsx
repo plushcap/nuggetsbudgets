@@ -4,7 +4,8 @@ import { Button, Dialog, Flex, RadioCards, Text } from '@radix-ui/themes';
 import { useBudgetItemUsageQuery, useUpdateBudgetItemMutation } from '../../hooks/queries';
 import { formatCurrency } from '../../utils/currency';
 import { useSeededState } from '../../hooks/useSeededState';
-import { RolloverLockedNote } from '../budget/RolloverLockedNote';
+import { DEFINITION_LOCKED_REASON } from '../budget/DefinitionLock';
+import { apiErrorMessage } from '../../utils/errors';
 import FormActions from '../FormActions';
 import Notice from '../Notice';
 
@@ -32,19 +33,21 @@ const ConvertToExpenseDialog: React.FC<ConvertToExpenseDialogProps> = ({ open, o
   // Only an empty envelope can become monthly; the server refuses it too.
   const balance = usage.data?.balance ?? 0;
   const holdsMoney = item.rollover && kind === 'Monthly' && balance !== 0;
-  const rolloverLocked = usage.data?.history_before_current_period === true && (kind === 'Envelope') !== item.rollover;
+  const definitionLocked = usage.data?.definition_locked === true;
+  const rolloverLocked = definitionLocked && (kind === 'Envelope') !== item.rollover;
   const blocked = holdsMoney || rolloverLocked;
 
   const convert = async () => {
     try {
       await update.mutateAsync({
         uuid: item.uuid,
-        data: { isbill: false, recurring_payment: false, type: kind, rollover: kind === 'Envelope' },
+        // Once its history fixes its kind it keeps the type and rollover it has: neither is sent.
+        data: { isbill: false, recurring_payment: false, ...(definitionLocked ? {} : { type: kind, rollover: kind === 'Envelope' }) },
       });
       toast.success(`${item.name} is now ${kind === 'Envelope' ? 'an envelope' : 'a monthly'} expense`);
       onClose();
     } catch (error) {
-      toast.error((error instanceof Error && error.message) || 'Couldn’t convert it to an expense');
+      toast.error(apiErrorMessage(error, 'Couldn’t convert it to an expense'));
     }
   };
 
@@ -57,13 +60,13 @@ const ConvertToExpenseDialog: React.FC<ConvertToExpenseDialogProps> = ({ open, o
         </Dialog.Description>
         <Flex direction="column" gap="4">
           <RadioCards.Root value={kind} onValueChange={(value) => setKind(value as Kind)} columns="1" aria-label="Kind of expense">
-            <RadioCards.Item value="Monthly">
+            <RadioCards.Item value="Monthly" disabled={definitionLocked && current !== 'Monthly'}>
               <Flex direction="column" flexGrow="1">
                 <Text weight="medium">Monthly</Text>
                 <Text color="gray" className="note-text">Budgeted and spent within each month.</Text>
               </Flex>
             </RadioCards.Item>
-            <RadioCards.Item value="Envelope">
+            <RadioCards.Item value="Envelope" disabled={definitionLocked && current !== 'Envelope'}>
               <Flex direction="column" flexGrow="1">
                 <Text weight="medium">Envelope</Text>
                 <Text color="gray" className="note-text">
@@ -72,7 +75,9 @@ const ConvertToExpenseDialog: React.FC<ConvertToExpenseDialogProps> = ({ open, o
               </Flex>
             </RadioCards.Item>
           </RadioCards.Root>
-          {rolloverLocked && <RolloverLockedNote name={item.name} />}
+          {definitionLocked && (
+            <Text as="p" size="1" color="gray">{DEFINITION_LOCKED_REASON}</Text>
+          )}
           {holdsMoney && !rolloverLocked && (
             <Notice tone="warn">
               It holds {formatCurrency(balance)}. Transfer that to another budget item from the Budget page first, or keep it an envelope.

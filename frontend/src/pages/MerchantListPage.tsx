@@ -23,8 +23,8 @@ import MergeMerchantDialog from '../components/merchants/MergeMerchantDialog';
 import { merchantPaths } from '../components/merchants/merchantFields';
 
 /**
- * The ledger's merchants as cards, a page at a time: search, order and cleanup views in the
- * filter bar, each card's own actions in its menu, and the ledger-wide tools (merge, remove
+ * The ledger's merchants as cards, a page at a time, each page chosen by the server: search,
+ * order and cleanup views in the filter bar (and the URL), each card's own actions in its menu, and the ledger-wide tools (merge, remove
  * unused, export) under Admin.
  */
 const MerchantListPage: React.FC = () => {
@@ -42,9 +42,10 @@ const MerchantListPage: React.FC = () => {
 
   // A page past the last one (a link, or the last card of the last page deleted): the last page.
   const { currentPage, setCurrentPage } = paging;
+  // Not from the page before, still shown while this one loads: its count is another view's.
   useEffect(() => {
-    if (!list.isLoading && list.totalPages > 0 && currentPage > list.totalPages) setCurrentPage(list.totalPages);
-  }, [list.isLoading, list.totalPages, currentPage, setCurrentPage]);
+    if (!list.isLoading && !list.isPrevious && list.totalPages > 0 && currentPage > list.totalPages) setCurrentPage(list.totalPages);
+  }, [list.isLoading, list.isPrevious, list.totalPages, currentPage, setCurrentPage]);
 
   // Stable, so the memoized cards re-render only when their own merchant changes. The edit and
   // rules pages are told where they were opened from, so they come back to this view.
@@ -54,7 +55,7 @@ const MerchantListPage: React.FC = () => {
   const addMerchant = () => navigate(merchantPaths.add);
 
   const { selectedMerchant } = actions;
-  const filtered = Boolean(paging.debouncedSearchTerm) || paging.show !== 'all';
+  const filtered = paging.debouncedSearchTerm.trim() !== '' || paging.show !== 'all';
 
   return (
     <PageContainer>

@@ -40,6 +40,8 @@ const emptyArr: never[] = [];
 // A query that hasn't returned yet has no data (undefined), the same on every render.
 let txTagsData: { id: number; name: string; color: string }[] | undefined = emptyArr;
 const resetLoading = () => { txTagsData = emptyArr; };
+// The ledger's budget periods; a test of a closed one sets them.
+let periodsData: unknown[] = emptyArr;
 // What the transaction query answers instead, for its failures.
 let txQueryOverride: Record<string, unknown> | null = null;
 
@@ -50,7 +52,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     ...actual,
     useTransactionQuery: () => txQueryOverride ?? { data: transaction, isLoading: false },
     useBudgetItemsQuery: () => ({ data: emptyArr }),
-    useBudgetPeriodsQuery: () => ({ data: emptyArr }),
+    useBudgetPeriodsQuery: () => ({ data: periodsData }),
     useMerchantsQuery: () => ({ data: emptyArr }),
     useUsersQuery: () => ({ data: emptyArr }),
     useTagsQuery: () => ({ data: emptyArr }),
@@ -272,6 +274,66 @@ describe('TransactionDetailPage (react-hook-form autosave)', () => {
     } finally {
       Object.assign(transaction, { type: 'expense', transfer_transaction_id: undefined });
     }
+  });
+
+  it('is locked by the other side of its transfer, on the server\'s word', async () => {
+    periodsData = [{
+      id: 9, uuid: 'period-9', name: 'April 2026', year: 2026, month_number: 4, start_date: '2026-04-01', end_date: '2026-04-30',
+      archived_at: null, closed_at: '2026-05-04T12:00:00.000Z',
+    }];
+    // Its own period is open (none): only the answer's closed_period_name says it is locked.
+    Object.assign(transaction, { closed_period_name: 'April 2026' });
+    try {
+      renderPage('/');
+      expect(await screen.findByText('April 2026 is closed')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Open close-out' })).toHaveAttribute('href', '/close-out?period=2026-04');
+      expect(screen.queryByRole('button', { name: 'Mark reviewed' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    } finally {
+      periodsData = emptyArr;
+      Object.assign(transaction, { closed_period_name: undefined });
+    }
+  });
+
+  describe('a transaction filed under a closed budget period', () => {
+    const closedPeriod = {
+      id: 9, uuid: 'period-9', name: 'April 2026', year: 2026, month_number: 4, start_date: '2026-04-01', end_date: '2026-04-30',
+      archived_at: null, closed_at: '2026-05-04T12:00:00.000Z',
+    };
+    beforeEach(() => {
+      periodsData = [closedPeriod];
+      Object.assign(transaction, { budget_period_id: 9, budget_period_name: 'April 2026' });
+    });
+    afterEach(() => {
+      periodsData = emptyArr;
+      Object.assign(transaction, { budget_period_id: null, budget_period_name: undefined });
+    });
+
+    it('says the period is closed, and offers no Mark reviewed, Split or Delete', async () => {
+      renderPage('/');
+      expect(await screen.findByText('April 2026 is closed')).toBeInTheDocument();
+      expect(screen.getByText(/its amount, date, budget and review status stay as they are/)).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Open close-out' })).toHaveAttribute('href', '/close-out?period=2026-04');
+      expect(screen.queryByRole('button', { name: 'Mark reviewed' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Split' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+    });
+
+    it('edits only what a closed period leaves open: the notes save, the amount and budget have no field', async () => {
+      renderPage();
+      const notes = await screen.findByDisplayValue('orig note');
+      expect(screen.getByText('April 2026 is closed: only these fields change')).toBeInTheDocument();
+      // No field for the money, the day, the budget or the review status; no Delete.
+      expect(screen.queryByLabelText(/^Amount/)).toBeNull();
+      expect(screen.queryByRole('combobox', { name: /Budget period/ })).toBeNull();
+      expect(screen.queryByRole('combobox', { name: /Review status/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+      expect(screen.getByRole('combobox', { name: /Assigned to/ })).toBeInTheDocument();
+
+      setField(notes, 'kept the receipt');
+      await waitFor(() => expect(updateTransaction).toHaveBeenCalledWith({ uuid: 'tx-1', data: { notes: 'kept the receipt' } }), { timeout: 3000 });
+    });
   });
 
   it('offers Split on a transaction that is no side of a transfer, and opens the split editor', async () => {
