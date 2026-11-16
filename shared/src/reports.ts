@@ -7,6 +7,10 @@ import { TAG_REPORT_FLOW_MEASURES } from './vocabulary.js';
 export const SANKEY_DIRECTIONS = ['lr', 'rl'] as const;
 export type SankeyDirection = (typeof SANKEY_DIRECTIONS)[number];
 
+/** What a Sankey report picks its transactions by: the period they are filed under, or their dates. */
+export const SANKEY_BASES = ['budget_period', 'dates'] as const;
+export type SankeyBasis = (typeof SANKEY_BASES)[number];
+
 /**
  * GET /api/reports/sankey/:rootTagUuid: every field of the report, so a parse
  * checks each and one the schema doesn't name fails the route test (`answerProblem`).
@@ -47,6 +51,14 @@ export const sankeyResponseSchema = z.object({
     start_date: nullableDayText,
     end_date: nullableDayText,
     budget_period_uuid: z.uuid().nullable(),
+    /** The budget period's name when the report is one's; null for a range of days. */
+    budget_period_name: z.string().nullable(),
+    /**
+     * What the transactions are picked by: `budget_period`, the ones filed under the period (a
+     * split by its own period), as the Budget page counts them, so a closed period's report
+     * can't change; `dates`, the ones dated in the range, wherever they are filed.
+     */
+    basis: z.enum(SANKEY_BASES),
   }),
   direction: z.enum(SANKEY_DIRECTIONS),
   nodes: z.array(sankeyNodeSchema),
@@ -67,7 +79,8 @@ export type SankeyResponse = z.infer<typeof sankeyResponseSchema>;
 
 /**
  * GET /api/reports/sankey/:rootTagUuid's query: the window, as a range of days
- * (either end open) or a budget period (its days and its allocations), which way to lay the
+ * (either end open: the transactions dated in it) or a budget period (the transactions filed
+ * under it, and its allocations; it wins over dates sent with it), which way to lay the
  * chart, whether to show the untagged node and count transfers, and a flow measure that
  * overrides the namespace's own. A malformed day or period uuid reached SQL (a 500); a
  * direction was echoed back as sent.

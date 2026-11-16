@@ -3,7 +3,14 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Box, Button, Card, Flex, Grid } from '@radix-ui/themes';
 import { deriveBudgetSections, computeAllSubtotals } from './budgetPageCalcs';
 import type { BudgetPeriod, BudgetPeriodItem } from '../services/api';
-import { useAccountsQuery, useBudgetPeriodsQuery, useBudgetPeriodItemsQuery, useBudgetItemsQuery, useEnvelopeBalanceQuery } from '../hooks/queries';
+import {
+  useAccountsQuery,
+  useBudgetPeriodsQuery,
+  useBudgetPeriodItemsQuery,
+  useBudgetItemsQuery,
+  useCloseOutStatusQuery,
+  useEnvelopeBalanceQuery,
+} from '../hooks/queries';
 import { withEnvelopeBalances } from '../utils/envelopeBalance';
 import { periodLabel, useBudgetPeriodSelection } from '../hooks/useBudgetPeriodSelection';
 import RetireBudgetItemDialog, { type RetiringItem } from '../components/budget/RetireBudgetItemDialog';
@@ -91,6 +98,10 @@ const BudgetPage: React.FC = () => {
     () => withEnvelopeBalances(accounts, envelopeBalanceQuery.data?.data),
     [accounts, envelopeBalanceQuery.data],
   );
+  // A closed month's comparison is the one saved at its close, as its Close-out shows it (the
+  // closed-period notice asks for the same status).
+  const closedStatusQuery = useCloseOutStatusQuery(currentPeriod?.closed_at ? currentPeriod.uuid : undefined);
+  const savedEnvelope = closedStatusQuery.data?.closed ? closedStatusQuery.data.statement?.envelope ?? null : null;
   const budgetPeriodItems = useMemo<BudgetPeriodItem[]>(
     () => (budgetPeriodItemsQuery.data?.success && Array.isArray(budgetPeriodItemsQuery.data.data) ? budgetPeriodItemsQuery.data.data : []),
     [budgetPeriodItemsQuery.data],
@@ -262,8 +273,13 @@ const BudgetPage: React.FC = () => {
                 <aside aria-label="Budget totals">
                   <BudgetActualCard items={budgetPeriodItems} />
                   <BudgetPlanCard income={subtotals.income.budget} expenses={subtotals.expense.budget} savings={subtotals.savings.budget} />
-                  {accounts.length > 0 && !envelopeBalanceQuery.isLoading && (
-                    <EnvelopeComparisonCard items={budgetPeriodItems} accounts={periodAccounts} through={periodLabel(currentPeriod)} />
+                  {accounts.length > 0 && !envelopeBalanceQuery.isLoading && !closedStatusQuery.isLoading && (
+                    <EnvelopeComparisonCard
+                      items={budgetPeriodItems}
+                      accounts={periodAccounts}
+                      through={periodLabel(currentPeriod)}
+                      saved={savedEnvelope}
+                    />
                   )}
                 </aside>
               </Flex>

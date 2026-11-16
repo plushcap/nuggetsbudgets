@@ -20,6 +20,13 @@ import OverspentSummaryCard from '../components/closeout/OverspentSummaryCard';
 import { closeOutSteps } from '../components/closeout/closeOutSteps';
 import ClosePeriodCard from '../components/closeout/ClosePeriodCard';
 import ClosedPeriodNotice from '../components/closeout/ClosedPeriodNotice';
+import CloseStatementNotice from '../components/closeout/CloseStatementNotice';
+import {
+  savedEnvelopeReconciliation,
+  savedSavingsTransfer,
+  savedStatementFigures,
+  savedZeroBalance,
+} from '../components/closeout/savedStatement';
 import { periodMonth } from '../components/closeout/periodMonth';
 import { periodLabel, useBudgetPeriodSelection } from '../hooks/useBudgetPeriodSelection';
 import { EMPTY_LIST } from '../utils/emptyList';
@@ -42,10 +49,16 @@ import { ROOMY_GAP } from '../components/templateStyles';
 
 const NO_ZERO_BALANCE_SUMMARY = { total_accounts: 0, balanced_count: 0, needs_adjustment_count: 0, total_adjustment_amount: 0 };
 
+/** Whether today's figures were asked for on this period (not another one, earlier). */
+const showingTodayFor = (todayFor: string | null, period: { uuid: string } | null | undefined) => !!period && todayFor === period.uuid;
+
 const CloseOutPage: React.FC = () => {
   const periodsQuery = useBudgetPeriodsQuery();
   const budgetPeriods = periodsQuery.data ?? EMPTY_LIST;
   const [overspentModal, setOverspentModal] = useState<'monthly' | 'envelope' | null>(null);
+  // A closed month shows the figures saved at its close; this shows today's instead, for the
+  // period it was asked for (another period starts again from its saved figures).
+  const [todayFor, setTodayFor] = useState<string | null>(null);
 
   // The one selected period: the URL's `period`, else the one chosen last in this tab, else
   // today's month. Reading it puts the period stepper in the header.
@@ -69,14 +82,24 @@ const CloseOutPage: React.FC = () => {
   const closeOutStatus = statusQuery.data;
   // Closed (the periods list says so first; the status once it has loaded): read-only.
   const periodClosed = closeOutStatus?.closed ?? !!currentPeriod?.closed_at;
+  // The statement saved at the close, which a closed month shows (null: an open month, one closed
+  // before statements were kept, or today's figures asked for). Its figures replace the sections'
+  // live ones: what closing doesn't lock (an unfiled transaction dated in the month, the accounts'
+  // envelope and zero-balance flags) moves those.
+  const showingToday = showingTodayFor(todayFor, currentPeriod);
+  const saved = closeOutStatus?.closed && !showingToday ? closeOutStatus.statement : null;
   const periodAccounts = useMemo(
     () => withEnvelopeBalances(accounts, envelopeBalanceQuery.data?.data),
     [accounts, envelopeBalanceQuery.data],
   );
   // The accounts count too: until they load, the envelope section would say that no
   // envelope account is configured.
+  // A closed month waits for its status, which carries the figures saved at its close (today's
+  // would show first, and then change); with them, only the items (the overspent lists) and the
+  // accounts (the rows' links) are waited for.
   const loading = periodsQuery.isLoading || accountsQuery.isLoading
-    || (!!currentPeriod && (budgetItemsQuery.isLoading || zeroBalanceQuery.isLoading || envelopeBalanceQuery.isLoading));
+    || (!!currentPeriod && (budgetItemsQuery.isLoading || (!saved && (zeroBalanceQuery.isLoading || envelopeBalanceQuery.isLoading))))
+    || (periodClosed && statusQuery.isLoading);
 
   const budgetPeriodItems: BudgetPeriodItem[] = useMemo(
     () => (budgetItemsQuery.data?.success && budgetItemsQuery.data.data ? budgetItemsQuery.data.data : []),
@@ -86,10 +109,11 @@ const CloseOutPage: React.FC = () => {
   // The month's figures: the same formula, in whole cents, as the Budget page's Actual box and
   // the Dashboard card. Close-Out had kept a copy that counted every Envelope item's plan.
   const statement = useMemo(() => {
+    if (saved) return savedStatementFigures(saved);
     if (budgetPeriodItems.length === 0) return null;
     const { remaining, ...figures } = calculateActualRemaining(budgetPeriodItems);
     return { ...figures, actualRemaining: remaining };
-  }, [budgetPeriodItems]);
+  }, [budgetPeriodItems, saved]);
 
   // In whole cents: an item a cent over is overspent, as the Dashboard counts it.
   const overspentMonthly = useMemo(
@@ -108,25 +132,31 @@ const CloseOutPage: React.FC = () => {
   const envelopeBalanceUnavailable = envelopeBalanceQuery.isSuccess
     && periodAccounts.some(a => a.is_envelope_account && a.calculated_balance == null);
   const closeOutData = useMemo(
-    () => (currentPeriod && zeroBalanceData && envelopeBalanceQuery.isSuccess
-      ? { zero_balance: zeroBalanceData, envelope: envelopeReconciliation(budgetPeriodItems, periodAccounts) }
-      : null),
-    [currentPeriod, zeroBalanceData, envelopeBalanceQuery.isSuccess, periodAccounts, budgetPeriodItems],
+    () => (saved
+      ? { zero_balance: savedZeroBalance(saved), envelope: savedEnvelopeReconciliation(saved) }
+      : currentPeriod && zeroBalanceData && envelopeBalanceQuery.isSuccess
+        ? { zero_balance: zeroBalanceData, envelope: envelopeReconciliation(budgetPeriodItems, periodAccounts) }
+        : null),
+    [saved, currentPeriod, zeroBalanceData, envelopeBalanceQuery.isSuccess, periodAccounts, budgetPeriodItems],
   );
 
   // Surface query failures in the inline error banner, and the same reason in the envelope
   // section, which otherwise said no envelope account was configured. The accounts are
   // among them: without them there is no envelope account to find. A household with
   // none, whose other data failed, is still told it has none.
-  const loadFailed = zeroBalanceQuery.isError || budgetItemsQuery.isError || accountsQuery.isError || envelopeBalanceQuery.isError;
+  const loadFailed = saved
+    ? budgetItemsQuery.isError
+    : zeroBalanceQuery.isError || budgetItemsQuery.isError || accountsQuery.isError || envelopeBalanceQuery.isError;
+  // The saved figures need none of today's: only the overspent lists still come from the items.
   const error = loadFailed
     ? 'Failed to load close-out data'
-    : envelopeBalanceUnavailable
+    : envelopeBalanceUnavailable && !saved
       ? 'Envelope account balance unavailable; envelope reconciliation skipped'
       : null;
   const envelopeAccountMayExist = accountsQuery.isError || envelopeBalanceQuery.isError || accounts.some((a) => a.is_envelope_account);
-  const envelopeUnavailable: EnvelopeUnavailable | null =
-    loadFailed && envelopeAccountMayExist ? 'failed' : envelopeBalanceUnavailable ? 'balance' : null;
+  const envelopeUnavailable: EnvelopeUnavailable | null = saved
+    ? null
+    : loadFailed && envelopeAccountMayExist ? 'failed' : envelopeBalanceUnavailable ? 'balance' : null;
 
   // The month after the period shown, when the ledger has it: the envelope transfer's advice names it.
   const nextPeriod = useMemo(() => {
@@ -181,6 +211,7 @@ const CloseOutPage: React.FC = () => {
     closeOutStatus
       ? { state: 'ready', status: closeOutStatus }
       : statusQuery.isError ? { state: 'failed' } : { state: 'loading' },
+    { today: showingToday },
   );
 
   return (
@@ -190,6 +221,12 @@ const CloseOutPage: React.FC = () => {
         <StepList label="Close-out steps" steps={steps} />
 
         <ClosedPeriodNotice period={currentPeriod} />
+
+        <CloseStatementNotice
+          status={closeOutStatus}
+          showingToday={showingToday}
+          onToggle={() => setTodayFor(showingToday ? null : currentPeriod?.uuid ?? null)}
+        />
 
         {error && <Notice tone="danger">{error}</Notice>}
 
@@ -254,6 +291,7 @@ const CloseOutPage: React.FC = () => {
               fullAccounts={accounts}
               budgetPeriods={budgetPeriods}
               readOnly={periodClosed}
+              atClose={!!saved}
             />
 
             <Grid columns="repeat(auto-fit, minmax(min(100%, 420px), 1fr))" gap={ROOMY_GAP}>
@@ -271,6 +309,7 @@ const CloseOutPage: React.FC = () => {
                 isLoading={false}
                 itemsFailed={budgetItemsQuery.isError}
                 nextMonth={nextPeriod ? periodMonth(nextPeriod) : null}
+                saved={saved ? savedSavingsTransfer(saved) : null}
               />
             </Grid>
 

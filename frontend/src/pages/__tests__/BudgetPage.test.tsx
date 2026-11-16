@@ -394,6 +394,42 @@ describe('BudgetPage', () => {
       expect(api.requests.some((r) => r.method !== 'GET')).toBe(false);
     });
 
+    it("compares the envelopes with the envelope accounts as they stood at the close, not today's", async () => {
+      const savings = account({ id: 31, name: 'Envelope savings', account_type: 'savings', is_envelope_account: true, calculated_balance: '200.00' });
+      const saved = closeOutStatus(october, {
+        closed: true,
+        can_close: false,
+        period: { closed_at: '2026-11-03T15:00:00.000Z', closed_by_name: 'Robin Vale' },
+        statement: {
+          version: 1,
+          steps: closeOutStatus(october).steps,
+          statement: null,
+          zero_balance: [],
+          envelope: {
+            accounts: [{ uuid: savings.uuid, name: 'Envelope savings', icon: null, balance_cents: 25000 }],
+            reconciliation: {
+              actual_cents: 25000, expected_cents: 25000, envelope_items_count: 1, budgeted_cents: 25000, spent_cents: 0,
+              variance_cents: 0, status: 'balanced', percentage: 0,
+            },
+          },
+          savings_transfer: { account: null, transferred_cents: 0, transfer_count: 0, envelope_budget_cents: 25000, envelope_spending_cents: 0 },
+        },
+        since_close: { lines: ["Since 2026-10 closed, the envelope account's money through it has changed by $50.00, from $250.00 to $200.00."], steps: closeOutStatus(october).steps },
+      });
+      api = mockApi(routes({
+        'GET /budgets/periods': [closedOctober],
+        'GET /accounts': accountsResponse([savings]),
+        'GET /budget-periods/:uuid/close-out': saved,
+      }));
+      renderPage();
+
+      expect(await screen.findByRole('region', { name: 'Envelope account' })).toBeInTheDocument();
+      expect(envelopeLine('Envelope savings')).toBe('Envelope savings$250.00');
+      expect(envelopeLine('Balanced')).toBe('Balanced$0.00');
+      expect(envelopeLine('Budgeted (1 item)')).toBe('Budgeted (1 item)$250.00');
+      expect(within(card('Envelope account')).getByText('Account money through October 2026, at its close')).toBeInTheDocument();
+    });
+
     it('offers an admin Reopen, which asks first and then reopens it', async () => {
       let reopened = false;
       api = mockApi({

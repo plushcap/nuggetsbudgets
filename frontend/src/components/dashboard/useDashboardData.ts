@@ -12,11 +12,13 @@ import {
   usePaginatedTransactionsQuery,
   useZeroBalanceAccountsQuery,
   useClosedPeriodReviewCountQuery,
+  useCloseOutStatusQuery,
 } from '../../hooks/queries';
 import type { Account, BudgetPeriod, Goal, Transaction } from '../../services/api';
 import { periodKey } from '../../utils/budgetPeriods';
 import { todayLocal } from '../../utils/dateUtils';
 import { EMPTY_LIST } from '../../utils/emptyList';
+import { savedZeroBalance } from '../closeout/savedStatement';
 import {
   connectionHealth,
   dashboardBills,
@@ -103,6 +105,8 @@ export function useDashboardData(period: BudgetPeriod | undefined, periodsLoaded
   const allTasksQuery = usePaginatedTransactionsQuery(1, 1, { review_status: 'needs review' }, QUIET);
   const closedReviewQuery = useClosedPeriodReviewCountQuery(QUIET);
   const zeroBalanceQuery = useZeroBalanceAccountsQuery(period?.uuid, QUIET);
+  // A closed month's zero-balance accounts are the ones saved at its close, as its Close-out shows them.
+  const closedStatusQuery = useCloseOutStatusQuery(period?.closed_at ? period.uuid : undefined, QUIET);
   const countsQuery = useAnnotationCountsQuery();
   const accountsQuery = useAccountsQuery(false, QUIET);
   const recentQuery = usePaginatedTransactionsQuery(1, RECENT_COUNT, undefined, QUIET);
@@ -143,7 +147,13 @@ export function useDashboardData(period: BudgetPeriod | undefined, periodsLoaded
     toReview: loaded(allTasksQuery.isError, allTasksQuery.data?.pagination.total),
     myTasks: loaded(myTasksQuery.isError, myTasksQuery.data?.pagination.total),
     closedPeriodReview: loaded(closedReviewQuery.isError, closedReviewQuery.data),
-    zeroBalance: period ? loaded(zeroBalanceQuery.isError, zeroBalanceQuery.data?.summary) : { state: 'ready', value: null },
+    zeroBalance: !period
+      ? { state: 'ready', value: null }
+      : period.closed_at && closedStatusQuery.isLoading
+        ? { state: 'loading' }
+        : closedStatusQuery.data?.closed && closedStatusQuery.data.statement
+          ? { state: 'ready', value: savedZeroBalance(closedStatusQuery.data.statement).summary }
+          : loaded(zeroBalanceQuery.isError, zeroBalanceQuery.data?.summary),
     openThreads: loaded(countsQuery.isError, countsQuery.data?.open),
     flaggedThreads: loaded(countsQuery.isError, countsQuery.data?.notify),
     connections,

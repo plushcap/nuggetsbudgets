@@ -8,7 +8,8 @@ import { getDirname } from '../utils/esm-compat.js';
  * services that write transactions or budget events are what enforce it: there is no check in
  * the database. So every source file that writes one of those tables is listed here with the
  * check it makes, or the reason it needs none. A new writer fails this test until it is
- * listed: decide what it does to a closed month first.
+ * listed: decide what it does to a closed month first. The same for the files that give budget
+ * items rows in periods (budget_period_items), which a closed month's list is made of.
  */
 
 const SRC = join(getDirname(import.meta.url), '..');
@@ -46,6 +47,36 @@ const WRITERS: Record<string, { check: string } | { exempt: string }> = {
   'routes/test-data.ts': { exempt: 'development tooling, not mounted in production' },
 };
 
+/**
+ * A statement that gives budget items rows in periods (`budget_period_items`): a row puts the
+ * item on that month's Budget page, so none goes into a closed period (periodRows.ts), whose
+ * list stays as it was when it was closed.
+ */
+const ROW_WRITES = [
+  /\binsertInto\(\s*'budget_period_items(?: as \w+)?'/,
+  /\b(?:INSERT INTO|MERGE INTO)\s+(?:public\.)?budget_period_items\b/,
+  /\b(?:create_budget_period_with_items|bulk_create_budget_items)\(/,
+  // periodRows.ts's insert: its callers pass the periods.
+  /\baddPeriodRows\(/,
+];
+
+/** Each writer of period rows: what its source must contain (how it keeps out of closed periods), or why it needn't. */
+const ROW_WRITERS: Record<string, { check: string } | { exempt: string }> = {
+  // The shared insert, and a reopened period's rows for the items made while it was closed.
+  'services/budgetPeriods/periodRows.ts': { check: 'forShare()' },
+  // A new period is open, and never comes before a closed one (refusePeriodBeforeClosed).
+  'services/BudgetService.ts': { check: 'refusePeriodBeforeClosed' },
+  // Creating an item or a goal: the open periods only.
+  'services/budgetItems/BudgetItemEditor.ts': { check: 'addPeriodRows(budgetItem.id, await lockedOpenPeriodIds())' },
+  'services/GoalService.ts': { check: 'addPeriodRows(created.id, await lockedOpenPeriodIds())' },
+  // Restore: the open periods only. A merge gives the target a row wherever the merged item's
+  // history goes, closed periods included: the history moves under the target, the totals stay.
+  'services/budgetItems/BudgetItemArchiveService.ts': { check: "addPeriodRows(item.id, await lockedOpenPeriodIds('nothing was restored'))" },
+  'routes/test-data.ts': {
+    exempt: 'development tooling, not mounted in production; its bulk_create_budget_items gives rows from the earlier of today and an item’s starting date, and its items have no starting date, so only periods ending today or later, which are never closed',
+  },
+};
+
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
@@ -65,6 +96,24 @@ describe('Writers of transactions and budget events, and closed budget periods',
 
   it('lists every file that writes transactions or budget events', () => {
     expect(writers.map((writer) => writer.name).sort()).toEqual(Object.keys(WRITERS).sort());
+  });
+
+  const rowWriters = sourceFiles(SRC)
+    .map((path) => ({ name: relative(SRC, path).split(sep).join('/'), source: readFileSync(path, 'utf8') }))
+    .filter(({ source }) => ROW_WRITES.some((pattern) => pattern.test(source)));
+
+  it('lists every file that gives budget items rows in periods', () => {
+    expect(rowWriters.map((writer) => writer.name).sort()).toEqual(Object.keys(ROW_WRITERS).sort());
+  });
+
+  it.each(Object.entries(ROW_WRITERS))('%s keeps new period rows out of closed periods, or says why it needs to', (name, rule) => {
+    if ('exempt' in rule) {
+      expect(rule.exempt.split(/\s+/).length).toBeGreaterThanOrEqual(5);
+      return;
+    }
+    const writer = rowWriters.find((candidate) => candidate.name === name);
+    expect(writer, `${name} no longer writes budget_period_items: take it off the list`).toBeDefined();
+    expect(writer!.source).toContain(rule.check);
   });
 
   it.each(Object.entries(WRITERS))('%s checks for a closed period, or says why it needs no check', (name, rule) => {

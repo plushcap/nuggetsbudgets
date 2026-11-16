@@ -11,7 +11,7 @@ import FormSection, { FormField, ToggleField, fieldHintId } from '../FormSection
 import Notice from '../Notice';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 import MonthlySuggestion from '../MonthlySuggestion';
-import { DEFINITION_LOCKED_REASON } from '../budget/DefinitionLock';
+import { DEFINITION_LOCKED_REASON, type StartingBalanceDateControl } from '../budget/DefinitionLock';
 import { useHouseholdToday } from '../../hooks/useHouseholdToday';
 import { monthlyToTarget, requiredMonthlySavings } from '../../utils/envelopeSavings';
 import { fieldErrorProps, fieldErrorDescribedBy } from './FieldError';
@@ -66,10 +66,10 @@ interface ExpenseFormFieldsProps {
   /** Under the starting balance: where a change of it is filed when its month is closed (the edit page's). */
   startingBalanceNote?: string | null;
   /**
-   * Under the starting balance date, which it disables: why the date can't change (its month is
-   * closed, and the server refuses to move a starting balance across a closed month).
+   * How the starting balance date may change (the server's `starting_balance_date`, through
+   * startingBalanceDateControl): the days the picker offers, whether it is off, and why.
    */
-  startingBalanceDateLock?: string | null;
+  startingBalanceDate?: StartingBalanceDateControl | null;
   /** Whether "More" starts open: the edit page opens it, the add page leaves it folded. */
   moreOpen?: boolean;
 }
@@ -97,7 +97,7 @@ const ExpenseFormFields: React.FC<ExpenseFormFieldsProps> = ({
   leading,
   definitionLocked = false,
   startingBalanceNote = null,
-  startingBalanceDateLock = null,
+  startingBalanceDate = null,
   moreOpen = false,
 }) => {
   const { register, control, watch, setValue, formState: { errors } } = form;
@@ -295,7 +295,7 @@ const ExpenseFormFields: React.FC<ExpenseFormFieldsProps> = ({
               htmlFor={id('starting-date')}
               labelId={id('starting-date-label')}
               error={errors.rollover_starting_balance_date?.message}
-              {...(startingBalanceDateLock ? { hint: startingBalanceDateLock } : {})}
+              {...(startingBalanceDate?.hint ? { hint: startingBalanceDate.hint } : {})}
             >
               <Controller
                 control={control}
@@ -305,14 +305,17 @@ const ExpenseFormFields: React.FC<ExpenseFormFieldsProps> = ({
                     id={id('starting-date')}
                     labelId={id('starting-date-label')}
                     value={field.value}
-                    onChange={(day) => field.onChange(day || undefined)}
+                    onChange={(day) => field.onChange(day || null)}
                     what="starting balance date"
                     describedBy={fieldErrorDescribedBy(
                       id('starting-date'),
                       errors.rollover_starting_balance_date,
-                      startingBalanceDateLock ? fieldHintId(id('starting-date')) : undefined,
+                      startingBalanceDate?.hint ? fieldHintId(id('starting-date')) : undefined,
                     )}
-                    disabled={!!startingBalanceDateLock}
+                    disabled={startingBalanceDate?.disabled === true}
+                    canClear={startingBalanceDate?.canClear !== false}
+                    earliest={startingBalanceDate?.earliest ?? null}
+                    latest={startingBalanceDate?.latest ?? null}
                   />
                 )}
               />

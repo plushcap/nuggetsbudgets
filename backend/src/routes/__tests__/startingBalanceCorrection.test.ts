@@ -12,6 +12,7 @@ import { requestScope } from '../../middleware/requestScope.js';
 import { withTenant } from '../../db/withTenant.js';
 import { BudgetService } from '../../services/BudgetService.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
+import { addDays } from '../../utils/calendarDate.js';
 
 /**
  * A change of an envelope's starting balance once the month it is in is closed.
@@ -231,7 +232,30 @@ describe("A change of an envelope's starting balance around closed periods", () 
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(res.body.starting_balance_correction).toMatchObject({ amount: '80.00', closed_period_name: periods.m3.name, filed_in_period_name: periods.now.name });
     expect(await startingEvents(res.body.id)).toEqual([`${periods.now.name}: add 80.00`]);
-    expect(await balances(res.body.id)).toEqual(['0.00', '0.00', '0.00', '80.00', '80.00']);
+    // Made after the two were closed, it has no row in them (their lists stay as they were
+    // closed): its rows, and what it has left in each, start one month ago.
+    const { rows } = await tenant.pool.query<{ period: string }>(
+      `SELECT bp.name AS period FROM budget_period_items bpi JOIN budget_period bp ON bp.id = bpi.budget_period_id
+        WHERE bpi.budget_item_id = $1 ORDER BY bp.start_date`, [res.body.id]);
+    expect(rows.map((row) => row.period)).toEqual([periods.m1.name, periods.now.name, periods.next.name]);
+    expect(await balances(res.body.id)).toEqual(['0.00', '80.00', '80.00']);
+  });
+
+  it('records it in the first row after its month while nothing is closed and its month has no row of it', async () => {
+    // Made with no starting balance while three and two months ago were closed: no row there.
+    await close('m3', 'm2');
+    const made = await request(app).post('/api/budgets/items').send({
+      name: `Envelope ${++seq}`, expense_type: 'Expense', type: 'Envelope', rollover: true,
+      rollover_starting_balance: 0, rollover_starting_balance_date: periods.m3.day,
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    // Opened again by hand (as before a reopen gave a month a row for each item made meanwhile).
+    await tenant.pool.query('UPDATE budget_period SET closed_at = NULL');
+    expect(await filing(made.body.uuid)).toBeNull();
+    const res = await put(made.body.uuid, { rollover_starting_balance: 30 });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).not.toHaveProperty('starting_balance_correction');
+    expect(await startingEvents(made.body.id)).toEqual([`${periods.m1.name}: add 30.00`]);
   });
 
   it("still refuses to move the starting balance's date across a closed period", async () => {
@@ -244,6 +268,56 @@ describe("A change of an envelope's starting balance around closed periods", () 
     // Within the open months after it, it moves.
     expect((await put(e.uuid, { rollover_starting_balance_date: periods.now.day })).status).toBe(200);
     expect(await startingEvents(e.id)).toEqual([`${periods.now.name}: add 100.00`]);
+  });
+
+  /** The usage answer's `starting_balance_date`: which date changes the server allows. */
+  const dateRule = async (uuid: string) => {
+    const usage = (await request(app).get(`/api/budgets/items/${uuid}/usage`).expect(200)).body;
+    expect(answerProblem(budgetItemUsageResponseSchema, usage)).toBeNull();
+    return usage.starting_balance_date as { can_set: boolean; can_clear: boolean; earliest: string | null; latest: string | null; closed_period_name: string | null };
+  };
+  const dayAfter = (day: string) => addDays(day, 1);
+  const endOf = async (key: Key) => (await one<{ d: string }>('SELECT end_date AS d FROM budget_period WHERE id = $1', [periods[key].id])).d;
+
+  it('says which starting dates may be set: any while nothing is closed, none while its month is closed, else after the closed months', async () => {
+    const e = await envelope(100, periods.m1.day);
+    expect(await dateRule(e.uuid)).toEqual({ can_set: true, can_clear: true, earliest: null, latest: null, closed_period_name: null });
+    await close('m3', 'm2');
+    const after = await dateRule(e.uuid);
+    expect(after).toEqual({ can_set: true, can_clear: true, earliest: dayAfter(await endOf('m2')), latest: null, closed_period_name: periods.m2.name });
+    // Exactly those: the day before earliest is refused, naming the closed month, and earliest moves it.
+    const refused = await put(e.uuid, { rollover_starting_balance_date: await endOf('m2') });
+    expect([refused.status, refused.body.code, refused.body.budget_period_name]).toEqual([409, 'BUDGET_PERIOD_CLOSED', periods.m2.name]);
+    expect(await startingEvents(e.id)).toEqual([`${periods.m1.name}: add 100.00`]);
+    expect((await put(e.uuid, { rollover_starting_balance_date: after.earliest })).status).toBe(200);
+    expect((await put(e.uuid, { rollover_starting_balance_date: periods.next.day })).status).toBe(200);
+    expect(await startingEvents(e.id)).toEqual([`${periods.next.name}: add 100.00`]);
+    // With its own month closed too, no date may be set; the date may still be cleared, which leaves it where it is.
+    await tenant.pool.query('UPDATE budget_period SET closed_at = now() WHERE start_date <= $1', [periods.now.day]);
+    expect(await dateRule(e.uuid)).toMatchObject({ can_set: true, earliest: dayAfter(await endOf('now')) });
+    await close('next');
+    expect(await dateRule(e.uuid)).toEqual({ can_set: false, can_clear: true, earliest: null, latest: null, closed_period_name: periods.next.name });
+    const moved = await put(e.uuid, { rollover_starting_balance_date: dayAfter(await endOf('next')) });
+    expect([moved.status, moved.body.code]).toEqual([409, 'BUDGET_PERIOD_CLOSED']);
+    const cleared = await put(e.uuid, { rollover_starting_balance_date: null });
+    expect(cleared.status, JSON.stringify(cleared.body)).toBe(200);
+    expect(await one('SELECT rollover_starting_balance_date FROM budget_items WHERE id = $1', [e.id])).toEqual({ rollover_starting_balance_date: null });
+    expect(await startingEvents(e.id)).toEqual([`${periods.next.name}: add 100.00`]);
+  });
+
+  it('lets an envelope with no starting balance yet take any date, a closed month’s too, with its amount filed as a correction', async () => {
+    const e = await envelope(0, periods.now.day);
+    await close('m3', 'm2');
+    expect(await dateRule(e.uuid)).toEqual({ can_set: true, can_clear: true, earliest: null, latest: null, closed_period_name: null });
+    expect((await put(e.uuid, { rollover_starting_balance_date: periods.m3.day })).status).toBe(200);
+    expect(await startingEvents(e.id)).toEqual([]);
+    // The date and an amount at once: the amount goes where the date says, closed, so it is a correction.
+    const both = await put(e.uuid, { rollover_starting_balance_date: periods.m2.day, rollover_starting_balance: 40 });
+    expect(both.status, JSON.stringify(both.body)).toBe(200);
+    expect(both.body.starting_balance_correction).toMatchObject({ amount: '40.00', closed_period_name: periods.m2.name, filed_in_period_name: periods.now.name });
+    expect(await startingEvents(e.id)).toEqual([`${periods.now.name}: add 40.00`]);
+    // Now it has one, in an open month after the closed ones, with its date in a closed one: dates after the closed months only.
+    expect(await dateRule(e.uuid)).toEqual({ can_set: true, can_clear: true, earliest: dayAfter(await endOf('m2')), latest: null, closed_period_name: periods.m2.name });
   });
 
   it('holds the period it files in open until it commits: a close meanwhile waits', async () => {

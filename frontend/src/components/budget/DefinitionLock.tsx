@@ -4,6 +4,7 @@ import type { BudgetItemUsage } from '@nuggets/shared';
 import Notice from '../Notice';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 import { useBudgetItemUsageQuery } from '../../hooks/queries';
+import { MEDIUM_DATE, formatCalendarDate } from '../../utils/dateUtils';
 
 /**
  * A budget item's kind (income or expense, monthly or envelope) and whether it rolls over
@@ -23,12 +24,14 @@ export function useDefinitionLock(uuid: string | null | undefined): {
   locked: boolean;
   loading: boolean;
   startingBalanceFiling: BudgetItemUsage['starting_balance_filing'];
+  startingBalanceDate: BudgetItemUsage['starting_balance_date'];
 } {
   const usage = useBudgetItemUsageQuery(uuid ?? null);
   return {
     locked: usage.data?.definition_locked === true,
     loading: usage.isLoading,
     startingBalanceFiling: usage.data?.starting_balance_filing ?? null,
+    startingBalanceDate: usage.data?.starting_balance_date ?? null,
   };
 }
 
@@ -63,13 +66,49 @@ export function startingBalanceFilingText(filing: BudgetItemUsage['starting_bala
 }
 
 /**
- * By the starting-balance date, which it disables: the same closed month keeps the starting
- * balance where it is. A change of the amount is filed elsewhere as a correction, but a moved
- * date has no difference to file, so the server refuses it (409 BUDGET_PERIOD_CLOSED). Null
- * while the date can change.
+ * How the starting-balance date field may change: the server's word (`starting_balance_date` on
+ * the item's usage), never worked out here. A new date moves the starting balance to its month,
+ * so the server refuses one with a closed month between (409 BUDGET_PERIOD_CLOSED); clearing it
+ * leaves the starting balance where it is.
  */
-export function startingBalanceDateLockText(filing: BudgetItemUsage['starting_balance_filing'] | undefined): string | null {
-  return filing ? `This can’t change while ${filing.closed_period_name} is closed: the starting balance stays in the month it is in.` : null;
+export interface StartingBalanceDateControl {
+  /** No date may be set: the picker is off, with `hint` saying why. */
+  disabled: boolean;
+  /** The date may be cleared (the clear button stays, the picker off or not). */
+  canClear: boolean;
+  /** The first and last days the picker offers ('YYYY-MM-DD'); null for no limit that way. */
+  earliest: string | null;
+  latest: string | null;
+  /** Why some dates, or all, can't be chosen; null while any can. */
+  hint: string | null;
+}
+
+/** The control for the field from the usage answer; while it hasn't loaded, or for an item that doesn't roll over, any date. */
+export function startingBalanceDateControl(rule: BudgetItemUsage['starting_balance_date'] | undefined): StartingBalanceDateControl {
+  const open: StartingBalanceDateControl = { disabled: false, canClear: true, earliest: null, latest: null, hint: null };
+  if (!rule) return open;
+  const closed = rule.closed_period_name ?? 'A month';
+  if (!rule.can_set) {
+    return {
+      ...open,
+      disabled: true,
+      canClear: rule.can_clear,
+      hint: `This can’t change while ${closed} is closed: the starting balance stays in the month it is in.${rule.can_clear ? ' The date can still be cleared, which leaves it there.' : ''}`,
+    };
+  }
+  const day = (value: string) => formatCalendarDate(value, undefined, MEDIUM_DATE);
+  const range =
+    rule.earliest && rule.latest ? `from ${day(rule.earliest)} to ${day(rule.latest)}`
+    : rule.earliest ? `from ${day(rule.earliest)} on`
+    : rule.latest ? `up to ${day(rule.latest)}`
+    : null;
+  return {
+    ...open,
+    canClear: rule.can_clear,
+    earliest: rule.earliest,
+    latest: rule.latest,
+    hint: range ? `${closed} is closed, so a new date can be ${range}: the starting balance can’t move across a closed month.` : null,
+  };
 }
 
 /** The saved item's answer, when its starting-balance change was filed in another month: what the toast says. */

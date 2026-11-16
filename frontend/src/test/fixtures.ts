@@ -216,6 +216,8 @@ export function closeOutStatus(
       { key: 'envelopes', title: 'Reconcile envelopes', complete: true, note: 'Balanced' },
     ],
     steps_complete: true,
+    statement: null,
+    since_close: null,
     ended: true,
     can_close: true,
     blockers: [],

@@ -19,16 +19,28 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
  * first that isn't is the step in hand, and the rest wait. The last is the close itself: done
  * once the period is closed, in hand when it can be closed, and otherwise waiting, with why
  * (an earlier period to close first, steps to finish, its last day).
+ *
+ * A closed month shows its checks as they stood at the close (the server answers the saved
+ * ones), or, with `today`, as they stand today (`since_close.steps`). A month closed without its
+ * checks ("close all earlier months as they are") had them passed over: an unfinished one shows
+ * muted, "Not checked at close", not as a problem still to solve beside "Closed".
  */
-export function closeOutSteps(known: CloseOutStatusState): Step[] {
+export function closeOutSteps(known: CloseOutStatusState, { today = false }: { today?: boolean } = {}): Step[] {
   if (known.state !== 'ready') {
     const note = known.state === 'loading' ? 'Checking…' : "Didn't load";
     return TITLES.map((title) => ({ title, status: 'todo', note }));
   }
   const { status } = known;
-  const left = status.steps.filter((step) => !step.complete).length;
+  const checks = today && status.since_close ? status.since_close.steps : status.steps;
+  // Passed over at the close: the checks as they stood then (today's are today's, shown as they are).
+  const unchecked = status.closed && status.period.closed_unchecked && !(today && status.since_close);
+  const left = checks.filter((step) => !step.complete).length;
   const close = status.closed
-    ? { title: 'Close period', complete: true, note: status.period.closed_at ? `Closed ${formatInstantDate(status.period.closed_at)}` : 'Closed' }
+    ? {
+        title: 'Close period',
+        complete: true,
+        note: `${status.period.closed_unchecked ? 'Closed without checks' : 'Closed'}${status.period.closed_at ? ` ${formatInstantDate(status.period.closed_at)}` : ''}`,
+      }
     : {
         title: 'Close period',
         complete: false,
@@ -41,7 +53,12 @@ export function closeOutSteps(known: CloseOutStatusState): Step[] {
       };
 
   let inHand = false;
-  return [...status.steps, close].map(({ title, complete, note }): Step => {
+  return [
+    ...checks.map((step) => (unchecked && !step.complete ? { ...step, note: `Not checked at close: ${step.note}`, skipped: true } : step)),
+    close,
+  ].map((step): Step => {
+    const { title, complete, note } = step;
+    if ('skipped' in step) return { title, status: 'skipped', note };
     if (complete) return { title, status: 'done', note };
     const stepStatus = inHand ? 'todo' : 'current';
     inHand = true;

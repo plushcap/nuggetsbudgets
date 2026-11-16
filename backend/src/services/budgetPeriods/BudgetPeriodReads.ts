@@ -71,18 +71,24 @@ export async function budgetPeriodSummary(uuid: string) {
 
 /**
  * Whether a period item (`bpi`, of budget item `bi`) is one of its period's, as the Budget page
- * lists them: an archived item shows only in the periods it had budget events or transactions in.
+ * lists them: an archived item shows only in the periods it had budget events or transactions in,
+ * or carried a balance through (an envelope with money left there, from an earlier month), so
+ * archiving an envelope emptied since doesn't take that money out of the month's list and totals,
+ * a closed month's included.
  */
 export const listedInPeriod = sql`(COALESCE(bi.status, 'active') <> 'archived'
                 OR EXISTS (SELECT 1 FROM budget_period_transactions bpt WHERE bpt.budget_period_item_id = bpi.id)
-                OR EXISTS (SELECT 1 FROM transactions t WHERE t.budget_period_item_id = bpi.id))`;
+                OR EXISTS (SELECT 1 FROM transactions t WHERE t.budget_period_item_id = bpi.id)
+                OR (bi.rollover AND calculate_remaining_for_period_item(bpi.id) <> 0))`;
 
 /**
  * A period's items, with their budget items' fields and their computed figures. The
  * calculate_* functions are expensive per row, so a caller that needs one item (the
  * budget-item page) names it by uuid, and only its row is computed. An archived item
- * shows only in the periods it had budget events or transactions in (asked for by uuid,
- * it always shows).
+ * shows only in the periods it had budget events or transactions in, or carried a balance
+ * through (an envelope with money left there, from an earlier month): archiving an envelope
+ * emptied since would otherwise take that money out of the month's list and totals, a closed
+ * month's included. Asked for by uuid, it always shows.
  */
 export async function budgetPeriodItems(periodUuid: string, budgetItemUuid?: string | undefined) {
   const periodId = await budgetPeriodIdOf(periodUuid);

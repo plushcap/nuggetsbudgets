@@ -39,7 +39,7 @@ import ExpenseFormFields, { type ExpenseFormData, createDefaultExpenseForm } fro
 import ConvertToBillDialog from '../components/bills/ConvertToBillDialog';
 import {
   startingBalanceCorrectionText,
-  startingBalanceDateLockText,
+  startingBalanceDateControl,
   startingBalanceFilingText,
   useDefinitionLock,
 } from '../components/budget/DefinitionLock';
@@ -180,7 +180,7 @@ const EditExpensePage: React.FC = () => {
   // Monthly ↔ Envelope changes its kind, which its history fixes: the server says so on the item.
   const definitionLocked = expenseItem?.definition_locked === true;
   // Where a change of its starting balance is filed, when its month is closed.
-  const { startingBalanceFiling } = useDefinitionLock(expenseItem?.rollover ? expenseItem.uuid : null);
+  const { startingBalanceFiling, startingBalanceDate } = useDefinitionLock(expenseItem?.rollover ? expenseItem.uuid : null);
 
   if (loading) {
     return (
@@ -309,7 +309,7 @@ const EditExpensePage: React.FC = () => {
             currentBalance={currentBudgetData ? Math.max(0, currentBudgetData.calculated_remaining) : null}
             definitionLocked={definitionLocked}
             startingBalanceNote={startingBalanceFilingText(startingBalanceFiling)}
-            startingBalanceDateLock={startingBalanceDateLockText(startingBalanceFiling)}
+            startingBalanceDate={startingBalanceDateControl(startingBalanceDate)}
             moreOpen
           />
           <FormActions>

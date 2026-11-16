@@ -101,6 +101,20 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   Budget periods, after a warning that says how many months it closes and what is skipped. Each
   is marked "Closed without checks" (`closed_unchecked`), is read-only like any closed month,
   and can be reopened, newest first. Closing a single month still makes every check.
+- **A closed month's close-out is the one it was closed with.** Closing a month (either way)
+  now saves its close-out statement: the checks, the period statement, the zero-balance
+  accounts, the envelope reconciliation and the envelope savings transfer as they stood. A
+  closed month's Close-out page shows that copy. Its account side used to be worked out again,
+  so an unfiled transaction dated in the month, or an account made (or no longer) an envelope
+  or zero-balance account, hidden or closed, changed a closed month's figures ("Balanced"
+  became "No envelope account"). When today's figures differ, the page says what changed
+  ("Since August 2026 closed, the envelope account's money through it has changed by $9.00")
+  and offers **Show today's figures**. The Budget page's envelope comparison and Home's
+  close-out count read the saved copy for a closed month too. Reopening a month deletes its
+  copy, and closing it again saves a new one. Months closed before this release have no copy:
+  their Close-out shows today's figures and says so. A month closed without its checks shows
+  the ones that weren't finished muted, as "Not checked at close", not as problems beside
+  "Closed".
 - **Home's closed-month warning counts only what arrived after the month was closed**: a
   transaction a bank sync brought in for a closed month, or one in a closed month whose amount
   the bank changed, still unreviewed. Transactions that were already unreviewed when the month
@@ -160,6 +174,30 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 - A bank transaction is no longer linked to a part of a split transaction, or to a side of a
   move between budget periods. Neither is ever at the bank, and either link left the bank's
   transaction out of the balance.
+- **Money flow by tag counts a budget period's report by period.** A report of one budget
+  period counts the transactions filed under that period (a split under its own), as the Budget
+  page counts them, so a closed month's report can't change; it used to count every transaction
+  dated in the month, wherever it was filed. A report over a range of days still counts by
+  date. Opened from the budget method's view, a tag namespace now shows that period's report
+  (`?budget_period=`), and picking a day switches it to dates. The page says which it is
+  ("Transactions filed under November 2026", "Transactions dated Nov 1 – Nov 14, 2026"), and
+  the answer's `period` carries `basis` and `budget_period_name`. A period's report also keeps
+  a goal paused or completed since.
+- **A closed month's Budget page lists what it had when it was closed.** A budget item or goal
+  made after a month was closed, or an archived one restored after, no longer gets a row in
+  that month (it showed there as $0.00 and raised the month's item count); it gets one in each
+  open month, and in a closed month when that month is reopened. An archived envelope stays on
+  a month's list where it carried a balance through it, though it had no event of its own
+  there: archiving it once emptied took that balance out of the month's list and totals.
+- **The starting balance date allows exactly what the server does.** The edit pages disabled
+  the date whenever the starting balance's month was closed. Now the item's usage answer says
+  which changes are allowed (`starting_balance_date`): clearing the date always (it leaves the
+  starting balance where it is), any date while the envelope has no starting balance yet, and
+  otherwise the days with no closed month between them and the starting balance. The calendar
+  offers only those days and says why; the field is disabled only when no date can be set, and
+  its clear button stays. Clearing the date on the edit pages now clears it (it was left as it
+  was). A date and a starting balance set in one save put the starting balance in the new
+  date's month (as a correction when that one is closed), where the two used to be refused.
 
 ### Fixed
 

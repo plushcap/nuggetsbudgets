@@ -164,8 +164,22 @@ These are the patterns most likely to be violated. Treat them as hard rules.
 ### Closed budget periods are read-only
 - A period is closed while `budget_period.closed_at` is set (`services/budgetPeriods/periodClose.ts`:
   a member closes it once the server's close-out checks are done and its last day has passed; a
-  ledger admin reopens it). The checks have one definition, `closeOutChecks`, which the Close-out
-  page shows (`GET /api/budget-periods/:uuid/close-out`) and closing enforces.
+  ledger admin reopens it). The checks have one definition, `closeOutFigures`
+  (`services/budgetPeriods/closeStatement.ts`), which the Close-out page shows
+  (`GET /api/budget-periods/:uuid/close-out`) and closing enforces.
+- **A closed period's close-out is the statement saved at its close**
+  (`budget_period_close_statements`, one row per closed period, `closeOutStatementSchema` in
+  `@nuggets/shared`, money in cents): the checks, the period statement, the zero-balance accounts,
+  the envelope reconciliation and savings transfer. Both kinds of close save it in the close's
+  transaction, after setting `closed_at` and under the same locks (`saveStatements` takes the
+  row's `closed_at` from the period); a reopen deletes it. It is read only while its `closed_at`
+  is the period's, joined in the same query as the period's row (`periodRow`, `savedStatement`), and the status answers it as `statement`, with
+  `since_close` (what differs today, a line each, and today's checks). The account side isn't
+  locked by closing (unfiled transactions dated in the month, the accounts' envelope and
+  zero-balance flags), so a page that shows a closed month's close-out figures reads
+  `statement` (Close-out, the Budget page's envelope comparison, Home's close-out count), never
+  `/accounts/zero-balance` or `/envelope-balance`, which stay today's. A period closed before
+  statements were kept has none (`statement: null`) and shows today's figures, saying so.
 - **Periods are closed in order, oldest first, and reopened newest first**
   (`services/budgetPeriods/periodOrder.ts`), so the closed periods are always the first ones of
   the ledger's timeline (every period by `start_date`, archived or not) and nothing that can be
@@ -195,7 +209,23 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   in `BudgetService.ts`: an open period after every closed one, today's if there is one), and
   the answer says so (`starting_balance_correction`). The change moves no closed period's figures; with no
   open period to take it, 409 `NO_OPEN_BUDGET_PERIOD`. Moving a starting balance's date is
-  still refused while a period between the two dates is closed.
+  still refused while a period between the two dates is closed: which dates may be set has one
+  definition, `StartingDateRule` (`BudgetService.ts`; clearing always, any date before there is a
+  starting balance, else the days with no closed period between), which
+  `moveStartingBalance` enforces and the usage answer gives the edit pages
+  (`starting_balance_date`); they offer exactly those days.
+- **No new rows in a closed period.** A closed month's Budget page is its `budget_period_items`
+  rows, so the writers of rows (`services/budgetPeriods/periodRows.ts`) put an item made or
+  restored after a close in the open periods only (`lockedOpenPeriodIds`, FOR SHARE), and
+  reopening a period gives it a row for each item made meanwhile (`addRowsForActiveItems`, after
+  `lockRowsForReopen` has taken the items FOR KEY SHARE before the period's row);
+  a new period is open anyway. A merge still adds the target's rows wherever the moved history
+  goes. `closedPeriodWriters.test.ts` lists every file that writes those rows too. An archived
+  item shows in a period where it has events or transactions, or carries a balance
+  (`budgetPeriodItems`), so archiving an emptied envelope keeps a closed month's totals.
+- **Reports of a period count what is filed under it.** The Money flow report of a budget period
+  counts each item's `calculate_actual_for_period_item` (and transfers filed under it), never a
+  sum by `transaction_date`; a range of days counts by date. The answer says which (`basis`).
 - A bank sync never fails over one: it files a closed month's transaction under no period, for
   review (`findOpenBudgetPeriodForDate`), and a write of many rows leaves the closed ones out
   (`transactionsInClosedPeriods`, `closedAmong`). A row already filed under a closed period

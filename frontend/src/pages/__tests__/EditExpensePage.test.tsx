@@ -40,6 +40,8 @@ let tagsData: never[] | undefined = emptyArr;
 let itemTagsData: never[] | undefined = emptyArr;
 // What GET /budgets/items/:uuid/usage says of where a starting-balance change is filed.
 let startingBalanceFiling: { closed_period_name: string; filed_in_period_name: string | null } | null = null;
+// And which changes of the starting balance date it allows.
+let startingBalanceDate: { can_set: boolean; can_clear: boolean; earliest: string | null; latest: string | null; closed_period_name: string | null } | null = null;
 
 vi.mock('../../hooks/queries', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../hooks/queries')>();
@@ -55,7 +57,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useBudgetEventHistoryQuery: () => ({ data: undefined, isLoading: true }),
     useBudgetItemTransactionsPage: () => ({ page: 1, setPage: vi.fn(), transactions: emptyArr, total: 0, loading: true, error: null }),
     useUpdateBudgetItemMutation: () => ({ mutateAsync: updateBudgetItem, isPending: false }),
-    useBudgetItemUsageQuery: (uuid: string | null) => ({ data: uuid ? { definition_locked: true, starting_balance_filing: startingBalanceFiling } : undefined, isLoading: false }),
+    useBudgetItemUsageQuery: (uuid: string | null) => ({ data: uuid ? { definition_locked: true, starting_balance_filing: startingBalanceFiling, starting_balance_date: startingBalanceDate } : undefined, isLoading: false }),
     useDeleteBudgetItemMutation: noop,
     useAddTagToBudgetItemMutation: noop,
     useRemoveTagFromBudgetItemMutation: noop,
@@ -79,6 +81,7 @@ describe('EditExpensePage (react-hook-form)', () => {
     vi.mocked(toast.success).mockClear();
     vi.mocked(toast.error).mockClear();
     startingBalanceFiling = null;
+    startingBalanceDate = null;
   });
 
   it('seeds the form from the loaded expense and saves edits', async () => {
@@ -217,27 +220,76 @@ describe('EditExpensePage (react-hook-form)', () => {
   });
 
   // The server refuses to move a starting balance while its month is closed (there is no
-  // difference to file elsewhere), so the date is off, with the reason, and saves as it was.
-  it('disables the starting balance date, with the reason, when its month is closed', async () => {
+  // difference to file elsewhere), so the date is off, with the reason, and saves as it was;
+  // clearing it leaves the starting balance where it is, which the server allows, so that stays.
+  it('disables the starting balance date, with the reason, when its month is closed, and still lets it be cleared', async () => {
     budgetItems[0] = {
       ...expenseItem, type: 'Envelope', rollover: true, rollover_target_amount: 900, rollover_starting_balance: 100,
       rollover_starting_balance_date: '2031-06-10', definition_locked: true,
     };
     startingBalanceFiling = { closed_period_name: 'June 2031', filed_in_period_name: 'December 2031' };
-    updateBudgetItem.mockResolvedValueOnce({});
+    startingBalanceDate = { can_set: false, can_clear: true, earliest: null, latest: null, closed_period_name: 'June 2031' };
+    updateBudgetItem.mockResolvedValue({});
     try {
       renderPage();
       await screen.findByDisplayValue('Groceries');
       const date = screen.getByRole('button', { name: /^starting balance date/i });
       expect(date).toBeDisabled();
-      expect(date).toHaveAccessibleDescription(/can’t change while June 2031 is closed/);
-      // No way to clear it either.
-      expect(screen.queryByRole('button', { name: /clear the starting balance date/i })).not.toBeInTheDocument();
+      expect(date).toHaveAccessibleDescription(/can’t change while June 2031 is closed.*can still be cleared/);
       // The amount beside it still changes (filed as a correction), and the date is sent back as it was.
       expect(screen.getByLabelText(/^starting balance$/i)).toBeEnabled();
       await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
       await waitFor(() => expect(updateBudgetItem).toHaveBeenCalledTimes(1));
       expect(updateBudgetItem.mock.calls[0][0].data).toMatchObject({ rollover_starting_balance_date: '2031-06-10' });
+      // Cleared, it is sent as none (null), so the server clears it.
+      await userEvent.click(screen.getByRole('button', { name: /clear the starting balance date/i }));
+      await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+      await waitFor(() => expect(updateBudgetItem).toHaveBeenCalledTimes(2));
+      expect(updateBudgetItem.mock.calls[1][0].data).toMatchObject({ rollover_starting_balance_date: null });
+    } finally {
+      budgetItems[0] = expenseItem;
+    }
+  });
+
+  it('offers no way to clear it where the server would refuse that too', async () => {
+    budgetItems[0] = {
+      ...expenseItem, type: 'Envelope', rollover: true, rollover_target_amount: 900, rollover_starting_balance: 100,
+      rollover_starting_balance_date: '2031-06-10', definition_locked: true,
+    };
+    startingBalanceDate = { can_set: false, can_clear: false, earliest: null, latest: null, closed_period_name: 'June 2031' };
+    try {
+      renderPage();
+      await screen.findByDisplayValue('Groceries');
+      expect(screen.getByRole('button', { name: /^starting balance date/i })).toBeDisabled();
+      expect(screen.queryByRole('button', { name: /clear the starting balance date/i })).not.toBeInTheDocument();
+    } finally {
+      budgetItems[0] = expenseItem;
+    }
+  });
+
+  // The starting balance is in an open month after the closed ones: a date after them may be
+  // chosen, and the calendar offers only those days.
+  it('offers only the days the server allows, and says why', async () => {
+    budgetItems[0] = {
+      ...expenseItem, type: 'Envelope', rollover: true, rollover_target_amount: 900, rollover_starting_balance: 100,
+      rollover_starting_balance_date: '2031-07-10', definition_locked: true,
+    };
+    startingBalanceDate = { can_set: true, can_clear: true, earliest: '2031-07-01', latest: null, closed_period_name: 'June 2031' };
+    try {
+      renderPage();
+      await screen.findByDisplayValue('Groceries');
+      const date = screen.getByRole('button', { name: /^starting balance date/i });
+      expect(date).toBeEnabled();
+      expect(date).toHaveAccessibleDescription('June 2031 is closed, so a new date can be from Jul 1, 2031 on: the starting balance can’t move across a closed month.');
+      await userEvent.click(date);
+      const days = await screen.findAllByRole('gridcell');
+      const day = (n: number) => days.find((cell) => cell.textContent === String(n) && !cell.hasAttribute('data-outside'));
+      // July's calendar: every day from the 1st is offered; June's last days (shown outside the month) aren't.
+      expect(day(1)?.querySelector('button')).toBeEnabled();
+      await userEvent.click(screen.getByRole('button', { name: /previous month/i }));
+      const june = await screen.findAllByRole('gridcell');
+      const juneDay = june.find((cell) => cell.textContent === '30' && !cell.hasAttribute('data-outside'));
+      expect(juneDay?.querySelector('button')).toBeDisabled();
     } finally {
       budgetItems[0] = expenseItem;
     }

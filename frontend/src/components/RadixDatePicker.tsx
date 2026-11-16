@@ -16,6 +16,9 @@ export interface RadixDatePickerProps {
    * calls `onChange('')` and closes the calendar.
    */
   clearable?: boolean;
+  /** The first and last days the calendar offers ('YYYY-MM-DD'); the others are disabled. Null or left out: no limit. */
+  earliest?: string | null | undefined;
+  latest?: string | null | undefined;
   size?: '1' | '2' | '3';
   className?: string | undefined;
   /** The id of this field's visible label. The trigger is named by it, then by the date it shows. */
@@ -94,6 +97,8 @@ const RadixDatePicker: React.FC<RadixDatePickerProps> = ({
   disabled = false,
   required = false,
   clearable = false,
+  earliest = null,
+  latest = null,
   size = '3',
   className = '',
   'aria-labelledby': labelledBy,
@@ -116,6 +121,12 @@ const RadixDatePicker: React.FC<RadixDatePickerProps> = ({
       setOpen(false);
     }
   };
+
+  // Days outside earliest..latest can't be picked.
+  const outsideLimits = [
+    ...(earliest ? [{ before: DateUtils.parseBusinessDate(earliest) }] : []),
+    ...(latest ? [{ after: DateUtils.parseBusinessDate(latest) }] : []),
+  ];
 
   const shown = value ? format(DateUtils.parseBusinessDate(value), 'MMM d, yyyy') : placeholder;
 
@@ -322,7 +333,7 @@ const RadixDatePicker: React.FC<RadixDatePickerProps> = ({
               onSelect={handleSelect}
               // Open on the chosen date's month, not on today's.
               {...(selectedDate ? { defaultMonth: selectedDate } : {})}
-              disabled={disabled ? { before: new Date(0) } : undefined}
+              disabled={disabled ? { before: new Date(0) } : outsideLimits}
               required={required}
               components={{
                 MonthCaption: JumpCaption,

@@ -446,6 +446,160 @@ describe('CloseOutPage', () => {
       expect(await screen.findByText(/Closed without checks on .* by Robin Vale\. Its budget and its transactions are read-only\./)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Reopen' })).toBeEnabled();
     });
+
+    /** The statement saved at October's close: other figures than today's items and accounts give. */
+    const savedStatement = (steps = closeOutStatus(october).steps) => ({
+      version: 1 as const,
+      steps,
+      statement: {
+        actual_income_cents: 400000,
+        monthly_actual_cents: -150000,
+        envelope_budget_cents: 70000,
+        savings_budget_cents: 40000,
+        actual_remaining_cents: 140000,
+        fixed_remaining_cents: 12000,
+        estimated_remaining_cents: 128000,
+      },
+      zero_balance: [{ uuid: uuidFor(1, 30), name: 'Clearing', account_type: 'checking', icon: '', color: '', period_balance_cents: 0, balance_cents: 1200 }],
+      envelope: {
+        accounts: [{ uuid: envelopeAccount.uuid, name: 'Envelope savings', icon: null, balance_cents: 25000 }],
+        reconciliation: {
+          actual_cents: 25000, expected_cents: 25000, envelope_items_count: 2, budgeted_cents: 70000, spent_cents: -45000,
+          variance_cents: 0, status: 'balanced' as const, percentage: 0,
+        },
+      },
+      savings_transfer: {
+        account: { uuid: envelopeAccount.uuid, name: 'Envelope savings' },
+        transferred_cents: 25000, transfer_count: 1, envelope_budget_cents: 70000, envelope_spending_cents: 45000,
+      },
+    });
+    const changed = "Since 2026-10 closed, the envelope account's money through it has changed by $9.00, from $250.00 to $259.00.";
+
+    it('shows the figures saved at its close, not today\'s, says what has changed since, and shows today\'s on request', async () => {
+      const user = userEvent.setup();
+      reconciliations.length = 0;
+      api = mockApi(closedRoutes(false, {
+        'GET /budget-periods/:uuid/close-out': closeOutStatus(october, {
+          closed: true,
+          can_close: false,
+          period: { closed_at: '2026-11-03T15:00:00.000Z', closed_by_name: 'Robin Vale' },
+          statement: savedStatement(),
+          since_close: {
+            lines: [changed],
+            steps: [
+              { key: 'statement', title: 'Review statement', complete: true, note: 'Nothing overspent' },
+              { key: 'accounts', title: 'Balance accounts', complete: true, note: 'No zero-balance accounts' },
+              { key: 'envelopes', title: 'Reconcile envelopes', complete: false, note: '$9.00 variance' },
+            ],
+          },
+        }),
+      }));
+      renderPage();
+
+      expect(await screen.findByText('Changed since 2026-10 closed')).toBeInTheDocument();
+      expect(screen.getByText(changed)).toBeInTheDocument();
+      // The statement as it was closed: $4,000.00 of income then, $5,000.00 by today's items.
+      expect(line('Actual income')).toBe('Actual income$4,000.00');
+      expect(line('Estimated remaining')).toBe('Estimated remaining$1,280.00');
+      expect(screen.getByText(/balance at close/)).toHaveTextContent('balance at close $12.00');
+      expect(reconciliations[reconciliations.length - 1]).toMatchObject({ envelope_account: { actual_balance: 250 }, variance: { status: 'balanced', amount: 0 } });
+      expect(line('Transferred this period')).toBe('Transferred this period$250.00');
+      // Neither today's envelope transfers nor anything else is asked for the saved figures.
+      expect(api.requests.map((r) => r.path)).not.toContain(`/budgets/periods/${october.uuid}/envelope-transfers`);
+      expect(steps()).toEqual([
+        'Review statement (Done)Nothing overspent',
+        'Balance accounts (Done)No zero-balance accounts',
+        'Reconcile envelopes (Done)Balanced',
+        expect.stringMatching(/^Close period \(Done\)Closed /),
+      ]);
+
+      await user.click(screen.getByRole('button', { name: 'Show today’s figures' }));
+      expect(await screen.findByText('Today’s figures for 2026-10')).toBeInTheDocument();
+      expect(line('Actual income')).toBe('Actual income$5,000.00');
+      expect(steps()[2]).toBe('3Reconcile envelopes (In progress)$9.00 variance');
+      expect(screen.getByText(/current balance/)).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Show the figures at the close' }));
+      expect(await screen.findByText('Changed since 2026-10 closed')).toBeInTheDocument();
+      expect(line('Actual income')).toBe('Actual income$4,000.00');
+    });
+
+    it('shows the saved figures without a notice when nothing has changed since the close', async () => {
+      api = mockApi(closedRoutes(false, {
+        'GET /budget-periods/:uuid/close-out': closeOutStatus(october, {
+          closed: true,
+          can_close: false,
+          period: { closed_at: '2026-11-03T15:00:00.000Z', closed_by_name: 'Robin Vale' },
+          statement: savedStatement(),
+          since_close: { lines: [], steps: closeOutStatus(october).steps },
+        }),
+      }));
+      renderPage();
+
+      expect(await screen.findByText('Actual income')).toBeInTheDocument();
+      expect(line('Actual income')).toBe('Actual income$4,000.00');
+      expect(screen.queryByText(/Changed since/)).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Show today’s figures' })).toBeNull();
+    });
+
+    it("shows the saved figures when today's account figures don't load: it needs none of them", async () => {
+      api = mockApi(closedRoutes(false, {
+        'GET /budget-periods/:uuid/close-out': closeOutStatus(october, {
+          closed: true,
+          can_close: false,
+          period: { closed_at: '2026-11-03T15:00:00.000Z', closed_by_name: 'Robin Vale' },
+          statement: savedStatement(),
+          since_close: { lines: [], steps: closeOutStatus(october).steps },
+        }),
+        'GET /accounts/zero-balance/:uuid': apiError(500, 'Internal error', 'INTERNAL'),
+        'GET /budgets/periods/:uuid/envelope-balance': apiError(500, 'Internal error', 'INTERNAL'),
+      }));
+      renderPage();
+
+      expect(await screen.findByText('Actual income')).toBeInTheDocument();
+      expect(line('Actual income')).toBe('Actual income$4,000.00');
+      expect(screen.getByText(/balance at close/)).toHaveTextContent('balance at close $12.00');
+      expect(screen.queryByText('Failed to load close-out data')).toBeNull();
+    });
+
+    it("says a month closed before statements were kept shows today's figures", async () => {
+      api = mockApi(closedRoutes(false));
+      renderPage();
+
+      expect(await screen.findByText('Figures as of today')).toBeInTheDocument();
+      expect(screen.getByText(/was closed before close-out statements were kept/)).toBeInTheDocument();
+      expect(line('Actual income')).toBe('Actual income$5,000.00');
+    });
+
+    it("shows a month closed as it was with its unfinished checks muted, as not checked at close", async () => {
+      const atClose = [
+        { key: 'statement' as const, title: 'Review statement', complete: false, note: '2 items overspent' },
+        { key: 'accounts' as const, title: 'Balance accounts', complete: true, note: 'No zero-balance accounts' },
+        { key: 'envelopes' as const, title: 'Reconcile envelopes', complete: false, note: '$50.00 variance' },
+      ];
+      api = mockApi(finished({
+        'GET /budgets/periods': [{ ...closedOctober, closed_unchecked: true }],
+        'GET /budget-periods/:uuid/close-out': closeOutStatus(october, {
+          closed: true,
+          can_close: false,
+          steps: atClose,
+          steps_complete: false,
+          statement: savedStatement(atClose),
+          since_close: { lines: [], steps: atClose },
+          period: { closed_at: '2026-11-03T15:00:00.000Z', closed_by_name: 'Robin Vale', closed_unchecked: true },
+        }),
+      }));
+      renderPage();
+
+      await waitFor(() => expect(steps()[0]).toContain('Not checked at close'));
+      expect(steps()).toEqual([
+        '1Review statement (Not checked)Not checked at close: 2 items overspent',
+        'Balance accounts (Done)No zero-balance accounts',
+        '3Reconcile envelopes (Not checked)Not checked at close: $50.00 variance',
+        expect.stringMatching(/^Close period \(Done\)Closed without checks /),
+      ]);
+      expect(screen.queryByText(/In progress/)).toBeNull();
+    });
   });
 
   it('says there is no period to close out in a ledger without one', async () => {
