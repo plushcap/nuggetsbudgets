@@ -45,6 +45,10 @@ vi.mock('@nivo/sankey', () => ({
   ),
 }));
 
+// The CSV is handed to the browser to save: keep it instead.
+const saved = vi.hoisted(() => ({ files: [] as { blob: Blob; name: string }[] }));
+vi.mock('../../utils/saveBlob', () => ({ saveBlob: (blob: Blob, name: string) => saved.files.push({ blob, name }) }));
+
 const periods = [budgetPeriod(2026, 2), budgetPeriod(2026, 3)];
 const march = periods[1];
 
@@ -144,6 +148,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  saved.files = [];
 });
 
 describe('Money flow: the budget method (the default view)', () => {
@@ -249,6 +254,21 @@ describe('Money flow: the budget method (the default view)', () => {
     await waitFor(async () => expect(await tableRows()).toEqual([['Car repairs', '$500.00', '10.0%']]));
   });
 
+  it('exports the table as it stands, drilled in, as CSV', async () => {
+    renderReport('/reports/sankey?node=spending');
+    await waitFor(async () => expect((await tableRows()).map((row) => row[0])).toEqual(['Rent', 'Food']));
+    await userEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+    await waitFor(() => expect(saved.files).toHaveLength(1));
+    expect(saved.files[0].name).toBe('money-flow-2026-03-spending.csv');
+    expect(await saved.files[0].blob.text()).toBe(
+      [
+        'level,name,detail,amount,share_of_income',
+        'All destinations / Monthly spending,Rent,,1200.00,24.0%',
+        'All destinations / Monthly spending,Food,,300.10,6.0%',
+      ].join('\n'),
+    );
+  });
+
   it('says how to see flows by tag when the ledger has no report namespace', async () => {
     renderReport('/reports/sankey', { 'GET /tags/report-roots': [] });
     await tableRows();
@@ -281,6 +301,17 @@ describe('Money flow: a tag namespace', () => {
     expect(screen.getByText(/^Income/).textContent).toBe('Income $1,000.00');
     expect(screen.getByText(/^Outflow/).textContent).toBe('Outflow $395.50');
     expect(screen.getByText(/^Residual/).textContent).toBe('Residual $604.50');
+  });
+
+  it("exports the namespace's table as CSV, named for its days", async () => {
+    renderReport(path);
+    await tableRows();
+    await userEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+    await waitFor(() => expect(saved.files).toHaveLength(1));
+    expect(saved.files[0].name).toBe('money-flow-spending-2026-03-01-to-2026-03-14.csv');
+    expect(await saved.files[0].blob.text()).toBe(
+      ['level,name,detail,amount,share_of_income', 'Spending,Food,,300.00,30.0%', 'Spending,Fun,,75.50,7.6%', 'Spending,Untagged,,20.00,2.0%'].join('\n'),
+    );
   });
 
   // The server's untagged total adds untagged income to untagged outflow: 20 out and 1,000 in read "102.0% of income".

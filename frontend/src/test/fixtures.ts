@@ -10,6 +10,10 @@
 import type { z } from 'zod';
 import {
   IMPORT_SETTING_KEYS,
+  envelopeBalancesResponseSchema,
+  monthlyStatementResponseSchema,
+  reimbursableResponseSchema,
+  spendingByMerchantResponseSchema,
   accountResponseSchema,
   adminUserListItemResponseSchema,
   adminUserUpdatedResponseSchema,
@@ -859,3 +863,16 @@ export function annotation(overrides: Partial<AnnotationWire> & { uuid: string; 
 /** GET /annotations: the record's timeline. */
 export const annotationTimeline = (subjectType: string, subjectUuid: string, annotations: AnnotationWire[] = []) =>
   checked(annotationTimelineResponseSchema, 'annotation timeline', { subject_type: subjectType, subject_uuid: subjectUuid, annotations });
+
+// --- the household reports (GET /api/reports/…) -------------------------------
+
+export type MonthlyStatementWire = z.input<typeof monthlyStatementResponseSchema>;
+export type SpendingByMerchantWire = z.input<typeof spendingByMerchantResponseSchema>;
+export type EnvelopeBalancesWire = z.input<typeof envelopeBalancesResponseSchema>;
+export type ReimbursableWire = z.input<typeof reimbursableResponseSchema>;
+
+/** A report's answer, checked against its schema. */
+export const monthlyStatement = (value: MonthlyStatementWire): MonthlyStatementWire => checked(monthlyStatementResponseSchema, 'monthly statement', value);
+export const spendingByMerchant = (value: SpendingByMerchantWire): SpendingByMerchantWire => checked(spendingByMerchantResponseSchema, 'spending by merchant', value);
+export const envelopeBalances = (value: EnvelopeBalancesWire): EnvelopeBalancesWire => checked(envelopeBalancesResponseSchema, 'envelope balances', value);
+export const reimbursableReport = (value: ReimbursableWire): ReimbursableWire => checked(reimbursableResponseSchema, 'reimbursable', value);

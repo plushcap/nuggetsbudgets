@@ -1,13 +1,24 @@
 import { Router, Response } from 'express';
-import { sankeyReportQuery } from '@nuggets/shared';
+import {
+  envelopeBalancesQuery,
+  monthlyStatementQuery,
+  reimbursableQuery,
+  sankeyReportQuery,
+  spendingByMerchantQuery,
+} from '@nuggets/shared';
 import { tenantHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
 import { parsedQuery, validateQuery } from '../middleware/validate.js';
 import { SankeyReportService } from '../services/reports/SankeyReportService.js';
+import { monthlyStatement } from '../services/reports/monthlyStatement.js';
+import { spendingByMerchant } from '../services/reports/merchantRanking.js';
+import { envelopeBalances } from '../services/reports/envelopeBalances.js';
+import { reimbursable } from '../services/reports/reimbursable.js';
 
 /**
- * Reports over the ledger's tags (/api/reports), mounted behind authenticateToken,
- * resolveTenant and requireTenantMember. The query is parsed with its shared schema
- * (@nuggets/shared reports.ts); the report is SankeyReportService's.
+ * The ledger's reports (/api/reports), mounted behind authenticateToken, resolveTenant and
+ * requireTenantMember: every member may read them. Each query is parsed with its shared schema
+ * (@nuggets/shared reports.ts); the reports are services/reports/'s. A page's CSV is written in
+ * the browser from the same answer, so the file holds the figures the page shows.
  */
 export function createReportsRoutes(): Router {
   const router = Router();
@@ -25,6 +36,30 @@ export function createReportsRoutes(): Router {
       includeTransfers: q.include_transfers,
       flowMeasureOverride: q.flow_measure_override,
     }));
+  }));
+
+  // One budget period's statement: its income, spending and goals against the plan.
+  router.get('/monthly-statement', validateQuery(monthlyStatementQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const q = parsedQuery(req, monthlyStatementQuery);
+    res.json(await monthlyStatement(q.budget_period_uuid));
+  }));
+
+  // Merchants ranked by net spending over a range of days, a page at a time.
+  router.get('/spending-by-merchant', validateQuery(spendingByMerchantQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const q = parsedQuery(req, spendingByMerchantQuery);
+    res.json(await spendingByMerchant({ startDate: q.start_date, endDate: q.end_date, page: q.page, limit: q.limit }));
+  }));
+
+  // Each envelope's balance at the end of each period up to the one named.
+  router.get('/envelope-balances', validateQuery(envelopeBalancesQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const q = parsedQuery(req, envelopeBalancesQuery);
+    res.json(await envelopeBalances({ budgetPeriodUuid: q.budget_period_uuid, periods: q.periods }));
+  }));
+
+  // A reimbursable tag's spending, money back and what is still owed.
+  router.get('/reimbursable', validateQuery(reimbursableQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const q = parsedQuery(req, reimbursableQuery);
+    res.json(await reimbursable({ tagUuid: q.tag_uuid, page: q.page, limit: q.limit }));
   }));
 
   return router;

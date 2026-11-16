@@ -1,9 +1,9 @@
 import React, { lazy, Suspense, useId, useMemo } from 'react';
 import { Link, Navigate, Routes, Route } from 'react-router-dom';
 import { Button, Card, Flex, Grid, Heading, Link as ThemeLink, Text } from '@radix-ui/themes';
-import { amountCents, calculateActualRemaining, centsAmount, deriveBudgetSections, type ActualRemaining } from '@nuggets/shared';
+import { REIMBURSABLE_TAG_NAME, amountCents, calculateActualRemaining, centsAmount, deriveBudgetSections, type ActualRemaining } from '@nuggets/shared';
 import type { BudgetPeriod, BudgetPeriodItem } from '../services/api';
-import { useBudgetPeriodItemsQuery, useBudgetPeriodsQuery, useCurrentNetWorthQuery } from '../hooks/queries';
+import { useBudgetPeriodItemsQuery, useBudgetPeriodsQuery, useCurrentNetWorthQuery, useReimbursableQuery, useSpendingByMerchantQuery } from '../hooks/queries';
 import { useBudgetPeriodSelection, periodLabel } from '../hooks/useBudgetPeriodSelection';
 import { periodKey } from '../utils/budgetPeriods';
 import { EMPTY_LIST } from '../utils/emptyList';
@@ -25,6 +25,13 @@ import NotFoundPage from './NotFoundPage';
 // Lazy load report pages
 const NetWorthReportPage = lazy(() => import('./NetWorthReportPage'));
 const SankeyReportPage = lazy(() => import('./SankeyReportPage'));
+const MonthlyStatementReportPage = lazy(() => import('./MonthlyStatementReportPage'));
+const MerchantSpendingReportPage = lazy(() => import('./MerchantSpendingReportPage'));
+const EnvelopeBalancesReportPage = lazy(() => import('./EnvelopeBalancesReportPage'));
+const ReimbursableReportPage = lazy(() => import('./ReimbursableReportPage'));
+
+/** The hub's figures say so themselves when they don't load, so none needs the global toast. */
+const quiet = { meta: { suppressErrorToast: true } };
 
 /** Two cards to a row where each has 420px, one under the other below that. */
 const TWO_UP = `repeat(auto-fit, minmax(min(100%, ${scaled(420)}), 1fr))`;
@@ -269,20 +276,32 @@ const Unavailable: React.FC = () => (
 interface AllReportsProps {
   /** The selected period, which the money-flow report opens on. */
   period: BudgetPeriod | undefined;
-  /** The income that came in in it; undefined until its figures load. */
-  income: number | undefined;
+  /** Its "Actual" remaining and parts (calculateActualRemaining); undefined until its figures load. */
+  remaining: ActualRemaining | undefined;
+  /** Its items' envelope balances added up, as Close-Out expects them; undefined until they load. */
+  envelopes: number | undefined;
   /** Its figures didn't load. */
-  incomeFailed: boolean;
+  periodFailed: boolean;
 }
 
+/** Spending with merchants over the period's days, its ranking's first page of one: the total is the report's. */
+const useMerchantTotal = (period: BudgetPeriod | undefined) =>
+  useSpendingByMerchantQuery(period ? { start_date: period.start_date, end_date: period.end_date, page: 1, limit: 1 } : {}, quiet);
+
 /**
- * The reports there are, each a row with its latest figure: today's net worth, and the income
- * the money-flow report divides up for the selected period (its default view, the budget
- * method's, which the row opens).
+ * The reports there are, each a row with its latest figure: today's net worth; for the selected
+ * period, the income the money-flow report divides up, what the statement leaves, what was spent
+ * with merchants and what the envelopes hold; and what is still owed on the Reimbursable tag.
  */
-const AllReports: React.FC<AllReportsProps> = ({ period, income, incomeFailed }) => {
-  // The row says "Unavailable" itself, so the failure needs no toast.
-  const netWorth = useCurrentNetWorthQuery({ meta: { suppressErrorToast: true } });
+const AllReports: React.FC<AllReportsProps> = ({ period, remaining, envelopes, periodFailed }) => {
+  // Each row says "Unavailable" itself, so a failure needs no toast.
+  const netWorth = useCurrentNetWorthQuery(quiet);
+  const merchants = useMerchantTotal(period);
+  const reimbursable = useReimbursableQuery({ page: 1, limit: 1 }, quiet);
+  const short = period ? periodLabel(period, 'short') : '';
+  const periodQuery = period ? `?period=${periodKey(period)}` : '';
+  const periodFigure = (caption: string, amount: number | undefined, failed = periodFailed) =>
+    period ? { value: <RowFigure caption={caption}>{failed ? <Unavailable /> : <Money amount={amount} tone="negative" />}</RowFigure> } : {};
   const reports: AttentionItem[] = [
     {
       to: '/reports/networth',
@@ -295,13 +314,49 @@ const AllReports: React.FC<AllReportsProps> = ({ period, income, incomeFailed })
       ),
     },
     {
-      to: period ? `/reports/sankey?period=${periodKey(period)}` : '/reports/sankey',
+      to: `/reports/sankey${periodQuery}`,
       label: 'Money flow',
       detail: 'Where income went, as a flow diagram',
       // Without a period the report has no month to total.
       ...(period
-        ? { value: <RowFigure caption={`Income in ${periodLabel(period, 'short')}`}>{incomeFailed ? <Unavailable /> : <Money amount={income} />}</RowFigure> }
+        ? { value: <RowFigure caption={`Income in ${short}`}>{periodFailed ? <Unavailable /> : <Money amount={remaining?.actualIncome} />}</RowFigure> }
         : {}),
+    },
+    {
+      to: `/reports/monthly-statement${periodQuery}`,
+      label: 'Monthly statement',
+      detail: 'Income, spending and savings for a month, against the plan',
+      ...periodFigure(`Remaining in ${short}`, remaining?.remaining),
+    },
+    {
+      to: `/reports/spending-by-merchant${periodQuery}`,
+      label: 'Spending by merchant',
+      detail: 'Top merchants and how often you buy from them',
+      ...periodFigure(`With merchants in ${short}`, merchants.data?.total_net, merchants.isError),
+    },
+    {
+      to: `/reports/envelope-balances${periodQuery}`,
+      label: 'Envelope balances',
+      detail: 'Every envelope, its balance month by month',
+      ...periodFigure(`In envelopes, ${short}`, envelopes),
+    },
+    {
+      to: '/reports/reimbursable',
+      label: 'Reimbursable expenses',
+      detail: 'Everything tagged Reimbursable that hasn’t been paid back',
+      value: (
+        <RowFigure caption={reimbursable.data && !reimbursable.data.tag ? `No ${REIMBURSABLE_TAG_NAME} tag yet` : 'Still owed'}>
+          {reimbursable.isError ? (
+            <Unavailable />
+          ) : reimbursable.data && !reimbursable.data.tag ? (
+            <Text color="gray" weight="regular">
+              Not set up
+            </Text>
+          ) : (
+            <Money amount={reimbursable.data?.outstanding.amount} />
+          )}
+        </RowFigure>
+      ),
     },
   ];
 
@@ -325,6 +380,11 @@ const ReportsHub: React.FC = () => {
   const itemsQuery = useBudgetPeriodItemsQuery(currentPeriod?.uuid, undefined, { meta: { suppressErrorToast: true } });
   const items = itemsQuery.data?.data;
   const remaining = useMemo(() => (items ? calculateActualRemaining(items) : undefined), [items]);
+  // What the envelopes hold at the period's end: the envelope report's total for it, Close-Out's expected balance.
+  const envelopes = useMemo(
+    () => (items ? centsAmount(items.filter((item) => item.type === 'Envelope').reduce((sum, item) => sum + amountCents(item.calculated_remaining), 0)) : undefined),
+    [items],
+  );
   const periodName = currentPeriod ? periodLabel(currentPeriod) : '';
   const failed = periodsQuery.isError || itemsQuery.isError;
   const retry = () => {
@@ -379,7 +439,7 @@ const ReportsHub: React.FC = () => {
       <PageStack roomy>
         <ReportTabs />
         {summary}
-        <AllReports period={currentPeriod} income={remaining?.actualIncome} incomeFailed={failed} />
+        <AllReports period={currentPeriod} remaining={remaining} envelopes={envelopes} periodFailed={failed} />
       </PageStack>
     </PageContainer>
   );
@@ -401,7 +461,10 @@ const ReportsPage: React.FC = () => (
       <Route path="investment-performance" element={<Navigate to="/investments/performance" replace />} />
       <Route path="sankey" element={<SankeyReportPage />} />
       <Route path="sankey/:rootTagUuid" element={<SankeyReportPage />} />
-      {/* Add more report routes here as they're created */}
+      <Route path="monthly-statement" element={<MonthlyStatementReportPage />} />
+      <Route path="spending-by-merchant" element={<MerchantSpendingReportPage />} />
+      <Route path="envelope-balances" element={<EnvelopeBalancesReportPage />} />
+      <Route path="reimbursable" element={<ReimbursableReportPage />} />
       <Route path="*" element={<NotFoundPage />} />
     </Routes>
   </Suspense>
