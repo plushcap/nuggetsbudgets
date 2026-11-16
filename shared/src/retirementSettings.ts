@@ -1,0 +1,226 @@
+import { z } from 'zod';
+
+/**
+ * A retirement plan's settings: the `retirement_plans.settings` document. Rates, ages and choices;
+ * the one amount is the target's threshold, a decimal string (a threshold, not a record).
+ *
+ * The base plan's document and a scenario's are both read through
+ * {@link retirementPlanSettingsPatchSchema}: every key optional. The effective settings are the
+ * defaults, then the base's, then the scenario's ({@link mergeRetirementSettings}), so a base
+ * stored before a setting existed reads its default.
+ */
+
+/** The named return assumptions, and `custom` for the plan's own. */
+export const RETIREMENT_RETURN_SET_IDS = ['vanguard_2026_09', 'jpm_2027', 'cautious', 'custom'] as const;
+export const retirementReturnSetId = z.enum(RETIREMENT_RETURN_SET_IDS);
+export type RetirementReturnSetId = z.infer<typeof retirementReturnSetId>;
+
+export const RETIREMENT_WITHDRAWAL_ORDERS = ['conventional', 'proportional'] as const;
+export const retirementWithdrawalOrder = z.enum(RETIREMENT_WITHDRAWAL_ORDERS);
+export type RetirementWithdrawalOrder = z.infer<typeof retirementWithdrawalOrder>;
+
+export const RETIREMENT_SPENDING_CURVES = ['flat', 'smile', 'phases'] as const;
+export const retirementSpendingCurve = z.enum(RETIREMENT_SPENDING_CURVES);
+export type RetirementSpendingCurve = z.infer<typeof retirementSpendingCurve>;
+
+export interface RetirementReturns {
+  /** Nominal annual returns, in percent, before fees. */
+  stock_percent: number;
+  bond_percent: number;
+  cash_percent: number;
+}
+
+export interface RetirementReturnSet extends RetirementReturns {
+  label: string;
+  /** The day the forecast is as of, 'YYYY-MM-DD'. */
+  as_of: string;
+  source_url: string;
+  source_note: string;
+}
+
+/** The named sets: nominal, before fees. Figures marked approximate in their note are read off a chart or a range, not a published table. */
+export const RETIREMENT_RETURN_SETS: Readonly<Record<Exclude<RetirementReturnSetId, 'custom'>, RetirementReturnSet>> = {
+  vanguard_2026_09: {
+    label: 'Vanguard VCMM, September 2026',
+    as_of: '2026-09-30',
+    source_url: 'https://corporate.vanguard.com/content/corporatesite/us/en/corp/vemo/vemo-return-forecasts.html',
+    source_note: 'US equities: the 10-year median. The bond and cash figures are approximate.',
+    stock_percent: 5.8,
+    bond_percent: 4.3,
+    cash_percent: 3.0,
+  },
+  jpm_2027: {
+    label: 'J.P. Morgan 2027 Long-Term Capital Market Assumptions',
+    as_of: '2026-09-30',
+    source_url: 'https://am.jpmorgan.com/us/en/asset-management/adv/insights/portfolio-insights/ltcma/',
+    source_note: 'US large cap and intermediate Treasuries. The cash figure is approximate.',
+    stock_percent: 7.5,
+    bond_percent: 4.6,
+    cash_percent: 3.1,
+  },
+  cautious: {
+    label: 'Cautious',
+    as_of: '2026-11-01',
+    source_url: 'https://interactive.researchaffiliates.com/asset-allocation',
+    source_note: 'A low set, near the bottom of the published forecasts for US equities. The cash figure is approximate.',
+    stock_percent: 4.0,
+    bond_percent: 3.5,
+    cash_percent: 2.5,
+  },
+};
+
+/** The hypothetical legend every projection is shown with. */
+export const DISCLOSURE_TEXT =
+  'These projections are hypothetical, do not reflect actual investment results and are not guarantees of future results. Results change as your data and assumptions change.';
+
+const percent = (min: number, max: number) => z.number().finite().min(min).max(max);
+const age = z.number().int().min(50).max(120);
+/** A non-negative amount with at most 2 decimals, as text. */
+const thresholdAmount = z.string().regex(/^\d{1,10}(?:\.\d{1,2})?$/, 'min_ending_balance must be an amount with at most 2 decimals');
+
+const returnsShape = {
+  stock_percent: percent(-50, 50),
+  bond_percent: percent(-50, 50),
+  cash_percent: percent(-50, 50),
+};
+
+const taxShape = {
+  traditional: percent(0, 100),
+  taxable: percent(0, 100),
+  roth: percent(0, 100),
+  hsa: percent(0, 100),
+  '529': percent(0, 100),
+  cash: percent(0, 100),
+  pension: percent(0, 100),
+  salary: percent(0, 100),
+  social_security: percent(0, 100),
+};
+
+const ssCutShape = {
+  enabled: z.boolean(),
+  from_year: z.number().int().min(2000).max(2200),
+  percent: percent(0, 100),
+};
+
+const phasesShape = {
+  slow_go_age: age,
+  slow_go_percent: percent(-100, 100),
+  no_go_age: age,
+  no_go_percent: percent(-100, 100),
+};
+
+const targetShape = { min_ending_balance: thresholdAmount };
+
+export interface RetirementPlanSettings {
+  inflation_percent: number;
+  /** Above general inflation. */
+  healthcare_extra_inflation_percent: number;
+  education_extra_inflation_percent: number;
+  return_set: RetirementReturnSetId;
+  /** Used when `return_set` is `custom`. */
+  custom_returns: RetirementReturns;
+  withdrawal_order: RetirementWithdrawalOrder;
+  /** Flat effective rates, in percent: by account treatment for withdrawals, and for salary and Social Security. */
+  effective_tax_percent: {
+    traditional: number;
+    /** The gains share of a taxable withdrawal, as a rate on the whole of it. */
+    taxable: number;
+    roth: number;
+    hsa: number;
+    '529': number;
+    cash: number;
+    pension: number;
+    salary: number;
+    social_security: number;
+  };
+  /** The trust-fund shortfall: benefits cut by `percent` from `from_year`. */
+  ss_cut: { enabled: boolean; from_year: number; percent: number };
+  spending_curve: RetirementSpendingCurve;
+  phases: { slow_go_age: number; slow_go_percent: number; no_go_age: number; no_go_percent: number };
+  /** Success also needs the ending balance at or above this, in today's dollars. */
+  target: { min_ending_balance: string };
+}
+
+export const DEFAULT_RETIREMENT_SETTINGS: RetirementPlanSettings = {
+  inflation_percent: 2.4,
+  healthcare_extra_inflation_percent: 1.5,
+  education_extra_inflation_percent: 1.5,
+  return_set: 'vanguard_2026_09',
+  custom_returns: { stock_percent: 5.8, bond_percent: 4.3, cash_percent: 3.0 },
+  withdrawal_order: 'conventional',
+  effective_tax_percent: {
+    traditional: 15,
+    taxable: 5,
+    roth: 0,
+    hsa: 0,
+    '529': 0,
+    cash: 0,
+    pension: 15,
+    salary: 22,
+    social_security: 10,
+  },
+  ss_cut: { enabled: true, from_year: 2033, percent: 22 },
+  spending_curve: 'flat',
+  phases: { slow_go_age: 75, slow_go_percent: -10, no_go_age: 85, no_go_percent: -20 },
+  target: { min_ending_balance: '0.00' },
+};
+
+/** A settings document with every key optional, nested ones too: a scenario's, or a base's as stored. Unknown keys are refused. */
+export const retirementPlanSettingsPatchSchema = z.strictObject({
+  inflation_percent: percent(-5, 20).optional(),
+  healthcare_extra_inflation_percent: percent(-10, 20).optional(),
+  education_extra_inflation_percent: percent(-10, 20).optional(),
+  return_set: retirementReturnSetId.optional(),
+  custom_returns: z.strictObject(returnsShape).partial().optional(),
+  withdrawal_order: retirementWithdrawalOrder.optional(),
+  effective_tax_percent: z.strictObject(taxShape).partial().optional(),
+  ss_cut: z.strictObject(ssCutShape).partial().optional(),
+  spending_curve: retirementSpendingCurve.optional(),
+  phases: z.strictObject(phasesShape).partial().optional(),
+  target: z.strictObject(targetShape).partial().optional(),
+});
+export type RetirementPlanSettingsPatch = z.infer<typeof retirementPlanSettingsPatchSchema>;
+
+/** A full settings document: a stored or sent partial one, with the defaults filled in. */
+export const retirementPlanSettingsSchema: z.ZodType<RetirementPlanSettings, unknown> = retirementPlanSettingsPatchSchema.transform((patch) =>
+  mergeRetirementSettings(DEFAULT_RETIREMENT_SETTINGS, patch),
+);
+
+/** Copies the patch's defined keys over `base`, one nested object deep (the settings' depth). */
+export function mergeRetirementSettings(base: RetirementPlanSettings, ...patches: readonly RetirementPlanSettingsPatch[]): RetirementPlanSettings {
+  let out: RetirementPlanSettings = base;
+  for (const patch of patches) {
+    out = {
+      inflation_percent: patch.inflation_percent ?? out.inflation_percent,
+      healthcare_extra_inflation_percent: patch.healthcare_extra_inflation_percent ?? out.healthcare_extra_inflation_percent,
+      education_extra_inflation_percent: patch.education_extra_inflation_percent ?? out.education_extra_inflation_percent,
+      return_set: patch.return_set ?? out.return_set,
+      custom_returns: overlay(out.custom_returns, patch.custom_returns),
+      withdrawal_order: patch.withdrawal_order ?? out.withdrawal_order,
+      effective_tax_percent: overlay(out.effective_tax_percent, patch.effective_tax_percent),
+      ss_cut: overlay(out.ss_cut, patch.ss_cut),
+      spending_curve: patch.spending_curve ?? out.spending_curve,
+      phases: overlay(out.phases, patch.phases),
+      target: overlay(out.target, patch.target),
+    };
+  }
+  return out;
+}
+
+/** `base` with the patch's defined values over it, so an undefined one doesn't blank a base value. */
+function overlay<T extends object>(base: T, patch: { [K in keyof T]?: T[K] | undefined } | undefined): T {
+  if (!patch) return base;
+  const out = { ...base };
+  for (const key of Object.keys(patch) as (keyof T)[]) {
+    const value = patch[key];
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
+}
+
+/** The nominal returns a plan's settings choose. */
+export function settingsReturns(settings: RetirementPlanSettings): RetirementReturns {
+  if (settings.return_set === 'custom') return settings.custom_returns;
+  const set = RETIREMENT_RETURN_SETS[settings.return_set];
+  return { stock_percent: set.stock_percent, bond_percent: set.bond_percent, cash_percent: set.cash_percent };
+}

@@ -1,0 +1,253 @@
+import { z } from 'zod';
+import type { RetirementPlanSettings } from './retirementSettings.js';
+
+/**
+ * The retirement engine's input and output. The backend builds a {@link RetirementModel} for a
+ * plan (the scenario merged, the defaults applied); the engine (`retirementEngine.ts`) projects it,
+ * in the browser and on the server alike.
+ *
+ * Money is integer cents, in today's dollars. Dates are 'YYYY-MM-DD'. People and rows are named by
+ * uuid, never by numeric id.
+ */
+
+// The CHECK lists of the retirement tables, so the schemas, the vocabulary test and the engine read one list.
+
+export const HOUSEHOLD_RELATIONSHIPS = ['self', 'spouse', 'partner', 'child', 'dependent', 'other'] as const;
+export const householdRelationship = z.enum(HOUSEHOLD_RELATIONSHIPS);
+export type HouseholdRelationship = z.infer<typeof householdRelationship>;
+
+export const HOUSEHOLD_SEXES = ['female', 'male'] as const;
+export const householdSex = z.enum(HOUSEHOLD_SEXES);
+export type HouseholdSex = z.infer<typeof householdSex>;
+
+/** accounts.tax_treatment */
+export const TAX_TREATMENTS = ['taxable', 'traditional', 'roth', 'hsa', '529', 'cash', 'pension', 'none'] as const;
+export const taxTreatment = z.enum(TAX_TREATMENTS);
+export type TaxTreatment = z.infer<typeof taxTreatment>;
+/** The treatments an account in a projection can have: `none` is never included. */
+export type ModelTaxTreatment = Exclude<TaxTreatment, 'none'>;
+export const MODEL_TAX_TREATMENTS: readonly ModelTaxTreatment[] = ['taxable', 'traditional', 'roth', 'hsa', '529', 'cash', 'pension'];
+
+export const SPENDING_FATES = ['continues', 'changes', 'ends', 'starts', 'excluded'] as const;
+export const spendingFate = z.enum(SPENDING_FATES);
+export type SpendingFate = z.infer<typeof spendingFate>;
+
+export const SPENDING_AMOUNT_BASES = ['actual', 'planned', 'custom'] as const;
+export const spendingAmountBasis = z.enum(SPENDING_AMOUNT_BASES);
+export type SpendingAmountBasis = z.infer<typeof spendingAmountBasis>;
+
+export const MILESTONE_KINDS = ['retirement', 'person_age', 'date'] as const;
+export const milestoneKind = z.enum(MILESTONE_KINDS);
+export type MilestoneKind = z.infer<typeof milestoneKind>;
+
+/** A cash flow's start: a milestone, or `now`. */
+export const CASH_FLOW_START_KINDS = ['now', ...MILESTONE_KINDS] as const;
+export const cashFlowStartKind = z.enum(CASH_FLOW_START_KINDS);
+export type CashFlowStartKind = z.infer<typeof cashFlowStartKind>;
+
+/** A cash flow's end: a milestone, or `never`. */
+export const CASH_FLOW_END_KINDS = ['never', ...MILESTONE_KINDS] as const;
+export const cashFlowEndKind = z.enum(CASH_FLOW_END_KINDS);
+export type CashFlowEndKind = z.infer<typeof cashFlowEndKind>;
+
+export const INFLATION_CLASSES = ['general', 'healthcare', 'education', 'none'] as const;
+export const inflationClass = z.enum(INFLATION_CLASSES);
+export type InflationClass = z.infer<typeof inflationClass>;
+
+export const CASH_FLOW_DIRECTIONS = ['income', 'expense'] as const;
+export const cashFlowDirection = z.enum(CASH_FLOW_DIRECTIONS);
+export type CashFlowDirection = z.infer<typeof cashFlowDirection>;
+
+export const CASH_FLOW_KINDS = ['expense', 'pension', 'annuity', 'rental', 'part_time', 'windfall', 'other'] as const;
+export const cashFlowKind = z.enum(CASH_FLOW_KINDS);
+export type CashFlowKind = z.infer<typeof cashFlowKind>;
+
+export const CASH_FLOW_FREQUENCIES = ['once', 'monthly', 'annual'] as const;
+export const cashFlowFrequency = z.enum(CASH_FLOW_FREQUENCIES);
+export type CashFlowFrequency = z.infer<typeof cashFlowFrequency>;
+
+/**
+ * When something happens. `retirement` with a null person is the first of the plan's people to
+ * retire; `person_age` is the month that person reaches the age.
+ */
+export type RetirementMilestone =
+  | { kind: 'retirement'; person_uuid: string | null }
+  | { kind: 'person_age'; person_uuid: string; age_years: number }
+  | { kind: 'date'; date: string };
+
+export type CashFlowStart = { kind: 'now' } | RetirementMilestone;
+export type CashFlowEnd = { kind: 'never' } | RetirementMilestone;
+
+export interface RetirementModelPerson {
+  uuid: string;
+  name: string;
+  birth_date: string;
+  relationship: HouseholdRelationship;
+  /** Whether the plan models this person (a `retirement_plan_people` row). Others, children say, are here for milestones. */
+  in_plan: boolean;
+  /** Age at retirement in months; null when already retired or not working. Read only when `in_plan`. */
+  retirement_age_months: number | null;
+  /** Gross, a year. */
+  annual_salary_cents: number;
+  /** Real, above inflation, a year. */
+  salary_growth_percent: number;
+  /** Monthly, at full retirement age, in today's dollars; null for none. */
+  ss_benefit_at_fra_cents: number | null;
+  /** 744 (62) to 840 (70); null claims at full retirement age. */
+  ss_claim_age_months: number | null;
+  planning_age_years: number;
+}
+
+/** An account's mix: fractions that sum to 1. */
+export interface RetirementAllocation {
+  stock: number;
+  bond: number;
+  cash: number;
+}
+
+export interface RetirementModelAccount {
+  uuid: string;
+  name: string;
+  balance_cents: number;
+  tax_treatment: ModelTaxTreatment;
+  owner_person_uuid: string | null;
+  /** The engine leaves out an account that isn't. */
+  included: boolean;
+  /** The member's own, a year; out of the household's cash flow. */
+  annual_contribution_cents: number;
+  /** A year, on top of the salary. */
+  annual_employer_contribution_cents: number;
+  allocation: RetirementAllocation;
+  /** The holdings' value-weighted expense ratio, in percent a year. */
+  fee_percent: number;
+  /** A nominal override of the allocation's return, in percent; null uses the plan's return set. */
+  expected_return_percent: number | null;
+  /**
+   * The Roth share of a `traditional` account's balance (a 401(k) with both parts), 0 to 1. The
+   * engine splits such an account into a traditional and a Roth bucket. Ignored for other treatments.
+   */
+  roth_fraction: number;
+  /** The day `roth_fraction` was read off a statement; for display only. */
+  roth_percent_as_of: string | null;
+  /** The Roth share of the member's own contribution, 0 to 1 (an employer's stays traditional). */
+  roth_contribution_fraction: number;
+}
+
+export interface RetirementModelSpendingItem {
+  budget_item_uuid: string;
+  name: string;
+  /** By the item's basis (actual, planned or custom), today's dollars a month, as a positive figure. */
+  monthly_cents: number;
+  essential: boolean;
+  fate: SpendingFate;
+  /** For `changes`: e.g. -30 or 20. */
+  change_percent: number | null;
+  /** For `changes`, `ends` and `starts`. */
+  milestone: RetirementMilestone | null;
+  inflation_class: InflationClass;
+  /** Applies the plan's spending curve after retirement. */
+  follows_curve: boolean;
+}
+
+export interface RetirementModelCashFlow {
+  uuid: string;
+  name: string;
+  direction: CashFlowDirection;
+  kind: CashFlowKind;
+  /** Today's dollars: a month for `monthly`, a year for `annual`, the lump for `once`. */
+  amount_cents: number;
+  frequency: CashFlowFrequency;
+  /** For `annual` or `once`: the lump repeats every N years from its start. */
+  every_n_years: number | null;
+  start: CashFlowStart;
+  /** Null for a `once` flow that doesn't repeat. */
+  end: CashFlowEnd | null;
+  inflation_class: InflationClass;
+  /** Nominal, for a pension or annuity; null follows inflation. */
+  cola_percent: number | null;
+  essential: boolean;
+  owner_person_uuid: string | null;
+  /** For income. */
+  taxable: boolean;
+}
+
+export interface RetirementModel {
+  /** The household's today. */
+  start_date: string;
+  /** Every household person; the plan's have `in_plan`. The first in-plan person is the one the spending phases count age by. */
+  people: RetirementModelPerson[];
+  accounts: RetirementModelAccount[];
+  spending: RetirementModelSpendingItem[];
+  cash_flows: RetirementModelCashFlow[];
+  /** The effective settings: the defaults, the base's and the scenario's, merged. */
+  settings: RetirementPlanSettings;
+}
+
+/** An amount for each treatment an account can have in a projection. */
+export type TreatmentCents = Record<ModelTaxTreatment, number>;
+
+export interface ProjectionYear {
+  year: number;
+  /** 12, or the months left of the start year. */
+  months: number;
+  /** Each in-plan person's age at their birthday this year. */
+  ages: { person_uuid: string; age_years: number }[];
+  /** At the year's end, after growth. */
+  balances: TreatmentCents;
+  total_balance_cents: number;
+  income: {
+    salary_cents: number;
+    social_security_cents: number;
+    pension_annuity_cents: number;
+    other_cents: number;
+    total_cents: number;
+  };
+  spending: { essential_cents: number; optional_cents: number; total_cents: number };
+  /** Members' and employers' contributions into the accounts. */
+  contributions_cents: number;
+  withdrawals: TreatmentCents;
+  withdrawals_total_cents: number;
+  /** On income and withdrawals. */
+  taxes_cents: number;
+  /** Net income left after spending, saved into an account. */
+  surplus_cents: number;
+  /** Spending no account could pay for. */
+  shortfall_cents: number;
+}
+
+export interface ProjectionSummary {
+  /** The first year with a shortfall; null when there is none. */
+  depletion_year: number | null;
+  ending_balance_cents: number;
+  total_shortfall_cents: number;
+  /** The settings' target, in cents. */
+  target_ending_cents: number;
+  /** No shortfall, and the ending balance at or above the target. */
+  success: boolean;
+}
+
+export interface RetirementProjection {
+  years: ProjectionYear[];
+  summary: ProjectionSummary;
+}
+
+/** `earliestRetirement`'s answer for one person. */
+export interface EarliestRetirement {
+  person_uuid: string;
+  /** Null when no age up to 75 succeeds. */
+  age_months: number | null;
+  /** The day the person reaches that age ('YYYY-MM-DD'), or null. */
+  date: string | null;
+}
+
+/** `maxSustainableSpending`'s answer. */
+export interface SustainableSpending {
+  /** `optional`: essential spending as planned and optional scaled; `all`: everything scaled. */
+  scope: 'optional' | 'all';
+  /** The scale on that spending: 1 is the plan as it is. */
+  multiplier: number;
+  /** The first year's spending at that scale, in today's dollars a month. */
+  monthly_spending_cents: number;
+  /** Whether any scale succeeds (false: not even no spending at all). */
+  achievable: boolean;
+}

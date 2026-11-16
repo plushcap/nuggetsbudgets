@@ -62,6 +62,10 @@ interface AccountListRow {
   import_last_sync: Date | null;
   import_last_error_code: string | null;
   import_last_error_at: Date | null;
+  tax_treatment: string | null;
+  owner_person_id: number | null;
+  roth_percent: string | null;
+  roth_percent_as_of: string | null;
   created_at: Date | null;
   updated_at: Date | null;
   institution_id: number | null;
@@ -124,6 +128,10 @@ export async function listAccounts(filters: AccountListFilters) {
       a.import_last_sync,
       a.import_last_error_code,
       a.import_last_error_at,
+      a.tax_treatment,
+      a.owner_person_id,
+      a.roth_percent,
+      a.roth_percent_as_of,
       a.created_at,
       a.updated_at,
       ai.id as institution_id,

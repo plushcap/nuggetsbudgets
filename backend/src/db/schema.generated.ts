@@ -154,12 +154,28 @@ export interface Accounts {
    */
   nuggets_balance: Numeric | null;
   /**
+   * The household person who owns the account.
+   */
+  owner_person_id: number | null;
+  /**
    * Indicates if this account should have a zero balance at month-end for close-out verification
    */
   require_zero_balance: Generated<boolean>;
+  /**
+   * For a traditional workplace plan with a Roth source: the Roth share of the balance, in percent (NULL is none).
+   */
+  roth_percent: Numeric | null;
+  /**
+   * The statement date roth_percent was read from.
+   */
+  roth_percent_as_of: string | null;
   routing_number: string | null;
   simplefin_connection_id: number | null;
   subtype: string | null;
+  /**
+   * How withdrawals are taxed: taxable, traditional, roth, hsa, 529, cash, pension or none. NULL is unset (the pages suggest one from the subtype).
+   */
+  tax_treatment: string | null;
   tenant_id: Generated<number>;
   type: Generated<string | null>;
   updated_at: Generated<Timestamp | null>;
@@ -678,6 +694,28 @@ export interface HoldingEvents {
   uuid: Generated<string>;
 }
 
+export interface HouseholdPeople {
+  birth_date: string;
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  id: Generated<number>;
+  name: string;
+  relationship: string;
+  /**
+   * Optional; kept for choosing a mortality table.
+   */
+  sex: string | null;
+  sort_order: Generated<number>;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
+  /**
+   * The user this person is, as a label only: never used for access.
+   */
+  user_id: number | null;
+  uuid: Generated<string>;
+}
+
 export interface ImportSyncLog {
   account_id: number | null;
   accounts_synced: Generated<number | null>;
@@ -1076,6 +1114,148 @@ export interface Recurring {
   starting_date: string;
   tenant_id: Generated<number>;
   updated_at: Generated<Timestamp | null>;
+  uuid: Generated<string>;
+}
+
+export interface RetirementAccountSettings {
+  account_id: number;
+  /**
+   * The member's own contribution a year, stopping at the owner's retirement.
+   */
+  annual_contribution: Generated<Numeric>;
+  annual_employer_contribution: Generated<Numeric>;
+  bond_percent: Numeric | null;
+  cash_percent: Numeric | null;
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  /**
+   * A nominal annual return that overrides the one from the allocation.
+   */
+  expected_return_percent: Numeric | null;
+  id: Generated<number>;
+  included: Generated<boolean>;
+  plan_id: number;
+  /**
+   * The share of annual_contribution that goes in as Roth, in percent; employer contributions stay traditional.
+   */
+  roth_contribution_percent: Generated<Numeric>;
+  /**
+   * The manual mix (with bond_percent and cash_percent, summing to 100), used only when the account has no holdings.
+   */
+  stock_percent: Numeric | null;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
+  uuid: Generated<string>;
+}
+
+export interface RetirementCashFlows {
+  amount: Numeric;
+  /**
+   * A nominal yearly increase (a pension's COLA); NULL follows inflation.
+   */
+  cola_percent: Numeric | null;
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  direction: string;
+  end_age_years: number | null;
+  end_date: string | null;
+  end_kind: Generated<string>;
+  end_person_id: number | null;
+  essential: Generated<boolean>;
+  /**
+   * For a once or annual flow that repeats every N years.
+   */
+  every_n_years: number | null;
+  excluded: Generated<boolean>;
+  frequency: string;
+  id: Generated<number>;
+  inflation_class: Generated<string>;
+  kind: string;
+  name: string;
+  overrides_cash_flow_id: number | null;
+  owner_person_id: number | null;
+  plan_id: number;
+  start_age_years: number | null;
+  start_date: string | null;
+  start_kind: Generated<string>;
+  start_person_id: number | null;
+  taxable: Generated<boolean>;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
+  uuid: Generated<string>;
+}
+
+export interface RetirementPlanPeople {
+  annual_salary: Generated<Numeric>;
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  id: Generated<number>;
+  person_id: number;
+  plan_id: number;
+  planning_age_years: Generated<number>;
+  /**
+   * The age they retire at, in months; NULL is already retired or not working.
+   */
+  retirement_age_months: number | null;
+  /**
+   * Real salary growth a year, above inflation.
+   */
+  salary_growth_percent: Generated<Numeric>;
+  /**
+   * The monthly Social Security benefit at full retirement age, in today's dollars.
+   */
+  ss_benefit_at_fra: Numeric | null;
+  ss_claim_age_months: number | null;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
+  uuid: Generated<string>;
+}
+
+export interface RetirementPlans {
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  id: Generated<number>;
+  name: string;
+  notes: string | null;
+  parent_plan_id: number | null;
+  /**
+   * Rates, ages and choices, never money but the target threshold (retirementPlanSettingsSchema in @nuggets/shared). A scenario's is partial, merged over the base's.
+   */
+  settings: Generated<Json>;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
+  uuid: Generated<string>;
+}
+
+export interface RetirementSpendingItems {
+  amount_basis: Generated<string>;
+  budget_item_id: number;
+  change_percent: Numeric | null;
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  custom_monthly_amount: Numeric | null;
+  fate: string;
+  /**
+   * After retirement, the item follows the plan's spending curve.
+   */
+  follows_curve: Generated<boolean>;
+  id: Generated<number>;
+  inflation_class: Generated<string>;
+  milestone_age_years: number | null;
+  milestone_date: string | null;
+  milestone_kind: string | null;
+  /**
+   * For a retirement milestone, whose retirement (NULL: the first of the plan's people to retire); for a person_age one, whose age.
+   */
+  milestone_person_id: number | null;
+  plan_id: number;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
   uuid: Generated<string>;
 }
 
@@ -1547,6 +1727,7 @@ export interface DB {
   fund_underlying_holdings: FundUnderlyingHoldings;
   goal_budget_items: GoalBudgetItems;
   holding_events: HoldingEvents;
+  household_people: HouseholdPeople;
   import_sync_log: ImportSyncLog;
   login_throttles: LoginThrottles;
   lot_consumptions: LotConsumptions;
@@ -1570,6 +1751,11 @@ export interface DB {
   portfolio_value_snapshots: PortfolioValueSnapshots;
   push_subscriptions: PushSubscriptions;
   recurring: Recurring;
+  retirement_account_settings: RetirementAccountSettings;
+  retirement_cash_flows: RetirementCashFlows;
+  retirement_plan_people: RetirementPlanPeople;
+  retirement_plans: RetirementPlans;
+  retirement_spending_items: RetirementSpendingItems;
   schema_migrations: SchemaMigrations;
   securities: Securities;
   security_corporate_actions: SecurityCorporateActions;

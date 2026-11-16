@@ -45,6 +45,7 @@ import { createBackupRoutes } from './routes/backup.js';
 import { createAdminDatabaseRoutes } from './routes/adminDatabase.js';
 import { createDeploymentSettingsRoutes } from './routes/deploymentSettings.js';
 import { createGoalRoutes } from './routes/goals.js';
+import { createHouseholdPeopleRoutes, createRetirementRoutes } from './routes/retirement.js';
 import { createOneDriveCallbackRoutes, createOneDriveRoutes } from './routes/onedrive.js';
 import { createNotificationAdminRoutes, createNotificationRoutes } from './routes/notifications.js';
 import { createPushRoutes } from './routes/push.js';
@@ -196,6 +197,9 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
   // don't meet these too.
   app.use('/api/admin', authenticateToken, requireDeploymentAdmin, createAdminRoutes());
   app.use('/api/goals', authenticateToken, resolveTenant, requireTenantMember, ids(createGoalRoutes()));
+  // Retirement planning: shared household data, any member's. Not open to tokens.
+  app.use('/api/household-people', authenticateToken, resolveTenant, requireTenantMember, ids(createHouseholdPeopleRoutes()));
+  app.use('/api/retirement', authenticateToken, resolveTenant, requireTenantMember, ids(createRetirementRoutes()));
   // OneDrive, where backups go, is a deployment admin's to set up. Microsoft sends
   // the admin's browser to the OAuth callback, which is public, so it is mounted first.
   app.use('/api/onedrive', createOneDriveCallbackRoutes(deps));

@@ -1,0 +1,501 @@
+import { sql } from 'kysely';
+import {
+  DEFAULT_RETIREMENT_SETTINGS,
+  assetType,
+  budgetExpenseType,
+  budgetItemStatus,
+  budgetPriority,
+  cashFlowEndKind,
+  cashFlowFrequency,
+  cashFlowStartKind,
+  defaultAccountIncluded,
+  defaultSpendingFate,
+  milestoneKind,
+  mergeScenario,
+  retirementPlanSettingsPatchSchema,
+  retirementPlanSettingsSchema,
+  securityType,
+  spendingAmountBasis,
+  suggestedTaxTreatment,
+  taxTreatment,
+  transactionType,
+  type CashFlowDirection,
+  type CashFlowEnd,
+  type CashFlowFrequency,
+  type CashFlowKind,
+  type CashFlowStart,
+  type HouseholdRelationship,
+  type InflationClass,
+  type ModelTaxTreatment,
+  type RetirementAllocation,
+  type RetirementAllocationSource,
+  type RetirementModel,
+  type RetirementModelAccount,
+  type RetirementModelAnswer,
+  type RetirementMilestone,
+  type RetirementPlanSettings,
+  type RetirementPlanSettingsPatch,
+  type RetirementRowOrigin,
+  type SpendingAmountBasis,
+  type SpendingFate,
+  type TaxTreatment,
+} from '@nuggets/shared';
+import { getDb } from '../../db/withTenant.js';
+import { appToday } from '../../utils/appDate.js';
+import { addMonths, firstOfMonth } from '../../utils/calendarDate.js';
+import { createLogger } from '../../utils/logger.js';
+import { numericToCents } from '../../utils/money.js';
+import { accountBalanceService } from '../AccountBalanceService.js';
+import { accountSettingsOf, cashFlowsOf, planByUuid, planPeopleOf, spendingItemsOf, type CashFlowRow } from './RetirementPlanService.js';
+
+const logger = createLogger({ service: 'RetirementModelService' });
+
+/**
+ * The engine's input for a plan (GET /api/retirement/plans/:uuid/model): the household's people,
+ * accounts, spending and cash flows, read live from the ledger, with the plan's rows and, for a
+ * scenario, the scenario's merged over the base's (mergeScenario in @nuggets/shared). Money is
+ * integer cents in today's dollars. Read only: nothing is written or stored.
+ *
+ * - Balances: AccountBalanceService (the one balance definition). When they can't be computed
+ *   the accounts are left out of the model, each with a warning.
+ * - Allocation: the open lots' market value by each security's asset-class composition (its
+ *   latest `fund_compositions` snapshot, dimension asset_class), else by its security_type;
+ *   without holdings, the plan's manual mix; else by treatment (cash all cash, others 60/40).
+ * - Fee: the holdings' value-weighted expense ratio (a security without one counts as none).
+ * - A budget item's actual figure: its average spend over the last 12 complete calendar months
+ *   before the household's today (each month's budget period, closed or not), over the months
+ *   since the item began; a bill without history uses its schedule (amount ÷ months between
+ *   payments); any other item without history its plan amount (default_budget_amount).
+ */
+
+/** The share of an asset-class composition's value (`Domestic Stock`, `Foreign Bond`, `Cash`, …) that is stock, bond or cash. */
+function assetClassOf(value: string): keyof RetirementAllocation {
+  const v = value.toLowerCase();
+  if (/cash|money market/.test(v)) return 'cash';
+  if (/bond|fixed|preferred|convertible/.test(v)) return 'bond';
+  return 'stock';
+}
+
+/** A security with no composition, by its type: stock, ETF, mutual fund (and crypto, other) as stock. */
+function securityTypeClass(type: string): keyof RetirementAllocation {
+  if (type === securityType.enum.bond) return 'bond';
+  if (type === securityType.enum.money_market) return 'cash';
+  return 'stock';
+}
+
+const SIXTY_FORTY: RetirementAllocation = { stock: 0.6, bond: 0.4, cash: 0 };
+const ALL_CASH: RetirementAllocation = { stock: 0, bond: 0, cash: 1 };
+
+interface Holdings {
+  valueCents: number;
+  allocation: RetirementAllocation;
+  feePercent: number;
+}
+
+/** Each account's holdings: market value, allocation and value-weighted fee. Accounts without open lots of value are absent. */
+async function holdingsOf(accountIds: number[]): Promise<Map<number, Holdings>> {
+  const out = new Map<number, Holdings>();
+  if (accountIds.length === 0) return out;
+  const { rows } = await sql<{ account_id: number; security_id: number; security_type: string; expense_ratio: string | null; market_value: string | null }>`
+    SELECT tl.account_id, tl.security_id, s.security_type, s.expense_ratio_percentage AS expense_ratio,
+           round(SUM(tl.shares_remaining) * lp.close, 2) AS market_value
+      FROM tax_lots tl
+      JOIN securities s ON s.id = tl.security_id
+      LEFT JOIN LATERAL (
+        SELECT close FROM security_prices sp WHERE sp.security_id = tl.security_id ORDER BY sp.price_date DESC LIMIT 1
+      ) lp ON true
+     WHERE tl.is_open = true AND tl.account_id = ANY(${accountIds}::int[])
+     GROUP BY tl.account_id, tl.security_id, s.security_type, s.expense_ratio_percentage, lp.close
+  `.execute(getDb());
+  const held = rows.map((r) => ({ ...r, cents: numericToCents(r.market_value) })).filter((r) => r.cents > 0);
+  if (held.length === 0) return out;
+
+  const securityIds = [...new Set(held.map((h) => h.security_id))];
+  const { rows: comp } = await sql<{ security_id: number; dimension_value: string; weight_percentage: string }>`
+    SELECT fc.security_id, fc.dimension_value, fc.weight_percentage
+      FROM fund_compositions fc
+      JOIN (
+        SELECT security_id, MAX(snapshot_date) AS latest FROM fund_compositions
+         WHERE dimension = 'asset_class' AND security_id = ANY(${securityIds}::int[])
+         GROUP BY security_id
+      ) m ON m.security_id = fc.security_id AND m.latest = fc.snapshot_date
+     WHERE fc.dimension = 'asset_class'
+  `.execute(getDb());
+  const mixOf = new Map<number, RetirementAllocation>();
+  for (const c of comp) {
+    const mix = mixOf.get(c.security_id) ?? { stock: 0, bond: 0, cash: 0 };
+    mix[assetClassOf(c.dimension_value)] += Number(c.weight_percentage);
+    mixOf.set(c.security_id, mix);
+  }
+
+  const sums = new Map<number, { value: number; stock: number; bond: number; cash: number; fee: number }>();
+  for (const h of held) {
+    const sum = sums.get(h.account_id) ?? { value: 0, stock: 0, bond: 0, cash: 0, fee: 0 };
+    const weights = mixOf.get(h.security_id);
+    const total = weights ? weights.stock + weights.bond + weights.cash : 0;
+    if (weights && total > 0) {
+      sum.stock += (h.cents * weights.stock) / total;
+      sum.bond += (h.cents * weights.bond) / total;
+      sum.cash += (h.cents * weights.cash) / total;
+    } else {
+      sum[securityTypeClass(h.security_type)] += h.cents;
+    }
+    sum.value += h.cents;
+    sum.fee += h.cents * Number(h.expense_ratio ?? 0);
+    sums.set(h.account_id, sum);
+  }
+  for (const [accountId, s] of sums) {
+    out.set(accountId, {
+      valueCents: s.value,
+      allocation: { stock: s.stock / s.value, bond: s.bond / s.value, cash: s.cash / s.value },
+      feePercent: s.fee / s.value,
+    });
+  }
+  return out;
+}
+
+interface Baseline {
+  actualCents: number;
+  months: number;
+  source: 'history' | 'bill' | 'planned';
+  plannedCents: number;
+}
+
+/**
+ * Each budget item's monthly figures: its actual average over the last 12 complete months (spend
+ * as a positive figure for an Expense item, income for an Income one), the bill or plan fallback,
+ * and its plan amount.
+ */
+async function baselinesOf(
+  items: Array<{ id: number; expense_type: string | null; isbill: boolean; default_budget_amount: string | null; recurring_payment_amount: string | null; recurring_payment_frequency: number | null }>,
+  today: string,
+): Promise<Map<number, Baseline>> {
+  const out = new Map<number, Baseline>();
+  if (items.length === 0) return out;
+  const monthStart = firstOfMonth(today);
+  const windowStart = addMonths(monthStart, -12);
+  const { rows } = await sql<{ id: number; total: string | null; transactions: number; months: number }>`
+    WITH win AS (
+      SELECT id, start_date FROM budget_period WHERE start_date >= ${windowStart}::date AND start_date < ${monthStart}::date
+    ),
+    spent AS (
+      SELECT t.budget_item_id, SUM(t.amount) AS total, count(*)::int AS transactions, MIN(win.start_date) AS first_month
+        FROM transactions t
+        JOIN win ON win.id = t.budget_period_id
+       WHERE t.budget_item_id = ANY(${items.map((i) => i.id)}::int[])
+         AND t.type IN (${sql.lit(transactionType.enum.expense)}, ${sql.lit(transactionType.enum.income)})
+         AND (t.is_split_parent IS NULL OR t.is_split_parent = false)
+       GROUP BY t.budget_item_id
+    )
+    SELECT bi.id, s.total, COALESCE(s.transactions, 0) AS transactions,
+           (SELECT count(*)::int FROM win
+             WHERE win.start_date >= LEAST(date_trunc('month', bi.created_at AT TIME ZONE app_timezone())::date, s.first_month)) AS months
+      FROM budget_items bi
+      LEFT JOIN spent s ON s.budget_item_id = bi.id
+     WHERE bi.id = ANY(${items.map((i) => i.id)}::int[])
+  `.execute(getDb());
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  for (const item of items) {
+    const row = byId.get(item.id);
+    const plannedCents = Math.abs(numericToCents(item.default_budget_amount));
+    const sign = item.expense_type === budgetExpenseType.enum.Expense ? -1 : 1;
+    if (row && row.transactions > 0 && row.months > 0) {
+      const average = Math.round((sign * numericToCents(row.total)) / row.months);
+      out.set(item.id, { actualCents: Math.max(0, average), months: row.months, source: 'history', plannedCents });
+      continue;
+    }
+    const frequency = item.recurring_payment_frequency ?? 0;
+    const billCents = Math.abs(numericToCents(item.recurring_payment_amount));
+    if (item.isbill && frequency >= 1 && billCents > 0) {
+      // A year's payments (amount × 12 ÷ months between payments), a month.
+      out.set(item.id, { actualCents: Math.round(billCents / frequency), months: 0, source: 'bill', plannedCents });
+      continue;
+    }
+    out.set(item.id, { actualCents: plannedCents, months: 0, source: 'planned', plannedCents });
+  }
+  return out;
+}
+
+/** A stored settings document read as the schema reads it; one that no longer reads (a key since removed) falls back, logged. */
+function readSettings(planId: number, stored: unknown): RetirementPlanSettingsPatch {
+  const parsed = retirementPlanSettingsPatchSchema.safeParse(stored ?? {});
+  if (parsed.success) return parsed.data;
+  logger.warn({ planId, issues: parsed.error.issues.map((i) => i.path.join('.')) }, 'A retirement plan\'s stored settings do not read; using the defaults for them');
+  return {};
+}
+
+type AccountMeta = RetirementModelAnswer['accounts'][number];
+type SpendingMeta = RetirementModelAnswer['spending'][number];
+
+const centsOrNull = (value: string | null): number | null => (value === null ? null : numericToCents(value));
+const fraction = (percent: string | null): number => (percent === null ? 0 : Number(percent) / 100);
+
+export async function buildRetirementModel(planUuid: string): Promise<RetirementModelAnswer> {
+  const plan = await planByUuid(planUuid);
+  const base = plan.parent_plan_id === null ? plan : await getDb()
+    .selectFrom('retirement_plans')
+    .select(['id', 'uuid', 'name', 'parent_plan_id', 'settings'])
+    .where('id', '=', plan.parent_plan_id)
+    .executeTakeFirstOrThrow();
+  const scenario = plan.parent_plan_id === null ? null : plan;
+  const planIds = scenario ? [base.id, scenario.id] : [base.id];
+  const today = await appToday();
+
+  // One after another: they share the request's connection.
+  const people = await getDb().selectFrom('household_people').select(['id', 'uuid', 'name', 'birth_date', 'relationship', 'sort_order']).orderBy('sort_order').orderBy('birth_date').orderBy('id').execute();
+  const accounts = await getDb()
+      .selectFrom('accounts')
+      .select(['id', 'uuid', 'name', 'type', 'account_type', 'subtype', 'tax_treatment', 'owner_person_id', 'roth_percent', 'roth_percent_as_of', 'close_account', 'hide_account'])
+      // Liabilities aren't in a plan in this phase.
+      .where((eb) => eb.or([eb('type', 'is', null), eb('type', '!=', assetType.enum.Liability)]))
+      .orderBy('name')
+      .orderBy('id')
+      .execute();
+  const budgetItems = await getDb()
+      .selectFrom('budget_items as bi')
+      .leftJoin('categories as c', 'c.id', 'bi.category_id')
+      .select(['bi.id', 'bi.uuid', 'bi.name', 'bi.expense_type', 'bi.priority', 'bi.isbill', 'bi.default_budget_amount', 'bi.recurring_payment_amount', 'bi.recurring_payment_frequency', 'c.name as category_name'])
+      .where('bi.expense_type', 'in', [budgetExpenseType.enum.Expense, budgetExpenseType.enum.Income])
+      .where((eb) => eb.or([eb('bi.status', 'is', null), eb('bi.status', '!=', budgetItemStatus.enum.archived)]))
+      .orderBy('c.name')
+      .orderBy('bi.name')
+      .orderBy('bi.id')
+      .execute();
+  const planPeople = await planPeopleOf(planIds);
+  const accountRows = await accountSettingsOf(planIds);
+  const spendingRows = await spendingItemsOf(planIds);
+  const flowRows = await cashFlowsOf(planIds);
+
+  const personUuid = new Map(people.map((p) => [p.id, p.uuid]));
+  const uuidOfPerson = (id: number | null): string | null => (id === null ? null : (personUuid.get(id) ?? null));
+
+  const baseSettings = retirementPlanSettingsSchema.parse(readSettings(base.id, base.settings));
+  const scenarioSettings = scenario ? readSettings(scenario.id, scenario.settings) : null;
+
+  const rowsOf = <T extends { plan_id: number }>(rows: T[], planId: number) => rows.filter((r) => r.plan_id === planId);
+  const merged = mergeScenario(
+    {
+      settings: baseSettings,
+      people: rowsOf(planPeople, base.id),
+      accounts: rowsOf(accountRows, base.id),
+      spending: rowsOf(spendingRows, base.id),
+      cash_flows: rowsOf(flowRows, base.id),
+    },
+    scenario && scenarioSettings
+      ? {
+          settings: scenarioSettings,
+          people: rowsOf(planPeople, scenario.id),
+          accounts: rowsOf(accountRows, scenario.id),
+          spending: rowsOf(spendingRows, scenario.id),
+          cash_flows: rowsOf(flowRows, scenario.id),
+        }
+      : null,
+  );
+  const settings: RetirementPlanSettings = merged.settings ?? DEFAULT_RETIREMENT_SETTINGS;
+
+  // People: every household person; the plan's are in_plan.
+  const planPersonOf = new Map(merged.people.map((r) => [r.person_uuid, r]));
+  const modelPeople = people.map((p) => {
+    const row = planPersonOf.get(p.uuid);
+    return {
+      uuid: p.uuid,
+      name: p.name,
+      birth_date: p.birth_date,
+      relationship: p.relationship as HouseholdRelationship,
+      in_plan: row !== undefined,
+      retirement_age_months: row ? row.retirement_age_months : null,
+      annual_salary_cents: row ? numericToCents(row.annual_salary) : 0,
+      salary_growth_percent: row ? Number(row.salary_growth_percent) : 0,
+      ss_benefit_at_fra_cents: row ? centsOrNull(row.ss_benefit_at_fra) : null,
+      ss_claim_age_months: row ? row.ss_claim_age_months : null,
+      planning_age_years: row ? row.planning_age_years : 95,
+    };
+  });
+  const peopleMeta = people.map((p) => ({ person_uuid: p.uuid, person_id: p.id, source: (planPersonOf.get(p.uuid)?.source ?? 'default') as RetirementRowOrigin }));
+
+  // Accounts.
+  const balances = await accountBalanceService.tryGetBalances(accounts.map((a) => a.id));
+  const holdings = await holdingsOf(accounts.map((a) => a.id));
+  const accountRowOf = new Map(merged.accounts.map((r) => [r.account_uuid, r]));
+  const warnings: RetirementModelAnswer['warnings'] = [];
+  const modelAccounts: RetirementModelAccount[] = [];
+  const accountsMeta: RetirementModelAnswer['accounts'] = [];
+  for (const account of accounts) {
+    const row = accountRowOf.get(account.uuid);
+    const stored = account.tax_treatment as TaxTreatment | null;
+    const suggested = suggestedTaxTreatment(account);
+    const treatment = stored ?? suggested;
+    const balance = balances ? (balances.get(account.id) ?? 0) : null;
+    const balanceCents = balance === null ? null : Math.round(balance * 100);
+    const held = holdings.get(account.id);
+    let allocation: RetirementAllocation;
+    let allocationSource: RetirementAllocationSource;
+    if (held) {
+      allocation = held.allocation;
+      allocationSource = 'holdings';
+    } else if (row && row.stock_percent !== null && row.bond_percent !== null && row.cash_percent !== null) {
+      allocation = { stock: fraction(row.stock_percent), bond: fraction(row.bond_percent), cash: fraction(row.cash_percent) };
+      allocationSource = 'manual';
+    } else {
+      allocation = treatment === taxTreatment.enum.cash ? ALL_CASH : SIXTY_FORTY;
+      allocationSource = 'treatment';
+    }
+    const inModel = balanceCents !== null && treatment !== taxTreatment.enum.none;
+    if (balanceCents === null) {
+      warnings.push({ code: 'BALANCE_UNAVAILABLE', account_uuid: account.uuid, message: `The balance of ${account.name} couldn't be computed, so the plan leaves it out.` });
+    }
+    if (inModel) {
+      modelAccounts.push({
+        uuid: account.uuid,
+        name: account.name,
+        balance_cents: balanceCents,
+        tax_treatment: treatment as ModelTaxTreatment,
+        owner_person_uuid: uuidOfPerson(account.owner_person_id),
+        included: row ? row.included : defaultAccountIncluded({ ...account, tax_treatment: stored }),
+        annual_contribution_cents: row ? numericToCents(row.annual_contribution) : 0,
+        annual_employer_contribution_cents: row ? numericToCents(row.annual_employer_contribution) : 0,
+        allocation,
+        fee_percent: held?.feePercent ?? 0,
+        expected_return_percent: row && row.expected_return_percent !== null ? Number(row.expected_return_percent) : null,
+        roth_fraction: treatment === taxTreatment.enum.traditional ? fraction(account.roth_percent) : 0,
+        roth_percent_as_of: account.roth_percent_as_of,
+        roth_contribution_fraction: row ? fraction(row.roth_contribution_percent) : 0,
+      });
+    }
+    accountsMeta.push({
+      account_uuid: account.uuid,
+      account_id: account.id,
+      name: account.name,
+      account_type: account.account_type,
+      subtype: account.subtype,
+      source: row?.source ?? 'default',
+      in_model: inModel,
+      balance_cents: balanceCents,
+      balance_unavailable: balanceCents === null,
+      tax_treatment: stored,
+      suggested_tax_treatment: suggested,
+      owner_person_uuid: uuidOfPerson(account.owner_person_id),
+      allocation_source: allocationSource,
+      holdings_value_cents: held?.valueCents ?? 0,
+      settings: row ? apiRow<typeof row, NonNullable<AccountMeta['settings']>>(row) : null,
+    });
+  }
+
+  // Spending: Expense items; Income items are hints for the salary figure.
+  const baselines = await baselinesOf(budgetItems, today);
+  const spendingRowOf = new Map(merged.spending.map((r) => [r.budget_item_uuid, r]));
+  const modelSpending: RetirementModel['spending'] = [];
+  const spendingMeta: RetirementModelAnswer['spending'] = [];
+  const incomeItems: RetirementModelAnswer['income_items'] = [];
+  for (const item of budgetItems) {
+    const baseline = baselines.get(item.id) ?? { actualCents: 0, months: 0, source: 'planned' as const, plannedCents: 0 };
+    if (item.expense_type === budgetExpenseType.enum.Income) {
+      incomeItems.push({ budget_item_uuid: item.uuid, name: item.name, actual_monthly_cents: baseline.actualCents, history_months: baseline.months, planned_monthly_cents: baseline.plannedCents });
+      continue;
+    }
+    const row = spendingRowOf.get(item.uuid);
+    const fallback = defaultSpendingFate({ category_name: item.category_name });
+    const basis = (row?.amount_basis ?? fallback.amount_basis) as SpendingAmountBasis;
+    const monthly =
+      basis === spendingAmountBasis.enum.custom
+        ? numericToCents(row?.custom_monthly_amount ?? null)
+        : basis === spendingAmountBasis.enum.planned
+          ? baseline.plannedCents
+          : baseline.actualCents;
+    modelSpending.push({
+      budget_item_uuid: item.uuid,
+      name: item.name,
+      monthly_cents: monthly,
+      essential: item.priority === budgetPriority.enum.Essential,
+      fate: (row?.fate ?? fallback.fate) as SpendingFate,
+      change_percent: row && row.change_percent !== null ? Number(row.change_percent) : null,
+      milestone: row ? milestoneOf(row.milestone_kind, uuidOfPerson(row.milestone_person_id), row.milestone_age_years, row.milestone_date) : null,
+      inflation_class: (row?.inflation_class ?? fallback.inflation_class) as InflationClass,
+      follows_curve: row?.follows_curve ?? fallback.follows_curve,
+    });
+    spendingMeta.push({
+      budget_item_uuid: item.uuid,
+      budget_item_id: item.id,
+      name: item.name,
+      category_name: item.category_name,
+      priority: item.priority,
+      source: row?.source ?? 'default',
+      actual_monthly_cents: baseline.actualCents,
+      actual_source: baseline.source,
+      history_months: baseline.months,
+      planned_monthly_cents: baseline.plannedCents,
+      row: row ? apiRow<typeof row, NonNullable<SpendingMeta['row']>>(row) : null,
+    });
+  }
+
+  // Cash flows, as merged; the base flows a scenario removes, for its "Use base".
+  const modelFlows = merged.cash_flows.map((f) => cashFlowOf(f, uuidOfPerson));
+  const removed = scenario
+    ? rowsOf(flowRows, scenario.id)
+        .filter((f) => f.excluded && f.overrides_cash_flow_uuid !== null)
+        .map((f) => ({ base_cash_flow_uuid: f.overrides_cash_flow_uuid as string, exclusion_uuid: f.uuid }))
+    : [];
+
+  const model: RetirementModel = {
+    start_date: today,
+    people: modelPeople,
+    accounts: modelAccounts,
+    spending: modelSpending,
+    cash_flows: modelFlows,
+    settings,
+  };
+  return {
+    plan: { uuid: plan.uuid, name: plan.name, is_scenario: scenario !== null, base_plan_uuid: base.uuid },
+    model,
+    people: peopleMeta,
+    accounts: accountsMeta,
+    spending: spendingMeta,
+    income_items: incomeItems,
+    cash_flows: merged.cash_flows.map((f) => ({ uuid: f.uuid, source: f.source, overrides_cash_flow_uuid: f.overrides_cash_flow_uuid })),
+    removed_cash_flows: removed,
+    warnings,
+  };
+}
+
+/** A merged row as the API sends it: without the merge's `source`, its instants as ISO text. */
+function apiRow<T extends { source: string; created_at: Date; updated_at: Date }, Out>(row: T): Out {
+  const { source: _source, created_at, updated_at, ...rest } = row;
+  return { ...rest, created_at: created_at.toISOString(), updated_at: updated_at.toISOString() } as Out;
+}
+
+/** A stored milestone (kind, person, age, date) as the model's. */
+function milestoneOf(kind: string | null, personUuid: string | null, ageYears: number | null, date: string | null): RetirementMilestone | null {
+  if (kind === milestoneKind.enum.retirement) return { kind: 'retirement', person_uuid: personUuid };
+  if (kind === milestoneKind.enum.person_age && personUuid !== null && ageYears !== null) return { kind: 'person_age', person_uuid: personUuid, age_years: ageYears };
+  if (kind === milestoneKind.enum.date && date !== null) return { kind: 'date', date };
+  return null;
+}
+
+function cashFlowOf(f: CashFlowRow, uuidOfPerson: (id: number | null) => string | null): RetirementModel['cash_flows'][number] {
+  const start: CashFlowStart =
+    f.start_kind === cashFlowStartKind.enum.now
+      ? { kind: 'now' }
+      : (milestoneOf(f.start_kind, uuidOfPerson(f.start_person_id), f.start_age_years, f.start_date) ?? { kind: 'now' });
+  const oneTime = f.frequency === cashFlowFrequency.enum.once && f.every_n_years === null;
+  const end: CashFlowEnd | null = oneTime
+    ? null
+    : f.end_kind === cashFlowEndKind.enum.never
+      ? { kind: 'never' }
+      : (milestoneOf(f.end_kind, uuidOfPerson(f.end_person_id), f.end_age_years, f.end_date) ?? { kind: 'never' });
+  return {
+    uuid: f.uuid,
+    name: f.name,
+    direction: f.direction as CashFlowDirection,
+    kind: f.kind as CashFlowKind,
+    amount_cents: numericToCents(f.amount),
+    frequency: f.frequency as CashFlowFrequency,
+    every_n_years: f.every_n_years,
+    start,
+    end,
+    inflation_class: f.inflation_class as InflationClass,
+    cola_percent: f.cola_percent === null ? null : Number(f.cola_percent),
+    essential: f.essential,
+    owner_person_uuid: uuidOfPerson(f.owner_person_id),
+    taxable: f.taxable,
+  };
+}

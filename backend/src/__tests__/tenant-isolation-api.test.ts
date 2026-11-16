@@ -139,7 +139,10 @@ describeDb('Tenant isolation through the API', () => {
     | 'occurrence'
     | 'attachment'
     | 'image'
-    | 'notification',
+    | 'notification'
+    | 'person'
+    | 'plan'
+    | 'cashFlow',
     Ref
   >;
   // A's identities outside its ledger's own tables.
@@ -359,6 +362,17 @@ describeDb('Tenant isolation through the API', () => {
       [a.userId, a.userEmail, m('notification')]
     );
 
+    // A's retirement plan: a person in it, a fate for the budget item, the account's settings and a cash flow.
+    seed.person = await one(`INSERT INTO household_people (name, birth_date, relationship) VALUES ($1, '1980-05-01', 'self')`, [m('person')]);
+    seed.plan = await one(`INSERT INTO retirement_plans (name) VALUES ($1)`, [m('plan')]);
+    await a.pool.query('INSERT INTO retirement_plan_people (plan_id, person_id, retirement_age_months) VALUES ($1, $2, 804)', [seed.plan.id, seed.person.id]);
+    await a.pool.query(`INSERT INTO retirement_spending_items (plan_id, budget_item_id, fate) VALUES ($1, $2, 'continues')`, [seed.plan.id, seed.budgetItem.id]);
+    await a.pool.query('INSERT INTO retirement_account_settings (plan_id, account_id) VALUES ($1, $2)', [seed.plan.id, seed.account.id]);
+    seed.cashFlow = await one(
+      `INSERT INTO retirement_cash_flows (plan_id, name, direction, kind, amount, frequency) VALUES ($1, $2, 'income', 'pension', 100, 'monthly')`,
+      [seed.plan.id, m('cash-flow')]
+    );
+
     // B's own transaction.
     const bAccount = await b.pool.query<Ref>(
       `INSERT INTO accounts (name, account_type, account_group, type) VALUES ('B checking', 'checking', 'cash', 'Asset')
@@ -405,6 +419,8 @@ describeDb('Tenant isolation through the API', () => {
       budgetPeriodItemId: seed.periodItem.id,
       budgetPeriodItemUuid: seed.periodItem.uuid,
       credentialId: ids.credentialId,
+      flowUuid: seed.cashFlow.uuid,
+      personUuid: seed.person.uuid,
       invitationUuid: ids.invitationUuid,
       memberUuid: ids.orgMemberUuid,
       merchantUuid: seed.merchant.uuid,
@@ -427,6 +443,7 @@ describeDb('Tenant isolation through the API', () => {
       file: seed.attachment.uuid,
       goals: seed.goal.uuid,
       history: seed.notification.uuid,
+      'household-people': seed.person.uuid,
       images: seed.image.uuid,
       institutions: seed.institution.uuid,
       'item-matching-rules': seed.budgetItemRule.uuid,
@@ -440,6 +457,7 @@ describeDb('Tenant isolation through the API', () => {
       organizations: opts.ownOrg ? ids.bOrgUuid : ids.orgUuid,
       'period-items': seed.periodItem.uuid,
       periods: seed.period.uuid,
+      plans: seed.plan.uuid,
       rules: seed.merchantRule.uuid,
       securities: seed.security.uuid,
       sessions: sessions.a.uuid,
@@ -567,6 +585,10 @@ describeDb('Tenant isolation through the API', () => {
       ['/api/bills', seed.bill.uuid],
       ['/api/budgets/events', AMOUNTS.budgetEvent],
       ['/api/investments/holdings', seed.security.uuid],
+      ['/api/household-people', seed.person.uuid],
+      ['/api/retirement/plans', seed.plan.uuid],
+      [`/api/retirement/plans/${seed.plan.uuid}/model`, seed.person.uuid],
+      [`/api/retirement/plans/${seed.plan.uuid}/cash-flows`, seed.cashFlow.uuid],
       // Today's net worth, computed from the seeded transaction.
       ['/api/net-worth/current', AMOUNTS.transaction],
       ['/api/net-worth/history?period=day', AMOUNTS.netWorth],
@@ -693,6 +715,18 @@ describeDb('Tenant isolation through the API', () => {
     await refused('PUT /api/budgets/items/:uuid/matching-rule-order', 'PUT', `/api/budgets/items/${seed.budgetItem.uuid}/matching-rule-order`, {
       rule_uuids: [seed.budgetItemRule.uuid],
     });
+    // A's retirement plan, with bodies the routes accept.
+    const plan = `/api/retirement/plans/${seed.plan.uuid}`;
+    await refused('PUT /api/household-people/:uuid', 'PUT', `/api/household-people/${seed.person.uuid}`, { name: HIJACK });
+    await refused('PUT /api/retirement/plans/:uuid', 'PUT', plan, { name: HIJACK });
+    await refused('POST /api/retirement/plans (a scenario of A\'s)', 'POST', '/api/retirement/plans', { name: HIJACK, parent_plan_uuid: seed.plan.uuid }, [400]);
+    await refused('PUT /api/retirement/plans/:uuid/people/:personUuid', 'PUT', `${plan}/people/${seed.person.uuid}`, { planning_age_years: 90 });
+    await refused('PUT /api/retirement/plans/:uuid/accounts/:accountUuid', 'PUT', `${plan}/accounts/${seed.account.uuid}`, { included: false });
+    await refused('PUT /api/retirement/plans/:uuid/spending/:budgetItemUuid', 'PUT', `${plan}/spending/${seed.budgetItem.uuid}`, { fate: 'excluded' });
+    await refused('POST /api/retirement/plans/:uuid/cash-flows', 'POST', `${plan}/cash-flows`, {
+      name: HIJACK, direction: 'income', kind: 'other', amount: 1, frequency: 'monthly',
+    });
+    await refused('PUT /api/retirement/plans/:uuid/cash-flows/:flowUuid', 'PUT', `${plan}/cash-flows/${seed.cashFlow.uuid}`, { name: HIJACK });
     // tenant_users, organization_users, sessions, tokens and passkeys have no RLS, so only
     // each route's own filter keeps B off A's.
     await refused('PATCH /api/tenants/current/members/:uuid', 'PATCH', `/api/tenants/current/members/${ids.memberUuid}`, {

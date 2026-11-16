@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Pool } from 'pg';
-import { CONTROL_PLANE_VOCABULARIES, TENANT_VOCABULARIES } from '@nuggets/shared';
+import { CONTROL_PLANE_VOCABULARIES, RETIREMENT_VOCABULARIES, TENANT_VOCABULARIES } from '@nuggets/shared';
 import { TENANT_SETTING_KEYS } from '../services/tenantSettings.js';
 
 /**
@@ -24,6 +24,7 @@ const BACKEND_LISTS: Readonly<Record<string, readonly string[]>> = {
 };
 const VOCABULARIES: Readonly<Record<string, readonly string[]>> = {
   ...TENANT_VOCABULARIES,
+  ...RETIREMENT_VOCABULARIES,
   ...CONTROL_PLANE_VOCABULARIES,
   ...BACKEND_LISTS,
 };
@@ -39,6 +40,18 @@ const NOT_LISTS: Readonly<Record<string, string>> = {
   'budget_period_close_statements.budget_period_close_statements_statement_check': 'the statement is a JSON object',
   'holding_events.holding_events_adjusted_through_action_check': 'the event types that can be adjusted for later splits, a few of the list',
   'login_throttles.login_throttles_throttle_key_check': 'a hex digest (regex)',
+  'retirement_plans.retirement_plans_settings_check': 'the settings are a JSON object',
+  'retirement_plan_people.retirement_plan_people_salary_growth_check': 'a range with a negative bound',
+  'retirement_account_settings.retirement_account_settings_return_check': 'a range with a negative bound',
+  'retirement_cash_flows.retirement_cash_flows_cola_check': 'a range with a negative bound',
+  'retirement_spending_items.retirement_spending_items_custom_check': 'the custom basis and its amount go together',
+  'retirement_spending_items.retirement_spending_items_change_check': 'the changes fate and its percent go together',
+  'retirement_spending_items.retirement_spending_items_milestone_check': 'the fates that happen at a milestone have one, a few of the list',
+  'retirement_spending_items.retirement_spending_items_milestone_fields_check': 'the fields each milestone kind needs',
+  'retirement_cash_flows.retirement_cash_flows_repeat_check': 'a repeat is for a once or annual flow',
+  'retirement_cash_flows.retirement_cash_flows_once_check': 'a one-time flow has no end unless it repeats',
+  'retirement_cash_flows.retirement_cash_flows_start_fields_check': 'the fields each start kind needs',
+  'retirement_cash_flows.retirement_cash_flows_end_fields_check': 'the fields each end kind needs',
   'securities.securities_exchange_normalized': 'an exchange trimmed and in upper case, not empty',
   'securities.securities_ticker_trimmed': 'a ticker not empty and without surrounding spaces',
   'organization_invitations.organization_invitations_email_check': 'a lower-case, non-empty email',

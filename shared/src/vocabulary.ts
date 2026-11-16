@@ -11,6 +11,20 @@ import {
   annotationSubjectType,
 } from './annotations.js';
 import { acquisitionMethod, costBasisMethod, dataQuality, feeType, holdingEventType, securityType } from './investments.js';
+import {
+  CASH_FLOW_DIRECTIONS,
+  CASH_FLOW_END_KINDS,
+  CASH_FLOW_FREQUENCIES,
+  CASH_FLOW_KINDS,
+  CASH_FLOW_START_KINDS,
+  HOUSEHOLD_RELATIONSHIPS,
+  HOUSEHOLD_SEXES,
+  INFLATION_CLASSES,
+  MILESTONE_KINDS,
+  SPENDING_AMOUNT_BASES,
+  SPENDING_FATES,
+  TAX_TREATMENTS,
+} from './retirementModel.js';
 
 /**
  * The ledger's vocabularies: the values each enum-like column takes, as constants with a
@@ -215,6 +229,29 @@ export const TENANT_VOCABULARIES = {
   'security_corporate_actions.action_type': CORPORATE_ACTION_TYPES,
   'data_freshness_thresholds.data_category': DATA_FRESHNESS_CATEGORIES,
   'tags.report_flow_measure': TAG_REPORT_FLOW_MEASURES,
+} as const satisfies Record<string, readonly string[]>;
+
+/**
+ * The retirement planning tables' lists (retirementModel.ts holds them, which the engine reads
+ * too), compared with the database by vocabulary.db.test.ts like the ones above. Kept out of
+ * TENANT_VOCABULARIES: the pages' and tools' near-miss guards read that, and these lists' common
+ * words ('monthly', 'date', 'actual', 'planned') would flag the budget's own 'Monthly' type and
+ * the reports' 'Actual' and 'Planned' columns, which are no list's.
+ */
+export const RETIREMENT_VOCABULARIES = {
+  'accounts.tax_treatment': TAX_TREATMENTS,
+  'household_people.relationship': HOUSEHOLD_RELATIONSHIPS,
+  'household_people.sex': HOUSEHOLD_SEXES,
+  'retirement_spending_items.fate': SPENDING_FATES,
+  'retirement_spending_items.amount_basis': SPENDING_AMOUNT_BASES,
+  'retirement_spending_items.milestone_kind': MILESTONE_KINDS,
+  'retirement_spending_items.inflation_class': INFLATION_CLASSES,
+  'retirement_cash_flows.direction': CASH_FLOW_DIRECTIONS,
+  'retirement_cash_flows.kind': CASH_FLOW_KINDS,
+  'retirement_cash_flows.frequency': CASH_FLOW_FREQUENCIES,
+  'retirement_cash_flows.start_kind': CASH_FLOW_START_KINDS,
+  'retirement_cash_flows.end_kind': CASH_FLOW_END_KINDS,
+  'retirement_cash_flows.inflation_class': INFLATION_CLASSES,
 } as const satisfies Record<string, readonly string[]>;
 
 /**

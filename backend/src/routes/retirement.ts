@@ -1,0 +1,144 @@
+import { Router, Response } from 'express';
+import {
+  householdPersonCreateSchema,
+  householdPersonUpdateSchema,
+  retirementAccountSettingsBodySchema,
+  retirementCashFlowCreateSchema,
+  retirementCashFlowUpdateSchema,
+  retirementPlanCreateSchema,
+  retirementPlanPersonBodySchema,
+  retirementPlanUpdateSchema,
+  retirementSpendingItemBodySchema,
+} from '@nuggets/shared';
+import { validateBody } from '../middleware/validate.js';
+import { tenantHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
+import {
+  createHouseholdPerson,
+  deleteHouseholdPerson,
+  listHouseholdPeople,
+  updateHouseholdPerson,
+} from '../services/retirement/HouseholdPeopleService.js';
+import {
+  createCashFlow,
+  createPlan,
+  deleteAccountSettings,
+  deleteCashFlow,
+  deletePlan,
+  deletePlanPerson,
+  deleteSpendingItem,
+  listCashFlows,
+  listPlans,
+  putAccountSettings,
+  putPlanPerson,
+  putSpendingItem,
+  updateCashFlow,
+  updatePlan,
+} from '../services/retirement/RetirementPlanService.js';
+import { buildRetirementModel } from '../services/retirement/RetirementModelService.js';
+
+const param = (req: AuthenticatedRequest, name: string): string => String(req.params[name]);
+
+/**
+ * The household's people: GET/POST /api/household-people, PUT/DELETE /api/household-people/:uuid.
+ * Any member of the ledger may use them; they are shared household data.
+ */
+export function createHouseholdPeopleRoutes(): Router {
+  const router = Router();
+
+  router.get('/', tenantHandler(async (_req: AuthenticatedRequest, res: Response) => {
+    res.json(await listHouseholdPeople());
+  }));
+
+  router.post('/', validateBody(householdPersonCreateSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.status(201).json(await createHouseholdPerson(req.body, req.user.userId));
+  }));
+
+  router.put('/:uuid', validateBody(householdPersonUpdateSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await updateHouseholdPerson(param(req, 'uuid'), req.body, req.user.userId));
+  }));
+
+  // A person in a plan is 409 PERSON_IN_USE.
+  router.delete('/:uuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    await deleteHouseholdPerson(param(req, 'uuid'));
+    res.json({ deleted: true });
+  }));
+
+  return router;
+}
+
+/**
+ * Retirement plans and scenarios, mounted at /api/retirement. Any member of the ledger may use all
+ * of it. A refusal the services throw (a RetirementError) propagates to the route wrapper.
+ */
+export function createRetirementRoutes(): Router {
+  const router = Router();
+
+  /** The base plan (null until one is started; none is made here) and its scenarios. */
+  router.get('/plans', tenantHandler(async (_req: AuthenticatedRequest, res: Response) => {
+    res.json(await listPlans());
+  }));
+
+  /** Start the base plan, or a scenario of it. Body: { name, parent_plan_uuid?, notes? } */
+  router.post('/plans', validateBody(retirementPlanCreateSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.status(201).json(await createPlan(req.body, req.user.userId));
+  }));
+
+  /** Name, notes, settings. */
+  router.put('/plans/:uuid', validateBody(retirementPlanUpdateSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await updatePlan(param(req, 'uuid'), req.body, req.user.userId));
+  }));
+
+  /** Delete a plan; the base plan's scenarios go with it. */
+  router.delete('/plans/:uuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    await deletePlan(param(req, 'uuid'));
+    res.json({ deleted: true });
+  }));
+
+  /** The engine's input for the plan, the scenario merged, with each row's source and the baselines. */
+  router.get('/plans/:uuid/model', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await buildRetirementModel(param(req, 'uuid')));
+  }));
+
+  // A plan's rows. PUT lays the body over the row (or the base's, in a scenario); DELETE removes
+  // it: in a scenario, back to the base's.
+  router.put('/plans/:uuid/people/:personUuid', validateBody(retirementPlanPersonBodySchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await putPlanPerson(param(req, 'uuid'), param(req, 'personUuid'), req.body, req.user.userId));
+  }));
+  router.delete('/plans/:uuid/people/:personUuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    await deletePlanPerson(param(req, 'uuid'), param(req, 'personUuid'));
+    res.json({ deleted: true });
+  }));
+
+  router.put('/plans/:uuid/accounts/:accountUuid', validateBody(retirementAccountSettingsBodySchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await putAccountSettings(param(req, 'uuid'), param(req, 'accountUuid'), req.body, req.user.userId));
+  }));
+  router.delete('/plans/:uuid/accounts/:accountUuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    await deleteAccountSettings(param(req, 'uuid'), param(req, 'accountUuid'));
+    res.json({ deleted: true });
+  }));
+
+  router.put('/plans/:uuid/spending/:budgetItemUuid', validateBody(retirementSpendingItemBodySchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await putSpendingItem(param(req, 'uuid'), param(req, 'budgetItemUuid'), req.body, req.user.userId));
+  }));
+  router.delete('/plans/:uuid/spending/:budgetItemUuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    await deleteSpendingItem(param(req, 'uuid'), param(req, 'budgetItemUuid'));
+    res.json({ deleted: true });
+  }));
+
+  /** The plan's own cash flows (a scenario's: its changes and additions). */
+  router.get('/plans/:uuid/cash-flows', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await listCashFlows(param(req, 'uuid')));
+  }));
+  router.post('/plans/:uuid/cash-flows', validateBody(retirementCashFlowCreateSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.status(201).json(await createCashFlow(param(req, 'uuid'), req.body, req.user.userId));
+  }));
+  router.put('/plans/:uuid/cash-flows/:flowUuid', validateBody(retirementCashFlowUpdateSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await updateCashFlow(param(req, 'uuid'), param(req, 'flowUuid'), req.body, req.user.userId));
+  }));
+  router.delete('/plans/:uuid/cash-flows/:flowUuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    await deleteCashFlow(param(req, 'uuid'), param(req, 'flowUuid'));
+    res.json({ deleted: true });
+  }));
+
+  return router;
+}

@@ -1,6 +1,19 @@
 import { z } from 'zod';
-import { instant, nullableInstant, nullableResponseAmount, nullableStoredValue, responseAmount, storedValue } from './responses.js';
 import {
+  instant,
+  nullableDayText,
+  nullableInstant,
+  nullableResponseAmount,
+  nullableResponseDecimal,
+  nullableStoredValue,
+  responseAmount,
+  storedValue,
+} from './responses.js';
+import { TAX_TREATMENTS, taxTreatment } from './retirementModel.js';
+import {
+  calendarDay,
+  decimalInput,
+  rowIdInput,
   moneyInput,
   accountType,
   accountGroup,
@@ -24,6 +37,15 @@ import {
 
 /** Boolean flags that arrive as real booleans (JSON) or "true"/"false" (FormData). */
 const formBoolean = z.union([z.boolean(), z.enum(['true', 'false'])]).transform((v) => v === true || v === 'true');
+
+/** '' (an emptied FormData field) as null. */
+const emptyAsNull = (v: unknown) => (v === '' ? null : v);
+
+/** A percent from 0 to 100 with at most 2 decimals (numeric(5,2)), as sent. */
+const rothPercentInput = decimalInput(2, 'roth_percent must be a number from 0 to 100', { precision: 5 }).refine(
+  (v) => Number(v) >= 0 && Number(v) <= 100,
+  'roth_percent must be a number from 0 to 100',
+);
 
 /** Fields shared by the create and update bodies. */
 const accountFieldsSchema = z.object({
@@ -71,6 +93,19 @@ export const accountUpdateSchema = accountFieldsSchema.extend({
   default_pay_from_account_id: z
     .preprocess((v) => (v === '' || v == null ? null : v), z.coerce.number().int().nullable())
     .optional(),
+  // Facts a retirement plan reads. Each is changed only when sent ('' or null clears it), so an
+  // edit form that doesn't show them leaves them as they are.
+  /** How withdrawals are taxed; null is unset (the pages suggest one: suggestedTaxTreatment). */
+  tax_treatment: z.preprocess(emptyAsNull, taxTreatment.nullable()).optional(),
+  /** The household person (id) who owns the account. */
+  owner_person_id: z.preprocess(emptyAsNull, rowIdInput('owner_person_id must be a household person id').nullable()).optional(),
+  /**
+   * The Roth share of a traditional workplace plan's balance, in percent (0 to 100, 2 decimals). Only
+   * for a traditional account: the server refuses it on another (400 ROTH_PERCENT_NOT_TRADITIONAL).
+   */
+  roth_percent: z.preprocess(emptyAsNull, rothPercentInput.nullable()).optional(),
+  /** The statement date roth_percent was read from. */
+  roth_percent_as_of: z.preprocess(emptyAsNull, calendarDay.nullable()).optional(),
 });
 export type AccountUpdateInput = z.infer<typeof accountUpdateSchema>;
 
@@ -186,6 +221,13 @@ export const accountResponseSchema = z.object({
    */
   calculated_balance: nullableResponseAmount,
   balance_unavailable: z.boolean(),
+  /** How withdrawals are taxed, or null when unset (suggestedTaxTreatment offers one). */
+  tax_treatment: nullableStoredValue(TAX_TREATMENTS),
+  /** The household person who owns it (household_people.id). */
+  owner_person_id: z.number().int().nullable(),
+  /** The Roth share of a traditional workplace plan's balance, in percent. */
+  roth_percent: nullableResponseDecimal,
+  roth_percent_as_of: nullableDayText,
   // GET /api/accounts/:uuid only: the rest of the row.
   tenant_id: z.number().int().optional(),
   subtype: z.string().nullable().optional(),
