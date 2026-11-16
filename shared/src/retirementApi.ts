@@ -43,10 +43,11 @@ import {
  * number read as one (responseAmount). A row a body names by id (a person, a base cash flow) is a
  * numeric id, checked under RLS: another ledger's or none is 400 INVALID_REFERENCE.
  *
- * The PUT bodies of a plan's rows are partial: what is sent is laid over the row as it stands, or,
- * for a scenario without a row yet, over the base plan's row, or else over the defaults. The
- * result is then checked whole ({@link spendingItemProblem}, {@link cashFlowProblem},
- * {@link accountMixProblem}), so a scenario's override can send only what it changes.
+ * The PUT bodies of a plan's rows are partial: what is sent is laid over the row as it stands (in a
+ * scenario, the base plan's row, or the defaults, with the scenario's changes on it). The result is
+ * then checked whole ({@link spendingItemProblem}, {@link cashFlowProblem},
+ * {@link accountMixProblem}). A scenario stores only the fields sent (with those they go with:
+ * SCENARIO_FIELD_GROUPS), in its row's `overridden_fields`; every other field follows the base.
  */
 
 // ---------------------------------------------------------------------------
@@ -180,6 +181,8 @@ export const retirementPlanPersonSchema = z.object({
   ss_benefit_at_fra: nullableResponseAmount,
   ss_claim_age_months: z.number().int().nullable(),
   planning_age_years: z.number().int(),
+  /** A scenario's row: the fields it overrides (the rest are the base's); empty in a base plan's row. */
+  overridden_fields: z.array(z.string()),
   created_at: instant,
   updated_at: instant,
 });
@@ -226,6 +229,8 @@ export const retirementAccountSettingsSchema = z.object({
   stock_percent: nullableResponseDecimal,
   bond_percent: nullableResponseDecimal,
   cash_percent: nullableResponseDecimal,
+  /** A scenario's row: the fields it overrides (the rest are the base's); empty in a base plan's row. */
+  overridden_fields: z.array(z.string()),
   created_at: instant,
   updated_at: instant,
 });
@@ -258,7 +263,7 @@ export const retirementSpendingItemBodySchema = z
     /** For `changes`: e.g. -30 or 20. */
     change_percent: percentInput('change_percent', 2, 7, -100, 1000).nullable(),
     milestone_kind: milestoneKind.nullable(),
-    /** For `retirement`, whose (null: the first to retire); for `person_age`, whose age. */
+    /** For `retirement`, whose (null: the household's retirement, when the last working person retires); for `person_age`, whose age. */
     milestone_person_id: personRef('milestone_person_id').nullable(),
     milestone_age_years: wholeNumberInput(0, 120, 'milestone_age_years must be from 0 to 120').nullable(),
     milestone_date: calendarDay.nullable(),
@@ -284,6 +289,8 @@ export const retirementSpendingItemSchema = z.object({
   milestone_date: nullableDayText,
   inflation_class: inflationClass,
   follows_curve: z.boolean(),
+  /** A scenario's row: the fields it overrides (the rest are the base's); empty in a base plan's row. */
+  overridden_fields: z.array(z.string()),
   created_at: instant,
   updated_at: instant,
 });
@@ -428,6 +435,8 @@ export const retirementCashFlowSchema = z.object({
   overrides_cash_flow_id: z.number().int().nullable(),
   overrides_cash_flow_uuid: z.uuid().nullable(),
   excluded: z.boolean(),
+  /** A scenario's change of a base flow: the fields it overrides (the rest are the base flow's); empty otherwise. */
+  overridden_fields: z.array(z.string()),
   created_at: instant,
   updated_at: instant,
 });
@@ -458,6 +467,18 @@ export function cashFlowProblem(row: CashFlowRow): RetirementRowProblem | null {
   }
   if (row.start_kind === cashFlowStartKind.enum.date && row.end_kind === cashFlowEndKind.enum.date && row.start_date !== null && row.end_date !== null && row.end_date < row.start_date) {
     return { field: 'end_date', message: 'A flow can\'t end before it starts.' };
+  }
+  // The same person's ages compare; two people's, or an age and a retirement, need the birth dates and the plan.
+  if (
+    row.start_kind === cashFlowStartKind.enum.person_age &&
+    row.end_kind === cashFlowEndKind.enum.person_age &&
+    row.start_person_id !== null &&
+    row.start_person_id === row.end_person_id &&
+    row.start_age_years !== null &&
+    row.end_age_years !== null &&
+    row.end_age_years < row.start_age_years
+  ) {
+    return { field: 'end_age_years', message: 'A flow can\'t end before it starts: the end age is below the start age.' };
   }
   const start = milestoneProblem('start', {
     kind: row.start_kind === cashFlowStartKind.enum.now ? null : row.start_kind,
@@ -494,6 +515,8 @@ export interface RetirementModelPersonMeta {
   person_id: number;
   /** `default` for a household person the plan doesn't model. */
   source: RetirementRowOrigin;
+  /** For a scenario's row: the fields it changes. */
+  overridden_fields: string[];
 }
 
 export interface RetirementModelAccountMeta {
@@ -549,8 +572,10 @@ export interface RetirementModelCashFlowMeta {
   /** The model's flow: the base's, or the scenario's row that replaces or adds one. */
   uuid: string;
   source: Exclude<RetirementRowOrigin, 'default'>;
-  /** For a scenario's replacement: the base flow it replaces. */
+  /** For a scenario's change: the base flow it changes. */
   overrides_cash_flow_uuid: string | null;
+  /** For a scenario's change: the fields it changes (the rest are the base flow's). */
+  overridden_fields: string[];
 }
 
 export interface RetirementRemovedCashFlow {
@@ -561,9 +586,15 @@ export interface RetirementRemovedCashFlow {
 }
 
 export interface RetirementModelWarning {
-  /** BALANCE_UNAVAILABLE: its balance couldn't be computed; TAX_SPLIT_INVALID: a mixed account's stored split doesn't read. Either is left out. */
-  code: 'BALANCE_UNAVAILABLE' | 'TAX_SPLIT_INVALID';
-  account_uuid: string;
+  /**
+   * BALANCE_UNAVAILABLE: an account's balance couldn't be computed; TAX_SPLIT_INVALID: a mixed
+   * account's stored split doesn't read (either account is left out). SETTINGS_INVALID: a
+   * scenario's settings, merged over the base's as it now stands, have phases that don't fit
+   * together (slow-go at or after no-go), so the base's phases are used.
+   */
+  code: 'BALANCE_UNAVAILABLE' | 'TAX_SPLIT_INVALID' | 'SETTINGS_INVALID';
+  /** The account it is about; null for SETTINGS_INVALID. */
+  account_uuid: string | null;
   message: string;
 }
 
@@ -676,8 +707,10 @@ export interface RetirementProjectionAnswer {
   sustainable_spending: {
     scope: 'optional' | 'all';
     multiplier: number;
-    /** The first year's spending at that scale, today's dollars a month. */
+    /** The spending at that scale in `year`, today's dollars a month. */
     monthly_spending: string;
+    /** The first full calendar year of the household's retirement (the last year projected when the plan ends before one). */
+    year: number | null;
     achievable: boolean;
   };
   people: RetirementProjectionPerson[];

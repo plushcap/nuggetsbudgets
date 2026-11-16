@@ -103,7 +103,7 @@ export function createRetirementRoutes(): Router {
 
   /**
    * The plan's projection, worked out here by the engine the page runs: the summary, the earliest
-   * retirement, the sustainable spending, the years (`detail`: summary or years), the warnings,
+   * retirement, the sustainable spending (a month in the first full year of retirement), the years (`detail`: summary or years), the warnings,
    * the disclosure and the assumptions. In dollars. For the MCP tools; the page runs it itself.
    */
   router.get('/plans/:uuid/projection', validateQuery(retirementProjectionQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {

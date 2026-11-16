@@ -344,6 +344,7 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
     .where('id', '=', accountId)
     .returningAll()
     .executeTakeFirst();
+  await dropContributionSplitsOffMixed(accountId, tax_treatment);
   if (accountImagePath) {
     // The image it replaced goes, in the same transaction, so it doesn't stay behind in
     // the database and every backup: unless a merchant or a goal of the ledger
@@ -352,6 +353,20 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
     await deleteImageByUrl(getDb(), stored.account_image);
   }
   return updated;
+}
+
+/**
+ * An account moved off mixed has no contribution split in any plan: the split of the member's
+ * contribution is a mixed account's, so the plans' rows drop theirs, in the same transaction.
+ */
+async function dropContributionSplitsOffMixed(accountId: number, treatmentAfter: string | null | undefined): Promise<void> {
+  if (treatmentAfter === undefined || treatmentAfter === taxTreatment.enum.mixed) return;
+  await getDb()
+    .updateTable('retirement_account_settings')
+    .set({ contribution_split: null })
+    .where('account_id', '=', accountId)
+    .where('contribution_split', 'is not', null)
+    .execute();
 }
 
 /**
@@ -377,12 +392,14 @@ export async function setAccountRetirementFacts(uuid: string, facts: AccountReti
   if (owner_person_id !== undefined) values.owner_person_id = owner_person_id;
   if (tax_split !== undefined) values.tax_split = tax_split === null ? null : JSON.stringify(tax_split);
   if (tax_split_as_of !== undefined) values.tax_split_as_of = tax_split_as_of;
-  return getDb()
+  const updated = await getDb()
     .updateTable('accounts')
     .set(values)
     .where('id', '=', stored.id)
     .returning(['id', 'uuid', 'name', 'tax_treatment', 'owner_person_id', 'tax_split', 'tax_split_as_of', 'updated_at'])
     .executeTakeFirstOrThrow();
+  await dropContributionSplitsOffMixed(stored.id, tax_treatment);
+  return updated;
 }
 
 /**

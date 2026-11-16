@@ -643,8 +643,8 @@ describe('Retirement planning routes', () => {
       let answer = await model(scenario.uuid);
       expect(answer.model.cash_flows.map((f) => [f.name, f.amount_cents])).toEqual([['Pension', 150_000], ['Part-time', 200_000]]);
       expect(answer.cash_flows).toEqual([
-        { uuid: changed.body.uuid, source: 'scenario', overrides_cash_flow_uuid: pension.uuid },
-        { uuid: added.uuid, source: 'scenario', overrides_cash_flow_uuid: null },
+        { uuid: changed.body.uuid, source: 'scenario', overrides_cash_flow_uuid: pension.uuid, overridden_fields: ['amount'] },
+        { uuid: added.uuid, source: 'scenario', overrides_cash_flow_uuid: null, overridden_fields: [] },
       ]);
       expect(answer.removed_cash_flows).toEqual([{ base_cash_flow_uuid: car.uuid, exclusion_uuid: removed.body.uuid }]);
       expect(answer.model.cash_flows.find((f) => f.name === 'Part-time')).toMatchObject({ start: { kind: 'retirement', person_uuid: null }, end: { kind: 'person_age', person_uuid: self.uuid, age_years: 70 } });
@@ -657,6 +657,108 @@ describe('Retirement planning routes', () => {
       expect(answer.cash_flows.map((f) => f.source)).toEqual(['base', 'base', 'scenario']);
       // A flow of another plan isn't this one's: 404.
       await put(`/api/retirement/plans/${scenario.uuid}/cash-flows/${pension.uuid}`, { amount: 1 }).expect(404);
+    });
+
+    it('keeps only the fields a scenario changed: a later change of the base reaches the rest', async () => {
+      const row = await put(`/api/retirement/plans/${scenario.uuid}/people/${self.uuid}`, { retirement_age_months: 70 * 12 });
+      expect(row.body.overridden_fields).toEqual(['retirement_age_months']);
+      await put(`/api/retirement/plans/${basePlan.uuid}/people/${self.uuid}`, { annual_salary: 95000 }).expect(200);
+      try {
+        const answer = await model(scenario.uuid);
+        expect(answer.model.people.find((p) => p.uuid === self.uuid)).toMatchObject({ retirement_age_months: 840, annual_salary_cents: 9_500_000 });
+        expect(answer.people.find((p) => p.person_uuid === self.uuid)).toMatchObject({ source: 'scenario', overridden_fields: ['retirement_age_months'] });
+        // A second change adds to the list; the base row's list stays empty.
+        const second = await put(`/api/retirement/plans/${scenario.uuid}/people/${self.uuid}`, { planning_age_years: 100 });
+        expect(second.body.overridden_fields).toEqual(['retirement_age_months', 'planning_age_years']);
+        const baseRow = await one<{ overridden_fields: string[] }>('SELECT overridden_fields FROM retirement_plan_people WHERE plan_id = $1 AND person_id = $2', [basePlan.id, self.id]);
+        expect(baseRow.overridden_fields).toEqual([]);
+      } finally {
+        await put(`/api/retirement/plans/${basePlan.uuid}/people/${self.uuid}`, { annual_salary: 90000 }).expect(200);
+        await del(`/api/retirement/plans/${scenario.uuid}/people/${self.uuid}`).expect(200);
+      }
+    });
+
+    it("lays a changed flow's fields over the base flow: a renamed base flow reaches its change", async () => {
+      const baseFlows = (await get(`/api/retirement/plans/${basePlan.uuid}/cash-flows`).expect(200)).body.cash_flows as Array<{ id: number; uuid: string; name: string }>;
+      const pension = baseFlows.find((f) => f.name === 'Pension')!;
+      const changed = (await post(`/api/retirement/plans/${scenario.uuid}/cash-flows`, { overrides_cash_flow_id: pension.id, amount: 1500 }).expect(201)).body;
+      expect(changed.overridden_fields).toEqual(['amount']);
+      await put(`/api/retirement/plans/${basePlan.uuid}/cash-flows/${pension.uuid}`, { name: 'Union pension', start_age_years: 66 }).expect(200);
+      try {
+        let answer = await model(scenario.uuid);
+        expect(answer.model.cash_flows.find((f) => f.uuid === changed.uuid)).toMatchObject({ name: 'Union pension', amount_cents: 150_000, start: { kind: 'person_age', age_years: 66 } });
+        expect(answer.cash_flows.find((f) => f.uuid === changed.uuid)?.overridden_fields).toEqual(['amount']);
+        // The scenario's list answers the change as it reads, not as it was written.
+        const listed = (await get(`/api/retirement/plans/${scenario.uuid}/cash-flows`).expect(200)).body.cash_flows as Array<{ uuid: string; name: string; amount: string }>;
+        expect(listed.find((f) => f.uuid === changed.uuid)).toMatchObject({ name: 'Union pension', amount: '1500.00' });
+        // A change of the start overrides the whole start (its kind, person, age and date) together.
+        const edited = await put(`/api/retirement/plans/${scenario.uuid}/cash-flows/${changed.uuid}`, { start_age_years: 67 });
+        expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+        expect(edited.body.overridden_fields).toEqual(['amount', 'start_kind', 'start_person_id', 'start_age_years', 'start_date']);
+        await put(`/api/retirement/plans/${basePlan.uuid}/cash-flows/${pension.uuid}`, { start_age_years: 60, name: 'Pension' }).expect(200);
+        answer = await model(scenario.uuid);
+        expect(answer.model.cash_flows.find((f) => f.uuid === changed.uuid)).toMatchObject({ name: 'Pension', start: { kind: 'person_age', age_years: 67 } });
+      } finally {
+        await put(`/api/retirement/plans/${basePlan.uuid}/cash-flows/${pension.uuid}`, { name: 'Pension', start_age_years: 65 }).expect(200);
+        await del(`/api/retirement/plans/${scenario.uuid}/cash-flows/${changed.uuid}`).expect(200);
+      }
+    });
+
+    it("lays a scenario's change of a budget item the base has no row for over the defaults, and a later base row under it", async () => {
+      const own = await put(`/api/retirement/plans/${scenario.uuid}/spending/${newItem.uuid}`, { follows_curve: true });
+      expect(own.status, JSON.stringify(own.body)).toBe(200);
+      expect(own.body.overridden_fields).toEqual(['follows_curve']);
+      let answer = await model(scenario.uuid);
+      expect(answer.model.spending.find((s) => s.budget_item_uuid === newItem.uuid)).toMatchObject({ fate: 'continues', follows_curve: true });
+      await put(`/api/retirement/plans/${basePlan.uuid}/spending/${newItem.uuid}`, { fate: 'ends', milestone_kind: 'retirement' }).expect(200);
+      try {
+        answer = await model(scenario.uuid);
+        expect(answer.model.spending.find((s) => s.budget_item_uuid === newItem.uuid)).toMatchObject({ fate: 'ends', milestone: { kind: 'retirement', person_uuid: null }, follows_curve: true });
+      } finally {
+        await del(`/api/retirement/plans/${basePlan.uuid}/spending/${newItem.uuid}`).expect(200);
+        await del(`/api/retirement/plans/${scenario.uuid}/spending/${newItem.uuid}`).expect(200);
+      }
+    });
+
+    it("falls back to the base's phases, with a warning, when the base moved past a scenario's", async () => {
+      const before = (await get('/api/retirement/plans').expect(200)).body.base.settings;
+      await put(`/api/retirement/plans/${scenario.uuid}`, { settings: { phases: { slow_go_age: 80 } } }).expect(200);
+      // The base may change its phases: the scenario's no longer fit them, and that refuses nothing.
+      await put(`/api/retirement/plans/${basePlan.uuid}`, { settings: { ...before, phases: { ...before.phases, no_go_age: 78 } } }).expect(200);
+      try {
+        const answer = await model(scenario.uuid);
+        expect(answer.model.settings.phases).toMatchObject({ slow_go_age: 75, no_go_age: 78 });
+        expect(answer.warnings).toEqual([expect.objectContaining({ code: 'SETTINGS_INVALID', account_uuid: null })]);
+        expect((await model(basePlan.uuid)).warnings).toEqual([]);
+      } finally {
+        await put(`/api/retirement/plans/${basePlan.uuid}`, { settings: before }).expect(200);
+        await put(`/api/retirement/plans/${scenario.uuid}`, { settings: {} }).expect(200);
+      }
+    });
+
+    it('drops a contribution split once the account is no longer mixed, rather than refuse the next change', async () => {
+      const split = async () =>
+        (await tenant.pool.query<{ plan_id: number; contribution_split: unknown }>('SELECT plan_id, contribution_split FROM retirement_account_settings WHERE account_id = $1 ORDER BY plan_id', [workplace.id])).rows;
+      await put(`/api/retirement/plans/${scenario.uuid}/accounts/${workplace.uuid}`, { contribution_split: { traditional: 50, roth: 50 } }).expect(200);
+      expect((await split()).every((r) => r.contribution_split !== null)).toBe(true);
+      const stored = (await get(`/api/accounts/${workplace.uuid}`).expect(200)).body;
+      // Off mixed: every plan's split goes with it, in the same request.
+      await put(`/api/accounts/${workplace.uuid}/retirement`, { tax_treatment: 'traditional', tax_split: null }).expect(200);
+      try {
+        expect((await split()).map((r) => r.contribution_split)).toEqual([null, null]);
+        // One left stored (written before this rule) doesn't block a partial change: it is dropped.
+        await tenant.pool.query(`UPDATE retirement_account_settings SET contribution_split = '{"traditional": 50, "roth": 50}' WHERE account_id = $1 AND plan_id = $2`, [workplace.id, basePlan.id]);
+        const partial = await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${workplace.uuid}`, { annual_contribution: 13000 });
+        expect(partial.status, JSON.stringify(partial.body)).toBe(200);
+        expect(partial.body).toMatchObject({ annual_contribution: '13000.00', contribution_split: null });
+        // One sent for an account that isn't mixed is still refused.
+        const sent = await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${workplace.uuid}`, { contribution_split: { traditional: 50, roth: 50 } });
+        expect(sent.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'contribution_split' });
+      } finally {
+        await put(`/api/accounts/${workplace.uuid}/retirement`, { tax_treatment: 'mixed', tax_split: stored.tax_split }).expect(200);
+        await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${workplace.uuid}`, { annual_contribution: 12000, contribution_split: { traditional: 25, roth: 75 } }).expect(200);
+        await del(`/api/retirement/plans/${scenario.uuid}/accounts/${workplace.uuid}`).expect(200);
+      }
     });
 
     it('deletes the scenarios with the base plan', async () => {

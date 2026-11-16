@@ -10,13 +10,14 @@
 --    sources in one balance, 'mixed', how much of it is each, read off a statement on a date).
 --  - retirement_plans: one base plan per tenant, and its scenarios (parent_plan_id), one
 --    level deep. A scenario stores only what it changes: settings is a partial document
---    there, and each row of the tables below in a scenario replaces the base's row for the
---    same person, account, budget item or cash flow.
+--    there, and each row of the tables below in a scenario overrides the fields it lists in
+--    overridden_fields of the base's row for the same person, account, budget item or cash
+--    flow (or of the defaults, where the base has none).
 --  - retirement_plan_people, retirement_account_settings, retirement_spending_items: a
 --    plan's choices per person, per account and per budget item.
 --  - retirement_cash_flows: future income and spending that aren't budget items. A
---    scenario's flow with overrides_cash_flow_id replaces that base flow, or removes it when
---    excluded; one without it is an addition.
+--    scenario's flow with overrides_cash_flow_id overrides that base flow's fields it lists in
+--    overridden_fields, or removes it when excluded; one without it is an addition.
 --
 -- New, empty tables and four nullable columns on accounts: no rewrite. None of these tables
 -- grows with use, so none has a retention job.
@@ -144,6 +145,7 @@ CREATE TABLE public.retirement_plan_people (
     ss_benefit_at_fra numeric(12,2),
     ss_claim_age_months integer,
     planning_age_years integer DEFAULT 95 NOT NULL,
+    overridden_fields text[] DEFAULT '{}'::text[] NOT NULL,
     created_by_user_id integer,
     updated_by_user_id integer,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -170,7 +172,8 @@ CREATE INDEX idx_retirement_plan_people_person_id ON public.retirement_plan_peop
 CREATE INDEX idx_retirement_plan_people_created_by_user_id ON public.retirement_plan_people USING btree (created_by_user_id);
 CREATE INDEX idx_retirement_plan_people_updated_by_user_id ON public.retirement_plan_people USING btree (updated_by_user_id);
 
-COMMENT ON TABLE public.retirement_plan_people IS 'A person a plan models, with their work, salary and Social Security choices; a scenario''s row replaces the base''s for that person.';
+COMMENT ON TABLE public.retirement_plan_people IS 'A person a plan models, with their work, salary and Social Security choices; a scenario''s row overrides the base''s fields it lists in overridden_fields.';
+COMMENT ON COLUMN public.retirement_plan_people.overridden_fields IS 'In a scenario''s row: the fields it overrides (overriddenFieldsAfter in @nuggets/shared); its other fields are the base row''s, or the defaults. Empty in a base plan''s row.';
 COMMENT ON COLUMN public.retirement_plan_people.retirement_age_months IS 'The age they retire at, in months; NULL is already retired or not working.';
 COMMENT ON COLUMN public.retirement_plan_people.salary_growth_percent IS 'Real salary growth a year, above inflation.';
 COMMENT ON COLUMN public.retirement_plan_people.ss_benefit_at_fra IS 'The monthly Social Security benefit at full retirement age, in today''s dollars.';
@@ -192,6 +195,7 @@ CREATE TABLE public.retirement_account_settings (
     stock_percent numeric(5,2),
     bond_percent numeric(5,2),
     cash_percent numeric(5,2),
+    overridden_fields text[] DEFAULT '{}'::text[] NOT NULL,
     created_by_user_id integer,
     updated_by_user_id integer,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -220,7 +224,8 @@ CREATE INDEX idx_retirement_account_settings_account_id ON public.retirement_acc
 CREATE INDEX idx_retirement_account_settings_created_by_user_id ON public.retirement_account_settings USING btree (created_by_user_id);
 CREATE INDEX idx_retirement_account_settings_updated_by_user_id ON public.retirement_account_settings USING btree (updated_by_user_id);
 
-COMMENT ON TABLE public.retirement_account_settings IS 'A plan''s choices for one account: included, contributions, a return override and a manual mix; a scenario''s row replaces the base''s.';
+COMMENT ON TABLE public.retirement_account_settings IS 'A plan''s choices for one account: included, contributions, a return override and a manual mix; a scenario''s row overrides the base''s fields it lists in overridden_fields.';
+COMMENT ON COLUMN public.retirement_account_settings.overridden_fields IS 'In a scenario''s row: the fields it overrides (overriddenFieldsAfter in @nuggets/shared); its other fields are the base row''s, or the defaults. Empty in a base plan''s row.';
 COMMENT ON COLUMN public.retirement_account_settings.annual_contribution IS 'The member''s own contribution a year, stopping at the owner''s retirement.';
 COMMENT ON COLUMN public.retirement_account_settings.contribution_split IS 'For a mixed account: the member''s own contribution by treatment, in percent (as accounts.tax_split); NULL uses the account''s tax_split.';
 COMMENT ON COLUMN public.retirement_account_settings.employer_contribution_treatment IS 'Where the employer''s contribution goes in a workplace account: traditional (pre-tax) or roth.';
@@ -245,6 +250,7 @@ CREATE TABLE public.retirement_spending_items (
     milestone_date date,
     inflation_class character varying(20) DEFAULT 'general' NOT NULL,
     follows_curve boolean DEFAULT false NOT NULL,
+    overridden_fields text[] DEFAULT '{}'::text[] NOT NULL,
     created_by_user_id integer,
     updated_by_user_id integer,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -284,8 +290,9 @@ CREATE INDEX idx_retirement_spending_items_milestone_person_id ON public.retirem
 CREATE INDEX idx_retirement_spending_items_created_by_user_id ON public.retirement_spending_items USING btree (created_by_user_id);
 CREATE INDEX idx_retirement_spending_items_updated_by_user_id ON public.retirement_spending_items USING btree (updated_by_user_id);
 
-COMMENT ON TABLE public.retirement_spending_items IS 'A plan''s fate for one budget item (continues, changes, ends, starts or excluded) and the milestone it happens at; a scenario''s row replaces the base''s. Items without a row take the default fate.';
-COMMENT ON COLUMN public.retirement_spending_items.milestone_person_id IS 'For a retirement milestone, whose retirement (NULL: the first of the plan''s people to retire); for a person_age one, whose age.';
+COMMENT ON TABLE public.retirement_spending_items IS 'A plan''s fate for one budget item (continues, changes, ends, starts or excluded) and the milestone it happens at; a scenario''s row overrides the base''s fields it lists in overridden_fields. Items without a row take the default fate.';
+COMMENT ON COLUMN public.retirement_spending_items.overridden_fields IS 'In a scenario''s row: the fields it overrides (overriddenFieldsAfter in @nuggets/shared); its other fields are the base row''s, or the defaults. Empty in a base plan''s row.';
+COMMENT ON COLUMN public.retirement_spending_items.milestone_person_id IS 'For a retirement milestone, whose retirement (NULL: the household''s retirement, when the last of the plan''s working people retires); for a person_age one, whose age.';
 COMMENT ON COLUMN public.retirement_spending_items.follows_curve IS 'After retirement, the item follows the plan''s spending curve.';
 
 -- A plan's cash flows ------------------------------------------------------------------
@@ -316,6 +323,7 @@ CREATE TABLE public.retirement_cash_flows (
     taxable boolean DEFAULT true NOT NULL,
     overrides_cash_flow_id integer,
     excluded boolean DEFAULT false NOT NULL,
+    overridden_fields text[] DEFAULT '{}'::text[] NOT NULL,
     created_by_user_id integer,
     updated_by_user_id integer,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -376,7 +384,8 @@ CREATE INDEX idx_retirement_cash_flows_owner_person_id ON public.retirement_cash
 CREATE INDEX idx_retirement_cash_flows_created_by_user_id ON public.retirement_cash_flows USING btree (created_by_user_id);
 CREATE INDEX idx_retirement_cash_flows_updated_by_user_id ON public.retirement_cash_flows USING btree (updated_by_user_id);
 
-COMMENT ON TABLE public.retirement_cash_flows IS 'A plan''s future income or spending that isn''t a budget item, in today''s dollars. A scenario''s flow with overrides_cash_flow_id replaces that base flow, or removes it when excluded.';
+COMMENT ON TABLE public.retirement_cash_flows IS 'A plan''s future income or spending that isn''t a budget item, in today''s dollars. A scenario''s flow with overrides_cash_flow_id overrides that base flow''s fields it lists in overridden_fields, or removes it when excluded.';
+COMMENT ON COLUMN public.retirement_cash_flows.overridden_fields IS 'In a scenario''s change of a base flow (overrides_cash_flow_id): the fields it overrides (overriddenFieldsAfter in @nuggets/shared); its other fields are the base flow''s. Empty otherwise.';
 COMMENT ON COLUMN public.retirement_cash_flows.every_n_years IS 'For a once or annual flow that repeats every N years.';
 COMMENT ON COLUMN public.retirement_cash_flows.cola_percent IS 'A nominal yearly increase (a pension''s COLA); NULL follows inflation.';
 

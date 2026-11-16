@@ -11,6 +11,7 @@ import {
   fullRetirementAgeMonths,
   monthlyBenefitCents,
   type RetirementModelPerson,
+  type RetirementPlanPersonBody,
 } from '@nuggets/shared';
 import SectionCard from '../SectionCard';
 import KeyValueList, { KeyValueRow } from '../KeyValueList';
@@ -29,6 +30,7 @@ import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import HouseholdPeopleCard from './HouseholdPeopleCard';
 import ScenarioChange from './ScenarioChange';
+import { bodyToSend } from './scenarioBody';
 import { AmountField, SelectField, TextNumberField, amountText, amountValue, numberText, type Choice } from './formParts';
 import { RELATIONSHIP_LABELS, ageOn, ageText, percentText } from './retirementText';
 import type { RetirementTabProps } from './types';
@@ -97,9 +99,20 @@ interface PlanPersonDialogProps {
   onOpenChange: (open: boolean) => void;
   person: RetirementModelPerson;
   planUuid: string;
+  isScenario: boolean;
 }
 
-const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange, person, planUuid }) => {
+/** The body the form says. */
+const personBody = (values: PlanPersonFormData): RetirementPlanPersonBody => ({
+  retirement_age_months: values.working ? Number(values.retirement_age_years) * 12 + Number(values.retirement_age_months) : null,
+  annual_salary: amountText(values.annual_salary) ?? '0.00',
+  salary_growth_percent: values.salary_growth_percent.trim(),
+  ss_benefit_at_fra: amountText(values.ss_benefit_at_fra),
+  ss_claim_age_months: values.ss_claim_age === FRA ? null : Number(values.ss_claim_age),
+  planning_age_years: Number(values.planning_age_years),
+});
+
+const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange, person, planUuid, isScenario }) => {
   const put = usePutRetirementPlanPersonMutation();
   const initial = formOf(person);
   const { control, handleSubmit, reset, formState, setValue } = useForm<PlanPersonFormData>({
@@ -118,14 +131,8 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
       await put.mutateAsync({
         planUuid,
         personUuid: person.uuid,
-        data: {
-          retirement_age_months: values.working ? Number(values.retirement_age_years) * 12 + Number(values.retirement_age_months) : null,
-          annual_salary: amountText(values.annual_salary) ?? '0.00',
-          salary_growth_percent: values.salary_growth_percent.trim(),
-          ss_benefit_at_fra: amountText(values.ss_benefit_at_fra),
-          ss_claim_age_months: values.ss_claim_age === FRA ? null : Number(values.ss_claim_age),
-          planning_age_years: Number(values.planning_age_years),
-        },
+        // A scenario stores only what changed here; the rest keeps following the base plan.
+        data: bodyToSend(personBody(values), personBody(initial), isScenario),
       });
       toast.success(`${person.name}’s plan saved`);
       onOpenChange(false);
@@ -259,7 +266,15 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
               padded
               aside={
                 <Flex gap="2" align="center" wrap="wrap">
-                  <ScenarioChange source={source} isScenario={isScenario} what={person.name} onUseBase={() => void removeRow(person, true)} busy={remove.isPending} />
+                  <ScenarioChange
+                    source={source}
+                    isScenario={isScenario}
+                    what={person.name}
+                    kind="people"
+                    fields={answer.people.find((p) => p.person_uuid === person.uuid)?.overridden_fields}
+                    onUseBase={() => void removeRow(person, true)}
+                    busy={remove.isPending}
+                  />
                   <Button size="2" variant="soft" onClick={() => setEditing(person)} aria-label={`Edit ${person.name}’s plan`}>
                     Edit
                   </Button>
@@ -311,7 +326,7 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
         </SectionCard>
       )}
       <HouseholdPeopleCard people={household} loading={isLoading} />
-      {editing && <PlanPersonDialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)} person={editing} planUuid={plan.uuid} />}
+      {editing && <PlanPersonDialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)} person={editing} planUuid={plan.uuid} isScenario={isScenario} />}
     </PageStack>
   );
 };

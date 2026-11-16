@@ -30,7 +30,7 @@ export function useRetirementProjection(model: RetirementModel | undefined): Ret
   return useMemo(() => (model ? projectRetirement(model) : null), [model]);
 }
 
-/** The solvers (some dozens of projections each); null until there is a model. */
+/** The solvers (up to a projection for each month from a working person's age to 75, a few hundred milliseconds at worst); null until there is a model. */
 export function useRetirementSolved(model: RetirementModel | undefined): RetirementSolved | null {
   return useMemo(() => (model ? solveRetirement(model) : null), [model]);
 }

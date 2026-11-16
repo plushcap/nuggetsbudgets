@@ -3,8 +3,9 @@
  * accounts, spending fates, cash flows) and the engine's input for a plan (its model).
  *
  * The PUT bodies of a plan's rows are partial: the server lays what is sent over the row as it
- * stands (in a scenario without a row yet, over the base's), so a scenario's override sends only
- * what it changes. A DELETE of a scenario's row is "use the base's" again.
+ * stands. A scenario stores only the fields sent (its row's overridden_fields), the rest following
+ * the base, so a scenario's change sends only what it changes. A DELETE of a scenario's row is
+ * "use the base's" again.
  */
 import {
   householdPeopleListSchema,
@@ -33,6 +34,7 @@ import {
   type RetirementPlanUpdateInput,
   type RetirementSpendingItem,
   type RetirementSpendingItemBody,
+  type AccountRetirementFactsInput,
 } from '@nuggets/shared';
 import { apiDelete, apiGet, apiPost, apiPut } from './base';
 import { parseAnswer } from './parseAnswer';
@@ -91,6 +93,11 @@ export const deleteRetirementPlanPerson = async (planUuid: string, personUuid: s
 
 export const putRetirementAccountSettings = async (planUuid: string, accountUuid: string, data: RetirementAccountSettingsBody): Promise<RetirementAccountSettings> =>
   parseAnswer(retirementAccountSettingsSchema, await apiPut<unknown>(`/retirement/plans/${planUuid}/accounts/${accountUuid}`, data), 'plan account settings');
+
+/** An account's retirement facts (PUT /accounts/:uuid/retirement): only the fields sent change, the account's others stay as they are. */
+export const putAccountRetirementFacts = async (accountUuid: string, facts: AccountRetirementFactsInput): Promise<void> => {
+  await apiPut<unknown>(`/accounts/${accountUuid}/retirement`, facts);
+};
 
 export const deleteRetirementAccountSettings = async (planUuid: string, accountUuid: string): Promise<void> => {
   await apiDelete<unknown>(`/retirement/plans/${planUuid}/accounts/${accountUuid}`);

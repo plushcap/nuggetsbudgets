@@ -101,6 +101,7 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
       scope: sustainable.scope,
       multiplier: sustainable.multiplier,
       monthly_spending: centsToAmount(sustainable.monthly_spending_cents),
+      year: sustainable.year,
       achievable: sustainable.achievable,
     },
     people: model.people.map((p) => {

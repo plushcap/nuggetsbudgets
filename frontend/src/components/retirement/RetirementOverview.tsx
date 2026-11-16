@@ -106,7 +106,7 @@ export const AnswerCards: React.FC<AnswerCardsProps> = ({ model, projection, sol
             ? ''
             : !solved.sustainable.achievable
               ? 'not even with no spending'
-              : `a month, ${SCOPE_TEXT[solved.sustainable.scope]}`
+              : `a month${solved.sustainable.year === null ? '' : ` in ${solved.sustainable.year}`}, today’s dollars, ${SCOPE_TEXT[solved.sustainable.scope]}`
         }
       />
       <Stat label="Ending balance" value={<Money amount={centsToAmount(summary.ending_balance_cents)} />} note={`in ${years[years.length - 1]?.year ?? ''}, today’s dollars`} />
@@ -253,7 +253,7 @@ const RetirementOverview: React.FC<RetirementTabProps> = ({ answer, plan, base, 
   return (
     <PageStack roomy>
       {answer.warnings.map((warning) => (
-        <Notice key={`${warning.code}-${warning.account_uuid}`} tone="warn" title="Left out of the plan">
+        <Notice key={`${warning.code}-${warning.account_uuid ?? ''}`} tone="warn" title={warning.code === 'SETTINGS_INVALID' ? 'The base plan’s phases are used' : 'Left out of the plan'}>
           {warning.message}
         </Notice>
       ))}

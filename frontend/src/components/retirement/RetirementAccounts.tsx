@@ -37,6 +37,7 @@ import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import ScenarioChange from './ScenarioChange';
+import { bodyToSend } from './scenarioBody';
 import { TaxSplitEditor, splitForm, splitFormFromFractions, splitFormProblem, splitOf } from './TaxSplitEditor';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberText, personChoices } from './formParts';
 import { SPLIT_STALE_DAYS, TREATMENT_LABELS, TREATMENT_SHORT, ageOfDay, mediumDate, percentText } from './retirementText';
@@ -91,6 +92,22 @@ const formOf = (meta: RetirementModelAccountMeta, account: Account | undefined, 
   };
 };
 
+const mixOf = (values: RetirementAccountFormData) =>
+  values.manual_mix
+    ? { stock_percent: values.stock_percent.trim() || null, bond_percent: values.bond_percent.trim() || null, cash_percent: values.cash_percent.trim() || null }
+    : { stock_percent: null, bond_percent: null, cash_percent: null };
+
+/** The plan's settings body the form says (a contribution split only for a mixed account). */
+const settingsBody = (values: RetirementAccountFormData, isMixed: boolean): RetirementAccountSettingsBody => ({
+  included: values.included,
+  annual_contribution: amountText(values.annual_contribution) ?? '0.00',
+  annual_employer_contribution: amountText(values.annual_employer_contribution) ?? '0.00',
+  employer_contribution_treatment: values.employer_contribution_treatment,
+  expected_return_percent: values.expected_return_percent.trim() || null,
+  ...mixOf(values),
+  ...(isMixed ? { contribution_split: values.contribution_same_as_balance ? null : splitOf(values.contribution_split) } : {}),
+});
+
 /** The plan-side fields, to tell whether they changed. */
 const PLAN_FIELDS = [
   'included',
@@ -143,9 +160,11 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
   const splitError = (errors.tax_split as { message?: string } | undefined)?.message;
   const contributionError = (errors.contribution_split as { message?: string } | undefined)?.message;
 
+  const mixedOf = (values: RetirementAccountFormData) => (values.tax_treatment === 'unset' ? meta.suggested_tax_treatment : values.tax_treatment) === 'mixed';
+
   const onSubmit = async (values: RetirementAccountFormData) => {
     clearErrors();
-    const isMixed = (values.tax_treatment === 'unset' ? meta.suggested_tax_treatment : values.tax_treatment) === 'mixed';
+    const isMixed = mixedOf(values);
     if (isMixed) {
       const problem = splitFormProblem(values.tax_split);
       if (problem) return setError('tax_split', { message: problem });
@@ -155,9 +174,7 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
         if (contribution) return setError('contribution_split', { message: contribution });
       }
     }
-    const mix = values.manual_mix
-      ? { stock_percent: values.stock_percent.trim() || null, bond_percent: values.bond_percent.trim() || null, cash_percent: values.cash_percent.trim() || null }
-      : { stock_percent: null, bond_percent: null, cash_percent: null };
+    const mix = mixOf(values);
     const mixProblem = accountMixProblem(mix);
     if (mixProblem) return setError('stock_percent', { message: 'Give stock, bonds and cash, adding up to 100%.' });
 
@@ -172,21 +189,11 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
         };
         await facts.mutateAsync({ uuid: meta.account_uuid, facts: body });
       }
-      if (changed(values, initial, PLAN_FIELDS) || (!isMixed && meta.settings?.contribution_split)) {
-        const body: RetirementAccountSettingsBody = {
-          included: values.included,
-          annual_contribution: amountText(values.annual_contribution) ?? '0.00',
-          annual_employer_contribution: amountText(values.annual_employer_contribution) ?? '0.00',
-          employer_contribution_treatment: values.employer_contribution_treatment,
-          expected_return_percent: values.expected_return_percent.trim() || null,
-          ...mix,
-          ...(isMixed
-            ? { contribution_split: values.contribution_same_as_balance ? null : splitOf(values.contribution_split) }
-            : meta.settings?.contribution_split
-              ? { contribution_split: null }
-              : {}),
-        };
-        await put.mutateAsync({ planUuid, accountUuid: meta.account_uuid, data: body });
+      // A split stored from when the account was mixed is the server's to drop (it does on any write).
+      if (changed(values, initial, PLAN_FIELDS)) {
+        const opened = settingsBody(initial, mixedOf(initial));
+        // A scenario stores only what changed here; the rest keeps following the base plan.
+        await put.mutateAsync({ planUuid, accountUuid: meta.account_uuid, data: bodyToSend(settingsBody(values, isMixed), opened, isScenario) });
       }
       toast.success(`${meta.name} saved`);
       onOpenChange(false);
@@ -413,7 +420,15 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                 <Table.RowHeaderCell>
                   <Flex direction="column" gap="1">
                     <Text>{meta.name}</Text>
-                    <ScenarioChange source={meta.source} isScenario={isScenario} what={meta.name} onUseBase={() => void restoreBase(meta)} busy={remove.isPending} />
+                    <ScenarioChange
+                      source={meta.source}
+                      isScenario={isScenario}
+                      what={meta.name}
+                      kind="accounts"
+                      fields={meta.settings?.overridden_fields}
+                      onUseBase={() => void restoreBase(meta)}
+                      busy={remove.isPending}
+                    />
                   </Flex>
                 </Table.RowHeaderCell>
                 <MoneyCell>{meta.balance_cents === null ? <Text color="gray">Unavailable</Text> : <Money amount={centsToAmount(meta.balance_cents)} />}</MoneyCell>

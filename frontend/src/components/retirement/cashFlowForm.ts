@@ -3,12 +3,12 @@ import { createDefaultCashFlowForm, type CashFlowFormData } from '../../types/fo
 import { amountText, numberOf } from './formParts';
 import { addMonthsToDay } from './retirementText';
 
-/** A cash flow's body with every field it has (an override says the whole flow). */
+/** A cash flow's body with every field it has (a scenario's change sends only those that differ: bodyToSend). */
 export type CashFlowBody = { [K in keyof Omit<RetirementCashFlowUpdateInput, 'excluded'>]-?: Exclude<RetirementCashFlowUpdateInput[K], undefined> };
 
 /**
  * A cash flow's form from its row, and its body from the form. People are uuids in the form
- * ('first' for the first to retire, 'none' for no owner) and ids in the row.
+ * ('first' for the household's retirement, 'none' for no owner) and ids in the row.
  */
 
 export interface PersonIds {
@@ -43,7 +43,7 @@ export function cashFlowForm(row: RetirementCashFlow, ids: PersonIds): CashFlowF
   };
 }
 
-/** The whole row the form says, as a body (every field, so an override says the whole flow). */
+/** The whole row the form says, as a body (every field). */
 export function cashFlowBody(form: CashFlowFormData, ids: PersonIds): CashFlowBody {
   const person = (uuid: string) => (uuid === 'first' || uuid === 'none' ? null : ids.idOf(uuid));
   const once = form.frequency === 'once';

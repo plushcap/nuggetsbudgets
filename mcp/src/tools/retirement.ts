@@ -50,7 +50,7 @@ const AGES_IN_MONTHS =
   'Ages for retirement and the Social Security claim are in months: years × 12 + months (65 is 780, 66 and 6 months is 798, 67 is 804, 70 is 840).';
 const TODAYS_DOLLARS = 'Amounts are in today’s money, in the ledger’s currency (get_general_settings): the projection is in real terms, and inflation is a setting.';
 const SCENARIO_ROWS =
-  'In a scenario, a row replaces the base plan’s row for the same person, account or budget item: what is sent is laid over the scenario’s row, or over the base’s when the scenario has none yet, so send only what the scenario changes. Resetting (deleting) a scenario’s row means "use the base plan’s" again; in the base plan it goes back to the defaults.';
+  'In a scenario, a scenario stores only the fields you send: they (with the fields they go with: a fate with its percent and milestone, a basis with its custom amount, a manual mix’s three parts) are the row’s overridden_fields, and every other field follows the base plan’s row (or the defaults) as it is now and later. So send only what the scenario changes. Resetting (deleting) a scenario’s row means "use the base plan’s" again; in the base plan it goes back to the defaults.';
 
 const SPLIT_DESCRIPTION =
   'A split by treatment, in percent: an object of taxable, traditional, roth, hsa, 529, cash and pension, each 0 to 100 with at most 2 decimals, summing to exactly 100, with at least two parts above zero (e.g. { "traditional": 70, "roth": 30 }).';
@@ -116,7 +116,7 @@ const cashFlowArgs = {
   amount: decimalArg().optional().describe('In today’s money: a month for monthly, a year for annual, the lump for once. Zero or more.'),
   frequency: z.enum(CASH_FLOW_FREQUENCIES).optional(),
   every_n_years: wholeNumber(1, 100).nullable().optional().describe('For annual or once: a lump at the start and every N years after, until the end.'),
-  start_kind: z.enum(CASH_FLOW_START_KINDS).optional().describe('now, retirement (start_person_id: whose; none: the first to retire), person_age (start_person_id + start_age_years), or date (start_date).'),
+  start_kind: z.enum(CASH_FLOW_START_KINDS).optional().describe('now, retirement (start_person_id: whose; none: the household’s, when the last working person retires), person_age (start_person_id + start_age_years), or date (start_date).'),
   start_person_id: rowId().nullable().optional(),
   start_age_years: wholeNumber(0, 120).nullable().optional(),
   start_date: calendarDay.nullable().optional(),
@@ -264,8 +264,8 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     title: 'Get retirement plan model (inputs)',
     description:
       'Return everything a plan projects from, the scenario merged over the base: model (the engine’s input: people, accounts with balance, treatment, allocation, fee and contributions, spending lines with fate and monthly amount, cash flows, the effective settings, start_date) and, beside it, ' +
-      'people / accounts / spending (each with source: base, scenario or default, which says where its row comes from; accounts with tax_treatment as stored, suggested_tax_treatment, allocation_source, in_model and the settings row; spending with actual_monthly_cents (the last 12 months’ average, or the bill schedule, or the plan amount: actual_source), planned_monthly_cents and the fate row), ' +
-      'income_items (Income budget items, a hint for salaries), cash_flows (source and the base flow a scenario’s replaces), removed_cash_flows (base flows a scenario removes) and warnings. ' +
+      'people / accounts / spending (each with source: base, scenario or default, which says where its row comes from, and for a scenario’s row its overridden_fields, the fields it changes; accounts with tax_treatment as stored, suggested_tax_treatment, allocation_source, in_model and the settings row; spending with actual_monthly_cents (the last 12 months’ average, or the bill schedule, or the plan amount: actual_source), planned_monthly_cents and the fate row), ' +
+      'income_items (Income budget items, a hint for salaries), cash_flows (source, the base flow a scenario’s changes, and overridden_fields: the fields it changes), removed_cash_flows (base flows a scenario removes) and warnings. ' +
       'Money here is integer cents (*_cents) in today’s money, unlike get_retirement_projection’s decimal amounts. The ids the set_* tools take (people’s, accounts’ and budget items’ uuids) are here.',
     inputSchema: { uuid },
     readOnly: true,
@@ -277,7 +277,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     title: 'Run retirement projection',
     description:
       'Run a plan’s (or scenario’s) projection on the server, with the engine the Retirement page runs, and return its answers: summary (success: no shortfall and the ending balance at or above the target; depletion_year: the first year with a shortfall; ending_balance; total_shortfall), ' +
-      'earliest_retirement (for each working person, the earliest retirement age in months up to 75 at which the plan succeeds, and its date; null when none does), sustainable_spending (the most spending the plan supports: monthly_spending in the first year; scope optional means essential spending kept and optional scaled by multiplier, all means everything scaled), ' +
+      'earliest_retirement (for each working person, the earliest retirement age in months up to 75 at which the plan succeeds, and its date; null when none does), sustainable_spending (the most spending the plan supports: monthly_spending a month in today’s money in year, the first full calendar year of the household’s retirement, when the last working person has retired; scope optional means essential spending kept and optional scaled by multiplier, all means everything scaled), ' +
       'people (each one’s full retirement age, the claim age used, the claim factor and Social Security benefit a month), years (detail summary, the default: a compact year-by-year series; detail years: every figure, balances and withdrawals by treatment, income by source), warnings, the disclosure and the assumptions (the effective settings and the return set’s source and as-of date). ' +
       'Amounts are decimal text in today’s money, in the ledger’s currency (get_general_settings). The projection is hypothetical, not a guarantee: say so, with the disclosure, when you report it. To compare a scenario with the base, call it for each.',
     inputSchema: {
@@ -385,7 +385,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     description:
       'Set what happens to a budget item’s spending in a plan: fate continues, changes (by change_percent, e.g. -30 or 20, at a milestone), ends (at a milestone), starts (at a milestone) or excluded; ' +
       'amount_basis actual (the last 12 months’ average), planned (the item’s plan amount) or custom (custom_monthly_amount, in today’s money a month); ' +
-      'milestone_kind retirement (milestone_person_id: whose; none: the first to retire), person_age (milestone_person_id + milestone_age_years) or date (milestone_date), needed by changes, ends and starts and taken by no other fate; ' +
+      'milestone_kind retirement (milestone_person_id: whose; none: the household’s, when the last working person retires), person_age (milestone_person_id + milestone_age_years) or date (milestone_date), needed by changes, ends and starts and taken by no other fate; ' +
       'inflation_class general, healthcare, education or none; follows_curve (applies the plan’s spending curve after retirement). ' +
       'Only the fields sent change and the row is then checked whole (a custom basis needs its amount; change_percent only with changes). ' + SCENARIO_ROWS,
     inputSchema: {
@@ -420,7 +420,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     title: 'List a plan’s cash flows',
     description:
       'Return a plan’s own cash flows (pensions, annuities, rental or part-time income, windfalls, one-off or recurring expenses), each with id and uuid. ' +
-      'A scenario’s are only its changes: a row with overrides_cash_flow_id replaces that base flow (excluded: true removes it), one without adds a flow. get_retirement_plan_model has the merged list.',
+      'A scenario’s are only its changes: a row with overrides_cash_flow_id changes the fields of that base flow listed in its overridden_fields (excluded: true removes it), one without adds a flow. get_retirement_plan_model has the merged list.',
     inputSchema: { plan_uuid: uuid },
     readOnly: true,
     handler: async ({ plan_uuid }, { client }) => client.get(apiPath`/api/retirement/plans/${plan_uuid}/cash-flows`),
@@ -431,7 +431,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     title: 'Create a plan cash flow',
     description:
       'Add a cash flow to a plan. A new flow needs name, direction (income or expense), kind, amount and frequency (once, monthly, annual). ' + TODAYS_DOLLARS + ' ' +
-      'In a scenario, overrides_cash_flow_id (a base flow’s numeric id, from list_retirement_cash_flows on the base plan) changes that base flow in the scenario: fields not sent are the base flow’s; with excluded: true the scenario leaves it out. ' +
+      'In a scenario, overrides_cash_flow_id (a base flow’s numeric id, from list_retirement_cash_flows on the base plan) changes that base flow in the scenario: a scenario stores only the fields you send (a start or an end with its person, age and date, a frequency with every_n_years), and the fields not sent follow the base flow, later changes included; with excluded: true the scenario leaves it out. ' +
       'Person ids (start_person_id, end_person_id, owner_person_id) are household people’s numeric ids.',
     inputSchema: {
       plan_uuid: uuid,
@@ -446,7 +446,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     name: 'update_retirement_cash_flow',
     title: 'Update a plan cash flow',
     description:
-      'Change a plan’s cash flow (by its uuid, under the plan it belongs to): only the fields sent, and the row is then checked whole (a monthly flow takes no every_n_years; a flow can’t end before it starts). ' + TODAYS_DOLLARS,
+      'Change a plan’s cash flow (by its uuid, under the plan it belongs to): only the fields sent, and the row is then checked whole (a monthly flow takes no every_n_years; a flow can’t end before it starts). In a scenario’s change of a base flow, the fields sent join the fields it changes; the rest keep following the base flow. ' + TODAYS_DOLLARS,
     inputSchema: { plan_uuid: uuid, cash_flow_uuid: uuid, ...cashFlowArgs },
     destructive: true,
     handler: async ({ plan_uuid, cash_flow_uuid, ...body }, { client }) =>

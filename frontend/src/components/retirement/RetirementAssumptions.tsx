@@ -213,9 +213,10 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
               </Grid>
             )}
           </FormSection>
-          <FormSection title="Withdrawals and taxes" description="Flat effective rates: the share of each that goes to tax, not the top bracket.">
+          {/* One column: the order on its own row, then the rates in a grid of their own, so no cell stands empty. */}
+          <FormSection title="Withdrawals and taxes" description="Flat effective rates: the share of each that goes to tax, not the top bracket." columns={1}>
             <SelectField control={control} name="withdrawal_order" id={id('order')} label="Withdrawal order" choices={choicesOf(WITHDRAWAL_ORDER_LABELS)} />
-            <Grid columns={{ initial: '2', sm: '3' }} gap="3">
+            <Grid columns={{ initial: '2', sm: '3' }} gapX="4" gapY="3">
               {TAX_FIELDS.map((field) => (
                 <TextNumberField
                   key={field.key}
@@ -277,7 +278,9 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
           <Table.Header>
             <Table.Row>
               <Table.ColumnHeaderCell>Set</Table.ColumnHeaderCell>
-              <Table.ColumnHeaderCell>Stock · bonds · cash</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell justify="end">Stock</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell justify="end">Bonds</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell justify="end">Cash</Table.ColumnHeaderCell>
             </Table.Row>
           </Table.Header>
           <Table.Body>
@@ -293,9 +296,9 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
                     </Text>
                   </Flex>
                 </Table.RowHeaderCell>
-                <Table.Cell>
-                  {percentText(set.stock_percent)} · {percentText(set.bond_percent)} · {percentText(set.cash_percent)}
-                </Table.Cell>
+                <Table.Cell justify="end">{percentText(set.stock_percent)}</Table.Cell>
+                <Table.Cell justify="end">{percentText(set.bond_percent)}</Table.Cell>
+                <Table.Cell justify="end">{percentText(set.cash_percent)}</Table.Cell>
               </TableRow>
             ))}
           </Table.Body>

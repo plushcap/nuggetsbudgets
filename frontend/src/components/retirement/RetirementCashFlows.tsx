@@ -42,6 +42,7 @@ import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import ScenarioChange from './ScenarioChange';
 import { cashFlowBody, cashFlowForm, cashFlowTemplates, type PersonIds } from './cashFlowForm';
+import { bodyToSend } from './scenarioBody';
 import { AmountField, DateField, SelectField, TextNumberField, amountValue, choicesOf, numberText, personChoices } from './formParts';
 import { CASH_FLOW_KIND_LABELS, END_LABELS, FREQUENCY_LABELS, INFLATION_LABELS, START_LABELS, cashFlowTiming } from './retirementText';
 import type { RetirementTabProps } from './types';
@@ -102,7 +103,8 @@ interface FlowDialogProps {
   resetKey: string;
   ids: PersonIds;
   people: RetirementTabProps['answer']['model']['people'];
-  onSave: (body: ReturnType<typeof cashFlowBody>) => Promise<void>;
+  /** The form's body, and the body it opened with (a scenario's change sends only what differs). */
+  onSave: (body: ReturnType<typeof cashFlowBody>, opened: ReturnType<typeof cashFlowBody>) => Promise<void>;
 }
 
 const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, description, initial, resetKey, ids, people, onSave }) => {
@@ -144,7 +146,7 @@ const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, desc
       setError(field, { message: PROBLEM_TEXT[field] ?? problem.message });
       return;
     }
-    await onSave(body);
+    await onSave(body, cashFlowBody(initial, ids));
   };
 
   const timing = (which: 'start' | 'end', kind: string) => (
@@ -291,12 +293,14 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
     toast.error(apiErrorMessage(err, fallback));
   };
 
-  const save = async (body: ReturnType<typeof cashFlowBody>) => {
+  const save = async (body: ReturnType<typeof cashFlowBody>, opened: ReturnType<typeof cashFlowBody>) => {
     if (!dialog) return;
     try {
       if (dialog.mode === 'add') await create.mutateAsync({ planUuid: plan.uuid, data: body });
-      else if (dialog.mode === 'edit') await update.mutateAsync({ planUuid: plan.uuid, flowUuid: dialog.row.uuid, data: body });
-      else await create.mutateAsync({ planUuid: plan.uuid, data: { ...body, overrides_cash_flow_id: dialog.base.id } });
+      // A scenario's change of a base flow stores only the fields sent: the rest keep following the base flow.
+      else if (dialog.mode === 'edit')
+        await update.mutateAsync({ planUuid: plan.uuid, flowUuid: dialog.row.uuid, data: bodyToSend(body, opened, dialog.row.overrides_cash_flow_id !== null) });
+      else await create.mutateAsync({ planUuid: plan.uuid, data: { ...bodyToSend(body, opened, true), overrides_cash_flow_id: dialog.base.id } });
       toast.success(`${body.name} saved`);
       setDialog(null);
     } catch (err) {
@@ -400,7 +404,17 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
                         Added in this scenario
                       </Badge>
                     )}
-                    {isOverride && <ScenarioChange source="scenario" isScenario what={flow.name} onUseBase={() => void restoreBase(flow.uuid, flow.name)} busy={remove.isPending} />}
+                    {isOverride && (
+                      <ScenarioChange
+                        source="scenario"
+                        isScenario
+                        what={flow.name}
+                        kind="cash_flows"
+                        fields={meta?.overridden_fields}
+                        onUseBase={() => void restoreBase(flow.uuid, flow.name)}
+                        busy={remove.isPending}
+                      />
+                    )}
                   </Flex>
                 </Table.RowHeaderCell>
                 <Table.Cell>

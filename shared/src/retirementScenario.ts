@@ -4,10 +4,17 @@ import { mergeRetirementSettings, type RetirementPlanSettings, type RetirementPl
  * A scenario is the base plan with overrides, never a copy, so the base keeps tracking the ledger
  * and every scenario follows it:
  * - settings: the scenario's partial document over the base's;
- * - people, accounts and spending: a scenario row replaces the base's row for the same person,
- *   account or budget item; one for something the base has no row for is added;
- * - cash flows: a scenario flow that overrides a base flow replaces it, or removes it when
- *   `excluded`; one that overrides none is an addition (an excluded addition is nothing).
+ * - people, accounts and spending: a scenario row overrides only the fields it lists in
+ *   `overridden_fields`; every other field is the base's row's, or the defaults' when the base has
+ *   no row for that person, account or budget item;
+ * - cash flows: a scenario flow that overrides a base flow lays its `overridden_fields` over that
+ *   flow, or removes it when `excluded`; one that overrides none is an addition, whole (an excluded
+ *   addition is nothing).
+ *
+ * A scenario row's other columns hold the values it was last written with, so the row passes the
+ * database's checks; they are never read. Fields that only mean something together are overridden
+ * together ({@link SCENARIO_FIELD_GROUPS}): a fate with its percent and milestone, a basis with its
+ * amount, a start or an end with its person, age and date, a manual mix's three parts.
  *
  * The rows are the caller's, keyed by uuid; each comes back with its `source`.
  */
@@ -15,7 +22,77 @@ import { mergeRetirementSettings, type RetirementPlanSettings, type RetirementPl
 export type RetirementRowSource = 'base' | 'scenario';
 export type WithSource<T> = T & { source: RetirementRowSource };
 
-export interface ScenarioCashFlowRow {
+/** The kinds of a plan's rows a scenario can override. */
+export type ScenarioRowKind = 'people' | 'accounts' | 'spending' | 'cash_flows';
+
+/** Each kind's fields a scenario can override, in groups that are overridden together. */
+export const SCENARIO_FIELD_GROUPS = {
+  people: [['retirement_age_months'], ['annual_salary'], ['salary_growth_percent'], ['ss_benefit_at_fra'], ['ss_claim_age_months'], ['planning_age_years']],
+  accounts: [
+    ['included'],
+    ['annual_contribution'],
+    ['annual_employer_contribution'],
+    ['contribution_split'],
+    ['employer_contribution_treatment'],
+    ['expected_return_percent'],
+    ['stock_percent', 'bond_percent', 'cash_percent'],
+  ],
+  spending: [
+    ['fate', 'change_percent', 'milestone_kind', 'milestone_person_id', 'milestone_age_years', 'milestone_date'],
+    ['amount_basis', 'custom_monthly_amount'],
+    ['inflation_class'],
+    ['follows_curve'],
+  ],
+  cash_flows: [
+    ['name'],
+    ['direction', 'kind'],
+    ['amount'],
+    ['frequency', 'every_n_years'],
+    ['start_kind', 'start_person_id', 'start_age_years', 'start_date'],
+    ['end_kind', 'end_person_id', 'end_age_years', 'end_date'],
+    ['inflation_class'],
+    ['cola_percent'],
+    ['essential'],
+    ['owner_person_id'],
+    ['taxable'],
+  ],
+} as const satisfies Record<ScenarioRowKind, readonly (readonly string[])[]>;
+
+/** Every field of a kind a scenario can override. */
+export function scenarioFields(kind: ScenarioRowKind): readonly string[] {
+  return SCENARIO_FIELD_GROUPS[kind].flat();
+}
+
+/**
+ * The fields a scenario row overrides after a write that sent `sent` (a body's keys): those it
+ * overrode already, and each sent field with the rest of its group, in the kind's order. Keys that
+ * aren't the kind's fields (an `excluded`, say) are no override.
+ */
+export function overriddenFieldsAfter(kind: ScenarioRowKind, existing: readonly string[], sent: readonly string[]): string[] {
+  const out = new Set(existing);
+  const sentSet = new Set(sent);
+  for (const group of SCENARIO_FIELD_GROUPS[kind] as readonly (readonly string[])[]) {
+    if (group.some((field) => sentSet.has(field))) for (const field of group) out.add(field);
+  }
+  const order = scenarioFields(kind);
+  return order.filter((field) => out.has(field));
+}
+
+/**
+ * The first field of each group a row overrides: what a page names when it lists what a scenario
+ * changed ("fate" for the fate and its milestone).
+ */
+export function overriddenGroupLeads(kind: ScenarioRowKind, overridden: readonly string[]): string[] {
+  const set = new Set(overridden);
+  return (SCENARIO_FIELD_GROUPS[kind] as readonly (readonly string[])[]).filter((group) => group.some((field) => set.has(field))).map((group) => group[0] ?? '');
+}
+
+/** A scenario row: what it overrides. A row without the list (a caller's plain object) overrides everything. */
+export interface ScenarioOverrides {
+  overridden_fields?: readonly string[] | null | undefined;
+}
+
+export interface ScenarioCashFlowRow extends ScenarioOverrides {
   uuid: string;
   overrides_cash_flow_uuid: string | null;
   excluded: boolean;
@@ -36,26 +113,57 @@ export interface MergedRetirementPlan<P, A, S, F> {
   cash_flows: WithSource<F>[];
 }
 
-/** Base rows with scenario rows of the same key in their place; the scenario's other rows after them, in order. */
-function replaceByKey<T>(base: readonly T[], scenario: readonly T[], key: (row: T) => string): WithSource<T>[] {
+/** What a row of each kind is when the base has none: the defaults, given the scenario's row (for its key). Absent: the scenario's row stands whole. */
+export interface ScenarioDefaults<P, A, S> {
+  people?: (row: P) => Partial<P>;
+  accounts?: (row: A) => Partial<A>;
+  spending?: (row: S) => Partial<S>;
+}
+
+/**
+ * A scenario's row over its basis (the base's row, or the defaults): the scenario's row (its
+ * identity: id, uuid, plan), each of the kind's fields it doesn't override taken from the basis.
+ */
+export function layScenarioRow<T extends ScenarioOverrides>(kind: ScenarioRowKind, basis: Partial<T> | undefined, scenario: T): T {
+  if (basis === undefined || scenario.overridden_fields === undefined || scenario.overridden_fields === null) return { ...scenario };
+  const overridden = new Set(scenario.overridden_fields);
+  const out = { ...scenario } as Record<string, unknown>;
+  const from = basis as Record<string, unknown>;
+  for (const field of scenarioFields(kind)) {
+    if (!overridden.has(field) && field in from) out[field] = from[field];
+  }
+  return out as T;
+}
+
+/** Base rows with the scenario's of the same key laid over them; the scenario's other rows after them, in order, over the defaults. */
+function overlayByKey<T extends ScenarioOverrides>(
+  kind: ScenarioRowKind,
+  base: readonly T[],
+  scenario: readonly T[],
+  key: (row: T) => string,
+  defaults: ((row: T) => Partial<T>) | undefined,
+): WithSource<T>[] {
   const overrides = new Map(scenario.map((row) => [key(row), row]));
   const merged: WithSource<T>[] = base.map((row) => {
     const override = overrides.get(key(row));
-    return override === undefined ? { ...row, source: 'base' } : { ...override, source: 'scenario' };
+    return override === undefined ? { ...row, source: 'base' } : { ...layScenarioRow(kind, row, override), source: 'scenario' };
   });
   const baseKeys = new Set(base.map(key));
-  for (const row of scenario) if (!baseKeys.has(key(row))) merged.push({ ...row, source: 'scenario' });
+  for (const row of scenario) {
+    if (!baseKeys.has(key(row))) merged.push({ ...layScenarioRow(kind, defaults?.(row), row), source: 'scenario' });
+  }
   return merged;
 }
 
 export function mergeScenario<
-  P extends { person_uuid: string },
-  A extends { account_uuid: string },
-  S extends { budget_item_uuid: string },
+  P extends { person_uuid: string } & ScenarioOverrides,
+  A extends { account_uuid: string } & ScenarioOverrides,
+  S extends { budget_item_uuid: string } & ScenarioOverrides,
   F extends ScenarioCashFlowRow,
 >(
   base: RetirementPlanRows<P, A, S, F> & { settings: RetirementPlanSettings },
   scenario: (RetirementPlanRows<P, A, S, F> & { settings: RetirementPlanSettingsPatch }) | null,
+  defaults: ScenarioDefaults<P, A, S> = {},
 ): MergedRetirementPlan<P, A, S, F> {
   const baseFlows = base.cash_flows.filter((flow) => !flow.excluded);
   if (!scenario) {
@@ -73,16 +181,16 @@ export function mergeScenario<
   for (const flow of baseFlows) {
     const override = flowOverrides.get(flow.uuid);
     if (override === undefined) cashFlows.push({ ...flow, source: 'base' });
-    else if (!override.excluded) cashFlows.push({ ...override, source: 'scenario' });
+    else if (!override.excluded) cashFlows.push({ ...layScenarioRow('cash_flows', flow, override), source: 'scenario' });
   }
   for (const flow of scenario.cash_flows) {
     if (flow.overrides_cash_flow_uuid === null && !flow.excluded) cashFlows.push({ ...flow, source: 'scenario' });
   }
   return {
     settings: mergeRetirementSettings(base.settings, scenario.settings),
-    people: replaceByKey(base.people, scenario.people, (row) => row.person_uuid),
-    accounts: replaceByKey(base.accounts, scenario.accounts, (row) => row.account_uuid),
-    spending: replaceByKey(base.spending, scenario.spending, (row) => row.budget_item_uuid),
+    people: overlayByKey('people', base.people, scenario.people, (row) => row.person_uuid, defaults.people),
+    accounts: overlayByKey('accounts', base.accounts, scenario.accounts, (row) => row.account_uuid, defaults.accounts),
+    spending: overlayByKey('spending', base.spending, scenario.spending, (row) => row.budget_item_uuid, defaults.spending),
     cash_flows: cashFlows,
   };
 }

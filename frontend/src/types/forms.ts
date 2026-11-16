@@ -589,7 +589,7 @@ export const createDefaultMakeBackupKeyForm = (): MakeBackupKeyFormData => ({
 //
 // Percentages, ages and years are typed into text boxes and held as the text typed ('' for
 // none), which each dialog's schema reads; money is a CurrencyInput's number (null for none).
-// A person is named by uuid in a form ('first' is the first of the plan's people to retire,
+// A person is named by uuid in a form ('first' is the household's retirement, when the last working person retires,
 // 'none' no one), and by id in the body sent.
 
 /** A plan's or a scenario's name (New scenario, Rename). */

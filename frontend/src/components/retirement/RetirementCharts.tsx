@@ -12,7 +12,7 @@ import { useChartTheme } from '../../hooks/useChartTheme';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { moneyAxis } from '../../utils/moneyAxis';
 import { centsToAmount } from '../../utils/currency';
-import { TREATMENT_SHORT } from './retirementText';
+import { TREATMENT_SHORT, balanceSummaryText } from './retirementText';
 
 /** A year the charts mark: a retirement, or a Social Security claim. */
 export interface YearMarker {
@@ -94,7 +94,11 @@ export const BurnDownChart: React.FC<BurnDownProps> = ({ years, markers }) => {
       title="Savings by tax treatment"
       summary={
         first && last && peak
-          ? `From ${ledgerMoney(centsToAmount(first.total_balance_cents))} at the end of ${first.year}, peaking at ${ledgerMoney(centsToAmount(peak.total_balance_cents))} in ${peak.year}, to ${ledgerMoney(centsToAmount(last.total_balance_cents))} in ${last.year}, in today’s dollars.`
+          ? balanceSummaryText(
+              { year: first.year, total: ledgerMoney(centsToAmount(first.total_balance_cents)) },
+              { year: peak.year, total: ledgerMoney(centsToAmount(peak.total_balance_cents)) },
+              { year: last.year, total: ledgerMoney(centsToAmount(last.total_balance_cents)) },
+            )
           : 'No years to show.'
       }
       note="Today’s dollars, at each year’s end"

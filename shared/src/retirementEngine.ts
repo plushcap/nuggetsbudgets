@@ -35,8 +35,11 @@ import { fullRetirementAgeMonths, monthlyBenefitCents } from './socialSecurity.j
  *   (the start month counts), so its flows are those months' and its growth is
  *   (1 + r)^(months / 12) − 1. Within a year, timing is by month: salary to the month before
  *   retirement, Social Security from the claim month, a fate's change from its milestone's month.
- *   Ages go by months from the birth month (the day of the month is ignored); a person's Social
- *   Security ends with the year they reach their planning age.
+ *   Ages go by months from the birth month (the day of the month is ignored), but for Social
+ *   Security, which starts in the first month the person is the claim age throughout (SSA counts
+ *   an age reached the day before the birthday: the birthday month for a birth on the 1st or 2nd,
+ *   else the month after). A person's Social Security ends with the year they reach their
+ *   planning age.
  * - **Each year:** income (salary, Social Security, income flows); spending (budget lines by fate,
  *   with the curve, and expense flows); the members' contributions, paid from the household's
  *   income, and the employers', on top; taxes at the flat effective rates, salary taxed less the
@@ -48,10 +51,11 @@ import { fullRetirementAgeMonths, monthlyBenefitCents } from './socialSecurity.j
  *   accounts in their given order within a treatment; `proportional` takes from every account in
  *   proportion to its balance. A traditional account with a Roth part is two buckets from the
  *   start, each withdrawn, taxed and reported by its own treatment.
- * - **Spending:** a fate's milestone, when missing, is the household's retirement (the first
- *   in-plan person's to retire). The curve applies after that retirement: `smile` is −1% real a
+ * - **Spending:** a fate's milestone, when missing, is the household's retirement: when the
+ *   last in-plan person with a retirement age retires, or the start when no one works (see
+ *   householdRetirementIndex). The curve applies after that retirement: `smile` is −1% real a
  *   year for the first ten years and −2% for the next ten, then level; `phases` steps by the first
- *   in-plan person's age.
+ *   in-plan person's age. The contributions of an account with no owner in the plan run to it.
  * - **Cash flows:** `monthly` for each month it runs; `annual` spread over the months it runs;
  *   `once` a lump in its start's month (one already past never happens); with `every_n_years`, an
  *   annual or once flow is a lump at its start and every N years after, until its end.
@@ -121,6 +125,8 @@ interface PersonState {
   birthYear: number;
   /** The first month not worked. */
   retireIndex: number;
+  /** In the plan with a retirement age: working, or retired by that age. */
+  works: boolean;
   claimIndex: number;
   /** The first month after the year they reach their planning age. */
   endIndex: number;
@@ -157,6 +163,32 @@ function realRate(settings: RetirementPlanSettings, inflationClass: RetirementMo
 /** Taking `gross` from a bucket taxed at `tax`: what reaches the household. */
 const netOf = (gross: number, tax: number): number => gross - Math.round(gross * tax);
 
+/**
+ * The household's retirement, as a month index: when the last in-plan person who works (one with a
+ * retirement age) stops; the start when no one does. The latest, not the earliest: while one adult
+ * still works the household is still earning, and a person who isn't working at all (at home, or
+ * retired already) has no retirement of their own that could start it. The default milestone (a
+ * fate's, a cash flow's `retirement` with no person), the curve's start and the contributions of an
+ * account with no owner all count from it.
+ */
+function householdRetirementIndex(planStates: readonly { works: boolean; retireIndex: number }[], startIndex: number): number {
+  const working = planStates.filter((state) => state.works);
+  return working.length ? Math.max(startIndex, ...working.map((state) => state.retireIndex)) : startIndex;
+}
+
+/** The household's retirement for a model as a month index (months since year 0), as the projection counts it (see householdRetirementIndex). */
+export function householdRetirementMonthIndex(model: RetirementModel, options: ProjectionOptions = {}): number {
+  const startIndex = monthIndexOf(model.start_date);
+  const states = model.people
+    .filter((person) => person.in_plan)
+    .map((person) => {
+      const override = options.retirement_override?.person_uuid === person.uuid ? options.retirement_override.age_months : undefined;
+      const months = override ?? person.retirement_age_months;
+      return { works: months !== null, retireIndex: months !== null ? monthIndexOf(person.birth_date) + months : startIndex - 1 };
+    });
+  return householdRetirementIndex(states, startIndex);
+}
+
 /** The least gross whose net is at least `need`. */
 function grossFor(need: number, tax: number): number {
   let gross = Math.ceil(need / (1 - tax));
@@ -183,20 +215,25 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     // Already retired, or not working: a month before the start.
     const retireIndex = person.in_plan && retirementMonths !== null ? birthIndex + retirementMonths : startIndex - 1;
     const claimMonths = person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date);
+    // SSA pays from the first month the person is the claim age throughout. They attain an age the
+    // day before their birthday: born on the 1st or the 2nd, that is by the birthday month's first
+    // day, so the birthday month counts; born later, it is the next month.
+    const claimIndex = birthIndex + claimMonths + (Number(person.birth_date.slice(8, 10)) <= 2 ? 0 : 1);
     const ssMonthly = person.in_plan && person.ss_benefit_at_fra_cents !== null ? monthlyBenefitCents(person.ss_benefit_at_fra_cents, person.birth_date, claimMonths) : 0;
     states.set(person.uuid, {
       person,
       birthIndex,
       birthYear,
       retireIndex,
-      claimIndex: birthIndex + claimMonths,
+      works: person.in_plan && retirementMonths !== null,
+      claimIndex,
       endIndex: (birthYear + person.planning_age_years + 1) * 12,
       ssMonthly,
     });
   }
   const planStates = [...states.values()].filter((state) => state.person.in_plan);
   const firstPlan = planStates[0];
-  const householdRetireIndex = planStates.length ? Math.min(...planStates.map((state) => state.retireIndex)) : startIndex - 1;
+  const householdRetireIndex = householdRetirementIndex(planStates, startIndex);
   const householdRetireYear = Math.floor(Math.max(householdRetireIndex, startIndex) / 12);
   const lastYear = planStates.length ? Math.max(startYear, ...planStates.map((state) => state.birthYear + state.person.planning_age_years)) : startYear - 1;
 
@@ -222,7 +259,8 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
   const taxRate = (treatment: ModelTaxTreatment): number => settings.effective_tax_percent[treatment] / 100;
   const buckets: Bucket[] = [];
   const contributionsByAccount: {
-    owner: PersonState | undefined;
+    /** The first month it isn't paid: the owner's retirement, or the household's. */
+    untilIndex: number;
     member: number;
     employer: number;
     /** Where the member's money goes, by fraction. */
@@ -254,9 +292,11 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     // An employer's money: the plan's choice in a workplace account (mixed, traditional or Roth); any other kind takes it as its own.
     const workplace = account.tax_treatment === 'mixed' || account.tax_treatment === 'traditional' || account.tax_treatment === 'roth';
     const employerTreatment: ModelTaxTreatment = workplace ? account.employer_contribution_treatment : (split[0]?.[0] ?? 'taxable');
-    const owner = (account.owner_person_uuid === null ? undefined : states.get(account.owner_person_uuid)) ?? firstPlan;
+    // An owner's contributions stop when they retire; an account with no owner in the plan pays in
+    // until the household retires (someone is still working until then).
+    const owner = account.owner_person_uuid === null ? undefined : states.get(account.owner_person_uuid);
     contributionsByAccount.push({
-      owner: owner?.person.in_plan ? owner : firstPlan,
+      untilIndex: owner?.person.in_plan ? owner.retireIndex : householdRetireIndex,
       member: account.annual_contribution_cents,
       employer: account.annual_employer_contribution_cents,
       memberParts: memberSplit.map(([treatment, fraction]) => [bucketOf(treatment), fraction]),
@@ -381,8 +421,8 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     let pretaxContributions = 0;
     let contributions = 0;
     for (const entry of contributionsByAccount) {
-      if (!entry.owner || (entry.member === 0 && entry.employer === 0)) continue;
-      const worked = overlap(yearStart, yearEnd, Number.NEGATIVE_INFINITY, entry.owner.retireIndex);
+      if (entry.member === 0 && entry.employer === 0) continue;
+      const worked = overlap(yearStart, yearEnd, Number.NEGATIVE_INFINITY, entry.untilIndex);
       if (worked === 0) continue;
       const member = Math.round((entry.member * worked) / 12);
       const employer = Math.round((entry.employer * worked) / 12);
@@ -498,8 +538,9 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
 /**
  * The earliest retirement age, by month, at which the plan succeeds, for each working in-plan
  * person (one with a retirement age), the others at their plan ages; or for `personUuid` alone.
- * Retiring later is assumed never to hurt, so it is a binary search between the person's age
- * today and 75; null when 75 doesn't succeed either.
+ * Every month from the person's age today to 75, in order, the first that succeeds; null when none
+ * does. Not a binary search: retiring later can hurt (spending that ends at retirement runs on), so
+ * success isn't monotonic in the age, and a search could step over the earliest age that works.
  */
 export function earliestRetirement(model: RetirementModel, personUuid?: string): EarliestRetirement[] {
   const startIndex = monthIndexOf(model.start_date);
@@ -507,33 +548,40 @@ export function earliestRetirement(model: RetirementModel, personUuid?: string):
   return working.map((person) => {
     const succeeds = (ageMonths: number): boolean =>
       projectRetirement(model, { retirement_override: { person_uuid: person.uuid, age_months: ageMonths } }).summary.success;
-    let low = Math.max(0, startIndex - monthIndexOf(person.birth_date));
-    let high = Math.max(low, LATEST_RETIREMENT_MONTHS);
-    if (!succeeds(high)) return { person_uuid: person.uuid, age_months: null, date: null };
-    while (low < high) {
-      const middle = Math.floor((low + high) / 2);
-      if (succeeds(middle)) high = middle;
-      else low = middle + 1;
+    const today = Math.max(0, startIndex - monthIndexOf(person.birth_date));
+    for (let age = today; age <= Math.max(today, LATEST_RETIREMENT_MONTHS); age += 1) {
+      if (succeeds(age)) return { person_uuid: person.uuid, age_months: age, date: addMonthsToDay(person.birth_date, age) };
     }
-    return { person_uuid: person.uuid, age_months: high, date: addMonthsToDay(person.birth_date, high) };
+    return { person_uuid: person.uuid, age_months: null, date: null };
   });
 }
 
 /**
  * The most spending the plan supports: a scale on optional spending with essential as planned,
- * or, when essential spending alone fails (or there is no optional spending), a scale on all of
- * it. Answered as the first year's spending at that scale, a month.
+ * or, when essential spending alone fails (or there is no optional spending in any year), a scale
+ * on all of it. Answered as the spending at that scale a month in the first full year of
+ * retirement (the first whole calendar year from the household's retirement; the last year
+ * projected when the plan ends before one), in today's dollars, with that year.
  */
 export function maxSustainableSpending(model: RetirementModel): SustainableSpending {
   const run = (essential: number, optional: number): RetirementProjection =>
     projectRetirement(model, { essential_multiplier: essential, optional_multiplier: optional });
+  // The first calendar year wholly in retirement: the retirement's own when it is in January.
+  const fullYear = Math.ceil(householdRetirementMonthIndex(model) / 12);
+  const reportYear = (projection: RetirementProjection): ProjectionYear | undefined =>
+    projection.years.find((row) => row.year >= fullYear && row.months === 12) ?? projection.years[projection.years.length - 1];
   const monthly = (projection: RetirementProjection): number => {
-    const first = projection.years[0];
-    return first && first.months > 0 ? Math.round(first.spending.total_cents / first.months) : 0;
+    const row = reportYear(projection);
+    return row && row.months > 0 ? Math.round(row.spending.total_cents / row.months) : 0;
   };
-  const optionalToday = run(0, 1).years[0]?.spending.total_cents ?? 0;
+  /** The most spent in any one year: what the search's precision is measured against. */
+  const peakSpending = (projection: RetirementProjection): number => projection.years.reduce((most, row) => Math.max(most, row.spending.total_cents), 0);
+  const optionalAtOne = run(0, 1);
+  // Optional spending anywhere in the horizon, not only in the first year: travel that starts at retirement is optional too.
+  const optionalPeak = peakSpending(optionalAtOne);
+  const year = reportYear(optionalAtOne)?.year ?? null;
 
-  /** The largest scale `test` passes, given it passes 0: doubling to bound it, then halving to within a dollar of the first year's spending. */
+  /** The largest scale `test` passes, given it passes 0: doubling to bound it, then halving to within a dollar of the peak year's spending. */
   const searchMax = (test: (scale: number) => boolean, spendAtOne: number): number => {
     let low = 0;
     let high = 1;
@@ -550,12 +598,11 @@ export function maxSustainableSpending(model: RetirementModel): SustainableSpend
     return low;
   };
 
-  if (optionalToday > 0 && run(1, 0).summary.success) {
-    const scale = searchMax((m) => run(1, m).summary.success, optionalToday);
-    return { scope: 'optional', multiplier: scale, monthly_spending_cents: monthly(run(1, scale)), achievable: true };
+  if (optionalPeak > 0 && run(1, 0).summary.success) {
+    const scale = searchMax((m) => run(1, m).summary.success, optionalPeak);
+    return { scope: 'optional', multiplier: scale, monthly_spending_cents: monthly(run(1, scale)), year, achievable: true };
   }
-  if (!run(0, 0).summary.success) return { scope: 'all', multiplier: 0, monthly_spending_cents: 0, achievable: false };
-  const allToday = run(1, 1).years[0]?.spending.total_cents ?? 0;
-  const scale = searchMax((m) => run(m, m).summary.success, Math.max(allToday, 1));
-  return { scope: 'all', multiplier: scale, monthly_spending_cents: monthly(run(scale, scale)), achievable: true };
+  if (!run(0, 0).summary.success) return { scope: 'all', multiplier: 0, monthly_spending_cents: 0, year, achievable: false };
+  const scale = searchMax((m) => run(m, m).summary.success, Math.max(peakSpending(run(1, 1)), 1));
+  return { scope: 'all', multiplier: scale, monthly_spending_cents: monthly(run(scale, scale)), year, achievable: true };
 }

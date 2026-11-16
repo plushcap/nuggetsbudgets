@@ -130,8 +130,9 @@ export const cashFlowFrequency = z.enum(CASH_FLOW_FREQUENCIES);
 export type CashFlowFrequency = z.infer<typeof cashFlowFrequency>;
 
 /**
- * When something happens. `retirement` with a null person is the first of the plan's people to
- * retire; `person_age` is the month that person reaches the age.
+ * When something happens. `retirement` with a null person is the household's retirement: when
+ * the last of the plan's working people (those with a retirement age) retires, or today when none
+ * works; `person_age` is the month that person reaches the age.
  */
 export type RetirementMilestone =
   | { kind: 'retirement'; person_uuid: string | null }
@@ -314,8 +315,13 @@ export interface SustainableSpending {
   scope: 'optional' | 'all';
   /** The scale on that spending: 1 is the plan as it is. */
   multiplier: number;
-  /** The first year's spending at that scale, in today's dollars a month. */
+  /**
+   * The spending at that scale a month, in today's dollars, in `year`: the first full calendar year
+   * of the household's retirement (the last year projected when the plan ends before one).
+   */
   monthly_spending_cents: number;
+  /** The year `monthly_spending_cents` is from; null when the projection has no years. */
+  year: number | null;
   /** Whether any scale succeeds (false: not even no spending at all). */
   achievable: boolean;
 }

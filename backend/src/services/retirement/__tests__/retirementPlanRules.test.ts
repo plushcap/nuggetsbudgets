@@ -6,6 +6,8 @@ import {
   defaultAccountIncluded,
   defaultSpendingFate,
   mergeScenario,
+  overriddenFieldsAfter,
+  overriddenGroupLeads,
   phasesProblem,
   splitFractions,
   taxSplitProblem,
@@ -14,6 +16,8 @@ import {
   retirementPlanSettingsSchema,
   settingsReturns,
   suggestedTaxTreatment,
+  cashFlowProblem,
+  ACCOUNT_SUBTYPES,
 } from '@nuggets/shared';
 
 describe('taxSplitSchema', () => {
@@ -119,8 +123,34 @@ describe('suggestedTaxTreatment', () => {
     [{ type: 'Liability', account_type: 'other', subtype: '401k' }, 'none'],
     [{ account_type: 'business' }, 'none'],
     [{ account_type: 'other', subtype: 'constructor' }, 'none'],
+    // Every kind the form offers, by its stored value, without case.
+    [{ account_type: 'investment', subtype: 'Roth 401k' }, 'roth'],
+    [{ account_type: 'investment', subtype: '403b' }, 'traditional'],
+    [{ account_type: 'investment', subtype: '457b' }, 'traditional'],
+    [{ account_type: 'investment', subtype: 'SEP IRA' }, 'traditional'],
+    [{ account_type: 'investment', subtype: 'simple ira' }, 'traditional'],
+    [{ account_type: 'savings', subtype: 'HSA' }, 'hsa'],
+    [{ account_type: 'investment', subtype: '529' }, '529'],
+    [{ account_type: 'other', subtype: 'Pension' }, 'pension'],
+    [{ account_type: 'other', subtype: 'Annuity' }, 'pension'],
+    // Free text the list doesn't have suggests nothing of its own: the type decides.
+    [{ account_type: 'investment', subtype: 'Roth-ish 401(k)' }, 'taxable'],
+    [{ account_type: 'other', subtype: 'Union pension plan' }, 'none'],
   ])('%j → %s', (accountRow, treatment) => {
     expect(suggestedTaxTreatment(accountRow)).toBe(treatment);
+  });
+
+  it('never reads the name', () => {
+    expect(suggestedTaxTreatment({ account_type: 'investment', name: 'Fidelity Roth 401(k)' } as Parameters<typeof suggestedTaxTreatment>[0])).toBe('taxable');
+  });
+
+  it('suggests a treatment for every kind the form offers, never mixed', () => {
+    for (const kind of ACCOUNT_SUBTYPES) {
+      expect(suggestedTaxTreatment({ account_type: 'investment', subtype: kind.value })).toBe(kind.tax_treatment);
+      expect(kind.tax_treatment).not.toBe('mixed');
+    }
+    expect(ACCOUNT_SUBTYPES.slice(0, 1).map((k) => k.value)).toEqual(['401k']);
+    expect(ACCOUNT_SUBTYPES.map((k) => k.value)).toEqual(expect.arrayContaining(['401k', 'IRA', 'Roth IRA', 'Stocks', 'Cash']));
   });
 
   it('includes an open, shown account by its treatment or suggestion', () => {
@@ -207,5 +237,79 @@ describe('mergeScenario', () => {
       ['pension', 2, 'base'],
       ['boat', 4, 'scenario'],
     ]);
+  });
+});
+
+describe('mergeScenario: only the fields a scenario row overrides', () => {
+  const base = {
+    settings: DEFAULT_RETIREMENT_SETTINGS,
+    people: [{ person_uuid: 'a', retirement_age_months: 780, annual_salary: '100000.00', overridden_fields: [] as string[] }],
+    accounts: [] as { account_uuid: string; included: boolean; overridden_fields: string[] }[],
+    spending: [] as { budget_item_uuid: string; fate: string; follows_curve: boolean; overridden_fields: string[] }[],
+    cash_flows: [{ uuid: 'pension', name: 'Union pension', amount: '1100.00', overrides_cash_flow_uuid: null as string | null, excluded: false, overridden_fields: [] as string[] }],
+  };
+
+  it('takes the base row for every field not overridden, and the defaults where the base has no row', () => {
+    const merged = mergeScenario(
+      base,
+      {
+        settings: {},
+        // Written when the base salary was 90,000: only the age is the scenario's.
+        people: [{ person_uuid: 'a', retirement_age_months: 840, annual_salary: '90000.00', overridden_fields: ['retirement_age_months'] }],
+        accounts: [],
+        spending: [{ budget_item_uuid: 'new', fate: 'excluded', follows_curve: true, overridden_fields: ['follows_curve'] }],
+        cash_flows: [{ uuid: 'change', name: 'Pension', amount: '1500.00', overrides_cash_flow_uuid: 'pension', excluded: false, overridden_fields: ['amount'] }],
+      },
+      { spending: () => ({ fate: 'continues', follows_curve: false }) },
+    );
+    expect(merged.people[0]).toMatchObject({ retirement_age_months: 840, annual_salary: '100000.00', source: 'scenario' });
+    expect(merged.spending[0]).toMatchObject({ fate: 'continues', follows_curve: true, source: 'scenario' });
+    expect(merged.cash_flows[0]).toMatchObject({ uuid: 'change', name: 'Union pension', amount: '1500.00', source: 'scenario' });
+  });
+
+  it('overrides a field with the rest of its group, keeping the order and what was overridden', () => {
+    expect(overriddenFieldsAfter('spending', ['follows_curve'], ['change_percent'])).toEqual([
+      'fate',
+      'change_percent',
+      'milestone_kind',
+      'milestone_person_id',
+      'milestone_age_years',
+      'milestone_date',
+      'follows_curve',
+    ]);
+    expect(overriddenFieldsAfter('accounts', [], ['bond_percent'])).toEqual(['stock_percent', 'bond_percent', 'cash_percent']);
+    expect(overriddenFieldsAfter('cash_flows', ['amount'], ['excluded', 'end_date'])).toEqual(['amount', 'end_kind', 'end_person_id', 'end_age_years', 'end_date']);
+    expect(overriddenGroupLeads('cash_flows', ['amount', 'end_kind', 'end_person_id', 'end_age_years', 'end_date'])).toEqual(['amount', 'end_kind']);
+  });
+});
+
+describe('cashFlowProblem', () => {
+  const flow = (over: Partial<Parameters<typeof cashFlowProblem>[0]> = {}): Parameters<typeof cashFlowProblem>[0] => ({
+    frequency: 'monthly',
+    every_n_years: null,
+    start_kind: 'now',
+    start_person_id: null,
+    start_age_years: null,
+    start_date: null,
+    end_kind: 'never',
+    end_person_id: null,
+    end_age_years: null,
+    end_date: null,
+    ...over,
+  });
+
+  it('refuses an end before the start on dates', () => {
+    expect(cashFlowProblem(flow({ start_kind: 'date', start_date: '2030-01-01', end_kind: 'date', end_date: '2029-12-31' }))?.field).toBe('end_date');
+    expect(cashFlowProblem(flow({ start_kind: 'date', start_date: '2030-01-01', end_kind: 'date', end_date: '2030-01-01' }))).toBeNull();
+  });
+
+  it("refuses an end at a younger age of the same person than the start's", () => {
+    const ages = (start: number, end: number, endPerson = 7) =>
+      cashFlowProblem(flow({ start_kind: 'person_age', start_person_id: 7, start_age_years: start, end_kind: 'person_age', end_person_id: endPerson, end_age_years: end }));
+    expect(ages(70, 65)?.field).toBe('end_age_years');
+    expect(ages(65, 65)).toBeNull();
+    expect(ages(65, 70)).toBeNull();
+    // Two people's ages can't be compared without their birth dates.
+    expect(ages(70, 65, 8)).toBeNull();
   });
 });

@@ -15,6 +15,7 @@ import {
   taxSplitSchema,
   milestoneKind,
   mergeScenario,
+  phasesProblem,
   retirementPlanSettingsPatchSchema,
   mergeRetirementSettings,
   retirementPlanSettingsSchema,
@@ -52,7 +53,17 @@ import { addMonths, firstOfMonth } from '../../utils/calendarDate.js';
 import { createLogger } from '../../utils/logger.js';
 import { numericToCents } from '../../utils/money.js';
 import { accountBalanceService } from '../AccountBalanceService.js';
-import { accountSettingsOf, cashFlowsOf, planByUuid, planPeopleOf, spendingItemsOf, type CashFlowRow } from './RetirementPlanService.js';
+import {
+  accountSettingsOf,
+  cashFlowsOf,
+  defaultAccountSettings,
+  defaultPlanPerson,
+  defaultSpendingValues,
+  planByUuid,
+  planPeopleOf,
+  spendingItemsOf,
+  type CashFlowRow,
+} from './RetirementPlanService.js';
 
 const logger = createLogger({ service: 'RetirementModelService' });
 
@@ -300,6 +311,8 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
   const scenarioSettings = scenario ? readSettings(scenario.id, scenario.settings) : null;
 
   const rowsOf = <T extends { plan_id: number }>(rows: T[], planId: number) => rows.filter((r) => r.plan_id === planId);
+  const accountByUuid = new Map(accounts.map((a) => [a.uuid, a]));
+  const categoryOfItem = new Map(budgetItems.map((i) => [i.uuid, i.category_name]));
   const merged = mergeScenario(
     {
       settings: baseSettings,
@@ -317,8 +330,28 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
           cash_flows: rowsOf(flowRows, scenario.id),
         }
       : null,
+    // A scenario's row for something the base has no row for lays its changes over the defaults.
+    {
+      // The defaults' amounts are decimal text, as the rows' are.
+      people: (_row) => defaultPlanPerson() as Partial<typeof _row>,
+      accounts: (row) => {
+        const account = accountByUuid.get(row.account_uuid);
+        return account ? (defaultAccountSettings({ ...account, tax_treatment: account.tax_treatment as TaxTreatment | null }) as Partial<typeof row>) : {};
+      },
+      spending: (row) => defaultSpendingValues(categoryOfItem.get(row.budget_item_uuid) ?? null) as Partial<typeof row>,
+    },
   );
-  const settings: RetirementPlanSettings = merged.settings ?? DEFAULT_RETIREMENT_SETTINGS;
+  const warnings: RetirementModelAnswer['warnings'] = [];
+  let settings: RetirementPlanSettings = merged.settings ?? DEFAULT_RETIREMENT_SETTINGS;
+  // The base's phases may since have moved past the scenario's: the scenario's don't fit them any more.
+  if (scenario && phasesProblem(settings) && !phasesProblem(baseSettings)) {
+    settings = { ...settings, phases: baseSettings.phases };
+    warnings.push({
+      code: 'SETTINGS_INVALID',
+      account_uuid: null,
+      message: 'This scenario’s spending phases no longer fit the base plan’s (slow-go must start before no-go), so the base plan’s phases are used. Change the phases on the Assumptions tab.',
+    });
+  }
 
   // People: every household person; the plan's are in_plan.
   const planPersonOf = new Map(merged.people.map((r) => [r.person_uuid, r]));
@@ -338,13 +371,15 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
       planning_age_years: row ? row.planning_age_years : 95,
     };
   });
-  const peopleMeta = people.map((p) => ({ person_uuid: p.uuid, person_id: p.id, source: (planPersonOf.get(p.uuid)?.source ?? 'default') as RetirementRowOrigin }));
+  const peopleMeta = people.map((p) => {
+    const row = planPersonOf.get(p.uuid);
+    return { person_uuid: p.uuid, person_id: p.id, source: (row?.source ?? 'default') as RetirementRowOrigin, overridden_fields: row?.source === 'scenario' ? row.overridden_fields : [] };
+  });
 
   // Accounts.
   const balances = await accountBalanceService.tryGetBalances(accounts.map((a) => a.id));
   const holdings = await holdingsOf(accounts.map((a) => a.id));
   const accountRowOf = new Map(merged.accounts.map((r) => [r.account_uuid, r]));
-  const warnings: RetirementModelAnswer['warnings'] = [];
   const modelAccounts: RetirementModelAccount[] = [];
   const accountsMeta: RetirementModelAnswer['accounts'] = [];
   for (const account of accounts) {
@@ -484,7 +519,12 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
     accounts: accountsMeta,
     spending: spendingMeta,
     income_items: incomeItems,
-    cash_flows: merged.cash_flows.map((f) => ({ uuid: f.uuid, source: f.source, overrides_cash_flow_uuid: f.overrides_cash_flow_uuid })),
+    cash_flows: merged.cash_flows.map((f) => ({
+      uuid: f.uuid,
+      source: f.source,
+      overrides_cash_flow_uuid: f.overrides_cash_flow_uuid,
+      overridden_fields: f.overrides_cash_flow_uuid !== null ? f.overridden_fields : [],
+    })),
     removed_cash_flows: removed,
     warnings,
   };

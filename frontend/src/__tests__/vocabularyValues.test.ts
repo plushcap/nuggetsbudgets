@@ -84,10 +84,6 @@ const NOT_VOCABULARY: Record<string, { values: string[]; why: string }> = {
     values: ['Essential', 'Optional'],
     why: "categories.priority, which has no list (it also takes 'Undefined')",
   },
-  [join('components', 'forms', 'AccountFormFields.tsx')]: {
-    values: ['Cash'],
-    why: "accounts.subtype, which has no list ('Cash' is also an account type's value in another case)",
-  },
   [join('pages', 'AddBudgetItemPage.tsx')]: {
     values: ['income', 'expense'],
     why: 'which add form the page shows (?kind=), not a value it sends',

@@ -22,20 +22,18 @@ import {
   deleteRetirementPlan,
   deleteRetirementPlanPerson,
   deleteRetirementSpendingItem,
-  getAccount,
   getHouseholdPeople,
   getRetirementCashFlows,
   getRetirementModel,
   getRetirementPlans,
+  putAccountRetirementFacts,
   putRetirementAccountSettings,
   putRetirementPlanPerson,
   putRetirementSpendingItem,
-  updateAccountWithImage,
   updateHouseholdPerson,
   updateRetirementCashFlow,
   updateRetirementPlan,
 } from '../../services/api';
-import { accountFormData, accountFormValues } from '../../utils/accountFormData';
 import { accountKeys, netWorthKeys, retirementKeys } from './keys';
 
 /**
@@ -203,22 +201,14 @@ export interface AccountRetirementFacts {
 }
 
 /**
- * An account's retirement facts (tax treatment, owner, a mixed account's split), written through the account
- * update route. The route takes the whole form, so the account is read first and its own form
- * sent with the facts added (utils/accountFormData.ts): nothing else on it changes. Invalidates
- * the accounts and every retirement model.
+ * An account's retirement facts (tax treatment, owner, a mixed account's split), through the
+ * narrow route (PUT /api/accounts/:uuid/retirement): only these change. Invalidates the accounts
+ * and every retirement model.
  */
 export function useUpdateAccountRetirementFactsMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ uuid, facts }: { uuid: string; facts: AccountRetirementFacts }) => {
-      const account = await getAccount(uuid);
-      const body = accountFormData(accountFormValues(account), null);
-      for (const [key, value] of Object.entries(facts)) {
-        if (value !== undefined) body.append(key, value === null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value));
-      }
-      return updateAccountWithImage(uuid, body);
-    },
+    mutationFn: ({ uuid, facts }: { uuid: string; facts: AccountRetirementFacts }) => putAccountRetirementFacts(uuid, facts),
     onSuccess: (_data, { uuid }) => {
       void qc.invalidateQueries({ queryKey: accountKeys.lists() });
       void qc.invalidateQueries({ queryKey: accountKeys.detail(uuid) });

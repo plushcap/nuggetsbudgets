@@ -123,6 +123,7 @@ describe('Retirement projection and account facts routes', () => {
         scope: sustainable.scope,
         multiplier: sustainable.multiplier,
         monthly_spending: amount(sustainable.monthly_spending_cents),
+        year: sustainable.year,
         achievable: sustainable.achievable,
       });
       // The compact series: a row a year, the engine's figures.

@@ -110,8 +110,8 @@ function modelAnswer({ planUuid = BASE_UUID, scenarioRows = false, splitAsOf = '
       cash_flows: [],
     },
     people: [
-      { person_uuid: SAM, person_id: 1, source: scenarioRows ? 'scenario' : 'base' },
-      { person_uuid: AVA, person_id: 2, source: 'default' },
+      { person_uuid: SAM, person_id: 1, source: scenarioRows ? 'scenario' : 'base', overridden_fields: scenarioRows ? ['retirement_age_months', 'planning_age_years'] : [] },
+      { person_uuid: AVA, person_id: 2, source: 'default', overridden_fields: [] },
     ],
     accounts: [
       {
@@ -250,7 +250,7 @@ describe('RetirementPage', () => {
   });
 
   it('saves a person’s plan figures, and shows what the claim age pays', async () => {
-    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ id: 1, uuid: uuidFor(43, 1), plan_id: 1, person_id: 1, person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 70 * 12, planning_age_years: 95, created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ id: 1, uuid: uuidFor(43, 1), plan_id: 1, person_id: 1, person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 70 * 12, planning_age_years: 95, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
     renderPage('/retirement?tab=people');
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
     const dialog = await screen.findByRole('dialog');
@@ -278,9 +278,24 @@ describe('RetirementPage', () => {
     const server = serve({ 'DELETE /retirement/plans/:uuid/people/:personUuid': ok });
     renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=people`);
     expect(await screen.findByText('Changed in this scenario')).toBeInTheDocument();
+    // What it changed: the rest follows the base plan.
+    expect(screen.getByText('retirement age, planning age')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Use base for Sam' }));
     await waitFor(() => expect(server.calls('DELETE /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
     expect(server.calls('DELETE /retirement/plans/:uuid/people/:personUuid')[0]?.params).toEqual({ uuid: SCENARIO_UUID, personUuid: SAM });
+  });
+
+  it('saves only the fields changed in a scenario', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ id: 1, uuid: uuidFor(43, 1), plan_id: 2, person_id: 1, person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, overridden_fields: ['retirement_age_months'], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
+    renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=people`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
+    const dialog = await screen.findByRole('dialog');
+    const age = within(dialog).getByLabelText('Retires at age');
+    await userEvent.clear(age);
+    await userEvent.type(age, '62');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.body).toEqual({ retirement_age_months: 62 * 12 });
   });
 
   it('lists the expense items by category with their figures, and saves a fate', async () => {
@@ -354,8 +369,8 @@ describe('RetirementPage', () => {
     expect(screen.queryByText(/Update the split/)).toBeNull();
   });
 
-  it('refuses a split that doesn’t add up to 100, and saves one that does with the account’s whole form', async () => {
-    const server = serve({ 'PUT /accounts/:uuid': accountRow('2026-11-01') });
+  it('refuses a split that doesn’t add up to 100, and saves one that does through the account’s retirement facts', async () => {
+    const server = serve({ 'PUT /accounts/:uuid/retirement': accountRow('2026-11-01') });
     renderPage('/retirement?tab=accounts');
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Work 401(k)' }));
     const dialog = await screen.findByRole('dialog');
@@ -365,19 +380,20 @@ describe('RetirementPage', () => {
     expect(within(dialog).getByText(/Total 95% of 100%: 5% left to assign/)).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('The parts of a split add up to 100.');
-    expect(server.calls('PUT /accounts/:uuid')).toHaveLength(0);
+    expect(server.calls('PUT /accounts/:uuid/retirement')).toHaveLength(0);
 
     await userEvent.type(within(dialog).getByLabelText('Taxable'), '5');
     expect(within(dialog).getByText('Total 100%')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(server.calls('PUT /accounts/:uuid')).toHaveLength(1));
-    const body = server.calls('PUT /accounts/:uuid')[0]?.body as FormData;
-    expect(JSON.parse(String(body.get('tax_split')))).toEqual({ traditional: 70, roth: 25, taxable: 5 });
-    expect(body.get('tax_treatment')).toBe('mixed');
-    // The rest of the account's form goes with it, so nothing else on it changes.
-    expect(body.get('name')).toBe('Work 401(k)');
-    expect(body.get('subtype')).toBe('401k');
-    expect(body.get('is_active')).toBe('true');
+    await waitFor(() => expect(server.calls('PUT /accounts/:uuid/retirement')).toHaveLength(1));
+    // Only the retirement facts: the narrow route changes nothing else on the account, so the page neither reads nor sends its form.
+    expect(server.calls('PUT /accounts/:uuid/retirement')[0]?.body).toEqual({
+      tax_treatment: 'mixed',
+      owner_person_id: 1,
+      tax_split: { traditional: 70, roth: 25, taxable: 5 },
+      tax_split_as_of: '2026-01-10',
+    });
+    expect(server.calls('GET /accounts/:uuid')).toHaveLength(0);
   });
 
   it('saves a scenario’s assumptions as only what it changes', async () => {

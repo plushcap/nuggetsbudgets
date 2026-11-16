@@ -32,6 +32,7 @@ import { centsToAmount } from '../../utils/currency';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import ScenarioChange from './ScenarioChange';
+import { bodyToSend } from './scenarioBody';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberOf, numberText, personChoices } from './formParts';
 import { BASIS_LABELS, addMonthsToDay, FATE_LABELS, INFLATION_LABELS, MILESTONE_LABELS, milestoneText, percentText } from './retirementText';
 import type { RetirementTabProps } from './types';
@@ -79,9 +80,10 @@ interface FateDialogProps {
   planUuid: string;
   people: readonly RetirementModelPerson[];
   personId: (uuid: string) => number | null;
+  isScenario: boolean;
 }
 
-const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item, planUuid, people, personId }) => {
+const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item, planUuid, people, personId, isScenario }) => {
   const put = usePutRetirementSpendingItemMutation();
   const initial = formOf(meta, item);
   const { control, handleSubmit, reset, formState, setValue, setError } = useForm<SpendingFateFormData>({
@@ -93,11 +95,12 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
   const { errors } = formState;
   const id = (name: string) => `fate-${name}`;
 
-  const onSubmit = async (values: SpendingFateFormData) => {
+  /** The body the form says. */
+  const bodyOf = (values: SpendingFateFormData): RetirementSpendingItemBody => {
     const withMilestone = needsMilestone(values.fate);
     const k = values.milestone_kind;
     const person = values.milestone_person === 'first' ? null : personId(values.milestone_person);
-    const body: RetirementSpendingItemBody = {
+    return {
       fate: values.fate,
       amount_basis: values.amount_basis,
       custom_monthly_amount: values.amount_basis === 'custom' ? amountText(values.custom_monthly_amount) : null,
@@ -109,6 +112,10 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
       inflation_class: values.inflation_class,
       follows_curve: values.follows_curve,
     };
+  };
+
+  const onSubmit = async (values: SpendingFateFormData) => {
+    const body = bodyOf(values);
     const problem = spendingItemProblem({
       fate: body.fate as string,
       amount_basis: body.amount_basis as string,
@@ -138,7 +145,8 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
       return;
     }
     try {
-      await put.mutateAsync({ planUuid, budgetItemUuid: meta.budget_item_uuid, data: body });
+      // A scenario stores only what changed here (the server adds the fields each goes with); the rest keeps following the base plan.
+      await put.mutateAsync({ planUuid, budgetItemUuid: meta.budget_item_uuid, data: bodyToSend(body, bodyOf(initial), isScenario) });
       toast.success(`${meta.name} saved`);
       onOpenChange(false);
     } catch (err) {
@@ -327,7 +335,15 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                               {item?.essential ? 'Essential' : 'Optional'}
                             </Badge>
                           </Flex>
-                          <ScenarioChange source={meta.source} isScenario={isScenario} what={meta.name} onUseBase={() => void restoreBase(meta)} busy={remove.isPending} />
+                          <ScenarioChange
+                            source={meta.source}
+                            isScenario={isScenario}
+                            what={meta.name}
+                            kind="spending"
+                            fields={meta.row?.overridden_fields}
+                            onUseBase={() => void restoreBase(meta)}
+                            busy={remove.isPending}
+                          />
                         </Flex>
                       </Table.RowHeaderCell>
                       <MoneyCell>
@@ -397,6 +413,7 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
           planUuid={plan.uuid}
           people={people}
           personId={personId}
+          isScenario={isScenario}
         />
       )}
     </PageStack>

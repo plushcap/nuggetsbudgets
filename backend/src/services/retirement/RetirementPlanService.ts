@@ -15,7 +15,10 @@ import {
   defaultSpendingFate,
   householdRelationship,
   mergeRetirementSettings,
+  layScenarioRow,
+  overriddenFieldsAfter,
   phasesProblem,
+  type ScenarioRowKind,
   retirementPlanSettingsPatchSchema,
   retirementPlanSettingsSchema,
   spendingItemProblem,
@@ -58,8 +61,11 @@ const logger = createLogger({ service: 'RetirementPlanService' });
  * flows. Shared household data on getDb() (RLS): any member reads and edits them.
  *
  * A scenario stores only what it changes. A PUT of a plan's row lays the body over the row as it
- * stands, or, for a scenario without one yet, over the base plan's row, or else over the defaults,
- * so an override sends only what it changes; the result is checked whole before it is written.
+ * stands (a scenario's: the base plan's row, or the defaults, with the scenario's overrides on
+ * it), so an override sends only what it changes; the result is checked whole before it is
+ * written. In a scenario the sent fields (with the fields they go with) join the row's
+ * `overridden_fields`, and only those are read over the base's row (mergeScenario in
+ * @nuggets/shared): a later change of the base reaches every field a scenario didn't change.
  * DELETE of a scenario's row takes the scenario back to the base's.
  */
 
@@ -80,6 +86,31 @@ function overlay<B extends object>(basis: B, body: { [K in keyof B]?: B[K] | und
 }
 
 const asJson = (value: object): string => JSON.stringify(value);
+
+/** The body's sent keys (those not undefined). */
+const sentKeys = (body: object): string[] => Object.keys(defined(body));
+
+/**
+ * The row a PUT lays its body over, and the fields a scenario's row overrides so far. A base plan's:
+ * its row, or the defaults. A scenario's: the base's row (or the defaults) with the scenario row's
+ * overrides laid on, as the model merges it.
+ */
+async function rowBasis<V extends object, R extends V & { overridden_fields: string[] }>(
+  kind: ScenarioRowKind,
+  plan: { id: number; parent_plan_id: number | null },
+  rowOf: (planId: number) => Promise<R | undefined>,
+  defaults: V,
+): Promise<{ basis: V; overridden: string[]; own: R | undefined }> {
+  const own = await rowOf(plan.id);
+  if (plan.parent_plan_id === null) return { basis: own ?? defaults, overridden: [], own };
+  const base = (await rowOf(plan.parent_plan_id)) ?? defaults;
+  return { basis: own ? layScenarioRow(kind, base as Partial<R>, own) : base, overridden: own?.overridden_fields ?? [], own };
+}
+
+/** `values` picked to the keys of `template`: a row's columns from a merged row with more on it. */
+function pick<V extends object>(template: V, from: object): V {
+  return Object.fromEntries(Object.keys(template).map((k) => [k, (from as Record<string, unknown>)[k]])) as V;
+}
 
 /** Refuse the first body reference that names no row of this ledger, holding the others FOR KEY SHARE. */
 async function refuseMissing(refs: Partial<Record<TenantReferenceField, unknown>>): Promise<void> {
@@ -263,11 +294,23 @@ interface SpendingValues {
 
 const PLAN_PERSON_FIELDS = ['retirement_age_months', 'annual_salary', 'salary_growth_percent', 'ss_benefit_at_fra', 'ss_claim_age_months', 'planning_age_years'] as const;
 
+/** A plan person's fields when no row says otherwise (a person a scenario adds that the base doesn't model). */
+export function defaultPlanPerson(): PlanPersonValues {
+  return {
+    retirement_age_months: DEFAULT_RETIREMENT_AGE_MONTHS,
+    annual_salary: '0.00',
+    salary_growth_percent: '0.000',
+    ss_benefit_at_fra: null,
+    ss_claim_age_months: null,
+    planning_age_years: 95,
+  };
+}
+
 function planPeopleQuery() {
   return getDb()
     .selectFrom('retirement_plan_people as r')
     .innerJoin('household_people as hp', 'hp.id', 'r.person_id')
-    .select(['r.id', 'r.uuid', 'r.plan_id', 'r.person_id', 'hp.uuid as person_uuid', ...PLAN_PERSON_FIELDS.map((f) => `r.${f}` as const), 'r.created_at', 'r.updated_at']);
+    .select(['r.id', 'r.uuid', 'r.plan_id', 'r.person_id', 'hp.uuid as person_uuid', ...PLAN_PERSON_FIELDS.map((f) => `r.${f}` as const), 'r.overridden_fields', 'r.created_at', 'r.updated_at']);
 }
 
 /** Every row of a plan's people (several plans: a base and its scenario). */
@@ -279,19 +322,14 @@ export async function putPlanPerson(planUuid: string, personUuid: string, body: 
   const plan = await planByUuid(planUuid);
   const person = await personByUuid(personUuid, { reference: true });
   const rowOf = (planId: number) => planPeopleQuery().where('r.plan_id', '=', planId).where('r.person_id', '=', person.id).executeTakeFirst();
-  const basis = (await rowOf(plan.id)) ?? (plan.parent_plan_id !== null ? await rowOf(plan.parent_plan_id) : undefined);
-  const values = overlay<PlanPersonValues>({
-    retirement_age_months: basis ? basis.retirement_age_months : DEFAULT_RETIREMENT_AGE_MONTHS,
-    annual_salary: basis?.annual_salary ?? '0',
-    salary_growth_percent: basis?.salary_growth_percent ?? '0',
-    ss_benefit_at_fra: basis?.ss_benefit_at_fra ?? null,
-    ss_claim_age_months: basis?.ss_claim_age_months ?? null,
-    planning_age_years: basis?.planning_age_years ?? 95,
-  }, body);
+  const defaults = defaultPlanPerson();
+  const { basis, overridden } = await rowBasis('people', plan, rowOf, defaults);
+  const values = overlay<PlanPersonValues>(pick(defaults, basis), body);
+  const row = { ...values, overridden_fields: plan.parent_plan_id === null ? [] : overriddenFieldsAfter('people', overridden, sentKeys(body)) };
   await getDb()
     .insertInto('retirement_plan_people')
-    .values({ plan_id: plan.id, person_id: person.id, ...values, created_by_user_id: userId, updated_by_user_id: userId })
-    .onConflict((oc) => oc.columns(['tenant_id', 'plan_id', 'person_id']).doUpdateSet({ ...values, updated_by_user_id: userId }))
+    .values({ plan_id: plan.id, person_id: person.id, ...row, created_by_user_id: userId, updated_by_user_id: userId })
+    .onConflict((oc) => oc.columns(['tenant_id', 'plan_id', 'person_id']).doUpdateSet({ ...row, updated_by_user_id: userId }))
     .execute();
   return present(await rowOf(plan.id), 'the row just written');
 }
@@ -318,11 +356,26 @@ const ACCOUNT_SETTING_FIELDS = [
   'cash_percent',
 ] as const;
 
+/** An account's plan settings when no row says otherwise. */
+export function defaultAccountSettings(account: Parameters<typeof defaultAccountIncluded>[0]): AccountSettingsValues {
+  return {
+    included: defaultAccountIncluded(account),
+    annual_contribution: '0.00',
+    annual_employer_contribution: '0.00',
+    contribution_split: null,
+    employer_contribution_treatment: employerContributionTreatment.enum.traditional,
+    expected_return_percent: null,
+    stock_percent: null,
+    bond_percent: null,
+    cash_percent: null,
+  };
+}
+
 function accountSettingsQuery() {
   return getDb()
     .selectFrom('retirement_account_settings as r')
     .innerJoin('accounts as a', 'a.id', 'r.account_id')
-    .select(['r.id', 'r.uuid', 'r.plan_id', 'r.account_id', 'a.uuid as account_uuid', ...ACCOUNT_SETTING_FIELDS.map((f) => `r.${f}` as const), 'r.created_at', 'r.updated_at']);
+    .select(['r.id', 'r.uuid', 'r.plan_id', 'r.account_id', 'a.uuid as account_uuid', ...ACCOUNT_SETTING_FIELDS.map((f) => `r.${f}` as const), 'r.overridden_fields', 'r.created_at', 'r.updated_at']);
 }
 
 export function accountSettingsOf(planIds: number[]) {
@@ -339,25 +392,24 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
     .executeTakeFirst();
   if (!account) throw accountNotFound();
   const rowOf = (planId: number) => accountSettingsQuery().where('r.plan_id', '=', planId).where('r.account_id', '=', account.id).executeTakeFirst();
-  const basis = (await rowOf(plan.id)) ?? (plan.parent_plan_id !== null ? await rowOf(plan.parent_plan_id) : undefined);
-  const values = overlay<AccountSettingsValues>({
-    included: basis?.included ?? defaultAccountIncluded({ ...account, tax_treatment: account.tax_treatment as Parameters<typeof defaultAccountIncluded>[0]['tax_treatment'] }),
-    annual_contribution: basis?.annual_contribution ?? '0',
-    annual_employer_contribution: basis?.annual_employer_contribution ?? '0',
-    contribution_split: (basis?.contribution_split ?? null) as TaxSplit | null,
-    employer_contribution_treatment: basis?.employer_contribution_treatment ?? employerContributionTreatment.enum.traditional,
-    expected_return_percent: basis?.expected_return_percent ?? null,
-    stock_percent: basis?.stock_percent ?? null,
-    bond_percent: basis?.bond_percent ?? null,
-    cash_percent: basis?.cash_percent ?? null,
-  }, body);
+  const defaults = defaultAccountSettings({ ...account, tax_treatment: account.tax_treatment as Parameters<typeof defaultAccountIncluded>[0]['tax_treatment'] });
+  const { basis, overridden } = await rowBasis('accounts', plan, rowOf as (planId: number) => Promise<(AccountSettingsValues & { overridden_fields: string[] }) | undefined>, defaults);
+  const values = overlay<AccountSettingsValues>(pick(defaults, basis), body);
   const mix = accountMixProblem(values);
   if (mix) throw invalidRow({ field: 'stock_percent', message: mix });
   // A split of the member's contribution is a mixed account's (its parts the schema has checked).
-  if (values.contribution_split !== null && account.tax_treatment !== taxTreatment.enum.mixed) {
-    throw invalidRow({ field: 'contribution_split', message: 'A contribution split is only for a mixed account.' });
+  // One sent for another account is refused; one stored from when the account was mixed is dropped.
+  if (account.tax_treatment !== taxTreatment.enum.mixed) {
+    if (body.contribution_split !== undefined && body.contribution_split !== null) {
+      throw invalidRow({ field: 'contribution_split', message: 'A contribution split is only for a mixed account.' });
+    }
+    values.contribution_split = null;
   }
-  const row = { ...values, contribution_split: values.contribution_split === null ? null : asJson(values.contribution_split) };
+  const row = {
+    ...values,
+    contribution_split: values.contribution_split === null ? null : asJson(values.contribution_split),
+    overridden_fields: plan.parent_plan_id === null ? [] : overriddenFieldsAfter('accounts', overridden, sentKeys(body)),
+  };
   await getDb()
     .insertInto('retirement_account_settings')
     .values({ plan_id: plan.id, account_id: account.id, ...row, created_by_user_id: userId, updated_by_user_id: userId })
@@ -390,11 +442,28 @@ const SPENDING_FIELDS = [
   'follows_curve',
 ] as const;
 
+/** A budget item's plan fate when no row says otherwise (defaultSpendingFate, by its category's name). */
+export function defaultSpendingValues(categoryName: string | null): SpendingValues {
+  const fallback = defaultSpendingFate({ category_name: categoryName });
+  return {
+    fate: fallback.fate,
+    amount_basis: fallback.amount_basis,
+    custom_monthly_amount: null,
+    change_percent: null,
+    milestone_kind: null,
+    milestone_person_id: null,
+    milestone_age_years: null,
+    milestone_date: null,
+    inflation_class: fallback.inflation_class,
+    follows_curve: fallback.follows_curve,
+  };
+}
+
 function spendingQuery() {
   return getDb()
     .selectFrom('retirement_spending_items as r')
     .innerJoin('budget_items as bi', 'bi.id', 'r.budget_item_id')
-    .select(['r.id', 'r.uuid', 'r.plan_id', 'r.budget_item_id', 'bi.uuid as budget_item_uuid', ...SPENDING_FIELDS.map((f) => `r.${f}` as const), 'r.created_at', 'r.updated_at']);
+    .select(['r.id', 'r.uuid', 'r.plan_id', 'r.budget_item_id', 'bi.uuid as budget_item_uuid', ...SPENDING_FIELDS.map((f) => `r.${f}` as const), 'r.overridden_fields', 'r.created_at', 'r.updated_at']);
 }
 
 export function spendingItemsOf(planIds: number[]) {
@@ -435,27 +504,17 @@ export async function putSpendingItem(planUuid: string, budgetItemUuid: string, 
     .executeTakeFirst();
   if (!item) throw budgetItemNotFound();
   const rowOf = (planId: number) => spendingQuery().where('r.plan_id', '=', planId).where('r.budget_item_id', '=', item.id).executeTakeFirst();
-  const basis = (await rowOf(plan.id)) ?? (plan.parent_plan_id !== null ? await rowOf(plan.parent_plan_id) : undefined);
-  const fallback = defaultSpendingFate({ category_name: item.category_name });
-  const values = overlay<SpendingValues>({
-    fate: basis?.fate ?? fallback.fate,
-    amount_basis: basis?.amount_basis ?? fallback.amount_basis,
-    custom_monthly_amount: basis?.custom_monthly_amount ?? null,
-    change_percent: basis?.change_percent ?? null,
-    milestone_kind: basis?.milestone_kind ?? null,
-    milestone_person_id: basis?.milestone_person_id ?? null,
-    milestone_age_years: basis?.milestone_age_years ?? null,
-    milestone_date: basis?.milestone_date ?? null,
-    inflation_class: basis?.inflation_class ?? fallback.inflation_class,
-    follows_curve: basis?.follows_curve ?? fallback.follows_curve,
-  }, withClearedFields(body));
+  const defaults = defaultSpendingValues(item.category_name);
+  const { basis, overridden } = await rowBasis('spending', plan, rowOf, defaults);
+  const values = overlay<SpendingValues>(pick(defaults, basis), withClearedFields(body));
   const problem = spendingItemProblem(values);
   if (problem) throw invalidRow(problem);
   await refuseMissing({ milestone_person_id: values.milestone_person_id });
+  const row = { ...values, overridden_fields: plan.parent_plan_id === null ? [] : overriddenFieldsAfter('spending', overridden, sentKeys(body)) };
   await getDb()
     .insertInto('retirement_spending_items')
-    .values({ plan_id: plan.id, budget_item_id: item.id, ...values, created_by_user_id: userId, updated_by_user_id: userId })
-    .onConflict((oc) => oc.columns(['tenant_id', 'plan_id', 'budget_item_id']).doUpdateSet({ ...values, updated_by_user_id: userId }))
+    .values({ plan_id: plan.id, budget_item_id: item.id, ...row, created_by_user_id: userId, updated_by_user_id: userId })
+    .onConflict((oc) => oc.columns(['tenant_id', 'plan_id', 'budget_item_id']).doUpdateSet({ ...row, updated_by_user_id: userId }))
     .execute();
   return present(await rowOf(plan.id), 'the row just written');
 }
@@ -498,7 +557,7 @@ function cashFlowQuery() {
   return getDb()
     .selectFrom('retirement_cash_flows as f')
     .leftJoin('retirement_cash_flows as o', 'o.id', 'f.overrides_cash_flow_id')
-    .select(['f.id', 'f.uuid', 'f.plan_id', ...CASH_FLOW_FIELDS.map((c) => `f.${c}` as const), 'f.overrides_cash_flow_id', 'o.uuid as overrides_cash_flow_uuid', 'f.created_at', 'f.updated_at']);
+    .select(['f.id', 'f.uuid', 'f.plan_id', ...CASH_FLOW_FIELDS.map((c) => `f.${c}` as const), 'f.overrides_cash_flow_id', 'o.uuid as overrides_cash_flow_uuid', 'f.overridden_fields', 'f.created_at', 'f.updated_at']);
 }
 
 export type CashFlowRow = Awaited<ReturnType<typeof cashFlowsOf>>[number];
@@ -507,9 +566,22 @@ export function cashFlowsOf(planIds: number[]) {
   return planIds.length === 0 ? Promise.resolve([]) : cashFlowQuery().where('f.plan_id', 'in', planIds).orderBy('f.id').execute();
 }
 
+/**
+ * A plan's own cash flows. A scenario's change of a base flow is answered as it reads: the base
+ * flow as it now stands with the change's overridden_fields on it (the stored row's other fields
+ * are only what it was written with).
+ */
 export async function listCashFlows(planUuid: string) {
   const plan = await planByUuid(planUuid);
-  return { cash_flows: await cashFlowsOf([plan.id]) };
+  const flows = await cashFlowsOf([plan.id]);
+  if (plan.parent_plan_id === null) return { cash_flows: flows };
+  const baseById = new Map((await cashFlowsOf([plan.parent_plan_id])).map((f) => [f.id, f]));
+  return {
+    cash_flows: flows.map((f) => {
+      const base = f.overrides_cash_flow_id === null ? undefined : baseById.get(f.overrides_cash_flow_id);
+      return base ? layScenarioRow('cash_flows', base, f) : f;
+    }),
+  };
 }
 
 async function cashFlowOfPlan(planId: number, flowUuid: string) {
@@ -537,6 +609,7 @@ export async function createCashFlow(planUuid: string, body: RetirementCashFlowC
   const { overrides_cash_flow_id: overridesId, ...fields } = body;
   const isScenario = plan.parent_plan_id !== null;
   let basis: Record<string, unknown>;
+  let overridden: string[] = [];
   if (overridesId !== undefined && overridesId !== null) {
     if (!isScenario) throw notAScenario('overrides_cash_flow_id');
     await refuseMissing({ overrides_cash_flow_id: overridesId });
@@ -546,6 +619,7 @@ export async function createCashFlow(planUuid: string, body: RetirementCashFlowC
     if (taken) throw overrideExists();
     basis = Object.fromEntries(CASH_FLOW_FIELDS.map((c) => [c, base[c]]));
     basis.excluded = false;
+    overridden = overriddenFieldsAfter('cash_flows', [], sentKeys(fields));
   } else {
     if (fields.excluded === true) throw invalidRow({ field: 'excluded', message: 'excluded removes a base flow: give overrides_cash_flow_id.' });
     for (const field of NEW_FLOW_REQUIRED) if (fields[field] === undefined) throw cashFlowFieldMissing(field);
@@ -571,7 +645,7 @@ export async function createCashFlow(planUuid: string, body: RetirementCashFlowC
   try {
     const { id } = await getDb()
       .insertInto('retirement_cash_flows')
-      .values({ ...row, plan_id: plan.id, overrides_cash_flow_id: overridesId ?? null, created_by_user_id: userId, updated_by_user_id: userId })
+      .values({ ...row, plan_id: plan.id, overrides_cash_flow_id: overridesId ?? null, overridden_fields: overridden, created_by_user_id: userId, updated_by_user_id: userId })
       .returning('id')
       .executeTakeFirstOrThrow();
     return await cashFlowQuery().where('f.id', '=', id).executeTakeFirstOrThrow();
@@ -612,11 +686,19 @@ export async function updateCashFlow(planUuid: string, flowUuid: string, body: R
   if (body.excluded === true && flow.overrides_cash_flow_id === null) {
     throw plan.parent_plan_id === null ? notAScenario('excluded') : invalidRow({ field: 'excluded', message: 'Only a change of a base flow can remove it: this flow is the scenario\'s own.' });
   }
-  const current = Object.fromEntries(CASH_FLOW_FIELDS.map((c) => [c, flow[c]])) as CashFlowValues;
+  // A scenario's change of a base flow: the base flow as it stands with the change's overrides on it.
+  let merged: Record<string, unknown> = flow;
+  let overridden: string[] = [];
+  if (flow.overrides_cash_flow_id !== null) {
+    const base = await cashFlowQuery().where('f.id', '=', flow.overrides_cash_flow_id).executeTakeFirst();
+    merged = base ? layScenarioRow('cash_flows', base, flow) : flow;
+    overridden = overriddenFieldsAfter('cash_flows', flow.overridden_fields, sentKeys(body));
+  }
+  const current = Object.fromEntries(CASH_FLOW_FIELDS.map((c) => [c, merged[c]])) as CashFlowValues;
   const row = await checkedCashFlow(overlay(current, body));
   await getDb()
     .updateTable('retirement_cash_flows')
-    .set({ ...row, updated_by_user_id: userId })
+    .set({ ...row, overridden_fields: overridden, updated_by_user_id: userId })
     .where('id', '=', flow.id)
     .execute();
   return cashFlowQuery().where('f.id', '=', flow.id).executeTakeFirstOrThrow();

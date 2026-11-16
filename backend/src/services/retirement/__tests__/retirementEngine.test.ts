@@ -139,13 +139,13 @@ describe('projectRetirement: income and contributions', () => {
     expect(yearOf(early.years, 2027).income.social_security_cents).toBe(140_000 * 12);
     expect(yearOf(early.years, 2027).taxes_cents).toBe(Math.round(140_000 * 12 * 0.1));
     expect(yearOf(early.years, 2033).income.social_security_cents).toBe(Math.round(140_000 * 12 * 0.78));
-    // At 70, from May 2032: eight months.
+    // At 70, attained May 9 2032: from June, seven months.
     const late = projectRetirement(model({ people: [person({ ...base, ss_claim_age_months: 70 * 12 })] }));
     expect(yearOf(late.years, 2031).income.social_security_cents).toBe(0);
-    expect(yearOf(late.years, 2032).income.social_security_cents).toBe(248_000 * 8);
-    // Unset claims at full retirement age (67: May 2029).
+    expect(yearOf(late.years, 2032).income.social_security_cents).toBe(248_000 * 7);
+    // Unset claims at full retirement age (67: from June 2029).
     const atFra = projectRetirement(model({ people: [person(base)] }));
-    expect(yearOf(atFra.years, 2029).income.social_security_cents).toBe(200_000 * 8);
+    expect(yearOf(atFra.years, 2029).income.social_security_cents).toBe(200_000 * 7);
   });
 
   it('shrinks a pension with no COLA in real terms', () => {
@@ -375,7 +375,128 @@ describe('maxSustainableSpending', () => {
       scope: 'all',
       multiplier: 0,
       monthly_spending_cents: 0,
+      year: 2027,
       achievable: false,
     });
+  });
+});
+
+describe('the household retirement: when the last working person retires', () => {
+  // A works to 65 (March 2032); B stays at home (no retirement age): the household retires with A.
+  const a = person({ retirement_age_months: 780, annual_salary_cents: 10_000_000 });
+  const b = person({ uuid: 'person-b', name: 'Blake', relationship: 'spouse', retirement_age_months: null });
+
+  it('ends an item at the household retirement when the last worker retires, not today', () => {
+    const projection = projectRetirement(
+      model({ people: [a, b], spending: [spendingItem({ monthly_cents: 50_000, fate: 'ends', milestone: { kind: 'retirement', person_uuid: null } })] }),
+    );
+    for (const year of [2027, 2028, 2029, 2031]) expect(yearOf(projection.years, year).spending.total_cents).toBe(600_000);
+    expect(yearOf(projection.years, 2032).spending.total_cents).toBe(100_000); // January and February
+    expect(yearOf(projection.years, 2033).spending.total_cents).toBe(0);
+  });
+
+  it('takes the latest of two working people, and today when no one works', () => {
+    const later = person({ uuid: 'person-b', birth_date: '1970-03-15', retirement_age_months: 780 }); // March 2035
+    const item = spendingItem({ monthly_cents: 50_000, fate: 'starts', milestone: null });
+    const both = projectRetirement(model({ people: [a, later], spending: [item] }));
+    expect(yearOf(both.years, 2034).spending.total_cents).toBe(0);
+    expect(yearOf(both.years, 2035).spending.total_cents).toBe(500_000); // March to December
+    const nobody = projectRetirement(model({ people: [person(), b], spending: [item] }));
+    expect(yearOf(nobody.years, 2027).spending.total_cents).toBe(600_000);
+  });
+
+  it('starts the smile curve at the household retirement', () => {
+    const projection = projectRetirement(model({ people: [a, b], settings: { spending_curve: 'smile' }, spending: [spendingItem({ follows_curve: true })] }));
+    expect(yearOf(projection.years, 2031).spending.total_cents).toBe(1_200_000);
+    expect(yearOf(projection.years, 2033).spending.total_cents).toBe(Math.round(1_200_000 * 0.99));
+  });
+
+  it("pays an unowned account's contributions until the household retirement", () => {
+    const projection = projectRetirement(
+      model({ people: [b, a], accounts: [account({ tax_treatment: 'taxable', annual_contribution_cents: 1_200_000 })] }),
+    );
+    expect(yearOf(projection.years, 2027).contributions_cents).toBe(1_200_000);
+    expect(yearOf(projection.years, 2032).contributions_cents).toBe(200_000);
+    expect(yearOf(projection.years, 2033).contributions_cents).toBe(0);
+  });
+});
+
+describe('Social Security: from the first month the person is the claim age all month', () => {
+  // Claiming at 62: a person attains an age the day before their birthday.
+  const firstYearMonths = (birth_date: string) =>
+    yearOf(projectRetirement(model({ people: [person({ birth_date, ss_benefit_at_fra_cents: 200_000, ss_claim_age_months: 62 * 12 })] })).years, 2027).income
+      .social_security_cents;
+  const monthly = 140_000; // 70 % of $2,000
+
+  it('starts the month after the birthday month for a birth after the 2nd', () => {
+    expect(firstYearMonths('1965-05-15')).toBe(monthly * 7); // June to December
+  });
+
+  it('starts in the birthday month for a birth on the 1st or the 2nd', () => {
+    expect(firstYearMonths('1965-05-01')).toBe(monthly * 8); // attained April 30: May is the first whole month
+    expect(firstYearMonths('1965-05-02')).toBe(monthly * 8); // attained May 1
+    expect(firstYearMonths('1965-05-03')).toBe(monthly * 7);
+  });
+});
+
+describe('earliestRetirement: a plan that succeeds early but not late', () => {
+  it('finds retiring today when a later age fails (no binary search over a non-monotonic plan)', () => {
+    const plan = model({
+      people: [person({ birth_date: '1972-01-15', retirement_age_months: 60 * 12 })],
+      accounts: [account({ balance_cents: 30_000_000 })],
+      spending: [
+        spendingItem({ monthly_cents: 50_000 }),
+        spendingItem({ budget_item_uuid: 'commute', monthly_cents: 300_000, fate: 'ends', milestone: { kind: 'retirement', person_uuid: null } }),
+      ],
+    });
+    const [answer] = earliestRetirement(plan);
+    expect(answer?.age_months).toBe(55 * 12);
+  });
+
+  it('runs a two-person search quickly, every month scanned when none succeeds', () => {
+    const plan = model({
+      start_date: '2027-01-01',
+      people: [
+        person({ birth_date: '1995-01-15', retirement_age_months: 67 * 12, annual_salary_cents: 9_000_000, ss_benefit_at_fra_cents: 250_000 }),
+        person({ uuid: 'person-b', birth_date: '1996-06-15', retirement_age_months: 67 * 12, annual_salary_cents: 7_000_000, ss_benefit_at_fra_cents: 200_000 }),
+      ],
+      accounts: [account({ tax_treatment: 'traditional', balance_cents: 20_000_000, expected_return_percent: 7, annual_contribution_cents: 2_000_000 })],
+      // $30,000 a month: no age succeeds, so both scans run to 75 (about 530 projections each).
+      spending: Array.from({ length: 30 }, (_, i) => spendingItem({ budget_item_uuid: `item-${i}`, monthly_cents: 100_000, follows_curve: true })),
+      cash_flows: [cashFlow({ amount_cents: 3_000_000, frequency: 'once', every_n_years: 8, end: { kind: 'never' } })],
+    });
+    const started = performance.now();
+    const answers = earliestRetirement(plan);
+    const ms = performance.now() - started;
+    expect(answers.map((a) => a.age_months)).toEqual([null, null]);
+    console.info(`earliestRetirement, 2 people, age 31: ${ms.toFixed(0)} ms`);
+    expect(ms).toBeLessThan(2_000);
+  });
+});
+
+describe('maxSustainableSpending: optional spending that starts at retirement', () => {
+  const plan = model({
+    people: [person({ birth_date: '1965-01-15', retirement_age_months: 63 * 12, annual_salary_cents: 8_000_000 })],
+    accounts: [account({ tax_treatment: 'taxable', balance_cents: 50_000_000 })],
+    spending: [
+      spendingItem({ monthly_cents: 100_000 }),
+      spendingItem({ budget_item_uuid: 'travel', monthly_cents: 600_000, essential: false, fate: 'starts', milestone: { kind: 'retirement', person_uuid: null } }),
+    ],
+  });
+
+  it('scales the optional spending, though none of it is in the first year', () => {
+    const answer = maxSustainableSpending(plan);
+    expect(answer.scope).toBe('optional');
+    expect(answer.achievable).toBe(true);
+    expect(answer.multiplier).toBeGreaterThan(0.02);
+    expect(answer.multiplier).toBeLessThan(0.1);
+  });
+
+  it('answers the first full retirement year’s spending, and says which year', () => {
+    const answer = maxSustainableSpending(plan);
+    expect(answer.year).toBe(2028);
+    const row = yearOf(projectRetirement(plan, { optional_multiplier: answer.multiplier }).years, 2028);
+    expect(answer.monthly_spending_cents).toBe(Math.round(row.spending.total_cents / 12));
+    expect(answer.monthly_spending_cents).toBeGreaterThan(100_000);
   });
 });

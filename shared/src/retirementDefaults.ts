@@ -4,14 +4,33 @@ import type { InflationClass, SpendingAmountBasis, SpendingFate, TaxTreatment } 
 
 const LIABILITY_ACCOUNT_TYPES = new Set(['credit_card', 'loan', 'mortgage', 'line_of_credit']);
 
-/** By `subtype`, as the account form offers them (compared without case). */
-const BY_SUBTYPE: Readonly<Record<string, TaxTreatment>> = {
-  '401k': 'traditional',
-  ira: 'traditional',
-  'roth ira': 'roth',
-  stocks: 'taxable',
-  cash: 'cash',
-};
+/**
+ * The account kinds the account form offers as its subtype (accounts.subtype, free text: a ledger
+ * may hold others, which suggest nothing), each with the tax treatment a plan suggests for it. The
+ * first five values are the ones the form always offered, kept as they are stored. A workplace plan
+ * holding Roth money too is one the member marks `mixed` with its split; the suggestion for it is
+ * traditional. The suggestion only pre-fills `tax_treatment`, which stays the account's explicit field.
+ */
+export const ACCOUNT_SUBTYPES = [
+  { value: '401k', label: '401(k)', tax_treatment: 'traditional' },
+  { value: 'Roth 401k', label: 'Roth 401(k)', tax_treatment: 'roth' },
+  { value: '403b', label: '403(b)', tax_treatment: 'traditional' },
+  { value: '457b', label: '457(b)', tax_treatment: 'traditional' },
+  { value: 'IRA', label: 'Traditional IRA', tax_treatment: 'traditional' },
+  { value: 'Roth IRA', label: 'Roth IRA', tax_treatment: 'roth' },
+  { value: 'SEP IRA', label: 'SEP IRA', tax_treatment: 'traditional' },
+  { value: 'SIMPLE IRA', label: 'SIMPLE IRA', tax_treatment: 'traditional' },
+  { value: 'HSA', label: 'HSA', tax_treatment: 'hsa' },
+  { value: '529', label: '529', tax_treatment: '529' },
+  { value: 'Stocks', label: 'Brokerage', tax_treatment: 'taxable' },
+  { value: 'Pension', label: 'Pension', tax_treatment: 'pension' },
+  // Withdrawals taxed as ordinary income, as a pension's are.
+  { value: 'Annuity', label: 'Annuity', tax_treatment: 'pension' },
+  { value: 'Cash', label: 'Cash', tax_treatment: 'cash' },
+] as const satisfies readonly { value: string; label: string; tax_treatment: TaxTreatment }[];
+
+/** By `subtype` (compared without case): the list's values. */
+const BY_SUBTYPE: ReadonlyMap<string, TaxTreatment> = new Map(ACCOUNT_SUBTYPES.map((s) => [s.value.toLowerCase(), s.tax_treatment]));
 
 const BY_ACCOUNT_TYPE: Readonly<Record<string, TaxTreatment>> = {
   checking: 'cash',
@@ -27,15 +46,18 @@ export interface TaxTreatmentAccount {
 }
 
 /**
- * The tax treatment an account most likely has, for the pages to offer until the member sets one.
- * A liability is `none`; so is any account the rules don't recognise (a business account, say),
- * which leaves it out of a plan until the member says otherwise.
+ * The tax treatment an account most likely has, for the pages to offer until the member sets one:
+ * by its subtype (an exact match of {@link ACCOUNT_SUBTYPES}), else its type; never by its name. A
+ * liability is `none`; so is any account the rules don't recognise (a business account, say),
+ * which leaves it out of a plan until the member says otherwise. Never `mixed`: an account is
+ * mixed only when the member says so, with its split.
  */
 export function suggestedTaxTreatment(account: TaxTreatmentAccount): TaxTreatment {
   const accountType = (account.account_type ?? '').toLowerCase();
   if (account.type === 'Liability' || LIABILITY_ACCOUNT_TYPES.has(accountType)) return 'none';
   const subtype = (account.subtype ?? '').trim().toLowerCase();
-  if (Object.prototype.hasOwnProperty.call(BY_SUBTYPE, subtype)) return BY_SUBTYPE[subtype] ?? 'none';
+  const bySubtype = BY_SUBTYPE.get(subtype);
+  if (bySubtype !== undefined) return bySubtype;
   if (Object.prototype.hasOwnProperty.call(BY_ACCOUNT_TYPE, accountType)) return BY_ACCOUNT_TYPE[accountType] ?? 'none';
   return 'none';
 }

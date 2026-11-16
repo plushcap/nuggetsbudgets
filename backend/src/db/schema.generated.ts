@@ -1142,6 +1142,10 @@ export interface RetirementAccountSettings {
   expected_return_percent: Numeric | null;
   id: Generated<number>;
   included: Generated<boolean>;
+  /**
+   * In a scenario's row: the fields it overrides (overriddenFieldsAfter in @nuggets/shared); its other fields are the base row's, or the defaults. Empty in a base plan's row.
+   */
+  overridden_fields: Generated<string[]>;
   plan_id: number;
   /**
    * The manual mix (with bond_percent and cash_percent, summing to 100), used only when the account has no holdings.
@@ -1177,6 +1181,10 @@ export interface RetirementCashFlows {
   inflation_class: Generated<string>;
   kind: string;
   name: string;
+  /**
+   * In a scenario's change of a base flow (overrides_cash_flow_id): the fields it overrides (overriddenFieldsAfter in @nuggets/shared); its other fields are the base flow's. Empty otherwise.
+   */
+  overridden_fields: Generated<string[]>;
   overrides_cash_flow_id: number | null;
   owner_person_id: number | null;
   plan_id: number;
@@ -1196,6 +1204,10 @@ export interface RetirementPlanPeople {
   created_at: Generated<Timestamp>;
   created_by_user_id: number | null;
   id: Generated<number>;
+  /**
+   * In a scenario's row: the fields it overrides (overriddenFieldsAfter in @nuggets/shared); its other fields are the base row's, or the defaults. Empty in a base plan's row.
+   */
+  overridden_fields: Generated<string[]>;
   person_id: number;
   plan_id: number;
   planning_age_years: Generated<number>;
@@ -1253,9 +1265,13 @@ export interface RetirementSpendingItems {
   milestone_date: string | null;
   milestone_kind: string | null;
   /**
-   * For a retirement milestone, whose retirement (NULL: the first of the plan's people to retire); for a person_age one, whose age.
+   * For a retirement milestone, whose retirement (NULL: the household's retirement, when the last of the plan's working people retires); for a person_age one, whose age.
    */
   milestone_person_id: number | null;
+  /**
+   * In a scenario's row: the fields it overrides (overriddenFieldsAfter in @nuggets/shared); its other fields are the base row's, or the defaults. Empty in a base plan's row.
+   */
+  overridden_fields: Generated<string[]>;
   plan_id: number;
   tenant_id: Generated<number>;
   updated_at: Generated<Timestamp>;

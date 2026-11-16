@@ -179,3 +179,19 @@ export function cashFlowTiming(flow: RetirementModelCashFlow, people: readonly R
   const ends = flow.end && flow.end.kind !== 'never' ? `ends ${milestoneText(flow.end, people)}` : 'never ends';
   return `${begins}; ${ends}`;
 }
+
+/**
+ * The balance chart's summary: where it starts, its peak, where it ends. A peak that is the first
+ * or the last year isn't a peak between them: "rising to" or "falling to" says it then.
+ */
+export function balanceSummaryText(
+  first: { year: number; total: string },
+  peak: { year: number; total: string },
+  last: { year: number; total: string },
+): string {
+  const start = `From ${first.total} at the end of ${first.year}`;
+  if (first.year === last.year) return `${start}, in today’s dollars.`;
+  if (peak.year === last.year) return `${start}, rising to ${last.total} in ${last.year}, in today’s dollars.`;
+  if (peak.year === first.year) return `${start}, falling to ${last.total} in ${last.year}, in today’s dollars.`;
+  return `${start}, peaking at ${peak.total} in ${peak.year}, to ${last.total} in ${last.year}, in today’s dollars.`;
+}
