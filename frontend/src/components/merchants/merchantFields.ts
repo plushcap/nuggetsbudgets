@@ -62,6 +62,15 @@ export const MERCHANT_RULE_METHOD_LABELS: Record<MerchantRuleMethod, string> = {
   regex: 'Regular Expression',
 };
 
+/** The methods, as the rule pickers name them (the add-rule dialog, Add merchant's suggested rule). */
+export const MERCHANT_RULE_METHOD_CHOICES: Readonly<Record<MerchantRuleMethod, string>> = {
+  exact: 'Exact match',
+  contains: 'Contains text',
+  starts_with: 'Starts with',
+  ends_with: 'Ends with',
+  regex: 'Regular expression',
+};
+
 /** What each matching method matches, shown under the picker and on each rule. */
 export const MERCHANT_RULE_METHOD_DESCRIPTIONS: Record<MerchantRuleMethod, string> = {
   exact: 'Import merchant text must match exactly, ignoring case',

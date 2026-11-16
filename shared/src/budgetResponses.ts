@@ -644,6 +644,46 @@ export const budgetItemMatchingRuleListEntryResponseSchema = budgetItemMatchingR
 export type BudgetItemMatchingRule = z.infer<typeof budgetItemMatchingRuleListEntryResponseSchema>;
 export const budgetItemMatchingRuleListResponseSchema = z.array(budgetItemMatchingRuleListEntryResponseSchema);
 
+/**
+ * Why a regex rule's transactions weren't counted: the regex worker couldn't compile the pattern,
+ * it ran past its time, or it wasn't run (a rule that doesn't run, beyond the patterns a count runs).
+ */
+export const ruleCountSkip = z.enum(['invalid_pattern', 'too_slow', 'not_counted']);
+export type RuleCountSkip = z.infer<typeof ruleCountSkip>;
+
+/** One rule's counts over the window. */
+export const budgetItemMatchingRuleCountResponseSchema = z.object({
+  uuid: z.uuid(),
+  /** The transactions the rule matches on its own (its merchant, amount range and text); null when not counted. */
+  matches: z.number().int().nullable(),
+  /** The transactions it would file, the first matching rule winning as an import tries them; null for a rule that doesn't run (paused, its item archived) or wasn't counted. */
+  wins: z.number().int().nullable(),
+  skipped: ruleCountSkip.nullable(),
+});
+export type BudgetItemMatchingRuleCount = z.infer<typeof budgetItemMatchingRuleCountResponseSchema>;
+
+/**
+ * GET /api/budgets/item-matching-rules/match-counts: every rule, in the order an import tries
+ * them, tried on the ledger's transactions of the window (the latest `limit` of them when it
+ * has more: `truncated`).
+ */
+export const budgetItemMatchingRuleCountsResponseSchema = z.object({
+  window: z.object({ start_date: dayText, end_date: dayText, days: z.number().int() }),
+  /** The transactions tried. */
+  transactions: z.number().int(),
+  /** The most transactions counted: fewer when the time ran out first. */
+  limit: z.number().int(),
+  truncated: z.boolean(),
+  /** The transactions some rule would file. */
+  matched: z.number().int(),
+  /** With a budget item named: the transactions its own rules would file. */
+  item_matched: z.number().int().nullable(),
+  /** Some running regex rule couldn't be counted, so `matched` and the wins leave out what it would take. */
+  incomplete: z.boolean(),
+  rules: z.array(budgetItemMatchingRuleCountResponseSchema),
+});
+export type BudgetItemMatchingRuleCounts = z.infer<typeof budgetItemMatchingRuleCountsResponseSchema>;
+
 /** GET /api/goals/:uuid/progress-history: the goal's progress at each month end of the range, and today. */
 export const goalProgressHistoryResponseSchema = z.object({ history: z.array(goalProgressSnapshotResponseSchema) });
 

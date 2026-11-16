@@ -7,6 +7,7 @@ import { assertMayAddTenant } from '../db/servingRole.js';
 import { toMemberDto } from './memberMapper.js';
 import { applyUserAccountFlags, type FlagsActor, type UserAccountFlags } from './userFlagsService.js';
 import type { TenantDetail, MemberCandidateDto, MemberDto } from '@nuggets/shared';
+import { markChosenByPerson } from './merchants/MerchantService.js';
 
 /**
  * Tenant-admin operations on a single tenant (the active one). All on
@@ -70,13 +71,12 @@ export async function setBalanceAdjustmentMerchant(
 ): Promise<TenantDetail> {
   let merchantId: number | null = null;
   if (merchantUuid != null) {
-    const merchant = await withTenant(tenantId, () =>
-      getDb()
-        .selectFrom('merchants')
-        .select('id')
-        .where('uuid', '=', merchantUuid)
-        .executeTakeFirst()
-    );
+    const merchant = await withTenant(tenantId, async () => {
+      const found = await getDb().selectFrom('merchants').select('id').where('uuid', '=', merchantUuid).executeTakeFirst();
+      // Chosen by an admin: a merchant the import created is theirs now, never merged away by a rule.
+      if (found) await markChosenByPerson(found.id);
+      return found;
+    });
     if (!merchant) {
       throw new ControlPlaneError(404, 'MERCHANT_NOT_FOUND', 'Merchant not found in this tenant.');
     }

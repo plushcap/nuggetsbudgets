@@ -71,6 +71,17 @@ export async function regexRuleCapReached(
   return (await activeRegexRules(table, rule.exceptId ?? null)) >= MAX_REGEX_RULES_PER_TENANT;
 }
 
+/**
+ * How many more active regex rules the ledger may have in `table`, for switching several on
+ * at once. Takes the ledger's regex rules lock first, as {@link regexRuleCapReached} does, so
+ * the room stays as counted to the end of the transaction: call it in the transaction that
+ * then writes the rules, before it locks them (the order a single save takes the two in).
+ */
+export async function regexRuleRoom(table: RegexRuleTable): Promise<number> {
+  await lockRegexRules();
+  return Math.max(0, MAX_REGEX_RULES_PER_TENANT - (await activeRegexRules(table, null)));
+}
+
 /** The 400 answered for a rule {@link regexRuleCapReached} refuses. */
 export function tooManyRegexRulesError(table: RegexRuleTable): { error: string; code: string; message: string } {
   const kind = table === 'merchant_matching_rules' ? 'merchant' : 'budget item';

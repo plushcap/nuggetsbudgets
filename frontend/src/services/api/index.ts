@@ -27,6 +27,7 @@ export * from './categories';
 
 // Re-export all budget operations
 export * from './budgets';
+export * from './budgetRuleConflicts';
 
 // Re-export all merchant operations
 export * from './merchants';

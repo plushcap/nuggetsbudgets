@@ -30,10 +30,22 @@ const DINING = uuidFor(3, 6);
 const groceries = matchingRule({ id: 1, matching_text: 'GREENS', budget_item_uuid: uuidFor(3, 5) });
 const dining = matchingRule({ id: 2, matching_text: 'BISTRO', budget_item_id: 6, budget_item_name: 'Dining', budget_item_uuid: DINING, amount_max: '150.00' });
 const paused = matchingRule({ id: 3, matching_text: 'CAFE', budget_item_id: 6, budget_item_name: 'Dining', budget_item_uuid: DINING, is_active: false });
+// The page's conflict check: none here (BudgetMatchingRulesChecks.test.tsx tries them).
+const noConflicts = {
+  window: { start_date: '2025-11-16', end_date: '2026-11-15', days: 365 },
+  transactions: 0,
+  limit: 2000,
+  truncated: false,
+  unchecked: 0,
+  unchecked_rule_uuids: [],
+  conflicts: [],
+  conflicts_limited: false,
+};
 const routes = () => ({
   'GET /budgets/item-matching-rules': [groceries, dining, paused],
   'GET /budgets/items': [budgetItem({ id: 5, name: 'Groceries' }), budgetItem({ id: 6, name: 'Dining' })],
   'GET /merchants': [],
+  'GET /budgets/item-matching-rules/conflicts': noConflicts,
 });
 
 const Where = () => <output data-testid="where">{useLocation().pathname}</output>;

@@ -3,20 +3,28 @@ import {
   budgetAmountUpdateSchema,
   budgetEventsQuery,
   budgetItemCreateSchema,
+  budgetItemMatchingRuleCountsQuery,
+  budgetItemMatchingRuleOrderSchema,
   budgetItemMatchingRuleSchema,
   budgetItemMatchingRulesQuery,
   budgetItemUpdateSchema,
   budgetPeriodCreateSchema,
   budgetPeriodItemsQuery,
   budgetPeriodsQuery,
+  budgetRuleBulkActiveSchema,
   mergeBudgetItemSchema,
+  type BudgetRuleBulkActiveInput,
 } from '@nuggets/shared';
 import BudgetService from '../services/BudgetService.js';
-import { tenantHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
+import { tenantHandler, tenantNetworkHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
 import { parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
 import { BudgetItemArchiveService } from '../services/budgetItems/BudgetItemArchiveService.js';
 import { createBudgetItem, listBudgetItems, updateBudgetItem } from '../services/budgetItems/BudgetItemEditor.js';
 import { BudgetItemMatchingRules } from '../services/budgetItems/BudgetItemMatchingRules.js';
+import { setRulesActive } from '../services/budgetItems/BudgetItemRuleBulk.js';
+import { findRuleConflicts } from '../services/budgetItems/BudgetItemRuleConflicts.js';
+import { BudgetItemRuleMatchCounts } from '../services/budgetItems/BudgetItemRuleMatchCounts.js';
+import { BudgetItemRuleOrder } from '../services/budgetItems/BudgetItemRuleOrder.js';
 import {
   budgetEvents,
   budgetPeriodItems,
@@ -44,6 +52,8 @@ export function createBudgetRoutes(): Router {
   const budgetService = new BudgetService();
   const archives = new BudgetItemArchiveService();
   const rules = new BudgetItemMatchingRules();
+  const ruleOrder = new BudgetItemRuleOrder();
+  const ruleCounts = new BudgetItemRuleMatchCounts();
 
   // ====================================================================
   // BUDGET ITEMS ENDPOINTS
@@ -188,6 +198,18 @@ export function createBudgetRoutes(): Router {
     res.json(await rules.list({ budgetItemUuid: budget_item_uuid, budgetItemId: budget_item_id }));
   }));
 
+  // How many recent transactions the rules match, one item's or all: the Rules page's test panel.
+  // Its counting runs outside a transaction (the regex worker may take a while), reading in a short one.
+  router.get('/item-matching-rules/match-counts', validateQuery(budgetItemMatchingRuleCountsQuery), tenantNetworkHandler(async (req: AuthenticatedRequest, res, tenantId) => {
+    const { budget_item_uuid } = parsedQuery(req, budgetItemMatchingRuleCountsQuery);
+    res.json(await ruleCounts.counts(tenantId, { budgetItemUuid: budget_item_uuid }));
+  }));
+
+  // Put one budget item's rules in a new order (every rule of the item, by uuid): their priorities follow it.
+  router.put('/items/:uuid/matching-rule-order', validateBody(budgetItemMatchingRuleOrderSchema), tenantHandler(async (req: AuthenticatedRequest, res) => {
+    res.json(await ruleOrder.reorder(String(req.params.uuid), req.body.rule_uuids));
+  }));
+
   // Create budget item matching rule
   router.post('/item-matching-rules', validateBody(budgetItemMatchingRuleSchema), tenantHandler(async (req: AuthenticatedRequest, res) => {
     res.status(201).json(await rules.create(req.body));
@@ -202,6 +224,17 @@ export function createBudgetRoutes(): Router {
   router.delete('/item-matching-rules/:uuid', tenantHandler(async (req: AuthenticatedRequest, res) => {
     await rules.delete(String(req.params.uuid));
     res.status(204).send();
+  }));
+
+  // Where two rules for different budget items match the same transaction: the Budget matching page's warnings.
+  router.get('/item-matching-rules/conflicts', tenantHandler(async (_req: AuthenticatedRequest, res) => {
+    res.json(await findRuleConflicts());
+  }));
+
+  // Pause or resume several rules at once (by uuid, all or none).
+  router.put('/item-matching-rules/bulk/active', validateBody(budgetRuleBulkActiveSchema), tenantHandler(async (req: AuthenticatedRequest, res) => {
+    const { rule_uuids, is_active } = req.body as BudgetRuleBulkActiveInput;
+    res.json(await setRulesActive(rule_uuids, is_active));
   }));
 
   return router;

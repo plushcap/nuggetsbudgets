@@ -1,6 +1,9 @@
 import React, { useId, useMemo, useState } from 'react';
 import { Box, Button, Select, Text, TextField } from '@radix-ui/themes';
+import type { BudgetItemMatchingRuleCount, BudgetItemMatchingRuleCounts } from '@nuggets/shared';
 import type { BudgetItemMatchingRule } from '../../services/api';
+import { byMatchOrder, useBudgetItemMatchingRuleCountsQuery } from '../../hooks/queries/budgetRuleOrder';
+import { formatCalendarDate } from '../../utils/dateUtils';
 import CurrencyInput from '../CurrencyInput';
 import FormSection, { FormField, fieldHintId } from '../FormSection';
 import KeyValueList, { KeyValueRow } from '../KeyValueList';
@@ -18,13 +21,34 @@ interface BudgetRuleTestPanelProps {
   rules: readonly BudgetItemMatchingRule[];
   /** The budget items nothing new is filed under (their rules don't run). */
   archivedItemIds: ReadonlySet<number>;
-  /** On a budget item's page: the item, so the result says how its own rules fare. */
-  focusItem?: { id: number; name: string } | undefined;
+  /** On a budget item's page: the item, so the result says how its own rules fare (and, with its uuid, how many past transactions they would file). */
+  focusItem?: { id: number; name: string; uuid?: string | undefined } | undefined;
 }
 
 const NO_MERCHANT = 'none';
 
-const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
+const plural = (count: number, one: string, many: string): string => `${count.toLocaleString()} ${count === 1 ? one : many}`;
+
+/** A rule's count over the window, in words: its own matches, and how many it would file when others take some first. */
+function ruleCountText(count: BudgetItemMatchingRuleCount | undefined): string {
+  if (!count) return '—';
+  if (count.skipped === 'too_slow') return 'Too slow to count';
+  if (count.skipped === 'invalid_pattern') return 'Can’t count this pattern';
+  if (count.skipped === 'not_counted') return 'Not counted';
+  const matches = count.matches ?? 0;
+  const text = plural(matches, 'transaction would match', 'transactions would match');
+  return count.wins !== null && count.wins !== matches ? `${text}, ${count.wins.toLocaleString()} filed by it` : text;
+}
+
+/** The window's dates and what the counts leave out, under them. */
+function countsNote(counts: BudgetItemMatchingRuleCounts): string {
+  const day = (value: string) => formatCalendarDate(value, undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  const parts = [`Transactions dated ${day(counts.window.start_date)} to ${day(counts.window.end_date)}, read as an import reads them.`];
+  if (counts.truncated) parts.push(`Only the latest ${counts.limit.toLocaleString()} are counted.`);
+  if (counts.incomplete) parts.push('A regex rule too slow to count is left out, as an import would skip it.');
+  parts.push('A rule can match a transaction another rule takes first: “filed” counts the ones it would win.');
+  return parts.join(' ');
+}
 
 /**
  * The rules pages' test panel: a sample description and amount, tried against the rules the
@@ -80,6 +104,18 @@ const BudgetRuleTestPanel: React.FC<BudgetRuleTestPanelProps> = ({ title, rules,
   };
 
   const winner = result?.winner ?? null;
+
+  // How many past transactions the rules match, on a budget item's page: asked for once something has been tested.
+  const showCounts = tested !== null && !!focusItem?.uuid;
+  const counts = useBudgetItemMatchingRuleCountsQuery(focusItem?.uuid, { enabled: showCounts });
+  const countByUuid = useMemo(() => new Map((counts.data?.rules ?? []).map((count) => [count.uuid, count])), [counts.data]);
+  const focusRules = useMemo(
+    () => (focusItem ? rules.filter((rule) => rule.budget_item_id === focusItem.id).sort(byMatchOrder) : []),
+    [rules, focusItem],
+  );
+  const windowLabel = `Last ${counts.data?.window.days ?? 90} days`;
+  const countText = (rule: BudgetItemMatchingRule): string =>
+    counts.isError ? 'Couldn’t count' : counts.data ? ruleCountText(countByUuid.get(rule.uuid)) : 'Counting…';
   const ownRuleAlsoMatches = !!focusItem && !!result && result.others.some((rule) => rule.budget_item_id === focusItem.id);
 
   return (
@@ -138,6 +174,7 @@ const BudgetRuleTestPanel: React.FC<BudgetRuleTestPanelProps> = ({ title, rules,
                 />
               )}
               {winner && <KeyValueRow label="Priority" value={winner.priority ?? '—'} />}
+              {showCounts && winner && <KeyValueRow label={windowLabel} value={countText(winner)} />}
               {focusItem && winner && winner.budget_item_id !== focusItem.id && (
                 <KeyValueRow
                   label={focusItem.name}
@@ -160,6 +197,43 @@ const BudgetRuleTestPanel: React.FC<BudgetRuleTestPanelProps> = ({ title, rules,
                   ? 'With no rule, an import may still choose a budget item from the merchant’s history or a similar name.'
                   : 'The first matching rule wins: a merchant’s rules first, then by priority.'}
             </Text>
+          </Box>
+        </SectionCard>
+      )}
+
+      {showCounts && focusItem && (
+        <SectionCard label={windowLabel} padded>
+          <Box aria-live="polite" aria-busy={counts.isPending}>
+            {counts.isError ? (
+              <Text as="p" color="gray">
+                The past transactions couldn’t be counted. Test again to retry.
+              </Text>
+            ) : !counts.data ? (
+              <Text as="p" color="gray">
+                Counting past transactions…
+              </Text>
+            ) : (
+              <>
+                <KeyValueList>
+                  <KeyValueRow
+                    label={`Filed under ${focusItem.name}`}
+                    value={`${(counts.data.item_matched ?? 0).toLocaleString()} of ${plural(counts.data.transactions, 'transaction', 'transactions')}`}
+                  />
+                  <KeyValueRow label="Filed by any rule" value={plural(counts.data.matched, 'transaction', 'transactions')} />
+                  {focusRules.map((rule, i) => (
+                    <KeyValueRow
+                      key={rule.uuid}
+                      label={`Rule ${i + 1}${rule.is_active ? '' : ' (paused)'}: ${describeRule(rule)}`}
+                      value={countText(rule)}
+                      {...(countByUuid.get(rule.uuid)?.skipped ? { tone: 'amber' as const } : {})}
+                    />
+                  ))}
+                </KeyValueList>
+                <Text as="p" color="gray" mt="3" className={SMALL_TEXT}>
+                  {countsNote(counts.data)}
+                </Text>
+              </>
+            )}
           </Box>
         </SectionCard>
       )}

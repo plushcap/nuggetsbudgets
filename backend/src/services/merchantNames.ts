@@ -23,13 +23,14 @@ export function findMerchantByName(name: string): Promise<{ id: number } | undef
 
 /**
  * The active ledger's merchant named `name` (any case), created with `values` if it has
- * none. When a concurrent request creates the name between the lookup and the insert,
- * the insert does nothing (it waits for that request's row) and its merchant is returned.
+ * none (`createdByImport`: the bank import is making it, autoCreatedMerchants.ts). When a
+ * concurrent request creates the name between the lookup and the insert, the insert does
+ * nothing (it waits for that request's row) and its merchant is returned.
  * Runs on the request's transaction (getDb()).
  */
 export async function findOrCreateMerchant(
   name: string,
-  values: { notes?: string | null } = {}
+  values: { notes?: string | null; createdByImport?: boolean } = {}
 ): Promise<{ id: number; created: boolean }> {
   const db = getDb();
   const byName = () => findMerchantByName(name);
@@ -39,7 +40,7 @@ export async function findOrCreateMerchant(
 
   const inserted = await db
     .insertInto('merchants')
-    .values({ name, notes: values.notes ?? null })
+    .values({ name, notes: values.notes ?? null, created_by_import: values.createdByImport === true })
     .onConflict((oc) => oc.expression(merchantNameConflictTarget).doNothing())
     .returning('id')
     .executeTakeFirst();

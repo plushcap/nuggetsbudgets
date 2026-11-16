@@ -31,6 +31,8 @@ const WRITERS: Record<string, { check: string } | { exempt: string }> = {
   'services/accounts/AccountService.ts': { check: 'assertTransactionsOpen' },
   'services/budgetItems/BudgetItemTypeChange.ts': { check: 'assertPeriodItemsOpen' },
   'services/merchants/MerchantRuleService.ts': { check: 'transactionsInClosedPeriods' },
+  // A new rule taking its matches: those a closed month holds (their own, a split's, a transfer's) keep their merchant.
+  'services/merchants/takeRuleMatches.ts': { check: 'closedAmong' },
   'services/maintenance/budgetPeriodItemRepair.ts': { check: 'closedAmong' },
   'services/BalanceRebalanceService.ts': { check: 'openPeriodForImport' },
   // A bank sync: a closed month's new row is filed under no period, and a row already in one

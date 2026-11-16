@@ -21,9 +21,17 @@ import {
   merchantRemoveUnusedResponseSchema,
   merchantResponseSchema,
   merchantRuleListResponseSchema,
+  merchantRuleMatchesQuery,
+  merchantRuleMatchesResponseSchema,
   merchantRulePreviewResponseSchema,
   merchantRuleResponseSchema,
+  merchantRuleSuggestionsResponseSchema,
+  merchantTakeRuleMatchesResponseSchema,
   queryString,
+  type CountedMerchantRuleMethod,
+  type MerchantRuleMatches,
+  type MerchantRuleSuggestions,
+  type MerchantTakeRuleMatches,
   type MerchantLite as SharedMerchantLite,
   type MerchantPageResponse,
   type MerchantShow,
@@ -295,8 +303,13 @@ export const testMerchantRules = async (merchantUuid: string): Promise<MerchantR
 /**
  * Apply merchant rules to specific transactions
  */
-export const applyMerchantRules = async (merchantUuid: string, transactionIds: number[]): Promise<{
+export const applyMerchantRules = async (
+  merchantUuid: string,
+  transactionIds: number[],
+  options: { onlyWithoutMerchant?: boolean } = {},
+): Promise<{
   updatedCount: number;
+  skippedAssignedCount?: number | undefined;
   merchantName: string;
   message: string;
 }> => {
@@ -304,11 +317,68 @@ export const applyMerchantRules = async (merchantUuid: string, transactionIds: n
     const response = await fetch(`${API_BASE_URL}/merchants/${merchantUuid}/apply-rules`, {
       method: 'POST',
       headers: getAuthHeaders(),
-      body: JSON.stringify({ transactionIds }),
+      body: JSON.stringify(options.onlyWithoutMerchant ? { transactionIds, onlyWithoutMerchant: true } : { transactionIds }),
     });
     return parseAnswer(merchantApplyRulesResponseSchema, await handleResponse<unknown>(response), 'merchant rules applied');
   } catch (error) {
     logger.error({ err: error, merchantUuid, endpoint: `/merchants/${merchantUuid}/rules/apply` }, 'Failed to apply merchant rules');
+    throw error;
+  }
+};
+
+/**
+ * Rules that would give a merchant imported transactions without one, from bank text that
+ * resembles its name or its rules, each counted by the server.
+ */
+export const getMerchantRuleSuggestions = async (merchantUuid: string): Promise<MerchantRuleSuggestions> => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/merchants/${merchantUuid}/rule-suggestions`, { headers: getAuthHeaders() });
+    return parseAnswer(merchantRuleSuggestionsResponseSchema, await handleResponse<unknown>(response), 'merchant rule suggestions');
+  } catch (error) {
+    logger.error({ err: error, merchantUuid, endpoint: '/merchants/:uuid/rule-suggestions' }, 'Failed to fetch merchant rule suggestions');
+    throw error;
+  }
+};
+
+/**
+ * What a rule not saved yet would match among the imported transactions of the last twelve
+ * months: those without a merchant (with their ids, the newest 500), the merchant's own
+ * (`merchantUuid`) and other merchants'.
+ */
+export const countMerchantRuleMatches = async (rule: {
+  method: CountedMerchantRuleMethod;
+  text: string;
+  merchantUuid?: string | undefined;
+}): Promise<MerchantRuleMatches> => {
+  try {
+    const query = queryString(merchantRuleMatchesQuery, { method: rule.method, text: rule.text, merchant_uuid: rule.merchantUuid });
+    const response = await fetch(`${API_BASE_URL}/merchants/rule-matches${query}`, { headers: getAuthHeaders() });
+    return parseAnswer(merchantRuleMatchesResponseSchema, await handleResponse<unknown>(response), 'merchant rule matches');
+  } catch (error) {
+    logger.error({ err: error, method: rule.method, endpoint: '/merchants/rule-matches' }, 'Failed to count merchant rule matches');
+    throw error;
+  }
+};
+
+/**
+ * Gives a merchant what its new rule matches among the imported transactions without a merchant
+ * or under merchants the import created, and merges away those merchants it leaves with none.
+ * `matchesToken` is the count's (countMerchantRuleMatches): the server refuses (409
+ * RULE_MATCHES_CHANGED) when the transactions are no longer the ones counted.
+ */
+export const takeMerchantRuleMatches = async (
+  merchantUuid: string,
+  rule: { method: CountedMerchantRuleMethod; text: string; matchesToken: string },
+): Promise<MerchantTakeRuleMatches> => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/merchants/${merchantUuid}/take-rule-matches`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ method: rule.method, text: rule.text, matchesToken: rule.matchesToken }),
+    });
+    return parseAnswer(merchantTakeRuleMatchesResponseSchema, await handleResponse<unknown>(response), 'merchant rule matches taken');
+  } catch (error) {
+    logger.error({ err: error, merchantUuid, endpoint: '/merchants/:uuid/take-rule-matches' }, 'Failed to take merchant rule matches');
     throw error;
   }
 };

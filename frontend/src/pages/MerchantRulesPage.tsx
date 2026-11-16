@@ -13,14 +13,16 @@ import PageLoader from '../components/PageLoader';
 import MerchantRuleForm from '../components/merchants/MerchantRuleForm';
 import MerchantRuleList from '../components/merchants/MerchantRuleList';
 import MerchantRuleSampleTest from '../components/merchants/MerchantRuleSampleTest';
+import MerchantRuleSuggestions from '../components/merchants/MerchantRuleSuggestions';
 import MerchantRuleTestSection from '../components/merchants/MerchantRuleTestSection';
 import { merchantPaths } from '../components/merchants/merchantFields';
 import { useBreadcrumb } from '../components/shell/pageChrome';
 import { EMPTY_LIST } from '../utils/emptyList';
 
 /**
- * A merchant's matching rules: add, edit and delete them, try a bank description against
- * them, and find the transactions they match that aren't the merchant's yet.
+ * A merchant's matching rules: add, edit and delete them, rules suggested from its imports
+ * without a merchant, try a bank description against them, and find the transactions they
+ * match that aren't the merchant's yet.
  */
 const MerchantRulesPage: React.FC = () => {
   const { uuid } = useParams<{ uuid: string }>();
@@ -76,6 +78,7 @@ const MerchantRulesPage: React.FC = () => {
 
       <DetailLayout side={<MerchantRuleSampleTest merchant={merchant} rules={rules} />}>
         <MerchantRuleList rules={rules} onAdd={editor.openNew} onEdit={editor.startEdit} onDelete={(rule) => void editor.deleteRule(rule)} />
+        <MerchantRuleSuggestions merchant={merchant} onEdit={editor.openWith} />
         {rules.length > 0 && <MerchantRuleTestSection merchant={merchant} />}
       </DetailLayout>
 

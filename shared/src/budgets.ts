@@ -25,6 +25,7 @@ import type { BudgetItemResponse } from './budgetResponses.js';
  */
 
 const MAX_ROW_ID = INT4_MAX;
+const INT4_MIN = -INT4_MAX - 1;
 
 /**
  * A budget item's optional calendar date: a real day (calendarDay), so 2026-02-30 is
@@ -311,6 +312,103 @@ export type BudgetItemMatchingRuleCreateInput = z.infer<typeof budgetItemMatchin
 export const budgetItemMatchingRulesQuery = z.object({
   budget_item_uuid: queryUuid({ message: 'budget_item_uuid must be a uuid' }),
   budget_item_id: queryInt({ min: 1, max: MAX_ROW_ID, message: 'budget_item_id must be a positive whole number' }),
+});
+
+/** The most rules one reorder may name: more than a budget item has (a ledger's regex rules alone are capped at 100). */
+export const MAX_RULES_PER_ORDER = 1000;
+
+/**
+ * PUT /api/budgets/items/:uuid/matching-rule-order body: every one of the budget item's rules,
+ * by uuid, in the order they should be tried (the first is tried first). A uuid named twice is
+ * a 400 here; a list that isn't exactly the item's rules (one missing, one added since, another
+ * item's) is the service's 409 RULE_ORDER_STALE.
+ */
+export const budgetItemMatchingRuleOrderSchema = z.object({
+  rule_uuids: z
+    .array(z.uuid({ error: 'Each rule must be a uuid' }), { error: 'rule_uuids must be a list of rule uuids' })
+    .min(1, 'Name the budget item’s rules in their new order')
+    .max(MAX_RULES_PER_ORDER, `At most ${MAX_RULES_PER_ORDER} rules can be ordered at once`)
+    .refine((uuids) => new Set(uuids.map((uuid) => uuid.toLowerCase())).size === uuids.length, 'Each rule may appear only once'),
+});
+export type BudgetItemMatchingRuleOrderInput = z.infer<typeof budgetItemMatchingRuleOrderSchema>;
+
+/** The priority a new budget matching rule takes when none is given. */
+export const DEFAULT_RULE_PRIORITY = 100;
+
+/**
+ * The priorities for a budget item's rules put in a new order. `slots`: the priorities its
+ * rules hold, in the order the matcher tries them (ascending, null last); `others`: the
+ * priorities of every other rule of the ledger. Each slot goes to the rule now in its place, so
+ * the item keeps its own numbers. Where two of its rules share a number (every rule starts at
+ * 100), they must differ for the order to hold, so one moves to a free number: kept, wherever
+ * the integers leave room, between the same two of the other items' priorities as before, so
+ * no rule of the item passes another item's rule whose priority differed from its own. Only
+ * the rules of a run with no such room (other items' rules at every number nearby) may cross
+ * one; the other runs stay bounded. A rule with no priority (from before one was required,
+ * tried after every numbered rule) gets a number after every other rule's. A move never makes
+ * a 0 a rule didn't hold (the rule form and the save turn 0 into 100).
+ * The server writes these; the Rules page shows them before it answers.
+ */
+export function ruleOrderPriorities(slots: ReadonlyArray<number | null>, others: ReadonlyArray<number | null> = []): number[] {
+  const numbered = others.filter((o): o is number => o !== null).sort((a, b) => a - b);
+  const highestOther = numbered.length > 0 ? (numbered[numbered.length - 1] as number) : null;
+  /** The free range a slot may move in without passing another item's priority: [lo, hi]. */
+  const rangeOf = (slot: number | null): [number, number] => {
+    if (slot === null) return [highestOther === null ? INT4_MIN : Math.min(highestOther + 1, INT4_MAX), INT4_MAX];
+    let lo = INT4_MIN;
+    let hi = INT4_MAX;
+    for (const o of numbered) {
+      if (o < slot) lo = o + 1;
+      else if (o > slot) {
+        hi = o - 1;
+        break;
+      }
+    }
+    return [lo, hi];
+  };
+  /** Each slot placed within its range, or the index of one that can't be. */
+  const place = (ranges: ReadonlyArray<[number, number]>): number[] | number => {
+    // Up from each slot, one past the one before where they meet (never onto 0 a slot didn't hold)...
+    const up: number[] = [];
+    slots.forEach((slot, i) => {
+      const prev = i > 0 ? (up[i - 1] as number) : null;
+      const own = slot ?? Math.max(prev === null ? DEFAULT_RULE_PRIORITY : prev + 1, (ranges[i] as [number, number])[0]);
+      let value = prev === null ? own : Math.max(own, prev + 1);
+      if (value === 0 && slot !== 0) value = 1;
+      up.push(value);
+    });
+    // ...then down from each range's top where that ran past it.
+    const placed = [...up];
+    for (let i = placed.length - 1; i >= 0; i--) {
+      const [lo, hi] = ranges[i] as [number, number];
+      const next = i + 1 < placed.length ? (placed[i + 1] as number) - 1 : INT4_MAX;
+      let value = Math.min(placed[i] as number, hi, next);
+      if (value === 0 && slots[i] !== 0) value = -1;
+      if (value < lo) return i;
+      placed[i] = value;
+    }
+    return placed;
+  };
+  // Each run of slots sharing a range is bounded on its own: only a run with no room is let out of it.
+  const ranges = slots.map((slot) => rangeOf(slot));
+  for (let tries = 0; tries <= slots.length; tries++) {
+    const result = place(ranges);
+    if (typeof result !== 'number') return result;
+    const [lo, hi] = ranges[result] as [number, number];
+    if (lo === INT4_MIN && hi === INT4_MAX) break;
+    ranges.forEach((range, i) => {
+      if (range[0] === lo && range[1] === hi) ranges[i] = [INT4_MIN, INT4_MAX];
+    });
+  }
+  throw new RangeError('Too many rules to give each its own priority');
+}
+
+/**
+ * GET /api/budgets/item-matching-rules/match-counts: how many of the ledger's recent
+ * transactions each rule matches; with a budget item (by uuid), also how many its own rules file.
+ */
+export const budgetItemMatchingRuleCountsQuery = z.object({
+  budget_item_uuid: queryUuid({ message: 'budget_item_uuid must be a uuid' }),
 });
 
 // The budget answers' schemas are in budgetResponses.ts.
