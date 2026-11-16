@@ -103,6 +103,7 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
       monthly_spending: centsToAmount(sustainable.monthly_spending_cents),
       year: sustainable.year,
       achievable: sustainable.achievable,
+      capped: sustainable.capped,
     },
     people: model.people.map((p) => {
       const fra = fullRetirementAgeMonths(p.birth_date);

@@ -35,16 +35,41 @@ const SCOPE_TEXT: Record<SustainableSpending['scope'], string> = { optional: 'es
 /** The year a person reaches an age in months. */
 const yearAt = (birthDate: string, months: number): number => Number(addMonthsToDay(birthDate, months).slice(0, 4));
 
-/** The chart's markers: each in-plan person's retirement and Social Security claim. */
+/** Names as a list: "Morgan", "Morgan and Sasha", "Morgan, Sasha and Riley". */
+const namesText = (names: readonly string[]): string => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+
+/**
+ * The chart's markers: each in-plan person's retirement and Social Security claim, one marker a
+ * year (labels drawn on one line would overlap): "Morgan and Sasha retire", "Morgan retires ·
+ * Sasha claims SS".
+ */
 export function yearMarkers(model: RetirementModel): YearMarker[] {
-  const markers: YearMarker[] = [];
+  const byYear = new Map<number, { retire: string[]; claim: string[] }>();
+  const at = (year: number) => {
+    let entry = byYear.get(year);
+    if (!entry) {
+      entry = { retire: [], claim: [] };
+      byYear.set(year, entry);
+    }
+    return entry;
+  };
   for (const person of model.people.filter((p) => p.in_plan)) {
-    if (person.retirement_age_months !== null) markers.push({ year: yearAt(person.birth_date, person.retirement_age_months), label: `${person.name} retires` });
+    if (person.retirement_age_months !== null) at(yearAt(person.birth_date, person.retirement_age_months)).retire.push(person.name);
     if (person.ss_benefit_at_fra_cents !== null) {
-      markers.push({ year: yearAt(person.birth_date, person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date)), label: `${person.name} claims SS` });
+      at(yearAt(person.birth_date, person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date))).claim.push(person.name);
     }
   }
-  return markers;
+  return [...byYear.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([year, { retire, claim }]) => ({
+      year,
+      label: [
+        retire.length ? `${namesText(retire)} ${retire.length > 1 ? 'retire' : 'retires'}` : '',
+        claim.length ? `${namesText(claim)} ${claim.length > 1 ? 'claim' : 'claims'} SS` : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    }));
 }
 
 /** The first in-plan person's age in a year: what a depletion year is said as. */
@@ -100,7 +125,19 @@ export const AnswerCards: React.FC<AnswerCardsProps> = ({ model, projection, sol
       />
       <Stat
         label="Spending supported"
-        value={solved === null ? '…' : solved.sustainable.achievable ? <Money amount={centsToAmount(solved.sustainable.monthly_spending_cents)} /> : 'None'}
+        value={
+          solved === null ? (
+            '…'
+          ) : !solved.sustainable.achievable ? (
+            'None'
+          ) : solved.sustainable.capped ? (
+            <>
+              More than <Money amount={centsToAmount(solved.sustainable.monthly_spending_cents)} />
+            </>
+          ) : (
+            <Money amount={centsToAmount(solved.sustainable.monthly_spending_cents)} />
+          )
+        }
         note={
           solved === null
             ? ''
@@ -253,7 +290,7 @@ const RetirementOverview: React.FC<RetirementTabProps> = ({ answer, plan, base, 
   return (
     <PageStack roomy>
       {answer.warnings.map((warning) => (
-        <Notice key={`${warning.code}-${warning.account_uuid ?? ''}`} tone="warn" title={warning.code === 'SETTINGS_INVALID' ? 'The base plan’s phases are used' : 'Left out of the plan'}>
+        <Notice key={`${warning.code}-${warning.account_uuid ?? ''}-${warning.cash_flow_uuid ?? ''}`} tone="warn" title={warning.code === 'SETTINGS_INVALID' ? 'The base plan’s phases are used' : 'Left out of the plan'}>
           {warning.message}
         </Notice>
       ))}

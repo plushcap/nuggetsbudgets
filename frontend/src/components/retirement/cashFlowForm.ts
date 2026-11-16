@@ -8,7 +8,7 @@ export type CashFlowBody = { [K in keyof Omit<RetirementCashFlowUpdateInput, 'ex
 
 /**
  * A cash flow's form from its row, and its body from the form. People are uuids in the form
- * ('first' for the household's retirement, 'none' for no owner) and ids in the row.
+ * ('household' for the household's retirement, 'none' for no owner) and ids in the row.
  */
 
 export interface PersonIds {
@@ -28,11 +28,11 @@ export function cashFlowForm(row: RetirementCashFlow, ids: PersonIds): CashFlowF
     repeats: row.every_n_years !== null,
     every_n_years: text(row.every_n_years),
     start_kind: row.start_kind,
-    start_person: ids.uuidOf(row.start_person_id) ?? 'first',
+    start_person: ids.uuidOf(row.start_person_id) ?? 'household',
     start_age_years: text(row.start_age_years),
     start_date: row.start_date ?? '',
     end_kind: row.end_kind,
-    end_person: ids.uuidOf(row.end_person_id) ?? 'first',
+    end_person: ids.uuidOf(row.end_person_id) ?? 'household',
     end_age_years: text(row.end_age_years),
     end_date: row.end_date ?? '',
     inflation_class: row.inflation_class,
@@ -45,7 +45,7 @@ export function cashFlowForm(row: RetirementCashFlow, ids: PersonIds): CashFlowF
 
 /** The whole row the form says, as a body (every field). */
 export function cashFlowBody(form: CashFlowFormData, ids: PersonIds): CashFlowBody {
-  const person = (uuid: string) => (uuid === 'first' || uuid === 'none' ? null : ids.idOf(uuid));
+  const person = (uuid: string) => (uuid === 'household' || uuid === 'none' ? null : ids.idOf(uuid));
   const once = form.frequency === 'once';
   const repeats = form.frequency !== 'monthly' && form.repeats;
   const startKind = form.start_kind;
@@ -82,7 +82,7 @@ export interface CashFlowTemplate {
 /** The dialog's starting points: a pension, part-time work, college for each child, a car every N years, a home sale, an inheritance. */
 export function cashFlowTemplates(people: readonly RetirementModelPerson[], today: string): CashFlowTemplate[] {
   const base = createDefaultCashFlowForm();
-  const first = people.find((p) => p.in_plan)?.uuid ?? 'first';
+  const first = people.find((p) => p.in_plan)?.uuid ?? 'household';
   const inTenYears = addMonthsToDay(today, 120);
   const templates: CashFlowTemplate[] = [
     {

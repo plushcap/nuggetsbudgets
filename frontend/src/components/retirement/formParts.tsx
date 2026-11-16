@@ -162,10 +162,10 @@ export function AmountField<T extends FieldValues>({ control, name, id, label, e
   );
 }
 
-/** The plan's people as choices, by uuid. `first` adds "The household's retirement"; `none` adds "No one". */
-export function personChoices(people: readonly RetirementModelPerson[], { first = false, none = false, inPlanOnly = false } = {}): Choice[] {
+/** The plan's people as choices, by uuid. `household` adds the household's retirement ("When the last of us retires"); `none` adds "No one". */
+export function personChoices(people: readonly RetirementModelPerson[], { household = false, none = false, inPlanOnly = false } = {}): Choice[] {
   return [
-    ...(first ? [{ value: 'first', label: 'When the last of us retires' }] : []),
+    ...(household ? [{ value: 'household', label: 'When the last of us retires' }] : []),
     ...(none ? [{ value: 'none', label: 'No one' }] : []),
     ...people.filter((p) => !inPlanOnly || p.in_plan).map((p) => ({ value: p.uuid, label: p.name })),
   ];

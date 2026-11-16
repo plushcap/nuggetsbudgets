@@ -1148,7 +1148,7 @@ export interface RetirementAccountSettings {
   overridden_fields: Generated<string[]>;
   plan_id: number;
   /**
-   * The manual mix (with bond_percent and cash_percent, summing to 100), used only when the account has no holdings.
+   * The manual mix (with bond_percent and cash_percent, summing to 100); set, it wins over the account's holdings.
    */
   stock_percent: Numeric | null;
   tenant_id: Generated<number>;

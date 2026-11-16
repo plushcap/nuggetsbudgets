@@ -10,7 +10,9 @@ import {
   SPENDING_AMOUNT_BASES,
   SPENDING_FATES,
   defaultSpendingFate,
+  householdRetirementMonthIndex,
   spendingItemProblem,
+  type RetirementModel,
   type RetirementModelPerson,
   type RetirementModelSpendingItem,
   type RetirementModelSpendingMeta,
@@ -34,7 +36,7 @@ import { logger } from '../../utils/logger';
 import ScenarioChange from './ScenarioChange';
 import { bodyToSend } from './scenarioBody';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberOf, numberText, personChoices } from './formParts';
-import { BASIS_LABELS, addMonthsToDay, FATE_LABELS, INFLATION_LABELS, MILESTONE_LABELS, milestoneText, percentText } from './retirementText';
+import { BASIS_LABELS, FATE_LABELS, INFLATION_LABELS, MILESTONE_LABELS, milestoneText, percentText } from './retirementText';
 import type { RetirementTabProps } from './types';
 
 const fateSchema = z.object({
@@ -64,7 +66,7 @@ const formOf = (meta: RetirementModelSpendingMeta, item: RetirementModelSpending
     custom_monthly_amount: row.custom_monthly_amount === null || row.custom_monthly_amount === undefined ? null : Number(row.custom_monthly_amount),
     change_percent: row.change_percent === null || row.change_percent === undefined ? '' : String(Number(row.change_percent)),
     milestone_kind: row.milestone_kind ?? 'retirement',
-    milestone_person: milestone && milestone.kind !== 'date' && milestone.person_uuid ? milestone.person_uuid : 'first',
+    milestone_person: milestone && milestone.kind !== 'date' && milestone.person_uuid ? milestone.person_uuid : 'household',
     milestone_age_years: row.milestone_age_years === null || row.milestone_age_years === undefined ? '' : String(row.milestone_age_years),
     milestone_date: row.milestone_date ?? '',
     inflation_class: row.inflation_class,
@@ -99,7 +101,7 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
   const bodyOf = (values: SpendingFateFormData): RetirementSpendingItemBody => {
     const withMilestone = needsMilestone(values.fate);
     const k = values.milestone_kind;
-    const person = values.milestone_person === 'first' ? null : personId(values.milestone_person);
+    const person = values.milestone_person === 'household' ? null : personId(values.milestone_person);
     return {
       fate: values.fate,
       amount_basis: values.amount_basis,
@@ -141,12 +143,18 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
         milestone_age_years: 'Give the age.',
         milestone_date: 'Give the date.',
       };
-      setError(field, { message: said[field] ?? problem.message });
+      setError(field, { message: (problem.missing && said[field]) || problem.message });
+      return;
+    }
+    // A scenario stores only what changed here (the server adds the fields each goes with); the rest keeps following the base plan.
+    const data = bodyToSend(body, bodyOf(initial), isScenario);
+    // Nothing changed in a scenario: nothing to store (an empty row would only mark the item changed).
+    if (Object.keys(data).length === 0) {
+      onOpenChange(false);
       return;
     }
     try {
-      // A scenario stores only what changed here (the server adds the fields each goes with); the rest keeps following the base plan.
-      await put.mutateAsync({ planUuid, budgetItemUuid: meta.budget_item_uuid, data: bodyToSend(body, bodyOf(initial), isScenario) });
+      await put.mutateAsync({ planUuid, budgetItemUuid: meta.budget_item_uuid, data });
       toast.success(`${meta.name} saved`);
       onOpenChange(false);
     } catch (err) {
@@ -188,7 +196,7 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
               <Grid columns={{ initial: '1', sm: '2' }} gap="4">
                 <SelectField control={control} name="milestone_kind" id={id('when')} label="When" choices={choicesOf(MILESTONE_LABELS)} error={errors.milestone_kind} />
                 {kind === 'retirement' && (
-                  <SelectField control={control} name="milestone_person" id={id('whose')} label="Whose retirement" choices={personChoices(people, { first: true, inPlanOnly: true })} />
+                  <SelectField control={control} name="milestone_person" id={id('whose')} label="Whose retirement" choices={personChoices(people, { household: true, inPlanOnly: true })} />
                 )}
                 {kind === 'person_age' && (
                   <>
@@ -223,7 +231,7 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
   );
 };
 
-/** An item's fate in words: "Continues", "Ends at the first retirement", "Changes −30% at Sam's retirement". */
+/** An item's fate in words: "Continues", "Ends when the last of us retires", "Changes −30% at Sam's retirement". */
 const fateText = (item: RetirementModelSpendingItem | undefined, people: readonly RetirementModelPerson[]): string => {
   if (!item) return FATE_LABELS.continues;
   switch (item.fate) {
@@ -237,13 +245,14 @@ const fateText = (item: RetirementModelSpendingItem | undefined, people: readonl
   }
 };
 
-/** The year the first in-plan person retires (the household's retirement), or null. */
-export function householdRetirementYear(people: readonly RetirementModelPerson[]): number | null {
-  const days = people
-    .filter((p) => p.in_plan && p.retirement_age_months !== null)
-    .map((p) => addMonthsToDay(p.birth_date, p.retirement_age_months as number));
-  if (days.length === 0) return null;
-  return Number(days.sort()[0]?.slice(0, 4));
+/**
+ * The first whole calendar year of the household's retirement, as the engine counts it (when the
+ * last working person in the plan retires; that year itself when it is in January), or null when
+ * no one in the plan works.
+ */
+export function firstRetiredYear(model: RetirementModel): number | null {
+  if (!model.people.some((p) => p.in_plan && p.retirement_age_months !== null)) return null;
+  return Math.ceil(householdRetirementMonthIndex(model) / 12);
 }
 
 /** Spending: the budget's expense items, each with its figures and its fate in retirement. */
@@ -268,8 +277,9 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
   const todayCents = now.reduce((sum, item) => sum + item.monthly_cents, 0);
   const essentialCents = now.filter((item) => item.essential).reduce((sum, item) => sum + item.monthly_cents, 0);
   // At retirement: the projection's first whole year after the household retires, a month.
-  const retireYear = householdRetirementYear(people);
-  const retiredYear = retireYear === null ? undefined : projection.years.find((y) => y.year === retireYear + 1 && y.months === 12);
+  const retireYear = firstRetiredYear(answer.model);
+  // The engine's year for it: the last projected when the plan ends before that one.
+  const retiredYear = retireYear === null ? undefined : (projection.years.find((y) => y.year >= retireYear && y.months === 12) ?? projection.years[projection.years.length - 1]);
   const retiredBudgetCents = retiredYear ? Math.round(retiredYear.spending.total_cents / 12) : null;
 
   const restoreBase = async (meta: RetirementModelSpendingMeta) => {
@@ -294,7 +304,7 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
         <Stat
           label="At retirement"
           value={retiredBudgetCents === null ? 'No retirement date' : <Money amount={centsToAmount(retiredBudgetCents)} />}
-          note={retireYear === null ? 'No one in the plan is working' : `a month in ${retireYear + 1}, with fates and cash flows`}
+          note={retireYear === null ? 'No one in the plan is working' : `a month in ${retiredYear?.year ?? retireYear}, with fates and cash flows`}
         />
       </StatBand>
 

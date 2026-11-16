@@ -128,6 +128,8 @@ function modelAnswer({ planUuid = BASE_UUID, scenarioRows = false, splitAsOf = '
         suggested_tax_treatment: 'traditional',
         owner_person_uuid: SAM,
         allocation_source: 'holdings',
+        allocation_as_of: '2026-08-01',
+        prices_as_of: '2026-09-01',
         holdings_value_cents: 45_000_000,
         settings: null,
       },
@@ -394,6 +396,117 @@ describe('RetirementPage', () => {
       tax_split_as_of: '2026-01-10',
     });
     expect(server.calls('GET /accounts/:uuid')).toHaveLength(0);
+  });
+
+  it('says why a flow can’t be saved when its end is before its start, not that a value is missing', async () => {
+    const server = serve({ 'POST /retirement/plans/:uuid/cash-flows': { status: 500, body: { error: 'x', code: 'INTERNAL_ERROR', requestId: 'r' } } });
+    renderPage('/retirement?tab=events');
+    await userEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'College for Ava' }));
+    const dialog = await screen.findByRole('dialog');
+    // The template starts at 18 and ends at 22: an end at 17 is before the start.
+    const endAge = within(dialog).getAllByLabelText('Age')[1] as HTMLElement;
+    await userEvent.clear(endAge);
+    await userEvent.type(endAge, '17');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByText(/can't end before it starts: the end age is below the start age/)).toBeInTheDocument();
+    expect(within(dialog).queryByText('Give the age.')).toBeNull();
+    expect(server.calls('POST /retirement/plans/:uuid/cash-flows')).toHaveLength(0);
+  });
+
+  it('stores nothing when a scenario’s dialog is saved unchanged', async () => {
+    const server = serve({
+      'PUT /retirement/plans/:uuid/people/:personUuid': { status: 500, body: { error: 'x', code: 'INTERNAL_ERROR', requestId: 'r' } },
+      'PUT /retirement/plans/:uuid/spending/:budgetItemUuid': { status: 500, body: { error: 'x', code: 'INTERNAL_ERROR', requestId: 'r' } },
+    });
+    const { unmount } = renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=people`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(0);
+    unmount();
+
+    renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=spending`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Groceries' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(server.calls('PUT /retirement/plans/:uuid/spending/:budgetItemUuid')).toHaveLength(0);
+  });
+
+  it('shows a scenario’s change the base moved under as left out, and saves a change of another field', async () => {
+    const BASE_FLOW = uuidFor(44, 1);
+    const CHANGE = uuidFor(44, 2);
+    const flowRow = (over: object) => ({
+      id: 10, uuid: BASE_FLOW, plan_id: 1, name: 'Pension', direction: 'income', kind: 'pension', amount: '1000.00', frequency: 'monthly', every_n_years: null,
+      start_kind: 'person_age', start_person_id: 1, start_age_years: 75, start_date: null, end_kind: 'never', end_person_id: null, end_age_years: null, end_date: null,
+      inflation_class: 'general', cola_percent: null, essential: true, owner_person_id: 1, taxable: true, overrides_cash_flow_id: null, overrides_cash_flow_uuid: null,
+      excluded: false, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...over,
+    });
+    const change = flowRow({ id: 11, uuid: CHANGE, plan_id: 2, end_kind: 'person_age', end_person_id: 1, end_age_years: 70, overrides_cash_flow_id: 10, overrides_cash_flow_uuid: BASE_FLOW, overridden_fields: ['end_kind', 'end_person_id', 'end_age_years', 'end_date'] });
+    const problem = 'A flow can\'t end before it starts: the end age is below the start age.';
+    const leftOutFlow = {
+      uuid: CHANGE, name: 'Pension', direction: 'income', kind: 'pension', amount_cents: 100_000, frequency: 'monthly', every_n_years: null,
+      start: { kind: 'person_age', person_uuid: SAM, age_years: 75 }, end: { kind: 'person_age', person_uuid: SAM, age_years: 70 },
+      inflation_class: 'general', cola_percent: null, essential: true, owner_person_uuid: SAM, taxable: true,
+    } as const;
+    const server = serve({
+      'GET /retirement/plans/:uuid/model': (req: ApiRequest) => {
+        const answer = modelAnswer({ planUuid: req.params.uuid });
+        return req.params.uuid === SCENARIO_UUID
+          ? {
+              ...answer,
+              cash_flows: [{ uuid: CHANGE, source: 'scenario', overrides_cash_flow_uuid: BASE_FLOW, overridden_fields: change.overridden_fields, left_out: { flow: leftOutFlow, problem } }],
+              warnings: [{ code: 'CASH_FLOW_INVALID', account_uuid: null, cash_flow_uuid: CHANGE, message: 'Pension is left out of the projection.' }],
+            }
+          : answer;
+      },
+      'GET /retirement/plans/:uuid/cash-flows': (req: ApiRequest) => ({ cash_flows: [req.params.uuid === SCENARIO_UUID ? change : flowRow({})] }),
+      'PUT /retirement/plans/:uuid/cash-flows/:flowUuid': (req: ApiRequest) => ({ ...change, ...(req.body as object) }),
+    });
+    renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=events`);
+    const row = await screen.findByRole('row', { name: /Pension/ });
+    expect(row).toHaveTextContent('Left out of the projection');
+    expect(row).toHaveTextContent(problem);
+
+    // Unchanged: nothing is sent.
+    await userEvent.click(within(row).getByRole('button', { name: 'Edit Pension' }));
+    let dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(server.calls('PUT /retirement/plans/:uuid/cash-flows/:flowUuid')).toHaveLength(0);
+
+    // A new amount doesn't touch the start or the end: it is sent, though the flow still ends before it starts.
+    await userEvent.click(within(row).getByRole('button', { name: 'Edit Pension' }));
+    dialog = await screen.findByRole('dialog');
+    const amount = within(dialog).getByLabelText('Amount, in today’s dollars');
+    await userEvent.clear(amount);
+    await userEvent.type(amount, '1200');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/cash-flows/:flowUuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/cash-flows/:flowUuid')[0]?.body).toEqual({ amount: '1200.00' });
+  });
+
+  it('says how old the holdings’ data is, and takes a mix by hand over them', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid/accounts/:accountUuid': { status: 500, body: { error: 'x', code: 'INTERNAL_ERROR', requestId: 'r' } } });
+    renderPage('/retirement?tab=accounts');
+    const row = await screen.findByRole('row', { name: /Work 401\(k\)/ });
+    expect(row).toHaveTextContent('from holdings, prices as of Sep 1, 2026');
+    expect(row).toHaveTextContent('Over a month old: set the mix by hand to ignore the holdings.');
+    await userEvent.click(within(row).getByRole('button', { name: 'Edit Work 401(k)' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('switch', { name: /Set the mix by hand/ }));
+    expect(within(dialog).getByRole('button', { name: 'Use holdings' })).toBeInTheDocument();
+    // By hand with nothing given: refused, not saved as nothing.
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByText('Give stock, bonds and cash, adding up to 100%.')).toBeInTheDocument();
+    expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(0);
+    // The mix's own fields (the split editor has a Cash part too).
+    for (const [field, value] of [['stock', '60'], ['bond', '30'], ['cash', '10']] as const) {
+      await userEvent.type(dialog.querySelector(`#retirement-account-${field}`) as HTMLElement, value);
+    }
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')[0]?.body).toMatchObject({ stock_percent: '60', bond_percent: '30', cash_percent: '10' });
   });
 
   it('saves a scenario’s assumptions as only what it changes', async () => {

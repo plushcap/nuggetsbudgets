@@ -18,6 +18,7 @@ import {
   layScenarioRow,
   overriddenFieldsAfter,
   phasesProblem,
+  problemTouches,
   type ScenarioRowKind,
   retirementPlanSettingsPatchSchema,
   retirementPlanSettingsSchema,
@@ -105,6 +106,24 @@ async function rowBasis<V extends object, R extends V & { overridden_fields: str
   if (plan.parent_plan_id === null) return { basis: own ?? defaults, overridden: [], own };
   const base = (await rowOf(plan.parent_plan_id)) ?? defaults;
   return { basis: own ? layScenarioRow(kind, base as Partial<R>, own) : base, overridden: own?.overridden_fields ?? [], own };
+}
+
+/**
+ * A scenario's PUT that would store nothing (no field of the kind sent) for a row the scenario
+ * doesn't have yet: no row is made, since an empty one would only say "changed in this scenario"
+ * of what follows the base. The answer is the row as the scenario reads it: the base's row (its
+ * own id and plan_id), or the defaults (with no id, uuid or instants: no row holds them). A person
+ * the base doesn't model is the exception: a scenario's row is what puts them in its plan (the
+ * page's "Add to the plan" sends an empty body), so one is made.
+ */
+function nothingToStore(kind: ScenarioRowKind, plan: { parent_plan_id: number | null }, own: unknown, basis: object, body: object): boolean {
+  if (plan.parent_plan_id === null || own !== undefined || overriddenFieldsAfter(kind, [], sentKeys(body)).length > 0) return false;
+  return kind !== 'people' || 'id' in basis;
+}
+
+function readsAs(basis: object, identity: object): object {
+  if ('id' in basis) return basis;
+  return { id: null, uuid: null, ...identity, ...basis, overridden_fields: [], created_at: null, updated_at: null };
 }
 
 /** `values` picked to the keys of `template`: a row's columns from a merged row with more on it. */
@@ -323,7 +342,8 @@ export async function putPlanPerson(planUuid: string, personUuid: string, body: 
   const person = await personByUuid(personUuid, { reference: true });
   const rowOf = (planId: number) => planPeopleQuery().where('r.plan_id', '=', planId).where('r.person_id', '=', person.id).executeTakeFirst();
   const defaults = defaultPlanPerson();
-  const { basis, overridden } = await rowBasis('people', plan, rowOf, defaults);
+  const { basis, overridden, own } = await rowBasis('people', plan, rowOf, defaults);
+  if (nothingToStore('people', plan, own, basis, body)) return readsAs(basis, { plan_id: plan.id, person_id: person.id, person_uuid: personUuid });
   const values = overlay<PlanPersonValues>(pick(defaults, basis), body);
   const row = { ...values, overridden_fields: plan.parent_plan_id === null ? [] : overriddenFieldsAfter('people', overridden, sentKeys(body)) };
   await getDb()
@@ -393,7 +413,8 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
   if (!account) throw accountNotFound();
   const rowOf = (planId: number) => accountSettingsQuery().where('r.plan_id', '=', planId).where('r.account_id', '=', account.id).executeTakeFirst();
   const defaults = defaultAccountSettings({ ...account, tax_treatment: account.tax_treatment as Parameters<typeof defaultAccountIncluded>[0]['tax_treatment'] });
-  const { basis, overridden } = await rowBasis('accounts', plan, rowOf as (planId: number) => Promise<(AccountSettingsValues & { overridden_fields: string[] }) | undefined>, defaults);
+  const { basis, overridden, own } = await rowBasis('accounts', plan, rowOf as (planId: number) => Promise<(AccountSettingsValues & { overridden_fields: string[] }) | undefined>, defaults);
+  if (nothingToStore('accounts', plan, own, basis, body)) return readsAs(basis, { plan_id: plan.id, account_id: account.id, account_uuid: accountUuid });
   const values = overlay<AccountSettingsValues>(pick(defaults, basis), body);
   const mix = accountMixProblem(values);
   if (mix) throw invalidRow({ field: 'stock_percent', message: mix });
@@ -505,7 +526,8 @@ export async function putSpendingItem(planUuid: string, budgetItemUuid: string, 
   if (!item) throw budgetItemNotFound();
   const rowOf = (planId: number) => spendingQuery().where('r.plan_id', '=', planId).where('r.budget_item_id', '=', item.id).executeTakeFirst();
   const defaults = defaultSpendingValues(item.category_name);
-  const { basis, overridden } = await rowBasis('spending', plan, rowOf, defaults);
+  const { basis, overridden, own } = await rowBasis('spending', plan, rowOf, defaults);
+  if (nothingToStore('spending', plan, own, basis, body)) return readsAs(basis, { plan_id: plan.id, budget_item_id: item.id, budget_item_uuid: budgetItemUuid });
   const values = overlay<SpendingValues>(pick(defaults, basis), withClearedFields(body));
   const problem = spendingItemProblem(values);
   if (problem) throw invalidRow(problem);
@@ -590,11 +612,18 @@ async function cashFlowOfPlan(planId: number, flowUuid: string) {
   return flow;
 }
 
+type FlowReferences = { start_person_id: number | null; end_person_id: number | null; owner_person_id: number | null };
+
+/** A flow's person references, refused when they name no person of this ledger. */
+async function refuseMissingPeople(row: FlowReferences): Promise<void> {
+  await refuseMissing({ start_person_id: row.start_person_id, end_person_id: row.end_person_id, owner_person_id: row.owner_person_id });
+}
+
 /** The new flow's whole row, checked: the database's checks said for people, and its person references. */
-async function checkedCashFlow<T extends Parameters<typeof cashFlowProblem>[0] & { start_person_id: number | null; end_person_id: number | null; owner_person_id: number | null }>(row: T): Promise<T> {
+async function checkedCashFlow<T extends Parameters<typeof cashFlowProblem>[0] & FlowReferences>(row: T): Promise<T> {
   const problem = cashFlowProblem(row);
   if (problem) throw invalidRow(problem);
-  await refuseMissing({ start_person_id: row.start_person_id, end_person_id: row.end_person_id, owner_person_id: row.owner_person_id });
+  await refuseMissingPeople(row);
   return row;
 }
 
@@ -695,7 +724,18 @@ export async function updateCashFlow(planUuid: string, flowUuid: string, body: R
     overridden = overriddenFieldsAfter('cash_flows', flow.overridden_fields, sentKeys(body));
   }
   const current = Object.fromEntries(CASH_FLOW_FIELDS.map((c) => [c, merged[c]])) as CashFlowValues;
-  const row = await checkedCashFlow(overlay(current, body));
+  const effective = overlay(current, body);
+  let row = effective;
+  const problem = cashFlowProblem(effective);
+  if (problem) {
+    // A scenario's change the base has since moved under (the base's start past the change's end,
+    // say) is left out of the model with a warning; a write that doesn't send what the problem
+    // rests on is no cause of it, and is taken, the row's own columns kept as they pass the checks.
+    if (flow.overrides_cash_flow_id === null || problemTouches('cash_flows', problem, sentKeys(body))) throw invalidRow(problem);
+    row = overlay(Object.fromEntries(CASH_FLOW_FIELDS.map((c) => [c, flow[c]])) as CashFlowValues, body);
+    if (cashFlowProblem(row)) throw invalidRow(problem);
+  }
+  await refuseMissingPeople(row);
   await getDb()
     .updateTable('retirement_cash_flows')
     .set({ ...row, overridden_fields: overridden, updated_by_user_id: userId })

@@ -40,7 +40,7 @@ import ScenarioChange from './ScenarioChange';
 import { bodyToSend } from './scenarioBody';
 import { TaxSplitEditor, splitForm, splitFormFromFractions, splitFormProblem, splitOf } from './TaxSplitEditor';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberText, personChoices } from './formParts';
-import { SPLIT_STALE_DAYS, TREATMENT_LABELS, TREATMENT_SHORT, ageOfDay, mediumDate, percentText } from './retirementText';
+import { HOLDINGS_STALE_DAYS, SPLIT_STALE_DAYS, TREATMENT_LABELS, TREATMENT_SHORT, ageOfDay, mediumDate, percentText } from './retirementText';
 import type { RetirementTabProps } from './types';
 
 const splitShape = z.record(z.string(), z.string());
@@ -152,6 +152,7 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
     control,
     name: ['tax_treatment', 'included', 'contribution_same_as_balance', 'manual_mix', 'tax_split_as_of'],
   });
+  const hasHoldings = meta.holdings_value_cents > 0;
   const { errors } = formState;
   const effective: TaxTreatment = treatment === 'unset' ? meta.suggested_tax_treatment : treatment;
   const mixed = effective === 'mixed';
@@ -176,7 +177,8 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
     }
     const mix = mixOf(values);
     const mixProblem = accountMixProblem(mix);
-    if (mixProblem) return setError('stock_percent', { message: 'Give stock, bonds and cash, adding up to 100%.' });
+    // By hand means all three: an empty mix would save nothing.
+    if (mixProblem || (values.manual_mix && mix.stock_percent === null)) return setError('stock_percent', { message: 'Give stock, bonds and cash, adding up to 100%.' });
 
     try {
       if (changed(values, initial, FACT_FIELDS)) {
@@ -192,8 +194,9 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
       // A split stored from when the account was mixed is the server's to drop (it does on any write).
       if (changed(values, initial, PLAN_FIELDS)) {
         const opened = settingsBody(initial, mixedOf(initial));
-        // A scenario stores only what changed here; the rest keeps following the base plan.
-        await put.mutateAsync({ planUuid, accountUuid: meta.account_uuid, data: bodyToSend(settingsBody(values, isMixed), opened, isScenario) });
+        // A scenario stores only what changed here; the rest keeps following the base plan (nothing changed: nothing sent).
+        const data = bodyToSend(settingsBody(values, isMixed), opened, isScenario);
+        if (Object.keys(data).length > 0) await put.mutateAsync({ planUuid, accountUuid: meta.account_uuid, data });
       }
       toast.success(`${meta.name} saved`);
       onOpenChange(false);
@@ -277,24 +280,29 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
                     hint="Before inflation. Empty uses the plan’s return set for the account’s mix."
                     error={errors.expected_return_percent}
                   />
-                  {meta.allocation_source === 'holdings' ? (
-                    <Text as="p" color="gray" className={SMALL_TEXT}>
-                      The mix comes from the account’s holdings.
-                    </Text>
-                  ) : (
+                  <ToggleField
+                    label="Set the mix by hand"
+                    hint={
+                      hasHoldings
+                        ? `Set, it wins over the account’s holdings${meta.allocation_as_of ? ` (their data is as of ${mediumDate(meta.allocation_as_of)})` : ''}; off, the plan reads the mix from them. The fee still comes from the funds held.`
+                        : `Without holdings, the plan assumes ${meta.suggested_tax_treatment === 'cash' ? 'all cash' : '60% stock and 40% bonds'}.`
+                    }
+                    checked={manualMix}
+                    onCheckedChange={(checked) => setValue('manual_mix', checked, { shouldDirty: true })}
+                  />
+                  {manualMix && (
                     <>
-                      <ToggleField
-                        label="Give the account’s mix"
-                        hint={`Without holdings, the plan assumes ${meta.suggested_tax_treatment === 'cash' ? 'all cash' : '60% stock and 40% bonds'}.`}
-                        checked={manualMix}
-                        onCheckedChange={(checked) => setValue('manual_mix', checked, { shouldDirty: true })}
-                      />
-                      {manualMix && (
-                        <Grid columns="3" gap="3">
-                          <TextNumberField control={control} name="stock_percent" id={id('stock')} label="Stock" unit="%" error={errors.stock_percent} />
-                          <TextNumberField control={control} name="bond_percent" id={id('bond')} label="Bonds" unit="%" error={errors.bond_percent} />
-                          <TextNumberField control={control} name="cash_percent" id={id('cash')} label="Cash" unit="%" error={errors.cash_percent} />
-                        </Grid>
+                      <Grid columns="3" gap="3">
+                        <TextNumberField control={control} name="stock_percent" id={id('stock')} label="Stock" unit="%" error={errors.stock_percent} />
+                        <TextNumberField control={control} name="bond_percent" id={id('bond')} label="Bonds" unit="%" error={errors.bond_percent} />
+                        <TextNumberField control={control} name="cash_percent" id={id('cash')} label="Cash" unit="%" error={errors.cash_percent} />
+                      </Grid>
+                      {hasHoldings && (
+                        <Flex>
+                          <Button type="button" size="1" variant="soft" onClick={() => setValue('manual_mix', false, { shouldDirty: true })}>
+                            Use holdings
+                          </Button>
+                        </Flex>
                       )}
                     </>
                   )}
@@ -321,7 +329,20 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
 const mixText = (model: RetirementModelAccount | undefined): string =>
   model ? `${percentText(model.allocation.stock * 100)} stock, ${percentText(model.allocation.bond * 100)} bonds, ${percentText(model.allocation.cash * 100)} cash` : '—';
 
-const SOURCE_TEXT = { holdings: 'from holdings', manual: 'as given', treatment: 'assumed' } as const;
+const SOURCE_TEXT = { manual: 'set by hand', holdings: 'from holdings', security_type: 'from holdings, by security type', default: 'assumed' } as const;
+
+/**
+ * Where an account's mix comes from, in words: "from holdings, prices as of Oct 2, 2026"; and
+ * whether its prices are over a month old (a fund's composition is published far less often, so it
+ * isn't held to that).
+ */
+export function allocationSourceText(meta: Pick<RetirementModelAccountMeta, 'allocation_source' | 'prices_as_of'>, today: string): { text: string; stale: boolean } {
+  const asOf = meta.prices_as_of;
+  return {
+    text: `${SOURCE_TEXT[meta.allocation_source]}${asOf ? `, prices as of ${mediumDate(asOf)}` : ''}`,
+    stale: asOf !== null && ageOfDay(asOf, today).days > HOLDINGS_STALE_DAYS,
+  };
+}
 
 /** A mixed account's split in words: "Traditional 70%, Roth 30%". */
 const splitText = (split: TaxSplit | null | undefined): string =>
@@ -415,6 +436,7 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
             const model = modelOf.get(meta.account_uuid);
             const account = accountOf.get(meta.account_uuid);
             const contribution = model ? model.annual_contribution_cents + model.annual_employer_contribution_cents : 0;
+            const source = allocationSourceText(meta, today);
             return (
               <TableRow key={meta.account_uuid}>
                 <Table.RowHeaderCell>
@@ -468,8 +490,13 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                 <Table.Cell>
                   {mixText(model)}
                   <Text as="div" color="gray" className={SMALL_TEXT}>
-                    {SOURCE_TEXT[meta.allocation_source]}
+                    {source.text}
                   </Text>
+                  {source.stale && (
+                    <Text as="div" color="amber" className={SMALL_TEXT}>
+                      Over a month old: set the mix by hand to ignore the holdings.
+                    </Text>
+                  )}
                 </Table.Cell>
                 <ActionsCell>
                   <Button size="1" variant="ghost" onClick={() => setEditing(meta.account_uuid)} aria-label={`Edit ${meta.name}`}>

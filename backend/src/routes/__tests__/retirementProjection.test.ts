@@ -125,6 +125,7 @@ describe('Retirement projection and account facts routes', () => {
         monthly_spending: amount(sustainable.monthly_spending_cents),
         year: sustainable.year,
         achievable: sustainable.achievable,
+        capped: sustainable.capped,
       });
       // The compact series: a row a year, the engine's figures.
       expect(answer.years).toHaveLength(projection.years.length);

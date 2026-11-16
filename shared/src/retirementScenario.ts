@@ -79,6 +79,17 @@ export function overriddenFieldsAfter(kind: ScenarioRowKind, existing: readonly 
 }
 
 /**
+ * Whether a write that sent `sent` (a body's keys) touches a problem of the row: sends a field of
+ * the group of the problem's field, or of a field it rests on (`involves`). A scenario's write that
+ * doesn't is no cause of it: the base moved under the row, and the write is taken.
+ */
+export function problemTouches(kind: ScenarioRowKind, problem: { field: string; involves?: readonly string[] | undefined }, sent: readonly string[]): boolean {
+  const sentSet = new Set(sent);
+  const groups = SCENARIO_FIELD_GROUPS[kind] as readonly (readonly string[])[];
+  return [problem.field, ...(problem.involves ?? [])].some((field) => (groups.find((group) => group.includes(field)) ?? [field]).some((f) => sentSet.has(f)));
+}
+
+/**
  * The first field of each group a row overrides: what a page names when it lists what a scenario
  * changed ("fate" for the fate and its milestone).
  */

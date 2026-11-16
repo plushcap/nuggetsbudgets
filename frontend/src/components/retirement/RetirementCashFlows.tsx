@@ -13,6 +13,7 @@ import {
   CASH_FLOW_START_KINDS,
   INFLATION_CLASSES,
   cashFlowProblem,
+  problemTouches,
   type RetirementCashFlow,
   type RetirementModelCashFlow,
   type RetirementModelCashFlowMeta,
@@ -72,7 +73,7 @@ const flowSchema = z.object({
 
 const DIRECTION_LABELS = { income: 'Income', expense: 'Expense' } as const;
 
-/** Where a problem the shared check names is shown in the form. */
+/** Where a problem the shared check names is shown in the form; PROBLEM_TEXT says a missing one for people (any other problem says its own message). */
 const FORM_FIELD: Record<string, keyof CashFlowFormData> = {
   every_n_years: 'every_n_years',
   start_kind: 'start_kind',
@@ -91,7 +92,7 @@ const PROBLEM_TEXT: Partial<Record<keyof CashFlowFormData, string>> = {
   start_date: 'Give the date.',
   end_person: 'Choose whose age.',
   end_age_years: 'Give the age.',
-  end_date: 'Give a date on or after the start.',
+  end_date: 'Give the date.',
 };
 
 interface FlowDialogProps {
@@ -103,11 +104,16 @@ interface FlowDialogProps {
   resetKey: string;
   ids: PersonIds;
   people: RetirementTabProps['answer']['model']['people'];
+  /**
+   * A scenario's change of a base flow: it sends only what differs, and a problem of the flow as it
+   * reads that the change doesn't touch (the base moved under it) refuses nothing.
+   */
+  partial: boolean;
   /** The form's body, and the body it opened with (a scenario's change sends only what differs). */
   onSave: (body: ReturnType<typeof cashFlowBody>, opened: ReturnType<typeof cashFlowBody>) => Promise<void>;
 }
 
-const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, description, initial, resetKey, ids, people, onSave }) => {
+const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, description, initial, resetKey, ids, people, partial, onSave }) => {
   const { register, control, handleSubmit, reset, formState, setValue, setError } = useForm<CashFlowFormData>({
     defaultValues: initial,
     resolver: zodResolver(flowSchema) as never,
@@ -129,6 +135,13 @@ const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, desc
       return;
     }
     const body = cashFlowBody(values, ids);
+    const opened = cashFlowBody(initial, ids);
+    const changed = Object.keys(bodyToSend(body, opened, true));
+    // A scenario's change with nothing changed: nothing to store.
+    if (partial && changed.length === 0) {
+      onOpenChange(false);
+      return;
+    }
     const problem = cashFlowProblem({
       frequency: body.frequency,
       every_n_years: body.every_n_years,
@@ -141,12 +154,12 @@ const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, desc
       end_age_years: body.end_age_years,
       end_date: body.end_date,
     });
-    if (problem) {
+    if (problem && (!partial || problemTouches('cash_flows', problem, changed))) {
       const field = FORM_FIELD[problem.field] ?? 'start_kind';
-      setError(field, { message: PROBLEM_TEXT[field] ?? problem.message });
+      setError(field, { message: (problem.missing && PROBLEM_TEXT[field]) || problem.message });
       return;
     }
-    await onSave(body, cashFlowBody(initial, ids));
+    await onSave(body, opened);
   };
 
   const timing = (which: 'start' | 'end', kind: string) => (
@@ -157,7 +170,7 @@ const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, desc
           name={`${which}_person`}
           id={id(`${which}-person`)}
           label={kind === 'retirement' ? 'Whose retirement' : 'Whose age'}
-          choices={personChoices(people, { first: kind === 'retirement', inPlanOnly: kind === 'retirement' })}
+          choices={personChoices(people, { household: kind === 'retirement', inPlanOnly: kind === 'retirement' })}
           error={errors[`${which}_person`]}
         />
       )}
@@ -367,7 +380,12 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
     </DropdownMenu.Root>
   );
 
-  const flows = answer.model.cash_flows;
+  // The merged flows in order: the model's, and a scenario's change left out of it (it no longer fits the base) with its problem.
+  const modelFlowOf = new Map(answer.model.cash_flows.map((flow) => [flow.uuid, flow]));
+  const flows = answer.cash_flows.flatMap((meta) => {
+    const flow = modelFlowOf.get(meta.uuid) ?? meta.left_out?.flow;
+    return flow ? [{ flow, problem: meta.left_out?.problem ?? null }] : [];
+  });
   return (
     <PageStack roomy>
       <TableCard
@@ -389,7 +407,7 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
           </Table.Row>
         </Table.Header>
         <Table.Body>
-          {flows.map((flow) => {
+          {flows.map(({ flow, problem }) => {
             const meta = metaOf.get(flow.uuid);
             const source = meta?.source ?? 'base';
             const row = rowOf.get(flow.uuid);
@@ -399,6 +417,16 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
                 <Table.RowHeaderCell>
                   <Flex direction="column" gap="1">
                     <Text>{flow.name}</Text>
+                    {problem !== null && (
+                      <>
+                        <Badge color="red" variant="soft">
+                          Left out of the projection
+                        </Badge>
+                        <Text color="red" className={SMALL_TEXT}>
+                          The base plan’s flow changed and this scenario’s change no longer fits it: {problem} Edit it, or use the base.
+                        </Text>
+                      </>
+                    )}
                     {isScenario && source === 'scenario' && !isOverride && (
                       <Badge color="amber" variant="soft">
                         Added in this scenario
@@ -487,6 +515,7 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
           resetKey={flowDialog.key}
           ids={ids}
           people={people}
+          partial={dialog.mode === 'override' || (dialog.mode === 'edit' && dialog.row.overrides_cash_flow_id !== null)}
           onSave={save}
         />
       )}

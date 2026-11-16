@@ -151,6 +151,9 @@ export function ageOfDay(day: string, today: string): { text: string; days: numb
 /** A mixed account's split read off a statement this long ago or more asks for a newer one (about 6 months). */
 export const SPLIT_STALE_DAYS = 183;
 
+/** Holdings data older than this (a price, a composition) is flagged: the mix can be set by hand instead. */
+export const HOLDINGS_STALE_DAYS = 30;
+
 const personName = (people: readonly RetirementModelPerson[], uuid: string | null): string =>
   (uuid && people.find((p) => p.uuid === uuid)?.name) || 'someone';
 
@@ -163,7 +166,7 @@ export function milestoneText(milestone: RetirementMilestone | CashFlowStart | C
     case 'never':
       return 'never';
     case 'retirement':
-      return milestone.person_uuid ? `at ${personName(people, milestone.person_uuid)}’s retirement` : 'at the first retirement';
+      return milestone.person_uuid ? `at ${personName(people, milestone.person_uuid)}’s retirement` : 'when the last of us retires';
     case 'person_age':
       return `when ${personName(people, milestone.person_uuid)} is ${milestone.age_years}`;
     case 'date':

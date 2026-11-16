@@ -324,4 +324,9 @@ export interface SustainableSpending {
   year: number | null;
   /** Whether any scale succeeds (false: not even no spending at all). */
   achievable: boolean;
+  /**
+   * The search stopped at its bound with the plan still succeeding: the plan supports more than
+   * this (the answer is a floor, not the most). Shown as "more than".
+   */
+  capped: boolean;
 }

@@ -3,7 +3,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
-import { Button, Flex, Grid, Link as TextLink, Table, Text } from '@radix-ui/themes';
+import { Button, Flex, Grid, Link as TextLink, Text } from '@radix-ui/themes';
 import {
   DEFAULT_RETIREMENT_SETTINGS,
   DISCLOSURE_TEXT,
@@ -20,7 +20,6 @@ import FormCard from '../FormCard';
 import FormSection, { ToggleField } from '../FormSection';
 import FormActions from '../FormActions';
 import SectionCard from '../SectionCard';
-import TableCard, { TableRow } from '../TableCard';
 import Notice from '../Notice';
 import { PageStack } from '../PageContainer';
 import { SMALL_TEXT } from '../templateStyles';
@@ -274,35 +273,28 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
         </FormCard>
       </Flex>
       <PageStack>
-        <TableCard title="Return sets" label="Return sets" minWidth="0px">
-          <Table.Header>
-            <Table.Row>
-              <Table.ColumnHeaderCell>Set</Table.ColumnHeaderCell>
-              <Table.ColumnHeaderCell justify="end">Stock</Table.ColumnHeaderCell>
-              <Table.ColumnHeaderCell justify="end">Bonds</Table.ColumnHeaderCell>
-              <Table.ColumnHeaderCell justify="end">Cash</Table.ColumnHeaderCell>
-            </Table.Row>
-          </Table.Header>
-          <Table.Body>
-            {Object.entries(RETIREMENT_RETURN_SETS).map(([key, set]) => (
-              <TableRow key={key}>
-                <Table.RowHeaderCell>
+        {/* The figures under each set's name, so the name and its source note keep the card's width. */}
+        <SectionCard title="Return sets" description="Nominal returns a year, before fees" padded>
+          <Flex direction="column" gap="4" m="0" p="0" asChild>
+            <ul className="list-none" aria-label="Return sets">
+              {Object.entries(RETIREMENT_RETURN_SETS).map(([key, set]) => (
+                <li key={key}>
                   <Flex direction="column" gap="1">
-                    <TextLink href={set.source_url} target="_blank" rel="noopener noreferrer">
+                    <TextLink href={set.source_url} target="_blank" rel="noopener noreferrer" weight="medium">
                       {set.label}
                     </TextLink>
+                    <Text size="2">
+                      Stock {percentText(set.stock_percent)} · Bonds {percentText(set.bond_percent)} · Cash {percentText(set.cash_percent)}
+                    </Text>
                     <Text color="gray" className={SMALL_TEXT}>
                       As of {mediumDate(set.as_of)}. {set.source_note}
                     </Text>
                   </Flex>
-                </Table.RowHeaderCell>
-                <Table.Cell justify="end">{percentText(set.stock_percent)}</Table.Cell>
-                <Table.Cell justify="end">{percentText(set.bond_percent)}</Table.Cell>
-                <Table.Cell justify="end">{percentText(set.cash_percent)}</Table.Cell>
-              </TableRow>
-            ))}
-          </Table.Body>
-        </TableCard>
+                </li>
+              ))}
+            </ul>
+          </Flex>
+        </SectionCard>
         <SectionCard title="Method" padded>
           <MethodNotes />
         </SectionCard>

@@ -69,6 +69,12 @@ export interface ProjectionOptions {
   essential_multiplier?: number;
   /** Scales the others. Default 1. */
   optional_multiplier?: number;
+  /**
+   * For the solvers, which only ask whether a plan succeeds: stop after the first year with a
+   * shortfall. The years then end there and the summary is that far (`success` false, as it would
+   * be anyway). Default false.
+   */
+  stop_at_shortfall?: boolean;
 }
 
 const WITHDRAWAL_RANK: Record<ModelTaxTreatment, number> = { cash: 0, taxable: 1, traditional: 2, pension: 3, roth: 4, '529': 5, hsa: 6 };
@@ -158,6 +164,15 @@ function realRate(settings: RetirementPlanSettings, inflationClass: RetirementMo
     case 'none':
       return 1 / (1 + i) - 1;
   }
+}
+
+/** An account's real return a year: its nominal (its override, or its allocation at the plan's return set), less its fee, over inflation. */
+function accountRealRate(account: RetirementModelAccount, settings: RetirementPlanSettings): number {
+  const returns = settingsReturns(settings);
+  const nominal =
+    account.expected_return_percent ??
+    account.allocation.stock * returns.stock_percent + account.allocation.bond * returns.bond_percent + account.allocation.cash * returns.cash_percent;
+  return (1 + (nominal - account.fee_percent) / 100) / (1 + settings.inflation_percent / 100) - 1;
 }
 
 /** Taking `gross` from a bucket taxed at `tax`: what reaches the household. */
@@ -254,8 +269,6 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
   };
 
   // Accounts, as buckets: one per treatment, so a mixed account is one bucket per part of its split.
-  const returns = settingsReturns(settings);
-  const inflation = settings.inflation_percent / 100;
   const taxRate = (treatment: ModelTaxTreatment): number => settings.effective_tax_percent[treatment] / 100;
   const buckets: Bucket[] = [];
   const contributionsByAccount: {
@@ -269,10 +282,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
   }[] = [];
   for (const account of model.accounts) {
     if (!account.included) continue;
-    const nominal =
-      account.expected_return_percent ??
-      account.allocation.stock * returns.stock_percent + account.allocation.bond * returns.bond_percent + account.allocation.cash * returns.cash_percent;
-    const rate = (1 + (nominal - account.fee_percent) / 100) / (1 + inflation) - 1;
+    const rate = accountRealRate(account, settings);
     const own = new Map<ModelTaxTreatment, Bucket>();
     const bucketOf = (treatment: ModelTaxTreatment): Bucket => {
       let bucket = own.get(treatment);
@@ -519,6 +529,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       surplus_cents: surplus,
       shortfall_cents: shortfall,
     });
+    if (shortfall > 0 && options.stop_at_shortfall) break;
   }
 
   const endingBalance = years.length ? (years[years.length - 1]?.total_balance_cents ?? 0) : buckets.reduce((sum, bucket) => sum + bucket.balance, 0);
@@ -537,20 +548,38 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
 
 /**
  * The earliest retirement age, by month, at which the plan succeeds, for each working in-plan
- * person (one with a retirement age), the others at their plan ages; or for `personUuid` alone.
- * Every month from the person's age today to 75, in order, the first that succeeds; null when none
- * does. Not a binary search: retiring later can hurt (spending that ends at retirement runs on), so
+ * person (one with a retirement age), the others at their plan ages; or for `personUuid` alone;
+ * null when no age from the person's age today to 75 succeeds.
+ *
+ * Not a binary search: retiring later can hurt (spending that ends at retirement runs on), so
  * success isn't monotonic in the age, and a search could step over the earliest age that works.
+ * Instead a scan, in two passes, so it stays fast enough for the page to run on every edit (a
+ * projection a month from 30 to 75 is over 500): first a year apart (today's age, a year later,
+ * …, and 75 itself), stopping at the first that succeeds; then each month between the last age
+ * that failed and that one, the first that succeeds. Each projection stops at its first
+ * shortfall. The trade-off: an age that succeeds only within a stretch of less than a year that
+ * lies wholly between two failing yearly ages, before the first succeeding one, is passed over
+ * (then a later age is answered). A plan's success changes with the age through its milestones
+ * (an item that ends or starts at retirement, a salary, a claim), which don't make a window that
+ * short in a normal plan; the month-by-month scan cost several hundred milliseconds a person.
  */
 export function earliestRetirement(model: RetirementModel, personUuid?: string): EarliestRetirement[] {
   const startIndex = monthIndexOf(model.start_date);
   const working = model.people.filter((person) => person.in_plan && person.retirement_age_months !== null && (personUuid === undefined || person.uuid === personUuid));
   return working.map((person) => {
     const succeeds = (ageMonths: number): boolean =>
-      projectRetirement(model, { retirement_override: { person_uuid: person.uuid, age_months: ageMonths } }).summary.success;
+      projectRetirement(model, { retirement_override: { person_uuid: person.uuid, age_months: ageMonths }, stop_at_shortfall: true }).summary.success;
+    const answer = (age: number): EarliestRetirement => ({ person_uuid: person.uuid, age_months: age, date: addMonthsToDay(person.birth_date, age) });
     const today = Math.max(0, startIndex - monthIndexOf(person.birth_date));
-    for (let age = today; age <= Math.max(today, LATEST_RETIREMENT_MONTHS); age += 1) {
-      if (succeeds(age)) return { person_uuid: person.uuid, age_months: age, date: addMonthsToDay(person.birth_date, age) };
+    const latest = Math.max(today, LATEST_RETIREMENT_MONTHS);
+    let failed: number | null = null;
+    for (let age = today; ; age = Math.min(age + 12, latest)) {
+      if (succeeds(age)) {
+        for (let month = failed === null ? age : failed + 1; month < age; month += 1) if (succeeds(month)) return answer(month);
+        return answer(age);
+      }
+      if (age === latest) break;
+      failed = age;
     }
     return { person_uuid: person.uuid, age_months: null, date: null };
   });
@@ -562,10 +591,17 @@ export function earliestRetirement(model: RetirementModel, personUuid?: string):
  * on all of it. Answered as the spending at that scale a month in the first full year of
  * retirement (the first whole calendar year from the household's retirement; the last year
  * projected when the plan ends before one), in today's dollars, with that year.
+ *
+ * The scale is doubled until a projection fails, then halved to within a dollar of the peak year's
+ * spending. A scale whose spending over the whole plan is more than the plan could ever pay (every
+ * starting balance, income and contribution, grown at the best account's return for every year)
+ * can't succeed, so the doubling ends there at the latest; should a projection still succeed past
+ * that bound, the answer is that scale with `capped`: the plan supports at least that much.
  */
 export function maxSustainableSpending(model: RetirementModel): SustainableSpending {
-  const run = (essential: number, optional: number): RetirementProjection =>
-    projectRetirement(model, { essential_multiplier: essential, optional_multiplier: optional });
+  const run = (essential: number, optional: number, stop = false): RetirementProjection =>
+    projectRetirement(model, { essential_multiplier: essential, optional_multiplier: optional, stop_at_shortfall: stop });
+  const succeeds = (essential: number, optional: number): boolean => run(essential, optional, true).summary.success;
   // The first calendar year wholly in retirement: the retirement's own when it is in January.
   const fullYear = Math.ceil(householdRetirementMonthIndex(model) / 12);
   const reportYear = (projection: RetirementProjection): ProjectionYear | undefined =>
@@ -574,35 +610,56 @@ export function maxSustainableSpending(model: RetirementModel): SustainableSpend
     const row = reportYear(projection);
     return row && row.months > 0 ? Math.round(row.spending.total_cents / row.months) : 0;
   };
+  const sum = (projection: RetirementProjection, of: (row: ProjectionYear) => number): number => projection.years.reduce((total, row) => total + of(row), 0);
   /** The most spent in any one year: what the search's precision is measured against. */
   const peakSpending = (projection: RetirementProjection): number => projection.years.reduce((most, row) => Math.max(most, row.spending.total_cents), 0);
   const optionalAtOne = run(0, 1);
+  const essentialAtOne = run(1, 0);
+  const nothing = run(0, 0);
   // Optional spending anywhere in the horizon, not only in the first year: travel that starts at retirement is optional too.
   const optionalPeak = peakSpending(optionalAtOne);
   const year = reportYear(optionalAtOne)?.year ?? null;
 
-  /** The largest scale `test` passes, given it passes 0: doubling to bound it, then halving to within a dollar of the peak year's spending. */
-  const searchMax = (test: (scale: number) => boolean, spendAtOne: number): number => {
+  // The most the plan could ever pay for: everything that comes in, grown at the best return for every year.
+  const included = model.accounts.filter((account) => account.included);
+  const bestRate = included.reduce((best, account) => Math.max(best, accountRealRate(account, model.settings)), 0);
+  const resources =
+    (included.reduce((total, account) => total + Math.max(0, account.balance_cents), 0) +
+      sum(nothing, (row) => row.income.total_cents + row.contributions_cents)) *
+    (1 + bestRate) ** nothing.years.length;
+  const optionalTotal = sum(optionalAtOne, (row) => row.spending.total_cents);
+  const essentialTotal = sum(essentialAtOne, (row) => row.spending.total_cents);
+
+  /**
+   * The largest scale `test` passes, given it passes 0: doubling to bound it, then halving to
+   * within a dollar of the peak year's spending. `spendAt` is the plan's whole spending at a scale.
+   */
+  const searchMax = (test: (scale: number) => boolean, spendAtOne: number, spendAt: (scale: number) => number): { scale: number; capped: boolean } => {
+    // No spending to scale (none in any year): any scale is the same plan, and there is nothing to find.
+    if (spendAt(1) <= 0) return { scale: 1, capped: false };
     let low = 0;
     let high = 1;
     while (test(high)) {
       low = high;
+      // Past the bound, or so large the figures lose their cents: stop, and say it's a floor.
+      if (spendAt(high) > resources || high >= 2 ** 40) return { scale: low, capped: true };
       high *= 2;
-      if (high > 1024) return low;
     }
-    for (let i = 0; i < 50 && (high - low) * spendAtOne > 100; i += 1) {
+    for (let i = 0; i < 60 && (high - low) * spendAtOne > 100; i += 1) {
       const middle = (low + high) / 2;
       if (test(middle)) low = middle;
       else high = middle;
     }
-    return low;
+    return { scale: low, capped: false };
   };
 
-  if (optionalPeak > 0 && run(1, 0).summary.success) {
-    const scale = searchMax((m) => run(1, m).summary.success, optionalPeak);
-    return { scope: 'optional', multiplier: scale, monthly_spending_cents: monthly(run(1, scale)), year, achievable: true };
+  if (optionalPeak > 0 && essentialAtOne.summary.success) {
+    const { scale, capped } = searchMax((m) => succeeds(1, m), optionalPeak, (m) => essentialTotal + m * optionalTotal);
+    return { scope: 'optional', multiplier: scale, monthly_spending_cents: monthly(run(1, scale)), year, achievable: true, capped };
   }
-  if (!run(0, 0).summary.success) return { scope: 'all', multiplier: 0, monthly_spending_cents: 0, year, achievable: false };
-  const scale = searchMax((m) => run(m, m).summary.success, Math.max(peakSpending(run(1, 1)), 1));
-  return { scope: 'all', multiplier: scale, monthly_spending_cents: monthly(run(scale, scale)), year, achievable: true };
+  if (!nothing.summary.success) return { scope: 'all', multiplier: 0, monthly_spending_cents: 0, year, achievable: false, capped: false };
+  const allAtOne = run(1, 1);
+  const allTotal = sum(allAtOne, (row) => row.spending.total_cents);
+  const { scale, capped } = searchMax((m) => succeeds(m, m), Math.max(peakSpending(allAtOne), 1), (m) => m * allTotal);
+  return { scope: 'all', multiplier: scale, monthly_spending_cents: monthly(run(scale, scale)), year, achievable: true, capped };
 }

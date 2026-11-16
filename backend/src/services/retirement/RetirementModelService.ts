@@ -6,6 +6,7 @@ import {
   budgetItemStatus,
   budgetPriority,
   cashFlowEndKind,
+  cashFlowProblem,
   cashFlowFrequency,
   cashFlowStartKind,
   defaultAccountIncluded,
@@ -75,9 +76,11 @@ const logger = createLogger({ service: 'RetirementModelService' });
  *
  * - Balances: AccountBalanceService (the one balance definition). When they can't be computed
  *   the accounts are left out of the model, each with a warning.
- * - Allocation: the open lots' market value by each security's asset-class composition (its
- *   latest `fund_compositions` snapshot, dimension asset_class), else by its security_type;
- *   without holdings, the plan's manual mix; else by treatment (cash all cash, others 60/40).
+ * - Allocation: the plan's manual mix when it has one (it wins: holdings data can be stale);
+ *   else the open lots' market value by each security's asset-class composition (its latest
+ *   `fund_compositions` snapshot, dimension asset_class), else by its security_type, with the
+ *   oldest price or snapshot date used as its as-of; without holdings, by treatment (cash all
+ *   cash, others 60/40).
  * - Fee: the holdings' value-weighted expense ratio (a security without one counts as none).
  * - A budget item's actual figure: its average spend over the last 12 complete calendar months
  *   before the household's today (its transactions dated in them, filed under a period or not, the
@@ -108,29 +111,37 @@ interface Holdings {
   valueCents: number;
   allocation: RetirementAllocation;
   feePercent: number;
+  /** Whether any held security counted by its composition (else all by type). */
+  byComposition: boolean;
+  /** The oldest of the held securities' latest price dates and the composition snapshots used. */
+  asOf: string | null;
+  /** The oldest of the held securities' latest price dates. */
+  pricesAsOf: string | null;
 }
+
+const older = (a: string | null, b: string | null): string | null => (a === null ? b : b === null ? a : a < b ? a : b);
 
 /** Each account's holdings: market value, allocation and value-weighted fee. Accounts without open lots of value are absent. */
 async function holdingsOf(accountIds: number[]): Promise<Map<number, Holdings>> {
   const out = new Map<number, Holdings>();
   if (accountIds.length === 0) return out;
-  const { rows } = await sql<{ account_id: number; security_id: number; security_type: string; expense_ratio: string | null; market_value: string | null }>`
+  const { rows } = await sql<{ account_id: number; security_id: number; security_type: string; expense_ratio: string | null; market_value: string | null; price_date: string | null }>`
     SELECT tl.account_id, tl.security_id, s.security_type, s.expense_ratio_percentage AS expense_ratio,
-           round(SUM(tl.shares_remaining) * lp.close, 2) AS market_value
+           round(SUM(tl.shares_remaining) * lp.close, 2) AS market_value, lp.price_date::text AS price_date
       FROM tax_lots tl
       JOIN securities s ON s.id = tl.security_id
       LEFT JOIN LATERAL (
-        SELECT close FROM security_prices sp WHERE sp.security_id = tl.security_id ORDER BY sp.price_date DESC LIMIT 1
+        SELECT close, price_date FROM security_prices sp WHERE sp.security_id = tl.security_id ORDER BY sp.price_date DESC LIMIT 1
       ) lp ON true
      WHERE tl.is_open = true AND tl.account_id = ANY(${accountIds}::int[])
-     GROUP BY tl.account_id, tl.security_id, s.security_type, s.expense_ratio_percentage, lp.close
+     GROUP BY tl.account_id, tl.security_id, s.security_type, s.expense_ratio_percentage, lp.close, lp.price_date
   `.execute(getDb());
   const held = rows.map((r) => ({ ...r, cents: numericToCents(r.market_value) })).filter((r) => r.cents > 0);
   if (held.length === 0) return out;
 
   const securityIds = [...new Set(held.map((h) => h.security_id))];
-  const { rows: comp } = await sql<{ security_id: number; dimension_value: string; weight_percentage: string }>`
-    SELECT fc.security_id, fc.dimension_value, fc.weight_percentage
+  const { rows: comp } = await sql<{ security_id: number; dimension_value: string; weight_percentage: string; snapshot_date: string }>`
+    SELECT fc.security_id, fc.dimension_value, fc.weight_percentage, fc.snapshot_date::text AS snapshot_date
       FROM fund_compositions fc
       JOIN (
         SELECT security_id, MAX(snapshot_date) AS latest FROM fund_compositions
@@ -140,21 +151,27 @@ async function holdingsOf(accountIds: number[]): Promise<Map<number, Holdings>> 
      WHERE fc.dimension = 'asset_class'
   `.execute(getDb());
   const mixOf = new Map<number, RetirementAllocation>();
+  const snapshotOf = new Map<number, string>();
   for (const c of comp) {
     const mix = mixOf.get(c.security_id) ?? { stock: 0, bond: 0, cash: 0 };
     mix[assetClassOf(c.dimension_value)] += Number(c.weight_percentage);
     mixOf.set(c.security_id, mix);
+    snapshotOf.set(c.security_id, c.snapshot_date);
   }
 
-  const sums = new Map<number, { value: number; stock: number; bond: number; cash: number; fee: number }>();
+  const sums = new Map<number, { value: number; stock: number; bond: number; cash: number; fee: number; byComposition: boolean; asOf: string | null; pricesAsOf: string | null }>();
   for (const h of held) {
-    const sum = sums.get(h.account_id) ?? { value: 0, stock: 0, bond: 0, cash: 0, fee: 0 };
+    const sum = sums.get(h.account_id) ?? { value: 0, stock: 0, bond: 0, cash: 0, fee: 0, byComposition: false, asOf: null, pricesAsOf: null };
     const weights = mixOf.get(h.security_id);
     const total = weights ? weights.stock + weights.bond + weights.cash : 0;
+    sum.asOf = older(sum.asOf, h.price_date);
+    sum.pricesAsOf = older(sum.pricesAsOf, h.price_date);
     if (weights && total > 0) {
       sum.stock += (h.cents * weights.stock) / total;
       sum.bond += (h.cents * weights.bond) / total;
       sum.cash += (h.cents * weights.cash) / total;
+      sum.byComposition = true;
+      sum.asOf = older(sum.asOf, snapshotOf.get(h.security_id) ?? null);
     } else {
       sum[securityTypeClass(h.security_type)] += h.cents;
     }
@@ -167,6 +184,9 @@ async function holdingsOf(accountIds: number[]): Promise<Map<number, Holdings>> 
       valueCents: s.value,
       allocation: { stock: s.stock / s.value, bond: s.bond / s.value, cash: s.cash / s.value },
       feePercent: s.fee / s.value,
+      byComposition: s.byComposition,
+      asOf: s.asOf,
+      pricesAsOf: s.pricesAsOf,
     });
   }
   return out;
@@ -392,15 +412,16 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
     const held = holdings.get(account.id);
     let allocation: RetirementAllocation;
     let allocationSource: RetirementAllocationSource;
-    if (held) {
-      allocation = held.allocation;
-      allocationSource = 'holdings';
-    } else if (row && row.stock_percent !== null && row.bond_percent !== null && row.cash_percent !== null) {
+    // A mix given by hand wins: holdings' prices and compositions can be stale.
+    if (row && row.stock_percent !== null && row.bond_percent !== null && row.cash_percent !== null) {
       allocation = { stock: fraction(row.stock_percent), bond: fraction(row.bond_percent), cash: fraction(row.cash_percent) };
       allocationSource = 'manual';
+    } else if (held) {
+      allocation = held.allocation;
+      allocationSource = held.byComposition ? 'holdings' : 'security_type';
     } else {
       allocation = treatment === taxTreatment.enum.cash ? ALL_CASH : SIXTY_FORTY;
-      allocationSource = 'treatment';
+      allocationSource = 'default';
     }
     const mixed = treatment === taxTreatment.enum.mixed;
     // A mixed account's split as stored (the database holds one exactly when it is mixed).
@@ -444,6 +465,8 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
       suggested_tax_treatment: suggested,
       owner_person_uuid: uuidOfPerson(account.owner_person_id),
       allocation_source: allocationSource,
+      allocation_as_of: allocationSource === 'holdings' || allocationSource === 'security_type' ? (held?.asOf ?? null) : null,
+      prices_as_of: allocationSource === 'holdings' || allocationSource === 'security_type' ? (held?.pricesAsOf ?? null) : null,
       holdings_value_cents: held?.valueCents ?? 0,
       settings: row ? apiRow<typeof row, NonNullable<AccountMeta['settings']>>(row) : null,
     });
@@ -496,8 +519,22 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
     });
   }
 
-  // Cash flows, as merged; the base flows a scenario removes, for its "Use base".
-  const modelFlows = merged.cash_flows.map((f) => cashFlowOf(f, uuidOfPerson));
+  // Cash flows, as merged; the base flows a scenario removes, for its "Use base". A scenario's
+  // change the base has since moved under (its start past the change's end, say) doesn't fit
+  // together: it is left out, with a warning, until it is edited or given back to the base.
+  const leftOut = new Map<string, { flow: RetirementModel['cash_flows'][number]; problem: string }>();
+  for (const f of merged.cash_flows) {
+    const problem = cashFlowProblem(f);
+    if (!problem) continue;
+    leftOut.set(f.uuid, { flow: cashFlowOf(f, uuidOfPerson), problem: problem.message });
+    warnings.push({
+      code: 'CASH_FLOW_INVALID',
+      account_uuid: null,
+      cash_flow_uuid: f.uuid,
+      message: `${f.name} is left out of the projection: this scenario’s change of it no longer fits the base plan’s flow (${problem.message}) Edit it in this scenario, or use the base plan’s.`,
+    });
+  }
+  const modelFlows = merged.cash_flows.filter((f) => !leftOut.has(f.uuid)).map((f) => cashFlowOf(f, uuidOfPerson));
   const removed = scenario
     ? rowsOf(flowRows, scenario.id)
         .filter((f) => f.excluded && f.overrides_cash_flow_uuid !== null)
@@ -519,12 +556,16 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
     accounts: accountsMeta,
     spending: spendingMeta,
     income_items: incomeItems,
-    cash_flows: merged.cash_flows.map((f) => ({
-      uuid: f.uuid,
-      source: f.source,
-      overrides_cash_flow_uuid: f.overrides_cash_flow_uuid,
-      overridden_fields: f.overrides_cash_flow_uuid !== null ? f.overridden_fields : [],
-    })),
+    cash_flows: merged.cash_flows.map((f) => {
+      const left = leftOut.get(f.uuid);
+      return {
+        uuid: f.uuid,
+        source: f.source,
+        overrides_cash_flow_uuid: f.overrides_cash_flow_uuid,
+        overridden_fields: f.overrides_cash_flow_uuid !== null ? f.overridden_fields : [],
+        ...(left ? { left_out: left } : {}),
+      };
+    }),
     removed_cash_flows: removed,
     warnings,
   };

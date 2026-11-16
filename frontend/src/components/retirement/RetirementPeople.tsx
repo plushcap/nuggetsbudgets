@@ -127,13 +127,15 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
   const id = (name: string) => `plan-person-${name}`;
 
   const onSubmit = async (values: PlanPersonFormData) => {
+    // A scenario stores only what changed here; the rest keeps following the base plan.
+    const data = bodyToSend(personBody(values), personBody(initial), isScenario);
+    // Nothing changed in a scenario: nothing to store (an empty row would only mark the person changed).
+    if (Object.keys(data).length === 0) {
+      onOpenChange(false);
+      return;
+    }
     try {
-      await put.mutateAsync({
-        planUuid,
-        personUuid: person.uuid,
-        // A scenario stores only what changed here; the rest keeps following the base plan.
-        data: bodyToSend(personBody(values), personBody(initial), isScenario),
-      });
+      await put.mutateAsync({ planUuid, personUuid: person.uuid, data });
       toast.success(`${person.name}’s plan saved`);
       onOpenChange(false);
     } catch (err) {

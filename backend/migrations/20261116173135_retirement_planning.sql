@@ -230,7 +230,7 @@ COMMENT ON COLUMN public.retirement_account_settings.annual_contribution IS 'The
 COMMENT ON COLUMN public.retirement_account_settings.contribution_split IS 'For a mixed account: the member''s own contribution by treatment, in percent (as accounts.tax_split); NULL uses the account''s tax_split.';
 COMMENT ON COLUMN public.retirement_account_settings.employer_contribution_treatment IS 'Where the employer''s contribution goes in a workplace account: traditional (pre-tax) or roth.';
 COMMENT ON COLUMN public.retirement_account_settings.expected_return_percent IS 'A nominal annual return that overrides the one from the allocation.';
-COMMENT ON COLUMN public.retirement_account_settings.stock_percent IS 'The manual mix (with bond_percent and cash_percent, summing to 100), used only when the account has no holdings.';
+COMMENT ON COLUMN public.retirement_account_settings.stock_percent IS 'The manual mix (with bond_percent and cash_percent, summing to 100); set, it wins over the account''s holdings.';
 
 -- A plan's spending: a fate per budget item ---------------------------------------------
 

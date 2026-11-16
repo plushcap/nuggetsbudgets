@@ -377,7 +377,57 @@ describe('maxSustainableSpending', () => {
       monthly_spending_cents: 0,
       year: 2027,
       achievable: false,
+      capped: false,
     });
+  });
+});
+
+describe('maxSustainableSpending: no false ceiling', () => {
+  // $5,000,000 at a real 0, 2027 to 2062 (432 months), $1,000 a month essential: $4,568,000 left
+  // for optional spending, $10,574.07 a month, a scale of over 10,574 on $1 a month. The search
+  // used to stop doubling at 1024 and answer $2,024 a month as the most.
+  const plan = model({
+    accounts: [account({ balance_cents: 500_000_000 })],
+    spending: [spendingItem({ monthly_cents: 100_000 }), spendingItem({ budget_item_uuid: 'fun', monthly_cents: 100, essential: false })],
+  });
+
+  it('keeps doubling until the plan fails, however large the scale', () => {
+    const answer = maxSustainableSpending(plan);
+    expect(answer).toMatchObject({ scope: 'optional', achievable: true, capped: false });
+    expect(answer.multiplier).toBeGreaterThan(10_573);
+    expect(answer.multiplier).toBeLessThan(10_575);
+    expect(Math.abs(answer.monthly_spending_cents - (100_000 + 1_057_407))).toBeLessThanOrEqual(100);
+    expect(projectRetirement(plan, { optional_multiplier: answer.multiplier }).summary.success).toBe(true);
+    expect(projectRetirement(plan, { optional_multiplier: answer.multiplier * 1.001 }).summary.success).toBe(false);
+  });
+});
+
+describe('maxSustainableSpending: no spending at all', () => {
+  it('answers no spending, not a floor, when nothing in any year can be scaled', () => {
+    expect(maxSustainableSpending(model({ accounts: [account({ balance_cents: 1_000_000 })] }))).toEqual({
+      scope: 'all',
+      multiplier: 1,
+      monthly_spending_cents: 0,
+      year: 2027,
+      achievable: true,
+      capped: false,
+    });
+  });
+});
+
+describe('projectRetirement: stop_at_shortfall', () => {
+  it('ends the years at the first shortfall, the summary that far', () => {
+    const plan = model({ accounts: [account({ balance_cents: 10_000_000 })], spending: [spendingItem()] });
+    const full = projectRetirement(plan);
+    const stopped = projectRetirement(plan, { stop_at_shortfall: true });
+    expect(stopped.years.at(-1)?.year).toBe(2035);
+    expect(stopped.years).toEqual(full.years.slice(0, stopped.years.length));
+    expect(stopped.summary).toMatchObject({ depletion_year: 2035, success: false });
+  });
+
+  it('changes nothing for a plan without a shortfall', () => {
+    const plan = model({ accounts: [account({ balance_cents: 100_000_000 })], spending: [spendingItem()] });
+    expect(projectRetirement(plan, { stop_at_shortfall: true })).toEqual(projectRetirement(plan));
   });
 });
 
@@ -470,7 +520,69 @@ describe('earliestRetirement: a plan that succeeds early but not late', () => {
     const ms = performance.now() - started;
     expect(answers.map((a) => a.age_months)).toEqual([null, null]);
     console.info(`earliestRetirement, 2 people, age 31: ${ms.toFixed(0)} ms`);
-    expect(ms).toBeLessThan(2_000);
+    expect(ms).toBeLessThan(250);
+  });
+
+  it('answers retiring today in a plan that later ages fail, started on the 1st', () => {
+    const plan = model({
+      start_date: '2027-01-01',
+      people: [person({ birth_date: '1972-01-15', retirement_age_months: 60 * 12 })],
+      accounts: [account({ balance_cents: 30_000_000 })],
+      spending: [
+        spendingItem({ monthly_cents: 50_000 }),
+        spendingItem({ budget_item_uuid: 'commute', monthly_cents: 300_000, fate: 'ends', milestone: { kind: 'retirement', person_uuid: null } }),
+      ],
+    });
+    expect(earliestRetirement(plan)[0]?.age_months).toBe(660);
+  });
+});
+
+describe('earliestRetirement: the yearly scan and its monthly refinement', () => {
+  /** Every month from today's age to 75, in order: what the two passes must agree with. */
+  const monthByMonth = (plan: ReturnType<typeof model>, uuid: string, today: number): number | null => {
+    for (let age = today; age <= 75 * 12; age += 1) {
+      if (projectRetirement(plan, { retirement_override: { person_uuid: uuid, age_months: age } }).summary.success) return age;
+    }
+    return null;
+  };
+
+  const plans = [
+    { balance: 20_000_000, salary: 8_000_000, spend: 400_000, birth: '1975-04-15' },
+    { balance: 50_000_000, salary: 12_000_000, spend: 600_000, birth: '1980-09-20' },
+    { balance: 5_000_000, salary: 6_000_000, spend: 300_000, birth: '1990-02-01' },
+    { balance: 100_000_000, salary: 15_000_000, spend: 900_000, birth: '1968-11-30' },
+    { balance: 1_000_000, salary: 4_000_000, spend: 350_000, birth: '1985-06-15' },
+  ];
+
+  it.each(plans)('answers the month a month-by-month scan does ($balance, $salary, $spend)', ({ balance, salary, spend, birth }) => {
+    const plan = model({
+      people: [person({ birth_date: birth, retirement_age_months: 67 * 12, annual_salary_cents: salary, ss_benefit_at_fra_cents: 220_000 })],
+      accounts: [account({ tax_treatment: 'traditional', balance_cents: balance, expected_return_percent: 6.5, annual_contribution_cents: 1_500_000 })],
+      spending: [
+        spendingItem({ monthly_cents: spend }),
+        spendingItem({ budget_item_uuid: 'commute', monthly_cents: 40_000, fate: 'ends', milestone: { kind: 'retirement', person_uuid: null } }),
+        spendingItem({ budget_item_uuid: 'travel', monthly_cents: 80_000, essential: false, fate: 'starts', milestone: { kind: 'retirement', person_uuid: null } }),
+      ],
+    });
+    const birthYear = Number(birth.slice(0, 4));
+    const birthMonth = Number(birth.slice(5, 7)) - 1;
+    const today = 2027 * 12 - (birthYear * 12 + birthMonth);
+    expect(earliestRetirement(plan)[0]?.age_months ?? null).toBe(monthByMonth(plan, 'person-a', today));
+  });
+
+  it('refines to a month between the yearly ages', () => {
+    // The first plan above: 52 years and 9 months today (621 months), the earliest 818, 16 years and
+    // 5 months on: no yearly age, found by the monthly pass after 621 + 12 × 17 = 825 succeeds (813 fails).
+    const plan = model({
+      people: [person({ birth_date: '1975-04-15', retirement_age_months: 67 * 12, annual_salary_cents: 8_000_000, ss_benefit_at_fra_cents: 220_000 })],
+      accounts: [account({ tax_treatment: 'traditional', balance_cents: 20_000_000, expected_return_percent: 6.5, annual_contribution_cents: 1_500_000 })],
+      spending: [
+        spendingItem({ monthly_cents: 400_000 }),
+        spendingItem({ budget_item_uuid: 'commute', monthly_cents: 40_000, fate: 'ends', milestone: { kind: 'retirement', person_uuid: null } }),
+        spendingItem({ budget_item_uuid: 'travel', monthly_cents: 80_000, essential: false, fate: 'starts', milestone: { kind: 'retirement', person_uuid: null } }),
+      ],
+    });
+    expect(earliestRetirement(plan)[0]?.age_months).toBe(818);
   });
 });
 

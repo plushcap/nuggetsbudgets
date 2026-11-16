@@ -26,6 +26,7 @@ import {
   type HouseholdRelationship,
   type ModelTaxTreatment,
   type RetirementModel,
+  type RetirementModelCashFlow,
   type TaxTreatment,
 } from './retirementModel.js';
 import {
@@ -206,7 +207,7 @@ export const retirementAccountSettingsBodySchema = z
     employer_contribution_treatment: employerContributionTreatment,
     /** A nominal return that overrides the allocation's, in percent a year. */
     expected_return_percent: percentInput('expected_return_percent', 3, 6, -50, 50).nullable(),
-    /** The manual mix, for an account with no holdings: all three, summing to 100, or none. */
+    /** The manual mix: all three, summing to 100, or none. Set, it wins over the account's holdings. */
     stock_percent: percentInput('stock_percent', 2, 5, 0, 100).nullable(),
     bond_percent: percentInput('bond_percent', 2, 5, 0, 100).nullable(),
     cash_percent: percentInput('cash_percent', 2, 5, 0, 100).nullable(),
@@ -300,6 +301,10 @@ export type RetirementSpendingItem = z.infer<typeof retirementSpendingItemSchema
 export interface RetirementRowProblem {
   field: string;
   message: string;
+  /** True when the problem is only that `field` is needed and not given (a page can say "Give the age."); otherwise `message` says what is wrong. */
+  missing?: true;
+  /** The other fields the problem rests on, beside `field` (an end before its start: the start's). */
+  involves?: readonly string[];
 }
 
 interface MilestoneFields {
@@ -317,12 +322,12 @@ function milestoneProblem(prefix: string, m: MilestoneFields): RetirementRowProb
       if (m.age_years !== null || m.date !== null) return { field: f('kind'), message: `A retirement ${prefix} takes a person at most: no age or date.` };
       return null;
     case milestoneKind.enum.person_age:
-      if (m.person_id === null) return { field: f('person_id'), message: `A ${prefix} at a person's age needs the person.` };
-      if (m.age_years === null) return { field: f('age_years'), message: `A ${prefix} at a person's age needs the age.` };
+      if (m.person_id === null) return { field: f('person_id'), message: `A ${prefix} at a person's age needs the person.`, missing: true };
+      if (m.age_years === null) return { field: f('age_years'), message: `A ${prefix} at a person's age needs the age.`, missing: true };
       if (m.date !== null) return { field: f('date'), message: `A ${prefix} at a person's age takes no date.` };
       return null;
     case milestoneKind.enum.date:
-      if (m.date === null) return { field: f('date'), message: `A ${prefix} on a date needs the date.` };
+      if (m.date === null) return { field: f('date'), message: `A ${prefix} on a date needs the date.`, missing: true };
       if (m.person_id !== null || m.age_years !== null) return { field: f('kind'), message: `A ${prefix} on a date takes no person or age.` };
       return null;
     default:
@@ -347,13 +352,13 @@ export interface SpendingItemRow {
 /** Why a spending fate row can't be saved (the database's checks, said for people), or null. */
 export function spendingItemProblem(row: SpendingItemRow): RetirementRowProblem | null {
   const custom = row.amount_basis === spendingAmountBasis.enum.custom;
-  if (custom && row.custom_monthly_amount === null) return { field: 'custom_monthly_amount', message: 'A custom amount needs custom_monthly_amount.' };
+  if (custom && row.custom_monthly_amount === null) return { field: 'custom_monthly_amount', message: 'A custom amount needs custom_monthly_amount.', missing: true };
   if (!custom && row.custom_monthly_amount !== null) return { field: 'custom_monthly_amount', message: 'custom_monthly_amount is only for the custom basis.' };
   const changes = row.fate === spendingFate.enum.changes;
-  if (changes && row.change_percent === null) return { field: 'change_percent', message: 'A change needs change_percent.' };
+  if (changes && row.change_percent === null) return { field: 'change_percent', message: 'A change needs change_percent.', missing: true };
   if (!changes && row.change_percent !== null) return { field: 'change_percent', message: 'change_percent is only for the changes fate.' };
   const needsMilestone = row.fate === spendingFate.enum.changes || row.fate === spendingFate.enum.ends || row.fate === spendingFate.enum.starts;
-  if (needsMilestone && row.milestone_kind === null) return { field: 'milestone_kind', message: `The ${row.fate} fate needs a milestone: when it happens.` };
+  if (needsMilestone && row.milestone_kind === null) return { field: 'milestone_kind', message: `The ${row.fate} fate needs a milestone: when it happens.`, missing: true };
   if (!needsMilestone && row.milestone_kind !== null) return { field: 'milestone_kind', message: `The ${row.fate} fate takes no milestone.` };
   return milestoneProblem('milestone', {
     kind: row.milestone_kind,
@@ -463,10 +468,10 @@ export function cashFlowProblem(row: CashFlowRow): RetirementRowProblem | null {
     return { field: 'every_n_years', message: 'every_n_years is for a once or annual flow.' };
   }
   if (row.frequency === cashFlowFrequency.enum.once && row.every_n_years === null && row.end_kind !== cashFlowEndKind.enum.never) {
-    return { field: 'end_kind', message: 'A one-time flow has no end, unless it repeats every N years.' };
+    return { field: 'end_kind', message: 'A one-time flow has no end, unless it repeats every N years.', involves: ['frequency', 'every_n_years'] };
   }
   if (row.start_kind === cashFlowStartKind.enum.date && row.end_kind === cashFlowEndKind.enum.date && row.start_date !== null && row.end_date !== null && row.end_date < row.start_date) {
-    return { field: 'end_date', message: 'A flow can\'t end before it starts.' };
+    return { field: 'end_date', message: 'A flow can\'t end before it starts.', involves: ['start_date'] };
   }
   // The same person's ages compare; two people's, or an age and a retirement, need the birth dates and the plan.
   if (
@@ -478,7 +483,7 @@ export function cashFlowProblem(row: CashFlowRow): RetirementRowProblem | null {
     row.end_age_years !== null &&
     row.end_age_years < row.start_age_years
   ) {
-    return { field: 'end_age_years', message: 'A flow can\'t end before it starts: the end age is below the start age.' };
+    return { field: 'end_age_years', message: 'A flow can\'t end before it starts: the end age is below the start age.', involves: ['start_age_years'] };
   }
   const start = milestoneProblem('start', {
     kind: row.start_kind === cashFlowStartKind.enum.now ? null : row.start_kind,
@@ -502,8 +507,14 @@ export function cashFlowProblem(row: CashFlowRow): RetirementRowProblem | null {
 export const RETIREMENT_ROW_ORIGINS = ['base', 'scenario', 'default'] as const;
 export type RetirementRowOrigin = (typeof RETIREMENT_ROW_ORIGINS)[number];
 
-/** Where an account's allocation came from. */
-export const RETIREMENT_ALLOCATION_SOURCES = ['holdings', 'manual', 'treatment'] as const;
+/**
+ * Where an account's allocation came from: `manual`, the plan's mix given by hand (it wins over
+ * holdings, whose data can be stale); `holdings`, the open lots by their securities' asset-class
+ * compositions (some held securities may count by type); `security_type`, the open lots by their
+ * securities' types alone (no composition); `default`, no holdings and no mix: by treatment (cash
+ * all cash, others 60/40).
+ */
+export const RETIREMENT_ALLOCATION_SOURCES = ['manual', 'holdings', 'security_type', 'default'] as const;
 export type RetirementAllocationSource = (typeof RETIREMENT_ALLOCATION_SOURCES)[number];
 
 /** Where a budget item's `actual` figure came from: its last 12 months, its bill schedule, or (no history) its plan amount. */
@@ -535,6 +546,14 @@ export interface RetirementModelAccountMeta {
   suggested_tax_treatment: TaxTreatment;
   owner_person_uuid: string | null;
   allocation_source: RetirementAllocationSource;
+  /**
+   * For `holdings` and `security_type`: how old the data the mix and value come from is, the oldest
+   * of the held securities' latest price dates and the composition snapshots used ('YYYY-MM-DD');
+   * null otherwise.
+   */
+  allocation_as_of: string | null;
+  /** For `holdings` and `security_type`: the oldest of the held securities' latest price dates alone; null otherwise. */
+  prices_as_of: string | null;
   /** The open lots' market value, in cents; 0 with no holdings. */
   holdings_value_cents: number;
   /** The account's settings row as merged (null: none, the defaults apply), as the API sends it (retirementAccountSettingsSchema reads it). */
@@ -576,6 +595,12 @@ export interface RetirementModelCashFlowMeta {
   overrides_cash_flow_uuid: string | null;
   /** For a scenario's change: the fields it changes (the rest are the base flow's). */
   overridden_fields: string[];
+  /**
+   * A scenario's change that no longer fits together over the base flow as it now stands (the base's
+   * start moved past the change's end, say): the flow as it reads, left out of the model (and so of
+   * the projection), and why. A CASH_FLOW_INVALID warning says the same.
+   */
+  left_out?: { flow: RetirementModelCashFlow; problem: string };
 }
 
 export interface RetirementRemovedCashFlow {
@@ -590,11 +615,15 @@ export interface RetirementModelWarning {
    * BALANCE_UNAVAILABLE: an account's balance couldn't be computed; TAX_SPLIT_INVALID: a mixed
    * account's stored split doesn't read (either account is left out). SETTINGS_INVALID: a
    * scenario's settings, merged over the base's as it now stands, have phases that don't fit
-   * together (slow-go at or after no-go), so the base's phases are used.
+   * together (slow-go at or after no-go), so the base's phases are used. CASH_FLOW_INVALID: a
+   * scenario's change of a base flow no longer fits together over the base flow as it now stands,
+   * so the flow is left out (its `cash_flow_uuid`; the meta's `left_out`).
    */
-  code: 'BALANCE_UNAVAILABLE' | 'TAX_SPLIT_INVALID' | 'SETTINGS_INVALID';
-  /** The account it is about; null for SETTINGS_INVALID. */
+  code: 'BALANCE_UNAVAILABLE' | 'TAX_SPLIT_INVALID' | 'SETTINGS_INVALID' | 'CASH_FLOW_INVALID';
+  /** The account it is about; null for SETTINGS_INVALID and CASH_FLOW_INVALID. */
   account_uuid: string | null;
+  /** For CASH_FLOW_INVALID: the flow (the scenario's row) it is about. */
+  cash_flow_uuid?: string;
   message: string;
 }
 
@@ -712,6 +741,8 @@ export interface RetirementProjectionAnswer {
     /** The first full calendar year of the household's retirement (the last year projected when the plan ends before one). */
     year: number | null;
     achievable: boolean;
+    /** True when the plan supports more than `monthly_spending`: the search stopped at its bound still succeeding. */
+    capped: boolean;
   };
   people: RetirementProjectionPerson[];
   years: RetirementProjectionYearSummary[] | RetirementProjectionYearDetail[];
