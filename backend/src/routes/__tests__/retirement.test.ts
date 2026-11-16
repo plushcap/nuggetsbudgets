@@ -335,6 +335,8 @@ describe('Retirement planning routes', () => {
       await refused({ stock_percent: 60 });
       const planMix = await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${workplace.uuid}`, { stock_percent: 60, bond_percent: 40, cash_percent: 0 });
       expect(planMix.status).toBe(400);
+      // More than 2 decimals in the number's shortest form is refused, never stored or rounded.
+      expect((await refused({ asset_mix: { stock: 33.3300000001, bond: 33.33, cash: 33.3399999999 } })).message).toBe('Each part of a mix has at most 2 decimals.');
       // Two decimals are fine.
       await put(`/api/accounts/${workplace.uuid}/retirement`, { asset_mix: { stock: 33.33, bond: 33.33, cash: 33.34 } }).expect(200);
       await put(`/api/accounts/${workplace.uuid}/retirement`, { asset_mix: { stock: 70, bond: 20, cash: 10 } }).expect(200);
@@ -345,8 +347,55 @@ describe('Retirement planning routes', () => {
       await put(`/api/accounts/${theirs.uuid}/retirement`, { asset_mix: { stock: 100, bond: 0, cash: 0 }, use_look_through: true }).expect(404);
       const untouched = await one<{ asset_mix: unknown; use_look_through: boolean }>('SELECT asset_mix, use_look_through FROM accounts WHERE id = $1', [theirs.id], other);
       expect(untouched).toEqual({ asset_mix: null, use_look_through: false });
+      // The split likewise.
+      expect((await refused({ tax_split: { traditional: 55.0000000001, roth: 34.9999999999, taxable: 10 } })).message).toBe('Each part of a split has at most 2 decimals.');
       // The database refuses a mix that isn't an object.
       await expect(tenant.pool.query(`UPDATE accounts SET asset_mix = '[60, 40, 0]' WHERE id = $1`, [workplace.id])).rejects.toMatchObject({ code: '23514' });
+    });
+
+    it('keeps a mix and a split with their statement dates: each needs its date, a date needs its value, and clearing one clears its date', async () => {
+      const facts = (uuid: string, body: object) => put(`/api/accounts/${uuid}/retirement`, body);
+      const stored = async (uuid: string) => (await get(`/api/accounts/${uuid}`).expect(200)).body as Record<string, unknown>;
+      // The brokerage has no mix: one without a date is refused, on both routes.
+      const undated = await facts(brokerage.uuid, { asset_mix: { stock: 60, bond: 40, cash: 0 } });
+      expect(undated.status).toBe(400);
+      expect(undated.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'asset_mix_as_of' });
+      const undatedWhole = await put(`/api/accounts/${brokerage.uuid}`, { name: 'Brokerage', account_type: 'investment', account_group: 'investments', asset_mix: { stock: 60, bond: 40, cash: 0 } });
+      expect(undatedWhole.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'asset_mix_as_of' });
+      expect((await facts(brokerage.uuid, { asset_mix: { stock: 60, bond: 40, cash: 0 }, asset_mix_as_of: null })).body).toMatchObject({ field: 'asset_mix_as_of' });
+      // A date alone, with no mix, is refused.
+      expect((await facts(brokerage.uuid, { asset_mix_as_of: '2026-10-31' })).body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'asset_mix_as_of' });
+      expect(await stored(brokerage.uuid)).toMatchObject({ asset_mix: null, asset_mix_as_of: null });
+
+      // The 401(k) has both: a new mix keeps the stored date, a new date the stored mix.
+      await facts(workplace.uuid, { asset_mix: { stock: 65, bond: 25, cash: 10 } }).expect(200);
+      expect(await stored(workplace.uuid)).toMatchObject({ asset_mix: { stock: 65, bond: 25, cash: 10 }, asset_mix_as_of: '2026-09-30' });
+      // Clearing the mix clears its date; a date sent with the clearing is refused.
+      expect((await facts(workplace.uuid, { asset_mix: null, asset_mix_as_of: '2026-09-30' })).body).toMatchObject({ field: 'asset_mix_as_of' });
+      await facts(workplace.uuid, { asset_mix: null }).expect(200);
+      expect(await stored(workplace.uuid)).toMatchObject({ asset_mix: null, asset_mix_as_of: null });
+      await facts(workplace.uuid, { asset_mix: { stock: 70, bond: 20, cash: 10 }, asset_mix_as_of: '2026-09-30' }).expect(200);
+
+      // A split the same: its date is kept with a new split, refused without one, and cleared with it.
+      expect((await facts(workplace.uuid, { tax_split_as_of: null })).body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'tax_split_as_of' });
+      await facts(workplace.uuid, { tax_split: { traditional: 55, roth: 35, taxable: 10 } }).expect(200);
+      expect(await stored(workplace.uuid)).toMatchObject({ tax_split_as_of: '2026-09-30' });
+      const off = await facts(workplace.uuid, { tax_treatment: 'traditional', tax_split: null });
+      expect(off.status, JSON.stringify(off.body)).toBe(200);
+      expect(off.body).toMatchObject({ tax_split: null, tax_split_as_of: null });
+      const backUndated = await facts(workplace.uuid, { tax_treatment: 'mixed', tax_split: { traditional: 55, roth: 35, taxable: 10 } });
+      expect(backUndated.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'tax_split_as_of' });
+      expect((await facts(brokerage.uuid, { tax_split_as_of: '2026-09-30' })).body).toMatchObject({ field: 'tax_split_as_of' });
+      await facts(workplace.uuid, { tax_treatment: 'mixed', tax_split: { traditional: 55, roth: 35, taxable: 10 }, tax_split_as_of: '2026-09-30' }).expect(200);
+
+      // A value stored without its date (from before this rule) doesn't block an edit of anything else.
+      await tenant.pool.query('UPDATE accounts SET asset_mix_as_of = NULL WHERE id = $1', [workplace.id]);
+      try {
+        await facts(workplace.uuid, { use_look_through: false }).expect(200);
+        await put(`/api/accounts/${workplace.uuid}`, { ...accountBody, notes: 'Undated mix' }).expect(200);
+      } finally {
+        await tenant.pool.query(`UPDATE accounts SET asset_mix_as_of = '2026-09-30' WHERE id = $1`, [workplace.id]);
+      }
     });
   });
 
@@ -587,7 +636,7 @@ describe('Retirement planning routes', () => {
 
         // A scenario reads the same mix: it is the account's.
         const probe = (await post('/api/retirement/plans', { name: 'Mix probe', parent_plan_uuid: basePlan.uuid }).expect(201)).body;
-        await facts(workplace.uuid, { asset_mix: { stock: 50, bond: 50, cash: 0 } });
+        await facts(workplace.uuid, { asset_mix: { stock: 50, bond: 50, cash: 0 }, asset_mix_as_of: '2026-10-31' });
         const inScenario = await model(probe.uuid);
         expect(inScenario.model.accounts.find((a) => a.uuid === workplace.uuid)?.allocation).toEqual({ stock: 0.5, bond: 0.5, cash: 0 });
         await del(`/api/retirement/plans/${probe.uuid}`).expect(200);
@@ -949,7 +998,7 @@ describe('Retirement planning routes', () => {
         const sent = await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${workplace.uuid}`, { contribution_split: { traditional: 50, roth: 50 } });
         expect(sent.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'contribution_split' });
       } finally {
-        await put(`/api/accounts/${workplace.uuid}/retirement`, { tax_treatment: 'mixed', tax_split: stored.tax_split }).expect(200);
+        await put(`/api/accounts/${workplace.uuid}/retirement`, { tax_treatment: 'mixed', tax_split: stored.tax_split, tax_split_as_of: stored.tax_split_as_of }).expect(200);
         await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${workplace.uuid}`, { annual_contribution: 12000, contribution_split: { traditional: 25, roth: 75 } }).expect(200);
         await del(`/api/retirement/plans/${scenario.uuid}/accounts/${workplace.uuid}`).expect(200);
       }

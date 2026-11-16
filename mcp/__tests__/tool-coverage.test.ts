@@ -1127,7 +1127,18 @@ const CASES: Record<string, ToolCase[]> = {
         included: true, annual_contribution: 23000, annual_employer_contribution: 4500.25, contribution_split: { traditional: 60, roth: 40 },
         employer_contribution_treatment: 'roth', expected_return_percent: 5.5,
       })],
-      rejects: [{ employer_contribution_treatment: 'hsa' }, { contribution_split: { roth: 50, bitcoin: 50 } }],
+      rejects: [
+        { employer_contribution_treatment: 'hsa' },
+        { contribution_split: { roth: 50, bitcoin: 50 } },
+        { contribution_split: { traditional: null, roth: 100 } },
+        { contribution_split: { traditional: '', roth: 100 } },
+        { contribution_split: { traditional: false, roth: 100 } },
+        { contribution_split: { traditional: [], roth: 100 } },
+        // The mix moved to the account: refused, not dropped.
+        { stock_percent: 60 },
+        { bond_percent: null },
+        { cash_percent: '10' },
+      ],
     },
     {
       label: 'back to the account split and the return set',
@@ -1145,7 +1156,13 @@ const CASES: Record<string, ToolCase[]> = {
       calls: [send('PUT', `/api/accounts/${ACCOUNT}/retirement`, {
         tax_treatment: 'mixed', owner_person_id: 4, tax_split: { traditional: 55, roth: 35, taxable: 10 }, tax_split_as_of: '2026-09-30',
       })],
-      rejects: [{ tax_treatment: 'bitcoin' }, { owner_person_id: 0 }],
+      rejects: [
+        { tax_treatment: 'bitcoin' },
+        { owner_person_id: 0 },
+        { tax_split: { traditional: 55, roth: 35, taxable: null } },
+        { tax_split: { traditional: 55, roth: 45, taxable: '' } },
+        { tax_split: { traditional: 55, roth: 45, taxable: true } },
+      ],
     },
     {
       label: 'off mixed, the split cleared with it',
@@ -1156,7 +1173,17 @@ const CASES: Record<string, ToolCase[]> = {
       label: 'the mix from a statement, the look-through off',
       args: { account_uuid: ACCOUNT, asset_mix: { stock: 62.5, bond: 32.5, cash: 5 }, asset_mix_as_of: '2026-10-31', use_look_through: false },
       calls: [send('PUT', `/api/accounts/${ACCOUNT}/retirement`, { asset_mix: { stock: 62.5, bond: 32.5, cash: 5 }, asset_mix_as_of: '2026-10-31', use_look_through: false })],
-      rejects: [{ asset_mix: { stock: 60, bond: 40 } }, { asset_mix: { stock: 60, bond: 30, cash: 10, gold: 0 } }, { asset_mix_as_of: '31/10/2026' }],
+      rejects: [
+        { asset_mix: { stock: 60, bond: 40 } },
+        { asset_mix: { stock: 60, bond: 30, cash: 10, gold: 0 } },
+        { asset_mix_as_of: '31/10/2026' },
+        // A part is a number or decimal text: never null, '', a boolean or an array read as 0.
+        { asset_mix: { stock: 100, bond: null, cash: 0 } },
+        { asset_mix: { stock: 100, bond: '', cash: 0 } },
+        { asset_mix: { stock: 100, bond: false, cash: 0 } },
+        { asset_mix: { stock: 100, bond: [], cash: 0 } },
+        { asset_mix: { stock: '100%', bond: 0, cash: 0 } },
+      ],
     },
     {
       label: 'the look-through on, the mix cleared',

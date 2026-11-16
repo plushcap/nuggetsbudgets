@@ -45,6 +45,13 @@ export type EmployerContributionTreatment = z.infer<typeof employerContributionT
  */
 export type TaxSplit = { [K in ModelTaxTreatment]?: number | undefined };
 
+/**
+ * Whether a percent has at most 2 decimals in its shortest decimal form (JavaScript's own,
+ * String(value)): 33.33 has, 33.3300000001 hasn't (nor has 1e-7). Such a value is stored exactly,
+ * as money is, never rounded.
+ */
+const atMostTwoDecimals = (value: number): boolean => /^\d+(?:\.\d{1,2})?$/.test(String(value));
+
 /** Why a split can't be used, or null. */
 export function taxSplitProblem(split: TaxSplit): string | null {
   let hundredths = 0;
@@ -52,8 +59,8 @@ export function taxSplitProblem(split: TaxSplit): string | null {
   for (const value of Object.values(split)) {
     if (value === undefined) continue;
     if (!Number.isFinite(value) || value < 0 || value > 100) return 'Each part of a split is a percent from 0 to 100.';
+    if (!atMostTwoDecimals(value)) return 'Each part of a split has at most 2 decimals.';
     const h = Math.round(value * 100);
-    if (Math.abs(h - value * 100) > 1e-6) return 'Each part of a split has at most 2 decimals.';
     hundredths += h;
     if (h > 0) parts += 1;
   }
@@ -107,8 +114,8 @@ export function assetMixProblem(mix: AssetMix): string | null {
   let hundredths = 0;
   for (const value of [mix.stock, mix.bond, mix.cash]) {
     if (!Number.isFinite(value) || value < 0 || value > 100) return 'Each part of a mix is a percent from 0 to 100.';
+    if (!atMostTwoDecimals(value)) return 'Each part of a mix has at most 2 decimals.';
     const h = Math.round(value * 100);
-    if (Math.abs(h - value * 100) > 1e-6) return 'Each part of a mix has at most 2 decimals.';
     hundredths += h;
   }
   if (hundredths !== 10_000) return 'Stock, bonds and cash add up to 100.';

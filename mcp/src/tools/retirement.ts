@@ -55,25 +55,43 @@ const SCENARIO_ROWS =
 const SPLIT_DESCRIPTION =
   'A split by treatment, in percent: an object of taxable, traditional, roth, hsa, 529, cash and pension, each 0 to 100 with at most 2 decimals, summing to exactly 100, with at least two parts above zero (e.g. { "traditional": 70, "roth": 30 }).';
 
+/**
+ * A percent part of a split or a mix: a number, or a decimal number as text (as models send
+ * numbers), sent on as a number.
+ * Never coerced from anything else (z.coerce read null, '', false and [] as 0).
+ */
+const percentPartArg = () =>
+  z.preprocess(
+    (v) => (typeof v === 'string' && /^\s*\d+(?:\.\d+)?\s*$/.test(v) ? Number(v) : v),
+    z.number({ error: 'each part must be a number, or a decimal number as text' }),
+  );
+
+/**
+ * A key the tool no longer takes, refused with where it went (the tools' arguments are otherwise
+ * not strict: an unknown key is dropped, which would quietly lose a mix sent the old way).
+ */
+const movedArg = (message: string) => z.never({ error: message }).optional().describe(`No longer taken: ${message}`);
+const MIX_MOVED = 'the mix is the account’s now, the same in every plan: set it with set_account_retirement_facts (asset_mix).';
+
 /** A split's shape (the backend checks the sum and the parts). */
 const taxSplitArg = () =>
   z
     .object({
-      taxable: z.coerce.number().optional(),
-      traditional: z.coerce.number().optional(),
-      roth: z.coerce.number().optional(),
-      hsa: z.coerce.number().optional(),
-      '529': z.coerce.number().optional(),
-      cash: z.coerce.number().optional(),
-      pension: z.coerce.number().optional(),
+      taxable: percentPartArg().optional(),
+      traditional: percentPartArg().optional(),
+      roth: percentPartArg().optional(),
+      hsa: percentPartArg().optional(),
+      '529': percentPartArg().optional(),
+      cash: percentPartArg().optional(),
+      pension: percentPartArg().optional(),
     })
     .strict();
 
 const MIX_DESCRIPTION =
-  'The account’s mix in percent, read off a statement: { "stock": 60, "bond": 35, "cash": 5 }, all three, each 0 to 100 with at most 2 decimals, summing to exactly 100; null clears it.';
+  'The account’s mix in percent, read off a statement: { "stock": 60, "bond": 35, "cash": 5 }, all three, each 0 to 100 with at most 2 decimals, summing to exactly 100. It needs its statement date (asset_mix_as_of) sent with it, or already stored; null clears it and its date.';
 
 /** A mix's shape (the backend checks the sum and the parts). */
-const assetMixArg = () => z.object({ stock: z.coerce.number(), bond: z.coerce.number(), cash: z.coerce.number() }).strict();
+const assetMixArg = () => z.object({ stock: percentPartArg(), bond: percentPartArg(), cash: percentPartArg() }).strict();
 
 /** The settings document, checked by the backend (retirementPlanSettingsPatchSchema). */
 const SETTINGS_DESCRIPTION =
@@ -346,6 +364,9 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       contribution_split: taxSplitArg().nullable().optional().describe(SPLIT_DESCRIPTION),
       employer_contribution_treatment: z.enum(EMPLOYER_CONTRIBUTION_TREATMENTS).optional(),
       expected_return_percent: decimalArg().nullable().optional(),
+      stock_percent: movedArg(MIX_MOVED),
+      bond_percent: movedArg(MIX_MOVED),
+      cash_percent: movedArg(MIX_MOVED),
     },
     destructive: true,
     handler: async ({ plan_uuid, account_uuid, ...body }, { client }) =>
@@ -367,7 +388,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     title: 'Set an account’s tax treatment, owner, split and mix',
     description:
       'Set an account’s retirement facts, shared by every plan: tax_treatment (taxable, traditional, roth, hsa, 529, cash, pension, mixed, or none to keep it out of plans; null is unset, and the plans use suggested_tax_treatment), owner_person_id (a household person’s numeric id, from list_household_people), ' +
-      'tax_split and tax_split_as_of (the statement date it was read from). A mixed account is a workplace plan with several sources in one balance (pre-tax, Roth, after-tax): it needs tax_split, and any other treatment needs tax_split null, so a change to or from mixed sends both. ' +
+      'tax_split and tax_split_as_of (the statement date it was read from: required with a split, cleared with it). A mixed account is a workplace plan with several sources in one balance (pre-tax, Roth, after-tax): it needs tax_split, and any other treatment needs tax_split null, so a change to or from mixed sends both. ' +
       SPLIT_DESCRIPTION + ' asset_mix and asset_mix_as_of (the statement date it was read from): ' + MIX_DESCRIPTION + ' A plan projects the account at this mix. ' +
       'use_look_through (default false): true takes the mix from the account’s holdings’ look-through (their funds’ compositions, at their latest prices) instead, when it has priced holdings; without, the mix (or the default 60/40) still applies. ' +
       'The fee comes from the holdings’ expense ratios whenever there are holdings, either way. Only the fields sent change; null clears one.',

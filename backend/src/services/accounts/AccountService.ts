@@ -71,16 +71,51 @@ function taxSplitMismatch(mixed: boolean): AccountError {
 }
 
 /**
+ * A fact read off a statement (a mixed account's split, an account's mix) and its statement date
+ * go together: a value needs its date (so the pages can ask for a newer statement), a date needs a
+ * value, and clearing the value clears its date. Undefined is "not sent": the stored one stands.
+ * Answers the date to write: undefined to leave it.
+ */
+function statementDateAfter(
+  field: 'tax_split' | 'asset_mix',
+  stored: { value: unknown; date: string | null },
+  sent: { value: unknown; date: string | null | undefined },
+): string | null | undefined {
+  // Neither sent: a value stored without its date doesn't block an edit of anything else.
+  if (sent.value === undefined && sent.date === undefined) return undefined;
+  const dateField = `${field}_as_of`;
+  const what = field === 'tax_split' ? 'A split' : 'A mix';
+  const valueAfter = sent.value !== undefined ? sent.value : stored.value;
+  const dateAfter = sent.date !== undefined ? sent.date : sent.value === null ? null : stored.date;
+  if (valueAfter !== null && dateAfter === null) {
+    throw new AccountError(400, { error: `${what} needs the date of the statement it was read from (${dateField}).`, code: 'VALIDATION_ERROR', field: dateField });
+  }
+  if (valueAfter === null && dateAfter !== null) {
+    throw new AccountError(400, { error: `A statement date goes with ${what.toLowerCase()}: send ${field} with it, or ${dateField}: null.`, code: 'VALIDATION_ERROR', field: dateField });
+  }
+  return dateAfter;
+}
+
+/**
  * The rules of an account's retirement facts, for the whole-account PUT and the narrow one alike:
  * the owner is one of the ledger's household people (held FOR KEY SHARE), and a mixed account (a
  * workplace plan with several sources in one balance) has a split while no other has one, so a
- * change to or from mixed sends the split, or tax_split: null, with it. The split's own rules
- * (taxSplitSchema) the body schema has checked. Undefined is "not sent": the stored value stands.
+ * change to or from mixed sends the split, or tax_split: null, with it. The split and the mix each
+ * go with their statement date (statementDateAfter). Their own rules (taxSplitSchema,
+ * assetMixSchema) the body schema has checked. Undefined is "not sent": the stored value stands.
+ * Answers the statement dates to write (undefined: leave it).
  */
 async function refuseRetirementFactsProblem(
-  stored: { tax_treatment: string | null; tax_split: unknown },
-  sent: { tax_treatment?: string | null | undefined; owner_person_id?: number | null | undefined; tax_split?: unknown },
-): Promise<void> {
+  stored: { tax_treatment: string | null; tax_split: unknown; tax_split_as_of: string | null; asset_mix: unknown; asset_mix_as_of: string | null },
+  sent: {
+    tax_treatment?: string | null | undefined;
+    owner_person_id?: number | null | undefined;
+    tax_split?: unknown;
+    tax_split_as_of?: string | null | undefined;
+    asset_mix?: unknown;
+    asset_mix_as_of?: string | null | undefined;
+  },
+): Promise<{ tax_split_as_of: string | null | undefined; asset_mix_as_of: string | null | undefined }> {
   if (await firstMissingReference({ owner_person_id: sent.owner_person_id }, { lock: true })) {
     throw new AccountError(400, missingReferenceError('owner_person_id'));
   }
@@ -88,6 +123,10 @@ async function refuseRetirementFactsProblem(
   const splitAfter = sent.tax_split !== undefined ? sent.tax_split : stored.tax_split;
   const mixed = treatmentAfter === taxTreatment.enum.mixed;
   if (mixed !== (splitAfter !== null)) throw taxSplitMismatch(mixed);
+  return {
+    tax_split_as_of: statementDateAfter('tax_split', { value: stored.tax_split, date: stored.tax_split_as_of }, { value: sent.tax_split, date: sent.tax_split_as_of }),
+    asset_mix_as_of: statementDateAfter('asset_mix', { value: stored.asset_mix, date: stored.asset_mix_as_of }, { value: sent.asset_mix, date: sent.asset_mix_as_of }),
+  };
 }
 
 /** Store an uploaded image (its type is taken from its bytes) and return the URL it's served at. */
@@ -232,7 +271,7 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
   // value unchanged, while any other new value is refused.
   const stored = await getDb()
     .selectFrom('accounts')
-    .select(['id', 'type', 'account_type', 'account_group', 'account_image', 'tax_treatment', 'tax_split'])
+    .select(['id', 'type', 'account_type', 'account_group', 'account_image', 'tax_treatment', 'tax_split', 'tax_split_as_of', 'asset_mix', 'asset_mix_as_of'])
     .where('uuid', '=', uuid)
     .executeTakeFirst();
   if (!stored) {
@@ -272,7 +311,7 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
     use_look_through,
   } = parsed.data;
   await refuseMissingInstitution(institution_id);
-  await refuseRetirementFactsProblem(stored, { tax_treatment, owner_person_id, tax_split });
+  const dates = await refuseRetirementFactsProblem(stored, { tax_treatment, owner_person_id, tax_split, tax_split_as_of, asset_mix, asset_mix_as_of });
 
   // A liability account takes no income: the database refuses one on every write of a
   // transaction, but the check is on transactions only, so an asset account with
@@ -338,9 +377,9 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
   if (tax_treatment !== undefined) updateValues.tax_treatment = tax_treatment;
   if (owner_person_id !== undefined) updateValues.owner_person_id = owner_person_id;
   if (tax_split !== undefined) updateValues.tax_split = tax_split === null ? null : JSON.stringify(tax_split);
-  if (tax_split_as_of !== undefined) updateValues.tax_split_as_of = tax_split_as_of;
+  if (dates.tax_split_as_of !== undefined) updateValues.tax_split_as_of = dates.tax_split_as_of;
   if (asset_mix !== undefined) updateValues.asset_mix = asset_mix === null ? null : JSON.stringify(asset_mix);
-  if (asset_mix_as_of !== undefined) updateValues.asset_mix_as_of = asset_mix_as_of;
+  if (dates.asset_mix_as_of !== undefined) updateValues.asset_mix_as_of = dates.asset_mix_as_of;
   if (use_look_through !== undefined) updateValues.use_look_through = use_look_through;
 
   logger.debug({ uuid, accountId }, 'Executing account UPDATE query');
@@ -386,21 +425,21 @@ async function dropContributionSplitsOffMixed(accountId: number, treatmentAfter:
 export async function setAccountRetirementFacts(uuid: string, facts: AccountRetirementFactsInput) {
   const stored = await getDb()
     .selectFrom('accounts')
-    .select(['id', 'tax_treatment', 'tax_split'])
+    .select(['id', 'tax_treatment', 'tax_split', 'tax_split_as_of', 'asset_mix', 'asset_mix_as_of'])
     .where('uuid', '=', uuid)
     .forUpdate()
     .executeTakeFirst();
   if (!stored) throw accountNotFound();
   const { tax_treatment, owner_person_id, tax_split, tax_split_as_of, asset_mix, asset_mix_as_of, use_look_through } = facts;
-  await refuseRetirementFactsProblem(stored, { tax_treatment, owner_person_id, tax_split });
+  const dates = await refuseRetirementFactsProblem(stored, { tax_treatment, owner_person_id, tax_split, tax_split_as_of, asset_mix, asset_mix_as_of });
 
   const values: UpdateObject<DB, 'accounts'> = { updated_at: sql<Date>`NOW()` };
   if (tax_treatment !== undefined) values.tax_treatment = tax_treatment;
   if (owner_person_id !== undefined) values.owner_person_id = owner_person_id;
   if (tax_split !== undefined) values.tax_split = tax_split === null ? null : JSON.stringify(tax_split);
-  if (tax_split_as_of !== undefined) values.tax_split_as_of = tax_split_as_of;
+  if (dates.tax_split_as_of !== undefined) values.tax_split_as_of = dates.tax_split_as_of;
   if (asset_mix !== undefined) values.asset_mix = asset_mix === null ? null : JSON.stringify(asset_mix);
-  if (asset_mix_as_of !== undefined) values.asset_mix_as_of = asset_mix_as_of;
+  if (dates.asset_mix_as_of !== undefined) values.asset_mix_as_of = dates.asset_mix_as_of;
   if (use_look_through !== undefined) values.use_look_through = use_look_through;
   const updated = await getDb()
     .updateTable('accounts')

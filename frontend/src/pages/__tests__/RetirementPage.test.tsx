@@ -551,7 +551,7 @@ describe('RetirementPage', () => {
     renderPage('/retirement?tab=accounts');
     expect(await screen.findByText('Set the mix of Work 401(k) from a statement')).toBeInTheDocument();
     expect(screen.getByRole('row', { name: /Work 401\(k\)/ })).toHaveTextContent('assumed');
-    await userEvent.click(screen.getByRole('button', { name: 'Set the mix' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Set the mix of Work 401(k)' }));
     const dialog = await screen.findByRole('dialog');
     const lookThrough = within(dialog).getByRole('checkbox', { name: 'Use the look-through data' });
     expect(lookThrough).not.toBeChecked();
@@ -564,6 +564,46 @@ describe('RetirementPage', () => {
     }
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByText('Give the statement’s date, so the plan can ask for a newer one.')).toBeInTheDocument();
+  });
+
+  it('asks once for every account without a mix, and once for every old one, with a button for each', async () => {
+    const missingMeta = { allocation_source: 'default', allocation_as_of: null, prices_as_of: null, holdings_value_cents: 0, has_holdings: false, use_look_through: false } as const;
+    const others = [
+      { uuid: uuidFor(44, 1), name: 'Brokerage', over: missingMeta },
+      { uuid: uuidFor(44, 2), name: 'Roth IRA', over: missingMeta },
+      { uuid: uuidFor(44, 3), name: 'HSA', over: { allocation_source: 'account', allocation_as_of: '2026-01-31', use_look_through: false, asset_mix: { stock: 90, bond: 10, cash: 0 }, asset_mix_as_of: '2026-01-31' } },
+      { uuid: uuidFor(44, 4), name: 'IRA', over: { allocation_source: 'account', allocation_as_of: null, use_look_through: false, asset_mix: { stock: 90, bond: 10, cash: 0 }, asset_mix_as_of: null } },
+    ] as const;
+    serve(
+      {
+        'GET /retirement/plans/:uuid/model': (req: ApiRequest) => {
+          const answer = modelAnswer({ planUuid: req.params.uuid, splitAsOf: '2026-10-01', accountMeta: missingMeta });
+          const [k401Meta] = answer.accounts;
+          const [k401Model] = answer.model.accounts;
+          return {
+            ...answer,
+            model: { ...answer.model, accounts: [...answer.model.accounts, ...others.map((o) => ({ ...k401Model, uuid: o.uuid, name: o.name, tax_treatment: 'taxable' }))] },
+            accounts: [...answer.accounts, ...others.map((o, i) => ({ ...k401Meta, ...o.over, account_uuid: o.uuid, account_id: 20 + i, name: o.name, tax_treatment: 'taxable' }))],
+            warnings: [K401, others[0].uuid, others[1].uuid].map((uuid) => ({ code: 'ASSET_MIX_MISSING', account_uuid: uuid, message: 'No mix.' })),
+          };
+        },
+      },
+      { splitAsOf: '2026-10-01' },
+    );
+    renderPage('/retirement?tab=accounts');
+    expect(await screen.findByText('Set the mix of Work 401(k), Brokerage and Roth IRA from a statement')).toBeInTheDocument();
+    expect(screen.getByText('Update the mix of HSA and IRA')).toBeInTheDocument();
+    expect(screen.getByText(/HSA: a statement of Jan 31, 2026 \(\d+ months old\); IRA: no statement date/)).toBeInTheDocument();
+    // One notice each, not one per account.
+    expect(screen.queryAllByText(/^Set the mix of /)).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Set the mix of Brokerage' })).toHaveTextContent('Brokerage');
+    expect(screen.getByRole('button', { name: 'Update the mix of IRA' })).toBeInTheDocument();
+    // A mix with no date says so, not "over six months".
+    const ira = screen.getByRole('row', { name: /^IRA/ });
+    expect(ira).toHaveTextContent('No statement date: read it off a recent statement.');
+    expect(ira).not.toHaveTextContent('Over six months');
+    await userEvent.click(screen.getByRole('button', { name: 'Set the mix of Roth IRA' }));
+    expect(await screen.findByRole('dialog', { name: 'Roth IRA' })).toBeInTheDocument();
   });
 
   it('asks for a newer mix when its statement is over six months old, and for nothing when it is recent', async () => {

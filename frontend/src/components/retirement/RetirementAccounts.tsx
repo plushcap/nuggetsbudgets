@@ -36,6 +36,7 @@ import { centsToAmount } from '../../utils/currency';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
+import { listed } from '../investments/reportFigures';
 import ScenarioChange from './ScenarioChange';
 import { bodyToSend } from './scenarioBody';
 import { AssetMixEditor, mixForm, mixFormEmpty, mixFormProblem, mixOf } from './AssetMixEditor';
@@ -367,11 +368,22 @@ export function allocationSourceText(
     const asOf = meta.allocation_as_of;
     return {
       text: `${asOf ? `from a statement of ${mediumDate(asOf)}` : 'the account’s'}${unavailable}`,
-      stale: splitIsStale(asOf, today) ? 'Over six months: update it from a recent statement.' : null,
+      stale: !asOf ? 'No statement date: read it off a recent statement.' : splitIsStale(asOf, today) ? 'Over six months: update it from a recent statement.' : null,
     };
   }
   return { text: `assumed${unavailable}`, stale: null };
 }
+
+/** The buttons of a notice about several accounts' mixes: one, "Set the mix"; several, one per account by its name. */
+const MixButtons: React.FC<{ accounts: RetirementModelAccountMeta[]; verb: 'Set' | 'Update'; onEdit: (uuid: string) => void }> = ({ accounts, verb, onEdit }) => (
+  <Flex gap="2" wrap="wrap">
+    {accounts.map((meta) => (
+      <Button key={meta.account_uuid} size="2" variant="soft" onClick={() => onEdit(meta.account_uuid)} aria-label={`${verb} the mix of ${meta.name}`}>
+        {accounts.length === 1 ? `${verb} the mix` : meta.name}
+      </Button>
+    ))}
+  </Flex>
+);
 
 /** A mixed account's split in words: "Traditional 70%, Roth 30%". */
 const splitText = (split: TaxSplit | null | undefined): string =>
@@ -422,6 +434,7 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
   // A mix the plan uses that is old, and an included account the plan has no mix for (the model's warning).
   const staleMixes = answer.accounts.filter((meta) => meta.in_model && modelOf.get(meta.account_uuid)?.included && meta.allocation_source === 'account' && splitIsStale(meta.allocation_as_of, today));
   const missingMixes = new Set(answer.warnings.filter((w) => w.code === 'ASSET_MIX_MISSING').map((w) => w.account_uuid));
+  const missing = answer.accounts.filter((meta) => missingMixes.has(meta.account_uuid));
   const editingMeta = answer.accounts.find((meta) => meta.account_uuid === editing);
 
   return (
@@ -445,40 +458,34 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
           </Notice>
         );
       })}
-      {answer.accounts
-        .filter((meta) => missingMixes.has(meta.account_uuid))
-        .map((meta) => (
-          <Notice
-            key={`mix-${meta.account_uuid}`}
-            tone="warn"
-            title={`Set the mix of ${meta.name} from a statement`}
-            actions={
-              <Button size="2" variant="soft" onClick={() => setEditing(meta.account_uuid)}>
-                Set the mix
-              </Button>
-            }
-          >
-            {meta.look_through_unavailable
-              ? 'It is set to use its holdings’ look-through but has no priced holdings, and has no mix of its own, so the plan assumes 60% stock and 40% bonds.'
-              : 'It has no mix of its own, so the plan assumes 60% stock and 40% bonds. Read its stock, bonds and cash off a recent statement.'}
-          </Notice>
-        ))}
-      {staleMixes.map((meta) => (
+      {missing.length > 0 && (
         <Notice
-          key={`mix-${meta.account_uuid}`}
           tone="warn"
-          title={`Update the mix of ${meta.name}`}
-          actions={
-            <Button size="2" variant="soft" onClick={() => setEditing(meta.account_uuid)}>
-              Update the mix
-            </Button>
-          }
+          title={`Set the mix of ${listed(missing.map((meta) => meta.name))} from a statement`}
+          actions={<MixButtons accounts={missing} verb="Set" onEdit={setEditing} />}
         >
-          {meta.allocation_as_of
-            ? `Its stock, bonds and cash are from a statement of ${mediumDate(meta.allocation_as_of)} (${ageOfDay(meta.allocation_as_of, today).text}). Markets and rebalancing move them: read them off a recent statement.`
-            : 'Its mix has no statement date. Read it off a recent statement.'}
+          {missing.length === 1
+            ? 'It has no mix of its own'
+            : 'They have no mix of their own'}
+          {missing.some((meta) => meta.look_through_unavailable) ? ' (nor priced holdings to look through)' : ''}, so the plan assumes 60% stock and 40% bonds. Read the stock, bonds and cash off a recent statement.
         </Notice>
-      ))}
+      )}
+      {staleMixes.length > 0 && (
+        <Notice
+          tone="warn"
+          title={`Update the mix of ${listed(staleMixes.map((meta) => meta.name))}`}
+          actions={<MixButtons accounts={staleMixes} verb="Update" onEdit={setEditing} />}
+        >
+          {staleMixes
+            .map((meta) =>
+              meta.allocation_as_of
+                ? `${meta.name}: a statement of ${mediumDate(meta.allocation_as_of)} (${ageOfDay(meta.allocation_as_of, today).text})`
+                : `${meta.name}: no statement date`,
+            )
+            .join('; ')}
+          . Markets and rebalancing move a mix: read it off a recent statement.
+        </Notice>
+      )}
       <TableCard
         title="Accounts"
         note="Asset accounts; liabilities aren’t in a plan yet"
