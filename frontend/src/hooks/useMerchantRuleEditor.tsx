@@ -21,6 +21,8 @@ export interface MerchantRuleEditor {
   formOpen: boolean;
   editingRule: MerchantRule | null;
   openNew: () => void;
+  /** Opens the form for a new rule with these values (a suggested rule, to change before it is saved). */
+  openWith: (values: MerchantRuleFormData) => void;
   startEdit: (rule: MerchantRule) => void;
   /** Closes the form and empties it. */
   closeForm: () => void;
@@ -106,6 +108,11 @@ export function useMerchantRuleEditor(merchant: Merchant | null): MerchantRuleEd
     formOpen,
     editingRule,
     openNew: () => setFormOpen(true),
+    openWith: (values: MerchantRuleFormData) => {
+      setEditingRule(null);
+      form.reset(values);
+      setFormOpen(true);
+    },
     startEdit,
     closeForm,
     save,

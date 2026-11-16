@@ -745,6 +745,10 @@ export interface MerchantMatchingRules {
 
 export interface Merchants {
   created_at: Generated<Timestamp>;
+  /**
+   * Created by the bank import (no rule matched its payee) and not edited since: cleared by any write of a field a person sets.
+   */
+  created_by_import: Generated<boolean>;
   id: Generated<number>;
   /**
    * Free-form instructions/context for AI agents. Distinct from user-facing notes.

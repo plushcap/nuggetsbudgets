@@ -2,6 +2,7 @@
 import { sql } from 'kysely';
 import { getDb } from '../../db/withTenant.js';
 import { findOrCreateMerchant, findMerchantByName } from '../merchantNames.js';
+import { AUTO_CREATED_MERCHANT_NOTE } from '../merchants/autoCreatedMerchants.js';
 import { merchantMatchedByRegexRule, merchantRuleExactMatch, merchantRuleLikeMatch } from '../merchantRuleMatch.js';
 import { createLogger } from '../../utils/logger.js';
 import { rowErrorFields } from '../../utils/logSafeErrors.js';
@@ -90,14 +91,16 @@ export class MerchantMatcher {
         // STEP 3: If there's none, ALWAYS create one (essential for system
         // integrity) — named by the signal, so payee-bearing imports stop minting
         // merchants like "TST* SAMPLE CAFE - NORTHSIDE ANYTOWN XX". Names are unique
-        // per ledger ignoring case: one created meanwhile is used.
+        // per ledger ignoring case: one created meanwhile is used. It is marked as the import's
+        // (created_by_import), so a rule a person adds later may take its transactions and merge
+        // it away while nobody has touched it (autoCreatedMerchants.ts).
         if (!foundMerchantId && !create) {
           const named = await findMerchantByName(signal);
           if (named) this.logger.debug({ matchedOn: signalSource, merchantId: named.id }, 'Merchant matched by exact name');
           return named?.id ?? null;
         }
         if (!foundMerchantId) {
-          const merchant = await findOrCreateMerchant(signal, { notes: 'Auto-created from import' });
+          const merchant = await findOrCreateMerchant(signal, { notes: AUTO_CREATED_MERCHANT_NOTE, createdByImport: true });
           foundMerchantId = merchant.id;
           if (merchant.created) {
             this.logger.info({

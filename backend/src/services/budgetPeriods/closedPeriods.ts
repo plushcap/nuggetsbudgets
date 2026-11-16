@@ -161,22 +161,35 @@ export async function periodsOfTransactions(transactionIds: Iterable<number | nu
  * The one definition of "the periods a change to a transaction touches", as a `touched`
  * CTE of (transaction_id, budget_period_id): for each transaction of `wanted`, the periods of
  * its family (itself, its parent, its transfer's other side) and of that family's splits.
+ *
+ * Each read of transactions is by id or happens once, whatever the plan: while the table's
+ * statistics don't know a ledger yet (its first big import), the planner takes its rows for one
+ * or two and may join a few thousand of them to the ledger as a loop that reads the whole ledger
+ * for each one. So the parent and the other side are each found by id, and the family's splits
+ * are read once, against the family's ids as an array (never a join to transactions), before
+ * they are matched to it.
  */
 const touchedPeriods = (wanted: number[]) => sql`
-  WITH own AS (
-    SELECT id, parent_transaction_id, transfer_transaction_id FROM transactions WHERE id = ANY(${wanted}::int[])
-  ), family AS (
-    SELECT id AS transaction_id, id FROM own
-    UNION SELECT id, parent_transaction_id FROM own WHERE parent_transaction_id IS NOT NULL
-    UNION SELECT id, transfer_transaction_id FROM own WHERE transfer_transaction_id IS NOT NULL
+  WITH own AS MATERIALIZED (
+    SELECT id, budget_period_id, parent_transaction_id, transfer_transaction_id FROM transactions WHERE id = ANY(${wanted}::int[])
+  ), family AS MATERIALIZED (
+    SELECT id AS transaction_id, id, budget_period_id FROM own
+    UNION ALL
+    SELECT o.id, o.parent_transaction_id, (SELECT p.budget_period_id FROM transactions p WHERE p.id = o.parent_transaction_id)
+      FROM own o WHERE o.parent_transaction_id IS NOT NULL
+    UNION ALL
+    SELECT o.id, o.transfer_transaction_id, (SELECT s.budget_period_id FROM transactions s WHERE s.id = o.transfer_transaction_id)
+      FROM own o WHERE o.transfer_transaction_id IS NOT NULL
+  ), splits AS MATERIALIZED (
+    SELECT c.parent_transaction_id, c.budget_period_id
+      FROM transactions c
+     WHERE c.parent_transaction_id = ANY (ARRAY(SELECT DISTINCT f.id FROM family f))
+       AND c.budget_period_id IS NOT NULL
   ), touched AS (
-    SELECT f.transaction_id, t.budget_period_id
-      FROM family f JOIN transactions t ON t.id = f.id
-     WHERE t.budget_period_id IS NOT NULL
+    SELECT transaction_id, budget_period_id FROM family WHERE budget_period_id IS NOT NULL
     UNION
-    SELECT f.transaction_id, t.budget_period_id
-      FROM family f JOIN transactions t ON t.parent_transaction_id = f.id
-     WHERE t.budget_period_id IS NOT NULL
+    SELECT f.transaction_id, c.budget_period_id
+      FROM family f JOIN splits c ON c.parent_transaction_id = f.id
   )`;
 
 /**

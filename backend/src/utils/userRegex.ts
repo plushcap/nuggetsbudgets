@@ -222,7 +222,7 @@ async function runInWorker(
   });
 }
 
-async function evaluate(patterns: readonly string[], subject: string): Promise<PatternOutcome[]> {
+async function evaluate(patterns: readonly string[], subject: string, rememberSlowOnes: boolean): Promise<PatternOutcome[]> {
   const now = Date.now();
   const deadline = now + matchTimeBudgetMs;
   const outcomes: PatternOutcome[] = patterns.map((p) => (isSkipped(p, now) ? 'timeout' : false));
@@ -249,10 +249,10 @@ async function evaluate(patterns: readonly string[], subject: string): Promise<P
     if (end.reason === 'budget') break;
     results[end.stoppedAt] = 'timeout';
     const slow = toRun[end.stoppedAt];
-    if (slow !== undefined) rememberSlow(slow, Date.now() + SLOW_PATTERN_SKIP_MS);
+    if (slow !== undefined && rememberSlowOnes) rememberSlow(slow, Date.now() + SLOW_PATTERN_SKIP_MS);
     logger.warn(
       { patternLength: slow?.length, limitMs: PATTERN_TIME_LIMIT_MS },
-      'A regex rule ran past its time limit; it is skipped for a while'
+      rememberSlowOnes ? 'A regex rule ran past its time limit; it is skipped for a while' : 'A regex rule ran past its time limit'
     );
     from = end.stoppedAt + 1;
   }
@@ -271,11 +271,14 @@ async function evaluate(patterns: readonly string[], subject: string): Promise<P
 
 /**
  * The outcome of each of `patterns` (case-insensitive) on `subject`, without running any
- * of them on the main thread. Never throws.
+ * of them on the main thread. Never throws. `rememberSlow: false` (a read that only reports,
+ * such as the rules' match counts) doesn't put a pattern that runs out of time on the skip
+ * list, so it doesn't change what an import runs; one already on it is still skipped.
  */
-export function matchUserPatterns(patterns: readonly string[], subject: string): Promise<PatternOutcome[]> {
+export function matchUserPatterns(patterns: readonly string[], subject: string, options: { rememberSlow?: boolean } = {}): Promise<PatternOutcome[]> {
   if (patterns.length === 0) return Promise.resolve([]);
-  const run = queue.then(() => evaluate(patterns, subject));
+  const rememberSlowOnes = options.rememberSlow ?? true;
+  const run = queue.then(() => evaluate(patterns, subject, rememberSlowOnes));
   queue = run.catch(() => undefined);
   return run;
 }

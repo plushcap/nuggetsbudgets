@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { emptyAsUndefined, queryEnum, queryPage } from './primitives.js';
+import { emptyAsUndefined, queryEnum, queryPage, queryUuid } from './primitives.js';
+import { MAX_RULE_TEXT_LENGTH } from './merchantRuleText.js';
 import { regexRuleProblem } from './rulePattern.js';
 import { websiteUrlProblem } from './urls.js';
 import { dayText, instant, nullableInstant, responseAmount, responseCount } from './responses.js';
@@ -38,8 +39,12 @@ export const merchantUpdateSchema = z.looseObject({
 export const merchantRuleMethod = z.enum(['exact', 'contains', 'starts_with', 'ends_with', 'regex']);
 export type MerchantRuleMethod = z.infer<typeof merchantRuleMethod>;
 
+/** The most characters a merchant rule's text may have: its column's, varchar(255). */
+export const MERCHANT_RULE_TEXT_MAX = 255;
+
 /** POST/PUT body for a merchant matching rule (the rules form, and the rule routes).
- * matching_text is required text, not blank; it is checked, not trimmed, so a rule keeps
+ * matching_text is required text, not blank, at most {@link MERCHANT_RULE_TEXT_MAX} characters
+ * (the column's: longer was a 500); it is checked, not trimmed, so a rule keeps
  * the text it was given (`starts_with 'NU '`). Loose so the method (and anything else)
  * passes through: the routes check the method first. A regex rule's pattern must be one
  * that can't stall the server. */
@@ -47,6 +52,7 @@ export const merchantRuleCreateSchema = z
   .looseObject({
     matching_text: z
       .string({ error: (issue) => (issue.input === undefined ? 'Matching text is required' : 'Matching text must be text') })
+      .max(MERCHANT_RULE_TEXT_MAX, `Matching text may be at most ${MERCHANT_RULE_TEXT_MAX} characters`)
       .refine((text) => text.trim().length > 0, 'Matching text is required'),
   })
   .superRefine((rule, ctx) => {
@@ -128,6 +134,12 @@ export const merchantApplyRulesSchema = z.looseObject({
       error: 'Transaction IDs are required',
     })
     .min(1, 'Transaction IDs are required'),
+  /**
+   * Only those that have no merchant when the change is made: one given a merchant since the
+   * caller counted it keeps that merchant (counted in `skippedAssignedCount`). A suggested
+   * rule's "apply it now" sends it, so it never takes another merchant's transactions.
+   */
+  onlyWithoutMerchant: z.boolean({ error: 'onlyWithoutMerchant must be true or false' }).optional(),
 });
 export type MerchantApplyRulesInput = z.infer<typeof merchantApplyRulesSchema>;
 
@@ -258,7 +270,143 @@ export const merchantApplyRulesResponseSchema = z.object({
   skippedClosedCount: z.number().int().optional(),
   merchantName: z.string(),
   message: z.string(),
+  /** With `onlyWithoutMerchant`: the transactions left as they are because they had a merchant by then. */
+  skippedAssignedCount: z.number().int().optional(),
 });
+
+// ---------------------------------------------------------------------------
+// Rule suggestions: what a rule would match among the imported transactions without a
+// merchant, before it is saved.
+
+const RULE_TEXT_REQUIRED = 'text is required';
+
+/**
+ * The methods a rule not saved yet is counted by: not regex, which the import runs in
+ * JavaScript and the database differently (`\b` is a word boundary in one and a backspace in
+ * the other), so a count couldn't say what the import would do.
+ */
+export const COUNTED_MERCHANT_RULE_METHODS = ['exact', 'contains', 'starts_with', 'ends_with'] as const;
+export type CountedMerchantRuleMethod = (typeof COUNTED_MERCHANT_RULE_METHODS)[number];
+
+/**
+ * GET /api/merchants/rule-matches query: a rule not saved yet (`method`, `text`, sent once) and,
+ * optionally, the merchant it would be for (`merchant_uuid`: its own transactions are counted
+ * apart from other merchants'). The text is taken as given, as the rule routes store it.
+ */
+export const merchantRuleMatchesQuery = z.object({
+  method: z.enum(COUNTED_MERCHANT_RULE_METHODS, { error: `method must be one of: ${COUNTED_MERCHANT_RULE_METHODS.join(', ')}.` }),
+  text: z
+    .string({ error: (issue) => (issue.input === undefined ? RULE_TEXT_REQUIRED : 'text must be sent once') })
+    .max(MAX_RULE_TEXT_LENGTH, `text must be at most ${MAX_RULE_TEXT_LENGTH} characters`)
+    .refine((text) => text.trim().length > 0, RULE_TEXT_REQUIRED),
+  merchant_uuid: queryUuid(),
+});
+export type MerchantRuleMatchesQuery = z.infer<typeof merchantRuleMatchesQuery>;
+
+/**
+ * What one rule would match among the ledger's imported transactions (not split parts) dated
+ * from `since` (twelve months before the household's today): how many have no merchant, how
+ * many are the merchant's already, how many are under merchants the import created and nobody
+ * has touched (`autoCreatedCount`: a rule may take those and merge the emptied merchants away),
+ * and how many another merchant's (the three most of them by name: only warned about, never
+ * taken). `closedCount` is how many of those without a merchant or under an auto-created one
+ * are filed under a closed budget period, where the merchant can't change. `examples` are the
+ * newest without a merchant, with the bank text the rule is matched against as the import reads
+ * it (the payee, else the bank's description, trimmed): text a bank wrote, shown as text.
+ */
+export const merchantRuleMatchCountSchema = z.object({
+  method: z.enum(COUNTED_MERCHANT_RULE_METHODS),
+  matching_text: z.string(),
+  since: dayText,
+  unmatchedCount: z.number().int(),
+  thisMerchantCount: z.number().int(),
+  autoCreatedCount: z.number().int(),
+  /** How many auto-created merchants those are under. */
+  autoCreatedMerchantCount: z.number().int(),
+  /**
+   * The auto-created merchants with the most matches (five at most): `count` matches of its
+   * `total` transactions (any date), `closedCount` of the matches in a closed period. One whose
+   * matches are all its transactions, none in a closed period, is merged away when they move.
+   */
+  autoCreatedMerchants: z.array(
+    z.object({ uuid: z.uuid(), name: z.string(), count: z.number().int(), total: z.number().int(), closedCount: z.number().int() })
+  ),
+  closedCount: z.number().int(),
+  otherMerchantCount: z.number().int(),
+  otherMerchants: z.array(z.object({ uuid: z.uuid(), name: z.string(), count: z.number().int() })),
+  examples: z.array(
+    z.object({
+      id: z.number().int(),
+      uuid: z.uuid(),
+      bank_text: z.string().nullable(),
+      transaction_date: dayText,
+      /** Pre-signed. */
+      amount: responseAmount,
+    })
+  ),
+});
+export type MerchantRuleMatchCount = z.infer<typeof merchantRuleMatchCountSchema>;
+
+/**
+ * GET /api/merchants/rule-matches: the count, the ids of the transactions without a merchant it
+ * matches (the newest 500 at most), for an "apply it now", and `matchesToken`, which names the
+ * transactions without a merchant or under an auto-created one as they were counted: a take
+ * (POST …/take-rule-matches) sends it back, and is refused when they have changed since.
+ */
+export const merchantRuleMatchesResponseSchema = merchantRuleMatchCountSchema.extend({
+  unmatchedIds: z.array(z.number().int()),
+  matchesToken: z.string(),
+});
+export type MerchantRuleMatches = z.infer<typeof merchantRuleMatchesResponseSchema>;
+
+/**
+ * POST /api/merchants/:uuid/take-rule-matches: give the merchant every imported transaction of
+ * the last twelve months that the rule `method` / `text` matches and that has no merchant or is
+ * under an auto-created merchant, then merge away each auto-created merchant left with no
+ * transactions. `matchesToken` is the count's (GET /api/merchants/rule-matches): when those
+ * transactions are no longer the ones counted, nothing changes (409 RULE_MATCHES_CHANGED).
+ */
+export const merchantTakeRuleMatchesSchema = z.looseObject({
+  method: z.enum(COUNTED_MERCHANT_RULE_METHODS, { error: `method must be one of: ${COUNTED_MERCHANT_RULE_METHODS.join(', ')}.` }),
+  text: z
+    .string({ error: RULE_TEXT_REQUIRED })
+    .max(MAX_RULE_TEXT_LENGTH, `text must be at most ${MAX_RULE_TEXT_LENGTH} characters`)
+    .refine((text) => text.trim().length > 0, RULE_TEXT_REQUIRED),
+  matchesToken: z.string({ error: 'matchesToken is required' }).min(1, 'matchesToken is required').max(64, 'matchesToken must be at most 64 characters'),
+});
+export type MerchantTakeRuleMatchesInput = z.infer<typeof merchantTakeRuleMatchesSchema>;
+
+/**
+ * POST /api/merchants/:uuid/take-rule-matches: how many transactions the merchant was given
+ * (`movedCount`: `fromUnassignedCount` had no merchant, `fromAutoCreatedCount` were under
+ * auto-created merchants), how many were left because a closed budget period holds them, and the
+ * auto-created merchants merged away.
+ */
+export const merchantTakeRuleMatchesResponseSchema = z.object({
+  merchantName: z.string(),
+  movedCount: z.number().int(),
+  fromUnassignedCount: z.number().int(),
+  fromAutoCreatedCount: z.number().int(),
+  skippedClosedCount: z.number().int(),
+  mergedMerchants: z.array(z.object({ uuid: z.uuid(), name: z.string() })),
+  message: z.string(),
+});
+export type MerchantTakeRuleMatches = z.infer<typeof merchantTakeRuleMatchesResponseSchema>;
+
+/**
+ * GET /api/merchants/:uuid/rule-suggestions: rules that would give the merchant imported
+ * transactions without one, or under merchants the import created and nobody has touched, from
+ * bank text that resembles its name or its rules' text. Those that would also match other
+ * merchants' transactions come last. `scanned` is how many of those transactions were read
+ * (the newest, at most a cap: `scanLimited`).
+ */
+export const merchantRuleSuggestionsResponseSchema = z.object({
+  since: dayText,
+  scanned: z.number().int(),
+  scanLimited: z.boolean(),
+  suggestions: z.array(merchantRuleMatchCountSchema),
+});
+export type MerchantRuleSuggestions = z.infer<typeof merchantRuleSuggestionsResponseSchema>;
 
 /** POST /api/merchants/admin/remove-unused: the merchants deleted, by name. */
 export const merchantRemoveUnusedResponseSchema = z.object({

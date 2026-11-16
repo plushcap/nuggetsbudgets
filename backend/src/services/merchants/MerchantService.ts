@@ -220,7 +220,7 @@ async function merchantsWithCounts(opts: MerchantListView & { page?: { limit: nu
  * deadlocked, which Postgres broke by failing one (a 500, or a 409 TRANSACTION_BUSY). A wait
  * past the pool's lock_timeout is a 409 RECORD_BUSY. Answers the ids still there.
  */
-async function lockMerchants(locks: ReadonlyArray<{ id: number; forDelete: boolean }>): Promise<Set<number>> {
+export async function lockMerchants(locks: ReadonlyArray<{ id: number; forDelete: boolean }>): Promise<Set<number>> {
   const ordered = [...locks].sort((a, b) => a.id - b.id);
   return lockRowsForDelete('these merchants', async () => {
     const locked = new Set<number>();
@@ -268,6 +268,16 @@ async function moveMerchantRecords(fromId: number, toId: number): Promise<void> 
     .where('id', '=', sql<number>`current_tenant_id()`)
     .where('balance_adjustment_merchant_id', '=', fromId)
     .execute();
+}
+
+/**
+ * Merchant `merchantId` was chosen by a person (merged into, a replacement, a rule's merchant):
+ * no longer one the import created, whose transactions a new rule may take and which it may merge
+ * away (autoCreatedMerchants.ts). Only a merchant still marked is written. Its row is locked
+ * already (FOR KEY SHARE, lockMerchants), which this write upgrades.
+ */
+export async function markChosenByPerson(merchantId: number): Promise<void> {
+  await getDb().updateTable('merchants').set({ created_by_import: false }).where('id', '=', merchantId).where('created_by_import', '=', true).execute();
 }
 
 /** Points the budget items, transactions and recurring items of merchant `fromId` at `toId`. */
@@ -505,6 +515,8 @@ export class MerchantService {
       if (replacement.id === merchantId) throw replacesItself();
       if (!locked.has(replacement.id)) throw replacementNotFound();
 
+      // A person chose it to take this merchant's place: it is theirs now.
+      await markChosenByPerson(replacement.id);
       // Atomic with the delete in the request's transaction.
       await moveMerchantUses(merchantId, replacement.id);
       await moveMerchantRecords(merchantId, replacement.id);
@@ -535,6 +547,8 @@ export class MerchantService {
     ]);
     if (locked.size < 2) throw mergeMerchantNotFound();
 
+    // Merged into, it is a person's merchant: one the import created isn't taken from again.
+    await markChosenByPerson(targetId);
     // Atomic in the request's transaction (rolled back on a throw).
     await moveMerchantUses(sourceId, targetId);
 

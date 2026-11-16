@@ -79,3 +79,25 @@ export function merchantRuleLikeMatch(
       return sql<boolean>`(${signal} ILIKE ('%' || ${escaped}))`;
   }
 }
+
+/**
+ * The condition of a merchant rule of `method` and `text` on `signal`, as the rule preview and
+ * the rule suggestions' counts build it: the import's for exact and the LIKE methods (above),
+ * and `~*` for a regex (which the caller runs under runRegexPreview's time limit). Null for a
+ * method that isn't one, which matches nothing.
+ */
+export function merchantRuleCondition(method: string, signal: RawBuilder<unknown>, text: string): RawBuilder<boolean> | null {
+  switch (method) {
+    case 'exact':
+      return merchantRuleExactMatch(signal, sql`${text}::text`);
+    case 'contains':
+    case 'starts_with':
+    case 'ends_with':
+      // The rule's %, _ and \ match themselves, as when a sync assigns merchants.
+      return merchantRuleLikeMatch(method, signal, sql`${text}::text`);
+    case 'regex':
+      return sql<boolean>`${signal} ~* ${text}`;
+    default:
+      return null;
+  }
+}

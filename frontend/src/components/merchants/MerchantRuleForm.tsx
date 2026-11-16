@@ -6,16 +6,10 @@ import FormSelectRoot from '../forms/FormSelectRoot';
 import { fieldErrorProps } from '../forms/FieldError';
 import FormActions from '../FormActions';
 import FormSection, { FormField, fieldHintId } from '../FormSection';
-import { MERCHANT_RULE_METHOD_DESCRIPTIONS } from './merchantFields';
+import { MERCHANT_RULE_METHOD_CHOICES, MERCHANT_RULE_METHOD_DESCRIPTIONS } from './merchantFields';
 
 /** The methods, as the dialog's picker names them. */
-const METHOD_CHOICES: Readonly<Record<MerchantRuleFormData['method'], string>> = {
-  exact: 'Exact match',
-  contains: 'Contains text',
-  starts_with: 'Starts with',
-  ends_with: 'Ends with',
-  regex: 'Regular expression',
-};
+const METHOD_CHOICES = MERCHANT_RULE_METHOD_CHOICES;
 
 interface MerchantRuleFormProps {
   /** Whether the dialog is showing. */

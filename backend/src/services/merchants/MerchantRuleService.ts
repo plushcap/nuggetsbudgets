@@ -1,7 +1,7 @@
 import { sql } from 'kysely';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
-import { merchantRuleExactMatch, merchantRuleLikeMatch } from '../merchantRuleMatch.js';
+import { merchantRuleCondition } from '../merchantRuleMatch.js';
 import { regexRuleCapReached } from '../regexRuleCap.js';
 import { merchantNotFound, merchantNotFoundBrief, ruleExists as ruleExistsError, ruleNotFound, tooManyRegexRules } from './MerchantError.js';
 import { lockTransactions } from '../transactions/locks.js';
@@ -128,24 +128,9 @@ export class MerchantRuleService {
     const matches = [];
     const skippedRules: Array<{ id: number; method: string; matching_text: string; reason: RegexPreviewSkip }> = [];
     for (const rule of rules) {
-      let matchCondition;
-      switch (rule.method) {
-        case 'exact':
-          // The import's condition (merchantRuleExactMatch): ignoring case.
-          matchCondition = merchantRuleExactMatch(matchSignal, sql`${rule.matching_text}::text`);
-          break;
-        case 'contains':
-        case 'starts_with':
-        case 'ends_with':
-          // The rule's %, _ and \ match themselves, as when a sync assigns merchants.
-          matchCondition = merchantRuleLikeMatch(rule.method, matchSignal, sql`${rule.matching_text}::text`);
-          break;
-        case 'regex':
-          matchCondition = sql<boolean>`${matchSignal} ~* ${rule.matching_text}`;
-          break;
-        default:
-          continue; // An unknown method matches nothing.
-      }
+      // The import's conditions for exact and the LIKE methods; an unknown method matches nothing.
+      const matchCondition = merchantRuleCondition(rule.method, matchSignal, rule.matching_text);
+      if (!matchCondition) continue;
 
       const query = getDb()
         .selectFrom('transactions as t')
@@ -182,9 +167,15 @@ export class MerchantRuleService {
   /**
    * Gives the transactions `transactionIds` to the merchant `merchantUuid` names; how many, and
    * its name. The ones filed under a closed budget period keep their merchant: they are left
-   * out and counted (`skippedClosedCount`), the others go on.
+   * out and counted (`skippedClosedCount`), the others go on. With `onlyWithoutMerchant`, so do
+   * those that have a merchant once they are locked (`skippedAssignedCount`): a suggested
+   * rule's "apply it now" takes only transactions without one, even if one was given meanwhile.
    */
-  async apply(merchantUuid: string, transactionIds: number[]): Promise<{ updatedCount: number; skippedClosedCount: number; merchantName: string }> {
+  async apply(
+    merchantUuid: string,
+    transactionIds: number[],
+    options: { onlyWithoutMerchant?: boolean } = {}
+  ): Promise<{ updatedCount: number; skippedClosedCount: number; skippedAssignedCount: number; merchantName: string }> {
     const merchantId = await merchantIdOf(merchantUuid);
     if (!merchantId) throw merchantNotFoundBrief();
 
@@ -192,7 +183,14 @@ export class MerchantRuleService {
     // In id order, as every write of several transactions locks them.
     if (transactionIds.length > 0) await lockTransactions((eb) => eb('id', 'in', transactionIds));
     const closed = await transactionsInClosedPeriods(transactionIds);
-    const open = transactionIds.filter((id) => !closed.has(id));
+    let open = transactionIds.filter((id) => !closed.has(id));
+    let skippedAssignedCount = 0;
+    if (options.onlyWithoutMerchant && open.length > 0) {
+      const rows = await getDb().selectFrom('transactions').select(['id', 'merchant_id']).where('id', 'in', open).execute();
+      const withoutMerchant = new Set(rows.filter((row) => row.merchant_id === null).map((row) => row.id));
+      skippedAssignedCount = rows.length - withoutMerchant.size;
+      open = open.filter((id) => withoutMerchant.has(id));
+    }
     const updated = open.length === 0 ? [] : await getDb()
       .updateTable('transactions')
       .set({ merchant_id: merchantId, updated_at: sql<Date>`CURRENT_TIMESTAMP` })
@@ -200,6 +198,6 @@ export class MerchantRuleService {
       .returning(['id', 'description'])
       .execute();
     if (closed.size > 0) logger.info({ merchantId, skipped: closed.size }, 'Left transactions of closed budget periods with their merchant');
-    return { updatedCount: updated.length, skippedClosedCount: closed.size, merchantName: name };
+    return { updatedCount: updated.length, skippedClosedCount: closed.size, skippedAssignedCount, merchantName: name };
   }
 }

@@ -678,9 +678,20 @@ describeDb('Tenant isolation through the API', () => {
       method: 'contains',
       matching_text: HIJACK,
     });
+    // A rule's count takes its merchant from the query: A's isn't one of B's.
+    await refused('GET /api/merchants/rule-matches', 'GET', `/api/merchants/rule-matches?method=contains&text=x&merchant_uuid=${seed.merchant.uuid}`);
+    // A rule's take names its merchant in the path: A's isn't one of B's, so nothing moves.
+    await refused('POST /api/merchants/:uuid/take-rule-matches', 'POST', `/api/merchants/${seed.merchant.uuid}/take-rule-matches`, {
+      method: 'contains',
+      text: HIJACK,
+      matchesToken: HIJACK,
+    });
     await refused('PUT /api/merchants/rules/:uuid', 'PUT', `/api/merchants/rules/${seed.merchantRule.uuid}`, {
       method: 'contains',
       matching_text: HIJACK,
+    });
+    await refused('PUT /api/budgets/items/:uuid/matching-rule-order', 'PUT', `/api/budgets/items/${seed.budgetItem.uuid}/matching-rule-order`, {
+      rule_uuids: [seed.budgetItemRule.uuid],
     });
     // tenant_users, organization_users, sessions, tokens and passkeys have no RLS, so only
     // each route's own filter keeps B off A's.
@@ -779,6 +790,11 @@ describeDb('Tenant isolation through the API', () => {
     await refused('POST /api/transactions/bulk/tags', 'POST', '/api/transactions/bulk/tags', {
       transactionUuids: [seed.transaction.uuid],
       tagUuids: [seed.tag.uuid],
+    }, [400]);
+    // A's rule, by uuid, in a body: not in B's ledger, so nothing is paused.
+    await refused('PUT /api/budgets/item-matching-rules/bulk/active', 'PUT', '/api/budgets/item-matching-rules/bulk/active', {
+      rule_uuids: [seed.budgetItemRule.uuid],
+      is_active: false,
     }, [400]);
     // Adding a user from another organization takes their consent or a deployment admin.
     await refused('POST /api/organizations/:uuid/members', 'POST', `/api/organizations/${ids.bOrgUuid}/members`, {

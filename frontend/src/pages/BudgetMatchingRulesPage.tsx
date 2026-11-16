@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Routes, Route, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
-import { useBudgetItemsQuery, useMerchantsQuery, useBudgetItemMatchingRulesQuery } from '../hooks/queries';
+import { useBudgetItemsQuery, useMerchantsQuery, useBudgetItemMatchingRulesQuery, useBudgetRuleConflictsQuery } from '../hooks/queries';
 import BudgetRulesManager from '../components/budget/BudgetRulesManager';
 import type { RuleEditorMode } from '../components/budget/BudgetRuleDialog';
 import SettingsPageHeader from '../components/SettingsPageHeader';
@@ -18,6 +18,8 @@ const LIST_PATH = '/settings/budget-matching';
  * transactions under a budget item, in one list. Adding and editing happen in a dialog over
  * the list; `…/add` (with `?budget_item_uuid=` or `?budget_item_id=` to name the item) and
  * `…/:uuid/edit` open the list with that dialog already up, so links to them keep working.
+ * Across the ledger it also shows where rules for different items match the same transactions
+ * (the conflicts), and pauses or resumes the rules selected on a page at once.
  */
 const BudgetMatchingRulesPage: React.FC = () => {
   return (
@@ -43,6 +45,8 @@ const BudgetMatchingRulesList: React.FC<{ route?: 'add' | 'edit' }> = ({ route }
   const { data: rules = EMPTY_LIST, isLoading: loading } = useBudgetItemMatchingRulesQuery();
   const { data: budgetItems = EMPTY_LIST } = useBudgetItemsQuery();
   const { data: merchants = EMPTY_LIST } = useMerchantsQuery({ lite: true });
+  // Where two rules for different items match the same transactions: a warning, not the page's to fail on.
+  const conflictsQuery = useBudgetRuleConflictsQuery({ meta: { suppressErrorToast: true } });
   // The dialog opened from the page's own buttons; an address that names one (`route`) wins.
   const [opened, setOpened] = useState<RuleEditorMode | null>(null);
 
@@ -96,6 +100,8 @@ const BudgetMatchingRulesList: React.FC<{ route?: 'add' | 'edit' }> = ({ route }
         onAdd={() => setOpened({ kind: 'add' })}
         onEdit={(rule) => setOpened({ kind: 'edit', rule })}
         onCloseEditor={closeEditor}
+        conflicts={{ answer: conflictsQuery.data, failed: conflictsQuery.isError }}
+        bulk
       />
     </PageContainer>
   );

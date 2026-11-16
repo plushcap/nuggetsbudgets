@@ -1,10 +1,11 @@
 import React, { useId, useMemo, useState } from 'react';
-import { Box, Button, DropdownMenu, Flex, IconButton, Select, Table, Text } from '@radix-ui/themes';
-import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { Box, Button, Checkbox, DropdownMenu, Flex, IconButton, Select, Table, Text } from '@radix-ui/themes';
+import { GripVertical, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { budgetItemStatus } from '@nuggets/shared';
 import type { BudgetItem, BudgetItemMatchingRule, MerchantLite } from '../../services/api';
 import { useDeleteBudgetItemMatchingRuleMutation } from '../../hooks/queries';
+import { byMatchOrder } from '../../hooks/queries/budgetRuleOrder';
 import { useConfirmation } from '../../hooks/useConfirmation';
 import { errorMessage } from '../../utils/errors';
 import ConfirmationDialog from '../ConfirmationDialog';
@@ -20,6 +21,11 @@ import BudgetRuleDialog, { type RuleEditorMode } from './BudgetRuleDialog';
 import BudgetRuleTestPanel from './BudgetRuleTestPanel';
 import { MatchingRuleStatusBadge, useToggleMatchingRuleActive } from './matchingRuleStatus';
 import { RULE_METHOD_LABELS } from './matchingRuleTest';
+import BudgetRuleBulkBar from './BudgetRuleBulkBar';
+import { RuleConflictNote, RuleConflictsNotice, conflictsByRule } from './ruleConflicts';
+import type { BudgetRuleConflicts } from '@nuggets/shared';
+import { useSeededState } from '../../hooks/useSeededState';
+import { useRuleReorder } from './useRuleReorder';
 
 /** How many rules a page of the table shows. */
 const PAGE_SIZE = 25;
@@ -41,9 +47,15 @@ const ALL_ITEMS = 'all';
  */
 const WIDE_ONLY = '@max-2xl:hidden';
 const NARROW_ONLY = '@2xl:hidden';
-/** On a phone the Priority and Budget item columns fold in too. */
+/**
+ * On a phone the Priority and Budget item columns fold in too: under 448px, or under 576px
+ * with the selection's checkbox column (Settings > Budget matching), where the six columns
+ * would otherwise need more than the card and push the row's menu out of view.
+ */
 const NOT_PHONE = '@max-md:hidden';
 const PHONE_ONLY = '@md:hidden';
+const NOT_PHONE_WITH_SELECTION = '@max-xl:hidden';
+const PHONE_ONLY_WITH_SELECTION = '@xl:hidden';
 
 /** A rule's amount bounds in words ("$20.00 to $80.00", "$20.00 or more"), or null without any. */
 function amountRange(rule: BudgetItemMatchingRule): string | null {
@@ -69,6 +81,10 @@ interface BudgetRulesManagerProps {
   onAdd: () => void;
   onEdit: (rule: BudgetItemMatchingRule) => void;
   onCloseEditor: () => void;
+  /** Settings > Budget matching: the rules' conflicts, a warning on each rule in one and a summary with a filter. */
+  conflicts?: { answer: BudgetRuleConflicts | undefined; failed: boolean } | undefined;
+  /** Settings > Budget matching: a checkbox on each row, and Pause / Resume for the rules selected. */
+  bulk?: boolean | undefined;
 }
 
 /**
@@ -77,7 +93,7 @@ interface BudgetRulesManagerProps {
  * and beside the table a panel that tries a sample transaction against the rules. A budget
  * item's Rules page and Settings > Budget matching both draw it, over the same rules.
  */
-const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetItems, merchants, scopeItem, editor, onAdd, onEdit, onCloseEditor }) => {
+const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetItems, merchants, scopeItem, editor, onAdd, onEdit, onCloseEditor, conflicts, bulk = false }) => {
   const filterId = useId();
   const [searchTerm, setSearchTerm] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
@@ -87,7 +103,8 @@ const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetIt
   const toggleActive = useToggleMatchingRuleActive();
   const { confirmAsync, dialogProps } = useConfirmation();
 
-  const scoped = useMemo(() => (scopeItem ? rules.filter((rule) => rule.budget_item_id === scopeItem.id) : rules), [rules, scopeItem]);
+  // A budget item's rules in the order an import tries them, which they can be dragged into.
+  const scoped = useMemo(() => (scopeItem ? rules.filter((rule) => rule.budget_item_id === scopeItem.id).sort(byMatchOrder) : rules), [rules, scopeItem]);
 
   // The budget items that have rules, for the filter (a rule's item may be archived or gone from the list).
   const itemChoices = useMemo(() => {
@@ -98,8 +115,15 @@ const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetIt
     return [...byUuid].map(([uuid, name]) => ({ uuid, name })).sort((a, b) => a.name.localeCompare(b.name));
   }, [scoped]);
 
+  // Each rule's conflicts, by uuid; the filter to those in one holds only while there are any.
+  const conflictMap = useMemo(() => conflictsByRule(conflicts?.answer?.conflicts ?? [], rules), [conflicts?.answer, rules]);
+  // Off again once there are none, so it doesn't come back on by itself when new ones appear.
+  const [onlyConflicts, setOnlyConflicts] = useSeededState(() => false, [conflictMap.size === 0]);
+  const conflictsOnly = onlyConflicts && conflictMap.size > 0;
+
   const needle = searchTerm.trim().toLowerCase();
   const filteredRules = scoped.filter((rule) => {
+    if (conflictsOnly && !conflictMap.has(rule.uuid)) return false;
     if (status === 'on' && !rule.is_active) return false;
     if (status === 'off' && rule.is_active) return false;
     if (itemFilter !== ALL_ITEMS && rule.budget_item_uuid !== itemFilter) return false;
@@ -113,12 +137,30 @@ const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetIt
       includesText(rule.notes, needle)
     );
   });
-  const filtering = needle !== '' || status !== 'all' || itemFilter !== ALL_ITEMS;
+  const filtering = needle !== '' || status !== 'all' || itemFilter !== ALL_ITEMS || conflictsOnly;
+  const reorder = useRuleReorder(scopeItem, scoped, filtering);
 
   const totalPages = Math.max(1, Math.ceil(filteredRules.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
   const shownRules = filteredRules.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  // The selection is of the rows shown, as the transaction lists' is: another page, or other
+  // filters, starts it over (there is no selecting across pages).
+  const [selected, setSelected] = useSeededState<ReadonlySet<string>>(() => new Set(), [needle, status, itemFilter, conflictsOnly, currentPage]);
+  const selectedRules = bulk ? shownRules.filter((rule) => selected.has(rule.uuid)) : [];
+  const allShownSelected = shownRules.length > 0 && selectedRules.length === shownRules.length;
+  const toggleSelected = (uuid: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(uuid)) next.delete(uuid);
+      else next.add(uuid);
+      return next;
+    });
+  const toggleAllShown = () => setSelected(allShownSelected ? new Set() : new Set(shownRules.map((rule) => rule.uuid)));
+  const clearSelection = () => setSelected(new Set());
   const activeCount = filteredRules.filter((rule) => rule.is_active).length;
+
+  const notPhone = bulk ? NOT_PHONE_WITH_SELECTION : NOT_PHONE;
+  const phoneOnly = bulk ? PHONE_ONLY_WITH_SELECTION : PHONE_ONLY;
 
   const archivedItemIds = useMemo(() => new Set(budgetItems.filter((item) => item.status === budgetItemStatus.enum.archived).map((item) => item.id)), [budgetItems]);
 
@@ -144,6 +186,12 @@ const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetIt
     } catch (error) {
       toast.error(errorMessage(error, 'Failed to delete rule'));
     }
+  };
+
+  /** A rule's warning, when it is in a conflict. */
+  const conflictOf = (rule: BudgetItemMatchingRule) => {
+    const entry = conflictMap.get(rule.uuid);
+    return entry ? <RuleConflictNote entry={entry} /> : null;
   };
 
   /** The budget item a rule files under: its colour and a link to its own rules. */
@@ -249,7 +297,7 @@ const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetIt
             title={scopeItem ? 'Test these rules' : 'Test all rules'}
             rules={rules}
             archivedItemIds={archivedItemIds}
-            focusItem={scopeItem ? { id: scopeItem.id, name: scopeItem.name } : undefined}
+            focusItem={scopeItem ? { id: scopeItem.id, name: scopeItem.name, uuid: scopeItem.uuid } : undefined}
           />
         }
       >
@@ -284,6 +332,25 @@ const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetIt
             {statusField}
           </FilterBar>
         )}
+        {reorder.available && (
+          <Text as="p" color="gray" className={SMALL_TEXT}>
+            {filtering
+              ? 'Clear the search and status filter to change the order the rules are tried in.'
+              : 'Rules are tried from the top (a merchant’s rules before the rules without one). Drag a rule to change the order, or use Move up and Move down in its menu.'}
+          </Text>
+        )}
+        {conflicts && (
+          <RuleConflictsNotice
+            answer={conflicts.answer}
+            failed={conflicts.failed}
+            involved={conflictMap.size}
+            onlyConflicts={conflictsOnly}
+            onToggleOnly={() => {
+              setOnlyConflicts(!conflictsOnly);
+              setPage(1);
+            }}
+          />
+        )}
         <Box className="@container">
         <TableCard
           label="Rules"
@@ -297,16 +364,29 @@ const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetIt
                   </FilterBar>
                 ),
               }
-            : {})}
+            : selectedRules.length > 0
+              ? { toolbar: <BudgetRuleBulkBar selected={selectedRules} onDone={clearSelection} /> }
+              : {})}
           empty={empty}
           footer={footer}
         >
           <Table.Header>
             <Table.Row>
-              <MoneyHeaderCell width="1%" className={NOT_PHONE}>Priority</MoneyHeaderCell>
+              {bulk && (
+                <Table.ColumnHeaderCell width="1%">
+                  <Flex align="center">
+                    <Checkbox
+                      aria-label="Select all rules on this page"
+                      checked={allShownSelected ? true : selectedRules.length > 0 ? 'indeterminate' : false}
+                      onCheckedChange={toggleAllShown}
+                    />
+                  </Flex>
+                </Table.ColumnHeaderCell>
+              )}
+              <MoneyHeaderCell width="1%" className={notPhone}>Priority</MoneyHeaderCell>
               <Table.ColumnHeaderCell>Matches</Table.ColumnHeaderCell>
               <Table.ColumnHeaderCell className={WIDE_ONLY}>Text</Table.ColumnHeaderCell>
-              {!scopeItem && <Table.ColumnHeaderCell className={NOT_PHONE}>Budget item</Table.ColumnHeaderCell>}
+              {!scopeItem && <Table.ColumnHeaderCell className={notPhone}>Budget item</Table.ColumnHeaderCell>}
               <Table.ColumnHeaderCell className={WIDE_ONLY}>Merchant</Table.ColumnHeaderCell>
               <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
               <ActionsHeaderCell />
@@ -317,8 +397,20 @@ const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetIt
               const range = amountRange(rule);
               const name = rule.matching_text || rule.merchant_name || RULE_METHOD_LABELS[rule.method];
               return (
-                <TableRow key={rule.id} align="center">
-                  <Table.Cell justify="end" className={NOT_PHONE}>{rule.priority ?? '—'}</Table.Cell>
+                <TableRow key={rule.id} align="center" {...reorder.rowProps(rule)}>
+                  {bulk && (
+                    <Table.Cell>
+                      <Flex align="center">
+                        <Checkbox aria-label={`Select rule: ${name}`} checked={selected.has(rule.uuid)} onCheckedChange={() => toggleSelected(rule.uuid)} />
+                      </Flex>
+                    </Table.Cell>
+                  )}
+                  <Table.Cell justify="end" className={notPhone}>
+                    <Flex align="center" justify="end" gap="1">
+                      {reorder.enabled && <GripVertical size={14} aria-hidden="true" className="text-[var(--gray-8)]" />}
+                      {rule.priority ?? '—'}
+                    </Flex>
+                  </Table.Cell>
                   <Table.RowHeaderCell {...(rule.notes ? { title: rule.notes } : {})}>
                     <Flex direction="column" minWidth="0">
                       <Text>{RULE_METHOD_LABELS[rule.method]}</Text>
@@ -338,11 +430,12 @@ const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetIt
                           {range}
                         </Text>
                       )}
-                      <Text color="gray" className={cx(SMALL_TEXT, PHONE_ONLY)}>
+                      <Text color="gray" className={cx(SMALL_TEXT, phoneOnly)}>
                         Priority {rule.priority ?? '—'}
                       </Text>
                       {/* On a phone the Budget item column folds in too, so no cell wraps a word a line. */}
-                      {!scopeItem && <Box mt="1" className={PHONE_ONLY}>{budgetItemOf(rule)}</Box>}
+                      {!scopeItem && <Box mt="1" className={phoneOnly}>{budgetItemOf(rule)}</Box>}
+                      {conflictOf(rule)}
                     </Flex>
                   </Table.RowHeaderCell>
                   <Table.Cell className={WIDE_ONLY} {...(rule.notes ? { title: rule.notes } : {})}>
@@ -361,7 +454,7 @@ const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetIt
                       )}
                     </Flex>
                   </Table.Cell>
-                  {!scopeItem && <Table.Cell className={NOT_PHONE}>{budgetItemOf(rule)}</Table.Cell>}
+                  {!scopeItem && <Table.Cell className={notPhone}>{budgetItemOf(rule)}</Table.Cell>}
                   <Table.Cell className={WIDE_ONLY}>{rule.merchant_name ? <Text>{rule.merchant_name}</Text> : <Text color="gray">—</Text>}</Table.Cell>
                   <Table.Cell className="whitespace-nowrap">
                     <MatchingRuleStatusBadge active={rule.is_active} />
@@ -379,6 +472,16 @@ const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetIt
                       <DropdownMenu.Content align="end">
                         <DropdownMenu.Item onSelect={() => onEdit(rule)}>Edit rule</DropdownMenu.Item>
                         <DropdownMenu.Item onSelect={() => void toggleActive(rule)}>{rule.is_active ? 'Pause rule' : 'Resume rule'}</DropdownMenu.Item>
+                        {reorder.available && (
+                          <>
+                            <DropdownMenu.Item disabled={!reorder.canMove(rule, -1)} onSelect={() => reorder.move(rule, -1)}>
+                              Move up
+                            </DropdownMenu.Item>
+                            <DropdownMenu.Item disabled={!reorder.canMove(rule, 1)} onSelect={() => reorder.move(rule, 1)}>
+                              Move down
+                            </DropdownMenu.Item>
+                          </>
+                        )}
                         <DropdownMenu.Separator />
                         <DropdownMenu.Item color="red" onSelect={() => void handleDeleteRule(rule)}>
                           Delete rule

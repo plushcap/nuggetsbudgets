@@ -2,7 +2,9 @@ import { sql } from 'kysely';
 import { getDb } from '../db/withTenant.js';
 import { createLogger } from '../utils/logger.js';
 import { rowErrorFields } from '../utils/logSafeErrors.js';
-import { matchUserPatterns, regexRulesWithinCap, type PatternOutcome } from '../utils/userRegex.js';
+import { numericToCents } from '../utils/money.js';
+import { matchUserPatterns, type PatternOutcome } from '../utils/userRegex.js';
+import { firstMatchingRule, readBudgetRules, RuleStages, type RegexVerdict } from './budgetItems/ruleEvaluation.js';
 
 const logger = createLogger({ service: 'BudgetItemMatcher' });
 
@@ -39,64 +41,29 @@ export interface PendingHistory {
  */
 const assignableItems = sql<number>`(SELECT id FROM budget_items WHERE COALESCE(status, 'active') <> 'archived')`;
 
-interface TextRule {
-  id: number;
-  method: string;
-  matching_text: string | null;
-}
-
 /**
- * The first of `rules` (in their order) that matches `description`, ignoring case.
- * Regex rules run in a worker with a time limit (utils/userRegex.ts), never on this
- * thread: a pattern that backtracks catastrophically would otherwise stall the server
- * for every ledger. They're run together, once the first one is reached, within
- * one time budget; one that is invalid, runs out of time or isn't reached in the budget
- * doesn't match. Only the first MAX_REGEX_RULES_PER_TENANT regex rules run (a ledger with
- * more saved them before the cap).
+ * What a regex rule makes of the description, run the way an import runs it: in a worker with a
+ * time limit (utils/userRegex.ts), never on this thread, since a pattern that backtracks
+ * catastrophically would otherwise stall the server for every ledger. A list's regex rules run
+ * together, once the first one is reached, within one time budget; one that is invalid, runs
+ * out of time or isn't reached in the budget doesn't match.
  */
-async function firstMatchingRule<R extends TextRule>(rules: readonly R[], description: string): Promise<R | null> {
-  const subject = description.toLowerCase();
-  const runnable = new Set(regexRulesWithinCap(rules.filter((r) => r.method === 'regex'), 'budget-item').map((r) => r.id));
-  let regexOutcomes: Map<number, PatternOutcome | undefined> | null = null;
-  for (const [i, rule] of rules.entries()) {
-    const text = (rule.matching_text ?? '').toLowerCase();
-    let isMatch = false;
-    switch (rule.method) {
-      case 'merchant_exact':
-        isMatch = true;
-        break;
-      case 'exact':
-        isMatch = subject === text;
-        break;
-      case 'contains':
-        isMatch = subject.includes(text);
-        break;
-      case 'starts_with':
-        isMatch = subject.startsWith(text);
-        break;
-      case 'ends_with':
-        isMatch = subject.endsWith(text);
-        break;
-      case 'regex': {
-        if (!runnable.has(rule.id)) break; // past the cap
-        if (regexOutcomes === null) {
-          const pending = rules.slice(i).filter((r) => r.method === 'regex' && runnable.has(r.id));
-          const outcomes = await matchUserPatterns(pending.map((r) => r.matching_text ?? ''), description);
-          regexOutcomes = new Map(pending.map((r, k) => [r.id, outcomes[k]]));
-        }
-        const outcome = regexOutcomes.get(rule.id);
-        if (outcome === 'invalid') {
-          logger.warn({ ruleId: rule.id }, 'Invalid regex in budget rule');
-        } else if (outcome === 'timeout') {
-          logger.warn({ ruleId: rule.id }, 'Regex budget rule skipped: it ran past its time limit');
-        }
-        isMatch = outcome === true;
-        break;
-      }
+function workerRegexVerdict(description: string): RegexVerdict {
+  const outcomes = new Map<number, PatternOutcome | undefined>();
+  return async (rule, rest) => {
+    if (!outcomes.has(rule.id)) {
+      const pending = rest();
+      const results = await matchUserPatterns(pending.map((r) => r.pattern), description);
+      pending.forEach((r, k) => outcomes.set(r.id, results[k]));
     }
-    if (isMatch) return rule;
-  }
-  return null;
+    const outcome = outcomes.get(rule.id);
+    if (outcome === 'invalid') {
+      logger.warn({ ruleId: rule.id }, 'Invalid regex in budget rule');
+    } else if (outcome === 'timeout') {
+      logger.warn({ ruleId: rule.id }, 'Regex budget rule skipped: it ran past its time limit');
+    }
+    return outcome === true;
+  };
 }
 
 /** The share of words two texts have in common (Jaccard over their words of three letters or more). */
@@ -165,56 +132,17 @@ export class BudgetItemMatcher {
     amount: number
   ): Promise<MatchResult> {
     try {
-      // Stage 1: Try merchant-specific rules first (highest priority)
-      if (merchantId) {
-        const merchantRules = await getDb()
-          .selectFrom('budget_item_matching_rules')
-          .select(['id', 'budget_item_id', 'method', 'matching_text', 'amount_min', 'amount_max', 'priority'])
-          .where('is_active', '=', true)
-          .where('merchant_id', '=', merchantId)
-          .where('budget_item_id', 'in', assignableItems)
-          // amount_min/max are numeric; compare against the numeric param directly.
-          .where(sql<boolean>`(amount_min IS NULL OR amount_min <= ${amount})`)
-          .where(sql<boolean>`(amount_max IS NULL OR amount_max >= ${amount})`)
-          .orderBy('priority', 'asc')
-          .orderBy('created_at', 'asc')
-          .orderBy('id', 'asc')
-          .execute();
-
-        const rule = await firstMatchingRule(merchantRules, description);
-        if (rule) {
-          return {
-            budgetItemId: rule.budget_item_id,
-            confidence: 0.98, // Higher confidence for merchant-specific rules
-            ruleId: rule.id,
-            method: 'merchant-rule'
-          };
-        }
-      }
-
-      // Stage 2: Try general description-based rules (lower priority)
-      const generalRules = await getDb()
-        .selectFrom('budget_item_matching_rules')
-        .select(['id', 'budget_item_id', 'method', 'matching_text', 'amount_min', 'amount_max', 'priority'])
-        .where('is_active', '=', true)
-        .where('merchant_id', 'is', null)
-        .where('budget_item_id', 'in', assignableItems)
-        .where(sql<boolean>`(amount_min IS NULL OR amount_min <= ${amount})`)
-        .where(sql<boolean>`(amount_max IS NULL OR amount_max >= ${amount})`)
-        .orderBy('priority', 'asc')
-        .orderBy('created_at', 'asc')
-        .orderBy('id', 'asc')
-        .execute();
-
-      // merchant_exact needs a merchant, so it never matches here.
-      const rule = await firstMatchingRule(generalRules.filter((r) => r.method !== 'merchant_exact'), description);
+      // The merchant's own rules first (highest priority), then the general description rules:
+      // the order, the amount bounds, the text methods and the regex cap are the one evaluator's
+      // (budgetItems/ruleEvaluation.ts), which the Rules page's counts and conflicts use too.
+      const merchant = merchantId || null;
+      const rules = await readBudgetRules({ merchantId: merchant });
+      const stages = new RuleStages(rules).for(merchant, numericToCents(amount));
+      const rule = await firstMatchingRule(stages, description, workerRegexVerdict(description));
       if (rule) {
-        return {
-          budgetItemId: rule.budget_item_id,
-          confidence: 0.90, // Lower confidence for general description rules
-          ruleId: rule.id,
-          method: 'description-rule'
-        };
+        return rule.merchantId !== null
+          ? { budgetItemId: rule.budgetItemId, confidence: 0.98, ruleId: rule.id, method: 'merchant-rule' }
+          : { budgetItemId: rule.budgetItemId, confidence: 0.90, ruleId: rule.id, method: 'description-rule' };
       }
 
       return { budgetItemId: null, confidence: 0, method: 'none' };

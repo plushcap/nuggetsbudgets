@@ -10,9 +10,12 @@ import {
   merchantMergeSchema,
   merchantPageQuery,
   merchantRuleCreateSchema,
+  merchantRuleMatchesQuery,
   merchantSearchQuery,
+  merchantTakeRuleMatchesSchema,
   merchantUpdateSchema,
   type MerchantApplyRulesInput,
+  type MerchantTakeRuleMatchesInput,
   type MerchantDeleteInput,
   type MerchantMergeInput,
 } from '@nuggets/shared';
@@ -22,6 +25,8 @@ import { imageFileFilter, IMAGE_UPLOAD_LIMITS } from '../utils/imageUpload.js';
 import { answerInvalidPattern } from '../utils/userRegex.js';
 import { MerchantService } from '../services/merchants/MerchantService.js';
 import { MerchantRuleService, MERCHANT_RULE_METHODS } from '../services/merchants/MerchantRuleService.js';
+import { MerchantRuleSuggestionService } from '../services/merchants/ruleSuggestions.js';
+import { takeRuleMatches } from '../services/merchants/takeRuleMatches.js';
 import { refuseNulFields } from '../middleware/nulText.js';
 
 const logger = createLogger({ service: 'MerchantsRoute' });
@@ -84,6 +89,7 @@ export function createMerchantsRoutes(): Router {
   const router = Router();
   const merchants = new MerchantService();
   const rules = new MerchantRuleService();
+  const suggestions = new MerchantRuleSuggestionService();
 
   // ?fields=lite answers id, uuid, name and website only, without the transaction and
   // rule counts, which join the whole transactions table: enough for a selector.
@@ -111,6 +117,15 @@ export function createMerchantsRoutes(): Router {
   router.get('/search', validateQuery(merchantSearchQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     const { q } = parsedQuery(req, merchantSearchQuery);
     res.json(q === undefined || q.trim().length === 0 ? [] : await merchants.search(q));
+  }));
+
+  // What a rule not saved yet would match among the imported transactions of the last twelve
+  // months: those without a merchant, the merchant's own (`merchant_uuid`) and other
+  // merchants'. Add merchant counts the rule it suggests from the name with it, and a suggested
+  // rule's "apply it now" takes the ids of those without a merchant from it. Before /:uuid.
+  router.get('/rule-matches', validateQuery(merchantRuleMatchesQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const { method, text, merchant_uuid } = parsedQuery(req, merchantRuleMatchesQuery);
+    res.json(await suggestions.count(method, text, merchant_uuid));
   }));
 
   router.get('/:uuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
@@ -180,6 +195,11 @@ export function createMerchantsRoutes(): Router {
     res.json(await rules.list(String(req.params.uuid)));
   }));
 
+  // Rules that would give the merchant imported transactions without one, each counted.
+  router.get('/:uuid/rule-suggestions', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await suggestions.suggest(String(req.params.uuid)));
+  }));
+
   router.post('/:uuid/rules', ...ruleBody, tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     const { method, matching_text } = req.body;
     res.status(201).json(await rules.create(String(req.params.uuid), method, matching_text));
@@ -208,12 +228,30 @@ export function createMerchantsRoutes(): Router {
 
   // Gives the merchant the transactions named (by id).
   router.post('/:uuid/apply-rules', validateBody(merchantApplyRulesSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const { transactionIds } = req.body as MerchantApplyRulesInput;
-    const { updatedCount, skippedClosedCount, merchantName } = await rules.apply(String(req.params.uuid), transactionIds);
-    const skipped = skippedClosedCount > 0
-      ? `; ${skippedClosedCount} in a closed budget period ${skippedClosedCount === 1 ? 'was' : 'were'} left as ${skippedClosedCount === 1 ? 'it is' : 'they are'}`
-      : '';
-    res.json({ updatedCount, skippedClosedCount, merchantName, message: `Applied merchant "${merchantName}" to ${updatedCount} transactions${skipped}` });
+    const { transactionIds, onlyWithoutMerchant } = req.body as MerchantApplyRulesInput;
+    const { updatedCount, skippedClosedCount, skippedAssignedCount, merchantName } = await rules.apply(
+      String(req.params.uuid),
+      transactionIds,
+      { onlyWithoutMerchant: onlyWithoutMerchant === true }
+    );
+    const leftAs = (count: number) => `${count === 1 ? 'was' : 'were'} left as ${count === 1 ? 'it is' : 'they are'}`;
+    const skipped = skippedClosedCount > 0 ? `; ${skippedClosedCount} in a closed budget period ${leftAs(skippedClosedCount)}` : '';
+    const assigned = skippedAssignedCount > 0 ? `; ${skippedAssignedCount} that had a merchant by then ${leftAs(skippedAssignedCount)}` : '';
+    res.json({
+      updatedCount,
+      skippedClosedCount,
+      ...(onlyWithoutMerchant === true ? { skippedAssignedCount } : {}),
+      merchantName,
+      message: `Applied merchant "${merchantName}" to ${updatedCount} transactions${skipped}${assigned}`,
+    });
+  }));
+
+  // Gives the merchant what a new rule (`method`, `text`) matches among the imported transactions
+  // without a merchant or under merchants the import created and nobody touched, and merges away
+  // each of those it empties; refused (409) when they aren't the ones counted (`matchesToken`).
+  router.post('/:uuid/take-rule-matches', validateBody(merchantTakeRuleMatchesSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const { method, text, matchesToken } = req.body as MerchantTakeRuleMatchesInput;
+    res.json(await takeRuleMatches(String(req.params.uuid), method, text, matchesToken));
   }));
 
   router.put('/rules/:uuid', ...ruleBody, tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
