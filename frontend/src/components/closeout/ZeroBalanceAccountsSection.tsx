@@ -21,6 +21,8 @@ interface ZeroBalanceAccountsSectionProps {
   budgetPeriods: BudgetPeriod[];
   /** The period is closed: the rows offer no move or transfer. */
   readOnly?: boolean;
+  /** The rows are a closed month's, as they stood at its close. */
+  atClose?: boolean;
 }
 
 /**
@@ -36,6 +38,7 @@ const ZeroBalanceAccountsSection: React.FC<ZeroBalanceAccountsSectionProps> = ({
   fullAccounts,
   budgetPeriods,
   readOnly = false,
+  atClose = false,
 }) => (
   <SectionCard
     title="Zero-balance accounts"
@@ -85,6 +88,7 @@ const ZeroBalanceAccountsSection: React.FC<ZeroBalanceAccountsSectionProps> = ({
               fullAccounts={fullAccounts}
               budgetPeriods={budgetPeriods}
               readOnly={readOnly}
+              atClose={atClose}
             />
           ))}
         </ul>

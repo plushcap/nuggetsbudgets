@@ -25,6 +25,8 @@ interface ZeroBalanceAccountCardProps {
   budgetPeriods: BudgetPeriod[];
   /** The period is closed: only what reads (its transactions) is offered, not the moves and transfers. */
   readOnly?: boolean;
+  /** The row is a closed month's, as it stood at the close: its balance is the one it had then. */
+  atClose?: boolean;
 }
 
 /**
@@ -40,6 +42,7 @@ const ZeroBalanceAccountCard: React.FC<ZeroBalanceAccountCardProps> = ({
   fullAccounts,
   budgetPeriods,
   readOnly = false,
+  atClose = false,
 }) => {
   const [transferOpen, setTransferOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
@@ -146,7 +149,7 @@ const ZeroBalanceAccountCard: React.FC<ZeroBalanceAccountCardProps> = ({
           </Text>
           <Text color="gray" className="note-text">
             {vocabularyLabel(ACCOUNT_TYPE_LABELS, account.account_type)}
-            {' · current balance '}
+            {atClose ? ' · balance at close ' : ' · current balance '}
             <Money amount={account.current_balance} />
           </Text>
         </Flex>

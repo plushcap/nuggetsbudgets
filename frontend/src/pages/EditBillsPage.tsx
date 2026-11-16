@@ -23,7 +23,7 @@ import { BillStatusDot } from '../components/bills/BillDialogs';
 import {
   definitionLockedText,
   startingBalanceCorrectionText,
-  startingBalanceDateLockText,
+  startingBalanceDateControl,
   startingBalanceFilingText,
   useDefinitionLock,
 } from '../components/budget/DefinitionLock';
@@ -143,7 +143,7 @@ const EditBillsPage: React.FC = () => {
   const kindAfter = billItem ? billKindAfterSave(billItem, watchedFrequency || 1) : null;
   const changesLockedKind = !!billItem && !!kindAfter && definitionLocked && kindAfter.rollover !== (billItem.rollover === true);
   // Where a change of its envelope's starting balance is filed, when its month is closed.
-  const { startingBalanceFiling } = useDefinitionLock(billItem?.rollover ? billItem.uuid : null);
+  const { startingBalanceFiling, startingBalanceDate } = useDefinitionLock(billItem?.rollover ? billItem.uuid : null);
 
   // The item's tags (saved as they change) and auto-tag (saved with the form).
   const { selectedTags, changeTags, autoTag, setAutoTag } = useBudgetItemTags(billItem, tags);
@@ -428,7 +428,7 @@ const EditBillsPage: React.FC = () => {
             currentBudgetData={currentBudgetData}
             kindLocked={definitionLocked ? { rollover: billItem.rollover === true } : null}
             startingBalanceNote={startingBalanceFilingText(startingBalanceFiling)}
-            startingBalanceDateLock={startingBalanceDateLockText(startingBalanceFiling)}
+            startingBalanceDate={startingBalanceDateControl(startingBalanceDate)}
             // Folded, as the design has this editor, unless the bill has something written there.
             moreOpen={Boolean(billItem.notes || billItem.instructions || billItem.transaction_auto_tag_id)}
           />

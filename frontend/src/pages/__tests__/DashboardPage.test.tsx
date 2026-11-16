@@ -5,7 +5,7 @@ import { Theme } from '@radix-ui/themes';
 import { annotationCountsResponseSchema, billMonthViewResponseSchema, currentNetWorthAnswerSchema, goalListResponseSchema, zeroBalanceAuditResponseSchema } from '@nuggets/shared';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { mockApi, apiError, type ApiRequest, type ApiRoute } from '../../test/apiServer';
-import { account, accountsResponse, budgetPeriod, budgetPeriodItem, generalSetting, transaction, transactionsPage, uuidFor } from '../../test/fixtures';
+import { account, accountsResponse, budgetPeriod, budgetPeriodItem, closeOutStatus, generalSetting, transaction, transactionsPage, uuidFor } from '../../test/fixtures';
 import { pinTimeZone } from '../../test/timeZone';
 import DashboardPage from '../DashboardPage';
 
@@ -371,6 +371,36 @@ describe('DashboardPage', () => {
     // A month with nothing planned says so, and its tiles show no figure.
     expect(await (await card('October budget')).findByText('No budget for this month yet')).toBeInTheDocument();
     await tile('Left in October', '—');
+  });
+
+  it("counts a closed month's zero-balance accounts as they stood at its close", async () => {
+    const closedOctober = { ...october, closed_at: '2026-11-03T15:00:00.000Z' };
+    const atClose = (balanced: boolean) => ({
+      uuid: uuidFor(1, 40), name: 'Clearing', account_type: 'checking', icon: '', color: '', period_balance_cents: balanced ? 0 : -1500, balance_cents: 0,
+    });
+    const { api } = show('/dashboard?period=2026-10', {
+      'GET /budgets/periods': [closedOctober, november],
+      // Today's audit: two accounts to balance. At the close: one, off by $15.00.
+      'GET /budget-periods/:uuid/close-out': closeOutStatus(october, {
+        closed: true,
+        can_close: false,
+        period: { closed_at: '2026-11-03T15:00:00.000Z' },
+        statement: {
+          version: 1,
+          steps: closeOutStatus(october).steps,
+          statement: null,
+          zero_balance: [atClose(false)],
+          envelope: { accounts: [], reconciliation: null },
+          savings_transfer: { account: null, transferred_cents: 0, transfer_count: 0, envelope_budget_cents: 0, envelope_spending_cents: 0 },
+        },
+        since_close: { lines: [], steps: closeOutStatus(october).steps },
+      }),
+    });
+    const attention = await card('Needs attention');
+    const closeOut = await attention.findByRole('link', { name: /Close-out/ });
+    expect(closeOut).toHaveTextContent('1 account to balance');
+    expect(closeOut).toHaveTextContent('0 / 1');
+    expect(api.calls('GET /budget-periods/:uuid/close-out').some((req) => req.params.uuid === october.uuid)).toBe(true);
   });
 
   it('offers a transfer, and a transaction in the account chosen', async () => {

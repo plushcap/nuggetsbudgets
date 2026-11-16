@@ -11,6 +11,7 @@ import { definitionLocked, definitionLockedSql, refuseLockedDefinitionChange } f
 import { applyBudgetItemAutoTags } from '../tags/TaggingService.js';
 import { asId, firstMissingReference, missingReferenceError, type TenantReferenceField } from '../tenantReferences.js';
 import { isLockConflict } from '../transactions/locks.js';
+import { addPeriodRows, lockedOpenPeriodIds } from '../budgetPeriods/periodRows.js';
 
 const logger = createLogger({ service: 'BudgetItemEditor' });
 
@@ -159,7 +160,7 @@ export async function listBudgetItems(): Promise<Record<string, unknown>[]> {
 }
 
 /**
- * Create a budget item, with a period item in every existing period, and its envelope's
+ * Create a budget item, with a period item in every open period (none in a closed one), and its envelope's
  * starting balance as an event when it rolls over.
  */
 export async function createBudgetItem(fields: BudgetItemCreateFields, userId: number): Promise<SavedBudgetItem> {
@@ -229,21 +230,10 @@ export async function createBudgetItem(fields: BudgetItemCreateFields, userId: n
     .returningAll()
     .executeTakeFirstOrThrow();
 
-  // A period item for every existing period, in one batched insert. UNNEST
-  // expands the period-id array into one row per period.
-  const periods = await getDb()
-    .selectFrom('budget_period')
-    .select('id')
-    .orderBy('year')
-    .orderBy('month_number')
-    .execute();
-  if (periods.length > 0) {
-    const periodIds = periods.map((p) => p.id);
-    await sql`
-      INSERT INTO budget_period_items (budget_period_id, budget_item_id, starting)
-      SELECT p, ${budgetItem.id}, 0 FROM UNNEST(${periodIds}::int[]) AS p
-    `.execute(getDb());
-  }
+  // A period item in every open period, in one batched insert: a closed month lists the
+  // items it had when it was closed (periodRows.ts), and the open periods stay locked open until
+  // this commits.
+  await addPeriodRows(budgetItem.id, await lockedOpenPeriodIds());
 
   // An envelope's starting balance is an event in the log, which is what its
   // balance is computed from; budget_period_items.starting isn't read.
@@ -359,6 +349,22 @@ async function updateLockedBudgetItem(uuid: string, updates: BudgetItemFields, u
 
   await typeChange.after(userId);
 
+  // A new starting-balance date moves the starting balance to its period. Only a new
+  // date moves the events; a cleared one leaves them where they are. Before a changed amount is
+  // recorded: the change then goes to the new date's period (or is filed as a correction when
+  // that one is closed), and an item with no starting balance yet has nothing to move, so any
+  // date is allowed for it (StartingDateRule, which the usage answer gives the form).
+  const newStartingDate = updateValues.rollover_starting_balance_date;
+  if (typeof newStartingDate === 'string' && currentItem.rollover_starting_balance_date !== newStartingDate) {
+    logger.info({
+      budgetItemId: updatedItem.id,
+      oldDate: currentItem.rollover_starting_balance_date,
+      newDate: newStartingDate,
+      userId
+    }, 'Budget starting balance date changed');
+    await budgetService.moveStartingBalance(updatedItem, newStartingDate, userId);
+  }
+
   // A changed starting balance adds the difference to the log; the events already
   // there stay as they are. The stored value is a NUMERIC string and the request's a
   // number, so they're compared in cents. As on create, it counts for an item that rolls over.
@@ -375,19 +381,6 @@ async function updateLockedBudgetItem(uuid: string, updates: BudgetItemFields, u
       logger.info({ budgetItemId: updatedItem.id, userId }, 'Budget starting balance changed');
       startingChange = await budgetService.changeStartingBalance(updatedItem, before, startingCents, userId);
     }
-  }
-
-  // A new starting-balance date moves the starting balance to its period. Only a new
-  // date moves the events; a cleared one leaves them where they are.
-  const newStartingDate = updateValues.rollover_starting_balance_date;
-  if (typeof newStartingDate === 'string' && currentItem.rollover_starting_balance_date !== newStartingDate) {
-    logger.info({
-      budgetItemId: updatedItem.id,
-      oldDate: currentItem.rollover_starting_balance_date,
-      newDate: newStartingDate,
-      userId
-    }, 'Budget starting balance date changed');
-    await budgetService.moveStartingBalance(updatedItem, newStartingDate, userId);
   }
 
   // A new auto-tag rule applies to the item's transactions already there, in one

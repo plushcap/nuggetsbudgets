@@ -1,5 +1,6 @@
 import React from 'react';
 import { Box, Flex, Text } from '@radix-ui/themes';
+import type { CloseOutStatement } from '@nuggets/shared';
 import type { Account, BudgetPeriodItem } from '../../services/api';
 import { calculateActualRemaining } from '../../utils/budgetRemaining';
 import { centsOf, centsToAmount, toCents } from '../../utils/currency';
@@ -83,29 +84,44 @@ export const BudgetPlanCard: React.FC<{ income: number; expenses: number; saving
  * its balance today). The accounts holding more than the envelopes is a surplus, less a
  * shortfall. An account whose money is unavailable (null) makes the comparison unavailable.
  * Nothing when there are neither envelopes nor envelope accounts.
+ *
+ * A closed month with a statement saved at its close (`saved`, its envelope reconciliation)
+ * shows the accounts and the envelopes as they stood then, as its Close-out does: the accounts'
+ * money moves with what closing doesn't lock (an unfiled transaction dated in the month, an
+ * account no longer an envelope account).
  */
-export const EnvelopeComparisonCard: React.FC<{ items: BudgetPeriodItem[]; accounts: Account[]; through: string }> = ({ items, accounts, through }) => {
+export const EnvelopeComparisonCard: React.FC<{
+  items: BudgetPeriodItem[];
+  accounts: Account[];
+  through: string;
+  saved?: CloseOutStatement['envelope'] | null;
+}> = ({ items, accounts, through, saved = null }) => {
   const envelopeItems = items.filter((item) => item.type === 'Envelope');
-  const envelopeAccounts = accounts.filter((account) => account.is_envelope_account === true);
-  if (envelopeItems.length === 0 && envelopeAccounts.length === 0) return null;
+  const envelopeAccounts: { uuid: string; name: string; calculated_balance: number | string | null | undefined }[] = saved
+    ? saved.accounts.map((account) => ({ uuid: account.uuid, name: account.name, calculated_balance: centsToAmount(account.balance_cents) }))
+    : accounts.filter((account) => account.is_envelope_account === true);
+  const itemCount = saved?.reconciliation ? saved.reconciliation.envelope_items_count : envelopeItems.length;
+  if (itemCount === 0 && envelopeAccounts.length === 0) return null;
 
-  const budgetCents = envelopeItems.reduce((sum, item) => sum + centsOf(item.calculated_remaining), 0);
+  const budgetCents = saved?.reconciliation
+    ? saved.reconciliation.expected_cents
+    : envelopeItems.reduce((sum, item) => sum + centsOf(item.calculated_remaining), 0);
   const accountCents = envelopeAccounts.reduce((sum, account) => sum + centsOf(account.calculated_balance), 0);
   const unavailable = envelopeAccounts.some((account) => account.calculated_balance == null);
   const differenceCents = accountCents - budgetCents;
   const verdict = differenceCents > 0 ? 'Surplus' : differenceCents < 0 ? 'Shortfall' : 'Balanced';
 
   return (
-    <SectionCard label="Envelope account" description={`Account money through ${through}`} flush padded>
+    <SectionCard label="Envelope account" description={`Account money through ${through}${saved ? ', at its close' : ''}`} flush padded>
       <KeyValueList density="compact">
         <KeyValueRow
-          label={`Budgeted (${envelopeItems.length} ${envelopeItems.length === 1 ? 'item' : 'items'})`}
+          label={`Budgeted (${itemCount} ${itemCount === 1 ? 'item' : 'items'})`}
           value={<Money amount={centsToAmount(budgetCents)} />}
           {...(envelopeAccounts.length === 0 ? { rule: 'soft' as const } : {})}
         />
         {envelopeAccounts.map((account, at) => (
           <KeyValueRow
-            key={account.id}
+            key={account.uuid}
             label={account.name}
             value={account.calculated_balance == null ? 'Unavailable' : <Money amount={account.calculated_balance} />}
             {...(at === envelopeAccounts.length - 1 ? { rule: 'soft' as const } : {})}

@@ -38,7 +38,7 @@ interface DrilldownItem {
 /** What a Sankey report is about and over, as GET /api/reports/sankey/:rootTagUuid's query gives it. */
 export interface SankeyReportInput {
   rootTagUuid: string;
-  /** A range of days (either end open), or a budget period's days and allocations. */
+  /** A range of days (either end open: what is dated in it), or a budget period (what is filed under it, and its allocations). */
   startDate?: string | undefined;
   endDate?: string | undefined;
   budgetPeriodUuid?: string | undefined;
@@ -53,7 +53,8 @@ export interface SankeyReportInput {
 /**
  * The cash-flow Sankey of a tag namespace (a report root and its descendants): each budget
  * item's contribution in the window (its transactions, or its allocations, by the flow
- * measure), rolled up the tag tree, with the items untagged in the namespace in a node of
+ * measure; a budget period's transactions are the ones filed under it, a range's the ones
+ * dated in it), rolled up the tag tree, with the items untagged in the namespace in a node of
  * their own, and a drilldown of each tag's items. Every query runs on getDb(), the request's
  * tenant transaction, so RLS keeps it to the active ledger.
  */
@@ -78,12 +79,14 @@ export class SankeyReportService {
     let txStartDate: string | null;
     let txEndDate: string | null;
     let periodId: number | null = null;
+    let periodName: string | null = null;
 
     if (input.budgetPeriodUuid) {
       const periodRow = await getDb()
         .selectFrom('budget_period')
         .select([
           'id',
+          'name',
           sql<string>`start_date::TEXT`.as('start_date'),
           sql<string>`end_date::TEXT`.as('end_date')
         ])
@@ -91,6 +94,7 @@ export class SankeyReportService {
         .executeTakeFirst();
       if (!periodRow) throw reportPeriodNotFound();
       periodId = periodRow.id;
+      periodName = periodRow.name;
       txStartDate = periodRow.start_date;
       txEndDate = periodRow.end_date;
     } else {
@@ -112,11 +116,29 @@ export class SankeyReportService {
     const tagsById = new Map<number, NamespaceTagRow>();
     for (const t of namespaceTagsResult.rows) tagsById.set(t.id, t);
 
-    // Per-budget-item contributions joined with their namespace tag (if any).
-    // For the residual, also include items with no tag in this namespace.
-    // CTEs with DB function call (calculate_budget_for_period_item) — kept as raw sql
-    const contributionsResult = await sql<ContributionRow>`
-      WITH tx_contrib AS (
+    // Each budget item's transactions in the window. A budget period's report counts the ones
+    // filed under the period (a split under its own), as the Budget page does: the actual
+    // of each of the period's items (calculate_actual_for_period_item, the page's own figure),
+    // and with transfers, the transfers filed under the period. So a closed period's report
+    // can't change: closing locks what is filed under it, not what is dated in it (a
+    // transaction dated in the month and filed under another, or under none, isn't its).
+    // A range of days counts the transactions dated in it, wherever they are filed.
+    const txContrib = periodId !== null
+      ? sql`
+         SELECT filed.budget_item_id, SUM(filed.amount) AS amount
+           FROM (SELECT bpi.budget_item_id, calculate_actual_for_period_item(bpi.id) AS amount
+                   FROM budget_period_items bpi
+                  WHERE bpi.budget_period_id = ${periodId}
+                 UNION ALL
+                 SELECT t.budget_item_id, t.amount
+                   FROM transactions t
+                  WHERE ${includeTransfers}::boolean
+                    AND t.type = 'transfer'
+                    AND t.budget_period_id = ${periodId}
+                    AND t.budget_item_id IS NOT NULL
+                    AND t.is_split_parent = false) filed
+          GROUP BY filed.budget_item_id`
+      : sql`
          SELECT t.budget_item_id, SUM(t.amount) AS amount
            FROM transactions t
           WHERE t.budget_item_id IS NOT NULL
@@ -124,8 +146,13 @@ export class SankeyReportService {
             AND (${txStartDate}::date IS NULL OR t.transaction_date >= ${txStartDate})
             AND (${txEndDate}::date IS NULL OR t.transaction_date <= ${txEndDate})
             AND (${includeTransfers}::boolean OR t.type != 'transfer')
-          GROUP BY t.budget_item_id
-       ),
+          GROUP BY t.budget_item_id`;
+
+    // Per-budget-item contributions joined with their namespace tag (if any).
+    // For the residual, also include items with no tag in this namespace.
+    // CTEs with DB function call (calculate_budget_for_period_item) — kept as raw sql
+    const contributionsResult = await sql<ContributionRow>`
+      WITH tx_contrib AS (${txContrib}),
        alloc_contrib AS (
          SELECT bpi.budget_item_id,
                 SUM(calculate_budget_for_period_item(bpi.id)) AS amount
@@ -167,8 +194,9 @@ export class SankeyReportService {
        LEFT JOIN item_tag    it ON it.budget_item_id = bi.id
        LEFT JOIN tx_contrib  tx ON tx.budget_item_id = bi.id
        LEFT JOIN alloc_contrib ac ON ac.budget_item_id = bi.id
-       -- Archived items keep their history in reports.
-       WHERE bi.status IN ('active', 'archived')
+       -- Archived items keep their history in reports. A budget period's report counts every
+       -- item, whatever its status: a goal paused or completed since keeps its figures there.
+       WHERE (${periodId}::int IS NOT NULL OR bi.status IN ('active', 'archived'))
        ORDER BY bi.id
     `.execute(getDb());
 
@@ -376,7 +404,9 @@ export class SankeyReportService {
       period: {
         start_date: txStartDate,
         end_date: txEndDate,
-        budget_period_uuid: input.budgetPeriodUuid ?? null
+        budget_period_uuid: input.budgetPeriodUuid ?? null,
+        budget_period_name: periodName,
+        basis: periodId !== null ? 'budget_period' as const : 'dates' as const
       },
       direction: input.direction,
       nodes,

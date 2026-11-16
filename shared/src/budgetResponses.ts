@@ -328,6 +328,25 @@ export const budgetItemUsageResponseSchema = z.object({
     .object({ closed_period_name: z.string(), filed_in_period_name: z.string().nullable() })
     .nullable(),
   /**
+   * Which changes of an envelope's starting balance date the server allows (one definition,
+   * StartingDateRule; null for an item that doesn't roll over). A new date moves the starting
+   * balance to the date's period, so none may be set while its period, or one between its
+   * periods, is closed (`can_set` false); else any day from `earliest` to `latest` (null: no
+   * limit that way), with no closed period between it and the starting balance. With no starting
+   * balance yet, any date. Clearing the date leaves the starting balance where it is, so it is
+   * always allowed. `closed_period_name` names the closed period that limits it, null when none
+   * does. Any other date is refused, 409 BUDGET_PERIOD_CLOSED.
+   */
+  starting_balance_date: z
+    .object({
+      can_set: z.boolean(),
+      can_clear: z.boolean(),
+      earliest: nullableDayText,
+      latest: nullableDayText,
+      closed_period_name: z.string().nullable(),
+    })
+    .nullable(),
+  /**
    * The goals that link it, now or before (any range), each once, by name: while there are any,
    * a merge into an item that doesn't roll over is refused, 409 MERGE_UNLINKS_GOALS (for an
    * envelope such a merge is refused anyway, as one into another kind).
@@ -680,6 +699,76 @@ export const closeOutStepResponseSchema = z.object({
 });
 export type CloseOutStepResponse = z.infer<typeof closeOutStepResponseSchema>;
 
+/** An amount in whole cents (pre-signed where the figure is). */
+const cents = z.number().int();
+/**
+ * An account's uuid as the statement copied it: any text, not checked as RFC 9562, so a uuid
+ * Postgres took but the stricter check refuses can't make a close fail.
+ */
+const storedUuid = z.string().min(1);
+
+/**
+ * A closed period's close-out statement, as it stood when the period was closed: what its
+ * Close-out page showed then. Saved in the same transaction as the close (by a single close and
+ * by "close all earlier months as they are", which saves the checks as they stood without
+ * enforcing them) and shown for the closed month instead of figures worked out again, which
+ * move with what closing doesn't lock: an unfiled transaction dated in the month, or an
+ * account made (or no longer) an envelope or zero-balance account, hidden or closed. Stored
+ * as `budget_period_close_statements.statement`; money in whole cents. `version` is the
+ * shape's: a new shape is a new version, and the readers keep reading the old ones.
+ */
+export const closeOutStatementSchema = z.object({
+  version: z.literal(1),
+  /** The close-out checks as they stood at the close (for one closed without them, not enforced). */
+  steps: z.array(closeOutStepResponseSchema),
+  /** The period statement (calculateActualRemaining of its items); null when it had none. */
+  statement: z.object({
+    actual_income_cents: cents,
+    monthly_actual_cents: cents,
+    envelope_budget_cents: cents,
+    savings_budget_cents: cents,
+    actual_remaining_cents: cents,
+    fixed_remaining_cents: cents,
+    estimated_remaining_cents: cents,
+  }).nullable(),
+  /** The zero-balance accounts then (the audit's), each with its sum for the period and its balance at the close. */
+  zero_balance: z.array(z.object({
+    uuid: storedUuid,
+    name: z.string(),
+    account_type: z.string(),
+    icon: z.string(),
+    /** The account's accounts.type ('Asset' or 'Liability'; '' when it had none). */
+    color: z.string(),
+    period_balance_cents: cents,
+    balance_cents: cents,
+  })),
+  /** The envelope reconciliation: the envelope accounts then, each with its money through the period, and the envelopes' side. */
+  envelope: z.object({
+    accounts: z.array(z.object({ uuid: storedUuid, name: z.string(), icon: z.string().nullable(), balance_cents: cents })),
+    /** null when there was nothing to reconcile (no envelope account, or no budget items). */
+    reconciliation: z.object({
+      actual_cents: cents,
+      expected_cents: cents,
+      envelope_items_count: z.number().int(),
+      budgeted_cents: cents,
+      spent_cents: cents,
+      variance_cents: cents,
+      status: z.enum(['balanced', 'overfunded', 'underfunded']),
+      percentage: z.number(),
+    }).nullable(),
+  }),
+  /** The envelope savings transfer: what the envelopes should have sent the envelope account, and what was transferred to it. */
+  savings_transfer: z.object({
+    /** The envelope account the transfers were counted on; null when there was none. */
+    account: z.object({ uuid: storedUuid, name: z.string() }).nullable(),
+    transferred_cents: cents,
+    transfer_count: z.number().int(),
+    envelope_budget_cents: cents,
+    envelope_spending_cents: cents,
+  }),
+});
+export type CloseOutStatement = z.infer<typeof closeOutStatementSchema>;
+
 /**
  * `GET /api/budget-periods/:uuid/close-out`, and what closing or reopening the period answers:
  * the checks, whether the period is closed (by whom, since when), and why it can't be closed yet.
@@ -698,8 +787,22 @@ export const closeOutStatusResponseSchema = z.object({
     reopened_by_name: z.string().nullable(),
   }),
   closed: z.boolean(),
+  /** The checks: for a closed period with a saved statement, as they stood at the close; otherwise as they stand. */
   steps: z.array(closeOutStepResponseSchema),
   steps_complete: z.boolean(),
+  /**
+   * A closed period's statement as it stood at the close, which the page shows for it; null
+   * while it is open, and for a period closed before statements were kept (its figures are today's).
+   */
+  statement: closeOutStatementSchema.nullable(),
+  /**
+   * For a closed period with a saved statement, what has changed since: a line each, written for
+   * people (empty when nothing has), and the checks as they stand today. null otherwise.
+   */
+  since_close: z.object({
+    lines: z.array(z.string()),
+    steps: z.array(closeOutStepResponseSchema),
+  }).nullable(),
   /** Whether the period's last day has passed. */
   ended: z.boolean(),
   can_close: z.boolean(),

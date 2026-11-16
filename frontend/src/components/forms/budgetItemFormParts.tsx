@@ -168,12 +168,19 @@ interface OptionalDateProps {
   /** What the clear button takes away ("target date"). */
   what: string;
   describedBy?: string | undefined;
-  /** The date can't change (the field says why): the picker is off, and there is no clear button. */
+  /** No date can be picked (the field says why): the picker is off. */
   disabled?: boolean;
+  /** Whether the day may be cleared; by default only while the picker is on. */
+  canClear?: boolean;
+  /** The first and last days the calendar offers ('YYYY-MM-DD'); null for no limit that way. */
+  earliest?: string | null;
+  latest?: string | null;
 }
 
 /** A date that may be left empty: the date picker, with a button that clears a day once one is set. */
-export const OptionalDate: React.FC<OptionalDateProps> = ({ id, labelId, value, onChange, what, describedBy, disabled = false }) => (
+export const OptionalDate: React.FC<OptionalDateProps> = ({
+  id, labelId, value, onChange, what, describedBy, disabled = false, canClear = !disabled, earliest = null, latest = null,
+}) => (
   <Flex align="center" gap="2">
     <Flex direction="column" flexGrow="1" minWidth="0">
       <RadixDatePicker
@@ -185,9 +192,11 @@ export const OptionalDate: React.FC<OptionalDateProps> = ({ id, labelId, value, 
         aria-labelledby={labelId}
         aria-describedby={describedBy}
         disabled={disabled}
+        earliest={earliest}
+        latest={latest}
       />
     </Flex>
-    {value && !disabled && (
+    {value && canClear && (
       <IconButton type="button" size="3" variant="ghost" color="gray" aria-label={`Clear the ${what}`} onClick={() => onChange('')}>
         <X size={16} aria-hidden="true" />
       </IconButton>

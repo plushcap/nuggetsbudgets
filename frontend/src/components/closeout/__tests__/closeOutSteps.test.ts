@@ -22,6 +22,8 @@ const ready: CloseOutStatusResponse = {
     { key: 'envelopes', title: 'Reconcile envelopes', complete: true, note: 'Balanced' },
   ],
   steps_complete: true,
+  statement: null,
+  since_close: null,
   ended: true,
   can_close: true,
   blockers: [],
@@ -84,6 +86,53 @@ describe('closeOutSteps', () => {
     const closed = steps({ closed: true, can_close: false, period: { ...ready.period, closed_at: '2031-11-03T15:00:00.000Z' } });
     expect(closed.slice(0, 3).every((step) => step.includes(': done, '))).toBe(true);
     expect(closed[3]).toMatch(/^Close period: done, Closed .*2031/);
+  });
+
+  it("mutes a month closed without its checks: an unfinished one is passed over, not the step in hand", () => {
+    const atClose = [
+      { key: 'statement' as const, title: 'Review statement', complete: false, note: '1 item overspent' },
+      ready.steps[1]!,
+      { key: 'envelopes' as const, title: 'Reconcile envelopes', complete: false, note: '$12.50 variance' },
+    ];
+    expect(steps({
+      closed: true,
+      can_close: false,
+      steps: atClose,
+      steps_complete: false,
+      period: { ...ready.period, closed_at: '2031-11-03T15:00:00.000Z', closed_unchecked: true },
+    })).toEqual([
+      'Review statement: skipped, Not checked at close: 1 item overspent',
+      'Balance accounts: done, 2 of 2 balanced',
+      'Reconcile envelopes: skipped, Not checked at close: $12.50 variance',
+      expect.stringMatching(/^Close period: done, Closed without checks .*2031/),
+    ]);
+  });
+
+  it("shows today's checks of a month closed without them as they are: only the close's were passed over", () => {
+    const today = [ready.steps[0]!, ready.steps[1]!, { key: 'envelopes' as const, title: 'Reconcile envelopes', complete: false, note: '$99.00 variance' }];
+    const status = {
+      ...ready,
+      closed: true,
+      can_close: false,
+      period: { ...ready.period, closed_at: '2031-11-03T15:00:00.000Z', closed_unchecked: true },
+      since_close: { lines: ['…'], steps: today },
+    };
+    const shown = closeOutSteps({ state: 'ready', status }, { today: true }).map((step) => `${step.title}: ${step.status}, ${String(step.note)}`);
+    expect(shown[2]).toBe('Reconcile envelopes: current, $99.00 variance');
+    expect(shown[3]).toMatch(/^Close period: done, Closed without checks/);
+  });
+
+  it("shows a closed month's checks as they stood at the close, or as they stand today on request", () => {
+    const today = [ready.steps[0]!, ready.steps[1]!, { key: 'envelopes' as const, title: 'Reconcile envelopes', complete: false, note: '$9.00 variance' }];
+    const status = {
+      ...ready,
+      closed: true,
+      can_close: false,
+      period: { ...ready.period, closed_at: '2031-11-03T15:00:00.000Z' },
+      since_close: { lines: ['Since October 2031 closed, …'], steps: today },
+    };
+    expect(closeOutSteps({ state: 'ready', status })[2]).toMatchObject({ status: 'done', note: 'Balanced' });
+    expect(closeOutSteps({ state: 'ready', status }, { today: true })[2]).toMatchObject({ status: 'current', note: '$9.00 variance' });
   });
 
   it('says so while the status loads, and when it failed to', () => {

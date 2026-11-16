@@ -1,24 +1,26 @@
 import { sql } from 'kysely';
-import { amountCents, centsAmount, envelopeReconciliation, transactionReviewStatus, transactionType, budgetExpenseType } from '@nuggets/shared';
+import { transactionReviewStatus, type CloseOutStatement } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { appToday } from '../../utils/appDate.js';
 import { createLogger } from '../../utils/logger.js';
-import { zeroBalanceAudit } from '../accounts/AccountQueries.js';
-import { tenantMoneyText } from '../tenantMoneyFormat.js';
 import { isLockConflict } from '../transactions/locks.js';
 import { BudgetPeriodError, budgetPeriodNotFound } from './BudgetPeriodError.js';
 import { arrivedInClosedPeriod } from './closedPeriods.js';
-import { budgetPeriodItems, envelopeBalanceThroughPeriod } from './BudgetPeriodReads.js';
+import {
+  changesSinceClose, closeOutFigures, deleteStatement, saveStatements, savedStatement,
+  type CloseOutCheck, type CloseOutFigures,
+} from './closeStatement.js';
 import {
   closedPeriodsAfter, closeFirstLine, earlierPeriodOpen, laterPeriodClosed, lockPeriodOrder, openPeriodsBefore, reopenFirstLine,
   type OrderedPeriod,
 } from './periodOrder.js';
+import { addRowsForActiveItems, lockRowsForReopen } from './periodRows.js';
 
 /**
  * Closing a budget period, and reopening one.
  *
  * A period is closed while `closed_at` is set. A member closes it once every close-out step
- * is done ({@link closeOutChecks}: the one definition of "done", which the Close-out page
+ * is done ({@link closeOutFigures} in closeStatement.ts: the one definition of "done", which the Close-out page
  * shows and {@link closePeriod} enforces), its last day has passed and every earlier period
  * is closed; an admin reopens it, the newest closed one first (periodOrder.ts has the order
  * and why). An admin may also close every earlier period as it is, without its checks
@@ -26,17 +28,15 @@ import {
  *
  * Who and when: `closed_at` / `closed_by` while it is closed, `reopened_at` / `reopened_by`
  * for the last reopening (kept through a later close), and a log line for each.
+ *
+ * What it showed: a close (either kind) saves the period's close-out statement in its own
+ * transaction, under its locks (closeStatement.ts), and a closed period's status answers that
+ * copy, with what has changed since; a reopen deletes it.
  */
 
 const logger = createLogger({ service: 'BudgetPeriodClose' });
 
-/** One close-out check: whether it is finished, and the line the page shows under its name. */
-export interface CloseOutCheck {
-  key: 'statement' | 'accounts' | 'envelopes';
-  title: string;
-  complete: boolean;
-  note: string;
-}
+export type { CloseOutCheck } from './closeStatement.js';
 
 /** A period as the close-out reads it. */
 interface PeriodRow {
@@ -50,6 +50,9 @@ interface PeriodRow {
   reopened_at: Date | null;
   closed_by_name: string | null;
   reopened_by_name: string | null;
+  /** The statement saved by its current close (its row's closed_at is the period's), as stored; null without one. */
+  saved_statement: unknown;
+  saved_statement_id: number | null;
 }
 
 export interface CloseOutStatus {
@@ -67,10 +70,14 @@ export interface CloseOutStatus {
   };
   /** Whether the period is closed (read-only). */
   closed: boolean;
-  /** The checks, in the page's order. */
+  /** The checks, in the page's order: for a closed period with a saved statement, as they stood at the close. */
   steps: CloseOutCheck[];
   /** Whether every check is finished. */
   steps_complete: boolean;
+  /** A closed period's statement as it stood at the close; null while open, or for one closed before statements were kept. */
+  statement: CloseOutStatement | null;
+  /** For a closed period with a saved statement: what has changed since, a line each, and the checks as they stand. */
+  since_close: { lines: string[]; steps: CloseOutCheck[] } | null;
   /** Whether the period's last day has passed (the household's today is after it). */
   ended: boolean;
   /** Whether it can be closed now: open, ended, every check finished, every earlier period closed. */
@@ -109,8 +116,6 @@ function closableRun<T extends { ended: boolean }>(earlier: readonly T[]): T[] {
   return stop === -1 ? [...earlier] : earlier.slice(0, stop);
 }
 
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-
 const personName = (alias: string) =>
   sql<string | null>`NULLIF(TRIM(COALESCE(${sql.ref(`${alias}.first_name`)}, '') || ' ' || COALESCE(${sql.ref(`${alias}.last_name`)}, '')), '')`;
 
@@ -133,10 +138,16 @@ async function periodRow(uuid: string, lock: boolean): Promise<PeriodRow> {
     .selectFrom('budget_period as bp')
     .leftJoin('users as closer', 'closer.id', 'bp.closed_by')
     .leftJoin('users as reopener', 'reopener.id', 'bp.reopened_by')
+    // In the same query as closed_at, so the two are one snapshot: read apart, a reopen committed
+    // between them answered "closed, with no statement".
+    .leftJoin('budget_period_close_statements as s', (join) =>
+      join.onRef('s.budget_period_id', '=', 'bp.id').onRef('s.closed_at', '=', 'bp.closed_at'))
     .select([
       'bp.id', 'bp.uuid', 'bp.name', 'bp.start_date', 'bp.end_date', 'bp.closed_at', 'bp.closed_unchecked', 'bp.reopened_at',
       personName('closer').as('closed_by_name'),
       personName('reopener').as('reopened_by_name'),
+      's.statement as saved_statement',
+      's.id as saved_statement_id',
     ])
     .where('bp.uuid', '=', uuid)
     .executeTakeFirst();
@@ -145,94 +156,16 @@ async function periodRow(uuid: string, lock: boolean): Promise<PeriodRow> {
 }
 
 /**
- * How many of the period's transactions still need review: the ones filed under it, and the
- * ones of its days filed under no period (splits and opening balances aside), which closing
- * would leave behind as the Home page's warning.
- */
-async function needsReviewCount(period: Pick<PeriodRow, 'id' | 'start_date' | 'end_date'>): Promise<number> {
-  const { rows } = await sql<{ count: string }>`
-    SELECT COUNT(*) AS count
-      FROM transactions t
-     WHERE t.review_status = ${sql.lit(transactionReviewStatus.enum['needs review'])}
-       AND (t.budget_period_id = ${period.id}
-            OR (t.budget_period_id IS NULL
-                AND t.parent_transaction_id IS NULL
-                AND t.type IS DISTINCT FROM ${sql.lit(transactionType.enum['starting balance'])}
-                AND t.transaction_date BETWEEN ${period.start_date}::date AND ${period.end_date}::date))
-  `.execute(getDb());
-  return Number(rows[0]?.count ?? 0);
-}
-
-/**
- * The close-out checks of a period, each from the ledger's own figures (the ones the
- * Close-out page shows beside them):
- *
- *   1. Review statement: the period has budget items, none overspent (a monthly expense or
- *      an envelope with less than nothing left, to the cent), and no transaction of the
- *      period still needs review;
- *   2. Balance accounts: every zero-balance account's transactions of the period add up to 0;
- *   3. Reconcile envelopes: the envelope accounts hold what the envelopes say, to the cent
- *      (nothing to reconcile without an envelope account or envelopes).
- */
-async function closeOutChecks(period: Pick<PeriodRow, 'id' | 'uuid' | 'start_date' | 'end_date'>): Promise<CloseOutCheck[]> {
-  const items = (await budgetPeriodItems(period.uuid)) as {
-    type: string | null;
-    expense_type: string | null;
-    calculated_budget: string | null;
-    calculated_actual: string | null;
-    calculated_remaining: string | null;
-  }[];
-  const overspent = items.filter((item) =>
-    amountCents(item.calculated_remaining) < 0
-    && ((item.type === 'Monthly' && item.expense_type === budgetExpenseType.enum.Expense) || item.type === 'Envelope')).length;
-  const toReview = await needsReviewCount(period);
-  const statement: CloseOutCheck = { key: 'statement', title: 'Review statement', complete: true, note: 'Nothing overspent' };
-  if (items.length === 0) {
-    Object.assign(statement, { complete: false, note: 'No budget items this period' });
-  } else if (overspent > 0 || toReview > 0) {
-    const notes = [
-      overspent > 0 ? plural(overspent, 'item overspent', 'items overspent') : null,
-      toReview > 0 ? plural(toReview, 'transaction to review', 'transactions to review') : null,
-    ].filter((note): note is string => note !== null);
-    Object.assign(statement, { complete: false, note: notes.join(', ') });
-  }
-
-  const { accounts } = await zeroBalanceAudit(period.uuid);
-  const balanced = accounts.filter((account) => account.is_balanced).length;
-  const balance: CloseOutCheck = accounts.length === 0
-    ? { key: 'accounts', title: 'Balance accounts', complete: true, note: 'No zero-balance accounts' }
-    : { key: 'accounts', title: 'Balance accounts', complete: balanced === accounts.length, note: `${balanced} of ${accounts.length} balanced` };
-
-  const envelopeAccounts = (await envelopeBalanceThroughPeriod(period.uuid)).accounts;
-  const reconciliation = envelopeReconciliation(
-    items.map((item) => ({
-      type: item.type ?? '',
-      calculated_budget: centsAmount(amountCents(item.calculated_budget)),
-      calculated_actual: centsAmount(amountCents(item.calculated_actual)),
-      calculated_remaining: centsAmount(amountCents(item.calculated_remaining)),
-    })),
-    envelopeAccounts.map((account) => ({
-      uuid: account.uuid, name: '', icon: null, is_envelope_account: true, calculated_balance: account.balance,
-    })),
-  );
-  const variance = reconciliation?.variance ?? null;
-  const reconcile: CloseOutCheck = !variance
-    ? { key: 'envelopes', title: 'Reconcile envelopes', complete: true, note: envelopeAccounts.length > 0 ? 'Nothing to reconcile' : 'No envelope account' }
-    : variance.status === 'balanced'
-      ? { key: 'envelopes', title: 'Reconcile envelopes', complete: true, note: 'Balanced' }
-      : { key: 'envelopes', title: 'Reconcile envelopes', complete: false, note: `${await tenantMoneyText(Math.abs(variance.amount))} variance` };
-
-  return [statement, balance, reconcile];
-}
-
-/**
- * The period's status, from its checks (`steps` when the caller has just worked them out) and
+ * The period's status, from its figures (`figures` when the caller has just worked them out) and
  * its place in the order: the earlier periods still open, or, for a closed one, the later
- * ones still closed.
+ * ones still closed. A closed period with a saved statement answers it, its checks as they
+ * stood at the close, and what differs today (`since_close`).
  */
-async function statusOf(period: PeriodRow, steps?: CloseOutCheck[]): Promise<CloseOutStatus> {
-  steps ??= await closeOutChecks(period);
+async function statusOf(period: PeriodRow, figures?: CloseOutFigures): Promise<CloseOutStatus> {
+  figures ??= await closeOutFigures(period);
   const closed = period.closed_at !== null;
+  const saved = closed ? savedStatement(period) : null;
+  const steps = saved ? saved.steps : figures.steps;
   const ended = period.end_date < await appToday();
   const stepsComplete = steps.every((step) => step.complete);
   // A closed period has no open one before it (periodOrder.ts), so only an open one asks.
@@ -259,6 +192,8 @@ async function statusOf(period: PeriodRow, steps?: CloseOutCheck[]): Promise<Clo
     closed,
     steps,
     steps_complete: stepsComplete,
+    statement: saved,
+    since_close: saved ? { lines: await changesSinceClose(period.name, saved, figures.statement), steps: figures.steps } : null,
     ended,
     can_close: !closed && ended && stepsComplete && !closeFirst,
     blockers,
@@ -292,7 +227,8 @@ export async function closePeriod(uuid: string, userId: number): Promise<CloseOu
   const earlier = await openPeriodsBefore(period);
   const [closeFirst] = earlier;
   if (closeFirst) throw earlierPeriodOpen(period.name, closeFirst, earlier);
-  const status = await statusOf(period);
+  const figures = await closeOutFigures(period);
+  const status = await statusOf(period, figures);
   if (!status.ended) {
     throw new BudgetPeriodError(
       409,
@@ -316,9 +252,10 @@ export async function closePeriod(uuid: string, userId: number): Promise<CloseOu
     .set({ closed_at: sql<Date>`CURRENT_TIMESTAMP`, closed_by: userId, closed_unchecked: false })
     .where('id', '=', period.id)
     .execute();
+  // What the page showed, as the checks just made found it, under the period's lock.
+  await saveStatements([{ periodId: period.id, statement: figures.statement }]);
   logger.info({ periodId: period.id, closedBy: userId }, 'Budget period closed');
-  // The checks are the ones just made, under the period's lock.
-  return statusOf(await periodRow(uuid, false), status.steps);
+  return statusOf(await periodRow(uuid, false), figures);
 }
 
 /**
@@ -342,20 +279,34 @@ export async function closeEarlierPeriods(uuid: string, userId: number): Promise
   let closedPeriods: { uuid: string; name: string }[] = [];
   if (run.length > 0) {
     const ids = run.map((earlier) => earlier.id);
+    let locked: { id: number; uuid: string; start_date: string; end_date: string }[];
     try {
-      await getDb().selectFrom('budget_period').select('id').where('id', 'in', ids).orderBy('id').forUpdate().execute();
+      locked = await getDb()
+        .selectFrom('budget_period')
+        .select(['id', 'uuid', 'start_date', 'end_date'])
+        .where('id', 'in', ids)
+        .orderBy('id')
+        .forUpdate()
+        .execute();
     } catch (err) {
       if (!isLockConflict(err)) throw err;
       logger.warn({ err }, 'Could not lock the earlier budget periods in time; nothing closed');
       throw new BudgetPeriodError(409, 'RECORD_BUSY', 'Changes to one of these budget periods were being saved at the same time, so nothing was closed. Try again.');
     }
+    // Each one's statement as it stands, under its lock: its checks are saved, not enforced.
+    const statements = new Map<number, CloseOutStatement>();
+    for (const row of locked) statements.set(row.id, (await closeOutFigures(row)).statement);
     const closed = await getDb()
       .updateTable('budget_period')
       .set({ closed_at: sql<Date>`CURRENT_TIMESTAMP`, closed_by: userId, closed_unchecked: true })
-      .where('id', 'in', ids)
+      .where('id', 'in', locked.map((row) => row.id))
       .where('closed_at', 'is', null)
       .returning(['id', 'uuid', 'name', 'start_date'])
       .execute();
+    await saveStatements(closed.flatMap((row) => {
+      const statement = statements.get(row.id);
+      return statement ? [{ periodId: row.id, statement }] : [];
+    }));
     closed.sort((a, b) => (a.start_date < b.start_date ? -1 : a.start_date > b.start_date ? 1 : a.id - b.id));
     closedPeriods = closed.map((row) => ({ uuid: row.uuid, name: row.name }));
     logger.info({ periodIds: closed.map((row) => row.id), closedBy: userId, before: period.id }, 'Earlier budget periods closed without their checks');
@@ -371,6 +322,7 @@ export async function closeEarlierPeriods(uuid: string, userId: number): Promise
  */
 export async function reopenPeriod(uuid: string, userId: number): Promise<CloseOutStatus> {
   await lockPeriodOrder('nothing was reopened');
+  await lockRowsForReopen();
   const period = await periodRow(uuid, true);
   if (period.closed_at !== null) {
     const later = await closedPeriodsAfter(period);
@@ -381,6 +333,9 @@ export async function reopenPeriod(uuid: string, userId: number): Promise<CloseO
       .set({ closed_at: null, closed_by: null, closed_unchecked: false, reopened_at: sql<Date>`CURRENT_TIMESTAMP`, reopened_by: userId })
       .where('id', '=', period.id)
       .execute();
+    // The statement was the close's: closing it again saves its own.
+    await deleteStatement(period.id);
+    await addRowsForActiveItems(period.id);
     logger.info({ periodId: period.id, reopenedBy: userId, closedAt: period.closed_at }, 'Budget period reopened');
   }
   return statusOf(await periodRow(uuid, false));

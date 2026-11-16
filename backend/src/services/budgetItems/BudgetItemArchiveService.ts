@@ -3,9 +3,10 @@ import type { BudgetItemUsage, LinkedGoal } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { centsToAmount, numericToCents } from '../../utils/money.js';
-import { MERGE_SOURCE, lockBudgetItemRows, startingBalanceFiling } from '../BudgetService.js';
+import { MERGE_SOURCE, lockBudgetItemRows, startingBalanceFiling, startingDateRule } from '../BudgetService.js';
 import { BudgetItemKindMismatchError, definitionLocked } from './definitionLock.js';
 import { assertPeriodItemsOpen } from '../budgetPeriods/closedPeriods.js';
+import { addPeriodRows, lockedOpenPeriodIds } from '../budgetPeriods/periodRows.js';
 import { moveEnvelopeLinks } from '../GoalService.js';
 import { isLockConflict, lockTransactions } from '../transactions/locks.js';
 import { ControlPlaneError } from '../controlPlaneErrors.js';
@@ -27,13 +28,13 @@ export class BudgetItemArchiveError extends DomainError {
   }
 }
 
-/** Run `lock`; a wait past the lock timeout, or a deadlock, is a 409 to try again (nothing merged, archived or restored). */
-async function lockOrBusy(lock: () => Promise<void>, done: 'merged' | 'archived' | 'restored' = 'merged'): Promise<void> {
+/** Run `lock`; a wait past the lock timeout, or a deadlock, is a 409 to try again (nothing merged or archived). */
+async function lockOrBusy(lock: () => Promise<void>, done: 'merged' | 'archived' = 'merged'): Promise<void> {
   try {
     await lock();
   } catch (err) {
     if (!isLockConflict(err)) throw err;
-    const what = { merged: 'merge', archived: 'archive', restored: 'restore' }[done];
+    const what = { merged: 'merge', archived: 'archive' }[done];
     logger.warn({ err }, `A budget item ${what} could not lock its items, budget periods or goals in time; nothing ${done}`);
     throw new ControlPlaneError(
       409,
@@ -113,6 +114,18 @@ export async function linkedGoals(itemId: number): Promise<LinkedGoal[]> {
     .orderBy('g.id')
     .execute();
   return rows.map((row) => ({ uuid: row.uuid, name: row.name, deleted: row.status === budgetItemStatus.enum.archived }));
+}
+
+/** The usage answer's `starting_balance_date`: {@link startingDateRule}, as the edit pages read it. */
+async function startingBalanceDateAnswer(itemId: number): Promise<NonNullable<BudgetItemUsage['starting_balance_date']>> {
+  const rule = await startingDateRule(itemId);
+  return {
+    can_set: rule.canSet,
+    can_clear: rule.canClear,
+    earliest: rule.earliest,
+    latest: rule.latest,
+    closed_period_name: (rule.within ?? rule.before ?? rule.after)?.name ?? null,
+  };
 }
 
 /** A period item's remaining, as the budget page shows it, in cents. */
@@ -270,6 +283,8 @@ export class BudgetItemArchiveService {
       definition_locked: await definitionLocked(item.id),
       // Where a change of its starting balance would be recorded: the edit pages say so by the field.
       starting_balance_filing: item.rollover ? await this.startingBalanceFiling(item.id) : null,
+      // Which new starting dates the server allows (StartingDateRule): the edit pages offer only those.
+      starting_balance_date: item.rollover ? await startingBalanceDateAnswer(item.id) : null,
       // The goals that count it, now or before: a merge into an item that doesn't roll over is refused while there are any.
       linked_goals: await linkedGoals(item.id),
       // Its kind: it merges only into an item of the same one (the merge dialog offers those).
@@ -347,8 +362,9 @@ export class BudgetItemArchiveService {
   }
 
   /**
-   * Back to active, with a row in each period created while it was archived. The ledger's
-   * budget item rows lock first, shared, as an archive and a merge take it:
+   * Back to active, with a row in each open period created while it was archived (none in a
+   * closed period: a closed month lists the items it had when it was closed, periodRows.ts). The
+   * ledger's budget item rows lock first, shared, as an archive and a merge take it:
    * a period being created holds it alone, so the restore waits for that period and then gives
    * the item a row in it, where it read the periods without the new one and left the item none
    * there (a transaction on it that month then counted in no budget figure). A period created
@@ -359,24 +375,12 @@ export class BudgetItemArchiveService {
     const item = await this.item(uuid);
     if (item.status !== budgetItemStatus.enum.archived) return;
     await getDb().updateTable('budget_items').set({ status: 'active' }).where('id', '=', item.id).execute();
-    // The periods first, FOR KEY SHARE in id order, and a row in each of those: a
-    // period deleted meanwhile (locked FOR UPDATE, then deleted) is waited for and left out, where
-    // the insert read it, then failed its foreign key check on it once the delete committed, a
-    // 500. A period delete that comes after waits for the restore, then deletes its new row too.
-    let periodIds: number[] = [];
-    await lockOrBusy(async () => {
-      const { rows } = await sql<{ id: number }>`
-        SELECT id FROM budget_period WHERE tenant_id = ${currentTenant} ORDER BY id FOR KEY SHARE
-      `.execute(getDb());
-      periodIds = rows.map((row) => row.id);
-    }, 'restored');
-    if (periodIds.length > 0) {
-      await sql`
-        INSERT INTO budget_period_items (budget_period_id, budget_item_id, starting)
-        SELECT p, ${item.id}::int, 0 FROM UNNEST(${periodIds}::int[]) AS p
-        ON CONFLICT ON CONSTRAINT budget_period_items_budget_period_id_budget_item_id_key DO NOTHING
-      `.execute(getDb());
-    }
+    // The open periods first, FOR SHARE in id order, and a row in each of those: a period
+    // deleted meanwhile (locked FOR UPDATE, then deleted) is waited for and left out, where the
+    // insert read it, then failed its foreign key check on it once the delete committed, a 500;
+    // one being closed is waited for and left out. A period delete or a close that comes after
+    // waits for the restore (and a delete then deletes its new row too).
+    await addPeriodRows(item.id, await lockedOpenPeriodIds('nothing was restored'));
     logger.info({ userId, budgetItem: uuid }, 'Restored a budget item');
   }
 

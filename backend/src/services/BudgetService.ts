@@ -4,6 +4,7 @@ import { getDb } from '../db/withTenant.js';
 import type { DB } from '../db/schema.generated.js';
 import { createLogger } from '../utils/logger.js';
 import { oneRow } from '../utils/present.js';
+import { addDays } from '../utils/calendarDate.js';
 import { centsToAmount, centsToNumber, numericToCents, toCents } from '../utils/money.js';
 import { ControlPlaneError } from './controlPlaneErrors.js';
 import { DomainError, type RefusalStatus } from './domainErrors.js';
@@ -130,8 +131,12 @@ export interface FilingPeriod {
  * Where a change of an envelope's starting balance is recorded ({@link startingBalanceFiling}).
  */
 export interface StartingBalanceFiling {
-    /** The period its starting balance is in (or, with none yet, the period of its date); null in a ledger without periods. */
-    origin: (FilingPeriod & { periodItemId: number }) | null;
+    /**
+     * The period its starting balance is in (or, with none yet, the period of its date), with the
+     * item's row there (null when it has none: a closed period it was made after); null in a
+     * ledger without periods.
+     */
+    origin: (FilingPeriod & { periodItemId: number | null }) | null;
     /**
      * The closed period that keeps a change out of `origin`: `origin` itself when it is closed,
      * else the first closed period after it (an envelope's balance runs on from month to month,
@@ -156,14 +161,78 @@ export interface StartingBalanceChange {
     correction: { amountCents: number; closed: FilingPeriod; filedIn: FilingPeriod } | null;
 }
 
+/** A period of the ledger, as a starting balance reads it: with the item's row there, if any. */
+interface TimelinePeriod {
+    id: number;
+    uuid: string;
+    name: string;
+    start_date: string;
+    end_date: string;
+    closed: boolean;
+    started: boolean;
+    current: boolean;
+    period_item_id: number | null;
+}
+
+/** Every period of the ledger, oldest first, and where an item's own starting balance is in it. */
+interface StartingBalanceTimeline {
+    periods: TimelinePeriod[];
+    /** The indexes in `periods` of the periods its own starting-balance events are in, oldest first. */
+    own: number[];
+    /** The household's today. */
+    today: string;
+}
+
+/** {@link StartingBalanceTimeline} for the item `itemId`: three reads, no lock. */
+async function startingBalanceTimeline(itemId: number): Promise<StartingBalanceTimeline> {
+    const trx = getDb();
+    const { rows: periods } = await sql<TimelinePeriod>`
+        SELECT bp.id, bp.uuid, bp.name, bp.start_date, bp.end_date,
+               bp.closed_at IS NOT NULL AS closed,
+               bp.start_date <= app_today() AS started,
+               app_today() BETWEEN bp.start_date AND bp.end_date AS current,
+               (SELECT bpi.id FROM budget_period_items bpi
+                 WHERE bpi.budget_period_id = bp.id AND bpi.budget_item_id = ${itemId} ORDER BY bpi.id LIMIT 1) AS period_item_id
+          FROM budget_period bp
+         ORDER BY bp.start_date, bp.id`.execute(trx);
+    const ownItems = (await trx
+        .selectFrom('budget_period_transactions')
+        .select('budget_period_item_id')
+        .distinct()
+        .where('budget_item_id', '=', itemId)
+        .where(ownStartingBalance)
+        .execute()).map((row) => row.budget_period_item_id);
+    const ownPeriods = new Set(ownItems.length === 0 ? [] : (await trx
+        .selectFrom('budget_period_items')
+        .select('budget_period_id')
+        .where('id', 'in', ownItems)
+        .execute()).map((row) => row.budget_period_id));
+    const own = periods.flatMap((period, index) => (ownPeriods.has(period.id) ? [index] : []));
+    const { rows: today } = await sql<{ today: string }>`SELECT app_today() AS today`.execute(trx);
+    return { periods, own, today: oneRow(today, 'app_today()').today };
+}
+
+/**
+ * The index in `periods` (oldest first) of the period a starting date puts the starting balance
+ * in: the first that ends on or after the day, else the latest (a day after every period). The
+ * same choice as starting_balance_period_item, over every period of the ledger rather than only
+ * the ones the item has a row in: an item made after a period was closed has no row there, and
+ * its date is still in that period. -1 without periods.
+ */
+export function periodIndexOfDay(periods: readonly { end_date: string }[], day: string): number {
+    const index = periods.findIndex((period) => period.end_date >= day);
+    return index === -1 ? periods.length - 1 : index;
+}
+
 /**
  * Where a change of `item`'s starting balance is recorded.
  *
  * Its starting balance is in one period, the origin: the period its starting-balance events
  * are in (the earliest, should a correction have been filed later), else the period of its
- * starting date (starting_balance_period_item). An envelope's balance is a running total, so
- * a change recorded in the origin changes the envelope's figures in the origin and in every
- * period after it. While none of those is closed, that is where it goes.
+ * starting date ({@link periodIndexOfDay}; today's without one). An envelope's balance is a
+ * running total, so a change recorded in the origin changes the envelope's figures in the
+ * origin and in every period after it. While none of those is closed, that is where it goes
+ * (the item's row there, else its first row after it).
  *
  * Once the origin or a period after it is closed, the change is a correction filed in an
  * open period instead, so that no closed month's figures move: the period must start after
@@ -181,66 +250,112 @@ export interface StartingBalanceChange {
  * closed, before the change commits. Without it the answer is a reading, for a page.
  */
 export async function startingBalanceFiling(item: StartingBalanceItem, options: { lock: boolean }): Promise<StartingBalanceFiling> {
-    const trx = getDb();
-    const own = await trx
-        .selectFrom('budget_period_transactions')
-        .select('budget_period_item_id')
-        .distinct()
-        .where('budget_item_id', '=', item.id)
-        .where(ownStartingBalance)
-        .execute();
-    const ownItems = own.map((row) => row.budget_period_item_id);
-    const { rows: origins } = ownItems.length > 0
-        ? await sql<{ period_item_id: number; id: number; uuid: string; name: string; start_date: string }>`
-            SELECT bpi.id AS period_item_id, bp.id, bp.uuid, bp.name, bp.start_date
-              FROM budget_period_items bpi
-              JOIN budget_period bp ON bp.id = bpi.budget_period_id
-             WHERE bpi.id = ANY(${ownItems}::int[])
-             ORDER BY bp.start_date, bp.id
-             LIMIT 1`.execute(trx)
-        : await sql<{ period_item_id: number; id: number; uuid: string; name: string; start_date: string }>`
-            SELECT bpi.id AS period_item_id, bp.id, bp.uuid, bp.name, bp.start_date
-              FROM budget_period_items bpi
-              JOIN budget_period bp ON bp.id = bpi.budget_period_id
-             WHERE bpi.id = starting_balance_period_item(${item.id}::int, ${item.rollover_starting_balance_date}::date)`.execute(trx);
-    const found = origins[0];
+    const timeline = await startingBalanceTimeline(item.id);
+    const originIndex = timeline.own[0] ?? periodIndexOfDay(timeline.periods, item.rollover_starting_balance_date ?? timeline.today);
+    const found = timeline.periods[originIndex];
     if (!found) return { origin: null, closed: null, filedIn: null };
     const origin = { periodItemId: found.period_item_id, uuid: found.uuid, name: found.name };
 
     // The origin and every period after it, oldest first, each with the item's row there.
-    const { rows: periods } = await sql<{
-        id: number; uuid: string; name: string; closed: boolean; started: boolean; current: boolean; period_item_id: number | null;
-    }>`
-        SELECT bp.id, bp.uuid, bp.name,
-               bp.closed_at IS NOT NULL AS closed,
-               bp.start_date <= app_today() AS started,
-               app_today() BETWEEN bp.start_date AND bp.end_date AS current,
-               (SELECT bpi.id FROM budget_period_items bpi
-                 WHERE bpi.budget_period_id = bp.id AND bpi.budget_item_id = ${item.id} ORDER BY bpi.id LIMIT 1) AS period_item_id
-          FROM budget_period bp
-         WHERE bp.start_date >= ${found.start_date}::date
-         ORDER BY bp.start_date, bp.id`.execute(trx);
+    const periods = timeline.periods.filter((period) => period.start_date >= found.start_date);
     // Under the lock, closed is read again from the locked rows: a close that committed since
     // the read above is seen, and one that comes later waits for this transaction.
     const lockedClosed = options.lock ? await closedAmong(periods.map((period) => period.id)) : null;
     const isClosed = (period: { id: number; closed: boolean }) => (lockedClosed ? lockedClosed.has(period.id) : period.closed);
 
+    const asFiled = (period: TimelinePeriod | undefined) =>
+        period && period.period_item_id !== null ? { periodItemId: period.period_item_id, uuid: period.uuid, name: period.name } : null;
     const closedPeriods = periods.filter(isClosed);
     const firstClosedPeriod = closedPeriods[0];
-    if (!firstClosedPeriod) return { origin, closed: null, filedIn: origin };
+    if (!firstClosedPeriod) {
+        const own = found.period_item_id !== null ? found : periods.find((period) => period.period_item_id !== null);
+        return { origin, closed: null, filedIn: asFiled(own) };
+    }
     const lastClosed = periods.lastIndexOf(oneRow(closedPeriods.slice(-1), 'the last closed period'));
     // The origin comes first (the earliest start), so it names the refusal when it is closed.
-    const originRow = periods.find((period) => period.id === found.id);
-    const firstClosed = originRow && isClosed(originRow) ? originRow : firstClosedPeriod;
+    const firstClosed = isClosed(found) ? found : firstClosedPeriod;
     const closed = { uuid: firstClosed.uuid, name: firstClosed.name };
 
     const open = periods.slice(lastClosed + 1).filter((period) => period.period_item_id !== null);
     const target = open.find((period) => period.current) ?? open.filter((period) => period.started).pop() ?? open[0];
+    return { origin, closed, filedIn: asFiled(target) };
+}
+
+/** A closed period that limits the starting date, as a refusal names it. */
+type LimitingPeriod = { id: number; uuid: string; name: string };
+
+/**
+ * Which new starting dates an envelope's starting balance may take: the one definition, which
+ * the usage answer gives the edit pages (`starting_balance_date`) and {@link
+ * BudgetService.moveStartingBalance} enforces.
+ *
+ * A new date moves the item's own starting-balance events to the period of the date
+ * ({@link periodIndexOfDay}), which changes the envelope's figures in every period from the
+ * earlier of the two to the later. So:
+ *
+ *   - clearing the date is always allowed: the events stay where they are;
+ *   - with no starting-balance event yet there is nothing to move, so any date may be set (a
+ *     starting balance given later goes to the date's period, or is filed as a correction when
+ *     that one is closed);
+ *   - while one of the periods its events are in, or one between them, is closed, no date may be
+ *     set (`within`);
+ *   - else a date may be set while no closed period lies between it and the events: after the
+ *     last day of the latest closed period before them (`before`, `earliest` the day after) and
+ *     no later than the last day of the period before the earliest closed one after them (`after`,
+ *     `latest`). Periods are closed oldest first, so `after` doesn't arise any more.
+ */
+export interface StartingDateRule {
+    canSet: boolean;
+    canClear: boolean;
+    earliest: string | null;
+    latest: string | null;
+    within: LimitingPeriod | null;
+    before: LimitingPeriod | null;
+    after: LimitingPeriod | null;
+}
+
+/** {@link StartingDateRule} over a timeline, the closed periods as `isClosed` says. */
+function startingDateRuleOf(timeline: StartingBalanceTimeline, isClosed: (period: TimelinePeriod) => boolean): StartingDateRule {
+    const limit = (period: TimelinePeriod | undefined): LimitingPeriod | null => (period ? { id: period.id, uuid: period.uuid, name: period.name } : null);
+    const open: StartingDateRule = { canSet: true, canClear: true, earliest: null, latest: null, within: null, before: null, after: null };
+    const first = timeline.own[0];
+    const last = timeline.own[timeline.own.length - 1];
+    if (first === undefined || last === undefined) return open;
+    const { periods } = timeline;
+    const within = periods.slice(first, last + 1).find(isClosed);
+    if (within) return { ...open, canSet: false, within: limit(within) };
+    let lo = -1;
+    for (let at = first - 1; at >= 0; at -= 1) {
+        const period = periods[at];
+        if (period && isClosed(period)) { lo = at; break; }
+    }
+    let hi = periods.length;
+    for (let at = last + 1; at < periods.length; at += 1) {
+        const period = periods[at];
+        if (period && isClosed(period)) { hi = at; break; }
+    }
+    const before = periods[lo];
+    const after = periods[hi];
     return {
-        origin,
-        closed,
-        filedIn: target && target.period_item_id !== null ? { periodItemId: target.period_item_id, uuid: target.uuid, name: target.name } : null,
+        ...open,
+        earliest: before ? addDays(before.end_date, 1) : null,
+        latest: after ? periods[hi - 1]?.end_date ?? null : null,
+        before: limit(before),
+        after: limit(after),
     };
+}
+
+/** The closed period that keeps `day` from being the new starting date under `rule`; null when it may be. */
+export function startingDateRefusal(rule: StartingDateRule, day: string): LimitingPeriod | null {
+    if (!rule.canSet) return rule.within;
+    if (rule.earliest !== null && day < rule.earliest) return rule.before;
+    if (rule.latest !== null && day > rule.latest) return rule.after;
+    return null;
+}
+
+/** The new starting dates `itemId`'s starting balance may take now ({@link StartingDateRule}): a reading, for a page. */
+export async function startingDateRule(itemId: number): Promise<StartingDateRule> {
+    return startingDateRuleOf(await startingBalanceTimeline(itemId), (period) => period.closed);
 }
 
 export interface BudgetPeriodItemSummary {
@@ -518,37 +633,38 @@ export class BudgetService {
      * Only a new date moves it; a cleared one leaves it where it is.
      *
      * A move changes the envelope's figures in every period from the earlier of the two (where
-     * it was, where it goes) to the later, so it's refused while one of those is closed (409
-     * BUDGET_PERIOD_CLOSED): unlike a changed amount there is no difference to file elsewhere.
+     * it was, where it goes) to the later, so a date {@link StartingDateRule} doesn't allow is
+     * refused (409 BUDGET_PERIOD_CLOSED, naming the closed period): unlike a changed amount
+     * there is no difference to file elsewhere. The periods between are locked open until the
+     * move commits, and refused if one was closed since the rule was read.
      */
     async moveStartingBalance(item: StartingBalanceItem, newDate: string, userId?: number): Promise<void> {
         const trx = getDb();
-        const { rows } = await sql<{ id: number | null }>`SELECT starting_balance_period_item(${item.id}::int, ${newDate}::date) AS id`.execute(trx);
-        const periodItemId = rows[0]?.id ?? null;
+        const timeline = await startingBalanceTimeline(item.id);
+        const { periods, own } = timeline;
+        // An item with no starting balance has nothing to move.
+        const first = own[0];
+        const last = own[own.length - 1];
+        if (first === undefined || last === undefined) return;
+        const refused = startingDateRefusal(startingDateRuleOf(timeline, (period) => period.closed), newDate);
+        if (refused) throw budgetPeriodClosed(refused);
+
+        // The item's row in the date's period, else its first row after it, else its latest.
+        const dayIndex = periodIndexOfDay(periods, newDate);
+        let targetIndex = periods.findIndex((period, at) => at >= dayIndex && period.period_item_id !== null);
+        for (let at = periods.length - 1; targetIndex === -1 && at >= 0; at -= 1) {
+            if (periods[at]?.period_item_id != null) targetIndex = at;
+        }
+        const periodItemId = periods[targetIndex]?.period_item_id ?? null;
         if (periodItemId === null) {
             logger.warn({ budgetItemId: item.id, newDate }, 'No budget period for the starting balance date, skipping period reassignment');
             return;
         }
-
-        // An item with no starting balance has nothing to move.
-        const recorded = await trx
-            .selectFrom('budget_period_transactions')
-            .select('budget_period_item_id')
-            .distinct()
-            .where('budget_item_id', '=', item.id)
-            .where(ownStartingBalance)
-            .execute();
-        if (recorded.length === 0) return;
-        // Every period from the earliest of them to the latest, the ones between included.
-        const { rows: span } = await sql<{ id: number }>`
-            WITH ends AS (
-                SELECT MIN(bp.start_date) AS first_day, MAX(bp.start_date) AS last_day
-                  FROM budget_period_items bpi
-                  JOIN budget_period bp ON bp.id = bpi.budget_period_id
-                 WHERE bpi.id = ANY(${[periodItemId, ...recorded.map((row) => row.budget_period_item_id)]}::int[])
-            )
-            SELECT bp.id FROM budget_period bp, ends WHERE bp.start_date BETWEEN ends.first_day AND ends.last_day`.execute(trx);
-        await assertPeriodsOpen(span.map((row) => row.id));
+        // Every period from the earliest of them to the latest, the ones between included, locked
+        // open (one closed since the reading above is refused).
+        const from = Math.min(first, dayIndex, targetIndex);
+        const to = Math.max(last, dayIndex, targetIndex);
+        await assertPeriodsOpen(periods.slice(from, to + 1).map((period) => period.id));
 
         // Update both the created_at timestamp and budget_period_item_id for starting_balance events
         const moved = await trx

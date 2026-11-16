@@ -12,6 +12,7 @@ import { centsToAmount, centsToNumber, invalidAmountAnswer, numericToCents, read
 import { type GOAL_HISTORY_PERIODS, type GoalCreateInput, type GoalUpdateInput, budgetItemStatus, budgetExpenseType } from '@nuggets/shared';
 import { projectedDay } from '../utils/goalProjection.js';
 import { oneRow } from '../utils/present.js';
+import { addPeriodRows, lockedOpenPeriodIds } from './budgetPeriods/periodRows.js';
 
 /** The average length of a month in days (365.25 / 12). */
 const DAYS_PER_MONTH = 30.4375;
@@ -919,7 +920,7 @@ export class GoalService {
 
     /**
      * A new goal: a Savings budget item of type Goal (goalCreateSchema checked its fields),
-     * with an item in every existing budget period. Its amounts are read in cents.
+     * with an item in every open budget period (none in a closed one). Its amounts are read in cents.
      */
     async createGoal(input: GoalCreateInput) {
         const target = goalAmount(input.target_amount, 'target_amount');
@@ -945,12 +946,9 @@ export class GoalService {
             .returning(GOAL_COLUMNS)
             .executeTakeFirstOrThrow();
 
-        // A period item in every existing period. INSERT ... SELECT across budget_period: raw sql.
-        await sql`
-            INSERT INTO budget_period_items (budget_period_id, budget_item_id, starting)
-            SELECT id, ${created.id}, 0.00
-            FROM budget_period
-        `.execute(getDb());
+        // A period item in every open period: a closed month lists the items it had when it
+        // was closed (periodRows.ts), and the open ones stay locked open until this commits.
+        await addPeriodRows(created.id, await lockedOpenPeriodIds());
         return created;
     }
 

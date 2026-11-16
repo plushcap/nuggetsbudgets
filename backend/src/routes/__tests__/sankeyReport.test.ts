@@ -26,6 +26,7 @@ const describeDb = connectionString ? describe : describe.skip;
 type Ref = { id: number; uuid: string };
 
 interface Sankey {
+  period: { start_date: string | null; end_date: string | null; budget_period_uuid: string | null; budget_period_name: string | null; basis: string };
   nodes: Array<{ id: string; label: string; level: number }>;
   links: Array<{ source: string; target: string; value: number }>;
   totals: {
@@ -131,6 +132,12 @@ describeDb('Sankey report', () => {
     );
     const allocated = await h.call(session, 'put', `/api/budgets/period-items/${vacationItem.uuid}/budget`, { amount: 250.5 });
     expect(allocated.status, allocated.text).toBe(200);
+    // Every item has its row in October, and October's transactions are filed under it, as the
+    // app files them: a period's report counts what is filed under it (sankeyReportPeriodBasis.test.ts).
+    await a.pool.query(
+      `INSERT INTO budget_period_items (budget_period_id, budget_item_id) SELECT $1, id FROM budget_items
+       ON CONFLICT ON CONSTRAINT budget_period_items_budget_period_id_budget_item_id_key DO NOTHING`, [period.id]);
+    await a.pool.query(`UPDATE transactions SET budget_period_id = $1 WHERE transaction_date BETWEEN '2026-10-01' AND '2026-10-31'`, [period.id]);
   }, 60_000);
 
   afterAll(async () => {
@@ -174,9 +181,10 @@ describeDb('Sankey report', () => {
     expect(link(r, node(tags.root), node(tags.living))).toBe(2905.54); // 405.55 + 1500 + 999.99
   });
 
-  it("reads a budget period's dates and allocations by its uuid", async () => {
+  it("reads a budget period's transactions and allocations by its uuid", async () => {
     const r = await report(`budget_period_uuid=${period.uuid}`);
     expect(link(r, node(tags.root), node(tags.living))).toBe(2156.05);
+    expect(r.period).toEqual({ start_date: '2026-10-01', end_date: '2026-10-31', budget_period_uuid: period.uuid, budget_period_name: 'October 2026', basis: 'budget_period' });
   });
 
   it('leaves the untagged node out when asked', async () => {

@@ -472,6 +472,22 @@ export interface BudgetPeriod {
   year: number;
 }
 
+export interface BudgetPeriodCloseStatements {
+  budget_period_id: number;
+  /**
+   * The close it was saved by: the period's closed_at then.
+   */
+  closed_at: Timestamp;
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  /**
+   * The statement (closeOutStatementSchema in @nuggets/shared): the checks, the period statement, the zero-balance accounts, the envelope reconciliation and savings transfer, money in whole cents.
+   */
+  statement: Json;
+  tenant_id: Generated<number>;
+  uuid: Generated<string>;
+}
+
 export interface BudgetPeriodItems {
   budget_item_id: number;
   budget_period_id: number;
@@ -1514,6 +1530,7 @@ export interface DB {
   budget_item_usage_history: BudgetItemUsageHistory;
   budget_items: BudgetItems;
   budget_period: BudgetPeriod;
+  budget_period_close_statements: BudgetPeriodCloseStatements;
   budget_period_items: BudgetPeriodItems;
   budget_period_transactions: BudgetPeriodTransactions;
   categories: Categories;

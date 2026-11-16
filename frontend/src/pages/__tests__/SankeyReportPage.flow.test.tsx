@@ -71,7 +71,7 @@ const reportRoots: z.input<typeof reportRootListResponseSchema> = [
 // Spending > Food > Groceries, Spending > Fun, and what is untagged.
 const flow: z.input<typeof sankeyResponseSchema> = {
   namespace: { uuid: rootUuid, name: 'Spending', flow_measure: 'actual', max_depth: 2 },
-  period: { start_date: '2026-03-01', end_date: '2026-03-14', budget_period_uuid: null },
+  period: { start_date: '2026-03-01', end_date: '2026-03-14', budget_period_uuid: null, budget_period_name: null, basis: 'dates' },
   direction: 'lr',
   nodes: [
     { id: `tag:${rootUuid}`, label: 'Spending', level: 0, color: '#aa5500' },
@@ -167,6 +167,17 @@ describe('Money flow: the budget method (the default view)', () => {
     expect(bands()).toEqual(['income > spending: 1500.1', 'income > envelopes: 500', 'income > goals: 1000', 'income > left: 1999.9']);
     expect(screen.getByText('March 2026')).toBeInTheDocument();
     expect(screen.getByText('Income this period:').textContent).toBe('Income this period: $5,000.00');
+  });
+
+  // The budget method counts what is filed under the period (its items' figures), and a namespace
+  // opened from it is that period's report, counted the same way, not the days it covers.
+  it('says it counts what is filed under the period, and opens a namespace on that period', async () => {
+    renderReport('/reports/sankey');
+    await tableRows();
+    expect(screen.getByText('Transactions filed under March 2026')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('combobox', { name: 'Namespace' }));
+    await userEvent.click(await screen.findByRole('option', { name: /^Spending/ }));
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(`/reports/sankey/${rootUuid}?budget_period=${march.uuid}`));
   });
 
   it('shows the month its address names', async () => {
@@ -345,6 +356,30 @@ describe('Money flow: a tag namespace', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Block Spending' }));
     await waitFor(async () => expect((await tableRows()).map((row) => row[0])).toEqual(['Food', 'Fun', 'Untagged']));
+  });
+
+  it('says it counts the transactions dated in its days', async () => {
+    renderReport(path);
+    await tableRows();
+    expect(screen.getByText('Transactions dated Mar 1 – Mar 14, 2026')).toBeInTheDocument();
+  });
+
+  it("asks for a budget period's report by the period, and says it counts what is filed under it", async () => {
+    renderReport(`${path}?budget_period=${march.uuid}`, {
+      'GET /reports/sankey/:uuid': {
+        ...flow,
+        period: { start_date: '2026-03-01', end_date: '2026-03-31', budget_period_uuid: march.uuid, budget_period_name: 'March 2026', basis: 'budget_period' },
+      },
+    });
+    await tableRows();
+    const asked = api.calls('GET /reports/sankey/:uuid')[0];
+    expect([asked.query.get('budget_period_uuid'), asked.query.get('start_date'), asked.query.get('end_date')]).toEqual([march.uuid, null, null]);
+    expect(screen.getByText('Transactions filed under March 2026')).toBeInTheDocument();
+    expect(screen.getByText('Spending · March 2026')).toBeInTheDocument();
+    // Back to the budget method on that period's month.
+    await userEvent.click(screen.getByRole('combobox', { name: 'Namespace' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Budget method' }));
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/reports/sankey?period=2026-03'));
   });
 
   it('goes back to the budget method on the month its days start in, not the session\'s last month', async () => {

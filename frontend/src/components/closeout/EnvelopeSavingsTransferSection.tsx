@@ -10,6 +10,7 @@ import KeyValueList, { KeyValueRow } from '../KeyValueList';
 import { Money, ledgerMoney } from '../LedgerMoneyFormat';
 import type { TextTone } from '../displayTones';
 import { errorCode } from '../../utils/errors';
+import type { SavedSavingsTransfer } from './savedStatement';
 
 /** How far, either way, what was transferred may be from what was expected and still be balanced. */
 const TOLERANCE_CENTS = 50;
@@ -22,6 +23,8 @@ interface EnvelopeSavingsTransferSectionProps {
   itemsFailed?: boolean;
   /** The month after the period's ("December"), for the advice on an over-transfer; "next month" without it. */
   nextMonth?: string | null;
+  /** A closed month's figures as they stood at its close: shown instead of the items' and the transfers'. */
+  saved?: SavedSavingsTransfer | null;
 }
 
 /** The section's card, its title and its tip, in every state. */
@@ -50,23 +53,30 @@ export default function EnvelopeSavingsTransferSection({
   isLoading: parentLoading,
   itemsFailed = false,
   nextMonth = null,
+  saved = null,
 }: EnvelopeSavingsTransferSectionProps) {
   // Inline error UI below (suppress the global error toast). A 404 with code
   // NO_ENVELOPE_ACCOUNT ("No envelope account configured") is an expected, non-error state.
   const { data: transferResponse, isLoading: loading, error: queryError } =
-    useEnvelopeTransfersQuery(periodUuid, { meta: { suppressErrorToast: true } });
+    useEnvelopeTransfersQuery(saved ? undefined : periodUuid, { meta: { suppressErrorToast: true } });
 
-  const transferData = transferResponse?.data ?? null;
-  const noEnvelopeAccount = errorCode(queryError) === 'NO_ENVELOPE_ACCOUNT';
+  const liveData = transferResponse?.data ?? null;
+  // What the links and the counts read: the saved account and count for a closed month.
+  const transferData = saved
+    ? saved.account && { envelope_account: saved.account, transfer_count: saved.transferCount }
+    : liveData && { envelope_account: liveData.envelope_account, transfer_count: liveData.transfer_count };
+  const noEnvelopeAccount = saved ? saved.account === null : errorCode(queryError) === 'NO_ENVELOPE_ACCOUNT';
 
   // Envelope budget and spending from the period's items, added in whole cents: float
   // sums made a variance of nothing -5.55e-17, shown as ($0.00), and moved one of exactly
   // 50 cents outside the 50 cents allowed.
   const envelopeItems = budgetPeriodItems.filter(item => item.type === 'Envelope');
-  const envelopeBudgetCents = envelopeItems.reduce((sum, item) => sum + centsOf(item.calculated_budget), 0);
-  const envelopeSpendingCents = envelopeItems.reduce((sum, item) => sum + Math.abs(centsOf(item.calculated_actual)), 0);
+  const envelopeBudgetCents = saved ? saved.envelopeBudgetCents : envelopeItems.reduce((sum, item) => sum + centsOf(item.calculated_budget), 0);
+  const envelopeSpendingCents = saved
+    ? saved.envelopeSpendingCents
+    : envelopeItems.reduce((sum, item) => sum + Math.abs(centsOf(item.calculated_actual)), 0);
   const expectedNetCents = envelopeBudgetCents - envelopeSpendingCents;
-  const transferredCents = centsOf(transferData?.net_transfer_amount);
+  const transferredCents = saved ? saved.transferredCents : centsOf(liveData?.net_transfer_amount);
   const varianceCents = transferredCents - expectedNetCents;
 
   // Determine status
@@ -99,7 +109,7 @@ export default function EnvelopeSavingsTransferSection({
     return null; // Don't show section if no envelope account exists
   }
 
-  if (parentLoading || loading) {
+  if (!saved && (parentLoading || loading)) {
     return (
       <Section>
         <PageLoader label="Loading…" minHeight="6rem" />
@@ -107,7 +117,7 @@ export default function EnvelopeSavingsTransferSection({
     );
   }
 
-  if (queryError || itemsFailed) {
+  if (!saved && (queryError || itemsFailed)) {
     return (
       <Section>
         <Text as="p" size="2" color="red">

@@ -25,7 +25,7 @@ vi.mock('react-hot-toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } 
 
 const usage = (overrides: Partial<BudgetItemUsage> = {}): BudgetItemUsage => ({
   transactions: 12, first_transaction_date: '2025-04-09', last_transaction_date: '2026-09-28',
-  rules: 2, budget_periods: 14, attachments: 0, balance: 0, archived: false, can_delete: false, definition_locked: true, starting_balance_filing: null, linked_goals: [],
+  rules: 2, budget_periods: 14, attachments: 0, balance: 0, archived: false, can_delete: false, definition_locked: true, starting_balance_filing: null, starting_balance_date: null, linked_goals: [],
   kind: { expense_type: 'Expense', type: 'Monthly', rollover: false }, ...overrides,
 });
 

@@ -37,6 +37,8 @@ import FlowDiagram, { type FlowLink, type FlowNode } from '../components/reports
 const BUDGET_METHOD = 'budget-method';
 /** The query parameter that names the block the table is drilled into. */
 const NODE_PARAM = 'node';
+/** A tag namespace's report of one budget period (its uuid): the transactions filed under it. */
+const PERIOD_PARAM = 'budget_period';
 
 const HEADER = {
   eyebrow: 'Insights · Money flow',
@@ -70,6 +72,17 @@ const rangeText = (start: string | null, end: string | null): string => {
   if (end) return `Through ${day(end, true)}`;
   return 'All dates';
 };
+
+/**
+ * What a report counts, as the server says it picked them: "Transactions filed under November
+ * 2026" (a budget period: what closing it locks), or "Transactions dated Nov 1 – Nov 14, 2026".
+ */
+const basisText = (period: Pick<SankeyResponse['period'], 'basis' | 'budget_period_name' | 'start_date' | 'end_date'>): string =>
+  period.basis === 'budget_period' && period.budget_period_name
+    ? `Transactions filed under ${period.budget_period_name}`
+    : period.start_date || period.end_date
+      ? `Transactions dated ${rangeText(period.start_date, period.end_date).replace(/^(From|Through)/, (word) => word.toLowerCase())}`
+      : 'Transactions of every date';
 
 /**
  * A part of the income as "36.2%", from whole cents, rounded to a tenth in whole numbers (as a
@@ -378,10 +391,10 @@ const BudgetMethodView: React.FC<MethodViewProps> = ({ roots }) => {
     setSearchParams(next, { replace: true });
   };
 
-  // A tag namespace opens on the days this period covers.
+  // A tag namespace opens on this period: the transactions filed under it, as this view counts them.
   const openNamespace = (value: string) => {
     if (value === BUDGET_METHOD) return;
-    const query = currentPeriod ? `?${new URLSearchParams({ start_date: currentPeriod.start_date, end_date: currentPeriod.end_date }).toString()}` : '';
+    const query = currentPeriod ? `?${new URLSearchParams({ [PERIOD_PARAM]: currentPeriod.uuid }).toString()}` : '';
     navigate(`/reports/sankey/${value}${query}`);
   };
 
@@ -421,7 +434,7 @@ const BudgetMethodView: React.FC<MethodViewProps> = ({ roots }) => {
       <NamespaceField roots={roots} value={BUDGET_METHOD} onChange={openNamespace} />
       {currentPeriod && (
         <Text color="gray" className={SMALL_TEXT}>
-          {rangeText(currentPeriod.start_date, currentPeriod.end_date)}
+          {basisText({ basis: 'budget_period', budget_period_name: periodName, start_date: currentPeriod.start_date, end_date: currentPeriod.end_date })}
         </Text>
       )}
     </FilterBar>
@@ -573,7 +586,8 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
   const navigate = useNavigate();
   const chart = useChartTheme();
 
-  // URL-bound state
+  // URL-bound state: a budget period (the transactions filed under it), else a range of days.
+  const periodUuid = searchParams.get(PERIOD_PARAM) || null;
   const startDate = searchParams.get('start_date') || firstOfMonthISO();
   const endDate = searchParams.get('end_date') || todayLocal();
   const direction = (searchParams.get('direction') === 'rl' ? 'rl' : 'lr') as 'lr' | 'rl';
@@ -587,8 +601,7 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
   const sankeyQuery = useSankeyReportQuery(
     rootTagUuid,
     {
-      start_date: startDate,
-      end_date: endDate,
+      ...(periodUuid ? { budget_period_uuid: periodUuid } : { start_date: startDate, end_date: endDate }),
       direction,
       include_untagged: includeUntagged,
       include_transfers: includeTransfers,
@@ -604,6 +617,17 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
     else next.set(key, value);
     setSearchParams(next, { replace: true });
   };
+  // A day chosen: the report is by dates from now on, starting from the period's days.
+  const pickedPeriod = periodUuid && data?.period.basis === 'budget_period' ? data.period : null;
+  const shownStart = pickedPeriod?.start_date ?? startDate;
+  const shownEnd = pickedPeriod?.end_date ?? endDate;
+  const updateDay = (key: 'start_date' | 'end_date', day: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.delete(PERIOD_PARAM);
+    next.set('start_date', key === 'start_date' ? day : shownStart);
+    next.set('end_date', key === 'end_date' ? day : shownEnd);
+    setSearchParams(next, { replace: true });
+  };
 
   const handleNamespaceChange = (value: string) => {
     // The drilled block is this namespace's own: another namespace starts at its top.
@@ -611,7 +635,7 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
     next.delete(NODE_PARAM);
     // Back to the budget method: on the month these days start in, the one it was opened from,
     // not whichever month the session last chose elsewhere.
-    const month = searchParams.get('start_date')?.slice(0, 7);
+    const month = (searchParams.get('start_date') ?? data?.period.start_date)?.slice(0, 7);
     if (value === BUDGET_METHOD) navigate(month ? `/reports/sankey?period=${month}` : '/reports/sankey');
     else navigate(`/reports/sankey/${value}?${next.toString()}`);
   };
@@ -651,13 +675,13 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
         <Text as="span" id="sankey-start" color="gray" className={SMALL_TEXT}>
           From
         </Text>
-        <RadixDatePicker size="2" aria-labelledby="sankey-start" value={startDate} onChange={(d) => updateParam('start_date', d)} />
+        <RadixDatePicker size="2" aria-labelledby="sankey-start" value={shownStart} onChange={(d) => updateDay('start_date', d)} />
       </Flex>
       <Flex align="center" gap="2">
         <Text as="span" id="sankey-end" color="gray" className={SMALL_TEXT}>
           To
         </Text>
-        <RadixDatePicker size="2" aria-labelledby="sankey-end" value={endDate} onChange={(d) => updateParam('end_date', d)} />
+        <RadixDatePicker size="2" aria-labelledby="sankey-end" value={shownEnd} onChange={(d) => updateDay('end_date', d)} />
       </Flex>
       <FilterField label="Measure" htmlFor="sankey-measure">
         <Select.Root size="2" value={measureOverride ?? 'default'} onValueChange={(value) => updateParam('flow_measure', value === 'default' ? null : value)}>
@@ -748,7 +772,7 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
     body = (
       <>
         <DiagramCard
-          title={`${data.namespace.name} · ${rangeText(data.period.start_date, data.period.end_date)}`}
+          title={`${data.namespace.name} · ${data.period.basis === 'budget_period' && data.period.budget_period_name ? data.period.budget_period_name : rangeText(data.period.start_date, data.period.end_date)}`}
           summary={`${flows} ${flows === 1 ? 'flow' : 'flows'} between ${diagram.nodes.length} tags; income ${ledgerMoney(income_total)}, outflow ${ledgerMoney(outflow_total)}.`}
           nodes={diagram.nodes}
           links={diagram.links}
@@ -786,6 +810,11 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
   return (
     <Frame description={data ? `Money flowing through the ${data.namespace.name} tags.` : 'Money flowing through a namespace of tags.'}>
       {filters}
+      {data && (
+        <Text as="p" color="gray" className={SMALL_TEXT}>
+          {basisText(data.period)}
+        </Text>
+      )}
       {body}
     </Frame>
   );

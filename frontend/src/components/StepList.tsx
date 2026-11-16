@@ -6,8 +6,8 @@ import { CARD_FLUSH, cx, scaled } from './templateStyles';
 export interface Step {
   /** The step's name ("Balance accounts"). */
   title: string;
-  /** Where it stands: finished, the one in hand, or still to come. */
-  status: 'done' | 'current' | 'todo';
+  /** Where it stands: finished, the one in hand, still to come, or passed over (not checked, shown muted). */
+  status: 'done' | 'current' | 'todo' | 'skipped';
   /** A short line under the name: a count, a progress ("Month 18 of 32"), what is missing. */
   note?: React.ReactNode;
 }
@@ -17,9 +17,11 @@ const CIRCLE: Record<Step['status'], string> = {
   done: 'bg-[var(--accent-9)] text-[var(--accent-contrast)]',
   current: 'bg-[var(--gray-12)] text-[var(--gray-1)]',
   todo: 'border border-[var(--gray-7)] text-[var(--gray-11)]',
+  // Passed over: a dashed outline, quieter than one to come.
+  skipped: 'border border-dashed border-[var(--gray-6)] text-[var(--gray-9)]',
 };
 
-const STATUS_WORD: Record<Step['status'], string> = { done: 'Done', current: 'In progress', todo: 'To do' };
+const STATUS_WORD: Record<Step['status'], string> = { done: 'Done', current: 'In progress', todo: 'To do', skipped: 'Not checked' };
 
 interface StepListProps {
   /** What the steps are for ("Close-out steps"): the list's name. */
@@ -30,7 +32,7 @@ interface StepListProps {
 /**
  * The steps of a job in order, in one card: a numbered circle, the step's name and a note. A
  * finished step shows a tick on gold, the step in hand is filled and its note is amber, and the
- * rest are outlined. Side by side on a wide screen, stacked on a phone. It shows progress; it
+ * rest are outlined; one passed over (not checked) is a dashed outline, its name and note muted. Side by side on a wide screen, stacked on a phone. It shows progress; it
  * doesn't navigate.
  */
 const StepList: React.FC<StepListProps> = ({ label, steps }) => (
@@ -60,7 +62,7 @@ const StepList: React.FC<StepListProps> = ({ label, steps }) => (
                 {step.status === 'done' ? <Check size={16} strokeWidth={3} /> : index + 1}
               </Flex>
               <Flex direction="column" minWidth="0">
-                <Text size="2" weight="medium">
+                <Text size="2" weight="medium" {...(step.status === 'skipped' ? { color: 'gray' as const } : {})}>
                   {step.title}
                   <VisuallyHidden>{` (${STATUS_WORD[step.status]})`}</VisuallyHidden>
                 </Text>
