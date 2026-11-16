@@ -158,6 +158,18 @@ describe('pausing and resuming several rules', () => {
     expect(api.calls('GET /budgets/item-matching-rules/conflicts')).toHaveLength(2);
   });
 
+  it('folds the Priority and Budget item columns in a card too narrow for them beside the checkboxes', async () => {
+    // Beside the settings menu and the test panel the card is about 500px wide on a 1440px
+    // window: with the checkbox column the six columns overflowed it and hid the row's menu.
+    mockApi(routes(answer([])));
+    renderPage();
+    const row = await rowOf('GREENS');
+    for (const name of ['Priority', 'Budget item']) {
+      expect(screen.getByRole('columnheader', { name })).toHaveClass('@max-xl:hidden');
+    }
+    expect(within(row).getByText('Priority 10')).toHaveClass('@xl:hidden');
+  });
+
   it('offers Resume only when a paused rule is selected, and Pause only when an active one is', async () => {
     mockApi(routes(answer([])));
     renderPage();

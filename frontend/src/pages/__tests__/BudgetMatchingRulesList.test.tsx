@@ -67,12 +67,13 @@ describe('the budget matching list', () => {
     renderAt();
     expect(await screen.findByRole('heading', { level: 1, name: 'Budget matching' })).toBeInTheDocument();
     const row = (await screen.findAllByRole('row')).find((r) => within(r).queryAllByText('BISTRO').length > 0)!;
-    // The Budget item column's link, and the one a phone shows under the rule in its place (no stylesheet here hides either).
+    // The Budget item column's link, and the one a narrow card shows under the rule in its place
+    // (no stylesheet here hides either; beside the selection's checkboxes it folds from 576px).
     const itemLinks = within(row).getAllByRole('link', { name: 'Dining' });
     expect(itemLinks).toHaveLength(2);
     itemLinks.forEach((link) => expect(link).toHaveAttribute('href', `/budget-items/${DINING}/rules`));
-    expect(itemLinks.map((link) => Boolean(link.closest('.\\@md\\:hidden'))).sort()).toEqual([false, true]);
-    expect(itemLinks.map((link) => Boolean(link.closest('td.\\@max-md\\:hidden'))).sort()).toEqual([false, true]);
+    expect(itemLinks.map((link) => Boolean(link.closest('.\\@xl\\:hidden'))).sort()).toEqual([false, true]);
+    expect(itemLinks.map((link) => Boolean(link.closest('td.\\@max-xl\\:hidden'))).sort()).toEqual([false, true]);
     expect(row).toHaveTextContent('Up to $150.00');
     expect(screen.getByText('3 rules')).toBeInTheDocument();
   });

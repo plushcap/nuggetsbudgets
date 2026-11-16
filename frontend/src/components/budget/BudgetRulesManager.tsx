@@ -47,9 +47,15 @@ const ALL_ITEMS = 'all';
  */
 const WIDE_ONLY = '@max-2xl:hidden';
 const NARROW_ONLY = '@2xl:hidden';
-/** On a phone the Priority and Budget item columns fold in too. */
+/**
+ * On a phone the Priority and Budget item columns fold in too: under 448px, or under 576px
+ * with the selection's checkbox column (Settings > Budget matching), where the six columns
+ * would otherwise need more than the card and push the row's menu out of view.
+ */
 const NOT_PHONE = '@max-md:hidden';
 const PHONE_ONLY = '@md:hidden';
+const NOT_PHONE_WITH_SELECTION = '@max-xl:hidden';
+const PHONE_ONLY_WITH_SELECTION = '@xl:hidden';
 
 /** A rule's amount bounds in words ("$20.00 to $80.00", "$20.00 or more"), or null without any. */
 function amountRange(rule: BudgetItemMatchingRule): string | null {
@@ -152,6 +158,9 @@ const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetIt
   const toggleAllShown = () => setSelected(allShownSelected ? new Set() : new Set(shownRules.map((rule) => rule.uuid)));
   const clearSelection = () => setSelected(new Set());
   const activeCount = filteredRules.filter((rule) => rule.is_active).length;
+
+  const notPhone = bulk ? NOT_PHONE_WITH_SELECTION : NOT_PHONE;
+  const phoneOnly = bulk ? PHONE_ONLY_WITH_SELECTION : PHONE_ONLY;
 
   const archivedItemIds = useMemo(() => new Set(budgetItems.filter((item) => item.status === budgetItemStatus.enum.archived).map((item) => item.id)), [budgetItems]);
 
@@ -374,10 +383,10 @@ const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetIt
                   </Flex>
                 </Table.ColumnHeaderCell>
               )}
-              <MoneyHeaderCell width="1%" className={NOT_PHONE}>Priority</MoneyHeaderCell>
+              <MoneyHeaderCell width="1%" className={notPhone}>Priority</MoneyHeaderCell>
               <Table.ColumnHeaderCell>Matches</Table.ColumnHeaderCell>
               <Table.ColumnHeaderCell className={WIDE_ONLY}>Text</Table.ColumnHeaderCell>
-              {!scopeItem && <Table.ColumnHeaderCell className={NOT_PHONE}>Budget item</Table.ColumnHeaderCell>}
+              {!scopeItem && <Table.ColumnHeaderCell className={notPhone}>Budget item</Table.ColumnHeaderCell>}
               <Table.ColumnHeaderCell className={WIDE_ONLY}>Merchant</Table.ColumnHeaderCell>
               <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
               <ActionsHeaderCell />
@@ -396,7 +405,7 @@ const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetIt
                       </Flex>
                     </Table.Cell>
                   )}
-                  <Table.Cell justify="end" className={NOT_PHONE}>
+                  <Table.Cell justify="end" className={notPhone}>
                     <Flex align="center" justify="end" gap="1">
                       {reorder.enabled && <GripVertical size={14} aria-hidden="true" className="text-[var(--gray-8)]" />}
                       {rule.priority ?? '—'}
@@ -421,11 +430,11 @@ const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetIt
                           {range}
                         </Text>
                       )}
-                      <Text color="gray" className={cx(SMALL_TEXT, PHONE_ONLY)}>
+                      <Text color="gray" className={cx(SMALL_TEXT, phoneOnly)}>
                         Priority {rule.priority ?? '—'}
                       </Text>
                       {/* On a phone the Budget item column folds in too, so no cell wraps a word a line. */}
-                      {!scopeItem && <Box mt="1" className={PHONE_ONLY}>{budgetItemOf(rule)}</Box>}
+                      {!scopeItem && <Box mt="1" className={phoneOnly}>{budgetItemOf(rule)}</Box>}
                       {conflictOf(rule)}
                     </Flex>
                   </Table.RowHeaderCell>
@@ -445,7 +454,7 @@ const BudgetRulesManager: React.FC<BudgetRulesManagerProps> = ({ rules, budgetIt
                       )}
                     </Flex>
                   </Table.Cell>
-                  {!scopeItem && <Table.Cell className={NOT_PHONE}>{budgetItemOf(rule)}</Table.Cell>}
+                  {!scopeItem && <Table.Cell className={notPhone}>{budgetItemOf(rule)}</Table.Cell>}
                   <Table.Cell className={WIDE_ONLY}>{rule.merchant_name ? <Text>{rule.merchant_name}</Text> : <Text color="gray">—</Text>}</Table.Cell>
                   <Table.Cell className="whitespace-nowrap">
                     <MatchingRuleStatusBadge active={rule.is_active} />
