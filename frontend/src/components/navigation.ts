@@ -39,6 +39,7 @@ export const NAV_ITEMS: NavItem[] = [
   { name: 'Budgets', href: '/budgets', section: 'planning', also: ['/budget-items'], period: true },
   { name: 'Goals', href: '/goals', section: 'planning' },
   { name: 'Bills', href: '/bills', section: 'planning' },
+  { name: 'Retirement', href: '/retirement', section: 'planning' },
   { name: 'Close-Out', href: '/close-out', section: 'planning', period: true },
   { name: 'Accounts', href: '/accounts', section: 'ledger' },
   { name: 'Transactions', href: '/transactions', section: 'ledger', tab: 'Activity', also: ['/transfertransaction'], ownSearch: true },

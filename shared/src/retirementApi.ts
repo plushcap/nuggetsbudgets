@@ -13,6 +13,9 @@ import {
   cashFlowFrequency,
   cashFlowKind,
   cashFlowStartKind,
+  employerContributionTreatment,
+  taxSplitSchema,
+  taxSplitShapeSchema,
   householdRelationship,
   householdSex,
   inflationClass,
@@ -183,8 +186,13 @@ export const retirementAccountSettingsBodySchema = z
     /** The member's own, a year. */
     annual_contribution: planAmount('annual_contribution'),
     annual_employer_contribution: planAmount('annual_employer_contribution'),
-    /** The share of annual_contribution that goes in as Roth, in percent. */
-    roth_contribution_percent: percentInput('roth_contribution_percent', 2, 5, 0, 100),
+    /**
+     * A mixed account's split of the member's own contribution, in percent (taxSplitSchema); null uses
+     * the account's tax_split. Only for a mixed account (else 400 VALIDATION_ERROR).
+     */
+    contribution_split: taxSplitSchema.nullable(),
+    /** Where the employer's contribution goes: pre-tax, or as Roth. */
+    employer_contribution_treatment: employerContributionTreatment,
     /** A nominal return that overrides the allocation's, in percent a year. */
     expected_return_percent: percentInput('expected_return_percent', 3, 6, -50, 50).nullable(),
     /** The manual mix, for an account with no holdings: all three, summing to 100, or none. */
@@ -204,7 +212,8 @@ export const retirementAccountSettingsSchema = z.object({
   included: z.boolean(),
   annual_contribution: responseAmount,
   annual_employer_contribution: responseAmount,
-  roth_contribution_percent: responseDecimal,
+  contribution_split: taxSplitShapeSchema.nullable(),
+  employer_contribution_treatment: employerContributionTreatment,
   expected_return_percent: nullableResponseDecimal,
   stock_percent: nullableResponseDecimal,
   bond_percent: nullableResponseDecimal,
@@ -544,7 +553,8 @@ export interface RetirementRemovedCashFlow {
 }
 
 export interface RetirementModelWarning {
-  code: 'BALANCE_UNAVAILABLE';
+  /** BALANCE_UNAVAILABLE: its balance couldn't be computed; TAX_SPLIT_INVALID: a mixed account's stored split doesn't read. Either is left out. */
+  code: 'BALANCE_UNAVAILABLE' | 'TAX_SPLIT_INVALID';
   account_uuid: string;
   message: string;
 }

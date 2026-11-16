@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { earliestRetirement, maxSustainableSpending, projectRetirement, type ProjectionYear } from '@nuggets/shared';
+import { earliestRetirement, maxSustainableSpending, projectRetirement, splitCents, type ProjectionYear } from '@nuggets/shared';
 import { account, cashFlow, model, person, spendingItem } from './retirementFixtures.js';
 
 const yearOf = (years: readonly ProjectionYear[], year: number): ProjectionYear => {
@@ -233,39 +233,73 @@ describe('projectRetirement: fates, curves and flows', () => {
   });
 });
 
-describe('projectRetirement: an account with a traditional and a Roth part', () => {
-  const split = (over = {}) => account({ tax_treatment: 'traditional', balance_cents: 10_000_001, roth_fraction: 0.4, ...over });
+describe('projectRetirement: a mixed account (several sources in one balance)', () => {
+  const mixed = (over = {}) =>
+    account({ tax_treatment: 'mixed', balance_cents: 10_000_001, tax_split: { traditional: 0.55, roth: 0.35, taxable: 0.1 }, ...over });
 
-  it('splits the balance into two buckets that sum to it', () => {
-    const projection = projectRetirement(model({ accounts: [split()] }));
+  it('splits the balance into a bucket per part that sum to it exactly', () => {
+    const projection = projectRetirement(model({ accounts: [mixed()] }));
     const first = yearOf(projection.years, 2027);
-    expect(first.balances.roth).toBe(4_000_000);
-    expect(first.balances.traditional).toBe(6_000_001);
+    expect(first.balances.traditional).toBe(5_500_001);
+    expect(first.balances.roth).toBe(3_500_000);
+    expect(first.balances.taxable).toBe(1_000_000);
     expect(first.total_balance_cents).toBe(10_000_001);
   });
 
-  it('withdraws the traditional part before the Roth part, each at its own rate', () => {
-    // Need $70,000: the traditional $60,000.01 nets $51,000.01 at 15 %, the Roth gives the rest.
-    const projection = projectRetirement(model({ accounts: [split()], cash_flows: [cashFlow({ amount_cents: 7_000_000 })] }));
+  it('withdraws and taxes each part under its own treatment, in withdrawal order', () => {
+    // Need $70,000: the taxable $10,000 nets $9,500 at 5 %, the traditional $55,000.01 at 15 %, the Roth the rest.
+    const projection = projectRetirement(model({ accounts: [mixed()], cash_flows: [cashFlow({ amount_cents: 7_000_000 })] }));
     const first = yearOf(projection.years, 2027);
-    expect(first.withdrawals.traditional).toBe(6_000_001);
-    expect(first.withdrawals.roth).toBe(7_000_000 - (6_000_001 - Math.round(6_000_001 * 0.15)));
+    const traditionalTax = Math.round(5_500_001 * 0.15);
+    const taxableTax = Math.round(1_000_000 * 0.05);
+    expect(first.withdrawals.taxable).toBe(1_000_000);
+    expect(first.withdrawals.traditional).toBe(5_500_001);
+    expect(first.withdrawals.roth).toBe(7_000_000 - (1_000_000 - taxableTax) - (5_500_001 - traditionalTax));
+    expect(first.balances.taxable).toBe(0);
     expect(first.balances.traditional).toBe(0);
-    expect(first.taxes_cents).toBe(Math.round(6_000_001 * 0.15));
+    expect(first.taxes_cents).toBe(traditionalTax + taxableTax);
   });
 
-  it('splits the member’s contribution; the employer’s stays traditional', () => {
+  it("splits the member's contribution by its own split, and puts a Roth match in the Roth part", () => {
     const projection = projectRetirement(
       model({
         people: [person({ retirement_age_months: 65 * 12, annual_salary_cents: 10_000_000 })],
-        accounts: [split({ balance_cents: 0, roth_fraction: 0, roth_contribution_fraction: 0.25, annual_contribution_cents: 2_000_000, annual_employer_contribution_cents: 500_000 })],
+        accounts: [
+          mixed({
+            balance_cents: 0,
+            tax_split: { traditional: 0.5, roth: 0.5 },
+            contribution_split: { traditional: 0.25, roth: 0.75 },
+            employer_contribution_treatment: 'roth',
+            annual_contribution_cents: 2_000_000,
+            annual_employer_contribution_cents: 500_000,
+          }),
+        ],
       }),
     );
     const first = yearOf(projection.years, 2027);
-    expect(first.balances.roth).toBe(500_000);
-    expect(first.balances.traditional).toBe(1_500_000 + 500_000);
-    // Only the traditional $15,000 is pre-tax.
-    expect(first.taxes_cents).toBe(Math.round((10_000_000 - 1_500_000) * 0.22));
+    expect(first.balances.traditional).toBe(500_000);
+    expect(first.balances.roth).toBe(1_500_000 + 500_000);
+    expect(first.contributions_cents).toBe(2_500_000);
+    // Only the traditional $5,000 is pre-tax.
+    expect(first.taxes_cents).toBe(Math.round((10_000_000 - 500_000) * 0.22));
+  });
+
+  it("splits the member's contribution by the account's split without its own, and keeps a pre-tax match traditional", () => {
+    const projection = projectRetirement(
+      model({
+        people: [person({ retirement_age_months: 65 * 12, annual_salary_cents: 10_000_000 })],
+        accounts: [mixed({ balance_cents: 0, tax_split: { traditional: 0.6, roth: 0.4 }, annual_contribution_cents: 1_000_000, annual_employer_contribution_cents: 300_000 })],
+      }),
+    );
+    const first = yearOf(projection.years, 2027);
+    expect(first.balances.traditional).toBe(600_000 + 300_000);
+    expect(first.balances.roth).toBe(400_000);
+  });
+
+  it('puts the rounding remainder on the largest part', () => {
+    expect(splitCents(100, [['traditional', 1 / 3], ['roth', 1 / 3], ['taxable', 1 / 3]])).toEqual([34, 33, 33]);
+    expect(splitCents(101, [['traditional', 0.5], ['roth', 0.5]]).reduce((a, b) => a + b, 0)).toBe(101);
+    expect(splitCents(5, [['roth', 0.1], ['traditional', 0.9]])).toEqual([1, 4]);
   });
 });
 

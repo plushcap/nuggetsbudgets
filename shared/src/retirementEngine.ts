@@ -5,6 +5,7 @@ import type {
   ProjectionYear,
   RetirementMilestone,
   RetirementModel,
+  RetirementModelAccount,
   RetirementModelCashFlow,
   RetirementModelPerson,
   RetirementModelSpendingItem,
@@ -69,6 +70,40 @@ export interface ProjectionOptions {
 const WITHDRAWAL_RANK: Record<ModelTaxTreatment, number> = { cash: 0, taxable: 1, traditional: 2, pension: 3, roth: 4, '529': 5, hsa: 6 };
 
 const LATEST_RETIREMENT_MONTHS = 75 * 12;
+
+/** A split's parts above zero, largest first (ties in treatment order). */
+function partsOf(split: Partial<Record<ModelTaxTreatment, number>>): [ModelTaxTreatment, number][] {
+  const parts: [ModelTaxTreatment, number][] = [];
+  for (const treatment of MODEL_TAX_TREATMENTS) {
+    const fraction = split[treatment];
+    if (fraction !== undefined && fraction > 0) parts.push([treatment, fraction]);
+  }
+  return parts.sort((a, b) => b[1] - a[1]);
+}
+
+/** An account's parts: a mixed account's split (taxable, should one be missing), else its one treatment. */
+function accountParts(account: RetirementModelAccount): [ModelTaxTreatment, number][] {
+  if (account.tax_treatment !== 'mixed') return [[account.tax_treatment, 1]];
+  const parts = account.tax_split ? partsOf(account.tax_split) : [];
+  return parts.length > 0 ? parts : [['taxable', 1]];
+}
+
+/**
+ * `cents` split by the parts' fractions, each rounded, the rounding's remainder put on the largest
+ * part (the first: partsOf sorts them), so the shares sum to `cents` exactly.
+ */
+export function splitCents(cents: number, parts: readonly (readonly [ModelTaxTreatment, number])[]): number[] {
+  const total = parts.reduce((sum, [, fraction]) => sum + fraction, 0);
+  if (parts.length === 0 || total <= 0) return parts.map(() => 0);
+  const shares = parts.map(([, fraction]) => Math.round((cents * fraction) / total));
+  const remainder = cents - shares.reduce((sum, share) => sum + share, 0);
+  let largest = 0;
+  parts.forEach(([, fraction], i) => {
+    if (fraction > (parts[largest]?.[1] ?? 0)) largest = i;
+  });
+  shares[largest] = (shares[largest] ?? 0) + remainder;
+  return shares;
+}
 
 interface Bucket {
   treatment: ModelTaxTreatment;
@@ -181,36 +216,51 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     }
   };
 
-  // Accounts, as buckets: a traditional account with a Roth part is two.
+  // Accounts, as buckets: one per treatment, so a mixed account is one bucket per part of its split.
   const returns = settingsReturns(settings);
   const inflation = settings.inflation_percent / 100;
   const taxRate = (treatment: ModelTaxTreatment): number => settings.effective_tax_percent[treatment] / 100;
   const buckets: Bucket[] = [];
-  const contributionsByBucket: { bucket: Bucket; roth: Bucket | null; owner: PersonState | undefined; member: number; employer: number; rothShare: number }[] = [];
+  const contributionsByAccount: {
+    owner: PersonState | undefined;
+    member: number;
+    employer: number;
+    /** Where the member's money goes, by fraction. */
+    memberParts: [Bucket, number][];
+    employerBucket: Bucket;
+  }[] = [];
   for (const account of model.accounts) {
     if (!account.included) continue;
     const nominal =
       account.expected_return_percent ??
       account.allocation.stock * returns.stock_percent + account.allocation.bond * returns.bond_percent + account.allocation.cash * returns.cash_percent;
     const rate = (1 + (nominal - account.fee_percent) / 100) / (1 + inflation) - 1;
-    const split = account.tax_treatment === 'traditional' && (account.roth_fraction > 0 || account.roth_contribution_fraction > 0);
-    const rothFraction = split ? Math.min(1, Math.max(0, account.roth_fraction)) : 0;
-    const rothBalance = Math.round(account.balance_cents * rothFraction);
-    const main: Bucket = { treatment: account.tax_treatment, balance: account.balance_cents - rothBalance, rate, tax: taxRate(account.tax_treatment), index: buckets.length };
-    buckets.push(main);
-    let roth: Bucket | null = null;
-    if (split) {
-      roth = { treatment: 'roth', balance: rothBalance, rate, tax: taxRate('roth'), index: buckets.length };
-      buckets.push(roth);
-    }
+    const own = new Map<ModelTaxTreatment, Bucket>();
+    const bucketOf = (treatment: ModelTaxTreatment): Bucket => {
+      let bucket = own.get(treatment);
+      if (!bucket) {
+        bucket = { treatment, balance: 0, rate, tax: taxRate(treatment), index: buckets.length };
+        buckets.push(bucket);
+        own.set(treatment, bucket);
+      }
+      return bucket;
+    };
+    const split = accountParts(account);
+    const shares = splitCents(account.balance_cents, split);
+    split.forEach(([treatment], i) => {
+      bucketOf(treatment).balance += shares[i] ?? 0;
+    });
+    const memberSplit = account.tax_treatment === 'mixed' && account.contribution_split ? partsOf(account.contribution_split) : split;
+    // An employer's money: the plan's choice in a workplace account (mixed, traditional or Roth); any other kind takes it as its own.
+    const workplace = account.tax_treatment === 'mixed' || account.tax_treatment === 'traditional' || account.tax_treatment === 'roth';
+    const employerTreatment: ModelTaxTreatment = workplace ? account.employer_contribution_treatment : (split[0]?.[0] ?? 'taxable');
     const owner = (account.owner_person_uuid === null ? undefined : states.get(account.owner_person_uuid)) ?? firstPlan;
-    contributionsByBucket.push({
-      bucket: main,
-      roth,
+    contributionsByAccount.push({
       owner: owner?.person.in_plan ? owner : firstPlan,
       member: account.annual_contribution_cents,
       employer: account.annual_employer_contribution_cents,
-      rothShare: split ? Math.min(1, Math.max(0, account.roth_contribution_fraction)) : 0,
+      memberParts: memberSplit.map(([treatment, fraction]) => [bucketOf(treatment), fraction]),
+      employerBucket: bucketOf(employerTreatment),
     });
   }
   const withdrawalOrder = [...buckets].sort((a, b) => WITHDRAWAL_RANK[a.treatment] - WITHDRAWAL_RANK[b.treatment] || a.index - b.index);
@@ -330,17 +380,20 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     let memberContributions = 0;
     let pretaxContributions = 0;
     let contributions = 0;
-    for (const entry of contributionsByBucket) {
+    for (const entry of contributionsByAccount) {
       if (!entry.owner || (entry.member === 0 && entry.employer === 0)) continue;
       const worked = overlap(yearStart, yearEnd, Number.NEGATIVE_INFINITY, entry.owner.retireIndex);
       if (worked === 0) continue;
       const member = Math.round((entry.member * worked) / 12);
       const employer = Math.round((entry.employer * worked) / 12);
-      const memberRoth = entry.roth ? Math.round(member * entry.rothShare) : 0;
-      entry.bucket.balance += member - memberRoth + employer;
-      if (entry.roth) entry.roth.balance += memberRoth;
+      const memberShares = splitCents(member, entry.memberParts.map(([bucket, fraction]) => [bucket.treatment, fraction]));
+      entry.memberParts.forEach(([bucket], i) => {
+        const cents = memberShares[i] ?? 0;
+        bucket.balance += cents;
+        if (bucket.treatment === 'traditional' || bucket.treatment === 'hsa') pretaxContributions += cents;
+      });
+      entry.employerBucket.balance += employer;
       memberContributions += member;
-      if (entry.bucket.treatment === 'traditional' || entry.bucket.treatment === 'hsa') pretaxContributions += member - memberRoth;
       contributions += member + employer;
     }
 

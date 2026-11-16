@@ -59,6 +59,9 @@ export * from './simplefin';
 // Re-export all goal operations
 export * from './goals';
 
+// Re-export all retirement planning operations
+export * from './retirement';
+
 // Re-export all net worth operations
 export * from './networth';
 

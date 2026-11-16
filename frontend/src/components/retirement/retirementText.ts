@@ -1,0 +1,181 @@
+import {
+  type CashFlowEndKind,
+  type CashFlowFrequency,
+  type CashFlowKind,
+  type CashFlowStartKind,
+  type HouseholdRelationship,
+  type InflationClass,
+  type MilestoneKind,
+  type RetirementMilestone,
+  type RetirementModelCashFlow,
+  type RetirementModelPerson,
+  type RetirementReturnSetId,
+  type RetirementSpendingCurve,
+  type RetirementWithdrawalOrder,
+  type SpendingAmountBasis,
+  type SpendingFate,
+  type TaxTreatment,
+  type CashFlowStart,
+  type CashFlowEnd,
+  RETIREMENT_RETURN_SETS,
+} from '@nuggets/shared';
+import { calendarDaysBetween, formatCalendarDate } from '../../utils/dateUtils';
+
+const pad = (n: number, width: number): string => String(n).padStart(width, '0');
+
+/** A calendar day plus whole months ('YYYY-MM-DD'), its day of the month kept or the month's last (Jan 31 + 1 is Feb 28), as the engine counts. */
+export function addMonthsToDay(day: string, months: number): string {
+  const index = Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7)) - 1 + months;
+  const year = Math.floor(index / 12);
+  const month = (index % 12) + 1;
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return `${pad(year, 4)}-${pad(month, 2)}-${pad(Math.min(Number(day.slice(8, 10)), last), 2)}`;
+}
+
+/** The words the retirement pages use for the plan's values (the server's are the keys). */
+
+export const TREATMENT_LABELS: Record<TaxTreatment, string> = {
+  taxable: 'Taxable',
+  traditional: 'Traditional (pre-tax)',
+  roth: 'Roth',
+  hsa: 'HSA',
+  '529': '529',
+  cash: 'Cash',
+  pension: 'Pension',
+  mixed: 'Mixed (several sources)',
+  none: 'Not in plans',
+};
+
+/** The short form, for a chart's legend and a table's column. */
+export const TREATMENT_SHORT: Record<TaxTreatment, string> = { ...TREATMENT_LABELS, traditional: 'Traditional', mixed: 'Mixed', none: 'None' };
+
+export const RELATIONSHIP_LABELS: Record<HouseholdRelationship, string> = {
+  self: 'Self',
+  spouse: 'Spouse',
+  partner: 'Partner',
+  child: 'Child',
+  dependent: 'Dependent',
+  other: 'Other',
+};
+
+/** The relationships a new plan models: the adults who work and retire. */
+export const PLAN_RELATIONSHIPS: readonly HouseholdRelationship[] = ['self', 'spouse', 'partner'];
+
+export const FATE_LABELS: Record<SpendingFate, string> = {
+  continues: 'Continues',
+  changes: 'Changes',
+  ends: 'Ends',
+  starts: 'Starts',
+  excluded: 'Left out',
+};
+
+export const BASIS_LABELS: Record<SpendingAmountBasis, string> = {
+  actual: 'Actual (last 12 months)',
+  planned: 'Planned (budget amount)',
+  custom: 'Custom amount',
+};
+
+export const INFLATION_LABELS: Record<InflationClass, string> = {
+  general: 'General inflation',
+  healthcare: 'Healthcare (faster)',
+  education: 'Education (faster)',
+  none: 'Fixed in dollars',
+};
+
+export const MILESTONE_LABELS: Record<MilestoneKind, string> = {
+  retirement: 'At retirement',
+  person_age: 'At an age',
+  date: 'On a date',
+};
+
+export const START_LABELS: Record<CashFlowStartKind, string> = { now: 'Now', ...MILESTONE_LABELS };
+export const END_LABELS: Record<CashFlowEndKind, string> = { never: 'Never', ...MILESTONE_LABELS };
+
+export const CASH_FLOW_KIND_LABELS: Record<CashFlowKind, string> = {
+  expense: 'Expense',
+  pension: 'Pension',
+  annuity: 'Annuity',
+  rental: 'Rental income',
+  part_time: 'Part-time work',
+  windfall: 'Windfall',
+  other: 'Other',
+};
+
+export const FREQUENCY_LABELS: Record<CashFlowFrequency, string> = { once: 'Once', monthly: 'A month', annual: 'A year' };
+
+export const WITHDRAWAL_ORDER_LABELS: Record<RetirementWithdrawalOrder, string> = {
+  conventional: 'Conventional: cash, taxable, traditional, Roth, HSA last',
+  proportional: 'Proportional: from every account by its balance',
+};
+
+export const SPENDING_CURVE_LABELS: Record<RetirementSpendingCurve, string> = {
+  flat: 'Flat: level in today’s dollars',
+  smile: 'Smile: a little less each year, then level',
+  phases: 'Phases: less at the slow-go and no-go ages',
+};
+
+export const returnSetLabel = (id: RetirementReturnSetId): string => (id === 'custom' ? 'My own returns' : RETIREMENT_RETURN_SETS[id].label);
+
+/** An age in months, in words: "65", "65 and 6 months". */
+export function ageText(months: number): string {
+  const years = Math.floor(months / 12);
+  const rest = months % 12;
+  return rest === 0 ? String(years) : `${years} and ${rest} ${rest === 1 ? 'month' : 'months'}`;
+}
+
+/** A calendar day as "Jun 2041". */
+export const monthYear = (day: string): string => formatCalendarDate(day, 'en-US', { month: 'short', year: 'numeric' });
+
+/** A calendar day as "Jun 3, 2041". */
+export const mediumDate = (day: string): string => formatCalendarDate(day, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
+/** A person's age in whole years on `day`, from their birth date. */
+export function ageOn(birthDate: string, day: string): number {
+  const years = Number(day.slice(0, 4)) - Number(birthDate.slice(0, 4));
+  return day.slice(5) < birthDate.slice(5) ? years - 1 : years;
+}
+
+/** A percent for people: up to 2 decimals, no trailing zeros ("2.4%", "30%"). */
+export const percentText = (value: number): string => `${Number(value.toFixed(2))}%`;
+
+/** How long ago a day was, in words: "8 months old", "3 weeks old". */
+export function ageOfDay(day: string, today: string): { text: string; days: number } {
+  const days = Math.max(0, calendarDaysBetween(day, today));
+  if (days < 14) return { text: days === 0 ? 'today' : `${days} ${days === 1 ? 'day' : 'days'} old`, days };
+  if (days < 60) return { text: `${Math.round(days / 7)} weeks old`, days };
+  const months = Math.round(days / 30.44);
+  if (months < 24) return { text: `${months} months old`, days };
+  return { text: `${Math.floor(months / 12)} years old`, days };
+}
+
+/** A mixed account's split read off a statement this long ago or more asks for a newer one (about 6 months). */
+export const SPLIT_STALE_DAYS = 183;
+
+const personName = (people: readonly RetirementModelPerson[], uuid: string | null): string =>
+  (uuid && people.find((p) => p.uuid === uuid)?.name) || 'someone';
+
+/** When a milestone happens, in words: "at Sam's retirement", "when Ava is 18", "on Jun 3, 2030". */
+export function milestoneText(milestone: RetirementMilestone | CashFlowStart | CashFlowEnd | null, people: readonly RetirementModelPerson[]): string {
+  if (!milestone) return 'at retirement';
+  switch (milestone.kind) {
+    case 'now':
+      return 'now';
+    case 'never':
+      return 'never';
+    case 'retirement':
+      return milestone.person_uuid ? `at ${personName(people, milestone.person_uuid)}’s retirement` : 'at the first retirement';
+    case 'person_age':
+      return `when ${personName(people, milestone.person_uuid)} is ${milestone.age_years}`;
+    case 'date':
+      return `on ${mediumDate(milestone.date)}`;
+  }
+}
+
+/** A flow's timing in words: "Starts now, never ends", "Once, on Jun 3, 2030", "Every 8 years, starting now". */
+export function cashFlowTiming(flow: RetirementModelCashFlow, people: readonly RetirementModelPerson[]): string {
+  const start = milestoneText(flow.start, people);
+  if (flow.frequency === 'once' && flow.every_n_years === null) return `Once, ${start}`;
+  const begins = flow.every_n_years !== null ? `Every ${flow.every_n_years} ${flow.every_n_years === 1 ? 'year' : 'years'}, starting ${start}` : `Starts ${start}`;
+  const ends = flow.end && flow.end.kind !== 'never' ? `ends ${milestoneText(flow.end, people)}` : 'never ends';
+  return `${begins}; ${ends}`;
+}

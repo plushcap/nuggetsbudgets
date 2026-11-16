@@ -5,9 +5,9 @@
 --
 --  - household_people: the people a plan models (children and spouses who aren't users
 --    included), with their birth dates. user_id is a label only, never used for access.
---  - accounts.tax_treatment, owner_person_id, roth_percent and roth_percent_as_of: facts
---    about an account (how its withdrawals are taxed, whose it is, and the Roth share of a
---    workplace plan's balance with the statement date it was read from).
+--  - accounts.tax_treatment, owner_person_id, tax_split and tax_split_as_of: facts about an
+--    account (how its withdrawals are taxed, whose it is, and for a workplace plan with several
+--    sources in one balance, 'mixed', how much of it is each, read off a statement on a date).
 --  - retirement_plans: one base plan per tenant, and its scenarios (parent_plan_id), one
 --    level deep. A scenario stores only what it changes: settings is a partial document
 --    there, and each row of the tables below in a scenario replaces the base's row for the
@@ -60,19 +60,20 @@ COMMENT ON COLUMN public.household_people.sex IS 'Optional; kept for choosing a 
 ALTER TABLE public.accounts
     ADD COLUMN tax_treatment character varying(20),
     ADD COLUMN owner_person_id integer,
-    ADD COLUMN roth_percent numeric(5,2),
-    ADD COLUMN roth_percent_as_of date,
-    ADD CONSTRAINT accounts_tax_treatment_check CHECK (((tax_treatment)::text = ANY (ARRAY[('taxable'::character varying)::text, ('traditional'::character varying)::text, ('roth'::character varying)::text, ('hsa'::character varying)::text, ('529'::character varying)::text, ('cash'::character varying)::text, ('pension'::character varying)::text, ('none'::character varying)::text]))),
-    ADD CONSTRAINT accounts_roth_percent_check CHECK (roth_percent >= 0 AND roth_percent <= 100),
+    ADD COLUMN tax_split jsonb,
+    ADD COLUMN tax_split_as_of date,
+    ADD CONSTRAINT accounts_tax_treatment_check CHECK (((tax_treatment)::text = ANY (ARRAY[('taxable'::character varying)::text, ('traditional'::character varying)::text, ('roth'::character varying)::text, ('hsa'::character varying)::text, ('529'::character varying)::text, ('cash'::character varying)::text, ('pension'::character varying)::text, ('mixed'::character varying)::text, ('none'::character varying)::text]))),
+    ADD CONSTRAINT accounts_tax_split_check CHECK ((jsonb_typeof(tax_split) = 'object'::text)),
+    ADD CONSTRAINT accounts_tax_split_mixed_check CHECK (((tax_split IS NOT NULL) = ((tax_treatment IS NOT NULL) AND ((tax_treatment)::text = 'mixed'::text)))),
     ADD CONSTRAINT accounts_owner_person_id_fkey FOREIGN KEY (tenant_id, owner_person_id)
         REFERENCES public.household_people(tenant_id, id) ON DELETE SET NULL (owner_person_id);
 
 CREATE INDEX idx_accounts_owner_person_id ON public.accounts USING btree (owner_person_id);
 
-COMMENT ON COLUMN public.accounts.tax_treatment IS 'How withdrawals are taxed: taxable, traditional, roth, hsa, 529, cash, pension or none. NULL is unset (the pages suggest one from the subtype).';
+COMMENT ON COLUMN public.accounts.tax_treatment IS 'How withdrawals are taxed: taxable, traditional, roth, hsa, 529, cash, pension, mixed (several, by tax_split) or none. NULL is unset (the pages suggest one from the subtype).';
 COMMENT ON COLUMN public.accounts.owner_person_id IS 'The household person who owns the account.';
-COMMENT ON COLUMN public.accounts.roth_percent IS 'For a traditional workplace plan with a Roth source: the Roth share of the balance, in percent (NULL is none).';
-COMMENT ON COLUMN public.accounts.roth_percent_as_of IS 'The statement date roth_percent was read from.';
+COMMENT ON COLUMN public.accounts.tax_split IS 'For a mixed account (tax_treatment mixed, and only then): the balance by treatment, in percent, {"traditional": 55, "roth": 35, "taxable": 10} (taxSplitSchema in @nuggets/shared: summing to 100, two parts or more).';
+COMMENT ON COLUMN public.accounts.tax_split_as_of IS 'The statement date tax_split was read from.';
 
 -- Plans and scenarios ------------------------------------------------------------------
 
@@ -185,7 +186,8 @@ CREATE TABLE public.retirement_account_settings (
     included boolean DEFAULT true NOT NULL,
     annual_contribution numeric(12,2) DEFAULT 0 NOT NULL,
     annual_employer_contribution numeric(12,2) DEFAULT 0 NOT NULL,
-    roth_contribution_percent numeric(5,2) DEFAULT 0 NOT NULL,
+    contribution_split jsonb,
+    employer_contribution_treatment character varying(20) DEFAULT 'traditional'::character varying NOT NULL,
     expected_return_percent numeric(6,3),
     stock_percent numeric(5,2),
     bond_percent numeric(5,2),
@@ -198,7 +200,8 @@ CREATE TABLE public.retirement_account_settings (
     CONSTRAINT retirement_account_settings_tenant_id_id_key UNIQUE (tenant_id, id),
     CONSTRAINT retirement_account_settings_plan_account_key UNIQUE (tenant_id, plan_id, account_id),
     CONSTRAINT retirement_account_settings_contributions_check CHECK (annual_contribution >= 0 AND annual_employer_contribution >= 0),
-    CONSTRAINT retirement_account_settings_roth_contribution_check CHECK (roth_contribution_percent >= 0 AND roth_contribution_percent <= 100),
+    CONSTRAINT retirement_account_settings_contribution_split_check CHECK ((jsonb_typeof(contribution_split) = 'object'::text)),
+    CONSTRAINT retirement_account_settings_employer_treatment_check CHECK (((employer_contribution_treatment)::text = ANY (ARRAY[('traditional'::character varying)::text, ('roth'::character varying)::text]))),
     CONSTRAINT retirement_account_settings_return_check CHECK (expected_return_percent BETWEEN -50 AND 50),
     CONSTRAINT retirement_account_settings_mix_check CHECK (
         (stock_percent IS NULL AND bond_percent IS NULL AND cash_percent IS NULL)
@@ -219,7 +222,8 @@ CREATE INDEX idx_retirement_account_settings_updated_by_user_id ON public.retire
 
 COMMENT ON TABLE public.retirement_account_settings IS 'A plan''s choices for one account: included, contributions, a return override and a manual mix; a scenario''s row replaces the base''s.';
 COMMENT ON COLUMN public.retirement_account_settings.annual_contribution IS 'The member''s own contribution a year, stopping at the owner''s retirement.';
-COMMENT ON COLUMN public.retirement_account_settings.roth_contribution_percent IS 'The share of annual_contribution that goes in as Roth, in percent; employer contributions stay traditional.';
+COMMENT ON COLUMN public.retirement_account_settings.contribution_split IS 'For a mixed account: the member''s own contribution by treatment, in percent (as accounts.tax_split); NULL uses the account''s tax_split.';
+COMMENT ON COLUMN public.retirement_account_settings.employer_contribution_treatment IS 'Where the employer''s contribution goes in a workplace account: traditional (pre-tax) or roth.';
 COMMENT ON COLUMN public.retirement_account_settings.expected_return_percent IS 'A nominal annual return that overrides the one from the allocation.';
 COMMENT ON COLUMN public.retirement_account_settings.stock_percent IS 'The manual mix (with bond_percent and cash_percent, summing to 100), used only when the account has no holdings.';
 
@@ -409,10 +413,11 @@ DROP FUNCTION public.retirement_plans_one_level();
 DROP INDEX public.idx_accounts_owner_person_id;
 ALTER TABLE public.accounts
     DROP CONSTRAINT accounts_owner_person_id_fkey,
-    DROP CONSTRAINT accounts_roth_percent_check,
+    DROP CONSTRAINT accounts_tax_split_mixed_check,
+    DROP CONSTRAINT accounts_tax_split_check,
     DROP CONSTRAINT accounts_tax_treatment_check,
-    DROP COLUMN roth_percent_as_of,
-    DROP COLUMN roth_percent,
+    DROP COLUMN tax_split_as_of,
+    DROP COLUMN tax_split,
     DROP COLUMN owner_person_id,
     DROP COLUMN tax_treatment;
 DROP TABLE public.household_people;

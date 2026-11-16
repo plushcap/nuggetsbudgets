@@ -20,13 +20,76 @@ export const HOUSEHOLD_SEXES = ['female', 'male'] as const;
 export const householdSex = z.enum(HOUSEHOLD_SEXES);
 export type HouseholdSex = z.infer<typeof householdSex>;
 
-/** accounts.tax_treatment */
-export const TAX_TREATMENTS = ['taxable', 'traditional', 'roth', 'hsa', '529', 'cash', 'pension', 'none'] as const;
+/**
+ * accounts.tax_treatment. `mixed` is a workplace plan with several sources in one balance (pre-tax,
+ * Roth, after-tax): its `tax_split` says how much is each. `none` keeps an account out of a plan.
+ */
+export const TAX_TREATMENTS = ['taxable', 'traditional', 'roth', 'hsa', '529', 'cash', 'pension', 'mixed', 'none'] as const;
 export const taxTreatment = z.enum(TAX_TREATMENTS);
 export type TaxTreatment = z.infer<typeof taxTreatment>;
-/** The treatments an account in a projection can have: `none` is never included. */
-export type ModelTaxTreatment = Exclude<TaxTreatment, 'none'>;
+/** The treatments money is taxed by, a bucket each in a projection: all but `mixed` (a split of these) and `none`. */
+export type ModelTaxTreatment = Exclude<TaxTreatment, 'none' | 'mixed'>;
 export const MODEL_TAX_TREATMENTS: readonly ModelTaxTreatment[] = ['taxable', 'traditional', 'roth', 'hsa', '529', 'cash', 'pension'];
+/** An account's treatment in a projection: one of the buckets, or `mixed` with its split. */
+export type ModelAccountTreatment = ModelTaxTreatment | 'mixed';
+
+/** retirement_account_settings.employer_contribution_treatment: an employer's money goes in pre-tax, or as Roth (SECURE 2.0). */
+export const EMPLOYER_CONTRIBUTION_TREATMENTS = ['traditional', 'roth'] as const;
+export const employerContributionTreatment = z.enum(EMPLOYER_CONTRIBUTION_TREATMENTS);
+export type EmployerContributionTreatment = z.infer<typeof employerContributionTreatment>;
+
+/**
+ * A split of a mixed account's money by treatment, in percent: each part 0 to 100 with at most 2
+ * decimals, summing to exactly 100, at least two parts above zero. Stored as this object
+ * (accounts.tax_split, retirement_account_settings.contribution_split).
+ */
+export type TaxSplit = { [K in ModelTaxTreatment]?: number | undefined };
+
+/** Why a split can't be used, or null. */
+export function taxSplitProblem(split: TaxSplit): string | null {
+  let hundredths = 0;
+  let parts = 0;
+  for (const value of Object.values(split)) {
+    if (value === undefined) continue;
+    if (!Number.isFinite(value) || value < 0 || value > 100) return 'Each part of a split is a percent from 0 to 100.';
+    const h = Math.round(value * 100);
+    if (Math.abs(h - value * 100) > 1e-6) return 'Each part of a split has at most 2 decimals.';
+    hundredths += h;
+    if (h > 0) parts += 1;
+  }
+  if (parts < 2) return 'A split has at least two parts above zero (one part is just that treatment).';
+  if (hundredths !== 10_000) return 'The parts of a split add up to 100.';
+  return null;
+}
+
+const splitPart = z.number({ error: 'each part of a split must be a number' });
+
+/** A split's shape: an object of the bucket treatments, each a number. */
+export const taxSplitShapeSchema = z.strictObject({
+  taxable: splitPart.optional(),
+  traditional: splitPart.optional(),
+  roth: splitPart.optional(),
+  hsa: splitPart.optional(),
+  '529': splitPart.optional(),
+  cash: splitPart.optional(),
+  pension: splitPart.optional(),
+});
+
+/** A split as a body sends it: the shape, and {@link taxSplitProblem} as a refinement. */
+export const taxSplitSchema: z.ZodType<TaxSplit, unknown> = taxSplitShapeSchema.superRefine((split, context) => {
+  const problem = taxSplitProblem(split);
+  if (problem) context.addIssue({ code: 'custom', message: problem });
+});
+
+/** A split in percent as fractions summing to 1 (each part ÷ 100), zero parts left out. */
+export function splitFractions(split: TaxSplit): Partial<Record<ModelTaxTreatment, number>> {
+  const out: Partial<Record<ModelTaxTreatment, number>> = {};
+  for (const treatment of MODEL_TAX_TREATMENTS) {
+    const value = split[treatment];
+    if (value !== undefined && value > 0) out[treatment] = value / 100;
+  }
+  return out;
+}
 
 export const SPENDING_FATES = ['continues', 'changes', 'ends', 'starts', 'excluded'] as const;
 export const spendingFate = z.enum(SPENDING_FATES);
@@ -109,7 +172,7 @@ export interface RetirementModelAccount {
   uuid: string;
   name: string;
   balance_cents: number;
-  tax_treatment: ModelTaxTreatment;
+  tax_treatment: ModelAccountTreatment;
   owner_person_uuid: string | null;
   /** The engine leaves out an account that isn't. */
   included: boolean;
@@ -123,14 +186,19 @@ export interface RetirementModelAccount {
   /** A nominal override of the allocation's return, in percent; null uses the plan's return set. */
   expected_return_percent: number | null;
   /**
-   * The Roth share of a `traditional` account's balance (a 401(k) with both parts), 0 to 1. The
-   * engine splits such an account into a traditional and a Roth bucket. Ignored for other treatments.
+   * A `mixed` account's balance by treatment, fractions summing to 1 (null for any other). The
+   * engine makes a bucket of each part, taxed, withdrawn and reported under its own treatment.
    */
-  roth_fraction: number;
-  /** The day `roth_fraction` was read off a statement; for display only. */
-  roth_percent_as_of: string | null;
-  /** The Roth share of the member's own contribution, 0 to 1 (an employer's stays traditional). */
-  roth_contribution_fraction: number;
+  tax_split: Partial<Record<ModelTaxTreatment, number>> | null;
+  /** The statement date the split was read from; for display only. */
+  tax_split_as_of: string | null;
+  /** A mixed account's split of the member's own contribution, fractions summing to 1; null uses `tax_split`. */
+  contribution_split: Partial<Record<ModelTaxTreatment, number>> | null;
+  /**
+   * Where an employer's contribution goes in a mixed, traditional or Roth account (another account
+   * type takes it under its own treatment).
+   */
+  employer_contribution_treatment: EmployerContributionTreatment;
 }
 
 export interface RetirementModelSpendingItem {

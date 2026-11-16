@@ -3,7 +3,7 @@ import type { UpdateObject } from 'kysely';
 import type { DB } from '../../db/schema.generated.js';
 import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { assertTransactionsOpen } from '../budgetPeriods/closedPeriods.js';
-import { accountCreateSchema, accountUpdateSchemaFor, suggestedTaxTreatment, taxTreatment, accountGroup as accountGroups, accountType as accountTypes, assetType, transactionReviewStatus, transactionStatus, transactionType } from '@nuggets/shared';
+import { accountCreateSchema, accountUpdateSchemaFor, taxTreatment, accountGroup as accountGroups, accountType as accountTypes, assetType, transactionReviewStatus, transactionStatus, transactionType } from '@nuggets/shared';
 import type { z } from 'zod';
 import { errorCode } from '../../utils/errors.js';
 import { createLogger } from '../../utils/logger.js';
@@ -59,12 +59,14 @@ function accountHasIncome(incomeCount: number): AccountError {
   });
 }
 
-/** A Roth share sent for, or kept on, an account whose tax treatment isn't traditional. */
-function rothPercentNotTraditional(): AccountError {
+/** A mixed account without its split, or a split on an account that isn't mixed (400 VALIDATION_ERROR, field tax_split). */
+function taxSplitMismatch(mixed: boolean): AccountError {
   return new AccountError(400, {
-    error: 'A Roth share is only for a traditional account (a workplace plan with a Roth part). Clear the Roth share, or make the account traditional.',
-    code: 'ROTH_PERCENT_NOT_TRADITIONAL',
-    field: 'roth_percent',
+    error: mixed
+      ? 'A mixed account needs its split: how much of the balance is each treatment (tax_split).'
+      : 'A split is only for a mixed account. Send tax_split: null with any other treatment.',
+    code: 'VALIDATION_ERROR',
+    field: 'tax_split',
   });
 }
 
@@ -210,7 +212,7 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
   // value unchanged, while any other new value is refused.
   const stored = await getDb()
     .selectFrom('accounts')
-    .select(['id', 'type', 'account_type', 'account_group', 'account_image', 'subtype', 'tax_treatment', 'roth_percent'])
+    .select(['id', 'type', 'account_type', 'account_group', 'account_image', 'tax_treatment', 'tax_split'])
     .where('uuid', '=', uuid)
     .executeTakeFirst();
   if (!stored) {
@@ -243,20 +245,20 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
     default_pay_from_account_id,
     tax_treatment,
     owner_person_id,
-    roth_percent,
-    roth_percent_as_of,
+    tax_split,
+    tax_split_as_of,
   } = parsed.data;
   await refuseMissingInstitution(institution_id);
   if (await firstMissingReference({ owner_person_id }, { lock: true })) {
     throw new AccountError(400, missingReferenceError('owner_person_id'));
   }
-  // A Roth share is a part of a traditional workplace plan's balance (a 401(k) with a Roth
-  // source): refused on an account whose treatment, as it will be, is another. Unset, the
-  // treatment is the one the pages suggest.
+  // A mixed account (a workplace plan with several sources in one balance) has a split, and no
+  // other has one: a change to or from mixed sends the split, or tax_split: null, with it. The
+  // split's own rules (taxSplitSchema) the body schema has checked.
   const treatmentAfter = tax_treatment !== undefined ? tax_treatment : stored.tax_treatment;
-  const rothAfter = roth_percent !== undefined ? roth_percent : stored.roth_percent;
-  const effectiveTreatment = treatmentAfter ?? suggestedTaxTreatment({ type, account_type, subtype: subtype !== undefined ? subtype : stored.subtype });
-  if (rothAfter !== null && effectiveTreatment !== taxTreatment.enum.traditional) throw rothPercentNotTraditional();
+  const splitAfter = tax_split !== undefined ? tax_split : stored.tax_split;
+  const mixed = treatmentAfter === taxTreatment.enum.mixed;
+  if (mixed !== (splitAfter !== null)) throw taxSplitMismatch(mixed);
 
   // A liability account takes no income: the database refuses one on every write of a
   // transaction, but the check is on transactions only, so an asset account with
@@ -321,8 +323,8 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
   // The retirement facts likewise: an edit form that doesn't show them leaves them.
   if (tax_treatment !== undefined) updateValues.tax_treatment = tax_treatment;
   if (owner_person_id !== undefined) updateValues.owner_person_id = owner_person_id;
-  if (roth_percent !== undefined) updateValues.roth_percent = roth_percent === null ? null : String(roth_percent);
-  if (roth_percent_as_of !== undefined) updateValues.roth_percent_as_of = roth_percent_as_of;
+  if (tax_split !== undefined) updateValues.tax_split = tax_split === null ? null : JSON.stringify(tax_split);
+  if (tax_split_as_of !== undefined) updateValues.tax_split_as_of = tax_split_as_of;
 
   logger.debug({ uuid, accountId }, 'Executing account UPDATE query');
   const updated = await getDb()

@@ -138,8 +138,8 @@ export function account(overrides: Partial<AccountWire> & { id: number; name: st
     balance_unavailable: false,
     tax_treatment: null,
     owner_person_id: null,
-    roth_percent: null,
-    roth_percent_as_of: null,
+    tax_split: null,
+    tax_split_as_of: null,
     ...overrides,
   });
 }

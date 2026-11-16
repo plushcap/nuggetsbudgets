@@ -161,19 +161,19 @@ export interface Accounts {
    * Indicates if this account should have a zero balance at month-end for close-out verification
    */
   require_zero_balance: Generated<boolean>;
-  /**
-   * For a traditional workplace plan with a Roth source: the Roth share of the balance, in percent (NULL is none).
-   */
-  roth_percent: Numeric | null;
-  /**
-   * The statement date roth_percent was read from.
-   */
-  roth_percent_as_of: string | null;
   routing_number: string | null;
   simplefin_connection_id: number | null;
   subtype: string | null;
   /**
-   * How withdrawals are taxed: taxable, traditional, roth, hsa, 529, cash, pension or none. NULL is unset (the pages suggest one from the subtype).
+   * For a mixed account (tax_treatment mixed, and only then): the balance by treatment, in percent, {"traditional": 55, "roth": 35, "taxable": 10} (taxSplitSchema in @nuggets/shared: summing to 100, two parts or more).
+   */
+  tax_split: Json | null;
+  /**
+   * The statement date tax_split was read from.
+   */
+  tax_split_as_of: string | null;
+  /**
+   * How withdrawals are taxed: taxable, traditional, roth, hsa, 529, cash, pension, mixed (several, by tax_split) or none. NULL is unset (the pages suggest one from the subtype).
    */
   tax_treatment: string | null;
   tenant_id: Generated<number>;
@@ -1126,8 +1126,16 @@ export interface RetirementAccountSettings {
   annual_employer_contribution: Generated<Numeric>;
   bond_percent: Numeric | null;
   cash_percent: Numeric | null;
+  /**
+   * For a mixed account: the member's own contribution by treatment, in percent (as accounts.tax_split); NULL uses the account's tax_split.
+   */
+  contribution_split: Json | null;
   created_at: Generated<Timestamp>;
   created_by_user_id: number | null;
+  /**
+   * Where the employer's contribution goes in a workplace account: traditional (pre-tax) or roth.
+   */
+  employer_contribution_treatment: Generated<string>;
   /**
    * A nominal annual return that overrides the one from the allocation.
    */
@@ -1135,10 +1143,6 @@ export interface RetirementAccountSettings {
   id: Generated<number>;
   included: Generated<boolean>;
   plan_id: number;
-  /**
-   * The share of annual_contribution that goes in as Roth, in percent; employer contributions stay traditional.
-   */
-  roth_contribution_percent: Generated<Numeric>;
   /**
    * The manual mix (with bond_percent and cash_percent, summing to 100), used only when the account has no holdings.
    */

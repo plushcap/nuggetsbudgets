@@ -73,6 +73,8 @@ export const RETIREMENT_RETURN_SETS: Readonly<Record<Exclude<RetirementReturnSet
 export const DISCLOSURE_TEXT =
   'These projections are hypothetical, do not reflect actual investment results and are not guarantees of future results. Results change as your data and assumptions change.';
 
+const PHASES_ORDER_MESSAGE = 'phases.slow_go_age must be below phases.no_go_age';
+
 const percent = (min: number, max: number) => z.number().finite().min(min).max(max);
 const age = z.number().int().min(50).max(120);
 /** A non-negative amount with at most 2 decimals, as text. */
@@ -176,15 +178,31 @@ export const retirementPlanSettingsPatchSchema = z.strictObject({
   effective_tax_percent: z.strictObject(taxShape).partial().optional(),
   ss_cut: z.strictObject(ssCutShape).partial().optional(),
   spending_curve: retirementSpendingCurve.optional(),
-  phases: z.strictObject(phasesShape).partial().optional(),
+  phases: z
+    .strictObject(phasesShape)
+    .partial()
+    .refine((p) => p.slow_go_age === undefined || p.no_go_age === undefined || p.slow_go_age < p.no_go_age, {
+      message: PHASES_ORDER_MESSAGE,
+      path: ['slow_go_age'],
+    })
+    .optional(),
   target: z.strictObject(targetShape).partial().optional(),
 });
 export type RetirementPlanSettingsPatch = z.infer<typeof retirementPlanSettingsPatchSchema>;
 
 /** A full settings document: a stored or sent partial one, with the defaults filled in. */
-export const retirementPlanSettingsSchema: z.ZodType<RetirementPlanSettings, unknown> = retirementPlanSettingsPatchSchema.transform((patch) =>
-  mergeRetirementSettings(DEFAULT_RETIREMENT_SETTINGS, patch),
-);
+export const retirementPlanSettingsSchema: z.ZodType<RetirementPlanSettings, unknown> = retirementPlanSettingsPatchSchema
+  .transform((patch) => mergeRetirementSettings(DEFAULT_RETIREMENT_SETTINGS, patch))
+  // One phase age sent, the other the default's: the order is checked on the merged document.
+  .superRefine((settings, context) => {
+    const problem = phasesProblem(settings);
+    if (problem) context.addIssue({ code: 'custom', message: problem, path: ['phases', 'slow_go_age'] });
+  });
+
+/** Why a whole settings document's spending phases can't be used (slow-go must start before no-go), or null. */
+export function phasesProblem(settings: Pick<RetirementPlanSettings, 'phases'>): string | null {
+  return settings.phases.slow_go_age < settings.phases.no_go_age ? null : PHASES_ORDER_MESSAGE;
+}
 
 /** Copies the patch's defined keys over `base`, one nested object deep (the settings' depth). */
 export function mergeRetirementSettings(base: RetirementPlanSettings, ...patches: readonly RetirementPlanSettingsPatch[]): RetirementPlanSettings {

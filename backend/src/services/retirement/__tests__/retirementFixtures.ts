@@ -40,9 +40,10 @@ export const account = (over: Partial<RetirementModelAccount> = {}): RetirementM
   allocation: { stock: 0, bond: 0, cash: 1 },
   fee_percent: 0,
   expected_return_percent: REAL_ZERO,
-  roth_fraction: 0,
-  roth_percent_as_of: null,
-  roth_contribution_fraction: 0,
+  tax_split: null,
+  tax_split_as_of: null,
+  contribution_split: null,
+  employer_contribution_treatment: 'traditional',
   ...over,
 });
 

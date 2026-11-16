@@ -235,6 +235,15 @@ describe('Retirement planning routes', () => {
       expect(base.body.settings).toMatchObject({ inflation_percent: 2, healthcare_extra_inflation_percent: 1.5 });
       expect(base.body.notes).toBe('Notes');
       expect((await put(`/api/retirement/plans/${basePlan.uuid}`, { settings: { nonsense: 1 } })).status).toBe(400);
+      // Slow-go at or after no-go: on the base, the other age the default's; on a scenario, merged over the base's.
+      const reversed = await put(`/api/retirement/plans/${basePlan.uuid}`, { settings: { phases: { slow_go_age: 90 } } });
+      expect(reversed.status).toBe(400);
+      expect(reversed.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'settings.phases.slow_go_age' });
+      const probe = (await post('/api/retirement/plans', { name: 'Phase probe', parent_plan_uuid: basePlan.uuid }).expect(201)).body;
+      const merged = await put(`/api/retirement/plans/${probe.uuid}`, { settings: { phases: { no_go_age: 70 } } });
+      expect(merged.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'settings.phases.slow_go_age' });
+      await put(`/api/retirement/plans/${probe.uuid}`, { settings: { phases: { no_go_age: 80 } } }).expect(200);
+      await del(`/api/retirement/plans/${probe.uuid}`).expect(200);
       await put(`/api/retirement/plans/${basePlan.uuid}`, { settings: {} }).expect(200);
     });
   });
@@ -242,33 +251,43 @@ describe('Retirement planning routes', () => {
   describe('accounts: tax treatment, owner and the Roth share', () => {
     const accountBody = { name: 'Workplace 401k', account_type: 'investment', account_group: 'investments', type: 'Asset', subtype: '401k' };
 
-    it('takes tax_treatment, owner_person_id and roth_percent on the account update, and keeps them when not sent', async () => {
+    it('takes tax_treatment, owner_person_id and a mixed account\'s split on the account update, and keeps them when not sent', async () => {
       const res = await put(`/api/accounts/${workplace.uuid}`, {
         ...accountBody,
-        tax_treatment: 'traditional',
+        tax_treatment: 'mixed',
         owner_person_id: self.id,
-        roth_percent: 25,
-        roth_percent_as_of: '2026-09-30',
+        tax_split: { traditional: 55, roth: 35, taxable: 10 },
+        tax_split_as_of: '2026-09-30',
       });
       expect(res.status, JSON.stringify(res.body)).toBe(200);
-      expect(res.body).toMatchObject({ tax_treatment: 'traditional', owner_person_id: self.id, roth_percent: '25.00', roth_percent_as_of: '2026-09-30' });
+      expect(res.body).toMatchObject({ tax_treatment: 'mixed', owner_person_id: self.id, tax_split: { traditional: 55, roth: 35, taxable: 10 }, tax_split_as_of: '2026-09-30' });
 
       await put(`/api/accounts/${workplace.uuid}`, { ...accountBody, notes: 'Edited' }).expect(200);
       const after = await get(`/api/accounts/${workplace.uuid}`).expect(200);
-      expect(after.body).toMatchObject({ tax_treatment: 'traditional', owner_person_id: self.id, roth_percent: '25.00', notes: 'Edited' });
+      expect(after.body).toMatchObject({ tax_treatment: 'mixed', owner_person_id: self.id, tax_split: { traditional: 55, roth: 35, taxable: 10 }, notes: 'Edited' });
       const list = await get('/api/accounts').expect(200);
-      expect(list.body.accounts.find((a: { uuid: string }) => a.uuid === workplace.uuid)).toMatchObject({ tax_treatment: 'traditional', owner_person_id: self.id });
+      expect(list.body.accounts.find((a: { uuid: string }) => a.uuid === workplace.uuid)).toMatchObject({ tax_treatment: 'mixed', tax_split: { roth: 35 } });
+
+      // As FormData sends it: the split as JSON text.
+      const asText = await put(`/api/accounts/${workplace.uuid}`, { ...accountBody, tax_split: JSON.stringify({ traditional: 55, roth: 35, taxable: 10 }) });
+      expect(asText.status, JSON.stringify(asText.body)).toBe(200);
     });
 
-    it('refuses a Roth share on an account that is not traditional, an unknown treatment and another ledger\'s person', async () => {
-      const roth = await put(`/api/accounts/${brokerage.uuid}`, { name: 'Brokerage', account_type: 'investment', account_group: 'investments', roth_percent: 10 });
-      expect(roth.status).toBe(400);
-      expect(roth.body.code).toBe('ROTH_PERCENT_NOT_TRADITIONAL');
-      // Making the 401(k) a Roth account while its Roth share stands is refused too, until it is cleared.
-      const away = await put(`/api/accounts/${workplace.uuid}`, { ...accountBody, tax_treatment: 'roth' });
-      expect(away.body.code).toBe('ROTH_PERCENT_NOT_TRADITIONAL');
+    it('refuses a split without mixed, mixed without a split, a split that does not add up, and another ledger\'s person', async () => {
+      const notMixed = await put(`/api/accounts/${brokerage.uuid}`, { name: 'Brokerage', account_type: 'investment', account_group: 'investments', tax_split: { traditional: 50, roth: 50 } });
+      expect(notMixed.status).toBe(400);
+      expect(notMixed.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'tax_split' });
+      const noSplit = await put(`/api/accounts/${brokerage.uuid}`, { name: 'Brokerage', account_type: 'investment', account_group: 'investments', tax_treatment: 'mixed' });
+      expect(noSplit.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'tax_split' });
+      // Moving the 401(k) off mixed while its split stands is refused, until the split is cleared with it.
+      const away = await put(`/api/accounts/${workplace.uuid}`, { ...accountBody, tax_treatment: 'traditional' });
+      expect(away.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'tax_split' });
+      expect((await put(`/api/accounts/${workplace.uuid}`, { ...accountBody, tax_split: { traditional: 60, roth: 30 } })).status).toBe(400);
+      expect((await put(`/api/accounts/${workplace.uuid}`, { ...accountBody, tax_split: { traditional: 100 } })).status).toBe(400);
       expect((await put(`/api/accounts/${workplace.uuid}`, { ...accountBody, tax_treatment: 'bitcoin' })).status).toBe(400);
-      expect((await put(`/api/accounts/${workplace.uuid}`, { ...accountBody, roth_percent: 101 })).status).toBe(400);
+      const moved = await put(`/api/accounts/${brokerage.uuid}`, { name: 'Brokerage', account_type: 'investment', account_group: 'investments', tax_treatment: 'taxable', tax_split: null });
+      expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+      await put(`/api/accounts/${brokerage.uuid}`, { name: 'Brokerage', account_type: 'investment', account_group: 'investments', tax_treatment: null }).expect(200);
 
       const theirs = await one('INSERT INTO household_people (name, birth_date, relationship) VALUES ($1, $2, $3) RETURNING id, uuid', ['Theirs', '1970-01-01', 'self'], other);
       const foreign = await put(`/api/accounts/${workplace.uuid}`, { ...accountBody, owner_person_id: theirs.id });
@@ -343,10 +362,15 @@ describe('Retirement planning routes', () => {
         cash_percent: 10,
         annual_contribution: 12000,
         annual_employer_contribution: 4000,
-        roth_contribution_percent: 50,
+        contribution_split: { traditional: 25, roth: 75 },
+        employer_contribution_treatment: 'roth',
       });
       expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-      expect(ok.body).toMatchObject({ included: true, annual_contribution: '12000.00', roth_contribution_percent: '50.00', stock_percent: '70.00' });
+      expect(ok.body).toMatchObject({ included: true, annual_contribution: '12000.00', contribution_split: { traditional: 25, roth: 75 }, employer_contribution_treatment: 'roth', stock_percent: '70.00' });
+      // A contribution split is a mixed account's.
+      const notMixed = await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${checking.uuid}`, { contribution_split: { traditional: 50, roth: 50 } });
+      expect(notMixed.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'contribution_split' });
+      expect((await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${workplace.uuid}`, { employer_contribution_treatment: 'taxable' })).status).toBe(400);
 
       const theirs = await one(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Theirs', 'checking', 'cash', 'Asset') RETURNING id, uuid`, [], other);
       await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${theirs.uuid}`, { included: true }).expect(404);
@@ -439,14 +463,15 @@ describe('Retirement planning routes', () => {
 
       // The manual mix, the contributions and the Roth parts.
       expect(acct(workplace.uuid)).toMatchObject({
-        tax_treatment: 'traditional',
+        tax_treatment: 'mixed',
         owner_person_uuid: self.uuid,
         allocation: { stock: 0.7, bond: 0.2, cash: 0.1 },
         annual_contribution_cents: 1_200_000,
         annual_employer_contribution_cents: 400_000,
-        roth_fraction: 0.25,
-        roth_percent_as_of: '2026-09-30',
-        roth_contribution_fraction: 0.5,
+        tax_split: { traditional: 0.55, roth: 0.35, taxable: 0.1 },
+        tax_split_as_of: '2026-09-30',
+        contribution_split: { traditional: 0.25, roth: 0.75 },
+        employer_contribution_treatment: 'roth',
       });
       expect(meta(workplace.uuid)).toMatchObject({ allocation_source: 'manual', source: 'base' });
     });
@@ -459,6 +484,17 @@ describe('Retirement planning routes', () => {
         [checking.uuid, brokerage.uuid, workplace.uuid].map((uuid) => ['BALANCE_UNAVAILABLE', uuid]).sort(),
       );
       expect(answer.accounts.every((a) => a.balance_unavailable && a.balance_cents === null && !a.in_model)).toBe(true);
+    });
+
+    it('leaves out a mixed account whose stored split no longer adds up, with a warning', async () => {
+      await tenant.pool.query(`UPDATE accounts SET tax_split = '{"traditional": 60, "roth": 30}' WHERE id = $1`, [workplace.id]);
+      try {
+        const answer = await model(basePlan.uuid);
+        expect(answer.warnings).toEqual([expect.objectContaining({ code: 'TAX_SPLIT_INVALID', account_uuid: workplace.uuid })]);
+        expect(answer.model.accounts.find((a) => a.uuid === workplace.uuid)).toBeUndefined();
+      } finally {
+        await tenant.pool.query(`UPDATE accounts SET tax_split = '{"traditional": 55, "roth": 35, "taxable": 10}' WHERE id = $1`, [workplace.id]);
+      }
     });
 
     it('averages the last 12 complete months of each expense item, with the bill and plan fallbacks', async () => {
@@ -482,6 +518,32 @@ describe('Retirement planning routes', () => {
       expect(line(insurance.uuid)).toMatchObject({ inflation_class: 'healthcare' });
       // No history and no bill: its plan amount.
       expect(meta(newItem.uuid)).toMatchObject({ actual_monthly_cents: 5_000, actual_source: 'planned' });
+    });
+
+    it('divides by calendar months, counting a month the ledger has no budget period for', async () => {
+      // An item begun on the 20th three months back (a part month, counted whole), spent in that
+      // month and last month; the month between has no budget period at all.
+      const start = addMonths(firstOfMonth(today), -3);
+      const gym = await one(
+        `INSERT INTO budget_items (name, expense_type, default_budget_amount, created_at) VALUES ('Gym', 'Expense', 999, ($1::date + 19) + time '12:00') RETURNING id, uuid`,
+        [start],
+      );
+      const gap = addMonths(firstOfMonth(today), -2);
+      await tenant.pool.query('DELETE FROM budget_period WHERE start_date = $1', [gap]);
+      expect((await one<{ n: number }>('SELECT count(*)::int AS n FROM budget_period WHERE start_date = $1', [gap])).n).toBe(0);
+      for (const [k, amount] of [[-3, '-45.00'], [-2, '-15.00'], [-1, '-30.00']] as const) {
+        await tenant.pool.query(
+          `INSERT INTO transactions (account_id, amount, transaction_date, type, description, budget_item_id) VALUES ($1, $2, $3, 'expense', 'Fixture', $4)`,
+          [checking.id, amount, addMonths(firstOfMonth(today), k).slice(0, 8) + '25', gym.id],
+        );
+      }
+      const answer = await model(basePlan.uuid);
+      // 90.00 over 3 calendar months, the gap month included.
+      expect(answer.spending.find((s) => s.budget_item_uuid === gym.uuid)).toMatchObject({ actual_monthly_cents: 3_000, actual_source: 'history', history_months: 3 });
+      // Groceries' gap-month transaction lost its period, and still counts: 100.00 a month over 12.
+      expect(answer.spending.find((s) => s.budget_item_uuid === groceries.uuid)).toMatchObject({ actual_monthly_cents: 10_000, history_months: 12 });
+      await tenant.pool.query('DELETE FROM transactions WHERE budget_item_id = $1', [gym.id]);
+      await tenant.pool.query('DELETE FROM budget_items WHERE id = $1', [gym.id]);
     });
 
     it('uses the planned or a custom amount by the basis', async () => {

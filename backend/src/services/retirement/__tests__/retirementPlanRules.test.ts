@@ -6,11 +6,40 @@ import {
   defaultAccountIncluded,
   defaultSpendingFate,
   mergeScenario,
+  phasesProblem,
+  splitFractions,
+  taxSplitProblem,
+  taxSplitSchema,
   retirementPlanSettingsPatchSchema,
   retirementPlanSettingsSchema,
   settingsReturns,
   suggestedTaxTreatment,
 } from '@nuggets/shared';
+
+describe('taxSplitSchema', () => {
+  it('takes parts of the bucket treatments summing to exactly 100, two or more above zero', () => {
+    expect(taxSplitSchema.safeParse({ traditional: 55, roth: 35, taxable: 10 }).success).toBe(true);
+    expect(taxSplitSchema.safeParse({ traditional: 33.33, roth: 33.33, taxable: 33.34, hsa: 0 }).success).toBe(true);
+    for (const bad of [
+      { traditional: 100 },
+      { traditional: 100, roth: 0 },
+      { traditional: 50, roth: 49.99 },
+      { traditional: 50.005, roth: 49.995 },
+      { traditional: 120, roth: -20 },
+      { traditional: 50, mixed: 50 },
+      { traditional: 50, none: 50 },
+      { traditional: '50', roth: 50 },
+    ]) {
+      expect(taxSplitSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+    expect(taxSplitProblem({ traditional: 60, roth: 30 })).toMatch(/add up to 100/);
+    expect(splitFractions({ traditional: 55, roth: 45, cash: 0 })).toEqual({ traditional: 0.55, roth: 0.45 });
+  });
+
+  it('is never suggested: an account is mixed only when the member says so', () => {
+    expect(suggestedTaxTreatment({ account_type: 'investment', subtype: '401k' })).toBe('traditional');
+  });
+});
 
 describe('retirementPlanSettingsSchema', () => {
   it('fills an empty document with the defaults', () => {
@@ -23,6 +52,18 @@ describe('retirementPlanSettingsSchema', () => {
       spending_curve: 'flat',
       target: { min_ending_balance: '0.00' },
     });
+  });
+
+  it('refuses slow-go at or after no-go, in a patch and on the merged document', () => {
+    const patch = retirementPlanSettingsPatchSchema.safeParse({ phases: { slow_go_age: 85, no_go_age: 85 } });
+    expect(patch.success).toBe(false);
+    expect(patch.error?.issues[0]?.path).toEqual(['phases', 'slow_go_age']);
+    // One age sent: the other is the default's (no-go 85).
+    const whole = retirementPlanSettingsSchema.safeParse({ phases: { slow_go_age: 90 } });
+    expect(whole.success).toBe(false);
+    expect(whole.error?.issues[0]?.path).toEqual(['phases', 'slow_go_age']);
+    expect(phasesProblem({ phases: { ...DEFAULT_RETIREMENT_SETTINGS.phases, slow_go_age: 86 } })).not.toBeNull();
+    expect(retirementPlanSettingsSchema.parse({ phases: { slow_go_age: 70, no_go_age: 80 } }).phases).toMatchObject({ slow_go_age: 70, no_go_age: 80 });
   });
 
   it('keeps the defaults beside a nested key it is sent', () => {

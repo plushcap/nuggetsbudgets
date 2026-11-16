@@ -10,9 +10,13 @@ import {
   cashFlowStartKind,
   defaultAccountIncluded,
   defaultSpendingFate,
+  employerContributionTreatment,
+  splitFractions,
+  taxSplitSchema,
   milestoneKind,
   mergeScenario,
   retirementPlanSettingsPatchSchema,
+  mergeRetirementSettings,
   retirementPlanSettingsSchema,
   securityType,
   spendingAmountBasis,
@@ -26,6 +30,8 @@ import {
   type CashFlowStart,
   type HouseholdRelationship,
   type InflationClass,
+  type EmployerContributionTreatment,
+  type ModelAccountTreatment,
   type ModelTaxTreatment,
   type RetirementAllocation,
   type RetirementAllocationSource,
@@ -63,7 +69,8 @@ const logger = createLogger({ service: 'RetirementModelService' });
  *   without holdings, the plan's manual mix; else by treatment (cash all cash, others 60/40).
  * - Fee: the holdings' value-weighted expense ratio (a security without one counts as none).
  * - A budget item's actual figure: its average spend over the last 12 complete calendar months
- *   before the household's today (each month's budget period, closed or not), over the months
+ *   before the household's today (its transactions dated in them, filed under a period or not, the
+ *   period closed or not), over the calendar months
  *   since the item began; a bill without history uses its schedule (amount ÷ months between
  *   payments); any other item without history its plan amount (default_budget_amount).
  */
@@ -174,26 +181,32 @@ async function baselinesOf(
   if (items.length === 0) return out;
   const monthStart = firstOfMonth(today);
   const windowStart = addMonths(monthStart, -12);
-  const { rows } = await sql<{ id: number; total: string | null; transactions: number; months: number }>`
-    WITH win AS (
-      SELECT id, start_date FROM budget_period WHERE start_date >= ${windowStart}::date AND start_date < ${monthStart}::date
-    ),
-    spent AS (
-      SELECT t.budget_item_id, SUM(t.amount) AS total, count(*)::int AS transactions, MIN(win.start_date) AS first_month
+  // By transaction date: a month counts whether or not the ledger has a budget period for it.
+  const { rows: sums } = await sql<{ id: number; total: string | null; transactions: number; first_month: string | null; created_month: string }>`
+    WITH spent AS (
+      SELECT t.budget_item_id, SUM(t.amount) AS total, count(*)::int AS transactions,
+             date_trunc('month', MIN(t.transaction_date))::date AS first_month
         FROM transactions t
-        JOIN win ON win.id = t.budget_period_id
        WHERE t.budget_item_id = ANY(${items.map((i) => i.id)}::int[])
+         AND t.transaction_date >= ${windowStart}::date AND t.transaction_date < ${monthStart}::date
          AND t.type IN (${sql.lit(transactionType.enum.expense)}, ${sql.lit(transactionType.enum.income)})
          AND (t.is_split_parent IS NULL OR t.is_split_parent = false)
        GROUP BY t.budget_item_id
     )
-    SELECT bi.id, s.total, COALESCE(s.transactions, 0) AS transactions,
-           (SELECT count(*)::int FROM win
-             WHERE win.start_date >= LEAST(date_trunc('month', bi.created_at AT TIME ZONE app_timezone())::date, s.first_month)) AS months
+    SELECT bi.id, s.total, COALESCE(s.transactions, 0) AS transactions, s.first_month::text AS first_month,
+           date_trunc('month', bi.created_at AT TIME ZONE app_timezone())::date::text AS created_month
       FROM budget_items bi
       LEFT JOIN spent s ON s.budget_item_id = bi.id
      WHERE bi.id = ANY(${items.map((i) => i.id)}::int[])
   `.execute(getDb());
+  // The divisor is calendar months: from the month the item began (the earlier of the month it was
+  // created and the month of its first transaction in the window, but not before the window) to
+  // this month. A part month at its start counts as a whole one.
+  const rows = sums.map((r) => {
+    const began = r.first_month !== null && r.first_month < r.created_month ? r.first_month : r.created_month;
+    const from = began < windowStart ? windowStart : began;
+    return { ...r, months: Math.max(0, monthsBetween(from, monthStart)) };
+  });
   const byId = new Map(rows.map((r) => [r.id, r]));
   for (const item of items) {
     const row = byId.get(item.id);
@@ -216,6 +229,10 @@ async function baselinesOf(
   return out;
 }
 
+/** Calendar months from one 'YYYY-MM-DD' day's month to another's. */
+const monthsBetween = (from: string, to: string): number =>
+  (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5, 7)) - Number(from.slice(5, 7));
+
 /** A stored settings document read as the schema reads it; one that no longer reads (a key since removed) falls back, logged. */
 function readSettings(planId: number, stored: unknown): RetirementPlanSettingsPatch {
   const parsed = retirementPlanSettingsPatchSchema.safeParse(stored ?? {});
@@ -226,6 +243,13 @@ function readSettings(planId: number, stored: unknown): RetirementPlanSettingsPa
 
 type AccountMeta = RetirementModelAnswer['accounts'][number];
 type SpendingMeta = RetirementModelAnswer['spending'][number];
+
+/** A stored split (percent) as fractions, or null when there is none or it doesn't read (taxSplitSchema). */
+function readSplit(stored: unknown): Partial<Record<ModelTaxTreatment, number>> | null {
+  if (stored === null || stored === undefined) return null;
+  const parsed = taxSplitSchema.safeParse(stored);
+  return parsed.success ? splitFractions(parsed.data) : null;
+}
 
 const centsOrNull = (value: string | null): number | null => (value === null ? null : numericToCents(value));
 const fraction = (percent: string | null): number => (percent === null ? 0 : Number(percent) / 100);
@@ -245,7 +269,7 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
   const people = await getDb().selectFrom('household_people').select(['id', 'uuid', 'name', 'birth_date', 'relationship', 'sort_order']).orderBy('sort_order').orderBy('birth_date').orderBy('id').execute();
   const accounts = await getDb()
       .selectFrom('accounts')
-      .select(['id', 'uuid', 'name', 'type', 'account_type', 'subtype', 'tax_treatment', 'owner_person_id', 'roth_percent', 'roth_percent_as_of', 'close_account', 'hide_account'])
+      .select(['id', 'uuid', 'name', 'type', 'account_type', 'subtype', 'tax_treatment', 'owner_person_id', 'tax_split', 'tax_split_as_of', 'close_account', 'hide_account'])
       // Liabilities aren't in a plan in this phase.
       .where((eb) => eb.or([eb('type', 'is', null), eb('type', '!=', assetType.enum.Liability)]))
       .orderBy('name')
@@ -269,7 +293,10 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
   const personUuid = new Map(people.map((p) => [p.id, p.uuid]));
   const uuidOfPerson = (id: number | null): string | null => (id === null ? null : (personUuid.get(id) ?? null));
 
-  const baseSettings = retirementPlanSettingsSchema.parse(readSettings(base.id, base.settings));
+  // A stored document whose phases no longer pass the check still reads (merged, unchecked): the page can fix it.
+  const basePatch = readSettings(base.id, base.settings);
+  const baseParsed = retirementPlanSettingsSchema.safeParse(basePatch);
+  const baseSettings = baseParsed.success ? baseParsed.data : mergeRetirementSettings(DEFAULT_RETIREMENT_SETTINGS, basePatch);
   const scenarioSettings = scenario ? readSettings(scenario.id, scenario.settings) : null;
 
   const rowsOf = <T extends { plan_id: number }>(rows: T[], planId: number) => rows.filter((r) => r.plan_id === planId);
@@ -340,16 +367,21 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
       allocation = treatment === taxTreatment.enum.cash ? ALL_CASH : SIXTY_FORTY;
       allocationSource = 'treatment';
     }
-    const inModel = balanceCents !== null && treatment !== taxTreatment.enum.none;
+    const mixed = treatment === taxTreatment.enum.mixed;
+    // A mixed account's split as stored (the database holds one exactly when it is mixed).
+    const taxSplit = mixed ? readSplit(account.tax_split) : null;
+    const inModel = balanceCents !== null && treatment !== taxTreatment.enum.none && (!mixed || taxSplit !== null);
     if (balanceCents === null) {
       warnings.push({ code: 'BALANCE_UNAVAILABLE', account_uuid: account.uuid, message: `The balance of ${account.name} couldn't be computed, so the plan leaves it out.` });
+    } else if (mixed && taxSplit === null) {
+      warnings.push({ code: 'TAX_SPLIT_INVALID', account_uuid: account.uuid, message: `The tax split of ${account.name} doesn't add up, so the plan leaves it out. Edit the account's split.` });
     }
     if (inModel) {
       modelAccounts.push({
         uuid: account.uuid,
         name: account.name,
         balance_cents: balanceCents,
-        tax_treatment: treatment as ModelTaxTreatment,
+        tax_treatment: treatment as ModelAccountTreatment,
         owner_person_uuid: uuidOfPerson(account.owner_person_id),
         included: row ? row.included : defaultAccountIncluded({ ...account, tax_treatment: stored }),
         annual_contribution_cents: row ? numericToCents(row.annual_contribution) : 0,
@@ -357,9 +389,10 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
         allocation,
         fee_percent: held?.feePercent ?? 0,
         expected_return_percent: row && row.expected_return_percent !== null ? Number(row.expected_return_percent) : null,
-        roth_fraction: treatment === taxTreatment.enum.traditional ? fraction(account.roth_percent) : 0,
-        roth_percent_as_of: account.roth_percent_as_of,
-        roth_contribution_fraction: row ? fraction(row.roth_contribution_percent) : 0,
+        tax_split: taxSplit,
+        tax_split_as_of: mixed ? account.tax_split_as_of : null,
+        contribution_split: mixed && row ? readSplit(row.contribution_split) : null,
+        employer_contribution_treatment: (row?.employer_contribution_treatment ?? employerContributionTreatment.enum.traditional) as EmployerContributionTreatment,
       });
     }
     accountsMeta.push({

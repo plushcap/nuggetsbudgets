@@ -1,0 +1,199 @@
+import React, { useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import toast from 'react-hot-toast';
+import { Button, Dialog, DropdownMenu, Flex, Select, TextField } from '@radix-ui/themes';
+import { ChevronDown } from 'lucide-react';
+import type { RetirementPlan } from '@nuggets/shared';
+import FormSelectRoot from '../forms/FormSelectRoot';
+import { fieldErrorProps } from '../forms/FieldError';
+import { FormField } from '../FormSection';
+import FormActions from '../FormActions';
+import ConfirmationDialog from '../ConfirmationDialog';
+import { useConfirmation } from '../../hooks/useConfirmation';
+import { useFormReset } from '../../hooks/useFormReset';
+import { useCreateRetirementPlanMutation, useDeleteRetirementPlanMutation, useUpdateRetirementPlanMutation } from '../../hooks/queries/retirement';
+import { createDefaultRetirementPlanNameForm, type RetirementPlanNameFormData } from '../../types/forms';
+import { apiErrorMessage } from '../../utils/errors';
+import { logger } from '../../utils/logger';
+
+const nameSchema = z.object({
+  name: z.string().trim().min(1, 'Give it a name').max(100, 'At most 100 characters'),
+});
+
+interface NameDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  description: string;
+  initial: string;
+  submitText: string;
+  onSubmit: (name: string) => Promise<void>;
+}
+
+/** A plan's name: a new scenario's, or a rename. */
+const NameDialog: React.FC<NameDialogProps> = ({ open, onOpenChange, title, description, initial, submitText, onSubmit }) => {
+  const { register, handleSubmit, reset, formState } = useForm<RetirementPlanNameFormData>({
+    defaultValues: createDefaultRetirementPlanNameForm(initial),
+    resolver: zodResolver(nameSchema),
+  });
+  useFormReset(reset, createDefaultRetirementPlanNameForm(initial), [open, initial]);
+  const id = 'retirement-plan-name';
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Content maxWidth="440px">
+        <Dialog.Title>{title}</Dialog.Title>
+        <Dialog.Description size="2" color="gray" mb="4">
+          {description}
+        </Dialog.Description>
+        <form onSubmit={handleSubmit(async ({ name }) => onSubmit(name.trim()))} noValidate>
+          <Flex direction="column" gap="4">
+            <FormField label="Name" htmlFor={id} error={formState.errors.name?.message}>
+              <TextField.Root id={id} size="3" {...register('name')} {...fieldErrorProps(id, formState.errors.name)} />
+            </FormField>
+            <FormActions>
+              <Dialog.Close>
+                <Button type="button" size="3" variant="soft" color="gray">
+                  Cancel
+                </Button>
+              </Dialog.Close>
+              <Button type="submit" size="3" loading={formState.isSubmitting}>
+                {submitText}
+              </Button>
+            </FormActions>
+          </Flex>
+        </form>
+      </Dialog.Content>
+    </Dialog.Root>
+  );
+};
+
+interface ScenarioPickerProps {
+  base: RetirementPlan;
+  scenarios: readonly RetirementPlan[];
+  current: RetirementPlan;
+  /** Shows another plan (its uuid). */
+  onChoose: (uuid: string) => void;
+}
+
+/**
+ * The plan shown: the base plan or one of its scenarios, with New scenario, Rename and Delete.
+ * A scenario starts empty, so it is the base plan until something in it is changed.
+ */
+const ScenarioPicker: React.FC<ScenarioPickerProps> = ({ base, scenarios, current, onChoose }) => {
+  const [dialog, setDialog] = useState<'new' | 'rename' | null>(null);
+  const create = useCreateRetirementPlanMutation();
+  const update = useUpdateRetirementPlanMutation();
+  const remove = useDeleteRetirementPlanMutation();
+  const { confirmAsync, dialogProps } = useConfirmation();
+  const isBase = current.uuid === base.uuid;
+
+  const newScenario = async (name: string) => {
+    try {
+      const plan = await create.mutateAsync({ name, parent_plan_uuid: base.uuid });
+      toast.success(`Scenario “${plan.name}” made`);
+      setDialog(null);
+      onChoose(plan.uuid);
+    } catch (err) {
+      logger.error({ err }, 'Failed to create a retirement scenario');
+      toast.error(apiErrorMessage(err, 'Couldn’t make the scenario'));
+    }
+  };
+
+  const rename = async (name: string) => {
+    try {
+      await update.mutateAsync({ uuid: current.uuid, data: { name } });
+      toast.success('Renamed');
+      setDialog(null);
+    } catch (err) {
+      logger.error({ err }, 'Failed to rename a retirement plan');
+      toast.error(apiErrorMessage(err, 'Couldn’t rename it'));
+    }
+  };
+
+  const deletePlan = async () => {
+    const confirmed = await confirmAsync(
+      isBase
+        ? {
+            title: `Delete the plan “${current.name}”?`,
+            message:
+              scenarios.length > 0
+                ? `Its ${scenarios.length} ${scenarios.length === 1 ? 'scenario goes' : 'scenarios go'} with it. The household’s people, accounts and budget stay as they are.`
+                : 'The household’s people, accounts and budget stay as they are. You can start a new plan afterwards.',
+            confirmText: 'Delete plan',
+          }
+        : {
+            title: `Delete the scenario “${current.name}”?`,
+            message: 'Its changes are deleted. The base plan stays as it is.',
+            confirmText: 'Delete scenario',
+          },
+    );
+    if (!confirmed) return;
+    try {
+      await remove.mutateAsync(current.uuid);
+      toast.success(isBase ? 'Plan deleted' : 'Scenario deleted');
+      if (!isBase) onChoose(base.uuid);
+    } catch (err) {
+      logger.error({ err }, 'Failed to delete a retirement plan');
+      toast.error(apiErrorMessage(err, 'Couldn’t delete it'));
+    }
+  };
+
+  return (
+    <Flex gap="2" align="center" wrap="wrap">
+      <FormSelectRoot size="3" value={current.uuid} onValueChange={onChoose}>
+        <Select.Trigger aria-label="Plan shown" />
+        <Select.Content>
+          <Select.Item value={base.uuid}>Base: {base.name}</Select.Item>
+          {scenarios.length > 0 && <Select.Separator />}
+          {scenarios.map((plan) => (
+            <Select.Item key={plan.uuid} value={plan.uuid}>
+              {plan.name}
+            </Select.Item>
+          ))}
+        </Select.Content>
+      </FormSelectRoot>
+      <Button size="3" onClick={() => setDialog('new')}>
+        New scenario
+      </Button>
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger>
+          <Button size="3" variant="soft" color="gray">
+            {isBase ? 'Plan' : 'Scenario'}
+            <ChevronDown size={15} aria-hidden="true" />
+          </Button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="end">
+          <DropdownMenu.Item onSelect={() => setDialog('rename')}>Rename</DropdownMenu.Item>
+          <DropdownMenu.Separator />
+          <DropdownMenu.Item color="red" onSelect={() => void deletePlan()}>
+            {isBase ? 'Delete plan' : 'Delete scenario'}
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Root>
+
+      <NameDialog
+        open={dialog === 'new'}
+        onOpenChange={(open) => setDialog(open ? 'new' : null)}
+        title="New scenario"
+        description="A scenario starts as the base plan. Change what you want to try in it (a retirement age, a spending fate, an assumption); the base plan stays as it is."
+        initial=""
+        submitText="Make scenario"
+        onSubmit={newScenario}
+      />
+      <NameDialog
+        open={dialog === 'rename'}
+        onOpenChange={(open) => setDialog(open ? 'rename' : null)}
+        title={isBase ? 'Rename the plan' : 'Rename the scenario'}
+        description="The name shows in the picker and on the Compare view."
+        initial={current.name}
+        submitText="Rename"
+        onSubmit={rename}
+      />
+      <ConfirmationDialog {...dialogProps} isLoading={remove.isPending} />
+    </Flex>
+  );
+};
+
+export default ScenarioPicker;

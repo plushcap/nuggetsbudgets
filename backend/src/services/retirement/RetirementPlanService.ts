@@ -3,6 +3,9 @@ import {
   DEFAULT_RETIREMENT_SETTINGS,
   accountMixProblem,
   cashFlowEndKind,
+  employerContributionTreatment,
+  taxTreatment,
+  type TaxSplit,
   cashFlowProblem,
   cashFlowStartKind,
   inflationClass,
@@ -11,6 +14,9 @@ import {
   defaultAccountIncluded,
   defaultSpendingFate,
   householdRelationship,
+  mergeRetirementSettings,
+  phasesProblem,
+  retirementPlanSettingsPatchSchema,
   retirementPlanSettingsSchema,
   spendingItemProblem,
   type RetirementAccountSettingsBody,
@@ -176,9 +182,22 @@ export async function createPlan(input: RetirementPlanCreateInput, userId: numbe
   return planAnswer(await planByUuid(created.uuid));
 }
 
-/** The settings document to store: a base's whole (defaults filled in), a scenario's as sent. */
-function storedSettings(plan: { parent_plan_id: number | null }, patch: RetirementPlanSettingsPatch): object {
-  return plan.parent_plan_id === null ? retirementPlanSettingsSchema.parse(patch) : patch;
+/**
+ * The settings document to store: a base's whole (defaults filled in), a scenario's as sent. Either
+ * is checked whole (a scenario's merged over its base's): slow-go must start before no-go, else 400.
+ */
+async function storedSettings(plan: { parent_plan_id: number | null }, patch: RetirementPlanSettingsPatch): Promise<object> {
+  if (plan.parent_plan_id === null) {
+    const whole = retirementPlanSettingsSchema.safeParse(patch);
+    if (!whole.success) throw invalidRow({ field: 'settings.phases.slow_go_age', message: whole.error.issues[0]?.message ?? 'The settings do not fit together.' });
+    return whole.data;
+  }
+  const base = await getDb().selectFrom('retirement_plans').select('settings').where('id', '=', plan.parent_plan_id).executeTakeFirstOrThrow();
+  const baseRead = retirementPlanSettingsPatchSchema.safeParse(base.settings ?? {});
+  const merged = mergeRetirementSettings(DEFAULT_RETIREMENT_SETTINGS, baseRead.success ? baseRead.data : {}, patch);
+  const problem = phasesProblem(merged);
+  if (problem) throw invalidRow({ field: 'settings.phases.slow_go_age', message: problem });
+  return patch;
 }
 
 export async function updatePlan(uuid: string, input: RetirementPlanUpdateInput, userId: number) {
@@ -188,7 +207,7 @@ export async function updatePlan(uuid: string, input: RetirementPlanUpdateInput,
     .set({
       ...(input.name !== undefined && { name: input.name }),
       ...(input.notes !== undefined && { notes: input.notes }),
-      ...(input.settings !== undefined && { settings: asJson(storedSettings(plan, input.settings)) }),
+      ...(input.settings !== undefined && { settings: asJson(await storedSettings(plan, input.settings)) }),
       updated_by_user_id: userId,
     })
     .where('id', '=', plan.id)
@@ -221,7 +240,8 @@ interface AccountSettingsValues {
   included: boolean;
   annual_contribution: Amount;
   annual_employer_contribution: Amount;
-  roth_contribution_percent: Amount;
+  contribution_split: TaxSplit | null;
+  employer_contribution_treatment: string;
   expected_return_percent: Amount | null;
   stock_percent: Amount | null;
   bond_percent: Amount | null;
@@ -290,7 +310,8 @@ const ACCOUNT_SETTING_FIELDS = [
   'included',
   'annual_contribution',
   'annual_employer_contribution',
-  'roth_contribution_percent',
+  'contribution_split',
+  'employer_contribution_treatment',
   'expected_return_percent',
   'stock_percent',
   'bond_percent',
@@ -323,7 +344,8 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
     included: basis?.included ?? defaultAccountIncluded({ ...account, tax_treatment: account.tax_treatment as Parameters<typeof defaultAccountIncluded>[0]['tax_treatment'] }),
     annual_contribution: basis?.annual_contribution ?? '0',
     annual_employer_contribution: basis?.annual_employer_contribution ?? '0',
-    roth_contribution_percent: basis?.roth_contribution_percent ?? '0',
+    contribution_split: (basis?.contribution_split ?? null) as TaxSplit | null,
+    employer_contribution_treatment: basis?.employer_contribution_treatment ?? employerContributionTreatment.enum.traditional,
     expected_return_percent: basis?.expected_return_percent ?? null,
     stock_percent: basis?.stock_percent ?? null,
     bond_percent: basis?.bond_percent ?? null,
@@ -331,10 +353,15 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
   }, body);
   const mix = accountMixProblem(values);
   if (mix) throw invalidRow({ field: 'stock_percent', message: mix });
+  // A split of the member's contribution is a mixed account's (its parts the schema has checked).
+  if (values.contribution_split !== null && account.tax_treatment !== taxTreatment.enum.mixed) {
+    throw invalidRow({ field: 'contribution_split', message: 'A contribution split is only for a mixed account.' });
+  }
+  const row = { ...values, contribution_split: values.contribution_split === null ? null : asJson(values.contribution_split) };
   await getDb()
     .insertInto('retirement_account_settings')
-    .values({ plan_id: plan.id, account_id: account.id, ...values, created_by_user_id: userId, updated_by_user_id: userId })
-    .onConflict((oc) => oc.columns(['tenant_id', 'plan_id', 'account_id']).doUpdateSet({ ...values, updated_by_user_id: userId }))
+    .values({ plan_id: plan.id, account_id: account.id, ...row, created_by_user_id: userId, updated_by_user_id: userId })
+    .onConflict((oc) => oc.columns(['tenant_id', 'plan_id', 'account_id']).doUpdateSet({ ...row, updated_by_user_id: userId }))
     .execute();
   return present(await rowOf(plan.id), 'the row just written');
 }
