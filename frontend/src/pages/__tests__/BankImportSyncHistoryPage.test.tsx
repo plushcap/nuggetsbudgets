@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { Link, useLocation } from 'react-router-dom';
 import { renderWithProviders } from '../../test/renderWithProviders';
-import { mockApi, type ApiRequest } from '../../test/apiServer';
+import { apiError, mockApi, type ApiRequest } from '../../test/apiServer';
+import { IMPORT_SETTING_KEYS } from '@nuggets/shared';
 import BankImportSyncHistoryPage, { SYNC_SEARCH_DEBOUNCE_MS } from '../BankImportSyncHistoryPage';
 
 const uuidOf = (n: number) => `0193a1c0-0000-7000-8000-${String(n).padStart(12, '0')}`;
@@ -59,6 +60,8 @@ vi.mock('../../hooks/queries', () => ({
     ],
   }),
 }));
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }));
+vi.mock('react-hot-toast', () => ({ toast, default: toast }));
 vi.mock('../../hooks/queries/referenceData', () => ({ useInstitutionsQuery: () => ({ data: [] }) }));
 vi.mock('../../components/BankConnectionTabs', () => ({ default: () => 'Bank connection tabs' }));
 
@@ -74,9 +77,16 @@ const Address = () => <output data-testid="address">{useLocation().search}</outp
 const BareLink = () => <Link to="/import/sync-history">The whole history</Link>;
 const KEY = 'GET /import/sync-log';
 
+/** The ledger's import settings as GET /import/settings answers them: whether a member may sync now. */
+const importSettings = (manual: boolean) => ({
+  settings: Object.fromEntries(
+    IMPORT_SETTING_KEYS.map((key) => [key, { value: key === 'import_manual_sync_enabled' ? String(manual) : null, type: 'string', description: key }]),
+  ),
+});
+
 /** Opens the page at `route`; resolves once the first page of syncs (or the empty state) is drawn. */
-async function open(route = '/import/sync-history', logs = LOGS) {
-  const api = mockApi({ [KEY]: syncLogRoute(logs) });
+async function open(route = '/import/sync-history', logs = LOGS, routes: Record<string, unknown> = {}) {
+  const api = mockApi({ [KEY]: syncLogRoute(logs), 'GET /import/settings': importSettings(true), ...routes });
   renderWithProviders(<Theme><BankImportSyncHistoryPage /><Address /><BareLink /></Theme>, { route });
   await screen.findByRole('region', { name: 'Sync history' });
   await waitFor(() => expect(screen.queryByText('Loading sync history')).not.toBeInTheDocument());
@@ -84,7 +94,9 @@ async function open(route = '/import/sync-history', logs = LOGS) {
 }
 const statusesShown = () => screen.getAllByRole('rowheader').map((cell) => cell.textContent);
 const rowOf = (status: string) => within(screen.getAllByRole('row').find((row) => within(row).queryByText(status))!);
-const lastQuery = (api: ReturnType<typeof mockApi>) => Object.fromEntries(api.calls(KEY).slice(-1)[0].query);
+/** The table's own requests: the page also asks for the newest sync alone (limit 1), to know whether one is running. */
+const listCalls = (api: ReturnType<typeof mockApi>) => api.calls(KEY).filter((call) => call.query.get('limit') !== '1');
+const lastQuery = (api: ReturnType<typeof mockApi>) => Object.fromEntries(listCalls(api).slice(-1)[0].query);
 const address = () => screen.getByTestId('address').textContent;
 const choose = async (filter: string, option: string) => {
   await userEvent.click(screen.getByRole('combobox', { name: filter }));
@@ -93,6 +105,9 @@ const choose = async (filter: string, option: string) => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  toast.mockClear();
+  toast.success.mockClear();
+  toast.error.mockClear();
 });
 
 describe('BankImportSyncHistoryPage', () => {
@@ -256,5 +271,114 @@ describe('BankImportSyncHistoryPage', () => {
     fail = false;
     await userEvent.click(screen.getByRole('button', { name: /again|retry/i }));
     await waitFor(() => expect(statusesShown()).toEqual(['Completed', 'Failed', 'Running']));
+  });
+
+  describe('Retry on a failed sync', () => {
+    const WHOLE = log({ id: 4, uuid: uuidOf(4), sync_status: 'failed', sync_trigger: 'schedule', accounts_synced: 0, transactions_imported: 0, transactions_updated: 0, error_message: 'SimpleFin could not be reached.', sync_start_time: '2026-11-07T06:00:00.000Z' });
+    const retryOf = (status: string) => rowOf(status).getByRole('button', { name: /^Retry the sync/ });
+
+    it('is offered on failed syncs only', async () => {
+      await open();
+      expect(screen.getAllByRole('button', { name: /^Retry the sync/ })).toHaveLength(1);
+      expect(rowOf('Completed').queryByRole('button', { name: /^Retry/ })).toBeNull();
+      expect(rowOf('Running').queryByRole('button', { name: /^Retry/ })).toBeNull();
+    });
+
+    it("syncs again the one account a failed account sync was for, says how it went, and reads the list again", async () => {
+      const api = await open('/import/sync-history', LOGS, {
+        'POST /import/sync/:accountUuid': {
+          success: true,
+          status: 'completed',
+          message: 'Account sync completed successfully',
+          result: { success: true, status: 'completed', transactionsImported: 1, transactionsUpdated: 0, balanceAdjustments: 0, message: 'done' },
+        },
+      });
+      const before = listCalls(api).length;
+      await userEvent.click(retryOf('Failed'));
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Account sync completed successfully'));
+      expect(api.calls('POST /import/sync/:accountUuid').map((call) => call.params.accountUuid)).toEqual([CHECKING]);
+      expect(api.calls('POST /import/sync')).toHaveLength(0);
+      await waitFor(() => expect(listCalls(api).length).toBeGreaterThan(before));
+    });
+
+    it('stays off while its own sync runs: a second click sends nothing', async () => {
+      let answer!: (reply: unknown) => void;
+      const held = new Promise((resolve) => (answer = resolve));
+      const api = await open('/import/sync-history', LOGS, { 'POST /import/sync/:accountUuid': () => held });
+      await userEvent.click(retryOf('Failed'));
+      await waitFor(() => expect(retryOf('Failed')).toBeDisabled());
+      await userEvent.click(retryOf('Failed'), { pointerEventsCheck: 0 });
+      expect(api.calls('POST /import/sync/:accountUuid')).toHaveLength(1);
+      answer({
+        success: true,
+        status: 'completed',
+        message: 'Account sync completed successfully',
+        result: { success: true, status: 'completed', transactionsImported: 0, transactionsUpdated: 0, balanceAdjustments: 0, message: 'done' },
+      });
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+      expect(api.calls('POST /import/sync/:accountUuid')).toHaveLength(1);
+    });
+
+    it('syncs the whole ledger again for a failed sync of the whole ledger', async () => {
+      const api = await open('/import/sync-history', [LOGS[0], WHOLE], {
+        'POST /import/sync': { success: false, status: 'failed', message: 'Sync failed: SimpleFin could not be reached.' },
+      });
+      await userEvent.click(retryOf('Failed'));
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Sync failed: SimpleFin could not be reached.'));
+      expect(api.calls('POST /import/sync')).toHaveLength(1);
+      expect(api.calls('POST /import/sync/:accountUuid')).toHaveLength(0);
+    });
+
+    it("says the server's refusal (another sync started meanwhile) and reads the list again", async () => {
+      const api = await open('/import/sync-history', [LOGS[0], WHOLE], {
+        'POST /import/sync': apiError(409, 'A sync of this tenant is already running. Try again when it finishes.', 'SYNC_IN_PROGRESS'),
+      });
+      const before = listCalls(api).length;
+      await userEvent.click(retryOf('Failed'));
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/already running/)));
+      await waitFor(() => expect(listCalls(api).length).toBeGreaterThan(before));
+    });
+
+    it("is off, saying why, while the ledger doesn't allow a manual sync", async () => {
+      const api = await open('/import/sync-history', LOGS, { 'GET /import/settings': importSettings(false) });
+      await waitFor(() => expect(retryOf('Failed')).toHaveAccessibleDescription('Manual sync is turned off for this ledger'));
+      expect(retryOf('Failed')).toBeDisabled();
+      await userEvent.click(retryOf('Failed'), { pointerEventsCheck: 0 });
+      expect(api.calls('POST /import/sync/:accountUuid')).toHaveLength(0);
+    });
+
+    it('is off, saying why, while another sync of the ledger is running', async () => {
+      const running = log({ id: 9, uuid: uuidOf(9), sync_status: 'started', sync_end_time: null, sync_start_time: new Date(Date.now() - 60_000).toISOString() });
+      await open('/import/sync-history', [running, ...LOGS]);
+      await waitFor(() => expect(retryOf('Failed')).toHaveAccessibleDescription('A sync is running: try again when it ends'));
+      expect(retryOf('Failed')).toBeDisabled();
+    });
+
+    it('is not held off by a sync a stopped server left running hours ago', async () => {
+      const stale = log({ id: 9, uuid: uuidOf(9), sync_status: 'started', sync_end_time: null, sync_start_time: new Date(Date.now() - 3 * 3_600_000).toISOString() });
+      await open('/import/sync-history', [stale, ...LOGS]);
+      await waitFor(() => expect(retryOf('Failed')).toBeEnabled());
+    });
+
+    it('comes back on its own once a running sync is older than any sync takes, with no new answer', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['Date', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+      try {
+        // Began 59 minutes 55 seconds ago, and the log keeps saying so.
+        const running = log({ id: 9, uuid: uuidOf(9), sync_status: 'started', sync_end_time: null, sync_start_time: new Date(Date.now() - 3_595_000).toISOString() });
+        await open('/import/sync-history', [running, ...LOGS]);
+        await waitFor(() => expect(retryOf('Failed')).toBeDisabled());
+        await vi.advanceTimersByTimeAsync(15_000);
+        await waitFor(() => expect(retryOf('Failed')).toBeEnabled());
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('is off, saying why, for an account no longer linked to the bank', async () => {
+      const unlinked = log({ ...LOGS[1], account_id: 8 });
+      await open('/import/sync-history', [LOGS[0], unlinked]);
+      await waitFor(() => expect(retryOf('Failed')).toHaveAccessibleDescription('This account is no longer linked to the bank'));
+      expect(retryOf('Failed')).toBeDisabled();
+    });
   });
 });

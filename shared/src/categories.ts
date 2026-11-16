@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { instant } from './responses.js';
+import { queryTextFilter } from './primitives.js';
 
 /**
  * POST /api/categories and PUT /api/categories/:uuid body: name (trimmed, 1 to 100
@@ -51,3 +52,17 @@ export type CategoryResponse = z.infer<typeof categoryResponseSchema>;
 
 /** GET /api/categories. */
 export const categoryListResponseSchema = z.array(categoryResponseSchema);
+
+/** What `move_to` must be: another category's uuid, or `none`. */
+const MOVE_TO_MESSAGE = "move_to must be another category's uuid, or none";
+
+/**
+ * DELETE /api/categories/:uuid query. Without `move_to`, a category budget items are in is
+ * refused (409 Category in use). With it, its budget items are moved, in the same transaction
+ * as the delete: to the category whose uuid it is, or with `none` to no category. A uuid that
+ * is the category itself, or names no category of the ledger, is 400 INVALID_REFERENCE.
+ */
+export const categoryDeleteQuery = z.object({
+  move_to: queryTextFilter(MOVE_TO_MESSAGE, (value) => value === 'none' || z.uuid().safeParse(value).success),
+});
+export type CategoryDeleteQuery = z.infer<typeof categoryDeleteQuery>;

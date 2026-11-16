@@ -481,6 +481,20 @@ export const defaultNotificationRules: NotificationRules = {
   ],
 };
 
+/** The keys of the starter rules, in the order they're offered. */
+export const STARTER_NOTIFICATION_RULE_KEYS: readonly string[] = ['bill_due_soon', 'over_budget', 'review_reminder'];
+
+/**
+ * What the Notifications page offers a ledger whose rules were emptied (POST
+ * /api/notifications/rules/starter): a bill coming due, a budget item overspent, and the
+ * reminder about transactions waiting for review. Each is the default rule of its key, so a
+ * rule taken out and put back keeps people's choices for it and doesn't repeat what it sent.
+ * Nothing adds them on its own: a ledger that never saved its rules has the defaults already.
+ */
+export const starterNotificationRules: readonly NotificationRule[] = defaultNotificationRules.rules
+  .filter((rule) => STARTER_NOTIFICATION_RULE_KEYS.includes(rule.key))
+  .sort((a, b) => STARTER_NOTIFICATION_RULE_KEYS.indexOf(a.key) - STARTER_NOTIFICATION_RULE_KEYS.indexOf(b.key));
+
 /** One rule as a person sees it: whether it reaches them by email and by push. */
 export const notificationPreferenceSchema = z.object({
   rule: z.string(),
@@ -613,6 +627,20 @@ export const notificationHistoryClearedResponseSchema = z.object({
   message: z.string(),
   deletedCount: z.number().int(),
 });
+
+/**
+ * POST /api/notifications/history/:uuid/retry: a failed notification sent again, and how that
+ * went. `status` is the notification's now: `sent`; `pending`, to be tried again by the queue (or
+ * waiting for email to be set up); `failed` again. `message` says so in words, with why it
+ * didn't go (the history's own reason, never the mail server's text).
+ */
+export const notificationRetryResponseSchema = z.object({
+  success: z.literal(true),
+  status: storedValue(NOTIFICATION_STATUSES).nullable(),
+  sent: z.boolean(),
+  message: z.string(),
+});
+export type NotificationRetryResponse = z.infer<typeof notificationRetryResponseSchema>;
 
 /** A deployment notification setting as the admin page shows it (the SMTP password never: only whether it is set). */
 const notificationSettingView = z.object({

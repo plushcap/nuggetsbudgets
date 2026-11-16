@@ -19,10 +19,16 @@ import { errorCode, errorConstraint } from '../../utils/errors.js';
  */
 export const CATEGORY_NAME_INDEX = 'uq_categories_tenant_name_key';
 
-/** A category request refused: answered with its status, `{ error: heading, code, message }`. */
+/** A category request refused: answered with its status, `{ error: heading, code, message }` (and what it names). */
 export class CategoryError extends DomainError {
-  constructor(status: 404 | 409, heading: string, message: string) {
-    super(status, defaultErrorCode(status), message, {}, { heading });
+  constructor(
+    status: 400 | 404 | 409,
+    heading: string,
+    message: string,
+    code: string = defaultErrorCode(status),
+    details: Readonly<Record<string, unknown>> = {}
+  ) {
+    super(status, code, message, details, { heading });
   }
 }
 
@@ -32,6 +38,23 @@ export const categoryNameTaken = (): CategoryError =>
   new CategoryError(409, 'Category exists', 'A category with this name already exists');
 export const categoryInUse = (): CategoryError =>
   new CategoryError(409, 'Category in use', 'Cannot delete category that is assigned to budget items');
+/**
+ * A delete's `move_to` names no other category of this ledger: itself, or a category that isn't
+ * there (another ledger's answers the same, so nothing about it shows). 400 INVALID_REFERENCE.
+ */
+export const categoryMoveTargetInvalid = (itself: boolean): CategoryError =>
+  new CategoryError(
+    400,
+    'Invalid category to move to',
+    itself
+      ? "A category's budget items can't be moved to the category being deleted: choose another category, or none."
+      : "The category chosen to move them to isn't there any more: choose another category, or none.",
+    'INVALID_REFERENCE',
+    { field: 'move_to' }
+  );
+
+/** Where a delete puts the category's budget items: another category (its uuid), 'none', or (not given) nowhere: refused while it has any. */
+export type CategoryMoveTo = string | undefined;
 
 const CATEGORY_COLUMNS = ['id', 'uuid', 'name', 'description', 'priority', 'notes', 'icon', 'created_at'] as const;
 
@@ -97,22 +120,60 @@ export class CategoryService {
   }
 
   /**
-   * Deletes the category `uuid` names, unless a budget item is in it. The category is locked
-   * first (FOR UPDATE): a budget item put in it meanwhile (its foreign key check takes the
-   * row FOR KEY SHARE) is either waited for and counted, or waits for the delete and then
-   * fails its check; without the lock the delete emptied its category (ON DELETE SET NULL).
-   * A wait past the pool's lock_timeout is a 409 RECORD_BUSY. Answers the deleted id.
+   * Deletes the category `uuid` names, and answers its id and how many budget items it moved.
+   *
+   * Without `moveTo`, as before: refused (409 Category in use) while a budget item is in it.
+   * With `moveTo`, its budget items are moved first, in the same transaction (the request's):
+   * to the category `moveTo` names, or with 'none' to no category. A `moveTo` that is the
+   * category itself, or names no category of this ledger (another ledger's is not visible
+   * under RLS), is a 400 INVALID_REFERENCE before anything is written.
+   *
+   * The category, and the one moved to, are locked first (FOR UPDATE, in one statement in id
+   * order, so two deletes moving each one's items to the other wait in turn rather than
+   * deadlock): a budget item put in either meanwhile (its foreign key check takes the row FOR
+   * KEY SHARE) is either waited for and moved, or waits for the delete and then fails its
+   * check; and the category moved to can't be deleted under the move. Without the lock the
+   * delete emptied its category (ON DELETE SET NULL). A wait past the pool's lock_timeout, or
+   * a deadlock, is a 409 RECORD_BUSY.
    */
-  async remove(uuid: string): Promise<number> {
+  async remove(uuid: string, moveTo?: CategoryMoveTo): Promise<{ id: number; moved: number }> {
+    const target = moveTo === undefined || moveTo === 'none' ? null : moveTo;
+    const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+    if (target !== null && same(target, uuid)) throw categoryMoveTargetInvalid(true);
+
     const locked = await lockRowsForDelete('this category', () =>
-      getDb().selectFrom('categories').select('id').where('uuid', '=', uuid).forUpdate().executeTakeFirst()
+      getDb()
+        .selectFrom('categories')
+        .select(['id', 'uuid'])
+        .where('uuid', 'in', target === null ? [uuid] : [uuid, target])
+        .orderBy('id')
+        .forUpdate()
+        .execute()
     );
-    if (!locked) throw categoryNotFound();
+    const category = locked.find((row) => same(row.uuid, uuid));
+    if (!category) throw categoryNotFound();
 
-    const inUse = await getDb().selectFrom('budget_items').select('id').where('category_id', '=', locked.id).limit(1).executeTakeFirst();
-    if (inUse) throw categoryInUse();
+    let moved = 0;
+    if (moveTo === undefined) {
+      const inUse = await getDb().selectFrom('budget_items').select('id').where('category_id', '=', category.id).limit(1).executeTakeFirst();
+      if (inUse) throw categoryInUse();
+    } else {
+      let targetId: number | null = null;
+      if (target !== null) {
+        const found = locked.find((row) => same(row.uuid, target));
+        if (!found) throw categoryMoveTargetInvalid(false);
+        if (found.id === category.id) throw categoryMoveTargetInvalid(true);
+        targetId = found.id;
+      }
+      const result = await getDb()
+        .updateTable('budget_items')
+        .set({ category_id: targetId })
+        .where('category_id', '=', category.id)
+        .executeTakeFirst();
+      moved = Number(result.numUpdatedRows);
+    }
 
-    await getDb().deleteFrom('categories').where('id', '=', locked.id).execute();
-    return locked.id;
+    await getDb().deleteFrom('categories').where('id', '=', category.id).execute();
+    return { id: category.id, moved };
   }
 }

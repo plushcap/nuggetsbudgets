@@ -15,6 +15,8 @@ import FormActions from '../components/FormActions';
 import InstitutionFormFields, { type InstitutionFormData, createDefaultInstitutionForm } from '../components/forms/InstitutionFormFields';
 import PageContainer from '../components/PageContainer';
 import { EMPTY_LIST } from '../utils/emptyList';
+import InstitutionLogoField from '../components/institutions/InstitutionLogoField';
+import { useInstitutionLogo } from '../hooks/useInstitutionLogo';
 
 const LIST_PATH = '/settings/institutions';
 
@@ -30,15 +32,18 @@ const AddInstitutionPage: React.FC = () => {
     resolver: zodResolver(institutionCreateSchema) as never,
   });
   const { handleSubmit } = form;
+  // The logo chosen here is uploaded once the institution exists.
+  const logo = useInstitutionLogo();
 
   const onSubmit = async (data: InstitutionFormData) => {
     try {
       const notes = data.notes?.trim();
-      await createInstitutionMutation.mutateAsync({
+      const created = await createInstitutionMutation.mutateAsync({
         name: data.name.trim(),
         // Empty notes are left out.
         ...(notes ? { notes } : {}),
       });
+      await logo.saveFor(created.uuid, false);
 
       toast.success('Institution created successfully');
       navigate(LIST_PATH);
@@ -57,7 +62,11 @@ const AddInstitutionPage: React.FC = () => {
       />
 
       <FormCard onSubmit={handleSubmit(onSubmit)}>
-        <InstitutionFormFields form={form} otherNames={institutions.map((institution) => institution.name)} />
+        <InstitutionFormFields
+          form={form}
+          otherNames={institutions.map((institution) => institution.name)}
+          logo={<InstitutionLogoField logo={logo} />}
+        />
         <FormActions>
           <Button size="3" type="button" variant="soft" color="gray" onClick={() => navigate(LIST_PATH)}>
             Cancel

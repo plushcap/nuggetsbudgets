@@ -9,6 +9,7 @@ import CategoriesPage from '../CategoriesPage';
 const createCategory = vi.fn().mockResolvedValue({});
 const updateCategory = vi.fn().mockResolvedValue({});
 const deleteCategory = vi.fn().mockResolvedValue({});
+const refetchCategories = vi.fn();
 
 // Stable reference so EditCategoryPage's seed effect (deps include the derived
 // category) doesn't re-fire every render and loop.
@@ -30,7 +31,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../hooks/queries')>();
   return {
     ...actual,
-    useCategoriesQuery: () => ({ data: categories, isLoading: false }),
+    useCategoriesQuery: () => ({ data: categories, isLoading: false, refetch: refetchCategories }),
     useCreateCategoryMutation: () => ({ mutateAsync: createCategory, isPending: false }),
     useUpdateCategoryMutation: () => ({ mutateAsync: updateCategory, isPending: false }),
     useDeleteCategoryMutation: () => ({ mutateAsync: deleteCategory, isPending: false }),
@@ -43,7 +44,8 @@ vi.mock('react-router-dom', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-router-dom')>();
   return { ...actual, useNavigate: () => navigate };
 });
-vi.mock('react-hot-toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock('react-hot-toast', () => ({ toast: { success: vi.fn(), error: toastError } }));
 
 // Radix menus open on pointer events jsdom doesn't have.
 Object.assign(window.HTMLElement.prototype, {
@@ -56,7 +58,7 @@ const renderAt = (route: string) =>
   renderWithProviders(<Theme><CategoriesPage /></Theme>, { route });
 
 describe('CategoriesPage forms (react-hook-form)', () => {
-  beforeEach(() => { createCategory.mockClear(); updateCategory.mockClear(); deleteCategory.mockClear(); navigate.mockClear(); });
+  beforeEach(() => { createCategory.mockClear(); updateCategory.mockClear(); deleteCategory.mockClear(); navigate.mockClear(); refetchCategories.mockClear(); toastError.mockClear(); });
 
   it('creates a category from the add form', async () => {
     renderAt('/add');
@@ -90,15 +92,78 @@ describe('CategoriesPage forms (react-hook-form)', () => {
     expect(within(screen.getByRole('row', { name: /Unused/ })).getByLabelText('0 budget items')).toHaveTextContent('0');
   });
 
-  it("doesn't delete a category budget items are in, and says why", async () => {
-    renderAt('/');
-    await userEvent.click(await screen.findByRole('button', { name: 'More for Food' }));
+  const openDeleteFor = async (name: string) => {
+    await userEvent.click(await screen.findByRole('button', { name: `More for ${name}` }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete…' }));
-    const dialog = await screen.findByRole('alertdialog');
-    expect(within(dialog).getByText(/2 budget items are in "Food", so it can't be deleted/)).toBeInTheDocument();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    return screen.findByRole('alertdialog', { name: `Delete “${name}”?` });
+  };
+
+  it('asks where the items of a category in use go, and says how many move', async () => {
+    renderAt('/');
+    const dialog = await openDeleteFor('Food');
+    expect(within(dialog).getByText(/2 budget items are in “Food”/)).toBeInTheDocument();
+    // Nothing is chosen yet: the delete waits for a category.
+    expect(within(dialog).getByRole('radio', { name: 'Another category' })).toBeChecked();
+    expect(within(dialog).getByRole('button', { name: 'Move 2 budget items and delete' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(deleteCategory).not.toHaveBeenCalled();
+  });
+
+  it('moves the items to the category chosen, from the others only, in the delete itself', async () => {
+    renderAt('/');
+    const dialog = await openDeleteFor('Food');
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Category to move them to' }));
+    // The category being deleted isn't offered.
+    const options = await screen.findAllByRole('option');
+    expect(options.map((option) => option.textContent)).toEqual(['Unused']);
+    await userEvent.click(options[0]);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Move 2 budget items to Unused and delete' }));
+    await waitFor(() => expect(deleteCategory).toHaveBeenCalledWith({ uuid: 'cat-1', moveTo: 'cat-2' }));
+    expect(deleteCategory).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(navigate).toHaveBeenCalledWith('/categories');
+  });
+
+  it('leaves the items without a category when that is chosen', async () => {
+    renderAt('/');
+    const dialog = await openDeleteFor('Food');
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'No category' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete and leave 2 budget items without a category' }));
+    await waitFor(() => expect(deleteCategory).toHaveBeenCalledWith({ uuid: 'cat-1', moveTo: 'none' }));
+  });
+
+  it('keeps the dialog open, with nothing deleted, when the server refuses the move', async () => {
+    deleteCategory.mockRejectedValueOnce(new Error('refused'));
+    renderAt('/');
+    const dialog = await openDeleteFor('Food');
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'No category' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete and leave 2 budget items without a category' }));
+    await waitFor(() => expect(deleteCategory).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('alertdialog', { name: 'Delete “Food”?' })).toBeInTheDocument();
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('says so, and fetches the categories again, when the category chosen was deleted meanwhile', async () => {
+    const reason = "The category chosen to move them to isn't there any more: choose another category, or none.";
+    deleteCategory.mockRejectedValueOnce(Object.assign(new Error(reason), { status: 400, code: 'INVALID_REFERENCE' }));
+    renderAt('/');
+    const dialog = await openDeleteFor('Food');
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Category to move them to' }));
+    await userEvent.click((await screen.findAllByRole('option'))[0]);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Move 2 budget items to Unused and delete' }));
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith(reason));
+    expect(refetchCategories).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('alertdialog', { name: 'Delete “Food”?' })).toBeInTheDocument();
+  });
+
+  it('says a category is in use when the server refuses an unconfirmed delete with 409', async () => {
+    deleteCategory.mockRejectedValueOnce(Object.assign(new Error('Cannot delete category that is assigned to budget items'), { status: 409, code: 'CONFLICT' }));
+    renderAt('/');
+    await userEvent.click(await screen.findByRole('button', { name: 'More for Unused' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete…' }));
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('This category is in use and cannot be deleted.'));
   });
 
   it('deletes an empty category from its menu, once confirmed', async () => {
@@ -107,7 +172,7 @@ describe('CategoriesPage forms (react-hook-form)', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete…' }));
     const dialog = await screen.findByRole('alertdialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(deleteCategory).toHaveBeenCalledWith('cat-2'));
+    await waitFor(() => expect(deleteCategory).toHaveBeenCalledWith({ uuid: 'cat-2' }));
   });
 
   it('deletes from the edit dialog too', async () => {
@@ -116,7 +181,7 @@ describe('CategoriesPage forms (react-hook-form)', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
     const confirm = await screen.findByRole('alertdialog');
     await userEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(deleteCategory).toHaveBeenCalledWith('cat-2'));
+    await waitFor(() => expect(deleteCategory).toHaveBeenCalledWith({ uuid: 'cat-2' }));
     expect(navigate).toHaveBeenCalledWith('/categories');
   });
 

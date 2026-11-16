@@ -6,7 +6,11 @@ import { renderWithProviders } from '../../test/renderWithProviders';
 import EditInstitutionPage from '../EditInstitutionPage';
 
 const mutateAsync = vi.fn().mockResolvedValue({});
-const institution = { uuid: 'inst-1', name: 'Old Bank', notes: 'old notes' };
+const uploadLogo = vi.fn().mockResolvedValue({});
+const removeLogo = vi.fn().mockResolvedValue({});
+// One object, as the query keeps it between renders (the form is seeded when it changes).
+const institution = { uuid: 'inst-1', name: 'Old Bank', notes: 'old notes', institution_image: null as string | null };
+const SAVED_LOGO = '/api/images/0190b0a0-0000-7000-8000-000000000002';
 const ledger = vi.hoisted(() => ({
   institutions: [] as { uuid: string; name: string }[],
   accounts: [] as { uuid: string; name: string; account_type: string; institution_uuid: string | null; close_account: boolean; hide_account: boolean }[],
@@ -18,6 +22,8 @@ vi.mock('../../hooks/queries/referenceData', async (importOriginal) => {
     useInstitutionQuery: () => ({ data: institution, isLoading: false, error: null }),
     useInstitutionsQuery: () => ({ data: ledger.institutions }),
     useUpdateInstitutionMutation: () => ({ mutateAsync, isPending: false }),
+    useUploadInstitutionLogoMutation: () => ({ mutateAsync: uploadLogo, isPending: false }),
+    useDeleteInstitutionLogoMutation: () => ({ mutateAsync: removeLogo, isPending: false }),
   };
 });
 vi.mock('../../hooks/queries', async (importOriginal) => {
@@ -37,7 +43,10 @@ const renderPage = () => renderWithProviders(<Theme><EditInstitutionPage /></The
 describe('EditInstitutionPage (react-hook-form)', () => {
   beforeEach(() => {
     mutateAsync.mockClear();
+    uploadLogo.mockClear();
+    removeLogo.mockClear();
     navigate.mockClear();
+    institution.institution_image = null;
     ledger.institutions = [];
     ledger.accounts = [];
   });
@@ -84,5 +93,40 @@ describe('EditInstitutionPage (react-hook-form)', () => {
     const section = screen.getByRole('region', { name: 'Accounts at this institution' });
     expect(within(section).getByText('No accounts yet')).toBeInTheDocument();
     expect(within(section).queryByRole('link')).toBeNull();
+  });
+  it('shows the saved logo, and removes it when Remove logo is saved', async () => {
+    institution.institution_image = SAVED_LOGO;
+    renderPage();
+    expect(screen.getByRole('img', { name: 'Current logo' })).toHaveAttribute('src', `${window.location.origin}${SAVED_LOGO}`);
+    await userEvent.click(screen.getByRole('button', { name: 'Remove logo' }));
+    expect(screen.getByText('The logo is removed when you save.')).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: 'Current logo' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(removeLogo).toHaveBeenCalledWith('inst-1'));
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
+    expect(uploadLogo).not.toHaveBeenCalled();
+  });
+
+  it('keeps the saved logo when the removal is taken back, and changes nothing about it on save', async () => {
+    institution.institution_image = SAVED_LOGO;
+    renderPage();
+    await userEvent.click(screen.getByRole('button', { name: 'Remove logo' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    expect(screen.getByRole('img', { name: 'Current logo' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    expect(removeLogo).not.toHaveBeenCalled();
+    expect(uploadLogo).not.toHaveBeenCalled();
+  });
+
+  it('uploads a new logo chosen in place of the saved one', async () => {
+    institution.institution_image = SAVED_LOGO;
+    const { container } = renderPage();
+    const logo = new File([new Uint8Array([0xff, 0xd8, 0xff])], 'new.jpg', { type: 'image/jpeg' });
+    await userEvent.upload(container.querySelector('input[type="file"]') as HTMLInputElement, logo);
+    expect(await screen.findByRole('img', { name: 'Chosen logo' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(uploadLogo).toHaveBeenCalledWith({ uuid: 'inst-1', logo }));
+    expect(removeLogo).not.toHaveBeenCalled();
   });
 });

@@ -55,6 +55,22 @@ describe('AccountsPage', () => {
     expect(screen.getByRole('link', { name: 'Show all accounts' })).toHaveAttribute('href', '/accounts');
   });
 
+  it("shows an account's own picture first, else its institution's logo, else the monogram", async () => {
+    const LOGO = '/api/images/0190b0a0-0000-7000-8000-000000000003';
+    const OWN = '/api/images/0190b0a0-0000-7000-8000-000000000004';
+    mockedGetAccounts.mockResolvedValue([
+      { ...sampleAccount, institution_name: 'Example Bank', institution_image: LOGO } as unknown as Account,
+      { ...sampleAccount, id: 2, uuid: 'a2', name: 'Own picture', account_image: OWN, institution_name: 'Example Bank', institution_image: LOGO } as unknown as Account,
+      { ...sampleAccount, id: 3, uuid: 'a3', name: 'No logo', institution_name: 'Other Bank', institution_image: null } as unknown as Account,
+    ]);
+    renderWithProviders(<AccountsPage />);
+    const rowOf = async (name: string) => (await screen.findByRole('link', { name })).closest('li') as HTMLElement;
+    expect((await rowOf('Checking')).querySelector('img')?.getAttribute('src')).toBe(`${window.location.origin}${LOGO}`);
+    expect((await rowOf('Own picture')).querySelector('img')?.getAttribute('src')).toMatch(new RegExp(`${OWN}$`));
+    expect((await rowOf('No logo')).querySelector('img')).toBeNull();
+    expect(within(await rowOf('No logo')).getByText('OB')).toBeInTheDocument();
+  });
+
   it('says so when the named institution has no account in the list', async () => {
     mockedGetAccounts.mockResolvedValue([sampleAccount]);
     renderWithProviders(<AccountsPage />, { route: '/accounts?institution=inst-9' });

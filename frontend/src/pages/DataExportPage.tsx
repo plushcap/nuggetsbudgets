@@ -1,7 +1,7 @@
-import React, { useState, useMemo } from 'react';
-import { Box, Button, Flex, SegmentedControl, Select } from '@radix-ui/themes';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Box, Button, Flex, Progress, SegmentedControl, Select, Text } from '@radix-ui/themes';
 import { exportTransactions, exportAccountTransactions, exportBudgetItems, exportAccounts, getBudgetPeriodItems } from '../services/api';
-import type { BudgetPeriodItem } from '../services/api';
+import type { BudgetPeriodItem, ExportDownloadOptions, ExportProgress } from '../services/api';
 import {
   useAccountsQuery,
   useBudgetItemsQuery,
@@ -12,7 +12,7 @@ import {
 import { periodLabel } from '../hooks/useBudgetPeriodSelection';
 import { toast } from 'react-hot-toast';
 import { logger } from '../utils/logger';
-import { formatCalendarDate, todayLocal } from '../utils/dateUtils';
+import { formatCalendarDate, formatInstantDate, todayLocal } from '../utils/dateUtils';
 import { periodChoices } from '../utils/budgetPeriods';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { escapeCsvValue, isCalendarDay } from '@nuggets/shared';
@@ -24,9 +24,11 @@ import FormSection, { FormField, fieldHintId } from '../components/FormSection';
 import { fieldErrorDescribedBy } from '../components/forms/FieldError';
 import RadixDatePicker from '../components/RadixDatePicker';
 import KeyValueList, { KeyValueRow } from '../components/KeyValueList';
-
-/** What the page can export: each is one of the app's exports. */
-type ExportKind = 'transactions' | 'one-account' | 'budget-period' | 'budget-items' | 'accounts';
+import Notice from '../components/Notice';
+import { useAuth } from '../contexts/AuthContext';
+import { apiErrorMessage } from '../utils/errors';
+import { personName } from '../utils/personName';
+import { readLastExport, writeLastExport, type ExportKind, type LastExport } from '../utils/lastExport';
 
 /** The transaction exports' columns that follow the amount and its balance: the same in both. */
 const TRANSACTION_DETAIL_COLUMNS = [
@@ -89,21 +91,98 @@ const ALL_ACCOUNTS = 'all';
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count.toLocaleString()} ${count === 1 ? one : many}`;
 const shownDay = (day: string) => formatCalendarDate(day, undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+const shownInstant = (at: string) =>
+  formatInstantDate(at, undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
+/** A size in bytes, in the units a person reads: "512 KB", "3.4 MB". */
+function shownBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes.toLocaleString()} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toLocaleString(undefined, { maximumFractionDigits: 0 })} KB`;
+  return `${(bytes / (1024 * 1024)).toLocaleString(undefined, { maximumFractionDigits: 1 })} MB`;
+}
+
+/** The range of an export, in words. */
+const shownRange = (start: string | null, end: string | null) =>
+  start || end ? `${start ? shownDay(start) : 'The beginning'} to ${end ? shownDay(end) : 'the present'}` : 'All dates';
+
+/** How often the progress line is redrawn while a download streams, at most. */
+const PROGRESS_EVERY_MS = 100;
+
+const isCancel = (error: unknown): boolean => (error as { name?: unknown } | null)?.name === 'AbortError';
+
+/**
+ * The Export page: one form that chooses what to export, its range and its account or period,
+ * and one Download button. A download streams in with its progress and can be cancelled; the
+ * file is saved only once all of it has arrived. The page starts from the ledger's last export
+ * from this browser, and says what that was.
+ */
 const DataExportPage: React.FC = () => {
-  const [kind, setKind] = useState<ExportKind>('transactions');
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
-  const [isExporting, setIsExporting] = useState(false);
+  const { activeTenant, user } = useAuth();
+  // A ledger of its own: switching ledgers starts again from that ledger's last export.
+  return <ExportBuilder key={activeTenant?.uuid ?? ''} tenantUuid={activeTenant?.uuid ?? null} person={user} />;
+};
+
+function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; person: { uuid: string; first_name: string | null; last_name: string | null } | null }) {
+  const [last, setLast] = useState<LastExport | null>(() => readLastExport(tenantUuid));
+  const [kind, setKind] = useState<ExportKind>(last?.kind ?? 'transactions');
+  const [startDate, setStartDate] = useState(last?.start ?? '');
+  const [endDate, setEndDate] = useState(last?.end ?? '');
+  // What is being exported (the choice at the time it started), or null.
+  const [runningKind, setRunningKind] = useState<ExportKind | null>(null);
+  const isExporting = runningKind !== null;
+  // While a download streams: how far it has got (null until its answer starts).
+  const [progress, setProgress] = useState<ExportProgress | null>(null);
+  // Why the last download failed: nothing was saved.
+  const [failure, setFailure] = useState<string | null>(null);
+  const running = useRef<AbortController | null>(null);
+  // Leaving the page stops an export under way, saving nothing and saying nothing.
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      running.current?.abort();
+    };
+  }, []);
+
+  /** Start an export: what it is, and the controller that cancels it (any other is cancelled). */
+  const begin = (what: ExportKind): AbortController => {
+    running.current?.abort();
+    const controller = new AbortController();
+    running.current = controller;
+    setRunningKind(what);
+    setFailure(null);
+    setProgress(null);
+    return controller;
+  };
+
+  /** An export over, whatever its outcome. */
+  const end = (controller: AbortController) => {
+    if (running.current !== controller) return;
+    running.current = null;
+    setRunningKind(null);
+    setProgress(null);
+  };
 
   // One account's export: the accounts the ledger shows (not hidden, not closed).
-  const { data: allAccounts = EMPTY_LIST } = useAccountsQuery();
+  const accountsQuery = useAccountsQuery();
+  const allAccounts = accountsQuery.data ?? EMPTY_LIST;
   const accounts = useMemo(() => allAccounts.filter(a => !a.hide_account && !a.close_account), [allAccounts]);
-  const [selectedAccountUuid, setSelectedAccountUuid] = useState<string>('');
+  const [chosenAccountUuid, setSelectedAccountUuid] = useState<string>(last?.kind === 'one-account' ? last.account ?? '' : '');
 
   // Budget period export
-  const { data: budgetPeriods = EMPTY_LIST } = useBudgetPeriodsQuery();
-  const [selectedBudgetPeriodUuid, setSelectedBudgetPeriodUuid] = useState<string | null>(null);
+  const periodsQuery = useBudgetPeriodsQuery();
+  const budgetPeriods = periodsQuery.data ?? EMPTY_LIST;
+  const [chosenBudgetPeriodUuid, setSelectedBudgetPeriodUuid] = useState<string | null>(last?.kind === 'budget-period' ? last.period : null);
+
+  // The last export's account or period, once the lists say it is gone (or hidden, closed or
+  // archived since), isn't chosen: the export would name one the picker can't show.
+  const selectedAccountUuid =
+    accountsQuery.isSuccess && chosenAccountUuid && !accounts.some((a) => a.uuid === chosenAccountUuid) ? '' : chosenAccountUuid;
+  const selectedBudgetPeriodUuid =
+    periodsQuery.isSuccess && chosenBudgetPeriodUuid && !periodChoices(budgetPeriods).some((p) => p.uuid === chosenBudgetPeriodUuid)
+      ? null
+      : chosenBudgetPeriodUuid;
 
   const chosen = KINDS.find((each) => each.value === kind) ?? KINDS[0]!;
   const dated = kind === 'transactions' || kind === 'one-account';
@@ -153,24 +232,80 @@ const DataExportPage: React.FC = () => {
     ...(endDate && { end_date: endDate }),
   });
 
+  /** What the form has chosen, as an export records it: taken when a download starts. */
+  const choices = (): Pick<LastExport, 'kind' | 'start' | 'end' | 'account' | 'period'> => ({
+    kind,
+    start: dated && startDate ? startDate : null,
+    end: dated && endDate ? endDate : null,
+    account: kind === 'one-account' && selectedAccountUuid ? selectedAccountUuid : null,
+    period: kind === 'budget-period' ? selectedBudgetPeriodUuid : null,
+  });
+
+  /** Remember an export that was saved, as this ledger's last export from this browser. */
+  const remember = (chosen: ReturnType<typeof choices>, rows: number | null) => {
+    if (!person) return;
+    const next: LastExport = { at: new Date().toISOString(), ...chosen, rows, by: { uuid: person.uuid, name: personName(person, 'Someone') } };
+    writeLastExport(tenantUuid, next);
+    setLast(next);
+  };
+
+  /**
+   * Download one of the server's exports and save it as `fileName`. The file is saved only once
+   * the whole body has arrived: a cancel, or a body that breaks off, saves nothing and says so.
+   */
+  const runDownload = async (
+    fetchFile: (options: ExportDownloadOptions) => Promise<Blob>,
+    fileName: string,
+    messages: { done: string; failed: string },
+    logContext: Record<string, unknown>,
+  ) => {
+    const chosen = choices();
+    const controller = begin(chosen.kind);
+    let received: number | null = null;
+    let shownAt = Number.NEGATIVE_INFINITY;
+    try {
+      const blob = await fetchFile({
+        signal: controller.signal,
+        onProgress: (next) => {
+          received = next.rows;
+          const now = performance.now();
+          if (now - shownAt >= PROGRESS_EVERY_MS) {
+            shownAt = now;
+            setProgress(next);
+          }
+        },
+      });
+      if (controller.signal.aborted) throw new DOMException('The export was cancelled.', 'AbortError');
+      saveBlob(blob, fileName);
+      remember(chosen, received);
+      toast.success(messages.done);
+    } catch (error) {
+      if (left.current) return;
+      if (isCancel(error)) {
+        toast('Export cancelled. Nothing was saved.');
+      } else {
+        logger.error({ err: error, ...logContext }, 'Export failed');
+        toast.error(messages.failed);
+        setFailure(`${apiErrorMessage(error, 'The download stopped before it finished.')} Nothing was saved: try again.`);
+      }
+    } finally {
+      end(controller);
+    }
+  };
+
+  const cancelDownload = () => running.current?.abort();
+
   const handleExportTransactions = async () => {
     if (rangeBackwards) {
       toast.error('Start date must be before or equal to end date');
       return;
     }
-
-    setIsExporting(true);
-    try {
-      const blob = await exportTransactions(dateParams());
-      saveBlob(blob, `transactions${dateRangeSuffix}_${todayLocal()}.csv`);
-
-      toast.success('Transaction export completed successfully');
-    } catch (error) {
-      logger.error({ err: error, startDate, endDate }, 'Error exporting transactions');
-      toast.error('Failed to export transactions');
-    } finally {
-      setIsExporting(false);
-    }
+    await runDownload(
+      (options) => exportTransactions(dateParams(), options),
+      `transactions${dateRangeSuffix}_${todayLocal()}.csv`,
+      { done: 'Transaction export completed successfully', failed: 'Failed to export transactions' },
+      { startDate, endDate },
+    );
   };
 
   const handleClearDates = () => {
@@ -189,20 +324,14 @@ const DataExportPage: React.FC = () => {
       return;
     }
 
-    setIsExporting(true);
-    try {
-      const blob = await exportAccountTransactions(selectedAccountUuid, dateParams());
-      const selectedAccount = accounts.find(a => a.uuid === selectedAccountUuid);
-      const accountNameClean = selectedAccount?.name.replace(/[^a-zA-Z0-9]/g, '_') || 'account';
-      saveBlob(blob, `${accountNameClean}_transactions${dateRangeSuffix}_${todayLocal()}.csv`);
-
-      toast.success('Account transaction export completed successfully');
-    } catch (error) {
-      logger.error({ err: error, selectedAccountUuid, startDate, endDate }, 'Error exporting account transactions');
-      toast.error('Failed to export account transactions');
-    } finally {
-      setIsExporting(false);
-    }
+    const selectedAccount = accounts.find(a => a.uuid === selectedAccountUuid);
+    const accountNameClean = selectedAccount?.name.replace(/[^a-zA-Z0-9]/g, '_') || 'account';
+    await runDownload(
+      (options) => exportAccountTransactions(selectedAccountUuid, dateParams(), options),
+      `${accountNameClean}_transactions${dateRangeSuffix}_${todayLocal()}.csv`,
+      { done: 'Account transaction export completed successfully', failed: 'Failed to export account transactions' },
+      { selectedAccountUuid, startDate, endDate },
+    );
   };
 
   const handleExportBudget = async () => {
@@ -211,10 +340,16 @@ const DataExportPage: React.FC = () => {
       return;
     }
 
-    setIsExporting(true);
+    const chosen = choices();
+    const controller = begin(chosen.kind);
     try {
       // Fetch budget period items using existing API
       const response = await getBudgetPeriodItems(selectedBudgetPeriodUuid);
+      // Cancelled, or the page left, while the items were read: no file.
+      if (controller.signal.aborted) {
+        if (!left.current) toast('Export cancelled. Nothing was saved.');
+        return;
+      }
 
       if (!response || !response.success || !Array.isArray(response.data)) {
         toast.error('Failed to load budget data');
@@ -265,42 +400,34 @@ const DataExportPage: React.FC = () => {
       ].join('\n');
 
       saveBlob(new Blob([csvContent], { type: 'text/csv;charset=utf-8;' }), `budget_${periodName}_${todayLocal()}.csv`);
+      remember(chosen, rows.length);
 
       toast.success('Budget export completed successfully');
     } catch (error) {
+      if (left.current) return;
       logger.error({ err: error, selectedBudgetPeriodUuid }, 'Error exporting budget');
       toast.error('Failed to export budget');
     } finally {
-      setIsExporting(false);
+      end(controller);
     }
   };
 
   const handleExportBudgetItems = async () => {
-    setIsExporting(true);
-    try {
-      saveBlob(await exportBudgetItems(), `budget_items_${todayLocal()}.csv`);
-
-      toast.success('Budget items export completed successfully');
-    } catch (error) {
-      logger.error({ err: error }, 'Error exporting budget items');
-      toast.error('Failed to export budget items');
-    } finally {
-      setIsExporting(false);
-    }
+    await runDownload(
+      (options) => exportBudgetItems(options),
+      `budget_items_${todayLocal()}.csv`,
+      { done: 'Budget items export completed successfully', failed: 'Failed to export budget items' },
+      {},
+    );
   };
 
   const handleExportAccountsList = async () => {
-    setIsExporting(true);
-    try {
-      saveBlob(await exportAccounts(), `accounts_${todayLocal()}.csv`);
-
-      toast.success('Accounts list export completed successfully');
-    } catch (error) {
-      logger.error({ err: error }, 'Error exporting accounts list');
-      toast.error('Failed to export accounts list');
-    } finally {
-      setIsExporting(false);
-    }
+    await runDownload(
+      (options) => exportAccounts(options),
+      `accounts_${todayLocal()}.csv`,
+      { done: 'Accounts list export completed successfully', failed: 'Failed to export accounts list' },
+      {},
+    );
   };
 
   const EXPORTS: Record<ExportKind, () => Promise<void>> = {
@@ -340,10 +467,37 @@ const DataExportPage: React.FC = () => {
         ? 'Hidden and closed accounts too.'
         : undefined;
 
-  const rangeText =
-    startDate || endDate
-      ? `${startDate ? shownDay(startDate) : 'The beginning'} to ${endDate ? shownDay(endDate) : 'the present'}`
-      : 'All dates';
+  const rangeText = shownRange(startDate || null, endDate || null);
+
+  /** The last export, in words: what, when and by whom. */
+  const lastText = (() => {
+    if (!last) return null;
+    const what = KINDS.find((each) => each.value === last.kind)?.label ?? 'Export';
+    const of =
+      last.kind === 'one-account'
+        ? allAccounts.find((a) => a.uuid === last.account)?.name ?? 'an account'
+        : last.kind === 'budget-period'
+          ? (() => {
+              const period = budgetPeriods.find((p) => p.uuid === last.period);
+              return period ? periodLabel(period) : 'a budget period';
+            })()
+          : null;
+    const range = last.kind === 'transactions' || last.kind === 'one-account' ? shownRange(last.start, last.end) : null;
+    const rows = last.rows === null ? null : plural(last.rows, 'row');
+    const by = person && last.by.uuid === person.uuid ? 'you' : last.by.name;
+    return `${shownInstant(last.at)}: ${[of ? `${what}, ${of}` : what, range, rows, 'CSV'].filter(Boolean).join(' · ')}, by ${by}`;
+  })();
+
+  /** How far the download has got, in words. */
+  const progressText = (() => {
+    if (!progress) return runningKind === 'budget-period' ? 'Building the file…' : 'Starting the download…';
+    const size = shownBytes(progress.bytes);
+    return progress.total === null
+      ? `${plural(progress.rows, 'row')} received · ${size}`
+      : `${progress.rows.toLocaleString()} of ${plural(progress.total, 'row')} received · ${size}`;
+  })();
+  const progressValue =
+    progress && progress.total !== null ? (progress.total === 0 ? 100 : Math.min(100, (progress.rows / progress.total) * 100)) : undefined;
 
   return (
     <PageContainer width="form">
@@ -356,6 +510,7 @@ const DataExportPage: React.FC = () => {
       <PageStack>
         <SettingsSection
           title="What to export"
+          description={lastText ? `Last export: ${lastText}.` : undefined}
           actionsStart={
             dated ? (
               <Button size="3" variant="soft" color="gray" onClick={handleClearDates} disabled={!startDate && !endDate}>
@@ -364,9 +519,16 @@ const DataExportPage: React.FC = () => {
             ) : undefined
           }
           actions={
-            <Button size="3" onClick={() => void EXPORTS[kind]()} disabled={isExporting || !!missing} loading={isExporting}>
-              Download CSV
-            </Button>
+            <>
+              {isExporting && (
+                <Button size="3" variant="soft" color="gray" onClick={cancelDownload}>
+                  Cancel
+                </Button>
+              )}
+              <Button size="3" onClick={() => void EXPORTS[kind]()} disabled={isExporting || !!missing} loading={isExporting}>
+                Download CSV
+              </Button>
+            </>
           }
         >
           <FormSection>
@@ -468,6 +630,26 @@ const DataExportPage: React.FC = () => {
               </FormField>
             )}
           </FormSection>
+
+          {isExporting && (
+            <Flex direction="column" gap="2" mt="4">
+              <Progress
+                size="2"
+                aria-label="Export progress"
+                {...(progressValue === undefined ? {} : { value: progressValue })}
+              />
+              <Text as="p" size="2" color="gray" role="status" aria-live="polite">
+                {progressText}
+              </Text>
+            </Flex>
+          )}
+          {failure && !isExporting && (
+            <Box mt="4">
+              <Notice tone="danger" title="The export didn’t finish">
+                {failure}
+              </Notice>
+            </Box>
+          )}
         </SettingsSection>
 
         <KeyValueList title="This export includes">
@@ -479,6 +661,6 @@ const DataExportPage: React.FC = () => {
       </PageStack>
     </PageContainer>
   );
-};
+}
 
 export default DataExportPage;

@@ -7,7 +7,7 @@ import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import { Badge, Button, Dialog, DropdownMenu, Flex, IconButton, Table, Text } from '@radix-ui/themes';
 import { toast } from 'react-hot-toast';
 import { logger } from '../utils/logger';
-import { errorMessage } from '../utils/errors';
+import { apiErrorMessage, errorCode, errorMessage } from '../utils/errors';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { type Category, type CategoryWriteBody } from '../services/api';
 import {
@@ -31,6 +31,7 @@ import FormActions from '../components/FormActions';
 import { rowClick } from '../components/StretchedLink';
 import { useBreadcrumb, useHideGlobalSearch } from '../components/shell/pageChrome';
 import { SMALL_TEXT } from '../components/templateStyles';
+import DeleteCategoryDialog from '../components/categories/DeleteCategoryDialog';
 import CategoryFormFields, { type CategoryFormData, createDefaultCategoryForm } from '../components/forms/CategoryFormFields';
 import NotFoundPage from './NotFoundPage';
 
@@ -103,7 +104,7 @@ const itemsWords = (count: number): string => `${count} budget ${count === 1 ? '
 const CategoryListPage: React.FC = () => {
   const navigate = useNavigate();
   const paths = useCategoryPaths();
-  const { data: categories = EMPTY_LIST as Category[], isLoading: loading } = useCategoriesQuery();
+  const { data: categories = EMPTY_LIST as Category[], isLoading: loading, refetch: refetchCategories } = useCategoriesQuery();
   // How many budget items sit in each category: counted from the ledger's budget items, which
   // carry their category's id. Unknown (a dash) until they load.
   const { data: budgetItems } = useBudgetItemsQuery({ meta: { suppressErrorToast: true } });
@@ -128,20 +129,39 @@ const CategoryListPage: React.FC = () => {
     );
   }, [categories, searchTerm]);
 
+  // A category budget items are in: the dialog asking where they go is open for it.
+  const [moving, setMoving] = useState<{ category: Category; count: number } | null>(null);
+
+  const deleteCategory = async (category: Category, moveTo?: string): Promise<boolean> => {
+    try {
+      await deleteCategoryMutation.mutateAsync(moveTo === undefined ? { uuid: category.uuid } : { uuid: category.uuid, moveTo });
+      toast.success('Category deleted successfully');
+      navigate(paths.list);
+      return true;
+    } catch (error) {
+      logger.error({ err: error }, 'Failed to delete category');
+      if (errorCode(error) === 'INVALID_REFERENCE') {
+        // The category chosen was deleted meanwhile: nothing was moved or deleted. The list is
+        // fetched again, so the dialog no longer offers it.
+        toast.error(apiErrorMessage(error, "The category chosen isn't there any more. Nothing was deleted: choose another."));
+        void refetchCategories();
+      } else if (errorCode(error) === 'CONFLICT') {
+        // 409 Category in use (RECORD_BUSY, another write at the same time, has its own code).
+        toast.error('This category is in use and cannot be deleted.');
+      } else {
+        toast.error('Failed to delete category');
+      }
+      return false;
+    }
+  };
+
   const requestDelete = async (category: Category) => {
+    // Budget items are in it: ask where they go, and move them in the same request as the delete.
+    // (While the budget items haven't loaded, the count is unknown: the server refuses a delete of
+    // one in use, and says so.)
     const count = itemCounts?.get(category.id) ?? 0;
-    // The server refuses to delete a category budget items are in: say so, and why, first.
     if (count > 0) {
-      const open = await confirmAsync({
-        title: "This category can't be deleted",
-        message: `${itemsWords(count)} ${count === 1 ? 'is' : 'are'} in "${category.name}", so it can't be deleted.`,
-        confirmText: 'Open the budget',
-        cancelText: 'Close',
-        variant: 'warning',
-        icon: <Trash2 size={24} />,
-        details: ['Move those budget items to another category first'],
-      });
-      if (open) navigate('/budgets');
+      setMoving({ category, count });
       return;
     }
     const confirmed = await confirmAsync({
@@ -152,18 +172,11 @@ const CategoryListPage: React.FC = () => {
       icon: <Trash2 size={24} />,
     });
     if (!confirmed) return;
-    try {
-      await deleteCategoryMutation.mutateAsync(category.uuid);
-      toast.success('Category deleted successfully');
-      navigate(paths.list);
-    } catch (error) {
-      logger.error({ err: error }, 'Failed to delete category');
-      if (errorMessage(error, '').includes('Category in use')) {
-        toast.error('This category is in use and cannot be deleted.');
-      } else {
-        toast.error('Failed to delete category');
-      }
-    }
+    await deleteCategory(category);
+  };
+  const confirmMove = async (moveTo: string) => {
+    if (!moving) return;
+    if (await deleteCategory(moving.category, moveTo)) setMoving(null);
   };
   const dialogContext: CategoryDialogContext = { requestDelete: (category) => void requestDelete(category) };
 
@@ -323,6 +336,17 @@ const CategoryListPage: React.FC = () => {
       {/* The add or edit dialog, when the address names one. */}
       <Outlet context={dialogContext} />
       <ConfirmationDialog {...dialogProps} />
+      {moving && (
+        <DeleteCategoryDialog
+          key={moving.category.uuid}
+          category={moving.category}
+          count={moving.count}
+          others={categories.filter((other) => other.uuid !== moving.category.uuid)}
+          deleting={deleteCategoryMutation.isPending}
+          onConfirm={(moveTo) => void confirmMove(moveTo)}
+          onCancel={() => setMoving(null)}
+        />
+      )}
     </PageContainer>
   );
 };

@@ -22,6 +22,8 @@ import InstitutionFormFields, { type InstitutionFormData, createDefaultInstituti
 import PageContainer, { PageStack } from '../components/PageContainer';
 import { EMPTY_LIST } from '../utils/emptyList';
 import type { Account } from '../services/api/types';
+import InstitutionLogoField from '../components/institutions/InstitutionLogoField';
+import { useInstitutionLogo } from '../hooks/useInstitutionLogo';
 
 const LIST_PATH = '/settings/institutions';
 const EYEBROW = eyebrowText('Settings', 'Institutions');
@@ -97,6 +99,8 @@ const EditInstitutionPage: React.FC = () => {
     resolver: zodResolver(institutionCreateSchema) as never,
   });
   const { handleSubmit, reset } = form;
+  // A logo chosen or removed here is saved with the institution.
+  const logo = useInstitutionLogo();
 
   // Populate the form once the institution loads.
   useEffect(() => {
@@ -125,6 +129,7 @@ const EditInstitutionPage: React.FC = () => {
           notes: data.notes?.trim() || null,
         },
       });
+      await logo.saveFor(uuid, !!institution?.institution_image);
 
       toast.success('Institution updated successfully');
       navigate(LIST_PATH);
@@ -169,7 +174,11 @@ const EditInstitutionPage: React.FC = () => {
 
       <PageStack>
         <FormCard onSubmit={handleSubmit(onSubmit)}>
-          <InstitutionFormFields form={form} otherNames={otherNames} />
+          <InstitutionFormFields
+            form={form}
+            otherNames={otherNames}
+            logo={<InstitutionLogoField logo={logo} savedImage={institution.institution_image} />}
+          />
           <FormActions>
             <Button size="3" type="button" variant="soft" color="gray" onClick={() => navigate(LIST_PATH)}>
               Cancel

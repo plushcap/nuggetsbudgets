@@ -109,7 +109,13 @@ describe('DataDeletionSettingsPage', () => {
     expect(deleteButton()).toBeDisabled();
     fireEvent.change(field, { target: { value: 'DELETE' } });
     expect(deleteButton()).toBeDisabled();
+    // Compared exactly: the word in capitals, one space, the count.
     fireEvent.change(field, { target: { value: 'delete 14' } });
+    expect(deleteButton()).toBeDisabled();
+    fireEvent.change(field, { target: { value: 'DELETE14' } });
+    expect(deleteButton()).toBeDisabled();
+    fireEvent.change(field, { target: { value: 'DELETE 14' } });
+    expect(deleteButton()).toBeEnabled();
     fireEvent.click(deleteButton());
     await waitFor(() =>
       expect(deleteTransactions).toHaveBeenCalledWith({ dateFrom: '2026-01-01', dateTo: '2026-01-31', excludeBudgetPeriod: true, createBackup: true, selectionKey: found.selectionKey }),

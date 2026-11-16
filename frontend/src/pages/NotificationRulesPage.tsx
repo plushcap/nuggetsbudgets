@@ -9,6 +9,7 @@ import {
   NOTIFICATION_AUDIENCES,
   NOTIFICATION_SEND_BY,
   notificationRulesSchema,
+  starterNotificationRules,
   type NotificationAudience,
   type NotificationSendBy,
   type Condition,
@@ -19,7 +20,11 @@ import SettingsPageHeader from '../components/SettingsPageHeader';
 import PageLoader from '../components/PageLoader';
 import { ConditionEditor } from '../components/notifications/ConditionEditor';
 import { useAuth } from '../contexts/AuthContext';
-import { useNotificationRulesQuery, useSaveNotificationRulesMutation } from '../hooks/queries/settingsExtras';
+import {
+  useAddStarterNotificationRulesMutation,
+  useNotificationRulesQuery,
+  useSaveNotificationRulesMutation,
+} from '../hooks/queries/settingsExtras';
 import { logger } from '../utils/logger';
 import { apiErrorMessage } from '../utils/errors';
 import { fieldErrorProps } from '../components/forms/FieldError';
@@ -187,8 +192,10 @@ function RulesForm({ rules }: { rules: NotificationRules }) {
   const { tenantRole, orgRole, isDeploymentAdmin } = useAuth();
   const readOnly = !(tenantRole === 'admin' || orgRole === 'admin' || isDeploymentAdmin);
   const save = useSaveNotificationRulesMutation();
+  const starter = useAddStarterNotificationRulesMutation();
   const [message, setMessage] = useState<string>();
   const [saved, setSaved] = useState(false);
+  const [startedWith, setStartedWith] = useState(false);
   const { control, register, handleSubmit, reset, setError, formState } = useForm<RulesValues, unknown, RulesResult>({
     resolver: zodResolver(notificationRulesSchema),
     defaultValues: rules,
@@ -219,8 +226,27 @@ function RulesForm({ rules }: { rules: NotificationRules }) {
 
   const add = (rule: RulesValues['rules'][number]) => {
     setSaved(false);
+    setStartedWith(false);
     list.append(rule);
   };
+
+  /** Add the starter rules, saved at once (one request); each can then be changed or removed. */
+  const addStarters = async () => {
+    setMessage(undefined);
+    try {
+      reset(await starter.mutateAsync());
+      setSaved(false);
+      setStartedWith(true);
+      // Focus goes to the first rule added, which took the button's place.
+      window.setTimeout(() => form.current?.querySelector<HTMLElement>('[data-rule-heading]')?.focus());
+    } catch (error) {
+      logger.error({ err: error }, 'Failed to add the starter notification rules');
+      setMessage(apiErrorMessage(error, 'The starter rules weren’t added. Try again.'));
+    }
+  };
+
+  // The saved rules are empty (someone removed them all), and nothing has been added here since.
+  const offerStarters = !readOnly && rules.rules.length === 0 && list.fields.length === 0 && !formState.isDirty;
 
   const atLimit = list.fields.length >= MAX_RULES;
   const listError = formState.errors.rules?.root?.message ?? formState.errors.rules?.message;
@@ -241,8 +267,24 @@ function RulesForm({ rules }: { rules: NotificationRules }) {
     >
       <form ref={form} onSubmit={(event) => void submit(event)} noValidate>
         <PageStack>
-          {list.fields.length === 0 && (
+          {list.fields.length === 0 && !offerStarters && (
             <EmptyState title="No rules, so no notifications." {...(readOnly ? {} : { description: 'Add a rule to tell this ledger’s members about bills, budgets and transactions.' })} />
+          )}
+          {offerStarters && (
+            <EmptyState
+              title="No rules, so no notifications."
+              description={
+                <>
+                  Start with three rules: {starterNotificationRules.map((rule) => rule.label.toLowerCase()).join('; ')}. You
+                  can change or remove each afterwards, or add rules of your own.
+                </>
+              }
+              action={
+                <Button type="button" size="3" loading={starter.isPending} onClick={() => void addStarters()}>
+                  Add these
+                </Button>
+              }
+            />
           )}
 
           {list.fields.map((field, index) => {
@@ -386,7 +428,13 @@ function RulesForm({ rules }: { rules: NotificationRules }) {
               divider={false}
               start={
                 <Text color="gray" role="status" className={SMALL_TEXT}>
-                  {saved && !formState.isDirty ? 'Saved.' : atLimit ? `A ledger can have up to ${MAX_RULES} rules.` : ''}
+                  {saved && !formState.isDirty
+                    ? 'Saved.'
+                    : startedWith && !formState.isDirty
+                      ? 'Added and saved the starter rules.'
+                      : atLimit
+                        ? `A ledger can have up to ${MAX_RULES} rules.`
+                        : ''}
                 </Text>
               }
             >

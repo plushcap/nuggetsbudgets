@@ -138,7 +138,8 @@ describeDb('Tenant isolation through the API', () => {
     | 'annotation'
     | 'occurrence'
     | 'attachment'
-    | 'image',
+    | 'image'
+    | 'notification',
     Ref
   >;
   // A's identities outside its ledger's own tables.
@@ -351,6 +352,12 @@ describeDb('Tenant isolation through the API', () => {
       `INSERT INTO stored_images (tenant_id, mime_type, byte_size, data)
        VALUES (current_setting('app.current_tenant_id')::int, 'image/png', 4, '\\x89504e47')`
     );
+    // A failed notification to A's member: B's admin can't retry it (POST /api/notifications/history/:uuid/retry).
+    seed.notification = await one(
+      `INSERT INTO notifications (user_id, recipient_email, notification_type, subject, template_data, status, error_message)
+       VALUES ($1, $2, 'budget_item', $3, '{}', 'failed', 'The mail server could not be reached')`,
+      [a.userId, a.userEmail, m('notification')]
+    );
 
     // B's own transaction.
     const bAccount = await b.pool.query<Ref>(
@@ -419,6 +426,7 @@ describeDb('Tenant isolation through the API', () => {
       categories: seed.category.uuid,
       file: seed.attachment.uuid,
       goals: seed.goal.uuid,
+      history: seed.notification.uuid,
       images: seed.image.uuid,
       institutions: seed.institution.uuid,
       'item-matching-rules': seed.budgetItemRule.uuid,
@@ -757,6 +765,11 @@ describeDb('Tenant isolation through the API', () => {
           .then(() => send('b', 'DELETE', `${bOrg}/simplefin/connection`)),
       ],
       ['PUT /api/auth/profile', await send('b', 'PUT', '/api/auth/profile', { first_name: 'Test', last_name: 'Isolation B renamed' })],
+      // B's rules emptied, then the starter rules added: B's own rule set, never A's.
+      [
+        'POST /api/notifications/rules/starter',
+        await send('b', 'PUT', '/api/notifications/rules', { rules: [] }).then(() => send('b', 'POST', '/api/notifications/rules/starter')),
+      ],
     ];
     await refused('POST /api/auth/mcp-token', 'POST', '/api/auth/mcp-token', { tenantUuid: ids.tenantUuid, label: HIJACK }, [403, 404]);
     // A key that isn't an import setting is refused; the import settings B may set are its own

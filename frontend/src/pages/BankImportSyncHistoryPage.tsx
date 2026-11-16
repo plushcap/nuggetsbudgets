@@ -1,9 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ChevronDown } from 'lucide-react';
-import { Box, Button, Flex, IconButton, Select, Table, Text } from '@radix-ui/themes';
+import toast from 'react-hot-toast';
+import { Box, Button, Flex, IconButton, Select, Table, Text, Tooltip, VisuallyHidden } from '@radix-ui/themes';
 import { SYNC_LOG_SEARCH_MAX, type SyncLog } from '@nuggets/shared';
-import { useImportSyncLogQuery } from '../hooks/queries/imports';
+import {
+  useImportSettingsQuery,
+  useImportSyncLogQuery,
+  useImportSyncRunningQuery,
+  useRunManualSyncMutation,
+  useSyncAccountMutation,
+} from '../hooks/queries/imports';
+import { syncFailureMessage, syncOutcomeNotice } from '../utils/importSyncMessages';
+import { logger } from '../utils/logger';
 import { useAccountsQuery } from '../hooks/queries';
 import { useInstitutionsQuery } from '../hooks/queries/referenceData';
 import { formatInstantDate } from '../utils/dateUtils';
@@ -94,6 +103,8 @@ const BankImportSyncHistoryPage: React.FC = () => {
   const settled = useRef(search);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  /** The failed sync whose Retry is running now. */
+  const [retrying, setRetrying] = useState<string | null>(null);
   useHideGlobalSearch();
 
   /** Sets (or, with null, removes) URL params; the list's own changes replace the URL, so Back leaves the list. */
@@ -157,6 +168,89 @@ const BankImportSyncHistoryPage: React.FC = () => {
   const { data: institutions } = useInstitutionsQuery({ meta: { suppressErrorToast: true } });
   const accountName = (id: number | null) => (id === null ? null : accounts?.find((item) => item.id === id)?.name ?? null);
   const institutionName = (id: number | null) => (id === null ? null : institutions?.find((institution) => institution.id === id)?.name ?? null);
+  // Retry starts the sync again through Sync now's routes, so it is offered as Sync now is: while
+  // the ledger allows a manual sync, and no other sync of it is running (the server refuses a
+  // second one, 409). Both are read quietly: without them, Retry says why it's off.
+  const { data: importSettings } = useImportSettingsQuery({ meta: { suppressErrorToast: true } });
+  const manualSyncAllowed = importSettings?.settings.import_manual_sync_enabled?.value === 'true';
+  const runFullSync = useRunManualSyncMutation();
+  const runAccountSync = useSyncAccountMutation();
+  // A sync running now (anyone's, or the scheduler's), read again every few seconds until it
+  // ends; one a stopped server left 'started' hours ago doesn't count.
+  const { running: otherSyncRunning, refetch: refetchNewest } = useImportSyncRunningQuery();
+  // When a sync someone else started ends, the list shows how it went.
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (wasRunning.current && !otherSyncRunning) void refetch();
+    wasRunning.current = otherSyncRunning;
+  }, [otherSyncRunning, refetch]);
+  const syncing = runFullSync.isPending || runAccountSync.isPending || otherSyncRunning;
+
+  /** Why a failed sync can't be retried now, or null when it can. */
+  const retryBlocked = (log: SyncLog): string | null => {
+    if (!manualSyncAllowed) return importSettings ? "Manual sync is turned off for this ledger" : 'Checking whether a sync may run…';
+    if (syncing) return 'A sync is running: try again when it ends';
+    if (log.account_id !== null) {
+      const synced = accounts?.find((item) => item.id === log.account_id);
+      if (!synced || synced.import_account_id === null) return 'This account is no longer linked to the bank';
+    }
+    return null;
+  };
+
+  /** Start the sync a failed row was again: the one account it was for, else the whole ledger. */
+  const retry = async (log: SyncLog) => {
+    const accountUuid = log.account_id === null ? null : accounts?.find((item) => item.id === log.account_id)?.uuid ?? null;
+    setRetrying(log.uuid);
+    try {
+      const result = accountUuid ? await runAccountSync.mutateAsync([accountUuid]) : await runFullSync.mutateAsync([]);
+      const notice = syncOutcomeNotice(result, accountUuid ? 'Account sync completed successfully' : 'Sync completed successfully');
+      if (notice.tone === 'success') toast.success(notice.text);
+      else if (notice.tone === 'warning') toast(notice.text, { duration: 8000 });
+      else toast.error(notice.text);
+    } catch (error) {
+      logger.error({ err: error }, 'Failed to retry a bank sync');
+      // e.g. 409: another sync of this Ledger started meanwhile.
+      const message = syncFailureMessage(error, 'The sync could not be started');
+      if (message) toast.error(message);
+      // The list and the running sync as they are now, whatever the refusal was.
+      void refetch();
+      void refetchNewest();
+    } finally {
+      setRetrying(null);
+    }
+  };
+
+  /** A failed row's Retry: off, with why, while it can't run (the reason in a tooltip, and read with the button). */
+  const retryButton = (log: SyncLog, started: string) => {
+    const blocked = retrying === log.uuid ? null : retryBlocked(log);
+    const reasonId = `sync-retry-${log.uuid}`;
+    const button = (
+      <Button
+        size="1"
+        variant="soft"
+        color="gray"
+        loading={retrying === log.uuid}
+        // Off while its own sync runs too: an explicit `disabled` overrides the one `loading` implies.
+        disabled={blocked !== null || retrying !== null}
+        onClick={() => void retry(log)}
+        aria-label={`Retry the sync started ${started}`}
+        {...(blocked ? { 'aria-describedby': reasonId } : {})}
+      >
+        Retry
+      </Button>
+    );
+    if (!blocked) return button;
+    return (
+      <>
+        {/* A disabled button takes no pointer: the tooltip is on what holds it. */}
+        <Tooltip content={blocked}>
+          <span>{button}</span>
+        </Tooltip>
+        <VisuallyHidden id={reasonId}>{blocked}</VisuallyHidden>
+      </>
+    );
+  };
+
   // The accounts a sync can be for: those linked to the bank, and the one the address names.
   const syncedAccounts = (accounts ?? EMPTY_LIST).filter((item) => item.import_account_id !== null || item.uuid === account);
 
@@ -327,7 +421,7 @@ const BankImportSyncHistoryPage: React.FC = () => {
               <Table.ColumnHeaderCell className="max-md:hidden">Trigger</Table.ColumnHeaderCell>
               <Table.ColumnHeaderCell className="max-md:hidden">Duration</Table.ColumnHeaderCell>
               <Table.ColumnHeaderCell className="max-sm:hidden" width="45%">Results</Table.ColumnHeaderCell>
-              <ActionsHeaderCell label="Details" />
+              <ActionsHeaderCell label="Retry and details" />
             </Table.Row>
           </Table.Header>
           <Table.Body>
@@ -375,6 +469,7 @@ const BankImportSyncHistoryPage: React.FC = () => {
                       </Flex>
                     </Table.Cell>
                     <ActionsCell>
+                      {log.sync_status === 'failed' && retryButton(log, started)}
                       <IconButton
                         variant="ghost"
                         color="gray"

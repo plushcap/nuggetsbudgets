@@ -1,10 +1,34 @@
 import { sql } from 'kysely';
 import { getDb } from '../../db/withTenant.js';
+import { DomainError } from '../domainErrors.js';
 
 /**
  * The active tenant's notification history (its `notifications` rows, under RLS), for its
  * admins: it names every member and their address.
  */
+
+/** A request about a notification in the history that can't be carried out: answered with its status. */
+export class NotificationHistoryError extends DomainError {}
+
+/** A uuid the tenant's history doesn't have (another tenant's included). */
+export const notificationNotFound = (): NotificationHistoryError =>
+  new NotificationHistoryError(404, 'NOTIFICATION_NOT_FOUND', 'That notification is not in this tenant\'s history');
+
+/** A retry of a notification that isn't failed: sent, waiting, or being sent (a retry already running). */
+export const notificationNotFailed = (): NotificationHistoryError =>
+  new NotificationHistoryError(
+    400,
+    'NOTIFICATION_NOT_FAILED',
+    'Only a failed notification can be retried: this one has been sent, is waiting to go, or is being retried now'
+  );
+
+/** A retry while the deployment's notifications are turned off: nothing would send it. */
+export const notificationsOff = (): NotificationHistoryError =>
+  new NotificationHistoryError(
+    409,
+    'NOTIFICATIONS_OFF',
+    'Notifications are turned off for this deployment, so nothing can be sent. A deployment admin can turn them on.'
+  );
 
 export interface NotificationHistoryFilter {
   page: number;

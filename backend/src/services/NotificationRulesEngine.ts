@@ -29,6 +29,7 @@ import {
 } from './notifications/messages.js';
 import { digestDueOn, mondayOf } from './notifications/schedule.js';
 import { BillService, type BillSubject } from './bills/BillService.js';
+import { notificationNotFailed, notificationNotFound, notificationsOff } from './notifications/history.js';
 import { createLogger } from '../utils/logger.js';
 import { appDateOf, appLocalTime } from '../utils/appDate.js';
 import { readTenantMoneyFormat } from './tenantMoneyFormat.js';
@@ -390,8 +391,70 @@ export class NotificationRulesEngine {
       throw new Error('processNotificationQueue opens its own transactions; call it outside one');
     }
     const { ready, processed, failed: notSendable } = await withTenant(tenantId, () => this.claimBatch(now));
+    const { sent, failed } = await this.sendClaimed(tenantId, ready);
+
+    if (processed > 0) {
+      await this.updateLastCheckTimestamp('notification_last_queue_process');
+      logger.info({ processed, sent, failed: failed + notSendable }, 'Queue processing completed');
+    }
+    return { processed, sent, failed: failed + notSendable };
+  }
+
+  /**
+   * Send one failed notification of a tenant again, now, through the queue's own steps:
+   *
+   * 1. in one short transaction, lock it while it is failed and claim it as a queue pass
+   *    would (an attempt counted, the lease taken: status 'processing'), building and
+   *    checking its message again (claimBatch). A second retry of it waits on the lock, then
+   *    finds it no longer failed and is refused, so it goes once;
+   * 2. send it with no transaction open;
+   * 3. record the result in its own short transaction, as the queue does: sent, failed
+   *    again, pending for the queue to try again, or waiting for email to be set up.
+   *
+   * Refused (NotificationHistoryError) for a notification the tenant doesn't have (404), for
+   * one that isn't failed (400), and while the deployment's notifications are off (409).
+   */
+  async retryFailedNotification(
+    tenantId: number,
+    uuid: string,
+    now = new Date()
+  ): Promise<{ status: string | null; errorMessage: string | null }> {
+    if (inTenantTransaction()) {
+      throw new Error('retryFailedNotification opens its own transactions; call it outside one');
+    }
+    const { ready } = await withTenant(tenantId, async () => {
+      const notification = await this.queueService.lockFailed(uuid);
+      if (!notification) {
+        const found = await getDb()
+          .selectFrom('notifications')
+          .select('status')
+          .where('tenant_id', '=', currentTenant)
+          .where('uuid', '=', uuid)
+          .executeTakeFirst();
+        throw found ? notificationNotFailed() : notificationNotFound();
+      }
+      // Asked once the notification is known to be the tenant's: another tenant's is a 404 either way.
+      if ((await readSystemSetting('notification_system_enabled')) !== 'true') throw notificationsOff();
+      return this.claimBatch(now, [notification]);
+    });
+    await this.sendClaimed(tenantId, ready);
+
+    const after = await withTenant(tenantId, () =>
+      getDb()
+        .selectFrom('notifications')
+        .select(['id', 'status', 'error_message'])
+        .where('tenant_id', '=', currentTenant)
+        .where('uuid', '=', uuid)
+        .executeTakeFirst()
+    );
+    logger.info({ notificationId: after?.id, status: after?.status ?? null }, 'Failed notification retried');
+    return { status: after?.status ?? null, errorMessage: after?.error_message ?? null };
+  }
+
+  /** Steps 2 and 3 for claimed notifications: send each, then record how it went. */
+  private async sendClaimed(tenantId: number, ready: ReadyNotification[]): Promise<{ sent: number; failed: number }> {
     let sent = 0;
-    let failed = notSendable;
+    let failed = 0;
 
     for (const item of ready) {
       const { notification, rule } = item;
@@ -420,12 +483,7 @@ export class NotificationRulesEngine {
         failed++;
       }
     }
-
-    if (processed > 0) {
-      await this.updateLastCheckTimestamp('notification_last_queue_process');
-      logger.info({ processed, sent, failed }, 'Queue processing completed');
-    }
-    return { processed, sent, failed };
+    return { sent, failed };
   }
 
   /**
@@ -441,8 +499,9 @@ export class NotificationRulesEngine {
    * SMTP up, built then, so what it says is checked again then. One queued more than a
    * week before (emailWaitLimitMs) is failed instead, not sent that late.
    */
-  private async claimBatch(now: Date): Promise<{ ready: ReadyNotification[]; processed: number; failed: number }> {
-    const batch = await this.queueService.getNextBatch(5);
+  private async claimBatch(now: Date, locked?: QueuedNotification[]): Promise<{ ready: ReadyNotification[]; processed: number; failed: number }> {
+    // `locked`: notifications the caller has locked already (a retry's), in place of the queue's next batch.
+    const batch = locked ?? (await this.queueService.getNextBatch(5));
     const ready: ReadyNotification[] = [];
     let failed = 0;
     if (batch.length === 0) return { ready, processed: 0, failed };

@@ -25,6 +25,7 @@ import {
 import { invalidateTransactionData } from '../hooks/queries/invalidation';
 import { useAuth } from '../contexts/AuthContext';
 import PageContainer, { PageStack } from '../components/PageContainer';
+import { confirmsDeletion, typedConfirmationPhrase } from '../utils/deletionConfirmation';
 
 /** What a preview counted: the criteria it sent, and what the server found for them. */
 interface Preview {
@@ -247,11 +248,11 @@ export default function DataDeletionSettingsPage() {
   const canDelete = !!previewData && count > 0;
   const busy = previewing || deleting;
   const countWords = `${count.toLocaleString('en-US')} transaction${count !== 1 ? 's' : ''}`;
-  // What to type: the word and the count, as the preview shows it. Case, spaces and the
-  // thousands separator don't matter; the word and every digit do.
-  const confirmationPhrase = `DELETE ${count.toLocaleString('en-US')}`;
-  const sameLetters = (text: string) => text.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const confirmationTyped = canDelete && sameLetters(confirmation) === sameLetters(confirmationPhrase);
+  // What to type: the word and the count, exactly as the preview shows it ("DELETE 1,204"):
+  // capitals, one space, and the count with its thousands separators. Only whitespace around it is
+  // let go (a paste may carry one). Anything else, another count included, leaves Delete off.
+  const confirmationPhrase = typedConfirmationPhrase(count);
+  const confirmationTyped = canDelete && confirmsDeletion(confirmation, count);
 
   return (
     <PageContainer width="form">

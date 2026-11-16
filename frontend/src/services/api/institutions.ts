@@ -9,11 +9,12 @@
 import {
   institutionDeletedResponseSchema,
   institutionListResponseSchema,
+  institutionLogoResponseSchema,
   institutionResponseSchema,
   type InstitutionDeletedResponse,
   type institutionWriteSchema,
 } from '@nuggets/shared';
-import { API_BASE_URL, getAuthHeaders, handleResponse } from './base';
+import { API_BASE_URL, apiDelete, apiPostFormData, getAuthHeaders, handleResponse } from './base';
 import type { Institution, RequestBody } from './types';
 import { parseAnswer } from './parseAnswer';
 import { logger } from '../../utils/logger';
@@ -118,3 +119,24 @@ export const deleteInstitution = async (uuid: string): Promise<InstitutionDelete
     throw error;
   }
 };
+
+/**
+ * Give an institution a logo, replacing any it had (multipart, field `logo`). The server takes
+ * its type from its bytes (JPEG, PNG, GIF or WebP, up to 5 MB) and strips its metadata.
+ *
+ * @returns The institution, with its new logo
+ */
+export const uploadInstitutionLogo = async (uuid: string, logo: File): Promise<Institution> => {
+  const formData = new FormData();
+  formData.append('logo', logo);
+  // The FormData helper sends the X-CSRF-Token header (and leaves Content-Type to the browser).
+  return parseAnswer(institutionLogoResponseSchema, await apiPostFormData<unknown>(`/institutions/${encodeURIComponent(uuid)}/logo`, formData), 'institution logo');
+};
+
+/**
+ * Take an institution's logo off it.
+ *
+ * @returns The institution, without a logo
+ */
+export const deleteInstitutionLogo = async (uuid: string): Promise<Institution> =>
+  parseAnswer(institutionLogoResponseSchema, await apiDelete<unknown>(`/institutions/${encodeURIComponent(uuid)}/logo`), 'institution logo removed');

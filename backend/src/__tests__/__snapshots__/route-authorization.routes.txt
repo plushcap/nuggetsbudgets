@@ -198,6 +198,8 @@ member          POST   /api/institutions
 member          DELETE /api/institutions/:uuid
 member          GET    /api/institutions/:uuid
 member          PUT    /api/institutions/:uuid
+member          DELETE /api/institutions/:uuid/logo
+member          POST   /api/institutions/:uuid/logo
 member          POST   /api/investments/compositions
 member          POST   /api/investments/corporate-actions/merger-cash
 member          POST   /api/investments/corporate-actions/merger-stock
@@ -283,10 +285,12 @@ public          POST   /api/notification-links/inspect
 public          POST   /api/notification-links/unsubscribe
 tenantAdmin     DELETE /api/notifications/history
 tenantAdmin     GET    /api/notifications/history
+tenantAdmin     POST   /api/notifications/history/:uuid/retry
 member          GET    /api/notifications/preferences
 member          PUT    /api/notifications/preferences
 member          GET    /api/notifications/rules
 tenantAdmin     PUT    /api/notifications/rules
+tenantAdmin     POST   /api/notifications/rules/starter
 deploymentAdmin GET    /api/onedrive/auth
 public          GET    /api/onedrive/callback
 deploymentAdmin GET    /api/onedrive/config

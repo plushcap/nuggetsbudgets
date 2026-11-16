@@ -63,6 +63,11 @@ export interface CsvExport {
   filename: string;
   headers: readonly string[];
   /**
+   * How many rows the export holds: its ids, counted when they were read. A row deleted
+   * before its batch is read is left out, so the file can hold fewer, never more.
+   */
+  rowCount: number;
+  /**
    * The rows, EXPORT_BATCH_ROWS at a time, in the export's order, each batch read in a
    * transaction of its own when it is asked for: the first batch is read at the first next()
    * (empty for an export with no rows). Stopping early (the client went away) reads no more.
@@ -333,6 +338,7 @@ export class ExportService {
     return {
       filename: `transactions_${range.start || 'all'}_to_${range.end || 'all'}_${today}.csv`,
       headers: TRANSACTION_HEADERS,
+      rowCount: ids.length,
       batches: batchesOf(tenantId, ids, (from, to) => sql<Record<string, unknown>>`
         SELECT ${transactionColumns}, a.name AS account_name
         FROM ${keyRows(ids, from, to)}
@@ -377,6 +383,7 @@ export class ExportService {
     return {
       filename: `${account.name.replace(/[^a-zA-Z0-9]/g, '_')}_transactions_${range.start || 'all'}_to_${range.end || 'all'}_${today}.csv`,
       headers: ACCOUNT_TRANSACTION_HEADERS,
+      rowCount: ids.length,
       batches: accountBatches(tenantId, account.id, ids),
     };
   }
@@ -428,7 +435,7 @@ export class ExportService {
       ORDER BY k.ord
     `;
 
-    return { filename: `budget_items_${today}.csv`, headers: BUDGET_ITEM_HEADERS, batches: batchesOf(tenantId, ids, query) };
+    return { filename: `budget_items_${today}.csv`, headers: BUDGET_ITEM_HEADERS, rowCount: ids.length, batches: batchesOf(tenantId, ids, query) };
   }
 
   /**
@@ -475,7 +482,7 @@ export class ExportService {
       ORDER BY k.ord
     `;
 
-    return { filename: `accounts_${today}.csv`, headers: ACCOUNT_HEADERS, batches: batchesOf(tenantId, ids, query) };
+    return { filename: `accounts_${today}.csv`, headers: ACCOUNT_HEADERS, rowCount: ids.length, batches: batchesOf(tenantId, ids, query) };
   }
 
   /**
@@ -532,6 +539,6 @@ export class ExportService {
       ORDER BY k.ord
     `;
 
-    return { filename: `merchants_${today}.csv`, headers: MERCHANT_HEADERS, batches: batchesOf(tenantId, ids, query) };
+    return { filename: `merchants_${today}.csv`, headers: MERCHANT_HEADERS, rowCount: ids.length, batches: batchesOf(tenantId, ids, query) };
   }
 }

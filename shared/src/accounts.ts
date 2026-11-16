@@ -177,6 +177,8 @@ export const accountResponseSchema = z.object({
   institution_uuid: z.uuid().nullable(),
   institution_name: z.string().nullable(),
   institution_notes: z.string().nullable(),
+  /** The institution's logo (/api/images/<uuid>), or null for none. */
+  institution_image: z.string().nullable(),
   /**
    * The account balance: calculate_account_balance(), SUM of the account's
    * non-child transactions. null when it couldn't be computed, with
@@ -286,6 +288,7 @@ export const accountRowResponseSchema = accountResponseSchema
     institution_uuid: true,
     institution_name: true,
     institution_notes: true,
+    institution_image: true,
     calculated_balance: true,
     balance_unavailable: true,
   })

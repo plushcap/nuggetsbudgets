@@ -181,6 +181,8 @@ describe('CSV exports', () => {
     expect(disposition).toBe(contentDisposition('attachment', name!));
     const csv = readCsv(res.text);
     expect(csv.headers).toEqual(headers);
+    // The rows it said to expect, before the first: as many as the file holds.
+    expect(res.headers['x-export-rows']).toBe(String(csv.rows.length));
     return { ...csv, text: res.text };
   }
 
@@ -546,6 +548,8 @@ describe('CSV exports', () => {
       // Written as it goes: chunked, so no length known up front.
       expect(res.headers['transfer-encoding']).toBe('chunked');
       expect(res.headers['content-length']).toBeUndefined();
+      // How many rows to expect, for the page's progress: every one of them.
+      expect(res.headers['x-export-rows']).toBe(String(ROWS));
       const { headers, rows } = readCsv(res.text);
       expect(headers).toEqual(TRANSACTION_HEADERS);
       expect(rows.map((r) => r.uuid)).toEqual(order);

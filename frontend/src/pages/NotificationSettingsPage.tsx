@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { toast } from 'react-hot-toast';
 import { NOTIFICATION_SETTING_KEYS, notificationStatus, type NotificationSettingsMap } from '@nuggets/shared';
-import { Badge, Button, Flex, SegmentedControl, Table, Text, TextField, Tooltip } from '@radix-ui/themes';
+import { Badge, Button, DropdownMenu, Flex, IconButton, SegmentedControl, Table, Text, TextField, Tooltip } from '@radix-ui/themes';
+import { MoreHorizontal } from 'lucide-react';
 import { logger } from '../utils/logger';
 import { formatInstantDate } from '../utils/dateUtils';
 import { useAuth } from '../contexts/AuthContext';
@@ -13,6 +14,7 @@ import {
   useNotificationSchedulerMutation,
   useClearNotificationHistoryMutation,
   useSendTestNotificationMutation,
+  useRetryNotificationMutation,
 } from '../hooks/queries';
 import SettingsPageHeader from '../components/SettingsPageHeader';
 import SettingsSection from '../components/SettingsSection';
@@ -20,7 +22,7 @@ import FormSection, { FormField, fieldHintId } from '../components/FormSection';
 import { fieldErrorProps } from '../components/forms/FieldError';
 import StatBand, { Stat } from '../components/StatBand';
 import StatusDot, { type StatusTone } from '../components/StatusDot';
-import TableCard, { TableRow } from '../components/TableCard';
+import TableCard, { ActionsCell, ActionsHeaderCell, TableRow } from '../components/TableCard';
 import SharedPagination from '../components/SharedPagination';
 import EmptyState from '../components/EmptyState';
 import Notice from '../components/Notice';
@@ -85,6 +87,7 @@ const NotificationSettingsPage: React.FC = () => {
   const schedulerMutation = useNotificationSchedulerMutation();
   const clearHistoryMutation = useClearNotificationHistoryMutation();
   const sendTestMutation = useSendTestNotificationMutation();
+  const retryMutation = useRetryNotificationMutation();
   const saving = updateSettingsMutation.isPending;
   const schedulerActionLoading = schedulerMutation.isPending;
   const deletingHistory = clearHistoryMutation.isPending;
@@ -167,6 +170,19 @@ const NotificationSettingsPage: React.FC = () => {
     }
   };
 
+  /** Send a failed email again, and say how that went: sent, left for the queue, or failed again (and why). */
+  const handleRetry = async (uuid: string) => {
+    try {
+      const result = await retryMutation.mutateAsync(uuid);
+      if (result.sent) toast.success('Sent again');
+      else if (result.status === notificationStatus.enum.failed) toast.error(result.message);
+      else toast(result.message, { duration: 8000 });
+    } catch (error) {
+      logger.error({ err: error }, 'Failed to retry a notification');
+      toast.error(apiErrorMessage(error, 'The email could not be retried'));
+    }
+  };
+
   const handlePreviewTemplate = (templateType: string) => {
     // Session cookie will be sent automatically
     window.open(
@@ -220,6 +236,8 @@ const NotificationSettingsPage: React.FC = () => {
   const passwordConfigured = settingsQuery.data?.passwordConfigured ?? false;
   const historyTotal = historyQuery.data?.pagination.totalCount ?? history.length;
   const historyPageSize = historyQuery.data?.pagination.limit ?? 20;
+  // The deployment's notifications turned off: the queue sends nothing, and a retry is refused.
+  const notificationsOff = status !== null && !status.enabled;
 
   /** One SMTP text setting: its label, the field, and the server's line about it. */
   const settingField = (key: string, id: string, label: string, placeholder: string, extra: { type?: 'email' | 'number'; span?: 'full' } = {}) => {
@@ -436,6 +454,7 @@ const NotificationSettingsPage: React.FC = () => {
                 <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
                 <Table.ColumnHeaderCell>When</Table.ColumnHeaderCell>
                 <Table.ColumnHeaderCell justify="end">Retries</Table.ColumnHeaderCell>
+                <ActionsHeaderCell />
               </Table.Row>
             </Table.Header>
             <Table.Body>
@@ -467,6 +486,28 @@ const NotificationSettingsPage: React.FC = () => {
                     </Tooltip>
                   </Table.Cell>
                   <Table.Cell justify="end">{item.retry_count ?? 0}</Table.Cell>
+                  <ActionsCell>
+                    {/* A failed email can be sent again; the others have nothing to do. */}
+                    {item.status === notificationStatus.enum.failed && (
+                      <DropdownMenu.Root>
+                        <DropdownMenu.Trigger>
+                          <IconButton variant="ghost" color="gray" aria-label={`More for the email to ${item.user_name || item.user_email}`}>
+                            <MoreHorizontal size={16} />
+                          </IconButton>
+                        </DropdownMenu.Trigger>
+                        <DropdownMenu.Content align="end">
+                          {/* The queue sends nothing while notifications are off, so a retry wouldn't either. */}
+                          {notificationsOff && <DropdownMenu.Label>Notifications are off for this deployment</DropdownMenu.Label>}
+                          <DropdownMenu.Item
+                            disabled={notificationsOff || (retryMutation.isPending && retryMutation.variables === item.uuid)}
+                            onSelect={() => void handleRetry(item.uuid)}
+                          >
+                            Retry
+                          </DropdownMenu.Item>
+                        </DropdownMenu.Content>
+                      </DropdownMenu.Root>
+                    )}
+                  </ActionsCell>
                 </TableRow>
               ))}
             </Table.Body>

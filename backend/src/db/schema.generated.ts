@@ -83,6 +83,10 @@ export interface AccountInstitutions {
   import_org_url: string | null;
   import_provider: Generated<string | null>;
   import_url: string | null;
+  /**
+   * The institution's logo: /api/images/<uuid> of one of the tenant's stored_images, or NULL for none.
+   */
+  institution_image: string | null;
   is_import_enabled: Generated<boolean>;
   name: string;
   notes: string | null;

@@ -16,9 +16,9 @@ vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => auth.current }));
 
 // What each status card's query has: undefined is "not loaded" (or failed).
 const status = vi.hoisted(() => ({
-  tokens: undefined as unknown[] | undefined,
-  sync: undefined as { sync_status: string; sync_end_time: string | null } | null | undefined,
-  backups: undefined as { runs: { outcome: string; finishedAt: string }[] } | undefined,
+  tokens: undefined as { expiresAt: string }[] | undefined,
+  sync: undefined as Record<string, unknown> | null | undefined,
+  backups: undefined as { runs: Record<string, unknown>[] } | undefined,
   asked: [] as string[],
 }));
 vi.mock('../../hooks/queries', async (importOriginal) => ({
@@ -58,13 +58,6 @@ const cardNames = (name: string) => within(group(name)).getAllByRole('heading', 
 /** The card a settings page's link sits in, and the 3px line along its top. */
 const cardOf = (name: string) => screen.getByRole('link', { name }).closest('.rt-Card') as HTMLElement;
 const edgeOf = (name: string) => cardOf(name).querySelector('[aria-hidden="true"]') as HTMLElement;
-
-/** An instant on this day, and one on a day of another year, wherever the test runs. */
-const earlierToday = () => {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 1).toISOString();
-};
-const LONG_AGO = '2020-03-15T12:00:00.000Z';
 
 describe('The Settings page', () => {
   beforeEach(() => {
@@ -115,77 +108,81 @@ describe('The Settings page', () => {
     }
   });
 
+  /** A card's status line: the words beside its dot (StatusDot's), or null for none. */
+  const statusOf = (name: string) => cardOf(name).querySelector('[data-tone]')?.parentElement ?? null;
+  const toneOf = (name: string) => cardOf(name).querySelector('[data-tone]')?.getAttribute('data-tone');
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+  const daysFromNow = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+
   it('shows no status while none has loaded, or when one could not be', () => {
     show();
-    expect(document.querySelector('.rt-Badge')).toBeNull();
+    expect(document.querySelector('[data-tone]')).toBeNull();
+    // The cards are there all the same, and still lead to their pages.
+    expect(screen.getByRole('link', { name: 'Backups' })).toHaveAttribute('href', '/settings/backup');
   });
 
-  it('says how many MCP tokens still work, and nothing for none', () => {
-    status.tokens = [{}, {}];
+  it('says how many MCP tokens still work and when the first to stop soon stops, and nothing for none', () => {
+    status.tokens = [{ expiresAt: daysFromNow(6.5) }, { expiresAt: daysFromNow(80) }];
     const { unmount } = show();
-    expect(within(cardOf('MCP access')).getByText('2 active')).toBeInTheDocument();
+    expect(statusOf('MCP access')).toHaveTextContent('2 active tokens · 1 expires in 7 days');
+    expect(toneOf('MCP access')).toBe('amber');
     unmount();
 
     status.tokens = [];
     show();
-    expect(cardOf('MCP access').querySelector('.rt-Badge')).toBeNull();
+    expect(statusOf('MCP access')).toBeNull();
   });
 
-  it("says when the ledger's newest import finished: the time today, else the day", () => {
-    const today = earlierToday();
-    status.sync = { sync_status: 'completed', sync_end_time: today };
+  it("says when the ledger's newest sync was, toned by how it went", () => {
+    status.sync = { sync_status: 'failed', sync_start_time: hoursAgo(2.2), sync_end_time: hoursAgo(2), created_at: hoursAgo(2.2) };
     const { unmount } = show();
-    const time = new Date(today).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-    expect(within(cardOf('Bank connection')).getByText(`Synced ${time}`)).toBeInTheDocument();
+    expect(statusOf('Bank connection')).toHaveTextContent('Last sync 2 hours ago · failed');
+    expect(toneOf('Bank connection')).toBe('red');
     unmount();
 
-    status.sync = { sync_status: 'partial', sync_end_time: LONG_AGO };
+    status.sync = { sync_status: 'completed', sync_start_time: hoursAgo(0.6), sync_end_time: hoursAgo(0.5), created_at: hoursAgo(0.6) };
     show();
-    const day = new Date(LONG_AGO).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-    expect(within(cardOf('Bank connection')).getByText(`Synced ${day}`)).toBeInTheDocument();
-  });
-
-  it.each([
-    ['failed', 'Sync failed'],
-    ['started', null],
-  ] as const)('for a newest import that %s shows %s', (sync_status, badge) => {
-    status.sync = { sync_status, sync_end_time: sync_status === 'failed' ? LONG_AGO : null };
-    show();
-    const shown = cardOf('Bank connection').querySelector('.rt-Badge');
-    if (badge) expect(shown).toHaveTextContent(badge);
-    else expect(shown).toBeNull();
+    expect(statusOf('Bank connection')).toHaveTextContent('Last sync 30 minutes ago');
+    expect(toneOf('Bank connection')).toBe('green');
   });
 
   it('shows nothing on Bank connection for a ledger that has never imported', () => {
     status.sync = null;
     show();
-    expect(cardOf('Bank connection').querySelector('.rt-Badge')).toBeNull();
+    expect(statusOf('Bank connection')).toBeNull();
   });
 
-  it('says when the newest backup that succeeded was made, passing over a failed one', () => {
-    status.backups = { runs: [{ outcome: 'failed', finishedAt: earlierToday() }, { outcome: 'succeeded', finishedAt: LONG_AGO }] };
+  it('says when the newest backup was made and that it passed a verify, or that it failed', () => {
+    status.backups = { runs: [{ outcome: 'succeeded', finishedAt: hoursAgo(26), passedVerifyAt: hoursAgo(20), verifyOutcome: 'passed' }] };
     const { unmount } = show();
-    const day = new Date(LONG_AGO).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-    expect(within(cardOf('Backups')).getByText(`Last: ${day}`)).toBeInTheDocument();
+    const day = new Date(hoursAgo(26)).toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      ...(new Date(hoursAgo(26)).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
+    });
+    expect(statusOf('Backups')).toHaveTextContent(`Last backup ${day} · verified`);
+    expect(toneOf('Backups')).toBe('green');
     unmount();
 
-    status.backups = { runs: [{ outcome: 'succeeded', finishedAt: earlierToday() }] };
+    status.backups = { runs: [{ outcome: 'failed', finishedAt: hoursAgo(3) }, { outcome: 'succeeded', finishedAt: hoursAgo(30) }] };
     show();
-    expect(within(cardOf('Backups')).getByText('Last: today')).toBeInTheDocument();
+    expect(statusOf('Backups')).toHaveTextContent('Last backup failed · 3 hours ago');
+    expect(toneOf('Backups')).toBe('red');
   });
 
-  it('shows nothing on Backups when no backup has succeeded', () => {
-    status.backups = { runs: [{ outcome: 'failed', finishedAt: LONG_AGO }] };
+  it('says how long it has been since the last backup once that is too long', () => {
+    status.backups = { runs: [{ outcome: 'succeeded', finishedAt: hoursAgo(9 * 24 + 1) }] };
     show();
-    expect(cardOf('Backups').querySelector('.rt-Badge')).toBeNull();
+    expect(statusOf('Backups')).toHaveTextContent('No backup in 9 days');
+    expect(toneOf('Backups')).toBe('amber');
   });
 
   it("asks only for the status of cards the person sees: a member's page asks for neither the import nor the backups", () => {
     auth.current = member;
-    status.tokens = [{}];
+    status.tokens = [{ expiresAt: daysFromNow(60) }];
     show();
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['You']);
-    expect(within(cardOf('MCP access')).getByText('1 active')).toBeInTheDocument();
+    expect(statusOf('MCP access')).toHaveTextContent('1 active token');
     expect(new Set(status.asked)).toEqual(new Set(['tokens']));
   });
 });

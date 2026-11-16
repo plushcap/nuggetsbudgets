@@ -11,6 +11,7 @@ import {
   notificationHistoryQuery,
   notificationHistoryResponseSchema,
   notificationPreferencesResponseSchema,
+  notificationRetryResponseSchema,
   notificationRulesResponseSchema,
   notificationStatusResponseSchema,
   notificationTestEmailResponseSchema,
@@ -20,6 +21,7 @@ import {
   type NotificationHistoryItem,
   type NotificationHistoryResponse,
   type NotificationPreferences,
+  type NotificationRetryResponse,
   type NotificationRules,
   type NotificationRulesInput,
   type NotificationSettingsMap,
@@ -57,6 +59,14 @@ export const notificationSchedulerAction = async (action: 'start' | 'stop' | 're
 export const clearNotificationHistory = async () =>
   parseAnswer(notificationHistoryClearedResponseSchema, await apiDelete<unknown>('/notifications/history'), 'notification history cleared');
 
+/** Send one of the active ledger's failed notifications again (its admins): how it went. */
+export const retryNotification = async (uuid: string): Promise<NotificationRetryResponse> =>
+  parseAnswer(
+    notificationRetryResponseSchema,
+    await apiPost<unknown>(`/notifications/history/${encodeURIComponent(uuid)}/retry`),
+    'notification retried'
+  );
+
 export const sendTestNotification = async (body: TestNotificationEmailRequest) =>
   parseAnswer(notificationTestEmailResponseSchema, await apiPost<unknown>('/admin/notifications/test', body), 'test email');
 
@@ -69,6 +79,10 @@ export const getNotificationRules = async (): Promise<NotificationRules> =>
 /** Replace the active tenant's rules (tenant admins). */
 export const saveNotificationRules = async (rules: NotificationRulesInput): Promise<NotificationRules> =>
   parseAnswer(notificationRulesResponseSchema, await apiPut<unknown>('/notifications/rules', rules), 'notification rules saved');
+
+/** Add the starter rules the active tenant doesn't have (tenant admins): its rules then. */
+export const addStarterNotificationRules = async (): Promise<NotificationRules> =>
+  parseAnswer(notificationRulesResponseSchema, await apiPost<unknown>('/notifications/rules/starter'), 'starter notification rules added');
 
 /** How each of the tenant's enabled rules reaches the signed-in person. */
 export const getNotificationPreferences = async (): Promise<NotificationPreferences> =>

@@ -3,6 +3,7 @@ import type { InstitutionWriteInput } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { lockRowsForDelete } from '../transactions/locks.js';
+import { deleteImageByUrl, imageUrl, storeImage } from '../ImageService.js';
 
 /**
  * A ledger's institutions (/api/institutions): the banks and brokers its accounts are at.
@@ -26,7 +27,10 @@ export const institutionInUse = (accountCount: number): InstitutionError =>
     'Cannot delete institution'
   );
 
-const INSTITUTION_COLUMNS = ['id', 'uuid', 'name', 'notes', 'created_at'] as const;
+/** The institution has no logo to remove. */
+export const institutionLogoNotFound = (): InstitutionError => new InstitutionError(404, 'This institution has no logo');
+
+const INSTITUTION_COLUMNS = ['id', 'uuid', 'name', 'notes', 'institution_image', 'created_at'] as const;
 
 /** The columns a write sets from its (validated) body. */
 const institutionValues = (input: InstitutionWriteInput) => ({ name: input.name, notes: input.notes || null });
@@ -40,6 +44,7 @@ export class InstitutionService {
       uuid: string | null;
       name: string;
       notes: string | null;
+      institution_image: string | null;
       created_at: Date | null;
       account_count: string;
     }>`
@@ -48,11 +53,12 @@ export class InstitutionService {
         ai.uuid,
         ai.name,
         ai.notes,
+        ai.institution_image,
         ai.created_at,
         COUNT(a.id) as account_count
       FROM account_institutions ai
       LEFT JOIN accounts a ON ai.id = a.institution_id
-      GROUP BY ai.id, ai.uuid, ai.name, ai.notes, ai.created_at
+      GROUP BY ai.id, ai.uuid, ai.name, ai.notes, ai.institution_image, ai.created_at
       ORDER BY ai.name ASC
     `.execute(getDb());
     return result.rows;
@@ -78,6 +84,56 @@ export class InstitutionService {
       .returning(INSTITUTION_COLUMNS)
       .executeTakeFirst();
     if (!updated) throw institutionNotFound();
+    return updated;
+  }
+
+  /**
+   * Gives the institution `uuid` names a logo, replacing any it had, and answers the
+   * institution. The bytes are stored in the ledger through storeImage, which takes their type
+   * from them (a JPEG, PNG, GIF or WebP image, else a 400 UPLOAD_REJECTED) and strips their
+   * metadata; the column holds the image's URL. The institution is locked first (FOR NO KEY
+   * UPDATE), so two uploads at once replace one another in turn and neither leaves the other's
+   * image behind; the one it had is then deleted unless something else in the ledger shows it.
+   */
+  async setLogo(uuid: string, file: { mimetype: string; buffer: Buffer }, userId: number | null) {
+    const current = await getDb()
+      .selectFrom('account_institutions')
+      .select(['id', 'institution_image'])
+      .where('uuid', '=', uuid)
+      .forNoKeyUpdate()
+      .executeTakeFirst();
+    if (!current) throw institutionNotFound();
+    const imageUuid = await storeImage(getDb(), { mimeType: file.mimetype, data: file.buffer, createdByUserId: userId });
+    const updated = await getDb()
+      .updateTable('account_institutions')
+      .set({ institution_image: imageUrl(imageUuid) })
+      .where('id', '=', current.id)
+      .returning(INSTITUTION_COLUMNS)
+      .executeTakeFirstOrThrow();
+    await deleteImageByUrl(getDb(), current.institution_image);
+    return updated;
+  }
+
+  /**
+   * Takes the logo off the institution `uuid` names and answers the institution; the image is
+   * deleted unless something else in the ledger shows it. One without a logo is a 404.
+   */
+  async removeLogo(uuid: string) {
+    const current = await getDb()
+      .selectFrom('account_institutions')
+      .select(['id', 'institution_image'])
+      .where('uuid', '=', uuid)
+      .forNoKeyUpdate()
+      .executeTakeFirst();
+    if (!current) throw institutionNotFound();
+    if (!current.institution_image) throw institutionLogoNotFound();
+    const updated = await getDb()
+      .updateTable('account_institutions')
+      .set({ institution_image: null })
+      .where('id', '=', current.id)
+      .returning(INSTITUTION_COLUMNS)
+      .executeTakeFirstOrThrow();
+    await deleteImageByUrl(getDb(), current.institution_image);
     return updated;
   }
 
@@ -109,6 +165,8 @@ export class InstitutionService {
       .returning(INSTITUTION_COLUMNS)
       .executeTakeFirst();
     if (!deleted) throw institutionNotFound();
+    // Its logo goes with it, unless something else in the ledger shows the same image.
+    await deleteImageByUrl(getDb(), deleted.institution_image);
     return deleted;
   }
 }
