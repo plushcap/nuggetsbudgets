@@ -65,7 +65,7 @@ const FlowDiagram: React.FC<FlowDiagramProps> = ({ nodes, links, height, maxWidt
       className={onNodeClick ? '[&_rect]:cursor-pointer' : undefined}
     >
       <ResponsiveSankey<FlowNode, FlowLink>
-        data={{ nodes, links }}
+        data={{ nodes, links: links }}
         margin={{ top: 8, right: 4, bottom: 8, left: 4 }}
         align="justify"
         layout="horizontal"
@@ -91,7 +91,9 @@ const FlowDiagram: React.FC<FlowDiagramProps> = ({ nodes, links, height, maxWidt
         label={(node) => node.name || node.id}
         valueFormat={(value) => ledgerMoney(value)}
         nodeTooltip={({ node }) => <FlowTooltip label={node.name} amount={node.value} />}
-        linkTooltip={({ link }) => <FlowTooltip label={`${link.source.name} → ${link.target.name}`} amount={link.value} />}
+        linkTooltip={({ link }) => (
+          <FlowTooltip label={`${link.source.name} → ${link.target.name}`} amount={link.value} />
+        )}
         theme={chart.nivo}
         onClick={(datum) => {
           // A block or a band; only a block has an id.

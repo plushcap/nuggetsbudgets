@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Box, Button, Flex, IconButton, Link as TextLink, Select, Table, Text } from '@radix-ui/themes';
-import { ArrowLeftRight } from 'lucide-react';
+import { Box, Button, Flex, Link as TextLink, Select, Table, Text } from '@radix-ui/themes';
 import {
   TAG_REPORT_FLOW_MEASURES,
   TAG_REPORT_FLOW_MEASURE_LABELS,
@@ -550,6 +549,13 @@ const BudgetMethodView: React.FC<MethodViewProps> = ({ roots }) => {
 // ---- A tag namespace ------------------------------------------------------------------------
 
 const tagNode = (uuid: string): string => `tag:${uuid}`;
+
+/**
+ * Address settings of earlier versions: `direction` (the page before the redesign wrote it for a
+ * toggle that changed nothing) and `flip`. Money always flows left to right, so neither is read;
+ * both are dropped when the address next changes.
+ */
+const OLD_PARAMS = ['direction', 'flip'] as const;
 const UNTAGGED = 'untagged';
 
 /** A block's id in the address (`?node=`): its tag's uuid, or 'untagged'. */
@@ -590,7 +596,6 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
   const periodUuid = searchParams.get(PERIOD_PARAM) || null;
   const startDate = searchParams.get('start_date') || firstOfMonthISO();
   const endDate = searchParams.get('end_date') || todayLocal();
-  const direction = (searchParams.get('direction') === 'rl' ? 'rl' : 'lr') as 'lr' | 'rl';
   const includeUntagged = searchParams.get('include_untagged') !== 'false';
   const includeTransfers = searchParams.get('include_transfers') === 'true';
   // A measure the server takes, or the namespace's own: a URL's other spelling ('Actual')
@@ -602,7 +607,6 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
     rootTagUuid,
     {
       ...(periodUuid ? { budget_period_uuid: periodUuid } : { start_date: startDate, end_date: endDate }),
-      direction,
       include_untagged: includeUntagged,
       include_transfers: includeTransfers,
       ...(measureOverride ? { flow_measure_override: measureOverride } : {}),
@@ -613,6 +617,7 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
 
   const updateParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(searchParams);
+    for (const old of OLD_PARAMS) next.delete(old);
     if (value === null || value === '') next.delete(key);
     else next.set(key, value);
     setSearchParams(next, { replace: true });
@@ -633,6 +638,7 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
     // The drilled block is this namespace's own: another namespace starts at its top.
     const next = new URLSearchParams(searchParams);
     next.delete(NODE_PARAM);
+    for (const old of OLD_PARAMS) next.delete(old);
     // Back to the budget method: on the month these days start in, the one it was opened from,
     // not whichever month the session last chose elsewhere.
     const month = (searchParams.get('start_date') ?? data?.period.start_date)?.slice(0, 7);
@@ -648,28 +654,14 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
     const isValidHex = (c?: string | null) => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c);
     return {
       nodes: data.nodes.map((n) => ({ id: n.id, name: n.label, nodeColor: isValidHex(n.color) ? n.color : chart.axis })),
-      // Right to left: every band is turned round, so the diagram is mirrored.
-      links: direction === 'rl' ? data.links.map((link) => ({ source: link.target, target: link.source, value: link.value })) : data.links,
+      // As the server sent them: money flows left to right, income on the left, the namespace in
+      // the middle, what it went to on the right.
+      links: data.links,
     };
-  }, [data, chart.axis, direction]);
+  }, [data, chart.axis]);
 
   const filters = (
-    <FilterBar
-      label="Report options"
-      actions={
-        <IconButton
-          size="2"
-          variant="soft"
-          color="gray"
-          aria-label={direction === 'lr' ? 'Flip the diagram: right to left' : 'Flip the diagram: left to right'}
-          title="Flip the diagram"
-          aria-pressed={direction === 'rl'}
-          onClick={() => updateParam('direction', direction === 'lr' ? 'rl' : null)}
-        >
-          <ArrowLeftRight size={15} aria-hidden="true" />
-        </IconButton>
-      }
-    >
+    <FilterBar label="Report options">
       <NamespaceField roots={roots} value={rootTagUuid} onChange={handleNamespaceChange} />
       <Flex align="center" gap="2">
         <Text as="span" id="sankey-start" color="gray" className={SMALL_TEXT}>
