@@ -70,6 +70,14 @@ export async function budgetPeriodSummary(uuid: string) {
 }
 
 /**
+ * Whether a period item (`bpi`, of budget item `bi`) is one of its period's, as the Budget page
+ * lists them: an archived item shows only in the periods it had budget events or transactions in.
+ */
+export const listedInPeriod = sql`(COALESCE(bi.status, 'active') <> 'archived'
+                OR EXISTS (SELECT 1 FROM budget_period_transactions bpt WHERE bpt.budget_period_item_id = bpi.id)
+                OR EXISTS (SELECT 1 FROM transactions t WHERE t.budget_period_item_id = bpi.id))`;
+
+/**
  * A period's items, with their budget items' fields and their computed figures. The
  * calculate_* functions are expensive per row, so a caller that needs one item (the
  * budget-item page) names it by uuid, and only its row is computed. An archived item
@@ -78,11 +86,7 @@ export async function budgetPeriodSummary(uuid: string) {
  */
 export async function budgetPeriodItems(periodUuid: string, budgetItemUuid?: string | undefined) {
   const periodId = await budgetPeriodIdOf(periodUuid);
-  const budgetItemFilter = budgetItemUuid
-    ? sql` AND bi.uuid = ${budgetItemUuid}`
-    : sql` AND (COALESCE(bi.status, 'active') <> 'archived'
-                OR EXISTS (SELECT 1 FROM budget_period_transactions bpt WHERE bpt.budget_period_item_id = bpi.id)
-                OR EXISTS (SELECT 1 FROM transactions t WHERE t.budget_period_item_id = bpi.id))`;
+  const budgetItemFilter = budgetItemUuid ? sql` AND bi.uuid = ${budgetItemUuid}` : sql` AND ${listedInPeriod}`;
 
   // Raw sql: calculate_* PL/pgSQL calls per row over a multi-join.
   const { rows } = await sql<Record<string, unknown>>`

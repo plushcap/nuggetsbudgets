@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { queryBoolean, queryCalendarDay, queryEnum, queryUuid } from './primitives.js';
-import { nullableDayText, responseAmount } from './responses.js';
+import { CALENDAR_DAY_YEARS, isCalendarDay, queryBoolean, queryCalendarDay, queryEnum, queryInt, queryPage, queryUuid } from './primitives.js';
+import { dayText, nullableDayText, nullableResponseAmount, responseAmount } from './responses.js';
 import { TAG_REPORT_FLOW_MEASURES } from './vocabulary.js';
 
 /** Which way the Sankey chart lays its flows: left to right (the default) or right to left. */
@@ -86,3 +86,263 @@ export const sankeyReportQuery = z
     message: 'Provide start_date+end_date or budget_period_uuid',
   });
 export type SankeyReportQuery = z.infer<typeof sankeyReportQuery>;
+
+// ---- The household reports: Monthly statement, Spending by merchant, Envelope balances, Reimbursable ----
+//
+// Each is one GET under /api/reports, member level, read under the ledger's RLS. Amounts are
+// numbers the server added up in whole cents (or NUMERIC text), pre-signed as the ledger
+// writes them: income and money back above zero, spending below.
+
+/** A budget period as a report names it. */
+export const reportPeriodSchema = z.object({
+  uuid: z.uuid(),
+  name: z.string(),
+  year: z.number().int(),
+  month_number: z.number().int(),
+  start_date: dayText,
+  end_date: dayText,
+  /** Whether it is closed (read-only); its figures are worked out the same way either way. */
+  closed: z.boolean(),
+});
+export type ReportPeriod = z.infer<typeof reportPeriodSchema>;
+
+/**
+ * One budget item's line of a statement: its period item's figures as the Budget page shows
+ * them (calculate_budget/actual/transfers/remaining_for_period_item).
+ */
+export const statementLineSchema = z.object({
+  budget_item_uuid: z.uuid(),
+  period_item_uuid: z.uuid(),
+  name: z.string(),
+  /** What the period plans for it (its budget events, transfers included). */
+  budget: responseAmount,
+  /** What actually moved under it in the period (pre-signed). */
+  actual: responseAmount,
+  /** Money moved to or from it between items. */
+  transfers: responseAmount,
+  /** What is left: an envelope's counts every period before this one too. */
+  remaining: responseAmount,
+});
+export type StatementLine = z.infer<typeof statementLineSchema>;
+
+const statementTotalsSchema = z.object({
+  budget: responseAmount,
+  actual: responseAmount,
+  transfers: responseAmount,
+  remaining: responseAmount,
+});
+
+/** A group of expense lines: one type and subtype ("Monthly" · "Fixed"), with its subtotal. */
+export const statementGroupSchema = z.object({
+  type: z.string(),
+  subtype: z.string(),
+  totals: statementTotalsSchema,
+  lines: z.array(statementLineSchema),
+});
+
+/**
+ * GET /api/reports/monthly-statement: one budget period's statement. `summary` is the
+ * period's "Actual" remaining and its parts (calculateActualRemaining, the figures the
+ * Budget page, Close-Out and the Reports hub show); the sections are the Budget page's
+ * (deriveBudgetSections) with its subtotals (computeAllSubtotals).
+ */
+export const monthlyStatementResponseSchema = z.object({
+  period: reportPeriodSchema,
+  summary: z.object({
+    /** What the income items plan. */
+    planned_income: responseAmount,
+    actual_income: responseAmount,
+    /** What monthly expense items spent (pre-signed: below zero). */
+    monthly_actual: responseAmount,
+    /** What monthly expense items plan. */
+    planned_monthly: responseAmount,
+    envelope_budget: responseAmount,
+    savings_budget: responseAmount,
+    /** Actual income less monthly spending, envelope plans and goal savings: the period's net. */
+    actual_remaining: responseAmount,
+    fixed_remaining: responseAmount,
+    estimated_remaining: responseAmount,
+  }),
+  income: z.object({ totals: statementTotalsSchema, lines: z.array(statementLineSchema) }),
+  spending: z.object({ totals: statementTotalsSchema, groups: z.array(statementGroupSchema) }),
+  goals: z.object({ totals: statementTotalsSchema, lines: z.array(statementLineSchema) }),
+  /**
+   * The envelope account's transfers filed under the period (Close-Out's and the Budget page's
+   * figure): their net (into the account above zero) and count. null without an envelope account.
+   */
+  envelope_transfers: z.object({ account_name: z.string(), net: responseAmount, count: z.number().int() }).nullable(),
+});
+export type MonthlyStatementResponse = z.infer<typeof monthlyStatementResponseSchema>;
+
+/** A query value a report can't do without: absent or empty is refused as malformed is (400, naming the field). */
+const required = <T extends z.ZodType>(schema: T) => z.preprocess((value) => (value === '' ? undefined : value), schema);
+const requiredQueryUuid = (field: string) => required(z.uuid({ error: `${field} must be a uuid.` }));
+const requiredQueryDay = (field: string) => {
+  const message = `${field} must be a real date, as YYYY-MM-DD, from ${CALENDAR_DAY_YEARS.min} to ${CALENDAR_DAY_YEARS.max}.`;
+  return required(z.string({ error: message }).refine(isCalendarDay, { error: message }));
+};
+
+/** GET /api/reports/monthly-statement's query: the period, by uuid. */
+export const monthlyStatementQuery = z.object({
+  budget_period_uuid: requiredQueryUuid('budget_period_uuid'),
+});
+
+/** The most a page of the report lists may hold, and the default. */
+export const REPORT_PAGE_LIMITS = { defaultLimit: 25, maxLimit: 200 } as const;
+
+const dateRange = {
+  start_date: requiredQueryDay('start_date'),
+  end_date: requiredQueryDay('end_date'),
+};
+
+/**
+ * GET /api/reports/spending-by-merchant's query: an inclusive range of days (a budget period's
+ * own days, when the page is on one) and a page of the ranking.
+ */
+export const spendingByMerchantQuery = z
+  .object({ ...dateRange, ...queryPage(REPORT_PAGE_LIMITS) })
+  .refine((q) => q.start_date <= q.end_date, {
+    message: 'start_date must be on or before end_date',
+    path: ['end_date'],
+  });
+
+/** One merchant's line: its net over the range (below zero: spending), how often, and when last. */
+export const merchantSpendingLineSchema = z.object({
+  merchant_uuid: z.uuid(),
+  name: z.string(),
+  /** SUM(amount): spending below zero, a refund taking from it. */
+  net: responseAmount,
+  transaction_count: z.number().int(),
+  /** The day of its latest transaction in the range. */
+  last_date: dayText,
+});
+export type MerchantSpendingLine = z.infer<typeof merchantSpendingLineSchema>;
+
+/**
+ * GET /api/reports/spending-by-merchant: merchants ranked by what was spent with them over the
+ * range, the most first. A merchant's figure is its page's net (the pre-signed sum of its
+ * transactions, a split once by its parent) over income and expense rows only: no transfers,
+ * card payments, opening balances or balance adjustments. Only merchants with net spending
+ * (below zero) are ranked.
+ */
+export const spendingByMerchantResponseSchema = z.object({
+  start_date: dayText,
+  end_date: dayText,
+  /** Every ranked merchant's net, added up (below zero). */
+  total_net: responseAmount,
+  /** How many merchants are ranked. */
+  merchant_count: z.number().int(),
+  /** Expenses without a merchant (pre-signed; income without one is left out), and how many. */
+  no_merchant: z.object({ net: responseAmount, transaction_count: z.number().int() }),
+  /** The ten most, whatever the page: the chart's. */
+  top: z.array(merchantSpendingLineSchema),
+  page: z.number().int(),
+  limit: z.number().int(),
+  merchants: z.array(merchantSpendingLineSchema),
+});
+export type SpendingByMerchantResponse = z.infer<typeof spendingByMerchantResponseSchema>;
+
+/** How many periods the envelope report reaches back, at most and by default. */
+export const ENVELOPE_REPORT_PERIODS = { default: 12, max: 120 } as const;
+
+/** GET /api/reports/envelope-balances's query: the last period shown, and how many periods up to it. */
+export const envelopeBalancesQuery = z.object({
+  budget_period_uuid: requiredQueryUuid('budget_period_uuid'),
+  periods: queryInt({ min: 1, max: ENVELOPE_REPORT_PERIODS.max, default: ENVELOPE_REPORT_PERIODS.default }),
+});
+
+/**
+ * GET /api/reports/envelope-balances: each envelope's balance at the end of each period of the
+ * range (its period item's calculated remaining, calculate_remaining_for_period_items: what the
+ * Budget page and Close-Out show for that period), and what the range budgeted and spent.
+ * An envelope is a budget item of type Envelope, as Close-Out's reconciliation counts them.
+ */
+export const envelopeBalancesResponseSchema = z.object({
+  /** The periods of the range, oldest first. */
+  periods: z.array(reportPeriodSchema),
+  /** The period before the range, whose balances the range starts from; null for the first period there is. */
+  before: reportPeriodSchema.nullable(),
+  envelopes: z.array(
+    z.object({
+      budget_item_uuid: z.uuid(),
+      name: z.string(),
+      /** Its balance at each period's end, in `periods`' order; null where it had no period item. */
+      balances: z.array(nullableResponseAmount),
+      /** Its balance at the end of `before`; null without one. */
+      start_balance: nullableResponseAmount,
+      /** What its period items in the range budgeted (transfers included) and spent (pre-signed). */
+      budgeted: responseAmount,
+      spent: responseAmount,
+    }),
+  ),
+  /** Every envelope's balance added up, per period; and the range's totals. */
+  totals: z.object({
+    balances: z.array(responseAmount),
+    start_balance: responseAmount,
+    budgeted: responseAmount,
+    spent: responseAmount,
+  }),
+});
+export type EnvelopeBalancesResponse = z.infer<typeof envelopeBalancesResponseSchema>;
+
+/**
+ * The name the Reimbursable report looks for when no tag is chosen: a tag called this (any
+ * case), with a sub-tag for each person or employer that pays expenses back.
+ */
+export const REIMBURSABLE_TAG_NAME = 'Reimbursable';
+
+/** GET /api/reports/reimbursable's query: the tag (else the one named Reimbursable) and a page of what is still owed. */
+export const reimbursableQuery = z.object({
+  tag_uuid: queryUuid(),
+  ...queryPage(REPORT_PAGE_LIMITS),
+});
+
+const reimbursableFiguresSchema = z.object({
+  /** What was spent (the tagged transactions below zero), as a positive amount. */
+  spent: responseAmount,
+  /** What came back (the tagged transactions above zero). */
+  paid_back: responseAmount,
+  /**
+   * spent less paid back, netted (below zero when more came back). For a group, what it still
+   * owes; for the totals, the tag page's net, in which one group's overpayment offsets another's
+   * debt. What is still owed in all is `outstanding.amount`.
+   */
+  owed: responseAmount,
+  transaction_count: z.number().int(),
+});
+
+/**
+ * GET /api/reports/reimbursable: what a tag's expenses came to, what was paid back (money in
+ * carrying the same tag) and what is still owed, all time, per sub-tag, and the expenses not
+ * paid back yet: each group's repayments settle its oldest expenses first.
+ */
+export const reimbursableResponseSchema = z.object({
+  /** The tag read; null when none was chosen and none is named Reimbursable. */
+  tag: z.object({ uuid: z.uuid(), name: z.string(), color: z.string().nullable(), chosen_by_name: z.boolean() }).nullable(),
+  totals: reimbursableFiguresSchema,
+  /** Each direct sub-tag's branch, then the tag itself (what carries it alone); groups with nothing are left out. */
+  groups: z.array(reimbursableFiguresSchema.extend({ tag_uuid: z.uuid(), name: z.string(), is_parent: z.boolean() })),
+  outstanding: z.object({
+    /** How many expenses are still owed in all, and what they come to (positive): every group's owed above zero, added up. */
+    total: z.number().int(),
+    amount: responseAmount,
+    page: z.number().int(),
+    limit: z.number().int(),
+    /** Newest first. */
+    rows: z.array(
+      z.object({
+        transaction_uuid: z.uuid(),
+        transaction_date: dayText,
+        description: z.string().nullable(),
+        merchant_name: z.string().nullable(),
+        account_name: z.string().nullable(),
+        /** The expense (below zero). */
+        amount: responseAmount,
+        /** What of it is still owed (positive; all of it, or the part a repayment didn't cover). */
+        owed: responseAmount,
+        group: z.string(),
+      }),
+    ),
+  }),
+});
+export type ReimbursableResponse = z.infer<typeof reimbursableResponseSchema>;

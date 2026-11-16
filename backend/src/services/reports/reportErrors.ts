@@ -18,3 +18,7 @@ export const notAReportRoot = (): ReportError =>
 /** The budget period the report's window names isn't in the ledger. */
 export const reportPeriodNotFound = (): ReportError =>
   new ReportError(404, 'NOT_FOUND', 'No budget period with the provided uuid', {}, { heading: 'Budget period not found' });
+
+/** The tag the Reimbursable report is asked for isn't in the ledger (RLS hides another ledger's). */
+export const reportTagNotFound = (): ReportError =>
+  new ReportError(404, 'NOT_FOUND', 'No tag with the provided tag_uuid', {}, { heading: 'Tag not found' });

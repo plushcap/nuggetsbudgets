@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Box, Button, Flex, IconButton, Link as TextLink, Select, Table, Text } from '@radix-ui/themes';
-import { ArrowLeftRight } from 'lucide-react';
+import { Box, Button, Flex, Link as TextLink, Select, Table, Text } from '@radix-ui/themes';
 import {
   TAG_REPORT_FLOW_MEASURES,
   TAG_REPORT_FLOW_MEASURE_LABELS,
@@ -17,6 +16,9 @@ import { useChartTheme } from '../hooks/useChartTheme';
 import { oneOf } from '../utils/vocabularyOptions';
 import { formatCalendarDate, todayLocal } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
+import { periodKey } from '../utils/budgetPeriods';
+import { csvAmount, csvOf, fileNamePart, type CsvColumn } from '../utils/reportCsv';
+import ExportCsvButton, { type CsvFile } from '../components/reports/ExportCsvButton';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import ReportHeader from '../components/ReportHeader';
 import ReportTabs from '../components/ReportTabs';
@@ -85,12 +87,14 @@ const diagramHeight = (blocks: number): number => Math.min(720, Math.max(220, bl
 
 interface FrameProps {
   description: string;
+  /** The table's CSV, once there is one to export. */
+  csv?: CsvFile | null;
   children: React.ReactNode;
 }
 
-const Frame: React.FC<FrameProps> = ({ description, children }) => (
+const Frame: React.FC<FrameProps> = ({ description, csv, children }) => (
   <PageContainer>
-    <ReportHeader eyebrow={HEADER.eyebrow} title={HEADER.title} description={description} />
+    <ReportHeader eyebrow={HEADER.eyebrow} title={HEADER.title} description={description} {...(csv ? { actions: <ExportCsvButton files={[csv]} /> } : {})} />
     <PageStack>
       <ReportTabs />
       {children}
@@ -154,6 +158,20 @@ interface FlowTableProps {
   emptyText: string;
   footer?: React.ReactNode;
 }
+
+const FLOW_COLUMNS: readonly CsvColumn<FlowRow & { level: string }>[] = [
+  { name: 'level', value: (row) => row.level },
+  { name: 'name', value: (row) => row.label },
+  { name: 'detail', value: (row) => row.detail ?? '' },
+  { name: 'amount', value: (row) => csvAmount(row.amount) },
+  { name: 'share_of_income', value: (row) => (row.share === '—' ? '' : row.share) },
+];
+
+/** The table as it stands (its level, by its trail, and its rows) as CSV: what the page shows. */
+export const flowCsv = (trail: readonly Crumb[], rows: readonly FlowRow[]): string => {
+  const level = trail.map((crumb) => crumb.label).join(' / ');
+  return csvOf(FLOW_COLUMNS, rows.map((row) => ({ ...row, level })));
+};
 
 /** The link that sets (or clears) the drilled block, keeping the rest of the address. */
 const useNodeLink = () => {
@@ -428,6 +446,7 @@ const BudgetMethodView: React.FC<MethodViewProps> = ({ roots }) => {
   );
 
   let body: React.ReactNode;
+  let csv: CsvFile | null = null;
   if (periodsQuery.isError || itemsQuery.isError) {
     const retry = () => {
       if (periodsQuery.isError) void periodsQuery.refetch();
@@ -475,6 +494,12 @@ const BudgetMethodView: React.FC<MethodViewProps> = ({ roots }) => {
           amount: centsAmount(partCents[part]),
           share: shareText(partCents[part], incomeCents),
         }));
+    const trail: Crumb[] = drilled ? [{ label: 'All destinations', node: null }, { label: labels[drilled] }] : [{ label: 'All destinations' }];
+    csv = {
+      label: 'Where the money went',
+      fileName: `money-flow-${periodKey(currentPeriod)}${drilled ? `-${drilled}` : ''}.csv`,
+      build: () => flowCsv(trail, rows),
+    };
     const summary =
       `Of ${ledgerMoney(remaining.actualIncome)} income in ${periodName}: ` +
       `${ledgerMoney(centsAmount(partCents.spending))} monthly spending, ${ledgerMoney(centsAmount(partCents.envelopes))} envelopes, ` +
@@ -495,7 +520,7 @@ const BudgetMethodView: React.FC<MethodViewProps> = ({ roots }) => {
         />
         <FlowTable
           column={drilled ? 'Budget item' : 'Destination'}
-          trail={drilled ? [{ label: 'All destinations', node: null }, { label: labels[drilled] }] : [{ label: 'All destinations' }]}
+          trail={trail}
           rows={rows}
           emptyText="No budget items here."
           footer={
@@ -518,7 +543,7 @@ const BudgetMethodView: React.FC<MethodViewProps> = ({ roots }) => {
   }
 
   return (
-    <Frame description="Income flowing into spending, envelopes and goals.">
+    <Frame description="Income flowing into spending, envelopes and goals." csv={csv}>
       {filters}
       {body}
       {roots.length === 0 && (
@@ -537,6 +562,13 @@ const BudgetMethodView: React.FC<MethodViewProps> = ({ roots }) => {
 // ---- A tag namespace ------------------------------------------------------------------------
 
 const tagNode = (uuid: string): string => `tag:${uuid}`;
+
+/**
+ * Address settings of earlier versions: `direction` (the page before the redesign wrote it for a
+ * toggle that changed nothing) and `flip`. Money always flows left to right, so neither is read;
+ * both are dropped when the address next changes.
+ */
+const OLD_PARAMS = ['direction', 'flip'] as const;
 const UNTAGGED = 'untagged';
 
 /** A block's id in the address (`?node=`): its tag's uuid, or 'untagged'. */
@@ -576,7 +608,6 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
   // URL-bound state
   const startDate = searchParams.get('start_date') || firstOfMonthISO();
   const endDate = searchParams.get('end_date') || todayLocal();
-  const direction = (searchParams.get('direction') === 'rl' ? 'rl' : 'lr') as 'lr' | 'rl';
   const includeUntagged = searchParams.get('include_untagged') !== 'false';
   const includeTransfers = searchParams.get('include_transfers') === 'true';
   // A measure the server takes, or the namespace's own: a URL's other spelling ('Actual')
@@ -589,7 +620,6 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
     {
       start_date: startDate,
       end_date: endDate,
-      direction,
       include_untagged: includeUntagged,
       include_transfers: includeTransfers,
       ...(measureOverride ? { flow_measure_override: measureOverride } : {}),
@@ -600,6 +630,7 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
 
   const updateParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(searchParams);
+    for (const old of OLD_PARAMS) next.delete(old);
     if (value === null || value === '') next.delete(key);
     else next.set(key, value);
     setSearchParams(next, { replace: true });
@@ -609,6 +640,7 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
     // The drilled block is this namespace's own: another namespace starts at its top.
     const next = new URLSearchParams(searchParams);
     next.delete(NODE_PARAM);
+    for (const old of OLD_PARAMS) next.delete(old);
     // Back to the budget method: on the month these days start in, the one it was opened from,
     // not whichever month the session last chose elsewhere.
     const month = searchParams.get('start_date')?.slice(0, 7);
@@ -624,28 +656,14 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
     const isValidHex = (c?: string | null) => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c);
     return {
       nodes: data.nodes.map((n) => ({ id: n.id, name: n.label, nodeColor: isValidHex(n.color) ? n.color : chart.axis })),
-      // Right to left: every band is turned round, so the diagram is mirrored.
-      links: direction === 'rl' ? data.links.map((link) => ({ source: link.target, target: link.source, value: link.value })) : data.links,
+      // As the server sent them: money flows left to right, income on the left, the namespace in
+      // the middle, what it went to on the right.
+      links: data.links,
     };
-  }, [data, chart.axis, direction]);
+  }, [data, chart.axis]);
 
   const filters = (
-    <FilterBar
-      label="Report options"
-      actions={
-        <IconButton
-          size="2"
-          variant="soft"
-          color="gray"
-          aria-label={direction === 'lr' ? 'Flip the diagram: right to left' : 'Flip the diagram: left to right'}
-          title="Flip the diagram"
-          aria-pressed={direction === 'rl'}
-          onClick={() => updateParam('direction', direction === 'lr' ? 'rl' : null)}
-        >
-          <ArrowLeftRight size={15} aria-hidden="true" />
-        </IconButton>
-      }
-    >
+    <FilterBar label="Report options">
       <NamespaceField roots={roots} value={rootTagUuid} onChange={handleNamespaceChange} />
       <Flex align="center" gap="2">
         <Text as="span" id="sankey-start" color="gray" className={SMALL_TEXT}>
@@ -685,6 +703,7 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
   );
 
   let body: React.ReactNode;
+  let csv: CsvFile | null = null;
   if (sankeyQuery.isError) {
     body = (
       <Flex direction="column" align="start" gap="3">
@@ -742,6 +761,11 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
         share: shareText(Math.abs(amountCents(item.contribution)), incomeCents),
       })),
     ];
+    csv = {
+      label: 'Where the money went',
+      fileName: `money-flow-${fileNamePart(data.namespace.name)}-${data.period.start_date ?? 'start'}-to-${data.period.end_date ?? 'end'}.csv`,
+      build: () => flowCsv(trail, rows),
+    };
     const { income_total, outflow_total, unallocated_residual } = data.totals.balance_check;
     const balanced = Math.abs(unallocated_residual) < 0.01;
     const flows = diagram.links.length;
@@ -784,7 +808,7 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
   }
 
   return (
-    <Frame description={data ? `Money flowing through the ${data.namespace.name} tags.` : 'Money flowing through a namespace of tags.'}>
+    <Frame description={data ? `Money flowing through the ${data.namespace.name} tags.` : 'Money flowing through a namespace of tags.'} csv={csv}>
       {filters}
       {body}
     </Frame>
