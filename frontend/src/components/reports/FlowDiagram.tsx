@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { Box, Text } from '@radix-ui/themes';
 import { ResponsiveSankey } from '@nivo/sankey';
 import { useChartTheme } from '../../hooks/useChartTheme';
@@ -36,11 +36,6 @@ interface FlowDiagramProps {
   maxWidth?: number;
   /** A block was clicked: its id. */
   onNodeClick?: (id: string) => void;
-  /**
-   * Draw it mirrored: every band turned round, so what is on the left is on the right. The
-   * links stay as the money moves; a band's tooltip still reads from where it came.
-   */
-  mirrored?: boolean;
 }
 
 /** A figure in bold over what it is: the tooltip of a block or a band. */
@@ -60,9 +55,8 @@ const FlowTooltip: React.FC<{ label: string; amount: number }> = ({ label, amoun
  * diagram, and bands between them at a little over half strength. A click on a block reports
  * it (the report drills into it).
  */
-const FlowDiagram: React.FC<FlowDiagramProps> = ({ nodes, links, height, maxWidth, onNodeClick, mirrored = false }) => {
+const FlowDiagram: React.FC<FlowDiagramProps> = ({ nodes, links, height, maxWidth, onNodeClick }) => {
   const chart = useChartTheme();
-  const drawn = useMemo(() => (mirrored ? links.map((link) => ({ ...link, source: link.target, target: link.source })) : links), [links, mirrored]);
   return (
     <Box
       height={`${height}px`}
@@ -71,7 +65,7 @@ const FlowDiagram: React.FC<FlowDiagramProps> = ({ nodes, links, height, maxWidt
       className={onNodeClick ? '[&_rect]:cursor-pointer' : undefined}
     >
       <ResponsiveSankey<FlowNode, FlowLink>
-        data={{ nodes, links: drawn }}
+        data={{ nodes, links: links }}
         margin={{ top: 8, right: 4, bottom: 8, left: 4 }}
         align="justify"
         layout="horizontal"
@@ -98,7 +92,7 @@ const FlowDiagram: React.FC<FlowDiagramProps> = ({ nodes, links, height, maxWidt
         valueFormat={(value) => ledgerMoney(value)}
         nodeTooltip={({ node }) => <FlowTooltip label={node.name} amount={node.value} />}
         linkTooltip={({ link }) => (
-          <FlowTooltip label={mirrored ? `${link.target.name} → ${link.source.name}` : `${link.source.name} → ${link.target.name}`} amount={link.value} />
+          <FlowTooltip label={`${link.source.name} → ${link.target.name}`} amount={link.value} />
         )}
         theme={chart.nivo}
         onClick={(datum) => {

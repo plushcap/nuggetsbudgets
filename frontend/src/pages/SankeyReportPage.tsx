@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Box, Button, Flex, Link as TextLink, Select, Table, Text } from '@radix-ui/themes';
-import { ArrowLeftRight } from 'lucide-react';
 import {
   TAG_REPORT_FLOW_MEASURES,
   TAG_REPORT_FLOW_MEASURE_LABELS,
@@ -272,8 +271,6 @@ interface DiagramCardProps {
   links: readonly FlowLink[];
   /** What the card says when there is nothing to draw. */
   emptyText: string;
-  /** Draw the diagram mirrored (right to left); the table keeps the money's direction. */
-  mirrored?: boolean;
   /** The widest the diagram gets (px); the card's width without one. */
   maxWidth?: number;
   onNodeClick: (id: string) => void;
@@ -283,7 +280,7 @@ interface DiagramCardProps {
  * The diagram in its card. A phone opens on the table: the diagram is a tap away ("Show
  * diagram"), since a flow diagram 350px wide says little.
  */
-const DiagramCard: React.FC<DiagramCardProps> = ({ title, summary, nodes, links, emptyText, mirrored = false, maxWidth, onNodeClick }) => {
+const DiagramCard: React.FC<DiagramCardProps> = ({ title, summary, nodes, links, emptyText, maxWidth, onNodeClick }) => {
   const [shownOnPhone, setShownOnPhone] = useState(false);
   const nodeName = (id: string) => nodes.find((node) => node.id === id)?.name ?? id;
   return (
@@ -298,12 +295,12 @@ const DiagramCard: React.FC<DiagramCardProps> = ({ title, summary, nodes, links,
           <ChartFigure
             card
             title={title}
-            note={mirrored ? 'Flipped: right to left · Click a block to drill in' : 'Click a block to drill in'}
+            note="Click a block to drill in"
             summary={summary}
             columns={['From', 'To', 'Amount']}
             rows={links.map((link) => [nodeName(link.source), nodeName(link.target), <Money key="amount" amount={link.value} />])}
           >
-            <FlowDiagram nodes={nodes} links={links} mirrored={mirrored} height={diagramHeight(nodes.length)} {...(maxWidth ? { maxWidth } : {})} onNodeClick={onNodeClick} />
+            <FlowDiagram nodes={nodes} links={links} height={diagramHeight(nodes.length)} {...(maxWidth ? { maxWidth } : {})} onNodeClick={onNodeClick} />
           </ChartFigure>
         ) : (
           <SectionCard label={title} flush padded>
@@ -540,10 +537,12 @@ const BudgetMethodView: React.FC<MethodViewProps> = ({ roots }) => {
 
 const tagNode = (uuid: string): string => `tag:${uuid}`;
 
-/** The address's flip (`flip=1`): the diagram drawn mirrored. */
-const FLIP_PARAM = 'flip';
-/** What the page before the redesign wrote for its no-op toggle; dropped when the address next changes. */
-const OLD_DIRECTION_PARAM = 'direction';
+/**
+ * Address settings of earlier versions: `direction` (the page before the redesign wrote it for a
+ * toggle that changed nothing) and `flip`. Money always flows left to right, so neither is read;
+ * both are dropped when the address next changes.
+ */
+const OLD_PARAMS = ['direction', 'flip'] as const;
 const UNTAGGED = 'untagged';
 
 /** A block's id in the address (`?node=`): its tag's uuid, or 'untagged'. */
@@ -583,12 +582,6 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
   // URL-bound state
   const startDate = searchParams.get('start_date') || firstOfMonthISO();
   const endDate = searchParams.get('end_date') || todayLocal();
-  // Flipped (`flip=1`) mirrors the diagram: income on the right, what it went to on the left.
-  // The page alone draws it so (the server's links run income-left), so it isn't asked for:
-  // flipping draws the same report again rather than fetch it. The page before the redesign
-  // wrote `direction=rl` into the address but always drew income on the left, so `direction` is
-  // not read: an old address keeps looking as it did, and loses `direction` at its next change.
-  const flipped = searchParams.get(FLIP_PARAM) === '1';
   const includeUntagged = searchParams.get('include_untagged') !== 'false';
   const includeTransfers = searchParams.get('include_transfers') === 'true';
   // A measure the server takes, or the namespace's own: a URL's other spelling ('Actual')
@@ -611,7 +604,7 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
 
   const updateParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(searchParams);
-    next.delete(OLD_DIRECTION_PARAM);
+    for (const old of OLD_PARAMS) next.delete(old);
     if (value === null || value === '') next.delete(key);
     else next.set(key, value);
     setSearchParams(next, { replace: true });
@@ -621,7 +614,7 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
     // The drilled block is this namespace's own: another namespace starts at its top.
     const next = new URLSearchParams(searchParams);
     next.delete(NODE_PARAM);
-    next.delete(OLD_DIRECTION_PARAM);
+    for (const old of OLD_PARAMS) next.delete(old);
     // Back to the budget method: on the month these days start in, the one it was opened from,
     // not whichever month the session last chose elsewhere.
     const month = searchParams.get('start_date')?.slice(0, 7);
@@ -637,23 +630,14 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
     const isValidHex = (c?: string | null) => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c);
     return {
       nodes: data.nodes.map((n) => ({ id: n.id, name: n.label, nodeColor: isValidHex(n.color) ? n.color : chart.axis })),
-      // As the server sent them: income on the left, the namespace in the middle, what it went to
-      // on the right. Flipped, the diagram draws them mirrored (FlowDiagram's `mirrored`).
+      // As the server sent them: money flows left to right, income on the left, the namespace in
+      // the middle, what it went to on the right.
       links: data.links,
     };
   }, [data, chart.axis]);
 
   const filters = (
-    <FilterBar
-      label="Report options"
-      actions={
-        // Filled while on, and named: an icon alone gave no sign the diagram was mirrored.
-        <FilterChip pressed={flipped} onPressedChange={(on) => updateParam(FLIP_PARAM, on ? '1' : null)}>
-          <ArrowLeftRight size={15} aria-hidden="true" />
-          Flip
-        </FilterChip>
-      }
-    >
+    <FilterBar label="Report options">
       <NamespaceField roots={roots} value={rootTagUuid} onChange={handleNamespaceChange} />
       <Flex align="center" gap="2">
         <Text as="span" id="sankey-start" color="gray" className={SMALL_TEXT}>
@@ -761,7 +745,6 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
           nodes={diagram.nodes}
           links={diagram.links}
           emptyText="Nothing to chart for this period. Tag some budget items and try again."
-          mirrored={flipped}
           onNodeClick={(id) => updateParam(NODE_PARAM, id === rootId || id === currentId ? null : nodeParam(id))}
         />
         <FlowTable
