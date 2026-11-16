@@ -16,6 +16,9 @@ import { useChartTheme } from '../hooks/useChartTheme';
 import { oneOf } from '../utils/vocabularyOptions';
 import { formatCalendarDate, todayLocal } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
+import { periodKey } from '../utils/budgetPeriods';
+import { csvAmount, csvOf, fileNamePart, type CsvColumn } from '../utils/reportCsv';
+import ExportCsvButton, { type CsvFile } from '../components/reports/ExportCsvButton';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import ReportHeader from '../components/ReportHeader';
 import ReportTabs from '../components/ReportTabs';
@@ -84,12 +87,14 @@ const diagramHeight = (blocks: number): number => Math.min(720, Math.max(220, bl
 
 interface FrameProps {
   description: string;
+  /** The table's CSV, once there is one to export. */
+  csv?: CsvFile | null;
   children: React.ReactNode;
 }
 
-const Frame: React.FC<FrameProps> = ({ description, children }) => (
+const Frame: React.FC<FrameProps> = ({ description, csv, children }) => (
   <PageContainer>
-    <ReportHeader eyebrow={HEADER.eyebrow} title={HEADER.title} description={description} />
+    <ReportHeader eyebrow={HEADER.eyebrow} title={HEADER.title} description={description} {...(csv ? { actions: <ExportCsvButton files={[csv]} /> } : {})} />
     <PageStack>
       <ReportTabs />
       {children}
@@ -153,6 +158,20 @@ interface FlowTableProps {
   emptyText: string;
   footer?: React.ReactNode;
 }
+
+const FLOW_COLUMNS: readonly CsvColumn<FlowRow & { level: string }>[] = [
+  { name: 'level', value: (row) => row.level },
+  { name: 'name', value: (row) => row.label },
+  { name: 'detail', value: (row) => row.detail ?? '' },
+  { name: 'amount', value: (row) => csvAmount(row.amount) },
+  { name: 'share_of_income', value: (row) => (row.share === '—' ? '' : row.share) },
+];
+
+/** The table as it stands (its level, by its trail, and its rows) as CSV: what the page shows. */
+export const flowCsv = (trail: readonly Crumb[], rows: readonly FlowRow[]): string => {
+  const level = trail.map((crumb) => crumb.label).join(' / ');
+  return csvOf(FLOW_COLUMNS, rows.map((row) => ({ ...row, level })));
+};
 
 /** The link that sets (or clears) the drilled block, keeping the rest of the address. */
 const useNodeLink = () => {
@@ -427,6 +446,7 @@ const BudgetMethodView: React.FC<MethodViewProps> = ({ roots }) => {
   );
 
   let body: React.ReactNode;
+  let csv: CsvFile | null = null;
   if (periodsQuery.isError || itemsQuery.isError) {
     const retry = () => {
       if (periodsQuery.isError) void periodsQuery.refetch();
@@ -474,6 +494,12 @@ const BudgetMethodView: React.FC<MethodViewProps> = ({ roots }) => {
           amount: centsAmount(partCents[part]),
           share: shareText(partCents[part], incomeCents),
         }));
+    const trail: Crumb[] = drilled ? [{ label: 'All destinations', node: null }, { label: labels[drilled] }] : [{ label: 'All destinations' }];
+    csv = {
+      label: 'Where the money went',
+      fileName: `money-flow-${periodKey(currentPeriod)}${drilled ? `-${drilled}` : ''}.csv`,
+      build: () => flowCsv(trail, rows),
+    };
     const summary =
       `Of ${ledgerMoney(remaining.actualIncome)} income in ${periodName}: ` +
       `${ledgerMoney(centsAmount(partCents.spending))} monthly spending, ${ledgerMoney(centsAmount(partCents.envelopes))} envelopes, ` +
@@ -494,7 +520,7 @@ const BudgetMethodView: React.FC<MethodViewProps> = ({ roots }) => {
         />
         <FlowTable
           column={drilled ? 'Budget item' : 'Destination'}
-          trail={drilled ? [{ label: 'All destinations', node: null }, { label: labels[drilled] }] : [{ label: 'All destinations' }]}
+          trail={trail}
           rows={rows}
           emptyText="No budget items here."
           footer={
@@ -517,7 +543,7 @@ const BudgetMethodView: React.FC<MethodViewProps> = ({ roots }) => {
   }
 
   return (
-    <Frame description="Income flowing into spending, envelopes and goals.">
+    <Frame description="Income flowing into spending, envelopes and goals." csv={csv}>
       {filters}
       {body}
       {roots.length === 0 && (
@@ -677,6 +703,7 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
   );
 
   let body: React.ReactNode;
+  let csv: CsvFile | null = null;
   if (sankeyQuery.isError) {
     body = (
       <Flex direction="column" align="start" gap="3">
@@ -734,6 +761,11 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
         share: shareText(Math.abs(amountCents(item.contribution)), incomeCents),
       })),
     ];
+    csv = {
+      label: 'Where the money went',
+      fileName: `money-flow-${fileNamePart(data.namespace.name)}-${data.period.start_date ?? 'start'}-to-${data.period.end_date ?? 'end'}.csv`,
+      build: () => flowCsv(trail, rows),
+    };
     const { income_total, outflow_total, unallocated_residual } = data.totals.balance_check;
     const balanced = Math.abs(unallocated_residual) < 0.01;
     const flows = diagram.links.length;
@@ -776,7 +808,7 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
   }
 
   return (
-    <Frame description={data ? `Money flowing through the ${data.namespace.name} tags.` : 'Money flowing through a namespace of tags.'}>
+    <Frame description={data ? `Money flowing through the ${data.namespace.name} tags.` : 'Money flowing through a namespace of tags.'} csv={csv}>
       {filters}
       {body}
     </Frame>
