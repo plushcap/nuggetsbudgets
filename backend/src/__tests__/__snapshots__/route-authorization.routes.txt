@@ -19,6 +19,7 @@ orgAdmin        POST   /api/accounts/:uuid/connect-bank
 member          POST   /api/accounts/:uuid/disconnect-bank
 member          PATCH  /api/accounts/:uuid/import-settings
 member          PUT    /api/accounts/:uuid/instructions
+member          PUT    /api/accounts/:uuid/retirement
 member          GET    /api/accounts/:uuid/transactions
 member          GET    /api/accounts/zero-balance/:periodUuid
 deploymentAdmin GET    /api/admin/database/migrations
@@ -362,6 +363,7 @@ member          PUT    /api/retirement/plans/:uuid/cash-flows/:flowUuid
 member          GET    /api/retirement/plans/:uuid/model
 member          DELETE /api/retirement/plans/:uuid/people/:personUuid
 member          PUT    /api/retirement/plans/:uuid/people/:personUuid
+member          GET    /api/retirement/plans/:uuid/projection
 member          DELETE /api/retirement/plans/:uuid/spending/:budgetItemUuid
 member          PUT    /api/retirement/plans/:uuid/spending/:budgetItemUuid
 member          GET    /api/settings/general

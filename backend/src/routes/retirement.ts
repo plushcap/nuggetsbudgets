@@ -6,11 +6,12 @@ import {
   retirementCashFlowCreateSchema,
   retirementCashFlowUpdateSchema,
   retirementPlanCreateSchema,
+  retirementProjectionQuery,
   retirementPlanPersonBodySchema,
   retirementPlanUpdateSchema,
   retirementSpendingItemBodySchema,
 } from '@nuggets/shared';
-import { validateBody } from '../middleware/validate.js';
+import { parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
 import { tenantHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
 import {
   createHouseholdPerson,
@@ -35,6 +36,7 @@ import {
   updatePlan,
 } from '../services/retirement/RetirementPlanService.js';
 import { buildRetirementModel } from '../services/retirement/RetirementModelService.js';
+import { retirementProjection } from '../services/retirement/RetirementProjectionService.js';
 
 const param = (req: AuthenticatedRequest, name: string): string => String(req.params[name]);
 
@@ -97,6 +99,16 @@ export function createRetirementRoutes(): Router {
   /** The engine's input for the plan, the scenario merged, with each row's source and the baselines. */
   router.get('/plans/:uuid/model', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     res.json(await buildRetirementModel(param(req, 'uuid')));
+  }));
+
+  /**
+   * The plan's projection, worked out here by the engine the page runs: the summary, the earliest
+   * retirement, the sustainable spending, the years (`detail`: summary or years), the warnings,
+   * the disclosure and the assumptions. In dollars. For the MCP tools; the page runs it itself.
+   */
+  router.get('/plans/:uuid/projection', validateQuery(retirementProjectionQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const { detail } = parsedQuery(req, retirementProjectionQuery);
+    res.json(await retirementProjection(param(req, 'uuid'), detail));
   }));
 
   // A plan's rows. PUT lays the body over the row (or the base's, in a scenario); DELETE removes

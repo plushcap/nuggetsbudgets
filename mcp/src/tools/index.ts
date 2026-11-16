@@ -14,6 +14,7 @@ import { registerInvestmentTools } from './investments.js';
 import { registerAnnotationTools } from './annotations.js';
 import { registerNotificationTools } from './notifications.js';
 import { registerSettingsTools } from './settings.js';
+import { registerRetirementTools } from './retirement.js';
 
 export function registerAllTools(server: McpServer, ctx: ToolContext): void {
   registerTaskTools(server, ctx);
@@ -30,4 +31,5 @@ export function registerAllTools(server: McpServer, ctx: ToolContext): void {
   registerAnnotationTools(server, ctx);
   registerNotificationTools(server, ctx);
   registerSettingsTools(server, ctx);
+  registerRetirementTools(server, ctx);
 }

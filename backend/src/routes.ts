@@ -197,7 +197,7 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
   // don't meet these too.
   app.use('/api/admin', authenticateToken, requireDeploymentAdmin, createAdminRoutes());
   app.use('/api/goals', authenticateToken, resolveTenant, requireTenantMember, ids(createGoalRoutes()));
-  // Retirement planning: shared household data, any member's. Not open to tokens.
+  // Retirement planning: shared household data, any member's. The MCP tools reach it (TOKEN_ROUTES).
   app.use('/api/household-people', authenticateToken, resolveTenant, requireTenantMember, ids(createHouseholdPeopleRoutes()));
   app.use('/api/retirement', authenticateToken, resolveTenant, requireTenantMember, ids(createRetirementRoutes()));
   // OneDrive, where backups go, is a deployment admin's to set up. Microsoft sends

@@ -155,6 +155,17 @@ export const accountAdjustBalanceSchema = z.object({
 });
 export type AccountAdjustBalanceInput = z.infer<typeof accountAdjustBalanceSchema>;
 
+/**
+ * PUT /api/accounts/:uuid/retirement body: only the facts a retirement plan reads, each changed
+ * only when sent (null clears it), with the rules the whole-account PUT has (a mixed account has
+ * a split, no other has one; the owner is one of the ledger's household people). An unknown key
+ * is refused, so a field meant for a plan's account settings isn't silently dropped.
+ */
+export const accountRetirementFactsSchema = accountUpdateSchema
+  .pick({ tax_treatment: true, owner_person_id: true, tax_split: true, tax_split_as_of: true })
+  .strict();
+export type AccountRetirementFactsInput = z.infer<typeof accountRetirementFactsSchema>;
+
 /** PUT /api/accounts/:uuid/instructions body: the account's instructions, text or null to clear them. */
 export const accountInstructionsSchema = z.object({
   instructions: z.string({ error: 'instructions must be text, or null to clear them' }).nullable(),

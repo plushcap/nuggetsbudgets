@@ -7,6 +7,8 @@ import {
   accountAdjustBalanceSchema,
   accountInstructionsSchema,
   type AccountInstructionsInput,
+  accountRetirementFactsSchema,
+  type AccountRetirementFactsInput,
   accountBalanceHistoryQuery,
   accountCreateSchema,
   accountListQuery,
@@ -28,6 +30,7 @@ import {
   createAccount,
   deleteAccount,
   setAccountInstructions,
+  setAccountRetirementFacts,
   updateAccount,
   type AccountImageUpload,
 } from '../services/accounts/AccountService.js';
@@ -104,6 +107,16 @@ export function createAccountsRoutes(): Router {
   router.put('/:uuid/instructions', validateBody(accountInstructionsSchema), tenantHandler(async (req, res) => {
     const { instructions } = req.body as AccountInstructionsInput;
     res.json(await setAccountInstructions(String(req.params.uuid), instructions));
+  }));
+
+  /**
+   * PUT /api/accounts/:uuid/retirement
+   * Narrow endpoint for the facts a retirement plan reads: tax_treatment, owner_person_id,
+   * tax_split and tax_split_as_of, each changed only when sent, with the whole PUT's rules.
+   * For the MCP tools, which set them without re-sending the account's other fields.
+   */
+  router.put('/:uuid/retirement', validateBody(accountRetirementFactsSchema), tenantHandler(async (req, res) => {
+    res.json(await setAccountRetirementFacts(String(req.params.uuid), req.body as AccountRetirementFactsInput));
   }));
 
   // Update existing account (including hiding and closing it, and replacing its image).

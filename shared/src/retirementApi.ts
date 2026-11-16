@@ -3,6 +3,7 @@ import {
   calendarDay,
   decimalInput,
   isNonNegativeDecimal,
+  queryEnum,
   rowIdInput,
   wholeNumberInput,
 } from './primitives.js';
@@ -22,10 +23,17 @@ import {
   milestoneKind,
   spendingAmountBasis,
   spendingFate,
+  type HouseholdRelationship,
+  type ModelTaxTreatment,
   type RetirementModel,
   type TaxTreatment,
 } from './retirementModel.js';
-import { retirementPlanSettingsPatchSchema } from './retirementSettings.js';
+import {
+  retirementPlanSettingsPatchSchema,
+  type RetirementPlanSettings,
+  type RetirementReturnSetId,
+  type RetirementReturns,
+} from './retirementSettings.js';
 
 /**
  * The retirement planning API's bodies and answers: household people, plans and scenarios, and a
@@ -572,3 +580,116 @@ export interface RetirementModelAnswer {
   warnings: RetirementModelWarning[];
 }
 
+
+// ---------------------------------------------------------------------------
+// The projection: GET /api/retirement/plans/:uuid/projection
+
+/**
+ * How much of the year-by-year projection the answer carries: `summary` (the default) a compact
+ * series (balances, income, spending, withdrawals, taxes and shortfall a year), `years` every
+ * figure of every year (by treatment, income by source).
+ */
+export const RETIREMENT_PROJECTION_DETAILS = ['summary', 'years'] as const;
+export type RetirementProjectionDetail = (typeof RETIREMENT_PROJECTION_DETAILS)[number];
+
+/** GET /api/retirement/plans/:uuid/projection query. */
+export const retirementProjectionQuery = z.object({
+  detail: queryEnum(RETIREMENT_PROJECTION_DETAILS, { default: 'summary' }),
+});
+
+/** A figure by account treatment, in dollars (decimal text). */
+export type TreatmentAmounts = Record<ModelTaxTreatment, string>;
+
+/** One year of the projection, compact (`detail=summary`). Amounts are decimal text in today's dollars. */
+export interface RetirementProjectionYearSummary {
+  year: number;
+  /** 12, or the months left of the start year. */
+  months: number;
+  ages: { person_uuid: string; age_years: number }[];
+  /** At the year's end, after growth. */
+  total_balance: string;
+  income_total: string;
+  spending_total: string;
+  contributions: string;
+  withdrawals_total: string;
+  taxes: string;
+  surplus: string;
+  shortfall: string;
+}
+
+/** One year of the projection, whole (`detail=years`). */
+export interface RetirementProjectionYearDetail extends RetirementProjectionYearSummary {
+  balances: TreatmentAmounts;
+  income: { salary: string; social_security: string; pension_annuity: string; other: string; total: string };
+  spending: { essential: string; optional: string; total: string };
+  withdrawals: TreatmentAmounts;
+}
+
+/** A plan person as the projection reads them, with their Social Security worked out. */
+export interface RetirementProjectionPerson {
+  person_uuid: string;
+  name: string;
+  relationship: HouseholdRelationship;
+  birth_date: string;
+  in_plan: boolean;
+  /** As planned, in months (null: already retired or not working). */
+  retirement_age_months: number | null;
+  planning_age_years: number;
+  /** Social Security's full retirement age for their birth date, in months. */
+  full_retirement_age_months: number;
+  /** The claim age the projection uses: the plan's, else full retirement age. */
+  ss_claim_age_months: number;
+  /** The share of the benefit at full retirement age a claim at that age pays. */
+  ss_claim_factor: number;
+  /** Today's dollars a month at full retirement age, as entered (null: none). */
+  ss_benefit_at_fra: string | null;
+  /** Today's dollars a month from the claim age (before the plan's ss_cut); 0 for a person the plan doesn't model, as the engine counts them. */
+  ss_monthly_benefit: string;
+}
+
+/** GET /api/retirement/plans/:uuid/projection: the engine run on the server over the plan's model, the same code the page runs. */
+export interface RetirementProjectionAnswer {
+  plan: RetirementModelAnswer['plan'];
+  start_date: string;
+  detail: RetirementProjectionDetail;
+  summary: {
+    /** No shortfall, and the ending balance at or above the target. */
+    success: boolean;
+    /** The first year with a shortfall; null when there is none. */
+    depletion_year: number | null;
+    /** The last year projected. */
+    final_year: number | null;
+    ending_balance: string;
+    total_shortfall: string;
+    target_ending_balance: string;
+  };
+  /** For each working in-plan person: the earliest retirement (by month, up to 75) at which the plan succeeds, the others at their plan ages. */
+  earliest_retirement: {
+    person_uuid: string;
+    name: string;
+    planned_age_months: number | null;
+    /** Null when no age up to 75 succeeds. */
+    age_months: number | null;
+    date: string | null;
+  }[];
+  /** The most spending the plan supports (see maxSustainableSpending). */
+  sustainable_spending: {
+    scope: 'optional' | 'all';
+    multiplier: number;
+    /** The first year's spending at that scale, today's dollars a month. */
+    monthly_spending: string;
+    achievable: boolean;
+  };
+  people: RetirementProjectionPerson[];
+  years: RetirementProjectionYearSummary[] | RetirementProjectionYearDetail[];
+  warnings: RetirementModelWarning[];
+  /** The hypothetical legend every projection is shown with. */
+  disclosure: string;
+  assumptions: {
+    /** The effective settings: the defaults, the base's and the scenario's, merged. */
+    settings: RetirementPlanSettings;
+    /** The nominal returns the settings choose, in percent a year, before fees. */
+    returns: RetirementReturns;
+    return_set: { id: RetirementReturnSetId; label: string; as_of: string | null; source_url: string | null; source_note: string | null };
+  };
+}

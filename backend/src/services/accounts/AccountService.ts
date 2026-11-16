@@ -3,7 +3,7 @@ import type { UpdateObject } from 'kysely';
 import type { DB } from '../../db/schema.generated.js';
 import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { assertTransactionsOpen } from '../budgetPeriods/closedPeriods.js';
-import { accountCreateSchema, accountUpdateSchemaFor, taxTreatment, accountGroup as accountGroups, accountType as accountTypes, assetType, transactionReviewStatus, transactionStatus, transactionType } from '@nuggets/shared';
+import { accountCreateSchema, accountUpdateSchemaFor, type AccountRetirementFactsInput, taxTreatment, accountGroup as accountGroups, accountType as accountTypes, assetType, transactionReviewStatus, transactionStatus, transactionType } from '@nuggets/shared';
 import type { z } from 'zod';
 import { errorCode } from '../../utils/errors.js';
 import { createLogger } from '../../utils/logger.js';
@@ -68,6 +68,26 @@ function taxSplitMismatch(mixed: boolean): AccountError {
     code: 'VALIDATION_ERROR',
     field: 'tax_split',
   });
+}
+
+/**
+ * The rules of an account's retirement facts, for the whole-account PUT and the narrow one alike:
+ * the owner is one of the ledger's household people (held FOR KEY SHARE), and a mixed account (a
+ * workplace plan with several sources in one balance) has a split while no other has one, so a
+ * change to or from mixed sends the split, or tax_split: null, with it. The split's own rules
+ * (taxSplitSchema) the body schema has checked. Undefined is "not sent": the stored value stands.
+ */
+async function refuseRetirementFactsProblem(
+  stored: { tax_treatment: string | null; tax_split: unknown },
+  sent: { tax_treatment?: string | null | undefined; owner_person_id?: number | null | undefined; tax_split?: unknown },
+): Promise<void> {
+  if (await firstMissingReference({ owner_person_id: sent.owner_person_id }, { lock: true })) {
+    throw new AccountError(400, missingReferenceError('owner_person_id'));
+  }
+  const treatmentAfter = sent.tax_treatment !== undefined ? sent.tax_treatment : stored.tax_treatment;
+  const splitAfter = sent.tax_split !== undefined ? sent.tax_split : stored.tax_split;
+  const mixed = treatmentAfter === taxTreatment.enum.mixed;
+  if (mixed !== (splitAfter !== null)) throw taxSplitMismatch(mixed);
 }
 
 /** Store an uploaded image (its type is taken from its bytes) and return the URL it's served at. */
@@ -249,16 +269,7 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
     tax_split_as_of,
   } = parsed.data;
   await refuseMissingInstitution(institution_id);
-  if (await firstMissingReference({ owner_person_id }, { lock: true })) {
-    throw new AccountError(400, missingReferenceError('owner_person_id'));
-  }
-  // A mixed account (a workplace plan with several sources in one balance) has a split, and no
-  // other has one: a change to or from mixed sends the split, or tax_split: null, with it. The
-  // split's own rules (taxSplitSchema) the body schema has checked.
-  const treatmentAfter = tax_treatment !== undefined ? tax_treatment : stored.tax_treatment;
-  const splitAfter = tax_split !== undefined ? tax_split : stored.tax_split;
-  const mixed = treatmentAfter === taxTreatment.enum.mixed;
-  if (mixed !== (splitAfter !== null)) throw taxSplitMismatch(mixed);
+  await refuseRetirementFactsProblem(stored, { tax_treatment, owner_person_id, tax_split });
 
   // A liability account takes no income: the database refuses one on every write of a
   // transaction, but the check is on transactions only, so an asset account with
@@ -341,6 +352,37 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
     await deleteImageByUrl(getDb(), stored.account_image);
   }
   return updated;
+}
+
+/**
+ * Set only an account's retirement facts (PUT /api/accounts/:uuid/retirement): tax_treatment,
+ * owner_person_id, tax_split and tax_split_as_of, each changed only when sent, under the rules the
+ * whole-account PUT has (refuseRetirementFactsProblem). The MCP tools set them with it, without
+ * re-sending the account's other fields. The row is locked FOR UPDATE first, so two changes of
+ * the treatment and the split can't each pass the check against the other's old value.
+ */
+export async function setAccountRetirementFacts(uuid: string, facts: AccountRetirementFactsInput) {
+  const stored = await getDb()
+    .selectFrom('accounts')
+    .select(['id', 'tax_treatment', 'tax_split'])
+    .where('uuid', '=', uuid)
+    .forUpdate()
+    .executeTakeFirst();
+  if (!stored) throw accountNotFound();
+  const { tax_treatment, owner_person_id, tax_split, tax_split_as_of } = facts;
+  await refuseRetirementFactsProblem(stored, { tax_treatment, owner_person_id, tax_split });
+
+  const values: UpdateObject<DB, 'accounts'> = { updated_at: sql<Date>`NOW()` };
+  if (tax_treatment !== undefined) values.tax_treatment = tax_treatment;
+  if (owner_person_id !== undefined) values.owner_person_id = owner_person_id;
+  if (tax_split !== undefined) values.tax_split = tax_split === null ? null : JSON.stringify(tax_split);
+  if (tax_split_as_of !== undefined) values.tax_split_as_of = tax_split_as_of;
+  return getDb()
+    .updateTable('accounts')
+    .set(values)
+    .where('id', '=', stored.id)
+    .returning(['id', 'uuid', 'name', 'tax_treatment', 'owner_person_id', 'tax_split', 'tax_split_as_of', 'updated_at'])
+    .executeTakeFirstOrThrow();
 }
 
 /**

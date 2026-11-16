@@ -588,6 +588,7 @@ describeDb('Tenant isolation through the API', () => {
       ['/api/household-people', seed.person.uuid],
       ['/api/retirement/plans', seed.plan.uuid],
       [`/api/retirement/plans/${seed.plan.uuid}/model`, seed.person.uuid],
+      [`/api/retirement/plans/${seed.plan.uuid}/projection`, seed.person.uuid],
       [`/api/retirement/plans/${seed.plan.uuid}/cash-flows`, seed.cashFlow.uuid],
       // Today's net worth, computed from the seeded transaction.
       ['/api/net-worth/current', AMOUNTS.transaction],
@@ -727,6 +728,8 @@ describeDb('Tenant isolation through the API', () => {
       name: HIJACK, direction: 'income', kind: 'other', amount: 1, frequency: 'monthly',
     });
     await refused('PUT /api/retirement/plans/:uuid/cash-flows/:flowUuid', 'PUT', `${plan}/cash-flows/${seed.cashFlow.uuid}`, { name: HIJACK });
+    // An account's retirement facts: the sweep's body is refused before the lookup.
+    await refused('PUT /api/accounts/:uuid/retirement', 'PUT', `/api/accounts/${seed.account.uuid}/retirement`, { tax_treatment: 'cash' });
     // tenant_users, organization_users, sessions, tokens and passkeys have no RLS, so only
     // each route's own filter keeps B off A's.
     await refused('PATCH /api/tenants/current/members/:uuid', 'PATCH', `/api/tenants/current/members/${ids.memberUuid}`, {
