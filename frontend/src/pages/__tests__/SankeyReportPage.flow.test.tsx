@@ -360,9 +360,134 @@ describe('Money flow: a tag namespace', () => {
     renderReport(path);
     await tableRows();
     expect(bands()[0]).toBe(`tag:${rootUuid} > tag:${tag(2)}: 300`);
-    await userEvent.click(screen.getByRole('button', { name: 'Flip the diagram: right to left' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Flip' }));
     await waitFor(() => expect(bands()[0]).toBe(`tag:${tag(2)} > tag:${rootUuid}: 300`));
-    expect(screen.getByTestId('where').textContent).toContain('direction=rl');
+    expect(screen.getByTestId('where').textContent).toContain('flip=1');
+    expect(screen.getByTestId('where').textContent).not.toContain('direction');
+  });
+
+  describe('with income: the server sends its links income-left', () => {
+    // Cash flow > Income > Salary (income: its links run toward the root), Cash flow > Food >
+    // Groceries (outflow: away from it), and what is untagged. These are the links the server
+    // sends, and the ones the page before the redesign gave the diagram as they came.
+    const cash = uuidFor(9, 20);
+    const t = (n: number) => uuidFor(9, 20 + n);
+    const incomeFlow: z.input<typeof sankeyResponseSchema> = {
+      ...flow,
+      namespace: { uuid: cash, name: 'Cash flow', flow_measure: 'effective', max_depth: 2 },
+      nodes: [
+        { id: `tag:${t(3)}`, label: 'Salary', level: 2, color: '#118844' },
+        { id: `tag:${t(1)}`, label: 'Income', level: 1, color: '#22aa55' },
+        { id: `tag:${cash}`, label: 'Cash flow', level: 0, color: '#334455' },
+        { id: `tag:${t(4)}`, label: 'Groceries', level: 2, color: '#aa2222' },
+        { id: `tag:${t(2)}`, label: 'Food', level: 1, color: '#cc3333' },
+        { id: 'untagged', label: 'Untagged', level: 1, color: '#9ca3af' },
+      ],
+      links: [
+        { source: `tag:${cash}`, target: `tag:${t(2)}`, value: 400 },
+        { source: `tag:${t(1)}`, target: `tag:${cash}`, value: 3000 },
+        { source: `tag:${t(3)}`, target: `tag:${t(1)}`, value: 3000 },
+        { source: `tag:${t(2)}`, target: `tag:${t(4)}`, value: 400 },
+        { source: `tag:${cash}`, target: 'untagged', value: 50 },
+      ],
+      totals: {
+        by_root_child: [
+          { tag_uuid: t(1), label: 'Income', total: 3000 },
+          { tag_uuid: t(2), label: 'Food', total: 400 },
+        ],
+        untagged_total: 50,
+        balance_check: { income_total: 3000, outflow_total: 450, unallocated_residual: 2550 },
+      },
+      _drilldown: {},
+    };
+    const incomePath = `/reports/sankey/${cash}?start_date=2026-03-01&end_date=2026-03-14`;
+    const leftToRight = [
+      `tag:${cash} > tag:${t(2)}: 400`,
+      `tag:${t(1)} > tag:${cash}: 3000`,
+      `tag:${t(3)} > tag:${t(1)}: 3000`,
+      `tag:${t(2)} > tag:${t(4)}: 400`,
+      `tag:${cash} > untagged: 50`,
+    ];
+    const rightToLeft = [
+      `tag:${t(2)} > tag:${cash}: 400`,
+      `tag:${cash} > tag:${t(1)}: 3000`,
+      `tag:${t(1)} > tag:${t(3)}: 3000`,
+      `tag:${t(4)} > tag:${t(2)}: 400`,
+      `untagged > tag:${cash}: 50`,
+    ];
+
+    it('left to right (the default): the links as the server sent them, Salary feeding Income feeding the root', async () => {
+      renderReport(incomePath, { 'GET /reports/sankey/:uuid': incomeFlow });
+      await tableRows();
+      expect(bands()).toEqual(leftToRight);
+      expect(screen.getByRole('button', { name: 'Flip' })).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.queryByText(/Flipped/)).toBeNull();
+    });
+
+    it('flipped (flip=1): each of those links turned round, once, and the page says so', async () => {
+      renderReport(`${incomePath}&flip=1`, { 'GET /reports/sankey/:uuid': incomeFlow });
+      await tableRows();
+      expect(bands()).toEqual(rightToLeft);
+      expect(screen.getByRole('button', { name: 'Flip' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByText('Flipped: right to left · Click a block to drill in')).toBeInTheDocument();
+      // The data table under the diagram still says which way the money went: Salary into Income.
+      await userEvent.click(screen.getByRole('button', { name: 'Show data' }));
+      const data = within(screen.getAllByRole('table')[0] as HTMLElement).getAllByRole('row').slice(1).map((row) => [...row.querySelectorAll('th, td')].slice(0, 2).map((cell) => cell.textContent));
+      expect(data).toEqual([
+        ['Cash flow', 'Food'],
+        ['Income', 'Cash flow'],
+        ['Salary', 'Income'],
+        ['Food', 'Groceries'],
+        ['Cash flow', 'Untagged'],
+      ]);
+      await userEvent.click(screen.getByRole('button', { name: 'Hide data' }));
+
+      // Pressed again: income back on the left, and the address without its flip.
+      await userEvent.click(screen.getByRole('button', { name: 'Flip' }));
+      await waitFor(() => expect(bands()).toEqual(leftToRight));
+      expect(screen.getByTestId('where').textContent).not.toContain('flip');
+    });
+
+    it("keeps an address from before the redesign as it looked then: direction=rl alone doesn't flip, and is dropped at the next change", async () => {
+      renderReport(`${incomePath}&direction=rl`, { 'GET /reports/sankey/:uuid': incomeFlow });
+      await tableRows();
+      expect(bands()).toEqual(leftToRight);
+      expect(screen.getByRole('button', { name: 'Flip' })).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.queryByText(/Flipped/)).toBeNull();
+
+      await userEvent.click(screen.getByRole('button', { name: 'Transfers' }));
+      await waitFor(() => expect(screen.getByTestId('where').textContent).toContain('include_transfers=true'));
+      expect(screen.getByTestId('where').textContent).not.toContain('direction');
+      expect(bands()).toEqual(leftToRight);
+    });
+
+    it('carries the flip to another namespace, and not an old direction', async () => {
+      const other = uuidFor(9, 30);
+      renderReport(`${incomePath}&flip=1&direction=rl`, {
+        'GET /reports/sankey/:uuid': incomeFlow,
+        'GET /tags/report-roots': [
+          ...reportRoots,
+          { ...reportRoots[0], id: 2, uuid: other, name: 'Who for' },
+        ],
+      });
+      await tableRows();
+      await userEvent.click(screen.getByRole('combobox', { name: 'Namespace' }));
+      await userEvent.click(await screen.findByRole('option', { name: /Who for/ }));
+      await waitFor(() => expect(screen.getByTestId('where').textContent).toContain(`/reports/sankey/${other}?`));
+      const where = screen.getByTestId('where').textContent ?? '';
+      expect(where).toContain('flip=1');
+      expect(where).not.toContain('direction');
+    });
+
+    it('does not ask the server for a direction: the page alone mirrors the diagram, without asking again', async () => {
+      renderReport(`${incomePath}&flip=1`, { 'GET /reports/sankey/:uuid': incomeFlow });
+      await tableRows();
+      await userEvent.click(screen.getByRole('button', { name: 'Flip' }));
+      await waitFor(() => expect(bands()).toEqual(leftToRight));
+      const calls = api.calls('GET /reports/sankey/:uuid');
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.query.has('direction')).toBe(false);
+    });
   });
 
   it('asks again without untagged items, or with transfers, when a chip is pressed', async () => {
