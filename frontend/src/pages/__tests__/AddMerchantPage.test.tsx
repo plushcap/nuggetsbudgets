@@ -216,7 +216,7 @@ describe('AddMerchantPage: a rule suggested from the name', () => {
       const ask = await screen.findByRole('alertdialog');
       expect(ask).toHaveTextContent('Move 5 transactions to Blue Kettle Cafe?');
       expect(ask).toHaveTextContent(
-        'Of the imported transactions the rule matches, 1 has no merchant and 4 are under 2 merchants the import created. All 5 move to Blue Kettle Cafe. Merged away into Blue Kettle Cafe, as nothing is left under them: BLUE KETTLE CAFE #3. Kept, with the transactions that stay: BLUE KETTLE 0193 (1 stay).',
+        'Of the imported transactions the rule matches, 1 has no merchant and 4 are under 2 merchants the import created. All 5 move to Blue Kettle Cafe. Merged away into Blue Kettle Cafe, as nothing is left under them: BLUE KETTLE CAFE #3. Kept, with the transactions that stay: BLUE KETTLE 0193 (1 stays).',
       );
       expect(api.calls(CREATE)).toHaveLength(0);
       await user.click(within(ask).getByRole('button', { name: 'Add and move' }));

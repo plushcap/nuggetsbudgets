@@ -57,7 +57,7 @@ export function takeConfirmation(count: MerchantRuleMatchCount, merchantName: st
       : `${moving === 1 ? 'It moves' : `All ${moving.toLocaleString()} move`} to ${merchantName}.`,
     merged.length > 0 ? `Merged away into ${merchantName}, as nothing is left under them: ${names(merged, (m) => m.name)}.` : null,
     kept.length > 0
-      ? `Kept, with the transactions that stay: ${names(kept, (m) => `${m.name} (${(m.total - m.count + m.closedCount).toLocaleString()} stay)`)}.`
+      ? `Kept, with the transactions that stay: ${names(kept, (m) => `${m.name} (${plural(m.total - m.count + m.closedCount, 'stays', 'stay')})`)}.`
       : null,
     more > 0 ? `${plural(more, 'more merchant', 'more merchants')} the import created ${more === 1 ? 'is' : 'are'} merged away too if nothing is left under ${more === 1 ? 'it' : 'them'}.` : null,
     count.otherMerchantCount > 0 ? 'Transactions of other merchants keep their merchant.' : null,
