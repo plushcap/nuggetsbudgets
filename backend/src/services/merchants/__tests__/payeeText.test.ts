@@ -44,6 +44,31 @@ describe('ruleTextFromMerchantName', () => {
   it('caps the text at the longest rule text', () => {
     expect(ruleTextFromMerchantName('x'.repeat(300))?.length).toBe(200);
   });
+
+  // A legal form counts only after a space or comma, with at most one dot after it.
+  it.each([
+    ['Acme L.L.C.', 'Acme'],
+    ['Acme,Inc', 'Acme'],
+    ['Acme Corp Inc', 'Acme'],
+    ['Acme Inc..', 'Acme Inc'],
+    ['Acme Inc .', 'Acme Inc'],
+    ['Acme.inc', 'Acme.inc'],
+    ['Acme Incorporated', 'Acme Incorporated'],
+    ['Acme Company,', 'Acme Company'], // the comma after it: not a legal form at the end
+  ])('legal form: %j → %j', (name, expected) => {
+    expect(ruleTextFromMerchantName(name)).toBe(expected);
+  });
+
+  // A name is typed text: a long run of spaces and commas takes no longer than a short name.
+  it.each([
+    ['a' + ', '.repeat(50_000) + 'x'],
+    ['Acme' + ','.repeat(100_000) + '.'],
+    ['Acme' + ' ,'.repeat(50_000) + 'inc!'],
+  ])('reads a long run of spaces and commas at once (%#)', (name) => {
+    const started = performance.now();
+    ruleTextFromMerchantName(name);
+    expect(performance.now() - started).toBeLessThan(200);
+  });
 });
 
 describe('resemblingRun', () => {
