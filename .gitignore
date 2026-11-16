@@ -103,6 +103,8 @@ ds-bundle/
 frontend/.ds-styles.bundled.css
 # Local design notes, specs and screenshots; kept out of the repository
 /design/
+# Local planning notes and research; kept out of the repository
+/planning/
 
 # Personal Claude Code settings (permissions and paths on one machine)
 .claude/settings.local.json

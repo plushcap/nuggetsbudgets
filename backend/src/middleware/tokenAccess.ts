@@ -65,6 +65,7 @@ export const TOKEN_ROUTES: readonly string[] = [
   'GET /api/accounts/:uuid/balance',
   'GET /api/accounts/:uuid/balance-history',
   'PUT /api/accounts/:uuid/instructions',
+  'PUT /api/accounts/:uuid/retirement',
 
   'GET /api/annotations',
   'POST /api/annotations',
@@ -99,6 +100,11 @@ export const TOKEN_ROUTES: readonly string[] = [
   'POST /api/investments/corporate-actions/spinoff',
   'POST /api/investments/corporate-actions/split',
   'POST /api/investments/cost-basis-method',
+  'GET /api/household-people',
+  'POST /api/household-people',
+  'DELETE /api/household-people/:uuid',
+  'PUT /api/household-people/:uuid',
+
   'GET /api/investments/events',
   'POST /api/investments/events/buy',
   'POST /api/investments/events/dividend',
@@ -158,6 +164,23 @@ export const TOKEN_ROUTES: readonly string[] = [
   'PUT /api/notifications/preferences',
   'GET /api/notifications/rules',
   'PUT /api/notifications/rules',
+
+  'GET /api/retirement/plans',
+  'POST /api/retirement/plans',
+  'DELETE /api/retirement/plans/:uuid',
+  'PUT /api/retirement/plans/:uuid',
+  'DELETE /api/retirement/plans/:uuid/accounts/:accountUuid',
+  'PUT /api/retirement/plans/:uuid/accounts/:accountUuid',
+  'GET /api/retirement/plans/:uuid/cash-flows',
+  'POST /api/retirement/plans/:uuid/cash-flows',
+  'DELETE /api/retirement/plans/:uuid/cash-flows/:flowUuid',
+  'PUT /api/retirement/plans/:uuid/cash-flows/:flowUuid',
+  'GET /api/retirement/plans/:uuid/model',
+  'DELETE /api/retirement/plans/:uuid/people/:personUuid',
+  'PUT /api/retirement/plans/:uuid/people/:personUuid',
+  'GET /api/retirement/plans/:uuid/projection',
+  'DELETE /api/retirement/plans/:uuid/spending/:budgetItemUuid',
+  'PUT /api/retirement/plans/:uuid/spending/:budgetItemUuid',
 
   'GET /api/settings/general',
 

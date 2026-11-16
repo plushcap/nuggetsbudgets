@@ -1,0 +1,535 @@
+import { z } from 'zod';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import {
+  CASH_FLOW_DIRECTIONS,
+  CASH_FLOW_END_KINDS,
+  CASH_FLOW_FREQUENCIES,
+  CASH_FLOW_KINDS,
+  CASH_FLOW_START_KINDS,
+  DECIMAL_TEXT,
+  DECIMAL_TEXT_MAX_LENGTH,
+  EMPLOYER_CONTRIBUTION_TREATMENTS,
+  HOUSEHOLD_RELATIONSHIPS,
+  HOUSEHOLD_SEXES,
+  INFLATION_CLASSES,
+  MILESTONE_KINDS,
+  RETIREMENT_PROJECTION_DETAILS,
+  SPENDING_AMOUNT_BASES,
+  SPENDING_FATES,
+  SS_MAX_CLAIM_AGE_MONTHS,
+  SS_MIN_CLAIM_AGE_MONTHS,
+  TAX_TREATMENTS,
+  calendarDay,
+  claimFactor,
+  fullRetirementAgeMonths,
+  monthlyBenefitCents,
+  queryString,
+  retirementProjectionQuery,
+} from '@nuggets/shared';
+import { apiPath } from '../client.js';
+import { booleanInput } from '../schemas.js';
+import { registerTool, type ToolContext } from './helpers.js';
+
+/**
+ * Retirement planning: the household's people, the base plan and its scenarios, a plan's people,
+ * accounts, spending fates and cash flows, an account's tax facts, the plan's model and its
+ * projection (worked out on the server by the engine the Retirement page runs), and a Social
+ * Security claim-age helper worked out here from the same shared code.
+ */
+
+const DECIMAL_ARG_MESSAGE = 'must be a number, or a decimal number as text';
+/** An amount or percent: a number, or decimal text sent on unchanged (the backend reads it exactly, at its column's scale). */
+const decimalArg = () =>
+  z.union([z.number(), z.string().trim().max(DECIMAL_TEXT_MAX_LENGTH, DECIMAL_ARG_MESSAGE).regex(DECIMAL_TEXT, DECIMAL_ARG_MESSAGE)]);
+const uuid = z.string().uuid();
+/** A numeric id of a row (a household person's `id`, a base cash flow's `id`). */
+const rowId = () => z.coerce.number().int().positive();
+const wholeNumber = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
+
+const AGES_IN_MONTHS =
+  'Ages for retirement and the Social Security claim are in months: years × 12 + months (65 is 780, 66 and 6 months is 798, 67 is 804, 70 is 840).';
+const TODAYS_DOLLARS = 'Amounts are in today’s money, in the ledger’s currency (get_general_settings): the projection is in real terms, and inflation is a setting.';
+const SCENARIO_ROWS =
+  'In a scenario, a scenario stores only the fields you send: they (with the fields they go with: a fate with its percent and milestone, a basis with its custom amount) are the row’s overridden_fields, and every other field follows the base plan’s row (or the defaults) as it is now and later. So send only what the scenario changes. Resetting (deleting) a scenario’s row means "use the base plan’s" again; in the base plan it goes back to the defaults.';
+
+const SPLIT_DESCRIPTION =
+  'A split by treatment, in percent: an object of taxable, traditional, roth, hsa, 529, cash and pension, each 0 to 100 with at most 2 decimals, summing to exactly 100, with at least two parts above zero (e.g. { "traditional": 70, "roth": 30 }).';
+
+/**
+ * A percent part of a split or a mix: a number, or a decimal number as text (as models send
+ * numbers), sent on as a number.
+ * Never coerced from anything else (z.coerce read null, '', false and [] as 0).
+ */
+const percentPartArg = () =>
+  z.preprocess(
+    (v) => (typeof v === 'string' && /^\s*\d+(?:\.\d+)?\s*$/.test(v) ? Number(v) : v),
+    z.number({ error: 'each part must be a number, or a decimal number as text' }),
+  );
+
+/**
+ * A key the tool no longer takes, refused with where it went (the tools' arguments are otherwise
+ * not strict: an unknown key is dropped, which would quietly lose a mix sent the old way).
+ */
+const movedArg = (message: string) => z.never({ error: message }).optional().describe(`No longer taken: ${message}`);
+const MIX_MOVED = 'the mix is the account’s now, the same in every plan: set it with set_account_retirement_facts (asset_mix).';
+
+/** A split's shape (the backend checks the sum and the parts). */
+const taxSplitArg = () =>
+  z
+    .object({
+      taxable: percentPartArg().optional(),
+      traditional: percentPartArg().optional(),
+      roth: percentPartArg().optional(),
+      hsa: percentPartArg().optional(),
+      '529': percentPartArg().optional(),
+      cash: percentPartArg().optional(),
+      pension: percentPartArg().optional(),
+    })
+    .strict();
+
+const MIX_DESCRIPTION =
+  'The account’s mix in percent, read off a statement: { "stock": 60, "bond": 35, "cash": 5 }, all three, each 0 to 100 with at most 2 decimals, summing to exactly 100. It needs its statement date (asset_mix_as_of) sent with it, or already stored; null clears it and its date.';
+
+/** A mix's shape (the backend checks the sum and the parts). */
+const assetMixArg = () => z.object({ stock: percentPartArg(), bond: percentPartArg(), cash: percentPartArg() }).strict();
+
+/** The settings document, checked by the backend (retirementPlanSettingsPatchSchema). */
+const SETTINGS_DESCRIPTION =
+  'Plan settings, any of: inflation_percent (default 2.4), healthcare_extra_inflation_percent (1.5), education_extra_inflation_percent (1.5), ' +
+  'return_set (vanguard_2026_09 | jpm_2027 | cautious | custom), custom_returns { stock_percent, bond_percent, cash_percent } (nominal, before fees; used with custom), ' +
+  'withdrawal_order (conventional | proportional), effective_tax_percent { traditional, taxable, roth, hsa, 529, cash, pension, salary, social_security } (flat effective rates), ' +
+  'ss_cut { enabled, from_year, percent } (Social Security benefits cut from a year), spending_curve (flat | smile | phases), ' +
+  'phases { slow_go_age, slow_go_percent, no_go_age, no_go_percent }, target { min_ending_balance } (decimal text: success also needs the ending balance at or above it). ' +
+  'Numbers are JSON numbers; unknown keys are refused.';
+
+type Settings = Record<string, unknown>;
+const isPlainObject = (v: unknown): v is Settings => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** `patch` laid over `stored`, one nested object deep (the settings' depth). */
+function mergeSettings(stored: Settings, patch: Settings): Settings {
+  const out: Settings = { ...stored };
+  for (const [key, value] of Object.entries(patch)) {
+    const before = out[key];
+    out[key] = isPlainObject(before) && isPlainObject(value) ? { ...before, ...value } : value;
+  }
+  return out;
+}
+
+/** Cents from an amount of at most 2 decimals, exactly; null when it isn't one. */
+function exactCents(value: number | string): number | null {
+  const text = String(value).trim();
+  const m = /^(\d{1,9})(?:\.(\d{1,2}))?$/.exec(text);
+  if (!m) return null;
+  return Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0'));
+}
+
+const centsText = (cents: number): string => `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, '0')}`;
+const ageText = (months: number): string => `${Math.floor(months / 12)} years ${months % 12} months`;
+
+const milestoneArgs = {
+  milestone_kind: z.enum(MILESTONE_KINDS).nullable().optional(),
+  milestone_person_id: rowId().nullable().optional(),
+  milestone_age_years: wholeNumber(0, 120).nullable().optional(),
+  milestone_date: calendarDay.nullable().optional(),
+};
+
+const cashFlowArgs = {
+  name: z.string().min(1).max(100).optional(),
+  direction: z.enum(CASH_FLOW_DIRECTIONS).optional(),
+  kind: z.enum(CASH_FLOW_KINDS).optional(),
+  amount: decimalArg().optional().describe('In today’s money: a month for monthly, a year for annual, the lump for once. Zero or more.'),
+  frequency: z.enum(CASH_FLOW_FREQUENCIES).optional(),
+  every_n_years: wholeNumber(1, 100).nullable().optional().describe('For annual or once: a lump at the start and every N years after, until the end.'),
+  start_kind: z.enum(CASH_FLOW_START_KINDS).optional().describe('now, retirement (start_person_id: whose; none: the household’s, when the last working person retires), person_age (start_person_id + start_age_years), or date (start_date).'),
+  start_person_id: rowId().nullable().optional(),
+  start_age_years: wholeNumber(0, 120).nullable().optional(),
+  start_date: calendarDay.nullable().optional(),
+  end_kind: z.enum(CASH_FLOW_END_KINDS).optional().describe('never, retirement, person_age or date, as start_kind. A one-time flow that doesn’t repeat ends never.'),
+  end_person_id: rowId().nullable().optional(),
+  end_age_years: wholeNumber(0, 120).nullable().optional(),
+  end_date: calendarDay.nullable().optional(),
+  inflation_class: z.enum(INFLATION_CLASSES).optional().describe('general (keeps pace with inflation), healthcare or education (faster), none (a fixed nominal amount, which shrinks in real terms).'),
+  cola_percent: decimalArg().nullable().optional().describe('A nominal cost-of-living raise a year, for a pension or annuity; null follows inflation.'),
+  essential: booleanInput.optional(),
+  owner_person_id: rowId().nullable().optional(),
+  taxable: booleanInput.optional().describe('For income: taxed at the salary rate.'),
+  excluded: booleanInput.optional().describe('Only in a scenario, with overrides_cash_flow_id: removes that base flow from the scenario.'),
+};
+
+export function registerRetirementTools(server: McpServer, ctx: ToolContext): void {
+  // ------------------------------------------------------------ household people
+  registerTool(server, ctx, {
+    name: 'list_household_people',
+    title: 'List household people',
+    description:
+      'Return the household’s people (the ledger’s, shared by every member): each with id (the numeric id other retirement tools take as *_person_id), uuid, name, birth_date, relationship (self, spouse, partner, child, dependent, other), sex, user_id (the member this person is: a label only) and sort_order. ' +
+      'A retirement plan models some of them (see get_retirement_plan_model); the others are there for milestones (a child’s age, say).',
+    inputSchema: {},
+    readOnly: true,
+    handler: async (_args, { client }) => client.get('/api/household-people'),
+  });
+
+  registerTool(server, ctx, {
+    name: 'create_household_person',
+    title: 'Create household person',
+    description:
+      'Add a person to the household. Required: name, birth_date (YYYY-MM-DD), relationship. Optional: sex, user_id (a member of this ledger it is: a label only), sort_order. ' +
+      'Adding a person doesn’t put them in a plan: set_retirement_plan_person does (the base plan starts with the household’s self, spouse and partner).',
+    inputSchema: {
+      name: z.string().min(1).max(100),
+      birth_date: calendarDay,
+      relationship: z.enum(HOUSEHOLD_RELATIONSHIPS),
+      sex: z.enum(HOUSEHOLD_SEXES).nullable().optional(),
+      user_id: rowId().nullable().optional(),
+      sort_order: z.coerce.number().int().optional(),
+    },
+    destructive: false,
+    handler: async (args, { client }) => client.post('/api/household-people', args),
+  });
+
+  registerTool(server, ctx, {
+    name: 'update_household_person',
+    title: 'Update household person',
+    description: 'Change a household person by uuid: only the fields sent (name, birth_date, relationship, sex, user_id, sort_order).',
+    inputSchema: {
+      uuid,
+      name: z.string().min(1).max(100).optional(),
+      birth_date: calendarDay.optional(),
+      relationship: z.enum(HOUSEHOLD_RELATIONSHIPS).optional(),
+      sex: z.enum(HOUSEHOLD_SEXES).nullable().optional(),
+      user_id: rowId().nullable().optional(),
+      sort_order: z.coerce.number().int().optional(),
+    },
+    destructive: true,
+    handler: async ({ uuid, ...body }, { client }) => client.put(apiPath`/api/household-people/${uuid}`, body),
+  });
+
+  registerTool(server, ctx, {
+    name: 'delete_household_person',
+    title: 'Delete household person',
+    description:
+      'Delete a household person by uuid. Refused (409 PERSON_IN_USE) while any plan models them or a spending milestone or cash flow names them: take them out of those first. An account they own is left with no owner.',
+    inputSchema: { uuid },
+    destructive: true,
+    handler: async ({ uuid }, { client }) => client.request('DELETE', apiPath`/api/household-people/${uuid}`),
+  });
+
+  // ------------------------------------------------------------ plans
+  registerTool(server, ctx, {
+    name: 'list_retirement_plans',
+    title: 'List retirement plans',
+    description:
+      'Return the household’s base retirement plan (null until one is started) and its scenarios, each with uuid, name, parent_plan_uuid (the base’s, for a scenario), settings (the stored document: the base’s whole, a scenario’s only what it changes) and notes. ' +
+      'Use get_retirement_projection for a plan’s answers and get_retirement_plan_model for its inputs.',
+    inputSchema: {},
+    readOnly: true,
+    handler: async (_args, { client }) => client.get('/api/retirement/plans'),
+  });
+
+  registerTool(server, ctx, {
+    name: 'create_retirement_plan',
+    title: 'Create retirement plan or scenario',
+    description:
+      'Start the base plan (one per household; 409 BASE_PLAN_EXISTS when there is one), with the household’s self, spouse and partner in it; or, with parent_plan_uuid (the base plan’s uuid), a scenario of it: a what-if that starts as the base plan and changes only what you set on it (a scenario of a scenario is refused). ' +
+      'Then set its people, accounts, spending and cash flows with the set_* tools, and read the answers with get_retirement_projection.',
+    inputSchema: {
+      name: z.string().min(1).max(100),
+      parent_plan_uuid: uuid.nullable().optional(),
+      notes: z.string().max(10_000).nullable().optional(),
+    },
+    destructive: false,
+    handler: async (args, { client }) => client.post('/api/retirement/plans', args),
+  });
+
+  registerTool(server, ctx, {
+    name: 'update_retirement_plan',
+    title: 'Update retirement plan',
+    description:
+      'Change a plan’s or scenario’s name, notes and settings. ' + SETTINGS_DESCRIPTION + ' ' +
+      'By default (settings_mode merge) the settings sent are laid over the plan’s stored ones (one nested object deep: { "ss_cut": { "percent": 30 } } keeps ss_cut’s other keys), so a scenario keeps its other changes. ' +
+      'settings_mode replace stores exactly what is sent: for a scenario, a key left out goes back to the base plan’s; for the base plan, to the default. The effective settings are in get_retirement_projection’s assumptions.',
+    inputSchema: {
+      uuid,
+      name: z.string().min(1).max(100).optional(),
+      notes: z.string().max(10_000).nullable().optional(),
+      settings: z.record(z.string(), z.unknown()).optional().describe(SETTINGS_DESCRIPTION),
+      settings_mode: z.enum(['merge', 'replace']).optional().describe('merge (default) or replace.'),
+    },
+    destructive: true,
+    handler: async ({ uuid, settings, settings_mode, ...rest }, { client }) => {
+      const body: Record<string, unknown> = { ...rest };
+      if (settings !== undefined) {
+        if (settings_mode === 'replace') {
+          body.settings = settings;
+        } else {
+          const plans = await client.get<{ base: { uuid: string; settings: Settings } | null; scenarios: { uuid: string; settings: Settings }[] }>(
+            '/api/retirement/plans'
+          );
+          const plan = [plans.base, ...plans.scenarios].find((p) => p?.uuid === uuid);
+          if (!plan) throw new Error(`No retirement plan ${uuid}: list_retirement_plans gives the plans' uuids.`);
+          body.settings = mergeSettings(isPlainObject(plan.settings) ? plan.settings : {}, settings);
+        }
+      }
+      return client.put(apiPath`/api/retirement/plans/${uuid}`, body);
+    },
+  });
+
+  registerTool(server, ctx, {
+    name: 'delete_retirement_plan',
+    title: 'Delete retirement plan',
+    description: 'Delete a plan by uuid. Deleting the base plan deletes its scenarios with it. Nothing in the ledger (accounts, budget items) is touched.',
+    inputSchema: { uuid },
+    destructive: true,
+    handler: async ({ uuid }, { client }) => client.request('DELETE', apiPath`/api/retirement/plans/${uuid}`),
+  });
+
+  registerTool(server, ctx, {
+    name: 'get_retirement_plan_model',
+    title: 'Get retirement plan model (inputs)',
+    description:
+      'Return everything a plan projects from, the scenario merged over the base: model (the engine’s input: people, accounts with balance, treatment, allocation, fee and contributions, spending lines with fate and monthly amount, cash flows, the effective settings, start_date) and, beside it, ' +
+      'people / accounts / spending (each with source: base, scenario or default, which says where its row comes from, and for a scenario’s row its overridden_fields, the fields it changes; accounts with tax_treatment as stored, suggested_tax_treatment, allocation_source (account: the account’s own asset_mix, from a statement; look_through: its holdings by their securities’ compositions, or types where a security has none, used only when the account’s use_look_through is on and it has priced holdings; default: neither, by treatment, cash all cash and others 60/40, with an ASSET_MIX_MISSING warning to set the mix), allocation_as_of (for account, the mix’s statement date; for look_through, the oldest price or composition date it rests on: say when it is stale), prices_as_of (the holdings’ oldest price date, which also dates the fee), has_holdings, asset_mix, asset_mix_as_of, use_look_through, look_through_unavailable (look-through chosen but no priced holdings, so the mix or the default was used), in_model and the settings row; spending with actual_monthly_cents (the last 12 months’ average, or the bill schedule, or the plan amount: actual_source), planned_monthly_cents and the fate row), ' +
+      'income_items (Income budget items, a hint for salaries), cash_flows (source, the base flow a scenario’s changes, and overridden_fields: the fields it changes), removed_cash_flows (base flows a scenario removes) and warnings. ' +
+      'Money here is integer cents (*_cents) in today’s money, unlike get_retirement_projection’s decimal amounts. The ids the set_* tools take (people’s, accounts’ and budget items’ uuids) are here.',
+    inputSchema: { uuid },
+    readOnly: true,
+    handler: async ({ uuid }, { client }) => client.get(apiPath`/api/retirement/plans/${uuid}/model`),
+  });
+
+  registerTool(server, ctx, {
+    name: 'get_retirement_projection',
+    title: 'Run retirement projection',
+    description:
+      'Run a plan’s (or scenario’s) projection on the server, with the engine the Retirement page runs, and return its answers: summary (success: no shortfall and the ending balance at or above the target; depletion_year: the first year with a shortfall; ending_balance; total_shortfall), ' +
+      'earliest_retirement (for each working person, the earliest retirement age in months up to 75 at which the plan succeeds, and its date; null when none does), sustainable_spending (the most spending the plan supports: monthly_spending a month in today’s money in year, the first full calendar year of the household’s retirement, when the last working person has retired; scope optional means essential spending kept and optional scaled by multiplier, all means everything scaled; capped true means the plan supports more than monthly_spending, which is then a floor), ' +
+      'people (each one’s full retirement age, the claim age used, the claim factor and Social Security benefit a month), years (detail summary, the default: a compact year-by-year series; detail years: every figure, balances and withdrawals by treatment, income by source), warnings, the disclosure and the assumptions (the effective settings and the return set’s source and as-of date). ' +
+      'Amounts are decimal text in today’s money, in the ledger’s currency (get_general_settings). The projection is hypothetical, not a guarantee: say so, with the disclosure, when you report it. To compare a scenario with the base, call it for each.',
+    inputSchema: {
+      uuid,
+      detail: z.enum(RETIREMENT_PROJECTION_DETAILS).optional().describe('summary (default) or years.'),
+    },
+    readOnly: true,
+    handler: async ({ uuid, detail }, { client }) =>
+      client.get(apiPath`/api/retirement/plans/${uuid}/projection`, queryString(retirementProjectionQuery, { detail })),
+  });
+
+  // ------------------------------------------------------------ a plan's people
+  registerTool(server, ctx, {
+    name: 'set_retirement_plan_person',
+    title: 'Set a plan person',
+    description:
+      'Put a household person in a plan, or change how the plan models them: retirement_age_months (null: already retired or not working), annual_salary (gross, a year), salary_growth_percent (real, above inflation, a year), ' +
+      'ss_benefit_at_fra (Social Security a month at full retirement age, from their SSA Statement; null for none), ss_claim_age_months (744 to 840, 62 to 70; null claims at full retirement age), planning_age_years (50 to 120: how long the plan runs for them). ' +
+      AGES_IN_MONTHS + ' ' + TODAYS_DOLLARS + ' Only the fields sent change. ' + SCENARIO_ROWS + ' estimate_social_security_benefit shows the benefit at each claim age.',
+    inputSchema: {
+      plan_uuid: uuid,
+      person_uuid: uuid,
+      retirement_age_months: wholeNumber(0, 1440).nullable().optional(),
+      annual_salary: decimalArg().optional(),
+      salary_growth_percent: decimalArg().optional(),
+      ss_benefit_at_fra: decimalArg().nullable().optional(),
+      ss_claim_age_months: wholeNumber(SS_MIN_CLAIM_AGE_MONTHS, SS_MAX_CLAIM_AGE_MONTHS).nullable().optional(),
+      planning_age_years: wholeNumber(50, 120).optional(),
+    },
+    destructive: true,
+    handler: async ({ plan_uuid, person_uuid, ...body }, { client }) =>
+      client.put(apiPath`/api/retirement/plans/${plan_uuid}/people/${person_uuid}`, body),
+  });
+
+  registerTool(server, ctx, {
+    name: 'reset_retirement_plan_person',
+    title: 'Reset a plan person',
+    description:
+      'Delete a plan’s row for a person. In the base plan the person is no longer modelled (they stay in the household); in a scenario the base plan’s row applies again ("use base").',
+    inputSchema: { plan_uuid: uuid, person_uuid: uuid },
+    destructive: true,
+    handler: async ({ plan_uuid, person_uuid }, { client }) =>
+      client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/people/${person_uuid}`),
+  });
+
+  // ------------------------------------------------------------ a plan's accounts
+  registerTool(server, ctx, {
+    name: 'set_retirement_account_settings',
+    title: 'Set a plan’s account settings',
+    description:
+      'Set how a plan uses an account: included, annual_contribution (the member’s own, a year), annual_employer_contribution (a year, on top of the salary), employer_contribution_treatment (traditional or roth), ' +
+      'contribution_split (for a mixed account only: how the member’s own contribution splits; null uses the account’s tax_split; ' + SPLIT_DESCRIPTION + '), expected_return_percent (a nominal return a year that overrides the allocation’s; null uses the return set: the way for a scenario to try another return). ' +
+      TODAYS_DOLLARS + ' Only the fields sent change. ' + SCENARIO_ROWS + ' The account’s own tax treatment, owner, split and asset mix (and whether to use its holdings’ look-through) are facts of the account, the same in every plan and scenario: set_account_retirement_facts sets them.',
+    inputSchema: {
+      plan_uuid: uuid,
+      account_uuid: uuid,
+      included: booleanInput.optional(),
+      annual_contribution: decimalArg().optional(),
+      annual_employer_contribution: decimalArg().optional(),
+      contribution_split: taxSplitArg().nullable().optional().describe(SPLIT_DESCRIPTION),
+      employer_contribution_treatment: z.enum(EMPLOYER_CONTRIBUTION_TREATMENTS).optional(),
+      expected_return_percent: decimalArg().nullable().optional(),
+      stock_percent: movedArg(MIX_MOVED),
+      bond_percent: movedArg(MIX_MOVED),
+      cash_percent: movedArg(MIX_MOVED),
+    },
+    destructive: true,
+    handler: async ({ plan_uuid, account_uuid, ...body }, { client }) =>
+      client.put(apiPath`/api/retirement/plans/${plan_uuid}/accounts/${account_uuid}`, body),
+  });
+
+  registerTool(server, ctx, {
+    name: 'reset_retirement_account_settings',
+    title: 'Reset a plan’s account settings',
+    description: 'Delete a plan’s settings for an account: in the base plan the defaults apply again; in a scenario the base plan’s settings ("use base").',
+    inputSchema: { plan_uuid: uuid, account_uuid: uuid },
+    destructive: true,
+    handler: async ({ plan_uuid, account_uuid }, { client }) =>
+      client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/accounts/${account_uuid}`),
+  });
+
+  registerTool(server, ctx, {
+    name: 'set_account_retirement_facts',
+    title: 'Set an account’s tax treatment, owner, split and mix',
+    description:
+      'Set an account’s retirement facts, shared by every plan: tax_treatment (taxable, traditional, roth, hsa, 529, cash, pension, mixed, or none to keep it out of plans; null is unset, and the plans use suggested_tax_treatment), owner_person_id (a household person’s numeric id, from list_household_people), ' +
+      'tax_split and tax_split_as_of (the statement date it was read from: required with a split, cleared with it). A mixed account is a workplace plan with several sources in one balance (pre-tax, Roth, after-tax): it needs tax_split, and any other treatment needs tax_split null, so a change to or from mixed sends both. ' +
+      SPLIT_DESCRIPTION + ' asset_mix and asset_mix_as_of (the statement date it was read from): ' + MIX_DESCRIPTION + ' A plan projects the account at this mix. ' +
+      'use_look_through (default false): true takes the mix from the account’s holdings’ look-through (their funds’ compositions, at their latest prices) instead, when it has priced holdings; without, the mix (or the default 60/40) still applies. ' +
+      'The fee comes from the holdings’ expense ratios whenever there are holdings, either way. Only the fields sent change; null clears one.',
+    inputSchema: {
+      account_uuid: uuid,
+      tax_treatment: z.enum(TAX_TREATMENTS).nullable().optional(),
+      owner_person_id: rowId().nullable().optional(),
+      tax_split: taxSplitArg().nullable().optional().describe(SPLIT_DESCRIPTION),
+      tax_split_as_of: calendarDay.nullable().optional(),
+      asset_mix: assetMixArg().nullable().optional().describe(MIX_DESCRIPTION),
+      asset_mix_as_of: calendarDay.nullable().optional(),
+      use_look_through: booleanInput.optional(),
+    },
+    destructive: true,
+    handler: async ({ account_uuid, ...body }, { client }) => client.put(apiPath`/api/accounts/${account_uuid}/retirement`, body),
+  });
+
+  // ------------------------------------------------------------ a plan's spending
+  registerTool(server, ctx, {
+    name: 'set_retirement_spending_fate',
+    title: 'Set a budget item’s fate in a plan',
+    description:
+      'Set what happens to a budget item’s spending in a plan: fate continues, changes (by change_percent, e.g. -30 or 20, at a milestone), ends (at a milestone), starts (at a milestone) or excluded; ' +
+      'amount_basis actual (the last 12 months’ average), planned (the item’s plan amount) or custom (custom_monthly_amount, in today’s money a month); ' +
+      'milestone_kind retirement (milestone_person_id: whose; none: the household’s, when the last working person retires), person_age (milestone_person_id + milestone_age_years) or date (milestone_date), needed by changes, ends and starts and taken by no other fate; ' +
+      'inflation_class general, healthcare, education or none; follows_curve (applies the plan’s spending curve after retirement). ' +
+      'Only the fields sent change and the row is then checked whole (a custom basis needs its amount; change_percent only with changes). ' + SCENARIO_ROWS,
+    inputSchema: {
+      plan_uuid: uuid,
+      budget_item_uuid: uuid,
+      fate: z.enum(SPENDING_FATES).optional(),
+      amount_basis: z.enum(SPENDING_AMOUNT_BASES).optional(),
+      custom_monthly_amount: decimalArg().nullable().optional(),
+      change_percent: decimalArg().nullable().optional(),
+      ...milestoneArgs,
+      inflation_class: z.enum(INFLATION_CLASSES).optional(),
+      follows_curve: booleanInput.optional(),
+    },
+    destructive: true,
+    handler: async ({ plan_uuid, budget_item_uuid, ...body }, { client }) =>
+      client.put(apiPath`/api/retirement/plans/${plan_uuid}/spending/${budget_item_uuid}`, body),
+  });
+
+  registerTool(server, ctx, {
+    name: 'reset_retirement_spending_fate',
+    title: 'Reset a budget item’s fate in a plan',
+    description: 'Delete a plan’s fate for a budget item: in the base plan the default fate applies again; in a scenario the base plan’s ("use base").',
+    inputSchema: { plan_uuid: uuid, budget_item_uuid: uuid },
+    destructive: true,
+    handler: async ({ plan_uuid, budget_item_uuid }, { client }) =>
+      client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/spending/${budget_item_uuid}`),
+  });
+
+  // ------------------------------------------------------------ a plan's cash flows
+  registerTool(server, ctx, {
+    name: 'list_retirement_cash_flows',
+    title: 'List a plan’s cash flows',
+    description:
+      'Return a plan’s own cash flows (pensions, annuities, rental or part-time income, windfalls, one-off or recurring expenses), each with id and uuid. ' +
+      'A scenario’s are only its changes: a row with overrides_cash_flow_id changes the fields of that base flow listed in its overridden_fields (excluded: true removes it), one without adds a flow. get_retirement_plan_model has the merged list.',
+    inputSchema: { plan_uuid: uuid },
+    readOnly: true,
+    handler: async ({ plan_uuid }, { client }) => client.get(apiPath`/api/retirement/plans/${plan_uuid}/cash-flows`),
+  });
+
+  registerTool(server, ctx, {
+    name: 'create_retirement_cash_flow',
+    title: 'Create a plan cash flow',
+    description:
+      'Add a cash flow to a plan. A new flow needs name, direction (income or expense), kind, amount and frequency (once, monthly, annual). ' + TODAYS_DOLLARS + ' ' +
+      'In a scenario, overrides_cash_flow_id (a base flow’s numeric id, from list_retirement_cash_flows on the base plan) changes that base flow in the scenario: a scenario stores only the fields you send (a start or an end with its person, age and date, a frequency with every_n_years), and the fields not sent follow the base flow, later changes included; with excluded: true the scenario leaves it out. ' +
+      'Person ids (start_person_id, end_person_id, owner_person_id) are household people’s numeric ids.',
+    inputSchema: {
+      plan_uuid: uuid,
+      ...cashFlowArgs,
+      overrides_cash_flow_id: rowId().nullable().optional(),
+    },
+    destructive: false,
+    handler: async ({ plan_uuid, ...body }, { client }) => client.post(apiPath`/api/retirement/plans/${plan_uuid}/cash-flows`, body),
+  });
+
+  registerTool(server, ctx, {
+    name: 'update_retirement_cash_flow',
+    title: 'Update a plan cash flow',
+    description:
+      'Change a plan’s cash flow (by its uuid, under the plan it belongs to): only the fields sent, and the row is then checked whole (a monthly flow takes no every_n_years; a flow can’t end before it starts). In a scenario’s change of a base flow, the fields sent join the fields it changes; the rest keep following the base flow. ' + TODAYS_DOLLARS,
+    inputSchema: { plan_uuid: uuid, cash_flow_uuid: uuid, ...cashFlowArgs },
+    destructive: true,
+    handler: async ({ plan_uuid, cash_flow_uuid, ...body }, { client }) =>
+      client.put(apiPath`/api/retirement/plans/${plan_uuid}/cash-flows/${cash_flow_uuid}`, body),
+  });
+
+  registerTool(server, ctx, {
+    name: 'delete_retirement_cash_flow',
+    title: 'Delete a plan cash flow',
+    description:
+      'Delete a plan’s cash flow. In a scenario, deleting its change to a base flow (a replacement or an exclusion) brings the base flow back ("use base"). Deleting a base flow deletes the scenarios’ changes to it with it.',
+    inputSchema: { plan_uuid: uuid, cash_flow_uuid: uuid },
+    destructive: true,
+    handler: async ({ plan_uuid, cash_flow_uuid }, { client }) =>
+      client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/cash-flows/${cash_flow_uuid}`),
+  });
+
+  // ------------------------------------------------------------ Social Security
+  registerTool(server, ctx, {
+    name: 'estimate_social_security_benefit',
+    title: 'Social Security claim-age helper',
+    description:
+      'Work out a US Social Security benefit by claim age, with the rules the plans use (SSA’s full retirement age by year of birth and the early and delayed claim factors): given birth_date and benefit_at_fra (the monthly benefit at full retirement age, from the person’s SSA Statement, in today’s money), ' +
+      'return the full retirement age and, for claim_age_months (744 to 840, 62 to 70) or else each year from 62 to 70 and full retirement age, the factor and the monthly benefit (rounded down to a whole unit, as SSA does). ' +
+      AGES_IN_MONTHS + ' Nothing is read or stored; set_retirement_plan_person records a claim age.',
+    inputSchema: {
+      birth_date: calendarDay,
+      benefit_at_fra: z.coerce.number().min(0),
+      claim_age_months: wholeNumber(SS_MIN_CLAIM_AGE_MONTHS, SS_MAX_CLAIM_AGE_MONTHS).optional(),
+    },
+    readOnly: true,
+    handler: async ({ birth_date, benefit_at_fra, claim_age_months }) => {
+      const cents = exactCents(benefit_at_fra);
+      if (cents === null) throw new Error('benefit_at_fra must be an amount of zero or more with at most 2 decimals');
+      const fra = fullRetirementAgeMonths(birth_date);
+      const ages =
+        claim_age_months !== undefined
+          ? [claim_age_months]
+          : [...new Set([...Array.from({ length: 9 }, (_, i) => (62 + i) * 12), fra])].sort((a, b) => a - b);
+      return {
+        birth_date,
+        benefit_at_fra: centsText(cents),
+        full_retirement_age_months: fra,
+        full_retirement_age: ageText(fra),
+        claims: ages.map((months) => {
+          const monthly = monthlyBenefitCents(cents, birth_date, months);
+          return {
+            claim_age_months: months,
+            claim_age: ageText(months),
+            factor: claimFactor(birth_date, months),
+            monthly_benefit: centsText(monthly),
+            annual_benefit: centsText(monthly * 12),
+          };
+        }),
+      };
+    },
+  });
+}

@@ -10,7 +10,7 @@ import { fieldErrorProps } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
 import RadixIconPicker from '../RadixIconPicker';
 import type { Account, Institution } from '../../services/api';
-import { ACCOUNT_GROUP_LABELS, assetType } from '@nuggets/shared';
+import { ACCOUNT_GROUP_LABELS, ACCOUNT_SUBTYPES, assetType } from '@nuggets/shared';
 import {
   ACCOUNT_GROUP_CHOICES,
   ACCOUNT_KIND_SECTIONS,
@@ -107,14 +107,9 @@ export const ACCOUNT_FIELD_LABELS: Partial<Record<keyof AccountFormData, string>
 // Today's groups, by the shared labels (utils/accountKinds.ts says which are offered).
 const accountGroups = ACCOUNT_GROUP_CHOICES.map((value) => ({ value, label: ACCOUNT_GROUP_LABELS[value] }));
 
-const subtypeOptions = [
-  { value: 'none', label: 'None' },
-  { value: '401k', label: '401k' },
-  { value: 'Roth IRA', label: 'Roth IRA' },
-  { value: 'IRA', label: 'IRA' },
-  { value: 'Stocks', label: 'Stocks' },
-  { value: 'Cash', label: 'Cash' },
-];
+// The account kinds (ACCOUNT_SUBTYPES in @nuggets/shared, which a retirement plan's suggested tax
+// treatment reads); a stored value outside the list still shows (withCurrentValue).
+const subtypeOptions = [{ value: 'none', label: 'None' }, ...ACCOUNT_SUBTYPES.map(({ value, label }) => ({ value, label }))];
 
 type SelectOption = { value: string; label: string };
 

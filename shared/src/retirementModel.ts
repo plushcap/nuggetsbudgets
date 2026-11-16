@@ -1,0 +1,374 @@
+import { z } from 'zod';
+import type { RetirementPlanSettings } from './retirementSettings.js';
+
+/**
+ * The retirement engine's input and output. The backend builds a {@link RetirementModel} for a
+ * plan (the scenario merged, the defaults applied); the engine (`retirementEngine.ts`) projects it,
+ * in the browser and on the server alike.
+ *
+ * Money is integer cents, in today's dollars. Dates are 'YYYY-MM-DD'. People and rows are named by
+ * uuid, never by numeric id.
+ */
+
+// The CHECK lists of the retirement tables, so the schemas, the vocabulary test and the engine read one list.
+
+export const HOUSEHOLD_RELATIONSHIPS = ['self', 'spouse', 'partner', 'child', 'dependent', 'other'] as const;
+export const householdRelationship = z.enum(HOUSEHOLD_RELATIONSHIPS);
+export type HouseholdRelationship = z.infer<typeof householdRelationship>;
+
+export const HOUSEHOLD_SEXES = ['female', 'male'] as const;
+export const householdSex = z.enum(HOUSEHOLD_SEXES);
+export type HouseholdSex = z.infer<typeof householdSex>;
+
+/**
+ * accounts.tax_treatment. `mixed` is a workplace plan with several sources in one balance (pre-tax,
+ * Roth, after-tax): its `tax_split` says how much is each. `none` keeps an account out of a plan.
+ */
+export const TAX_TREATMENTS = ['taxable', 'traditional', 'roth', 'hsa', '529', 'cash', 'pension', 'mixed', 'none'] as const;
+export const taxTreatment = z.enum(TAX_TREATMENTS);
+export type TaxTreatment = z.infer<typeof taxTreatment>;
+/** The treatments money is taxed by, a bucket each in a projection: all but `mixed` (a split of these) and `none`. */
+export type ModelTaxTreatment = Exclude<TaxTreatment, 'none' | 'mixed'>;
+export const MODEL_TAX_TREATMENTS: readonly ModelTaxTreatment[] = ['taxable', 'traditional', 'roth', 'hsa', '529', 'cash', 'pension'];
+/** An account's treatment in a projection: one of the buckets, or `mixed` with its split. */
+export type ModelAccountTreatment = ModelTaxTreatment | 'mixed';
+
+/** retirement_account_settings.employer_contribution_treatment: an employer's money goes in pre-tax, or as Roth (SECURE 2.0). */
+export const EMPLOYER_CONTRIBUTION_TREATMENTS = ['traditional', 'roth'] as const;
+export const employerContributionTreatment = z.enum(EMPLOYER_CONTRIBUTION_TREATMENTS);
+export type EmployerContributionTreatment = z.infer<typeof employerContributionTreatment>;
+
+/**
+ * A split of a mixed account's money by treatment, in percent: each part 0 to 100 with at most 2
+ * decimals, summing to exactly 100, at least two parts above zero. Stored as this object
+ * (accounts.tax_split, retirement_account_settings.contribution_split).
+ */
+export type TaxSplit = { [K in ModelTaxTreatment]?: number | undefined };
+
+/**
+ * Whether a percent has at most 2 decimals in its shortest decimal form (JavaScript's own,
+ * String(value)): 33.33 has, 33.3300000001 hasn't (nor has 1e-7). Such a value is stored exactly,
+ * as money is, never rounded.
+ */
+const atMostTwoDecimals = (value: number): boolean => /^\d+(?:\.\d{1,2})?$/.test(String(value));
+
+/** Why a split can't be used, or null. */
+export function taxSplitProblem(split: TaxSplit): string | null {
+  let hundredths = 0;
+  let parts = 0;
+  for (const value of Object.values(split)) {
+    if (value === undefined) continue;
+    if (!Number.isFinite(value) || value < 0 || value > 100) return 'Each part of a split is a percent from 0 to 100.';
+    if (!atMostTwoDecimals(value)) return 'Each part of a split has at most 2 decimals.';
+    const h = Math.round(value * 100);
+    hundredths += h;
+    if (h > 0) parts += 1;
+  }
+  if (parts < 2) return 'A split has at least two parts above zero (one part is just that treatment).';
+  if (hundredths !== 10_000) return 'The parts of a split add up to 100.';
+  return null;
+}
+
+const splitPart = z.number({ error: 'each part of a split must be a number' });
+
+/** A split's shape: an object of the bucket treatments, each a number. */
+export const taxSplitShapeSchema = z.strictObject({
+  taxable: splitPart.optional(),
+  traditional: splitPart.optional(),
+  roth: splitPart.optional(),
+  hsa: splitPart.optional(),
+  '529': splitPart.optional(),
+  cash: splitPart.optional(),
+  pension: splitPart.optional(),
+});
+
+/** A split as a body sends it: the shape, and {@link taxSplitProblem} as a refinement. */
+export const taxSplitSchema: z.ZodType<TaxSplit, unknown> = taxSplitShapeSchema.superRefine((split, context) => {
+  const problem = taxSplitProblem(split);
+  if (problem) context.addIssue({ code: 'custom', message: problem });
+});
+
+/** A split in percent as fractions summing to 1 (each part ÷ 100), zero parts left out. */
+export function splitFractions(split: TaxSplit): Partial<Record<ModelTaxTreatment, number>> {
+  const out: Partial<Record<ModelTaxTreatment, number>> = {};
+  for (const treatment of MODEL_TAX_TREATMENTS) {
+    const value = split[treatment];
+    if (value !== undefined && value > 0) out[treatment] = value / 100;
+  }
+  return out;
+}
+
+/**
+ * An account's mix of stock, bonds and cash, in percent: each 0 to 100 with at most 2 decimals,
+ * all three given, summing to exactly 100. Stored as this object (accounts.asset_mix), read off a
+ * statement on a date (accounts.asset_mix_as_of).
+ */
+export interface AssetMix {
+  stock: number;
+  bond: number;
+  cash: number;
+}
+
+/** Why a mix can't be used, or null. */
+export function assetMixProblem(mix: AssetMix): string | null {
+  let hundredths = 0;
+  for (const value of [mix.stock, mix.bond, mix.cash]) {
+    if (!Number.isFinite(value) || value < 0 || value > 100) return 'Each part of a mix is a percent from 0 to 100.';
+    if (!atMostTwoDecimals(value)) return 'Each part of a mix has at most 2 decimals.';
+    const h = Math.round(value * 100);
+    hundredths += h;
+  }
+  if (hundredths !== 10_000) return 'Stock, bonds and cash add up to 100.';
+  return null;
+}
+
+const mixPart = z.number({ error: 'stock, bond and cash must each be a number' });
+
+/** A mix's shape: stock, bond and cash, each a number, and nothing else. */
+export const assetMixShapeSchema = z.strictObject({ stock: mixPart, bond: mixPart, cash: mixPart });
+
+/** A mix as a body sends it: the shape, and {@link assetMixProblem} as a refinement. */
+export const assetMixSchema: z.ZodType<AssetMix, unknown> = assetMixShapeSchema.superRefine((mix, context) => {
+  const problem = assetMixProblem(mix);
+  if (problem) context.addIssue({ code: 'custom', message: problem });
+});
+
+export const SPENDING_FATES =['continues', 'changes', 'ends', 'starts', 'excluded'] as const;
+export const spendingFate = z.enum(SPENDING_FATES);
+export type SpendingFate = z.infer<typeof spendingFate>;
+
+export const SPENDING_AMOUNT_BASES = ['actual', 'planned', 'custom'] as const;
+export const spendingAmountBasis = z.enum(SPENDING_AMOUNT_BASES);
+export type SpendingAmountBasis = z.infer<typeof spendingAmountBasis>;
+
+export const MILESTONE_KINDS = ['retirement', 'person_age', 'date'] as const;
+export const milestoneKind = z.enum(MILESTONE_KINDS);
+export type MilestoneKind = z.infer<typeof milestoneKind>;
+
+/** A cash flow's start: a milestone, or `now`. */
+export const CASH_FLOW_START_KINDS = ['now', ...MILESTONE_KINDS] as const;
+export const cashFlowStartKind = z.enum(CASH_FLOW_START_KINDS);
+export type CashFlowStartKind = z.infer<typeof cashFlowStartKind>;
+
+/** A cash flow's end: a milestone, or `never`. */
+export const CASH_FLOW_END_KINDS = ['never', ...MILESTONE_KINDS] as const;
+export const cashFlowEndKind = z.enum(CASH_FLOW_END_KINDS);
+export type CashFlowEndKind = z.infer<typeof cashFlowEndKind>;
+
+export const INFLATION_CLASSES = ['general', 'healthcare', 'education', 'none'] as const;
+export const inflationClass = z.enum(INFLATION_CLASSES);
+export type InflationClass = z.infer<typeof inflationClass>;
+
+export const CASH_FLOW_DIRECTIONS = ['income', 'expense'] as const;
+export const cashFlowDirection = z.enum(CASH_FLOW_DIRECTIONS);
+export type CashFlowDirection = z.infer<typeof cashFlowDirection>;
+
+export const CASH_FLOW_KINDS = ['expense', 'pension', 'annuity', 'rental', 'part_time', 'windfall', 'other'] as const;
+export const cashFlowKind = z.enum(CASH_FLOW_KINDS);
+export type CashFlowKind = z.infer<typeof cashFlowKind>;
+
+export const CASH_FLOW_FREQUENCIES = ['once', 'monthly', 'annual'] as const;
+export const cashFlowFrequency = z.enum(CASH_FLOW_FREQUENCIES);
+export type CashFlowFrequency = z.infer<typeof cashFlowFrequency>;
+
+/**
+ * When something happens. `retirement` with a null person is the household's retirement: when
+ * the last of the plan's working people (those with a retirement age) retires, or today when none
+ * works; `person_age` is the month that person reaches the age.
+ */
+export type RetirementMilestone =
+  | { kind: 'retirement'; person_uuid: string | null }
+  | { kind: 'person_age'; person_uuid: string; age_years: number }
+  | { kind: 'date'; date: string };
+
+export type CashFlowStart = { kind: 'now' } | RetirementMilestone;
+export type CashFlowEnd = { kind: 'never' } | RetirementMilestone;
+
+export interface RetirementModelPerson {
+  uuid: string;
+  name: string;
+  birth_date: string;
+  relationship: HouseholdRelationship;
+  /** Whether the plan models this person (a `retirement_plan_people` row). Others, children say, are here for milestones. */
+  in_plan: boolean;
+  /** Age at retirement in months; null when already retired or not working. Read only when `in_plan`. */
+  retirement_age_months: number | null;
+  /** Gross, a year. */
+  annual_salary_cents: number;
+  /** Real, above inflation, a year. */
+  salary_growth_percent: number;
+  /** Monthly, at full retirement age, in today's dollars; null for none. */
+  ss_benefit_at_fra_cents: number | null;
+  /** 744 (62) to 840 (70); null claims at full retirement age. */
+  ss_claim_age_months: number | null;
+  planning_age_years: number;
+}
+
+/** An account's mix: fractions that sum to 1. */
+export interface RetirementAllocation {
+  stock: number;
+  bond: number;
+  cash: number;
+}
+
+export interface RetirementModelAccount {
+  uuid: string;
+  name: string;
+  balance_cents: number;
+  tax_treatment: ModelAccountTreatment;
+  owner_person_uuid: string | null;
+  /** The engine leaves out an account that isn't. */
+  included: boolean;
+  /** The member's own, a year; out of the household's cash flow. */
+  annual_contribution_cents: number;
+  /** A year, on top of the salary. */
+  annual_employer_contribution_cents: number;
+  allocation: RetirementAllocation;
+  /** The holdings' value-weighted expense ratio, in percent a year. */
+  fee_percent: number;
+  /** A nominal override of the allocation's return, in percent; null uses the plan's return set. */
+  expected_return_percent: number | null;
+  /**
+   * A `mixed` account's balance by treatment, fractions summing to 1 (null for any other). The
+   * engine makes a bucket of each part, taxed, withdrawn and reported under its own treatment.
+   */
+  tax_split: Partial<Record<ModelTaxTreatment, number>> | null;
+  /** The statement date the split was read from; for display only. */
+  tax_split_as_of: string | null;
+  /** A mixed account's split of the member's own contribution, fractions summing to 1; null uses `tax_split`. */
+  contribution_split: Partial<Record<ModelTaxTreatment, number>> | null;
+  /**
+   * Where an employer's contribution goes in a mixed, traditional or Roth account (another account
+   * type takes it under its own treatment).
+   */
+  employer_contribution_treatment: EmployerContributionTreatment;
+}
+
+export interface RetirementModelSpendingItem {
+  budget_item_uuid: string;
+  name: string;
+  /** By the item's basis (actual, planned or custom), today's dollars a month, as a positive figure. */
+  monthly_cents: number;
+  essential: boolean;
+  fate: SpendingFate;
+  /** For `changes`: e.g. -30 or 20. */
+  change_percent: number | null;
+  /** For `changes`, `ends` and `starts`. */
+  milestone: RetirementMilestone | null;
+  inflation_class: InflationClass;
+  /** Applies the plan's spending curve after retirement. */
+  follows_curve: boolean;
+}
+
+export interface RetirementModelCashFlow {
+  uuid: string;
+  name: string;
+  direction: CashFlowDirection;
+  kind: CashFlowKind;
+  /** Today's dollars: a month for `monthly`, a year for `annual`, the lump for `once`. */
+  amount_cents: number;
+  frequency: CashFlowFrequency;
+  /** For `annual` or `once`: the lump repeats every N years from its start. */
+  every_n_years: number | null;
+  start: CashFlowStart;
+  /** Null for a `once` flow that doesn't repeat. */
+  end: CashFlowEnd | null;
+  inflation_class: InflationClass;
+  /** Nominal, for a pension or annuity; null follows inflation. */
+  cola_percent: number | null;
+  essential: boolean;
+  owner_person_uuid: string | null;
+  /** For income. */
+  taxable: boolean;
+}
+
+export interface RetirementModel {
+  /** The household's today. */
+  start_date: string;
+  /** Every household person; the plan's have `in_plan`. The first in-plan person is the one the spending phases count age by. */
+  people: RetirementModelPerson[];
+  accounts: RetirementModelAccount[];
+  spending: RetirementModelSpendingItem[];
+  cash_flows: RetirementModelCashFlow[];
+  /** The effective settings: the defaults, the base's and the scenario's, merged. */
+  settings: RetirementPlanSettings;
+}
+
+/** An amount for each treatment an account can have in a projection. */
+export type TreatmentCents = Record<ModelTaxTreatment, number>;
+
+export interface ProjectionYear {
+  year: number;
+  /** 12, or the months left of the start year. */
+  months: number;
+  /** Each in-plan person's age at their birthday this year. */
+  ages: { person_uuid: string; age_years: number }[];
+  /** At the year's end, after growth. */
+  balances: TreatmentCents;
+  total_balance_cents: number;
+  income: {
+    salary_cents: number;
+    social_security_cents: number;
+    pension_annuity_cents: number;
+    other_cents: number;
+    total_cents: number;
+  };
+  spending: { essential_cents: number; optional_cents: number; total_cents: number };
+  /** Members' and employers' contributions into the accounts. */
+  contributions_cents: number;
+  withdrawals: TreatmentCents;
+  withdrawals_total_cents: number;
+  /** On income and withdrawals. */
+  taxes_cents: number;
+  /** Net income left after spending, saved into an account. */
+  surplus_cents: number;
+  /** Spending no account could pay for. */
+  shortfall_cents: number;
+}
+
+export interface ProjectionSummary {
+  /** The first year with a shortfall; null when there is none. */
+  depletion_year: number | null;
+  ending_balance_cents: number;
+  total_shortfall_cents: number;
+  /** The settings' target, in cents. */
+  target_ending_cents: number;
+  /** No shortfall, and the ending balance at or above the target. */
+  success: boolean;
+}
+
+export interface RetirementProjection {
+  years: ProjectionYear[];
+  summary: ProjectionSummary;
+}
+
+/** `earliestRetirement`'s answer for one person. */
+export interface EarliestRetirement {
+  person_uuid: string;
+  /** Null when no age up to 75 succeeds. */
+  age_months: number | null;
+  /** The day the person reaches that age ('YYYY-MM-DD'), or null. */
+  date: string | null;
+}
+
+/** `maxSustainableSpending`'s answer. */
+export interface SustainableSpending {
+  /** `optional`: essential spending as planned and optional scaled; `all`: everything scaled. */
+  scope: 'optional' | 'all';
+  /** The scale on that spending: 1 is the plan as it is. */
+  multiplier: number;
+  /**
+   * The spending at that scale a month, in today's dollars, in `year`: the first full calendar year
+   * of the household's retirement (the last year projected when the plan ends before one).
+   */
+  monthly_spending_cents: number;
+  /** The year `monthly_spending_cents` is from; null when the projection has no years. */
+  year: number | null;
+  /** Whether any scale succeeds (false: not even no spending at all). */
+  achievable: boolean;
+  /**
+   * The search stopped at its bound with the plan still succeeding: the plan supports more than
+   * this (the answer is a floor, not the most). Shown as "more than".
+   */
+  capped: boolean;
+}

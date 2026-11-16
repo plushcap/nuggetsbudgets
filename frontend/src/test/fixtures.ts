@@ -136,6 +136,13 @@ export function account(overrides: Partial<AccountWire> & { id: number; name: st
     institution_image: null,
     calculated_balance: '0.00',
     balance_unavailable: false,
+    tax_treatment: null,
+    owner_person_id: null,
+    tax_split: null,
+    tax_split_as_of: null,
+    asset_mix: null,
+    asset_mix_as_of: null,
+    use_look_through: false,
     ...overrides,
   });
 }

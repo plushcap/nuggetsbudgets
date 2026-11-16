@@ -1,0 +1,309 @@
+import React from 'react';
+import { useForm, useWatch } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import toast from 'react-hot-toast';
+import { Button, Flex, Grid, Link as TextLink, Text } from '@radix-ui/themes';
+import {
+  DEFAULT_RETIREMENT_SETTINGS,
+  DISCLOSURE_TEXT,
+  RETIREMENT_RETURN_SETS,
+  RETIREMENT_RETURN_SET_IDS,
+  RETIREMENT_SPENDING_CURVES,
+  RETIREMENT_WITHDRAWAL_ORDERS,
+  mergeRetirementSettings,
+  retirementPlanSettingsPatchSchema,
+  type RetirementPlanSettings,
+  type RetirementPlanSettingsPatch,
+} from '@nuggets/shared';
+import FormCard from '../FormCard';
+import FormSection, { ToggleField } from '../FormSection';
+import FormActions from '../FormActions';
+import SectionCard from '../SectionCard';
+import Notice from '../Notice';
+import { PageStack } from '../PageContainer';
+import { SMALL_TEXT } from '../templateStyles';
+import { useFormReset } from '../../hooks/useFormReset';
+import { useUpdateRetirementPlanMutation } from '../../hooks/queries/retirement';
+import { createRetirementAssumptionsForm, type RetirementAssumptionsFormData } from '../../types/forms';
+import { apiErrorMessage } from '../../utils/errors';
+import { logger } from '../../utils/logger';
+import { AmountField, SelectField, TextNumberField, amountValue, choicesOf, numberText } from './formParts';
+import { SPENDING_CURVE_LABELS, WITHDRAWAL_ORDER_LABELS, mediumDate, percentText, returnSetLabel } from './retirementText';
+import type { RetirementTabProps } from './types';
+
+const rate = (label: string) => numberText(label, 0, 100, { decimals: 3 });
+const signed = (label: string, min: number, max: number) => numberText(label, min, max, { decimals: 3 });
+const wholeAge = (label: string) => numberText(label, 50, 120, { decimals: 0 });
+
+const assumptionsSchema = z
+  .object({
+    inflation_percent: signed('Inflation', -5, 20),
+    healthcare_extra_inflation_percent: signed('Healthcare', -10, 20),
+    education_extra_inflation_percent: signed('Education', -10, 20),
+    return_set: z.enum(RETIREMENT_RETURN_SET_IDS),
+    custom_returns: z.object({ stock_percent: signed('Stock', -50, 50), bond_percent: signed('Bonds', -50, 50), cash_percent: signed('Cash', -50, 50) }),
+    withdrawal_order: z.enum(RETIREMENT_WITHDRAWAL_ORDERS),
+    effective_tax_percent: z.object({
+      traditional: rate('Traditional'),
+      taxable: rate('Taxable'),
+      roth: rate('Roth'),
+      hsa: rate('HSA'),
+      '529': rate('529'),
+      cash: rate('Cash'),
+      pension: rate('Pension'),
+      salary: rate('Salary'),
+      social_security: rate('Social Security'),
+    }),
+    ss_cut: z.object({ enabled: z.boolean(), from_year: numberText('From year', 2000, 2200, { decimals: 0 }), percent: rate('Cut') }),
+    spending_curve: z.enum(RETIREMENT_SPENDING_CURVES),
+    phases: z.object({
+      slow_go_age: wholeAge('Slow-go age'),
+      slow_go_percent: signed('Slow-go change', -100, 100),
+      no_go_age: wholeAge('No-go age'),
+      no_go_percent: signed('No-go change', -100, 100),
+    }),
+    min_ending_balance: amountValue('Ending balance', { optional: true }),
+  })
+  .refine((v) => Number(v.phases.slow_go_age) < Number(v.phases.no_go_age), { message: 'The slow-go age comes before the no-go age', path: ['phases', 'no_go_age'] });
+
+/** The form's values as a whole settings document. */
+function settingsOf(form: RetirementAssumptionsFormData): RetirementPlanSettings {
+  const n = (text: string) => Number(text);
+  const map = <K extends string>(record: Record<K, string>) => Object.fromEntries(Object.entries(record).map(([k, v]) => [k, n(v as string)])) as Record<K, number>;
+  return {
+    inflation_percent: n(form.inflation_percent),
+    healthcare_extra_inflation_percent: n(form.healthcare_extra_inflation_percent),
+    education_extra_inflation_percent: n(form.education_extra_inflation_percent),
+    return_set: form.return_set,
+    custom_returns: map(form.custom_returns),
+    withdrawal_order: form.withdrawal_order,
+    effective_tax_percent: map(form.effective_tax_percent),
+    ss_cut: { enabled: form.ss_cut.enabled, from_year: n(form.ss_cut.from_year), percent: n(form.ss_cut.percent) },
+    spending_curve: form.spending_curve,
+    phases: map(form.phases),
+    target: { min_ending_balance: (form.min_ending_balance ?? 0).toFixed(2) },
+  };
+}
+
+/** What a scenario's settings change from the base's: only the values that differ, one object deep. */
+export function settingsPatch(base: RetirementPlanSettings, next: RetirementPlanSettings): RetirementPlanSettingsPatch {
+  const patch: Record<string, unknown> = {};
+  for (const key of Object.keys(next) as (keyof RetirementPlanSettings)[]) {
+    const a = base[key];
+    const b = next[key];
+    if (typeof b === 'object' && b !== null) {
+      const inner: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(b)) if ((a as Record<string, unknown>)[k] !== v) inner[k] = v;
+      if (Object.keys(inner).length > 0) patch[key] = inner;
+    } else if (a !== b) patch[key] = b;
+  }
+  return patch as RetirementPlanSettingsPatch;
+}
+
+/** The base plan's effective settings, from its stored document. */
+const baseSettingsOf = (stored: Record<string, unknown>): RetirementPlanSettings => {
+  const parsed = retirementPlanSettingsPatchSchema.safeParse(stored);
+  return mergeRetirementSettings(DEFAULT_RETIREMENT_SETTINGS, parsed.success ? parsed.data : {});
+};
+
+const TAX_FIELDS: { key: keyof RetirementAssumptionsFormData['effective_tax_percent']; label: string }[] = [
+  { key: 'salary', label: 'Salary' },
+  { key: 'social_security', label: 'Social Security' },
+  { key: 'traditional', label: 'Traditional withdrawals' },
+  { key: 'taxable', label: 'Taxable withdrawals' },
+  { key: 'pension', label: 'Pension' },
+  { key: 'roth', label: 'Roth' },
+  { key: 'hsa', label: 'HSA' },
+  { key: '529', label: '529' },
+  { key: 'cash', label: 'Cash' },
+];
+
+/** How the projection works, in a few sentences (the engine's own notes, retirementEngine.ts). */
+export const MethodNotes: React.FC = () => (
+  <Flex direction="column" gap="2">
+    <Text as="p" size="2">
+      The plan steps through each calendar year, from this year (only the months left of it) to the year the last person reaches their planning age. Everything is in today’s dollars: returns are real (after inflation and fund fees), general spending stays level, and healthcare and education grow by their extra inflation.
+    </Text>
+    <Text as="p" size="2">
+      Each year: salaries until retirement, Social Security from the claim age (cut from the trust fund’s year if that’s on), and the other income; then spending (each budget item by its fate, and the cash flows); contributions while the owner works; and taxes at the flat rates above. A surplus is saved in the first taxable account; a shortfall is withdrawn in the withdrawal order, grossed up for its tax. Then the accounts grow.
+    </Text>
+    <Text as="p" size="2">
+      The plan holds when no year is short and the ending balance meets the target. The earliest retirement is searched month by month; the spending supported scales optional spending (or, if essential spending alone fails, all of it) until the plan only just holds.
+    </Text>
+    <Text as="p" color="gray" className={SMALL_TEXT}>
+      Not modeled yet: market ups and downs, the federal tax brackets, required minimum distributions, Medicare premiums, and spousal or survivor Social Security benefits.
+    </Text>
+  </Flex>
+);
+
+/** Assumptions: the plan's settings, the return sets with their sources, the method and the disclosure. */
+const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, base, isScenario }) => {
+  const update = useUpdateRetirementPlanMutation();
+  const effective = answer.model.settings;
+  const initial = createRetirementAssumptionsForm(effective);
+  const { control, handleSubmit, reset, formState, setValue } = useForm<RetirementAssumptionsFormData>({
+    defaultValues: initial,
+    resolver: zodResolver(assumptionsSchema) as never,
+  });
+  useFormReset(reset, initial, [plan.uuid, JSON.stringify(effective)]);
+  const [returnSet, curve, cutEnabled] = useWatch({ control, name: ['return_set', 'spending_curve', 'ss_cut.enabled'] });
+  const { errors } = formState;
+  const scenarioChanges = isScenario ? Object.keys(plan.settings).length : 0;
+
+  const save = async (values: RetirementAssumptionsFormData) => {
+    const next = settingsOf(values);
+    const settings = isScenario ? settingsPatch(baseSettingsOf(base.settings), next) : next;
+    try {
+      await update.mutateAsync({ uuid: plan.uuid, data: { settings } });
+      toast.success('Assumptions saved');
+    } catch (err) {
+      logger.error({ err }, 'Failed to save retirement assumptions');
+      toast.error(apiErrorMessage(err, 'Couldn’t save the assumptions'));
+    }
+  };
+
+  const restoreBase = async () => {
+    try {
+      await update.mutateAsync({ uuid: plan.uuid, data: { settings: {} } });
+      toast.success('The base plan’s assumptions again');
+    } catch (err) {
+      logger.error({ err }, 'Failed to reset scenario assumptions');
+      toast.error(apiErrorMessage(err, 'Couldn’t change them'));
+    }
+  };
+
+  const id = (name: string) => `assumption-${name}`;
+  return (
+    <Grid columns={{ initial: '1', lg: '3' }} gap="5" align="start">
+      <Flex direction="column" gap="4" gridColumn={{ lg: 'span 2' }}>
+        {scenarioChanges > 0 && (
+          <Notice
+            tone="warn"
+            title="Changed in this scenario"
+            actions={
+              <Button size="2" variant="soft" onClick={() => void restoreBase()} loading={update.isPending}>
+                Use base
+              </Button>
+            }
+          >
+            This scenario changes {scenarioChanges} of the base plan’s assumptions. The rest follow the base plan.
+          </Notice>
+        )}
+        <FormCard onSubmit={handleSubmit(save)} label="Assumptions">
+          <FormSection title="Inflation" columns={2}>
+            <TextNumberField control={control} name="inflation_percent" id={id('inflation')} label="General inflation" unit="% a year" error={errors.inflation_percent} />
+            <TextNumberField control={control} name="healthcare_extra_inflation_percent" id={id('healthcare')} label="Healthcare, above it" unit="% a year" error={errors.healthcare_extra_inflation_percent} />
+            <TextNumberField control={control} name="education_extra_inflation_percent" id={id('education')} label="Education, above it" unit="% a year" error={errors.education_extra_inflation_percent} />
+          </FormSection>
+          <FormSection title="Returns" description="Nominal, before fees; the plan takes off inflation and each account’s fund fees.">
+            <SelectField
+              control={control}
+              name="return_set"
+              id={id('return-set')}
+              label="Return set"
+              choices={RETIREMENT_RETURN_SET_IDS.map((set) => ({ value: set, label: returnSetLabel(set) }))}
+            />
+            {returnSet === 'custom' && (
+              <Grid columns="3" gap="3">
+                <TextNumberField control={control} name="custom_returns.stock_percent" id={id('stock')} label="Stock" unit="%" error={errors.custom_returns?.stock_percent} />
+                <TextNumberField control={control} name="custom_returns.bond_percent" id={id('bond')} label="Bonds" unit="%" error={errors.custom_returns?.bond_percent} />
+                <TextNumberField control={control} name="custom_returns.cash_percent" id={id('cash')} label="Cash" unit="%" error={errors.custom_returns?.cash_percent} />
+              </Grid>
+            )}
+          </FormSection>
+          {/* One column: the order on its own row, then the rates in a grid of their own, so no cell stands empty. */}
+          <FormSection title="Withdrawals and taxes" description="Flat effective rates: the share of each that goes to tax, not the top bracket." columns={1}>
+            <SelectField control={control} name="withdrawal_order" id={id('order')} label="Withdrawal order" choices={choicesOf(WITHDRAWAL_ORDER_LABELS)} />
+            <Grid columns={{ initial: '2', sm: '3' }} gapX="4" gapY="3">
+              {TAX_FIELDS.map((field) => (
+                <TextNumberField
+                  key={field.key}
+                  control={control}
+                  name={`effective_tax_percent.${field.key}`}
+                  id={id(`tax-${field.key}`)}
+                  label={field.label}
+                  unit="%"
+                  error={errors.effective_tax_percent?.[field.key]}
+                />
+              ))}
+            </Grid>
+          </FormSection>
+          <FormSection title="Social Security">
+            <ToggleField
+              label="Allow for the trust fund running short"
+              hint="The trustees project the fund can pay about 78% of benefits from the early 2030s unless the law changes."
+              checked={cutEnabled}
+              onCheckedChange={(checked) => setValue('ss_cut.enabled', checked, { shouldDirty: true })}
+            />
+            {cutEnabled && (
+              <Grid columns="2" gap="3">
+                <TextNumberField control={control} name="ss_cut.from_year" id={id('cut-year')} label="From" unit="year" error={errors.ss_cut?.from_year} />
+                <TextNumberField control={control} name="ss_cut.percent" id={id('cut-percent')} label="Benefits cut by" unit="%" error={errors.ss_cut?.percent} />
+              </Grid>
+            )}
+          </FormSection>
+          <FormSection title="Spending in retirement">
+            <SelectField control={control} name="spending_curve" id={id('curve')} label="Spending curve" choices={choicesOf(SPENDING_CURVE_LABELS)} hint="For the budget items marked to follow it." />
+            {curve === 'phases' && (
+              <Grid columns={{ initial: '2', sm: '4' }} gap="3">
+                <TextNumberField control={control} name="phases.slow_go_age" id={id('slow-age')} label="Slow-go from age" error={errors.phases?.slow_go_age} />
+                <TextNumberField control={control} name="phases.slow_go_percent" id={id('slow-percent')} label="Spending" unit="%" error={errors.phases?.slow_go_percent} />
+                <TextNumberField control={control} name="phases.no_go_age" id={id('no-age')} label="No-go from age" error={errors.phases?.no_go_age} />
+                <TextNumberField control={control} name="phases.no_go_percent" id={id('no-percent')} label="Spending" unit="%" error={errors.phases?.no_go_percent} />
+              </Grid>
+            )}
+            <AmountField
+              control={control}
+              name="min_ending_balance"
+              id={id('target')}
+              label="Leave at least"
+              hint="The plan holds only if this much is left at the end, in today’s dollars: a legacy or a cushion. Empty for nothing."
+              error={errors.min_ending_balance}
+            />
+          </FormSection>
+          <FormActions>
+            <Button type="button" size="3" variant="soft" color="gray" onClick={() => reset(initial)} disabled={!formState.isDirty}>
+              Undo changes
+            </Button>
+            <Button type="submit" size="3" loading={formState.isSubmitting}>
+              Save assumptions
+            </Button>
+          </FormActions>
+        </FormCard>
+      </Flex>
+      <PageStack>
+        {/* The figures under each set's name, so the name and its source note keep the card's width. */}
+        <SectionCard title="Return sets" description="Nominal returns a year, before fees" padded>
+          <Flex direction="column" gap="4" m="0" p="0" asChild>
+            <ul className="list-none" aria-label="Return sets">
+              {Object.entries(RETIREMENT_RETURN_SETS).map(([key, set]) => (
+                <li key={key}>
+                  <Flex direction="column" gap="1">
+                    <TextLink href={set.source_url} target="_blank" rel="noopener noreferrer" weight="medium">
+                      {set.label}
+                    </TextLink>
+                    <Text size="2">
+                      Stock {percentText(set.stock_percent)} · Bonds {percentText(set.bond_percent)} · Cash {percentText(set.cash_percent)}
+                    </Text>
+                    <Text color="gray" className={SMALL_TEXT}>
+                      As of {mediumDate(set.as_of)}. {set.source_note}
+                    </Text>
+                  </Flex>
+                </li>
+              ))}
+            </ul>
+          </Flex>
+        </SectionCard>
+        <SectionCard title="Method" padded>
+          <MethodNotes />
+        </SectionCard>
+        <Notice tone="neutral" title="Hypothetical">
+          {DISCLOSURE_TEXT}
+        </Notice>
+      </PageStack>
+    </Grid>
+  );
+};
+
+export default RetirementAssumptions;

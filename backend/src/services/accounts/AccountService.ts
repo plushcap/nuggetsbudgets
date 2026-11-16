@@ -3,7 +3,7 @@ import type { UpdateObject } from 'kysely';
 import type { DB } from '../../db/schema.generated.js';
 import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { assertTransactionsOpen } from '../budgetPeriods/closedPeriods.js';
-import { accountCreateSchema, accountUpdateSchemaFor, accountGroup as accountGroups, accountType as accountTypes, assetType, transactionReviewStatus, transactionStatus, transactionType } from '@nuggets/shared';
+import { accountCreateSchema, accountUpdateSchemaFor, type AccountRetirementFactsInput, taxTreatment, accountGroup as accountGroups, accountType as accountTypes, assetType, transactionReviewStatus, transactionStatus, transactionType } from '@nuggets/shared';
 import type { z } from 'zod';
 import { errorCode } from '../../utils/errors.js';
 import { createLogger } from '../../utils/logger.js';
@@ -57,6 +57,76 @@ function accountHasIncome(incomeCount: number): AccountError {
     code: 'ACCOUNT_HAS_INCOME',
     incomeCount,
   });
+}
+
+/** A mixed account without its split, or a split on an account that isn't mixed (400 VALIDATION_ERROR, field tax_split). */
+function taxSplitMismatch(mixed: boolean): AccountError {
+  return new AccountError(400, {
+    error: mixed
+      ? 'A mixed account needs its split: how much of the balance is each treatment (tax_split).'
+      : 'A split is only for a mixed account. Send tax_split: null with any other treatment.',
+    code: 'VALIDATION_ERROR',
+    field: 'tax_split',
+  });
+}
+
+/**
+ * A fact read off a statement (a mixed account's split, an account's mix) and its statement date
+ * go together: a value needs its date (so the pages can ask for a newer statement), a date needs a
+ * value, and clearing the value clears its date. Undefined is "not sent": the stored one stands.
+ * Answers the date to write: undefined to leave it.
+ */
+function statementDateAfter(
+  field: 'tax_split' | 'asset_mix',
+  stored: { value: unknown; date: string | null },
+  sent: { value: unknown; date: string | null | undefined },
+): string | null | undefined {
+  // Neither sent: a value stored without its date doesn't block an edit of anything else.
+  if (sent.value === undefined && sent.date === undefined) return undefined;
+  const dateField = `${field}_as_of`;
+  const what = field === 'tax_split' ? 'A split' : 'A mix';
+  const valueAfter = sent.value !== undefined ? sent.value : stored.value;
+  const dateAfter = sent.date !== undefined ? sent.date : sent.value === null ? null : stored.date;
+  if (valueAfter !== null && dateAfter === null) {
+    throw new AccountError(400, { error: `${what} needs the date of the statement it was read from (${dateField}).`, code: 'VALIDATION_ERROR', field: dateField });
+  }
+  if (valueAfter === null && dateAfter !== null) {
+    throw new AccountError(400, { error: `A statement date goes with ${what.toLowerCase()}: send ${field} with it, or ${dateField}: null.`, code: 'VALIDATION_ERROR', field: dateField });
+  }
+  return dateAfter;
+}
+
+/**
+ * The rules of an account's retirement facts, for the whole-account PUT and the narrow one alike:
+ * the owner is one of the ledger's household people (held FOR KEY SHARE), and a mixed account (a
+ * workplace plan with several sources in one balance) has a split while no other has one, so a
+ * change to or from mixed sends the split, or tax_split: null, with it. The split and the mix each
+ * go with their statement date (statementDateAfter). Their own rules (taxSplitSchema,
+ * assetMixSchema) the body schema has checked. Undefined is "not sent": the stored value stands.
+ * Answers the statement dates to write (undefined: leave it).
+ */
+async function refuseRetirementFactsProblem(
+  stored: { tax_treatment: string | null; tax_split: unknown; tax_split_as_of: string | null; asset_mix: unknown; asset_mix_as_of: string | null },
+  sent: {
+    tax_treatment?: string | null | undefined;
+    owner_person_id?: number | null | undefined;
+    tax_split?: unknown;
+    tax_split_as_of?: string | null | undefined;
+    asset_mix?: unknown;
+    asset_mix_as_of?: string | null | undefined;
+  },
+): Promise<{ tax_split_as_of: string | null | undefined; asset_mix_as_of: string | null | undefined }> {
+  if (await firstMissingReference({ owner_person_id: sent.owner_person_id }, { lock: true })) {
+    throw new AccountError(400, missingReferenceError('owner_person_id'));
+  }
+  const treatmentAfter = sent.tax_treatment !== undefined ? sent.tax_treatment : stored.tax_treatment;
+  const splitAfter = sent.tax_split !== undefined ? sent.tax_split : stored.tax_split;
+  const mixed = treatmentAfter === taxTreatment.enum.mixed;
+  if (mixed !== (splitAfter !== null)) throw taxSplitMismatch(mixed);
+  return {
+    tax_split_as_of: statementDateAfter('tax_split', { value: stored.tax_split, date: stored.tax_split_as_of }, { value: sent.tax_split, date: sent.tax_split_as_of }),
+    asset_mix_as_of: statementDateAfter('asset_mix', { value: stored.asset_mix, date: stored.asset_mix_as_of }, { value: sent.asset_mix, date: sent.asset_mix_as_of }),
+  };
 }
 
 /** Store an uploaded image (its type is taken from its bytes) and return the URL it's served at. */
@@ -201,7 +271,7 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
   // value unchanged, while any other new value is refused.
   const stored = await getDb()
     .selectFrom('accounts')
-    .select(['id', 'type', 'account_type', 'account_group', 'account_image'])
+    .select(['id', 'type', 'account_type', 'account_group', 'account_image', 'tax_treatment', 'tax_split', 'tax_split_as_of', 'asset_mix', 'asset_mix_as_of'])
     .where('uuid', '=', uuid)
     .executeTakeFirst();
   if (!stored) {
@@ -232,8 +302,16 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
     is_envelope_account,
     require_zero_balance,
     default_pay_from_account_id,
+    tax_treatment,
+    owner_person_id,
+    tax_split,
+    tax_split_as_of,
+    asset_mix,
+    asset_mix_as_of,
+    use_look_through,
   } = parsed.data;
   await refuseMissingInstitution(institution_id);
+  const dates = await refuseRetirementFactsProblem(stored, { tax_treatment, owner_person_id, tax_split, tax_split_as_of, asset_mix, asset_mix_as_of });
 
   // A liability account takes no income: the database refuses one on every write of a
   // transaction, but the check is on transactions only, so an asset account with
@@ -295,6 +373,14 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
   if (accountImagePath) updateValues.account_image = accountImagePath;
   // Only overwrite instructions when the caller sent them.
   if (instructions !== undefined) updateValues.instructions = instructions;
+  // The retirement facts likewise: an edit form that doesn't show them leaves them.
+  if (tax_treatment !== undefined) updateValues.tax_treatment = tax_treatment;
+  if (owner_person_id !== undefined) updateValues.owner_person_id = owner_person_id;
+  if (tax_split !== undefined) updateValues.tax_split = tax_split === null ? null : JSON.stringify(tax_split);
+  if (dates.tax_split_as_of !== undefined) updateValues.tax_split_as_of = dates.tax_split_as_of;
+  if (asset_mix !== undefined) updateValues.asset_mix = asset_mix === null ? null : JSON.stringify(asset_mix);
+  if (dates.asset_mix_as_of !== undefined) updateValues.asset_mix_as_of = dates.asset_mix_as_of;
+  if (use_look_through !== undefined) updateValues.use_look_through = use_look_through;
 
   logger.debug({ uuid, accountId }, 'Executing account UPDATE query');
   const updated = await getDb()
@@ -303,6 +389,7 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
     .where('id', '=', accountId)
     .returningAll()
     .executeTakeFirst();
+  await dropContributionSplitsOffMixed(accountId, tax_treatment);
   if (accountImagePath) {
     // The image it replaced goes, in the same transaction, so it doesn't stay behind in
     // the database and every backup: unless a merchant or a goal of the ledger
@@ -310,6 +397,57 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
     // No-op for none or a legacy /uploads path.
     await deleteImageByUrl(getDb(), stored.account_image);
   }
+  return updated;
+}
+
+/**
+ * An account moved off mixed has no contribution split in any plan: the split of the member's
+ * contribution is a mixed account's, so the plans' rows drop theirs, in the same transaction.
+ */
+async function dropContributionSplitsOffMixed(accountId: number, treatmentAfter: string | null | undefined): Promise<void> {
+  if (treatmentAfter === undefined || treatmentAfter === taxTreatment.enum.mixed) return;
+  await getDb()
+    .updateTable('retirement_account_settings')
+    .set({ contribution_split: null })
+    .where('account_id', '=', accountId)
+    .where('contribution_split', 'is not', null)
+    .execute();
+}
+
+/**
+ * Set only an account's retirement facts (PUT /api/accounts/:uuid/retirement): tax_treatment,
+ * owner_person_id, tax_split and tax_split_as_of, asset_mix, asset_mix_as_of and use_look_through,
+ * each changed only when sent, under the rules the whole-account PUT has
+ * (refuseRetirementFactsProblem; the mix's own rules, assetMixSchema, the body schema has checked). The MCP tools set them with it, without
+ * re-sending the account's other fields. The row is locked FOR UPDATE first, so two changes of
+ * the treatment and the split can't each pass the check against the other's old value.
+ */
+export async function setAccountRetirementFacts(uuid: string, facts: AccountRetirementFactsInput) {
+  const stored = await getDb()
+    .selectFrom('accounts')
+    .select(['id', 'tax_treatment', 'tax_split', 'tax_split_as_of', 'asset_mix', 'asset_mix_as_of'])
+    .where('uuid', '=', uuid)
+    .forUpdate()
+    .executeTakeFirst();
+  if (!stored) throw accountNotFound();
+  const { tax_treatment, owner_person_id, tax_split, tax_split_as_of, asset_mix, asset_mix_as_of, use_look_through } = facts;
+  const dates = await refuseRetirementFactsProblem(stored, { tax_treatment, owner_person_id, tax_split, tax_split_as_of, asset_mix, asset_mix_as_of });
+
+  const values: UpdateObject<DB, 'accounts'> = { updated_at: sql<Date>`NOW()` };
+  if (tax_treatment !== undefined) values.tax_treatment = tax_treatment;
+  if (owner_person_id !== undefined) values.owner_person_id = owner_person_id;
+  if (tax_split !== undefined) values.tax_split = tax_split === null ? null : JSON.stringify(tax_split);
+  if (dates.tax_split_as_of !== undefined) values.tax_split_as_of = dates.tax_split_as_of;
+  if (asset_mix !== undefined) values.asset_mix = asset_mix === null ? null : JSON.stringify(asset_mix);
+  if (dates.asset_mix_as_of !== undefined) values.asset_mix_as_of = dates.asset_mix_as_of;
+  if (use_look_through !== undefined) values.use_look_through = use_look_through;
+  const updated = await getDb()
+    .updateTable('accounts')
+    .set(values)
+    .where('id', '=', stored.id)
+    .returning(['id', 'uuid', 'name', 'tax_treatment', 'owner_person_id', 'tax_split', 'tax_split_as_of', 'asset_mix', 'asset_mix_as_of', 'use_look_through', 'updated_at'])
+    .executeTakeFirstOrThrow();
+  await dropContributionSplitsOffMixed(stored.id, tax_treatment);
   return updated;
 }
 

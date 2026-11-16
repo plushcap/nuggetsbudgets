@@ -159,3 +159,16 @@ export const organizationKeys = {
   priceSync: (uuid: string) => [...organizationKeys.all, 'priceSync', uuid] as const,
   priceSyncRuns: (uuid: string) => [...organizationKeys.all, 'priceSyncRuns', uuid] as const,
 };
+
+/**
+ * Retirement planning. A plan's model is the engine's input for that plan (a scenario merged
+ * over the base), so any write to a plan, its rows, the household's people or an account's
+ * retirement facts invalidates `retirementKeys.all`: every model reads them.
+ */
+export const retirementKeys = {
+  all: ['retirement'] as const,
+  people: () => [...retirementKeys.all, 'people'] as const,
+  plans: () => [...retirementKeys.all, 'plans'] as const,
+  model: (planUuid: string) => [...retirementKeys.all, 'model', planUuid] as const,
+  cashFlows: (planUuid: string) => [...retirementKeys.all, 'cashFlows', planUuid] as const,
+};

@@ -21,6 +21,24 @@ import type {
   BudgetItemAmountField,
   BudgetItemRequest,
   BackupKeyKind,
+  CashFlowDirection,
+  CashFlowEndKind,
+  CashFlowFrequency,
+  CashFlowKind,
+  CashFlowStartKind,
+  EmployerContributionTreatment,
+  HouseholdRelationship,
+  HouseholdSex,
+  InflationClass,
+  MilestoneKind,
+  ModelTaxTreatment,
+  RetirementPlanSettings,
+  RetirementReturnSetId,
+  RetirementSpendingCurve,
+  RetirementWithdrawalOrder,
+  SpendingAmountBasis,
+  SpendingFate,
+  TaxTreatment,
 } from '@nuggets/shared';
 import { todayLocal } from '../utils/dateUtils';
 
@@ -563,4 +581,260 @@ export interface MakeBackupKeyFormData {
 export const createDefaultMakeBackupKeyForm = (): MakeBackupKeyFormData => ({
   label: 'Password manager',
   kind: 'post-quantum',
+});
+
+// ====================================================================
+// RETIREMENT PLANNING FORMS
+// ====================================================================
+//
+// Percentages, ages and years are typed into text boxes and held as the text typed ('' for
+// none), which each dialog's schema reads; money is a CurrencyInput's number (null for none).
+// A person is named by uuid in a form ('household' is the household's retirement, when the last working person retires,
+// 'none' no one), and by id in the body sent.
+
+/** A plan's or a scenario's name (New scenario, Rename). */
+export interface RetirementPlanNameFormData {
+  name: string;
+}
+
+export const createDefaultRetirementPlanNameForm = (name = ''): RetirementPlanNameFormData => ({ name });
+
+/** A household person (People tab). */
+export interface HouseholdPersonFormData {
+  name: string;
+  birth_date: string;
+  relationship: HouseholdRelationship;
+  sex: HouseholdSex | 'none';
+}
+
+export const createDefaultHouseholdPersonForm = (relationship: HouseholdRelationship = 'self'): HouseholdPersonFormData => ({
+  name: '',
+  birth_date: '',
+  relationship,
+  sex: 'none',
+});
+
+/** A person's figures in a plan (People tab). */
+export interface PlanPersonFormData {
+  /** Still working: the plan retires them at the age below. */
+  working: boolean;
+  retirement_age_years: string;
+  /** 0 to 11. */
+  retirement_age_months: string;
+  annual_salary: number | null;
+  salary_growth_percent: string;
+  ss_benefit_at_fra: number | null;
+  /** The claim age in months (744 to 840), or 'fra' for full retirement age. */
+  ss_claim_age: string;
+  planning_age_years: string;
+}
+
+export const createDefaultPlanPersonForm = (): PlanPersonFormData => ({
+  working: true,
+  retirement_age_years: '65',
+  retirement_age_months: '0',
+  annual_salary: null,
+  salary_growth_percent: '0',
+  ss_benefit_at_fra: null,
+  ss_claim_age: 'fra',
+  planning_age_years: '95',
+});
+
+/** A budget item's fate in retirement (Spending tab). */
+export interface SpendingFateFormData {
+  fate: SpendingFate;
+  amount_basis: SpendingAmountBasis;
+  custom_monthly_amount: number | null;
+  change_percent: string;
+  milestone_kind: MilestoneKind;
+  milestone_person: string;
+  milestone_age_years: string;
+  milestone_date: string;
+  inflation_class: InflationClass;
+  follows_curve: boolean;
+}
+
+export const createDefaultSpendingFateForm = (): SpendingFateFormData => ({
+  fate: 'continues',
+  amount_basis: 'actual',
+  custom_monthly_amount: null,
+  change_percent: '',
+  milestone_kind: 'retirement',
+  milestone_person: 'household',
+  milestone_age_years: '',
+  milestone_date: '',
+  inflation_class: 'general',
+  follows_curve: false,
+});
+
+/** A future income or expense that isn't a budget item (Income & events tab). */
+export interface CashFlowFormData {
+  name: string;
+  direction: CashFlowDirection;
+  kind: CashFlowKind;
+  amount: number | null;
+  frequency: CashFlowFrequency;
+  /** For a once or annual flow that comes back every N years. */
+  repeats: boolean;
+  every_n_years: string;
+  start_kind: CashFlowStartKind;
+  start_person: string;
+  start_age_years: string;
+  start_date: string;
+  end_kind: CashFlowEndKind;
+  end_person: string;
+  end_age_years: string;
+  end_date: string;
+  inflation_class: InflationClass;
+  /** A pension's nominal COLA in percent; '' follows inflation. */
+  cola_percent: string;
+  essential: boolean;
+  taxable: boolean;
+  owner_person: string;
+}
+
+export const createDefaultCashFlowForm = (): CashFlowFormData => ({
+  name: '',
+  direction: 'expense',
+  kind: 'expense',
+  amount: null,
+  frequency: 'monthly',
+  repeats: false,
+  every_n_years: '',
+  start_kind: 'now',
+  start_person: 'household',
+  start_age_years: '',
+  start_date: '',
+  end_kind: 'never',
+  end_person: 'household',
+  end_age_years: '',
+  end_date: '',
+  inflation_class: 'general',
+  cola_percent: '',
+  essential: true,
+  taxable: true,
+  owner_person: 'none',
+});
+
+/** A split of a mixed account's money by treatment, each part's percent as text ('' for none). */
+export type TaxSplitFormData = Record<ModelTaxTreatment, string>;
+
+export const createDefaultTaxSplitForm = (): TaxSplitFormData => ({
+  taxable: '',
+  traditional: '',
+  roth: '',
+  hsa: '',
+  '529': '',
+  cash: '',
+  pension: '',
+});
+
+/** An account's mix (stock, bonds, cash), in percent, as text: '' for a part not given. */
+export interface AssetMixFormData {
+  stock: string;
+  bond: string;
+  cash: string;
+}
+
+export const createDefaultAssetMixForm = (): AssetMixFormData => ({ stock: '', bond: '', cash: '' });
+
+/** An account in a plan (Accounts tab): its own facts, and the plan's settings for it. */
+export interface RetirementAccountFormData {
+  /** The account's own facts, which every plan reads. 'unset' leaves the suggestion. */
+  tax_treatment: TaxTreatment | 'unset';
+  owner_person: string;
+  /** A mixed account's balance by treatment, and the statement's date. */
+  tax_split: TaxSplitFormData;
+  tax_split_as_of: string;
+  /** The account's mix from a statement (all empty: none), its date, and whether the plan reads the holdings' look-through instead. */
+  asset_mix: AssetMixFormData;
+  asset_mix_as_of: string;
+  use_look_through: boolean;
+  /** The plan's. */
+  included: boolean;
+  annual_contribution: number | null;
+  annual_employer_contribution: number | null;
+  /** A mixed account: the member's contribution is split as the balance is, or by its own split. */
+  contribution_same_as_balance: boolean;
+  contribution_split: TaxSplitFormData;
+  employer_contribution_treatment: EmployerContributionTreatment;
+  expected_return_percent: string;
+}
+
+export const createDefaultRetirementAccountForm = (): RetirementAccountFormData => ({
+  tax_treatment: 'unset',
+  owner_person: 'none',
+  tax_split: createDefaultTaxSplitForm(),
+  tax_split_as_of: '',
+  asset_mix: createDefaultAssetMixForm(),
+  asset_mix_as_of: '',
+  use_look_through: false,
+  included: true,
+  annual_contribution: null,
+  annual_employer_contribution: null,
+  contribution_same_as_balance: true,
+  contribution_split: createDefaultTaxSplitForm(),
+  employer_contribution_treatment: 'traditional',
+  expected_return_percent: '',
+});
+
+/** A plan's assumptions (Assumptions tab): the settings document, its numbers as text. */
+export interface RetirementAssumptionsFormData {
+  inflation_percent: string;
+  healthcare_extra_inflation_percent: string;
+  education_extra_inflation_percent: string;
+  return_set: RetirementReturnSetId;
+  custom_returns: { stock_percent: string; bond_percent: string; cash_percent: string };
+  withdrawal_order: RetirementWithdrawalOrder;
+  effective_tax_percent: {
+    traditional: string;
+    taxable: string;
+    roth: string;
+    hsa: string;
+    '529': string;
+    cash: string;
+    pension: string;
+    salary: string;
+    social_security: string;
+  };
+  ss_cut: { enabled: boolean; from_year: string; percent: string };
+  spending_curve: RetirementSpendingCurve;
+  phases: { slow_go_age: string; slow_go_percent: string; no_go_age: string; no_go_percent: string };
+  min_ending_balance: number | null;
+}
+
+const text = (value: number): string => String(value);
+
+/** The form for a plan's effective settings (the defaults, the base's and a scenario's merged). */
+export const createRetirementAssumptionsForm = (settings: RetirementPlanSettings): RetirementAssumptionsFormData => ({
+  inflation_percent: text(settings.inflation_percent),
+  healthcare_extra_inflation_percent: text(settings.healthcare_extra_inflation_percent),
+  education_extra_inflation_percent: text(settings.education_extra_inflation_percent),
+  return_set: settings.return_set,
+  custom_returns: {
+    stock_percent: text(settings.custom_returns.stock_percent),
+    bond_percent: text(settings.custom_returns.bond_percent),
+    cash_percent: text(settings.custom_returns.cash_percent),
+  },
+  withdrawal_order: settings.withdrawal_order,
+  effective_tax_percent: {
+    traditional: text(settings.effective_tax_percent.traditional),
+    taxable: text(settings.effective_tax_percent.taxable),
+    roth: text(settings.effective_tax_percent.roth),
+    hsa: text(settings.effective_tax_percent.hsa),
+    '529': text(settings.effective_tax_percent['529']),
+    cash: text(settings.effective_tax_percent.cash),
+    pension: text(settings.effective_tax_percent.pension),
+    salary: text(settings.effective_tax_percent.salary),
+    social_security: text(settings.effective_tax_percent.social_security),
+  },
+  ss_cut: { enabled: settings.ss_cut.enabled, from_year: text(settings.ss_cut.from_year), percent: text(settings.ss_cut.percent) },
+  spending_curve: settings.spending_curve,
+  phases: {
+    slow_go_age: text(settings.phases.slow_go_age),
+    slow_go_percent: text(settings.phases.slow_go_percent),
+    no_go_age: text(settings.phases.no_go_age),
+    no_go_percent: text(settings.phases.no_go_percent),
+  },
+  min_ending_balance: Number(settings.target.min_ending_balance) || null,
 });

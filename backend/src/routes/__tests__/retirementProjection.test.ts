@@ -1,0 +1,286 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import request from 'supertest';
+import express, { type Express } from 'express';
+import {
+  DISCLOSURE_TEXT,
+  RETIREMENT_RETURN_SETS,
+  earliestRetirement,
+  maxSustainableSpending,
+  projectRetirement,
+  type RetirementModelAnswer,
+  type RetirementProjectionAnswer,
+  type RetirementProjectionYearDetail,
+} from '@nuggets/shared';
+import { createHouseholdPeopleRoutes, createRetirementRoutes } from '../retirement.js';
+import { createAccountsRoutes } from '../accounts.js';
+import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
+import { tokenRefusal } from '../../middleware/tokenAccess.js';
+
+/**
+ * The routes the MCP tools use beyond the page's: a plan's projection worked out on the server
+ * (GET /api/retirement/plans/:uuid/projection), which must give the figures the shared engine
+ * gives on the plan's model, and the narrow account update of its retirement facts
+ * (PUT /api/accounts/:uuid/retirement), with the whole-account PUT's rules.
+ */
+describe('Retirement projection and account facts routes', () => {
+  let app: Express;
+  let tenant: TestTenant;
+  let other: TestTenant;
+
+  type Ref = { id: number; uuid: string };
+  const one = async <T = Ref>(text: string, params: unknown[] = [], on: TestTenant = tenant) =>
+    (await on.pool.query(text, params)).rows[0] as T;
+  const get = (url: string) => request(app).get(url);
+  const post = (url: string, body: object) => request(app).post(url).send(body);
+  const put = (url: string, body: object) => request(app).put(url).send(body);
+
+  let self: Ref;
+  let brokerage: Ref;
+  let workplace: Ref;
+  let planUuid: string;
+  let scenarioUuid: string;
+
+  /** Cents as the answer's decimal text. */
+  const amount = (cents: number) => `${cents < 0 ? '-' : ''}${Math.floor(Math.abs(cents) / 100)}.${String(Math.abs(cents) % 100).padStart(2, '0')}`;
+
+  beforeAll(async () => {
+    tenant = await createTestTenant('Retirement projection');
+    other = await createTestTenant('Retirement projection other');
+    app = express();
+    app.use(express.json());
+    app.use(tenant.context());
+    app.use('/api/household-people', createHouseholdPeopleRoutes());
+    app.use('/api/retirement', createRetirementRoutes());
+    app.use('/api/accounts', createAccountsRoutes());
+
+    self = await one(`INSERT INTO household_people (name, birth_date, relationship) VALUES ('Alex', '1975-03-10', 'self') RETURNING id, uuid`);
+    brokerage = await one(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Brokerage', 'investment', 'investments', 'Asset') RETURNING id, uuid`);
+    await tenant.pool.query(
+      `INSERT INTO transactions (account_id, amount, transaction_date, type, description) VALUES ($1, 400000, app_today() - 30, 'starting balance', 'Start')`,
+      [brokerage.id],
+    );
+    workplace = await one(
+      `INSERT INTO accounts (name, account_type, account_group, type, subtype) VALUES ('Workplace 401k', 'investment', 'investments', 'Asset', '401k') RETURNING id, uuid`,
+    );
+    await tenant.pool.query(
+      `INSERT INTO transactions (account_id, amount, transaction_date, type, description) VALUES ($1, 250000, app_today() - 30, 'starting balance', 'Start')`,
+      [workplace.id],
+    );
+    await one(`INSERT INTO budget_items (name, expense_type, priority, default_budget_amount) VALUES ('Groceries', 'Expense', 'Essential', 900) RETURNING id, uuid`);
+    await one(`INSERT INTO budget_items (name, expense_type, priority, default_budget_amount) VALUES ('Travel', 'Expense', 'Optional', 500) RETURNING id, uuid`);
+
+    const created = await post('/api/retirement/plans', { name: 'Our plan' });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    planUuid = created.body.uuid;
+    const person = await put(`/api/retirement/plans/${planUuid}/people/${self.uuid}`, {
+      retirement_age_months: 62 * 12,
+      annual_salary: '120000.00',
+      ss_benefit_at_fra: '2500.00',
+      ss_claim_age_months: 67 * 12,
+      planning_age_years: 92,
+    });
+    expect(person.status, JSON.stringify(person.body)).toBe(200);
+    await put(`/api/retirement/plans/${planUuid}/accounts/${workplace.uuid}`, { annual_contribution: 20000, annual_employer_contribution: 5000 }).expect(200);
+    const scenario = await post('/api/retirement/plans', { name: 'Retire at 67', parent_plan_uuid: planUuid });
+    expect(scenario.status).toBe(201);
+    scenarioUuid = scenario.body.uuid;
+    await put(`/api/retirement/plans/${scenarioUuid}/people/${self.uuid}`, { retirement_age_months: 67 * 12 }).expect(200);
+  });
+
+  afterAll(async () => {
+    await tenant?.cleanup();
+    await other?.cleanup();
+  });
+
+  describe('GET /api/retirement/plans/:uuid/projection', () => {
+    const modelOf = async (uuid: string) => (await get(`/api/retirement/plans/${uuid}/model`).expect(200)).body as RetirementModelAnswer;
+
+    it('answers the engine’s figures on the plan’s model, in dollars, with the solvers, the disclosure and the assumptions', async () => {
+      const res = await get(`/api/retirement/plans/${planUuid}/projection`);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      const answer = res.body as RetirementProjectionAnswer;
+      const { model, plan } = await modelOf(planUuid);
+      const projection = projectRetirement(model);
+      const earliest = earliestRetirement(model);
+      const sustainable = maxSustainableSpending(model);
+
+      expect(answer.plan).toEqual(plan);
+      expect(answer.detail).toBe('summary');
+      expect(answer.start_date).toBe(model.start_date);
+      expect(answer.summary).toEqual({
+        success: projection.summary.success,
+        depletion_year: projection.summary.depletion_year,
+        final_year: projection.years.at(-1)!.year,
+        ending_balance: amount(projection.summary.ending_balance_cents),
+        total_shortfall: amount(projection.summary.total_shortfall_cents),
+        target_ending_balance: amount(projection.summary.target_ending_cents),
+      });
+      expect(answer.earliest_retirement).toEqual(
+        earliest.map((e) => ({ person_uuid: e.person_uuid, name: 'Alex', planned_age_months: 744, age_months: e.age_months, date: e.date })),
+      );
+      expect(answer.earliest_retirement).toHaveLength(1);
+      expect(answer.sustainable_spending).toEqual({
+        scope: sustainable.scope,
+        multiplier: sustainable.multiplier,
+        monthly_spending: amount(sustainable.monthly_spending_cents),
+        year: sustainable.year,
+        achievable: sustainable.achievable,
+        capped: sustainable.capped,
+      });
+      // The compact series: a row a year, the engine's figures.
+      expect(answer.years).toHaveLength(projection.years.length);
+      projection.years.forEach((y, i) => {
+        expect(answer.years[i]).toEqual({
+          year: y.year,
+          months: y.months,
+          ages: y.ages,
+          total_balance: amount(y.total_balance_cents),
+          income_total: amount(y.income.total_cents),
+          spending_total: amount(y.spending.total_cents),
+          contributions: amount(y.contributions_cents),
+          withdrawals_total: amount(y.withdrawals_total_cents),
+          taxes: amount(y.taxes_cents),
+          surplus: amount(y.surplus_cents),
+          shortfall: amount(y.shortfall_cents),
+        });
+      });
+      // The figures move: salary before retirement, Social Security after the claim.
+      expect(projection.years.some((y) => y.income.salary_cents > 0)).toBe(true);
+      expect(projection.years.some((y) => y.income.social_security_cents > 0)).toBe(true);
+
+      // Alex: born 1975, full retirement age 67; claims at 67, so the whole benefit.
+      expect(answer.people).toEqual([
+        expect.objectContaining({
+          person_uuid: self.uuid, name: 'Alex', in_plan: true, retirement_age_months: 744, planning_age_years: 92,
+          full_retirement_age_months: 804, ss_claim_age_months: 804, ss_claim_factor: 1, ss_benefit_at_fra: '2500.00', ss_monthly_benefit: '2500.00',
+        }),
+      ]);
+      expect(answer.disclosure).toBe(DISCLOSURE_TEXT);
+      // Neither account has a mix of its own (nor uses its holdings' look-through): the default 60/40, with a prompt each.
+      expect(answer.warnings.map((w) => [w.code, w.account_uuid]).sort()).toEqual(
+        [brokerage.uuid, workplace.uuid].map((uuid) => ['ASSET_MIX_MISSING', uuid]).sort(),
+      );
+      expect(answer.assumptions.settings).toEqual(model.settings);
+      const set = RETIREMENT_RETURN_SETS.vanguard_2026_09;
+      expect(answer.assumptions.returns).toEqual({ stock_percent: set.stock_percent, bond_percent: set.bond_percent, cash_percent: set.cash_percent });
+      expect(answer.assumptions.return_set).toEqual({ id: 'vanguard_2026_09', label: set.label, as_of: set.as_of, source_url: set.source_url, source_note: set.source_note });
+    });
+
+    it('answers every figure of every year with detail=years, and refuses another detail', async () => {
+      const res = await get(`/api/retirement/plans/${planUuid}/projection?detail=years`).expect(200);
+      const { model } = await modelOf(planUuid);
+      const projection = projectRetirement(model);
+      const first = (res.body as RetirementProjectionAnswer).years[0] as RetirementProjectionYearDetail;
+      const y = projection.years[0]!;
+      expect(res.body.detail).toBe('years');
+      expect(first.balances.traditional).toBe(amount(y.balances.traditional));
+      expect(first.balances.taxable).toBe(amount(y.balances.taxable));
+      expect(first.withdrawals.roth).toBe(amount(y.withdrawals.roth));
+      expect(first.income).toEqual({
+        salary: amount(y.income.salary_cents),
+        social_security: amount(y.income.social_security_cents),
+        pension_annuity: amount(y.income.pension_annuity_cents),
+        other: amount(y.income.other_cents),
+        total: amount(y.income.total_cents),
+      });
+      expect(first.spending).toEqual({ essential: amount(y.spending.essential_cents), optional: amount(y.spending.optional_cents), total: amount(y.spending.total_cents) });
+
+      const bad = await get(`/api/retirement/plans/${planUuid}/projection?detail=everything`);
+      expect(bad.status).toBe(400);
+    });
+
+    it('runs a scenario merged over the base, its settings included', async () => {
+      await put(`/api/retirement/plans/${scenarioUuid}`, { settings: { return_set: 'custom', custom_returns: { stock_percent: 6 } } }).expect(200);
+      const answer = (await get(`/api/retirement/plans/${scenarioUuid}/projection`).expect(200)).body as RetirementProjectionAnswer;
+      const { model } = await modelOf(scenarioUuid);
+      expect(answer.plan).toMatchObject({ uuid: scenarioUuid, is_scenario: true, base_plan_uuid: planUuid });
+      expect(answer.summary.ending_balance).toBe(amount(projectRetirement(model).summary.ending_balance_cents));
+      expect(answer.earliest_retirement[0]).toMatchObject({ planned_age_months: 804 });
+      expect(answer.assumptions.return_set).toEqual({ id: 'custom', label: 'Custom', as_of: null, source_url: null, source_note: null });
+      expect(answer.assumptions.returns).toEqual({ stock_percent: 6, bond_percent: 4.3, cash_percent: 3.0 });
+    });
+
+    it('is not found for another ledger’s plan', async () => {
+      const theirs = await one(`INSERT INTO retirement_plans (name) VALUES ('Theirs') RETURNING id, uuid`, [], other);
+      await get(`/api/retirement/plans/${theirs.uuid}/projection`).expect(404);
+    });
+  });
+
+  describe('PUT /api/accounts/:uuid/retirement', () => {
+    const facts = (uuid: string, body: object) => put(`/api/accounts/${uuid}/retirement`, body);
+
+    it('sets a mixed account’s treatment, owner and split, and changes only what is sent', async () => {
+      const res = await facts(workplace.uuid, {
+        tax_treatment: 'mixed', owner_person_id: self.id, tax_split: { traditional: 70, roth: 30 }, tax_split_as_of: '2026-09-30',
+      });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body).toMatchObject({
+        uuid: workplace.uuid, name: 'Workplace 401k', tax_treatment: 'mixed', owner_person_id: self.id, tax_split: { traditional: 70, roth: 30 }, tax_split_as_of: '2026-09-30',
+      });
+      // The split alone; the rest stays.
+      const split = await facts(workplace.uuid, { tax_split: { traditional: 60, roth: 40 } });
+      expect(split.status, JSON.stringify(split.body)).toBe(200);
+      const after = await get(`/api/accounts/${workplace.uuid}`).expect(200);
+      expect(after.body).toMatchObject({ name: 'Workplace 401k', tax_treatment: 'mixed', owner_person_id: self.id, tax_split: { traditional: 60, roth: 40 }, tax_split_as_of: '2026-09-30' });
+      // The model reads it.
+      const model = (await get(`/api/retirement/plans/${planUuid}/model`).expect(200)).body as RetirementModelAnswer;
+      expect(model.model.accounts.find((a) => a.uuid === workplace.uuid)).toMatchObject({ tax_treatment: 'mixed', tax_split: { traditional: 0.6, roth: 0.4 }, owner_person_uuid: self.uuid });
+    });
+
+    it('has the whole-account PUT’s rules: a mixed account has a split, no other has one', async () => {
+      const away = await facts(workplace.uuid, { tax_treatment: 'roth' });
+      expect(away.status).toBe(400);
+      expect(away.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'tax_split' });
+      const splitOnTaxable = await facts(brokerage.uuid, { tax_treatment: 'taxable', tax_split: { traditional: 50, roth: 50 } });
+      expect(splitOnTaxable.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'tax_split' });
+      const mixedNoSplit = await facts(brokerage.uuid, { tax_treatment: 'mixed' });
+      expect(mixedNoSplit.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'tax_split' });
+      // A split that doesn't add up, or of one part, or an unknown treatment.
+      expect((await facts(workplace.uuid, { tax_split: { traditional: 60, roth: 30 } })).status).toBe(400);
+      expect((await facts(workplace.uuid, { tax_split: { traditional: 100 } })).status).toBe(400);
+      expect((await facts(workplace.uuid, { tax_treatment: 'bitcoin' })).status).toBe(400);
+      // A field of a plan's account settings is not one of the account's: refused, not dropped.
+      const unknown = await facts(workplace.uuid, { included: false });
+      expect(unknown.status).toBe(400);
+      expect((await get(`/api/accounts/${workplace.uuid}`).expect(200)).body).toMatchObject({ tax_treatment: 'mixed', tax_split: { traditional: 60, roth: 40 } });
+
+      // Off mixed with the split cleared, then unset.
+      const moved = await facts(workplace.uuid, { tax_treatment: 'traditional', tax_split: null, tax_split_as_of: null });
+      expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+      expect(moved.body).toMatchObject({ tax_treatment: 'traditional', tax_split: null, tax_split_as_of: null, owner_person_id: self.id });
+      const unset = await facts(workplace.uuid, { tax_treatment: null, owner_person_id: null });
+      expect(unset.body).toMatchObject({ tax_treatment: null, owner_person_id: null });
+    });
+
+    it('refuses another ledger’s person and account', async () => {
+      const theirs = await one(`INSERT INTO household_people (name, birth_date, relationship) VALUES ('Theirs', '1970-01-01', 'self') RETURNING id, uuid`, [], other);
+      const foreign = await facts(brokerage.uuid, { owner_person_id: theirs.id });
+      expect(foreign.status).toBe(400);
+      expect(foreign.body).toMatchObject({ code: 'INVALID_REFERENCE', field: 'owner_person_id' });
+      const theirAccount = await one(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Theirs', 'checking', 'cash', 'Asset') RETURNING id, uuid`, [], other);
+      await facts(theirAccount.uuid, { tax_treatment: 'cash' }).expect(404);
+      const untouched = await other.pool.query('SELECT tax_treatment FROM accounts WHERE id = $1', [theirAccount.id]);
+      expect(untouched.rows[0].tax_treatment).toBeNull();
+    });
+  });
+
+  describe('personal access tokens', () => {
+    const PLAN = '019a3b2c-1d2e-7f00-8a00-000000000001';
+    it('lets a read token read a plan and its projection, and refuses it every retirement write', () => {
+      for (const path of ['/api/retirement/plans', `/api/retirement/plans/${PLAN}/projection?detail=years`, `/api/retirement/plans/${PLAN}/model`, '/api/household-people']) {
+        expect(tokenRefusal('GET', path, 'read'), path).toBeNull();
+      }
+      const writes: Array<[string, string]> = [
+        ['PUT', `/api/accounts/${PLAN}/retirement`],
+        ['POST', '/api/retirement/plans'],
+        ['PUT', `/api/retirement/plans/${PLAN}/people/${PLAN}`],
+        ['DELETE', `/api/retirement/plans/${PLAN}/cash-flows/${PLAN}`],
+        ['POST', '/api/household-people'],
+      ];
+      for (const [method, path] of writes) {
+        expect(tokenRefusal(method, path, 'read')?.code, `${method} ${path}`).toBe('TOKEN_READ_ONLY');
+        expect(tokenRefusal(method, path, 'read_write'), `${method} ${path}`).toBeNull();
+      }
+    });
+  });
+});

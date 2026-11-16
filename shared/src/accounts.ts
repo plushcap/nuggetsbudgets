@@ -1,6 +1,17 @@
 import { z } from 'zod';
-import { instant, nullableInstant, nullableResponseAmount, nullableStoredValue, responseAmount, storedValue } from './responses.js';
 import {
+  instant,
+  nullableDayText,
+  nullableInstant,
+  nullableResponseAmount,
+  nullableStoredValue,
+  responseAmount,
+  storedValue,
+} from './responses.js';
+import { TAX_TREATMENTS, assetMixSchema, assetMixShapeSchema, taxSplitSchema, taxSplitShapeSchema, taxTreatment } from './retirementModel.js';
+import {
+  calendarDay,
+  rowIdInput,
   moneyInput,
   accountType,
   accountGroup,
@@ -24,6 +35,19 @@ import {
 
 /** Boolean flags that arrive as real booleans (JSON) or "true"/"false" (FormData). */
 const formBoolean = z.union([z.boolean(), z.enum(['true', 'false'])]).transform((v) => v === true || v === 'true');
+
+/** '' (an emptied FormData field) as null. */
+const emptyAsNull = (v: unknown) => (v === '' ? null : v);
+
+/** A split as JSON, or as its JSON text (an edit form sends FormData, whose fields are text). */
+const jsonObjectOrText = (v: unknown) => {
+  if (typeof v !== 'string') return v;
+  try {
+    return JSON.parse(v) as unknown;
+  } catch {
+    return v;
+  }
+};
 
 /** Fields shared by the create and update bodies. */
 const accountFieldsSchema = z.object({
@@ -71,6 +95,30 @@ export const accountUpdateSchema = accountFieldsSchema.extend({
   default_pay_from_account_id: z
     .preprocess((v) => (v === '' || v == null ? null : v), z.coerce.number().int().nullable())
     .optional(),
+  // Facts a retirement plan reads. Each is changed only when sent ('' or null clears it), so an
+  // edit form that doesn't show them leaves them as they are.
+  /** How withdrawals are taxed; null is unset (the pages suggest one: suggestedTaxTreatment). */
+  tax_treatment: z.preprocess(emptyAsNull, taxTreatment.nullable()).optional(),
+  /** The household person (id) who owns the account. */
+  owner_person_id: z.preprocess(emptyAsNull, rowIdInput('owner_person_id must be a household person id').nullable()).optional(),
+  /**
+   * A mixed account's balance by treatment, in percent (taxSplitSchema): required with
+   * `tax_treatment: 'mixed'`, and null with any other (else 400 VALIDATION_ERROR, field tax_split).
+   * JSON, or its JSON text in a FormData field.
+   */
+  tax_split: z.preprocess((v) => jsonObjectOrText(emptyAsNull(v)), taxSplitSchema.nullable()).optional(),
+  /** The statement date the split was read from. */
+  tax_split_as_of: z.preprocess(emptyAsNull, calendarDay.nullable()).optional(),
+  /**
+   * The account's stock, bond and cash mix, in percent (assetMixSchema: all three, summing to 100),
+   * read off a statement; null clears it. A plan uses it unless `use_look_through` is on and the
+   * account has priced holdings. JSON, or its JSON text in a FormData field.
+   */
+  asset_mix: z.preprocess((v) => jsonObjectOrText(emptyAsNull(v)), assetMixSchema.nullable()).optional(),
+  /** The statement date the mix was read from. */
+  asset_mix_as_of: z.preprocess(emptyAsNull, calendarDay.nullable()).optional(),
+  /** A plan takes the mix from the holdings' look-through (their funds' compositions) instead. */
+  use_look_through: formBoolean.optional(),
 });
 export type AccountUpdateInput = z.infer<typeof accountUpdateSchema>;
 
@@ -116,6 +164,26 @@ export const accountAdjustBalanceSchema = z.object({
   targetBalance: moneyInput('targetBalance must be a number'),
 });
 export type AccountAdjustBalanceInput = z.infer<typeof accountAdjustBalanceSchema>;
+
+/**
+ * PUT /api/accounts/:uuid/retirement body: only the facts a retirement plan reads, each changed
+ * only when sent (null clears it), with the rules the whole-account PUT has (a mixed account has
+ * a split, no other has one; the owner is one of the ledger's household people). An unknown key
+ * is refused, so a field meant for a plan's account settings isn't silently dropped. The asset
+ * mix and the look-through choice are the account's, so every plan and scenario reads the same.
+ */
+export const accountRetirementFactsSchema = accountUpdateSchema
+  .pick({
+    tax_treatment: true,
+    owner_person_id: true,
+    tax_split: true,
+    tax_split_as_of: true,
+    asset_mix: true,
+    asset_mix_as_of: true,
+    use_look_through: true,
+  })
+  .strict();
+export type AccountRetirementFactsInput = z.infer<typeof accountRetirementFactsSchema>;
 
 /** PUT /api/accounts/:uuid/instructions body: the account's instructions, text or null to clear them. */
 export const accountInstructionsSchema = z.object({
@@ -186,6 +254,18 @@ export const accountResponseSchema = z.object({
    */
   calculated_balance: nullableResponseAmount,
   balance_unavailable: z.boolean(),
+  /** How withdrawals are taxed, or null when unset (suggestedTaxTreatment offers one). */
+  tax_treatment: nullableStoredValue(TAX_TREATMENTS),
+  /** The household person who owns it (household_people.id). */
+  owner_person_id: z.number().int().nullable(),
+  /** A mixed account's balance by treatment, in percent; null for any other. */
+  tax_split: taxSplitShapeSchema.nullable(),
+  tax_split_as_of: nullableDayText,
+  /** The account's mix of stock, bonds and cash in percent, read off a statement; null when unset. */
+  asset_mix: assetMixShapeSchema.nullable(),
+  asset_mix_as_of: nullableDayText,
+  /** A plan reads the holdings' look-through rather than `asset_mix`. */
+  use_look_through: z.boolean(),
   // GET /api/accounts/:uuid only: the rest of the row.
   tenant_id: z.number().int().optional(),
   subtype: z.string().nullable().optional(),

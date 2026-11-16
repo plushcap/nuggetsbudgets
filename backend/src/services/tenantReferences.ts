@@ -23,6 +23,12 @@ const TABLE_FOR = {
   transaction_auto_tag_id: 'tags',
   category_id: 'categories',
   institution_id: 'account_institutions',
+  person_id: 'household_people',
+  owner_person_id: 'household_people',
+  milestone_person_id: 'household_people',
+  start_person_id: 'household_people',
+  end_person_id: 'household_people',
+  overrides_cash_flow_id: 'retirement_cash_flows',
 } as const;
 
 export type TenantReferenceField = keyof typeof TABLE_FOR;

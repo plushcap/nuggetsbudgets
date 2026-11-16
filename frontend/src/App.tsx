@@ -61,6 +61,7 @@ const BankImportSyncHistoryPage = lazy(() => import('./pages/BankImportSyncHisto
 const SimpleFinAccountsPage = lazy(() => import('./pages/SimpleFinAccountsPage'));
 const BudgetItemRulesPage = lazy(() => import('./pages/BudgetItemRulesPage'));
 const GoalsPage = lazy(() => import('./pages/GoalsPage'));
+const RetirementPage = lazy(() => import('./pages/RetirementPage'));
 const AddGoalPage = lazy(() => import('./pages/AddGoalPage'));
 const EditGoalPage = lazy(() => import('./pages/EditGoalPage'));
 const GoalAnalysisPage = lazy(() => import('./pages/GoalAnalysisPage'));
@@ -153,6 +154,7 @@ function App() {
                 <Route path="/close-out" element={<CloseOutPage />} />
                 <Route path="/budget-items/:budgetItemUuid/rules" element={<BudgetItemRulesPage />} />
                 <Route path="/goals" element={<GoalsPage />} />
+                <Route path="/retirement" element={<RetirementPage />} />
                 <Route path="/goals/add" element={<AddGoalPage />} />
                 <Route path="/goals/:uuid/view" element={<GoalAnalysisPage />} />
                 <Route path="/goals/:uuid/edit" element={<EditGoalPage />} />

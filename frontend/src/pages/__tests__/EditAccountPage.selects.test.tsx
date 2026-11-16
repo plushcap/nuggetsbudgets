@@ -167,6 +167,32 @@ describe('EditAccountPage selects', () => {
     expect(body.get('subtype')).toBe('Roth IRA');
   });
 
+  it.each([
+    // The values the form always offered keep their stored text, under the kinds' labels.
+    ['Stocks', 'Brokerage'],
+    ['401k', '401(k)'],
+    ['IRA', 'Traditional IRA'],
+    // Free text from before the list still shows, and is saved as it is.
+    ['Crypto wallet', 'Crypto wallet (legacy value)'],
+  ])('shows the stored subtype %s as %s and saves it untouched', async (stored, shown) => {
+    renderPage();
+    await act(async () => institutionsCall.resolve(institutions));
+    await act(async () => accountCall.resolve(makeAccount({ subtype: stored })));
+    await expectShown({ Subtype: shown });
+    const body = await savedBody();
+    expect(body.get('subtype')).toBe(stored);
+  });
+
+  it('offers the account kinds as subtypes', async () => {
+    renderPage();
+    await act(async () => institutionsCall.resolve(institutions));
+    await act(async () => accountCall.resolve(makeAccount()));
+    await expectShown(storedValuesShown);
+    await userEvent.click(select('Subtype'));
+    const options = (await screen.findAllByRole('option')).map((o) => o.textContent);
+    expect(options).toEqual(['None', '401(k)', 'Roth 401(k)', '403(b)', '457(b)', 'Traditional IRA', 'Roth IRA', 'SEP IRA', 'SIMPLE IRA', 'HSA', '529', 'Brokerage', 'Pension', 'Annuity', 'Cash']);
+  });
+
   it('keeps a liability account’s category and type', async () => {
     renderPage();
     await act(async () =>

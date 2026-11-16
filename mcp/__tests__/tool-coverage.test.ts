@@ -44,6 +44,10 @@ const TAG2 = U(13);
 const GOAL = U(14);
 const THREAD = U(15);
 const CATEGORY = U(16);
+const PERSON = U(17);
+const PLAN = U(18);
+const SCENARIO = U(19);
+const FLOW = U(20);
 const DATE = '2026-07-01';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -1025,6 +1029,241 @@ const CASES: Record<string, ToolCase[]> = {
       calls: [send('PUT', '/api/notifications/preferences', { rules: [{ rule: 'over_budget', email: true, push: false }] })],
       rejects: [{ rules: [] }],
     },
+  ],
+
+  // -------------------------------------------------------------- retirement
+  list_household_people: [{ args: {}, calls: [get('/api/household-people')] }],
+  create_household_person: [
+    {
+      args: { name: 'Alex', birth_date: '1980-05-01', relationship: 'self', sex: 'female', user_id: 3, sort_order: 1 },
+      calls: [send('POST', '/api/household-people', { name: 'Alex', birth_date: '1980-05-01', relationship: 'self', sex: 'female', user_id: 3, sort_order: 1 })],
+      rejects: [{ name: '' }, { relationship: 'cousin' }, { user_id: 0 }],
+    },
+  ],
+  update_household_person: [
+    {
+      args: { uuid: PERSON, name: 'Sam', birth_date: '1982-02-03', relationship: 'spouse', sex: null, user_id: null, sort_order: 2 },
+      calls: [send('PUT', `/api/household-people/${PERSON}`, { name: 'Sam', birth_date: '1982-02-03', relationship: 'spouse', sex: null, user_id: null, sort_order: 2 })],
+    },
+  ],
+  delete_household_person: [{ args: { uuid: PERSON }, calls: [send('DELETE', `/api/household-people/${PERSON}`)] }],
+  list_retirement_plans: [{ args: {}, calls: [get('/api/retirement/plans')] }],
+  create_retirement_plan: [
+    { label: 'the base plan', args: { name: 'Our plan', notes: 'n' }, calls: [send('POST', '/api/retirement/plans', { name: 'Our plan', notes: 'n' })] },
+    {
+      label: 'a scenario',
+      args: { name: 'Retire early', parent_plan_uuid: PLAN },
+      calls: [send('POST', '/api/retirement/plans', { name: 'Retire early', parent_plan_uuid: PLAN })],
+      rejects: [{ name: '' }],
+    },
+  ],
+  update_retirement_plan: [
+    {
+      label: 'merges the settings sent over the stored ones',
+      args: { uuid: SCENARIO, name: 'Later', settings: { ss_cut: { percent: 30 }, spending_curve: 'smile' } },
+      responses: [
+        { base: { uuid: PLAN, settings: { inflation_percent: 2.4 } }, scenarios: [{ uuid: SCENARIO, settings: { ss_cut: { enabled: true }, inflation_percent: 3 } }] },
+        { ok: true },
+      ],
+      calls: [
+        get('/api/retirement/plans'),
+        send('PUT', `/api/retirement/plans/${SCENARIO}`, {
+          name: 'Later',
+          settings: { ss_cut: { enabled: true, percent: 30 }, inflation_percent: 3, spending_curve: 'smile' },
+        }),
+      ],
+    },
+    {
+      label: 'replaces them',
+      args: { uuid: SCENARIO, settings: { inflation_percent: 3 }, settings_mode: 'replace' },
+      calls: [send('PUT', `/api/retirement/plans/${SCENARIO}`, { settings: { inflation_percent: 3 } })],
+    },
+    {
+      label: 'name and notes alone',
+      args: { uuid: PLAN, notes: null },
+      calls: [send('PUT', `/api/retirement/plans/${PLAN}`, { notes: null })],
+    },
+    {
+      label: 'a plan that is not there',
+      args: { uuid: PLAN, settings: { inflation_percent: 3 } },
+      responses: [{ base: null, scenarios: [] }],
+      calls: [get('/api/retirement/plans')],
+      error: /No retirement plan/,
+    },
+  ],
+  delete_retirement_plan: [{ args: { uuid: PLAN }, calls: [send('DELETE', `/api/retirement/plans/${PLAN}`)] }],
+  get_retirement_plan_model: [{ args: { uuid: SCENARIO }, calls: [get(`/api/retirement/plans/${SCENARIO}/model`)] }],
+  get_retirement_projection: [
+    { args: { uuid: PLAN }, calls: [get(`/api/retirement/plans/${PLAN}/projection`)] },
+    { label: 'every year', args: { uuid: PLAN, detail: 'years' }, calls: [get(`/api/retirement/plans/${PLAN}/projection`, { detail: 'years' })], rejects: [{ detail: 'all' }] },
+  ],
+  set_retirement_plan_person: [
+    {
+      args: {
+        plan_uuid: PLAN, person_uuid: PERSON, retirement_age_months: 798, annual_salary: 95000.5, salary_growth_percent: 1.25,
+        ss_benefit_at_fra: 2400, ss_claim_age_months: 804, planning_age_years: 95,
+      },
+      calls: [send('PUT', `/api/retirement/plans/${PLAN}/people/${PERSON}`, {
+        retirement_age_months: 798, annual_salary: 95000.5, salary_growth_percent: 1.25, ss_benefit_at_fra: 2400, ss_claim_age_months: 804, planning_age_years: 95,
+      })],
+      rejects: [{ ss_claim_age_months: 700 }, { ss_claim_age_months: 841 }, { planning_age_years: 49 }, { retirement_age_months: 66.5 }],
+    },
+    {
+      label: 'already retired, no Social Security',
+      args: { plan_uuid: SCENARIO, person_uuid: PERSON, retirement_age_months: null, ss_benefit_at_fra: null, ss_claim_age_months: null },
+      calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/people/${PERSON}`, { retirement_age_months: null, ss_benefit_at_fra: null, ss_claim_age_months: null })],
+    },
+  ],
+  reset_retirement_plan_person: [
+    { args: { plan_uuid: SCENARIO, person_uuid: PERSON }, calls: [send('DELETE', `/api/retirement/plans/${SCENARIO}/people/${PERSON}`)] },
+  ],
+  set_retirement_account_settings: [
+    {
+      args: {
+        plan_uuid: PLAN, account_uuid: ACCOUNT, included: true, annual_contribution: 23000, annual_employer_contribution: 4500.25,
+        contribution_split: { traditional: 60, roth: 40 }, employer_contribution_treatment: 'roth', expected_return_percent: 5.5,
+      },
+      calls: [send('PUT', `/api/retirement/plans/${PLAN}/accounts/${ACCOUNT}`, {
+        included: true, annual_contribution: 23000, annual_employer_contribution: 4500.25, contribution_split: { traditional: 60, roth: 40 },
+        employer_contribution_treatment: 'roth', expected_return_percent: 5.5,
+      })],
+      rejects: [
+        { employer_contribution_treatment: 'hsa' },
+        { contribution_split: { roth: 50, bitcoin: 50 } },
+        { contribution_split: { traditional: null, roth: 100 } },
+        { contribution_split: { traditional: '', roth: 100 } },
+        { contribution_split: { traditional: false, roth: 100 } },
+        { contribution_split: { traditional: [], roth: 100 } },
+        // The mix moved to the account: refused, not dropped.
+        { stock_percent: 60 },
+        { bond_percent: null },
+        { cash_percent: '10' },
+      ],
+    },
+    {
+      label: 'back to the account split and the return set',
+      args: { plan_uuid: SCENARIO, account_uuid: ACCOUNT, contribution_split: null, expected_return_percent: null },
+      calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/accounts/${ACCOUNT}`, { contribution_split: null, expected_return_percent: null })],
+    },
+  ],
+  reset_retirement_account_settings: [
+    { args: { plan_uuid: SCENARIO, account_uuid: ACCOUNT }, calls: [send('DELETE', `/api/retirement/plans/${SCENARIO}/accounts/${ACCOUNT}`)] },
+  ],
+  set_account_retirement_facts: [
+    {
+      label: 'a mixed account',
+      args: { account_uuid: ACCOUNT, tax_treatment: 'mixed', owner_person_id: 4, tax_split: { traditional: 55, roth: 35, taxable: 10 }, tax_split_as_of: '2026-09-30' },
+      calls: [send('PUT', `/api/accounts/${ACCOUNT}/retirement`, {
+        tax_treatment: 'mixed', owner_person_id: 4, tax_split: { traditional: 55, roth: 35, taxable: 10 }, tax_split_as_of: '2026-09-30',
+      })],
+      rejects: [
+        { tax_treatment: 'bitcoin' },
+        { owner_person_id: 0 },
+        { tax_split: { traditional: 55, roth: 35, taxable: null } },
+        { tax_split: { traditional: 55, roth: 45, taxable: '' } },
+        { tax_split: { traditional: 55, roth: 45, taxable: true } },
+      ],
+    },
+    {
+      label: 'off mixed, the split cleared with it',
+      args: { account_uuid: ACCOUNT, tax_treatment: 'roth', tax_split: null, tax_split_as_of: null, owner_person_id: null },
+      calls: [send('PUT', `/api/accounts/${ACCOUNT}/retirement`, { tax_treatment: 'roth', tax_split: null, tax_split_as_of: null, owner_person_id: null })],
+    },
+    {
+      label: 'the mix from a statement, the look-through off',
+      args: { account_uuid: ACCOUNT, asset_mix: { stock: 62.5, bond: 32.5, cash: 5 }, asset_mix_as_of: '2026-10-31', use_look_through: false },
+      calls: [send('PUT', `/api/accounts/${ACCOUNT}/retirement`, { asset_mix: { stock: 62.5, bond: 32.5, cash: 5 }, asset_mix_as_of: '2026-10-31', use_look_through: false })],
+      rejects: [
+        { asset_mix: { stock: 60, bond: 40 } },
+        { asset_mix: { stock: 60, bond: 30, cash: 10, gold: 0 } },
+        { asset_mix_as_of: '31/10/2026' },
+        // A part is a number or decimal text: never null, '', a boolean or an array read as 0.
+        { asset_mix: { stock: 100, bond: null, cash: 0 } },
+        { asset_mix: { stock: 100, bond: '', cash: 0 } },
+        { asset_mix: { stock: 100, bond: false, cash: 0 } },
+        { asset_mix: { stock: 100, bond: [], cash: 0 } },
+        { asset_mix: { stock: '100%', bond: 0, cash: 0 } },
+      ],
+    },
+    {
+      label: 'the look-through on, the mix cleared',
+      args: { account_uuid: ACCOUNT, use_look_through: true, asset_mix: null, asset_mix_as_of: null },
+      calls: [send('PUT', `/api/accounts/${ACCOUNT}/retirement`, { use_look_through: true, asset_mix: null, asset_mix_as_of: null })],
+    },
+  ],
+  set_retirement_spending_fate: [
+    {
+      label: 'changes at a person’s age',
+      args: {
+        plan_uuid: PLAN, budget_item_uuid: ITEM, fate: 'changes', amount_basis: 'custom', custom_monthly_amount: 450.5, change_percent: -30,
+        milestone_kind: 'person_age', milestone_person_id: 4, milestone_age_years: 70, milestone_date: null, inflation_class: 'healthcare', follows_curve: false,
+      },
+      calls: [send('PUT', `/api/retirement/plans/${PLAN}/spending/${ITEM}`, {
+        fate: 'changes', amount_basis: 'custom', custom_monthly_amount: 450.5, change_percent: -30, milestone_kind: 'person_age',
+        milestone_person_id: 4, milestone_age_years: 70, milestone_date: null, inflation_class: 'healthcare', follows_curve: false,
+      })],
+      rejects: [{ fate: 'vanishes' }, { milestone_age_years: 121 }],
+    },
+    {
+      label: 'ends on a date',
+      args: { plan_uuid: SCENARIO, budget_item_uuid: ITEM, fate: 'ends', milestone_kind: 'date', milestone_date: '2040-01-01' },
+      calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/spending/${ITEM}`, { fate: 'ends', milestone_kind: 'date', milestone_date: '2040-01-01' })],
+    },
+  ],
+  reset_retirement_spending_fate: [
+    { args: { plan_uuid: SCENARIO, budget_item_uuid: ITEM }, calls: [send('DELETE', `/api/retirement/plans/${SCENARIO}/spending/${ITEM}`)] },
+  ],
+  list_retirement_cash_flows: [{ args: { plan_uuid: PLAN }, calls: [get(`/api/retirement/plans/${PLAN}/cash-flows`)] }],
+  create_retirement_cash_flow: [
+    {
+      label: 'a pension from an age',
+      args: {
+        plan_uuid: PLAN, name: 'Pension', direction: 'income', kind: 'pension', amount: 1800.5, frequency: 'monthly', every_n_years: null,
+        start_kind: 'person_age', start_person_id: 4, start_age_years: 65, start_date: null,
+        end_kind: 'date', end_person_id: null, end_age_years: null, end_date: '2060-12-31',
+        inflation_class: 'none', cola_percent: 1.5, essential: true, owner_person_id: 4, taxable: true,
+      },
+      calls: [send('POST', `/api/retirement/plans/${PLAN}/cash-flows`, {
+        name: 'Pension', direction: 'income', kind: 'pension', amount: 1800.5, frequency: 'monthly', every_n_years: null,
+        start_kind: 'person_age', start_person_id: 4, start_age_years: 65, start_date: null,
+        end_kind: 'date', end_person_id: null, end_age_years: null, end_date: '2060-12-31',
+        inflation_class: 'none', cola_percent: 1.5, essential: true, owner_person_id: 4, taxable: true,
+      })],
+      rejects: [{ direction: 'sideways' }, { every_n_years: 0 }, { start_person_id: -1 }],
+    },
+    {
+      label: 'a scenario that leaves a base flow out',
+      args: { plan_uuid: SCENARIO, overrides_cash_flow_id: 12, excluded: true },
+      calls: [send('POST', `/api/retirement/plans/${SCENARIO}/cash-flows`, { overrides_cash_flow_id: 12, excluded: true })],
+    },
+    {
+      label: 'a roof every 20 years from a date',
+      args: { plan_uuid: PLAN, name: 'Roof', direction: 'expense', kind: 'expense', amount: '15000', frequency: 'once', every_n_years: 20, start_kind: 'date', start_date: '2030-06-01', end_kind: 'never' },
+      calls: [send('POST', `/api/retirement/plans/${PLAN}/cash-flows`, {
+        name: 'Roof', direction: 'expense', kind: 'expense', amount: '15000', frequency: 'once', every_n_years: 20, start_kind: 'date', start_date: '2030-06-01', end_kind: 'never',
+      })],
+    },
+  ],
+  update_retirement_cash_flow: [
+    {
+      args: { plan_uuid: SCENARIO, cash_flow_uuid: FLOW, amount: 2000, end_kind: 'retirement', end_person_id: 5, end_age_years: null, excluded: false },
+      calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/cash-flows/${FLOW}`, { amount: 2000, end_kind: 'retirement', end_person_id: 5, end_age_years: null, excluded: false })],
+    },
+    {
+      label: 'from an age, every 5 years, with a raise',
+      args: { plan_uuid: PLAN, cash_flow_uuid: FLOW, frequency: 'annual', every_n_years: 5, start_kind: 'person_age', start_person_id: 4, start_age_years: 60, cola_percent: 2, owner_person_id: 4 },
+      calls: [send('PUT', `/api/retirement/plans/${PLAN}/cash-flows/${FLOW}`, {
+        frequency: 'annual', every_n_years: 5, start_kind: 'person_age', start_person_id: 4, start_age_years: 60, cola_percent: 2, owner_person_id: 4,
+      })],
+    },
+  ],
+  delete_retirement_cash_flow: [
+    { args: { plan_uuid: SCENARIO, cash_flow_uuid: FLOW }, calls: [send('DELETE', `/api/retirement/plans/${SCENARIO}/cash-flows/${FLOW}`)] },
+  ],
+  estimate_social_security_benefit: [
+    { label: 'every claim age', args: { birth_date: '1960-06-15', benefit_at_fra: 2400 }, calls: [] },
+    { label: 'one claim age', args: { birth_date: '1960-06-15', benefit_at_fra: '2400.50', claim_age_months: 744 }, calls: [], rejects: [{ claim_age_months: 743 }] },
+    { label: 'an amount with too many decimals', args: { birth_date: '1960-06-15', benefit_at_fra: '2400.505' }, calls: [], error: /at most 2 decimals/ },
   ],
 };
 

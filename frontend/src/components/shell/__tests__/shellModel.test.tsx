@@ -18,7 +18,7 @@ describe('the main menu (navigation.ts)', () => {
   it('is four groups, in the design’s order, holding every entry once', () => {
     expect(NAV_GROUPS.map((group) => [group.label, group.items.map((item) => item.name)])).toEqual([
       ['Overview', ['Home', 'Tasks', 'Agent Activity']],
-      ['Planning', ['Budgets', 'Goals', 'Bills', 'Close-Out']],
+      ['Planning', ['Budgets', 'Goals', 'Bills', 'Retirement', 'Close-Out']],
       ['Ledger', ['Accounts', 'Transactions', 'Tags', 'Investments']],
       ['Insights', ['Reports']],
     ]);
