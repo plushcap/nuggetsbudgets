@@ -42,6 +42,7 @@ const NOT_LISTS: Readonly<Record<string, string>> = {
   'login_throttles.login_throttles_throttle_key_check': 'a hex digest (regex)',
   'retirement_plans.retirement_plans_settings_check': 'the settings are a JSON object',
   'accounts.accounts_tax_split_check': 'the split is a JSON object',
+  'accounts.accounts_asset_mix_check': 'the mix is a JSON object',
   'accounts.accounts_tax_split_mixed_check': 'a split exactly when the treatment is mixed',
   'retirement_account_settings.retirement_account_settings_contribution_split_check': 'the split is a JSON object',
   'retirement_plan_people.retirement_plan_people_salary_growth_check': 'a range with a negative bound',

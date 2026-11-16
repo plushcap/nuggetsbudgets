@@ -14,7 +14,7 @@ import { mergeRetirementSettings, type RetirementPlanSettings, type RetirementPl
  * A scenario row's other columns hold the values it was last written with, so the row passes the
  * database's checks; they are never read. Fields that only mean something together are overridden
  * together ({@link SCENARIO_FIELD_GROUPS}): a fate with its percent and milestone, a basis with its
- * amount, a start or an end with its person, age and date, a manual mix's three parts.
+ * amount, a start or an end with its person, age and date.
  *
  * The rows are the caller's, keyed by uuid; each comes back with its `source`.
  */
@@ -35,7 +35,6 @@ export const SCENARIO_FIELD_GROUPS = {
     ['contribution_split'],
     ['employer_contribution_treatment'],
     ['expected_return_percent'],
-    ['stock_percent', 'bond_percent', 'cash_percent'],
   ],
   spending: [
     ['fate', 'change_percent', 'milestone_kind', 'milestone_person_id', 'milestone_age_years', 'milestone_date'],

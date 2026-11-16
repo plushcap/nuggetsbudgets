@@ -112,7 +112,8 @@ export function createAccountsRoutes(): Router {
   /**
    * PUT /api/accounts/:uuid/retirement
    * Narrow endpoint for the facts a retirement plan reads: tax_treatment, owner_person_id,
-   * tax_split and tax_split_as_of, each changed only when sent, with the whole PUT's rules.
+   * tax_split and tax_split_as_of, asset_mix, asset_mix_as_of and use_look_through, each changed
+   * only when sent, with the whole PUT's rules.
    * For the MCP tools, which set them without re-sending the account's other fields.
    */
   router.put('/:uuid/retirement', validateBody(accountRetirementFactsSchema), tenantHandler(async (req, res) => {

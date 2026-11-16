@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
+  AssetMix,
   HouseholdPersonCreateInput,
   HouseholdPersonUpdateInput,
   RetirementAccountSettingsBody,
@@ -198,10 +199,16 @@ export interface AccountRetirementFacts {
   /** A mixed account's split, in percent: required with 'mixed', null with any other treatment. */
   tax_split?: TaxSplit | null;
   tax_split_as_of?: string | null;
+  /** The account's mix in percent (all three, summing to 100), read off a statement; null clears it. */
+  asset_mix?: AssetMix | null;
+  asset_mix_as_of?: string | null;
+  /** The plan reads the holdings' look-through rather than the mix. */
+  use_look_through?: boolean;
 }
 
 /**
- * An account's retirement facts (tax treatment, owner, a mixed account's split), through the
+ * An account's retirement facts (tax treatment, owner, a mixed account's split, its asset mix and
+ * the look-through choice), through the
  * narrow route (PUT /api/accounts/:uuid/retirement): only these change. Invalidates the accounts
  * and every retirement model.
  */

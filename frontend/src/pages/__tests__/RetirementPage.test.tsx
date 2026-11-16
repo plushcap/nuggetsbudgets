@@ -50,7 +50,9 @@ const household = {
 };
 
 /** The model the server builds for a plan; `scenarioRows` marks Sam's row and the travel fate as the scenario's. */
-function modelAnswer({ planUuid = BASE_UUID, scenarioRows = false, splitAsOf = '2026-01-10' } = {}): RetirementModelAnswer {
+type AccountMetaOver = Partial<RetirementModelAnswer['accounts'][number]>;
+
+function modelAnswer({ planUuid = BASE_UUID, scenarioRows = false, splitAsOf = '2026-01-10', accountMeta = {} as AccountMetaOver, warnings = [] as RetirementModelAnswer['warnings'] } = {}): RetirementModelAnswer {
   return {
     plan: { uuid: planUuid, name: planUuid === BASE_UUID ? 'Our plan' : 'Retire early', is_scenario: planUuid !== BASE_UUID, base_plan_uuid: BASE_UUID },
     model: {
@@ -127,11 +129,17 @@ function modelAnswer({ planUuid = BASE_UUID, scenarioRows = false, splitAsOf = '
         tax_treatment: 'mixed',
         suggested_tax_treatment: 'traditional',
         owner_person_uuid: SAM,
-        allocation_source: 'holdings',
+        allocation_source: 'look_through',
         allocation_as_of: '2026-08-01',
         prices_as_of: '2026-09-01',
         holdings_value_cents: 45_000_000,
+        has_holdings: true,
+        asset_mix: null,
+        asset_mix_as_of: null,
+        use_look_through: true,
+        look_through_unavailable: false,
         settings: null,
+        ...accountMeta,
       },
     ],
     spending: [
@@ -141,7 +149,7 @@ function modelAnswer({ planUuid = BASE_UUID, scenarioRows = false, splitAsOf = '
     income_items: [{ budget_item_uuid: uuidFor(42, 9), name: 'Paycheck', actual_monthly_cents: 650_000, history_months: 12, planned_monthly_cents: 650_000 }],
     cash_flows: [],
     removed_cash_flows: [],
-    warnings: [],
+    warnings,
   };
 }
 
@@ -181,11 +189,14 @@ const accountRow = (splitAsOf: string | null) => {
 
 const ok = { deleted: true };
 
-function serve(extra: Record<string, ApiRoute> = {}, { plans = { base: basePlan, scenarios: [scenario] }, splitAsOf = '2026-01-10' } = {}) {
+function serve(
+  extra: Record<string, ApiRoute> = {},
+  { plans = { base: basePlan, scenarios: [scenario] }, splitAsOf = '2026-01-10', accountMeta = {} as AccountMetaOver, warnings = [] as RetirementModelAnswer['warnings'] } = {},
+) {
   return mockApi({
     'GET /retirement/plans': plans,
     'GET /household-people': household,
-    'GET /retirement/plans/:uuid/model': (req: ApiRequest) => modelAnswer({ planUuid: req.params.uuid, scenarioRows: req.params.uuid === SCENARIO_UUID, splitAsOf }),
+    'GET /retirement/plans/:uuid/model': (req: ApiRequest) => modelAnswer({ planUuid: req.params.uuid, scenarioRows: req.params.uuid === SCENARIO_UUID, splitAsOf, accountMeta, warnings }),
     'GET /retirement/plans/:uuid/cash-flows': { cash_flows: [] },
     'GET /accounts': { accounts: [k401(splitAsOf)] },
     'GET /accounts/:uuid': k401(splitAsOf),
@@ -486,27 +497,92 @@ describe('RetirementPage', () => {
     expect(server.calls('PUT /retirement/plans/:uuid/cash-flows/:flowUuid')[0]?.body).toEqual({ amount: '1200.00' });
   });
 
-  it('says how old the holdings’ data is, and takes a mix by hand over them', async () => {
-    const server = serve({ 'PUT /retirement/plans/:uuid/accounts/:accountUuid': { status: 500, body: { error: 'x', code: 'INTERNAL_ERROR', requestId: 'r' } } });
+  it('says how old the holdings’ data is when the look-through is on, and turns it off for the account’s mix', async () => {
+    const server = serve(
+      { 'PUT /accounts/:uuid/retirement': accountRow('2026-01-10') },
+      { accountMeta: { asset_mix: { stock: 50, bond: 40, cash: 10 }, asset_mix_as_of: '2026-10-31' } },
+    );
     renderPage('/retirement?tab=accounts');
     const row = await screen.findByRole('row', { name: /Work 401\(k\)/ });
     expect(row).toHaveTextContent('from holdings, prices as of Sep 1, 2026');
-    expect(row).toHaveTextContent('Over a month old: set the mix by hand to ignore the holdings.');
+    expect(row).toHaveTextContent('Over a month old: turn off the look-through to use the account’s mix.');
     await userEvent.click(within(row).getByRole('button', { name: 'Edit Work 401(k)' }));
     const dialog = await screen.findByRole('dialog');
-    await userEvent.click(within(dialog).getByRole('switch', { name: /Set the mix by hand/ }));
-    expect(within(dialog).getByRole('button', { name: 'Use holdings' })).toBeInTheDocument();
-    // By hand with nothing given: refused, not saved as nothing.
+    expect(within(dialog).getByText(/same in every plan and scenario/)).toBeInTheDocument();
+    const lookThrough = within(dialog).getByRole('checkbox', { name: 'Use the look-through data' });
+    expect(lookThrough).toBeChecked();
+    expect(lookThrough).toBeEnabled();
+    expect(within(dialog).getByText(/from holdings, prices as of Sep 1, 2026/)).toBeInTheDocument();
+    await userEvent.click(lookThrough);
+    expect(lookThrough).not.toBeChecked();
+
+    // The mix's own fields (the split editor has a Cash part too), with the running total.
+    const stock = dialog.querySelector('#retirement-account-mix-stock') as HTMLElement;
+    const bond = dialog.querySelector('#retirement-account-mix-bond') as HTMLElement;
+    await userEvent.clear(stock);
+    await userEvent.type(stock, '60');
+    expect(within(dialog).getByText('Total 110% of 100%: 10% too much')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    expect(await within(dialog).findByText('Give stock, bonds and cash, adding up to 100%.')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Stock, bonds and cash add up to 100.')).toBeInTheDocument();
+    expect(server.calls('PUT /accounts/:uuid/retirement')).toHaveLength(0);
+    await userEvent.clear(bond);
+    await userEvent.type(bond, '30');
+    expect(within(dialog).getAllByText('Total 100%').length).toBeGreaterThan(0);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(server.calls('PUT /accounts/:uuid/retirement')).toHaveLength(1));
+    // An account fact through the narrow route, and only the mix's: no plan row, no tax facts.
+    expect(server.calls('PUT /accounts/:uuid/retirement')[0]?.body).toEqual({
+      asset_mix: { stock: 60, bond: 30, cash: 10 },
+      asset_mix_as_of: '2026-10-31',
+      use_look_through: false,
+    });
     expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(0);
-    // The mix's own fields (the split editor has a Cash part too).
-    for (const [field, value] of [['stock', '60'], ['bond', '30'], ['cash', '10']] as const) {
-      await userEvent.type(dialog.querySelector(`#retirement-account-${field}`) as HTMLElement, value);
+  });
+
+  it('asks for the mix of an account the plan assumes one for, and offers no look-through without holdings', async () => {
+    serve(
+      {},
+      {
+        splitAsOf: '2026-10-01',
+        accountMeta: { allocation_source: 'default', allocation_as_of: null, prices_as_of: null, holdings_value_cents: 0, has_holdings: false, use_look_through: false },
+        warnings: [{ code: 'ASSET_MIX_MISSING', account_uuid: K401, message: 'Work 401(k) has no mix of its own, so the plan assumes 60% stock and 40% bonds. Set its mix from a statement.' }],
+      },
+    );
+    renderPage('/retirement?tab=accounts');
+    expect(await screen.findByText('Set the mix of Work 401(k) from a statement')).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /Work 401\(k\)/ })).toHaveTextContent('assumed');
+    await userEvent.click(screen.getByRole('button', { name: 'Set the mix' }));
+    const dialog = await screen.findByRole('dialog');
+    const lookThrough = within(dialog).getByRole('checkbox', { name: 'Use the look-through data' });
+    expect(lookThrough).not.toBeChecked();
+    expect(lookThrough).toBeDisabled();
+    expect(within(dialog).getByText(/no priced holdings to look through/)).toBeInTheDocument();
+    expect(within(dialog).getByText('No mix given')).toBeInTheDocument();
+    // A mix needs its statement's date.
+    for (const [part, value] of [['stock', '70'], ['bond', '25'], ['cash', '5']] as const) {
+      await userEvent.type(dialog.querySelector(`#retirement-account-mix-${part}`) as HTMLElement, value);
     }
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(1));
-    expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')[0]?.body).toMatchObject({ stock_percent: '60', bond_percent: '30', cash_percent: '10' });
+    expect(await within(dialog).findByText('Give the statement’s date, so the plan can ask for a newer one.')).toBeInTheDocument();
+  });
+
+  it('asks for a newer mix when its statement is over six months old, and for nothing when it is recent', async () => {
+    const mix = (asOf: string): AccountMetaOver => ({ allocation_source: 'account', allocation_as_of: asOf, use_look_through: false, asset_mix: { stock: 80, bond: 20, cash: 0 }, asset_mix_as_of: asOf });
+    serve({}, { splitAsOf: '2026-10-01', accountMeta: mix('2026-03-31') });
+    const { unmount } = renderPage('/retirement?tab=accounts');
+    expect(await screen.findByText('Update the mix of Work 401(k)')).toBeInTheDocument();
+    expect(screen.getByText(/statement of Mar 31, 2026 \(8 months old\)/)).toBeInTheDocument();
+    const row = screen.getByRole('row', { name: /Work 401\(k\)/ });
+    expect(row).toHaveTextContent('from a statement of Mar 31, 2026');
+    expect(row).toHaveTextContent('Over six months: update it from a recent statement.');
+    unmount();
+
+    serve({}, { splitAsOf: '2026-10-01', accountMeta: mix('2026-10-31') });
+    renderPage('/retirement?tab=accounts');
+    const recent = await screen.findByRole('row', { name: /Work 401\(k\)/ });
+    expect(recent).toHaveTextContent('from a statement of Oct 31, 2026');
+    expect(screen.queryByText(/Update the mix/)).toBeNull();
+    expect(recent).not.toHaveTextContent('Over six months');
   });
 
   it('saves a scenario’s assumptions as only what it changes', async () => {

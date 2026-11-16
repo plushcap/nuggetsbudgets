@@ -50,7 +50,7 @@ const AGES_IN_MONTHS =
   'Ages for retirement and the Social Security claim are in months: years × 12 + months (65 is 780, 66 and 6 months is 798, 67 is 804, 70 is 840).';
 const TODAYS_DOLLARS = 'Amounts are in today’s money, in the ledger’s currency (get_general_settings): the projection is in real terms, and inflation is a setting.';
 const SCENARIO_ROWS =
-  'In a scenario, a scenario stores only the fields you send: they (with the fields they go with: a fate with its percent and milestone, a basis with its custom amount, a manual mix’s three parts) are the row’s overridden_fields, and every other field follows the base plan’s row (or the defaults) as it is now and later. So send only what the scenario changes. Resetting (deleting) a scenario’s row means "use the base plan’s" again; in the base plan it goes back to the defaults.';
+  'In a scenario, a scenario stores only the fields you send: they (with the fields they go with: a fate with its percent and milestone, a basis with its custom amount) are the row’s overridden_fields, and every other field follows the base plan’s row (or the defaults) as it is now and later. So send only what the scenario changes. Resetting (deleting) a scenario’s row means "use the base plan’s" again; in the base plan it goes back to the defaults.';
 
 const SPLIT_DESCRIPTION =
   'A split by treatment, in percent: an object of taxable, traditional, roth, hsa, 529, cash and pension, each 0 to 100 with at most 2 decimals, summing to exactly 100, with at least two parts above zero (e.g. { "traditional": 70, "roth": 30 }).';
@@ -68,6 +68,12 @@ const taxSplitArg = () =>
       pension: z.coerce.number().optional(),
     })
     .strict();
+
+const MIX_DESCRIPTION =
+  'The account’s mix in percent, read off a statement: { "stock": 60, "bond": 35, "cash": 5 }, all three, each 0 to 100 with at most 2 decimals, summing to exactly 100; null clears it.';
+
+/** A mix's shape (the backend checks the sum and the parts). */
+const assetMixArg = () => z.object({ stock: z.coerce.number(), bond: z.coerce.number(), cash: z.coerce.number() }).strict();
 
 /** The settings document, checked by the backend (retirementPlanSettingsPatchSchema). */
 const SETTINGS_DESCRIPTION =
@@ -264,7 +270,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     title: 'Get retirement plan model (inputs)',
     description:
       'Return everything a plan projects from, the scenario merged over the base: model (the engine’s input: people, accounts with balance, treatment, allocation, fee and contributions, spending lines with fate and monthly amount, cash flows, the effective settings, start_date) and, beside it, ' +
-      'people / accounts / spending (each with source: base, scenario or default, which says where its row comes from, and for a scenario’s row its overridden_fields, the fields it changes; accounts with tax_treatment as stored, suggested_tax_treatment, allocation_source (manual: the plan’s mix by hand, which wins over holdings; holdings: by the securities’ compositions; security_type: by their types alone; default: by treatment), allocation_as_of (for holdings and security_type, the oldest price or composition date the mix rests on) and prices_as_of (the oldest price date alone: say when it is stale), in_model and the settings row; spending with actual_monthly_cents (the last 12 months’ average, or the bill schedule, or the plan amount: actual_source), planned_monthly_cents and the fate row), ' +
+      'people / accounts / spending (each with source: base, scenario or default, which says where its row comes from, and for a scenario’s row its overridden_fields, the fields it changes; accounts with tax_treatment as stored, suggested_tax_treatment, allocation_source (account: the account’s own asset_mix, from a statement; look_through: its holdings by their securities’ compositions, or types where a security has none, used only when the account’s use_look_through is on and it has priced holdings; default: neither, by treatment, cash all cash and others 60/40, with an ASSET_MIX_MISSING warning to set the mix), allocation_as_of (for account, the mix’s statement date; for look_through, the oldest price or composition date it rests on: say when it is stale), prices_as_of (the holdings’ oldest price date, which also dates the fee), has_holdings, asset_mix, asset_mix_as_of, use_look_through, look_through_unavailable (look-through chosen but no priced holdings, so the mix or the default was used), in_model and the settings row; spending with actual_monthly_cents (the last 12 months’ average, or the bill schedule, or the plan amount: actual_source), planned_monthly_cents and the fate row), ' +
       'income_items (Income budget items, a hint for salaries), cash_flows (source, the base flow a scenario’s changes, and overridden_fields: the fields it changes), removed_cash_flows (base flows a scenario removes) and warnings. ' +
       'Money here is integer cents (*_cents) in today’s money, unlike get_retirement_projection’s decimal amounts. The ids the set_* tools take (people’s, accounts’ and budget items’ uuids) are here.',
     inputSchema: { uuid },
@@ -329,9 +335,8 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     title: 'Set a plan’s account settings',
     description:
       'Set how a plan uses an account: included, annual_contribution (the member’s own, a year), annual_employer_contribution (a year, on top of the salary), employer_contribution_treatment (traditional or roth), ' +
-      'contribution_split (for a mixed account only: how the member’s own contribution splits; null uses the account’s tax_split; ' + SPLIT_DESCRIPTION + '), expected_return_percent (a nominal return a year that overrides the allocation’s; null uses the return set), ' +
-      'and a manual mix: stock_percent, bond_percent and cash_percent, all three summing to 100, or all null. Set, it wins over the account’s holdings (whose prices and compositions can be stale); null takes the mix from the holdings, else by treatment. ' +
-      TODAYS_DOLLARS + ' Only the fields sent change. ' + SCENARIO_ROWS + ' The account’s own tax treatment, owner and split are facts of the account, shared by every plan: set_account_retirement_facts sets them.',
+      'contribution_split (for a mixed account only: how the member’s own contribution splits; null uses the account’s tax_split; ' + SPLIT_DESCRIPTION + '), expected_return_percent (a nominal return a year that overrides the allocation’s; null uses the return set: the way for a scenario to try another return). ' +
+      TODAYS_DOLLARS + ' Only the fields sent change. ' + SCENARIO_ROWS + ' The account’s own tax treatment, owner, split and asset mix (and whether to use its holdings’ look-through) are facts of the account, the same in every plan and scenario: set_account_retirement_facts sets them.',
     inputSchema: {
       plan_uuid: uuid,
       account_uuid: uuid,
@@ -341,9 +346,6 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       contribution_split: taxSplitArg().nullable().optional().describe(SPLIT_DESCRIPTION),
       employer_contribution_treatment: z.enum(EMPLOYER_CONTRIBUTION_TREATMENTS).optional(),
       expected_return_percent: decimalArg().nullable().optional(),
-      stock_percent: decimalArg().nullable().optional(),
-      bond_percent: decimalArg().nullable().optional(),
-      cash_percent: decimalArg().nullable().optional(),
     },
     destructive: true,
     handler: async ({ plan_uuid, account_uuid, ...body }, { client }) =>
@@ -362,17 +364,22 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
 
   registerTool(server, ctx, {
     name: 'set_account_retirement_facts',
-    title: 'Set an account’s tax treatment, owner and split',
+    title: 'Set an account’s tax treatment, owner, split and mix',
     description:
       'Set an account’s retirement facts, shared by every plan: tax_treatment (taxable, traditional, roth, hsa, 529, cash, pension, mixed, or none to keep it out of plans; null is unset, and the plans use suggested_tax_treatment), owner_person_id (a household person’s numeric id, from list_household_people), ' +
       'tax_split and tax_split_as_of (the statement date it was read from). A mixed account is a workplace plan with several sources in one balance (pre-tax, Roth, after-tax): it needs tax_split, and any other treatment needs tax_split null, so a change to or from mixed sends both. ' +
-      SPLIT_DESCRIPTION + ' Only the fields sent change; null clears one.',
+      SPLIT_DESCRIPTION + ' asset_mix and asset_mix_as_of (the statement date it was read from): ' + MIX_DESCRIPTION + ' A plan projects the account at this mix. ' +
+      'use_look_through (default false): true takes the mix from the account’s holdings’ look-through (their funds’ compositions, at their latest prices) instead, when it has priced holdings; without, the mix (or the default 60/40) still applies. ' +
+      'The fee comes from the holdings’ expense ratios whenever there are holdings, either way. Only the fields sent change; null clears one.',
     inputSchema: {
       account_uuid: uuid,
       tax_treatment: z.enum(TAX_TREATMENTS).nullable().optional(),
       owner_person_id: rowId().nullable().optional(),
       tax_split: taxSplitArg().nullable().optional().describe(SPLIT_DESCRIPTION),
       tax_split_as_of: calendarDay.nullable().optional(),
+      asset_mix: assetMixArg().nullable().optional().describe(MIX_DESCRIPTION),
+      asset_mix_as_of: calendarDay.nullable().optional(),
+      use_look_through: booleanInput.optional(),
     },
     destructive: true,
     handler: async ({ account_uuid, ...body }, { client }) => client.put(apiPath`/api/accounts/${account_uuid}/retirement`, body),

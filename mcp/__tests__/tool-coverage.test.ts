@@ -1122,20 +1122,17 @@ const CASES: Record<string, ToolCase[]> = {
       args: {
         plan_uuid: PLAN, account_uuid: ACCOUNT, included: true, annual_contribution: 23000, annual_employer_contribution: 4500.25,
         contribution_split: { traditional: 60, roth: 40 }, employer_contribution_treatment: 'roth', expected_return_percent: 5.5,
-        stock_percent: 60, bond_percent: 30, cash_percent: 10,
       },
       calls: [send('PUT', `/api/retirement/plans/${PLAN}/accounts/${ACCOUNT}`, {
         included: true, annual_contribution: 23000, annual_employer_contribution: 4500.25, contribution_split: { traditional: 60, roth: 40 },
-        employer_contribution_treatment: 'roth', expected_return_percent: 5.5, stock_percent: 60, bond_percent: 30, cash_percent: 10,
+        employer_contribution_treatment: 'roth', expected_return_percent: 5.5,
       })],
       rejects: [{ employer_contribution_treatment: 'hsa' }, { contribution_split: { roth: 50, bitcoin: 50 } }],
     },
     {
       label: 'back to the account split and the return set',
-      args: { plan_uuid: SCENARIO, account_uuid: ACCOUNT, contribution_split: null, expected_return_percent: null, stock_percent: null, bond_percent: null, cash_percent: null },
-      calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/accounts/${ACCOUNT}`, {
-        contribution_split: null, expected_return_percent: null, stock_percent: null, bond_percent: null, cash_percent: null,
-      })],
+      args: { plan_uuid: SCENARIO, account_uuid: ACCOUNT, contribution_split: null, expected_return_percent: null },
+      calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/accounts/${ACCOUNT}`, { contribution_split: null, expected_return_percent: null })],
     },
   ],
   reset_retirement_account_settings: [
@@ -1154,6 +1151,17 @@ const CASES: Record<string, ToolCase[]> = {
       label: 'off mixed, the split cleared with it',
       args: { account_uuid: ACCOUNT, tax_treatment: 'roth', tax_split: null, tax_split_as_of: null, owner_person_id: null },
       calls: [send('PUT', `/api/accounts/${ACCOUNT}/retirement`, { tax_treatment: 'roth', tax_split: null, tax_split_as_of: null, owner_person_id: null })],
+    },
+    {
+      label: 'the mix from a statement, the look-through off',
+      args: { account_uuid: ACCOUNT, asset_mix: { stock: 62.5, bond: 32.5, cash: 5 }, asset_mix_as_of: '2026-10-31', use_look_through: false },
+      calls: [send('PUT', `/api/accounts/${ACCOUNT}/retirement`, { asset_mix: { stock: 62.5, bond: 32.5, cash: 5 }, asset_mix_as_of: '2026-10-31', use_look_through: false })],
+      rejects: [{ asset_mix: { stock: 60, bond: 40 } }, { asset_mix: { stock: 60, bond: 30, cash: 10, gold: 0 } }, { asset_mix_as_of: '31/10/2026' }],
+    },
+    {
+      label: 'the look-through on, the mix cleared',
+      args: { account_uuid: ACCOUNT, use_look_through: true, asset_mix: null, asset_mix_as_of: null },
+      calls: [send('PUT', `/api/accounts/${ACCOUNT}/retirement`, { use_look_through: true, asset_mix: null, asset_mix_as_of: null })],
     },
   ],
   set_retirement_spending_fate: [

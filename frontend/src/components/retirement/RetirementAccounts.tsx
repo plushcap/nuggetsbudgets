@@ -7,7 +7,6 @@ import { Badge, Button, Dialog, Flex, Grid, Table, Text } from '@radix-ui/themes
 import {
   EMPLOYER_CONTRIBUTION_TREATMENTS,
   TAX_TREATMENTS,
-  accountMixProblem,
   type Account,
   type RetirementAccountSettingsBody,
   type RetirementModelAccount,
@@ -19,6 +18,7 @@ import TableCard, { ActionsCell, ActionsHeaderCell, MoneyCell, MoneyHeaderCell, 
 import EmptyState from '../EmptyState';
 import FormActions from '../FormActions';
 import FormSection, { ToggleField } from '../FormSection';
+import SettingsCheckField from '../SettingsCheckField';
 import Notice from '../Notice';
 import { Money } from '../LedgerMoneyFormat';
 import { PageStack } from '../PageContainer';
@@ -38,6 +38,7 @@ import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import ScenarioChange from './ScenarioChange';
 import { bodyToSend } from './scenarioBody';
+import { AssetMixEditor, mixForm, mixFormEmpty, mixFormProblem, mixOf } from './AssetMixEditor';
 import { TaxSplitEditor, splitForm, splitFormFromFractions, splitFormProblem, splitOf } from './TaxSplitEditor';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberText, personChoices } from './formParts';
 import { HOLDINGS_STALE_DAYS, SPLIT_STALE_DAYS, TREATMENT_LABELS, TREATMENT_SHORT, ageOfDay, mediumDate, percentText } from './retirementText';
@@ -50,6 +51,9 @@ const accountSchema = z.object({
   owner_person: z.string(),
   tax_split: splitShape,
   tax_split_as_of: z.string(),
+  asset_mix: z.object({ stock: z.string(), bond: z.string(), cash: z.string() }),
+  asset_mix_as_of: z.string(),
+  use_look_through: z.boolean(),
   included: z.boolean(),
   annual_contribution: amountValue('Your contribution', { optional: true }),
   annual_employer_contribution: amountValue('Employer contribution', { optional: true }),
@@ -57,16 +61,16 @@ const accountSchema = z.object({
   contribution_split: splitShape,
   employer_contribution_treatment: z.enum(EMPLOYER_CONTRIBUTION_TREATMENTS),
   expected_return_percent: numberText('Expected return', -50, 50, { decimals: 3, optional: true }),
-  manual_mix: z.boolean(),
-  stock_percent: numberText('Stock', 0, 100, { optional: true }),
-  bond_percent: numberText('Bonds', 0, 100, { optional: true }),
-  cash_percent: numberText('Cash', 0, 100, { optional: true }),
 });
 
-/** Whether a mixed account's split is old enough to ask for a newer statement. */
+/** Whether a mixed account's split, or an account's mix, is old enough to ask for a newer statement (or has no date). */
 export function splitIsStale(asOf: string | null | undefined, today: string): boolean {
   return !asOf || ageOfDay(asOf, today).days >= SPLIT_STALE_DAYS;
 }
+
+/** A statement date's hint: how old it is, and a prompt for a newer one past six months. */
+const statementAgeHint = (asOf: string, today: string, what: string): string =>
+  `${ageOfDay(asOf, today).text}.${splitIsStale(asOf, today) ? ` Over six months: update ${what} from a recent statement.` : ''}`;
 
 const formOf = (meta: RetirementModelAccountMeta, account: Account | undefined, model: RetirementModelAccount | undefined, ownerUuid: string | null): RetirementAccountFormData => {
   const form = createDefaultRetirementAccountForm();
@@ -78,6 +82,9 @@ const formOf = (meta: RetirementModelAccountMeta, account: Account | undefined, 
     owner_person: ownerUuid ?? 'none',
     tax_split: splitForm(account?.tax_split),
     tax_split_as_of: account?.tax_split_as_of ?? '',
+    asset_mix: mixForm(meta.asset_mix),
+    asset_mix_as_of: meta.asset_mix_as_of ?? '',
+    use_look_through: meta.use_look_through,
     included: row ? row.included : (model?.included ?? meta.suggested_tax_treatment !== 'none'),
     annual_contribution: row && Number(row.annual_contribution) > 0 ? Number(row.annual_contribution) : null,
     annual_employer_contribution: row && Number(row.annual_employer_contribution) > 0 ? Number(row.annual_employer_contribution) : null,
@@ -85,17 +92,8 @@ const formOf = (meta: RetirementModelAccountMeta, account: Account | undefined, 
     contribution_split: row?.contribution_split ? splitForm(row.contribution_split as TaxSplit) : splitFormFromFractions(model?.tax_split),
     employer_contribution_treatment: row?.employer_contribution_treatment ?? 'traditional',
     expected_return_percent: percentText(row?.expected_return_percent),
-    manual_mix: meta.allocation_source === 'manual',
-    stock_percent: percentText(row?.stock_percent),
-    bond_percent: percentText(row?.bond_percent),
-    cash_percent: percentText(row?.cash_percent),
   };
 };
-
-const mixOf = (values: RetirementAccountFormData) =>
-  values.manual_mix
-    ? { stock_percent: values.stock_percent.trim() || null, bond_percent: values.bond_percent.trim() || null, cash_percent: values.cash_percent.trim() || null }
-    : { stock_percent: null, bond_percent: null, cash_percent: null };
 
 /** The plan's settings body the form says (a contribution split only for a mixed account). */
 const settingsBody = (values: RetirementAccountFormData, isMixed: boolean): RetirementAccountSettingsBody => ({
@@ -104,7 +102,6 @@ const settingsBody = (values: RetirementAccountFormData, isMixed: boolean): Reti
   annual_employer_contribution: amountText(values.annual_employer_contribution) ?? '0.00',
   employer_contribution_treatment: values.employer_contribution_treatment,
   expected_return_percent: values.expected_return_percent.trim() || null,
-  ...mixOf(values),
   ...(isMixed ? { contribution_split: values.contribution_same_as_balance ? null : splitOf(values.contribution_split) } : {}),
 });
 
@@ -117,12 +114,9 @@ const PLAN_FIELDS = [
   'contribution_split',
   'employer_contribution_treatment',
   'expected_return_percent',
-  'manual_mix',
-  'stock_percent',
-  'bond_percent',
-  'cash_percent',
 ] as const;
-const FACT_FIELDS = ['tax_treatment', 'owner_person', 'tax_split', 'tax_split_as_of'] as const;
+const TAX_FACT_FIELDS = ['tax_treatment', 'owner_person', 'tax_split', 'tax_split_as_of'] as const;
+const MIX_FACT_FIELDS = ['asset_mix', 'asset_mix_as_of', 'use_look_through'] as const;
 const changed = (a: RetirementAccountFormData, b: RetirementAccountFormData, keys: readonly (keyof RetirementAccountFormData)[]) =>
   keys.some((key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]));
 
@@ -148,11 +142,11 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
     resolver: zodResolver(accountSchema) as never,
   });
   useFormReset(reset, initial, [open, meta.account_uuid]);
-  const [treatment, included, sameAsBalance, manualMix, asOf] = useWatch({
+  const [treatment, included, sameAsBalance, asOf, mixAsOf, useLookThrough] = useWatch({
     control,
-    name: ['tax_treatment', 'included', 'contribution_same_as_balance', 'manual_mix', 'tax_split_as_of'],
+    name: ['tax_treatment', 'included', 'contribution_same_as_balance', 'tax_split_as_of', 'asset_mix_as_of', 'use_look_through'],
   });
-  const hasHoldings = meta.holdings_value_cents > 0;
+  const hasHoldings = meta.has_holdings;
   const { errors } = formState;
   const effective: TaxTreatment = treatment === 'unset' ? meta.suggested_tax_treatment : treatment;
   const mixed = effective === 'mixed';
@@ -160,6 +154,7 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
   const id = (name: string) => `retirement-account-${name}`;
   const splitError = (errors.tax_split as { message?: string } | undefined)?.message;
   const contributionError = (errors.contribution_split as { message?: string } | undefined)?.message;
+  const mixError = (errors.asset_mix as { message?: string } | undefined)?.message;
 
   const mixedOf = (values: RetirementAccountFormData) => (values.tax_treatment === 'unset' ? meta.suggested_tax_treatment : values.tax_treatment) === 'mixed';
 
@@ -175,19 +170,33 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
         if (contribution) return setError('contribution_split', { message: contribution });
       }
     }
-    const mix = mixOf(values);
-    const mixProblem = accountMixProblem(mix);
-    // By hand means all three: an empty mix would save nothing.
-    if (mixProblem || (values.manual_mix && mix.stock_percent === null)) return setError('stock_percent', { message: 'Give stock, bonds and cash, adding up to 100%.' });
+    const noMix = mixFormEmpty(values.asset_mix);
+    const mixProblem = mixFormProblem(values.asset_mix);
+    if (mixProblem) return setError('asset_mix', { message: mixProblem });
+    if (!noMix && !values.asset_mix_as_of) return setError('asset_mix_as_of', { message: 'Give the statement’s date, so the plan can ask for a newer one.' });
 
     try {
-      if (changed(values, initial, FACT_FIELDS)) {
+      const taxChanged = changed(values, initial, TAX_FACT_FIELDS);
+      const mixChanged = changed(values, initial, MIX_FACT_FIELDS);
+      if (taxChanged || mixChanged) {
         const body: AccountRetirementFacts = {
-          tax_treatment: values.tax_treatment === 'unset' ? null : values.tax_treatment,
-          owner_person_id: values.owner_person === 'none' ? null : personId(values.owner_person),
-          // Mixed needs its split; any other treatment clears it.
-          tax_split: isMixed ? splitOf(values.tax_split) : null,
-          tax_split_as_of: isMixed ? values.tax_split_as_of : null,
+          ...(taxChanged
+            ? {
+                tax_treatment: values.tax_treatment === 'unset' ? null : values.tax_treatment,
+                owner_person_id: values.owner_person === 'none' ? null : personId(values.owner_person),
+                // Mixed needs its split; any other treatment clears it.
+                tax_split: isMixed ? splitOf(values.tax_split) : null,
+                tax_split_as_of: isMixed ? values.tax_split_as_of : null,
+              }
+            : {}),
+          ...(mixChanged
+            ? {
+                // An emptied mix clears it, with its date.
+                asset_mix: noMix ? null : mixOf(values.asset_mix),
+                asset_mix_as_of: noMix ? null : values.asset_mix_as_of,
+                use_look_through: values.use_look_through,
+              }
+            : {}),
         };
         await facts.mutateAsync({ uuid: meta.account_uuid, facts: body });
       }
@@ -236,10 +245,43 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
                   label="Statement date"
                   latest={today}
                   error={errors.tax_split_as_of}
-                  hint={asOf ? `${ageOfDay(asOf, today).text}.${splitIsStale(asOf, today) ? ' Over six months: update it from a recent statement.' : ''}` : 'The date of the statement the shares come from.'}
+                  hint={asOf ? statementAgeHint(asOf, today, 'it') : 'The date of the statement the shares come from.'}
                 />
               </FormSection>
             )}
+            <FormSection
+              title="The mix"
+              description="From the account’s statement: its share in stock, bonds and cash. A fact of the account, so it is the same in every plan and scenario; a scenario that tries another return sets the expected return below."
+            >
+              <AssetMixEditor control={control} name="asset_mix" idPrefix={id('mix')} error={mixError} />
+              <DateField
+                control={control}
+                name="asset_mix_as_of"
+                id={id('mix-as-of')}
+                label="Statement date"
+                latest={today}
+                error={errors.asset_mix_as_of}
+                hint={mixAsOf ? statementAgeHint(mixAsOf, today, 'the mix') : 'The date of the statement the mix comes from.'}
+              />
+              <SettingsCheckField
+                id={id('look-through')}
+                label="Use the look-through data"
+                checked={useLookThrough}
+                disabled={!hasHoldings && !useLookThrough}
+                onCheckedChange={(checked) => setValue('use_look_through', checked, { shouldDirty: true })}
+                hint={
+                  !hasHoldings
+                    ? `The account has no priced holdings to look through, so the plan uses the mix above${useLookThrough ? ' (or the default) even with this on' : ''}.`
+                    : useLookThrough
+                      ? `On: the plan reads the mix from the funds held (their compositions), from holdings${meta.prices_as_of ? `, prices as of ${mediumDate(meta.prices_as_of)}` : ''}, not the figures above.`
+                      : 'Off: the plan uses the mix above. On, it reads the mix from the funds held (their compositions) instead.'
+                }
+              >
+                <Text as="p" size="1" color="gray">
+                  {hasHoldings ? 'The fee comes from the funds held either way.' : `Without a mix, the plan assumes ${effective === 'cash' ? 'all cash' : '60% stock and 40% bonds'}.`}
+                </Text>
+              </SettingsCheckField>
+            </FormSection>
             <FormSection title={isScenario ? 'In this scenario' : 'In this plan'}>
               <ToggleField label="Included in the plan" checked={included} onCheckedChange={(checked) => setValue('included', checked, { shouldDirty: true })} />
               {included && (
@@ -277,35 +319,9 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
                     id={id('return')}
                     label="Expected return (optional)"
                     unit="% a year"
-                    hint="Before inflation. Empty uses the plan’s return set for the account’s mix."
+                    hint={`Before inflation. Empty uses the plan’s return set for the account’s mix${isScenario ? ': the way for this scenario to try another return' : ''}.`}
                     error={errors.expected_return_percent}
                   />
-                  <ToggleField
-                    label="Set the mix by hand"
-                    hint={
-                      hasHoldings
-                        ? `Set, it wins over the account’s holdings${meta.allocation_as_of ? ` (their data is as of ${mediumDate(meta.allocation_as_of)})` : ''}; off, the plan reads the mix from them. The fee still comes from the funds held.`
-                        : `Without holdings, the plan assumes ${meta.suggested_tax_treatment === 'cash' ? 'all cash' : '60% stock and 40% bonds'}.`
-                    }
-                    checked={manualMix}
-                    onCheckedChange={(checked) => setValue('manual_mix', checked, { shouldDirty: true })}
-                  />
-                  {manualMix && (
-                    <>
-                      <Grid columns="3" gap="3">
-                        <TextNumberField control={control} name="stock_percent" id={id('stock')} label="Stock" unit="%" error={errors.stock_percent} />
-                        <TextNumberField control={control} name="bond_percent" id={id('bond')} label="Bonds" unit="%" error={errors.bond_percent} />
-                        <TextNumberField control={control} name="cash_percent" id={id('cash')} label="Cash" unit="%" error={errors.cash_percent} />
-                      </Grid>
-                      {hasHoldings && (
-                        <Flex>
-                          <Button type="button" size="1" variant="soft" onClick={() => setValue('manual_mix', false, { shouldDirty: true })}>
-                            Use holdings
-                          </Button>
-                        </Flex>
-                      )}
-                    </>
-                  )}
                 </>
               )}
             </FormSection>
@@ -329,19 +345,32 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
 const mixText = (model: RetirementModelAccount | undefined): string =>
   model ? `${percentText(model.allocation.stock * 100)} stock, ${percentText(model.allocation.bond * 100)} bonds, ${percentText(model.allocation.cash * 100)} cash` : '—';
 
-const SOURCE_TEXT = { manual: 'set by hand', holdings: 'from holdings', security_type: 'from holdings, by security type', default: 'assumed' } as const;
-
 /**
- * Where an account's mix comes from, in words: "from holdings, prices as of Oct 2, 2026"; and
- * whether its prices are over a month old (a fund's composition is published far less often, so it
- * isn't held to that).
+ * Where an account's mix comes from, in words, and what's stale about it: "from holdings, prices
+ * as of Oct 2, 2026", stale when its prices are over a month old (a fund's composition is published
+ * far less often, so it isn't held to that); "from a statement of Sep 30, 2026", stale past six
+ * months (or with no date); "assumed", when the account has none.
  */
-export function allocationSourceText(meta: Pick<RetirementModelAccountMeta, 'allocation_source' | 'prices_as_of'>, today: string): { text: string; stale: boolean } {
-  const asOf = meta.prices_as_of;
-  return {
-    text: `${SOURCE_TEXT[meta.allocation_source]}${asOf ? `, prices as of ${mediumDate(asOf)}` : ''}`,
-    stale: asOf !== null && ageOfDay(asOf, today).days > HOLDINGS_STALE_DAYS,
-  };
+export function allocationSourceText(
+  meta: Pick<RetirementModelAccountMeta, 'allocation_source' | 'prices_as_of' | 'allocation_as_of' | 'look_through_unavailable'>,
+  today: string,
+): { text: string; stale: string | null } {
+  const unavailable = meta.look_through_unavailable ? ' (no priced holdings to look through)' : '';
+  if (meta.allocation_source === 'look_through') {
+    const asOf = meta.prices_as_of;
+    return {
+      text: `from holdings${asOf ? `, prices as of ${mediumDate(asOf)}` : ''}`,
+      stale: asOf !== null && ageOfDay(asOf, today).days > HOLDINGS_STALE_DAYS ? 'Over a month old: turn off the look-through to use the account’s mix.' : null,
+    };
+  }
+  if (meta.allocation_source === 'account') {
+    const asOf = meta.allocation_as_of;
+    return {
+      text: `${asOf ? `from a statement of ${mediumDate(asOf)}` : 'the account’s'}${unavailable}`,
+      stale: splitIsStale(asOf, today) ? 'Over six months: update it from a recent statement.' : null,
+    };
+  }
+  return { text: `assumed${unavailable}`, stale: null };
 }
 
 /** A mixed account's split in words: "Traditional 70%, Roth 30%". */
@@ -390,6 +419,9 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
     const account = accountOf.get(meta.account_uuid);
     return meta.tax_treatment === 'mixed' && account !== undefined && splitIsStale(account.tax_split_as_of, today);
   });
+  // A mix the plan uses that is old, and an included account the plan has no mix for (the model's warning).
+  const staleMixes = answer.accounts.filter((meta) => meta.in_model && modelOf.get(meta.account_uuid)?.included && meta.allocation_source === 'account' && splitIsStale(meta.allocation_as_of, today));
+  const missingMixes = new Set(answer.warnings.filter((w) => w.code === 'ASSET_MIX_MISSING').map((w) => w.account_uuid));
   const editingMeta = answer.accounts.find((meta) => meta.account_uuid === editing);
 
   return (
@@ -413,6 +445,40 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
           </Notice>
         );
       })}
+      {answer.accounts
+        .filter((meta) => missingMixes.has(meta.account_uuid))
+        .map((meta) => (
+          <Notice
+            key={`mix-${meta.account_uuid}`}
+            tone="warn"
+            title={`Set the mix of ${meta.name} from a statement`}
+            actions={
+              <Button size="2" variant="soft" onClick={() => setEditing(meta.account_uuid)}>
+                Set the mix
+              </Button>
+            }
+          >
+            {meta.look_through_unavailable
+              ? 'It is set to use its holdings’ look-through but has no priced holdings, and has no mix of its own, so the plan assumes 60% stock and 40% bonds.'
+              : 'It has no mix of its own, so the plan assumes 60% stock and 40% bonds. Read its stock, bonds and cash off a recent statement.'}
+          </Notice>
+        ))}
+      {staleMixes.map((meta) => (
+        <Notice
+          key={`mix-${meta.account_uuid}`}
+          tone="warn"
+          title={`Update the mix of ${meta.name}`}
+          actions={
+            <Button size="2" variant="soft" onClick={() => setEditing(meta.account_uuid)}>
+              Update the mix
+            </Button>
+          }
+        >
+          {meta.allocation_as_of
+            ? `Its stock, bonds and cash are from a statement of ${mediumDate(meta.allocation_as_of)} (${ageOfDay(meta.allocation_as_of, today).text}). Markets and rebalancing move them: read them off a recent statement.`
+            : 'Its mix has no statement date. Read it off a recent statement.'}
+        </Notice>
+      ))}
       <TableCard
         title="Accounts"
         note="Asset accounts; liabilities aren’t in a plan yet"
@@ -494,7 +560,7 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                   </Text>
                   {source.stale && (
                     <Text as="div" color="amber" className={SMALL_TEXT}>
-                      Over a month old: set the mix by hand to ignore the holdings.
+                      {source.stale}
                     </Text>
                   )}
                 </Table.Cell>

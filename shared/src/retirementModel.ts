@@ -91,7 +91,42 @@ export function splitFractions(split: TaxSplit): Partial<Record<ModelTaxTreatmen
   return out;
 }
 
-export const SPENDING_FATES = ['continues', 'changes', 'ends', 'starts', 'excluded'] as const;
+/**
+ * An account's mix of stock, bonds and cash, in percent: each 0 to 100 with at most 2 decimals,
+ * all three given, summing to exactly 100. Stored as this object (accounts.asset_mix), read off a
+ * statement on a date (accounts.asset_mix_as_of).
+ */
+export interface AssetMix {
+  stock: number;
+  bond: number;
+  cash: number;
+}
+
+/** Why a mix can't be used, or null. */
+export function assetMixProblem(mix: AssetMix): string | null {
+  let hundredths = 0;
+  for (const value of [mix.stock, mix.bond, mix.cash]) {
+    if (!Number.isFinite(value) || value < 0 || value > 100) return 'Each part of a mix is a percent from 0 to 100.';
+    const h = Math.round(value * 100);
+    if (Math.abs(h - value * 100) > 1e-6) return 'Each part of a mix has at most 2 decimals.';
+    hundredths += h;
+  }
+  if (hundredths !== 10_000) return 'Stock, bonds and cash add up to 100.';
+  return null;
+}
+
+const mixPart = z.number({ error: 'stock, bond and cash must each be a number' });
+
+/** A mix's shape: stock, bond and cash, each a number, and nothing else. */
+export const assetMixShapeSchema = z.strictObject({ stock: mixPart, bond: mixPart, cash: mixPart });
+
+/** A mix as a body sends it: the shape, and {@link assetMixProblem} as a refinement. */
+export const assetMixSchema: z.ZodType<AssetMix, unknown> = assetMixShapeSchema.superRefine((mix, context) => {
+  const problem = assetMixProblem(mix);
+  if (problem) context.addIssue({ code: 'custom', message: problem });
+});
+
+export const SPENDING_FATES =['continues', 'changes', 'ends', 'starts', 'excluded'] as const;
 export const spendingFate = z.enum(SPENDING_FATES);
 export type SpendingFate = z.infer<typeof spendingFate>;
 

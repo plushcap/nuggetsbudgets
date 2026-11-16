@@ -8,7 +8,7 @@ import {
   responseAmount,
   storedValue,
 } from './responses.js';
-import { TAX_TREATMENTS, taxSplitSchema, taxSplitShapeSchema, taxTreatment } from './retirementModel.js';
+import { TAX_TREATMENTS, assetMixSchema, assetMixShapeSchema, taxSplitSchema, taxSplitShapeSchema, taxTreatment } from './retirementModel.js';
 import {
   calendarDay,
   rowIdInput,
@@ -109,6 +109,16 @@ export const accountUpdateSchema = accountFieldsSchema.extend({
   tax_split: z.preprocess((v) => jsonObjectOrText(emptyAsNull(v)), taxSplitSchema.nullable()).optional(),
   /** The statement date the split was read from. */
   tax_split_as_of: z.preprocess(emptyAsNull, calendarDay.nullable()).optional(),
+  /**
+   * The account's stock, bond and cash mix, in percent (assetMixSchema: all three, summing to 100),
+   * read off a statement; null clears it. A plan uses it unless `use_look_through` is on and the
+   * account has priced holdings. JSON, or its JSON text in a FormData field.
+   */
+  asset_mix: z.preprocess((v) => jsonObjectOrText(emptyAsNull(v)), assetMixSchema.nullable()).optional(),
+  /** The statement date the mix was read from. */
+  asset_mix_as_of: z.preprocess(emptyAsNull, calendarDay.nullable()).optional(),
+  /** A plan takes the mix from the holdings' look-through (their funds' compositions) instead. */
+  use_look_through: formBoolean.optional(),
 });
 export type AccountUpdateInput = z.infer<typeof accountUpdateSchema>;
 
@@ -159,10 +169,19 @@ export type AccountAdjustBalanceInput = z.infer<typeof accountAdjustBalanceSchem
  * PUT /api/accounts/:uuid/retirement body: only the facts a retirement plan reads, each changed
  * only when sent (null clears it), with the rules the whole-account PUT has (a mixed account has
  * a split, no other has one; the owner is one of the ledger's household people). An unknown key
- * is refused, so a field meant for a plan's account settings isn't silently dropped.
+ * is refused, so a field meant for a plan's account settings isn't silently dropped. The asset
+ * mix and the look-through choice are the account's, so every plan and scenario reads the same.
  */
 export const accountRetirementFactsSchema = accountUpdateSchema
-  .pick({ tax_treatment: true, owner_person_id: true, tax_split: true, tax_split_as_of: true })
+  .pick({
+    tax_treatment: true,
+    owner_person_id: true,
+    tax_split: true,
+    tax_split_as_of: true,
+    asset_mix: true,
+    asset_mix_as_of: true,
+    use_look_through: true,
+  })
   .strict();
 export type AccountRetirementFactsInput = z.infer<typeof accountRetirementFactsSchema>;
 
@@ -242,6 +261,11 @@ export const accountResponseSchema = z.object({
   /** A mixed account's balance by treatment, in percent; null for any other. */
   tax_split: taxSplitShapeSchema.nullable(),
   tax_split_as_of: nullableDayText,
+  /** The account's mix of stock, bonds and cash in percent, read off a statement; null when unset. */
+  asset_mix: assetMixShapeSchema.nullable(),
+  asset_mix_as_of: nullableDayText,
+  /** A plan reads the holdings' look-through rather than `asset_mix`. */
+  use_look_through: z.boolean(),
   // GET /api/accounts/:uuid only: the rest of the row.
   tenant_id: z.number().int().optional(),
   subtype: z.string().nullable().optional(),

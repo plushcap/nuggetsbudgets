@@ -290,7 +290,14 @@ const RetirementOverview: React.FC<RetirementTabProps> = ({ answer, plan, base, 
   return (
     <PageStack roomy>
       {answer.warnings.map((warning) => (
-        <Notice key={`${warning.code}-${warning.account_uuid ?? ''}-${warning.cash_flow_uuid ?? ''}`} tone="warn" title={warning.code === 'SETTINGS_INVALID' ? 'The base plan’s phases are used' : 'Left out of the plan'}>
+        <Notice
+          key={`${warning.code}-${warning.account_uuid ?? ''}-${warning.cash_flow_uuid ?? ''}`}
+          tone="warn"
+          title={warning.code === 'SETTINGS_INVALID' ? 'The base plan’s phases are used' : warning.code === 'ASSET_MIX_MISSING' ? 'A mix is assumed' : 'Left out of the plan'}
+          {...(warning.code === 'ASSET_MIX_MISSING'
+            ? { actions: <Button size="2" variant="soft" onClick={() => openTab('accounts')}>Go to Accounts</Button> }
+            : {})}
+        >
           {warning.message}
         </Notice>
       ))}

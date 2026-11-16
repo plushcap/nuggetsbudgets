@@ -1,7 +1,6 @@
 import { sql } from 'kysely';
 import {
   DEFAULT_RETIREMENT_SETTINGS,
-  accountMixProblem,
   cashFlowEndKind,
   employerContributionTreatment,
   taxTreatment,
@@ -293,9 +292,6 @@ interface AccountSettingsValues {
   contribution_split: TaxSplit | null;
   employer_contribution_treatment: string;
   expected_return_percent: Amount | null;
-  stock_percent: Amount | null;
-  bond_percent: Amount | null;
-  cash_percent: Amount | null;
 }
 
 interface SpendingValues {
@@ -371,9 +367,6 @@ const ACCOUNT_SETTING_FIELDS = [
   'contribution_split',
   'employer_contribution_treatment',
   'expected_return_percent',
-  'stock_percent',
-  'bond_percent',
-  'cash_percent',
 ] as const;
 
 /** An account's plan settings when no row says otherwise. */
@@ -385,9 +378,6 @@ export function defaultAccountSettings(account: Parameters<typeof defaultAccount
     contribution_split: null,
     employer_contribution_treatment: employerContributionTreatment.enum.traditional,
     expected_return_percent: null,
-    stock_percent: null,
-    bond_percent: null,
-    cash_percent: null,
   };
 }
 
@@ -416,8 +406,6 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
   const { basis, overridden, own } = await rowBasis('accounts', plan, rowOf as (planId: number) => Promise<(AccountSettingsValues & { overridden_fields: string[] }) | undefined>, defaults);
   if (nothingToStore('accounts', plan, own, basis, body)) return readsAs(basis, { plan_id: plan.id, account_id: account.id, account_uuid: accountUuid });
   const values = overlay<AccountSettingsValues>(pick(defaults, basis), body);
-  const mix = accountMixProblem(values);
-  if (mix) throw invalidRow({ field: 'stock_percent', message: mix });
   // A split of the member's contribution is a mixed account's (its parts the schema has checked).
   // One sent for another account is refused; one stored from when the account was mixed is dropped.
   if (account.tax_treatment !== taxTreatment.enum.mixed) {

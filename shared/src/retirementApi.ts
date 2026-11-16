@@ -23,6 +23,7 @@ import {
   milestoneKind,
   spendingAmountBasis,
   spendingFate,
+  type AssetMix,
   type HouseholdRelationship,
   type ModelTaxTreatment,
   type RetirementModel,
@@ -46,8 +47,7 @@ import {
  *
  * The PUT bodies of a plan's rows are partial: what is sent is laid over the row as it stands (in a
  * scenario, the base plan's row, or the defaults, with the scenario's changes on it). The result is
- * then checked whole ({@link spendingItemProblem}, {@link cashFlowProblem},
- * {@link accountMixProblem}). A scenario stores only the fields sent (with those they go with:
+ * then checked whole ({@link spendingItemProblem}, {@link cashFlowProblem}). A scenario stores only the fields sent (with those they go with:
  * SCENARIO_FIELD_GROUPS), in its row's `overridden_fields`; every other field follows the base.
  */
 
@@ -205,14 +205,16 @@ export const retirementAccountSettingsBodySchema = z
     contribution_split: taxSplitSchema.nullable(),
     /** Where the employer's contribution goes: pre-tax, or as Roth. */
     employer_contribution_treatment: employerContributionTreatment,
-    /** A nominal return that overrides the allocation's, in percent a year. */
+    /**
+     * A nominal return that overrides the allocation's, in percent a year. The mix itself is the
+     * account's (PUT /api/accounts/:uuid/retirement), the same in every plan and scenario.
+     */
     expected_return_percent: percentInput('expected_return_percent', 3, 6, -50, 50).nullable(),
-    /** The manual mix: all three, summing to 100, or none. Set, it wins over the account's holdings. */
-    stock_percent: percentInput('stock_percent', 2, 5, 0, 100).nullable(),
-    bond_percent: percentInput('bond_percent', 2, 5, 0, 100).nullable(),
-    cash_percent: percentInput('cash_percent', 2, 5, 0, 100).nullable(),
   })
-  .partial();
+  .partial()
+  // An unknown key is refused: the mix moved to the account (asset_mix), so a stock_percent sent
+  // here isn't silently dropped.
+  .strict();
 export type RetirementAccountSettingsBody = z.infer<typeof retirementAccountSettingsBodySchema>;
 
 export const retirementAccountSettingsSchema = z.object({
@@ -227,30 +229,12 @@ export const retirementAccountSettingsSchema = z.object({
   contribution_split: taxSplitShapeSchema.nullable(),
   employer_contribution_treatment: employerContributionTreatment,
   expected_return_percent: nullableResponseDecimal,
-  stock_percent: nullableResponseDecimal,
-  bond_percent: nullableResponseDecimal,
-  cash_percent: nullableResponseDecimal,
   /** A scenario's row: the fields it overrides (the rest are the base's); empty in a base plan's row. */
   overridden_fields: z.array(z.string()),
   created_at: instant,
   updated_at: instant,
 });
 export type RetirementAccountSettings = z.infer<typeof retirementAccountSettingsSchema>;
-
-/** Why a manual mix can't be saved: some of the three set but not all, or a sum other than 100. Null when it can. */
-export function accountMixProblem(row: {
-  stock_percent: number | string | null;
-  bond_percent: number | string | null;
-  cash_percent: number | string | null;
-}): string | null {
-  const parts = [row.stock_percent, row.bond_percent, row.cash_percent];
-  const set = parts.filter((p) => p !== null).length;
-  if (set === 0) return null;
-  if (set < 3) return 'Give all three of stock_percent, bond_percent and cash_percent, or none.';
-  // In hundredths, exact for numeric(5,2).
-  const hundredths = parts.reduce<number>((sum, p) => sum + Math.round(Number(p) * 100), 0);
-  return hundredths === 10_000 ? null : 'stock_percent, bond_percent and cash_percent must add up to 100.';
-}
 
 // ---------------------------------------------------------------------------
 // A plan's spending: PUT/DELETE /api/retirement/plans/:uuid/spending/:budgetItemUuid
@@ -508,13 +492,13 @@ export const RETIREMENT_ROW_ORIGINS = ['base', 'scenario', 'default'] as const;
 export type RetirementRowOrigin = (typeof RETIREMENT_ROW_ORIGINS)[number];
 
 /**
- * Where an account's allocation came from: `manual`, the plan's mix given by hand (it wins over
- * holdings, whose data can be stale); `holdings`, the open lots by their securities' asset-class
- * compositions (some held securities may count by type); `security_type`, the open lots by their
- * securities' types alone (no composition); `default`, no holdings and no mix: by treatment (cash
- * all cash, others 60/40).
+ * Where an account's allocation came from: `look_through`, the account's open lots by their
+ * securities' asset-class compositions (a security without one counts by its type), used only when
+ * the account's `use_look_through` is on and it has priced holdings; `account`, the account's own
+ * `asset_mix`, read off a statement; `default`, neither: by treatment (cash all cash, others
+ * 60/40), with an ASSET_MIX_MISSING warning for a non-cash account.
  */
-export const RETIREMENT_ALLOCATION_SOURCES = ['manual', 'holdings', 'security_type', 'default'] as const;
+export const RETIREMENT_ALLOCATION_SOURCES = ['account', 'look_through', 'default'] as const;
 export type RetirementAllocationSource = (typeof RETIREMENT_ALLOCATION_SOURCES)[number];
 
 /** Where a budget item's `actual` figure came from: its last 12 months, its bill schedule, or (no history) its plan amount. */
@@ -547,15 +531,30 @@ export interface RetirementModelAccountMeta {
   owner_person_uuid: string | null;
   allocation_source: RetirementAllocationSource;
   /**
-   * For `holdings` and `security_type`: how old the data the mix and value come from is, the oldest
-   * of the held securities' latest price dates and the composition snapshots used ('YYYY-MM-DD');
-   * null otherwise.
+   * How old the data the mix comes from is ('YYYY-MM-DD'): for `look_through`, the oldest of the held
+   * securities' latest price dates and the composition snapshots used; for `account`, the mix's
+   * statement date (null when none was given); null for `default`.
    */
   allocation_as_of: string | null;
-  /** For `holdings` and `security_type`: the oldest of the held securities' latest price dates alone; null otherwise. */
+  /**
+   * The oldest of the held securities' latest price dates alone, whenever the account has priced
+   * holdings (their value-weighted expense ratio is the account's fee, whichever the mix's source);
+   * null without.
+   */
   prices_as_of: string | null;
   /** The open lots' market value, in cents; 0 with no holdings. */
   holdings_value_cents: number;
+  /** Whether the account has priced holdings, so its look-through can be used. */
+  has_holdings: boolean;
+  /** The account's facts, as stored: its mix in percent (null: unset), the mix's statement date, and the look-through choice. */
+  asset_mix: AssetMix | null;
+  asset_mix_as_of: string | null;
+  use_look_through: boolean;
+  /**
+   * `use_look_through` is on but the account has no priced holdings, so the mix came from the
+   * account's `asset_mix`, or the default.
+   */
+  look_through_unavailable: boolean;
   /** The account's settings row as merged (null: none, the defaults apply), as the API sends it (retirementAccountSettingsSchema reads it). */
   settings: z.input<typeof retirementAccountSettingsSchema> | null;
 }
@@ -617,9 +616,11 @@ export interface RetirementModelWarning {
    * scenario's settings, merged over the base's as it now stands, have phases that don't fit
    * together (slow-go at or after no-go), so the base's phases are used. CASH_FLOW_INVALID: a
    * scenario's change of a base flow no longer fits together over the base flow as it now stands,
-   * so the flow is left out (its `cash_flow_uuid`; the meta's `left_out`).
+   * so the flow is left out (its `cash_flow_uuid`; the meta's `left_out`). ASSET_MIX_MISSING: an
+   * included non-cash account has no mix of its own (and no look-through in use), so it is projected
+   * at the default 60/40; set its mix from a statement.
    */
-  code: 'BALANCE_UNAVAILABLE' | 'TAX_SPLIT_INVALID' | 'SETTINGS_INVALID' | 'CASH_FLOW_INVALID';
+  code: 'BALANCE_UNAVAILABLE' | 'TAX_SPLIT_INVALID' | 'SETTINGS_INVALID' | 'CASH_FLOW_INVALID' | 'ASSET_MIX_MISSING';
   /** The account it is about; null for SETTINGS_INVALID and CASH_FLOW_INVALID. */
   account_uuid: string | null;
   /** For CASH_FLOW_INVALID: the flow (the scenario's row) it is about. */

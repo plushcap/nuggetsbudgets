@@ -156,7 +156,10 @@ describe('Retirement projection and account facts routes', () => {
         }),
       ]);
       expect(answer.disclosure).toBe(DISCLOSURE_TEXT);
-      expect(answer.warnings).toEqual([]);
+      // Neither account has a mix of its own (nor uses its holdings' look-through): the default 60/40, with a prompt each.
+      expect(answer.warnings.map((w) => [w.code, w.account_uuid]).sort()).toEqual(
+        [brokerage.uuid, workplace.uuid].map((uuid) => ['ASSET_MIX_MISSING', uuid]).sort(),
+      );
       expect(answer.assumptions.settings).toEqual(model.settings);
       const set = RETIREMENT_RETURN_SETS.vanguard_2026_09;
       expect(answer.assumptions.returns).toEqual({ stock_percent: set.stock_percent, bond_percent: set.bond_percent, cash_percent: set.cash_percent });

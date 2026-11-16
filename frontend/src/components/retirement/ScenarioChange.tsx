@@ -20,7 +20,6 @@ const FIELD_LABELS: Record<ScenarioRowKind, Record<string, string>> = {
     contribution_split: 'contribution split',
     employer_contribution_treatment: 'employer money',
     expected_return_percent: 'return',
-    stock_percent: 'mix',
   },
   spending: { fate: 'fate', amount_basis: 'amount', inflation_class: 'inflation', follows_curve: 'curve' },
   cash_flows: {

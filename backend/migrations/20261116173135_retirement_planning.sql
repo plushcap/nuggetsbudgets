@@ -8,6 +8,9 @@
 --  - accounts.tax_treatment, owner_person_id, tax_split and tax_split_as_of: facts about an
 --    account (how its withdrawals are taxed, whose it is, and for a workplace plan with several
 --    sources in one balance, 'mixed', how much of it is each, read off a statement on a date).
+--  - accounts.asset_mix, asset_mix_as_of and use_look_through: the account's stock, bond and
+--    cash mix, read off a statement on a date, and whether a plan reads its holdings' look-through
+--    instead (off unless chosen).
 --  - retirement_plans: one base plan per tenant, and its scenarios (parent_plan_id), one
 --    level deep. A scenario stores only what it changes: settings is a partial document
 --    there, and each row of the tables below in a scenario overrides the fields it lists in
@@ -19,7 +22,8 @@
 --    scenario's flow with overrides_cash_flow_id overrides that base flow's fields it lists in
 --    overridden_fields, or removes it when excluded; one without it is an addition.
 --
--- New, empty tables and four nullable columns on accounts: no rewrite. None of these tables
+-- New, empty tables, six nullable columns on accounts and a boolean one with a constant
+-- default: no rewrite. None of these tables
 -- grows with use, so none has a retention job.
 
 -- People -------------------------------------------------------------------------------
@@ -63,9 +67,13 @@ ALTER TABLE public.accounts
     ADD COLUMN owner_person_id integer,
     ADD COLUMN tax_split jsonb,
     ADD COLUMN tax_split_as_of date,
+    ADD COLUMN asset_mix jsonb,
+    ADD COLUMN asset_mix_as_of date,
+    ADD COLUMN use_look_through boolean DEFAULT false NOT NULL,
     ADD CONSTRAINT accounts_tax_treatment_check CHECK (((tax_treatment)::text = ANY (ARRAY[('taxable'::character varying)::text, ('traditional'::character varying)::text, ('roth'::character varying)::text, ('hsa'::character varying)::text, ('529'::character varying)::text, ('cash'::character varying)::text, ('pension'::character varying)::text, ('mixed'::character varying)::text, ('none'::character varying)::text]))),
     ADD CONSTRAINT accounts_tax_split_check CHECK ((jsonb_typeof(tax_split) = 'object'::text)),
     ADD CONSTRAINT accounts_tax_split_mixed_check CHECK (((tax_split IS NOT NULL) = ((tax_treatment IS NOT NULL) AND ((tax_treatment)::text = 'mixed'::text)))),
+    ADD CONSTRAINT accounts_asset_mix_check CHECK ((jsonb_typeof(asset_mix) = 'object'::text)),
     ADD CONSTRAINT accounts_owner_person_id_fkey FOREIGN KEY (tenant_id, owner_person_id)
         REFERENCES public.household_people(tenant_id, id) ON DELETE SET NULL (owner_person_id);
 
@@ -75,6 +83,9 @@ COMMENT ON COLUMN public.accounts.tax_treatment IS 'How withdrawals are taxed: t
 COMMENT ON COLUMN public.accounts.owner_person_id IS 'The household person who owns the account.';
 COMMENT ON COLUMN public.accounts.tax_split IS 'For a mixed account (tax_treatment mixed, and only then): the balance by treatment, in percent, {"traditional": 55, "roth": 35, "taxable": 10} (taxSplitSchema in @nuggets/shared: summing to 100, two parts or more).';
 COMMENT ON COLUMN public.accounts.tax_split_as_of IS 'The statement date tax_split was read from.';
+COMMENT ON COLUMN public.accounts.asset_mix IS 'The account''s mix, in percent, {"stock": 60, "bond": 35, "cash": 5} (assetMixSchema in @nuggets/shared: summing to 100), read off a statement. A plan uses it unless use_look_through is on and the account has priced holdings.';
+COMMENT ON COLUMN public.accounts.asset_mix_as_of IS 'The statement date asset_mix was read from.';
+COMMENT ON COLUMN public.accounts.use_look_through IS 'A plan takes the mix from the holdings'' look-through (their funds'' compositions) rather than asset_mix.';
 
 -- Plans and scenarios ------------------------------------------------------------------
 
@@ -192,9 +203,6 @@ CREATE TABLE public.retirement_account_settings (
     contribution_split jsonb,
     employer_contribution_treatment character varying(20) DEFAULT 'traditional'::character varying NOT NULL,
     expected_return_percent numeric(6,3),
-    stock_percent numeric(5,2),
-    bond_percent numeric(5,2),
-    cash_percent numeric(5,2),
     overridden_fields text[] DEFAULT '{}'::text[] NOT NULL,
     created_by_user_id integer,
     updated_by_user_id integer,
@@ -207,10 +215,6 @@ CREATE TABLE public.retirement_account_settings (
     CONSTRAINT retirement_account_settings_contribution_split_check CHECK ((jsonb_typeof(contribution_split) = 'object'::text)),
     CONSTRAINT retirement_account_settings_employer_treatment_check CHECK (((employer_contribution_treatment)::text = ANY (ARRAY[('traditional'::character varying)::text, ('roth'::character varying)::text]))),
     CONSTRAINT retirement_account_settings_return_check CHECK (expected_return_percent BETWEEN -50 AND 50),
-    CONSTRAINT retirement_account_settings_mix_check CHECK (
-        (stock_percent IS NULL AND bond_percent IS NULL AND cash_percent IS NULL)
-        OR (stock_percent >= 0 AND bond_percent >= 0 AND cash_percent >= 0 AND stock_percent + bond_percent + cash_percent = 100)
-    ),
     CONSTRAINT retirement_account_settings_tenant_fk FOREIGN KEY (tenant_id) REFERENCES public.tenants(id),
     CONSTRAINT retirement_account_settings_plan_id_fkey FOREIGN KEY (tenant_id, plan_id)
         REFERENCES public.retirement_plans(tenant_id, id) ON DELETE CASCADE,
@@ -224,13 +228,12 @@ CREATE INDEX idx_retirement_account_settings_account_id ON public.retirement_acc
 CREATE INDEX idx_retirement_account_settings_created_by_user_id ON public.retirement_account_settings USING btree (created_by_user_id);
 CREATE INDEX idx_retirement_account_settings_updated_by_user_id ON public.retirement_account_settings USING btree (updated_by_user_id);
 
-COMMENT ON TABLE public.retirement_account_settings IS 'A plan''s choices for one account: included, contributions, a return override and a manual mix; a scenario''s row overrides the base''s fields it lists in overridden_fields.';
+COMMENT ON TABLE public.retirement_account_settings IS 'A plan''s choices for one account: included, contributions and a return override; a scenario''s row overrides the base''s fields it lists in overridden_fields.';
 COMMENT ON COLUMN public.retirement_account_settings.overridden_fields IS 'In a scenario''s row: the fields it overrides (overriddenFieldsAfter in @nuggets/shared); its other fields are the base row''s, or the defaults. Empty in a base plan''s row.';
 COMMENT ON COLUMN public.retirement_account_settings.annual_contribution IS 'The member''s own contribution a year, stopping at the owner''s retirement.';
 COMMENT ON COLUMN public.retirement_account_settings.contribution_split IS 'For a mixed account: the member''s own contribution by treatment, in percent (as accounts.tax_split); NULL uses the account''s tax_split.';
 COMMENT ON COLUMN public.retirement_account_settings.employer_contribution_treatment IS 'Where the employer''s contribution goes in a workplace account: traditional (pre-tax) or roth.';
 COMMENT ON COLUMN public.retirement_account_settings.expected_return_percent IS 'A nominal annual return that overrides the one from the allocation.';
-COMMENT ON COLUMN public.retirement_account_settings.stock_percent IS 'The manual mix (with bond_percent and cash_percent, summing to 100); set, it wins over the account''s holdings.';
 
 -- A plan's spending: a fate per budget item ---------------------------------------------
 
@@ -422,9 +425,13 @@ DROP FUNCTION public.retirement_plans_one_level();
 DROP INDEX public.idx_accounts_owner_person_id;
 ALTER TABLE public.accounts
     DROP CONSTRAINT accounts_owner_person_id_fkey,
+    DROP CONSTRAINT accounts_asset_mix_check,
     DROP CONSTRAINT accounts_tax_split_mixed_check,
     DROP CONSTRAINT accounts_tax_split_check,
     DROP CONSTRAINT accounts_tax_treatment_check,
+    DROP COLUMN use_look_through,
+    DROP COLUMN asset_mix_as_of,
+    DROP COLUMN asset_mix,
     DROP COLUMN tax_split_as_of,
     DROP COLUMN tax_split,
     DROP COLUMN owner_person_id,

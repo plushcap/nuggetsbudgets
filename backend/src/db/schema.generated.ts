@@ -99,6 +99,14 @@ export interface Accounts {
   account_image: string | null;
   account_number: string | null;
   account_type: string;
+  /**
+   * The account's mix, in percent, {"stock": 60, "bond": 35, "cash": 5} (assetMixSchema in @nuggets/shared: summing to 100), read off a statement. A plan uses it unless use_look_through is on and the account has priced holdings.
+   */
+  asset_mix: Json | null;
+  /**
+   * The statement date asset_mix was read from.
+   */
+  asset_mix_as_of: string | null;
   close_account: Generated<boolean>;
   created_at: Generated<Timestamp>;
   /**
@@ -179,6 +187,10 @@ export interface Accounts {
   tenant_id: Generated<number>;
   type: Generated<string | null>;
   updated_at: Generated<Timestamp | null>;
+  /**
+   * A plan takes the mix from the holdings' look-through (their funds' compositions) rather than asset_mix.
+   */
+  use_look_through: Generated<boolean>;
   uuid: Generated<string>;
 }
 
@@ -1124,8 +1136,6 @@ export interface RetirementAccountSettings {
    */
   annual_contribution: Generated<Numeric>;
   annual_employer_contribution: Generated<Numeric>;
-  bond_percent: Numeric | null;
-  cash_percent: Numeric | null;
   /**
    * For a mixed account: the member's own contribution by treatment, in percent (as accounts.tax_split); NULL uses the account's tax_split.
    */
@@ -1147,10 +1157,6 @@ export interface RetirementAccountSettings {
    */
   overridden_fields: Generated<string[]>;
   plan_id: number;
-  /**
-   * The manual mix (with bond_percent and cash_percent, summing to 100); set, it wins over the account's holdings.
-   */
-  stock_percent: Numeric | null;
   tenant_id: Generated<number>;
   updated_at: Generated<Timestamp>;
   updated_by_user_id: number | null;

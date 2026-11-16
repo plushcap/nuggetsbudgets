@@ -14,6 +14,7 @@ import {
   employerContributionTreatment,
   splitFractions,
   taxSplitSchema,
+  assetMixSchema,
   milestoneKind,
   mergeScenario,
   phasesProblem,
@@ -25,6 +26,7 @@ import {
   suggestedTaxTreatment,
   taxTreatment,
   transactionType,
+  type AssetMix,
   type CashFlowDirection,
   type CashFlowEnd,
   type CashFlowFrequency,
@@ -76,12 +78,15 @@ const logger = createLogger({ service: 'RetirementModelService' });
  *
  * - Balances: AccountBalanceService (the one balance definition). When they can't be computed
  *   the accounts are left out of the model, each with a warning.
- * - Allocation: the plan's manual mix when it has one (it wins: holdings data can be stale);
- *   else the open lots' market value by each security's asset-class composition (its latest
- *   `fund_compositions` snapshot, dimension asset_class), else by its security_type, with the
- *   oldest price or snapshot date used as its as-of; without holdings, by treatment (cash all
- *   cash, others 60/40).
- * - Fee: the holdings' value-weighted expense ratio (a security without one counts as none).
+ * - Allocation, a fact of the account's (the same in every plan and scenario): when the account's
+ *   `use_look_through` is on and it has priced holdings, the open lots' market value by each
+ *   security's asset-class composition (its latest `fund_compositions` snapshot, dimension
+ *   asset_class), else by its security_type, with the oldest price or snapshot date used as its
+ *   as-of; otherwise the account's `asset_mix` (read off a statement, as of `asset_mix_as_of`);
+ *   otherwise by treatment (cash all cash, others 60/40), with an ASSET_MIX_MISSING warning for an
+ *   included non-cash account.
+ * - Fee: the holdings' value-weighted expense ratio (a security without one counts as none),
+ *   whenever the account has priced holdings, whichever the mix's source; else none.
  * - A budget item's actual figure: its average spend over the last 12 complete calendar months
  *   before the household's today (its transactions dated in them, filed under a period or not, the
  *   period closed or not), over the calendar months
@@ -111,8 +116,6 @@ interface Holdings {
   valueCents: number;
   allocation: RetirementAllocation;
   feePercent: number;
-  /** Whether any held security counted by its composition (else all by type). */
-  byComposition: boolean;
   /** The oldest of the held securities' latest price dates and the composition snapshots used. */
   asOf: string | null;
   /** The oldest of the held securities' latest price dates. */
@@ -159,9 +162,9 @@ async function holdingsOf(accountIds: number[]): Promise<Map<number, Holdings>> 
     snapshotOf.set(c.security_id, c.snapshot_date);
   }
 
-  const sums = new Map<number, { value: number; stock: number; bond: number; cash: number; fee: number; byComposition: boolean; asOf: string | null; pricesAsOf: string | null }>();
+  const sums = new Map<number, { value: number; stock: number; bond: number; cash: number; fee: number; asOf: string | null; pricesAsOf: string | null }>();
   for (const h of held) {
-    const sum = sums.get(h.account_id) ?? { value: 0, stock: 0, bond: 0, cash: 0, fee: 0, byComposition: false, asOf: null, pricesAsOf: null };
+    const sum = sums.get(h.account_id) ?? { value: 0, stock: 0, bond: 0, cash: 0, fee: 0, asOf: null, pricesAsOf: null };
     const weights = mixOf.get(h.security_id);
     const total = weights ? weights.stock + weights.bond + weights.cash : 0;
     sum.asOf = older(sum.asOf, h.price_date);
@@ -170,7 +173,6 @@ async function holdingsOf(accountIds: number[]): Promise<Map<number, Holdings>> 
       sum.stock += (h.cents * weights.stock) / total;
       sum.bond += (h.cents * weights.bond) / total;
       sum.cash += (h.cents * weights.cash) / total;
-      sum.byComposition = true;
       sum.asOf = older(sum.asOf, snapshotOf.get(h.security_id) ?? null);
     } else {
       sum[securityTypeClass(h.security_type)] += h.cents;
@@ -184,7 +186,6 @@ async function holdingsOf(accountIds: number[]): Promise<Map<number, Holdings>> 
       valueCents: s.value,
       allocation: { stock: s.stock / s.value, bond: s.bond / s.value, cash: s.cash / s.value },
       feePercent: s.fee / s.value,
-      byComposition: s.byComposition,
       asOf: s.asOf,
       pricesAsOf: s.pricesAsOf,
     });
@@ -283,7 +284,13 @@ function readSplit(stored: unknown): Partial<Record<ModelTaxTreatment, number>> 
 }
 
 const centsOrNull = (value: string | null): number | null => (value === null ? null : numericToCents(value));
-const fraction = (percent: string | null): number => (percent === null ? 0 : Number(percent) / 100);
+
+/** An account's stored mix in percent, or null when unset or it doesn't read (then the default applies, with a warning). */
+function storedMix(stored: unknown): AssetMix | null {
+  if (stored === null || stored === undefined) return null;
+  const parsed = assetMixSchema.safeParse(stored);
+  return parsed.success ? parsed.data : null;
+}
 
 export async function buildRetirementModel(planUuid: string): Promise<RetirementModelAnswer> {
   const plan = await planByUuid(planUuid);
@@ -300,7 +307,7 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
   const people = await getDb().selectFrom('household_people').select(['id', 'uuid', 'name', 'birth_date', 'relationship', 'sort_order']).orderBy('sort_order').orderBy('birth_date').orderBy('id').execute();
   const accounts = await getDb()
       .selectFrom('accounts')
-      .select(['id', 'uuid', 'name', 'type', 'account_type', 'subtype', 'tax_treatment', 'owner_person_id', 'tax_split', 'tax_split_as_of', 'close_account', 'hide_account'])
+      .select(['id', 'uuid', 'name', 'type', 'account_type', 'subtype', 'tax_treatment', 'owner_person_id', 'tax_split', 'tax_split_as_of', 'asset_mix', 'asset_mix_as_of', 'use_look_through', 'close_account', 'hide_account'])
       // Liabilities aren't in a plan in this phase.
       .where((eb) => eb.or([eb('type', 'is', null), eb('type', '!=', assetType.enum.Liability)]))
       .orderBy('name')
@@ -410,18 +417,24 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
     const balance = balances ? (balances.get(account.id) ?? 0) : null;
     const balanceCents = balance === null ? null : Math.round(balance * 100);
     const held = holdings.get(account.id);
+    // The account's mix as read off a statement, unless it asks for the holdings' look-through (and has priced holdings).
+    const mixPercent = storedMix(account.asset_mix);
+    const lookThroughUnavailable = account.use_look_through && !held;
     let allocation: RetirementAllocation;
     let allocationSource: RetirementAllocationSource;
-    // A mix given by hand wins: holdings' prices and compositions can be stale.
-    if (row && row.stock_percent !== null && row.bond_percent !== null && row.cash_percent !== null) {
-      allocation = { stock: fraction(row.stock_percent), bond: fraction(row.bond_percent), cash: fraction(row.cash_percent) };
-      allocationSource = 'manual';
-    } else if (held) {
+    let allocationAsOf: string | null;
+    if (account.use_look_through && held) {
       allocation = held.allocation;
-      allocationSource = held.byComposition ? 'holdings' : 'security_type';
+      allocationSource = 'look_through';
+      allocationAsOf = held.asOf;
+    } else if (mixPercent) {
+      allocation = { stock: mixPercent.stock / 100, bond: mixPercent.bond / 100, cash: mixPercent.cash / 100 };
+      allocationSource = 'account';
+      allocationAsOf = account.asset_mix_as_of;
     } else {
       allocation = treatment === taxTreatment.enum.cash ? ALL_CASH : SIXTY_FORTY;
       allocationSource = 'default';
+      allocationAsOf = null;
     }
     const mixed = treatment === taxTreatment.enum.mixed;
     // A mixed account's split as stored (the database holds one exactly when it is mixed).
@@ -432,6 +445,16 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
     } else if (mixed && taxSplit === null) {
       warnings.push({ code: 'TAX_SPLIT_INVALID', account_uuid: account.uuid, message: `The tax split of ${account.name} doesn't add up, so the plan leaves it out. Edit the account's split.` });
     }
+    const included = row ? row.included : defaultAccountIncluded({ ...account, tax_treatment: stored });
+    if (inModel && included && allocationSource === 'default' && treatment !== taxTreatment.enum.cash) {
+      warnings.push({
+        code: 'ASSET_MIX_MISSING',
+        account_uuid: account.uuid,
+        message: lookThroughUnavailable
+          ? `${account.name} is set to use its holdings' look-through but has no priced holdings, and has no mix of its own, so the plan assumes 60% stock and 40% bonds. Set its mix from a statement.`
+          : `${account.name} has no mix of its own, so the plan assumes 60% stock and 40% bonds. Set its mix from a statement.`,
+      });
+    }
     if (inModel) {
       modelAccounts.push({
         uuid: account.uuid,
@@ -439,7 +462,7 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
         balance_cents: balanceCents,
         tax_treatment: treatment as ModelAccountTreatment,
         owner_person_uuid: uuidOfPerson(account.owner_person_id),
-        included: row ? row.included : defaultAccountIncluded({ ...account, tax_treatment: stored }),
+        included,
         annual_contribution_cents: row ? numericToCents(row.annual_contribution) : 0,
         annual_employer_contribution_cents: row ? numericToCents(row.annual_employer_contribution) : 0,
         allocation,
@@ -465,9 +488,15 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
       suggested_tax_treatment: suggested,
       owner_person_uuid: uuidOfPerson(account.owner_person_id),
       allocation_source: allocationSource,
-      allocation_as_of: allocationSource === 'holdings' || allocationSource === 'security_type' ? (held?.asOf ?? null) : null,
-      prices_as_of: allocationSource === 'holdings' || allocationSource === 'security_type' ? (held?.pricesAsOf ?? null) : null,
+      allocation_as_of: allocationAsOf,
+      // The holdings' prices date their value and the fee, whichever the mix's source.
+      prices_as_of: held?.pricesAsOf ?? null,
       holdings_value_cents: held?.valueCents ?? 0,
+      has_holdings: held !== undefined,
+      asset_mix: mixPercent,
+      asset_mix_as_of: account.asset_mix_as_of,
+      use_look_through: account.use_look_through,
+      look_through_unavailable: lookThroughUnavailable,
       settings: row ? apiRow<typeof row, NonNullable<AccountMeta['settings']>>(row) : null,
     });
   }

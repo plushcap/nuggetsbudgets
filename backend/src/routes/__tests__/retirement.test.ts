@@ -294,6 +294,60 @@ describe('Retirement planning routes', () => {
       expect(foreign.status).toBe(400);
       expect(foreign.body).toMatchObject({ code: 'INVALID_REFERENCE', field: 'owner_person_id' });
     });
+
+    it('takes an asset mix, its date and the look-through choice as the account\'s facts, each kept when not sent', async () => {
+      const facts = await put(`/api/accounts/${workplace.uuid}/retirement`, { asset_mix: { stock: 70, bond: 20, cash: 10 }, asset_mix_as_of: '2026-09-30' });
+      expect(facts.status, JSON.stringify(facts.body)).toBe(200);
+      expect(facts.body).toMatchObject({ asset_mix: { stock: 70, bond: 20, cash: 10 }, asset_mix_as_of: '2026-09-30', use_look_through: false, tax_treatment: 'mixed' });
+      await put(`/api/accounts/${brokerage.uuid}/retirement`, { use_look_through: true }).expect(200);
+
+      // The whole-account PUT leaves them as they are when it doesn't send them, and sets them when it does.
+      await put(`/api/accounts/${workplace.uuid}`, { ...accountBody, notes: 'Mix kept' }).expect(200);
+      const after = (await get(`/api/accounts/${workplace.uuid}`).expect(200)).body;
+      expect(after).toMatchObject({ asset_mix: { stock: 70, bond: 20, cash: 10 }, asset_mix_as_of: '2026-09-30', use_look_through: false });
+      const list = (await get('/api/accounts').expect(200)).body;
+      expect(list.accounts.find((a: { uuid: string }) => a.uuid === brokerage.uuid)).toMatchObject({ asset_mix: null, asset_mix_as_of: null, use_look_through: true });
+      // As FormData sends them: the mix as JSON text, the flag as "true"/"false".
+      const asText = await put(`/api/accounts/${workplace.uuid}`, { ...accountBody, asset_mix: JSON.stringify({ stock: 70, bond: 20, cash: 10 }), use_look_through: 'false' });
+      expect(asText.status, JSON.stringify(asText.body)).toBe(200);
+      expect(asText.body).toMatchObject({ asset_mix: { stock: 70, bond: 20, cash: 10 }, use_look_through: false });
+    });
+
+    it('refuses a mix that does not add up to 100, has more than 2 decimals, misses a part or has another key, and leaves it as it was', async () => {
+      const refused = async (body: object) => {
+        const res = await put(`/api/accounts/${workplace.uuid}/retirement`, body);
+        expect(res.status, JSON.stringify(res.body)).toBe(400);
+        expect(res.body.code).toBe('VALIDATION_ERROR');
+        return res.body as { message: string; details: { field: string }[] };
+      };
+      const sum = await refused({ asset_mix: { stock: 70, bond: 20, cash: 5 } });
+      expect(sum.details[0]?.field).toBe('asset_mix');
+      expect(sum.message).toBe('Stock, bonds and cash add up to 100.');
+      await refused({ asset_mix: { stock: 70.005, bond: 19.995, cash: 10 } });
+      await refused({ asset_mix: { stock: 80, bond: 20 } });
+      await refused({ asset_mix: { stock: 110, bond: -10, cash: 0 } });
+      await refused({ asset_mix: { stock: 60, bond: 30, cash: 10, gold: 0 } });
+      await refused({ asset_mix: { stock: '60', bond: 30, cash: 10 } });
+      await refused({ asset_mix: [60, 30, 10] });
+      await refused({ asset_mix_as_of: '2026-02-30' });
+      await refused({ use_look_through: 'yes' });
+      // A plan's old mix fields are refused on both routes, not dropped.
+      await refused({ stock_percent: 60 });
+      const planMix = await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${workplace.uuid}`, { stock_percent: 60, bond_percent: 40, cash_percent: 0 });
+      expect(planMix.status).toBe(400);
+      // Two decimals are fine.
+      await put(`/api/accounts/${workplace.uuid}/retirement`, { asset_mix: { stock: 33.33, bond: 33.33, cash: 33.34 } }).expect(200);
+      await put(`/api/accounts/${workplace.uuid}/retirement`, { asset_mix: { stock: 70, bond: 20, cash: 10 } }).expect(200);
+      expect((await get(`/api/accounts/${workplace.uuid}`).expect(200)).body).toMatchObject({ asset_mix: { stock: 70, bond: 20, cash: 10 }, asset_mix_as_of: '2026-09-30' });
+
+      // Another ledger's account is not found, and stays as it was.
+      const theirs = await one(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Their brokerage', 'investment', 'investments', 'Asset') RETURNING id, uuid`, [], other);
+      await put(`/api/accounts/${theirs.uuid}/retirement`, { asset_mix: { stock: 100, bond: 0, cash: 0 }, use_look_through: true }).expect(404);
+      const untouched = await one<{ asset_mix: unknown; use_look_through: boolean }>('SELECT asset_mix, use_look_through FROM accounts WHERE id = $1', [theirs.id], other);
+      expect(untouched).toEqual({ asset_mix: null, use_look_through: false });
+      // The database refuses a mix that isn't an object.
+      await expect(tenant.pool.query(`UPDATE accounts SET asset_mix = '[60, 40, 0]' WHERE id = $1`, [workplace.id])).rejects.toMatchObject({ code: '23514' });
+    });
   });
 
   describe('a plan\'s rows', () => {
@@ -351,22 +405,16 @@ describe('Retirement planning routes', () => {
       await del(`/api/retirement/plans/${basePlan.uuid}/spending/${newItem.uuid}`).expect(200);
     });
 
-    it('takes account settings with a manual mix that adds up to 100, and refuses another ledger\'s account', async () => {
-      const bad = await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${workplace.uuid}`, { stock_percent: 70, bond_percent: 20 });
-      expect(bad.status).toBe(400);
-      const sum = await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${workplace.uuid}`, { stock_percent: 70, bond_percent: 20, cash_percent: 5 });
-      expect(sum.status).toBe(400);
+    it('takes account settings, and refuses another ledger\'s account', async () => {
       const ok = await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${workplace.uuid}`, {
-        stock_percent: 70,
-        bond_percent: 20,
-        cash_percent: 10,
         annual_contribution: 12000,
         annual_employer_contribution: 4000,
         contribution_split: { traditional: 25, roth: 75 },
         employer_contribution_treatment: 'roth',
       });
       expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-      expect(ok.body).toMatchObject({ included: true, annual_contribution: '12000.00', contribution_split: { traditional: 25, roth: 75 }, employer_contribution_treatment: 'roth', stock_percent: '70.00' });
+      expect(ok.body).toMatchObject({ included: true, annual_contribution: '12000.00', contribution_split: { traditional: 25, roth: 75 }, employer_contribution_treatment: 'roth' });
+      expect(ok.body).not.toHaveProperty('stock_percent');
       // A contribution split is a mixed account's.
       const notMixed = await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${checking.uuid}`, { contribution_split: { traditional: 50, roth: 50 } });
       expect(notMixed.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'contribution_split' });
@@ -436,7 +484,7 @@ describe('Retirement planning routes', () => {
   });
 
   describe('the model', () => {
-    it('reads balances, allocation and fees from the holdings, the manual mix, and the treatment', async () => {
+    it('reads balances, allocation and fees: the look-through where it is chosen, the account\'s mix, and the treatment', async () => {
       const answer = await model(basePlan.uuid);
       expect(answer.plan).toEqual({ uuid: basePlan.uuid, name: 'Our plan', is_scenario: false, base_plan_uuid: basePlan.uuid });
       expect(answer.warnings).toEqual([]);
@@ -461,9 +509,12 @@ describe('Retirement planning routes', () => {
       expect(b?.fee_percent).toBeCloseTo(0.3, 10);
       // As of the oldest data it rests on: the fund's composition snapshot, 10 days old (the prices are a day old).
       const days = await one<{ ten: string; one: string }>('SELECT (app_today() - 10)::text AS ten, (app_today() - 1)::text AS one');
-      expect(meta(brokerage.uuid)).toMatchObject({ allocation_source: 'holdings', allocation_as_of: days.ten, prices_as_of: days.one, holdings_value_cents: 200_000 });
+      expect(meta(brokerage.uuid)).toMatchObject({
+        allocation_source: 'look_through', allocation_as_of: days.ten, prices_as_of: days.one, holdings_value_cents: 200_000,
+        has_holdings: true, use_look_through: true, asset_mix: null, look_through_unavailable: false,
+      });
 
-      // The manual mix, the contributions and the Roth parts.
+      // The account's own mix, the contributions and the Roth parts.
       expect(acct(workplace.uuid)).toMatchObject({
         tax_treatment: 'mixed',
         owner_person_uuid: self.uuid,
@@ -475,24 +526,74 @@ describe('Retirement planning routes', () => {
         contribution_split: { traditional: 0.25, roth: 0.75 },
         employer_contribution_treatment: 'roth',
       });
-      expect(meta(workplace.uuid)).toMatchObject({ allocation_source: 'manual', allocation_as_of: null, source: 'base' });
+      expect(meta(workplace.uuid)).toMatchObject({
+        allocation_source: 'account', allocation_as_of: '2026-09-30', source: 'base', asset_mix: { stock: 70, bond: 20, cash: 10 },
+        asset_mix_as_of: '2026-09-30', use_look_through: false, has_holdings: false, prices_as_of: null,
+      });
     });
 
-    it('takes a mix given by hand over the holdings, and the holdings again when it is cleared', async () => {
-      const existing = await one<{ id: number } | undefined>('SELECT id FROM retirement_account_settings WHERE plan_id = $1 AND account_id = $2', [basePlan.id, brokerage.id]);
+    it('takes the account\'s mix over the holdings unless the look-through is chosen, keeping the holdings\' fee either way', async () => {
+      const facts = (uuid: string, body: object) => put(`/api/accounts/${uuid}/retirement`, body).expect(200);
+      const brokerageOf = (answer: RetirementModelAnswer) => ({
+        account: answer.model.accounts.find((a) => a.uuid === brokerage.uuid),
+        meta: answer.accounts.find((a) => a.account_uuid === brokerage.uuid),
+      });
       try {
-        await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${brokerage.uuid}`, { stock_percent: 90, bond_percent: 10, cash_percent: 0 }).expect(200);
+        // Unchecked, with a mix: the mix, dated by its statement; the prices still date the fee.
+        await facts(brokerage.uuid, { use_look_through: false, asset_mix: { stock: 90, bond: 10, cash: 0 }, asset_mix_as_of: '2026-10-31' });
+        let { account, meta } = brokerageOf(await model(basePlan.uuid));
+        expect(account?.allocation).toEqual({ stock: 0.9, bond: 0.1, cash: 0 });
+        expect(meta).toMatchObject({ allocation_source: 'account', allocation_as_of: '2026-10-31', has_holdings: true, holdings_value_cents: 200_000, look_through_unavailable: false });
+        expect(meta?.prices_as_of).not.toBeNull();
+        expect(account?.fee_percent).toBeCloseTo(0.3, 10);
+
+        // Checked: the look-through wins over the mix.
+        await facts(brokerage.uuid, { use_look_through: true });
+        ({ account, meta } = brokerageOf(await model(basePlan.uuid)));
+        expect(meta?.allocation_source).toBe('look_through');
+        expect(account?.allocation.stock).toBeCloseTo(0.3, 10);
+        expect(account?.fee_percent).toBeCloseTo(0.3, 10);
+
+        // Unchecked without a mix: the default 60/40 for an investment account, with a prompt to set one.
+        await facts(brokerage.uuid, { use_look_through: false, asset_mix: null, asset_mix_as_of: null });
         let answer = await model(basePlan.uuid);
-        expect(answer.model.accounts.find((a) => a.uuid === brokerage.uuid)?.allocation).toEqual({ stock: 0.9, bond: 0.1, cash: 0 });
-        expect(answer.accounts.find((a) => a.account_uuid === brokerage.uuid)).toMatchObject({ allocation_source: 'manual', allocation_as_of: null, prices_as_of: null, holdings_value_cents: 200_000 });
-        // The fee is still the holdings'.
-        expect(answer.model.accounts.find((a) => a.uuid === brokerage.uuid)?.fee_percent).toBeCloseTo(0.3, 10);
-        await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${brokerage.uuid}`, { stock_percent: null, bond_percent: null, cash_percent: null }).expect(200);
+        ({ account, meta } = brokerageOf(answer));
+        expect(account?.allocation).toEqual({ stock: 0.6, bond: 0.4, cash: 0 });
+        expect(meta).toMatchObject({ allocation_source: 'default', allocation_as_of: null });
+        expect(account?.fee_percent).toBeCloseTo(0.3, 10);
+        expect(answer.warnings).toEqual([expect.objectContaining({ code: 'ASSET_MIX_MISSING', account_uuid: brokerage.uuid })]);
+
+        // Left out of the plan: no prompt.
+        await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${brokerage.uuid}`, { included: false }).expect(200);
+        expect((await model(basePlan.uuid)).warnings).toEqual([]);
+        await del(`/api/retirement/plans/${basePlan.uuid}/accounts/${brokerage.uuid}`).expect(200);
+
+        // Checked on an account with no priced holdings (the 401(k)): its mix, and the source says the look-through was unavailable.
+        await facts(workplace.uuid, { use_look_through: true });
         answer = await model(basePlan.uuid);
-        expect(answer.accounts.find((a) => a.account_uuid === brokerage.uuid)?.allocation_source).toBe('holdings');
-        expect(answer.model.accounts.find((a) => a.uuid === brokerage.uuid)?.allocation.stock).toBeCloseTo(0.3, 10);
+        const workplaceMeta = answer.accounts.find((a) => a.account_uuid === workplace.uuid);
+        expect(workplaceMeta).toMatchObject({ allocation_source: 'account', use_look_through: true, has_holdings: false, look_through_unavailable: true, allocation_as_of: '2026-09-30' });
+        expect(answer.model.accounts.find((a) => a.uuid === workplace.uuid)?.allocation).toEqual({ stock: 0.7, bond: 0.2, cash: 0.1 });
+        // …and without a mix either, the default, with the prompt.
+        await facts(workplace.uuid, { asset_mix: null });
+        answer = await model(basePlan.uuid);
+        expect(answer.accounts.find((a) => a.account_uuid === workplace.uuid)).toMatchObject({ allocation_source: 'default', look_through_unavailable: true });
+        expect(answer.warnings.filter((w) => w.account_uuid === workplace.uuid)).toEqual([
+          expect.objectContaining({ code: 'ASSET_MIX_MISSING', message: expect.stringContaining('no priced holdings') }),
+        ]);
+
+        // A cash account at the default is all cash, and no prompt.
+        expect(answer.warnings.some((w) => w.account_uuid === checking.uuid)).toBe(false);
+
+        // A scenario reads the same mix: it is the account's.
+        const probe = (await post('/api/retirement/plans', { name: 'Mix probe', parent_plan_uuid: basePlan.uuid }).expect(201)).body;
+        await facts(workplace.uuid, { asset_mix: { stock: 50, bond: 50, cash: 0 } });
+        const inScenario = await model(probe.uuid);
+        expect(inScenario.model.accounts.find((a) => a.uuid === workplace.uuid)?.allocation).toEqual({ stock: 0.5, bond: 0.5, cash: 0 });
+        await del(`/api/retirement/plans/${probe.uuid}`).expect(200);
       } finally {
-        if (!existing) await del(`/api/retirement/plans/${basePlan.uuid}/accounts/${brokerage.uuid}`).expect(200);
+        await facts(brokerage.uuid, { use_look_through: true, asset_mix: null, asset_mix_as_of: null });
+        await facts(workplace.uuid, { use_look_through: false, asset_mix: { stock: 70, bond: 20, cash: 10 }, asset_mix_as_of: '2026-09-30' });
       }
     });
 

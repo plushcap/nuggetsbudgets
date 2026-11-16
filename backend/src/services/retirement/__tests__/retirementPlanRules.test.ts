@@ -277,7 +277,7 @@ describe('mergeScenario: only the fields a scenario row overrides', () => {
       'milestone_date',
       'follows_curve',
     ]);
-    expect(overriddenFieldsAfter('accounts', [], ['bond_percent'])).toEqual(['stock_percent', 'bond_percent', 'cash_percent']);
+    expect(overriddenFieldsAfter('accounts', [], ['expected_return_percent'])).toEqual(['expected_return_percent']);
     expect(overriddenFieldsAfter('cash_flows', ['amount'], ['excluded', 'end_date'])).toEqual(['amount', 'end_kind', 'end_person_id', 'end_age_years', 'end_date']);
     expect(overriddenGroupLeads('cash_flows', ['amount', 'end_kind', 'end_person_id', 'end_age_years', 'end_date'])).toEqual(['amount', 'end_kind']);
   });

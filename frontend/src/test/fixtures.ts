@@ -140,6 +140,9 @@ export function account(overrides: Partial<AccountWire> & { id: number; name: st
     owner_person_id: null,
     tax_split: null,
     tax_split_as_of: null,
+    asset_mix: null,
+    asset_mix_as_of: null,
+    use_look_through: false,
     ...overrides,
   });
 }

@@ -267,6 +267,9 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
     owner_person_id,
     tax_split,
     tax_split_as_of,
+    asset_mix,
+    asset_mix_as_of,
+    use_look_through,
   } = parsed.data;
   await refuseMissingInstitution(institution_id);
   await refuseRetirementFactsProblem(stored, { tax_treatment, owner_person_id, tax_split });
@@ -336,6 +339,9 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
   if (owner_person_id !== undefined) updateValues.owner_person_id = owner_person_id;
   if (tax_split !== undefined) updateValues.tax_split = tax_split === null ? null : JSON.stringify(tax_split);
   if (tax_split_as_of !== undefined) updateValues.tax_split_as_of = tax_split_as_of;
+  if (asset_mix !== undefined) updateValues.asset_mix = asset_mix === null ? null : JSON.stringify(asset_mix);
+  if (asset_mix_as_of !== undefined) updateValues.asset_mix_as_of = asset_mix_as_of;
+  if (use_look_through !== undefined) updateValues.use_look_through = use_look_through;
 
   logger.debug({ uuid, accountId }, 'Executing account UPDATE query');
   const updated = await getDb()
@@ -371,8 +377,9 @@ async function dropContributionSplitsOffMixed(accountId: number, treatmentAfter:
 
 /**
  * Set only an account's retirement facts (PUT /api/accounts/:uuid/retirement): tax_treatment,
- * owner_person_id, tax_split and tax_split_as_of, each changed only when sent, under the rules the
- * whole-account PUT has (refuseRetirementFactsProblem). The MCP tools set them with it, without
+ * owner_person_id, tax_split and tax_split_as_of, asset_mix, asset_mix_as_of and use_look_through,
+ * each changed only when sent, under the rules the whole-account PUT has
+ * (refuseRetirementFactsProblem; the mix's own rules, assetMixSchema, the body schema has checked). The MCP tools set them with it, without
  * re-sending the account's other fields. The row is locked FOR UPDATE first, so two changes of
  * the treatment and the split can't each pass the check against the other's old value.
  */
@@ -384,7 +391,7 @@ export async function setAccountRetirementFacts(uuid: string, facts: AccountReti
     .forUpdate()
     .executeTakeFirst();
   if (!stored) throw accountNotFound();
-  const { tax_treatment, owner_person_id, tax_split, tax_split_as_of } = facts;
+  const { tax_treatment, owner_person_id, tax_split, tax_split_as_of, asset_mix, asset_mix_as_of, use_look_through } = facts;
   await refuseRetirementFactsProblem(stored, { tax_treatment, owner_person_id, tax_split });
 
   const values: UpdateObject<DB, 'accounts'> = { updated_at: sql<Date>`NOW()` };
@@ -392,11 +399,14 @@ export async function setAccountRetirementFacts(uuid: string, facts: AccountReti
   if (owner_person_id !== undefined) values.owner_person_id = owner_person_id;
   if (tax_split !== undefined) values.tax_split = tax_split === null ? null : JSON.stringify(tax_split);
   if (tax_split_as_of !== undefined) values.tax_split_as_of = tax_split_as_of;
+  if (asset_mix !== undefined) values.asset_mix = asset_mix === null ? null : JSON.stringify(asset_mix);
+  if (asset_mix_as_of !== undefined) values.asset_mix_as_of = asset_mix_as_of;
+  if (use_look_through !== undefined) values.use_look_through = use_look_through;
   const updated = await getDb()
     .updateTable('accounts')
     .set(values)
     .where('id', '=', stored.id)
-    .returning(['id', 'uuid', 'name', 'tax_treatment', 'owner_person_id', 'tax_split', 'tax_split_as_of', 'updated_at'])
+    .returning(['id', 'uuid', 'name', 'tax_treatment', 'owner_person_id', 'tax_split', 'tax_split_as_of', 'asset_mix', 'asset_mix_as_of', 'use_look_through', 'updated_at'])
     .executeTakeFirstOrThrow();
   await dropContributionSplitsOffMixed(stored.id, tax_treatment);
   return updated;

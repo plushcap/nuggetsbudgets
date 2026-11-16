@@ -66,6 +66,9 @@ interface AccountListRow {
   owner_person_id: number | null;
   tax_split: unknown;
   tax_split_as_of: string | null;
+  asset_mix: unknown;
+  asset_mix_as_of: string | null;
+  use_look_through: boolean;
   created_at: Date | null;
   updated_at: Date | null;
   institution_id: number | null;
@@ -132,6 +135,9 @@ export async function listAccounts(filters: AccountListFilters) {
       a.owner_person_id,
       a.tax_split,
       a.tax_split_as_of,
+      a.asset_mix,
+      a.asset_mix_as_of,
+      a.use_look_through,
       a.created_at,
       a.updated_at,
       ai.id as institution_id,

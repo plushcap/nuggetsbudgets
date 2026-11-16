@@ -729,6 +729,15 @@ export const createDefaultTaxSplitForm = (): TaxSplitFormData => ({
   pension: '',
 });
 
+/** An account's mix (stock, bonds, cash), in percent, as text: '' for a part not given. */
+export interface AssetMixFormData {
+  stock: string;
+  bond: string;
+  cash: string;
+}
+
+export const createDefaultAssetMixForm = (): AssetMixFormData => ({ stock: '', bond: '', cash: '' });
+
 /** An account in a plan (Accounts tab): its own facts, and the plan's settings for it. */
 export interface RetirementAccountFormData {
   /** The account's own facts, which every plan reads. 'unset' leaves the suggestion. */
@@ -737,6 +746,10 @@ export interface RetirementAccountFormData {
   /** A mixed account's balance by treatment, and the statement's date. */
   tax_split: TaxSplitFormData;
   tax_split_as_of: string;
+  /** The account's mix from a statement (all empty: none), its date, and whether the plan reads the holdings' look-through instead. */
+  asset_mix: AssetMixFormData;
+  asset_mix_as_of: string;
+  use_look_through: boolean;
   /** The plan's. */
   included: boolean;
   annual_contribution: number | null;
@@ -746,10 +759,6 @@ export interface RetirementAccountFormData {
   contribution_split: TaxSplitFormData;
   employer_contribution_treatment: EmployerContributionTreatment;
   expected_return_percent: string;
-  manual_mix: boolean;
-  stock_percent: string;
-  bond_percent: string;
-  cash_percent: string;
 }
 
 export const createDefaultRetirementAccountForm = (): RetirementAccountFormData => ({
@@ -757,6 +766,9 @@ export const createDefaultRetirementAccountForm = (): RetirementAccountFormData 
   owner_person: 'none',
   tax_split: createDefaultTaxSplitForm(),
   tax_split_as_of: '',
+  asset_mix: createDefaultAssetMixForm(),
+  asset_mix_as_of: '',
+  use_look_through: false,
   included: true,
   annual_contribution: null,
   annual_employer_contribution: null,
@@ -764,10 +776,6 @@ export const createDefaultRetirementAccountForm = (): RetirementAccountFormData 
   contribution_split: createDefaultTaxSplitForm(),
   employer_contribution_treatment: 'traditional',
   expected_return_percent: '',
-  manual_mix: false,
-  stock_percent: '',
-  bond_percent: '',
-  cash_percent: '',
 });
 
 /** A plan's assumptions (Assumptions tab): the settings document, its numbers as text. */
