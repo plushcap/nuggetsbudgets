@@ -220,7 +220,7 @@ const EnvelopeBalancesReportPage: React.FC = () => {
             columns={['Month', 'Balance']}
             rows={points.map((point) => [point.x, <Money key="balance" amount={point.y} tone="negative" />])}
           >
-            <TrendChart series={[{ id: seriesName, data: points }]} />
+            <TrendChart key={chosen?.budget_item_uuid ?? ALL} series={[{ id: seriesName, data: points }]} />
           </ChartFigure>
         ) : (
           <SectionCard label={`${seriesName} over time`} flush padded>

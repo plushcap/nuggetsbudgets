@@ -14,7 +14,19 @@ import EnvelopeBalancesReportPage from '../EnvelopeBalancesReportPage';
  * The amounts here are made up.
  */
 
-vi.mock('@nivo/line', () => ({ ResponsiveLine: () => null }));
+// The chart, drawn as nothing; how many times one was put on the page.
+const chart = vi.hoisted(() => ({ mounts: 0 }));
+vi.mock('@nivo/line', async () => {
+  const { useEffect } = await import('react');
+  return {
+    ResponsiveLine: () => {
+      useEffect(() => {
+        chart.mounts += 1;
+      }, []);
+      return null;
+    },
+  };
+});
 const saved = vi.hoisted(() => ({ files: [] as { blob: Blob; name: string }[] }));
 vi.mock('../../utils/saveBlob', () => ({ saveBlob: (blob: Blob, name: string) => saved.files.push({ blob, name }) }));
 // What a Radix menu asks of the DOM to open, which jsdom lacks.
@@ -78,6 +90,16 @@ describe('Envelope balances', () => {
     expect(band.getByText('Overdrawn').closest('.stat')?.querySelector('.stat-value')).toHaveTextContent(/^0$/);
     expect(band.getByText('Envelopes').closest('.stat')?.querySelector('.stat-value')).toHaveTextContent(/^2$/);
     expect(screen.getByRole('link', { name: 'Vacation' })).toHaveAttribute('href', `/budget-items/${uuidFor(3, 2)}/view`);
+  });
+
+  it('draws a new chart for another envelope, so a tooltip from the last one does not stay on it', async () => {
+    renderPage();
+    await rowsOf('By envelope');
+    const before = chart.mounts;
+    await userEvent.click(screen.getByRole('combobox', { name: 'Show' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Vacation' }));
+    expect(await screen.findByText('Vacation over time')).toBeInTheDocument();
+    expect(chart.mounts).toBeGreaterThan(before);
   });
 
   it('asks for the range chosen', async () => {

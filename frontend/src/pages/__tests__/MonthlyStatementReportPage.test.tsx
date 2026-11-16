@@ -14,7 +14,14 @@ import MonthlyStatementReportPage from '../MonthlyStatementReportPage';
  * same lines. The amounts here are made up.
  */
 
-vi.mock('@nivo/bar', () => ({ ResponsiveBar: () => null }));
+// The chart, drawn as nothing; the props it was last given.
+const bar = vi.hoisted(() => ({ props: null as null | { margin?: { bottom?: number }; axisBottom?: { tickRotation?: number } } }));
+vi.mock('@nivo/bar', () => ({
+  ResponsiveBar: (props: typeof bar.props) => {
+    bar.props = props;
+    return null;
+  },
+}));
 const saved = vi.hoisted(() => ({ files: [] as { blob: Blob; name: string }[] }));
 vi.mock('../../utils/saveBlob', () => ({ saveBlob: (blob: Blob, name: string) => saved.files.push({ blob, name }) }));
 
@@ -151,6 +158,26 @@ describe('Monthly statement', () => {
         'Envelope account,,Moved to Savings (2 transfers),,800.00,',
       ].join('\n'),
     );
+  });
+
+  it("fits a phone: the chart's group names slant under their bars, and the tables leave Planned out", async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 519px)', media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+    renderPage();
+    const income = await screen.findByRole('region', { name: 'Income' });
+    expect(bar.props?.axisBottom?.tickRotation).toBeLessThan(0);
+    expect(bar.props?.margin?.bottom).toBeGreaterThan(32);
+    // Planned is hidden below the sm breakpoint, header and cells; Actual and Remaining stay.
+    const header = within(income).getByRole('columnheader', { name: 'Planned' });
+    expect(header).toHaveClass('max-sm:hidden');
+    expect(within(income).getByRole('columnheader', { name: 'Remaining' })).not.toHaveClass('max-sm:hidden');
+    const salary = within(income).getByRole('rowheader', { name: 'Salary' }).closest('tr');
+    expect([...(salary?.querySelectorAll('td') ?? [])].map((cell) => cell.classList.contains('max-sm:hidden'))).toEqual([true, false, false]);
+  });
+
+  it('keeps the chart\'s group names level on a wider screen', async () => {
+    renderPage();
+    await screen.findByRole('region', { name: 'Income' });
+    expect(bar.props?.axisBottom?.tickRotation).toBe(0);
   });
 
   it('says a closed month is closed', async () => {

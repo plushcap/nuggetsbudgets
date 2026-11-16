@@ -66,9 +66,15 @@ const owedColumns = (tagName: string): readonly CsvColumn<OwedRow>[] => [
   { name: 'owed', value: (row) => csvAmount(row.owed) },
 ];
 
+/**
+ * The "By group" table's total row. Its owed is what the groups still owe (`outstanding.amount`),
+ * as the band leads with: the totals' own owed is the net, in which a group that got back more
+ * than it spent takes from what another owes, and the page says it doesn't.
+ */
+const totalRow = (report: ReimbursableResponse): Group => ({ ...report.totals, owed: report.outstanding.amount, tag_uuid: '', name: 'Total', is_parent: false });
+
 /** The "By group" table's CSV: each group, then the total, as the table lists them. */
-export const groupsCsv = (report: ReimbursableResponse): string =>
-  csvOf(GROUP_COLUMNS, [...report.groups, { ...report.totals, tag_uuid: '', name: 'Total', is_parent: false }]);
+export const groupsCsv = (report: ReimbursableResponse): string => csvOf(GROUP_COLUMNS, [...report.groups, totalRow(report)]);
 
 /** The "Still owed" table's CSV: every expense still owed, all pages, newest first. */
 export async function owedCsv(tag: { uuid: string; name: string }): Promise<string> {
@@ -187,7 +193,7 @@ const ReimbursableReportPage: React.FC = () => {
             </Table.Row>
           </Table.Header>
           <Table.Body>
-            {[...report.groups, { ...totals, tag_uuid: '', name: 'Total', is_parent: false }].map((group) => (
+            {[...report.groups, totalRow(report)].map((group) => (
               <TableRow key={group.tag_uuid || 'total'}>
                 <Table.RowHeaderCell>
                   {group.tag_uuid ? (

@@ -139,6 +139,14 @@ describe('Reimbursable', () => {
     expect(band.getByText('Still owed').closest('.stat')?.querySelector('.stat-value')).toHaveTextContent('$80.00');
     expect(screen.getByText('More came back than was spent')).toBeInTheDocument();
     expect(screen.getByText(/Work C: \$60\.00 more/)).toBeInTheDocument();
+    // The table's total owes what the band says, not the $20.00 net Work C's extra takes from.
+    const groups = await rowsOf('By group');
+    expect(groups[groups.length - 1]).toEqual(['Total', '$210.00', '$190.00', '$80.00', '7']);
+    await userEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'By group' }));
+    await waitFor(() => expect(saved.files).toHaveLength(1));
+    const lines = (await saved.files[0].blob.text()).split('\n');
+    expect(lines[lines.length - 1]).toBe('Total,210.00,190.00,80.00,7');
   });
 
   it('ignores a tag in the address that is not one, and asks for the tag named Reimbursable', async () => {

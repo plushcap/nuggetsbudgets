@@ -6,6 +6,7 @@ import type { MonthlyStatementResponse, StatementLine } from '@nuggets/shared';
 import { useBudgetPeriodsQuery, useMonthlyStatementQuery } from '../hooks/queries';
 import { useBudgetPeriodSelection, periodLabel } from '../hooks/useBudgetPeriodSelection';
 import { useChartTheme } from '../hooks/useChartTheme';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { centsOf } from '../utils/currency';
 import { csvAmount, csvOf, type CsvColumn } from '../utils/reportCsv';
@@ -135,8 +136,12 @@ function planBars(statement: MonthlyStatementResponse) {
   ];
 }
 
+/** A phone: the chart's group names don't fit side by side under their bars, so they slant. */
+const NARROW = '(max-width: 519px)';
+
 const PlanChart: React.FC<{ statement: MonthlyStatementResponse; periodName: string }> = ({ statement, periodName }) => {
   const chart = useChartTheme();
+  const narrow = useMediaQuery(NARROW);
   const bars = planBars(statement);
   return (
     <ChartFigure
@@ -147,13 +152,13 @@ const PlanChart: React.FC<{ statement: MonthlyStatementResponse; periodName: str
       columns={['Part', 'Planned', 'Actual']}
       rows={bars.map((bar) => [bar.part, <Money key="planned" amount={bar.Planned} />, <Money key="actual" amount={bar.Actual} />])}
     >
-      <Box height="240px">
+      <Box height={narrow ? '292px' : '240px'}>
         <ResponsiveBar
           data={bars}
           keys={['Planned', 'Actual']}
           indexBy="part"
           groupMode="grouped"
-          margin={{ top: 12, right: 12, bottom: 32, left: 64 }}
+          margin={{ top: 12, right: 12, bottom: narrow ? 84 : 32, left: 64 }}
           padding={0.25}
           innerPadding={2}
           colors={[chart.series[1] ?? chart.warning, chart.accent]}
@@ -161,7 +166,7 @@ const PlanChart: React.FC<{ statement: MonthlyStatementResponse; periodName: str
           gridYValues={4}
           axisTop={null}
           axisRight={null}
-          axisBottom={{ tickSize: 0, tickPadding: 8 }}
+          axisBottom={{ tickSize: 0, tickPadding: 8, tickRotation: narrow ? -40 : 0 }}
           axisLeft={{ tickSize: 0, tickPadding: 10, tickValues: 4, format: (value) => ledgerMoney(Number(value), { compact: true }) }}
           enableLabel={false}
           theme={chart.nivo}
@@ -182,7 +187,7 @@ const StatementTable: React.FC<{ title: string; column: string; rows: readonly S
     <Table.Header>
       <Table.Row>
         <Table.ColumnHeaderCell>{column}</Table.ColumnHeaderCell>
-        <MoneyHeaderCell>Planned</MoneyHeaderCell>
+        <MoneyHeaderCell className="max-sm:hidden">Planned</MoneyHeaderCell>
         <MoneyHeaderCell>Actual</MoneyHeaderCell>
         <MoneyHeaderCell>Remaining</MoneyHeaderCell>
       </Table.Row>
@@ -200,7 +205,7 @@ const StatementTable: React.FC<{ title: string; column: string; rows: readonly S
             )}
           </Table.RowHeaderCell>
           {[row.planned, row.actual, row.remaining].map((amount, cell) => (
-            <MoneyCell key={cell}>
+            <MoneyCell key={cell} {...(cell === 0 ? { className: 'max-sm:hidden' } : {})}>
               <Text weight={row.total ? 'bold' : 'regular'}>
                 <Money amount={amount} tone={cell === 0 ? 'none' : 'negative'} />
               </Text>
