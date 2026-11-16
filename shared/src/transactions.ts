@@ -360,6 +360,11 @@ const transactionFilters = {
    * period, and created, or changed by a bank sync, since its close).
    */
   closed_period: querySentOnce('closed_period'),
+  /**
+   * `true`: only the transactions the lists show as "Uncategorized": no budget item, and not
+   * a split's parent (whose budget items are on its splits).
+   */
+  uncategorized: querySentOnce('uncategorized'),
 };
 export type TransactionFilterQuery = { [K in keyof typeof transactionFilters]?: string | undefined };
 
@@ -392,6 +397,32 @@ export const transactionPageQuerySchema = z.looseObject({
   ...queryPage({ defaultLimit: 20, maxLimit: 200 }),
 });
 export type TransactionPageQuery = z.infer<typeof transactionPageQuerySchema>;
+
+/**
+ * GET /api/transactions/:uuid/neighbours's query string: the filters of the page the
+ * transaction was opened from, as /paginated takes them (a page and a limit are ignored).
+ */
+export const transactionNeighboursQuerySchema = z.looseObject({
+  ...transactionFilters,
+  exclude_unassigned: querySentOnce('exclude_unassigned'),
+  assigned_to_or_unassigned: queryIdFilter('assigned_to_or_unassigned'),
+});
+export type TransactionNeighboursQuery = z.infer<typeof transactionNeighboursQuerySchema>;
+
+/**
+ * The transactions before and after one in a list (newest first, as /paginated orders it,
+ * or a tag's list, GET /api/tags/:uuid/transactions/:transactionUuid/neighbours), by uuid:
+ * `previous` is the row above it, `next` the row below; null at an end. The transaction
+ * itself needn't be in the list (it may have just left it: reviewed, in a list of what needs
+ * review): its neighbours are those of the place it would have. `position` is how many rows of
+ * the list come before that place (its index in the list, from 0): the page it is on.
+ */
+export const transactionNeighboursResponseSchema = z.object({
+  previous: z.string().nullable(),
+  next: z.string().nullable(),
+  position: z.number().int().nonnegative(),
+});
+export type TransactionNeighbours = z.infer<typeof transactionNeighboursResponseSchema>;
 
 // ---------------------------------------------------------------------------
 // Writes of several transactions, and splits.

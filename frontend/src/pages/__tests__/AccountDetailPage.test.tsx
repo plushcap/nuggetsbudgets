@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Routes, Route, useLocation } from 'react-router-dom';
+import { Navigate, Routes, Route, useLocation } from 'react-router-dom';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { mockApi } from '../../test/apiServer';
@@ -9,6 +9,13 @@ import { account, transaction, transactionsPage, type AccountWire } from '../../
 import { usePageChrome } from '../../components/shell/pageChrome';
 import type { Account } from '../../services/api';
 import AccountDetailPage, { accountUpdateBody } from '../AccountDetailPage';
+
+// The offer has its own tests (who sees it, and what); here, when the page shows it.
+vi.mock('../../components/accounts/ConnectBankOffer', () => ({
+  default: ({ account: one, onDismiss }: { account: { name: string }; onDismiss: () => void }) => (
+    <button type="button" onClick={onDismiss}>Offer to connect {one.name}</button>
+  ),
+}));
 
 // The chart needs a laid-out DOM; the figures around it are what is checked.
 vi.mock('@nivo/line', () => ({ ResponsiveLine: () => null }));
@@ -44,7 +51,7 @@ const connected = (overrides: Partial<AccountWire> = {}) =>
     ...overrides,
   });
 
-const api = (one: AccountWire, balance: string | null = '900.00') =>
+const api = (one: AccountWire, balance: string | null = '900.00', more: Parameters<typeof mockApi>[0] = {}) =>
   mockApi({
     'GET /accounts/:uuid': one,
     'GET /accounts/:uuid/balance': { account_id: one.id, balance, balance_unavailable: balance === null },
@@ -62,6 +69,7 @@ const api = (one: AccountWire, balance: string | null = '900.00') =>
     'GET /tags': [],
     'PUT /accounts/:uuid': { status: 500, body: { error: 'not under test', code: 'INTERNAL_ERROR', requestId: 'req-500' } },
     'POST /accounts/:uuid/disconnect-bank': { success: true },
+    ...more,
   });
 
 /** The address the page is at, and what it asks of the header. */
@@ -83,10 +91,13 @@ const renderPage = (one: AccountWire, query = '') =>
       <Routes>
         <Route path="/accounts/:uuid" element={<AccountDetailPage />} />
         <Route path="/accounts/edit/:uuid" element={<p>The edit page</p>} />
+        {/* As Add account arrives: on the new account's page, marked as just created. */}
+        <Route path="/created" element={<Navigate to={`/accounts/${one.uuid}`} state={{ created: true }} replace />} />
       </Routes>
     </Theme>,
-    { route: `/accounts/${one.uuid}${query}` },
+    { route: query === CREATED ? '/created' : `/accounts/${one.uuid}${query}` },
   );
+const CREATED = 'just created';
 
 const band = async () => within(await screen.findByRole('group', { name: /against the bank$/ }));
 const openMenu = async () => userEvent.click(await screen.findByRole('button', { name: 'More account actions' }));
@@ -262,17 +273,67 @@ describe('AccountDetailPage', () => {
     expect(await screen.findByText('The edit page')).toBeInTheDocument();
   });
 
-  it("opens Adjust balance with Nuggets' balance, and offers the bank's as the new one", async () => {
+  it("opens Adjust balance on the bank's balance, so confirming records the exact difference", async () => {
+    const server = api(connected({ import_balance_date: '2026-11-13T15:00:00.000Z' }), '900.00', {
+      'POST /accounts/:uuid/adjust-balance': { adjusted: true, account_id: 7, adjustment: 100.25, balance: 1000.25 },
+    });
+    renderPage(connected({ import_balance_date: '2026-11-13T15:00:00.000Z' }));
+    await band();
+    await userEvent.click(screen.getByRole('button', { name: 'Adjust balance' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Adjust balance' }));
+    expect(dialog.getByText('$900.00')).toBeInTheDocument();
+    // Filled in, with where the figure is from and as of when; nothing to click.
+    expect(dialog.getByRole('textbox', { name: 'New balance' })).toHaveDisplayValue(/^1,?000\.25$/);
+    expect(dialog.getByText('+$100.25')).toBeInTheDocument();
+    expect(dialog.getByText(/Filled in from the bank’s balance as of Nov 13, 2026/)).toBeInTheDocument();
+    expect(dialog.queryByRole('button', { name: 'Use the bank’s balance' })).not.toBeInTheDocument();
+
+    await userEvent.click(dialog.getByRole('button', { name: 'Adjust balance' }));
+    await waitFor(() => expect(server.calls('POST /accounts/:uuid/adjust-balance')).toHaveLength(1));
+    expect(server.calls('POST /accounts/:uuid/adjust-balance')[0]!.body).toEqual({ targetBalance: 1000.25 });
+  });
+
+  it("starts Adjust balance empty for a broker's total, which the account's cash isn't set against", async () => {
+    const brokerage = connected({ account_type: 'investment', account_group: 'investments', import_account_rebalance: false });
+    api(brokerage);
+    renderPage(brokerage);
+    await band();
+    await userEvent.click(screen.getByRole('button', { name: 'Adjust balance' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Adjust balance' }));
+    expect(dialog.getByRole('textbox', { name: 'New balance' })).toHaveValue('');
+    expect(dialog.queryByText(/Filled in from the bank/)).not.toBeInTheDocument();
+    expect(dialog.queryByRole('button', { name: 'Use the bank’s balance' })).not.toBeInTheDocument();
+  });
+
+  it("offers the bank's balance again in one click once another figure is typed", async () => {
     api(connected());
     renderPage(connected());
     await band();
     await userEvent.click(screen.getByRole('button', { name: 'Adjust balance' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Adjust balance' }));
-    expect(dialog.getByText('$900.00')).toBeInTheDocument();
-    expect(dialog.getByRole('textbox', { name: 'New balance' })).toHaveValue('');
+    const box = dialog.getByRole('textbox', { name: 'New balance' });
+    await userEvent.clear(box);
+    await userEvent.type(box, '950');
+    expect(dialog.getByText('+$50.00')).toBeInTheDocument();
     await userEvent.click(dialog.getByRole('button', { name: 'Use the bank’s balance' }));
-    expect(dialog.getByRole('textbox', { name: 'New balance' })).toHaveValue('1,000.25');
+    expect(box).toHaveValue('1,000.25');
     expect(dialog.getByText('+$100.25')).toBeInTheDocument();
+    expect(dialog.getByText(/Filled in from the bank’s balance/)).toBeInTheDocument();
+  });
+
+  it('offers the next step to someone arriving from Add account, until they put it off; never otherwise', async () => {
+    api(connected({ import_account_id: null, import_balance_date: null }));
+    const { unmount } = renderPage(connected());
+    await band();
+    expect(screen.queryByRole('button', { name: /Offer to connect/ })).not.toBeInTheDocument();
+    unmount();
+
+    renderPage(connected(), CREATED);
+    await band();
+    await userEvent.click(screen.getByRole('button', { name: 'Offer to connect Everyday' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Offer to connect/ })).not.toBeInTheDocument());
+    // Still the account's page.
+    expect(screen.getByRole('heading', { level: 1, name: 'Harbor Bank · Everyday' })).toBeInTheDocument();
   });
 
   it("says when the account didn't load, and offers to try again", async () => {

@@ -174,6 +174,9 @@ export function listFilters(query: ListQuery): RawBuilder<unknown>[] {
     query.assigned_to ? sql` AND t.assigned_to = ${parseInt(query.assigned_to, 10)}` : sql``,
     // The Home page's warning links here: what needs review in a closed month.
     query.closed_period === 'true' ? sql` AND ${arrivedInClosedPeriod('t')}` : sql``,
+    // What a row shows as "Uncategorized": no budget item, and not a split's parent, whose
+    // budget items are on its splits.
+    query.uncategorized === 'true' ? sql` AND t.budget_item_id IS NULL AND t.is_split_parent IS NOT TRUE` : sql``,
   ];
 }
 
@@ -277,16 +280,11 @@ export async function listTransactions(
 }
 
 /**
- * GET /api/transactions/paginated: one page of the ledger's transactions (never a
- * split's children), and how many there are. The total comes from transactions
- * alone: the filters need no join.
+ * The rows of the paged list (GET /paginated, and the neighbours of one of its rows): never a
+ * split's children, the shared filters, and the Tasks page's.
  */
-export async function listTransactionsPage(
-  query: PageOnlyQuery,
-  limit: number,
-  offset: number,
-): Promise<{ transactions: TransactionPageItem[]; total: number }> {
-  const filters = [
+function pageFilters(query: PageOnlyQuery): RawBuilder<unknown>[] {
+  return [
     sql` AND t.parent_transaction_id IS NULL`,
     ...listFilters(query),
     // Exclude unassigned filter (show only assigned tasks)
@@ -296,6 +294,19 @@ export async function listTransactionsPage(
       ? sql` AND (t.assigned_to = ${parseInt(query.assigned_to_or_unassigned, 10)} OR t.assigned_to IS NULL)`
       : sql``,
   ];
+}
+
+/**
+ * GET /api/transactions/paginated: one page of the ledger's transactions (never a
+ * split's children), and how many there are. The total comes from transactions
+ * alone: the filters need no join.
+ */
+export async function listTransactionsPage(
+  query: PageOnlyQuery,
+  limit: number,
+  offset: number,
+): Promise<{ transactions: TransactionPageItem[]; total: number }> {
+  const filters = pageFilters(query);
 
   const countResult = await sql<{ total: string }>`
     SELECT COUNT(*) AS total FROM transactions t WHERE 1=1 ${sql.join(filters, sql``)}
@@ -308,6 +319,57 @@ export async function listTransactionsPage(
     transactions: rows.map((row) => ({ ...row, amount: parseFloat(row.amount) })),
     total,
   };
+}
+
+/**
+ * GET /api/transactions/:uuid/neighbours: the rows above (`previous`) and below (`next`) a
+ * transaction in the paged list with these filters, by uuid; null at an end, and the whole
+ * answer null when there is no such transaction.
+ *
+ * The place is the transaction's own in the list's order (transaction_date, created_at, id,
+ * all descending: listPage's), whether or not it passes the filters: one that has just left
+ * the list (marked reviewed, in a list of what needs review) still has the neighbours it had.
+ * A split is placed where its parent is, the row the list shows. Each neighbour is the first
+ * row of the list on that side of the place: a keyset step, so it is the same row whatever
+ * page it is on. The three columns are compared as one row value, against the transaction's
+ * own row read in the same statement: created_at never passes through a JavaScript Date,
+ * which would drop its microseconds and misplace rows written in one millisecond.
+ *
+ * `position` is how many rows of the list come before the place: the transaction's index in
+ * it, or, for one that has left it, the index of the row that took its place. The detail
+ * page's Back reads the page to return to from it.
+ */
+export async function transactionNeighbours(
+  uuid: string,
+  query: PageOnlyQuery,
+): Promise<{ previous: string | null; next: string | null; position: number } | null> {
+  // A value that isn't a uuid names no transaction (cast, it would fail the query: a 500).
+  if (!UUID_PATTERN.test(uuid)) return null;
+  const transactionId = await transactionIdByUuid(uuid);
+  if (!transactionId) return null;
+  const filters = sql.join(pageFilters(query), sql``);
+  const place = sql`(
+    SELECT p.transaction_date, p.created_at, p.id
+      FROM transactions p
+     WHERE p.id = (SELECT COALESCE(c.parent_transaction_id, c.id) FROM transactions c WHERE c.id = ${transactionId}))`;
+  const result = await sql<{ previous: string | null; next: string | null; position: string }>`
+    SELECT
+      (SELECT t.uuid FROM transactions t
+        WHERE 1=1 ${filters}
+          AND (t.transaction_date, t.created_at, t.id) > ${place}
+        ORDER BY t.transaction_date ASC, t.created_at ASC, t.id ASC
+        LIMIT 1) AS previous,
+      (SELECT t.uuid FROM transactions t
+        WHERE 1=1 ${filters}
+          AND (t.transaction_date, t.created_at, t.id) < ${place}
+        ORDER BY t.transaction_date DESC, t.created_at DESC, t.id DESC
+        LIMIT 1) AS next,
+      (SELECT COUNT(*) FROM transactions t
+        WHERE 1=1 ${filters}
+          AND (t.transaction_date, t.created_at, t.id) > ${place}) AS position
+  `.execute(getDb());
+  const { previous, next, position } = oneRow(result.rows, 'neighbours');
+  return { previous, next, position: parseInt(position, 10) };
 }
 
 /** One transaction with its names, tags and splits (each with its own tags), or null when there is none. */

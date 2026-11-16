@@ -1,4 +1,4 @@
-import React, { useState, useRef, useId } from 'react';
+import React, { useEffect, useState, useRef, useId } from 'react';
 import { Search, Filter, X } from 'lucide-react';
 import type { Account, BudgetItem, BudgetPeriod, User } from '../services/api';
 import { useSeededState } from '../hooks/useSeededState';
@@ -29,6 +29,11 @@ export interface TransactionFilters {
   transactionType?: 'all' | TransactionType;
   budgetPeriodId?: number | null;
   budgetItemId?: number | null;
+  /**
+   * Only what the rows show as "Uncategorized": no budget item, and not a split's parent. Never
+   * with a budget item chosen: the bar's Budget item picker sets the one or the other.
+   */
+  uncategorized?: boolean;
   amountMin?: number | undefined;
   amountMax?: number | undefined;
   /** One account's transactions (the ledger's list; an account's own page has no use for it). */
@@ -80,6 +85,8 @@ export interface SharedTransactionFilterProps {
     budgetPeriod?: boolean;
     budgetItem?: boolean;
     amountRange?: boolean;
+    /** "No budget item" among the budget items: for a list whose request can ask for it (the ledger's lists). */
+    uncategorized?: boolean;
   };
   /**
    * `card` (the default): a card of its own, above a transaction table. `toolbar`: bare rows
@@ -88,6 +95,12 @@ export interface SharedTransactionFilterProps {
   variant?: 'card' | 'toolbar';
   /** The views shown before the search box. */
   views?: TransactionFilterViews;
+  /**
+   * The filters a view chosen outside the bar stands for (the Transactions page's tabs), while
+   * one is chosen: like a view's of the bar's own, they don't count as filters set, and "Clear"
+   * leaves them.
+   */
+  viewKeys?: readonly (keyof TransactionFilters)[];
   /** With accounts: an "Account" filter of them. */
   accounts?: Account[];
   /** With members: an "Assigned to" filter, under More filters. `currentUserId` is who "Me" is. */
@@ -112,7 +125,7 @@ const NO_FILTERS: TransactionFilters = {
   amountMax: undefined,
 };
 
-const ALL_SHOWN = {
+const ALL_SHOWN: NonNullable<SharedTransactionFilterProps['showFilters']> = {
   search: true,
   reviewStatus: true,
   dateRange: true,
@@ -144,6 +157,7 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
   showFilters = ALL_SHOWN,
   variant = 'card',
   views,
+  viewKeys: pageViewKeys,
   accounts,
   users,
   currentUserId,
@@ -156,6 +170,8 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
   // filters from the parent replace them.
   const [localFilters, setLocalFilters] = useSeededState<TransactionFilters>(() => filters, [filters]);
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  // The edit waiting to be reported: the page's filters when it began, and the filters it makes.
+  const pendingRef = useRef<{ base: TransactionFilters; next: TransactionFilters } | null>(null);
   // An amount bound whose text isn't an amount leaves the filter as it was: read as
   // empty, it dropped the bound and showed every amount. Its box is given NaN meanwhile, so
   // clearing the filters is a change it sees, and empties it.
@@ -175,13 +191,34 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
       debounceTimerRef.current = null;
     }
     if (wait === 0) {
+      pendingRef.current = null;
       onFiltersChange(newFilters);
       return;
     }
+    pendingRef.current = { base: pendingRef.current?.base ?? filters, next: newFilters };
     debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      pendingRef.current = null;
       onFiltersChange(newFilters);
     }, wait);
   };
+
+  // The page changed the filters (a view's tab, the header's period) while an edit here was
+  // still waiting: the edit is reported now, on top of the page's filters. Left to its timer,
+  // it would report the filters as they were before the page's change, and undo it.
+  const seenFiltersRef = useRef(filters);
+  useEffect(() => {
+    if (seenFiltersRef.current === filters) return;
+    seenFiltersRef.current = filters;
+    const pending = pendingRef.current;
+    if (!pending || !debounceTimerRef.current) return;
+    clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = null;
+    pendingRef.current = null;
+    const keys = Object.keys({ ...pending.base, ...pending.next }) as (keyof TransactionFilters)[];
+    const edited = Object.fromEntries(keys.filter((key) => pending.next[key] !== pending.base[key]).map((key) => [key, pending.next[key]]));
+    if (Object.keys(edited).length > 0) onFiltersChange({ ...filters, ...edited });
+  }, [filters, onFiltersChange]);
 
   // Handle individual filter changes
   const handleFilterChange = <K extends keyof TransactionFilters>(key: K, value: TransactionFilters[K]) => {
@@ -199,7 +236,10 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
 
   // The filters the view chosen stands for: they are the view's to change, so they don't count
   // as filters set, and "Clear" leaves them (it clears the filters, not the view).
-  const viewKeys = (views && views.value !== null ? Object.keys(views.filtersFor(views.value)) : []) as (keyof TransactionFilters)[];
+  const viewKeys = [
+    ...(views && views.value !== null ? (Object.keys(views.filtersFor(views.value)) as (keyof TransactionFilters)[]) : []),
+    ...(pageViewKeys ?? []),
+  ];
   const ofView = (key: keyof TransactionFilters) => viewKeys.includes(key);
 
   // What "Clear" goes back to.
@@ -207,6 +247,7 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
     ...NO_FILTERS,
     ...(showAccount ? { accountId: null } : {}),
     ...(showAssignee ? { assignee: 'all' as const } : {}),
+    ...(showFilters.uncategorized ? { uncategorized: false } : {}),
     ...defaultFilters,
     ...Object.fromEntries(viewKeys.map((key) => [key, localFilters[key]])),
   };
@@ -225,9 +266,11 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
     dateRange: (localFilters.dateFrom || '') !== (cleared.dateFrom || '') || (localFilters.dateTo || '') !== (cleared.dateTo || ''),
     transactionType: !ofView('transactionType') && (localFilters.transactionType || 'all') !== (cleared.transactionType || 'all'),
     budgetPeriod: (localFilters.budgetPeriodId || null) !== (cleared.budgetPeriodId || null),
-    budgetItem: (localFilters.budgetItemId || null) !== (cleared.budgetItemId || null),
+    budgetItem:
+      (localFilters.budgetItemId || null) !== (cleared.budgetItemId || null) ||
+      (!!showFilters.uncategorized && !ofView('uncategorized') && !!localFilters.uncategorized !== !!cleared.uncategorized),
     amountRange: (localFilters.amountMin || undefined) !== (cleared.amountMin || undefined) || (localFilters.amountMax || undefined) !== (cleared.amountMax || undefined),
-    account: showAccount && (localFilters.accountId || null) !== (cleared.accountId || null),
+    account: showAccount && !ofView('accountId') && (localFilters.accountId || null) !== (cleared.accountId || null),
     assignee: showAssignee && !ofView('assignee') && (localFilters.assignee || 'all') !== (cleared.assignee || 'all'),
   };
   const hasActiveFilters = Object.values(set).some(Boolean);
@@ -471,13 +514,22 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
             {showFilters.budgetItem && (
               <FilterField label="Budget item" htmlFor={`${fieldId}-budget-item`}>
                 <Select.Root
-                  value={localFilters.budgetItemId?.toString() || 'none'}
-                  onValueChange={(value) => handleFilterChange('budgetItemId', value === 'none' ? null : parseInt(value))}
+                  value={showFilters.uncategorized && localFilters.uncategorized ? 'uncategorized' : localFilters.budgetItemId?.toString() || 'none'}
+                  onValueChange={(value) => {
+                    const budgetItemId = value === 'none' || value === 'uncategorized' ? null : parseInt(value);
+                    // One of the two: an item, or none at all.
+                    updateFilters({
+                      ...localFilters,
+                      budgetItemId,
+                      ...(showFilters.uncategorized ? { uncategorized: value === 'uncategorized' } : {}),
+                    });
+                  }}
                   size="2"
                 >
                   <Select.Trigger id={`${fieldId}-budget-item`} className="max-w-[220px]" />
                   <Select.Content>
                     <Select.Item value="none">All items</Select.Item>
+                    {showFilters.uncategorized && <Select.Item value="uncategorized">No budget item (uncategorized)</Select.Item>}
                     {budgetItems.map(item => (
                       <Select.Item key={item.id} value={item.id.toString()}>
                         {item.name}{item.status === budgetItemStatus.enum.archived ? ' (archived)' : ''}

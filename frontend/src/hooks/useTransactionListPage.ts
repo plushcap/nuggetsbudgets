@@ -24,6 +24,7 @@ import { usePeriodStepper } from '../components/shell/pageChrome';
 import { usePageInRange } from './usePageInRange';
 import { useSeededState } from './useSeededState';
 import { useTransactionPageSize } from './useTransactionPageSize';
+import { useTransactionListContext } from './useTransactionListContext';
 
 /** No filter set, as the filter bar reads it. */
 const NO_FILTERS = {
@@ -33,6 +34,7 @@ const NO_FILTERS = {
   dateTo: '',
   transactionType: 'all',
   budgetItemId: null,
+  uncategorized: false,
   accountId: null,
   assignee: 'all',
 } as const satisfies TransactionFilters;
@@ -47,6 +49,11 @@ export interface TransactionListPageOptions {
    * parameters, a view remembered for the session. They win over `defaultFilters`.
    */
   initialFilters?: (searchParams: URLSearchParams) => TransactionFilters;
+  /**
+   * The page offers "no budget item" (its bar's Budget item picker, a view): only then is
+   * `uncategorized` read from the address. A page without a control for it never filters by it.
+   */
+  offersUncategorized?: boolean;
 }
 
 export interface TransactionListPage {
@@ -106,6 +113,7 @@ export function useTransactionListPage({
   fixedFilters,
   defaultFilters: ownDefaults,
   initialFilters,
+  offersUncategorized = false,
 }: TransactionListPageOptions = {}): TransactionListPage {
   const { user } = useAuth();
   const currentUserId = user?.id ?? null;
@@ -117,6 +125,7 @@ export function useTransactionListPage({
   const [filters, setOwnFilters] = useState<TransactionFilters>(() => {
     const start: TransactionFilters = { ...defaults, ...initialFilters?.(searchParams), ...parseUrlFilters(searchParams) };
     delete start.budgetPeriodId;
+    if (!offersUncategorized) start.uncategorized = false;
     return start;
   });
 
@@ -177,6 +186,9 @@ export function useTransactionListPage({
     [shownFilters, fixedFilters, currentUserId],
   );
   const transactionsQuery = usePaginatedTransactionsQuery(page, pageSize, filterParams);
+  // A transaction opened from this list steps to its neighbours in it, and Back returns to the
+  // page that holds the one stepped to (the page is the address's `page`).
+  useTransactionListContext(filterParams, { pageSize });
 
   // Back to the last page when the list shrinks under the one shown: after deletes, or
   // when the last transactions on the last page are moved out of the filter. An answer still being fetched (the

@@ -8,6 +8,7 @@ import { renderWithProviders } from '../../test/renderWithProviders';
 import { mockApi, type ApiRequest } from '../../test/apiServer';
 import { accountsResponse, account, budgetPeriod, generalSetting, transaction, transactionsPage, user as userFixture } from '../../test/fixtures';
 import TransactionsPage from '../TransactionsPage';
+import { transactionListFor } from '../../utils/transactionListContext';
 
 // The page reads who is signed in (the "Me" of its assignee filter).
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 1 } }) }));
@@ -58,6 +59,16 @@ const lastListQuery = () => {
   const calls = api.calls('GET /transactions/paginated');
   return Object.fromEntries(calls[calls.length - 1].query);
 };
+/** A tab's label (Radix draws it twice: once shown, once hidden to hold the tab's width). */
+const tabLabel = (tab: HTMLElement) => tab.querySelector('.rt-BaseTabListTriggerInner')?.textContent ?? '';
+/** A view's tab, by its label; undefined when there is none. */
+const tab = (name: string) => screen.queryAllByRole('tab').find((trigger) => tabLabel(trigger) === name) as HTMLElement;
+/** The tab, once it is there. */
+const tabOnceShown = (name: string) => waitFor(() => {
+  const found = tab(name);
+  expect(found).toBeDefined();
+  return found;
+});
 const urlParams = () => Object.fromEntries(new URLSearchParams(screen.getByTestId('where').textContent ?? ''));
 
 beforeEach(() => {
@@ -124,34 +135,226 @@ describe('TransactionsPage', () => {
     await waitFor(() => expect(urlParams()).toEqual({ reviewStatus: 'reviewed' }));
   });
 
-  it('a view is a preset of the filters: Needs review, Transfers, and All again', async () => {
+  it('a view is a tab, and a preset of the filters: Needs review, Transfers, and All again', async () => {
     const user = userEvent.setup();
     renderAt('/transactions');
     await screen.findAllByText('Corner Store');
-    const views = screen.getByRole('group', { name: 'View' });
-    expect(within(views).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+    const views = screen.getByRole('tablist', { name: 'Views' });
+    expect(within(views).getAllByRole('tab').map(tabLabel)).toEqual(['All', 'Needs review', 'Uncategorized', 'Expenses', 'Transfers']);
+    expect(tab('All')).toHaveAttribute('aria-selected', 'true');
 
-    await user.click(within(views).getByRole('button', { name: 'Needs review' }));
+    await user.click(tab('Needs review'));
     await waitFor(() => expect(lastListQuery().review_status).toBe('needs review'));
     await waitFor(() => expect(urlParams()).toEqual({ reviewStatus: 'needs review' }));
+    expect(tab('Needs review')).toHaveAttribute('aria-selected', 'true');
 
-    await user.click(within(views).getByRole('button', { name: 'Transfers' }));
+    await user.click(tab('Transfers'));
     await waitFor(() => expect(lastListQuery()).toMatchObject({ type: 'transfer' }));
     expect(lastListQuery().review_status).toBeUndefined();
     await waitFor(() => expect(urlParams()).toEqual({ transactionType: 'transfer' }));
-    expect(within(views).getByRole('button', { name: 'Transfers' })).toHaveAttribute('aria-pressed', 'true');
+    expect(tab('Transfers')).toHaveAttribute('aria-selected', 'true');
 
-    await user.click(within(views).getByRole('button', { name: 'All' }));
+    await user.click(tab('All'));
     await waitFor(() => expect(lastListQuery().type).toBeUndefined());
     await waitFor(() => expect(urlParams()).toEqual({}));
+    // The list stayed the tabs' one panel throughout.
+    expect(screen.getByRole('tabpanel')).toContainElement(screen.getByRole('searchbox', { name: 'Search transactions' }));
   });
 
-  it("filters that make none of the views leave every view unpressed", async () => {
+  it("filters that make none of the views leave every tab unselected", async () => {
     renderAt('/transactions?reviewStatus=flagged');
     await screen.findAllByText('Corner Store');
-    for (const view of within(screen.getByRole('group', { name: 'View' })).getAllByRole('button')) {
-      expect(view).toHaveAttribute('aria-pressed', 'false');
+    for (const tab of within(screen.getByRole('tablist', { name: 'Views' })).getAllByRole('tab')) {
+      expect(tab).toHaveAttribute('aria-selected', 'false');
     }
+    expect(lastListQuery().review_status).toBe('flagged');
+  });
+
+  it.each([
+    ['/transactions', 'All'],
+    ['/transactions?reviewStatus=needs%20review', 'Needs review'],
+    ['/transactions?uncategorized=true', 'Uncategorized'],
+    ['/transactions?transactionType=expense', 'Expenses'],
+    ['/transactions?transactionType=transfer', 'Transfers'],
+    // Search, dates, a period's page and the page number are not a view's: the tab stays.
+    ['/transactions?reviewStatus=needs%20review&search=rent&dateFrom=2026-10-01&page=2', 'Needs review'],
+    ['/transactions?uncategorized=true&amountMin=10&assignee=mine', 'Uncategorized'],
+  ])('the address %s is the %s tab', async (route, name) => {
+    renderAt(route);
+    await screen.findAllByText('Corner Store');
+    const selected = within(screen.getByRole('tablist', { name: 'Views' })).getAllByRole('tab').filter((tab) => tab.getAttribute('aria-selected') === 'true');
+    expect(selected.map(tabLabel)).toEqual([name]);
+  });
+
+  it.each([
+    // Two views' filters at once are neither view.
+    '/transactions?reviewStatus=needs%20review&uncategorized=true',
+    '/transactions?reviewStatus=needs%20review&transactionType=expense',
+    '/transactions?transactionType=income',
+    '/transactions?reviewStatus=needs%20review&accountId=1',
+  ])('the address %s is no tab', async (route) => {
+    renderAt(route);
+    await screen.findAllByText('Corner Store');
+    for (const tab of within(screen.getByRole('tablist', { name: 'Views' })).getAllByRole('tab')) {
+      expect(tab).toHaveAttribute('aria-selected', 'false');
+    }
+  });
+
+  it('Uncategorized asks for what has no budget item, and says so in the address', async () => {
+    const user = userEvent.setup();
+    renderAt('/transactions');
+    await screen.findAllByText('Corner Store');
+
+    await user.click(tab('Uncategorized'));
+    await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', uncategorized: 'true' }));
+    await waitFor(() => expect(urlParams()).toEqual({ uncategorized: 'true' }));
+
+    // The Budget item filter says the same thing, and choosing "All items" there leaves the view.
+    await user.click(screen.getByRole('button', { name: /more filters/i }));
+    expect(screen.getByRole('combobox', { name: 'Budget item' })).toHaveTextContent('No budget item (uncategorized)');
+    await user.click(screen.getByRole('combobox', { name: 'Budget item' }));
+    await user.click(await screen.findByRole('option', { name: 'All items' }));
+    await waitFor(() => expect(urlParams()).toEqual({}));
+    expect(lastListQuery().uncategorized).toBeUndefined();
+    expect(tab('All')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('"No budget item" chosen among the budget items is the Uncategorized tab', async () => {
+    const user = userEvent.setup();
+    renderAt('/transactions');
+    await screen.findAllByText('Corner Store');
+    await user.click(screen.getByRole('button', { name: /more filters/i }));
+    await user.click(screen.getByRole('combobox', { name: 'Budget item' }));
+    await user.click(await screen.findByRole('option', { name: 'No budget item (uncategorized)' }));
+
+    await waitFor(() => expect(lastListQuery().uncategorized).toBe('true'));
+    await waitFor(() => expect(tab('Uncategorized')).toHaveAttribute('aria-selected', 'true'));
+  });
+
+  it('a tab keeps every other filter, and starts the list at page 1', async () => {
+    const user = userEvent.setup();
+    renderAt('/transactions?search=rent&dateFrom=2026-10-01&dateTo=2026-10-31&amountMin=10&assignee=mine&page=2');
+    await waitFor(() => expect(lastListQuery().page).toBe('2'));
+    const others = { search: 'rent', date_from: '2026-10-01', date_to: '2026-10-31', amount_min: '10', assigned_to: '1' };
+    const othersInUrl = { search: 'rent', dateFrom: '2026-10-01', dateTo: '2026-10-31', amountMin: '10', assignee: 'mine' };
+
+    await user.click(tab('Needs review'));
+    await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', ...others, review_status: 'needs review' }));
+    await waitFor(() => expect(urlParams()).toEqual({ ...othersInUrl, reviewStatus: 'needs review' }));
+
+    await user.click(tab('Uncategorized'));
+    await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', ...others, uncategorized: 'true' }));
+    await waitFor(() => expect(urlParams()).toEqual({ ...othersInUrl, uncategorized: 'true' }));
+
+    await user.click(tab('All'));
+    await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', ...others }));
+    await waitFor(() => expect(urlParams()).toEqual(othersInUrl));
+  });
+
+  it('Uncategorized takes the place of a budget item chosen, which nothing could match with it', async () => {
+    const user = userEvent.setup();
+    renderAt('/transactions?budgetItemId=5&search=rent');
+    await waitFor(() => expect(lastListQuery().budget_item_id).toBe('5'));
+
+    await user.click(tab('Uncategorized'));
+    await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', search: 'rent', uncategorized: 'true' }));
+    await waitFor(() => expect(urlParams()).toEqual({ search: 'rent', uncategorized: 'true' }));
+  });
+
+  it('an address that names both a budget item and uncategorized asks for the item', async () => {
+    renderAt('/transactions?budgetItemId=5&uncategorized=true');
+    await waitFor(() => expect(lastListQuery().budget_item_id).toBe('5'));
+    expect(lastListQuery().uncategorized).toBeUndefined();
+    await waitFor(() => expect(urlParams()).toEqual({ budgetItemId: '5' }));
+    expect(tab('Uncategorized')).toHaveAttribute('aria-selected', 'false');
+  });
+
+  // The search is reported 300ms after the last key: a tab chosen before then used to be
+  // undone when the search arrived with the filters as they were when it was typed.
+  it('a tab chosen while a search is still being typed keeps both', async () => {
+    const user = userEvent.setup();
+    renderAt('/transactions');
+    await screen.findAllByText('Corner Store');
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search transactions' }), 'coffee');
+    await user.click(tab('Needs review'));
+
+    await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', search: 'coffee', review_status: 'needs review' }));
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(lastListQuery()).toEqual({ page: '1', limit: '50', search: 'coffee', review_status: 'needs review' });
+    expect(urlParams()).toEqual({ search: 'coffee', reviewStatus: 'needs review' });
+    expect(screen.getByRole('searchbox', { name: 'Search transactions' })).toHaveValue('coffee');
+  });
+
+  it('"Clear" clears the filters and leaves the view', async () => {
+    const user = userEvent.setup();
+    renderAt('/transactions?reviewStatus=needs%20review&search=rent&dateFrom=2026-10-01');
+    await screen.findAllByText('Corner Store');
+
+    await user.click(screen.getByRole('button', { name: 'Clear all filters' }));
+    await waitFor(() => expect(urlParams()).toEqual({ reviewStatus: 'needs review' }));
+    await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', review_status: 'needs review' }));
+    // The view alone is nothing to clear.
+    expect(screen.queryByRole('button', { name: 'Clear all filters' })).not.toBeInTheDocument();
+  });
+
+  it('an account the list is filtered to gets a tab of its own, which stays to come back to', async () => {
+    const user = userEvent.setup();
+    renderAt('/transactions?search=rent');
+    await screen.findAllByText('Corner Store');
+    const views = screen.getByRole('tablist', { name: 'Views' });
+    expect(tab('Everyday checking')).toBeUndefined();
+
+    await user.click(screen.getByRole('combobox', { name: 'Account' }));
+    await user.click(await screen.findByRole('option', { name: 'Everyday checking' }));
+    const accountTab = await tabOnceShown('Everyday checking');
+    await waitFor(() => expect(accountTab).toHaveAttribute('aria-selected', 'true'));
+    const allTabs = within(views).getAllByRole('tab');
+    expect(allTabs[allTabs.length - 1]).toBe(accountTab);
+    await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', search: 'rent', account_id: '1' }));
+
+    // Another view is of every account; the account's tab stays.
+    await user.click(tab('Needs review'));
+    await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', search: 'rent', review_status: 'needs review' }));
+    await waitFor(() => expect(urlParams()).toEqual({ search: 'rent', reviewStatus: 'needs review' }));
+
+    await user.click(tab('Everyday checking'));
+    await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', search: 'rent', account_id: '1' }));
+    await waitFor(() => expect(urlParams()).toEqual({ search: 'rent', accountId: '1' }));
+  });
+
+  it("the account's tab is there on the next visit of the session, and from an address that names the account", async () => {
+    const first = renderAt('/transactions?accountId=1');
+    expect(await tabOnceShown('Everyday checking')).toHaveAttribute('aria-selected', 'true');
+    first.unmount();
+
+    renderAt('/transactions');
+    expect(await tabOnceShown('Everyday checking')).toHaveAttribute('aria-selected', 'false');
+    expect(tab('All')).toHaveAttribute('aria-selected', 'true');
+    expect(lastListQuery().account_id).toBeUndefined();
+  });
+
+  it('an account that is not this ledger’s gets no tab', async () => {
+    sessionStorage.setItem('nuggets-transactions-account-view', '999');
+    renderAt('/transactions');
+    await screen.findAllByText('Corner Store');
+    expect(within(screen.getByRole('tablist', { name: 'Views' })).getAllByRole('tab')).toHaveLength(5);
+  });
+
+  it('records the list it shows, so a transaction opened from it can step through the same list', async () => {
+    const user = userEvent.setup();
+    renderAt('/transactions?reviewStatus=needs%20review&search=rent&page=2');
+    await screen.findAllByText('Corner Store');
+    // The list is recorded under the address its rows carry as returnTo.
+    const recorded = () => transactionListFor(`/transactions${screen.getByTestId('where').textContent ?? ''}`);
+    await waitFor(() => expect(recorded()).toEqual({ review_status: 'needs review', search: 'rent' }));
+    expect(urlParams()).toMatchObject({ page: '2' });
+
+    await user.click(tab('Uncategorized'));
+    await waitFor(() => expect(urlParams()).toEqual({ search: 'rent', uncategorized: 'true' }));
+    await waitFor(() => expect(recorded()).toEqual({ search: 'rent', uncategorized: 'true' }));
+    // The list it showed before is no list any more: a transaction page opened from it shows no arrows.
+    expect(transactionListFor('/transactions?page=2&reviewStatus=needs+review&search=rent')).toBeNull();
   });
 
   it('an account chosen on the page filters the request by it', async () => {

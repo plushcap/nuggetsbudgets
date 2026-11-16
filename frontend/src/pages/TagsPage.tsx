@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 import { useForm, useWatch, type Resolver } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Flex, Button, Dialog, Link, Select } from '@radix-ui/themes';
+import { Box, Flex, Button, Dialog, Kbd, Link, Select } from '@radix-ui/themes';
 import { type Tag } from '../services/api/types';
 import { TAG_DEEPEST_LEVEL, tagWriteSchema } from '@nuggets/shared';
 import TagFormFields, { NO_PARENT, NO_PARENT_LABEL, TagReportNamespaceFields } from '../components/forms/TagFormFields';
@@ -29,7 +29,7 @@ import Notice from '../components/Notice';
 import FilterBar, { FilterChoice, FilterField, FilterSearch } from '../components/FilterBar';
 import FormSection, { FormField } from '../components/FormSection';
 import FormActions from '../components/FormActions';
-import TagTree, { type TagFigures, type TagPeriodFigure } from '../components/tags/TagTree';
+import TagTree, { type TagFigures, type TagPeriodFigure, type TagTreeHandle } from '../components/tags/TagTree';
 import toast from 'react-hot-toast';
 import { logger } from '../utils/logger';
 import { apiErrorMessage, errorMessage, errorStatus } from '../utils/errors';
@@ -135,6 +135,10 @@ const TagsPage: React.FC = () => {
   // The "Move to…" dialog: how a touch screen, which can't drag, moves a tag.
   const [movingTag, setMovingTag] = useState<Tag | null>(null);
   const [moveTargetId, setMoveTargetId] = useState<string>(NO_PARENT);
+  // Where the keyboard goes when that dialog closes: the tag's row, or the nearest tag above
+  // it that is shown when its new branch is folded away.
+  const treeRef = useRef<TagTreeHandle>(null);
+  const moveFocusIds = useRef<number[]>([]);
 
   // The New and Edit dialogs' form (react-hook-form, checked with tagWriteSchema
   // and sent as typed: the server trims the name). One dialog is open at a time; each starts
@@ -312,7 +316,15 @@ const TagsPage: React.FC = () => {
     void moveTagToParent(tagFields(dragged), target ? target.id : null);
   };
 
+  /** A tag and the tags above it, nearest first. */
+  const withAncestors = (id: number | null): number[] => {
+    const chain: number[] = [];
+    for (let tag = tags.find((t) => t.id === id); tag && !chain.includes(tag.id); tag = tags.find((t) => t.id === tag?.parent_id)) chain.push(tag.id);
+    return chain;
+  };
+
   const openMoveDialog = (tag: TagTreeNode) => {
+    moveFocusIds.current = [tag.id];
     setMovingTag(tagFields(tag));
     setMoveTargetId(tag.parent_id ? String(tag.parent_id) : NO_PARENT);
   };
@@ -321,6 +333,7 @@ const TagsPage: React.FC = () => {
     if (!movingTag) return;
     const newParentId = moveTargetId === NO_PARENT ? null : parseInt(moveTargetId);
     await moveTagToParent(movingTag, newParentId);
+    moveFocusIds.current = [movingTag.id, ...withAncestors(newParentId)];
     setMovingTag(null);
   };
 
@@ -439,6 +452,7 @@ const TagsPage: React.FC = () => {
                 />
               ) : (
                 <TagTree
+                  handle={treeRef}
                   rows={rows}
                   figures={figures}
                   everyBranch={everyBranch}
@@ -459,6 +473,11 @@ const TagsPage: React.FC = () => {
           {tags.length > 0 && (
             <Notice title="Organizing tags">
               Drag a tag onto another to nest it, or onto the column headings to move it to the top level. On a phone, use ⋯ and then Move to… instead.
+              {/* The keys, for someone at a keyboard: not shown on a phone. */}
+              <Box as="span" display={{ initial: 'none', md: 'inline' }}>
+                {' '}
+                With a keyboard: the arrow keys move through the tree, <Kbd>Enter</Kbd> opens a tag and <Kbd>Shift</Kbd> + <Kbd>M</Kbd> moves it.
+              </Box>
             </Notice>
           )}
         </PageStack>
@@ -528,7 +547,15 @@ const TagsPage: React.FC = () => {
 
       {/* Move to… (how a touch screen, which can't drag, moves a tag) */}
       <Dialog.Root open={movingTag !== null} onOpenChange={(open) => !open && setMovingTag(null)}>
-        <Dialog.Content maxWidth="440px">
+        <Dialog.Content
+          maxWidth="440px"
+          // Back to the tag's row, moved or not: the dialog has no trigger to give the focus back to.
+          onCloseAutoFocus={(event) => {
+            if (!treeRef.current) return;
+            event.preventDefault();
+            treeRef.current.focusTag(moveFocusIds.current);
+          }}
+        >
           <Dialog.Title>Move “{movingTag?.name}”</Dialog.Title>
           <Dialog.Description size="2" color="gray" mb="4">
             Choose the tag to put it under, or the top level.

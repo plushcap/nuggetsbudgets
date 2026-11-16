@@ -41,7 +41,8 @@ describe('coloured text on a gray-3 hover row', () => {
     '%s marks its gray-3 hover rows',
     (file) => {
       const source = fs.readFileSync(path.join(src, file), 'utf8');
-      expect(source).toMatch(/className="[^"]*\brow-hover\b/);
+      // A plain class list, or one built with cx() that starts with the row's own classes.
+      expect(source).toMatch(/className=(?:"|\{cx\(')[^"']*\brow-hover\b/);
       expect(source).not.toMatch(/<Table\.Row[^>]*hover:bg-\[var\(--gray-3\)\]/);
     },
   );

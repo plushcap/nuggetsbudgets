@@ -25,6 +25,23 @@ describe('FormCard', () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
+  // A form's own shortcut (Add transaction's Ctrl+Enter); Enter in a field still submits it.
+  it('hands the keys pressed in the form to an onKeyDown, and still submits on Enter', async () => {
+    const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+    const onKeyDown = vi.fn();
+    show(
+      <FormCard onSubmit={onSubmit} onKeyDown={onKeyDown} label="Add account">
+        <input aria-label="Name" />
+        <FormActions>
+          <Button type="submit">Create account</Button>
+        </FormActions>
+      </FormCard>,
+    );
+    await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'a{Enter}');
+    expect(onKeyDown.mock.calls.map(([event]) => (event as React.KeyboardEvent).key)).toEqual(['a', 'Enter']);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
   it('without one is only the card, for a page that has its own form', () => {
     const { container } = show(
       <FormCard>

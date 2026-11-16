@@ -348,6 +348,7 @@ member          PUT    /api/tags/:uuid/report-root
 member          GET    /api/tags/:uuid/summary
 member          GET    /api/tags/:uuid/timeseries
 member          GET    /api/tags/:uuid/transactions
+member          GET    /api/tags/:uuid/transactions/:transactionUuid/neighbours
 member          POST   /api/tags/auto-tag/budget-item/:budgetItemUuid
 member          POST   /api/tags/auto-tag/merchant/:merchantUuid
 member          PUT    /api/tags/budget-items/:budgetItemUuid/namespace/:rootTagUuid
@@ -375,6 +376,7 @@ member          DELETE /api/transactions/:uuid
 member          GET    /api/transactions/:uuid
 member          PUT    /api/transactions/:uuid
 member          GET    /api/transactions/:uuid/attachments
+member          GET    /api/transactions/:uuid/neighbours
 member          POST   /api/transactions/:uuid/split
 member          DELETE /api/transactions/:uuid/tags/:tagUuid
 member          POST   /api/transactions/:uuid/tags/:tagUuid

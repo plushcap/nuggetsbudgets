@@ -7,6 +7,7 @@ import {
   transactionBulkTagSchema,
   transactionBulkUpdateSchema,
   transactionListQuerySchema,
+  transactionNeighboursQuerySchema,
   transactionPageQuerySchema,
   transactionSplitSchema,
   transactionUpdateSchema,
@@ -32,6 +33,7 @@ import {
   listTransactionsPage,
   removeTransactionTag,
   splitTransaction,
+  transactionNeighbours,
   unsplitTransaction,
   updateTransaction,
   type SplitInput,
@@ -86,6 +88,17 @@ export function createTransactionsRoutes(): Router {
       return;
     }
     res.json(transaction);
+  }));
+
+  // The transactions above and below one in the paged list with these filters (the detail
+  // page's previous and next). The filters are /paginated's, checked the same way.
+  router.get('/:uuid/neighbours', validateQuery(transactionNeighboursQuerySchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const neighbours = await transactionNeighbours(String(req.params.uuid), parsedQuery(req, transactionNeighboursQuerySchema));
+    if (!neighbours) {
+      res.status(404).json({ error: 'Transaction not found' });
+      return;
+    }
+    res.json(neighbours);
   }));
 
   // Apply tag to transaction

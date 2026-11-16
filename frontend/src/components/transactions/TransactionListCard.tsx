@@ -4,15 +4,21 @@ import type { Transaction } from '../../services/api';
 import type { TransactionListPage } from '../../hooks/useTransactionListPage';
 import { TRANSACTION_PAGE_SIZES } from '../../hooks/useTransactionPageSize';
 import RadixTransactionTable from '../RadixTransactionTable';
-import SharedTransactionFilter, { type SharedTransactionFilterProps, type TransactionFilterViews } from '../SharedTransactionFilter';
+import SharedTransactionFilter, {
+  type SharedTransactionFilterProps,
+  type TransactionFilters,
+  type TransactionFilterViews,
+} from '../SharedTransactionFilter';
 import SharedPagination from '../SharedPagination';
 import EmptyState from '../EmptyState';
 
 interface TransactionListCardProps {
   /** The page's list (useTransactionListPage). */
   list: TransactionListPage;
-  /** The views before the search box (All · Needs review · Expenses · Transfers). */
-  views: TransactionFilterViews;
+  /** The views before the search box (Tasks: Mine and unassigned · Unassigned · Everyone); none for a page with its views above the card. */
+  views?: TransactionFilterViews | undefined;
+  /** The filters a view chosen above the card stands for (SharedTransactionFilter's `viewKeys`). */
+  viewKeys?: readonly (keyof TransactionFilters)[] | undefined;
   /** Which filters the bar offers; all of them unless given. */
   showFilters?: NonNullable<SharedTransactionFilterProps['showFilters']>;
   /** What the pager counts ("transactions", "tasks"). */
@@ -33,6 +39,7 @@ const EVERY_FILTER = {
   budgetPeriod: true,
   budgetItem: true,
   amountRange: true,
+  uncategorized: true,
 };
 
 /**
@@ -43,6 +50,7 @@ const EVERY_FILTER = {
 const TransactionListCard: React.FC<TransactionListCardProps> = ({
   list,
   views,
+  viewKeys,
   showFilters = EVERY_FILTER,
   itemLabel,
   label,
@@ -79,7 +87,8 @@ const TransactionListCard: React.FC<TransactionListCardProps> = ({
         currentUserId={list.currentUserId}
         loading={list.loading}
         showFilters={showFilters}
-        views={views}
+        {...(views ? { views } : {})}
+        {...(viewKeys ? { viewKeys } : {})}
         actions={bulkActions}
       />
     )}

@@ -212,3 +212,42 @@ export function ParamTabs<Value extends string>({ label, tabs, param = 'tab', ch
 export const ParamTabPanel: React.FC<{ value: string; children: React.ReactNode }> = ({ value, children }) => (
   <Tabs.Content value={value}>{children}</Tabs.Content>
 );
+
+interface ViewTabsProps<Value extends string> {
+  /** The tab list's name ("Views"). */
+  label: string;
+  tabs: readonly ParamTab<Value>[];
+  /** The current tab, or null when the page shows none of them (filters that make no view). */
+  value: Value | null;
+  onValueChange: (value: Value) => void;
+  /** What every tab shows (the page's one list): it stays mounted from tab to tab. */
+  children: React.ReactNode;
+}
+
+/**
+ * Tabs for views of one list: named sets of its filters, which the page works out from the
+ * filters it has (and so from its address) and applies when a tab is chosen. The same hairline
+ * and gold bar as TabNav and ParamTabs; no tab is current while the filters make none of them.
+ * The list is the one panel, whatever the tab.
+ */
+export function ViewTabs<Value extends string>({ label, tabs, value, onValueChange, children }: ViewTabsProps<Value>) {
+  const ref = useCurrentTabInView(value ?? undefined);
+  // Chosen with Enter, Space or a click, never by focus alone: while no tab is current, the
+  // first one takes the focus on the way through, and choosing it would replace the filters.
+  return (
+    <Tabs.Root ref={ref} value={value ?? ''} onValueChange={(next) => onValueChange(next as Value)} activationMode="manual">
+      <Tabs.List aria-label={label} size="2">
+        {tabs.map((tab) => (
+          <Tabs.Trigger key={tab.value} value={tab.value}>
+            {tab.label}
+          </Tabs.Trigger>
+        ))}
+      </Tabs.List>
+      {/* One panel for every tab: its value follows the current tab's, so it is never unmounted. */}
+      {/* With no tab current, no tab names it: it is named for the tab list instead. */}
+      <Tabs.Content value={value ?? ''} forceMount {...(value === null ? { 'aria-labelledby': undefined, 'aria-label': label } : {})}>
+        <Box pt="5">{children}</Box>
+      </Tabs.Content>
+    </Tabs.Root>
+  );
+}

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link as RouterLink, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Badge, Box, Button, DropdownMenu, Flex, IconButton, Link, Select, Text } from '@radix-ui/themes';
 import { MoreHorizontal } from 'lucide-react';
@@ -34,6 +34,7 @@ import { useConfirmation } from '../hooks/useConfirmation';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { usePageInRange } from '../hooks/usePageInRange';
 import { TRANSACTION_PAGE_SIZES, useTransactionPageSize } from '../hooks/useTransactionPageSize';
+import { useTransactionListContext } from '../hooks/useTransactionListContext';
 import { buildAccountTransactionFilterParams, parseUrlFilters } from '../utils/transactionFilterParams';
 import { TRANSACTION_TYPE_OPTIONS } from '../utils/vocabularyOptions';
 import { periodChoices, periodOptionLabel } from '../utils/budgetPeriods';
@@ -63,6 +64,7 @@ import RadixTransactionTable from '../components/RadixTransactionTable';
 import SharedPagination from '../components/SharedPagination';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import AdjustBalanceModal from '../components/AdjustBalanceModal';
+import ConnectBankOffer from '../components/accounts/ConnectBankOffer';
 import { BANK_CONNECTION_PATH, CONNECTION_LABEL, CONNECTION_TONE, accountConnectionHealth } from '../components/AccountConnectionPill';
 import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
 import type { TransactionFilters } from '../components/SharedTransactionFilter';
@@ -328,6 +330,11 @@ const AccountDetailPage: React.FC = () => {
   });
 
   const [adjustBalanceOpen, setAdjustBalanceOpen] = useState(false);
+  // Arriving from Add account (it navigates here with `created`): the next step is offered,
+  // until it is taken or put off. The mark is the history entry's, so Back and a reload keep it.
+  const location = useLocation();
+  const justCreated = (location.state as { created?: unknown } | null)?.created === true;
+  const dismissCreated = () => navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
 
   // The rows ticked for the table's bulk actions. A new page or filter starts with none.
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -352,6 +359,17 @@ const AccountDetailPage: React.FC = () => {
     [currentPage, pageSize, filters],
   );
   const transactionsQuery = useAccountTransactionsQuery(uuid, transactionParams);
+  // A transaction opened from the register steps to its neighbours in it: the register's rows
+  // and order are the ledger list's for one account. Its search isn't (it reads the payee
+  // alone), so a searched register records no list, and its transactions show no arrows. Back
+  // returns to the page that holds the one stepped to (the address's `page`).
+  useTransactionListContext(
+    useMemo(
+      () => (uuid && !filters.search ? { account_uuid: uuid, ...buildAccountTransactionFilterParams(filters) } : null),
+      [uuid, filters],
+    ),
+    { pageSize },
+  );
 
   // Back to the last page when the list shrinks under the one shown: after deletes, or
   // when the last transactions on the last page are moved or deleted. An answer still being fetched (the
@@ -400,9 +418,10 @@ const AccountDetailPage: React.FC = () => {
     });
     if (currentPage > 1) params.set('page', currentPage.toString());
     if (searchParams.toString() !== params.toString()) {
-      setSearchParams(params, { replace: true });
+      // The entry keeps its state (the mark Add account leaves) as its address follows the filters.
+      setSearchParams(params, { replace: true, state: location.state });
     }
-  }, [filters, currentPage, searchParams, setSearchParams]);
+  }, [filters, currentPage, searchParams, setSearchParams, location.state]);
 
   // Open a transaction for editing, coming back to this page as it is.
   const handleTransactionClick = (transaction: Transaction) => {
@@ -701,6 +720,8 @@ const AccountDetailPage: React.FC = () => {
           />
         </StatBand>
 
+        {justCreated && <ConnectBankOffer account={account} onDismiss={dismissCreated} />}
+
         {withHoldings && bankBalance !== null && (
           <Notice title="The broker’s balance includes holdings">
             The broker reports securities and cash together; the balance in Nuggets is this account’s cash. The two aren’t compared here.{' '}
@@ -871,6 +892,8 @@ const AccountDetailPage: React.FC = () => {
         accountName={account.name}
         currentBalance={nuggetsBalance}
         bankBalance={bankBalance}
+        bankBalanceDate={account.import_balance_date}
+        bankBalanceComparable={!withHoldings}
       />
       <ConfirmationDialog {...dialogProps} />
     </PageContainer>

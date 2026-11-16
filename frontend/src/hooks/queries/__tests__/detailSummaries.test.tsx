@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { ReactNode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
+import { transactionListFor } from '../../../utils/transactionListContext';
+import { MemoryRouter } from 'react-router-dom';
 import { makeTestQueryClient } from '../../../test/renderWithProviders';
 import { useBudgetItemTransactionsPage } from '../detailSummaries';
 import { transaction } from '../../../test/fixtures';
@@ -31,7 +33,12 @@ describe('useBudgetItemTransactionsPage', () => {
   it('goes back to the last page when the list shrinks under the page shown', async () => {
     total = 45; // three pages of 20
     const client = makeTestQueryClient();
-    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    // The hook records its list for the page it is on, so it runs inside the router.
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <MemoryRouter initialEntries={['/budget-items/item-1/edit']}>
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      </MemoryRouter>
+    );
     const { result } = renderHook(() => useBudgetItemTransactionsPage('item-1', 20), { wrapper });
     await waitFor(() => expect(result.current.total).toBe(45));
 
@@ -43,5 +50,7 @@ describe('useBudgetItemTransactionsPage', () => {
     await waitFor(() => expect(result.current.page).toBe(2));
     await waitFor(() => expect(result.current.transactions).toHaveLength(10));
     expect(pagesAsked[pagesAsked.length - 1]).toBe(2);
+    // A transaction opened from the history steps through the item's own list.
+    expect(transactionListFor('/budget-items/item-1/edit')).toEqual({ budget_item_uuid: 'item-1' });
   });
 });

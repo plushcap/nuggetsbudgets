@@ -585,7 +585,8 @@ priority order:
   `KeyValueList`, `AttentionList`, `LinkCard`, `Notice`, `EmptyState`, `LoadError`,
   `SettingsSection`, `FormCard`/`FormSection`/`FormField`/`ToggleField`/`FormActions`,
   `DetailLayout`, `AuthCard`, and `TabNav`/`ParamTabs` for a set of pages or one page's tabs
-  (`InvestmentsTabs`, `ReportTabs`, `BankConnectionTabs`, `InvestmentEventTabs`). Their CSS is
+  (`InvestmentsTabs`, `ReportTabs`, `BankConnectionTabs`, `InvestmentEventTabs`). `ViewTabs` is for
+  views of one list: named sets of its filters, which stay in the address (the Transactions page). Their CSS is
   `components/display.css`; the shell (sidebar, header, breadcrumb, period stepper, settings
   menu) is `components/shell/`.
 

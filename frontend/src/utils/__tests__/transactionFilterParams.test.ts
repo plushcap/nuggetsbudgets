@@ -111,3 +111,20 @@ describe('the closed-month filter', () => {
     expect(parseUrlFilters(new URLSearchParams(''))).toEqual({});
   });
 });
+
+describe('the uncategorized filter', () => {
+  it('asks the API for what has no budget item only when it is set, and never with a budget item', () => {
+    expect(buildTransactionFilterParams({ uncategorized: true })).toEqual({ uncategorized: 'true' });
+    expect(buildTransactionFilterParams({ uncategorized: false })).toEqual({});
+    expect(buildTransactionFilterParams({})).toEqual({});
+    // Nothing has a budget item and none: the item is asked for.
+    expect(buildTransactionFilterParams({ uncategorized: true, budgetItemId: 5 })).toEqual({ budget_item_id: '5' });
+  });
+
+  it("reads it from the address only as 'true', and not beside a budget item", () => {
+    expect(parseUrlFilters(new URLSearchParams('uncategorized=true'))).toEqual({ uncategorized: true });
+    expect(parseUrlFilters(new URLSearchParams('uncategorized=1'))).toEqual({});
+    expect(parseUrlFilters(new URLSearchParams('uncategorized='))).toEqual({});
+    expect(parseUrlFilters(new URLSearchParams('uncategorized=true&budgetItemId=5'))).toEqual({ budgetItemId: 5 });
+  });
+});

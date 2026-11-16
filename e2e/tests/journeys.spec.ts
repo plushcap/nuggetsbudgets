@@ -296,6 +296,10 @@ test('an account opens with its starting balance', async () => {
   await page.getByRole('textbox', { name: 'Opening balance' }).fill('1,000.00');
   await page.getByRole('button', { name: 'Create account' }).click();
 
+  // Creating leads to the new account's own page; the list has it.
+  await expect(page).toHaveURL(/\/accounts\/[0-9a-f-]{36}$/);
+  await expect(page.getByRole('heading', { level: 1, name: ACCOUNT })).toBeVisible();
+  await page.goto('/accounts');
   await expect(page).toHaveURL(/\/accounts$/);
   await expect(page.getByRole('link', { name: ACCOUNT })).toBeVisible();
   await expect(page.getByRole('main')).toContainText(/Net Worth\s*\$1,000\.00/);
@@ -445,6 +449,9 @@ test('a transfer to a second account moves the money: both balances, and both si
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill(SAVINGS);
   await page.getByRole('textbox', { name: 'Opening balance' }).fill('500.00');
   await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(page).toHaveURL(/\/accounts\/[0-9a-f-]{36}$/);
+  await expect(page.getByRole('heading', { level: 1, name: SAVINGS })).toBeVisible();
+  await page.goto('/accounts');
   await expect(page).toHaveURL(/\/accounts$/);
   await expect(accountCard(SAVINGS)).toContainText(usd(500));
 

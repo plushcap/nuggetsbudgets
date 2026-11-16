@@ -851,7 +851,9 @@ describe('TransactionDetailPage returnTo', () => {
     expect(url.pathname).toBe('/transactions/parent-1');
     expect(url.searchParams.get('edit')).toBe(edit ? 'true' : null);
     expect(url.searchParams.get('returnTo')).toBe('/accounts/a-1?status=pending&page=2');
-    expect([...url.searchParams.keys()]).toEqual(edit ? ['edit', 'returnTo'] : ['returnTo']);
+    // And the split it was opened as, whose place a list of splits (a tag's) steps from.
+    expect(url.searchParams.get('split')).toBe(transaction.uuid);
+    expect([...url.searchParams.keys()]).toEqual(edit ? ['edit', 'returnTo', 'split'] : ['returnTo', 'split']);
     // Back from the parent goes where the split was opened from, not to the split (which redirects again).
     expect(options).toEqual({ replace: true });
   });

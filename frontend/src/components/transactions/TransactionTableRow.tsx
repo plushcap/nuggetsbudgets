@@ -6,6 +6,7 @@ import { rowClick } from '../StretchedLink';
 import { Money } from '../LedgerMoneyFormat';
 import { SMALL_TEXT, cx } from '../templateStyles';
 import { isLockedByClosedPeriod, isReviewed, rowLabel, selectLabel, type TransactionRowViewProps } from './transactionRows';
+import { CURRENT_ROW_MARK, useCurrentRowProps } from './currentRow';
 import {
   AmountText,
   AssignChip,
@@ -65,14 +66,17 @@ const TransactionTableRow: React.FC<TransactionTableRowProps> = ({
   // A task nobody has taken: the row offers to assign it.
   const canAssign = !transaction.assigned_to && !isReviewed(transaction);
   const locked = isLockedByClosedPeriod(transaction);
+  // The row the page's keyboard is on (Tasks), if this is it.
+  const current = useCurrentRowProps(transaction.uuid);
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger>
         <Table.Row
           align="center"
           onClick={rowClick(() => navigate(href))}
-          className="row-hover transition-colors cursor-pointer data-[selected]:bg-[var(--accent-2)]"
+          className={cx('row-hover transition-colors cursor-pointer data-[selected]:bg-[var(--accent-2)]', CURRENT_ROW_MARK)}
           {...(selected ? { 'data-selected': '' } : {})}
+          {...current}
         >
           {showCheckboxes && (
             <Table.Cell className={TIGHT}>

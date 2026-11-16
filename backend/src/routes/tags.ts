@@ -89,6 +89,17 @@ export function createTagsRoutes(): Router {
     res.json({ transactions, total, limit, offset });
   }));
 
+  // The transactions above and below one in that list (the transaction page's previous and
+  // next, opened from the tag's page).
+  router.get('/:uuid/transactions/:transactionUuid/neighbours', validateQuery(tagReportQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const neighbours = await reports.neighbours(String(req.params.uuid), String(req.params.transactionUuid), rangeOf(parsedQuery(req, tagReportQuery)));
+    if (!neighbours) {
+      res.status(404).json({ error: 'Transaction not found' });
+      return;
+    }
+    res.json(neighbours);
+  }));
+
   // Received and spent per day, week or month, for the tag's chart.
   router.get('/:uuid/timeseries', validateQuery(tagTimeSeriesQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     const query = parsedQuery(req, tagTimeSeriesQuery);
