@@ -24,7 +24,6 @@ export interface SankeyParams {
   start_date?: string;
   end_date?: string;
   budget_period_uuid?: string;
-  direction?: 'lr' | 'rl';
   include_untagged?: boolean;
   include_transfers?: boolean;
   flow_measure_override?: SankeyFlowMeasure;
@@ -38,7 +37,6 @@ export const getSankeyReport = async (
   if (params.start_date) qs.set('start_date', params.start_date);
   if (params.end_date) qs.set('end_date', params.end_date);
   if (params.budget_period_uuid) qs.set('budget_period_uuid', params.budget_period_uuid);
-  if (params.direction) qs.set('direction', params.direction);
   if (params.include_untagged !== undefined) qs.set('include_untagged', String(params.include_untagged));
   if (params.include_transfers !== undefined) qs.set('include_transfers', String(params.include_transfers));
   if (params.flow_measure_override) qs.set('flow_measure_override', params.flow_measure_override);
