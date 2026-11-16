@@ -1,7 +1,6 @@
 import React, { useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button, Flex, Table, Text } from '@radix-ui/themes';
-import toast from 'react-hot-toast';
 import { rowsToCsv } from '@nuggets/shared';
 import { useCurrentNetWorthQuery, useNetWorthHistoryQuery } from '../hooks/queries';
 import NetWorthChart, { netWorthSteps, type NetWorthPeriod, type NetWorthStep } from '../components/NetWorthChart';
@@ -19,8 +18,7 @@ import type { TextTone } from '../components/displayTones';
 import { centsOf, centsToAmount } from '../utils/currency';
 import { calendarDatePart, formatCalendarDate, parseCalendarDate, toCalendarDateString } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { logger } from '../utils/logger';
-import { saveBlob } from '../utils/saveBlob';
+import ExportCsvButton from '../components/reports/ExportCsvButton';
 
 interface Range {
   value: string;
@@ -144,24 +142,17 @@ const NetWorthReportPage: React.FC = () => {
   );
 
   const table = TABLE[range.period];
-  const exportCsv = () => {
-    try {
-      const csv = rowsToCsv(
-        rows.map((row) => ({
-          date: calendarDatePart(row.date) ?? row.date,
-          assets: row.assets.toFixed(2),
-          liabilities: row.liabilities.toFixed(2),
-          net_worth: row.netWorth.toFixed(2),
-          change: row.change === null ? '' : row.change.toFixed(2),
-        })),
-        ['date', 'assets', 'liabilities', 'net_worth', 'change'],
-      );
-      saveBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), table.file);
-    } catch (err) {
-      logger.error({ err }, 'CSV export failed');
-      toast.error('Export failed');
-    }
-  };
+  const exportCsv = () =>
+    rowsToCsv(
+      rows.map((row) => ({
+        date: calendarDatePart(row.date) ?? row.date,
+        assets: row.assets.toFixed(2),
+        liabilities: row.liabilities.toFixed(2),
+        net_worth: row.netWorth.toFixed(2),
+        change: row.change === null ? '' : row.change.toFixed(2),
+      })),
+      ['date', 'assets', 'liabilities', 'net_worth', 'change'],
+    );
 
   const failed = currentQuery.isError || historyQuery.isError;
   const retry = () => {
@@ -289,11 +280,7 @@ const NetWorthReportPage: React.FC = () => {
         title="Net worth"
         description="Assets minus liabilities, month by month."
         actions={
-          rows.length > 0 && !failed ? (
-            <Button size="3" variant="soft" color="gray" onClick={exportCsv}>
-              Export CSV
-            </Button>
-          ) : undefined
+          rows.length > 0 && !failed ? <ExportCsvButton files={[{ label: table.title, fileName: table.file, build: exportCsv }]} /> : undefined
         }
       />
       <PageStack>

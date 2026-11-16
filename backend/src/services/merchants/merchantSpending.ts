@@ -25,6 +25,13 @@ import { oneRow } from '../../utils/present.js';
 
 const MONTHS = 24;
 
+/**
+ * A merchant's own transactions, as its page and the Spending by merchant report count them: those
+ * without a parent. A split's children aren't counted; the parent carries the merchant and the
+ * whole amount. Its net is the plain SUM(amount) of these, pre-signed.
+ */
+export const merchantOwnTransactions = sql`t.parent_transaction_id IS NULL`;
+
 /** The summary as the route sends it: `@nuggets/shared`'s merchantSpendingResponseSchema. */
 export type MerchantSpending = MerchantSpendingAnswer;
 
@@ -46,7 +53,7 @@ export async function getMerchantSpending(uuid: string): Promise<MerchantSpendin
     SELECT to_char(t.transaction_date, 'YYYY-MM') AS month, SUM(ABS(t.amount)) AS total, SUM(t.amount) AS net
       FROM transactions t
      WHERE t.merchant_id = ${merchant.id}
-       AND t.parent_transaction_id IS NULL
+       AND ${merchantOwnTransactions}
        AND t.transaction_date >= ${since}::date
      GROUP BY 1
      ORDER BY 1
@@ -57,7 +64,7 @@ export async function getMerchantSpending(uuid: string): Promise<MerchantSpendin
       SELECT t.id, t.budget_item_id, t.amount
         FROM transactions t
        WHERE t.merchant_id = ${merchant.id}
-         AND t.parent_transaction_id IS NULL
+         AND ${merchantOwnTransactions}
          AND t.transaction_date >= ${since}::date
     ),
     -- A split's parts in its place (they add up to it); any other transaction itself.

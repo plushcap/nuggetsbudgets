@@ -121,9 +121,9 @@ describe('InvestmentsTabs', () => {
 });
 
 describe('ReportTabs', () => {
-  it('has All reports, Net worth and Money flow, over routes the app has', () => {
+  it('has All reports and every report, over routes the app has', () => {
     at('/reports', <ReportTabs />);
-    expect(links('Reports')).toEqual(['All reports', 'Net worth', 'Money flow']);
+    expect(links('Reports')).toEqual(['All reports', 'Net worth', 'Money flow', 'Statement', 'Merchants', 'Envelopes', 'Reimbursable']);
     expect(current('Reports')).toEqual(['All reports']);
     expect(routesOf(REPORT_TABS).filter((route) => !APP_ROUTES.has(route))).toEqual([]);
   });
@@ -132,6 +132,10 @@ describe('ReportTabs', () => {
     ['/reports/networth', 'Net worth'],
     ['/reports/sankey', 'Money flow'],
     ['/reports/sankey/abc', 'Money flow'],
+    ['/reports/monthly-statement', 'Statement'],
+    ['/reports/spending-by-merchant', 'Merchants'],
+    ['/reports/envelope-balances', 'Envelopes'],
+    ['/reports/reimbursable', 'Reimbursable'],
   ])('on %s the %s tab is current', (route, tab) => {
     at(route, <ReportTabs />);
     expect(current('Reports')).toEqual([tab]);

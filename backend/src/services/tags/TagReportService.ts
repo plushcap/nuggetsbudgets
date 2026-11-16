@@ -115,17 +115,41 @@ export function attributeToBranches(
 ): Map<Branch, { value: number; net: number; count: number }> {
   // In cents until the end (utils/money.ts).
   const slices = new Map<Branch, { value: number; net: number; count: number }>();
-  const addTo = (key: Branch, cents: number) => {
+  const branches = branchOfEach(transactions, branchOfTag);
+  transactions.forEach(({ amount }, at) => {
+    const key = branches[at];
+    if (key === null || key === undefined) return;
+    const cents = numericToCents(amount);
     const slice = slices.get(key) || { value: 0, net: 0, count: 0 };
     slice.value += Math.abs(cents);
     slice.net += cents;
     slice.count += 1;
     slices.set(key, slice);
-  };
+  });
 
-  // Pass 1: settle unambiguous transactions; collect ties for pass 2.
-  const ties: { cents: number; branches: number[] }[] = [];
-  for (const { amount: dollars, tagIds } of transactions) {
+  return new Map(
+    [...slices].map(([key, slice]) => [key, { value: centsToNumber(slice.value), net: centsToNumber(slice.net), count: slice.count }])
+  );
+}
+
+/**
+ * The slice each transaction goes to, by {@link attributeToBranches}' rules, in the order they
+ * came in; null for one that carries none of the tags. The Reimbursable report groups each
+ * transaction by it, so its groups are the tag page's breakdown.
+ */
+export function branchOfEach(
+  transactions: ReadonlyArray<{ amount: number; tagIds: readonly number[] }>,
+  branchOfTag: ReadonlyMap<number, Branch>
+): (Branch | null)[] {
+  const assigned: (Branch | null)[] = transactions.map(() => null);
+  // Pass 1: settle unambiguous transactions, with their sizes per slice; collect ties for pass 2.
+  const settled = new Map<Branch, number>();
+  const settle = (at: number, key: Branch, cents: number) => {
+    assigned[at] = key;
+    settled.set(key, (settled.get(key) ?? 0) + Math.abs(cents));
+  };
+  const ties: { at: number; branches: number[] }[] = [];
+  transactions.forEach(({ amount: dollars, tagIds }, at) => {
     const amount = numericToCents(dollars);
     const branches = new Set<number>();
     let hasParent = false;
@@ -136,18 +160,17 @@ export function attributeToBranches(
     }
     const [only] = branches;
     if (only !== undefined && branches.size === 1) {
-      addTo(only, amount);
+      settle(at, only, amount);
     } else if (branches.size > 1) {
-      ties.push({ cents: amount, branches: [...branches].sort((a, b) => a - b) });
+      ties.push({ at, branches: [...branches].sort((a, b) => a - b) });
     } else if (hasParent) {
-      addTo('parent', amount);
+      settle(at, 'parent', amount);
     }
-  }
+  });
 
   // Pass 2: each tie goes to the branch with the largest pass-1 total, the smaller tag id
-  // breaking an exact tie (branches are sorted). Frozen first, so resolving one tie
-  // doesn't move the next.
-  const settled = new Map([...slices].map(([key, slice]) => [key, slice.value]));
+  // breaking an exact tie (branches are sorted). Measured against pass 1's totals alone,
+  // so resolving one tie doesn't move the next.
   const valueOf = (key: Branch) => settled.get(key) ?? 0;
   for (const tie of ties) {
     const [first, ...others] = tie.branches;
@@ -156,12 +179,9 @@ export function attributeToBranches(
     for (const branch of others) {
       if (valueOf(branch) > valueOf(winner)) winner = branch;
     }
-    addTo(winner, tie.cents);
+    assigned[tie.at] = winner;
   }
-
-  return new Map(
-    [...slices].map(([key, slice]) => [key, { value: centsToNumber(slice.value), net: centsToNumber(slice.net), count: slice.count }])
-  );
+  return assigned;
 }
 
 /** The ids of the transactions carrying any of `tagIds`, each once. */
@@ -409,41 +429,10 @@ export class TagReportService {
    * order, then the tag; a slice with no transactions is left out.
    */
   async breakdown(uuid: string, range: DateRange): Promise<BreakdownSlice[]> {
-    const parent = await getDb().selectFrom('tags').select(['id', 'name', 'color', 'icon']).where('uuid', '=', uuid).executeTakeFirst();
-    if (!parent) throw tagNotFound();
-
-    const children = await getDb()
-      .selectFrom('tags')
-      .select(['id', 'uuid', 'name', 'color', 'icon'])
-      .where('parent_id', '=', parent.id)
-      .orderBy('sort_order')
-      .orderBy('name')
-      .execute();
-
-    // Every in-hierarchy tag's slice: each direct child's descendants (one LATERAL call
-    // for all children) go to that child's branch, the viewed tag to 'parent'.
-    const branchOfTag = new Map<number, Branch>([[parent.id, 'parent']]);
-    const descendants = await sql<{ branch_id: number; tag_id: number }>`
-      SELECT child.id AS branch_id, d.tag_id
-      FROM tags child
-      CROSS JOIN LATERAL get_child_tag_ids(child.id) AS d
-      WHERE child.parent_id = ${parent.id}
-    `.execute(getDb());
-    for (const row of descendants.rows) branchOfTag.set(row.tag_id, row.branch_id);
-
-    // One row per transaction, with the in-hierarchy tag ids it carries.
-    const transactions = await sql<{ id: number; amount: string; tag_ids: number[] }>`
-      SELECT t.id, t.amount, array_agg(DISTINCT tg.tag_id) AS tag_ids
-      FROM transactions t
-      INNER JOIN taggings tg ON tg.taggable_id = t.id AND tg.taggable_type = 'transaction'
-      WHERE tg.tag_id = ANY(${Array.from(branchOfTag.keys())})
-        AND t.is_split_parent = false
-      ${transactionDateFilter(range)}
-      GROUP BY t.id, t.amount
-    `.execute(getDb());
+    const { parent, children, branchOfTag, transactions } = await this.branchedTransactions(uuid, range);
 
     const slices = attributeToBranches(
-      transactions.rows.map((row) => ({ amount: parseFloat(row.amount), tagIds: row.tag_ids })),
+      transactions.map((row) => ({ amount: parseFloat(row.amount), tagIds: row.tag_ids })),
       branchOfTag
     );
     const totals = (key: Branch) => ({
@@ -464,5 +453,46 @@ export class TagReportService {
         })),
         { id: parent.id, uuid, name: parent.name, color: parent.color, icon: parent.icon, is_parent: true, ...totals('parent') },
       ].filter((slice) => slice.count > 0);
+  }
+
+  /**
+   * What a breakdown is made of: the tag, its direct sub-tags in their order, the slice of each
+   * tag in the hierarchy (each direct child's descendants to that child's branch, the tag itself
+   * to 'parent'), and one row per transaction in the range carrying any of them (not split
+   * parents), with the hierarchy's tags it carries. 404 for a tag that isn't the ledger's.
+   */
+  async branchedTransactions(uuid: string, range: DateRange) {
+    const parent = await getDb().selectFrom('tags').select(['id', 'name', 'color', 'icon']).where('uuid', '=', uuid).executeTakeFirst();
+    if (!parent) throw tagNotFound();
+
+    const children = await getDb()
+      .selectFrom('tags')
+      .select(['id', 'uuid', 'name', 'color', 'icon'])
+      .where('parent_id', '=', parent.id)
+      .orderBy('sort_order')
+      .orderBy('name')
+      .execute();
+
+    // One LATERAL call for all children.
+    const branchOfTag = new Map<number, Branch>([[parent.id, 'parent']]);
+    const descendants = await sql<{ branch_id: number; tag_id: number }>`
+      SELECT child.id AS branch_id, d.tag_id
+      FROM tags child
+      CROSS JOIN LATERAL get_child_tag_ids(child.id) AS d
+      WHERE child.parent_id = ${parent.id}
+    `.execute(getDb());
+    for (const row of descendants.rows) branchOfTag.set(row.tag_id, row.branch_id);
+
+    const transactions = await sql<{ id: number; amount: string; transaction_date: string; tag_ids: number[] }>`
+      SELECT t.id, t.amount, t.transaction_date, array_agg(DISTINCT tg.tag_id) AS tag_ids
+      FROM transactions t
+      INNER JOIN taggings tg ON tg.taggable_id = t.id AND tg.taggable_type = 'transaction'
+      WHERE tg.tag_id = ANY(${Array.from(branchOfTag.keys())})
+        AND t.is_split_parent = false
+      ${transactionDateFilter(range)}
+      GROUP BY t.id, t.amount, t.transaction_date
+    `.execute(getDb());
+
+    return { parent, children, branchOfTag, transactions: transactions.rows };
   }
 }

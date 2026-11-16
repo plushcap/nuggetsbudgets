@@ -7,7 +7,7 @@ import type { currentNetWorthAnswerSchema } from '@nuggets/shared';
 import type { z } from 'zod';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { apiError, mockApi, type ApiRoute } from '../../test/apiServer';
-import { budgetPeriod, budgetPeriodItem } from '../../test/fixtures';
+import { budgetPeriod, budgetPeriodItem, reimbursableReport, spendingByMerchant, uuidFor } from '../../test/fixtures';
 import { pinTimeZone } from '../../test/timeZone';
 import ReportsPage from '../ReportsPage';
 
@@ -42,11 +42,32 @@ const netWorth: z.input<typeof currentNetWorthAnswerSchema> = {
   },
 };
 
+// The merchant ranking's first page of one, for its total; the reimbursable tag's figures.
+const merchants = spendingByMerchant({
+  start_date: '2026-03-01',
+  end_date: '2026-03-31',
+  total_net: '-812.40',
+  merchant_count: 4,
+  no_merchant: { net: '0.00', transaction_count: 0 },
+  top: [],
+  page: 1,
+  limit: 1,
+  merchants: [],
+});
+const reimbursable = reimbursableReport({
+  tag: { uuid: uuidFor(9, 1), name: 'Reimbursable', color: null, chosen_by_name: true },
+  totals: { spent: '300.00', paid_back: '120.00', owed: '180.00', transaction_count: 4 },
+  groups: [],
+  outstanding: { total: 2, amount: '180.00', page: 1, limit: 1, rows: [] },
+});
+
 const ROUTES: Record<string, ApiRoute> = {
   'GET /budgets/periods': periods,
   'GET /budgets/periods/:uuid/items': { success: true, data: items },
   'GET /net-worth/current': netWorth,
   'GET /settings/general': [],
+  'GET /reports/spending-by-merchant': merchants,
+  'GET /reports/reimbursable': reimbursable,
 };
 
 let api: ReturnType<typeof mockApi>;
@@ -192,9 +213,37 @@ describe('Reports hub', () => {
     expect(within(flow).getByText('$5,000.00')).toBeInTheDocument();
     expect(within(flow).getByText('Income in Mar 2026')).toBeInTheDocument();
 
+    // The statement's figure is the period's "Actual" remaining, the Budget page's.
+    const statement = reportLink('Monthly statement');
+    expect(statement).toHaveAttribute('href', '/reports/monthly-statement?period=2026-03');
+    expect(within(statement).getByText('$1,842.00')).toBeInTheDocument();
+    expect(within(statement).getByText('Remaining in Mar 2026')).toBeInTheDocument();
+    // What was spent with merchants over the period's days: the ranking's total.
+    const byMerchant = reportLink('Spending by merchant');
+    expect(byMerchant).toHaveAttribute('href', '/reports/spending-by-merchant?period=2026-03');
+    expect(await within(byMerchant).findByText('($812.40)')).toBeInTheDocument();
+    const [ranking] = api.calls('GET /reports/spending-by-merchant');
+    expect(Object.fromEntries(ranking?.query ?? [])).toEqual({ start_date: '2026-03-01', end_date: '2026-03-31', page: '1', limit: '1' });
+    // What the envelopes hold at the period's end: each Envelope item's remaining (Car repairs 500, Holiday 0).
+    const envelopes = reportLink('Envelope balances');
+    expect(envelopes).toHaveAttribute('href', '/reports/envelope-balances?period=2026-03');
+    expect(within(envelopes).getByText('$500.00')).toBeInTheDocument();
+    // What is still owed on the Reimbursable tag.
+    const owed = reportLink('Reimbursable expenses');
+    expect(owed).toHaveAttribute('href', '/reports/reimbursable');
+    expect(await within(owed).findByText('$180.00')).toBeInTheDocument();
+    expect(within(owed).getByText('Still owed')).toBeInTheDocument();
+
     // Only the reports there are: the made-up investment report is gone from the hub (its old address still redirects).
-    expect(within(screen.getByRole('region', { name: 'All reports' })).getAllByRole('link')).toHaveLength(2);
+    expect(within(screen.getByRole('region', { name: 'All reports' })).getAllByRole('link')).toHaveLength(6);
     expect(screen.queryByRole('link', { name: /investment performance/i })).not.toBeInTheDocument();
+  });
+
+  it('says the Reimbursable report is not set up for a ledger without the tag', async () => {
+    renderHub({ 'GET /reports/reimbursable': reimbursableReport({ ...reimbursable, tag: null, totals: { spent: 0, paid_back: 0, owed: 0, transaction_count: 0 } }) });
+    await card('Where income went');
+    expect(await within(reportLink('Reimbursable expenses')).findByText('Not set up')).toBeInTheDocument();
+    expect(within(reportLink('Reimbursable expenses')).getByText('No Reimbursable tag yet')).toBeInTheDocument();
   });
 
   it('says a figure is unavailable rather than showing none', async () => {
