@@ -1,16 +1,25 @@
 import { parentPort } from 'node:worker_threads';
-import { simulateRetirement, type RetirementModel, type SimulationOptions } from '@nuggets/shared';
+import { RetirementFiguresOutOfRange, runProjectionJob, simulateRetirement, type ProjectionJob, type RetirementModel, type SimulationOptions } from '@nuggets/shared';
 
 /**
- * The market simulation's worker thread (simulationRunner.ts starts it): one job, the shared
- * engine's simulateRetirement on the model it is sent, answered with the run or with the failure.
+ * The retirement engine's worker thread (simulationRunner.ts starts it): one job, then it is
+ * ended. `simulation`: the shared engine's simulateRetirement on the model it is sent;
+ * `projection`: the projection route's whole answer (runProjectionJob: the projection, the
+ * earliest retirement, the spending supported and, when asked, the simulation). It answers with
+ * the result, or with the failure: `out_of_range` for figures too large to write exactly, else
+ * `failed` with the error's message (logged by the runner, never answered).
+ *
  * It imports nothing of the backend's own, so it runs as built JavaScript (dist) and, in the
  * tests, as this TypeScript file with Node's type stripping.
  */
-parentPort?.once('message', (job: { model: RetirementModel; options: SimulationOptions }) => {
+export type WorkerJob = { kind: 'simulation'; model: RetirementModel; options: SimulationOptions } | ({ kind: 'projection' } & ProjectionJob);
+
+parentPort?.once('message', (job: WorkerJob) => {
   try {
-    parentPort?.postMessage({ ok: true, run: simulateRetirement(job.model, job.options) });
+    const result = job.kind === 'simulation' ? simulateRetirement(job.model, job.options) : runProjectionJob(job);
+    parentPort?.postMessage({ ok: true, result });
   } catch (err) {
-    parentPort?.postMessage({ ok: false, message: err instanceof Error ? err.message : String(err) });
+    if (err instanceof RetirementFiguresOutOfRange) parentPort?.postMessage({ ok: false, reason: 'out_of_range' });
+    else parentPort?.postMessage({ ok: false, reason: 'failed', message: err instanceof Error ? err.message : String(err) });
   }
 });

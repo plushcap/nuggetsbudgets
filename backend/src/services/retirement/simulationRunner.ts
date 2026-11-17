@@ -1,34 +1,43 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
-import type { RetirementModel, RetirementSimulation, SimulationOptions } from '@nuggets/shared';
+import { Worker, type ResourceLimits } from 'node:worker_threads';
+import type { ProjectionJob, RetirementModel, RetirementProjectionAnswer, RetirementSimulation, SimulationOptions } from '@nuggets/shared';
 import { getDirname } from '../../utils/esm-compat.js';
 import { createLogger } from '../../utils/logger.js';
-import { RetirementError } from './RetirementError.js';
+import { RetirementError, figuresOutOfRange, projectionInProgress, simulationFailed } from './RetirementError.js';
+import type { WorkerJob } from './simulationWorker.js';
 
 const logger = createLogger({ service: 'RetirementSimulation' });
 
 /**
- * The projection route's market simulation, run off the main thread: a simulation of
- * RETIREMENT_ROUTE_SIMULATION_MAX_PATHS paths with the spending supported solved takes a few
- * seconds of CPU, which on the main thread would hold up every other request. So each run gets a
- * worker thread of its own (simulationWorker.ts), which is ended when it answers or when its time
- * is up. The caller runs it with no transaction open: the model is read first, in a short one.
+ * The retirement engine's work for the projection route, run off the main thread: the projection
+ * and its two solvers (earliest retirement, spending supported) cost hundreds of projections, and
+ * a simulation of RETIREMENT_ROUTE_SIMULATION_MAX_PATHS paths with the spending supported solved a
+ * few seconds of CPU, which on the main thread would hold up every other request. So each job
+ * gets a worker thread of its own (simulationWorker.ts), which is ended when it answers, when its
+ * time is up, or when the request it is for is given up (its client went away). The caller runs
+ * it with no transaction open: the model is read first, in a short one.
  *
- * At most {@link MAX_CONCURRENT_SIMULATIONS} run at once (each is a thread at full CPU); a run
+ * At most {@link MAX_CONCURRENT_SIMULATIONS} run at once (each is a thread at full CPU); a job
  * waits for a free one. The wait and the run together get {@link SIMULATION_TIME_LIMIT_MS}: past
- * it the answer is 503 SIMULATION_TIMED_OUT, or SIMULATION_BUSY when it never started.
+ * it the answer is 503 SIMULATION_TIMED_OUT, or SIMULATION_BUSY when it never started. A user
+ * has one projection running at a time (429 PROJECTION_IN_PROGRESS for another), so one caller
+ * can't hold every slot. A worker that runs out of memory or fails is 503 SIMULATION_FAILED, the
+ * cause logged.
  */
 
 /**
- * How long a simulation may take, its wait for a slot included. A capped run takes about 3 s on a
+ * How long a job may take, its wait for a slot included. A capped simulation takes about 3 s on a
  * fast machine, and a young couple's plan to age 100 about 7 s; a small home server can be two or
- * three times slower, and a run may wait for two others first.
+ * three times slower, and a job may wait for two others first.
  */
 export const SIMULATION_TIME_LIMIT_MS = 60_000;
 
-/** How many simulations run at once. */
+/** How many jobs run at once. */
 export const MAX_CONCURRENT_SIMULATIONS = 2;
+
+/** A worker's heap: a capped simulation of the largest plan the limits allow fits in it several times over. */
+const WORKER_RESOURCE_LIMITS: ResourceLimits = { maxOldGenerationSizeMb: 256 };
 
 /** The worker's file: the built one beside this module (dist), else the TypeScript source (the tests). */
 function workerFile(): string {
@@ -39,24 +48,32 @@ function workerFile(): string {
 
 let running = 0;
 const waiting: (() => void)[] = [];
+/** The users with a projection running or waiting (one each). */
+const usersRunning = new Set<number>();
 
-/** Wait for a slot until `deadline`; false when it passed first. */
-function acquire(deadline: number): Promise<boolean> {
+/** Wait for a slot until `deadline` or until `signal` aborts; false when either came first. */
+function acquire(deadline: number, signal: AbortSignal | undefined): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false);
   if (running < MAX_CONCURRENT_SIMULATIONS) {
     running += 1;
     return Promise.resolve(true);
   }
   return new Promise((resolve) => {
-    const take = () => {
+    const giveUp = () => {
       clearTimeout(timer);
-      running += 1;
-      resolve(true);
-    };
-    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', giveUp);
       const at = waiting.indexOf(take);
       if (at >= 0) waiting.splice(at, 1);
       resolve(false);
-    }, Math.max(0, deadline - Date.now()));
+    };
+    const take = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', giveUp);
+      running += 1;
+      resolve(true);
+    };
+    const timer = setTimeout(giveUp, Math.max(0, deadline - Date.now()));
+    signal?.addEventListener('abort', giveUp, { once: true });
     waiting.push(take);
   });
 }
@@ -67,42 +84,91 @@ function release(): void {
 }
 
 export const simulationTimedOut = (): RetirementError =>
-  new RetirementError(503, 'SIMULATION_TIMED_OUT', 'The market simulation took too long, so it was stopped. Try again with fewer paths, or later.');
+  new RetirementError(503, 'SIMULATION_TIMED_OUT', 'The projection took too long, so it was stopped. Try again with fewer paths, or later.');
 
 export const simulationBusy = (): RetirementError =>
-  new RetirementError(503, 'SIMULATION_BUSY', 'Too many market simulations are running just now. Try again in a moment.');
+  new RetirementError(503, 'SIMULATION_BUSY', 'Too many projections are being worked out just now. Try again in a moment.');
 
-/** simulateRetirement(model, options), in a worker thread, within `timeLimitMs` (a test's shorter one). */
-export async function runSimulation(model: RetirementModel, options: SimulationOptions, timeLimitMs = SIMULATION_TIME_LIMIT_MS): Promise<RetirementSimulation> {
+/** The job's client went away: nothing is answered, so this only ends the work. */
+export const projectionAborted = (): RetirementError =>
+  new RetirementError(503, 'SIMULATION_ABORTED', 'The projection was stopped: its request was given up.');
+
+export interface WorkerRunOptions {
+  /** The whole job's limit, its wait for a slot included (a test's shorter one). */
+  timeLimitMs?: number;
+  /** Aborted when the request is given up: the job stops waiting, or its worker is ended. */
+  signal?: AbortSignal | undefined;
+  /** The worker's heap (a test's smaller one). */
+  resourceLimits?: ResourceLimits;
+}
+
+type WorkerAnswer = { ok: true; result: unknown } | { ok: false; reason: 'out_of_range' } | { ok: false; reason: 'failed'; message: string };
+
+/** A job in a worker thread of its own, within the time limit and a slot. */
+async function runInWorker<T>(job: WorkerJob, { timeLimitMs = SIMULATION_TIME_LIMIT_MS, signal, resourceLimits = WORKER_RESOURCE_LIMITS }: WorkerRunOptions): Promise<T> {
   const deadline = Date.now() + timeLimitMs;
-  if (!(await acquire(deadline))) throw simulationBusy();
+  if (!(await acquire(deadline, signal))) throw signal?.aborted ? projectionAborted() : simulationBusy();
   try {
-    return await new Promise<RetirementSimulation>((resolve, reject) => {
-      const worker = new Worker(workerFile(), { resourceLimits: { maxOldGenerationSizeMb: 256 } });
+    return await new Promise<T>((resolve, reject) => {
+      const worker = new Worker(workerFile(), { resourceLimits });
       let settled = false;
       const finish = (outcome: () => void) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
         void worker.terminate();
         outcome();
       };
+      const failed = (err: unknown) => {
+        if (settled) return;
+        logger.error({ err, kind: job.kind }, 'A retirement projection’s worker failed');
+        finish(() => reject(simulationFailed()));
+      };
+      const onAbort = () => {
+        logger.info({ kind: job.kind }, 'A retirement projection was stopped: its request was given up');
+        finish(() => reject(projectionAborted()));
+      };
       const timer = setTimeout(() => {
-        logger.warn({ limitMs: timeLimitMs, paths: options.paths }, 'A market simulation ran past its time limit and was stopped');
+        logger.warn({ limitMs: timeLimitMs, kind: job.kind }, 'A retirement projection ran past its time limit and was stopped');
         finish(() => reject(simulationTimedOut()));
       }, Math.max(0, deadline - Date.now()));
-      worker.once('message', (message: { ok: true; run: RetirementSimulation } | { ok: false; message: string }) => {
-        finish(() => (message.ok ? resolve(message.run) : reject(new Error(`The market simulation failed: ${message.message}`))));
+      signal?.addEventListener('abort', onAbort, { once: true });
+      worker.once('message', (message: WorkerAnswer) => {
+        if (message.ok) finish(() => resolve(message.result as T));
+        else if (message.reason === 'out_of_range') finish(() => reject(figuresOutOfRange()));
+        else failed(new Error(`The retirement engine failed in its worker: ${message.message}`));
       });
-      worker.once('error', (err) => finish(() => reject(err)));
-      worker.once('exit', (code) => finish(() => reject(new Error(`The market simulation's worker exited (${code}) before it answered`))));
+      // Out of memory (ERR_WORKER_OUT_OF_MEMORY) or an uncaught error: a refusal, the cause logged.
+      worker.once('error', failed);
+      worker.once('exit', (code) => failed(new Error(`The retirement engine's worker exited (${code}) before it answered`)));
       try {
-        worker.postMessage({ model, options });
+        worker.postMessage(job);
       } catch (err) {
-        finish(() => reject(err));
+        failed(err);
       }
+      if (signal?.aborted) onAbort();
     });
   } finally {
     release();
+  }
+}
+
+/** simulateRetirement(model, options), in a worker thread, within `timeLimitMs` (a test's shorter one). */
+export function runSimulation(model: RetirementModel, options: SimulationOptions, timeLimitMs = SIMULATION_TIME_LIMIT_MS, run: Omit<WorkerRunOptions, 'timeLimitMs'> = {}): Promise<RetirementSimulation> {
+  return runInWorker<RetirementSimulation>({ kind: 'simulation', model, options }, { ...run, timeLimitMs });
+}
+
+/**
+ * The projection route's whole answer (runProjectionJob), in a worker thread: one at a time for
+ * `userId` (429 PROJECTION_IN_PROGRESS while another of theirs runs or waits).
+ */
+export async function runProjection(job: ProjectionJob, userId: number, run: WorkerRunOptions = {}): Promise<RetirementProjectionAnswer> {
+  if (usersRunning.has(userId)) throw projectionInProgress();
+  usersRunning.add(userId);
+  try {
+    return await runInWorker<RetirementProjectionAnswer>({ kind: 'projection', ...job }, run);
+  } finally {
+    usersRunning.delete(userId);
   }
 }

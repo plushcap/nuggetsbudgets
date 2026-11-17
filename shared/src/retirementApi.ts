@@ -75,6 +75,13 @@ const percentInput = (field: string, scale: number, precision: number, min: numb
 
 const personRef = (field: string) => rowIdInput(`${field} must be a household person id`);
 
+/**
+ * A write's precondition: the `updated_at` the writer read (an instant, as the answers give it).
+ * When the stored row's differs, someone saved it since, and the write is refused (409
+ * STALE_WRITE) rather than laid over a change the writer never saw. Compared to the millisecond.
+ */
+const ifUpdatedAt = z.iso.datetime({ offset: true, error: 'if_updated_at must be the updated_at the row was read with' });
+
 // ---------------------------------------------------------------------------
 // Household people: GET/POST /api/household-people, PUT/DELETE /api/household-people/:uuid
 
@@ -133,11 +140,12 @@ export const retirementPlanUpdateSchema = z.object({
   name: text('name', 100).optional(),
   notes: z.string().max(10_000).nullable().optional(),
   settings: retirementPlanSettingsPatchSchema.optional(),
+  /** The plan's `updated_at` as read: a change saved since is 409 STALE_WRITE. The page and the MCP settings merge send it. */
+  if_updated_at: ifUpdatedAt.optional(),
 });
 export type RetirementPlanUpdateInput = z.infer<typeof retirementPlanUpdateSchema>;
 
 export const retirementPlanSchema = z.object({
-  id: z.number().int(),
   uuid: z.uuid(),
   name: z.string(),
   /** The base plan's uuid for a scenario; null for the base. */
@@ -173,15 +181,14 @@ export const retirementPlanPersonBodySchema = z
     planning_age_years: wholeNumberInput(50, 120, 'planning_age_years must be from 50 to 120'),
     /** The age they die at (a scenario's lever: an early death); null is their planning age. */
     death_age_years: wholeNumberInput(0, 120, 'death_age_years must be from 0 to 120').nullable(),
+    /** The plan's own row's `updated_at` as read: a change saved since (or the row gone) is 409 STALE_WRITE. */
+    if_updated_at: ifUpdatedAt,
   })
   .partial();
 export type RetirementPlanPersonBody = z.infer<typeof retirementPlanPersonBodySchema>;
 
 export const retirementPlanPersonSchema = z.object({
-  id: z.number().int(),
-  uuid: z.uuid(),
-  plan_id: z.number().int(),
-  person_id: z.number().int(),
+  uuid: z.uuid().nullable(),
   person_uuid: z.uuid(),
   retirement_age_months: z.number().int().nullable(),
   annual_salary: responseAmount,
@@ -192,8 +199,8 @@ export const retirementPlanPersonSchema = z.object({
   death_age_years: z.number().int().nullable(),
   /** A scenario's row: the fields it overrides (the rest are the base's); empty in a base plan's row. */
   overridden_fields: z.array(z.string()),
-  created_at: instant,
-  updated_at: instant,
+  created_at: instant.nullable(),
+  updated_at: instant.nullable(),
 });
 export type RetirementPlanPerson = z.infer<typeof retirementPlanPersonSchema>;
 
@@ -218,6 +225,8 @@ export const retirementAccountSettingsBodySchema = z
      * account's (PUT /api/accounts/:uuid/retirement), the same in every plan and scenario.
      */
     expected_return_percent: percentInput('expected_return_percent', 3, 6, -50, 50).nullable(),
+    /** The plan's own row's `updated_at` as read: a change saved since (or the row gone) is 409 STALE_WRITE. */
+    if_updated_at: ifUpdatedAt,
   })
   .partial()
   // An unknown key is refused: the mix moved to the account (asset_mix), so a stock_percent sent
@@ -226,10 +235,7 @@ export const retirementAccountSettingsBodySchema = z
 export type RetirementAccountSettingsBody = z.infer<typeof retirementAccountSettingsBodySchema>;
 
 export const retirementAccountSettingsSchema = z.object({
-  id: z.number().int(),
-  uuid: z.uuid(),
-  plan_id: z.number().int(),
-  account_id: z.number().int(),
+  uuid: z.uuid().nullable(),
   account_uuid: z.uuid(),
   included: z.boolean(),
   annual_contribution: responseAmount,
@@ -239,8 +245,8 @@ export const retirementAccountSettingsSchema = z.object({
   expected_return_percent: nullableResponseDecimal,
   /** A scenario's row: the fields it overrides (the rest are the base's); empty in a base plan's row. */
   overridden_fields: z.array(z.string()),
-  created_at: instant,
-  updated_at: instant,
+  created_at: instant.nullable(),
+  updated_at: instant.nullable(),
 });
 export type RetirementAccountSettings = z.infer<typeof retirementAccountSettingsSchema>;
 
@@ -265,6 +271,13 @@ export const retirementSpendingItemBodySchema = z
   })
   .partial();
 export type RetirementSpendingItemBody = z.infer<typeof retirementSpendingItemBodySchema>;
+
+/** PUT /api/retirement/plans/:uuid/spending/:budgetItemUuid body: the fields, and the precondition. */
+export const retirementSpendingItemPutSchema = retirementSpendingItemBodySchema.extend({
+  /** The plan's own row's `updated_at` as read: a change saved since (or the row gone) is 409 STALE_WRITE. */
+  if_updated_at: ifUpdatedAt.optional(),
+});
+export type RetirementSpendingItemPutBody = z.infer<typeof retirementSpendingItemPutSchema>;
 
 /** The most budget items one bulk change of a plan's spending fates may name. */
 export const RETIREMENT_SPENDING_BULK_MAX = 500;
@@ -311,10 +324,7 @@ export const retirementSpendingBulkResetResponseSchema = z.object({
 export type RetirementSpendingBulkResetResult = z.infer<typeof retirementSpendingBulkResetResponseSchema>;
 
 export const retirementSpendingItemSchema = z.object({
-  id: z.number().int(),
-  uuid: z.uuid(),
-  plan_id: z.number().int(),
-  budget_item_id: z.number().int(),
+  uuid: z.uuid().nullable(),
   budget_item_uuid: z.uuid(),
   fate: spendingFate,
   amount_basis: spendingAmountBasis,
@@ -328,8 +338,8 @@ export const retirementSpendingItemSchema = z.object({
   follows_curve: z.boolean(),
   /** A scenario's row: the fields it overrides (the rest are the base's); empty in a base plan's row. */
   overridden_fields: z.array(z.string()),
-  created_at: instant,
-  updated_at: instant,
+  created_at: instant.nullable(),
+  updated_at: instant.nullable(),
 });
 export type RetirementSpendingItem = z.infer<typeof retirementSpendingItemSchema>;
 
@@ -452,13 +462,19 @@ export const retirementCashFlowCreateSchema = z
 export type RetirementCashFlowCreateInput = z.infer<typeof retirementCashFlowCreateSchema>;
 
 /** PUT …/cash-flows/:flowUuid body: the fields to change. */
-export const retirementCashFlowUpdateSchema = z.object(cashFlowFields).partial();
+export const retirementCashFlowUpdateSchema = z
+  .object({
+    ...cashFlowFields,
+    /** The flow's `updated_at` as read: a change saved since is 409 STALE_WRITE. */
+    if_updated_at: ifUpdatedAt,
+  })
+  .partial();
 export type RetirementCashFlowUpdateInput = z.infer<typeof retirementCashFlowUpdateSchema>;
 
 export const retirementCashFlowSchema = z.object({
+  /** The numeric id a scenario's change names as `overrides_cash_flow_id`. */
   id: z.number().int(),
   uuid: z.uuid(),
-  plan_id: z.number().int(),
   name: z.string(),
   direction: cashFlowDirection,
   kind: cashFlowKind,
@@ -574,7 +590,6 @@ export interface RetirementModelPersonMeta {
 
 export interface RetirementModelAccountMeta {
   account_uuid: string;
-  account_id: number;
   name: string;
   account_type: string;
   subtype: string | null;
@@ -619,7 +634,6 @@ export interface RetirementModelAccountMeta {
 
 export interface RetirementModelSpendingMeta {
   budget_item_uuid: string;
-  budget_item_id: number;
   name: string;
   category_name: string | null;
   priority: string | null;
@@ -685,8 +699,10 @@ export interface RetirementModelWarning {
    * implicit "Unallocated savings" bucket at the cash return; include a savings account.
    * NEGATIVE_BALANCE: an included account's balance is below 0, so the plan treats it as a debt paid
    * first (`account_uuid`). CONTRIBUTION_CAPPED: an account's contributions are more than the IRS
-   * limits or the person's wages allow, so the plan pays in less (`account_uuid`, `person_uuid`). See
-   * retirementModelWarnings.
+   * limits or the person's wages allow, so the plan pays in less (`account_uuid`, `person_uuid`).
+   * PLAN_TOO_LARGE: the plan runs more years, or models more people, than RETIREMENT_LIMITS allows
+   * (stored before the limits were checked), so it can't be projected (the projection route
+   * refuses it) and the warnings that run it are left out. See retirementModelWarnings.
    */
   code:
     | 'BALANCE_UNAVAILABLE'
@@ -698,7 +714,8 @@ export interface RetirementModelWarning {
     | 'PENSION_SURVIVOR_UNSET'
     | 'SURPLUS_NO_ACCOUNT'
     | 'NEGATIVE_BALANCE'
-    | 'CONTRIBUTION_CAPPED';
+    | 'CONTRIBUTION_CAPPED'
+    | 'PLAN_TOO_LARGE';
   /** The account it is about; null for the codes about no account. */
   account_uuid: string | null;
   /** For CASH_FLOW_INVALID and PENSION_SURVIVOR_UNSET: the flow (the model's) it is about. */

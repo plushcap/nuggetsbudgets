@@ -1,8 +1,11 @@
 import { sql } from 'kysely';
 import {
   DEFAULT_RETIREMENT_SETTINGS,
+  RETIREMENT_LIMITS,
   assetType,
   budgetExpenseType,
+  contributionLimitOfSubtype,
+  planHorizonYears,
   budgetItemStatus,
   budgetPriority,
   cashFlowEndKind,
@@ -65,6 +68,7 @@ import {
   defaultSpendingValues,
   planByUuid,
   planPeopleOf,
+  rowAnswer,
   spendingItemsOf,
   type CashFlowRow,
 } from './RetirementPlanService.js';
@@ -433,7 +437,10 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
     const suggested = suggestedTaxTreatment(account);
     const treatment = stored ?? suggested;
     const balance = balances ? (balances.get(account.id) ?? 0) : null;
-    const balanceCents = balance === null ? null : Math.round(balance * 100);
+    const summed = balance === null ? null : Math.round(balance * 100);
+    // A balance past what a projection reads (a sum of amounts can be more than any one) is left out, as an unavailable one is.
+    const outOfRange = summed !== null && Math.abs(summed) > RETIREMENT_LIMITS.amount_cents;
+    const balanceCents = outOfRange ? null : summed;
     const held = holdings.get(account.id);
     // The account's mix as read off a statement, unless it asks for the holdings' look-through (and has priced holdings).
     const mixPercent = storedMix(account.asset_mix);
@@ -458,7 +465,9 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
     // A mixed account's split as stored (the database holds one exactly when it is mixed).
     const taxSplit = mixed ? readSplit(account.tax_split) : null;
     const inModel = balanceCents !== null && treatment !== taxTreatment.enum.none && (!mixed || taxSplit !== null);
-    if (balanceCents === null) {
+    if (outOfRange) {
+      warnings.push({ code: 'BALANCE_UNAVAILABLE', account_uuid: account.uuid, message: `The balance of ${account.name} is larger than a plan can read, so the plan leaves it out. Check its transactions.` });
+    } else if (balanceCents === null) {
       warnings.push({ code: 'BALANCE_UNAVAILABLE', account_uuid: account.uuid, message: `The balance of ${account.name} couldn't be computed, so the plan leaves it out.` });
     } else if (mixed && taxSplit === null) {
       warnings.push({ code: 'TAX_SPLIT_INVALID', account_uuid: account.uuid, message: `The tax split of ${account.name} doesn't add up, so the plan leaves it out. Edit the account's split.` });
@@ -491,11 +500,12 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
         contribution_split: mixed && row ? readSplit(row.contribution_split) : null,
         employer_contribution_treatment: (row?.employer_contribution_treatment ?? employerContributionTreatment.enum.traditional) as EmployerContributionTreatment,
         gains_fraction: gainsFraction(treatment, taxSplit, held, balanceCents),
+        // Which IRS limit a traditional or Roth account's contributions are capped at: an IRA's, or a workplace plan's.
+        contribution_limit: contributionLimitOfSubtype(account.subtype),
       });
     }
     accountsMeta.push({
       account_uuid: account.uuid,
-      account_id: account.id,
       name: account.name,
       account_type: account.account_type,
       subtype: account.subtype,
@@ -554,7 +564,6 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
     });
     spendingMeta.push({
       budget_item_uuid: item.uuid,
-      budget_item_id: item.id,
       name: item.name,
       category_name: item.category_name,
       priority: item.priority,
@@ -597,8 +606,23 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
     cash_flows: modelFlows,
     settings,
   };
-  // What the model itself may not mean: a death age already passed, a pension that stops at a death.
-  warnings.push(...retirementModelWarnings(model));
+  // What the model itself may not mean: a death age already passed, a pension that stops at a death,
+  // a surplus with nowhere to go. Those run the projection once: not for a plan past the limits,
+  // which the projection route refuses (a birth date stored before they were checked).
+  const horizon = planHorizonYears(model);
+  const inPlan = model.people.filter((p) => p.in_plan).length;
+  if (horizon > RETIREMENT_LIMITS.horizon_years || inPlan > RETIREMENT_LIMITS.plan_people) {
+    warnings.push({
+      code: 'PLAN_TOO_LARGE',
+      account_uuid: null,
+      message:
+        horizon > RETIREMENT_LIMITS.horizon_years
+          ? `This plan would run ${horizon} years, more than the ${RETIREMENT_LIMITS.horizon_years} a plan may, so it can’t be projected. Check the birth dates and planning ages of its people.`
+          : `This plan models ${inPlan} people, more than the ${RETIREMENT_LIMITS.plan_people} a plan may, so it can’t be projected. Take someone out of it.`,
+    });
+  } else {
+    warnings.push(...retirementModelWarnings(model));
+  }
   return {
     plan: { uuid: plan.uuid, name: plan.name, is_scenario: scenario !== null, base_plan_uuid: base.uuid },
     model,
@@ -621,10 +645,10 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
   };
 }
 
-/** A merged row as the API sends it: without the merge's `source`, its instants as ISO text. */
+/** A merged row as the API sends it: without the merge's `source` or its numeric keys (rowAnswer), its instants as ISO text. */
 function apiRow<T extends { source: string; created_at: Date; updated_at: Date }, Out>(row: T): Out {
   const { source: _source, created_at, updated_at, ...rest } = row;
-  return { ...rest, created_at: created_at.toISOString(), updated_at: updated_at.toISOString() } as Out;
+  return { ...rowAnswer(rest), created_at: created_at.toISOString(), updated_at: updated_at.toISOString() } as Out;
 }
 
 /** A stored milestone (kind, person, age, date) as the model's. */

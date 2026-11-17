@@ -58,6 +58,38 @@ export const SCENARIO_FIELD_GROUPS = {
   ],
 } as const satisfies Record<ScenarioRowKind, readonly (readonly string[])[]>;
 
+/**
+ * The groups of a kind whose fields can name a household person, each with the values a scenario
+ * row stores for it when it doesn't override it: no person, and the plainest values that pass the
+ * table's checks. A scenario row's fields it doesn't override are never read (the base's are), so
+ * a stored person there would only be a reference nothing uses, which kept the person from being
+ * deleted ("in use") with no page showing where.
+ */
+export const SCENARIO_NEUTRAL_GROUPS = {
+  spending: [
+    { lead: 'fate', values: { fate: 'continues', change_percent: null, milestone_kind: null, milestone_person_id: null, milestone_age_years: null, milestone_date: null } },
+  ],
+  cash_flows: [
+    { lead: 'start_kind', values: { start_kind: 'now', start_person_id: null, start_age_years: null, start_date: null } },
+    { lead: 'end_kind', values: { end_kind: 'never', end_person_id: null, end_age_years: null, end_date: null } },
+    { lead: 'owner_person_id', values: { owner_person_id: null } },
+  ],
+} as const;
+
+/**
+ * A scenario row's columns with each person-naming group it doesn't override set to its neutral
+ * values ({@link SCENARIO_NEUTRAL_GROUPS}): what a scenario's row stores. For a scenario's
+ * spending row, or its change of a base cash flow (an addition is whole: every field its own).
+ */
+export function neutralizeScenarioRow<T extends object>(kind: 'spending' | 'cash_flows', row: T, overridden: readonly string[]): T {
+  const set = new Set(overridden);
+  let out = row;
+  for (const group of SCENARIO_NEUTRAL_GROUPS[kind]) {
+    if (!set.has(group.lead)) out = { ...out, ...group.values };
+  }
+  return out;
+}
+
 /** Every field of a kind a scenario can override. */
 export function scenarioFields(kind: ScenarioRowKind): readonly string[] {
   return SCENARIO_FIELD_GROUPS[kind].flat();

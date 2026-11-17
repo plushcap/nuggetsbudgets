@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isMainThread, Worker } from 'node:worker_threads';
-import { simulateRetirement, type RetirementModel } from '@nuggets/shared';
+import { RetirementFiguresOutOfRange, runProjectionJob, simulateRetirement, type ProjectionJob, type RetirementModel } from '@nuggets/shared';
 import { DomainError } from '../../domainErrors.js';
-import { MAX_CONCURRENT_SIMULATIONS, runSimulation } from '../simulationRunner.js';
+import { MAX_CONCURRENT_SIMULATIONS, runProjection, runSimulation } from '../simulationRunner.js';
 import { account, model, person, spendingItem } from './retirementFixtures.js';
 
 const plan = (): RetirementModel =>
@@ -42,6 +42,73 @@ describe('runSimulation', () => {
     terminate.mockRestore();
   });
 
+  it('answers a worker out of memory as a 503 SIMULATION_FAILED refusal, not a bare error', async () => {
+    // A 16 MB heap can't hold a model with 300,000 budget lines (the worker reads it into its own heap).
+    const heavy = { ...plan(), spending: Array.from({ length: 300_000 }, (_, i) => spendingItem({ budget_item_uuid: `item-${i}`, name: `Item ${i}`, monthly_cents: 1 })) };
+    const refused = await runSimulation(heavy, { paths: 100 }, 60_000, { resourceLimits: { maxOldGenerationSizeMb: 16 } }).catch((err: unknown) => err);
+    expect(refused).toBeInstanceOf(DomainError);
+    expect(refused).toMatchObject({ status: 503, code: 'SIMULATION_FAILED' });
+    // The slot is given back.
+    await expect(runSimulation(plan(), { paths: 100, solve_spending: false })).resolves.toMatchObject({ paths: 100 });
+  }, 60_000);
+
+  it('ends the worker when the request is given up, and frees its slot', async () => {
+    const terminate = vi.spyOn(Worker.prototype, 'terminate');
+    const gone = new AbortController();
+    const started = Date.now();
+    const run = runSimulation(plan(), { paths: 2_000 }, 60_000, { signal: gone.signal }).catch((err: unknown) => err);
+    setTimeout(() => gone.abort(), 50);
+    expect(await run).toMatchObject({ code: 'SIMULATION_ABORTED' });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(terminate).toHaveBeenCalled();
+    terminate.mockRestore();
+    // Every slot is free again: as many runs as there are slots start at once and finish.
+    await expect(Promise.all(Array.from({ length: MAX_CONCURRENT_SIMULATIONS }, () => runSimulation(plan(), { paths: 20, solve_spending: false }, 5_000)))).resolves.toHaveLength(
+      MAX_CONCURRENT_SIMULATIONS,
+    );
+  }, 60_000);
+});
+
+describe('runProjection', () => {
+  const job = (m: RetirementModel, simulation: ProjectionJob['simulation'] = null): ProjectionJob => ({
+    answer: { plan: { uuid: 'p', name: 'Plan', is_scenario: false, base_plan_uuid: 'p' }, model: m, people: [], accounts: [], spending: [], income_items: [], cash_flows: [], removed_cash_flows: [], warnings: [] },
+    detail: 'summary',
+    simulation,
+  });
+
+  it('answers the projection route’s whole answer from a worker thread, the same as on this one', async () => {
+    const postMessage = vi.spyOn(Worker.prototype, 'postMessage');
+    const answer = await runProjection(job(plan()), 1);
+    expect(answer).toEqual(runProjectionJob(job(plan())));
+    // The engine's work went to the worker: the projection and both solvers, not only a simulation.
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ kind: 'projection' }));
+    postMessage.mockRestore();
+  });
+
+  it('runs one projection a user at a time: another while theirs runs is 429 PROJECTION_IN_PROGRESS', async () => {
+    const first = runProjection(job(plan(), { paths: 1_000, wanted: 1_000 }), 7);
+    const second = await runProjection(job(plan()), 7).catch((err: unknown) => err);
+    expect(second).toMatchObject({ status: 429, code: 'PROJECTION_IN_PROGRESS' });
+    // Another user's runs meanwhile.
+    await expect(runProjection(job(plan()), 8)).resolves.toMatchObject({ summary: expect.any(Object) });
+    await first;
+    // Theirs done, the next one runs.
+    await expect(runProjection(job(plan()), 7)).resolves.toMatchObject({ summary: expect.any(Object) });
+  }, 60_000);
+
+  it('refuses figures too large to write as exact cents (422 PROJECTION_OUT_OF_RANGE), never malformed text', () => {
+    // A 50% return on $100 billion for a century: past 2^53 cents.
+    const huge = model({
+      people: [person({ birth_date: '2000-01-15', planning_age_years: 120, retirement_age_months: null, annual_salary_cents: 0 })],
+      accounts: [account({ uuid: 'b', tax_treatment: 'roth', balance_cents: 10_000_000_000_000, expected_return_percent: 50, allocation: { stock: 1, bond: 0, cash: 0 } })],
+      spending: [],
+    });
+    expect(() => runProjectionJob(job(huge))).toThrow(RetirementFiguresOutOfRange);
+    return expect(runProjection(job(huge), 9)).rejects.toMatchObject({ status: 422, code: 'PROJECTION_OUT_OF_RANGE' });
+  }, 60_000);
+});
+
+describe('runSimulation, slots', () => {
   it('runs at most a few at once, and answers SIMULATION_BUSY to one that waits past its limit', async () => {
     const long = Array.from({ length: MAX_CONCURRENT_SIMULATIONS }, () => runSimulation(plan(), { paths: 2_000 }, 60_000));
     const waiting = await runSimulation(plan(), { paths: 100 }, 50).catch((err: unknown) => err);

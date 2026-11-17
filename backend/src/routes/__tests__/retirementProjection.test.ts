@@ -290,8 +290,8 @@ describe('Retirement projection and account facts routes', () => {
       expect(Number(taxed.tax.state)).toBeGreaterThan(0);
       // A state rate out of range is refused.
       await put(`/api/retirement/plans/${state.body.uuid}`, { settings: { state_tax_percent: 25 } }).expect(400);
-      await request(app).delete(`/api/retirement/plans/${flat.body.uuid}`).expect(200);
-      await request(app).delete(`/api/retirement/plans/${state.body.uuid}`).expect(200);
+      await request(app).delete(`/api/retirement/scenarios/${flat.body.uuid}`).expect(200);
+      await request(app).delete(`/api/retirement/scenarios/${state.body.uuid}`).expect(200);
     });
 
     it('runs a scenario merged over the base, its settings included', async () => {

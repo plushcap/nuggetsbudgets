@@ -169,6 +169,14 @@ export interface Accounts {
    * Indicates if this account should have a zero balance at month-end for close-out verification
    */
   require_zero_balance: Generated<boolean>;
+  /**
+   * When the account's retirement facts were last changed; NULL before any change.
+   */
+  retirement_facts_updated_at: Timestamp | null;
+  /**
+   * Who last changed the account's retirement facts (tax treatment, owner, tax split, asset mix, look-through); NULL before any change.
+   */
+  retirement_facts_updated_by_user_id: number | null;
   routing_number: string | null;
   simplefin_connection_id: number | null;
   subtype: string | null;

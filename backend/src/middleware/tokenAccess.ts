@@ -167,7 +167,6 @@ export const TOKEN_ROUTES: readonly string[] = [
 
   'GET /api/retirement/plans',
   'POST /api/retirement/plans',
-  'DELETE /api/retirement/plans/:uuid',
   'PUT /api/retirement/plans/:uuid',
   'DELETE /api/retirement/plans/:uuid/accounts/:accountUuid',
   'PUT /api/retirement/plans/:uuid/accounts/:accountUuid',
@@ -183,6 +182,7 @@ export const TOKEN_ROUTES: readonly string[] = [
   'POST /api/retirement/plans/:uuid/spending/reset',
   'DELETE /api/retirement/plans/:uuid/spending/:budgetItemUuid',
   'PUT /api/retirement/plans/:uuid/spending/:budgetItemUuid',
+  'DELETE /api/retirement/scenarios/:uuid',
 
   'GET /api/settings/general',
 
