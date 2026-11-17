@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, Trash2, Check, Info } from 'lucide-react';
 import { AlertDialog, Button, Flex, Box, Text as RadixText } from '@radix-ui/themes';
+import { useReturnFocus } from '../hooks/useReturnFocus';
 
 export interface ConfirmationDialogProps {
   isOpen: boolean;
@@ -44,10 +45,12 @@ const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
   isLoading = false
 }) => {
   const config = VARIANTS[variant];
+  // Opened from state (useConfirmation), so it has no trigger to return to: the control that asked.
+  const focus = useReturnFocus();
 
   return (
     <AlertDialog.Root open={isOpen} onOpenChange={(open) => !open && !isLoading && onCancel()}>
-      <AlertDialog.Content maxWidth="460px">
+      <AlertDialog.Content maxWidth="460px" {...focus.contentProps}>
         <Flex gap="4" align="start">
           <Flex width="40px" height="40px" flexShrink="0" align="center" justify="center" className={`rounded-full ${config.tile}`} aria-hidden="true">
             {icon || config.defaultIcon}
