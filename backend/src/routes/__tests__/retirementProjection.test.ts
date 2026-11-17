@@ -350,6 +350,15 @@ describe('Retirement projection and account facts routes', () => {
       expect(answer.summary.final_year).toBe(2067);
       const { model } = await modelOf(early);
       expect(answer.summary.ending_balance).toBe(amount(projectRetirement(model).summary.ending_balance_cents));
+
+      // A death age already passed (Alex is 51): a warning naming them, in the projection and the model.
+      const passed = (await post('/api/retirement/plans', { name: 'Alex died at 40', parent_plan_uuid: planUuid }).expect(201)).body.uuid as string;
+      await put(`/api/retirement/plans/${passed}/people/${self.uuid}`, { death_age_years: 40 }).expect(200);
+      const warned = (await get(`/api/retirement/plans/${passed}/projection`).expect(200)).body as RetirementProjectionAnswer;
+      expect(warned.warnings.filter((w) => w.code === 'DEATH_AGE_PASSED')).toEqual([
+        expect.objectContaining({ code: 'DEATH_AGE_PASSED', person_uuid: self.uuid, account_uuid: null, message: expect.stringContaining('Alex’s death age, 40') }),
+      ]);
+      expect((await modelOf(passed)).warnings.map((w) => w.code)).toContain('DEATH_AGE_PASSED');
     });
 
     it('is not found for another ledger’s plan', async () => {

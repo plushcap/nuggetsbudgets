@@ -676,13 +676,19 @@ export interface RetirementModelWarning {
    * scenario's change of a base flow no longer fits together over the base flow as it now stands,
    * so the flow is left out (its `cash_flow_uuid`; the meta's `left_out`). ASSET_MIX_MISSING: an
    * included non-cash account has no mix of its own (and no look-through in use), so it is projected
-   * at the default 60/40; set its mix from a statement.
+   * at the default 60/40; set its mix from a statement. DEATH_AGE_PASSED: an in-plan person's death
+   * age (or planning age, without one) is at or below the age they reach in the start year, so the plan has them
+   * die at the end of its first year or before it (`person_uuid`). PENSION_SURVIVOR_UNSET: a pension
+   * or annuity of one of a married couple has no survivor percent, so it stops at its owner's death
+   * (a single-life pension; `cash_flow_uuid`, `person_uuid` the owner). See retirementModelWarnings.
    */
-  code: 'BALANCE_UNAVAILABLE' | 'TAX_SPLIT_INVALID' | 'SETTINGS_INVALID' | 'CASH_FLOW_INVALID' | 'ASSET_MIX_MISSING';
-  /** The account it is about; null for SETTINGS_INVALID and CASH_FLOW_INVALID. */
+  code: 'BALANCE_UNAVAILABLE' | 'TAX_SPLIT_INVALID' | 'SETTINGS_INVALID' | 'CASH_FLOW_INVALID' | 'ASSET_MIX_MISSING' | 'DEATH_AGE_PASSED' | 'PENSION_SURVIVOR_UNSET';
+  /** The account it is about; null for the codes about no account. */
   account_uuid: string | null;
-  /** For CASH_FLOW_INVALID: the flow (the scenario's row) it is about. */
+  /** For CASH_FLOW_INVALID and PENSION_SURVIVOR_UNSET: the flow (the model's) it is about. */
   cash_flow_uuid?: string;
+  /** For DEATH_AGE_PASSED and PENSION_SURVIVOR_UNSET: the person it is about. */
+  person_uuid?: string;
   message: string;
 }
 
@@ -713,7 +719,7 @@ export type RetirementProjectionDetail = (typeof RETIREMENT_PROJECTION_DETAILS)[
 
 /**
  * The most paths the projection route simulates: a plan set to more runs this many there (the
- * answer says so, `paths_capped`), so a request stays within a couple of seconds. The page, in its
+ * answer says so, `paths_capped`), so a request stays within a few seconds' work (in a worker thread). The page, in its
  * worker, runs the plan's own number.
  */
 export const RETIREMENT_ROUTE_SIMULATION_MAX_PATHS = 2_000;
@@ -805,7 +811,7 @@ export interface RetirementProjectionYearSummary {
   tax_mode: 'federal' | 'flat';
   /** Required minimum distributions taken (federal mode; 0 in flat). */
   rmd: string;
-  /** The federal ordinary bracket of the next dollar, in percent (null in flat mode). */
+  /** The federal ordinary-income bracket of the next dollar of ordinary income, in percent: not the rate on long-term gains, the NIIT or the state's (null in flat mode). */
   marginal_rate_percent: number | null;
   surplus: string;
   shortfall: string;

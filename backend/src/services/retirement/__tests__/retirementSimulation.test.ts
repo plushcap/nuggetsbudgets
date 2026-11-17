@@ -105,6 +105,20 @@ describe('simulated returns', () => {
     expect(again.cash).toEqual(draws.cash);
   });
 
+  it('give each path the same years whatever the horizon and however many paths', () => {
+    const forty = simulateReturns(means, RETIREMENT_RETURN_RISK, { paths: 50, years: 40, seed: 42 });
+    const fortyOne = simulateReturns(means, RETIREMENT_RETURN_RISK, { paths: 50, years: 41, seed: 42 });
+    const fewer = simulateReturns(means, RETIREMENT_RETURN_RISK, { paths: 7, years: 40, seed: 42 });
+    for (let p = 0; p < 50; p += 1) {
+      for (const k of ['stock', 'bond', 'cash'] as const) {
+        expect(fortyOne[k].subarray(p * 41, p * 41 + 40)).toEqual(forty[k].subarray(p * 40, (p + 1) * 40));
+        if (p < 7) expect(fewer[k].subarray(p * 40, (p + 1) * 40)).toEqual(forty[k].subarray(p * 40, (p + 1) * 40));
+      }
+    }
+    // And the paths differ from one another.
+    expect(forty.stock[0]).not.toBe(forty.stock[40]);
+  });
+
   it('draw a part first year for its months, as an annual rate', () => {
     const part = simulateReturns(means, RETIREMENT_RETURN_RISK, { paths: 20_000, years: 1, seed: 5, firstYearMonths: 3 });
     // The quarter's own return, (1 + r)^(1/4) − 1, has a quarter of the variance.

@@ -378,6 +378,36 @@ describe('the federal mode in a household', () => {
     expect(year.tax.payroll_cents).toBe(734_400);
   });
 
+  it('takes HSA contributions off the wages over the wage base only for the Medicare taxes', () => {
+    // 300,000 of wages: over the Social Security wage base and the additional Medicare threshold.
+    const worker = person({ uuid: 'w', birth_date: '1980-03-15', retirement_age_months: 65 * 12, annual_salary_cents: 30_000_000, planning_age_years: 70 });
+    const payrollWith = (hsaCents: number, owner: string | null) =>
+      yearOf(
+        projectRetirement(
+          federalModel({ people: [worker], accounts: [account({ uuid: 'hsa', tax_treatment: 'hsa', owner_person_uuid: owner, annual_contribution_cents: hsaCents }), account({ uuid: 'b', tax_treatment: 'taxable' })] }),
+        ).years,
+        2027,
+      ).tax.payroll_cents;
+    // 8,000 less wages saves 1.45% Medicare and 0.9% additional Medicare: 188, not 7.65% (612).
+    expect(payrollWith(0, null) - payrollWith(800_000, null)).toBe(18_800);
+    expect(payrollWith(0, 'w') - payrollWith(800_000, 'w')).toBe(18_800);
+  });
+
+  it('takes an owner’s HSA contributions off their own wages', () => {
+    const a = person({ uuid: 'a', birth_date: '1980-03-15', retirement_age_months: 65 * 12, annual_salary_cents: 10_000_000, planning_age_years: 70 });
+    const b = person({ uuid: 'b', name: 'Blair', relationship: 'spouse', birth_date: '1980-03-15', retirement_age_months: 65 * 12, annual_salary_cents: 30_000_000, planning_age_years: 70 });
+    const payrollWith = (owner: string) =>
+      yearOf(
+        projectRetirement(
+          federalModel({ people: [a, b], accounts: [account({ uuid: 'hsa', tax_treatment: 'hsa', owner_person_uuid: owner, annual_contribution_cents: 800_000 }), account({ uuid: 'cash', tax_treatment: 'taxable' })] }),
+        ).years,
+        2027,
+      ).tax.payroll_cents;
+    // Off the 100,000 earner's wages (under the wage base): 7.65%; off the 300,000 earner's: Medicare only,
+    // and the joint return's 0.9% (their 400,000 together is over the 250,000 threshold) either way.
+    expect(payrollWith('b') - payrollWith('a')).toBe(49_600);
+  });
+
   it('keeps the market simulation the same for the same seed', () => {
     const plan = federalModel({
       people: [person({ birth_date: '1960-03-15', planning_age_years: 90, ss_benefit_at_fra_cents: 250_000 })],

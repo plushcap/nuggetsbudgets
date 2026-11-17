@@ -32,8 +32,11 @@ import {
  *   returns, applied to real ones, so inflation's own variation (about 1.7% a year in Vanguard's
  *   model) is left out: a little less spread than the markets have.
  * - **The seed** drives xoshiro128** (Blackman and Vigna's 32-bit generator, period 2^128 − 1),
- *   its state filled from the seed by splitmix32; normals by the Box–Muller transform, both of
- *   each pair used. Draws are made path by path, year by year, stock then bonds then cash.
+ *   one generator for each path, its state filled by splitmix32 from the seed and the path's
+ *   number (createPathRandom); normals by the Box–Muller transform, both of each pair used. A
+ *   path draws year by year, stock then bonds then cash. So year y of path p is the same draw
+ *   whatever the horizon and however many paths: two plans that differ in when someone dies, or a
+ *   run of 500 paths and one of 2000, are compared on the same markets.
  * - **The spending supported at a confidence** is solved on the same paths (common random
  *   numbers), so the answer moves only with the spending: the same scale on spending as
  *   maxSustainableSpending (optional spending, essentials as planned; or all of it when essentials
@@ -165,11 +168,37 @@ const rotl = (x: number, k: number): number => (x << k) | (x >>> (32 - k));
 export function createRandom(seed: number): () => number {
   const fill = splitmix32(seed);
   let a = fill();
-  let b = fill();
-  let c = fill();
-  let d = fill();
+  const b = fill();
+  const c = fill();
+  const d = fill();
   // An all-zero state never leaves zero; splitmix32 can't give four zeros, but be sure.
   if ((a | b | c | d) === 0) a = 1;
+  return xoshiro128ss(a, b, c, d);
+}
+
+/**
+ * The generator for path `path` of a run seeded `seed`: its own stream, so a path's draws don't
+ * depend on how many years the paths before it drew. The state comes from splitmix32 over the
+ * seed, its first word mixed with the path's number (an odd multiplier, so different paths of one
+ * seed start from different splitmix32 seeds), with the seed's own stream folded into two words.
+ */
+export function createPathRandom(seed: number, path: number): () => number {
+  const ofSeed = splitmix32(seed);
+  const fill = splitmix32(ofSeed() ^ Math.imul((path | 0) + 1, 0x85ebca6b));
+  let a = fill();
+  let b = fill();
+  let c = fill() ^ ofSeed();
+  let d = fill() ^ ofSeed();
+  if ((a | b | c | d) === 0) a = 1;
+  return xoshiro128ss(a, b, c, d);
+}
+
+/** xoshiro128** from its four state words. */
+function xoshiro128ss(a0: number, b0: number, c0: number, d0: number): () => number {
+  let a = a0;
+  let b = b0;
+  let c = c0;
+  let d = d0;
   return () => {
     const result = Math.imul(rotl(Math.imul(b, 5), 7), 9) >>> 0;
     const t = b << 9;
@@ -235,7 +264,7 @@ function realMeans(model: RetirementModel): { stock: number; bond: number; cash:
   return { stock: real(returns.stock_percent), bond: real(returns.bond_percent), cash: real(returns.cash_percent) };
 }
 
-/** `paths` × `years` real returns per class, path by path (index path × years + year). */
+/** `paths` × `years` real returns per class, path by path (index path × years + year); a path's years are its own stream's (createPathRandom). */
 export interface SimulatedReturns {
   paths: number;
   years: number;
@@ -266,9 +295,10 @@ export function simulateReturns(
     [sc, bc, 1],
   ]);
   const [l0 = [], l1 = [], l2 = []] = L;
-  const normal = createNormal(createRandom(options.seed));
   const out = [new Float64Array(paths * years), new Float64Array(paths * years), new Float64Array(paths * years)];
   for (let p = 0; p < paths; p += 1) {
+    // Each path its own stream: its years don't move with the horizon or the paths before it.
+    const normal = createNormal(createPathRandom(options.seed, p));
     for (let y = 0; y < years; y += 1) {
       const t = y === 0 ? firstT : 1;
       const z0 = normal();

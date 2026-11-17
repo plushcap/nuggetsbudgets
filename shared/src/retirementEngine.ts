@@ -19,7 +19,7 @@ import type {
 import { MODEL_TAX_TREATMENTS } from './retirementModel.js';
 import { settingsReturns, type RetirementPlanSettings } from './retirementSettings.js';
 import { deathMonthIndex, marriedCouple, socialSecurityPlans, type PersonSocialSecurityPlan } from './retirementSocialSecurity.js';
-import { PAYROLL_TAX, additionalMedicareTax, payrollTax, requiredDistributionCents, returnTax, taxYearParams, type ReturnTax, type TaxYearParams } from './retirementTax.js';
+import { additionalMedicareTax, payrollTax, requiredDistributionCents, returnTax, taxYearParams, type ReturnTax, type TaxYearParams } from './retirementTax.js';
 
 /**
  * The deterministic retirement projection, and the two solvers built on it. Pure: the same model
@@ -53,6 +53,10 @@ import { PAYROLL_TAX, additionalMedicareTax, payrollTax, requiredDistributionCen
  *   partner), while another lives on, budget lines and expense flows are the settings'
  *   `survivor_spending_percent` of what they would have been. Deaths at the planning age count:
  *   a couple's survivor years run at that share too. The filing status is `married` while a married couple both live, else `single`.
+ *   A death age at or below the person's age at the start (retirementModelWarnings says so,
+ *   DEATH_AGE_PASSED) has them die at the end of the start year or before it. When no in-plan
+ *   person is alive in a year (every death age already passed: then the start year is the only
+ *   one), that year has no income, spending, contributions or tax: the accounts only grow.
  * - **Each year:** income (salary, Social Security, income flows); spending (budget lines by fate,
  *   with the curve, and expense flows); the members' contributions, paid from the household's
  *   income, and the employers', on top; then taxes and the net: a surplus goes into the first
@@ -72,7 +76,7 @@ import { PAYROLL_TAX, additionalMedicareTax, payrollTax, requiredDistributionCen
  *   covers it; the tax only grows with the gross, at a marginal rate below 100%). A taxable
  *   account's withdrawal is its `gains_fraction` (else the plan's gains share) long-term gains;
  *   traditional and pension money is ordinary income; Roth, HSA, 529 and cash are untaxed.
- *   Payroll tax is on wages less HSA contributions. A part first year is taxed as its months'
+ *   Payroll tax is on each person's wages less their HSA contributions. A part first year is taxed as its months'
  *   share of a whole year at its pace (income made annual, the tax times months / 12). With no
  *   taxable or cash account to save in, a distribution's excess over the need is kept in a cash
  *   bucket of its own ("Required distributions saved"). After a death the survivor's age governs
@@ -432,6 +436,8 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     /** Where the member's money goes, by fraction. */
     memberParts: [Bucket, number][];
     employerBucket: Bucket;
+    /** The in-plan owner, whose wages an HSA contribution is taken from (free of payroll tax); null with none. */
+    ownerUuid: string | null;
   }[] = [];
   for (const account of model.accounts) {
     if (!account.included) continue;
@@ -464,6 +470,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       employer: account.annual_employer_contribution_cents,
       memberParts: memberSplit.map(([treatment, fraction]) => [bucketOf(treatment), fraction]),
       employerBucket: bucketOf(employerTreatment),
+      ownerUuid: owner?.person.in_plan ? owner.person.uuid : null,
     });
   }
   const surplusBucket = buckets.find((bucket) => bucket.treatment === 'taxable') ?? buckets.find((bucket) => bucket.treatment === 'cash');
@@ -544,6 +551,21 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     return occurs >= startIndex && occurs < to ? flow.amount_cents * growth : 0;
   };
 
+  /** 6. Growth for a year: at the constant rate, or at the year's rate on the returns path. */
+  const grow = (elapsed: number, months: number): void => {
+    const path = options.returns_path;
+    const pathRates = path ? new Map<RetirementModelAccount, number>() : null;
+    for (const bucket of buckets) {
+      let rate = bucket.rate;
+      if (path && pathRates) {
+        const known = pathRates.get(bucket.account);
+        rate = known ?? accountPathRate(bucket.account, settings, path, elapsed);
+        if (known === undefined) pathRates.set(bucket.account, rate);
+      }
+      bucket.balance += Math.round(bucket.balance * ((1 + rate) ** (months / 12) - 1));
+    }
+  };
+
   const years: ProjectionYear[] = [];
   for (let year = startYear; year <= lastYear; year += 1) {
     const yearStart = Math.max(year * 12, startIndex);
@@ -556,6 +578,35 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     // The household's adults: a child's death (one in the plan) changes no one's spending.
     const survivorHousehold = adultStates.some((state) => !aliveOf(state)) && adultStates.some(aliveOf);
     const householdScale = survivorHousehold ? survivorSpending : 1;
+
+    // Nobody of the plan alive (every death age already passed): no household, so no income,
+    // spending, contributions or tax; the accounts only grow.
+    if (planStates.length > 0 && !planStates.some(aliveOf)) {
+      grow(elapsed, months);
+      const balances = zeroTreatments();
+      for (const bucket of buckets) balances[bucket.treatment] += bucket.balance;
+      years.push({
+        year,
+        months,
+        ages: planStates.map((state) => ({ person_uuid: state.person.uuid, age_years: year - state.birthYear })),
+        alive: planStates.map((state) => ({ person_uuid: state.person.uuid, alive: false })),
+        filing_status: 'single',
+        survivor_household: false,
+        social_security_by_person: planStates.map((state) => ({ person_uuid: state.person.uuid, own_cents: 0, spousal_cents: 0, survivor_cents: 0, total_cents: 0 })),
+        balances,
+        total_balance_cents: MODEL_TAX_TREATMENTS.reduce((sum, treatment) => sum + balances[treatment], 0),
+        income: { salary_cents: 0, social_security_cents: 0, pension_annuity_cents: 0, other_cents: 0, total_cents: 0 },
+        spending: { essential_cents: 0, optional_cents: 0, total_cents: 0 },
+        contributions_cents: 0,
+        withdrawals: zeroTreatments(),
+        withdrawals_total_cents: 0,
+        taxes_cents: 0,
+        tax: federal ? { ...FLAT_YEAR_TAX, mode: 'federal', marginal_rate_percent: 0 } : FLAT_YEAR_TAX,
+        surplus_cents: 0,
+        shortfall_cents: 0,
+      });
+      continue;
+    }
 
     // 1. Income.
     let salary = 0;
@@ -644,7 +695,8 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     // 3. Contributions while the owner works.
     let memberContributions = 0;
     let pretaxContributions = 0;
-    let hsaContributions = 0;
+    /** HSA contributions by in-plan owner ('' for an account with none in the plan). */
+    const hsaByOwner = new Map<string, number>();
     let contributions = 0;
     for (const entry of contributionsByAccount) {
       if (entry.member === 0 && entry.employer === 0) continue;
@@ -657,7 +709,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         const cents = memberShares[i] ?? 0;
         bucket.balance += cents;
         if (bucket.treatment === 'traditional' || bucket.treatment === 'hsa') pretaxContributions += cents;
-        if (bucket.treatment === 'hsa') hsaContributions += cents;
+        if (bucket.treatment === 'hsa') hsaByOwner.set(entry.ownerUuid ?? '', (hsaByOwner.get(entry.ownerUuid ?? '') ?? 0) + cents);
       });
       entry.employerBucket.balance += employer;
       memberContributions += member;
@@ -691,11 +743,20 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       const annual = 12 / months;
       const ofYear = (tax: number): number => (annual === 1 ? tax : Math.round(tax / annual));
       // Payroll tax on wages: each person's, and the additional Medicare tax on a return's; HSA
-      // contributions (through a cafeteria plan) are free of it, 401(k) deferrals aren't.
-      let payroll = wagesByPerson.reduce((sum, wages) => sum + ofYear(payrollTax(wages * annual, params)), 0);
-      if (filingStatus === 'married') payroll += ofYear(additionalMedicareTax(salary * annual, params));
-      else planStates.forEach((state, i) => { if (aliveOf(state)) payroll += ofYear(additionalMedicareTax((wagesByPerson[i] ?? 0) * annual, params)); });
-      payroll = Math.max(0, payroll - Math.round(Math.min(hsaContributions, salary) * ((PAYROLL_TAX.social_security_percent + PAYROLL_TAX.medicare_percent) / 100)));
+      // contributions (through a cafeteria plan) are free of all of it, 401(k) deferrals aren't. So
+      // the tax is on each person's wages less their HSA contributions (at most their wages): an
+      // account's owner's, and one with no owner in the plan from the wages of the first who has
+      // some left. Above the wage base that saves only the Medicare taxes, not Social Security's.
+      const payrollWages = planStates.map((state, i) => Math.max(0, (wagesByPerson[i] ?? 0) - (hsaByOwner.get(state.person.uuid) ?? 0)));
+      let unowned = hsaByOwner.get('') ?? 0;
+      payrollWages.forEach((wages, i) => {
+        const take = Math.min(wages, unowned);
+        payrollWages[i] = wages - take;
+        unowned -= take;
+      });
+      let payroll = payrollWages.reduce((sum, wages) => sum + ofYear(payrollTax(wages * annual, params)), 0);
+      if (filingStatus === 'married') payroll += ofYear(additionalMedicareTax(payrollWages.reduce((sum, wages) => sum + wages, 0) * annual, params));
+      else planStates.forEach((state, i) => { if (aliveOf(state)) payroll += ofYear(additionalMedicareTax((payrollWages[i] ?? 0) * annual, params)); });
 
       // Required minimum distributions, by the age of the person who holds the money this year.
       let rmd = 0;
@@ -859,18 +920,8 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       yearTax = { ...FLAT_YEAR_TAX, total_cents: taxes };
     }
 
-    // 6. Growth: at the constant rate, or at the year's rate on the returns path.
-    const path = options.returns_path;
-    const pathRates = path ? new Map<RetirementModelAccount, number>() : null;
-    for (const bucket of buckets) {
-      let rate = bucket.rate;
-      if (path && pathRates) {
-        const known = pathRates.get(bucket.account);
-        rate = known ?? accountPathRate(bucket.account, settings, path, elapsed);
-        if (known === undefined) pathRates.set(bucket.account, rate);
-      }
-      bucket.balance += Math.round(bucket.balance * ((1 + rate) ** (months / 12) - 1));
-    }
+    // 6. Growth.
+    grow(elapsed, months);
 
     const balances = zeroTreatments();
     for (const bucket of buckets) balances[bucket.treatment] += bucket.balance;
@@ -938,6 +989,8 @@ export function earliestRetirement(model: RetirementModel, personUuid?: string):
   const startIndex = monthIndexOf(model.start_date);
   const working = model.people.filter((person) => person.in_plan && person.retirement_age_months !== null && (personUuid === undefined || person.uuid === personUuid));
   return working.map((person) => {
+    // Dead before the plan starts (a death age already passed): no retirement to find.
+    if (deathMonthIndex(person) <= startIndex) return { person_uuid: person.uuid, age_months: null, date: null };
     const succeeds = (ageMonths: number): boolean =>
       projectRetirement(model, { retirement_override: { person_uuid: person.uuid, age_months: ageMonths }, stop_at_shortfall: true }).summary.success;
     const answer = (age: number): EarliestRetirement => ({ person_uuid: person.uuid, age_months: age, date: addMonthsToDay(person.birth_date, age) });

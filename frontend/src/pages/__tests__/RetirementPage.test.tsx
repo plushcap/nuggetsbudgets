@@ -971,6 +971,44 @@ describe('RetirementPage', () => {
     });
   });
 
+  it('says a couple’s pension with no survivor share stops at a death, beside the flow and on the overview', async () => {
+    const FLOW = uuidFor(45, 1);
+    const pension = {
+      uuid: FLOW, name: 'Pension', direction: 'income', kind: 'pension', amount_cents: 100_000, frequency: 'monthly', every_n_years: null,
+      start: { kind: 'now' }, end: { kind: 'never' }, inflation_class: 'general', cola_percent: null, essential: true, owner_person_uuid: SAM, taxable: true, survivor_percent: null,
+    } as const;
+    const message = 'Pension stops at Sam’s death: it has no survivor percent, so the plan treats it as a single-life pension.';
+    serve({
+      'GET /retirement/plans/:uuid/model': () => {
+        const answer = modelAnswer();
+        return {
+          ...answer,
+          model: { ...answer.model, cash_flows: [pension] },
+          cash_flows: [{ uuid: FLOW, source: 'base', overrides_cash_flow_uuid: null, overridden_fields: [] }],
+          warnings: [{ code: 'PENSION_SURVIVOR_UNSET', account_uuid: null, cash_flow_uuid: FLOW, person_uuid: SAM, message }],
+        };
+      },
+    });
+    renderPage('/retirement?tab=events');
+    const row = await screen.findByRole('row', { name: /Pension/ });
+    expect(row).toHaveTextContent('Stops at a death');
+    expect(row).toHaveTextContent(message);
+    await userEvent.click(screen.getByRole('tab', { name: /^Overview/ }));
+    expect(await screen.findByText('A pension stops at a death')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Go to Income & events' })).toBeInTheDocument();
+  });
+
+  it('shows a death age already passed on the overview, with the way to People', async () => {
+    mockApi({
+      'GET /retirement/plans': { base: basePlan, scenarios: [] },
+      'GET /retirement/plans/:uuid/model': { ...modelAnswer(), warnings: [{ code: 'DEATH_AGE_PASSED', account_uuid: null, person_uuid: SAM, message: 'Sam’s death age, 40, isn’t past their age today.' }] },
+    });
+    renderPage();
+    expect(await screen.findByText('A death age has passed')).toBeInTheDocument();
+    expect(screen.getByText(/Sam’s death age, 40/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Go to People' })).toBeInTheDocument();
+  });
+
   it('saves a pension’s survivor share', async () => {
     const server = serve({ 'POST /retirement/plans/:uuid/cash-flows': { status: 500, body: { error: 'x', code: 'INTERNAL_ERROR', requestId: 'r' } } });
     renderPage('/retirement?tab=events');

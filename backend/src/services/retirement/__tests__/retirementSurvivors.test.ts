@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  earliestRetirement,
   projectRetirement,
+  retirementModelWarnings,
   socialSecurityPlans,
   spousalFactor,
   spousalTopUpCents,
@@ -9,7 +11,7 @@ import {
   survivorFullRetirementAgeMonths,
   type ProjectionYear,
 } from '@nuggets/shared';
-import { account, cashFlow, model, person, spendingItem } from './retirementFixtures.js';
+import { account, cashFlow, federalModel, model, person, spendingItem } from './retirementFixtures.js';
 
 /** Hand-computed spousal and survivor Social Security, and a household after a death. */
 
@@ -244,5 +246,72 @@ describe('whose death changes the household', () => {
     const projection = projectRetirement(model({ people: [person({ uuid: 'alex', birth_date: '1960-06-15' }), child], accounts: [cash], spending: [spendingItem()] }));
     expect(yearOf(projection.years, 2031).spending.total_cents).toBe(1_200_000);
     expect(yearOf(projection.years, 2031).survivor_household).toBe(false);
+  });
+});
+
+describe('death ages already passed', () => {
+  // The fixtures' plan starts 2027-01-01; Alex is born 1967-03-15, 60 that year (59 on the day).
+  const spouse = person({ uuid: 'person-b', name: 'Blair', relationship: 'spouse', birth_date: '1966-03-15' });
+
+  it('are named in a warning, a planning age too', () => {
+    const plan = model({ people: [person({ death_age_years: 59 }), { ...spouse, planning_age_years: 55 }] });
+    const warnings = retirementModelWarnings(plan);
+    expect(warnings.map((w) => [w.code, w.person_uuid])).toEqual([
+      ['DEATH_AGE_PASSED', 'person-a'],
+      ['DEATH_AGE_PASSED', 'person-b'],
+    ]);
+    expect(warnings[0]?.message).toContain('Alex’s death age, 59');
+    expect(warnings[0]?.message).toContain('end of 2026, before it starts');
+    expect(warnings[1]?.message).toContain('Blair’s planning age, 55');
+    // By the calendar year, as the engine: dying at 60 is dying at the end of 2027, the plan's first year.
+    expect(retirementModelWarnings(model({ people: [person({ death_age_years: 60 })] }))[0]?.message).toContain('end of 2027, its first year');
+    expect(retirementModelWarnings(model({ people: [person({ birth_date: '1967-12-20', death_age_years: 60 })] })).map((w) => w.code)).toEqual(['DEATH_AGE_PASSED']);
+    // A death age past this year's age is no warning.
+    expect(retirementModelWarnings(model({ people: [person({ death_age_years: 61 })] }))).toEqual([]);
+  });
+
+  it('leave a plan with nobody alive with no spending, income or tax', () => {
+    const plan = federalModel({
+      people: [person({ death_age_years: 50, ss_benefit_at_fra_cents: 200_000 }), { ...spouse, death_age_years: 50 }],
+      accounts: [account({ uuid: 'b', tax_treatment: 'taxable', balance_cents: 10_000_000 })],
+      spending: [spendingItem({ monthly_cents: 500_000 })],
+      cash_flows: [cashFlow({ direction: 'income', kind: 'other', name: 'Rent', amount_cents: 1_200_000 })],
+    });
+    const { years, summary } = projectRetirement(plan);
+    expect(years).toHaveLength(1);
+    const [only] = years;
+    expect(only?.alive.every((a) => !a.alive)).toBe(true);
+    expect(only?.spending.total_cents).toBe(0);
+    expect(only?.income.total_cents).toBe(0);
+    expect(only?.taxes_cents).toBe(0);
+    expect(only?.shortfall_cents).toBe(0);
+    // At a real zero return the balance is as it was.
+    expect(summary.ending_balance_cents).toBe(10_000_000);
+    // And no one to retire.
+    const working = federalModel({ people: [person({ death_age_years: 50, retirement_age_months: 65 * 12, annual_salary_cents: 5_000_000 })] });
+    expect(earliestRetirement(working)).toEqual([{ person_uuid: 'person-a', age_months: null, date: null }]);
+  });
+});
+
+describe('a married couple’s pension with no survivor percent', () => {
+  const spouse = person({ uuid: 'person-b', name: 'Blair', relationship: 'spouse', birth_date: '1966-03-15' });
+  const pension = cashFlow({ uuid: 'pension', name: 'Teachers’ pension', direction: 'income', kind: 'pension', amount_cents: 300_000, frequency: 'monthly', owner_person_uuid: 'person-a' });
+
+  it('is warned of: it stops at its owner’s death', () => {
+    const warnings = retirementModelWarnings(model({ people: [person(), spouse], cash_flows: [pension] }));
+    expect(warnings).toEqual([expect.objectContaining({ code: 'PENSION_SURVIVOR_UNSET', cash_flow_uuid: 'pension', person_uuid: 'person-a' })]);
+    expect(warnings[0]?.message).toContain('Teachers’ pension stops at Alex’s death');
+  });
+
+  it('isn’t, with a survivor percent, without an owner, for a single person or an unmarried couple', () => {
+    const partner = { ...spouse, relationship: 'partner' as const };
+    expect(retirementModelWarnings(model({ people: [person(), spouse], cash_flows: [{ ...pension, survivor_percent: 0 }] }))).toEqual([]);
+    expect(retirementModelWarnings(model({ people: [person(), spouse], cash_flows: [{ ...pension, owner_person_uuid: null }] }))).toEqual([]);
+    expect(retirementModelWarnings(model({ people: [person()], cash_flows: [pension] }))).toEqual([]);
+    expect(retirementModelWarnings(model({ people: [person(), partner], cash_flows: [pension] }))).toEqual([]);
+    // An owner dead before the plan starts: no year loses it (their death age is warned of instead).
+    expect(retirementModelWarnings(model({ people: [person({ death_age_years: 50 }), spouse], cash_flows: [pension] })).map((w) => w.code)).toEqual(['DEATH_AGE_PASSED']);
+    // Part-time work stops at a death by design: no warning.
+    expect(retirementModelWarnings(model({ people: [person(), spouse], cash_flows: [{ ...pension, kind: 'part_time' }] }))).toEqual([]);
   });
 });

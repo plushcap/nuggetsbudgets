@@ -347,7 +347,10 @@ export interface ProjectionYearTax {
   taxable_income_cents: number;
   /** The long-term gains in the taxable withdrawals. */
   capital_gains_income_cents: number;
-  /** The ordinary bracket of the next dollar, in percent; null in `flat` mode. */
+  /**
+   * The federal ordinary-income bracket of the next dollar of ordinary income, in percent (the
+   * highest of the year's returns); not the rate on long-term gains, the NIIT or the state's. Null in `flat` mode.
+   */
   marginal_rate_percent: number | null;
   /** The returns filed: one joint, one single, or two single (an unmarried couple). */
   returns: number;

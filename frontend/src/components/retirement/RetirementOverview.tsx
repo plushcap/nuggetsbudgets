@@ -6,6 +6,7 @@ import {
   fullRetirementAgeMonths,
   type ProjectionYear,
   type RetirementModel,
+  type RetirementModelWarning,
   type RetirementProjection,
   type SustainableSpending,
 } from '@nuggets/shared';
@@ -221,7 +222,7 @@ const ViewPicker: React.FC<{ view: YearView; onView: (view: YearView) => void }>
 
 const FILING_TEXT: Record<ProjectionYear['filing_status'], string> = { married: 'Joint', single: 'Single' };
 
-/** Taxes by year: the federal tax's parts, the taxable Social Security, the required distributions and the bracket. */
+/** Taxes by year: the federal tax's parts, the taxable Social Security, the required distributions and the ordinary-income bracket. */
 const TaxTable: React.FC<{ model: RetirementModel; projection: RetirementProjection; planName: string; view: YearView; onView: (view: YearView) => void }> = ({
   model,
   projection,
@@ -233,7 +234,7 @@ const TaxTable: React.FC<{ model: RetirementModel; projection: RetirementProject
   return (
     <TableCard
       title="Taxes by year"
-      note={flat ? 'Today’s dollars. The plan uses flat effective rates, so only the totals are known: choose the federal brackets on the Assumptions tab for the parts.' : 'Today’s dollars, federal and state income tax and payroll tax'}
+      note={flat ? 'Today’s dollars. The plan uses flat effective rates, so only the totals are known: choose the federal brackets on the Assumptions tab for the parts.' : 'Today’s dollars, federal and state income tax and payroll tax. The bracket is the federal ordinary-income bracket of the next dollar, not the rate on gains.'}
       minWidth="1000px"
       actions={
         <Flex gap="3" align="center" wrap="wrap">
@@ -254,7 +255,7 @@ const TaxTable: React.FC<{ model: RetirementModel; projection: RetirementProject
           <MoneyHeaderCell>Total</MoneyHeaderCell>
           <MoneyHeaderCell>Taxable SS</MoneyHeaderCell>
           <MoneyHeaderCell>Required dist.</MoneyHeaderCell>
-          <Table.ColumnHeaderCell justify="end">Bracket</Table.ColumnHeaderCell>
+          <Table.ColumnHeaderCell justify="end">Ordinary-income bracket</Table.ColumnHeaderCell>
         </Table.Row>
       </Table.Header>
       <Table.Body>
@@ -388,6 +389,17 @@ const Comparison: React.FC<{ planUuid: string; planName: string; otherName: stri
   );
 };
 
+/** Each model warning's title, over its message. */
+const WARNING_TITLES: Record<RetirementModelWarning['code'], string> = {
+  BALANCE_UNAVAILABLE: 'Left out of the plan',
+  TAX_SPLIT_INVALID: 'Left out of the plan',
+  CASH_FLOW_INVALID: 'Left out of the plan',
+  SETTINGS_INVALID: 'The base plan’s phases are used',
+  ASSET_MIX_MISSING: 'A mix is assumed',
+  DEATH_AGE_PASSED: 'A death age has passed',
+  PENSION_SURVIVOR_UNSET: 'A pension stops at a death',
+};
+
 /** Overview: the plan's answers, its charts and its year-by-year table. */
 const RetirementOverview: React.FC<RetirementTabProps> = ({ answer, plan, base, scenarios, projection, openTab }) => {
   const solved = useRetirementSolved(answer.model);
@@ -402,12 +414,16 @@ const RetirementOverview: React.FC<RetirementTabProps> = ({ answer, plan, base, 
     <PageStack roomy>
       {answer.warnings.map((warning) => (
         <Notice
-          key={`${warning.code}-${warning.account_uuid ?? ''}-${warning.cash_flow_uuid ?? ''}`}
+          key={`${warning.code}-${warning.account_uuid ?? ''}-${warning.cash_flow_uuid ?? ''}-${warning.person_uuid ?? ''}`}
           tone="warn"
-          title={warning.code === 'SETTINGS_INVALID' ? 'The base plan’s phases are used' : warning.code === 'ASSET_MIX_MISSING' ? 'A mix is assumed' : 'Left out of the plan'}
+          title={WARNING_TITLES[warning.code]}
           {...(warning.code === 'ASSET_MIX_MISSING'
             ? { actions: <Button size="2" variant="soft" onClick={() => openTab('accounts')}>Go to Accounts</Button> }
-            : {})}
+            : warning.code === 'DEATH_AGE_PASSED'
+              ? { actions: <Button size="2" variant="soft" onClick={() => openTab('people')}>Go to People</Button> }
+              : warning.code === 'PENSION_SURVIVOR_UNSET'
+                ? { actions: <Button size="2" variant="soft" onClick={() => openTab('events')}>Go to Income &amp; events</Button> }
+                : {})}
         >
           {warning.message}
         </Notice>

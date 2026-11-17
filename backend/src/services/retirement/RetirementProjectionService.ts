@@ -16,13 +16,13 @@ import {
   monthlyBenefitCents,
   projectRetirement,
   settingsReturns,
-  simulateRetirement,
   socialSecurityPlans,
   type ProjectionYear,
   type RetirementModelAnswer,
   type RetirementProjectionAnswer,
   type RetirementProjectionDetail,
   type RetirementProjectionSimulation,
+  type RetirementSimulation,
   type RetirementSimulationPercentiles,
   type SimulationPercentiles,
   type SustainableSpending,
@@ -31,15 +31,19 @@ import {
   type TreatmentAmounts,
   type TreatmentCents,
 } from '@nuggets/shared';
+import { withTenant } from '../../db/withTenant.js';
 import { centsToAmount } from '../../utils/money.js';
 import { buildRetirementModel } from './RetirementModelService.js';
+import { runSimulation } from './simulationRunner.js';
 
 /**
  * A plan's projection worked out on the server (GET /api/retirement/plans/:uuid/projection), for
  * the MCP tools: the plan's model (buildRetirementModel), run through the shared engine the
  * Retirement page runs in the browser (projectRetirement, earliestRetirement,
  * maxSustainableSpending), so the same model gives the same figures. The engine's cents become
- * decimal text in today's dollars. Read only: nothing is written or stored.
+ * decimal text in today's dollars. Read only: nothing is written or stored. The model is read in a
+ * short transaction of the ledger's; the engine runs after it, with none open, and the market
+ * simulation in a worker thread (simulationRunner.ts).
  */
 
 const amounts = (cents: TreatmentCents): TreatmentAmounts =>
@@ -133,16 +137,21 @@ export interface SimulationRequest {
   seed?: number | undefined;
 }
 
-/** The market simulation in dollars, its paths at most the route's cap. */
-export function simulationAnswer(answer: RetirementModelAnswer, request: SimulationRequest): RetirementProjectionSimulation {
-  const { model } = answer;
-  const wanted = request.paths ?? model.settings.simulation.paths;
+/** The market simulation of a model answer, in a worker thread, in dollars: its paths at most the route's cap. */
+export async function simulationAnswer(answer: RetirementModelAnswer, request: SimulationRequest): Promise<RetirementProjectionSimulation> {
+  const wanted = request.paths ?? answer.model.settings.simulation.paths;
   const paths = Math.min(wanted, RETIREMENT_ROUTE_SIMULATION_MAX_PATHS);
-  const run = simulateRetirement(model, { paths, ...(request.seed !== undefined && { seed: request.seed }) });
+  const run = await runSimulation(answer.model, { paths, ...(request.seed !== undefined && { seed: request.seed }) });
+  return simulationInDollars(answer, run, wanted);
+}
+
+/** A simulation's run in dollars; `wanted` the paths asked for (more than the run's: capped). */
+export function simulationInDollars(answer: RetirementModelAnswer, run: RetirementSimulation, wanted: number): RetirementProjectionSimulation {
+  const { model } = answer;
   const nameOf = (uuid: string | null): string | null => model.people.find((p) => p.uuid === uuid)?.name ?? null;
   return {
     paths: run.paths,
-    paths_capped: wanted > paths,
+    paths_capped: wanted > run.paths,
     seed: run.seed,
     target_success_percent: run.target_success_percent,
     // Solved unless asked not to, which the route never does.
@@ -163,8 +172,8 @@ export function simulationAnswer(answer: RetirementModelAnswer, request: Simulat
   };
 }
 
-/** The projection's answer for a model answer: exported so a test can run it on a model it holds. */
-export function projectionAnswer(answer: RetirementModelAnswer, detail: RetirementProjectionDetail, simulate: SimulationRequest | null = null): RetirementProjectionAnswer {
+/** The projection's answer for a model answer, with its simulation (null without): exported so a test can run it on a model it holds. */
+export function projectionAnswer(answer: RetirementModelAnswer, detail: RetirementProjectionDetail, simulation: RetirementProjectionSimulation | null = null): RetirementProjectionAnswer {
   const { model } = answer;
   const projection = projectRetirement(model);
   const earliest = earliestRetirement(model);
@@ -229,7 +238,7 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
       };
     }),
     years: detail === 'years' ? projection.years.map(yearDetail) : projection.years.map(yearSummary),
-    simulation: simulate ? simulationAnswer(answer, simulate) : null,
+    simulation,
     warnings: answer.warnings,
     disclosure: DISCLOSURE_TEXT,
     assumptions: {
@@ -249,7 +258,13 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
   };
 }
 
-/** The plan's projection: its model, read live, through the engine. */
-export async function retirementProjection(planUuid: string, detail: RetirementProjectionDetail, simulate: SimulationRequest | null = null): Promise<RetirementProjectionAnswer> {
-  return projectionAnswer(await buildRetirementModel(planUuid), detail, simulate);
+/**
+ * The plan's projection: its model, read live in a short transaction of the ledger's, then through
+ * the engine with no transaction open (the simulation in a worker thread). For a route with no
+ * request transaction (tenantNetworkHandler).
+ */
+export async function retirementProjection(tenantId: number, planUuid: string, detail: RetirementProjectionDetail, simulate: SimulationRequest | null = null): Promise<RetirementProjectionAnswer> {
+  const answer = await withTenant(tenantId, () => buildRetirementModel(planUuid));
+  const simulation = simulate ? await simulationAnswer(answer, simulate) : null;
+  return projectionAnswer(answer, detail, simulation);
 }

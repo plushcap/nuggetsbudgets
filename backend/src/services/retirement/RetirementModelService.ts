@@ -20,6 +20,7 @@ import {
   phasesProblem,
   retirementPlanSettingsPatchSchema,
   mergeRetirementSettings,
+  retirementModelWarnings,
   retirementPlanSettingsSchema,
   securityType,
   spendingAmountBasis,
@@ -596,6 +597,8 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
     cash_flows: modelFlows,
     settings,
   };
+  // What the model itself may not mean: a death age already passed, a pension that stops at a death.
+  warnings.push(...retirementModelWarnings(model));
   return {
     plan: { uuid: plan.uuid, name: plan.name, is_scenario: scenario !== null, base_plan_uuid: base.uuid },
     model,

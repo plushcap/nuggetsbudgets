@@ -253,7 +253,7 @@ const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, desc
                     hint={
                       owner === 'none'
                         ? 'For a pension with an owner (Whose): a death in the plan doesn’t change one with none.'
-                        : 'A joint-and-survivor option: the share the survivor keeps, often 50%, 75% or 100%. Empty for a single-life pension, which stops.'
+                        : 'A joint-and-survivor option: the share the survivor keeps, often 50%, 75% or 100%. 0 for a single-life pension, which stops (left empty, it stops too, and a married couple’s plan asks which it is).'
                     }
                     error={errors.survivor_percent}
                   />
@@ -402,6 +402,8 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
     const flow = modelFlowOf.get(meta.uuid) ?? meta.left_out?.flow;
     return flow ? [{ flow, problem: meta.left_out?.problem ?? null }] : [];
   });
+  // A pension or annuity of one of a married couple with no survivor percent: it stops at its owner's death.
+  const survivorUnset = new Map(answer.warnings.filter((w) => w.code === 'PENSION_SURVIVOR_UNSET' && w.cash_flow_uuid !== undefined).map((w) => [w.cash_flow_uuid, w.message]));
   return (
     <PageStack roomy>
       <TableCard
@@ -440,6 +442,16 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
                         </Badge>
                         <Text color="red" className={SMALL_TEXT}>
                           The base plan’s flow changed and this scenario’s change no longer fits it: {problem} Edit it, or use the base.
+                        </Text>
+                      </>
+                    )}
+                    {survivorUnset.has(flow.uuid) && (
+                      <>
+                        <Badge color="amber" variant="soft">
+                          Stops at a death
+                        </Badge>
+                        <Text color="amber" className={SMALL_TEXT}>
+                          {survivorUnset.get(flow.uuid)}
                         </Text>
                       </>
                     )}
