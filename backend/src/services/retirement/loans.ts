@@ -129,14 +129,21 @@ export async function loansOf(today: string): Promise<LoansAnswer> {
     const loan = loanById.get(pair.loan_id);
     if (!loan) continue;
     const cents = numericToCents(pair.total);
+    const owed = loan.owed_cents > 0;
     if (pair.budget_item_id === null || !PAYING_TYPES.includes(pair.expense_type ?? '')) {
-      unfiled.count += pair.n;
-      unfiled.cents += cents;
+      // Left out of the spending only while the loan is still owed: a paid-off one's payments are over.
+      if (owed) {
+        unfiled.count += pair.n;
+        unfiled.cents += cents;
+      }
       continue;
     }
     if (!loan.item_ids.includes(pair.budget_item_id)) loan.item_ids.push(pair.budget_item_id);
+    // An item's loan is one still owed before one paid off (a refinance pays the new loan on), then
+    // the one it paid most into.
     const known = best.get(pair.budget_item_id);
-    if (!known || cents > known.cents) best.set(pair.budget_item_id, { loan, cents });
+    const knownOwed = (known?.loan.owed_cents ?? 0) > 0;
+    if (!known || (owed && !knownOwed) || (owed === knownOwed && cents > known.cents)) best.set(pair.budget_item_id, { loan, cents });
   }
   return { loans, paidOff, loanOfItem: new Map([...best].map(([item, { loan }]) => [item, loan])), unfiled };
 }

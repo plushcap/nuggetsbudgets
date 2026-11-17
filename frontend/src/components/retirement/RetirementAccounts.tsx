@@ -5,6 +5,7 @@ import { z } from 'zod';
 import toast from 'react-hot-toast';
 import { Badge, Button, Dialog, Flex, Grid, Table, Text } from '@radix-ui/themes';
 import {
+  RETIREMENT_LIMITS,
   EMPLOYER_CONTRIBUTION_TREATMENTS,
   TAX_TREATMENTS,
   type Account,
@@ -97,7 +98,8 @@ const formOf = (meta: RetirementModelAccountMeta, account: Account | undefined, 
     asset_mix: mixForm(meta.asset_mix),
     asset_mix_as_of: meta.asset_mix_as_of ?? '',
     use_look_through: meta.use_look_through,
-    included: row ? row.included : (model?.included ?? meta.suggested_tax_treatment !== 'none'),
+    // As the model has it: one left out past the plan's limit of accounts reads as left out.
+    included: meta.left_out_for_limit ? false : row ? row.included : (model?.included ?? meta.suggested_tax_treatment !== 'none'),
     contribution_kind: row?.contribution_percent !== null && row?.contribution_percent !== undefined ? 'percent' : 'amount',
     annual_contribution: row && Number(row.annual_contribution) > 0 ? Number(row.annual_contribution) : null,
     contribution_percent: percentText(row?.contribution_percent),
@@ -315,7 +317,14 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
               </SettingsCheckField>
             </FormSection>
             <FormSection title={isScenario ? 'In this scenario' : 'In this plan'}>
-              <ToggleField label="Included in the plan" checked={included} onCheckedChange={(checked) => setValue('included', checked, { shouldDirty: true })} />
+              <ToggleField
+                label="Included in the plan"
+                {...(meta.left_out_for_limit && {
+                  hint: `Left out: the plan includes at most ${RETIREMENT_LIMITS.plan_accounts} accounts, those its settings include first, then the largest balances. Leave out another to include this one.`,
+                })}
+                checked={included}
+                onCheckedChange={(checked) => setValue('included', checked, { shouldDirty: true })}
+              />
               {included && (
                 <>
                   <Grid columns={{ initial: '1', sm: '2' }} gap="4">
@@ -644,7 +653,7 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                     </Badge>
                   ) : (
                     <Badge color="gray" variant="soft">
-                      {meta.balance_unavailable ? 'No balance' : 'No'}
+                      {meta.balance_unavailable ? 'No balance' : meta.left_out_for_limit ? `Left out (limit of ${RETIREMENT_LIMITS.plan_accounts})` : 'No'}
                     </Badge>
                   )}
                 </Table.Cell>

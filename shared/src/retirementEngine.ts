@@ -20,7 +20,7 @@ import { settingsReturns, type RetirementPlanSettings } from './retirementSettin
 import { deathMonthIndex, marriedCouple, socialSecurityPlans, type PersonSocialSecurityPlan } from './retirementSocialSecurity.js';
 import { additionalMedicareTax, payrollTax, requiredDistributionCents, returnTax, taxYearParams, type ReturnTax, type TaxYearParams } from './retirementTax.js';
 import { SEP_WAGE_SHARE, contributionLimitsFor } from './retirementContributionLimits.js';
-import { hasWages, personWorks } from './retirementWork.js';
+import { personWorks } from './retirementWork.js';
 import { DEFAULT_MEDICARE_MONTHLY_CENTS, HSA_QUALIFIED_MEDICARE_SHARE, MEDICARE_AGE_MONTHS, defaultPre65MonthlyCents } from './retirementHealthcare.js';
 import { flowRealRate, flowSpan, flowYearCents, milestoneMonthIndex, modelTiming, realRate } from './retirementTiming.js';
 
@@ -342,31 +342,14 @@ function accountPathRate(account: RetirementModelAccount, settings: RetirementPl
 const netOf = (gross: number, tax: number): number => gross - Math.round(gross * tax);
 
 /**
- * The household's retirement, as a month index: when the last in-plan person who works (one with a
- * retirement age) stops; the start when no one does. The latest, not the earliest: while one adult
- * still works the household is still earning, and a person who isn't working at all (at home, or
- * retired already) has no retirement of their own that could start it. The default milestone (a
- * fate's, a cash flow's `retirement` with no person), the curve's start and the contributions of an
- * account with no owner all count from it.
+ * The household's retirement for a model as a month index (months since year 0), as the projection
+ * counts it (modelTiming, retirementTiming.ts): when the last in-plan person who works stops; the
+ * start when no one does. The latest, not the earliest: while one adult still works the household
+ * is still earning. The default milestone (a fate's, a cash flow's `retirement` with no person), the
+ * curve's start and the contributions of an account with no owner all count from it.
  */
-function householdRetirementIndex(planStates: readonly { works: boolean; retireIndex: number }[], startIndex: number): number {
-  const working = planStates.filter((state) => state.works);
-  return working.length ? Math.max(startIndex, ...working.map((state) => state.retireIndex)) : startIndex;
-}
-
-/** The household's retirement for a model as a month index (months since year 0), as the projection counts it (see householdRetirementIndex). */
 export function householdRetirementMonthIndex(model: RetirementModel, options: ProjectionOptions = {}): number {
-  const startIndex = monthIndexOf(model.start_date);
-  const states = model.people
-    .filter((person) => person.in_plan)
-    .map((person) => {
-      const override = options.retirement_override?.person_uuid === person.uuid ? options.retirement_override.age_months : undefined;
-      const months = override ?? person.retirement_age_months;
-      const works = months !== null && hasWages(model, person);
-      // A death before the retirement ends the work.
-      return { works, retireIndex: works && months !== null ? Math.min(monthIndexOf(person.birth_date) + months, deathMonthIndex(person)) : startIndex - 1 };
-    });
-  return householdRetirementIndex(states, startIndex);
+  return modelTiming(model, options.retirement_override).householdRetireIndex;
 }
 
 /** The least gross whose net is at least `need`. */
@@ -461,34 +444,31 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
   // (retirementSocialSecurity.ts): SSA counts an age attained the day before the birthday.
   // Social Security off (a household outside the US system): no one is paid any.
   const ssPlans = new Map(settings.social_security_enabled === false ? [] : socialSecurityPlans(model, options.retirement_override).map((plan) => [plan.person_uuid, plan]));
+  // When things happen: one definition (retirementTiming.ts: each person's retirement, whether
+  // they work, their death, the household's retirement), which the earnings record reads too.
+  const timing = modelTiming(model, options.retirement_override);
   const states = new Map<string, PersonState>();
   for (const person of model.people) {
-    const birthIndex = monthIndexOf(person.birth_date);
-    const birthYear = Math.floor(birthIndex / 12);
-    const override = options.retirement_override?.person_uuid === person.uuid ? options.retirement_override.age_months : undefined;
-    const retirementMonths = override ?? person.retirement_age_months;
-    const endIndex = deathMonthIndex(person);
-    const works = person.in_plan && retirementMonths !== null && hasWages(model, person);
-    // Already retired, or not working (personWorks): a month before the start. A death before the retirement ends the work.
-    const retireIndex = works && retirementMonths !== null ? Math.min(birthIndex + retirementMonths, endIndex) : startIndex - 1;
+    const t = timing.people.get(person.uuid);
+    if (!t) continue;
     states.set(person.uuid, {
       person,
-      birthIndex,
-      birthYear,
-      retireIndex,
-      works,
-      endIndex,
+      birthIndex: t.birthIndex,
+      birthYear: Math.floor(t.birthIndex / 12),
+      retireIndex: t.retireIndex,
+      works: t.works,
+      endIndex: t.endIndex,
       ss: ssPlans.get(person.uuid),
       ruleOf55Index: ((): number | null => {
-        const left = works ? retireIndex : person.retirement_age_months !== null ? birthIndex + person.retirement_age_months : null;
-        return left !== null && Math.floor(left / 12) >= birthYear + RULE_OF_55_AGE_YEARS ? left : null;
+        const left = t.works ? t.retireIndex : person.retirement_age_months !== null ? t.birthIndex + person.retirement_age_months : null;
+        return left !== null && Math.floor(left / 12) >= Math.floor(t.birthIndex / 12) + RULE_OF_55_AGE_YEARS ? left : null;
       })(),
     });
   }
   const planStates = [...states.values()].filter((state) => state.person.in_plan);
   const firstPlan = planStates[0];
   const adultStates = planStates.filter((state) => ADULT_RELATIONSHIPS.has(state.person.relationship));
-  const householdRetireIndex = householdRetirementIndex(planStates, startIndex);
+  const householdRetireIndex = timing.householdRetireIndex;
   const householdRetireYear = Math.floor(Math.max(householdRetireIndex, startIndex) / 12);
   // The household is its adults: the plan runs to the last adult's death (a child left alone spends
   // nothing of the plan's); with no adult in the plan, to the last in-plan person's.
@@ -513,8 +493,6 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
   const familyHsa = model.people.length > 1;
   const report = options.report;
 
-  // When things happen: one definition (retirementTiming.ts), which the earnings record reads too.
-  const timing = modelTiming(model, options.retirement_override);
   const milestoneIndex = (milestone: RetirementMilestone | null): number => milestoneMonthIndex(timing, milestone);
 
   // Accounts, as buckets: one per treatment, so a mixed account is one bucket per part of its split.
@@ -889,7 +867,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         const limits = contributionLimitsFor(year, startYear, settings.inflation_percent, year - holder.birthYear, familyHsa);
         const part = (cents: number): number => Math.round(cents * yearShare);
         const wageRoom = Math.max(0, entry.ownerUuid === null ? householdWagesLeft : Math.min(wagesLeft.get(entry.ownerUuid) ?? 0, householdWagesLeft));
-        let byLimit = member;
+        let byLimit: number;
         if (entry.limit === 'workplace') {
           byLimit = Math.min(member, Math.max(0, part(limits.deferral_cents) - usedOf(`deferral:${who}`)));
         } else if (entry.limit === 'ira') {

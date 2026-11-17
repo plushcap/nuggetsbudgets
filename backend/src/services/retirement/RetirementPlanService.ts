@@ -1,8 +1,8 @@
 import { sql } from 'kysely';
 import {
+  suggestedTaxTreatment,
   DEFAULT_RETIREMENT_SETTINGS,
   assetType,
-  suggestedTaxTreatment,
   type TaxTreatment,
   budgetExpenseType,
   budgetItemStatus,
@@ -72,6 +72,8 @@ import {
 } from './RetirementError.js';
 import { personByUuid } from './HouseholdPeopleService.js';
 import { LOAN_ACCOUNT_TYPES, loanAccountsOfItems } from './loans.js';
+import { accountReading } from './accountReading.js';
+import { accountBalanceService } from '../AccountBalanceService.js';
 
 const logger = createLogger({ service: 'RetirementPlanService' });
 
@@ -580,22 +582,24 @@ export function accountSettingsOf(planIds: number[]) {
 
 /**
  * Refuse including one more account in a plan past RETIREMENT_LIMITS.plan_accounts (409
- * PLAN_ACCOUNT_LIMIT): the accounts the plan includes now (its rows', a scenario's over the base's,
- * else by default), but the one being included. Under the plan's lock.
+ * PLAN_ACCOUNT_LIMIT): the accounts the plan's model would include now (its rows', a scenario's over
+ * the base's, else by default; only those the model can have: accountReading), but the one being
+ * included. Under the plan's lock. A base plan's check counts the base alone: a scenario that
+ * includes accounts of its own past the limit then has its last ones left out by the model, with a
+ * PLAN_ACCOUNT_LIMIT warning (buildRetirementModel), not refused here.
  */
 async function refusePlanAccountLimit(plan: { id: number; parent_plan_id: number | null }, accountId: number): Promise<void> {
   const accounts = await getDb()
     .selectFrom('accounts')
-    .select(['id', 'type', 'account_type', 'subtype', 'tax_treatment', 'close_account', 'hide_account'])
+    .select(['id', 'type', 'account_type', 'subtype', 'tax_treatment', 'tax_split', 'close_account', 'hide_account'])
     .where((eb) => eb.or([eb('type', 'is', null), eb('type', '!=', assetType.enum.Liability)]))
     .execute();
+  const balances = await accountBalanceService.tryGetBalances(accounts.map((a) => a.id));
   const rows = await accountSettingsOf(plan.parent_plan_id === null ? [plan.id] : [plan.id, plan.parent_plan_id]);
   const rowOf = (planId: number, id: number) => rows.find((r) => r.plan_id === planId && r.account_id === id);
   let included = 0;
   for (const account of accounts) {
-    if (account.id === accountId) continue;
-    const treatment = (account.tax_treatment ?? suggestedTaxTreatment(account as Parameters<typeof suggestedTaxTreatment>[0])) as string;
-    if (treatment === taxTreatment.enum.none) continue;
+    if (account.id === accountId || !accountReading(account, balances).inModel) continue;
     const base = rowOf(plan.parent_plan_id ?? plan.id, account.id);
     const own = plan.parent_plan_id === null ? undefined : rowOf(plan.id, account.id);
     const fallback = base ? base.included : defaultAccountIncluded({ ...account, tax_treatment: account.tax_treatment as TaxTreatment | null });
@@ -610,6 +614,9 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
   const { if_updated_at: ifUpdatedAt, ...sent } = input;
   // The member's contribution is an amount or a percent of salary: sending one sets the other aside.
   const body = { ...sent };
+  if (sent.contribution_percent !== undefined && sent.contribution_percent !== null && sent.annual_contribution !== undefined && Number(sent.annual_contribution) !== 0) {
+    throw invalidRow({ field: 'contribution_percent', message: 'Send the contribution as an amount or as a percent of salary, not both.' });
+  }
   if (sent.annual_contribution !== undefined && sent.contribution_percent === undefined) body.contribution_percent = null;
   if (sent.contribution_percent !== undefined && sent.contribution_percent !== null && sent.annual_contribution === undefined) body.annual_contribution = '0.00';
   const plan = await lockedPlan(planUuid);
@@ -637,7 +644,7 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
   }
   // A match is a workplace plan's (a traditional, Roth or mixed account), and a rate with the salary percent it is on, both or neither.
   const treatmentNow = (account.tax_treatment ?? suggestedTaxTreatment(account as Parameters<typeof suggestedTaxTreatment>[0])) as string;
-  if (values.employer_match_percent !== null && ![taxTreatment.enum.traditional, taxTreatment.enum.roth, taxTreatment.enum.mixed].includes(treatmentNow as 'traditional')) {
+  if (body.employer_match_percent !== undefined && values.employer_match_percent !== null && ![taxTreatment.enum.traditional, taxTreatment.enum.roth, taxTreatment.enum.mixed].includes(treatmentNow as 'traditional')) {
     throw invalidRow({ field: 'employer_match_percent', message: 'An employer match is for a workplace plan: a traditional, Roth or mixed account.' });
   }
   // A match is a rate and the salary percent it is on, both or neither.

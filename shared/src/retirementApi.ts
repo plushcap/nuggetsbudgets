@@ -636,6 +636,8 @@ export interface RetirementModelAccountMeta {
   source: RetirementRowOrigin;
   /** Whether the model has the account: not when its balance is unavailable or its treatment is `none`. */
   in_model: boolean;
+  /** Included, but left out of the model past RETIREMENT_LIMITS.plan_accounts (a PLAN_ACCOUNT_LIMIT warning says which). */
+  left_out_for_limit: boolean;
   balance_cents: number | null;
   balance_unavailable: boolean;
   /** As stored on the account (null: unset). */

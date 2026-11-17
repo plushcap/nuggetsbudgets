@@ -166,6 +166,7 @@ function modelAnswerOf({ planUuid, scenarioRows, splitAsOf, accountMeta, warning
         subtype: '401k',
         source: 'default',
         in_model: true,
+        left_out_for_limit: false,
         balance_cents: 45_000_000,
         balance_unavailable: false,
         tax_treatment: 'mixed',
@@ -1017,6 +1018,30 @@ describe('RetirementPage', () => {
     expect(ira).not.toHaveTextContent('Over six months');
     await userEvent.click(screen.getByRole('button', { name: 'Set the mix of Roth IRA' }));
     expect(await screen.findByRole('dialog', { name: 'Roth IRA' })).toBeInTheDocument();
+  });
+
+  it('says which accounts the plan left out past its limit of accounts, and sends the warning to Accounts', async () => {
+    const OVER = uuidFor(45, 1);
+    serve({
+      'GET /retirement/plans/:uuid/model': (req: ApiRequest) => {
+        const answer = modelAnswer({ planUuid: req.params.uuid });
+        const [k401Meta] = answer.accounts;
+        const [k401Model] = answer.model.accounts;
+        return {
+          ...answer,
+          model: { ...answer.model, accounts: [...answer.model.accounts, { ...k401Model, uuid: OVER, name: 'Old savings', tax_treatment: 'cash', included: false }] },
+          accounts: [...answer.accounts, { ...k401Meta, account_uuid: OVER, name: 'Old savings', tax_treatment: 'cash', left_out_for_limit: true, settings: null }],
+          warnings: [{ code: 'PLAN_ACCOUNT_LIMIT', account_uuid: null, message: 'This plan includes 41 accounts, more than the 40 a plan may, so it leaves out 1: Old savings.' }],
+        };
+      },
+    });
+    const view = renderPage('/retirement');
+    expect(await screen.findByText(/leaves out 1: Old savings/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Go to Accounts' })).toBeInTheDocument();
+    view.unmount();
+    renderPage('/retirement?tab=accounts');
+    const row = await screen.findByRole('row', { name: /^Old savings/ });
+    expect(row).toHaveTextContent('Left out (limit of 40)');
   });
 
   it('asks for a newer mix when its statement is over six months old, and for nothing when it is recent', async () => {

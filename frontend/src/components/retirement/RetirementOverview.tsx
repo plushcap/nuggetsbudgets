@@ -580,6 +580,7 @@ export const WARNING_TABS: Partial<Record<RetirementModelWarning['code'], Retire
   SURPLUS_NO_ACCOUNT: 'accounts',
   NEGATIVE_BALANCE: 'accounts',
   CONTRIBUTION_CAPPED: 'accounts',
+  PLAN_ACCOUNT_LIMIT: 'accounts',
   NO_CONTRIBUTIONS: 'accounts',
   EARLY_WITHDRAWAL_PENALTY: 'accounts',
   DEATH_AGE_PASSED: 'people',

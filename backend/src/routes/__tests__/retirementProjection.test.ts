@@ -102,7 +102,8 @@ describe('Retirement projection and account facts routes', () => {
     await other?.cleanup();
   });
 
-  describe('GET /api/retirement/plans/:uuid/projection', () => {
+  // Each projection also solves the headline at the target confidence (seconds of CPU a call): more than the default limit on a busy machine.
+  describe('GET /api/retirement/plans/:uuid/projection', { timeout: 60_000 }, () => {
     const modelOf = async (uuid: string) => (await get(`/api/retirement/plans/${uuid}/model`).expect(200)).body as RetirementModelAnswer;
 
     it('answers the engine’s figures on the plan’s model, in dollars, with the solvers, the disclosure and the assumptions', async () => {

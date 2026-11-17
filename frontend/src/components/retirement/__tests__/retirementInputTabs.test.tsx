@@ -129,6 +129,7 @@ function answerOf(over: Partial<RetirementModelAnswer> = {}, people: RetirementM
         subtype: '401k',
         source: 'base',
         in_model: true,
+        left_out_for_limit: false,
         balance_cents: 45_000_000,
         balance_unavailable: false,
         tax_treatment: 'traditional',

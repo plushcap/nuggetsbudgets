@@ -128,7 +128,7 @@ function subtypeWords(subtype: string): string {
  */
 export function contributionLimitOfSubtype(subtype: string | null | undefined): ContributionLimitKind | null {
   const words = subtypeWords(subtype ?? '');
-  const inherited = /\b(inherited|inherit|beneficiary|bene|bda)\b/.test(words) && !/\bnon ?(inherited|inherit|beneficiary)\b/.test(words);
+  const inherited = /\b(inherited|inherit|beneficiary|bene|bda)\b/.test(words) && !/\bnon ?(inherited|inherit|beneficiary|bene|bda)\b/.test(words);
   if (inherited) return 'inherited';
   if (/\b(sep|sarsep)\b/.test(words)) return 'sep';
   if (/\bsimple ira\b/.test(words)) return 'workplace';

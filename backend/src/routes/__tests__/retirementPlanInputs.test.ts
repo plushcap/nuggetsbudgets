@@ -237,5 +237,49 @@ describe('Retirement plan inputs', () => {
     expect(fate.body.overridden_fields).not.toContain('milestone_account_id');
     const match = await request(app).put(`/api/retirement/plans/${plan}/accounts/${checking.uuid}`).send({ employer_match_percent: '50', employer_match_limit_percent: '6' });
     expect(match.status).toBe(400);
+    // An amount and a percent together are refused.
+    const both = await request(app).put(`/api/retirement/plans/${plan}/accounts/${k401.uuid}`).send({ contribution_percent: '8', annual_contribution: '5000.00' });
+    expect(both.status).toBe(400);
+  });
+
+  it('pays no match on an account no longer a workplace plan, and still saves its other settings', async () => {
+    await request(app).put(`/api/retirement/plans/${plan}/accounts/${k401.uuid}`).send({ employer_match_percent: '50', employer_match_limit_percent: '6' }).expect(200);
+    await tenant.pool.query(`UPDATE accounts SET tax_treatment = 'taxable' WHERE id = $1`, [k401.id]);
+    try {
+      const res = await request(app).put(`/api/retirement/plans/${plan}/accounts/${k401.uuid}`).send({ expected_return_percent: '5' });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect((await model(plan)).model.accounts.find((a) => a.uuid === k401.uuid)?.employer_match).toBeNull();
+    } finally {
+      await tenant.pool.query(`UPDATE accounts SET tax_treatment = NULL WHERE id = $1`, [k401.id]);
+    }
+  });
+
+  it('follows a refinance: an item paying a paid-off loan and a new one goes with the new one', async () => {
+    const pay = async (item: Ref | null, loan: Ref, k: number, amount: number) => {
+      const client = await tenant.pool.connect();
+      try {
+        await client.query('BEGIN');
+        const out = await client.query<{ id: number }>(`INSERT INTO transactions (account_id, amount, transaction_date, type, description, budget_item_id) VALUES ($1, $2, $3, 'transfer', 'Loan', $4) RETURNING id`, [checking.id, -amount, month(k).slice(0, 8) + '09', item?.id ?? null]);
+        const into = await client.query<{ id: number }>(`INSERT INTO transactions (account_id, amount, transaction_date, type, description, transfer_source_account_id) VALUES ($1, $2, $3, 'transfer', 'Loan', $4) RETURNING id`, [loan.id, amount, month(k).slice(0, 8) + '09', checking.id]);
+        await client.query('UPDATE transactions SET transfer_transaction_id = $1 WHERE id = $2', [into.rows[0]?.id, out.rows[0]?.id]);
+        await client.query('UPDATE transactions SET transfer_transaction_id = $1 WHERE id = $2', [out.rows[0]?.id, into.rows[0]?.id]);
+        await client.query('COMMIT');
+      } finally {
+        client.release();
+      }
+    };
+    const old = await one(`INSERT INTO accounts (name, account_type, account_group, type, close_account) VALUES ('Old HELOC', 'line_of_credit', 'loans', 'Liability', true) RETURNING id, uuid`);
+    const fresh = await one(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('New HELOC', 'line_of_credit', 'loans', 'Liability') RETURNING id, uuid`);
+    await tenant.pool.query(`INSERT INTO transactions (account_id, amount, transaction_date, type, description) VALUES ($1, -30000, $2, 'starting balance', 'Start')`, [fresh.id, month(-1)]);
+    const heloc = await one(`INSERT INTO budget_items (name, expense_type) VALUES ('HELOC payment', 'Expense') RETURNING id, uuid`);
+    for (const k of [-12, -11, -10, -9, -8]) await pay(heloc, old, k, 900);
+    await pay(heloc, fresh, -1, 300);
+    // And a payment into the closed loan under no item: over, not spending left out.
+    await pay(null, old, -7, 900);
+    const answer = await model(plan);
+    expect(answer.model.spending.find((s) => s.budget_item_uuid === heloc.uuid)).toMatchObject({ fate: 'continues', milestone: null });
+    expect(answer.spending.find((s) => s.budget_item_uuid === heloc.uuid)).toMatchObject({ loan_account_uuid: fresh.uuid, loan_payoff_date: null });
+    expect(answer.warnings.find((w) => w.code === 'LOAN_END_UNSET')?.message).toMatch(/HELOC payment/);
+    expect(answer.spending_basis.loan_transfers.count).toBe(0);
   });
 });

@@ -19,8 +19,6 @@ import {
   ONE_OFF_MIN_CENTS,
   ONE_OFF_MULTIPLE,
   employerContributionTreatment,
-  splitFractions,
-  taxSplitSchema,
   assetMixSchema,
   milestoneKind,
   mergeScenario,
@@ -44,7 +42,6 @@ import {
   type InflationClass,
   type EmployerContributionTreatment,
   type ModelAccountTreatment,
-  type ModelTaxTreatment,
   type RetirementAllocation,
   type RetirementAllocationSource,
   type RetirementModel,
@@ -79,6 +76,7 @@ import {
   spendingItemsOf,
   type CashFlowRow,
 } from './RetirementPlanService.js';
+import { accountReading, readSplit } from './accountReading.js';
 
 const logger = createLogger({ service: 'RetirementModelService' });
 
@@ -406,12 +404,6 @@ function readSettings(planId: number, stored: unknown): RetirementPlanSettingsPa
 type AccountMeta = RetirementModelAnswer['accounts'][number];
 type SpendingMeta = RetirementModelAnswer['spending'][number];
 
-/** A stored split (percent) as fractions, or null when there is none or it doesn't read (taxSplitSchema). */
-function readSplit(stored: unknown): Partial<Record<ModelTaxTreatment, number>> | null {
-  if (stored === null || stored === undefined) return null;
-  const parsed = taxSplitSchema.safeParse(stored);
-  return parsed.success ? splitFractions(parsed.data) : null;
-}
 
 const centsOrNull = (value: string | null): number | null => (value === null ? null : numericToCents(value));
 
@@ -560,16 +552,36 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
   const accountRowOf = new Map(merged.accounts.map((r) => [r.account_uuid, r]));
   const modelAccounts: RetirementModelAccount[] = [];
   const accountsMeta: RetirementModelAnswer['accounts'] = [];
+  const readingOf = (account: (typeof accounts)[number]) => accountReading(account, balances);
+  // At most RETIREMENT_LIMITS.plan_accounts included (stored before the limit, or a ledger whose
+  // accounts are included by default): those the plan's rows include first, then those included by
+  // default by balance, largest first (id as the tiebreak); the rest left out, said, and marked.
+  const candidates = accounts.filter((account) => {
+    const reading = readingOf(account);
+    const row = accountRowOf.get(account.uuid);
+    return reading.inModel && (row ? row.included : defaultAccountIncluded({ ...account, tax_treatment: account.tax_treatment as TaxTreatment | null }));
+  });
+  const trimmed = new Set<number>();
+  if (candidates.length > RETIREMENT_LIMITS.plan_accounts) {
+    const ranked = [...candidates].sort((a, b) => {
+      const explicit = Number(accountRowOf.has(b.uuid)) - Number(accountRowOf.has(a.uuid));
+      return explicit || (readingOf(b).balanceCents ?? 0) - (readingOf(a).balanceCents ?? 0) || a.id - b.id;
+    });
+    const over = ranked.slice(RETIREMENT_LIMITS.plan_accounts);
+    for (const account of over) trimmed.add(account.id);
+    const names = over.map((a) => a.name);
+    warnings.push({
+      code: 'PLAN_ACCOUNT_LIMIT',
+      account_uuid: null,
+      message: `This plan includes ${candidates.length} accounts, more than the ${RETIREMENT_LIMITS.plan_accounts} a plan may, so it leaves out ${over.length}: ${names.slice(0, 10).join(', ')}${names.length > 10 ? `, and ${names.length - 10} more (see Accounts)` : ''}. Those the plan’s settings include are kept first, then the largest balances. Leave out the accounts the plan doesn’t need on the Accounts tab.`,
+    });
+  }
   for (const account of accounts) {
     const row = accountRowOf.get(account.uuid);
     const stored = account.tax_treatment as TaxTreatment | null;
     const suggested = suggestedTaxTreatment(account);
-    const treatment = stored ?? suggested;
-    const balance = balances ? (balances.get(account.id) ?? 0) : null;
-    const summed = balance === null ? null : Math.round(balance * 100);
-    // A balance past what a projection reads (a sum of amounts can be more than any one) is left out, as an unavailable one is.
-    const outOfRange = summed !== null && Math.abs(summed) > RETIREMENT_LIMITS.amount_cents;
-    const balanceCents = outOfRange ? null : summed;
+    const { treatment, outOfRange, balanceCents, mixed, taxSplit, inModel } = readingOf(account);
+    const leftOutForLimit = trimmed.has(account.id);
     const held = holdings.get(account.id);
     // The account's mix as read off a statement, unless it asks for the holdings' look-through (and has priced holdings).
     const mixPercent = storedMix(account.asset_mix);
@@ -590,10 +602,6 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
       allocationSource = 'default';
       allocationAsOf = null;
     }
-    const mixed = treatment === taxTreatment.enum.mixed;
-    // A mixed account's split as stored (the database holds one exactly when it is mixed).
-    const taxSplit = mixed ? readSplit(account.tax_split) : null;
-    const inModel = balanceCents !== null && treatment !== taxTreatment.enum.none && (!mixed || taxSplit !== null);
     if (outOfRange) {
       warnings.push({ code: 'BALANCE_UNAVAILABLE', account_uuid: account.uuid, message: `The balance of ${account.name} is larger than a plan can read, so the plan leaves it out. Check its transactions.` });
     } else if (balanceCents === null) {
@@ -601,7 +609,7 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
     } else if (mixed && taxSplit === null) {
       warnings.push({ code: 'TAX_SPLIT_INVALID', account_uuid: account.uuid, message: `The tax split of ${account.name} doesn't add up, so the plan leaves it out. Edit the account's split.` });
     }
-    const included = row ? row.included : defaultAccountIncluded({ ...account, tax_treatment: stored });
+    const included = (row ? row.included : defaultAccountIncluded({ ...account, tax_treatment: stored })) && !leftOutForLimit;
     if (inModel && included && allocationSource === 'default' && treatment !== taxTreatment.enum.cash) {
       warnings.push({
         code: 'ASSET_MIX_MISSING',
@@ -612,7 +620,7 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
       });
     }
     const early = earlyAccessOfSubtype(account.subtype);
-    if (inModel) {
+    if (inModel && balanceCents !== null) {
       modelAccounts.push({
         uuid: account.uuid,
         name: account.name,
@@ -633,8 +641,9 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
         // Which IRS limit a traditional or Roth account's contributions are capped at: an IRA's, or a workplace plan's.
         contribution_limit: contributionLimitOfSubtype(account.subtype),
         contribution_percent: row && row.contribution_percent !== null ? Number(row.contribution_percent) : null,
+        // A match is a workplace plan's: one stored before the account's treatment changed isn't paid.
         employer_match:
-          row && row.employer_match_percent !== null && row.employer_match_limit_percent !== null
+          row && row.employer_match_percent !== null && row.employer_match_limit_percent !== null && (['traditional', 'roth', 'mixed'] as string[]).includes(treatment)
             ? { percent: Number(row.employer_match_percent), up_to_percent: Number(row.employer_match_limit_percent) }
             : null,
         // The 10% early-withdrawal tax: a 457(b) never owes it; the rule of 55 reaches a workplace plan, not an IRA.
@@ -649,6 +658,7 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
       subtype: account.subtype,
       source: row?.source ?? 'default',
       in_model: inModel,
+      left_out_for_limit: leftOutForLimit,
       balance_cents: balanceCents,
       balance_unavailable: balanceCents === null,
       tax_treatment: stored,
@@ -805,22 +815,6 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
         .filter((f) => f.excluded && f.overrides_cash_flow_uuid !== null)
         .map((f) => ({ base_cash_flow_uuid: f.overrides_cash_flow_uuid as string, exclusion_uuid: f.uuid }))
     : [];
-
-  // At most RETIREMENT_LIMITS.plan_accounts included (stored before the limit, or a ledger whose
-  // accounts are included by default): the first that many, by name, the rest left out, said.
-  const includedAccounts = modelAccounts.filter((a) => a.included);
-  if (includedAccounts.length > RETIREMENT_LIMITS.plan_accounts) {
-    const over = includedAccounts.slice(RETIREMENT_LIMITS.plan_accounts);
-    for (const account of over) account.included = false;
-    warnings.push({
-      code: 'PLAN_ACCOUNT_LIMIT',
-      account_uuid: null,
-      message: `This plan includes ${includedAccounts.length} accounts, more than the ${RETIREMENT_LIMITS.plan_accounts} a plan may, so it leaves out the last ${over.length} by name (${over
-        .slice(0, 3)
-        .map((a) => a.name)
-        .join(', ')}${over.length > 3 ? ', …' : ''}). Leave out the accounts the plan doesn’t need on the Accounts tab.`,
-    });
-  }
 
   const model: RetirementModel = {
     start_date: today,

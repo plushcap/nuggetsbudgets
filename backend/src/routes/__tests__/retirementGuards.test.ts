@@ -142,12 +142,29 @@ describe('Retirement planning guards', () => {
         const refused = await put(`/api/retirement/plans/${base.uuid}/accounts/${extra.uuid}`, { included: true });
         expect(refused.status).toBe(409);
         expect(refused.body).toMatchObject({ code: 'PLAN_ACCOUNT_LIMIT', limit: RETIREMENT_LIMITS.plan_accounts });
-        // One more included by default (no row): the model leaves the last by name out, and says so.
-        await tenant.pool.query(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Zz over', 'checking', 'cash', 'Asset')`);
+        // An account the model can't have (a split that doesn't add up) isn't counted: then it fits.
+        await tenant.pool.query(`UPDATE accounts SET tax_treatment = 'mixed', tax_split = '{"traditional": 60, "roth": 30}' WHERE name = 'Filler 01'`);
+        await put(`/api/retirement/plans/${base.uuid}/accounts/${extra.uuid}`, { included: true }).expect(200);
+        await put(`/api/retirement/plans/${base.uuid}/accounts/${extra.uuid}`, { included: false }).expect(200);
+        await tenant.pool.query(`UPDATE accounts SET tax_treatment = NULL, tax_split = NULL WHERE name = 'Filler 01'`);
+        // Two more: one included by default (no row, no balance, first by name), one by a row of the
+        // plan's (stored before the limit). The model keeps the row's first, then the largest
+        // balances, and leaves out the rest: the newest of the empty ones, not the last by name.
+        const over = await one(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Aa over', 'investment', 'investments', 'Asset') RETURNING id, uuid`);
+        const explicit = await one(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Zz explicit', 'investment', 'investments', 'Asset') RETURNING id, uuid`);
+        await tenant.pool.query('INSERT INTO retirement_account_settings (plan_id, account_id, included) VALUES ($1, $2, true)', [base.id, explicit.id]);
         const model = (await get(`/api/retirement/plans/${base.uuid}/model`).expect(200)).body as RetirementModelAnswer;
-        expect(model.model.accounts.filter((a) => a.included)).toHaveLength(RETIREMENT_LIMITS.plan_accounts);
-        expect(model.model.accounts.find((a) => a.name === 'Zz over')?.included).toBe(false);
-        expect(model.warnings.map((w) => w.code)).toContain('PLAN_ACCOUNT_LIMIT');
+        const includedNames = model.model.accounts.filter((a) => a.included).map((a) => a.name);
+        expect(includedNames).toHaveLength(RETIREMENT_LIMITS.plan_accounts);
+        expect(includedNames).toEqual(expect.arrayContaining(['Checking', 'Zz explicit']));
+        expect(includedNames).not.toContain('Aa over');
+        expect(includedNames).not.toContain(`Filler ${String(RETIREMENT_LIMITS.plan_accounts - 1).padStart(2, '0')}`);
+        expect(model.accounts.filter((a) => a.left_out_for_limit).map((a) => a.account_uuid).sort()).toHaveLength(2);
+        expect(model.accounts.find((a) => a.account_uuid === over.uuid)?.left_out_for_limit).toBe(true);
+        const limit = model.warnings.find((w) => w.code === 'PLAN_ACCOUNT_LIMIT');
+        expect(limit?.message).toContain('Aa over');
+        // A left-out account gets no warning of its own (it has no mix: it would ask for one).
+        expect(model.warnings.filter((w) => w.account_uuid === over.uuid)).toEqual([]);
       } finally {
         await tenant.pool.query(`DELETE FROM retirement_account_settings WHERE account_id IN (SELECT id FROM accounts WHERE name LIKE 'Filler %' OR name LIKE 'Zz %')`);
         await tenant.pool.query(`DELETE FROM accounts WHERE name LIKE 'Filler %' OR name LIKE 'Zz %'`);
