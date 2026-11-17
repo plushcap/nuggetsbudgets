@@ -16,6 +16,7 @@ import { renderWithProviders } from '../../../test/renderWithProviders';
 import { mockApi, type ApiRequest } from '../../../test/apiServer';
 import { uuidFor } from '../../../test/fixtures';
 import '../../../test/datePicker';
+import { todayLocal } from '../../../utils/dateUtils';
 import { ClaimingSuggestions, CoverageNotes } from '../SocialSecurityClaiming';
 import { FamilyBenefitRows } from '../RetirementPeople';
 import { GainsShareNote, RECORD_BUY_PATH } from '../RetirementAccounts';
@@ -386,5 +387,22 @@ describe('the household dialog’s family facts', () => {
     const body = server.calls('PUT /household-people/:uuid')[0]?.body as Record<string, unknown>;
     expect(body['in_high_school']).toBe(true);
     expect('former_spouse' in body).toBe(false);
+  });
+
+  it('opens a new person’s birth-date calendar about forty years back, not on today', async () => {
+    mockApi({});
+    renderWithProviders(
+      <Theme>
+        <HouseholdPeopleCard people={[]} />
+      </Theme>,
+    );
+    await userEvent.click(screen.getAllByRole('button', { name: 'Add person' })[0]!);
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: /^Birth date/ }));
+    const dialogs = screen.getAllByRole('dialog');
+    const calendar = dialogs[dialogs.length - 1]!;
+    const [year = '', month = ''] = todayLocal().split('-');
+    const shown = calendar.querySelector('[data-day]:not([data-outside])')?.getAttribute('data-day')?.slice(0, 7);
+    expect(shown).toBe(`${Number(year) - 40}-${month}`);
   });
 });

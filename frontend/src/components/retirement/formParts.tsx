@@ -187,10 +187,12 @@ interface DateFieldProps<T extends FieldValues> {
   hint?: React.ReactNode;
   earliest?: string;
   latest?: string;
+  /** The month the calendar opens on while the field is empty ('YYYY-MM-DD'). */
+  openTo?: string;
 }
 
 /** A calendar day ('YYYY-MM-DD'), in the app's date picker. */
-export function DateField<T extends FieldValues>({ control, name, id, label, error, hint, earliest, latest }: DateFieldProps<T>) {
+export function DateField<T extends FieldValues>({ control, name, id, label, error, hint, earliest, latest, openTo }: DateFieldProps<T>) {
   return (
     <FormField label={label} htmlFor={id} labelId={`${id}-label`} hint={hint} error={error?.message}>
       <Controller
@@ -205,6 +207,7 @@ export function DateField<T extends FieldValues>({ control, name, id, label, err
             aria-describedby={fieldErrorDescribedBy(id, error)}
             {...(earliest ? { earliest } : {})}
             {...(latest ? { latest } : {})}
+            {...(openTo ? { openTo } : {})}
           />
         )}
       />

@@ -234,8 +234,10 @@ describe('EditExpensePage (react-hook-form)', () => {
       renderPage();
       await screen.findByDisplayValue('Groceries');
       const date = screen.getByRole('button', { name: /^starting balance date/i });
+      const dateField = screen.getByRole('textbox', { name: /^starting balance date/i });
       expect(date).toBeDisabled();
-      expect(date).toHaveAccessibleDescription(/can’t change while June 2031 is closed.*can still be cleared/);
+      expect(dateField).toBeDisabled();
+      expect(dateField).toHaveAccessibleDescription(/can’t change while June 2031 is closed.*can still be cleared/);
       // The amount beside it still changes (filed as a correction), and the date is sent back as it was.
       expect(screen.getByLabelText(/^starting balance$/i)).toBeEnabled();
       await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
@@ -280,7 +282,9 @@ describe('EditExpensePage (react-hook-form)', () => {
       await screen.findByDisplayValue('Groceries');
       const date = screen.getByRole('button', { name: /^starting balance date/i });
       expect(date).toBeEnabled();
-      expect(date).toHaveAccessibleDescription('June 2031 is closed, so a new date can be from Jul 1, 2031 on: the starting balance can’t move across a closed month.');
+      expect(screen.getByRole('textbox', { name: /^starting balance date/i })).toHaveAccessibleDescription(
+        'June 2031 is closed, so a new date can be from Jul 1, 2031 on: the starting balance can’t move across a closed month.',
+      );
       await userEvent.click(date);
       const days = await screen.findAllByRole('gridcell');
       const day = (n: number) => days.find((cell) => cell.textContent === String(n) && !cell.hasAttribute('data-outside'));

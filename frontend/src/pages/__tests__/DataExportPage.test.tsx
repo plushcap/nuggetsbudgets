@@ -73,9 +73,12 @@ const included = (label: string) =>
   within(screen.getByRole('region', { name: 'This export includes' }))
     .getAllByRole('term')
     .find((term) => term.firstElementChild?.textContent === label)?.nextElementSibling?.textContent;
-/** The From and To date pickers' buttons: each is named by its label, then the date it shows. */
+/** The From and To date pickers' calendar buttons, each named by its label ("From calendar"). */
 const fromPicker = () => screen.getByRole('button', { name: /^From / });
 const toPicker = () => screen.getByRole('button', { name: /^To / });
+/** Their text fields, which show the date chosen. */
+const fromField = () => screen.getByRole('textbox', { name: /^From/ });
+const toField = () => screen.getByRole('textbox', { name: /^To/ });
 /** Choose the range in the two calendars; an empty end is left alone. */
 const setRange = async (from: string, to: string) => {
   if (from) await pickDate(fromPicker(), from);
@@ -131,8 +134,8 @@ describe('DataExportPage', () => {
     const user = userEvent.setup();
     renderPage();
     await setRange('2026-01-01', '2026-06-30');
-    expect(fromPicker()).toHaveAccessibleName('From Jan 1, 2026');
-    expect(toPicker()).toHaveAccessibleName('To Jun 30, 2026');
+    expect(fromField()).toHaveValue('Jan 1, 2026');
+    expect(toField()).toHaveValue('Jun 30, 2026');
     await waitFor(() =>
       expect(api.getPaginatedTransactionsWithFilters).toHaveBeenLastCalledWith(1, 1, { date_from: '2026-01-01', date_to: '2026-06-30' }),
     );
@@ -145,14 +148,14 @@ describe('DataExportPage', () => {
     // One date is cleared from its own calendar: the export then runs from the start.
     await user.click(fromPicker());
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Clear' }));
-    expect(fromPicker()).toHaveAccessibleName('From Any date');
+    expect(fromField()).toHaveValue('');
     expect(included('Range')).toBe('The beginning to Jun 30, 2026');
     await waitFor(() => expect(api.getPaginatedTransactionsWithFilters).toHaveBeenLastCalledWith(1, 1, { date_to: '2026-06-30' }));
 
     // Clear dates goes back to everything.
     fireEvent.click(screen.getByRole('button', { name: 'Clear dates' }));
-    expect(fromPicker()).toHaveAccessibleName('From Any date');
-    expect(toPicker()).toHaveAccessibleName('To Any date');
+    expect(fromField()).toHaveValue('');
+    expect(toField()).toHaveValue('');
     expect(included('Range')).toBe('All dates');
   });
 
@@ -161,7 +164,7 @@ describe('DataExportPage', () => {
     await setRange('2026-06-30', '2026-01-01');
     expect(screen.getByText('The end date is before the start date.')).toBeInTheDocument();
     // The message is read with the To picker, before its hint.
-    expect(toPicker()).toHaveAccessibleDescription('The end date is before the start date. Optional: leave empty to go up to the latest.');
+    expect(toField()).toHaveAccessibleDescription('The end date is before the start date. Optional: leave empty to go up to the latest.');
     expect(included('Rows')).toBe('The range ends before it starts');
 
     fireEvent.click(download());
@@ -492,8 +495,8 @@ describe('DataExportPage: the last export', () => {
     renderPage();
     expect(screen.getByRole('radio', { name: 'One account' })).toBeChecked();
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Account' })).toHaveTextContent('Rainy Day'));
-    expect(fromPicker()).toHaveAccessibleName('From Jan 1, 2026');
-    expect(toPicker()).toHaveAccessibleName('To Any date');
+    expect(fromField()).toHaveValue('Jan 1, 2026');
+    expect(toField()).toHaveValue('');
     expect(screen.getByRole('region', { name: 'What to export' })).toHaveTextContent('· CSV, by Sam Example.');
   });
 

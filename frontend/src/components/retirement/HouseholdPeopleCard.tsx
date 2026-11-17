@@ -23,6 +23,8 @@ import {
 import { createDefaultHouseholdPersonForm, type HouseholdPersonFormData } from '../../types/forms';
 import { apiErrorMessage, errorCode } from '../../utils/errors';
 import { logger } from '../../utils/logger';
+import { parseCalendarDate, toCalendarDateString } from '../../utils/dateUtils';
+import { subYears } from 'date-fns';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberText } from './formParts';
 import { RELATIONSHIP_LABELS, ageOn, mediumDate } from './retirementText';
 
@@ -30,6 +32,8 @@ const SEX_LABELS = { none: 'Not given', female: 'Female', male: 'Male' } as cons
 
 /** The earliest birth date the picker offers: 120 years before today, so its year list reaches any adult's. */
 const earliestBirthDate = (today: string): string => `${String(Number(today.slice(0, 4)) - 120).padStart(4, '0')}-01-01`;
+/** The month a new birth date's calendar opens on: forty years back, an adult's, rather than this month. */
+const birthDateOpenTo = (today: string): string => toCalendarDateString(subYears(parseCalendarDate(today), 40));
 
 const personSchema = (today: string) =>
   z.object({
@@ -149,7 +153,7 @@ const PersonDialog: React.FC<PersonDialogProps> = ({ open, onOpenChange, person,
             <FormField label="Name" htmlFor="household-person-name" error={errors.name?.message}>
               <TextField.Root id="household-person-name" size="3" {...register('name')} {...fieldErrorProps('household-person-name', errors.name)} />
             </FormField>
-            <DateField control={control} name="birth_date" id="household-person-birth" label="Birth date" error={errors.birth_date} earliest={earliestBirthDate(today)} latest={today} />
+            <DateField control={control} name="birth_date" id="household-person-birth" label="Birth date" error={errors.birth_date} earliest={earliestBirthDate(today)} latest={today} openTo={birthDateOpenTo(today)} />
             <SelectField control={control} name="relationship" id="household-person-relationship" label="Relationship" choices={choicesOf(RELATIONSHIP_LABELS)} />
             <SelectField
               control={control}

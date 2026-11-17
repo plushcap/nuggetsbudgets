@@ -46,7 +46,7 @@ describe('investment entry pages, 9:30 pm on Oct 31 in Los Angeles (Nov 1 in UTC
 
   it.each(pages)('%s defaults the date to Oct 31', (_name, Page) => {
     renderWithProviders(<Theme><Page /></Theme>);
-    expect(screen.getByText('Oct 31, 2026')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Oct 31, 2026')).toBeInTheDocument();
   });
 });
 
@@ -55,6 +55,6 @@ describe('investment entry pages, 8:00 am on Nov 1 in Kiritimati (Oct 31 in UTC)
 
   it.each(pages)('%s defaults the date to Nov 1', (_name, Page) => {
     renderWithProviders(<Theme><Page /></Theme>);
-    expect(screen.getByText('Nov 1, 2026')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Nov 1, 2026')).toBeInTheDocument();
   });
 });

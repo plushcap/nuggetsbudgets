@@ -123,7 +123,7 @@ describe('AddTransactionPage (react-hook-form)', () => {
       await userEvent.click(within(screen.getByRole('listbox', { name: 'Merchants' })).getByRole('option', { name: /Corner Store/ }));
       await userEvent.click(screen.getByRole('button', { name: 'Add transaction' }));
 
-      const date = screen.getByRole('button', { name: /^Date / });
+      const date = screen.getByRole('textbox', { name: /^Date/ });
       await waitFor(() => expect(date).toHaveFocus());
       expect(date).toHaveAttribute('id', 'add-tx-date-field');
       expect(date).toHaveAccessibleDescription('Pick the date.');
@@ -300,7 +300,7 @@ describe('AddTransactionPage budget period', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Date / }));
     await userEvent.click(await screen.findByRole('button', { name: 'Go to the Next Month' }));
     await userEvent.click(await screen.findByRole('button', { name: /November 3rd, 2026/ }));
-    await waitFor(() => expect(screen.getByRole('button', { name: /^Date / })).toHaveTextContent('Nov 3, 2026'));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: /^Date/ })).toHaveValue('Nov 3, 2026'));
     expect(screen.getByRole('combobox', { name: 'Budget period' })).toHaveTextContent('None');
     expect(await fillAndSave()).not.toHaveProperty('budget_period_id');
   });
@@ -410,7 +410,7 @@ describe('AddTransactionPage with the keyboard', () => {
       day.focus();
       await user.keyboard('{Enter}');
     }
-    await waitFor(() => expect(date).toHaveTextContent('Oct 20, 2026'));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: /^Date/ })).toHaveValue('Oct 20, 2026'));
     expect(createTransaction).not.toHaveBeenCalled();
   });
 
@@ -539,7 +539,7 @@ describe('AddTransactionPage "Add another"', () => {
     expect(screen.getByRole('radio', { name: 'Income' })).toBeChecked();
     expect(screen.getByRole('textbox', { name: 'Amount' })).not.toHaveValue('');
     expect(screen.getByRole('button', { name: /^Merchant / })).toHaveTextContent('Corner Store');
-    expect(screen.getByRole('button', { name: /^Date / })).toHaveTextContent('Nov 3, 2026');
+    expect(screen.getByRole('textbox', { name: /^Date/ })).toHaveValue('Nov 3, 2026');
     expect(screen.getByRole('combobox', { name: 'Budget item' })).toHaveTextContent('Groceries');
     expect(screen.getByRole('combobox', { name: 'Budget period' })).toHaveTextContent('October 2026');
     expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('Refund');
@@ -575,7 +575,7 @@ describe('AddTransactionPage "Add another"', () => {
     expect(amount).not.toHaveAttribute('aria-invalid', 'true');
     // Kept.
     expect(screen.getByRole('radio', { name: 'Income' })).toBeChecked();
-    expect(screen.getByRole('button', { name: /^Date / })).toHaveTextContent('Nov 3, 2026');
+    expect(screen.getByRole('textbox', { name: /^Date/ })).toHaveValue('Nov 3, 2026');
     // Emptied, or back to how the page opens.
     expect(screen.getByRole('button', { name: /^Merchant / })).not.toHaveTextContent('Corner Store');
     expect(screen.getByRole('combobox', { name: 'Budget item' })).toHaveTextContent('None');
