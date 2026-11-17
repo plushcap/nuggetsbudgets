@@ -1109,11 +1109,31 @@ describe('RetirementPage: a Social Security statement', () => {
     expect(within(samCard).getByText(/If Sam stops work at 55:/)).toHaveTextContent(`${dollars} a month at full retirement age, instead of $2,600.00 on the statement`);
     // The benefit row says it is the statement's, not the $3,000 typed.
     expect(within(samCard).getByText(/From the statement’s earnings at this retirement age, in place of the/)).toHaveTextContent('$3,000.00');
+    // Past 40, the count alone: 96 posted (24 years) and 40 from the plan's salary to 55 (2026 to May 2035).
+    const credits = within(samCard).getByText('Credits').closest('div')!.parentElement!;
+    expect(credits).toHaveTextContent('136');
+    expect(credits).not.toHaveTextContent('of 40');
+    expect(credits).toHaveTextContent('40 needed; 96 posted, the rest from the work in this plan.');
     await userEvent.click(within(samCard).getByRole('button', { name: 'Show earnings' }));
     const table = within(samCard).getByRole('table');
     expect(within(table).getByRole('rowheader', { name: '2025' })).toBeInTheDocument();
     // The plan's salary to 55 (May 2035): 2026 on, planned.
     expect(within(table).getByRole('rowheader', { name: '2030 Planned' })).toBeInTheDocument();
+  });
+
+  it('below 40 credits, says how many of the 40 needed', async () => {
+    // Seven posted years, and Sam not working: 28 credits, all posted.
+    const short = { ...record, earnings: record.earnings.slice(0, 7) };
+    serve({
+      'GET /retirement/plans/:uuid/model': (req: ApiRequest) => modelAnswer({ planUuid: req.params.uuid, samOver: { ss_earnings: short, retirement_age_months: null } }),
+      'GET /household-people/:uuid/social-security-statement': { statement: { ...statement, earnings: statement.earnings.slice(0, 7), computed: { ...statement.computed, credits: 28, insured: false } } },
+    });
+    renderPage('/retirement?tab=people');
+    const samCard = await screen.findByRole('region', { name: 'Sam' });
+    const credits = (await within(samCard).findByText('Credits')).closest('div')!.parentElement!;
+    expect(credits).toHaveTextContent('28 of 40 needed');
+    expect(credits).toHaveTextContent('28 posted.');
+    expect(within(samCard).getByText('Fewer than 40 credits')).toBeInTheDocument();
   });
 
   it('takes the typed benefit out of the dialog while there is a statement', async () => {

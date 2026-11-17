@@ -211,6 +211,9 @@ const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, st
   const ours = statement.computed.statement_assumption_benefit;
   const planned = summary.benefit_at_fra_cents ?? 0;
   const retires = person.retirement_age_months;
+  // Credits with the work in this plan, and those already posted.
+  const credits = computation?.credits ?? statement.computed.credits;
+  const posted = statement.computed.credits;
   return (
     <Box mt="4">
       <Flex justify="between" align="center" gap="2" wrap="wrap">
@@ -262,8 +265,12 @@ const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, st
         />
         <KeyValueRow
           label="Credits"
-          value={`${computation?.credits ?? statement.computed.credits} of ${SS_CREDITS_NEEDED}`}
-          note={`${statement.computed.credits} posted; with the work in this plan.`}
+          value={credits >= SS_CREDITS_NEEDED ? String(credits) : `${credits} of ${SS_CREDITS_NEEDED} needed`}
+          note={
+            credits >= SS_CREDITS_NEEDED
+              ? `${SS_CREDITS_NEEDED} needed; ${posted} posted${credits > posted ? ', the rest from the work in this plan' : ''}.`
+              : `${posted} posted${credits > posted ? `, ${credits - posted} more from the work in this plan` : ''}.`
+          }
         />
         <KeyValueRow
           label="This plan’s benefit at full retirement age"
