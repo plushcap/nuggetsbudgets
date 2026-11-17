@@ -464,6 +464,8 @@ describe('contribution limits', () => {
     ['Roth IRA conversion from 401(k)', 'ira'],
     ['Non-inherited IRA', 'ira'],
     ['IRA-BDA', 'inherited'],
+    ['Non-bene IRA', 'ira'],
+    ['IRA non-BDA', 'ira'],
     ['Thrift Savings Plan', 'workplace'],
     ['Cash balance plan', null],
     ['Brokerage', null],

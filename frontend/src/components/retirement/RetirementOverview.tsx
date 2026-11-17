@@ -411,7 +411,7 @@ const WARNING_TITLES: Record<RetirementModelWarning['code'], string> = {
 };
 
 /** The warnings fixed on the Accounts tab. */
-const ACCOUNT_WARNINGS: ReadonlySet<RetirementModelWarning['code']> = new Set(['ASSET_MIX_MISSING', 'SURPLUS_NO_ACCOUNT', 'NEGATIVE_BALANCE', 'CONTRIBUTION_CAPPED']);
+const ACCOUNT_WARNINGS: ReadonlySet<RetirementModelWarning['code']> = new Set(['ASSET_MIX_MISSING', 'SURPLUS_NO_ACCOUNT', 'NEGATIVE_BALANCE', 'CONTRIBUTION_CAPPED', 'PLAN_ACCOUNT_LIMIT']);
 
 /** Overview: the plan's answers, its charts and its year-by-year table. */
 const RetirementOverview: React.FC<RetirementTabProps> = ({ answer, plan, base, scenarios, projection, openTab }) => {
