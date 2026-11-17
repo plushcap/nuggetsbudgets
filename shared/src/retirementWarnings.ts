@@ -1,13 +1,19 @@
-import { monthIndexOf } from './retirementDates.js';
+import { addMonthsToDay, monthIndexOf } from './retirementDates.js';
 import { personWorks, projectRetirement, type ProjectionReport } from './retirementEngine.js';
 import type { RetirementModelWarning } from './retirementApi.js';
 import type { RetirementModel } from './retirementModel.js';
-import { deathMonthIndex, marriedCouple } from './retirementSocialSecurity.js';
+import { deathMonthIndex, marriedCouple, socialSecurityPlans } from './retirementSocialSecurity.js';
 import { fullRetirementAgeMonths } from './socialSecurity.js';
 import { takesSocialSecurityStatement } from './socialSecurityStatementApi.js';
 
 /** Years between the end of work and the claim past which a typed benefit is said to be overstated. */
 export const EARLY_STOP_YEARS = 2;
+
+/** How old a hand-entered figure may be before the plan says to check it, in months. */
+export const INPUT_STALE_MONTHS = 12;
+
+/** Whether a figure set on `asOf` is more than {@link INPUT_STALE_MONTHS} old on `today`. */
+export const inputStale = (asOf: string | null | undefined, today: string): asOf is string => !!asOf && addMonthsToDay(asOf, INPUT_STALE_MONTHS) < today;
 
 /**
  * What the model itself says may not be meant, as warnings beside the ones the model's build
@@ -36,6 +42,15 @@ export const EARLY_STOP_YEARS = 2;
  * - **CONTRIBUTION_CAPPED:** an account's contributions in the plan's first year (its first whole
  *   year when the first is a part one) are more than the IRS limits or the person's wages allow,
  *   so the engine pays in less (retirementContributionLimits.ts).
+ *
+ * - **INPUT_STALE:** a figure typed by hand that was last set more than {@link INPUT_STALE_MONTHS}
+ *   months before the plan's start: an in-plan person's salary (`salary_as_of`), their typed Social
+ *   Security benefit (`ss_benefit_as_of`; a statement's date when they have one), and an included
+ *   account's contributions (`contributions_as_of`). One each, naming it (`person_uuid` or
+ *   `account_uuid`: the People or the Accounts tab).
+ * - **SS_EARNINGS_TEST:** an in-plan person claims before full retirement age while their wages are
+ *   over the earnings test's exempt amount, so some benefits are withheld (and paid back as a larger
+ *   benefit from full retirement age): the total, the years and the rise said.
  *
  * The last two run the projection once, to see what it does.
  */
@@ -146,6 +161,64 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
       person_uuid: person.uuid,
       message: `${person.name} works in the plan but pays into no account: no contributions are entered, theirs or an employer’s. Pay-cheque deposits are net of a 401(k), so enter them on the Accounts tab (an amount or a percent of salary, and the employer’s match).`,
     });
+  }
+
+  // Hand-entered figures not checked for a year.
+  const today = model.start_date;
+  for (const person of model.people) {
+    if (!person.in_plan) continue;
+    if (person.annual_salary_cents > 0 && inputStale(person.salary_as_of, today)) {
+      warnings.push({
+        code: 'INPUT_STALE',
+        account_uuid: null,
+        person_uuid: person.uuid,
+        message: `${person.name}’s salary was last set on ${person.salary_as_of}, more than a year ago. Check it on the People tab: a raise since would change the answer.`,
+      });
+    }
+    if (person.ss_earnings) {
+      if (inputStale(person.ss_earnings.statement_date, today)) {
+        warnings.push({
+          code: 'INPUT_STALE',
+          account_uuid: null,
+          person_uuid: person.uuid,
+          message: `${person.name}’s Social Security statement is from ${person.ss_earnings.statement_date}, more than a year ago. Download a new one from my Social Security and add it on the People tab: it has the latest year’s earnings.`,
+        });
+      }
+    } else if ((person.ss_benefit_at_fra_cents !== null || (person.ss_benefit_in_payment_cents ?? null) !== null) && inputStale(person.ss_benefit_as_of, today)) {
+      warnings.push({
+        code: 'INPUT_STALE',
+        account_uuid: null,
+        person_uuid: person.uuid,
+        message: `${person.name}’s Social Security benefit was last set on ${person.ss_benefit_as_of}, more than a year ago. Check it against their latest SSA statement or payment notice on the People tab.`,
+      });
+    }
+  }
+  for (const account of model.accounts) {
+    if (!account.included) continue;
+    const contributes = account.annual_contribution_cents > 0 || account.annual_employer_contribution_cents > 0 || (account.contribution_percent ?? 0) > 0 || (account.employer_match?.percent ?? 0) > 0;
+    if (!contributes || !inputStale(account.contributions_as_of, today)) continue;
+    warnings.push({
+      code: 'INPUT_STALE',
+      account_uuid: account.uuid,
+      message: `${account.name}’s contributions were last set on ${account.contributions_as_of}, more than a year ago. Check them on the Accounts tab: the limits and pay change each year.`,
+    });
+  }
+  // The earnings test: benefits withheld while working before full retirement age.
+  if (model.settings.social_security_enabled !== false) {
+    const nameOfPlan = new Map(model.people.map((p) => [p.uuid, p.name]));
+    for (const plan of socialSecurityPlans(model)) {
+      const test = plan.earnings_test;
+      if (!test || test.total_cents <= 0) continue;
+      const first = test.withheld[0]?.year;
+      const last = test.withheld[test.withheld.length - 1]?.year;
+      const rise = test.own_monthly_from_fra_cents - plan.own_monthly_cents;
+      warnings.push({
+        code: 'SS_EARNINGS_TEST',
+        account_uuid: null,
+        person_uuid: plan.person_uuid,
+        message: `${nameOfPlan.get(plan.person_uuid) ?? 'Someone'} claims Social Security before full retirement age while still earning, so the earnings test withholds ${dollars(test.total_cents)}${first === undefined ? '' : first === last ? ` in ${first}` : ` from ${first} to ${last}`} (about ${test.months} ${test.months === 1 ? 'month' : 'months'} of benefits).${rise > 0 ? ` It isn’t lost: from full retirement age the benefit is recomputed, ${dollars(rise)} a month more.` : ''} Claiming after they stop work avoids it.`,
+      });
+    }
   }
 
   const report: ProjectionReport = { unallocated_saved_cents: 0, capped: [] };

@@ -431,7 +431,26 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
   const today = await appToday();
 
   // One after another: they share the request's connection.
-  const people = await getDb().selectFrom('household_people').select(['id', 'uuid', 'name', 'birth_date', 'relationship', 'sort_order']).orderBy('sort_order').orderBy('birth_date').orderBy('id').execute();
+  const people = await getDb()
+    .selectFrom('household_people')
+    .select([
+      'id',
+      'uuid',
+      'name',
+      'birth_date',
+      'relationship',
+      'sort_order',
+      'in_high_school',
+      'former_spouse_benefit_at_fra',
+      'former_spouse_birth_date',
+      'former_spouse_marriage_years',
+      'former_spouse_divorce_date',
+      'former_spouse_death_date',
+    ])
+    .orderBy('sort_order')
+    .orderBy('birth_date')
+    .orderBy('id')
+    .execute();
   const accounts = await getDb()
       .selectFrom('accounts')
       .select(['id', 'uuid', 'name', 'type', 'account_type', 'subtype', 'tax_treatment', 'owner_person_id', 'tax_split', 'tax_split_as_of', 'asset_mix', 'asset_mix_as_of', 'use_look_through', 'close_account', 'hide_account'])
@@ -538,6 +557,21 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
       healthcare:
         row && ADULT_RELATIONSHIPS.has(p.relationship) && row.healthcare_included
           ? { pre65_monthly_cents: centsOrNull(row.healthcare_pre65_monthly), medicare_monthly_cents: centsOrNull(row.healthcare_medicare_monthly) }
+          : null,
+      ss_survivor_claim_age_months: row ? row.ss_survivor_claim_age_months : null,
+      salary_as_of: row ? row.salary_as_of : null,
+      ss_benefit_as_of: row ? row.ss_benefit_as_of : null,
+      in_high_school: p.relationship === 'child' && p.in_high_school,
+      // A former spouse is a household person's fact, the same in every plan; an adult's only.
+      former_spouse:
+        ADULT_RELATIONSHIPS.has(p.relationship) && p.former_spouse_benefit_at_fra !== null && p.former_spouse_birth_date !== null && p.former_spouse_marriage_years !== null
+          ? {
+              benefit_at_fra_cents: numericToCents(p.former_spouse_benefit_at_fra),
+              birth_date: p.former_spouse_birth_date,
+              marriage_years: p.former_spouse_marriage_years,
+              divorce_date: p.former_spouse_divorce_date,
+              death_date: p.former_spouse_death_date,
+            }
           : null,
     };
   });
@@ -652,6 +686,7 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
         // The 10% early-withdrawal tax: a 457(b) never owes it; the rule of 55 reaches a workplace plan, not an IRA.
         early_withdrawal_exempt: early.exempt,
         rule_of_55: treatment === taxTreatment.enum.mixed || early.rule_of_55,
+        contributions_as_of: row ? row.contributions_as_of : null,
       });
     }
     accountsMeta.push({

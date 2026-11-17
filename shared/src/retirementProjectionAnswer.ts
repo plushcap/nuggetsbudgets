@@ -1,3 +1,4 @@
+import { RETIREMENT_FIGURES, oldestFigureAsOf } from './retirementFigures.js';
 import { type RetirementModelAnswer, type RetirementProjectionAnswer, type RetirementProjectionDetail, type RetirementProjectionSimulation, type RetirementProjectionYearDetail, type RetirementProjectionYearSummary, type RetirementSimulationPercentiles, type TreatmentAmounts } from './retirementApi.js';
 import { earliestRetirement, maxSustainableSpending, projectRetirement } from './retirementEngine.js';
 import { centsText } from './retirementLimits.js';
@@ -71,6 +72,8 @@ function yearDetail(y: ProjectionYear): RetirementProjectionYearDetail {
       own: centsText(p.own_cents),
       spousal: centsText(p.spousal_cents),
       survivor: centsText(p.survivor_cents),
+      children: centsText(p.children_cents),
+      withheld: centsText(p.withheld_cents),
       total: centsText(p.total_cents),
     })),
     tax: {
@@ -162,6 +165,7 @@ export function projectionAnswer(
   // Social Security off (social_security_enabled false): no spousal or survivor benefit is answered either.
   const ssPlanOf = new Map(socialSecurityPlans(model).map((plan) => [plan.person_uuid, plan]));
   const yearOf = (index: number): number => Math.floor(index / 12);
+  const ssOn = model.settings.social_security_enabled !== false;
   const { settings } = model;
   const set = settings.return_set === 'custom' ? null : RETIREMENT_RETURN_SETS[settings.return_set];
 
@@ -243,6 +247,32 @@ export function projectionAnswer(
               top_up: centsText(ss.survivor.top_up_cents),
             }
           : null,
+        ss_survivor_claim_age_months: p.ss_survivor_claim_age_months ?? null,
+        ss_divorced:
+          ss?.divorced && ssOn
+            ? { kind: ss.divorced.kind, start_age_months: ss.divorced.start_age_months, start_year: yearOf(ss.divorced.start_index), monthly_benefit: centsText(ss.divorced.monthly_cents) }
+            : null,
+        ss_divorced_ineligible: ss?.divorced_ineligible ?? null,
+        ss_children: ssOn
+          ? (ss?.children ?? []).map((c) => ({
+              child_uuid: c.child_uuid,
+              name: personByUuid.get(c.child_uuid)?.name ?? '',
+              as: c.as,
+              start_year: yearOf(c.start_index),
+              end_year: yearOf(c.end_index - 1),
+              monthly_benefit: centsText(c.monthly_cents),
+            }))
+          : [],
+        ss_family_maximum: ss && ssOn && ss.family_maximum_cents !== null ? { monthly: centsText(ss.family_maximum_cents), applied: ss.family_maximum_applied } : null,
+        ss_earnings_test:
+          ss?.earnings_test && ssOn
+            ? {
+                withheld: ss.earnings_test.withheld.map((w) => ({ year: w.year, amount: centsText(w.cents), months: w.months })),
+                total: centsText(ss.earnings_test.total_cents),
+                months: ss.earnings_test.months,
+                monthly_from_fra: centsText(ss.earnings_test.own_monthly_from_fra_cents),
+              }
+            : null,
       };
     }),
     years: detail === 'years' ? projection.years.map(yearDetail) : projection.years.map(yearSummary),
@@ -270,6 +300,10 @@ export function projectionAnswer(
         medicare_monthly: centsText(DEFAULT_MEDICARE_MONTHLY_CENTS),
         aca_age_40_monthly: centsText(ACA_BENCHMARK_AGE_40_CENTS),
         sources: RETIREMENT_HEALTHCARE_SOURCES.map((source) => ({ ...source })),
+      },
+      figures: {
+        as_of: oldestFigureAsOf(),
+        items: RETIREMENT_FIGURES.map((f) => ({ id: f.id, label: f.label, as_of: f.as_of, sources: f.sources.map((source) => ({ ...source })) })),
       },
     },
   };

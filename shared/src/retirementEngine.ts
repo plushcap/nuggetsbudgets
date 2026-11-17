@@ -685,7 +685,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         alive: planStates.map((state) => ({ person_uuid: state.person.uuid, alive: aliveOf(state) })),
         filing_status: 'single',
         survivor_household: false,
-        social_security_by_person: planStates.map((state) => ({ person_uuid: state.person.uuid, own_cents: 0, spousal_cents: 0, survivor_cents: 0, total_cents: 0 })),
+        social_security_by_person: planStates.map((state) => ({ person_uuid: state.person.uuid, own_cents: 0, spousal_cents: 0, survivor_cents: 0, children_cents: 0, withheld_cents: 0, total_cents: 0 })),
         balances,
         total_balance_cents: MODEL_TAX_TREATMENTS.reduce((sum, treatment) => sum + balances[treatment], 0),
         income: { salary_cents: 0, social_security_cents: 0, pension_annuity_cents: 0, other_cents: 0, total_cents: 0 },
@@ -705,6 +705,8 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     let salary = 0;
     const wagesByPerson: number[] = [];
     let socialSecurity = 0;
+    /** Of it, the children's benefits: household income, not taxed to the household. */
+    let childSocialSecurity = 0;
     const ssByPerson: PersonSocialSecurityYear[] = [];
     const ssCut = settings.ss_cut.enabled && year >= settings.ss_cut.from_year ? 1 - settings.ss_cut.percent / 100 : 1;
     for (const state of planStates) {
@@ -712,12 +714,23 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       const wages = Math.round(((state.person.annual_salary_cents * (1 + state.person.salary_growth_percent / 100) ** elapsed) * worked) / 12);
       salary += wages;
       wagesByPerson.push(wages);
+      // Each stretch of their benefits (retirementSocialSecurity.ts), less what the earnings test
+      // withholds this year, the plan's cut on what is left.
       const ss = state.ss;
-      const own = ss ? Math.round(ss.own_monthly_cents * overlap(yearStart, yearEnd, ss.claim_index, state.endIndex) * ssCut) : 0;
-      const spousal = ss?.spousal ? Math.round(ss.spousal.monthly_cents * overlap(yearStart, yearEnd, ss.spousal.start_index, ss.spousal.end_index) * ssCut) : 0;
-      const survivor = ss?.survivor ? Math.round(ss.survivor.top_up_cents * overlap(yearStart, yearEnd, ss.survivor.start_index, state.endIndex) * ssCut) : 0;
-      ssByPerson.push({ person_uuid: state.person.uuid, own_cents: own, spousal_cents: spousal, survivor_cents: survivor, total_cents: own + spousal + survivor });
-      socialSecurity += own + spousal + survivor;
+      const gross = { own: 0, spousal: 0, survivor: 0, children: 0 };
+      for (const pay of ss?.payments ?? []) gross[pay.kind] += pay.monthly_cents * overlap(yearStart, yearEnd, pay.start_index, pay.end_index);
+      const withheldUncut = ss?.earnings_test?.withheld.find((w) => w.year === year)?.cents ?? 0;
+      const own = Math.round(gross.own * ssCut);
+      const spousal = Math.round(gross.spousal * ssCut);
+      const survivor = Math.round(gross.survivor * ssCut);
+      const children = Math.round(gross.children * ssCut);
+      const withheld = Math.min(own + spousal + survivor + children, Math.round(withheldUncut * ssCut));
+      const total = own + spousal + survivor + children - withheld;
+      ssByPerson.push({ person_uuid: state.person.uuid, own_cents: own, spousal_cents: spousal, survivor_cents: survivor, children_cents: children, withheld_cents: withheld, total_cents: total });
+      socialSecurity += total;
+      // A child's benefit is the child's income, not the parents' (26 USC 86 taxes the beneficiary's own): its share of what is left is untaxed.
+      const grossAll = own + spousal + survivor + children;
+      childSocialSecurity += grossAll > 0 ? Math.round((children * total) / grossAll) : 0;
     }
     let pensionAnnuity = 0;
     let otherIncome = 0;
@@ -1092,7 +1105,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         return { taken, ordinary, gains, penalty: penaltyHere };
       };
       const NO_TAKE = { taken: 0, ordinary: 0, gains: 0, penalty: 0 };
-      const taxOf = (ordinary: number, gains: number): YearTax => householdTax(returns, ordinary, socialSecurity * annual, gains, settings.state_tax_percent);
+      const taxOf = (ordinary: number, gains: number): YearTax => householdTax(returns, ordinary, (socialSecurity - childSocialSecurity) * annual, gains, settings.state_tax_percent);
 
       /**
        * A part year (the first) is taxed as its months' share of a whole year at its pace: the
@@ -1189,7 +1202,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       // 4. Taxes on income, at the flat rates (a Roth employer contribution as salary).
       taxes =
         Math.round((Math.max(0, salary - pretaxContributions) + employerRoth) * (settings.effective_tax_percent.salary / 100)) +
-        Math.round(socialSecurity * (settings.effective_tax_percent.social_security / 100)) +
+        Math.round((socialSecurity - childSocialSecurity) * (settings.effective_tax_percent.social_security / 100)) +
         flowIncomeTax;
 
       // 5. Surplus or shortfall.

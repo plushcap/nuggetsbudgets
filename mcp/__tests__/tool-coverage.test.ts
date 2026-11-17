@@ -1046,6 +1046,13 @@ const CASES: Record<string, ToolCase[]> = {
       args: { uuid: PERSON, name: 'Sam', birth_date: '1982-02-03', relationship: 'spouse', sex: null, user_id: null, sort_order: 2 },
       calls: [send('PUT', `/api/household-people/${PERSON}`, { name: 'Sam', birth_date: '1982-02-03', relationship: 'spouse', sex: null, user_id: null, sort_order: 2 })],
     },
+    {
+      label: 'a former spouse, and a child still in high school',
+      args: { uuid: PERSON, in_high_school: false, former_spouse: { benefit_at_fra: 2400.5, birth_date: '1960-01-15', marriage_years: 12, divorce_date: '2010-04-01', death_date: null } },
+      calls: [send('PUT', `/api/household-people/${PERSON}`, { in_high_school: false, former_spouse: { benefit_at_fra: 2400.5, birth_date: '1960-01-15', marriage_years: 12, divorce_date: '2010-04-01', death_date: null } })],
+      rejects: [{ former_spouse: { benefit_at_fra: 1, birth_date: '1960-01-15', marriage_years: 101 } }],
+    },
+    { label: 'the former spouse removed', args: { uuid: PERSON, former_spouse: null }, calls: [send('PUT', `/api/household-people/${PERSON}`, { former_spouse: null })] },
   ],
   delete_household_person: [{ args: { uuid: PERSON }, calls: [send('DELETE', `/api/household-people/${PERSON}`)] }],
   upload_social_security_statement: [
@@ -1155,6 +1162,12 @@ const CASES: Record<string, ToolCase[]> = {
       args: { plan_uuid: SCENARIO, person_uuid: PERSON, death_age_years: null },
       calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/people/${PERSON}`, { death_age_years: null })],
     },
+    {
+      label: 'a survivor claim age and the dates the figures were set',
+      args: { plan_uuid: PLAN, person_uuid: PERSON, ss_survivor_claim_age_months: 720, salary_as_of: '2026-05-01', ss_benefit_as_of: null },
+      calls: [send('PUT', `/api/retirement/plans/${PLAN}/people/${PERSON}`, { ss_survivor_claim_age_months: 720, salary_as_of: '2026-05-01', ss_benefit_as_of: null })],
+      rejects: [{ ss_survivor_claim_age_months: 719 }, { ss_survivor_claim_age_months: 841 }, { salary_as_of: '2026-13-01' }],
+    },
   ],
   reset_retirement_plan_person: [
     { args: { plan_uuid: SCENARIO, person_uuid: PERSON }, calls: [send('DELETE', `/api/retirement/plans/${SCENARIO}/people/${PERSON}`)] },
@@ -1181,6 +1194,12 @@ const CASES: Record<string, ToolCase[]> = {
         { bond_percent: null },
         { cash_percent: '10' },
       ],
+    },
+    {
+      label: 'the day the contributions were set',
+      args: { plan_uuid: PLAN, account_uuid: ACCOUNT, contributions_as_of: '2026-01-15' },
+      calls: [send('PUT', `/api/retirement/plans/${PLAN}/accounts/${ACCOUNT}`, { contributions_as_of: '2026-01-15' })],
+      rejects: [{ contributions_as_of: 'last year' }],
     },
     {
       label: 'a percent of salary and a match',

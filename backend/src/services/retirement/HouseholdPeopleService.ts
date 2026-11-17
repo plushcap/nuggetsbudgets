@@ -22,10 +22,81 @@ const memberUserId = sql<number | null>`CASE WHEN EXISTS (
     SELECT 1 FROM tenant_users tu WHERE tu.tenant_id = current_tenant_id() AND tu.user_id = household_people.user_id
   ) THEN household_people.user_id END`.as('user_id');
 
-const PERSON_COLUMNS = ['id', 'uuid', 'name', 'birth_date', 'relationship', 'sex', 'sort_order', 'created_at', 'updated_at'] as const;
+const PERSON_COLUMNS = [
+  'id',
+  'uuid',
+  'name',
+  'birth_date',
+  'relationship',
+  'sex',
+  'sort_order',
+  'in_high_school',
+  'former_spouse_benefit_at_fra',
+  'former_spouse_birth_date',
+  'former_spouse_marriage_years',
+  'former_spouse_divorce_date',
+  'former_spouse_death_date',
+  'created_at',
+  'updated_at',
+] as const;
 
 function personQuery() {
   return getDb().selectFrom('household_people').select([...PERSON_COLUMNS, memberUserId]);
+}
+
+type PersonRow = Awaited<ReturnType<typeof personById>>;
+
+/** A person as the API answers them: the former spouse's columns as one object (null without one). */
+export function householdPersonAnswer(row: PersonRow) {
+  const {
+    former_spouse_benefit_at_fra: benefit,
+    former_spouse_birth_date: birthDate,
+    former_spouse_marriage_years: years,
+    former_spouse_divorce_date: divorceDate,
+    former_spouse_death_date: deathDate,
+    ...rest
+  } = row;
+  return {
+    ...rest,
+    former_spouse:
+      benefit === null || birthDate === null || years === null
+        ? null
+        : { benefit_at_fra: String(benefit), birth_date: birthDate, marriage_years: years, divorce_date: divorceDate, death_date: deathDate },
+  };
+}
+
+/** The relationships a former spouse may be recorded for: the household's adults. */
+const ADULT_RELATIONSHIPS: readonly string[] = ['self', 'spouse', 'partner'];
+
+/**
+ * The former spouse's columns for a write, refusing what doesn't fit: a former spouse only for an
+ * adult, in_high_school only for a child, and no date after the household's today.
+ */
+async function familyColumns(input: HouseholdPersonUpdateInput, relationship: string) {
+  if (input.in_high_school === true && relationship !== 'child') throw invalidRow({ field: 'in_high_school', message: 'Only a child can be marked still in high school.' });
+  const former = input.former_spouse;
+  if (former === undefined) return { ...(input.in_high_school !== undefined && { in_high_school: input.in_high_school }) };
+  if (former !== null && !ADULT_RELATIONSHIPS.includes(relationship)) {
+    throw invalidRow({ field: 'former_spouse', message: 'A former spouse is recorded for one of the household’s adults (self, spouse or partner).' });
+  }
+  if (former !== null) {
+    const today = await appToday();
+    for (const [field, day] of [
+      ['birth_date', former.birth_date],
+      ['divorce_date', former.divorce_date],
+      ['death_date', former.death_date],
+    ] as const) {
+      if (day && day > today) throw invalidRow({ field: `former_spouse.${field}`, message: 'A former spouse’s dates can’t be after today.' });
+    }
+  }
+  return {
+    ...(input.in_high_school !== undefined && { in_high_school: input.in_high_school }),
+    former_spouse_benefit_at_fra: former?.benefit_at_fra ?? null,
+    former_spouse_birth_date: former?.birth_date ?? null,
+    former_spouse_marriage_years: former?.marriage_years ?? null,
+    former_spouse_divorce_date: former?.divorce_date ?? null,
+    former_spouse_death_date: former?.death_date ?? null,
+  };
 }
 
 /** Refuse a user id that isn't a member of the current ledger (400 INVALID_REFERENCE, naming user_id). */
@@ -49,7 +120,7 @@ async function refuseFutureBirth(birthDate: string | undefined): Promise<void> {
 
 export async function listHouseholdPeople() {
   const people = await personQuery().orderBy('sort_order').orderBy('birth_date').orderBy('id').execute();
-  return { people };
+  return { people: people.map(householdPersonAnswer) };
 }
 
 /**
@@ -64,12 +135,15 @@ export async function personByUuid(uuid: string, { lock = false, reference = fal
   return person;
 }
 
-const personById = (id: number) => personQuery().where('id', '=', id).executeTakeFirstOrThrow();
+function personById(id: number) {
+  return personQuery().where('id', '=', id).executeTakeFirstOrThrow();
+}
 
 /** Add a person: at most RETIREMENT_LIMITS.household_people in a household (409 HOUSEHOLD_PEOPLE_LIMIT), counted under a ledger-wide lock. */
 export async function createHouseholdPerson(input: HouseholdPersonCreateInput, userId: number) {
   await refuseNonMember(input.user_id);
   await refuseFutureBirth(input.birth_date);
+  const family = await familyColumns(input, input.relationship);
   await sql`SELECT pg_advisory_xact_lock(${HOUSEHOLD_PEOPLE_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb());
   const { count } = await getDb().selectFrom('household_people').select((eb) => eb.fn.countAll<string>().as('count')).executeTakeFirstOrThrow();
   const limit = RETIREMENT_LIMITS.household_people;
@@ -85,19 +159,29 @@ export async function createHouseholdPerson(input: HouseholdPersonCreateInput, u
       user_id: input.user_id ?? null,
       sex: input.sex ?? null,
       sort_order: input.sort_order ?? 0,
+      ...family,
       created_by_user_id: userId,
       updated_by_user_id: userId,
     })
     .returning('id')
     .executeTakeFirstOrThrow();
   logger.info({ personId: id }, 'Household person created');
-  return personById(id);
+  return householdPersonAnswer(await personById(id));
 }
 
 export async function updateHouseholdPerson(uuid: string, input: HouseholdPersonUpdateInput, userId: number) {
   const person = await personByUuid(uuid, { lock: true });
   await refuseNonMember(input.user_id);
   await refuseFutureBirth(input.birth_date);
+  const relationship = input.relationship ?? person.relationship;
+  const family = await familyColumns(input, relationship);
+  // A former spouse is an adult's, and still in high school a child's: a change of relationship takes off what no longer fits.
+  const cleared = {
+    ...(!ADULT_RELATIONSHIPS.includes(relationship) && input.former_spouse === undefined && person.former_spouse_benefit_at_fra !== null
+      ? { former_spouse_benefit_at_fra: null, former_spouse_birth_date: null, former_spouse_marriage_years: null, former_spouse_divorce_date: null, former_spouse_death_date: null }
+      : {}),
+    ...(relationship !== 'child' && input.in_high_school === undefined && person.in_high_school ? { in_high_school: false } : {}),
+  };
   await getDb()
     .updateTable('household_people')
     .set({
@@ -107,11 +191,13 @@ export async function updateHouseholdPerson(uuid: string, input: HouseholdPerson
       ...(input.user_id !== undefined && { user_id: input.user_id }),
       ...(input.sex !== undefined && { sex: input.sex }),
       ...(input.sort_order !== undefined && { sort_order: input.sort_order }),
+      ...cleared,
+      ...family,
       updated_by_user_id: userId,
     })
     .where('id', '=', person.id)
     .execute();
-  return personById(person.id);
+  return householdPersonAnswer(await personById(person.id));
 }
 
 /**

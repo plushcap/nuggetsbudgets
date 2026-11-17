@@ -231,6 +231,36 @@ export interface RetirementModelPerson {
    * plan's figures). Null or absent: the plan buys them none (excluded, or a model built by hand).
    */
   healthcare?: PersonHealthcare | null | undefined;
+  /**
+   * The age a married survivor takes the survivor benefit at, in months (720, 60, to 840, 70),
+   * after their spouse's death: a survivor can take it before their own claim (reduced, to 71.5% at
+   * 60) and switch to their own later, or the reverse. Null or absent: at their own claim age.
+   */
+  ss_survivor_claim_age_months?: number | null | undefined;
+  /** A child of 18 still in high school: their Social Security child's benefit runs to 19, not 18. Absent: false. */
+  in_high_school?: boolean | undefined;
+  /** A former spouse whose record may pay them a divorced spouse's or surviving divorced spouse's benefit; null or absent: none. */
+  former_spouse?: FormerSpouse | null | undefined;
+  /** The day their salary was last set ('YYYY-MM-DD'); null or absent: unknown. The model's warnings say when it is over a year old. */
+  salary_as_of?: string | null | undefined;
+  /** The day their typed Social Security benefit (at full retirement age, or in payment) was last set, as `salary_as_of`. */
+  ss_benefit_as_of?: string | null | undefined;
+}
+
+/**
+ * A former spouse, as Social Security reads a divorced person's claim on their record (42 USC
+ * 402(b)(1), 402(e)(1), 416(d)): a marriage of at least 10 years, the person not remarried.
+ */
+export interface FormerSpouse {
+  /** Their benefit at full retirement age (PIA), a month in today's dollars, in cents. */
+  benefit_at_fra_cents: number;
+  birth_date: string;
+  /** How long the marriage lasted, in whole years. */
+  marriage_years: number;
+  /** When the divorce was final; null: long enough ago (more than two years). */
+  divorce_date: string | null;
+  /** The day they died; null: alive. */
+  death_date: string | null;
 }
 
 /** A person's healthcare in a plan: each premium a month in today's dollars, or null for the default. */
@@ -308,6 +338,8 @@ export interface RetirementModelAccount {
    * reach a 457(b) plan's own money). Absent: false.
    */
   early_withdrawal_exempt?: boolean | undefined;
+  /** The day its contributions were last set ('YYYY-MM-DD'); null or absent: unknown. The model's warnings say when it is over a year old. */
+  contributions_as_of?: string | null | undefined;
   /**
    * Whether the rule of 55 can free it from the 10%: a workplace plan (earlyAccessOfSubtype), not an
    * IRA. Absent: a mixed account or one the limits read as a workplace plan's.
@@ -385,6 +417,14 @@ export interface PersonSocialSecurityYear {
   spousal_cents: number;
   /** On top of their own, after their spouse's death: the survivor benefit's excess over their own. */
   survivor_cents: number;
+  /**
+   * Paid on their record to the household's children (a child's benefit: household income, not
+   * taxed to the parents), while they receive benefits or after their death.
+   */
+  children_cents: number;
+  /** Withheld by the earnings test from what this row pays (own, spousal, survivor and the children's on their record). */
+  withheld_cents: number;
+  /** own + spousal + survivor + children − withheld. */
   total_cents: number;
 }
 

@@ -228,7 +228,7 @@ describe('Retirement plan inputs', () => {
     const uuid = (scenario.body as { uuid: string }).uuid;
     const res = await request(app).put(`/api/retirement/plans/${uuid}/accounts/${k401.uuid}`).send({ annual_contribution: '1000.00' });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(res.body.overridden_fields).toEqual(['annual_contribution', 'contribution_percent']);
+    expect(res.body.overridden_fields).toEqual(['annual_contribution', 'contribution_percent', 'contributions_as_of']);
     expect((await model(uuid)).model.accounts.find((a) => a.uuid === k401.uuid)).toMatchObject({ annual_contribution_cents: 100_000, contribution_percent: null });
     expect((await model(plan)).model.accounts.find((a) => a.uuid === k401.uuid)).toMatchObject({ contribution_percent: 8 });
     // A scenario's fate names the loan's account by its uuid in its overridden fields.

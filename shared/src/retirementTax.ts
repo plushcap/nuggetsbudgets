@@ -91,8 +91,13 @@ export const FEDERAL_FIXED_AMOUNTS = {
   additional_medicare: { rate_percent: 0.9, threshold: { married: 250_000, single: 200_000 } as Record<RetirementFilingStatus, number> },
 };
 
-/** Payroll tax: the employee's share. The wage base is indexed (to wages; held to prices here). */
-export const PAYROLL_TAX = { social_security_percent: 6.2, medicare_percent: 1.45, wage_base: 184_500, wage_base_year: 2026 };
+/**
+ * Payroll tax: the employee's share. The wage base (the contribution and benefit base) by year: 2026's
+ * $184,500 and 2027's $192,300 (SSA, Federal Register 2026-21796); indexed to wages, a year after the
+ * last is held to prices here (the latest's, in real terms), a year before the first has the first's.
+ */
+export const PAYROLL_TAX = { social_security_percent: 6.2, medicare_percent: 1.45, wage_base: 192_300, wage_base_year: 2027, wage_bases: { 2026: 184_500, 2027: 192_300 } as Readonly<Record<number, number>> };
+const FIRST_WAGE_BASE_YEAR = 2026;
 
 export const RETIREMENT_TAX_AS_OF = '2026-10-31';
 
@@ -102,7 +107,7 @@ export const RETIREMENT_TAX_SOURCES: readonly { label: string; url: string; note
   { label: 'IRS Publication 915', url: 'https://www.irs.gov/publications/p915', note: 'Social Security benefits: the taxable part from provisional income (26 USC 86), with thresholds fixed in law.' },
   { label: 'IRS: One, Big, Beautiful Bill provisions', url: 'https://www.irs.gov/newsroom/one-big-beautiful-bill-provisions', note: 'The senior deduction of $6,000 for 2025 to 2028, phased out at 6% over $75,000 ($150,000 joint).' },
   { label: 'IRS Publication 590-B, Appendix B, Table III', url: 'https://www.irs.gov/publications/p590b', note: 'The Uniform Lifetime Table for required minimum distributions; the start at 73 or 75 (SECURE 2.0).' },
-  { label: 'SSA: contribution and benefit base', url: 'https://www.ssa.gov/OACT/cola/cbb.html', note: 'The 2026 taxable maximum for payroll tax, $184,500.' },
+  { label: 'SSA: contribution and benefit base', url: 'https://www.ssa.gov/OACT/cola/cbb.html', note: 'The taxable maximum for payroll tax: $184,500 in 2026, $192,300 in 2027 (Federal Register 2026-21796).' },
 ];
 
 /** What the tax engine leaves out, as the Assumptions tab and the route say it. */
@@ -185,7 +190,8 @@ export function taxYearParams(year: number, startYear: number, inflationPercent:
   const table = federalTaxTableFor(year);
   const indexed = g ** (startYear - table.year) * 100;
   const fixed = g ** (startYear - year) * 100;
-  const wages = g ** (startYear - PAYROLL_TAX.wage_base_year) * 100;
+  const wageBaseYear = Math.min(PAYROLL_TAX.wage_base_year, Math.max(FIRST_WAGE_BASE_YEAR, year));
+  const wages = g ** (startYear - wageBaseYear) * 100;
   const f = FEDERAL_FIXED_AMOUNTS;
   const [ssBase, ssAdjusted] = f.social_security[status];
   const senior = year >= f.senior_deduction.first_year && year <= f.senior_deduction.last_year;
@@ -201,7 +207,7 @@ export function taxYearParams(year: number, startYear: number, inflationPercent:
     niit_threshold: f.niit.threshold[status] * fixed,
     senior: senior ? { amount: f.senior_deduction.amount * fixed, threshold: f.senior_deduction.threshold[status] * fixed } : null,
     additional_medicare_threshold: f.additional_medicare.threshold[status] * fixed,
-    wage_base: PAYROLL_TAX.wage_base * wages,
+    wage_base: (PAYROLL_TAX.wage_bases[wageBaseYear] ?? PAYROLL_TAX.wage_base) * wages,
     table_year: table.year,
   };
 }

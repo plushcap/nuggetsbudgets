@@ -231,7 +231,7 @@ describe('Retirement projection and account facts routes', () => {
       });
       expect(first.tax.total).toBe(first.taxes);
       expect(first.social_security_by_person).toEqual(
-        y.social_security_by_person.map((p) => ({ person_uuid: p.person_uuid, own: amount(p.own_cents), spousal: amount(p.spousal_cents), survivor: amount(p.survivor_cents), total: amount(p.total_cents) })),
+        y.social_security_by_person.map((p) => ({ person_uuid: p.person_uuid, own: amount(p.own_cents), spousal: amount(p.spousal_cents), survivor: amount(p.survivor_cents), children: amount(p.children_cents), withheld: amount(p.withheld_cents), total: amount(p.total_cents) })),
       );
 
       const bad = await get(`/api/retirement/plans/${planUuid}/projection?detail=everything`);

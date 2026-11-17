@@ -577,6 +577,8 @@ export const WARNING_TITLES: Record<RetirementModelWarning['code'], string> = {
   NO_CONTRIBUTIONS: 'Nothing saved while working',
   LOAN_END_UNSET: 'A loan payment never ends',
   NOT_US_CURRENCY: 'The plan’s rules are US federal',
+  INPUT_STALE: 'A figure is out of date',
+  SS_EARNINGS_TEST: 'Benefits withheld while working',
 };
 
 /** The tab that fixes each warning, where one does. */
@@ -595,7 +597,14 @@ export const WARNING_TABS: Partial<Record<RetirementModelWarning['code'], Retire
   HEALTHCARE_DOUBLE_COUNTED: 'spending',
   LOAN_END_UNSET: 'spending',
   NOT_US_CURRENCY: 'assumptions',
+  SS_EARNINGS_TEST: 'people',
 };
+
+/** The tab that fixes a warning: an out-of-date figure's own (an account's on Accounts, a person's on People), else its code's. */
+export function warningTab(warning: RetirementModelWarning): RetirementTab | undefined {
+  if (warning.code === 'INPUT_STALE') return warning.account_uuid ? 'accounts' : 'people';
+  return WARNING_TABS[warning.code];
+}
 
 /** Each tab as a button names it. */
 const TAB_NAMES: Record<RetirementTab, string> = {
@@ -716,7 +725,7 @@ const RetirementOverview: React.FC<RetirementTabProps> = ({ answer, plan, base, 
 
   // The things to check, after the answers: each warning with the tab that fixes it.
   const checks: React.ReactNode[] = answer.warnings.map((warning) => {
-    const tab = WARNING_TABS[warning.code];
+    const tab = warningTab(warning);
     return (
       <Notice
         key={`${warning.code}-${warning.account_uuid ?? ''}-${warning.cash_flow_uuid ?? ''}-${warning.person_uuid ?? ''}`}

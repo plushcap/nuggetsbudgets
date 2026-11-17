@@ -88,7 +88,7 @@ export const RETIREMENT_RULES_AS_OF = 'November 2026';
  */
 export const SCOPE_TEXT =
   `Not financial, tax or legal advice: a model of your own figures and assumptions. It follows US federal rules (income tax, Social Security, required distributions, the early-withdrawal tax, Medicare) as of ${RETIREMENT_RULES_AS_OF}, and a flat state rate you set. ` +
-  'Left out: state tax rules beyond that rate, premium tax credits and IRMAA, Roth conversions, 72(t) payments and Roth ladders, the Social Security earnings test, long-term care, and tax rules outside the US.';
+  'Left out: state tax rules beyond that rate, premium tax credits and IRMAA, Roth conversions, 72(t) payments and Roth ladders, long-term care, and tax rules outside the US.';
 
 const PHASES_ORDER_MESSAGE = 'phases.slow_go_age must be below phases.no_go_age';
 

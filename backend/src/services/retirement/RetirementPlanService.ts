@@ -402,6 +402,9 @@ interface PlanPersonValues {
   healthcare_included: boolean;
   healthcare_pre65_monthly: Amount | null;
   healthcare_medicare_monthly: Amount | null;
+  salary_as_of: string | null;
+  ss_benefit_as_of: string | null;
+  ss_survivor_claim_age_months: number | null;
 }
 
 interface AccountSettingsValues {
@@ -414,6 +417,7 @@ interface AccountSettingsValues {
   contribution_percent: Amount | null;
   employer_match_percent: Amount | null;
   employer_match_limit_percent: Amount | null;
+  contributions_as_of: string | null;
 }
 
 interface SpendingValues {
@@ -443,6 +447,9 @@ const PLAN_PERSON_FIELDS = [
   'healthcare_included',
   'healthcare_pre65_monthly',
   'healthcare_medicare_monthly',
+  'salary_as_of',
+  'ss_benefit_as_of',
+  'ss_survivor_claim_age_months',
 ] as const;
 
 /**
@@ -462,7 +469,34 @@ export function defaultPlanPerson(): PlanPersonValues {
     healthcare_included: true,
     healthcare_pre65_monthly: null,
     healthcare_medicare_monthly: null,
+    salary_as_of: null,
+    ss_benefit_as_of: null,
+    ss_survivor_claim_age_months: null,
   };
+}
+
+/** Two stored or sent values the same: amounts as numbers ('100' and '100.00'), anything else as it is. */
+const sameValue = (a: unknown, b: unknown): boolean => (a === null || b === null || typeof a === 'boolean' || typeof b === 'boolean' ? a === b : Number(a) === Number(b));
+
+/**
+ * The as-of dates a write sets by itself, unless it sends them: each date's values (`tracks`) that the
+ * write changes set it to the household's today, or to null when none of them is set any more
+ * (`isSet`). The same value sent back is no change. Returns the fields to add to the write.
+ */
+async function asOfStamps<V extends object>(
+  basis: V,
+  fields: Partial<V>,
+  stamps: readonly { field: keyof V & string; tracks: readonly (keyof V & string)[]; isSet: (values: V) => boolean }[],
+): Promise<Partial<V>> {
+  const out: Partial<V> = {};
+  const after = { ...basis, ...fields };
+  for (const stamp of stamps) {
+    if (fields[stamp.field] !== undefined) continue;
+    const changed = stamp.tracks.some((key) => fields[key] !== undefined && !sameValue(fields[key], basis[key]));
+    if (!changed) continue;
+    (out as Record<string, unknown>)[stamp.field] = stamp.isSet(after) ? await appToday() : null;
+  }
+  return out;
 }
 
 function planPeopleQuery() {
@@ -513,6 +547,14 @@ export async function putPlanPerson(planUuid: string, personUuid: string, body: 
   refuseStale('plan person', own, ifUpdatedAt);
   if (nothingToStore('people', plan, own, basis, fields)) return readsAs(basis, { person_uuid: personUuid });
   if (!own) await refusePlanPeopleLimit(plan, person.id);
+  // The salary's and the typed benefit's dates follow their values (item: out-of-date warnings).
+  Object.assign(
+    fields,
+    await asOfStamps<PlanPersonValues>(pick(defaults, basis), fields as Partial<PlanPersonValues>, [
+      { field: 'salary_as_of', tracks: ['annual_salary'], isSet: (v) => Number(v.annual_salary) > 0 },
+      { field: 'ss_benefit_as_of', tracks: ['ss_benefit_at_fra', 'ss_benefit_in_payment'], isSet: (v) => v.ss_benefit_at_fra !== null || v.ss_benefit_in_payment !== null },
+    ]),
+  );
   const values = overlay<PlanPersonValues>(pick(defaults, basis), fields);
   // A salary is paid only to the retirement age: with none, the plan would leave it out unsaid.
   // Refused when the write sends either; a row stored so is warned of (SALARY_WITHOUT_RETIREMENT_AGE).
@@ -552,6 +594,7 @@ const ACCOUNT_SETTING_FIELDS = [
   'contribution_percent',
   'employer_match_percent',
   'employer_match_limit_percent',
+  'contributions_as_of',
 ] as const;
 
 /** An account's plan settings when no row says otherwise. */
@@ -566,6 +609,7 @@ export function defaultAccountSettings(account: Parameters<typeof defaultAccount
     contribution_percent: null,
     employer_match_percent: null,
     employer_match_limit_percent: null,
+    contributions_as_of: null,
   };
 }
 
@@ -642,6 +686,17 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
   const { basis, overridden, own } = await rowBasis('accounts', plan, rowOf as (planId: number) => Promise<(AccountSettingsValues & { overridden_fields: string[]; updated_at: Date }) | undefined>, defaults);
   refuseStale('plan account', own, ifUpdatedAt);
   if (nothingToStore('accounts', plan, own, basis, body)) return readsAs(basis, { account_uuid: accountUuid });
+  // The contributions' date follows them (out-of-date warnings).
+  Object.assign(
+    body,
+    await asOfStamps<AccountSettingsValues>(pick(defaults, basis), body as Partial<AccountSettingsValues>, [
+      {
+        field: 'contributions_as_of',
+        tracks: ['annual_contribution', 'annual_employer_contribution', 'contribution_percent', 'employer_match_percent', 'employer_match_limit_percent'],
+        isSet: (v) => Number(v.annual_contribution) > 0 || Number(v.annual_employer_contribution) > 0 || v.contribution_percent !== null || v.employer_match_percent !== null,
+      },
+    ]),
+  );
   const values = overlay<AccountSettingsValues>(pick(defaults, basis), body);
   // Including it (the body says so) is checked against the limit, as the model would keep it.
   if (body.included === true) await refusePlanAccountLimit(plan, account.id);
