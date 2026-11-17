@@ -202,6 +202,12 @@ export async function planByUuid(uuid: string) {
  * change, or two adds that would each pass a limit the pair goes past).
  */
 async function lockedPlan(uuid: string) {
+  // A scenario's write locks its base first (always base, then scenario: no cycle), so it waits
+  // for a write of the base, which counts and changes what the scenario reads (its people, the
+  // base flow a change names) and for the base's delete.
+  const found = await getDb().selectFrom('retirement_plans').select('parent_plan_id').where('uuid', '=', uuid).executeTakeFirst();
+  if (!found) throw planNotFound();
+  if (found.parent_plan_id !== null) await getDb().selectFrom('retirement_plans').select('id').where('id', '=', found.parent_plan_id).forNoKeyUpdate().execute();
   const plan = await planQuery().where('p.uuid', '=', uuid).forNoKeyUpdate('p').executeTakeFirst();
   if (!plan) throw planNotFound();
   return plan;

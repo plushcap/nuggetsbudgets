@@ -103,6 +103,30 @@ describe('Retirement planning guards', () => {
       }
     });
 
+    it('makes a scenario’s write wait for a write of its base, so the two can’t pass the people limit together', async () => {
+      const scenario = (await post('/api/retirement/plans', { name: 'Waits', parent_plan_uuid: base.uuid }).expect(201)).body as { uuid: string };
+      const extra = await person('Waiting', '1990-01-01');
+      const holder = await tenant.pool.connect();
+      try {
+        await holder.query('BEGIN');
+        // As a base write in flight holds it.
+        await holder.query('SELECT 1 FROM retirement_plans WHERE id = $1 FOR NO KEY UPDATE', [base.id]);
+        let done = false;
+        const write = put(`/api/retirement/plans/${scenario.uuid}/people/${extra.uuid}`, {}).then((r) => {
+          done = true;
+          return r;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(done).toBe(false);
+        await holder.query('COMMIT');
+        expect((await write).status).toBe(200);
+      } finally {
+        holder.release();
+        await del(`/api/retirement/scenarios/${scenario.uuid}`).expect(200);
+        await del(`/api/household-people/${extra.uuid}`).expect(200);
+      }
+    });
+
     it('keeps at most 30 people in a household', async () => {
       const { n } = await one<{ n: number }>('SELECT count(*)::int AS n FROM household_people');
       await tenant.pool.query(

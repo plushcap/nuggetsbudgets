@@ -1084,8 +1084,16 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         }
         return gross;
       };
+      /** The part-year tax of the recurring income alone, with a withdrawal of `gross` (no lump, nor a lump's tax). */
+      const recurringTax = (gross: number): number => {
+        const all = gross > 0 ? allocate(gross, false) : NO_TAKE;
+        const t = taxOf((recurringOrdinary + all.ordinary) * annual, all.gains * annual);
+        return ofYear(t.federal_ordinary) + ofYear(t.capital_gains) + ofYear(t.niit) + ofYear(t.state);
+      };
+      // The recurring flows' own need: without the lumps' cash or the lumps' tax, so the withdrawal
+      // that pays a lump (or a lump's tax) is the lumps' and is never made annual.
       const recurringGross = lumpy
-        ? solve((gross) => base - lumpCash + (gross > 0 ? allocate(gross, false).taken : 0) - taxWith(gross, Number.POSITIVE_INFINITY).total)
+        ? solve((gross) => base - lumpCash + (gross > 0 ? allocate(gross, false).taken : 0) - recurringTax(gross))
         : Number.POSITIVE_INFINITY;
       const taxAt = (gross: number): { cash: number; tax: YearTax } => {
         const tax = taxWith(gross, recurringGross);

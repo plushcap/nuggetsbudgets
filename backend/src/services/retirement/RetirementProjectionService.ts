@@ -18,8 +18,10 @@ import { runProjection, type WorkerRunOptions } from './simulationRunner.js';
  * Retirement page runs in the browser (runProjectionJob in @nuggets/shared: projectRetirement,
  * earliestRetirement, maxSustainableSpending and, when asked, simulateRetirement), so the same
  * model gives the same figures, in dollars. Read only: nothing is written or stored. The model is
- * read in a short transaction of the ledger's; all of the engine's work runs after it, with none
- * open, in a worker thread (simulationRunner.ts), never on the main thread.
+ * read in a short transaction of the ledger's; the engine's work runs after it, with none open, in
+ * a worker thread (simulationRunner.ts). The one projection on the main thread is the model's
+ * warnings pass (retirementModelWarnings, in buildRetirementModel): a single run, which the limits
+ * bound (tens of milliseconds for the largest plan they allow), and skipped for a plan past them.
  *
  * A plan past RETIREMENT_LIMITS (stored before they were checked: a birth date years ahead, say)
  * is refused before any work: 400 PLAN_TOO_LONG, or 409 PLAN_PEOPLE_LIMIT. The answer is then

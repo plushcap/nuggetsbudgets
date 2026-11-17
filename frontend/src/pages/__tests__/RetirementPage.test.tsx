@@ -29,8 +29,8 @@ import RetirementPage from '../RetirementPage';
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }));
 vi.mock('../../hooks/useHouseholdToday', () => ({ useHouseholdToday: () => ({ today: '2026-11-16', known: true }) }));
 /** The caller's role on the ledger: an admin, unless a test says a member. */
-const auth = vi.hoisted(() => ({ tenantRole: 'admin' as 'admin' | 'member' }));
-vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ tenantRole: auth.tenantRole }) }));
+const auth = vi.hoisted(() => ({ tenantRole: 'admin' as 'admin' | 'member', orgRole: null as 'admin' | 'member' | null }));
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ tenantRole: auth.tenantRole, orgRole: auth.orgRole, isDeploymentAdmin: false }) }));
 
 const STAMP = '2026-10-01T12:00:00.000Z';
 const BASE_UUID = uuidFor(40, 1);
@@ -255,6 +255,7 @@ class AnsweringWorker extends EventTarget {
 beforeEach(() => {
   vi.clearAllMocks();
   auth.tenantRole = 'admin';
+  auth.orgRole = null;
   simulated.length = 0;
   vi.stubGlobal('Worker', AnsweringWorker);
 });
@@ -374,6 +375,15 @@ describe('RetirementPage', () => {
     expect(await screen.findByRole('menuitem', { name: 'Deleting the plan takes a ledger admin' })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.queryByRole('menuitem', { name: 'Delete plan' })).not.toBeInTheDocument();
     first.unmount();
+
+    // The organization's admin may, a member of the ledger or not.
+    auth.orgRole = 'admin';
+    const orgAdmin = renderPage('/retirement');
+    await userEvent.click(await screen.findByRole('button', { name: 'Plan' }));
+    expect(await screen.findByRole('menuitem', { name: 'Delete plan' })).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    orgAdmin.unmount();
+    auth.orgRole = null;
 
     auth.tenantRole = 'admin';
     const server = serve({ 'DELETE /retirement/plans/:uuid': ok });

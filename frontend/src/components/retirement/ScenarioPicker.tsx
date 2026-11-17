@@ -96,9 +96,10 @@ const ScenarioPicker: React.FC<ScenarioPickerProps> = ({ base, scenarios, curren
   const removePlan = useDeleteRetirementPlanMutation();
   const removeScenario = useDeleteRetirementScenarioMutation();
   const { confirmAsync, dialogProps } = useConfirmation();
-  const { tenantRole } = useAuth();
+  const { tenantRole, orgRole, isDeploymentAdmin } = useAuth();
   const isBase = current.uuid === base.uuid;
-  const mayDelete = !isBase || tenantRole === 'admin';
+  // As the server's requireTenantAdmin: the ledger's admins, its organization's and the deployment's.
+  const mayDelete = !isBase || tenantRole === 'admin' || orgRole === 'admin' || isDeploymentAdmin;
   const deleting = removePlan.isPending || removeScenario.isPending;
 
   const newScenario = async (name: string) => {

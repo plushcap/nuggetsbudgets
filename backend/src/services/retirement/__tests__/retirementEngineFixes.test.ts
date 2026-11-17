@@ -51,6 +51,23 @@ describe('a lump in a short first year', () => {
     expect(Math.abs(twoMonths - whole)).toBeLessThanOrEqual(Math.round(whole * 0.02));
   });
 
+  it('doesn’t make annual the withdrawal that pays a taxable lump’s tax', () => {
+    // A $50,000 one-off expense and a $50,000 taxable windfall: the windfall pays the expense, and
+    // the withdrawal pays the windfall's tax. That withdrawal was counted as recurring: $12,156
+    // against $4,264.
+    const over = {
+      accounts: [account({ uuid: 'ira', tax_treatment: 'traditional' as const, balance_cents: 100_000_000 })],
+      cash_flows: [
+        cashFlow({ uuid: 'buy', frequency: 'once' as const, end: null, amount_cents: 5_000_000 }),
+        cashFlow({ uuid: 'gift', direction: 'income' as const, kind: 'windfall' as const, frequency: 'once' as const, end: null, amount_cents: 5_000_000 }),
+      ],
+    };
+    const whole = firstYearTax('2027-01-01', over);
+    const twoMonths = firstYearTax('2027-11-01', over);
+    expect(whole).toBeGreaterThan(0);
+    expect(Math.abs(twoMonths - whole)).toBeLessThanOrEqual(Math.round(whole * 0.05));
+  });
+
   it('taxes a $200,000 taxable windfall the same in two months as in a whole year', () => {
     const over = {
       accounts: [account({ uuid: 'cash' })],
@@ -146,8 +163,11 @@ describe('an adult with no salary', () => {
     expect(earliestRetirement(plan()).map((a) => a.person_uuid)).toEqual(['person-a']);
   });
 
-  it('pays nothing into their accounts', () => {
+  it('pays nothing into their accounts, and says so', () => {
     expect(yearOf(projectRetirement(plan()).years, 2027).contributions_cents).toBe(0);
+    const warning = retirementModelWarnings(plan()).find((w) => w.code === 'CONTRIBUTION_CAPPED' && w.account_uuid === 'ira');
+    expect(warning).toMatchObject({ person_uuid: 'person-b' });
+    expect(warning?.message).toContain('isn’t working');
   });
 
   it('works with part-time pay of their own', () => {

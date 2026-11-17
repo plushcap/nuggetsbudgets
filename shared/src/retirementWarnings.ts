@@ -1,5 +1,5 @@
 import { monthIndexOf } from './retirementDates.js';
-import { projectRetirement, type ProjectionReport } from './retirementEngine.js';
+import { personWorks, projectRetirement, type ProjectionReport } from './retirementEngine.js';
 import type { RetirementModelWarning } from './retirementApi.js';
 import type { RetirementModel } from './retirementModel.js';
 import { deathMonthIndex, marriedCouple } from './retirementSocialSecurity.js';
@@ -107,6 +107,20 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
       account_uuid: cap.account_uuid,
       ...(cap.person_uuid !== null && { person_uuid: cap.person_uuid }),
       message: `${name}’s contributions in ${cap.year}, ${dollars(cap.asked_cents)} with the employer’s, are ${why}, so the plan pays in ${dollars(cap.paid_cents)}. Lower them on the Accounts tab.`,
+    });
+  }
+  // An account whose in-plan owner isn't working (no salary or part-time pay, or no retirement
+  // age) gets no contributions at all: said, as the engine drops them.
+  const personOf = new Map(model.people.map((p) => [p.uuid, p]));
+  for (const account of model.accounts) {
+    if (!account.included || account.annual_contribution_cents + account.annual_employer_contribution_cents <= 0 || account.owner_person_uuid === null) continue;
+    const owner = personOf.get(account.owner_person_uuid);
+    if (!owner?.in_plan || personWorks(model, owner)) continue;
+    warnings.push({
+      code: 'CONTRIBUTION_CAPPED',
+      account_uuid: account.uuid,
+      person_uuid: owner.uuid,
+      message: `${account.name} belongs to ${owner.name}, who isn’t working in the plan (no salary or part-time pay, or no retirement age), so the plan pays nothing into it. Give ${owner.name} a salary and a retirement age, or move the contribution to an earner’s account.`,
     });
   }
   return warnings;

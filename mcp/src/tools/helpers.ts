@@ -81,7 +81,12 @@ function jsonContent(value: unknown) {
   return { content: [{ type: 'text' as const, text }] };
 }
 
-function errorContent(err: unknown) {
+/**
+ * A failed call's content. A refusal's body (and, for a tool whose results name `message` as
+ * untrusted, its message) is marked as the tool's results are: a refusal can quote names others
+ * wrote (PERSON_IN_USE names the plans, flows and items that use a person).
+ */
+function errorContent(err: unknown, untrusted: ReadonlySet<string> = new Set()) {
   // A query the route's own schema refused before the request (queryString):
   // the route's 400, as the caller would have had it, with its message.
   if (err instanceof QueryStringError) {
@@ -97,7 +102,12 @@ function errorContent(err: unknown) {
         {
           type: 'text' as const,
           text: JSON.stringify(
-            { status: err.status, code: err.code, message: err.message, body: err.body },
+            {
+              status: err.status,
+              code: err.code,
+              message: untrusted.has('message') && err.message ? { untrusted: err.message } : err.message,
+              body: markUntrusted(err.body, untrusted),
+            },
             null,
             2
           ),
@@ -151,7 +161,7 @@ export function registerTool<Shape extends ZodRawShape>(
         if (!(err instanceof NuggetsApiError) && !(err instanceof QueryStringError)) {
           ctx.logger?.warn({ err, tool: def.name, requestId: ctx.requestId }, 'MCP tool call failed');
         }
-        return errorContent(err);
+        return errorContent(err, untrusted);
       }
     }
   );

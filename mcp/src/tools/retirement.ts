@@ -174,7 +174,7 @@ const cashFlowArgs = {
  * text), a category's, the warnings' messages (which repeat those names) and the people named in a
  * simulation's depletion. Marked untrusted, with UNTRUSTED_FIELDS (notes among them).
  */
-const RETIREMENT_UNTRUSTED_FIELDS: readonly string[] = ['name', 'category_name', 'message', 'median_name', 'p10_name'];
+const RETIREMENT_UNTRUSTED_FIELDS: readonly string[] = ['name', 'plan_name', 'category_name', 'message', 'median_name', 'p10_name'];
 
 export function registerRetirementTools(server: McpServer, ctx: ToolContext): void {
   // ------------------------------------------------------------ household people
