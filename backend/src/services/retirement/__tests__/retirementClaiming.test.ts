@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+import { maxSustainableSpending, optimizeClaiming, type RetirementModel } from '@nuggets/shared';
+import { account, model, person, spendingItem } from './retirementFixtures.js';
+
+/**
+ * The claiming optimizer: the claim ages that let the plan spend the most for life at steady
+ * returns. Each case's answer is known from the rules: a long life pays delaying, a short one
+ * claiming early, and a survivor whose own benefit at 70 is the larger takes the survivor benefit
+ * first.
+ */
+
+const START = '2026-11-17';
+const withMoney = (people: RetirementModel['people'], over: Partial<RetirementModel> = {}): RetirementModel =>
+  model({
+    start_date: START,
+    people,
+    accounts: [account({ balance_cents: 60_000_000, tax_treatment: 'roth' })],
+    spending: [spendingItem({ monthly_cents: 300_000 }), spendingItem({ budget_item_uuid: 'item-b', name: 'Travel', essential: false, monthly_cents: 100_000 })],
+    ...over,
+  });
+
+describe('optimizeClaiming', () => {
+  it('has a long-lived single person claim at 70, and says what it gains', () => {
+    const m = withMoney([person({ uuid: 'a', birth_date: '1966-04-15', ss_benefit_at_fra_cents: 250_000, ss_claim_age_months: 744, planning_age_years: 100 })]);
+    const answer = optimizeClaiming(m);
+    expect(answer.complete).toBe(true);
+    expect(answer.best?.ages).toEqual([{ person_uuid: 'a', claim_age_months: 840, survivor_claim_age_months: null }]);
+    // The gain is the spending at 70 less the spending at 62 (the plan as it stands).
+    const at = (claim: number) => maxSustainableSpending({ ...m, people: m.people.map((p) => ({ ...p, ss_claim_age_months: claim })) }).monthly_spending_cents;
+    expect(answer.current?.monthly_spending_cents).toBe(at(744));
+    expect(answer.best?.gain_monthly_cents).toBe(at(840) - at(744));
+    expect(answer.best?.gain_monthly_cents).toBeGreaterThan(0);
+    expect(answer.top).toHaveLength(3);
+    expect(answer.top[0]).toEqual(answer.best);
+  });
+
+  it('has a person who dies young claim at 62', () => {
+    const m = withMoney([person({ uuid: 'a', birth_date: '1966-04-15', ss_benefit_at_fra_cents: 250_000, planning_age_years: 70 })]);
+    expect(optimizeClaiming(m).best?.ages[0]?.claim_age_months).toBe(744);
+  });
+
+  it('finds the survivor-first strategy: the survivor benefit early, their own at 70', () => {
+    // The worker (PIA $3,000) dies at 66 (end of 2030); the survivor (born 1966, PIA $2,500) lives to 95.
+    const m = withMoney([
+      person({ uuid: 'w', birth_date: '1964-06-15', ss_benefit_at_fra_cents: 300_000, death_age_years: 66, planning_age_years: 66 }),
+      person({ uuid: 's', relationship: 'spouse', birth_date: '1966-06-15', ss_benefit_at_fra_cents: 250_000, ss_claim_age_months: 804, planning_age_years: 95 }),
+    ]);
+    const answer = optimizeClaiming(m);
+    const survivor = answer.best?.ages.find((a) => a.person_uuid === 's');
+    expect(answer.people.find((p) => p.person_uuid === 's')?.survivor_range).not.toBeNull();
+    // Their own at 70 ($3,100) is more than the survivor benefit ($3,000): the survivor benefit first, from the death.
+    expect(survivor?.claim_age_months).toBe(840);
+    expect(survivor?.survivor_claim_age_months).not.toBeNull();
+    expect(survivor?.survivor_claim_age_months ?? 840).toBeLessThan(804);
+    expect(answer.best?.gain_monthly_cents).toBeGreaterThan(0);
+    // At least as good as the reverse strategy worked by hand: their own at 62, the survivor benefit whole at 67.
+    const reverse = maxSustainableSpending({ ...m, people: m.people.map((p) => (p.uuid === 's' ? { ...p, ss_claim_age_months: 744, ss_survivor_claim_age_months: 804 } : p)) });
+    expect(answer.best?.monthly_spending_cents ?? 0).toBeGreaterThanOrEqual(reverse.monthly_spending_cents);
+  });
+
+  it('never answers worse than the plan as it stands', () => {
+    const m = withMoney([
+      person({ uuid: 'a', birth_date: '1968-01-20', ss_benefit_at_fra_cents: 280_000, ss_claim_age_months: 840 }),
+      person({ uuid: 'b', relationship: 'spouse', birth_date: '1969-09-02', ss_benefit_at_fra_cents: 90_000, ss_claim_age_months: 744 }),
+    ]);
+    const answer = optimizeClaiming(m);
+    expect(answer.best?.gain_monthly_cents).toBeGreaterThanOrEqual(0);
+    expect(answer.each.map((e) => e.person_uuid)).toEqual(['a', 'b']);
+    for (const s of answer.top) expect(s.monthly_spending_cents).toBeLessThanOrEqual(answer.best?.monthly_spending_cents ?? 0);
+  });
+
+  it('stops at its work budget with the best found so far, and says so', () => {
+    const m = withMoney([person({ uuid: 'a', birth_date: '1966-04-15', ss_benefit_at_fra_cents: 250_000, planning_age_years: 100 })]);
+    const answer = optimizeClaiming(m, { work_budget: 1 });
+    expect(answer.complete).toBe(false);
+    expect(answer.tries).toBe(1);
+    expect(answer.best).toEqual(answer.current);
+  });
+
+  it('has nothing to search with Social Security off, or only a benefit in payment, or no one under 70', () => {
+    const off = withMoney([person({ ss_benefit_at_fra_cents: 200_000 })]);
+    expect(optimizeClaiming({ ...off, settings: { ...off.settings, social_security_enabled: false } }).reason).toBe('social_security_off');
+    expect(optimizeClaiming(withMoney([person({ ss_benefit_in_payment_cents: 200_000 })])).reason).toBe('no_one_to_claim');
+    expect(optimizeClaiming(withMoney([person({ birth_date: '1950-01-10', ss_benefit_at_fra_cents: 200_000 })])).reason).toBe('no_one_to_claim');
+    // A person already 64 claims from now, not in the past.
+    const answer = optimizeClaiming(withMoney([person({ uuid: 'a', birth_date: '1962-03-10', ss_benefit_at_fra_cents: 200_000 })]));
+    expect(answer.people[0]?.min_claim_age_months).toBe(2026 * 12 + 10 - (1962 * 12 + 2) + 1);
+  });
+});

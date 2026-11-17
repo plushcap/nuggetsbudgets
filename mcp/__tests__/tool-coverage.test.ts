@@ -1119,6 +1119,7 @@ const CASES: Record<string, ToolCase[]> = {
   ],
   delete_retirement_plan: [{ args: { uuid: SCENARIO }, calls: [send('DELETE', `/api/retirement/scenarios/${SCENARIO}`)] }],
   get_retirement_plan_model: [{ args: { uuid: SCENARIO }, calls: [get(`/api/retirement/plans/${SCENARIO}/model`)] }],
+  get_retirement_claiming_suggestions: [{ args: { uuid: PLAN }, calls: [get(`/api/retirement/plans/${PLAN}/claiming`)] }],
   get_retirement_projection: [
     { args: { uuid: PLAN }, calls: [get(`/api/retirement/plans/${PLAN}/projection`)] },
     { label: 'every year', args: { uuid: PLAN, detail: 'years' }, calls: [get(`/api/retirement/plans/${PLAN}/projection`, { detail: 'years' })], rejects: [{ detail: 'all' }] },

@@ -6,7 +6,9 @@ import toast from 'react-hot-toast';
 import { Button, Flex, Grid, Link as TextLink, Table, Text } from '@radix-ui/themes';
 import {
   DEFAULT_RETIREMENT_SETTINGS,
+  RETIREMENT_FIGURES,
   RETIREMENT_RETURN_RISK,
+  oldestFigureAsOf,
   RETIREMENT_RETURN_SETS,
   RETIREMENT_RETURN_SET_IDS,
   RETIREMENT_SPENDING_CURVES,
@@ -498,6 +500,7 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
           </Flex>
         </SectionCard>
         <TaxTablesCard />
+        <FiguresCard />
         <SectionCard title="Method" padded>
           <MethodNotes />
         </SectionCard>
@@ -505,5 +508,38 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
     </Grid>
   );
 };
+
+/**
+ * Every figure the planner ships (RETIREMENT_FIGURES): what it is, the day it is as of and its
+ * sources, under "Figures as of" the oldest of them. They are updated by hand each year.
+ */
+export const FiguresCard: React.FC = () => (
+  <SectionCard title={`Figures as of ${mediumDate(oldestFigureAsOf())}`} description="The built-in figures the plan uses, each with its date and source, updated each year" padded>
+    <Flex direction="column" gap="3" m="0" p="0" asChild>
+      <ul className="list-none" aria-label="Built-in figures">
+        {RETIREMENT_FIGURES.map((figure) => (
+          <li key={figure.id}>
+            <Flex direction="column" gap="1">
+              <Text size="2" weight="medium">
+                {figure.label}
+              </Text>
+              <Text color="gray" className={SMALL_TEXT}>
+                As of {mediumDate(figure.as_of)}.{' '}
+                {figure.sources.map((source, i) => (
+                  <React.Fragment key={source.url}>
+                    {i > 0 && ' · '}
+                    <TextLink href={source.url} target="_blank" rel="noopener noreferrer">
+                      {source.label}
+                    </TextLink>
+                  </React.Fragment>
+                ))}
+              </Text>
+            </Flex>
+          </li>
+        ))}
+      </ul>
+    </Flex>
+  </SectionCard>
+);
 
 export default RetirementAssumptions;

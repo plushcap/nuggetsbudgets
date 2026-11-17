@@ -11,6 +11,7 @@ import {
   RETIREMENT_HEALTHCARE_SOURCES,
   SS_MAX_CLAIM_AGE_MONTHS,
   SS_MIN_CLAIM_AGE_MONTHS,
+  SS_SURVIVOR_MIN_AGE_MONTHS,
   claimFactor,
   defaultPre65MonthlyCents,
   planBenefitAtFraCents,
@@ -43,7 +44,8 @@ import HouseholdPeopleCard from './HouseholdPeopleCard';
 import SocialSecurityStatementPanel from './SocialSecurityStatementPanel';
 import ScenarioChange from './ScenarioChange';
 import { bodyToSend } from './scenarioBody';
-import { AmountField, SelectField, TextNumberField, amountText, amountValue, numberText, type Choice } from './formParts';
+import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, numberText, type Choice } from './formParts';
+import { ClaimingSuggestions, CoverageNotes } from './SocialSecurityClaiming';
 import { RELATIONSHIP_LABELS, ageOn, ageText, mediumDate, percentText } from './retirementText';
 import type { RetirementTabProps } from './types';
 
@@ -63,7 +65,19 @@ const planPersonSchema = z.object({
   healthcare_included: z.boolean(),
   healthcare_pre65_monthly: amountValue('Marketplace premium', { optional: true }),
   healthcare_medicare_monthly: amountValue('Medicare', { optional: true }),
+  ss_survivor_claim_age: z.string(),
+  salary_as_of: z.string(),
+  ss_benefit_as_of: z.string(),
 });
+
+const OWN = 'own';
+
+/** The survivor claim ages, a month apart from 60 to 70; and "at their own claim age". */
+const survivorChoices = (): Choice[] => {
+  const choices: Choice[] = [{ value: OWN, label: 'At their own claim age' }];
+  for (let months = SS_SURVIVOR_MIN_AGE_MONTHS; months <= SS_MAX_CLAIM_AGE_MONTHS; months += 1) choices.push({ value: String(months), label: ageText(months) });
+  return choices;
+};
 
 /** The claim ages, a month apart from 62 to 70, as months; and "at full retirement age". */
 const claimChoices = (birthDate: string): Choice[] => {
@@ -97,6 +111,9 @@ const formOf = (person: RetirementModelPerson): PlanPersonFormData => {
     healthcare_included: healthcare !== null,
     healthcare_pre65_monthly: centsOrNull(healthcare?.pre65_monthly_cents),
     healthcare_medicare_monthly: centsOrNull(healthcare?.medicare_monthly_cents),
+    ss_survivor_claim_age: (person.ss_survivor_claim_age_months ?? null) === null ? OWN : String(person.ss_survivor_claim_age_months),
+    salary_as_of: person.salary_as_of ?? '',
+    ss_benefit_as_of: person.ss_benefit_as_of ?? '',
   };
 };
 
@@ -235,11 +252,66 @@ export const SocialSecurityRows: React.FC<{
                   : `Their own benefit is the larger, so it goes on after ${spouseName}’s death.`
         }
       />
+      {plan.survivor_claim_age_months !== null && (
+        <KeyValueRow label="Survivor benefit taken at" value={ageText(plan.survivor_claim_age_months)} note="Their own choice for the survivor benefit, apart from their own claim" />
+      )}
+    </>
+  );
+};
+
+/**
+ * The rest of a person's Social Security: the children's benefits on their record and its family
+ * maximum, a divorced spouse's benefit, and what the earnings test withholds.
+ */
+export const FamilyBenefitRows: React.FC<{ plan: PersonSocialSecurityPlan | undefined; people: readonly RetirementModelPerson[] }> = ({ plan, people }) => {
+  if (!plan) return null;
+  const nameOf = (uuid: string) => people.find((p) => p.uuid === uuid)?.name ?? 'A child';
+  const test = plan.earnings_test;
+  return (
+    <>
+      {plan.children.map((c) => (
+        <KeyValueRow
+          key={`${c.child_uuid}-${c.as}-${c.start_index}`}
+          label={`${nameOf(c.child_uuid)}’s child’s benefit`}
+          value={<><Money amount={centsToAmount(c.monthly_cents)} /> a month</>}
+          note={`On their record, ${yearOfIndex(c.start_index)} to ${yearOfIndex(c.end_index - 1)}: ${c.as === 'worker' ? 'half their benefit at full retirement age while they are paid' : 'three quarters of it after their death'}, to 18 (19 in high school). Household income, not taxed to the parents.`}
+        />
+      ))}
+      {plan.family_maximum_applied && plan.family_maximum_cents !== null && (
+        <KeyValueRow
+          label="Family maximum"
+          value={<><Money amount={centsToAmount(plan.family_maximum_cents)} /> a month</>}
+          note="The most their record pays a family: the spouse’s and children’s benefits on it are cut in proportion to fit"
+        />
+      )}
+      {plan.divorced && (
+        <KeyValueRow
+          label={plan.divorced.kind === 'spousal' ? 'Divorced spouse’s benefit' : 'Surviving divorced spouse’s benefit'}
+          value={<><Money amount={centsToAmount(plan.divorced.monthly_cents)} /> a month</>}
+          note={`On their former spouse’s record, from ${ageText(plan.divorced.start_age_months)} (${yearOfIndex(plan.divorced.start_index)})${plan.divorced.kind === 'spousal' ? ': on top of their own' : ': the whole benefit, in place of their own when larger'}. It doesn’t count against the former spouse’s family maximum.`}
+        />
+      )}
+      {plan.divorced_ineligible && (
+        <KeyValueRow
+          label="Divorced spouse’s benefit"
+          value="None"
+          note={plan.divorced_ineligible === 'married_in_plan' ? 'They are married in the plan: a divorced spouse’s benefit ends with a remarriage.' : 'The marriage lasted under 10 years.'}
+        />
+      )}
+      {test && (
+        <KeyValueRow
+          label="Earnings test"
+          value={<><Money amount={centsToAmount(test.total_cents)} /> withheld</>}
+          note={<>About {test.months} months of benefits withheld while they earn before full retirement age ({test.withheld.map((w) => w.year).join(', ')}); from full retirement age the benefit is recomputed: <Money amount={centsToAmount(test.own_monthly_from_fra_cents)} /> a month.</>}
+        />
+      )}
     </>
   );
 };
 
 interface PlanPersonDialogProps {
+  /** Whether they are married in the plan (self and spouse): then they have a survivor claim age. */
+  married?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   person: RetirementModelPerson;
@@ -271,9 +343,15 @@ const personBody = (values: PlanPersonFormData): RetirementPlanPersonBody => ({
   healthcare_included: values.healthcare_included,
   healthcare_pre65_monthly: amountText(values.healthcare_pre65_monthly),
   healthcare_medicare_monthly: amountText(values.healthcare_medicare_monthly),
+  ss_survivor_claim_age_months: values.ss_survivor_claim_age === OWN ? null : Number(values.ss_survivor_claim_age),
+  salary_as_of: values.salary_as_of === '' ? null : values.salary_as_of,
+  ss_benefit_as_of: values.ss_benefit_as_of === '' ? null : values.ss_benefit_as_of,
 });
 
-const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange, person, planUuid, isScenario, startDate, cashFlows, people, settings, today }) => {
+/** The dates a save sends only when changed here: unsent, the server sets them to today as their figures change. */
+const AS_OF_FIELDS = ['salary_as_of', 'ss_benefit_as_of'] as const;
+
+const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange, person, planUuid, isScenario, startDate, cashFlows, people, settings, today, married = false }) => {
   const put = usePutRetirementPlanPersonMutation();
   const initial = formOf(person);
   const { control, handleSubmit, reset, formState, setValue } = useForm<PlanPersonFormData>({
@@ -307,7 +385,9 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
 
   const onSubmit = async (values: PlanPersonFormData) => {
     // A scenario stores only what changed here; the rest keeps following the base plan.
-    const data = bodyToSend(personBody(values), personBody(initial), isScenario);
+    const opened = personBody(initial);
+    const data = bodyToSend(personBody(values), opened, isScenario);
+    for (const field of AS_OF_FIELDS) if (data[field] === opened[field]) delete data[field];
     // Nothing changed in a scenario: nothing to store (an empty row would only mark the person changed).
     if (Object.keys(data).length === 0) {
       onOpenChange(false);
@@ -351,6 +431,14 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
                   unit="% a year"
                   error={errors.salary_growth_percent}
                 />
+                <DateField
+                  control={control}
+                  name="salary_as_of"
+                  id={id('salary-as-of')}
+                  label="Salary as of"
+                  hint="Set to today when the salary changes. The plan asks you to check it after a year."
+                  latest={today}
+                />
               </Grid>
             )}
             <AmountField
@@ -380,11 +468,31 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
                 )
               }
             />
+            {fromStatement === null && (
+              <DateField
+                control={control}
+                name="ss_benefit_as_of"
+                id={id('ss-as-of')}
+                label="Benefit as of"
+                hint="The date of the statement or payment notice the figure is from: set to today when it changes. The plan asks you to check it after a year."
+                latest={today}
+              />
+            )}
             {!receiving && (
               <>
                 <SelectField control={control} name="ss_claim_age" id={id('claim')} label="Claims Social Security at" choices={claimChoices(person.birth_date)} />
                 <ClaimPreview birthDate={person.birth_date} benefitAtFra={fromStatement !== null ? fromStatement / 100 : benefit} claim={claim} />
               </>
+            )}
+            {married && (
+              <SelectField
+                control={control}
+                name="ss_survivor_claim_age"
+                id={id('survivor-claim')}
+                label="Takes a survivor benefit at"
+                choices={survivorChoices()}
+                hint="If their spouse dies first: a survivor benefit can start at 60 (reduced, to 71.5%) before their own and switch to their own later, or their own first and the survivor benefit whole at their full retirement age."
+              />
             )}
             <AmountField
               control={control}
@@ -556,7 +664,11 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
             >
               <KeyValueList density="compact">
                 <KeyValueRow label="Retires at" value={person.retirement_age_months === null ? 'Not working' : ageText(person.retirement_age_months)} />
-                <KeyValueRow label="Salary, a year" value={<Money amount={centsToAmount(person.annual_salary_cents)} />} />
+                <KeyValueRow
+                  label="Salary, a year"
+                  value={<Money amount={centsToAmount(person.annual_salary_cents)} />}
+                  {...(person.annual_salary_cents > 0 && person.salary_as_of ? { note: `As of ${mediumDate(person.salary_as_of)}` } : {})}
+                />
                 <KeyValueRow label="Raises above inflation" value={`${percentText(person.salary_growth_percent)} a year`} />
                 {inPaymentCents !== null ? (
                   <KeyValueRow
@@ -591,6 +703,7 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
                   </>
                 )}
                 <SocialSecurityRows person={person} plan={ssPlans.get(person.uuid)} people={people} startDate={answer.model.start_date} cashFlows={answer.model.cash_flows} settings={answer.model.settings} />
+                <FamilyBenefitRows plan={ssPlans.get(person.uuid)} people={people} />
                 {healthcare === null ? (
                   <KeyValueRow label="Healthcare after work" value="Not in the plan" note="Covered another way: the plan buys them none" />
                 ) : (
@@ -629,7 +742,11 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
         })}
       </Grid>
       {outOfPlan.length > 0 && (
-        <SectionCard title="Not in the plan" description="Children and others count for milestones (a college cost at 18), not for salaries or Social Security." padded>
+        <SectionCard
+          title="Not in the plan"
+          description="Children and others count for milestones (a college cost at 18) and a child’s Social Security benefit on a parent’s record, not for salaries of their own."
+          padded
+        >
           <Flex direction="column" gap="2">
             {outOfPlan.map((person) => (
               <Flex key={person.uuid} justify="between" align="center" gap="3">
@@ -644,8 +761,10 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
           </Flex>
         </SectionCard>
       )}
+      {!ssOff && inPlan.length > 0 && <ClaimingSuggestions model={answer.model} planUuid={plan.uuid} basePlanUuid={answer.plan.base_plan_uuid} isScenario={isScenario} />}
+      {!ssOff && <CoverageNotes model={answer.model} />}
       <HouseholdPeopleCard people={household} loading={isLoading} />
-      {editing && <PlanPersonDialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)} person={editing} planUuid={plan.uuid} isScenario={isScenario} startDate={answer.model.start_date} cashFlows={answer.model.cash_flows} settings={answer.model.settings} people={people} today={today} />}
+      {editing && <PlanPersonDialog married={ssPlans.get(editing.uuid)?.eligibility === 'spouse' || Boolean(editing.former_spouse?.death_date)} open={editing !== null} onOpenChange={(open) => !open && setEditing(null)} person={editing} planUuid={plan.uuid} isScenario={isScenario} startDate={answer.model.start_date} cashFlows={answer.model.cash_flows} settings={answer.model.settings} people={people} today={today} />}
     </PageStack>
   );
 };

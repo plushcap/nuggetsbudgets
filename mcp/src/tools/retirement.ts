@@ -403,6 +403,21 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   registerTool(server, ctx, {
+    // A strategy's summary names the household's people.
+    untrustedFields: [...RETIREMENT_UNTRUSTED_FIELDS, 'summary'],
+    name: 'get_retirement_claiming_suggestions',
+    title: 'Suggest Social Security claim ages',
+    description:
+      'The claiming optimizer for a plan: the Social Security claim ages (62 to 70, by month) for its adults, each alone and the couple together, that let the plan spend the most for life at steady returns (the higher ending balance breaking a tie), and for a married survivor in the plan the age they take the survivor benefit at (60 to 70: survivor-first strategies). ' +
+      'Answers best, top (the three best, each different claim years), each (each person alone, the others at their plan ages) and current (the plan as it stands), each with ages (person_uuid, claim_age_months, survivor_claim_age_months), monthly_spending, ending_balance, gain_monthly and gain_ending against the plan now, and summary in words ("Claim at 70 and 67: +512 a month for life", in the ledger’s money); people (whom it moved, and the ages searched); complete false when it stopped at its work budget (then the best found so far); reason when there is no one to search. ' +
+      'A suggestion only: nothing changes. To apply one, set ss_claim_age_months (and ss_survivor_claim_age_months) with set_retirement_plan_person, in the plan or in a new scenario (create_retirement_plan with parent_plan_uuid), after the user agrees. ' +
+      TODAYS_DOLLARS + ' It takes a second or a few; one runs at a time for a user, with get_retirement_projection (429 PROJECTION_IN_PROGRESS while another runs).',
+    inputSchema: { uuid },
+    readOnly: true,
+    handler: async ({ uuid }, { client }) => client.get(apiPath`/api/retirement/plans/${uuid}/claiming`),
+  });
+
+  registerTool(server, ctx, {
     untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'get_retirement_projection',
     title: 'Run retirement projection',

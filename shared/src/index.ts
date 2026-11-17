@@ -60,5 +60,6 @@ export * from './retirementAssumed.js';
 export * from './retirementWarnings.js';
 export * from './retirementLimits.js';
 export * from './retirementFigures.js';
+export * from './retirementClaiming.js';
 export * from './retirementProjectionAnswer.js';
 export * from './retirementApi.js';

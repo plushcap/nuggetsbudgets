@@ -65,8 +65,8 @@ const scenario = plan({ uuid: SCENARIO_UUID, name: 'Retire early', parent_plan_u
 
 const household = {
   people: [
-    { id: 1, uuid: SAM, name: 'Sam', birth_date: '1980-05-15', relationship: 'self', user_id: null, sex: null, sort_order: 0, created_at: STAMP, updated_at: STAMP },
-    { id: 2, uuid: AVA, name: 'Ava', birth_date: '2015-03-02', relationship: 'child', user_id: null, sex: null, sort_order: 1, created_at: STAMP, updated_at: STAMP },
+    { id: 1, uuid: SAM, name: 'Sam', birth_date: '1980-05-15', relationship: 'self', user_id: null, sex: null, sort_order: 0, in_high_school: false, former_spouse: null, created_at: STAMP, updated_at: STAMP },
+    { id: 2, uuid: AVA, name: 'Ava', birth_date: '2015-03-02', relationship: 'child', user_id: null, sex: null, sort_order: 1, in_high_school: false, former_spouse: null, created_at: STAMP, updated_at: STAMP },
   ],
 };
 
@@ -447,7 +447,7 @@ describe('RetirementPage', () => {
     renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=assumptions`);
     const paths = await screen.findByLabelText('Paths');
     expect(screen.getByText(/Correlation: stock and bonds 0\.1/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Vanguard Capital Markets Model forecasts/ })).toHaveAttribute('href', expect.stringContaining('vanguard'));
+    expect(within(screen.getByRole('list', { name: 'Market risk sources' })).getByRole('link', { name: /Vanguard Capital Markets Model forecasts/ })).toHaveAttribute('href', expect.stringContaining('vanguard'));
     await userEvent.clear(paths);
     await userEvent.type(paths, '50');
     await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
@@ -591,7 +591,7 @@ describe('RetirementPage', () => {
   });
 
   it('saves a person’s plan figures, and shows what the claim age pays', async () => {
-    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ uuid: uuidFor(43, 1), person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 70 * 12, planning_age_years: 95, death_age_years: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ uuid: uuidFor(43, 1), person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 70 * 12, planning_age_years: 95, death_age_years: null, ss_benefit_in_payment: null, healthcare_included: true, healthcare_pre65_monthly: null, healthcare_medicare_monthly: null, salary_as_of: null, ss_benefit_as_of: null, ss_survivor_claim_age_months: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
     renderPage('/retirement?tab=people');
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
     const dialog = await screen.findByRole('dialog');
@@ -617,6 +617,7 @@ describe('RetirementPage', () => {
       healthcare_included: true,
       healthcare_pre65_monthly: null,
       healthcare_medicare_monthly: null,
+      ss_survivor_claim_age_months: null,
     });
   });
 
@@ -632,7 +633,7 @@ describe('RetirementPage', () => {
   });
 
   it('saves only the fields changed in a scenario', async () => {
-    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ uuid: uuidFor(43, 1), person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, death_age_years: null, overridden_fields: ['retirement_age_months'], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ uuid: uuidFor(43, 1), person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, death_age_years: null, ss_benefit_in_payment: null, healthcare_included: true, healthcare_pre65_monthly: null, healthcare_medicare_monthly: null, salary_as_of: null, ss_benefit_as_of: null, ss_survivor_claim_age_months: null, overridden_fields: ['retirement_age_months'], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
     renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=people`);
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
     const dialog = await screen.findByRole('dialog');
@@ -1066,7 +1067,7 @@ describe('RetirementPage', () => {
       },
       'PUT /retirement/plans/:uuid/accounts/:accountUuid': (req: ApiRequest) => ({
         uuid: uuidFor(45, 3), account_uuid: OVER, included: false, annual_contribution: '0.00', annual_employer_contribution: '0.00', contribution_split: null,
-        employer_contribution_treatment: 'traditional', expected_return_percent: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object),
+        employer_contribution_treatment: 'traditional', expected_return_percent: null, contribution_percent: null, employer_match_percent: null, employer_match_limit_percent: null, contributions_as_of: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object),
       }),
     });
     renderPage('/retirement?tab=accounts');
@@ -1164,7 +1165,7 @@ describe('RetirementPage', () => {
       const server = serve({
         'GET /retirement/plans/:uuid/model': (req: ApiRequest) =>
           modelAnswer({ planUuid: req.params.uuid, scenarioRows: req.params.uuid === SCENARIO_UUID, extraPeople: [lee()], samOver: req.params.uuid === SCENARIO_UUID ? { death_age_years: 70 } : {} }),
-        'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ uuid: uuidFor(43, 1), person_uuid: SAM, retirement_age_months: 65 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, death_age_years: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }),
+        'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ uuid: uuidFor(43, 1), person_uuid: SAM, retirement_age_months: 65 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, death_age_years: null, ss_benefit_in_payment: null, healthcare_included: true, healthcare_pre65_monthly: null, healthcare_medicare_monthly: null, salary_as_of: null, ss_benefit_as_of: null, ss_survivor_claim_age_months: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }),
       });
       renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=people`);
       const samCard = await screen.findByRole('region', { name: 'Sam' });
@@ -1257,7 +1258,7 @@ describe('RetirementPage', () => {
     const [put] = server.calls('PUT /retirement/plans/:uuid');
     expect(put?.params.uuid).toBe(SCENARIO_UUID);
     expect(put?.body).toEqual({ settings: { inflation_percent: 3 }, if_updated_at: STAMP });
-    expect(screen.getByRole('link', { name: /Vanguard VCMM/ })).toHaveAttribute('href', expect.stringContaining('vanguard.com'));
+    expect(within(screen.getByRole('list', { name: 'Return sets' })).getByRole('link', { name: /Vanguard VCMM/ })).toHaveAttribute('href', expect.stringContaining('vanguard.com'));
   });
 });
 

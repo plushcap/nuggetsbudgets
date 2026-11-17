@@ -607,6 +607,19 @@ export interface HouseholdPersonFormData {
   birth_date: string;
   relationship: HouseholdRelationship;
   sex: HouseholdSex | 'none';
+  /** A child of 18 still in high school (their Social Security child's benefit runs to 19). */
+  in_high_school: boolean;
+  /** An adult's former spouse, for a divorced spouse's Social Security benefit. */
+  has_former_spouse: boolean;
+  /** Their benefit at full retirement age, a month in today's dollars. */
+  former_spouse_benefit: number | null;
+  former_spouse_birth_date: string;
+  /** Whole years; '' when not given. */
+  former_spouse_marriage_years: string;
+  /** '' for more than two years ago. */
+  former_spouse_divorce_date: string;
+  /** '' while they are alive. */
+  former_spouse_death_date: string;
 }
 
 export const createDefaultHouseholdPersonForm = (relationship: HouseholdRelationship = 'self'): HouseholdPersonFormData => ({
@@ -614,6 +627,13 @@ export const createDefaultHouseholdPersonForm = (relationship: HouseholdRelation
   birth_date: '',
   relationship,
   sex: 'none',
+  in_high_school: false,
+  has_former_spouse: false,
+  former_spouse_benefit: null,
+  former_spouse_birth_date: '',
+  former_spouse_marriage_years: '',
+  former_spouse_divorce_date: '',
+  former_spouse_death_date: '',
 });
 
 /** A person's figures in a plan (People tab). */
@@ -638,6 +658,11 @@ export interface PlanPersonFormData {
   /** Each a month in today's dollars; null is the default (the national figures). */
   healthcare_pre65_monthly: number | null;
   healthcare_medicare_monthly: number | null;
+  /** The survivor benefit's claim age in months (720 to 840), or 'own' for their own claim age. */
+  ss_survivor_claim_age: string;
+  /** The days the salary and the typed benefit were last set ('YYYY-MM-DD'), '' for none. */
+  salary_as_of: string;
+  ss_benefit_as_of: string;
 }
 
 export const createDefaultPlanPersonForm = (): PlanPersonFormData => ({
@@ -654,6 +679,9 @@ export const createDefaultPlanPersonForm = (): PlanPersonFormData => ({
   healthcare_included: true,
   healthcare_pre65_monthly: null,
   healthcare_medicare_monthly: null,
+  ss_survivor_claim_age: 'own',
+  salary_as_of: '',
+  ss_benefit_as_of: '',
 });
 
 /** A budget item's fate in retirement (Spending tab). */
@@ -821,6 +849,8 @@ export interface RetirementAccountFormData {
   contribution_split: TaxSplitFormData;
   employer_contribution_treatment: EmployerContributionTreatment;
   expected_return_percent: string;
+  /** The day the contributions were last set ('YYYY-MM-DD'), '' for none: sent only when changed here. */
+  contributions_as_of: string;
 }
 
 export const createDefaultRetirementAccountForm = (): RetirementAccountFormData => ({
@@ -842,6 +872,7 @@ export const createDefaultRetirementAccountForm = (): RetirementAccountFormData 
   contribution_split: createDefaultTaxSplitForm(),
   employer_contribution_treatment: 'traditional',
   expected_return_percent: '',
+  contributions_as_of: '',
 });
 
 /** A plan's assumptions (Assumptions tab): the settings document, its numbers as text. */
