@@ -128,7 +128,9 @@ function subtypeWords(subtype: string): string {
  */
 export function contributionLimitOfSubtype(subtype: string | null | undefined): ContributionLimitKind | null {
   const words = subtypeWords(subtype ?? '');
-  const inherited = /\b(inherited|inherit|beneficiary|bene|bda)\b/.test(words) && !/\bnon ?(inherited|inherit|beneficiary|bene|bda)\b/.test(words);
+  // A "non" negates the word it precedes only: "Inherited IRA non-BDA" is still inherited.
+  const unnegated = words.replace(/\bnon ?(inherited|inherit|beneficiary|bene|bda)\b/g, ' ');
+  const inherited = /\b(inherited|inherit|beneficiary|bene|bda)\b/.test(unnegated);
   if (inherited) return 'inherited';
   if (/\b(sep|sarsep)\b/.test(words)) return 'sep';
   if (/\bsimple ira\b/.test(words)) return 'workplace';

@@ -466,6 +466,8 @@ describe('contribution limits', () => {
     ['IRA-BDA', 'inherited'],
     ['Non-bene IRA', 'ira'],
     ['IRA non-BDA', 'ira'],
+    ['Inherited IRA non-BDA', 'inherited'],
+    ['Non-bene Beneficiary IRA', 'inherited'],
     ['Thrift Savings Plan', 'workplace'],
     ['Cash balance plan', null],
     ['Brokerage', null],

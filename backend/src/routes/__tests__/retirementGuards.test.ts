@@ -147,11 +147,12 @@ describe('Retirement planning guards', () => {
         await put(`/api/retirement/plans/${base.uuid}/accounts/${extra.uuid}`, { included: true }).expect(200);
         await put(`/api/retirement/plans/${base.uuid}/accounts/${extra.uuid}`, { included: false }).expect(200);
         await tenant.pool.query(`UPDATE accounts SET tax_treatment = NULL, tax_split = NULL WHERE name = 'Filler 01'`);
-        // Two more: one included by default (no row, no balance, first by name), one by a row of the
-        // plan's (stored before the limit). The model keeps the row's first, then the largest
-        // balances, and leaves out the rest: the newest of the empty ones, not the last by name.
+        // Two more: one included by default (no row, no balance, first by name), one the plan chose
+        // (a row including a hidden account, which the default leaves out; stored before the limit).
+        // The model keeps the chosen first, then the largest balances, and leaves out the rest: the
+        // newest of the empty ones, not the last by name.
         const over = await one(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Aa over', 'investment', 'investments', 'Asset') RETURNING id, uuid`);
-        const explicit = await one(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Zz explicit', 'investment', 'investments', 'Asset') RETURNING id, uuid`);
+        const explicit = await one(`INSERT INTO accounts (name, account_type, account_group, type, hide_account) VALUES ('Zz explicit', 'investment', 'investments', 'Asset', true) RETURNING id, uuid`);
         await tenant.pool.query('INSERT INTO retirement_account_settings (plan_id, account_id, included) VALUES ($1, $2, true)', [base.id, explicit.id]);
         const model = (await get(`/api/retirement/plans/${base.uuid}/model`).expect(200)).body as RetirementModelAnswer;
         const includedNames = model.model.accounts.filter((a) => a.included).map((a) => a.name);
@@ -165,9 +166,27 @@ describe('Retirement planning guards', () => {
         expect(limit?.message).toContain('Aa over');
         // A left-out account gets no warning of its own (it has no mix: it would ask for one).
         expect(model.warnings.filter((w) => w.account_uuid === over.uuid)).toEqual([]);
+
+        // Including one the limit left out is refused (it would push another out), as often as asked;
+        // a save of its other settings isn't, and moves no one (a row that says what the default says is no choice).
+        for (let i = 0; i < 2; i += 1) {
+          const again = await put(`/api/retirement/plans/${base.uuid}/accounts/${over.uuid}`, { included: true });
+          expect(again.status).toBe(409);
+          expect(again.body.code).toBe('PLAN_ACCOUNT_LIMIT');
+        }
+        await put(`/api/retirement/plans/${base.uuid}/accounts/${over.uuid}`, { annual_contribution: 100 }).expect(200);
+        const after = (await get(`/api/retirement/plans/${base.uuid}/model`).expect(200)).body as RetirementModelAnswer;
+        expect(after.accounts.find((a) => a.account_uuid === over.uuid)?.left_out_for_limit).toBe(true);
+        // One the model can't have (no tax treatment) isn't refused: it wouldn't count.
+        await tenant.pool.query(`UPDATE accounts SET tax_treatment = 'none' WHERE id = $1`, [extra.id]);
+        await put(`/api/retirement/plans/${base.uuid}/accounts/${extra.uuid}`, { included: true }).expect(200);
+        // Leaving a left-out one out on purpose takes it off the warning.
+        await put(`/api/retirement/plans/${base.uuid}/accounts/${over.uuid}`, { included: false }).expect(200);
+        const leftOut = (await get(`/api/retirement/plans/${base.uuid}/model`).expect(200)).body as RetirementModelAnswer;
+        expect(leftOut.warnings.find((w) => w.code === 'PLAN_ACCOUNT_LIMIT')?.message ?? '').not.toContain('Aa over');
       } finally {
-        await tenant.pool.query(`DELETE FROM retirement_account_settings WHERE account_id IN (SELECT id FROM accounts WHERE name LIKE 'Filler %' OR name LIKE 'Zz %')`);
-        await tenant.pool.query(`DELETE FROM accounts WHERE name LIKE 'Filler %' OR name LIKE 'Zz %'`);
+        await tenant.pool.query(`DELETE FROM retirement_account_settings WHERE account_id IN (SELECT id FROM accounts WHERE name LIKE 'Filler %' OR name LIKE 'Zz %' OR name LIKE 'Aa %')`);
+        await tenant.pool.query(`DELETE FROM accounts WHERE name LIKE 'Filler %' OR name LIKE 'Zz %' OR name LIKE 'Aa %'`);
       }
     });
 

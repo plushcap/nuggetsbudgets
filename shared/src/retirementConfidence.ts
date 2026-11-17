@@ -30,13 +30,19 @@ import { SIMULATION_WORK_BUDGET, simulationPathWork } from './retirementLimits.j
  * steady-returns dates (`basis: 'steady_returns'`), said as such.
  */
 
-/** At most this many paths a candidate month: the noise of a rate near 85% is then about ±1.1 points (one standard error). */
-export const CONFIDENCE_PATHS_MAX = 1_000;
+/**
+ * At most this many paths a candidate month (the plan's own paths, the seed's first ones: the same
+ * markets as its simulation's). The noise of a rate near 85% is then about ±2 points (one standard
+ * error), a few months of the date either way. Measured on a couple's 49-year plan of 30 budget
+ * lines: about 1.9 s at 300 paths, against 4.1 s at 629 (the budget's) and 3.2 s at 500; every
+ * projection answer and the page's headline pay it, so it is kept near the 2 s a typical plan may add.
+ */
+export const CONFIDENCE_PATHS_MAX = 300;
 
 /**
  * The work the confidence solve may do, in simulationPathWork units: two simulation runs' budget.
- * Measured: a couple's 49-year plan of 30 budget lines solves on 1,000 paths in about 3 s, against
- * 1.8 s for its simulation with the spending supported.
+ * It bounds a large plan (fewer paths, or the steady-returns fallback); a typical one is held to
+ * CONFIDENCE_PATHS_MAX first.
  */
 export const CONFIDENCE_WORK_BUDGET = 2 * SIMULATION_WORK_BUDGET;
 

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import toast from 'react-hot-toast';
 import { Theme } from '@radix-ui/themes';
 import {
   DEFAULT_RETIREMENT_SETTINGS,
@@ -1042,6 +1043,41 @@ describe('RetirementPage', () => {
     renderPage('/retirement?tab=accounts');
     const row = await screen.findByRole('row', { name: /^Old savings/ });
     expect(row).toHaveTextContent('Left out (limit of 40)');
+  });
+
+  it('shows a left-out account as the plan chose it, and leaves it out on purpose', async () => {
+    const OVER = uuidFor(45, 2);
+    const server = serve({
+      'GET /retirement/plans/:uuid/model': (req: ApiRequest) => {
+        const answer = modelAnswer({ planUuid: req.params.uuid });
+        const [k401Meta] = answer.accounts;
+        const [k401Model] = answer.model.accounts;
+        return {
+          ...answer,
+          model: { ...answer.model, accounts: [...answer.model.accounts, { ...k401Model, uuid: OVER, name: 'Old savings', tax_treatment: 'cash', included: false }] },
+          accounts: [...answer.accounts, { ...k401Meta, account_uuid: OVER, name: 'Old savings', tax_treatment: 'cash', left_out_for_limit: true, settings: null }],
+        };
+      },
+      'PUT /retirement/plans/:uuid/accounts/:accountUuid': (req: ApiRequest) => ({
+        uuid: uuidFor(45, 3), account_uuid: OVER, included: false, annual_contribution: '0.00', annual_employer_contribution: '0.00', contribution_split: null,
+        employer_contribution_treatment: 'traditional', expected_return_percent: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object),
+      }),
+    });
+    renderPage('/retirement?tab=accounts');
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Old savings' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Old savings' });
+    // Included by default, as the plan chose it, and the limit's reason beside it.
+    expect(within(dialog).getByRole('switch', { name: /Included in the plan/ })).toBeChecked();
+    expect(within(dialog).getByText(/Included, but left out by the limit/)).toBeInTheDocument();
+    // Saving with nothing changed sends nothing and says nothing.
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(0);
+    expect(toast.success).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Old savings' }));
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Old savings' })).getByRole('button', { name: 'Leave out of the plan' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')[0]?.body).toEqual({ included: false });
   });
 
   it('asks for a newer mix when its statement is over six months old, and for nothing when it is recent', async () => {

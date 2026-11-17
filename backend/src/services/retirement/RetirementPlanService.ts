@@ -72,7 +72,7 @@ import {
 } from './RetirementError.js';
 import { personByUuid } from './HouseholdPeopleService.js';
 import { LOAN_ACCOUNT_TYPES, loanAccountsOfItems } from './loans.js';
-import { accountReading } from './accountReading.js';
+import { accountReading, keptAccountIds, type LimitCandidate } from './accountReading.js';
 import { accountBalanceService } from '../AccountBalanceService.js';
 
 const logger = createLogger({ service: 'RetirementPlanService' });
@@ -581,10 +581,11 @@ export function accountSettingsOf(planIds: number[]) {
 }
 
 /**
- * Refuse including one more account in a plan past RETIREMENT_LIMITS.plan_accounts (409
- * PLAN_ACCOUNT_LIMIT): the accounts the plan's model would include now (its rows', a scenario's over
- * the base's, else by default; only those the model can have: accountReading), but the one being
- * included. Under the plan's lock. A base plan's check counts the base alone: a scenario that
+ * Refuse including an account past RETIREMENT_LIMITS.plan_accounts (409 PLAN_ACCOUNT_LIMIT): when
+ * the account isn't one the model keeps now (left out, or left out by the limit) and the plan's model
+ * already includes the limit's worth of others. Judged as the model judges (accountReading: an
+ * account it can't have isn't counted, and isn't refused: it wouldn't count; keptAccountIds: the
+ * ranking). Under the plan's lock. A base plan's check counts the base alone: a scenario that
  * includes accounts of its own past the limit then has its last ones left out by the model, with a
  * PLAN_ACCOUNT_LIMIT warning (buildRetirementModel), not refused here.
  */
@@ -595,19 +596,28 @@ async function refusePlanAccountLimit(plan: { id: number; parent_plan_id: number
     .where((eb) => eb.or([eb('type', 'is', null), eb('type', '!=', assetType.enum.Liability)]))
     .execute();
   const balances = await accountBalanceService.tryGetBalances(accounts.map((a) => a.id));
+  const target = accounts.find((a) => a.id === accountId);
+  if (!target || !accountReading(target, balances).inModel) return;
   const rows = await accountSettingsOf(plan.parent_plan_id === null ? [plan.id] : [plan.id, plan.parent_plan_id]);
   const rowOf = (planId: number, id: number) => rows.find((r) => r.plan_id === planId && r.account_id === id);
-  let included = 0;
+  const candidates: LimitCandidate[] = [];
   for (const account of accounts) {
-    if (account.id === accountId || !accountReading(account, balances).inModel) continue;
+    const reading = accountReading(account, balances);
+    if (!reading.inModel) continue;
+    const byDefault = defaultAccountIncluded({ ...account, tax_treatment: account.tax_treatment as TaxTreatment | null });
     const base = rowOf(plan.parent_plan_id ?? plan.id, account.id);
     const own = plan.parent_plan_id === null ? undefined : rowOf(plan.id, account.id);
-    const fallback = base ? base.included : defaultAccountIncluded({ ...account, tax_treatment: account.tax_treatment as TaxTreatment | null });
-    const isIncluded = own && own.overridden_fields.includes('included') ? own.included : fallback;
-    if (isIncluded) included += 1;
+    const ownChoice = own !== undefined && own.overridden_fields.includes('included');
+    const included = ownChoice ? own.included : base ? base.included : byDefault;
+    if (!included) continue;
+    candidates.push({ id: account.id, explicit: (ownChoice && own.included) || (!byDefault && included), balanceCents: reading.balanceCents ?? 0 });
   }
+  const others = candidates.filter((c) => c.id !== accountId).length;
+  const keptNow = candidates.some((c) => c.id === accountId) && keptAccountIds(candidates).has(accountId);
   const limit = RETIREMENT_LIMITS.plan_accounts;
-  if (included >= limit) throw limitReached('PLAN_ACCOUNT_LIMIT', `A plan includes at most ${limit} accounts. Leave out one it no longer needs first.`, limit);
+  if (!keptNow && others >= limit) {
+    throw limitReached('PLAN_ACCOUNT_LIMIT', `A plan includes at most ${limit} accounts. Leave out one it no longer needs first.`, limit);
+  }
 }
 
 export async function putAccountSettings(planUuid: string, accountUuid: string, input: RetirementAccountSettingsBody, userId: number) {
@@ -633,7 +643,8 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
   refuseStale('plan account', own, ifUpdatedAt);
   if (nothingToStore('accounts', plan, own, basis, body)) return readsAs(basis, { account_uuid: accountUuid });
   const values = overlay<AccountSettingsValues>(pick(defaults, basis), body);
-  if (values.included && !pick(defaults, basis).included) await refusePlanAccountLimit(plan, account.id);
+  // Including it (the body says so) is checked against the limit, as the model would keep it.
+  if (body.included === true) await refusePlanAccountLimit(plan, account.id);
   // A split of the member's contribution is a mixed account's (its parts the schema has checked).
   // One sent for another account is refused; one stored from when the account was mixed is dropped.
   if (account.tax_treatment !== taxTreatment.enum.mixed) {
