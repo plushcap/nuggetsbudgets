@@ -202,6 +202,11 @@ export interface RetirementModelPerson {
   /** 744 (62) to 840 (70); null claims at full retirement age. */
   ss_claim_age_months: number | null;
   planning_age_years: number;
+  /**
+   * The age they die at, in years (a scenario's "dies at" lever): the projection has them die at the
+   * end of the year they reach it. Null: at their planning age.
+   */
+  death_age_years: number | null;
 }
 
 /** An account's mix: fractions that sum to 1. */
@@ -280,6 +285,12 @@ export interface RetirementModelCashFlow {
   owner_person_uuid: string | null;
   /** For income. */
   taxable: boolean;
+  /**
+   * For a pension or annuity with an owner: the share, in percent, that goes on after the owner's
+   * death (a joint-and-survivor option). Null: 0 for one with an owner (a single-life pension); a
+   * flow with no owner isn't changed by a death. Not read for other kinds.
+   */
+  survivor_percent: number | null;
 }
 
 export interface RetirementModel {
@@ -297,12 +308,33 @@ export interface RetirementModel {
 /** An amount for each treatment an account can have in a projection. */
 export type TreatmentCents = Record<ModelTaxTreatment, number>;
 
+/** A tax filing status, for the tax engine: `married` while a married couple (self and spouse) are both alive, else `single`. */
+export type RetirementFilingStatus = 'married' | 'single';
+
+/** One in-plan person's Social Security in a year, in cents (the plan's cut applied): their own, the spousal top-up, the survivor top-up. */
+export interface PersonSocialSecurityYear {
+  person_uuid: string;
+  own_cents: number;
+  /** On top of their own, while their spouse is alive and has claimed. */
+  spousal_cents: number;
+  /** On top of their own, after their spouse's death: the survivor benefit's excess over their own. */
+  survivor_cents: number;
+  total_cents: number;
+}
+
 export interface ProjectionYear {
   year: number;
   /** 12, or the months left of the start year. */
   months: number;
   /** Each in-plan person's age at their birthday this year. */
   ages: { person_uuid: string; age_years: number }[];
+  /** Each in-plan person: alive this year (a person dies at the end of the year they reach their death age). */
+  alive: { person_uuid: string; alive: boolean }[];
+  filing_status: RetirementFilingStatus;
+  /** Whether the household's spending is at the survivor share this year (an adult of the plan, self, spouse or partner, has died and another lives on). */
+  survivor_household: boolean;
+  /** Social Security by in-plan person; their totals sum to `income.social_security_cents`. */
+  social_security_by_person: PersonSocialSecurityYear[];
   /** At the year's end, after growth. */
   balances: TreatmentCents;
   total_balance_cents: number;

@@ -27,6 +27,7 @@ import {
   type HouseholdRelationship,
   type ModelTaxTreatment,
   type RetirementModel,
+  type RetirementFilingStatus,
   type RetirementModelCashFlow,
   type TaxTreatment,
 } from './retirementModel.js';
@@ -166,6 +167,8 @@ export const retirementPlanPersonBodySchema = z
     ss_benefit_at_fra: planAmount('ss_benefit_at_fra').nullable(),
     ss_claim_age_months: wholeNumberInput(744, 840, 'ss_claim_age_months must be from 744 (62) to 840 (70)').nullable(),
     planning_age_years: wholeNumberInput(50, 120, 'planning_age_years must be from 50 to 120'),
+    /** The age they die at (a scenario's lever: an early death); null is their planning age. */
+    death_age_years: wholeNumberInput(0, 120, 'death_age_years must be from 0 to 120').nullable(),
   })
   .partial();
 export type RetirementPlanPersonBody = z.infer<typeof retirementPlanPersonBodySchema>;
@@ -182,6 +185,7 @@ export const retirementPlanPersonSchema = z.object({
   ss_benefit_at_fra: nullableResponseAmount,
   ss_claim_age_months: z.number().int().nullable(),
   planning_age_years: z.number().int(),
+  death_age_years: z.number().int().nullable(),
   /** A scenario's row: the fields it overrides (the rest are the base's); empty in a base plan's row. */
   overridden_fields: z.array(z.string()),
   created_at: instant,
@@ -377,6 +381,11 @@ const cashFlowFields = {
   essential: z.boolean({ error: 'essential must be true or false' }),
   owner_person_id: personRef('owner_person_id').nullable(),
   taxable: z.boolean({ error: 'taxable must be true or false' }),
+  /**
+   * A pension's or annuity's share, in percent, that goes on after its owner's death (a
+   * joint-and-survivor option); null is 0 for one with an owner. Read only for a pension or annuity.
+   */
+  survivor_percent: percentInput('survivor_percent', 2, 5, 0, 100).nullable(),
   /** In a scenario, with overrides_cash_flow_id: the base flow is removed. */
   excluded: z.boolean({ error: 'excluded must be true or false' }),
 };
@@ -421,6 +430,7 @@ export const retirementCashFlowSchema = z.object({
   essential: z.boolean(),
   owner_person_id: z.number().int().nullable(),
   taxable: z.boolean(),
+  survivor_percent: nullableResponseDecimal,
   overrides_cash_flow_id: z.number().int().nullable(),
   overrides_cash_flow_uuid: z.uuid().nullable(),
   excluded: z.boolean(),
@@ -676,6 +686,12 @@ export interface RetirementProjectionYearSummary {
   taxes: string;
   surplus: string;
   shortfall: string;
+  /** Each in-plan person: alive this year (a person dies at the end of the year they reach their death age). */
+  alive: { person_uuid: string; alive: boolean }[];
+  /** `married` while a married couple (self and spouse) both live, else `single`. */
+  filing_status: RetirementFilingStatus;
+  /** Whether spending is at the survivor share this year (an adult of the plan, self, spouse or partner, has died and another lives on). */
+  survivor_household: boolean;
 }
 
 /** One year of the projection, whole (`detail=years`). */
@@ -684,6 +700,8 @@ export interface RetirementProjectionYearDetail extends RetirementProjectionYear
   income: { salary: string; social_security: string; pension_annuity: string; other: string; total: string };
   spending: { essential: string; optional: string; total: string };
   withdrawals: TreatmentAmounts;
+  /** Social Security by in-plan person: their own, the spousal top-up and the survivor top-up (the plan's cut applied). */
+  social_security_by_person: { person_uuid: string; own: string; spousal: string; survivor: string; total: string }[];
 }
 
 /** A plan person as the projection reads them, with their Social Security worked out. */
@@ -706,6 +724,23 @@ export interface RetirementProjectionPerson {
   ss_benefit_at_fra: string | null;
   /** Today's dollars a month from the claim age (before the plan's ss_cut); 0 for a person the plan doesn't model, as the engine counts them. */
   ss_monthly_benefit: string;
+  /** The age they die at in the projection, in years: the plan's death age, else the planning age. Null for a person the plan doesn't model. */
+  death_age_years: number | null;
+  /** The year they die in (at its end); null for a person the plan doesn't model. */
+  death_year: number | null;
+  /**
+   * `spouse`: married in the plan (self and spouse), so spousal and survivor benefits apply;
+   * `partner_not_eligible`: an unmarried couple, which Social Security pays neither; null otherwise.
+   */
+  spouse_eligibility: 'spouse' | 'partner_not_eligible' | null;
+  /** The spousal top-up on their own benefit a month (before the cut), from `start_age_months` until either dies; null when none is due. */
+  ss_spousal: { start_age_months: number; start_year: number; monthly_benefit: string } | null;
+  /**
+   * After their spouse's death (as the projection has it), the benefit a month (before the cut):
+   * the larger of their own and the survivor benefit, from `start_age_months`; `top_up` is its excess
+   * over their own. Null when none is due (not married, they die first, or the spouse has no benefit).
+   */
+  ss_survivor: { start_age_months: number; start_year: number; monthly_benefit: string; top_up: string } | null;
 }
 
 /** GET /api/retirement/plans/:uuid/projection: the engine run on the server over the plan's model, the same code the page runs. */

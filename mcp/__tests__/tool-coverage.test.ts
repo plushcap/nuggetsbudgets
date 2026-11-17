@@ -1113,6 +1113,17 @@ const CASES: Record<string, ToolCase[]> = {
       args: { plan_uuid: SCENARIO, person_uuid: PERSON, retirement_age_months: null, ss_benefit_at_fra: null, ss_claim_age_months: null },
       calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/people/${PERSON}`, { retirement_age_months: null, ss_benefit_at_fra: null, ss_claim_age_months: null })],
     },
+    {
+      label: 'a scenario of an early death',
+      args: { plan_uuid: SCENARIO, person_uuid: PERSON, death_age_years: 72 },
+      calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/people/${PERSON}`, { death_age_years: 72 })],
+      rejects: [{ death_age_years: 121 }, { death_age_years: 72.5 }],
+    },
+    {
+      label: 'the death age back to the planning age',
+      args: { plan_uuid: SCENARIO, person_uuid: PERSON, death_age_years: null },
+      calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/people/${PERSON}`, { death_age_years: null })],
+    },
   ],
   reset_retirement_plan_person: [
     { args: { plan_uuid: SCENARIO, person_uuid: PERSON }, calls: [send('DELETE', `/api/retirement/plans/${SCENARIO}/people/${PERSON}`)] },
@@ -1232,6 +1243,13 @@ const CASES: Record<string, ToolCase[]> = {
       rejects: [{ direction: 'sideways' }, { every_n_years: 0 }, { start_person_id: -1 }],
     },
     {
+      label: 'a joint-and-survivor pension',
+      args: { plan_uuid: PLAN, name: 'Joint pension', direction: 'income', kind: 'pension', amount: 1200, frequency: 'monthly', owner_person_id: 4, survivor_percent: 50 },
+      calls: [send('POST', `/api/retirement/plans/${PLAN}/cash-flows`, {
+        name: 'Joint pension', direction: 'income', kind: 'pension', amount: 1200, frequency: 'monthly', owner_person_id: 4, survivor_percent: 50,
+      })],
+    },
+    {
       label: 'a scenario that leaves a base flow out',
       args: { plan_uuid: SCENARIO, overrides_cash_flow_id: 12, excluded: true },
       calls: [send('POST', `/api/retirement/plans/${SCENARIO}/cash-flows`, { overrides_cash_flow_id: 12, excluded: true })],
@@ -1255,6 +1273,11 @@ const CASES: Record<string, ToolCase[]> = {
       calls: [send('PUT', `/api/retirement/plans/${PLAN}/cash-flows/${FLOW}`, {
         frequency: 'annual', every_n_years: 5, start_kind: 'person_age', start_person_id: 4, start_age_years: 60, cola_percent: 2, owner_person_id: 4,
       })],
+    },
+    {
+      label: 'a survivor share in a scenario',
+      args: { plan_uuid: SCENARIO, cash_flow_uuid: FLOW, survivor_percent: '66.67' },
+      calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/cash-flows/${FLOW}`, { survivor_percent: '66.67' })],
     },
   ],
   delete_retirement_cash_flow: [

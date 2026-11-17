@@ -42,7 +42,7 @@ import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import ScenarioChange from './ScenarioChange';
-import { cashFlowBody, cashFlowForm, cashFlowTemplates, type PersonIds } from './cashFlowForm';
+import { cashFlowBody, cashFlowForm, cashFlowTemplates, hasSurvivorShare, type PersonIds } from './cashFlowForm';
 import { bodyToSend } from './scenarioBody';
 import { AmountField, DateField, SelectField, TextNumberField, amountValue, choicesOf, numberText, personChoices } from './formParts';
 import { CASH_FLOW_KIND_LABELS, END_LABELS, FREQUENCY_LABELS, INFLATION_LABELS, START_LABELS, cashFlowTiming } from './retirementText';
@@ -69,6 +69,7 @@ const flowSchema = z.object({
   essential: z.boolean(),
   taxable: z.boolean(),
   owner_person: z.string(),
+  survivor_percent: numberText('Survivor share', 0, 100, { decimals: 2, optional: true }),
 });
 
 const DIRECTION_LABELS = { income: 'Income', expense: 'Expense' } as const;
@@ -119,9 +120,9 @@ const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, desc
     resolver: zodResolver(flowSchema) as never,
   });
   useFormReset(reset, initial, [open, resetKey]);
-  const [direction, frequency, repeats, startKind, endKind, essential, taxable] = useWatch({
+  const [direction, kind, frequency, repeats, startKind, endKind, essential, taxable, owner] = useWatch({
     control,
-    name: ['direction', 'frequency', 'repeats', 'start_kind', 'end_kind', 'essential', 'taxable'],
+    name: ['direction', 'kind', 'frequency', 'repeats', 'start_kind', 'end_kind', 'essential', 'taxable', 'owner_person'],
   });
   const { errors } = formState;
   const id = (name: string) => `cash-flow-${name}`;
@@ -242,6 +243,21 @@ const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, desc
                   hint="A pension’s cost-of-living increase, in dollars a year. Leave it empty to keep pace with inflation; 0 for a fixed pension."
                   error={errors.cola_percent}
                 />
+                {hasSurvivorShare({ direction, kind }) && (
+                  <TextNumberField
+                    control={control}
+                    name="survivor_percent"
+                    id={id('survivor')}
+                    label="Paid on after the owner’s death"
+                    unit="%"
+                    hint={
+                      owner === 'none'
+                        ? 'For a pension with an owner (Whose): a death in the plan doesn’t change one with none.'
+                        : 'A joint-and-survivor option: the share the survivor keeps, often 50%, 75% or 100%. Empty for a single-life pension, which stops.'
+                    }
+                    error={errors.survivor_percent}
+                  />
+                )}
                 <ToggleField label="Taxed as income" checked={taxable} onCheckedChange={(checked) => setValue('taxable', checked, { shouldDirty: true })} />
               </>
             ) : (

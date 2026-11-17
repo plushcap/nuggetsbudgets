@@ -141,6 +141,12 @@ export interface RetirementPlanSettings {
   phases: { slow_go_age: number; slow_go_percent: number; no_go_age: number; no_go_percent: number };
   /** Success also needs the ending balance at or above this, in today's dollars. */
   target: { min_ending_balance: string };
+  /**
+   * After the death of an adult of the plan (self, spouse or partner), with another living on: the
+   * household's spending (budget lines and expense cash flows) as a percent of what it would have
+   * been, from the year after the death.
+   */
+  survivor_spending_percent: number;
 }
 
 export const DEFAULT_RETIREMENT_SETTINGS: RetirementPlanSettings = {
@@ -165,6 +171,7 @@ export const DEFAULT_RETIREMENT_SETTINGS: RetirementPlanSettings = {
   spending_curve: 'flat',
   phases: { slow_go_age: 75, slow_go_percent: -10, no_go_age: 85, no_go_percent: -20 },
   target: { min_ending_balance: '0.00' },
+  survivor_spending_percent: 75,
 };
 
 /** A settings document with every key optional, nested ones too: a scenario's, or a base's as stored. Unknown keys are refused. */
@@ -187,6 +194,7 @@ export const retirementPlanSettingsPatchSchema = z.strictObject({
     })
     .optional(),
   target: z.strictObject(targetShape).partial().optional(),
+  survivor_spending_percent: percent(0, 100).optional(),
 });
 export type RetirementPlanSettingsPatch = z.infer<typeof retirementPlanSettingsPatchSchema>;
 
@@ -220,6 +228,7 @@ export function mergeRetirementSettings(base: RetirementPlanSettings, ...patches
       spending_curve: patch.spending_curve ?? out.spending_curve,
       phases: overlay(out.phases, patch.phases),
       target: overlay(out.target, patch.target),
+      survivor_spending_percent: patch.survivor_spending_percent ?? out.survivor_spending_percent,
     };
   }
   return out;

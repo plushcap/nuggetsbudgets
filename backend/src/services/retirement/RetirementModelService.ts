@@ -396,6 +396,7 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
       ss_benefit_at_fra_cents: row ? centsOrNull(row.ss_benefit_at_fra) : null,
       ss_claim_age_months: row ? row.ss_claim_age_months : null,
       planning_age_years: row ? row.planning_age_years : 95,
+      death_age_years: row ? row.death_age_years : null,
     };
   });
   const peopleMeta = people.map((p) => {
@@ -640,5 +641,6 @@ function cashFlowOf(f: CashFlowRow, uuidOfPerson: (id: number | null) => string 
     essential: f.essential,
     owner_person_uuid: uuidOfPerson(f.owner_person_id),
     taxable: f.taxable,
+    survivor_percent: f.survivor_percent === null ? null : Number(f.survivor_percent),
   };
 }

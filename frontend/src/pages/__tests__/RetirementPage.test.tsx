@@ -51,8 +51,24 @@ const household = {
 
 /** The model the server builds for a plan; `scenarioRows` marks Sam's row and the travel fate as the scenario's. */
 type AccountMetaOver = Partial<RetirementModelAnswer['accounts'][number]>;
+type ModelPerson = RetirementModelAnswer['model']['people'][number];
 
-function modelAnswer({ planUuid = BASE_UUID, scenarioRows = false, splitAsOf = '2026-01-10', accountMeta = {} as AccountMetaOver, warnings = [] as RetirementModelAnswer['warnings'] } = {}): RetirementModelAnswer {
+function modelAnswer({
+  planUuid = BASE_UUID,
+  scenarioRows = false,
+  splitAsOf = '2026-01-10',
+  accountMeta = {} as AccountMetaOver,
+  warnings = [] as RetirementModelAnswer['warnings'],
+  samOver = {} as Partial<ModelPerson>,
+  extraPeople = [] as ModelPerson[],
+} = {}): RetirementModelAnswer {
+  const answer = modelAnswerOf({ planUuid, scenarioRows, splitAsOf, accountMeta, warnings });
+  answer.model.people = [...answer.model.people.map((p) => (p.uuid === SAM ? { ...p, ...samOver } : p)), ...extraPeople];
+  answer.people = [...answer.people, ...extraPeople.map((p, at) => ({ person_uuid: p.uuid, person_id: 3 + at, source: 'base' as const, overridden_fields: [] }))];
+  return answer;
+}
+
+function modelAnswerOf({ planUuid, scenarioRows, splitAsOf, accountMeta, warnings }: { planUuid: string; scenarioRows: boolean; splitAsOf: string; accountMeta: AccountMetaOver; warnings: RetirementModelAnswer['warnings'] }): RetirementModelAnswer {
   return {
     plan: { uuid: planUuid, name: planUuid === BASE_UUID ? 'Our plan' : 'Retire early', is_scenario: planUuid !== BASE_UUID, base_plan_uuid: BASE_UUID },
     model: {
@@ -71,6 +87,7 @@ function modelAnswer({ planUuid = BASE_UUID, scenarioRows = false, splitAsOf = '
           ss_benefit_at_fra_cents: 300_000,
           ss_claim_age_months: 67 * 12,
           planning_age_years: 95,
+          death_age_years: null,
         },
         {
           uuid: AVA,
@@ -84,6 +101,7 @@ function modelAnswer({ planUuid = BASE_UUID, scenarioRows = false, splitAsOf = '
           ss_benefit_at_fra_cents: null,
           ss_claim_age_months: null,
           planning_age_years: 95,
+          death_age_years: null,
         },
       ],
       accounts: [
@@ -263,7 +281,7 @@ describe('RetirementPage', () => {
   });
 
   it('saves a person’s plan figures, and shows what the claim age pays', async () => {
-    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ id: 1, uuid: uuidFor(43, 1), plan_id: 1, person_id: 1, person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 70 * 12, planning_age_years: 95, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ id: 1, uuid: uuidFor(43, 1), plan_id: 1, person_id: 1, person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 70 * 12, planning_age_years: 95, death_age_years: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
     renderPage('/retirement?tab=people');
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
     const dialog = await screen.findByRole('dialog');
@@ -284,6 +302,7 @@ describe('RetirementPage', () => {
       ss_benefit_at_fra: '3000.00',
       ss_claim_age_months: 67 * 12,
       planning_age_years: 95,
+      death_age_years: null,
     });
   });
 
@@ -299,7 +318,7 @@ describe('RetirementPage', () => {
   });
 
   it('saves only the fields changed in a scenario', async () => {
-    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ id: 1, uuid: uuidFor(43, 1), plan_id: 2, person_id: 1, person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, overridden_fields: ['retirement_age_months'], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ id: 1, uuid: uuidFor(43, 1), plan_id: 2, person_id: 1, person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, death_age_years: null, overridden_fields: ['retirement_age_months'], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
     renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=people`);
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
     const dialog = await screen.findByRole('dialog');
@@ -451,14 +470,14 @@ describe('RetirementPage', () => {
       id: 10, uuid: BASE_FLOW, plan_id: 1, name: 'Pension', direction: 'income', kind: 'pension', amount: '1000.00', frequency: 'monthly', every_n_years: null,
       start_kind: 'person_age', start_person_id: 1, start_age_years: 75, start_date: null, end_kind: 'never', end_person_id: null, end_age_years: null, end_date: null,
       inflation_class: 'general', cola_percent: null, essential: true, owner_person_id: 1, taxable: true, overrides_cash_flow_id: null, overrides_cash_flow_uuid: null,
-      excluded: false, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...over,
+      survivor_percent: null, excluded: false, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...over,
     });
     const change = flowRow({ id: 11, uuid: CHANGE, plan_id: 2, end_kind: 'person_age', end_person_id: 1, end_age_years: 70, overrides_cash_flow_id: 10, overrides_cash_flow_uuid: BASE_FLOW, overridden_fields: ['end_kind', 'end_person_id', 'end_age_years', 'end_date'] });
     const problem = 'A flow can\'t end before it starts: the end age is below the start age.';
     const leftOutFlow = {
       uuid: CHANGE, name: 'Pension', direction: 'income', kind: 'pension', amount_cents: 100_000, frequency: 'monthly', every_n_years: null,
       start: { kind: 'person_age', person_uuid: SAM, age_years: 75 }, end: { kind: 'person_age', person_uuid: SAM, age_years: 70 },
-      inflation_class: 'general', cola_percent: null, essential: true, owner_person_uuid: SAM, taxable: true,
+      inflation_class: 'general', cola_percent: null, essential: true, owner_person_uuid: SAM, taxable: true, survivor_percent: null,
     } as const;
     const server = serve({
       'GET /retirement/plans/:uuid/model': (req: ApiRequest) => {
@@ -623,6 +642,109 @@ describe('RetirementPage', () => {
     expect(recent).toHaveTextContent('from a statement of Oct 31, 2026');
     expect(screen.queryByText(/Update the mix/)).toBeNull();
     expect(recent).not.toHaveTextContent('Over six months');
+  });
+
+  describe('spouses and survivors', () => {
+    const LEE = uuidFor(41, 3);
+    const lee = (over: Partial<ModelPerson> = {}): ModelPerson => ({
+      uuid: LEE,
+      name: 'Lee',
+      birth_date: '1982-08-20',
+      relationship: 'spouse',
+      in_plan: true,
+      retirement_age_months: null,
+      annual_salary_cents: 0,
+      salary_growth_percent: 0,
+      ss_benefit_at_fra_cents: 100_000,
+      ss_claim_age_months: 67 * 12,
+      planning_age_years: 95,
+      death_age_years: null,
+      ...over,
+    });
+    const withLee = (over: Partial<ModelPerson> = {}, samOver: Partial<ModelPerson> = {}) =>
+      serve({ 'GET /retirement/plans/:uuid/model': (req: ApiRequest) => modelAnswer({ planUuid: req.params.uuid, extraPeople: [lee(over)], samOver }) });
+
+    it('shows each spouse’s spousal top-up and survivor benefit', async () => {
+      withLee();
+      renderPage('/retirement?tab=people');
+      // Lee: own $1,000; half of Sam's $3,000 less it, a $500 top-up from Lee's claim at 67 (2049).
+      const leeCard = await screen.findByRole('region', { name: 'Lee' });
+      const spousal = within(leeCard).getByText('Spousal top-up').closest('div')!.parentElement!;
+      expect(spousal).toHaveTextContent('+$500.00 a month');
+      expect(spousal).toHaveTextContent('From 67 (2049), while both live');
+      // Sam dies at the end of 2075 (95), Lee in 2077: Lee takes Sam's $3,000.
+      const survivor = within(leeCard).getByText('Survivor benefit').closest('div')!.parentElement!;
+      expect(survivor).toHaveTextContent('$3,000.00 a month');
+      expect(survivor).toHaveTextContent('After Sam’s death (the end of 2075)');
+      const samCard = screen.getByRole('region', { name: 'Sam' });
+      expect(within(samCard).getByText(/Their own benefit is at least half of Lee’s/)).toBeInTheDocument();
+      expect(within(samCard).getByText(/In this plan they don’t outlive Lee/)).toBeInTheDocument();
+    });
+
+    it('says why there is no spousal top-up when a death comes before both claims', async () => {
+      // Sam dies at 60 (2040), before claiming at 67; Lee's own $1,000 is under half of Sam's $3,000.
+      withLee({}, { death_age_years: 60 });
+      renderPage('/retirement?tab=people');
+      const leeCard = await screen.findByRole('region', { name: 'Lee' });
+      expect(within(leeCard).getByText(/one of them dies before both have claimed/)).toBeInTheDocument();
+      // Sam died unclaimed before full retirement age: Lee gets Sam's whole $3,000 from Lee's claim.
+      expect(within(leeCard).getByText(/After Sam’s death \(the end of 2040\)/)).toBeInTheDocument();
+    });
+
+    it('says a partner gets neither benefit', async () => {
+      withLee({ relationship: 'partner' });
+      renderPage('/retirement?tab=people');
+      const leeCard = await screen.findByRole('region', { name: 'Lee' });
+      expect(within(leeCard).getByText(/Social Security pays them only to a spouse: Lee is a partner/)).toBeInTheDocument();
+      expect(within(leeCard).queryByText('Spousal top-up')).toBeNull();
+    });
+
+    it('saves a scenario’s death age, and marks the death on the overview', async () => {
+      const server = serve({
+        'GET /retirement/plans/:uuid/model': (req: ApiRequest) =>
+          modelAnswer({ planUuid: req.params.uuid, scenarioRows: req.params.uuid === SCENARIO_UUID, extraPeople: [lee()], samOver: req.params.uuid === SCENARIO_UUID ? { death_age_years: 70 } : {} }),
+        'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ id: 1, uuid: uuidFor(43, 1), plan_id: 2, person_id: 1, person_uuid: SAM, retirement_age_months: 65 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, death_age_years: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }),
+      });
+      renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=people`);
+      const samCard = await screen.findByRole('region', { name: 'Sam' });
+      expect(within(samCard).getByText('70, at the end of 2050')).toBeInTheDocument();
+      // Lee outlives Sam: Sam's $3,000 from Lee's claim.
+      expect(within(screen.getByRole('region', { name: 'Lee' })).getByText(/After Sam’s death \(the end of 2050\)/)).toBeInTheDocument();
+      await userEvent.click(within(samCard).getByRole('button', { name: 'Edit Sam’s plan' }));
+      const dialog = await screen.findByRole('dialog');
+      const death = within(dialog).getByLabelText('Dies at age');
+      expect(death).toHaveValue('70');
+      await userEvent.clear(death);
+      await userEvent.type(death, '72');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
+      expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.body).toEqual({ death_age_years: 72 });
+    });
+  });
+
+  it('saves a pension’s survivor share', async () => {
+    const server = serve({ 'POST /retirement/plans/:uuid/cash-flows': { status: 500, body: { error: 'x', code: 'INTERNAL_ERROR', requestId: 'r' } } });
+    renderPage('/retirement?tab=events');
+    await userEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Pension' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Amount, in today’s dollars'), '1500');
+    await userEvent.type(within(dialog).getByLabelText('Paid on after the owner’s death'), '50');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(server.calls('POST /retirement/plans/:uuid/cash-flows')).toHaveLength(1));
+    expect(server.calls('POST /retirement/plans/:uuid/cash-flows')[0]?.body).toMatchObject({ kind: 'pension', owner_person_id: 1, survivor_percent: '50' });
+  });
+
+  it('saves a scenario’s survivor spending share as only that change', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid': (req: ApiRequest) => ({ ...scenario, settings: (req.body as { settings: object }).settings }) });
+    renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=assumptions`);
+    const share = await screen.findByLabelText('After a death, spending is');
+    expect(share).toHaveValue('75');
+    await userEvent.clear(share);
+    await userEvent.type(share, '60');
+    await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { survivor_spending_percent: 60 } });
   });
 
   it('saves a scenario’s assumptions as only what it changes', async () => {

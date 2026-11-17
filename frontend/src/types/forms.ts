@@ -627,6 +627,8 @@ export interface PlanPersonFormData {
   /** The claim age in months (744 to 840), or 'fra' for full retirement age. */
   ss_claim_age: string;
   planning_age_years: string;
+  /** The age they die at, a scenario's what-if; '' is their planning age. */
+  death_age_years: string;
 }
 
 export const createDefaultPlanPersonForm = (): PlanPersonFormData => ({
@@ -638,6 +640,7 @@ export const createDefaultPlanPersonForm = (): PlanPersonFormData => ({
   ss_benefit_at_fra: null,
   ss_claim_age: 'fra',
   planning_age_years: '95',
+  death_age_years: '',
 });
 
 /** A budget item's fate in retirement (Spending tab). */
@@ -691,6 +694,8 @@ export interface CashFlowFormData {
   essential: boolean;
   taxable: boolean;
   owner_person: string;
+  /** A pension's or annuity's share paid on after its owner's death, in percent; '' is none. */
+  survivor_percent: string;
 }
 
 export const createDefaultCashFlowForm = (): CashFlowFormData => ({
@@ -714,6 +719,7 @@ export const createDefaultCashFlowForm = (): CashFlowFormData => ({
   essential: true,
   taxable: true,
   owner_person: 'none',
+  survivor_percent: '',
 });
 
 /** A split of a mixed account's money by treatment, each part's percent as text ('' for none). */
@@ -801,6 +807,8 @@ export interface RetirementAssumptionsFormData {
   spending_curve: RetirementSpendingCurve;
   phases: { slow_go_age: string; slow_go_percent: string; no_go_age: string; no_go_percent: string };
   min_ending_balance: number | null;
+  /** After a death in the plan: the household's spending, as a percent of what it would have been. */
+  survivor_spending_percent: string;
 }
 
 const text = (value: number): string => String(value);
@@ -837,4 +845,5 @@ export const createRetirementAssumptionsForm = (settings: RetirementPlanSettings
     no_go_percent: text(settings.phases.no_go_percent),
   },
   min_ending_balance: Number(settings.target.min_ending_balance) || null,
+  survivor_spending_percent: text(settings.survivor_spending_percent),
 });

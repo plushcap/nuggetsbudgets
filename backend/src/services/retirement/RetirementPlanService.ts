@@ -283,6 +283,7 @@ interface PlanPersonValues {
   ss_benefit_at_fra: Amount | null;
   ss_claim_age_months: number | null;
   planning_age_years: number;
+  death_age_years: number | null;
 }
 
 interface AccountSettingsValues {
@@ -307,7 +308,7 @@ interface SpendingValues {
   follows_curve: boolean;
 }
 
-const PLAN_PERSON_FIELDS = ['retirement_age_months', 'annual_salary', 'salary_growth_percent', 'ss_benefit_at_fra', 'ss_claim_age_months', 'planning_age_years'] as const;
+const PLAN_PERSON_FIELDS = ['retirement_age_months', 'annual_salary', 'salary_growth_percent', 'ss_benefit_at_fra', 'ss_claim_age_months', 'planning_age_years', 'death_age_years'] as const;
 
 /** A plan person's fields when no row says otherwise (a person a scenario adds that the base doesn't model). */
 export function defaultPlanPerson(): PlanPersonValues {
@@ -318,6 +319,7 @@ export function defaultPlanPerson(): PlanPersonValues {
     ss_benefit_at_fra: null,
     ss_claim_age_months: null,
     planning_age_years: 95,
+    death_age_years: null,
   };
 }
 
@@ -560,6 +562,7 @@ const CASH_FLOW_FIELDS = [
   'essential',
   'owner_person_id',
   'taxable',
+  'survivor_percent',
   'excluded',
 ] as const;
 
@@ -655,6 +658,7 @@ export async function createCashFlow(planUuid: string, body: RetirementCashFlowC
       essential: true,
       owner_person_id: null,
       taxable: true,
+      survivor_percent: null,
       excluded: false,
     };
   }
@@ -694,6 +698,7 @@ type CashFlowValues = {
   essential: boolean;
   owner_person_id: number | null;
   taxable: boolean;
+  survivor_percent: string | number | null;
   excluded: boolean;
 };
 

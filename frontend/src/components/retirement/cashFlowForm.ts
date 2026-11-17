@@ -40,8 +40,13 @@ export function cashFlowForm(row: RetirementCashFlow, ids: PersonIds): CashFlowF
     essential: row.essential,
     taxable: row.taxable,
     owner_person: ids.uuidOf(row.owner_person_id) ?? 'none',
+    survivor_percent: text(row.survivor_percent),
   };
 }
+
+/** Whether a flow can have a survivor share: a pension or annuity coming in. */
+export const hasSurvivorShare = (form: Pick<CashFlowFormData, 'direction' | 'kind'>): boolean =>
+  form.direction === 'income' && (form.kind === 'pension' || form.kind === 'annuity');
 
 /** The whole row the form says, as a body (every field). */
 export function cashFlowBody(form: CashFlowFormData, ids: PersonIds): CashFlowBody {
@@ -70,6 +75,7 @@ export function cashFlowBody(form: CashFlowFormData, ids: PersonIds): CashFlowBo
     essential: form.direction === 'expense' ? form.essential : true,
     owner_person_id: person(form.owner_person),
     taxable: form.direction === 'income' ? form.taxable : true,
+    survivor_percent: hasSurvivorShare(form) && form.survivor_percent.trim() !== '' ? form.survivor_percent.trim() : null,
   };
 }
 
