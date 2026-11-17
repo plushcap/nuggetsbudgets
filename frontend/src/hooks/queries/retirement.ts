@@ -22,6 +22,7 @@ import {
   deleteRetirementAccountSettings,
   deleteRetirementCashFlow,
   deleteRetirementPlan,
+  deleteRetirementScenario,
   deleteRetirementPlanPerson,
   deleteRetirementSpendingItem,
   getHouseholdPeople,
@@ -39,6 +40,7 @@ import {
   updateRetirementPlan,
 } from '../../services/api';
 import { accountKeys, netWorthKeys, retirementKeys } from './keys';
+import { errorCode } from '../../utils/errors';
 
 /**
  * Retirement planning's queries and writes. Every write invalidates `retirementKeys.all`: the
@@ -106,17 +108,31 @@ export function useCreateRetirementPlanMutation() {
   return useMutation({ mutationFn: (data: RetirementPlanCreateInput) => createRetirementPlan(data), onSuccess: invalidate });
 }
 
+/**
+ * A plan's name, notes or settings. A save sent with `if_updated_at` that someone else's save has
+ * overtaken is refused (STALE_WRITE): the plan is read again, so the form shows theirs.
+ */
 export function useUpdateRetirementPlanMutation() {
   const invalidate = useInvalidateRetirement();
   return useMutation({
     mutationFn: ({ uuid, data }: { uuid: string; data: RetirementPlanUpdateInput }) => updateRetirementPlan(uuid, data),
     onSuccess: invalidate,
+    onError: (err) => {
+      if (errorCode(err) === 'STALE_WRITE') void invalidate();
+    },
   });
 }
 
+/** Delete the base plan with its scenarios: a ledger admin's. */
 export function useDeleteRetirementPlanMutation() {
   const invalidate = useInvalidateRetirement();
   return useMutation({ mutationFn: (uuid: string) => deleteRetirementPlan(uuid), onSuccess: invalidate });
+}
+
+/** Delete a scenario: any member's. */
+export function useDeleteRetirementScenarioMutation() {
+  const invalidate = useInvalidateRetirement();
+  return useMutation({ mutationFn: (uuid: string) => deleteRetirementScenario(uuid), onSuccess: invalidate });
 }
 
 export function usePutRetirementPlanPersonMutation() {

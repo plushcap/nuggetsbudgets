@@ -13,7 +13,13 @@ import FormActions from '../FormActions';
 import ConfirmationDialog from '../ConfirmationDialog';
 import { useConfirmation } from '../../hooks/useConfirmation';
 import { useFormReset } from '../../hooks/useFormReset';
-import { useCreateRetirementPlanMutation, useDeleteRetirementPlanMutation, useUpdateRetirementPlanMutation } from '../../hooks/queries/retirement';
+import {
+  useCreateRetirementPlanMutation,
+  useDeleteRetirementPlanMutation,
+  useDeleteRetirementScenarioMutation,
+  useUpdateRetirementPlanMutation,
+} from '../../hooks/queries/retirement';
+import { useAuth } from '../../contexts/AuthContext';
 import { createDefaultRetirementPlanNameForm, type RetirementPlanNameFormData } from '../../types/forms';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
@@ -79,15 +85,21 @@ interface ScenarioPickerProps {
 
 /**
  * The plan shown: the base plan or one of its scenarios, with New scenario, Rename and Delete.
- * A scenario starts empty, so it is the base plan until something in it is changed.
+ * A scenario starts empty, so it is the base plan until something in it is changed. Any member
+ * deletes a scenario; deleting the base plan, with every scenario, is a ledger admin's (the
+ * server's rule too), and its confirmation names what goes.
  */
 const ScenarioPicker: React.FC<ScenarioPickerProps> = ({ base, scenarios, current, onChoose }) => {
   const [dialog, setDialog] = useState<'new' | 'rename' | null>(null);
   const create = useCreateRetirementPlanMutation();
   const update = useUpdateRetirementPlanMutation();
-  const remove = useDeleteRetirementPlanMutation();
+  const removePlan = useDeleteRetirementPlanMutation();
+  const removeScenario = useDeleteRetirementScenarioMutation();
   const { confirmAsync, dialogProps } = useConfirmation();
+  const { tenantRole } = useAuth();
   const isBase = current.uuid === base.uuid;
+  const mayDelete = !isBase || tenantRole === 'admin';
+  const deleting = removePlan.isPending || removeScenario.isPending;
 
   const newScenario = async (name: string) => {
     try {
@@ -113,14 +125,20 @@ const ScenarioPicker: React.FC<ScenarioPickerProps> = ({ base, scenarios, curren
   };
 
   const deletePlan = async () => {
+    const named = scenarios.map((s) => `“${s.name}”`);
     const confirmed = await confirmAsync(
       isBase
         ? {
             title: `Delete the plan “${current.name}”?`,
-            message:
+            message: [
+              'This deletes the plan’s assumptions, its people’s salaries, benefits and ages, its account and spending choices, and its income and events.',
               scenarios.length > 0
-                ? `Its ${scenarios.length} ${scenarios.length === 1 ? 'scenario goes' : 'scenarios go'} with it. The household’s people, accounts and budget stay as they are.`
-                : 'The household’s people, accounts and budget stay as they are. You can start a new plan afterwards.',
+                ? `${scenarios.length === 1 ? 'Its scenario goes' : `Its ${scenarios.length} scenarios go`} with it: ${named.join(', ')}.`
+                : '',
+              'It can’t be undone. The household’s people, accounts and budget stay as they are.',
+            ]
+              .filter(Boolean)
+              .join(' '),
             confirmText: 'Delete plan',
           }
         : {
@@ -131,7 +149,7 @@ const ScenarioPicker: React.FC<ScenarioPickerProps> = ({ base, scenarios, curren
     );
     if (!confirmed) return;
     try {
-      await remove.mutateAsync(current.uuid);
+      await (isBase ? removePlan : removeScenario).mutateAsync(current.uuid);
       toast.success(isBase ? 'Plan deleted' : 'Scenario deleted');
       if (!isBase) onChoose(base.uuid);
     } catch (err) {
@@ -167,9 +185,13 @@ const ScenarioPicker: React.FC<ScenarioPickerProps> = ({ base, scenarios, curren
         <DropdownMenu.Content align="end">
           <DropdownMenu.Item onSelect={() => setDialog('rename')}>Rename</DropdownMenu.Item>
           <DropdownMenu.Separator />
-          <DropdownMenu.Item color="red" onSelect={() => void deletePlan()}>
-            {isBase ? 'Delete plan' : 'Delete scenario'}
-          </DropdownMenu.Item>
+          {mayDelete ? (
+            <DropdownMenu.Item color="red" onSelect={() => void deletePlan()}>
+              {isBase ? 'Delete plan' : 'Delete scenario'}
+            </DropdownMenu.Item>
+          ) : (
+            <DropdownMenu.Item disabled>Deleting the plan takes a ledger admin</DropdownMenu.Item>
+          )}
         </DropdownMenu.Content>
       </DropdownMenu.Root>
 
@@ -191,7 +213,7 @@ const ScenarioPicker: React.FC<ScenarioPickerProps> = ({ base, scenarios, curren
         submitText="Rename"
         onSubmit={rename}
       />
-      <ConfirmationDialog {...dialogProps} isLoading={remove.isPending} />
+      <ConfirmationDialog {...dialogProps} isLoading={deleting} />
     </Flex>
   );
 };

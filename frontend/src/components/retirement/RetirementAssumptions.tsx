@@ -260,7 +260,8 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
     const next = settingsOf(values);
     const settings = isScenario ? settingsPatch(baseSettingsOf(base.settings), next) : next;
     try {
-      await update.mutateAsync({ uuid: plan.uuid, data: { settings } });
+      // As of the plan read: a save of someone else's since is refused (STALE_WRITE), not overwritten.
+      await update.mutateAsync({ uuid: plan.uuid, data: { settings, if_updated_at: plan.updated_at } });
       toast.success('Assumptions saved');
     } catch (err) {
       logger.error({ err }, 'Failed to save retirement assumptions');
@@ -270,7 +271,7 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
 
   const restoreBase = async () => {
     try {
-      await update.mutateAsync({ uuid: plan.uuid, data: { settings: {} } });
+      await update.mutateAsync({ uuid: plan.uuid, data: { settings: {}, if_updated_at: plan.updated_at } });
       toast.success('The base plan’s assumptions again');
     } catch (err) {
       logger.error({ err }, 'Failed to reset scenario assumptions');

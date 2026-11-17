@@ -4,7 +4,7 @@ import { amountText, numberOf } from './formParts';
 import { addMonthsToDay } from './retirementText';
 
 /** A cash flow's body with every field it has (a scenario's change sends only those that differ: bodyToSend). */
-export type CashFlowBody = { [K in keyof Omit<RetirementCashFlowUpdateInput, 'excluded'>]-?: Exclude<RetirementCashFlowUpdateInput[K], undefined> };
+export type CashFlowBody = { [K in keyof Omit<RetirementCashFlowUpdateInput, 'excluded' | 'if_updated_at'>]-?: Exclude<RetirementCashFlowUpdateInput[K], undefined> };
 
 /**
  * A cash flow's form from its row, and its body from the form. People are uuids in the form

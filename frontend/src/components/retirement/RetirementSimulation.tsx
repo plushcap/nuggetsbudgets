@@ -235,12 +235,12 @@ const RetirementSimulationSection: React.FC<SimulationSectionProps> = ({ model, 
     const baseSimulation = objectOf(base.settings.simulation);
     const baseSeed = typeof baseSimulation['seed'] === 'number' ? baseSimulation['seed'] : DEFAULT_RETIREMENT_SETTINGS.simulation.seed;
     try {
-      await update.mutateAsync({ uuid: base.uuid, data: { settings: { ...base.settings, simulation: { ...baseSimulation, seed: nextSeed(baseSeed) } } } });
+      await update.mutateAsync({ uuid: base.uuid, data: { settings: { ...base.settings, simulation: { ...baseSimulation, seed: nextSeed(baseSeed) } }, if_updated_at: base.updated_at } });
       if (ownSeed) {
         const rest = Object.fromEntries(Object.entries(objectOf(plan.settings.simulation)).filter(([key]) => key !== 'seed'));
         const others = Object.fromEntries(Object.entries(plan.settings).filter(([key]) => key !== 'simulation'));
         const settings = Object.keys(rest).length > 0 ? { ...others, simulation: rest } : others;
-        await update.mutateAsync({ uuid: plan.uuid, data: { settings } });
+        await update.mutateAsync({ uuid: plan.uuid, data: { settings, if_updated_at: plan.updated_at } });
       }
     } catch (err) {
       logger.error({ err }, 'Failed to save a new simulation seed');
