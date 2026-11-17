@@ -186,9 +186,9 @@ export function createPathRandom(seed: number, path: number): () => number {
   const ofSeed = splitmix32(seed);
   const fill = splitmix32(ofSeed() ^ Math.imul((path | 0) + 1, 0x85ebca6b));
   let a = fill();
-  let b = fill();
-  let c = fill() ^ ofSeed();
-  let d = fill() ^ ofSeed();
+  const b = fill();
+  const c = fill() ^ ofSeed();
+  const d = fill() ^ ofSeed();
   if ((a | b | c | d) === 0) a = 1;
   return xoshiro128ss(a, b, c, d);
 }
