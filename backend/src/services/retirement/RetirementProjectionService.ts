@@ -13,6 +13,7 @@ import {
   projectRetirement,
   settingsReturns,
   simulateRetirement,
+  socialSecurityPlans,
   type ProjectionYear,
   type RetirementModelAnswer,
   type RetirementProjectionAnswer,
@@ -53,6 +54,9 @@ function yearSummary(y: ProjectionYear): RetirementProjectionYearSummary {
     taxes: centsToAmount(y.taxes_cents),
     surplus: centsToAmount(y.surplus_cents),
     shortfall: centsToAmount(y.shortfall_cents),
+    alive: y.alive,
+    filing_status: y.filing_status,
+    survivor_household: y.survivor_household,
   };
 }
 
@@ -73,6 +77,13 @@ function yearDetail(y: ProjectionYear): RetirementProjectionYearDetail {
       total: centsToAmount(y.spending.total_cents),
     },
     withdrawals: amounts(y.withdrawals),
+    social_security_by_person: y.social_security_by_person.map((p) => ({
+      person_uuid: p.person_uuid,
+      own: centsToAmount(p.own_cents),
+      spousal: centsToAmount(p.spousal_cents),
+      survivor: centsToAmount(p.survivor_cents),
+      total: centsToAmount(p.total_cents),
+    })),
   };
 }
 
@@ -105,7 +116,7 @@ export function simulationAnswer(answer: RetirementModelAnswer, request: Simulat
   const wanted = request.paths ?? model.settings.simulation.paths;
   const paths = Math.min(wanted, RETIREMENT_ROUTE_SIMULATION_MAX_PATHS);
   const run = simulateRetirement(model, { paths, ...(request.seed !== undefined && { seed: request.seed }) });
-  const person = model.people.find((p) => p.uuid === run.depletion.person_uuid);
+  const nameOf = (uuid: string | null): string | null => model.people.find((p) => p.uuid === uuid)?.name ?? null;
   return {
     paths: run.paths,
     paths_capped: wanted > paths,
@@ -117,7 +128,7 @@ export function simulationAnswer(answer: RetirementModelAnswer, request: Simulat
     shortfall_chance: run.shortfall_chance,
     bands: run.bands.map((band) => ({ year: band.year, ...percentileAmounts(band) })),
     ending_balance: percentileAmounts(run.ending_balance),
-    depletion: { ...run.depletion, name: person?.name ?? null },
+    depletion: { ...run.depletion, name: nameOf(run.depletion.person_uuid), median_name: nameOf(run.depletion.median_person_uuid), p10_name: nameOf(run.depletion.p10_person_uuid) },
     method: SIMULATION_METHOD_TEXT,
     assumptions: {
       real_geometric_percent: run.returns.real_geometric_percent,
@@ -136,6 +147,8 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
   const earliest = earliestRetirement(model);
   const sustainable = maxSustainableSpending(model);
   const personByUuid = new Map(model.people.map((p) => [p.uuid, p]));
+  const ssPlanOf = new Map(socialSecurityPlans(model).map((plan) => [plan.person_uuid, plan]));
+  const yearOf = (index: number): number => Math.floor(index / 12);
   const { settings } = model;
   const set = settings.return_set === 'custom' ? null : RETIREMENT_RETURN_SETS[settings.return_set];
 
@@ -162,6 +175,7 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
     people: model.people.map((p) => {
       const fra = fullRetirementAgeMonths(p.birth_date);
       const claim = p.ss_claim_age_months ?? fra;
+      const ss = ssPlanOf.get(p.uuid);
       return {
         person_uuid: p.uuid,
         name: p.name,
@@ -175,6 +189,20 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
         ss_claim_factor: claimFactor(p.birth_date, claim),
         ss_benefit_at_fra: p.ss_benefit_at_fra_cents === null ? null : centsToAmount(p.ss_benefit_at_fra_cents),
         ss_monthly_benefit: centsToAmount(!p.in_plan || p.ss_benefit_at_fra_cents === null ? 0 : monthlyBenefitCents(p.ss_benefit_at_fra_cents, p.birth_date, claim)),
+        death_age_years: ss ? ss.death_age_years : null,
+        death_year: ss ? yearOf(ss.death_index) - 1 : null,
+        spouse_eligibility: ss?.eligibility ?? null,
+        ss_spousal: ss?.spousal
+          ? { start_age_months: ss.spousal.start_age_months, start_year: yearOf(ss.spousal.start_index), monthly_benefit: centsToAmount(ss.spousal.monthly_cents) }
+          : null,
+        ss_survivor: ss?.survivor
+          ? {
+              start_age_months: ss.survivor.start_age_months,
+              start_year: yearOf(ss.survivor.start_index),
+              monthly_benefit: centsToAmount(ss.survivor.monthly_cents),
+              top_up: centsToAmount(ss.survivor.top_up_cents),
+            }
+          : null,
       };
     }),
     years: detail === 'years' ? projection.years.map(yearDetail) : projection.years.map(yearSummary),

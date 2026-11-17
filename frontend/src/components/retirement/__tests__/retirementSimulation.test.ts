@@ -5,7 +5,7 @@ import { chanceText, depletionText, nextSeed } from '../RetirementSimulation';
 import type { RetirementWorkerRequest } from '../useRetirementProjection';
 
 const run = (depletion: Partial<RetirementSimulation['depletion']>): RetirementSimulation =>
-  ({ depletion: { person_uuid: 'a', depleted_share: 0, median_year: null, p10_year: null, median_age: null, p10_age: null, ...depletion } }) as RetirementSimulation;
+  ({ depletion: { person_uuid: 'a', depleted_share: 0, median_year: null, p10_year: null, median_person_uuid: 'a', p10_person_uuid: 'a', median_age: null, p10_age: null, ...depletion } }) as RetirementSimulation;
 
 describe('the simulation in words', () => {
   it('says a chance as a whole percent, never 0% or 100% when it isn’t', () => {
@@ -17,13 +17,16 @@ describe('the simulation in words', () => {
   });
 
   it('says when the money runs out by the median, then one path in ten', () => {
-    expect(depletionText(run({}), 'Sam')).toEqual({ value: 'In no market', note: 'no path runs out' });
-    expect(depletionText(run({ depleted_share: 0.6, median_year: 2058, median_age: 88, p10_year: 2050, p10_age: 80 }), 'Sam')).toEqual({
+    const sam = (uuid: string | null) => (uuid === 'a' ? 'Sam' : uuid === 'b' ? 'Kim' : null);
+    expect(depletionText(run({}), sam)).toEqual({ value: 'In no market', note: 'no path runs out' });
+    expect(depletionText(run({ depleted_share: 0.6, median_year: 2058, median_age: 88, p10_year: 2050, p10_age: 80 }), sam)).toEqual({
       value: 'By 2058',
       note: 'in half the markets (Sam 88); 1 in 10 by 2050 (Sam 80)',
     });
-    expect(depletionText(run({ depleted_share: 0.2, p10_year: 2061, p10_age: 91 }), 'Sam')).toEqual({ value: '1 in 10 by 2061', note: 'Sam 91 then; most markets last the plan' });
-    expect(depletionText(run({ depleted_share: 0.05 }), 'Sam')).toEqual({ value: 'Rarely', note: '5% of markets run out' });
+    expect(depletionText(run({ depleted_share: 0.2, p10_year: 2061, p10_age: 91 }), sam)).toEqual({ value: '1 in 10 by 2061', note: 'Sam 91 then; most markets last the plan' });
+    // After the first death, the survivor's age.
+    expect(depletionText(run({ depleted_share: 0.7, median_year: 2060, median_person_uuid: 'b', median_age: 86 }), sam)).toEqual({ value: 'By 2060', note: 'in half the markets (Kim 86)' });
+    expect(depletionText(run({ depleted_share: 0.05 }), sam)).toEqual({ value: 'Rarely', note: '5% of markets run out' });
   });
 
   it('picks a new seed in range, never the one just run', () => {

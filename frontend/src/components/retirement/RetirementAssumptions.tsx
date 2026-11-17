@@ -75,6 +75,7 @@ const assumptionsSchema = z
       seed: numberText('Seed', 1, SIMULATION_SEED_MAX, { decimals: 0 }),
       target_success_percent: numberText('Confidence', SIMULATION_TARGET_MIN, SIMULATION_TARGET_MAX, { decimals: 2 }),
     }),
+    survivor_spending_percent: numberText('Survivor spending', 0, 100, { decimals: 3 }),
   })
   .refine((v) => Number(v.phases.slow_go_age) < Number(v.phases.no_go_age), { message: 'The slow-go age comes before the no-go age', path: ['phases', 'no_go_age'] });
 
@@ -95,6 +96,7 @@ function settingsOf(form: RetirementAssumptionsFormData): RetirementPlanSettings
     phases: map(form.phases),
     target: { min_ending_balance: (form.min_ending_balance ?? 0).toFixed(2) },
     simulation: map(form.simulation),
+    survivor_spending_percent: n(form.survivor_spending_percent),
   };
 }
 
@@ -143,11 +145,14 @@ export const MethodNotes: React.FC = () => (
     <Text as="p" size="2">
       The plan holds when no year is short and the ending balance meets the target. The earliest retirement is searched month by month; the spending supported scales optional spending (or, if essential spending alone fails, all of it) until the plan only just holds.
     </Text>
+    <Text as="p" size="2">
+      Each person dies at the end of the year they reach their planning age (or the age a scenario sets). A married couple’s Social Security has the spousal top-up, up to half the other’s benefit at full retirement age, from the later of the two claims; after a death the survivor keeps the larger of the two benefits (the survivor benefit taken at their own claim, or at the death if they have claimed). From the year after a death, spending drops to the survivor share, pensions go on at their survivor share, part-time work stops, and the accounts pass to the survivor.
+    </Text>
     <Text as="p" color="gray" className={SMALL_TEXT}>
       Market ups and downs are simulated separately, on the Overview: the same plan over many random market paths (Market ups and downs).
     </Text>
     <Text as="p" color="gray" className={SMALL_TEXT}>
-      Not modeled yet: the federal tax brackets, required minimum distributions, Medicare premiums, and spousal or survivor Social Security benefits.
+      Not modeled yet: the federal tax brackets (the survivor’s single filing included), required minimum distributions, Medicare premiums, Social Security for an unmarried partner, divorced spouses or children, and claiming strategies such as taking a survivor benefit early and one’s own at 70.
     </Text>
   </Flex>
 );
@@ -275,6 +280,15 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
               label="Leave at least"
               hint="The plan holds only if this much is left at the end, in today’s dollars: a legacy or a cushion. Empty for nothing."
               error={errors.min_ending_balance}
+            />
+            <TextNumberField
+              control={control}
+              name="survivor_spending_percent"
+              id={id('survivor-spending')}
+              label="After a death, spending is"
+              unit="% of before"
+              hint="From the year after someone in the plan dies, while someone lives on: the household’s budget items and expense cash flows at this share. 75% is a common rule of thumb."
+              error={errors.survivor_spending_percent}
             />
           </FormSection>
           <FormSection

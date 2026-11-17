@@ -27,7 +27,7 @@ export type ScenarioRowKind = 'people' | 'accounts' | 'spending' | 'cash_flows';
 
 /** Each kind's fields a scenario can override, in groups that are overridden together. */
 export const SCENARIO_FIELD_GROUPS = {
-  people: [['retirement_age_months'], ['annual_salary'], ['salary_growth_percent'], ['ss_benefit_at_fra'], ['ss_claim_age_months'], ['planning_age_years']],
+  people: [['retirement_age_months'], ['annual_salary'], ['salary_growth_percent'], ['ss_benefit_at_fra'], ['ss_claim_age_months'], ['planning_age_years'], ['death_age_years']],
   accounts: [
     ['included'],
     ['annual_contribution'],
@@ -54,6 +54,7 @@ export const SCENARIO_FIELD_GROUPS = {
     ['essential'],
     ['owner_person_id'],
     ['taxable'],
+    ['survivor_percent'],
   ],
 } as const satisfies Record<ScenarioRowKind, readonly (readonly string[])[]>;
 

@@ -748,6 +748,45 @@ describe('Retirement planning routes', () => {
     });
   });
 
+  describe('survivors: a death age, the survivor spending share and a pension\'s survivor share', () => {
+    it('takes them in a scenario over the base, and refuses them out of range', async () => {
+      const scenario = (await post('/api/retirement/plans', { name: 'Early death', parent_plan_uuid: basePlan.uuid }).expect(201)).body as { uuid: string };
+      const row = await put(`/api/retirement/plans/${scenario.uuid}/people/${self.uuid}`, { death_age_years: 72 });
+      expect(row.status, JSON.stringify(row.body)).toBe(200);
+      expect(row.body).toMatchObject({ death_age_years: 72, planning_age_years: 95, overridden_fields: ['death_age_years'] });
+      for (const death_age_years of [121, -1, 72.5, 'old']) {
+        expect((await put(`/api/retirement/plans/${scenario.uuid}/people/${self.uuid}`, { death_age_years })).status, String(death_age_years)).toBe(400);
+      }
+      expect((await model(scenario.uuid)).model.people.find((p) => p.uuid === self.uuid)?.death_age_years).toBe(72);
+      expect((await model(basePlan.uuid)).model.people.find((p) => p.uuid === self.uuid)?.death_age_years).toBeNull();
+
+      await put(`/api/retirement/plans/${scenario.uuid}`, { settings: { survivor_spending_percent: 60 } }).expect(200);
+      expect((await model(scenario.uuid)).model.settings.survivor_spending_percent).toBe(60);
+      expect((await model(basePlan.uuid)).model.settings.survivor_spending_percent).toBe(75);
+      expect((await put(`/api/retirement/plans/${scenario.uuid}`, { settings: { survivor_spending_percent: 101 } })).status).toBe(400);
+
+      const flow = await post(`/api/retirement/plans/${basePlan.uuid}/cash-flows`, {
+        name: 'Joint pension', direction: 'income', kind: 'pension', amount: 500, frequency: 'monthly', owner_person_id: self.id, survivor_percent: 50,
+      });
+      expect(flow.status, JSON.stringify(flow.body)).toBe(201);
+      expect(flow.body).toMatchObject({ survivor_percent: '50.00' });
+      for (const survivor_percent of [100.5, -1, 33.333]) {
+        expect((await put(`/api/retirement/plans/${basePlan.uuid}/cash-flows/${flow.body.uuid}`, { survivor_percent })).status, String(survivor_percent)).toBe(400);
+      }
+      const change = await post(`/api/retirement/plans/${scenario.uuid}/cash-flows`, { overrides_cash_flow_id: flow.body.id, survivor_percent: 100 });
+      expect(change.status, JSON.stringify(change.body)).toBe(201);
+      expect(change.body).toMatchObject({ survivor_percent: '100.00', overridden_fields: ['survivor_percent'] });
+      expect((await model(scenario.uuid)).model.cash_flows.find((f) => f.uuid === change.body.uuid)?.survivor_percent).toBe(100);
+      expect((await model(basePlan.uuid)).model.cash_flows.find((f) => f.uuid === flow.body.uuid)?.survivor_percent).toBe(50);
+      // The base flow cleared to null reads as none.
+      const cleared = await put(`/api/retirement/plans/${basePlan.uuid}/cash-flows/${flow.body.uuid}`, { survivor_percent: null });
+      expect(cleared.body).toMatchObject({ survivor_percent: null });
+
+      await del(`/api/retirement/plans/${basePlan.uuid}/cash-flows/${flow.body.uuid}`).expect(200);
+      await del(`/api/retirement/plans/${scenario.uuid}`).expect(200);
+    });
+  });
+
   describe('a scenario, merged over the base', () => {
     let scenario: { uuid: string; id: number };
 

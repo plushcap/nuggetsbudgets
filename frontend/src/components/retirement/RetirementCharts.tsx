@@ -12,7 +12,7 @@ import { moneyAxis } from '../../utils/moneyAxis';
 import { centsToAmount } from '../../utils/currency';
 import { TREATMENT_SHORT, balanceSummaryText } from './retirementText';
 
-/** A year the charts mark: a retirement, or a Social Security claim. */
+/** A year the charts mark: a retirement, a Social Security claim, or a scenario's death. */
 export interface YearMarker {
   year: number;
   label: string;
@@ -249,7 +249,8 @@ export const BurnDownChart: React.FC<BurnDownProps> = ({ years, markers }) => {
   );
 };
 
-const INCOME_KEYS = ['Salary', 'Social Security', 'Pensions & annuities', 'Other income', 'From savings'] as const;
+/** Social Security in two parts: each person's own benefit, and the spousal and survivor top-ups on it. */
+const INCOME_KEYS = ['Salary', 'Social Security', 'Spousal & survivor SS', 'Pensions & annuities', 'Other income', 'From savings'] as const;
 type IncomeKey = (typeof INCOME_KEYS)[number];
 type IncomeBar = Record<IncomeKey, number> & { year: string; essentialSpending: number; allSpending: number };
 
@@ -278,7 +279,8 @@ export const IncomeSpendingChart: React.FC<{ years: readonly ProjectionYear[] }>
   const data: IncomeBar[] = years.map((y) => ({
     year: String(y.year),
     Salary: centsToAmount(y.income.salary_cents),
-    'Social Security': centsToAmount(y.income.social_security_cents),
+    'Social Security': centsToAmount(y.social_security_by_person.reduce((sum, p) => sum + p.own_cents, 0)),
+    'Spousal & survivor SS': centsToAmount(y.social_security_by_person.reduce((sum, p) => sum + p.spousal_cents + p.survivor_cents, 0)),
     'Pensions & annuities': centsToAmount(y.income.pension_annuity_cents),
     'Other income': centsToAmount(y.income.other_cents),
     'From savings': centsToAmount(y.withdrawals_total_cents),

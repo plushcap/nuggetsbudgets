@@ -2,6 +2,7 @@ import { addMonthsToDay, monthIndexOf } from './retirementDates.js';
 import type {
   EarliestRetirement,
   ModelTaxTreatment,
+  PersonSocialSecurityYear,
   ProjectionYear,
   RetirementMilestone,
   RetirementModel,
@@ -15,7 +16,7 @@ import type {
 } from './retirementModel.js';
 import { MODEL_TAX_TREATMENTS } from './retirementModel.js';
 import { settingsReturns, type RetirementPlanSettings } from './retirementSettings.js';
-import { fullRetirementAgeMonths, monthlyBenefitCents } from './socialSecurity.js';
+import { deathMonthIndex, marriedCouple, socialSecurityPlans, type PersonSocialSecurityPlan } from './retirementSocialSecurity.js';
 
 /**
  * The deterministic retirement projection, and the two solvers built on it. Pure: the same model
@@ -38,8 +39,17 @@ import { fullRetirementAgeMonths, monthlyBenefitCents } from './socialSecurity.j
  *   Ages go by months from the birth month (the day of the month is ignored), but for Social
  *   Security, which starts in the first month the person is the claim age throughout (SSA counts
  *   an age reached the day before the birthday: the birthday month for a birth on the 1st or 2nd,
- *   else the month after). A person's Social Security ends with the year they reach their
- *   planning age.
+ *   else the month after).
+ * - **Deaths:** each in-plan person dies at the end of the year they reach their death age (a
+ *   scenario's `death_age_years`, else their planning age); the projection runs to the last death.
+ *   Their salary, contributions and part-time income stop at it (a working person who dies is
+ *   retired by it); their Social Security stops, and a married survivor's turns to the survivor
+ *   benefit (retirementSocialSecurity.ts, with the spousal top-up while both live); a pension or
+ *   annuity they own goes on at its `survivor_percent` (0 when unset); their accounts pass to the
+ *   survivor unchanged. From the year after the death of an adult of the plan (self, spouse or
+ *   partner), while another lives on, budget lines and expense flows are the settings'
+ *   `survivor_spending_percent` of what they would have been. Deaths at the planning age count:
+ *   a couple's survivor years run at that share too. The filing status is `married` while a married couple both live, else `single`.
  * - **Each year:** income (salary, Social Security, income flows); spending (budget lines by fate,
  *   with the curve, and expense flows); the members' contributions, paid from the household's
  *   income, and the employers', on top; taxes at the flat effective rates, salary taxed less the
@@ -96,6 +106,9 @@ const WITHDRAWAL_RANK: Record<ModelTaxTreatment, number> = { cash: 0, taxable: 1
 
 const LATEST_RETIREMENT_MONTHS = 75 * 12;
 
+/** The household's adults, whose deaths turn its spending to the survivor share. */
+const ADULT_RELATIONSHIPS: ReadonlySet<string> = new Set(['self', 'spouse', 'partner']);
+
 /** A split's parts above zero, largest first (ties in treatment order). */
 function partsOf(split: Partial<Record<ModelTaxTreatment, number>>): [ModelTaxTreatment, number][] {
   const parts: [ModelTaxTreatment, number][] = [];
@@ -149,10 +162,10 @@ interface PersonState {
   retireIndex: number;
   /** In the plan with a retirement age: working, or retired by that age. */
   works: boolean;
-  claimIndex: number;
-  /** The first month after the year they reach their planning age. */
+  /** The first month after the year they die in (their death age, else their planning age). */
   endIndex: number;
-  ssMonthly: number;
+  /** Their Social Security: own, spousal and survivor. */
+  ss: PersonSocialSecurityPlan | undefined;
 }
 
 const zeroTreatments = (): TreatmentCents => ({ taxable: 0, traditional: 0, roth: 0, hsa: 0, '529': 0, cash: 0, pension: 0 });
@@ -241,7 +254,8 @@ export function householdRetirementMonthIndex(model: RetirementModel, options: P
     .map((person) => {
       const override = options.retirement_override?.person_uuid === person.uuid ? options.retirement_override.age_months : undefined;
       const months = override ?? person.retirement_age_months;
-      return { works: months !== null, retireIndex: months !== null ? monthIndexOf(person.birth_date) + months : startIndex - 1 };
+      // A death before the retirement ends the work.
+      return { works: months !== null, retireIndex: months !== null ? Math.min(monthIndexOf(person.birth_date) + months, deathMonthIndex(person)) : startIndex - 1 };
     });
   return householdRetirementIndex(states, startIndex);
 }
@@ -262,37 +276,36 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
   const optionalScale = options.optional_multiplier ?? 1;
   const targetCents = decimalCents(settings.target.min_ending_balance);
 
-  // People.
+  // People. Social Security pays from the first month the person is the claim age throughout
+  // (retirementSocialSecurity.ts): SSA counts an age attained the day before the birthday.
+  const ssPlans = new Map(socialSecurityPlans(model).map((plan) => [plan.person_uuid, plan]));
   const states = new Map<string, PersonState>();
   for (const person of model.people) {
     const birthIndex = monthIndexOf(person.birth_date);
     const birthYear = Math.floor(birthIndex / 12);
     const override = options.retirement_override?.person_uuid === person.uuid ? options.retirement_override.age_months : undefined;
     const retirementMonths = override ?? person.retirement_age_months;
-    // Already retired, or not working: a month before the start.
-    const retireIndex = person.in_plan && retirementMonths !== null ? birthIndex + retirementMonths : startIndex - 1;
-    const claimMonths = person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date);
-    // SSA pays from the first month the person is the claim age throughout. They attain an age the
-    // day before their birthday: born on the 1st or the 2nd, that is by the birthday month's first
-    // day, so the birthday month counts; born later, it is the next month.
-    const claimIndex = birthIndex + claimMonths + (Number(person.birth_date.slice(8, 10)) <= 2 ? 0 : 1);
-    const ssMonthly = person.in_plan && person.ss_benefit_at_fra_cents !== null ? monthlyBenefitCents(person.ss_benefit_at_fra_cents, person.birth_date, claimMonths) : 0;
+    const endIndex = deathMonthIndex(person);
+    // Already retired, or not working: a month before the start. A death before the retirement ends the work.
+    const retireIndex = person.in_plan && retirementMonths !== null ? Math.min(birthIndex + retirementMonths, endIndex) : startIndex - 1;
     states.set(person.uuid, {
       person,
       birthIndex,
       birthYear,
       retireIndex,
       works: person.in_plan && retirementMonths !== null,
-      claimIndex,
-      endIndex: (birthYear + person.planning_age_years + 1) * 12,
-      ssMonthly,
+      endIndex,
+      ss: ssPlans.get(person.uuid),
     });
   }
   const planStates = [...states.values()].filter((state) => state.person.in_plan);
   const firstPlan = planStates[0];
   const householdRetireIndex = householdRetirementIndex(planStates, startIndex);
   const householdRetireYear = Math.floor(Math.max(householdRetireIndex, startIndex) / 12);
-  const lastYear = planStates.length ? Math.max(startYear, ...planStates.map((state) => state.birthYear + state.person.planning_age_years)) : startYear - 1;
+  const lastYear = planStates.length ? Math.max(startYear, ...planStates.map((state) => state.endIndex / 12 - 1)) : startYear - 1;
+  const couple = marriedCouple(model);
+  const adultStates = planStates.filter((state) => ADULT_RELATIONSHIPS.has(state.person.relationship));
+  const survivorSpending = Math.max(0, settings.survivor_spending_percent / 100);
 
   const milestoneIndex = (milestone: RetirementMilestone | null): number => {
     if (milestone === null) return householdRetireIndex;
@@ -406,14 +419,26 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     const months = yearEnd - yearStart;
     const elapsed = year - startYear;
 
+    // Who lives this year: a person dies at the end of the year they reach their death age.
+    const aliveOf = (state: PersonState): boolean => year * 12 < state.endIndex;
+    // The household's adults: a child's death (one in the plan) changes no one's spending.
+    const survivorHousehold = adultStates.some((state) => !aliveOf(state)) && adultStates.some(aliveOf);
+    const householdScale = survivorHousehold ? survivorSpending : 1;
+
     // 1. Income.
     let salary = 0;
     let socialSecurity = 0;
+    const ssByPerson: PersonSocialSecurityYear[] = [];
     const ssCut = settings.ss_cut.enabled && year >= settings.ss_cut.from_year ? 1 - settings.ss_cut.percent / 100 : 1;
     for (const state of planStates) {
       const worked = overlap(yearStart, yearEnd, Number.NEGATIVE_INFINITY, state.retireIndex);
       salary += Math.round(((state.person.annual_salary_cents * (1 + state.person.salary_growth_percent / 100) ** elapsed) * worked) / 12);
-      socialSecurity += Math.round(state.ssMonthly * overlap(yearStart, yearEnd, state.claimIndex, state.endIndex) * ssCut);
+      const ss = state.ss;
+      const own = ss ? Math.round(ss.own_monthly_cents * overlap(yearStart, yearEnd, ss.claim_index, state.endIndex) * ssCut) : 0;
+      const spousal = ss?.spousal ? Math.round(ss.spousal.monthly_cents * overlap(yearStart, yearEnd, ss.spousal.start_index, ss.spousal.end_index) * ssCut) : 0;
+      const survivor = ss?.survivor ? Math.round(ss.survivor.top_up_cents * overlap(yearStart, yearEnd, ss.survivor.start_index, state.endIndex) * ssCut) : 0;
+      ssByPerson.push({ person_uuid: state.person.uuid, own_cents: own, spousal_cents: spousal, survivor_cents: survivor, total_cents: own + spousal + survivor });
+      socialSecurity += own + spousal + survivor;
     }
     let pensionAnnuity = 0;
     let otherIncome = 0;
@@ -443,16 +468,23 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         const after = overlap(yearStart, yearEnd, Math.max(from, householdRetireIndex), to);
         weightedMonths += before * factor + after * factor * (item.follows_curve ? curve : 1);
       }
-      const scale = item.essential ? essentialScale : optionalScale;
+      const scale = (item.essential ? essentialScale : optionalScale) * householdScale;
       const cents = Math.round(item.monthly_cents * weightedMonths * (1 + (spendingRates[s] ?? 0)) ** elapsed * scale);
       if (item.essential) essential += cents;
       else optional += cents;
     });
 
     model.cash_flows.forEach((flow, f) => {
-      const raw = flowCents(flow, f, year, yearStart, yearEnd);
+      let raw = flowCents(flow, f, year, yearStart, yearEnd);
       if (raw === 0) return;
       if (flow.direction === 'income') {
+        // After its owner's death: a pension or annuity at its survivor share, part-time work stops, other income goes on.
+        const owner = flow.owner_person_uuid === null ? undefined : states.get(flow.owner_person_uuid);
+        if (owner?.person.in_plan && !aliveOf(owner)) {
+          if (flow.kind === 'pension' || flow.kind === 'annuity') raw *= (flow.survivor_percent ?? 0) / 100;
+          else if (flow.kind === 'part_time') raw = 0;
+          if (raw === 0) return;
+        }
         const cents = Math.round(raw);
         if (flow.kind === 'pension' || flow.kind === 'annuity') pensionAnnuity += cents;
         else otherIncome += cents;
@@ -462,7 +494,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
           flowIncomeTax += Math.round((cents * rate) / 100);
         }
       } else {
-        const cents = Math.round(raw * (flow.essential ? essentialScale : optionalScale));
+        const cents = Math.round(raw * (flow.essential ? essentialScale : optionalScale) * householdScale);
         if (flow.essential) essential += cents;
         else optional += cents;
       }
@@ -564,6 +596,10 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       year,
       months,
       ages: planStates.map((state) => ({ person_uuid: state.person.uuid, age_years: year - state.birthYear })),
+      alive: planStates.map((state) => ({ person_uuid: state.person.uuid, alive: aliveOf(state) })),
+      filing_status: couple !== null && couple.every((uuid) => { const state = states.get(uuid); return state !== undefined && aliveOf(state); }) ? 'married' : 'single',
+      survivor_household: survivorHousehold,
+      social_security_by_person: ssByPerson,
       balances,
       total_balance_cents: MODEL_TAX_TREATMENTS.reduce((sum, treatment) => sum + balances[treatment], 0),
       income: {

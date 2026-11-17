@@ -214,8 +214,29 @@ describe('simulateRetirement', () => {
     });
     const run = simulateRetirement(plan, { paths: 200, solve_spending: false });
     expect(run.depletion.median_year).not.toBeNull();
-    expect(run.depletion.median_age).toBe((run.depletion.median_year ?? 0) - 1962);
-    expect(run.depletion.p10_age).toBe((run.depletion.p10_year ?? 0) - 1962);
+    // Each said by the first person alive that year: the first until the end of 2047 (85), then Sam.
+    const sayer = (year: number | null) => (year !== null && year > 2047 ? { uuid: 'person-b', age: year - 1966 } : { uuid: 'person-a', age: (year ?? 0) - 1962 });
+    expect(run.depletion.median_person_uuid).toBe(sayer(run.depletion.median_year).uuid);
+    expect(run.depletion.median_age).toBe(sayer(run.depletion.median_year).age);
+    expect(run.depletion.p10_person_uuid).toBe(sayer(run.depletion.p10_year).uuid);
+    expect(run.depletion.p10_age).toBe(sayer(run.depletion.p10_year).age);
+    expect(run.depletion.person_uuid).toBe('person-a');
+  });
+
+  it('runs a couple through a death the same on every path: no volatility is the deterministic projection, survivor years included', () => {
+    const plan = household({
+      people: [
+        person({ uuid: 'alex', birth_date: '1962-03-15', planning_age_years: 92, death_age_years: 75, ss_benefit_at_fra_cents: 250_000, ss_claim_age_months: 67 * 12 }),
+        person({ uuid: 'blake', name: 'Blake', relationship: 'spouse', birth_date: '1963-03-15', planning_age_years: 92, ss_benefit_at_fra_cents: 120_000, ss_claim_age_months: 67 * 12 }),
+      ],
+    });
+    const deterministic = projectRetirement(plan);
+    expect(deterministic.years.some((y) => y.survivor_household)).toBe(true);
+    const run = simulateRetirement(plan, { risk: ZERO_RISK, paths: 20, solve_spending: false });
+    expect(run.bands).toHaveLength(deterministic.years.length);
+    run.bands.forEach((band, y) => expect(Math.abs(band.p50_cents - (deterministic.years[y]?.total_balance_cents ?? NaN))).toBeLessThanOrEqual(5));
+    const again = simulateRetirement(plan, { paths: 100, seed: 9, solve_spending: false });
+    expect(simulateRetirement(plan, { paths: 100, seed: 9, solve_spending: false })).toEqual(again);
   });
 
   it('reads a number that isn’t one as the plan’s own setting', () => {

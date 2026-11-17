@@ -104,6 +104,7 @@ const SETTINGS_DESCRIPTION =
   'ss_cut { enabled, from_year, percent } (Social Security benefits cut from a year), spending_curve (flat | smile | phases), ' +
   'phases { slow_go_age, slow_go_percent, no_go_age, no_go_percent }, target { min_ending_balance } (decimal text: success also needs the ending balance at or above it), ' +
   'simulation { paths (100 to 5000, default 1000), seed (1 to 2147483647: the same seed gives the same run), target_success_percent (50 to 99, default 85: the confidence the spending supported is solved for) } (the market simulation). ' +
+  'survivor_spending_percent (default 75: after the death of an adult of the plan, self, spouse or partner, at their death age or planning age, with another living on, budget-line and expense-flow spending is this percent of what it would have been, from the year after the death). ' +
   'Numbers are JSON numbers; unknown keys are refused.';
 
 type Settings = Record<string, unknown>;
@@ -157,6 +158,10 @@ const cashFlowArgs = {
   essential: booleanInput.optional(),
   owner_person_id: rowId().nullable().optional(),
   taxable: booleanInput.optional().describe('For income: taxed at the salary rate.'),
+  survivor_percent: decimalArg()
+    .nullable()
+    .optional()
+    .describe('For a pension or annuity with an owner: the percent (0 to 100, at most 2 decimals) paid on after the owner’s death, a joint-and-survivor option; null is none (a single-life pension). Part-time income stops at its owner’s death; other income goes on.'),
   excluded: booleanInput.optional().describe('Only in a scenario, with overrides_cash_flow_id: removes that base flow from the scenario.'),
 };
 
@@ -306,8 +311,9 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     description:
       'Run a plan’s (or scenario’s) projection on the server, with the engine the Retirement page runs, and return its answers: summary (success: no shortfall and the ending balance at or above the target; depletion_year: the first year with a shortfall; ending_balance; total_shortfall), ' +
       'earliest_retirement (for each working person, the earliest retirement age in months up to 75 at which the plan succeeds, and its date; null when none does), sustainable_spending (the most spending the plan supports: monthly_spending a month in today’s money in year, the first full calendar year of the household’s retirement, when the last working person has retired; scope optional means essential spending kept and optional scaled by multiplier, all means everything scaled; capped true means the plan supports more than monthly_spending, which is then a floor), ' +
-      'people (each one’s full retirement age, the claim age used, the claim factor and Social Security benefit a month), years (detail summary, the default: a compact year-by-year series; detail years: every figure, balances and withdrawals by treatment, income by source), warnings, the disclosure and the assumptions (the effective settings and the return set’s source and as-of date). ' +
-      'With simulate true it also runs the market simulation (Monte Carlo: lognormal, correlated yearly returns for stock, bonds and cash around the return set, seeded): simulation.spending_supported (the spending a month, scaled as sustainable_spending is, at which target_success_percent of the paths succeed: lead with this amount), success_rate and shortfall_chance (shares 0 to 1 of the paths: no shortfall and the target met; any year short, a cut), bands (the 10th to 90th percentiles of the total balance by year), ending_balance percentiles, depletion (the year by which half the paths, median_year, and one in ten, p10_year, run out, with the first person’s age then; null when fewer paths run out), the method, and the volatility and correlation assumptions with their sources. ' +
+      'people (each one’s full retirement age, the claim age used, the claim factor and Social Security benefit a month; death_age_years and death_year, the end of the year they die in; spouse_eligibility: spouse for a married self and spouse, partner_not_eligible for an unmarried couple, whom Social Security pays no spousal or survivor benefit; ss_spousal, the spousal top-up on their own benefit and when it starts; ss_survivor, the benefit after their spouse’s death when it is larger than their own, and its top-up over it), ' +
+      'years (each with alive per person, filing_status married or single, and survivor_household when spending is at the survivor share; with detail summary, the default, a compact year-by-year series; with detail years, every figure: balances and withdrawals by treatment, income by source, Social Security by person as own, spousal and survivor), warnings, the disclosure and the assumptions (the effective settings and the return set’s source and as-of date). ' +
+      'With simulate true it also runs the market simulation (Monte Carlo: lognormal, correlated yearly returns for stock, bonds and cash around the return set, seeded): simulation.spending_supported (the spending a month, scaled as sustainable_spending is, at which target_success_percent of the paths succeed: lead with this amount), success_rate and shortfall_chance (shares 0 to 1 of the paths: no shortfall and the target met; any year short, a cut), bands (the 10th to 90th percentiles of the total balance by year), ending_balance percentiles, depletion (the year by which half the paths, median_year, and one in ten, p10_year, run out, with the age then of the first person alive that year, median_name / p10_name; null when fewer paths run out), the method, and the volatility and correlation assumptions with their sources. ' +
       `paths and seed replace the plan’s (at most ${RETIREMENT_ROUTE_SIMULATION_MAX_PATHS} paths here; a plan set to more is capped, paths_capped). Report amounts first and the chance second, say results vary with each run (give the seed) and that it is hypothetical. ` +
       'Amounts are decimal text in today’s money, in the ledger’s currency (get_general_settings). The projection is hypothetical, not a guarantee: say so, with the disclosure, when you report it. To compare a scenario with the base, call it for each.',
     inputSchema: {
@@ -328,7 +334,8 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     title: 'Set a plan person',
     description:
       'Put a household person in a plan, or change how the plan models them: retirement_age_months (null: already retired or not working), annual_salary (gross, a year), salary_growth_percent (real, above inflation, a year), ' +
-      'ss_benefit_at_fra (Social Security a month at full retirement age, from their SSA Statement; null for none), ss_claim_age_months (744 to 840, 62 to 70; null claims at full retirement age), planning_age_years (50 to 120: how long the plan runs for them). ' +
+      'ss_benefit_at_fra (Social Security a month at full retirement age, from their SSA Statement; null for none), ss_claim_age_months (744 to 840, 62 to 70; null claims at full retirement age), planning_age_years (50 to 120: how long the plan runs for them, and the age they die at, at the end of that year, unless death_age_years says otherwise), death_age_years (0 to 120: the age they die at, at the end of that year, for a scenario of an early death; null is their planning age; the plan runs on to the last survivor’s). ' +
+      'A married self and spouse get the spousal top-up (up to half the other’s benefit at full retirement age, less their own, reduced if started early, from the later of the two claims) and, after a death, the survivor benefit; an unmarried partner gets neither. ' +
       AGES_IN_MONTHS + ' ' + TODAYS_DOLLARS + ' Only the fields sent change. ' + SCENARIO_ROWS + ' estimate_social_security_benefit shows the benefit at each claim age.',
     inputSchema: {
       plan_uuid: uuid,
@@ -339,6 +346,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       ss_benefit_at_fra: decimalArg().nullable().optional(),
       ss_claim_age_months: wholeNumber(SS_MIN_CLAIM_AGE_MONTHS, SS_MAX_CLAIM_AGE_MONTHS).nullable().optional(),
       planning_age_years: wholeNumber(50, 120).optional(),
+      death_age_years: wholeNumber(0, 120).nullable().optional(),
     },
     destructive: true,
     handler: async ({ plan_uuid, person_uuid, ...body }, { client }) =>

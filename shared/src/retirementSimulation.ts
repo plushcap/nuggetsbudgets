@@ -121,16 +121,19 @@ export interface RetirementSimulation {
   bands: SimulationBand[];
   ending_balance: SimulationPercentiles;
   /**
-   * When the money runs out, as the first in-plan person's age in the first year short: the
-   * median (half the paths run out by then) and the 10th percentile (one in ten by then); null
-   * when fewer paths than that run out.
+   * When the money runs out, as the first year short: the median (half the paths run out by then)
+   * and the 10th percentile (one in ten by then); null when fewer paths than that run out. Each is
+   * said as the age then of the first in-plan person alive in that year (deaths are the same on
+   * every path: a survivor's age once the first has died), `median_person_uuid` / `p10_person_uuid`.
    */
   depletion: {
+    /** The first in-plan person. */
     person_uuid: string | null;
     depleted_share: number;
-    /** The calendar years of the two: an age past that person's own planning age is a year the plan still runs for another. */
     median_year: number | null;
     p10_year: number | null;
+    median_person_uuid: string | null;
+    p10_person_uuid: string | null;
     median_age: number | null;
     p10_age: number | null;
   };
@@ -332,7 +335,6 @@ export function simulateRetirement(model: RetirementModel, options: SimulationOp
   });
 
   const first = model.people.find((person) => person.in_plan);
-  const firstBirthYear = first ? Number(first.birth_date.slice(0, 4)) : null;
   const balances = new Float64Array(paths * years);
   const endings = new Float64Array(paths);
   const depletionYears: number[] = [];
@@ -361,9 +363,18 @@ export function simulateRetirement(model: RetirementModel, options: SimulationOp
     const rank = Math.max(1, Math.ceil(p * paths));
     return rank <= depletionYears.length ? (depletionYears[rank - 1] ?? null) : null;
   };
-  const ageIn = (year: number | null): number | null => (year === null || firstBirthYear === null ? null : year - firstBirthYear);
+  /** Who a depletion year is said by: the first in-plan person alive then (the deaths don't vary by path), and their age. */
+  const sayer = (year: number | null): { uuid: string | null; age: number | null } => {
+    if (year === null || !first) return { uuid: null, age: null };
+    const row = deterministic.years.find((y) => y.year === year);
+    const living = row?.alive.find((a) => a.alive)?.person_uuid ?? first.uuid;
+    const age = row?.ages.find((a) => a.person_uuid === living)?.age_years ?? year - Number(first.birth_date.slice(0, 4));
+    return { uuid: living, age };
+  };
   const medianYear = depletionAt(0.5);
   const p10Year = depletionAt(0.1);
+  const medianSayer = sayer(medianYear);
+  const p10Sayer = sayer(p10Year);
 
   return {
     paths,
@@ -378,8 +389,10 @@ export function simulateRetirement(model: RetirementModel, options: SimulationOp
       depleted_share: shortfalls / paths,
       median_year: medianYear,
       p10_year: p10Year,
-      median_age: ageIn(medianYear),
-      p10_age: ageIn(p10Year),
+      median_person_uuid: medianSayer.uuid,
+      p10_person_uuid: p10Sayer.uuid,
+      median_age: medianSayer.age,
+      p10_age: p10Sayer.age,
     },
     confidence_spending: options.solve_spending === false ? null : confidenceSpending(model, paths, pathOf, target),
     returns: {

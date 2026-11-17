@@ -40,33 +40,41 @@ const yearAt = (birthDate: string, months: number): number => Number(addMonthsTo
 const namesText = (names: readonly string[]): string => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
 /**
- * The chart's markers: each in-plan person's retirement and Social Security claim, one marker a
- * year (labels drawn on one line would overlap): "Morgan and Sasha retire", "Morgan retires ·
- * Sasha claims SS".
+ * The chart's markers: each in-plan person's retirement and Social Security claim, and a death a
+ * scenario sets (its death age), one marker a year (labels drawn on one line would overlap):
+ * "Morgan and Sasha retire", "Morgan retires · Sasha claims SS", "Morgan dies (what-if)".
  */
 export function yearMarkers(model: RetirementModel): YearMarker[] {
-  const byYear = new Map<number, { retire: string[]; claim: string[] }>();
+  const byYear = new Map<number, { retire: string[]; claim: string[]; die: string[] }>();
   const at = (year: number) => {
     let entry = byYear.get(year);
     if (!entry) {
-      entry = { retire: [], claim: [] };
+      entry = { retire: [], claim: [], die: [] };
       byYear.set(year, entry);
     }
     return entry;
   };
   for (const person of model.people.filter((p) => p.in_plan)) {
-    if (person.retirement_age_months !== null) at(yearAt(person.birth_date, person.retirement_age_months)).retire.push(person.name);
-    if (person.ss_benefit_at_fra_cents !== null) {
-      at(yearAt(person.birth_date, person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date))).claim.push(person.name);
+    // A death age set (a scenario's what-if) is marked; nothing of theirs after it is.
+    const deathYear = Number(person.birth_date.slice(0, 4)) + (person.death_age_years ?? person.planning_age_years);
+    if (person.retirement_age_months !== null) {
+      const year = yearAt(person.birth_date, person.retirement_age_months);
+      if (year <= deathYear) at(year).retire.push(person.name);
     }
+    if (person.ss_benefit_at_fra_cents !== null) {
+      const year = yearAt(person.birth_date, person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date));
+      if (year <= deathYear) at(year).claim.push(person.name);
+    }
+    if (person.death_age_years !== null) at(deathYear).die.push(person.name);
   }
   return [...byYear.entries()]
     .sort(([a], [b]) => a - b)
-    .map(([year, { retire, claim }]) => ({
+    .map(([year, { retire, claim, die }]) => ({
       year,
       label: [
         retire.length ? `${namesText(retire)} ${retire.length > 1 ? 'retire' : 'retires'}` : '',
         claim.length ? `${namesText(claim)} ${claim.length > 1 ? 'claim' : 'claims'} SS` : '',
+        die.length ? `${namesText(die)} ${die.length > 1 ? 'die' : 'dies'} (what-if)` : '',
       ]
         .filter(Boolean)
         .join(' · '),
@@ -329,7 +337,7 @@ const RetirementOverview: React.FC<RetirementTabProps> = ({ answer, plan, base, 
       )}
       {compared && <Comparison planUuid={compared.uuid} planName={plan.name} otherName={compared.name} projection={projection} />}
 
-      {!noOne && <RetirementSimulationSection model={answer.model} plan={plan} years={projection.years} />}
+      {!noOne && <RetirementSimulationSection model={answer.model} plan={plan} base={base} years={projection.years} />}
       <BurnDownChart years={projection.years} markers={markers} />
       <IncomeSpendingChart years={projection.years} />
       <YearTable model={answer.model} projection={projection} planName={plan.name} />

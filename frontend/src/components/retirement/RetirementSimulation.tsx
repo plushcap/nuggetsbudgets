@@ -3,6 +3,7 @@ import toast from 'react-hot-toast';
 import { Box, Button, Flex, Heading, Text } from '@radix-ui/themes';
 import { ResponsiveLine, type LineCustomSvgLayerProps } from '@nivo/line';
 import {
+  DEFAULT_RETIREMENT_SETTINGS,
   DISCLOSURE_TEXT,
   RETIREMENT_RETURN_RISK,
   SIMULATION_METHOD_TEXT,
@@ -39,13 +40,19 @@ export function chanceText(share: number): string {
   return `${Math.round(percent)}%`;
 }
 
-/** When the money runs out, in words: by a year (with the first person's age then) in half the markets, then in one in ten. */
-export function depletionText(run: RetirementSimulation, name: string | null): { value: string; note: string } {
+/**
+ * When the money runs out, in words: by a year in half the markets, then in one in ten, each with
+ * the age then of the first person alive that year (`nameOf` names them; a survivor once the first has died).
+ */
+export function depletionText(run: RetirementSimulation, nameOf: (uuid: string | null) => string | null): { value: string; note: string } {
   const { median_year: median, p10_year: p10, median_age: medianAge, p10_age: p10Age, depleted_share: share } = run.depletion;
-  const age = (a: number | null) => (a === null || name === null ? '' : ` (${name} ${a})`);
+  const medianName = nameOf(run.depletion.median_person_uuid);
+  const p10Name = nameOf(run.depletion.p10_person_uuid);
+  const age = (name: string | null, a: number | null) => (a === null || name === null ? '' : ` (${name} ${a})`);
   if (share === 0) return { value: 'In no market', note: 'no path runs out' };
-  if (median !== null) return { value: `By ${median}`, note: `in half the markets${age(medianAge)}${p10 !== null && p10 !== median ? `; 1 in 10 by ${p10}${age(p10Age)}` : ''}` };
-  if (p10 !== null) return { value: `1 in 10 by ${p10}`, note: `${name !== null && p10Age !== null ? `${name} ${p10Age} then; ` : ''}most markets last the plan` };
+  if (median !== null)
+    return { value: `By ${median}`, note: `in half the markets${age(medianName, medianAge)}${p10 !== null && p10 !== median ? `; 1 in 10 by ${p10}${age(p10Name, p10Age)}` : ''}` };
+  if (p10 !== null) return { value: `1 in 10 by ${p10}`, note: `${p10Name !== null && p10Age !== null ? `${p10Name} ${p10Age} then; ` : ''}most markets last the plan` };
   return { value: 'Rarely', note: `${chanceText(share)} of markets run out` };
 }
 
@@ -198,26 +205,43 @@ export const riskText = (): string => {
 
 interface SimulationSectionProps {
   model: RetirementModel;
+  /** The plan shown: the base, or a scenario of it. */
   plan: RetirementPlan;
+  /** The base plan, whose seed "Run again" sets. */
+  base: RetirementPlan;
   years: readonly ProjectionYear[];
 }
+
+const objectOf = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 
 /**
  * Market ups and downs: the plan run over many market paths (simulateRetirement, in its worker).
  * The amount first (the spending supported at the plan's confidence), the chances second, then
  * the fan chart and the method, the assumptions and the seed, with "Run again" to save a new one.
+ *
+ * "Run again" always sets the base plan's seed, which its scenarios inherit, so a scenario and
+ * the base are compared on the same markets. Run from a scenario that sets a seed of its own, it
+ * also clears that one, so the scenario takes the base's new seed too.
  */
-const RetirementSimulationSection: React.FC<SimulationSectionProps> = ({ model, plan, years }) => {
+const RetirementSimulationSection: React.FC<SimulationSectionProps> = ({ model, plan, base, years }) => {
   const run = useRetirementSimulation(model);
   const update = useUpdateRetirementPlanMutation();
   const { paths, seed, target_success_percent: target } = model.settings.simulation;
-  const firstName = model.people.find((p) => p.in_plan)?.name ?? null;
+  const nameOf = (uuid: string | null): string | null => model.people.find((p) => p.uuid === uuid)?.name ?? null;
+  const isScenario = plan.uuid !== base.uuid;
+  const ownSeed = isScenario && objectOf(plan.settings.simulation)['seed'] !== undefined;
 
   const runAgain = async () => {
-    const stored = plan.settings.simulation;
-    const simulation = { ...(stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {}), seed: nextSeed(seed) };
+    const baseSimulation = objectOf(base.settings.simulation);
+    const baseSeed = typeof baseSimulation['seed'] === 'number' ? baseSimulation['seed'] : DEFAULT_RETIREMENT_SETTINGS.simulation.seed;
     try {
-      await update.mutateAsync({ uuid: plan.uuid, data: { settings: { ...plan.settings, simulation } } });
+      await update.mutateAsync({ uuid: base.uuid, data: { settings: { ...base.settings, simulation: { ...baseSimulation, seed: nextSeed(baseSeed) } } } });
+      if (ownSeed) {
+        const rest = Object.fromEntries(Object.entries(objectOf(plan.settings.simulation)).filter(([key]) => key !== 'seed'));
+        const others = Object.fromEntries(Object.entries(plan.settings).filter(([key]) => key !== 'simulation'));
+        const settings = Object.keys(rest).length > 0 ? { ...others, simulation: rest } : others;
+        await update.mutateAsync({ uuid: plan.uuid, data: { settings } });
+      }
     } catch (err) {
       logger.error({ err }, 'Failed to save a new simulation seed');
       toast.error(apiErrorMessage(err, 'Couldn’t run it again'));
@@ -225,7 +249,7 @@ const RetirementSimulationSection: React.FC<SimulationSectionProps> = ({ model, 
   };
 
   const spending = run?.confidence_spending ?? null;
-  const depletion = run ? depletionText(run, firstName) : null;
+  const depletion = run ? depletionText(run, nameOf) : null;
   return (
     <PageStack>
       <Heading as="h2" size="4">
@@ -281,6 +305,11 @@ const RetirementSimulationSection: React.FC<SimulationSectionProps> = ({ model, 
           </Text>
           <Text as="p" size="2">
             {riskText()} {paths.toLocaleString('en-US')} paths, seed {seed}. Results vary with each run and over time: Run again draws new markets.
+          </Text>
+          <Text as="p" size="2">
+            {isScenario
+              ? `Run again sets the seed of the base plan, ${base.name}, which its scenarios share, so this scenario and the base are compared on the same markets.${ownSeed ? ' This scenario’s own seed is cleared, so it takes the new one too.' : ''}`
+              : 'Run again sets this plan’s seed, which its scenarios share unless they set their own, so they are compared on the same markets.'}
           </Text>
           <Text as="p" color="gray" className={SMALL_TEXT}>
             {DISCLOSURE_TEXT}

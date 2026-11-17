@@ -10,6 +10,8 @@ import {
   claimFactor,
   fullRetirementAgeMonths,
   monthlyBenefitCents,
+  socialSecurityPlans,
+  type PersonSocialSecurityPlan,
   type RetirementModelPerson,
   type RetirementPlanPersonBody,
 } from '@nuggets/shared';
@@ -46,6 +48,7 @@ const planPersonSchema = z.object({
   ss_benefit_at_fra: amountValue('Benefit at full retirement age', { optional: true }),
   ss_claim_age: z.string(),
   planning_age_years: numberText('Planning age', 50, 120, { decimals: 0 }),
+  death_age_years: numberText('Dies at age', 0, 120, { decimals: 0, optional: true }),
 });
 
 /** The claim ages, a month apart from 62 to 70, as months; and "at full retirement age". */
@@ -72,6 +75,7 @@ const formOf = (person: RetirementModelPerson): PlanPersonFormData => {
     ss_benefit_at_fra: person.ss_benefit_at_fra_cents === null ? null : centsToAmount(person.ss_benefit_at_fra_cents),
     ss_claim_age: person.ss_claim_age_months === null ? FRA : String(person.ss_claim_age_months),
     planning_age_years: String(person.planning_age_years),
+    death_age_years: person.death_age_years === null ? '' : String(person.death_age_years),
   };
 };
 
@@ -94,6 +98,63 @@ export const ClaimPreview: React.FC<{ birthDate: string; benefitAtFra: number | 
   );
 };
 
+const yearOfIndex = (index: number): number => Math.floor(index / 12);
+
+/**
+ * A person's Social Security beyond their own benefit: the spousal top-up while both live and the
+ * survivor benefit after their spouse's death, as the projection pays them; or why there is none.
+ */
+export const SocialSecurityRows: React.FC<{ person: RetirementModelPerson; plan: PersonSocialSecurityPlan | undefined; people: readonly RetirementModelPerson[] }> = ({ person, plan, people }) => {
+  if (!plan || plan.eligibility === null) return null;
+  const spouse = people.find((p) => p.uuid === plan.spouse_uuid);
+  const spouseName = spouse?.name ?? 'their partner';
+  if (plan.eligibility === 'partner_not_eligible') {
+    return (
+      <KeyValueRow
+        label="Spousal and survivor benefits"
+        value="None"
+        note={`Social Security pays them only to a spouse: ${person.relationship === 'partner' ? person.name : spouseName} is a partner. Change the relationship to spouse if you are married.`}
+      />
+    );
+  }
+  // Each dies at the end of the year they reach their death age (else their planning age).
+  const spouseDeathYear = spouse ? Number(spouse.birth_date.slice(0, 4)) + (spouse.death_age_years ?? spouse.planning_age_years) : null;
+  const outlives = spouseDeathYear !== null && spouseDeathYear < yearOfIndex(plan.death_index) - 1;
+  const spouseBenefit = spouse?.ss_benefit_at_fra_cents ?? null;
+  return (
+    <>
+      <KeyValueRow
+        label="Spousal top-up"
+        value={plan.spousal ? <>+<Money amount={centsToAmount(plan.spousal.monthly_cents)} /> a month</> : 'None'}
+        note={
+          plan.spousal
+            ? `From ${ageText(plan.spousal.start_age_months)} (${yearOfIndex(plan.spousal.start_index)}), while both live: half of ${spouseName}’s benefit at full retirement age less their own, reduced if started early.`
+            : spouseBenefit === null || spouseBenefit === 0
+              ? `${spouseName} has no Social Security benefit entered.`
+              : (person.ss_benefit_at_fra_cents ?? 0) * 2 >= spouseBenefit
+                ? `Their own benefit is at least half of ${spouseName}’s.`
+                : 'In this plan one of them dies before both have claimed, so it never starts.'
+        }
+      />
+      <KeyValueRow
+        label="Survivor benefit"
+        value={plan.survivor ? <><Money amount={centsToAmount(plan.survivor.monthly_cents)} /> a month</> : 'None'}
+        note={
+          plan.survivor
+            ? `After ${spouseName}’s death (the end of ${spouseDeathYear ?? ''}), from ${ageText(plan.survivor.start_age_months)}: the survivor benefit on ${spouseName}’s record, in place of their own (with ${spouseName}’s delayed credits, reduced if taken before their survivor full retirement age).`
+            : !outlives
+              ? `In this plan they don’t outlive ${spouseName}.`
+              : spouseBenefit === null || spouseBenefit === 0
+                ? `${spouseName} has no Social Security benefit entered.`
+                : plan.claim_index >= plan.death_index
+                  ? 'In this plan they die before claiming.'
+                  : `Their own benefit is the larger, so it goes on after ${spouseName}’s death.`
+        }
+      />
+    </>
+  );
+};
+
 interface PlanPersonDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -110,6 +171,7 @@ const personBody = (values: PlanPersonFormData): RetirementPlanPersonBody => ({
   ss_benefit_at_fra: amountText(values.ss_benefit_at_fra),
   ss_claim_age_months: values.ss_claim_age === FRA ? null : Number(values.ss_claim_age),
   planning_age_years: Number(values.planning_age_years),
+  death_age_years: values.death_age_years.trim() === '' ? null : Number(values.death_age_years),
 });
 
 const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange, person, planUuid, isScenario }) => {
@@ -201,6 +263,19 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
               hint="How long the money should last. 95 is a common choice; longer is safer."
               error={errors.planning_age_years}
             />
+            <TextNumberField
+              control={control}
+              name="death_age_years"
+              id={id('death-age')}
+              label="Dies at age"
+              unit="years"
+              hint={
+                isScenario
+                  ? 'A what-if: the plan has them die at the end of the year they reach it, and shows the household after. Empty for the planning age.'
+                  : 'Empty: the plan to age above. Set it in a scenario to see the household after an early death.'
+              }
+              error={errors.death_age_years}
+            />
             <FormActions>
               <Dialog.Close>
                 <Button type="button" size="3" variant="soft" color="gray">
@@ -250,6 +325,7 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
 
   const inPlan = people.filter((p) => p.in_plan);
   const outOfPlan = people.filter((p) => !p.in_plan);
+  const ssPlans = new Map(socialSecurityPlans(answer.model).map((ss) => [ss.person_uuid, ss]));
 
   return (
     <PageStack roomy>
@@ -298,7 +374,15 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
                     ? { note: <>Pays <Money amount={centsToAmount(monthlyBenefitCents(person.ss_benefit_at_fra_cents, person.birth_date, claimMonths))} /> a month</> }
                     : {})}
                 />
+                <SocialSecurityRows person={person} plan={ssPlans.get(person.uuid)} people={people} />
                 <KeyValueRow label="Plan to age" value={String(person.planning_age_years)} />
+                {person.death_age_years !== null && (
+                  <KeyValueRow
+                    label="Dies at"
+                    value={`${person.death_age_years}, at the end of ${Number(person.birth_date.slice(0, 4)) + person.death_age_years}`}
+                    note={isScenario ? 'This scenario’s what-if' : 'Instead of the plan-to age'}
+                  />
+                )}
               </KeyValueList>
               {!isScenario && (
                 <Flex mt="3">

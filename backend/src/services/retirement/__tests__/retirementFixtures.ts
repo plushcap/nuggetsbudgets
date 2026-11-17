@@ -25,6 +25,7 @@ export const person = (over: Partial<RetirementModelPerson> = {}): RetirementMod
   ss_benefit_at_fra_cents: null,
   ss_claim_age_months: null,
   planning_age_years: 95,
+  death_age_years: null,
   ...over,
 });
 
@@ -75,6 +76,7 @@ export const cashFlow = (over: Partial<RetirementModelCashFlow> = {}): Retiremen
   essential: true,
   owner_person_uuid: null,
   taxable: true,
+  survivor_percent: null,
   ...over,
 });
 

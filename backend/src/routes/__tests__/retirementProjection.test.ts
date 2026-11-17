@@ -146,6 +146,9 @@ describe('Retirement projection and account facts routes', () => {
           taxes: amount(y.taxes_cents),
           surplus: amount(y.surplus_cents),
           shortfall: amount(y.shortfall_cents),
+          alive: y.alive,
+          filing_status: y.filing_status,
+          survivor_household: y.survivor_household,
         });
       });
       // The figures move: salary before retirement, Social Security after the claim.
@@ -188,6 +191,9 @@ describe('Retirement projection and account facts routes', () => {
         total: amount(y.income.total_cents),
       });
       expect(first.spending).toEqual({ essential: amount(y.spending.essential_cents), optional: amount(y.spending.optional_cents), total: amount(y.spending.total_cents) });
+      expect(first.social_security_by_person).toEqual(
+        y.social_security_by_person.map((p) => ({ person_uuid: p.person_uuid, own: amount(p.own_cents), spousal: amount(p.spousal_cents), survivor: amount(p.survivor_cents), total: amount(p.total_cents) })),
+      );
 
       const bad = await get(`/api/retirement/plans/${planUuid}/projection?detail=everything`);
       expect(bad.status).toBe(400);
@@ -245,6 +251,53 @@ describe('Retirement projection and account facts routes', () => {
       expect(answer.earliest_retirement[0]).toMatchObject({ planned_age_months: 804 });
       expect(answer.assumptions.return_set).toEqual({ id: 'custom', label: 'Custom', as_of: null, source_url: null, source_note: null });
       expect(answer.assumptions.returns).toEqual({ stock_percent: 6, bond_percent: 4.3, cash_percent: 3.0 });
+    });
+
+    it('answers each person’s spousal and survivor benefits, and a scenario’s early death', async () => {
+      const spouse = await one(`INSERT INTO household_people (name, birth_date, relationship) VALUES ('Blake', '1975-03-10', 'spouse') RETURNING id, uuid`);
+      await put(`/api/retirement/plans/${planUuid}/people/${spouse.uuid}`, { retirement_age_months: null, ss_benefit_at_fra: '1000.00', ss_claim_age_months: 67 * 12, planning_age_years: 92 }).expect(200);
+      const early = (await post('/api/retirement/plans', { name: 'Alex dies at 75', parent_plan_uuid: planUuid }).expect(201)).body.uuid as string;
+      const death = await put(`/api/retirement/plans/${early}/people/${self.uuid}`, { death_age_years: 75 });
+      expect(death.status, JSON.stringify(death.body)).toBe(200);
+      expect(death.body).toMatchObject({ death_age_years: 75, overridden_fields: ['death_age_years'] });
+
+      // Both born 1975 (full retirement age 67), both dying in 2067: Blake's own $1,000, and half of
+      // Alex's $2,500 less it, a $250 top-up, from both claims (April 2042); no survivor benefit.
+      const base = (await get(`/api/retirement/plans/${planUuid}/projection`).expect(200)).body as RetirementProjectionAnswer;
+      expect(base.people.find((p) => p.person_uuid === spouse.uuid)).toMatchObject({
+        spouse_eligibility: 'spouse',
+        ss_monthly_benefit: '1000.00',
+        ss_spousal: { start_age_months: 804, start_year: 2042, monthly_benefit: '250.00' },
+        ss_survivor: null,
+        death_age_years: 92,
+        death_year: 2067,
+      });
+      expect(base.people.find((p) => p.person_uuid === self.uuid)).toMatchObject({ spouse_eligibility: 'spouse', ss_spousal: null, ss_survivor: null, death_year: 2067 });
+
+      // Alex dies at the end of 2050: Blake takes Alex's $2,500 from 2051, $1,500 over their own.
+      const res = await get(`/api/retirement/plans/${early}/projection?detail=years`).expect(200);
+      const answer = res.body as RetirementProjectionAnswer;
+      expect(answer.people.find((p) => p.person_uuid === spouse.uuid)).toMatchObject({
+        ss_survivor: { start_year: 2051, monthly_benefit: '2500.00', top_up: '1500.00' },
+      });
+      expect(answer.people.find((p) => p.person_uuid === self.uuid)).toMatchObject({ death_age_years: 75, death_year: 2050 });
+      const years = answer.years as RetirementProjectionYearDetail[];
+      const y2050 = years.find((y) => y.year === 2050)!;
+      const y2051 = years.find((y) => y.year === 2051)!;
+      expect(y2050).toMatchObject({ filing_status: 'married', survivor_household: false });
+      expect(y2051).toMatchObject({ filing_status: 'single', survivor_household: true });
+      expect(y2051.alive).toEqual([
+        { person_uuid: self.uuid, alive: false },
+        { person_uuid: spouse.uuid, alive: true },
+      ]);
+      // After the plan's 22% cut from 2033: $1,500 × 12 × 0.78.
+      expect(y2051.social_security_by_person.find((p) => p.person_uuid === spouse.uuid)).toMatchObject({ own: '9360.00', spousal: '0.00', survivor: '14040.00' });
+      // Spending drops to 75%.
+      expect(Number(y2051.spending.total)).toBeCloseTo(Number(y2050.spending.total) * 0.75, 0);
+      // The horizon still runs to Blake's planning age.
+      expect(answer.summary.final_year).toBe(2067);
+      const { model } = await modelOf(early);
+      expect(answer.summary.ending_balance).toBe(amount(projectRetirement(model).summary.ending_balance_cents));
     });
 
     it('is not found for another ledger’s plan', async () => {
