@@ -3,8 +3,11 @@ import { earliestRetirement, maxSustainableSpending, projectRetirement } from '.
 import { centsText } from './retirementLimits.js';
 import { retirementModelWarnings } from './retirementWarnings.js';
 import { MODEL_TAX_TREATMENTS, type ProjectionYear, type SustainableSpending, type TreatmentCents } from './retirementModel.js';
-import { DISCLOSURE_TEXT, RETIREMENT_RETURN_SETS, settingsReturns } from './retirementSettings.js';
-import { RETIREMENT_RETURN_RISK, SIMULATION_METHOD_TEXT, simulateRetirement, type RetirementSimulation, type SimulationOptions, type SimulationPercentiles } from './retirementSimulation.js';
+import { DISCLOSURE_TEXT, RETIREMENT_RETURN_SETS, SCOPE_TEXT, settingsReturns } from './retirementSettings.js';
+import { assumedForYou } from './retirementAssumed.js';
+import { retirementConfidence, type RetirementConfidence } from './retirementConfidence.js';
+import { DEFAULT_MEDICARE_MONTHLY_CENTS, ACA_BENCHMARK_AGE_40_CENTS, RETIREMENT_HEALTHCARE_AS_OF, RETIREMENT_HEALTHCARE_SOURCES, defaultPre65MonthlyCents } from './retirementHealthcare.js';
+import { RETIREMENT_RETURN_RISK, SIMULATION_METHOD_TEXT, SIMULATION_NOISE_POINTS, simulateRetirement, type RetirementSimulation, type SimulationOptions, type SimulationPercentiles } from './retirementSimulation.js';
 import { claimFactor, fullRetirementAgeMonths, monthlyBenefitCents } from './socialSecurity.js';
 import { planBenefitSummary, socialSecurityPlans } from './retirementSocialSecurity.js';
 import { FEDERAL_TAX_TABLES, RETIREMENT_TAX_AS_OF, RETIREMENT_TAX_NOT_MODELLED, RETIREMENT_TAX_SOURCES } from './retirementTax.js';
@@ -36,6 +39,8 @@ function yearSummary(y: ProjectionYear): RetirementProjectionYearSummary {
     tax_mode: y.tax.mode,
     rmd: centsText(y.tax.rmd_cents),
     marginal_rate_percent: y.tax.marginal_rate_percent,
+    early_withdrawal_penalty: centsText(y.tax.early_withdrawal_penalty_cents),
+    healthcare: centsText(y.spending.healthcare_cents),
     surplus: centsText(y.surplus_cents),
     shortfall: centsText(y.shortfall_cents),
     alive: y.alive,
@@ -120,6 +125,16 @@ export function simulationInDollars(answer: RetirementModelAnswer, run: Retireme
     bands: run.bands.map((band) => ({ year: band.year, ...percentileAmounts(band) })),
     ending_balance: percentileAmounts(run.ending_balance),
     depletion: { ...run.depletion, name: nameOf(run.depletion.person_uuid), median_name: nameOf(run.depletion.median_person_uuid), p10_name: nameOf(run.depletion.p10_person_uuid) },
+    shortfall: {
+      median_total: run.shortfall.median_total_cents === null ? null : centsText(run.shortfall.median_total_cents),
+      median_first_year: run.shortfall.median_first_year,
+      median_first_person_uuid: run.shortfall.median_first_person_uuid,
+      median_first_name: nameOf(run.shortfall.median_first_person_uuid),
+      median_first_age: run.shortfall.median_first_age,
+      before_age_chance: run.shortfall.before_age_chance,
+      early_age: run.shortfall.early_age,
+    },
+    noise_points: SIMULATION_NOISE_POINTS,
     method: SIMULATION_METHOD_TEXT,
     assumptions: {
       real_geometric_percent: run.returns.real_geometric_percent,
@@ -132,8 +147,14 @@ export function simulationInDollars(answer: RetirementModelAnswer, run: Retireme
 }
 
 /** The projection's answer for a model answer, with its simulation (null without): exported so a test can run it on a model it holds. */
-export function projectionAnswer(answer: RetirementModelAnswer, detail: RetirementProjectionDetail, simulation: RetirementProjectionSimulation | null = null): RetirementProjectionAnswer {
+export function projectionAnswer(
+  answer: RetirementModelAnswer,
+  detail: RetirementProjectionDetail,
+  simulation: RetirementProjectionSimulation | null = null,
+  confidence: RetirementConfidence = retirementConfidence(answer.model),
+): RetirementProjectionAnswer {
   const { model } = answer;
+  const startYear = Number(model.start_date.slice(0, 4));
   const projection = projectRetirement(model);
   const earliest = earliestRetirement(model);
   const sustainable = maxSustainableSpending(model);
@@ -162,6 +183,7 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
       age_months: e.age_months,
       date: e.date,
     })),
+    confidence,
     sustainable_spending: spendingAnswer(sustainable),
     people: model.people.map((p) => {
       const fra = fullRetirementAgeMonths(p.birth_date);
@@ -183,6 +205,15 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
         ss_benefit_at_fra: atFra === null ? null : centsText(atFra),
         ss_benefit_source: benefit.source,
         ss_typed_benefit_at_fra: p.ss_benefit_at_fra_cents === null ? null : centsText(p.ss_benefit_at_fra_cents),
+        ss_benefit_in_payment: (p.ss_benefit_in_payment_cents ?? null) === null ? null : centsText(p.ss_benefit_in_payment_cents ?? 0),
+        healthcare: p.healthcare
+          ? {
+              pre65_monthly: centsText(p.healthcare.pre65_monthly_cents ?? defaultPre65MonthlyCents(startYear - Number(p.birth_date.slice(0, 4)))),
+              pre65_default: p.healthcare.pre65_monthly_cents === null,
+              medicare_monthly: centsText(p.healthcare.medicare_monthly_cents ?? DEFAULT_MEDICARE_MONTHLY_CENTS),
+              medicare_default: p.healthcare.medicare_monthly_cents === null,
+            }
+          : null,
         ss_statement:
           benefit.computation && p.ss_earnings
             ? {
@@ -194,7 +225,9 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
                 aime: centsText(Math.round(benefit.computation.aime_dollars * 100)),
               }
             : null,
-        ss_monthly_benefit: centsText(!p.in_plan || atFra === null ? 0 : monthlyBenefitCents(atFra, p.birth_date, claim)),
+        ss_monthly_benefit: centsText(
+          !p.in_plan || settings.social_security_enabled === false ? 0 : (p.ss_benefit_in_payment_cents ?? null) !== null ? (p.ss_benefit_in_payment_cents ?? 0) : atFra === null ? 0 : monthlyBenefitCents(atFra, p.birth_date, claim),
+        ),
         death_age_years: ss ? ss.death_age_years : null,
         death_year: ss ? yearOf(ss.death_index) - 1 : null,
         spouse_eligibility: ss?.eligibility ?? null,
@@ -215,6 +248,9 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
     simulation,
     warnings: answer.warnings,
     disclosure: DISCLOSURE_TEXT,
+    scope: SCOPE_TEXT,
+    assumed: assumedForYou(answer),
+    amounts_in: 'today',
     assumptions: {
       settings,
       returns: settingsReturns(settings),
@@ -227,6 +263,12 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
         table_years: FEDERAL_TAX_TABLES.map((t) => t.year),
         sources: [...RETIREMENT_TAX_SOURCES],
         not_modelled: RETIREMENT_TAX_NOT_MODELLED,
+      },
+      healthcare: {
+        as_of: RETIREMENT_HEALTHCARE_AS_OF,
+        medicare_monthly: centsText(DEFAULT_MEDICARE_MONTHLY_CENTS),
+        aca_age_40_monthly: centsText(ACA_BENCHMARK_AGE_40_CENTS),
+        sources: RETIREMENT_HEALTHCARE_SOURCES.map((source) => ({ ...source })),
       },
     },
   };
@@ -248,5 +290,7 @@ export interface ProjectionJob {
 export function runProjectionJob(job: ProjectionJob): RetirementProjectionAnswer {
   job = { ...job, answer: { ...job.answer, warnings: [...job.answer.warnings, ...retirementModelWarnings(job.answer.model)] } };
   const simulation = job.simulation === null ? null : simulationInDollars(job.answer, simulateRetirement(job.answer.model, job.simulation), job.simulation.wanted);
-  return projectionAnswer(job.answer, job.detail, simulation);
+  // The headline's confidence: on the simulation's seed when one is asked for, the plan's otherwise.
+  const confidence = retirementConfidence(job.answer.model, job.simulation?.seed === undefined ? {} : { seed: job.simulation.seed });
+  return projectionAnswer(job.answer, job.detail, simulation, confidence);
 }

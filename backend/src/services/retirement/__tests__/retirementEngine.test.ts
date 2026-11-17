@@ -571,8 +571,9 @@ describe('earliestRetirement: the yearly scan and its monthly refinement', () =>
   });
 
   it('refines to a month between the yearly ages', () => {
-    // The first plan above: 52 years and 9 months today (621 months), the earliest 815, 16 years and
-    // 2 months on: no yearly age, found by the monthly pass after 621 + 12 × 17 = 825 succeeds (813 fails).
+    // The first plan above: 52 years and 9 months today (621 months), the earliest 816, 16 years and
+    // 3 months on: no yearly age, found by the monthly pass after 621 + 12 × 17 = 825 succeeds (813 fails).
+    // (815 before the 10% early-withdrawal tax: the working years' small draws from the 401(k), before 59½, now pay it.)
     const plan = model({
       people: [person({ birth_date: '1975-04-15', retirement_age_months: 67 * 12, annual_salary_cents: 8_000_000, ss_benefit_at_fra_cents: 220_000 })],
       accounts: [account({ tax_treatment: 'traditional', balance_cents: 20_000_000, expected_return_percent: 6.5, annual_contribution_cents: 1_500_000 })],
@@ -582,7 +583,7 @@ describe('earliestRetirement: the yearly scan and its monthly refinement', () =>
         spendingItem({ budget_item_uuid: 'travel', monthly_cents: 80_000, essential: false, fate: 'starts', milestone: { kind: 'retirement', person_uuid: null } }),
       ],
     });
-    expect(earliestRetirement(plan)[0]?.age_months).toBe(815);
+    expect(earliestRetirement(plan)[0]?.age_months).toBe(816);
   });
 });
 

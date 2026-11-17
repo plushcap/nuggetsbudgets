@@ -53,6 +53,8 @@ export * from './retirementWork.js';
 export * from './retirementTiming.js';
 export * from './retirementEngine.js';
 export * from './retirementSimulation.js';
+export * from './retirementConfidence.js';
+export * from './retirementHealthcare.js';
 export * from './retirementWarnings.js';
 export * from './retirementLimits.js';
 export * from './retirementProjectionAnswer.js';

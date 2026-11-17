@@ -21,6 +21,7 @@ import { deathMonthIndex, marriedCouple, socialSecurityPlans, type PersonSocialS
 import { additionalMedicareTax, payrollTax, requiredDistributionCents, returnTax, taxYearParams, type ReturnTax, type TaxYearParams } from './retirementTax.js';
 import { SEP_WAGE_SHARE, contributionLimitsFor } from './retirementContributionLimits.js';
 import { hasWages, personWorks } from './retirementWork.js';
+import { DEFAULT_MEDICARE_MONTHLY_CENTS, MEDICARE_AGE_MONTHS, defaultPre65MonthlyCents } from './retirementHealthcare.js';
 import { flowRealRate, flowSpan, flowYearCents, milestoneMonthIndex, modelTiming, realRate } from './retirementTiming.js';
 
 /**
@@ -157,6 +158,9 @@ export interface ProjectionReport {
   unallocated_saved_cents: number;
   /** Contributions cut, each year: by an IRS limit or by the person's wages. */
   capped: CappedContribution[];
+  /** The additional tax on early withdrawals over the plan (EARLY_WITHDRAWAL_PENALTY), and its first and last years. */
+  early_withdrawal_penalty_cents?: number;
+  early_withdrawal_years?: number[];
 }
 
 export interface CappedContribution {
@@ -180,6 +184,14 @@ export interface RetirementReturnsPath {
 const WITHDRAWAL_RANK: Record<ModelTaxTreatment, number> = { cash: 0, taxable: 1, traditional: 2, pension: 3, roth: 4, '529': 5, hsa: 6 };
 
 const LATEST_RETIREMENT_MONTHS = 75 * 12;
+
+/** 59½, in months of age: traditional money taken before it owes the 10% additional tax (26 USC 72(t)) unless an exception applies. */
+export const EARLY_ACCESS_AGE_MONTHS = 59 * 12 + 6;
+/** The additional tax on an early traditional withdrawal, and on an HSA's taken for other than medical costs before 65 (26 USC 223(f)(4)). */
+export const EARLY_WITHDRAWAL_PENALTY = 0.1;
+export const HSA_NON_MEDICAL_PENALTY = 0.2;
+/** The rule of 55: a workplace plan of an employer left in or after the year the person turns 55 pays out without the 10% (26 USC 72(t)(2)(A)(v)). */
+export const RULE_OF_55_AGE_YEARS = 55;
 
 /** The implicit savings bucket's account uuid: a surplus with no taxable or cash account to go to. */
 export const UNALLOCATED_SAVINGS_UUID = 'unallocated-savings';
@@ -272,6 +284,12 @@ interface PersonState {
   endIndex: number;
   /** Their Social Security: own, spousal and survivor. */
   ss: PersonSocialSecurityPlan | undefined;
+  /**
+   * The month the rule of 55 frees their workplace plans from the 10% early-withdrawal tax: the
+   * month they leave work, when that is in or after the year they turn 55 (an already retired
+   * person's stored retirement age counts); null when it doesn't apply.
+   */
+  ruleOf55Index: number | null;
 }
 
 const zeroTreatments = (): TreatmentCents => ({ taxable: 0, traditional: 0, roth: 0, hsa: 0, '529': 0, cash: 0, pension: 0 });
@@ -428,6 +446,7 @@ const FLAT_YEAR_TAX: ProjectionYearTax = {
   capital_gains_income_cents: 0,
   marginal_rate_percent: null,
   returns: 0,
+  early_withdrawal_penalty_cents: 0,
 };
 
 export function projectRetirement(model: RetirementModel, options: ProjectionOptions = {}): RetirementProjection {
@@ -440,7 +459,8 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
 
   // People. Social Security pays from the first month the person is the claim age throughout
   // (retirementSocialSecurity.ts): SSA counts an age attained the day before the birthday.
-  const ssPlans = new Map(socialSecurityPlans(model, options.retirement_override).map((plan) => [plan.person_uuid, plan]));
+  // Social Security off (a household outside the US system): no one is paid any.
+  const ssPlans = new Map(settings.social_security_enabled === false ? [] : socialSecurityPlans(model, options.retirement_override).map((plan) => [plan.person_uuid, plan]));
   const states = new Map<string, PersonState>();
   for (const person of model.people) {
     const birthIndex = monthIndexOf(person.birth_date);
@@ -459,6 +479,10 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       works,
       endIndex,
       ss: ssPlans.get(person.uuid),
+      ruleOf55Index: ((): number | null => {
+        const left = works ? retireIndex : person.retirement_age_months !== null ? birthIndex + person.retirement_age_months : null;
+        return left !== null && Math.floor(left / 12) >= birthYear + RULE_OF_55_AGE_YEARS ? left : null;
+      })(),
     });
   }
   const planStates = [...states.values()].filter((state) => state.person.in_plan);
@@ -587,6 +611,11 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     if (implicitSavings && report) report.unallocated_saved_cents += cents;
   };
   const withdrawalOrder = [...buckets].sort((a, b) => WITHDRAWAL_RANK[a.treatment] - WITHDRAWAL_RANK[b.treatment] || a.index - b.index);
+  /** The in-plan person a bucket's money belongs to: its account's in-plan owner, else the first in-plan person. */
+  const holderOf = (bucket: Bucket): PersonState | undefined => {
+    const owner = bucket.account.owner_person_uuid === null ? undefined : states.get(bucket.account.owner_person_uuid);
+    return owner?.person.in_plan ? owner : firstPlan;
+  };
   // Required distributions: each traditional bucket with the in-plan person whose age governs it (its owner, else the first in-plan person).
   const rmdBuckets = federal
     ? buckets
@@ -605,6 +634,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
   const afterTaxEarnings = (bucket: Bucket): boolean => bucket.treatment === 'taxable' && bucket.account.tax_treatment === 'mixed';
 
   const spendingRates = model.spending.map((item) => realRate(settings, item.inflation_class));
+  const healthcareRate = realRate(settings, 'healthcare');
   const spendingMilestones = model.spending.map((item) => milestoneIndex(item.milestone));
   const flowRates = model.cash_flows.map((flow) => flowRealRate(settings, flow));
   const flowSpans = model.cash_flows.map((flow) => flowSpan(timing, flow));
@@ -681,7 +711,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         balances,
         total_balance_cents: MODEL_TAX_TREATMENTS.reduce((sum, treatment) => sum + balances[treatment], 0),
         income: { salary_cents: 0, social_security_cents: 0, pension_annuity_cents: 0, other_cents: 0, total_cents: 0 },
-        spending: { essential_cents: 0, optional_cents: 0, total_cents: 0 },
+        spending: { essential_cents: 0, optional_cents: 0, total_cents: 0, healthcare_cents: 0, medical_cents: 0 },
         contributions_cents: 0,
         withdrawals: zeroTreatments(),
         withdrawals_total_cents: 0,
@@ -723,6 +753,9 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     const partTimeByPerson = planStates.map(() => 0);
     let essential = 0;
     let optional = 0;
+    /** The plan's own healthcare premiums (part of essential), and all of the year's spending of the healthcare class: what an HSA pays first. */
+    let healthcare = 0;
+    let medical = 0;
 
     // 2. Spending: budget lines by fate, with the curve after retirement (phases by the age of the first adult alive).
     const curve = curveFactor(year, adultStates.find(aliveOf) ?? adultStates[0] ?? firstPlan);
@@ -750,7 +783,27 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       const cents = Math.round(item.monthly_cents * weightedMonths * (1 + (spendingRates[s] ?? 0)) ** elapsed * scale);
       if (item.essential) essential += cents;
       else optional += cents;
+      if (item.inflation_class === 'healthcare') medical += cents;
     });
+
+    // The plan's own healthcare for each adult with cover (retirementHealthcare.ts): a Marketplace
+    // premium from the end of employer cover to 65, then Medicare, at healthcare's inflation. Per
+    // person, so no survivor share: it stops at their death.
+    for (const state of adultStates) {
+      const cover = state.person.healthcare;
+      if (!cover) continue;
+      const coverEnd = state.works ? state.retireIndex : planStates.some((other) => other.works) ? householdRetireIndex : startIndex;
+      const medicareAt = state.birthIndex + MEDICARE_AGE_MONTHS;
+      const pre65 = overlap(yearStart, yearEnd, coverEnd, Math.min(medicareAt, state.endIndex));
+      const medicare = overlap(yearStart, yearEnd, Math.max(medicareAt, coverEnd), state.endIndex);
+      if (pre65 + medicare === 0) continue;
+      const pre65Monthly = cover.pre65_monthly_cents ?? defaultPre65MonthlyCents(year - state.birthYear);
+      const medicareMonthly = cover.medicare_monthly_cents ?? DEFAULT_MEDICARE_MONTHLY_CENTS;
+      const cents = Math.round((pre65Monthly * pre65 + medicareMonthly * medicare) * (1 + healthcareRate) ** elapsed * essentialScale);
+      essential += cents;
+      healthcare += cents;
+      medical += cents;
+    }
 
     model.cash_flows.forEach((flow, f) => {
       let raw = flowCents(flow, f, year);
@@ -784,6 +837,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         const cents = Math.round(raw * (flow.essential ? essentialScale : optionalScale) * householdScale);
         if (flow.essential) essential += cents;
         else optional += cents;
+        if (flow.inflation_class === 'healthcare') medical += cents;
         if (lump) lumpCash -= cents;
       }
     });
@@ -813,12 +867,19 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     const grossWages = new Map(wagesLeft);
     const householdGrossWages = householdWagesLeft;
     for (const entry of contributionsByAccount) {
-      if ((entry.member === 0 && entry.employer === 0) || entry.limit === 'inherited') continue;
+      const percentOfSalary = entry.account.contribution_percent ?? null;
+      const match = entry.account.employer_match ?? null;
+      if ((entry.member === 0 && entry.employer === 0 && !percentOfSalary && !match) || entry.limit === 'inherited') continue;
       const worked = overlap(yearStart, yearEnd, Number.NEGATIVE_INFINITY, entry.untilIndex);
       if (worked === 0) continue;
-      let member = Math.round((entry.member * worked) / 12);
-      let employer = Math.round((entry.employer * worked) / 12);
       const holder = entry.limitHolder;
+      // A percent of salary is of the salary the owner is paid this year (to their retirement, with its growth).
+      const at = holder ? planStates.indexOf(holder) : -1;
+      const salaryWages = at >= 0 ? (wagesByPerson[at] ?? 0) : 0;
+      let member = percentOfSalary !== null ? Math.round((salaryWages * percentOfSalary) / 100) : Math.round((entry.member * worked) / 12);
+      let employer = Math.round((entry.employer * worked) / 12);
+      // The match: a percent of the member's money, on the part of it up to a percent of the salary.
+      if (match && match.percent > 0) employer += Math.round((Math.min(member, Math.round((salaryWages * match.up_to_percent) / 100)) * match.percent) / 100);
       if (entry.limit !== null && holder) {
         const asked = member + employer;
         const who = holder.person.uuid;
@@ -908,6 +969,29 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     }
     const debt = debts.reduce((sum, [, owed]) => sum + owed, 0);
 
+    // Early access: the share of the year each bucket's withdrawals owe the additional tax. Its
+    // holder (the in-plan owner, else the first in-plan person) under 59½ for traditional money, no
+    // exception applying (a 457(b)'s; a workplace plan's after the holder left work in or after
+    // the year they turned 55; an heir's, after the holder's death); under 65 for an HSA's taken
+    // for other than medical costs. Penalized traditional money comes after every other source
+    // but an HSA's (whose penalty is higher), so the plan takes the free money first.
+    const penaltyShare = new Map<Bucket, number>();
+    for (const bucket of buckets) {
+      if (bucket.treatment !== 'traditional' && bucket.treatment !== 'hsa') continue;
+      if (bucket.treatment === 'traditional' && bucket.account.early_withdrawal_exempt) continue;
+      const holder = holderOf(bucket);
+      if (!holder || !aliveOf(holder)) continue;
+      let until = holder.birthIndex + (bucket.treatment === 'hsa' ? MEDICARE_AGE_MONTHS : EARLY_ACCESS_AGE_MONTHS);
+      if (bucket.treatment === 'traditional' && holder.ruleOf55Index !== null && (bucket.account.rule_of_55 ?? contributionLimitKind(bucket.account) === 'workplace')) until = Math.min(until, holder.ruleOf55Index);
+      const early = overlap(yearStart, yearEnd, Number.NEGATIVE_INFINITY, until);
+      if (early > 0) penaltyShare.set(bucket, early / months);
+    }
+    const penaltyRateOf = (bucket: Bucket): number => (penaltyShare.get(bucket) ?? 0) * (bucket.treatment === 'hsa' ? HSA_NON_MEDICAL_PENALTY : EARLY_WITHDRAWAL_PENALTY);
+    const rankOf = (bucket: Bucket): number => (bucket.treatment === 'traditional' && penaltyShare.has(bucket) ? 5.5 : WITHDRAWAL_RANK[bucket.treatment]);
+    const yearOrder = penaltyShare.size === 0 ? withdrawalOrder : [...withdrawalOrder].sort((a, b) => rankOf(a) - rankOf(b) || a.index - b.index);
+    const hsaBuckets = buckets.filter((bucket) => bucket.treatment === 'hsa');
+    let penalty = 0;
+
     if (federal) {
       // The returns: one joint while the married couple live; else a single one for each living adult (or the first living in-plan person).
       const livingAdults = adultStates.filter(aliveOf);
@@ -971,42 +1055,62 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       const baseOrdinary = Math.max(0, salary - pretaxContributions) + employerRoth + flowTaxable + rmd;
       const base = income + rmd - spending - memberContributions - payroll - debt;
       const proportional = settings.withdrawal_order === 'proportional';
-      const order = withdrawalOrder;
+      const order = yearOrder;
       const usable = proportional ? buckets.filter((bucket) => bucket.balance > 0) : [];
       const usableTotal = usable.reduce((sum, bucket) => sum + bucket.balance, 0);
       const available = proportional ? usableTotal : buckets.reduce((sum, bucket) => sum + Math.max(0, bucket.balance), 0);
 
       /** Each bucket's take for a gross of `gross` (at most what is there), in the withdrawal order or in proportion; `apply` takes it. */
-      const allocate = (gross: number, apply: boolean): { taken: number; ordinary: number; gains: number } => {
+      const allocate = (gross: number, apply: boolean): { taken: number; ordinary: number; gains: number; penalty: number } => {
         let taken = 0;
         let ordinary = 0;
         let gains = 0;
+        let penaltyHere = 0;
+        // What an HSA pays for this year's medical costs is tax-free; the rest of it is income.
+        let medicalLeft = medical;
+        const took = new Map<Bucket, number>();
         const takeFrom = (bucket: Bucket, take: number) => {
           if (take <= 0) return;
           taken += take;
-          if (bucket.treatment === 'traditional' || bucket.treatment === 'pension') ordinary += take;
-          else if (afterTaxEarnings(bucket)) ordinary += Math.round(take * gainsFractionOf(bucket));
+          took.set(bucket, (took.get(bucket) ?? 0) + take);
+          if (bucket.treatment === 'hsa') {
+            const forMedical = Math.min(take, medicalLeft);
+            medicalLeft -= forMedical;
+            ordinary += take - forMedical;
+            penaltyHere += Math.round((take - forMedical) * penaltyRateOf(bucket));
+          } else if (bucket.treatment === 'traditional' || bucket.treatment === 'pension') {
+            ordinary += take;
+            penaltyHere += Math.round(take * penaltyRateOf(bucket));
+          } else if (afterTaxEarnings(bucket)) ordinary += Math.round(take * gainsFractionOf(bucket));
           else if (bucket.treatment === 'taxable') gains += Math.round(take * gainsFractionOf(bucket));
           if (apply) {
             bucket.balance -= take;
             withdrawals[bucket.treatment] += take;
           }
         };
+        const left_ = (bucket: Bucket): number => Math.max(0, bucket.balance - (apply ? 0 : (took.get(bucket) ?? 0)));
         if (proportional) {
           const share = usableTotal > 0 ? Math.min(1, gross / usableTotal) : 0;
           for (const bucket of usable) takeFrom(bucket, share >= 1 ? bucket.balance : Math.floor(bucket.balance * share));
         } else {
           let left = gross;
+          // The HSA pays the year's medical costs first.
+          for (const bucket of hsaBuckets) {
+            if (left <= 0 || medicalLeft <= 0) break;
+            const take = Math.min(left_(bucket), left, medicalLeft);
+            takeFrom(bucket, take);
+            left -= take;
+          }
           for (const bucket of order) {
             if (left <= 0) break;
-            const take = Math.min(Math.max(0, bucket.balance), left);
+            const take = Math.min(left_(bucket), left);
             takeFrom(bucket, take);
             left -= take;
           }
         }
-        return { taken, ordinary, gains };
+        return { taken, ordinary, gains, penalty: penaltyHere };
       };
-      const NO_TAKE = { taken: 0, ordinary: 0, gains: 0 };
+      const NO_TAKE = { taken: 0, ordinary: 0, gains: 0, penalty: 0 };
       const taxOf = (ordinary: number, gains: number): YearTax => householdTax(returns, ordinary, socialSecurity * annual, gains, settings.state_tax_percent);
 
       /**
@@ -1056,16 +1160,17 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       const recurringTax = (gross: number): number => {
         const all = gross > 0 ? allocate(gross, false) : NO_TAKE;
         const t = taxOf((recurringOrdinary + all.ordinary) * annual, all.gains * annual);
-        return ofYear(t.federal_ordinary) + ofYear(t.capital_gains) + ofYear(t.niit) + ofYear(t.state);
+        return ofYear(t.federal_ordinary) + ofYear(t.capital_gains) + ofYear(t.niit) + ofYear(t.state) + all.penalty;
       };
       // The recurring flows' own need: without the lumps' cash or the lumps' tax, so the withdrawal
       // that pays a lump (or a lump's tax) is the lumps' and is never made annual.
       const recurringGross = lumpy
         ? solve((gross) => base - lumpCash + (gross > 0 ? allocate(gross, false).taken : 0) - recurringTax(gross))
         : Number.POSITIVE_INFINITY;
-      const taxAt = (gross: number): { cash: number; tax: YearTax } => {
+      const taxAt = (gross: number): { cash: number; tax: YearTax; penalty: number } => {
         const tax = taxWith(gross, recurringGross);
-        return { cash: base + (gross > 0 ? allocate(gross, false).taken : 0) - tax.total, tax };
+        const take = gross > 0 ? allocate(gross, false) : NO_TAKE;
+        return { cash: base + take.taken - tax.total - take.penalty, tax, penalty: take.penalty };
       };
 
       let gainsTaken = 0;
@@ -1080,7 +1185,8 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         if (at.cash < 0) shortfall = -at.cash;
         else save(at.cash);
       }
-      taxes = payroll + at.tax.total;
+      penalty = at.penalty;
+      taxes = payroll + at.tax.total + penalty;
       yearTax = {
         mode: 'federal',
         federal_ordinary_cents: at.tax.federal_ordinary,
@@ -1096,6 +1202,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         capital_gains_income_cents: gainsTaken,
         marginal_rate_percent: at.tax.marginal_rate_percent,
         returns: returns.length,
+        early_withdrawal_penalty_cents: penalty,
       };
     } else {
       // 4. Taxes on income, at the flat rates (a Roth employer contribution as salary).
@@ -1106,18 +1213,36 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
 
       // 5. Surplus or shortfall.
       const net = income - taxes - spending - memberContributions - debt;
-      const withdrawFrom = (order: readonly Bucket[], need: number): number => {
+      // A bucket's rate: its flat rate with the early-withdrawal tax on top; an HSA's money for the
+      // year's medical costs at none.
+      let medicalLeft = medical;
+      const rateOf = (bucket: Bucket): number => bucket.tax + penaltyRateOf(bucket);
+      const takeAt = (bucket: Bucket, take: number, rate: number, penaltyRate: number): number => {
+        const got = netOf(take, rate);
+        bucket.balance -= take;
+        withdrawals[bucket.treatment] += take;
+        taxes += take - got;
+        penalty += Math.round(take * penaltyRate);
+        return got;
+      };
+      const withdrawFrom = (order: readonly Bucket[], need: number, medicalFirst = true): number => {
         let left = need;
+        if (medicalFirst) {
+          for (const bucket of hsaBuckets) {
+            if (left <= 0 || medicalLeft <= 0) break;
+            const take = Math.min(Math.max(0, bucket.balance), left, medicalLeft);
+            if (take <= 0) continue;
+            medicalLeft -= take;
+            left -= takeAt(bucket, take, 0, 0);
+          }
+        }
         for (const bucket of order) {
           if (left <= 0) break;
           const available = Math.max(0, bucket.balance);
-          if (available === 0 || bucket.tax >= 1) continue;
-          const take = Math.min(available, grossFor(left, bucket.tax));
-          const got = netOf(take, bucket.tax);
-          bucket.balance -= take;
-          withdrawals[bucket.treatment] += take;
-          taxes += take - got;
-          left -= got;
+          const rate = rateOf(bucket);
+          if (available === 0 || rate >= 1) continue;
+          const take = Math.min(available, grossFor(left, rate));
+          left -= takeAt(bucket, take, rate, penaltyRateOf(bucket));
         }
         return Math.max(0, left);
       };
@@ -1126,29 +1251,25 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         save(net);
       } else if (settings.withdrawal_order === 'proportional') {
         const need = -net;
-        const usable = buckets.filter((bucket) => bucket.balance > 0 && bucket.tax < 1);
-        const netAvailable = usable.reduce((sum, bucket) => sum + netOf(bucket.balance, bucket.tax), 0);
+        const usable = buckets.filter((bucket) => bucket.balance > 0 && rateOf(bucket) < 1);
+        const netAvailable = usable.reduce((sum, bucket) => sum + netOf(bucket.balance, rateOf(bucket)), 0);
         if (netAvailable <= need) {
-          shortfall = withdrawFrom(withdrawalOrder, need);
+          shortfall = withdrawFrom(yearOrder, need, false);
         } else {
           const share = need / netAvailable;
           let got = 0;
           for (const bucket of usable) {
             const take = Math.floor(bucket.balance * share);
-            const gotHere = netOf(take, bucket.tax);
-            bucket.balance -= take;
-            withdrawals[bucket.treatment] += take;
-            taxes += take - gotHere;
-            got += gotHere;
+            got += takeAt(bucket, take, rateOf(bucket), penaltyRateOf(bucket));
           }
           // Rounding leaves a few cents either way: the rest in order, or the extra saved.
-          if (got < need) shortfall = withdrawFrom(withdrawalOrder, need - got);
+          if (got < need) shortfall = withdrawFrom(yearOrder, need - got, false);
           else save(got - need);
         }
       } else {
-        shortfall = withdrawFrom(withdrawalOrder, -net);
+        shortfall = withdrawFrom(yearOrder, -net);
       }
-      yearTax = { ...FLAT_YEAR_TAX, total_cents: taxes };
+      yearTax = { ...FLAT_YEAR_TAX, total_cents: taxes, early_withdrawal_penalty_cents: penalty };
     }
 
     // A debt the year couldn't pay goes back on its accounts: the spending was paid first.
@@ -1182,7 +1303,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         other_cents: otherIncome,
         total_cents: income,
       },
-      spending: { essential_cents: essential, optional_cents: optional, total_cents: spending },
+      spending: { essential_cents: essential, optional_cents: optional, total_cents: spending, healthcare_cents: healthcare, medical_cents: medical },
       contributions_cents: contributions,
       withdrawals,
       withdrawals_total_cents: MODEL_TAX_TREATMENTS.reduce((sum, treatment) => sum + withdrawals[treatment], 0),
@@ -1191,6 +1312,10 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       surplus_cents: surplus,
       shortfall_cents: shortfall,
     });
+    if (report && penalty > 0) {
+      report.early_withdrawal_penalty_cents = (report.early_withdrawal_penalty_cents ?? 0) + penalty;
+      (report.early_withdrawal_years ??= []).push(year);
+    }
     if (shortfall > 0 && options.stop_at_shortfall) break;
   }
 

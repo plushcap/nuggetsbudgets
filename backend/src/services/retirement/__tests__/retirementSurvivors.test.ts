@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   earliestRetirement,
   projectRetirement,
-  retirementModelWarnings,
+  retirementModelWarnings as allModelWarnings,
   socialSecurityPlans,
   spousalFactor,
   spousalTopUpCents,
@@ -23,6 +23,10 @@ const yearOf = (years: readonly ProjectionYear[], year: number): ProjectionYear 
 
 // Born 1965: full retirement age 67, survivor full retirement age 67.
 const FRA67 = '1965-05-10';
+
+
+/** The model's warnings but the silent zeros (no Social Security, no contributions), which these plans have and other tests cover. */
+const retirementModelWarnings = (m: Parameters<typeof allModelWarnings>[0]) => allModelWarnings(m).filter((w) => w.code !== 'SS_BENEFIT_MISSING' && w.code !== 'NO_CONTRIBUTIONS');
 
 describe('spousal benefit', () => {
   it('at full retirement age is half the worker’s benefit less the spouse’s own', () => {

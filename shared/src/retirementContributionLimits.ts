@@ -136,3 +136,17 @@ export function contributionLimitOfSubtype(subtype: string | null | undefined): 
   if (/\b(401 ?k|403 ?b\d*|457 ?b?|401 ?a|tsp)\b/.test(words) || /\bthrift savings plan\b/.test(words)) return 'workplace';
   return null;
 }
+
+/**
+ * What an account's kind (its subtype, as contributionLimitOfSubtype reads it) says of the 10%
+ * early-withdrawal tax: a 457(b)'s money never owes it (`exempt`); a workplace plan's (a 401(k),
+ * 403(b), 401(a), TSP or 457(b), not an IRA, a SIMPLE IRA included) is free of it after the owner
+ * leaves work in or after the year they turn 55 (`rule_of_55`).
+ */
+export function earlyAccessOfSubtype(subtype: string | null | undefined): { exempt: boolean; rule_of_55: boolean } {
+  const words = subtypeWords(subtype ?? '');
+  if (contributionLimitOfSubtype(subtype) === 'inherited') return { exempt: false, rule_of_55: false };
+  const exempt = /\b457 ?b?\b/.test(words);
+  const rule = !/\bira\b/.test(words) && (exempt || /\b(401 ?k|403 ?b\d*|401 ?a|tsp)\b/.test(words) || /\bthrift savings plan\b/.test(words));
+  return { exempt, rule_of_55: rule };
+}

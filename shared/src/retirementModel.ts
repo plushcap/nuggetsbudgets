@@ -146,6 +146,11 @@ export const MILESTONE_KINDS = ['retirement', 'person_age', 'date'] as const;
 export const milestoneKind = z.enum(MILESTONE_KINDS);
 export type MilestoneKind = z.infer<typeof milestoneKind>;
 
+/** A spending fate's milestones: the cash flows' and `loan_payoff`, the month a loan account is paid off. */
+export const SPENDING_MILESTONE_KINDS = [...MILESTONE_KINDS, 'loan_payoff'] as const;
+export const spendingMilestoneKind = z.enum(SPENDING_MILESTONE_KINDS);
+export type SpendingMilestoneKind = z.infer<typeof spendingMilestoneKind>;
+
 /** A cash flow's start: a milestone, or `now`. */
 export const CASH_FLOW_START_KINDS = ['now', ...MILESTONE_KINDS] as const;
 export const cashFlowStartKind = z.enum(CASH_FLOW_START_KINDS);
@@ -214,6 +219,24 @@ export interface RetirementModelPerson {
    * end of the year they reach it. Null: at their planning age.
    */
   death_age_years: number | null;
+  /**
+   * A benefit already being paid, a month, in today's dollars, as on their latest payment notice
+   * (a person past their claim): paid as typed from the plan's start, no claim-age factor applied,
+   * in place of `ss_benefit_at_fra_cents` and the statement. Null or absent: none in payment.
+   */
+  ss_benefit_in_payment_cents?: number | null | undefined;
+  /**
+   * The cover the plan buys them after work ends (retirementHealthcare.ts): before 65 a premium a
+   * month (null: the ACA benchmark by age), from 65 Medicare (null: Part B, Part D and a Medigap
+   * plan's figures). Null or absent: the plan buys them none (excluded, or a model built by hand).
+   */
+  healthcare?: PersonHealthcare | null | undefined;
+}
+
+/** A person's healthcare in a plan: each premium a month in today's dollars, or null for the default. */
+export interface PersonHealthcare {
+  pre65_monthly_cents: number | null;
+  medicare_monthly_cents: number | null;
 }
 
 /** An account's mix: fractions that sum to 1. */
@@ -269,6 +292,27 @@ export interface RetirementModelAccount {
    * workplace plan's (a model built by hand).
    */
   contribution_limit?: 'workplace' | 'ira' | 'sep' | 'inherited' | null | undefined;
+  /**
+   * The member's own contribution as a percent of the owner's salary (the owner's, else the first
+   * in-plan person's), in place of `annual_contribution_cents`: it follows the salary as it grows.
+   * Null or absent: the fixed amount.
+   */
+  contribution_percent?: number | null | undefined;
+  /**
+   * An employer match on top of `annual_employer_contribution_cents`: `percent` of the member's
+   * contribution, on the part of it up to `up_to_percent` of the salary (50% up to 6%, say).
+   */
+  employer_match?: { percent: number; up_to_percent: number } | null | undefined;
+  /**
+   * Withdrawals never owe the 10% additional tax before 59½: a 457(b)'s (26 USC 72(t) doesn't
+   * reach a 457(b) plan's own money). Absent: false.
+   */
+  early_withdrawal_exempt?: boolean | undefined;
+  /**
+   * Whether the rule of 55 can free it from the 10%: a workplace plan (earlyAccessOfSubtype), not an
+   * IRA. Absent: a mixed account or one the limits read as a workplace plan's.
+   */
+  rule_of_55?: boolean | undefined;
 }
 
 export interface RetirementModelSpendingItem {
@@ -369,6 +413,12 @@ export interface ProjectionYearTax {
   marginal_rate_percent: number | null;
   /** The returns filed: one joint, one single, or two single (an unmarried couple). */
   returns: number;
+  /**
+   * The additional tax on early withdrawals (26 USC 72(t), 223(f)(4)): 10% of traditional money
+   * taken before 59½ that no exception covers, 20% of an HSA's taken for other than medical costs
+   * before 65. Part of `total_cents`.
+   */
+  early_withdrawal_penalty_cents: number;
 }
 
 export interface ProjectionYear {
@@ -394,7 +444,12 @@ export interface ProjectionYear {
     other_cents: number;
     total_cents: number;
   };
-  spending: { essential_cents: number; optional_cents: number; total_cents: number };
+  /**
+   * `healthcare_cents`: the plan's own healthcare premiums for its people (retirementHealthcare.ts),
+   * part of the essential spending; `medical_cents`: all spending of the healthcare inflation class
+   * (those premiums with the healthcare budget lines and expense flows), what an HSA pays first.
+   */
+  spending: { essential_cents: number; optional_cents: number; total_cents: number; healthcare_cents: number; medical_cents: number };
   /** Members' and employers' contributions into the accounts. */
   contributions_cents: number;
   withdrawals: TreatmentCents;

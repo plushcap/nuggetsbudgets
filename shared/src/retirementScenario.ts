@@ -27,7 +27,19 @@ export type ScenarioRowKind = 'people' | 'accounts' | 'spending' | 'cash_flows';
 
 /** Each kind's fields a scenario can override, in groups that are overridden together. */
 export const SCENARIO_FIELD_GROUPS = {
-  people: [['retirement_age_months'], ['annual_salary'], ['salary_growth_percent'], ['ss_benefit_at_fra'], ['ss_claim_age_months'], ['planning_age_years'], ['death_age_years']],
+  people: [
+    ['retirement_age_months'],
+    ['annual_salary'],
+    ['salary_growth_percent'],
+    ['ss_benefit_at_fra'],
+    ['ss_claim_age_months'],
+    ['planning_age_years'],
+    ['death_age_years'],
+    ['ss_benefit_in_payment'],
+    ['healthcare_included'],
+    ['healthcare_pre65_monthly'],
+    ['healthcare_medicare_monthly'],
+  ],
   accounts: [
     ['included'],
     ['annual_contribution'],
@@ -35,12 +47,15 @@ export const SCENARIO_FIELD_GROUPS = {
     ['contribution_split'],
     ['employer_contribution_treatment'],
     ['expected_return_percent'],
+    ['contribution_percent'],
+    ['employer_match_percent', 'employer_match_limit_percent'],
   ],
   spending: [
-    ['fate', 'change_percent', 'milestone_kind', 'milestone_person_id', 'milestone_age_years', 'milestone_date'],
+    ['fate', 'change_percent', 'milestone_kind', 'milestone_person_id', 'milestone_age_years', 'milestone_date', 'milestone_account_id'],
     ['amount_basis', 'custom_monthly_amount'],
     ['inflation_class'],
     ['follows_curve'],
+    ['include_one_offs'],
   ],
   cash_flows: [
     ['name'],
@@ -67,7 +82,10 @@ export const SCENARIO_FIELD_GROUPS = {
  */
 export const SCENARIO_NEUTRAL_GROUPS = {
   spending: [
-    { lead: 'fate', values: { fate: 'continues', change_percent: null, milestone_kind: null, milestone_person_id: null, milestone_age_years: null, milestone_date: null } },
+    {
+      lead: 'fate',
+      values: { fate: 'continues', change_percent: null, milestone_kind: null, milestone_person_id: null, milestone_age_years: null, milestone_date: null, milestone_account_id: null },
+    },
   ],
   cash_flows: [
     { lead: 'start_kind', values: { start_kind: 'now', start_person_id: null, start_age_years: null, start_date: null } },

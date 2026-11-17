@@ -52,6 +52,17 @@ import {
  *   step stops counting once the answer is certain.
  */
 
+/** The age a shortfall is said to come early by: the chance of running out before it is shown beside the chance of any shortfall. */
+export const SHORTFALL_EARLY_AGE = 85;
+
+/**
+ * Differences between two success rates smaller than this many points are within the noise of a
+ * run of {@link SIMULATION_NOISE_PATHS} paths (about two standard errors of a rate near 85%:
+ * 2 × √(0.85 × 0.15 / 1000) ≈ 2.3 points); the page says so.
+ */
+export const SIMULATION_NOISE_POINTS = 2;
+export const SIMULATION_NOISE_PATHS = 1_000;
+
 /** Volatility and correlation, the simulation's assumptions beside the return sets' means. */
 export interface RetirementReturnRisk {
   /** Standard deviation of a year's return, in percent. */
@@ -147,6 +158,21 @@ export interface RetirementSimulation {
     p10_person_uuid: string | null;
     median_age: number | null;
     p10_age: number | null;
+  };
+  /**
+   * How large and how late the shortfalls are, so a cut of $50 in the last year isn't read like
+   * running dry at 78: among the paths with a shortfall, the median of their total short over the
+   * plan (today's dollars) and the median first year short (with the age then of the person it is
+   * said by, as `depletion`'s); and the share of all paths that first fall short before that person
+   * is {@link SHORTFALL_EARLY_AGE}, beside the share short at any age (`shortfall_chance`).
+   */
+  shortfall: {
+    median_total_cents: number | null;
+    median_first_year: number | null;
+    median_first_person_uuid: string | null;
+    median_first_age: number | null;
+    before_age_chance: number;
+    early_age: number;
   };
   /** The spending supported with the target share of paths succeeding (null when not solved). */
   confidence_spending: SustainableSpending | null;
@@ -400,6 +426,7 @@ export function simulateRetirement(input: RetirementModel, options: SimulationOp
   const balances = new Float64Array(paths * years);
   const endings = new Float64Array(paths);
   const depletionYears: number[] = [];
+  const shortTotals: number[] = [];
   let successes = 0;
   let shortfalls = 0;
   for (let p = 0; p < paths; p += 1) {
@@ -408,6 +435,7 @@ export function simulateRetirement(input: RetirementModel, options: SimulationOp
     if (run.summary.depletion_year !== null) {
       shortfalls += 1;
       depletionYears.push(run.summary.depletion_year);
+      shortTotals.push(run.summary.total_shortfall_cents);
     }
     endings[p] = run.summary.ending_balance_cents;
     run.years.forEach((row, y) => {
@@ -433,6 +461,15 @@ export function simulateRetirement(input: RetirementModel, options: SimulationOp
     const age = row?.ages.find((a) => a.person_uuid === living)?.age_years ?? year - Number(first.birth_date.slice(0, 4));
     return { uuid: living, age };
   };
+  // Among the paths that fall short: the median total short and the median first year short.
+  const medianOf = (sorted: readonly number[]): number | null => (sorted.length === 0 ? null : (sorted[Math.floor((sorted.length - 1) / 2)] ?? null));
+  shortTotals.sort((a, b) => a - b);
+  const medianFirst = medianOf(depletionYears);
+  const medianFirstSayer = sayer(medianFirst);
+  const early = depletionYears.filter((year) => {
+    const said = sayer(year);
+    return said.age !== null && said.age < SHORTFALL_EARLY_AGE;
+  }).length;
   const medianYear = depletionAt(0.5);
   const p10Year = depletionAt(0.1);
   const medianSayer = sayer(medianYear);
@@ -455,6 +492,14 @@ export function simulateRetirement(input: RetirementModel, options: SimulationOp
       p10_person_uuid: p10Sayer.uuid,
       median_age: medianSayer.age,
       p10_age: p10Sayer.age,
+    },
+    shortfall: {
+      median_total_cents: medianOf(shortTotals),
+      median_first_year: medianFirst,
+      median_first_person_uuid: medianFirstSayer.uuid,
+      median_first_age: medianFirstSayer.age,
+      before_age_chance: early / paths,
+      early_age: SHORTFALL_EARLY_AGE,
     },
     confidence_spending: options.solve_spending === false ? null : confidenceSpending(model, paths, pathOf, target),
     returns: {

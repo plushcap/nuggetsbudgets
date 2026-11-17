@@ -101,9 +101,13 @@ describe('return sets', () => {
     for (const set of Object.values(RETIREMENT_RETURN_SETS)) {
       expect(set.as_of).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       expect(set.source_url).toMatch(/^https:\/\//);
-      expect(set.source_note).toMatch(/cash figure.*approximate/i);
+      // Which figures are the source's and which approximate, in the label itself and the note.
+      expect(set.label).toMatch(/approximate|our own/i);
+      expect(set.source_note).toMatch(/approximate/i);
+      expect(set.source_note).toMatch(/volatilities the simulation uses are Vanguard’s from March 2026/);
     }
-    expect(RETIREMENT_RETURN_SETS.vanguard_2026_09.source_note).toMatch(/bond and cash figures are approximate/);
+    expect(RETIREMENT_RETURN_SETS.vanguard_2026_09.label).toBe('Vanguard VCMM stock figure, September 2026 (bond and cash approximate)');
+    expect(RETIREMENT_RETURN_SETS.vanguard_2026_09.source_note).toMatch(/Approximate, not Vanguard’s published figures: the bond and cash returns/);
     expect(DISCLOSURE_TEXT).toMatch(/^These projections are hypothetical/);
   });
 });
@@ -275,6 +279,7 @@ describe('mergeScenario: only the fields a scenario row overrides', () => {
       'milestone_person_id',
       'milestone_age_years',
       'milestone_date',
+      'milestone_account_id',
       'follows_curve',
     ]);
     expect(overriddenFieldsAfter('accounts', [], ['expected_return_percent'])).toEqual(['expected_return_percent']);

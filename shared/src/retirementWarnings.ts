@@ -119,8 +119,47 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
     });
   }
 
+  // Silent zeros that matter: an adult paid no Social Security with nothing entered for it, and a
+  // working adult who saves into no account.
+  for (const person of model.people) {
+    if (!person.in_plan || !takesSocialSecurityStatement(person.relationship) || model.settings.social_security_enabled === false) continue;
+    if (person.ss_benefit_at_fra_cents !== null || person.ss_earnings || (person.ss_benefit_in_payment_cents ?? null) !== null) continue;
+    warnings.push({
+      code: 'SS_BENEFIT_MISSING',
+      account_uuid: null,
+      person_uuid: person.uuid,
+      message: `${person.name} has no Social Security benefit, statement or payment entered, so the plan pays them none. Add their SSA statement, or the benefit at full retirement age from it, on the People tab (or set it to $0 if they have none).`,
+    });
+  }
+  for (const person of model.people) {
+    if (!personWorks(model, person) || !takesSocialSecurityStatement(person.relationship)) continue;
+    const pays = model.accounts.some(
+      (a) =>
+        a.included &&
+        (a.owner_person_uuid === person.uuid || a.owner_person_uuid === null) &&
+        (a.annual_contribution_cents > 0 || a.annual_employer_contribution_cents > 0 || (a.contribution_percent ?? 0) > 0 || (a.employer_match?.percent ?? 0) > 0),
+    );
+    if (pays) continue;
+    warnings.push({
+      code: 'NO_CONTRIBUTIONS',
+      account_uuid: null,
+      person_uuid: person.uuid,
+      message: `${person.name} works in the plan but pays into no account: no contributions are entered, theirs or an employer’s. Pay-cheque deposits are net of a 401(k), so enter them on the Accounts tab (an amount or a percent of salary, and the employer’s match).`,
+    });
+  }
+
   const report: ProjectionReport = { unallocated_saved_cents: 0, capped: [] };
   projectRetirement(model, { report });
+  if ((report.early_withdrawal_penalty_cents ?? 0) > 0) {
+    const years = report.early_withdrawal_years ?? [];
+    const first = years[0];
+    const last = years[years.length - 1];
+    warnings.push({
+      code: 'EARLY_WITHDRAWAL_PENALTY',
+      account_uuid: null,
+      message: `The plan pays ${dollars(report.early_withdrawal_penalty_cents ?? 0)} of the additional tax on early withdrawals${first === undefined ? '' : first === last ? ` in ${first}` : ` from ${first} to ${last}`}: 10% of traditional money taken before 59½ (20% of an HSA’s spent on other than medical costs before 65). It already takes penalty-free money first; working longer, saving more in a taxable account, or a 401(k) left at 55 or later (the rule of 55) would avoid it. 72(t) payments and Roth conversion ladders aren’t modelled.`,
+    });
+  }
   if (report.unallocated_saved_cents > 0) {
     warnings.push({
       code: 'SURPLUS_NO_ACCOUNT',

@@ -2,7 +2,7 @@ import { monthIndexOf } from './retirementDates.js';
 import type { RetirementModel, RetirementModelPerson } from './retirementModel.js';
 import { hasWages } from './retirementWork.js';
 import { withPartTimeEarnings, type PlanOfPerson } from './retirementTiming.js';
-import { fullRetirementAgeMonths, monthlyBenefitCents, spousalTopUpCents, survivorBenefitCents } from './socialSecurity.js';
+import { claimFactor, fullRetirementAgeMonths, monthlyBenefitCents, spousalTopUpCents, survivorBenefitCents } from './socialSecurity.js';
 import { benefitAtFraCents, benefitSummary, type BenefitSummary, type RetirementAgeOverride } from './socialSecurityEarnings.js';
 
 /**
@@ -98,17 +98,29 @@ export function socialSecurityPlans(
   const inPlan = model.people.filter((p) => p.in_plan);
   const couple = coupleOf(inPlan);
   // A person who doesn't work in the plan (no salary or part-time pay) earns no more years on their record.
-  const benefitOf = new Map(inPlan.map((person) => [person.uuid, planBenefitAtFraCents(model, person, override)]));
+  // A benefit already in payment is paid as it is; its full-retirement-age figure (for a spouse's
+  // or a survivor's benefit) is read back through the claim age's factor.
+  const startIndex = monthIndexOf(model.start_date);
+  const inPayment = (person: RetirementModelPerson): number | null => (person.ss_benefit_in_payment_cents ?? null);
+  const benefitOf = new Map(
+    inPlan.map((person) => {
+      const paid = inPayment(person);
+      if (paid === null) return [person.uuid, planBenefitAtFraCents(model, person, override)];
+      const factor = claimFactor(person.birth_date, person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date));
+      return [person.uuid, factor > 0 ? Math.round(paid / factor) : paid];
+    }),
+  );
   const base = new Map(
     inPlan.map((person) => {
       const benefit = benefitOf.get(person.uuid) ?? null;
       const birthIndex = monthIndexOf(person.birth_date);
       const claimAge = person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date);
+      const paid = inPayment(person);
       const plan: PersonSocialSecurityPlan = {
         person_uuid: person.uuid,
-        claim_index: birthIndex + claimAge + dayAdjustment(person.birth_date),
+        claim_index: paid !== null ? Math.min(startIndex, birthIndex + claimAge + dayAdjustment(person.birth_date)) : birthIndex + claimAge + dayAdjustment(person.birth_date),
         claim_age_months: claimAge,
-        own_monthly_cents: benefit === null ? 0 : monthlyBenefitCents(benefit, person.birth_date, claimAge),
+        own_monthly_cents: paid !== null ? paid : benefit === null ? 0 : monthlyBenefitCents(benefit, person.birth_date, claimAge),
         death_index: deathMonthIndex(person),
         death_age_years: person.death_age_years ?? person.planning_age_years,
         eligibility: null,
