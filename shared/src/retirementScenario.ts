@@ -42,12 +42,12 @@ export const SCENARIO_FIELD_GROUPS = {
   ],
   accounts: [
     ['included'],
-    ['annual_contribution'],
+    // An amount or a percent of salary: one choice, overridden together.
+    ['annual_contribution', 'contribution_percent'],
     ['annual_employer_contribution'],
     ['contribution_split'],
     ['employer_contribution_treatment'],
     ['expected_return_percent'],
-    ['contribution_percent'],
     ['employer_match_percent', 'employer_match_limit_percent'],
   ],
   spending: [

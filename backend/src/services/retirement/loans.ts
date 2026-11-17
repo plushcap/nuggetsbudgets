@@ -44,7 +44,10 @@ export interface LoanFacts {
 }
 
 export interface LoansAnswer {
+  /** The loans owed on. */
   loans: LoanFacts[];
+  /** The loans paid off or closed: their payoff is this month, so an item paying one ends now. */
+  paidOff: LoanFacts[];
   /** Each paying item's loan: the one it paid most into over the window. */
   loanOfItem: Map<number, LoanFacts>;
   /** Payments into the loans with no paying item: how many, and their total, in cents. */
@@ -58,17 +61,19 @@ export async function loansOf(today: string): Promise<LoansAnswer> {
   const accounts = await getDb()
     .selectFrom('accounts')
     .select(['id', 'uuid', 'name', 'account_type'])
+    .select('close_account')
     .where('account_type', 'in', [...LOAN_ACCOUNT_TYPES])
-    .where('close_account', '=', false)
     .orderBy('name')
     .orderBy('id')
     .execute();
-  const empty: LoansAnswer = { loans: [], loanOfItem: new Map(), unfiled: { count: 0, cents: 0 } };
+  const empty: LoansAnswer = { loans: [], paidOff: [], loanOfItem: new Map(), unfiled: { count: 0, cents: 0 } };
   if (accounts.length === 0) return empty;
   const ids = accounts.map((a) => a.id);
-  const { rows: balances } = await sql<{ id: number; now: string | null; before: string | null }>`
+  // Owed today, and at each end of the window (the pace is over its 12 whole months).
+  const { rows: balances } = await sql<{ id: number; now: string | null; before: string | null; after: string | null }>`
     SELECT a.id, calculate_account_balance_as_of(a.id, ${today}::date) AS now,
-           calculate_account_balance_as_of(a.id, ${addDays(windowStart, -1)}::date) AS before
+           calculate_account_balance_as_of(a.id, ${addDays(windowStart, -1)}::date) AS before,
+           calculate_account_balance_as_of(a.id, ${addDays(monthStart, -1)}::date) AS after
       FROM accounts a WHERE a.id = ANY(${ids}::int[])
   `.execute(getDb());
   const { rows: paid } = await sql<{ account_id: number; total: string | null }>`
@@ -93,12 +98,18 @@ export async function loansOf(today: string): Promise<LoansAnswer> {
   const balanceOf = new Map(balances.map((b) => [b.id, b]));
   const paidOf = new Map(paid.map((p) => [p.account_id, numericToCents(p.total)]));
   const loans: LoanFacts[] = [];
+  /** Loans paid off already (nothing owed, or the account closed): an item that pays one ends this month. */
+  const paidOff: LoanFacts[] = [];
   for (const account of accounts) {
     const b = balanceOf.get(account.id);
     const owed = Math.max(0, -numericToCents(b?.now ?? null));
-    if (owed <= 0) continue;
+    if (owed <= 0 || account.close_account) {
+      paidOff.push({ id: account.id, uuid: account.uuid, name: account.name, account_type: account.account_type, owed_cents: 0, monthly_payment_cents: 0, payoff_date: monthStart, item_ids: [] });
+      continue;
+    }
     const owedBefore = Math.max(0, -numericToCents(b?.before ?? null));
-    const pace = (owedBefore - owed) / 12;
+    const owedAfter = Math.max(0, -numericToCents(b?.after ?? null));
+    const pace = (owedBefore - owedAfter) / 12;
     const months = pace > 0 ? Math.ceil(owed / pace) : null;
     loans.push({
       id: account.id,
@@ -111,7 +122,7 @@ export async function loansOf(today: string): Promise<LoansAnswer> {
       item_ids: [],
     });
   }
-  const loanById = new Map(loans.map((l) => [l.id, l]));
+  const loanById = new Map([...loans, ...paidOff].map((l) => [l.id, l]));
   const best = new Map<number, { loan: LoanFacts; cents: number }>();
   const unfiled = { count: 0, cents: 0 };
   for (const pair of pairs) {
@@ -127,7 +138,7 @@ export async function loansOf(today: string): Promise<LoansAnswer> {
     const known = best.get(pair.budget_item_id);
     if (!known || cents > known.cents) best.set(pair.budget_item_id, { loan, cents });
   }
-  return { loans, loanOfItem: new Map([...best].map(([item, { loan }]) => [item, loan])), unfiled };
+  return { loans, paidOff, loanOfItem: new Map([...best].map(([item, { loan }]) => [item, loan])), unfiled };
 }
 
 /**

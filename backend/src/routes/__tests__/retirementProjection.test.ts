@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import express, { type Express } from 'express';
 import {
+  CONFIDENCE_WORK_BUDGET,
   SCOPE_TEXT,
   retirementConfidence,
   DISCLOSURE_TEXT,
@@ -278,7 +279,7 @@ describe('Retirement projection and account facts routes', () => {
       });
       expect(sim?.noise_points).toBe(2);
       // The headline's confidence on the same seed.
-      expect((res.body as RetirementProjectionAnswer).confidence).toEqual(retirementConfidence(model, { seed: 77 }));
+      expect((res.body as RetirementProjectionAnswer).confidence).toEqual(retirementConfidence(model, { seed: 77, work_budget: CONFIDENCE_WORK_BUDGET / 2 }));
     });
 
     it('leads with the earliest retirement at the target confidence, with the steady-returns answer, the scope and what was assumed', async () => {

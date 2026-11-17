@@ -100,6 +100,13 @@ describe('the HSA pays medical costs first', () => {
     expect(y2027.tax.early_withdrawal_penalty_cents).toBe(0);
   });
 
+  it('charges no 20% on the medical money in the flat mode’s proportional order either', () => {
+    const y2027 = yearOf(projectRetirement(model({ people: [early], accounts: [cash, hsa], spending: [doctor], settings: { withdrawal_order: 'proportional' } })).years, 2027);
+    expect(y2027.withdrawals.hsa).toBeGreaterThan(0);
+    expect(y2027.withdrawals.hsa).toBeLessThanOrEqual(600_000);
+    expect(y2027.tax.early_withdrawal_penalty_cents).toBe(0);
+  });
+
   it('charges 20% on HSA money for other costs before 65, as income', () => {
     const y2027 = yearOf(projectRetirement(federalModel({ people: [early], accounts: [hsa], spending: [spendingItem({ monthly_cents: 100_000 })] })).years, 2027);
     expect(y2027.withdrawals.hsa).toBeGreaterThan(1_200_000);
@@ -119,7 +126,9 @@ describe('the plan’s own healthcare', () => {
     // Turns 65 in June 2035: five months of the Marketplace plan, seven of Medicare.
     const rate = (1 + realRate(plan.settings, 'healthcare')) ** 8;
     expect(yearOf(years, 2035).spending.healthcare_cents).toBe(Math.round((5 * defaultPre65MonthlyCents(65) + 7 * DEFAULT_MEDICARE_MONTHLY_CENTS) * rate));
-    expect(yearOf(years, 2040).spending.medical_cents).toBe(yearOf(years, 2040).spending.healthcare_cents);
+    // An HSA may pay Medicare's Parts B and D, not the Medigap plan (nor a Marketplace premium before 65).
+    expect(yearOf(years, 2040).spending.medical_cents).toBe(Math.round(12 * (20_290 + 3_899) * (1 + realRate(plan.settings, 'healthcare')) ** 13));
+    expect(yearOf(years, 2027).spending.medical_cents).toBe(0);
   });
 
   it('cites the national figures: $625 at 40, three times the age-21 premium at 64, Medicare $435.89', () => {

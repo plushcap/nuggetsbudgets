@@ -5,7 +5,7 @@ import { retirementModelWarnings } from './retirementWarnings.js';
 import { MODEL_TAX_TREATMENTS, type ProjectionYear, type SustainableSpending, type TreatmentCents } from './retirementModel.js';
 import { DISCLOSURE_TEXT, RETIREMENT_RETURN_SETS, SCOPE_TEXT, settingsReturns } from './retirementSettings.js';
 import { assumedForYou } from './retirementAssumed.js';
-import { retirementConfidence, type RetirementConfidence } from './retirementConfidence.js';
+import { CONFIDENCE_WORK_BUDGET, retirementConfidence, type RetirementConfidence } from './retirementConfidence.js';
 import { DEFAULT_MEDICARE_MONTHLY_CENTS, ACA_BENCHMARK_AGE_40_CENTS, RETIREMENT_HEALTHCARE_AS_OF, RETIREMENT_HEALTHCARE_SOURCES, defaultPre65MonthlyCents } from './retirementHealthcare.js';
 import { RETIREMENT_RETURN_RISK, SIMULATION_METHOD_TEXT, SIMULATION_NOISE_POINTS, simulateRetirement, type RetirementSimulation, type SimulationOptions, type SimulationPercentiles } from './retirementSimulation.js';
 import { claimFactor, fullRetirementAgeMonths, monthlyBenefitCents } from './socialSecurity.js';
@@ -159,6 +159,7 @@ export function projectionAnswer(
   const earliest = earliestRetirement(model);
   const sustainable = maxSustainableSpending(model);
   const personByUuid = new Map(model.people.map((p) => [p.uuid, p]));
+  // Social Security off (social_security_enabled false): no spousal or survivor benefit is answered either.
   const ssPlanOf = new Map(socialSecurityPlans(model).map((plan) => [plan.person_uuid, plan]));
   const yearOf = (index: number): number => Math.floor(index / 12);
   const { settings } = model;
@@ -231,10 +232,10 @@ export function projectionAnswer(
         death_age_years: ss ? ss.death_age_years : null,
         death_year: ss ? yearOf(ss.death_index) - 1 : null,
         spouse_eligibility: ss?.eligibility ?? null,
-        ss_spousal: ss?.spousal
+        ss_spousal: ss?.spousal && settings.social_security_enabled !== false
           ? { start_age_months: ss.spousal.start_age_months, start_year: yearOf(ss.spousal.start_index), monthly_benefit: centsText(ss.spousal.monthly_cents) }
           : null,
-        ss_survivor: ss?.survivor
+        ss_survivor: ss?.survivor && settings.social_security_enabled !== false
           ? {
               start_age_months: ss.survivor.start_age_months,
               start_year: yearOf(ss.survivor.start_index),
@@ -291,6 +292,11 @@ export function runProjectionJob(job: ProjectionJob): RetirementProjectionAnswer
   job = { ...job, answer: { ...job.answer, warnings: [...job.answer.warnings, ...retirementModelWarnings(job.answer.model)] } };
   const simulation = job.simulation === null ? null : simulationInDollars(job.answer, simulateRetirement(job.answer.model, job.simulation), job.simulation.wanted);
   // The headline's confidence: on the simulation's seed when one is asked for, the plan's otherwise.
-  const confidence = retirementConfidence(job.answer.model, job.simulation?.seed === undefined ? {} : { seed: job.simulation.seed });
+  // With a simulation in the same job (one worker, one time limit) it gets half its budget: the
+  // two together stay within what the confidence solve alone may take.
+  const confidence = retirementConfidence(job.answer.model, {
+    ...(job.simulation?.seed === undefined ? {} : { seed: job.simulation.seed }),
+    ...(job.simulation === null ? {} : { work_budget: CONFIDENCE_WORK_BUDGET / 2 }),
+  });
   return projectionAnswer(job.answer, job.detail, simulation, confidence);
 }

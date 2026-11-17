@@ -192,4 +192,50 @@ describe('Retirement plan inputs', () => {
     expect(answer.warnings.find((w) => w.code === 'NOT_US_CURRENCY')?.message).toMatch(/money is in EUR.*flat tax rates with Social Security off/);
     expect((await model(plan)).money).toEqual({ currency: 'USD', us: true });
   });
+
+  it('leaves periodic spending whole: an item spent in fewer than half its months has no one-offs', async () => {
+    const tax = await one(`INSERT INTO budget_items (name, expense_type) VALUES ('Property tax', 'Expense') RETURNING id, uuid`);
+    for (const k of [-12, -9, -6, -3]) {
+      await tenant.pool.query(`INSERT INTO transactions (account_id, amount, transaction_date, type, description, budget_item_id, review_status) VALUES ($1, -2000, $2, 'expense', 'Tax', $3, 'reviewed')`, [checking.id, month(k).slice(0, 8) + '15', tax.id]);
+    }
+    const meta = (await model(plan)).spending.find((s) => s.budget_item_uuid === tax.uuid);
+    expect(meta).toMatchObject({ actual_monthly_cents: Math.round(800_000 / 12), one_offs: [] });
+  });
+
+  it('ends an item that pays a loan already closed, now, rather than never', async () => {
+    const car = await one(`INSERT INTO accounts (name, account_type, account_group, type, close_account) VALUES ('Car loan', 'loan', 'loans', 'Liability', true) RETURNING id, uuid`);
+    const carItem = await one(`INSERT INTO budget_items (name, expense_type) VALUES ('Car payment', 'Expense') RETURNING id, uuid`);
+    const client = await tenant.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const out = await client.query<{ id: number }>(`INSERT INTO transactions (account_id, amount, transaction_date, type, description, budget_item_id) VALUES ($1, -500, $2, 'transfer', 'Car', $3) RETURNING id`, [checking.id, month(-2).slice(0, 8) + '07', carItem.id]);
+      const into = await client.query<{ id: number }>(`INSERT INTO transactions (account_id, amount, transaction_date, type, description, transfer_source_account_id) VALUES ($1, 500, $2, 'transfer', 'Car', $3) RETURNING id`, [car.id, month(-2).slice(0, 8) + '07', checking.id]);
+      await client.query('UPDATE transactions SET transfer_transaction_id = $1 WHERE id = $2', [into.rows[0]?.id, out.rows[0]?.id]);
+      await client.query('UPDATE transactions SET transfer_transaction_id = $1 WHERE id = $2', [out.rows[0]?.id, into.rows[0]?.id]);
+      await client.query('COMMIT');
+    } finally {
+      client.release();
+    }
+    const answer = await model(plan);
+    expect(answer.liabilities.map((l) => l.account_uuid)).not.toContain(car.uuid);
+    expect(answer.model.spending.find((s) => s.budget_item_uuid === carItem.uuid)).toMatchObject({ fate: 'ends', milestone: { kind: 'date', date: month(0) } });
+  });
+
+  it('takes a scenario’s amount over the base’s percent, and refuses a match on an account that isn’t a workplace plan', async () => {
+    await request(app).put(`/api/retirement/plans/${plan}/accounts/${k401.uuid}`).send({ contribution_percent: '8' }).expect(200);
+    const scenario = await request(app).post('/api/retirement/plans').send({ name: 'Less', parent_plan_uuid: plan });
+    expect(scenario.status, JSON.stringify(scenario.body)).toBe(201);
+    const uuid = (scenario.body as { uuid: string }).uuid;
+    const res = await request(app).put(`/api/retirement/plans/${uuid}/accounts/${k401.uuid}`).send({ annual_contribution: '1000.00' });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.overridden_fields).toEqual(['annual_contribution', 'contribution_percent']);
+    expect((await model(uuid)).model.accounts.find((a) => a.uuid === k401.uuid)).toMatchObject({ annual_contribution_cents: 100_000, contribution_percent: null });
+    expect((await model(plan)).model.accounts.find((a) => a.uuid === k401.uuid)).toMatchObject({ contribution_percent: 8 });
+    // A scenario's fate names the loan's account by its uuid in its overridden fields.
+    const fate = await request(app).put(`/api/retirement/plans/${uuid}/spending/${furniture.uuid}`).send({ fate: 'ends', milestone_kind: 'loan_payoff', milestone_account_uuid: mortgage.uuid });
+    expect(fate.body.overridden_fields).toContain('milestone_account_uuid');
+    expect(fate.body.overridden_fields).not.toContain('milestone_account_id');
+    const match = await request(app).put(`/api/retirement/plans/${plan}/accounts/${checking.uuid}`).send({ employer_match_percent: '50', employer_match_limit_percent: '6' });
+    expect(match.status).toBe(400);
+  });
 });

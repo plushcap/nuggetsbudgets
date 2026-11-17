@@ -446,8 +446,9 @@ export interface ProjectionYear {
   };
   /**
    * `healthcare_cents`: the plan's own healthcare premiums for its people (retirementHealthcare.ts),
-   * part of the essential spending; `medical_cents`: all spending of the healthcare inflation class
-   * (those premiums with the healthcare budget lines and expense flows), what an HSA pays first.
+   * part of the essential spending; `medical_cents`: the medical costs an HSA pays first, tax-free:
+   * the healthcare budget lines and expense flows, and of those premiums Medicare's Parts B and D
+   * (not a Medigap or a Marketplace premium: IRS Publication 969).
    */
   spending: { essential_cents: number; optional_cents: number; total_cents: number; healthcare_cents: number; medical_cents: number };
   /** Members' and employers' contributions into the accounts. */

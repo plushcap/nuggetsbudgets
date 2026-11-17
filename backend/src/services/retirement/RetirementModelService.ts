@@ -308,6 +308,9 @@ async function baselinesOf(
       // counted at the median instead. Not for a bill (its schedule says it comes) or income.
       const oneOffs: { month: string; cents: number }[] = [];
       let trimmed = total;
+      // A one-off is a spike above an item's regular spending: an item spent in fewer than half its
+      // months (a median of 0: a quarterly tax, a yearly premium, an occasional purchase) has no
+      // regular month to measure one against, so nothing of it is left out.
       if (sign === -1 && !item.isbill) {
         const of = monthsOf.get(item.id) ?? new Map<string, number>();
         const months: { month: string; cents: number }[] = [];
@@ -318,7 +321,7 @@ async function baselinesOf(
         }
         const median = medianOf(months.map((m) => m.cents));
         for (const m of months) {
-          if (m.cents > ONE_OFF_MULTIPLE * median && m.cents > ONE_OFF_MIN_CENTS) {
+          if (median > 0 && m.cents > ONE_OFF_MULTIPLE * median && m.cents > ONE_OFF_MIN_CENTS) {
             oneOffs.push(m);
             trimmed -= m.cents - median;
           }
@@ -463,7 +466,7 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
   // The loans the household owes on, and the items that pay them: a Transfer: Payment item is spending only when it pays one.
   const loans = await loansOf(today);
   const budgetItems = allBudgetItems.filter((i) => i.expense_type !== budgetExpenseType.enum['Transfer: Payment'] || loans.loanOfItem.has(i.id));
-  const loanById = new Map(loans.loans.map((l) => [l.id, l]));
+  const loanById = new Map([...loans.loans, ...loans.paidOff].map((l) => [l.id, l]));
   const { currency } = await readTenantMoneyFormat();
 
   const personUuid = new Map(people.map((p) => [p.id, p.uuid]));

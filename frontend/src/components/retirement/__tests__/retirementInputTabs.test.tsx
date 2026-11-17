@@ -214,6 +214,16 @@ beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.unstubAllGlobals());
 
 describe('People: healthcare after work and Social Security in payment', () => {
+  it('says Social Security is off when the plan pays none', async () => {
+    const base = answerOf();
+    renderWithProviders(
+      <Theme>
+        <RetirementPeople {...propsOf({ ...base, model: { ...base.model, settings: { ...DEFAULT_RETIREMENT_SETTINGS, social_security_enabled: false } } })} />
+      </Theme>,
+    );
+    expect(await screen.findByText('Social Security is off')).toBeInTheDocument();
+  });
+
   it('shows each healthcare line with its default, and saves the person’s own figures', async () => {
     const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': fail });
     renderWithProviders(

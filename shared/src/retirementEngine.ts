@@ -21,7 +21,7 @@ import { deathMonthIndex, marriedCouple, socialSecurityPlans, type PersonSocialS
 import { additionalMedicareTax, payrollTax, requiredDistributionCents, returnTax, taxYearParams, type ReturnTax, type TaxYearParams } from './retirementTax.js';
 import { SEP_WAGE_SHARE, contributionLimitsFor } from './retirementContributionLimits.js';
 import { hasWages, personWorks } from './retirementWork.js';
-import { DEFAULT_MEDICARE_MONTHLY_CENTS, MEDICARE_AGE_MONTHS, defaultPre65MonthlyCents } from './retirementHealthcare.js';
+import { DEFAULT_MEDICARE_MONTHLY_CENTS, HSA_QUALIFIED_MEDICARE_SHARE, MEDICARE_AGE_MONTHS, defaultPre65MonthlyCents } from './retirementHealthcare.js';
 import { flowRealRate, flowSpan, flowYearCents, milestoneMonthIndex, modelTiming, realRate } from './retirementTiming.js';
 
 /**
@@ -799,10 +799,13 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       if (pre65 + medicare === 0) continue;
       const pre65Monthly = cover.pre65_monthly_cents ?? defaultPre65MonthlyCents(year - state.birthYear);
       const medicareMonthly = cover.medicare_monthly_cents ?? DEFAULT_MEDICARE_MONTHLY_CENTS;
-      const cents = Math.round((pre65Monthly * pre65 + medicareMonthly * medicare) * (1 + healthcareRate) ** elapsed * essentialScale);
+      const growth = (1 + healthcareRate) ** elapsed * essentialScale;
+      const cents = Math.round((pre65Monthly * pre65 + medicareMonthly * medicare) * growth);
       essential += cents;
       healthcare += cents;
-      medical += cents;
+      // What an HSA may pay tax-free (IRS Pub 969): Medicare's premiums from 65, not a Medigap
+      // plan's, nor a Marketplace plan's before 65. Of the Medicare figure, Parts B and D's share.
+      medical += Math.round(medicareMonthly * medicare * HSA_QUALIFIED_MEDICARE_SHARE * growth);
     }
 
     model.cash_flows.forEach((flow, f) => {
@@ -1260,7 +1263,15 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
           let got = 0;
           for (const bucket of usable) {
             const take = Math.floor(bucket.balance * share);
-            got += takeAt(bucket, take, rateOf(bucket), penaltyRateOf(bucket));
+            if (bucket.treatment === 'hsa' && take > 0) {
+              // Its money for the year's medical costs owes no penalty; the rest does.
+              const forMedical = Math.min(take, medicalLeft);
+              medicalLeft -= forMedical;
+              const penaltyRate = (penaltyRateOf(bucket) * (take - forMedical)) / take;
+              got += takeAt(bucket, take, bucket.tax + penaltyRate, penaltyRate);
+            } else {
+              got += takeAt(bucket, take, rateOf(bucket), penaltyRateOf(bucket));
+            }
           }
           // Rounding leaves a few cents either way: the rest in order, or the extra saved.
           if (got < need) shortfall = withdrawFrom(yearOrder, need - got, false);

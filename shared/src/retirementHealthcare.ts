@@ -53,6 +53,13 @@ export const MEDIGAP_PLAN_G_AVERAGE_CENTS = 19_400;
 /** The default Medicare cost a month from 65, in cents: the three together. */
 export const DEFAULT_MEDICARE_MONTHLY_CENTS = MEDICARE_PART_B_2026_CENTS + MEDICARE_PART_D_BASE_2026_CENTS + MEDIGAP_PLAN_G_AVERAGE_CENTS;
 
+/**
+ * The share of the default Medicare figure an HSA may pay tax-free: Parts B and D's premiums are a
+ * qualified medical expense from 65, a Medigap plan's isn't, nor a Marketplace premium before 65
+ * (IRS Publication 969). Applied to a person's own Medicare figure too, as the plan can't split it.
+ */
+export const HSA_QUALIFIED_MEDICARE_SHARE = (MEDICARE_PART_B_2026_CENTS + MEDICARE_PART_D_BASE_2026_CENTS) / DEFAULT_MEDICARE_MONTHLY_CENTS;
+
 /** Medicare starts at 65: the month a person turns 65 (in months of age). */
 export const MEDICARE_AGE_MONTHS = 65 * 12;
 

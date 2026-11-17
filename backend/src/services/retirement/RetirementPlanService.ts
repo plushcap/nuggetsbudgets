@@ -148,6 +148,8 @@ const ROW_IDS = ['id', 'plan_id', 'person_id', 'account_id', 'budget_item_id', '
 export function rowAnswer<T extends object>(row: T): Omit<T, (typeof ROW_IDS)[number]> {
   const out: Record<string, unknown> = { ...(row as Record<string, unknown>) };
   for (const key of ROW_IDS) delete out[key];
+  // The fields a scenario overrides are said as the API names them: the loan's account by its uuid.
+  if (Array.isArray(out['overridden_fields'])) out['overridden_fields'] = (out['overridden_fields'] as string[]).map((f) => (f === 'milestone_account_id' ? 'milestone_account_uuid' : f));
   return out as Omit<T, (typeof ROW_IDS)[number]>;
 }
 
@@ -605,7 +607,11 @@ async function refusePlanAccountLimit(plan: { id: number; parent_plan_id: number
 }
 
 export async function putAccountSettings(planUuid: string, accountUuid: string, input: RetirementAccountSettingsBody, userId: number) {
-  const { if_updated_at: ifUpdatedAt, ...body } = input;
+  const { if_updated_at: ifUpdatedAt, ...sent } = input;
+  // The member's contribution is an amount or a percent of salary: sending one sets the other aside.
+  const body = { ...sent };
+  if (sent.annual_contribution !== undefined && sent.contribution_percent === undefined) body.contribution_percent = null;
+  if (sent.contribution_percent !== undefined && sent.contribution_percent !== null && sent.annual_contribution === undefined) body.annual_contribution = '0.00';
   const plan = await lockedPlan(planUuid);
   const account = await getDb()
     .selectFrom('accounts')
@@ -628,6 +634,11 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
       throw invalidRow({ field: 'contribution_split', message: 'A contribution split is only for a mixed account.' });
     }
     values.contribution_split = null;
+  }
+  // A match is a workplace plan's (a traditional, Roth or mixed account), and a rate with the salary percent it is on, both or neither.
+  const treatmentNow = (account.tax_treatment ?? suggestedTaxTreatment(account as Parameters<typeof suggestedTaxTreatment>[0])) as string;
+  if (values.employer_match_percent !== null && ![taxTreatment.enum.traditional, taxTreatment.enum.roth, taxTreatment.enum.mixed].includes(treatmentNow as 'traditional')) {
+    throw invalidRow({ field: 'employer_match_percent', message: 'An employer match is for a workplace plan: a traditional, Roth or mixed account.' });
   }
   // A match is a rate and the salary percent it is on, both or neither.
   if ((values.employer_match_percent === null) !== (values.employer_match_limit_percent === null)) {

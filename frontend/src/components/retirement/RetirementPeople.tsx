@@ -1,3 +1,4 @@
+import Notice from '../Notice';
 import React, { useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -509,10 +510,17 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
 
   const inPlan = people.filter((p) => p.in_plan);
   const outOfPlan = people.filter((p) => !p.in_plan);
-  const ssPlans = new Map(socialSecurityPlans(answer.model).map((ss) => [ss.person_uuid, ss]));
+  // Social Security off for the plan: no one's benefit, spousal or survivor figure is paid.
+  const ssOff = answer.model.settings.social_security_enabled === false;
+  const ssPlans = new Map(ssOff ? [] : socialSecurityPlans(answer.model).map((ss) => [ss.person_uuid, ss]));
 
   return (
     <PageStack roomy>
+      {ssOff && (
+        <Notice tone="info" title="Social Security is off">
+          This plan pays no Social Security: the benefits below aren’t used. Turn it on in the Assumptions tab.
+        </Notice>
+      )}
       {inPlan.length === 0 && (
         <EmptyState title="No one is in the plan" description="Add the people who work and retire: the plan projects their salaries, retirement and Social Security." />
       )}
