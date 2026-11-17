@@ -40,7 +40,7 @@ export const CLAIMING_WORK_BUDGET = 500_000_000;
 /** Projections one plan tried costs (a spending solve and the ending balance), for the budget. */
 const PROJECTIONS_PER_TRY = 26;
 
-/** Two plans are as good when their spending is within this, a month (cents); the ending balance decides. */
+/** Spending is compared in whole dollars a month: the same dollar is a tie, which the ending balance decides (an order, so a chain of ties can't drift). */
 const SPENDING_TIE_CENTS = 100;
 
 /** One person's ages in a strategy. */
@@ -125,7 +125,8 @@ function claimingPeople(model: RetirementModel): ClaimingPerson[] {
     let survivor: ClaimingPerson['survivor_range'] = null;
     if (plan?.eligibility === 'spouse' && spouse && spouse.death_index < plan.death_index) {
       const spousePerson = model.people.find((p) => p.uuid === spouse.person_uuid);
-      const deathAge = spouse.death_index - monthIndexOf(person.birth_date);
+      // Their age (SSA's, the claim-month rule) in the month after the death.
+      const deathAge = spouse.death_index - monthIndexOf(person.birth_date) - (Number(person.birth_date.slice(8, 10)) <= 2 ? 0 : 1);
       // A survivor claim age before the death is the same as at it: the range starts there. A death after 70 leaves nothing to choose.
       const sMin = Math.max(SS_SURVIVOR_MIN_AGE_MONTHS, now, deathAge);
       if (spousePerson && (planBenefitAtFraCents(model, spousePerson) ?? 0) > 0 && sMin < SS_MAX_CLAIM_AGE_MONTHS) survivor = { min: sMin, max: SS_MAX_CLAIM_AGE_MONTHS };
@@ -150,7 +151,9 @@ function withAges(model: RetirementModel, ages: readonly ClaimingAges[]): Retire
 /** Whether `a` is better than `b`: achievable first, then more spending (beyond a dollar a month), then a higher ending balance. */
 function better(a: Omit<ClaimingStrategy, 'gain_monthly_cents' | 'gain_ending_cents'>, b: Omit<ClaimingStrategy, 'gain_monthly_cents' | 'gain_ending_cents'>): boolean {
   if (a.achievable !== b.achievable) return a.achievable;
-  if (Math.abs(a.monthly_spending_cents - b.monthly_spending_cents) > SPENDING_TIE_CENTS) return a.monthly_spending_cents > b.monthly_spending_cents;
+  const dollarsA = Math.round(a.monthly_spending_cents / SPENDING_TIE_CENTS);
+  const dollarsB = Math.round(b.monthly_spending_cents / SPENDING_TIE_CENTS);
+  if (dollarsA !== dollarsB) return dollarsA > dollarsB;
   return a.ending_balance_cents > b.ending_balance_cents;
 }
 
@@ -204,8 +207,25 @@ export function optimizeClaiming(planModel: RetirementModel, options: ClaimingOp
       survivor_claim_age_months: survivor === null || !c.survivor_range ? null : clamp(survivor, c.survivor_range.min, c.survivor_range.max),
     };
   });
-  const current = evaluate(currentAges);
-  let best: Scored | null = current;
+  // The plan exactly as it stands (a claim age already past included), to measure against; the search starts from its ages within the ranges.
+  const asItStands = ((): Scored => {
+    const spending = maxSustainableSpending(model);
+    return {
+      ages: people.map((c) => {
+        const p = personOf.get(c.person_uuid);
+        return {
+          person_uuid: c.person_uuid,
+          claim_age_months: p?.ss_claim_age_months ?? fullRetirementAgeMonths(p?.birth_date ?? model.start_date),
+          survivor_claim_age_months: c.survivor_range ? (p?.ss_survivor_claim_age_months ?? null) : null,
+        };
+      }),
+      monthly_spending_cents: spending.achievable ? spending.monthly_spending_cents : 0,
+      achievable: spending.achievable,
+      ending_balance_cents: projectRetirement(model).summary.ending_balance_cents,
+    };
+  })();
+  const current: Scored = asItStands;
+  let best: Scored | null = evaluate(currentAges);
   const consider = (ages: ClaimingAges[]): void => {
     const scored = evaluate(ages);
     if (scored && (best === null || better(scored, best))) best = scored;
@@ -287,7 +307,9 @@ export function optimizeClaiming(planModel: RetirementModel, options: ClaimingOp
     if (!held || better(s, held)) byYears.set(key, s);
   }
   const ranked = [...byYears.values()].sort((a, b) => (better(a, b) ? -1 : better(b, a) ? 1 : 0));
-  const finalBest = best as Scored | null;
+  // Never worse than the plan as it stands: then it is the answer.
+  const found = best as Scored | null;
+  const finalBest = found === null || better(current, found) ? current : found;
   const top = finalBest ? [finalBest, ...ranked.filter((s) => !sameYears(s, finalBest))].slice(0, 3) : [];
   return {
     people,

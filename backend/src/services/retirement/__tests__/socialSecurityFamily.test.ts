@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  claimFactor,
   earningsTestWithholding,
   familyMaximumBendPoints,
   familyMaximumCents,
@@ -136,7 +137,7 @@ describe('the earnings test', () => {
     // 2027: ($60,000 − $25,560) ÷ 2 = $17,220 due, more than the 9 months paid, $12,600: all withheld.
     // 2028: $17,220 due of $16,800: all 12 months. 2029: two months' pay, $10,000, under the amount,
     // and its months off are paid (the grace year).
-    expect(test?.withheld).toEqual([
+    expect(test?.withheld).toMatchObject([
       { year: 2027, earnings_cents: 6_000_000, cents: 1_260_000, months: 9 },
       { year: 2028, earnings_cents: 6_000_000, cents: 1_680_000, months: 12 },
     ]);
@@ -159,7 +160,7 @@ describe('the earnings test', () => {
     // $1,866. Works to 67 (November 2032) at $120,000.
     const p = plans([person({ uuid: 'a', birth_date: '1965-11-15', ss_benefit_at_fra_cents: 200_000, ss_claim_age_months: 792, annual_salary_cents: 12_000_000, retirement_age_months: 804 })]);
     const test = p.get('a')?.earnings_test;
-    expect(test?.withheld).toEqual([
+    expect(test?.withheld).toMatchObject([
       // 2031: $47,220 due, one month paid: $1,866.
       { year: 2031, earnings_cents: 12_000_000, cents: 186_600, months: 1 },
       // 2032: ten months' pay before December, $100,000: ($100,000 − $67,920) ÷ 3 = $10,693.33, five whole months.
@@ -180,7 +181,54 @@ describe('the earnings test', () => {
         start_date: '2027-11-01',
       }).map((x) => [x.person_uuid, x]),
     );
-    expect(p.get('a')?.earnings_test?.withheld[0]).toEqual({ year: 2027, earnings_cents: 6_000_000, cents: 280_000, months: 2 });
+    expect(p.get('a')?.earnings_test?.withheld[0]).toMatchObject({ year: 2027, earnings_cents: 6_000_000, cents: 280_000, months: 2 });
+  });
+
+  it('withholds a survivor benefit taken before their own claim while they still work', () => {
+    // A widow(er) born 1970-06-15 earns $100,000 to 67; the spouse (PIA $3,000) dies at 65 (end of
+    // 2030). The survivor benefit from January 2031 ($2,206), their own at 70. ($100,000 − $25,560) ÷ 2
+    // = $37,220 due each year: all twelve months withheld while they work.
+    const p = new Map(
+      socialSecurityPlans({
+        ...model({
+          people: [
+            person({ uuid: 'a', birth_date: '1970-06-15', annual_salary_cents: 10_000_000, retirement_age_months: 804, ss_benefit_at_fra_cents: 150_000, ss_claim_age_months: 840, ss_survivor_claim_age_months: 720 }),
+            person({ uuid: 'b', relationship: 'spouse', birth_date: '1965-06-15', ss_benefit_at_fra_cents: 300_000, ss_claim_age_months: 804, death_age_years: 65 }),
+          ],
+        }),
+        start_date: '2030-07-01',
+      }).map((x) => [x.person_uuid, x]),
+    );
+    const withheld = p.get('a')?.earnings_test?.withheld ?? [];
+    expect(withheld[0]).toEqual({ year: 2031, earnings_cents: 10_000_000, cents: 12 * 220_600, months: 12, own_months: 0, spousal_months: 0 });
+    // Their own benefit was never withheld: nothing to recompute.
+    expect(p.get('a')?.earnings_test?.own_monthly_from_fra_cents).toBe(186_000);
+  });
+
+  it('recomputes a spousal benefit only for the months it was withheld in', () => {
+    // She claims her own ($800 PIA) at 62 and 1 month and works to 65 at $60,000: her own benefit is
+    // withheld in 2028–2030, before the spousal benefit starts (his claim, February 2031). Her own
+    // rises at full retirement age; the spousal benefit stays as it started ($563).
+    const people = (salary: number) => [
+      person({ uuid: 'a', birth_date: '1966-05-10', annual_salary_cents: salary, retirement_age_months: 780, ss_benefit_at_fra_cents: 80_000, ss_claim_age_months: 745 }),
+      person({ uuid: 'h', relationship: 'spouse', birth_date: '1964-01-15', ss_benefit_at_fra_cents: 300_000, ss_claim_age_months: 804 }),
+    ];
+    const spousal = (salary: number) => (plans(people(salary)).get('a')?.payments ?? []).filter((x) => x.kind === 'spousal').map((x) => x.monthly_cents);
+    expect(spousal(0)).toEqual([56_300]);
+    expect(spousal(6_000_000)).toEqual([56_300]);
+    const test = plans(people(6_000_000)).get('a')?.earnings_test;
+    expect(test?.withheld.map((w) => [w.own_months, w.spousal_months])).toEqual([[6, 0], [12, 0], [12, 0]]);
+  });
+
+  it('recomputes a benefit in payment for the months withheld, by its claim age', () => {
+    // $1,500 in payment from a claim at 62 and 1 month (born 1965-03-15: full retirement age 67);
+    // work at $50,000 to 66 withholds whole months; from 67 the benefit rises by the factors.
+    const p = plans([person({ uuid: 'a', birth_date: '1965-03-15', ss_benefit_in_payment_cents: 150_000, ss_claim_age_months: 745, annual_salary_cents: 5_000_000, retirement_age_months: 792 })]);
+    const test = p.get('a')?.earnings_test;
+    expect(test?.months).toBeGreaterThan(0);
+    const later = Math.min(804, 745 + (test?.withheld.reduce((sum, w) => sum + w.own_months, 0) ?? 0));
+    expect(test?.own_monthly_from_fra_cents).toBe(Math.floor((150_000 * claimFactor('1965-03-15', later)) / claimFactor('1965-03-15', 745) / 100) * 100);
+    expect(test?.own_monthly_from_fra_cents).toBeGreaterThan(150_000);
   });
 
   it('has the 2026 and 2027 exempt amounts', () => {
@@ -190,6 +238,52 @@ describe('the earnings test', () => {
     expect(earningsTestWithholding(2_556_000 + 200, 2027, false)).toBe(100);
     expect(earningsTestWithholding(6_792_000 + 300, 2027, true)).toBe(100);
     expect(earningsTestWithholding(2_556_000, 2030, false)).toBe(0);
+  });
+});
+
+describe('over random families', () => {
+  it('pays whole cents, never withholds more than it pays, and adds up to the year’s Social Security', () => {
+    let seed = 11;
+    const next = () => ((seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648);
+    const day = (from: number, span: number) => `${from + Math.floor(next() * span)}-${String(1 + Math.floor(next() * 12)).padStart(2, '0')}-${String(1 + Math.floor(next() * 28)).padStart(2, '0')}`;
+    let withChildren = 0;
+    let withheldYears = 0;
+    for (let i = 0; i < 120; i += 1) {
+      const people = [
+        person({
+          uuid: 'a',
+          birth_date: day(1958, 14),
+          ss_benefit_at_fra_cents: Math.floor(next() * 400_000),
+          ss_claim_age_months: 744 + Math.floor(next() * 97),
+          annual_salary_cents: next() < 0.5 ? Math.floor(next() * 15_000_000) : 0,
+          retirement_age_months: 744 + Math.floor(next() * 60),
+          death_age_years: next() < 0.3 ? 64 + Math.floor(next() * 20) : null,
+          former_spouse: next() < 0.2 ? { benefit_at_fra_cents: Math.floor(next() * 300_000), birth_date: day(1955, 15), marriage_years: 5 + Math.floor(next() * 20), divorce_date: null, death_date: next() < 0.5 ? null : '2020-06-01' } : null,
+        }),
+        ...(next() < 0.7
+          ? [person({ uuid: 'b', relationship: next() < 0.8 ? 'spouse' : 'partner', birth_date: day(1958, 14), ss_benefit_at_fra_cents: Math.floor(next() * 300_000), ss_claim_age_months: 744 + Math.floor(next() * 97), ss_survivor_claim_age_months: next() < 0.5 ? null : 720 + Math.floor(next() * 121) })]
+          : []),
+        ...Array.from({ length: Math.floor(next() * 3) }, (_, k) => person({ uuid: `k${k}`, relationship: 'child', birth_date: day(2010, 16), in_plan: false, in_high_school: next() < 0.5 })),
+      ];
+      const projection = projectRetirement(model({ start_date: START, people, settings: { tax_mode: next() < 0.5 ? 'federal' : 'flat', ss_cut: { enabled: next() < 0.5 } } }));
+      for (const year of projection.years) {
+        let sum = 0;
+        for (const row of year.social_security_by_person) {
+          for (const cents of [row.own_cents, row.spousal_cents, row.survivor_cents, row.children_cents, row.withheld_cents, row.total_cents]) {
+            expect(Number.isSafeInteger(cents) && cents >= 0).toBe(true);
+          }
+          expect(row.withheld_cents).toBeLessThanOrEqual(row.own_cents + row.spousal_cents + row.survivor_cents + row.children_cents);
+          expect(row.total_cents).toBe(row.own_cents + row.spousal_cents + row.survivor_cents + row.children_cents - row.withheld_cents);
+          if (row.children_cents > 0) withChildren += 1;
+          if (row.withheld_cents > 0) withheldYears += 1;
+          sum += row.total_cents;
+        }
+        expect(year.income.social_security_cents).toBe(sum);
+      }
+    }
+    // The cases reached the new benefits.
+    expect(withChildren).toBeGreaterThan(10);
+    expect(withheldYears).toBeGreaterThan(10);
   });
 });
 

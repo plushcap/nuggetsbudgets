@@ -85,7 +85,17 @@ export interface SsWithholding {
   /** The year's earnings it counts (in the year of full retirement age, the months before it), in cents. */
   earnings_cents: number;
   cents: number;
+  /** The whole months withheld (SSA withholds from the year's first months on; a month part paid isn't counted). */
   months: number;
+  /** Of them, the months their own benefit, and a spousal benefit, was due in: what is recomputed at full retirement age. */
+  own_months: number;
+  spousal_months: number;
+}
+
+/** The months withheld that are recomputed at full retirement age, by benefit. */
+interface WithheldMonths {
+  own: number;
+  spousal: number;
 }
 
 /** A child's benefit on a person's record. */
@@ -251,6 +261,22 @@ export function socialSecurityPlans(
   }
   const familyMax = new Map([...earners.values()].map((e) => [e.person.uuid, e.pia > 0 ? familyMaximumCents(e.pia, e.eligibilityYear, figures) : 0]));
   const ageAt = (e: Earner, index: number): number => index - e.birthIndex - dayAdjustment(e.person.birth_date);
+  /** Their own benefit a month as claimed: in payment as typed, else the benefit at full retirement age × the claim factor. */
+  const ownMonthlyOf = (e: Earner): number => (e.paid !== null ? e.paid : e.pia > 0 ? monthlyBenefitCents(e.pia, e.person.birth_date, e.claimAge) : 0);
+  /**
+   * Their own benefit from full retirement age, recomputed for `months` withheld before it as if
+   * claimed that much later (to full retirement age at most). A benefit in payment is raised by the
+   * same factors, its claim age the plan's (none without one: then it stays as typed).
+   */
+  const ownFromFra = (e: Earner, months: number): number => {
+    if (months <= 0 || e.claimAge >= e.fra) return ownMonthlyOf(e);
+    const later = Math.min(e.fra, e.claimAge + months);
+    if (e.paid !== null) {
+      if ((e.person.ss_claim_age_months ?? null) === null) return e.paid;
+      return Math.floor((e.paid * claimFactor(e.person.birth_date, later)) / claimFactor(e.person.birth_date, e.claimAge) / 100) * 100;
+    }
+    return e.pia > 0 ? monthlyBenefitCents(e.pia, e.person.birth_date, later) : 0;
+  };
 
   // The couple, married: each one's spousal start and survivor start on the other's record.
   interface Pairing {
@@ -387,7 +413,7 @@ export function socialSecurityPlans(
   const zero = (): Kinds => ({ own: 0, spousal: 0, survivor: 0, children: 0 });
 
   /** Each stretch's benefits by person, with the months withheld so far recomputed from full retirement age (`arf`). */
-  const stretches = (arf: ReadonlyMap<string, number>) => {
+  const stretches = (arf: ReadonlyMap<string, WithheldMonths>) => {
     const out: { from: number; to: number; paid: Map<string, Kinds>; childPaid: Map<string, { record: string; as: 'worker' | 'survivor'; cents: number }>; capped: Set<string> }[] = [];
     for (let i = 0; i + 1 < edges.length; i += 1) {
       const from = edges[i] ?? 0;
@@ -399,10 +425,8 @@ export function socialSecurityPlans(
       const claimed = (e: Earner): boolean => t >= e.claimIndex && alive(e);
       const ownAt = (e: Earner): number => {
         if (!claimed(e)) return 0;
-        if (e.paid !== null) return e.paid;
-        const months = arf.get(e.person.uuid) ?? 0;
-        const claim = months > 0 && t >= e.fraIndex && e.claimAge < e.fra ? Math.min(e.fra, e.claimAge + months) : e.claimAge;
-        return e.pia > 0 ? monthlyBenefitCents(e.pia, e.person.birth_date, claim) : 0;
+        const months = arf.get(e.person.uuid)?.own ?? 0;
+        return t >= e.fraIndex ? ownFromFra(e, months) : ownMonthlyOf(e);
       };
       for (const e of earners.values()) {
         const row = paid.get(e.person.uuid);
@@ -459,7 +483,7 @@ export function socialSecurityPlans(
           spare = scale < 1 ? share - excess : 0;
           const row = paid.get(partner.self.person.uuid);
           if (row) {
-            const months = arf.get(partner.self.person.uuid) ?? 0;
+            const months = arf.get(partner.self.person.uuid)?.spousal ?? 0;
             const startAge = ageAt(partner.self, partner.spousalStart);
             const age = months > 0 && t >= partner.self.fraIndex ? Math.min(partner.self.fra, startAge + months) : startAge;
             row.spousal += spousalPayable(excess, partner.self.person.birth_date, age);
@@ -485,7 +509,7 @@ export function socialSecurityPlans(
         if (!row) continue;
         if (d.kind === 'spousal') {
           if (!claimed(d.self)) continue;
-          const months = arf.get(d.self.person.uuid) ?? 0;
+          const months = arf.get(d.self.person.uuid)?.spousal ?? 0;
           const startAge = ageAt(d.self, d.start);
           const age = months > 0 && t >= d.self.fraIndex ? Math.min(d.self.fra, startAge + months) : startAge;
           row.spousal += spousalPayable(d.amount, d.self.person.birth_date, age);
@@ -503,12 +527,17 @@ export function socialSecurityPlans(
   const earningsTest = (runs: ReturnType<typeof stretches>): Map<string, SsWithholding[]> => {
     const result = new Map<string, SsWithholding[]>();
     for (const e of earners.values()) {
-      if (e.claimIndex >= e.fraIndex) continue;
+      // From the first month they are paid anything: their own, or a survivor's benefit before it.
+      const entitled = runs.find((run) => {
+        const row = run.paid.get(e.person.uuid);
+        return row !== undefined && row.own + row.spousal + row.survivor + row.children > 0;
+      })?.from;
+      if (entitled === undefined || entitled >= e.fraIndex) continue;
       const person = e.person;
       const workedTo = timing.people.get(person.uuid)?.works ? e.retireIndex : startIndex - 1;
       const partTime = hasWages(model, person) ? new Map(partTimeEarnings(model, person, override).map((y) => [y.year, y.cents])) : new Map<number, number>();
       if (workedTo < startIndex && partTime.size === 0) continue;
-      const firstYear = Math.max(startYear, Math.floor(e.claimIndex / 12));
+      const firstYear = Math.max(startYear, Math.floor(entitled / 12));
       const fraYear = Math.floor(e.fraIndex / 12);
       const withheld: SsWithholding[] = [];
       let graceUsed = false;
@@ -533,7 +562,7 @@ export function socialSecurityPlans(
         // The months whose benefits it may withhold: those claimed, before full retirement age; in the
         // grace year (the first with a month off work after claiming), only the months worked.
         const partTimeSubstantial = partYear / 12 > earningsTestExempt(year).lower_cents / 12;
-        const firstMonth = Math.max(yearStart, e.claimIndex);
+        const firstMonth = Math.max(yearStart, entitled);
         const hasMonthOff = !partTimeSubstantial && Math.max(firstMonth, workedTo) < yearEnd;
         const grace = hasMonthOff && !graceUsed;
         if (hasMonthOff) graceUsed = true;
@@ -541,19 +570,31 @@ export function socialSecurityPlans(
         if (due <= 0) continue;
         const monthsOpen = grace ? Math.max(0, Math.min(yearEnd, workedTo) - firstMonth) : Math.max(0, yearEnd - firstMonth);
         const lastOpen = firstMonth + monthsOpen;
+        // Withheld from the first open month on, whole months; which benefits were due in each.
         let payable = 0;
-        let monthly = 0;
-        for (const run of runs) {
-          const months = Math.max(0, Math.min(run.to, lastOpen) - Math.max(run.from, firstMonth));
-          if (months === 0) continue;
-          const row = run.paid.get(person.uuid);
-          const cents = row ? row.own + row.spousal + row.survivor + row.children : 0;
-          payable += cents * months;
-          monthly = Math.max(monthly, cents);
+        const monthsDue: Kinds[] = [];
+        for (let month = firstMonth; month < lastOpen; month += 1) {
+          const row = runs.find((run) => month >= run.from && month < run.to)?.paid.get(person.uuid);
+          if (!row) continue;
+          payable += row.own + row.spousal + row.survivor + row.children;
+          monthsDue.push(row);
         }
         const cents = Math.min(payable, due);
         if (cents <= 0) continue;
-        withheld.push({ year, earnings_cents: earnings, cents, months: monthly > 0 ? Math.min(monthsOpen, Math.floor(cents / monthly)) : 0 });
+        let left = cents;
+        let months = 0;
+        let ownMonths = 0;
+        let spousalMonths = 0;
+        for (const row of monthsDue) {
+          const total = row.own + row.spousal + row.survivor + row.children;
+          if (total <= 0) continue;
+          if (left < total) break;
+          left -= total;
+          months += 1;
+          if (row.own > 0) ownMonths += 1;
+          if (row.spousal > 0) spousalMonths += 1;
+        }
+        withheld.push({ year, earnings_cents: earnings, cents, months, own_months: ownMonths, spousal_months: spousalMonths });
       }
       if (withheld.length > 0) result.set(person.uuid, withheld);
     }
@@ -563,8 +604,10 @@ export function socialSecurityPlans(
   const first = stretches(new Map());
   const withheld = earningsTest(first);
   // At full retirement age the reduction is recomputed for the whole months withheld.
-  const arf = new Map([...withheld.entries()].map(([uuid, years]) => [uuid, years.reduce((sum, y) => sum + y.months, 0)]));
-  const runs = [...arf.values()].some((m) => m > 0) ? stretches(arf) : first;
+  const arf = new Map<string, WithheldMonths>(
+    [...withheld.entries()].map(([uuid, years]) => [uuid, { own: years.reduce((sum, y) => sum + y.own_months, 0), spousal: years.reduce((sum, y) => sum + y.spousal_months, 0) }]),
+  );
+  const runs = [...arf.values()].some((m) => m.own > 0 || m.spousal > 0) ? stretches(arf) : first;
 
   return [...earners.values()].map((e) => {
     const uuid = e.person.uuid;
@@ -594,7 +637,7 @@ export function socialSecurityPlans(
       }
     }
     const years = withheld.get(uuid) ?? [];
-    const months = arf.get(uuid) ?? 0;
+    const months = years.reduce((sum, y) => sum + y.months, 0);
     const d = divorced.get(uuid);
     const divorcedPay = d ? payments.find((p) => p.kind === (d.kind === 'spousal' ? 'spousal' : 'survivor') && p.start_index >= d.start) : undefined;
     return {
@@ -632,7 +675,7 @@ export function socialSecurityPlans(
               withheld: years,
               total_cents: years.reduce((sum, y) => sum + y.cents, 0),
               months,
-              own_monthly_from_fra_cents: e.paid !== null || e.pia <= 0 ? ownMonthly : monthlyBenefitCents(e.pia, e.person.birth_date, e.claimAge < e.fra ? Math.min(e.fra, e.claimAge + months) : e.claimAge),
+              own_monthly_from_fra_cents: ownFromFra(e, arf.get(uuid)?.own ?? 0),
             }
           : null,
       payments,

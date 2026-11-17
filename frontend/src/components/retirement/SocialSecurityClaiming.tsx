@@ -85,7 +85,9 @@ export const ClaimingSuggestions: React.FC<ClaimingProps> = ({ model, planUuid, 
   };
   const best = answer.best;
   const already = best.gain_monthly_cents <= 0;
-  const others = answer.top.filter((s) => s !== best).slice(0, 2);
+  // The best is the first of the top three (a copy of it, from the worker): the next two after it.
+  const sameAges = (a: ClaimingStrategy, b: ClaimingStrategy) => JSON.stringify(a.ages) === JSON.stringify(b.ages);
+  const others = answer.top.filter((s) => !sameAges(s, best)).slice(0, 2);
   return (
     <SectionCard
       title="When to claim Social Security"
@@ -106,9 +108,12 @@ export const ClaimingSuggestions: React.FC<ClaimingProps> = ({ model, planUuid, 
                 <Button size="2" onClick={() => void apply(best, 'plan')} loading={busy} aria-label="Apply the best claim ages to this plan">
                   Apply to this {isScenario ? 'scenario' : 'plan'}
                 </Button>
-                <Button size="2" variant="soft" onClick={() => void apply(best, 'scenario')} disabled={busy}>
-                  Apply in a new scenario
-                </Button>
+                {/* A new scenario is of the base plan: from a scenario it would lose this one's other changes, so only here. */}
+                {!isScenario && (
+                  <Button size="2" variant="soft" onClick={() => void apply(best, 'scenario')} disabled={busy}>
+                    Apply in a new scenario
+                  </Button>
+                )}
               </Flex>
             }
           >

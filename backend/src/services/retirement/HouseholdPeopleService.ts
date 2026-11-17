@@ -88,6 +88,9 @@ async function familyColumns(input: HouseholdPersonUpdateInput, relationship: st
     ] as const) {
       if (day && day > today) throw invalidRow({ field: `former_spouse.${field}`, message: 'A former spouse’s dates can’t be after today.' });
     }
+    // In order: born, then divorced, and a death after the birth.
+    if (former.divorce_date && former.divorce_date < former.birth_date) throw invalidRow({ field: 'former_spouse.divorce_date', message: 'The divorce can’t be before the former spouse’s birth.' });
+    if (former.death_date && former.death_date < former.birth_date) throw invalidRow({ field: 'former_spouse.death_date', message: 'The former spouse’s death can’t be before their birth.' });
   }
   return {
     ...(input.in_high_school !== undefined && { in_high_school: input.in_high_school }),

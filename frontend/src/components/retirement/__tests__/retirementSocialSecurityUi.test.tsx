@@ -84,7 +84,8 @@ const claiming: ClaimingAnswer = {
   complete: true,
   reason: null,
 };
-claiming.top = [claiming.best!, strategy(840, 804, 40_000), strategy(804, 840, 30_000)];
+// The best's copy first, as the worker's answer has it (never the same object as `best`).
+claiming.top = [strategy(840, 840, 51_200), strategy(840, 804, 40_000), strategy(804, 840, 30_000)];
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -122,6 +123,9 @@ describe('ClaimingSuggestions', () => {
     );
     expect(screen.getByText('Claim at 70 and 70 (Blair takes the survivor benefit at 62): +$512 a month for life')).toBeInTheDocument();
     expect(screen.getAllByText(/Next best/)).toHaveLength(2);
+    // The next two, not the best again.
+    expect(screen.getByText('Claim at 70 and 67: +$400 a month for life')).toBeInTheDocument();
+    expect(screen.getByText(/^Claim at 67 and 70 \(Blair/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Apply the best claim ages to this plan' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(2));
     const [first, second] = server.calls('PUT /retirement/plans/:uuid/people/:personUuid');
@@ -146,6 +150,17 @@ describe('ClaimingSuggestions', () => {
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(2));
     expect(server.calls('POST /retirement/plans')[0]?.body).toEqual({ name: 'Claim at 70 and 70 (Blair takes the survivor benefit at 62)', parent_plan_uuid: PLAN });
     expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid').map((c) => c.params.uuid)).toEqual([SCENARIO, SCENARIO]);
+  });
+
+  it('in a scenario, applies to it and offers no new scenario (it would be of the base, without this one’s changes)', () => {
+    mockApi({});
+    renderWithProviders(
+      <Theme>
+        <ClaimingSuggestions model={model([person({})])} planUuid={PLAN} basePlanUuid={uuidFor(40, 2)} isScenario answer={claiming} />
+      </Theme>,
+    );
+    expect(screen.getByRole('button', { name: 'Apply the best claim ages to this plan' })).toHaveTextContent('Apply to this scenario');
+    expect(screen.queryByRole('button', { name: 'Apply in a new scenario' })).toBeNull();
   });
 
   it('says when the plan’s ages are already the best, and offers nothing to apply', () => {

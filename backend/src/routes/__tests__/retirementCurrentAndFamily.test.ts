@@ -136,6 +136,8 @@ describe('Retirement: current inputs and family benefits', () => {
       expect(school.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'in_high_school' });
       const future = await request(app).put(`/api/household-people/${self.uuid}`).send({ former_spouse: { benefit_at_fra: '1', birth_date: '1962-01-01', marriage_years: 10, death_date: '2999-01-01' } });
       expect(future.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'former_spouse.death_date' });
+      const backwards = await request(app).put(`/api/household-people/${self.uuid}`).send({ former_spouse: { benefit_at_fra: '1', birth_date: '1962-01-01', marriage_years: 10, death_date: '1961-01-01' } });
+      expect(backwards.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'former_spouse.death_date' });
       // An unknown field of the former spouse is refused, not dropped.
       expect((await request(app).put(`/api/household-people/${self.uuid}`).send({ former_spouse: { benefit_at_fra: '1', birth_date: '1962-01-01', marriage_years: 10, pia: 5 } })).status).toBe(400);
     });

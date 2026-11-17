@@ -69,6 +69,36 @@ describe('optimizeClaiming', () => {
     for (const s of answer.top) expect(s.monthly_spending_cents).toBeLessThanOrEqual(answer.best?.monthly_spending_cents ?? 0);
   });
 
+  it('measures against the plan exactly as it stands, a claim age already past included, and never answers worse', () => {
+    // Born 1960-03-15 with a claim age of 66 already past: the search can only claim from now, so the
+    // plan as it stands is the comparison, and it stays the answer when nothing beats it.
+    const m = withMoney([person({ uuid: 'a', birth_date: '1960-03-15', ss_benefit_at_fra_cents: 250_000, ss_claim_age_months: 792 })]);
+    const answer = optimizeClaiming(m);
+    expect(answer.current?.monthly_spending_cents).toBe(maxSustainableSpending(m).monthly_spending_cents);
+    expect(answer.current?.ages[0]?.claim_age_months).toBe(792);
+    expect(answer.best?.gain_monthly_cents).toBeGreaterThanOrEqual(0);
+    // Over random plans, the best applied is never below the plan as it stands.
+    let seed = 7;
+    const next = () => ((seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648);
+    for (let i = 0; i < 12; i += 1) {
+      const birth = `${1958 + Math.floor(next() * 12)}-${String(1 + Math.floor(next() * 12)).padStart(2, '0')}-${String(1 + Math.floor(next() * 27)).padStart(2, '0')}`;
+      const plan = withMoney(
+        [
+          person({ uuid: 'a', birth_date: birth, ss_benefit_at_fra_cents: 100_000 + Math.floor(next() * 300_000), ss_claim_age_months: 744 + Math.floor(next() * 97), planning_age_years: 75 + Math.floor(next() * 25) }),
+          person({ uuid: 'b', relationship: 'spouse', birth_date: '1964-07-20', ss_benefit_at_fra_cents: Math.floor(next() * 200_000), ss_claim_age_months: 804, ss_survivor_claim_age_months: next() < 0.5 ? null : 760 }),
+        ],
+        { accounts: [account({ balance_cents: Math.floor(next() * 120_000_000), tax_treatment: 'roth' })] },
+      );
+      const found = optimizeClaiming(plan);
+      expect(found.current?.monthly_spending_cents).toBe(maxSustainableSpending(plan).monthly_spending_cents);
+      const applied = maxSustainableSpending({ ...plan, people: plan.people.map((p) => {
+        const ages = found.best?.ages.find((a) => a.person_uuid === p.uuid);
+        return ages ? { ...p, ss_claim_age_months: ages.claim_age_months, ss_survivor_claim_age_months: ages.survivor_claim_age_months } : p;
+      }) });
+      expect(Math.round(applied.monthly_spending_cents / 100)).toBeGreaterThanOrEqual(Math.round(maxSustainableSpending(plan).monthly_spending_cents / 100));
+    }
+  }, 60_000);
+
   it('stops at its work budget with the best found so far, and says so', () => {
     const m = withMoney([person({ uuid: 'a', birth_date: '1966-04-15', ss_benefit_at_fra_cents: 250_000, planning_age_years: 100 })]);
     const answer = optimizeClaiming(m, { work_budget: 1 });
