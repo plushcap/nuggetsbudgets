@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { createContext, useContext, useId, useState } from 'react';
 import { format } from 'date-fns';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight } from 'lucide-react';
 import { DayPicker, useDayPicker, type MonthCaptionProps } from 'react-day-picker';
@@ -41,9 +41,17 @@ const monthStart = (year: number, month: number): Date => {
   start.setFullYear(year);
   return start;
 };
-/** The years the caption's year list offers around this one; the arrows go further. */
+/**
+ * The years the caption's year list offers around this one when the field sets no limit; the
+ * arrows go further. A field that sets `earliest` or `latest` lists every year back or on to it
+ * instead (a birth date's list reaches a century back).
+ */
 const YEARS_BACK = 30;
 const YEARS_AHEAD = 10;
+
+/** The field's limits, as years, for the caption's year list (null: the default reach). */
+const YearLimits = createContext<{ first: number | null; last: number | null }>({ first: null, last: null });
+const yearOf = (day: string | null): number | null => (day ? Number(day.slice(0, 4)) : null);
 
 /**
  * The calendar's caption: the month and the year it shows, each a list to jump with, so a date
@@ -56,10 +64,11 @@ function JumpCaption({ calendarMonth, displayIndex, children, ...divProps }: Mon
   const { goToMonth } = useDayPicker();
   const month = calendarMonth.date.getMonth();
   const year = calendarMonth.date.getFullYear();
+  const limits = useContext(YearLimits);
   const thisYear = Number(todayLocal().slice(0, 4));
   // The year shown is always in its list, however far the arrows went.
-  const firstYear = Math.min(year, thisYear - YEARS_BACK);
-  const lastYear = Math.max(year, thisYear + YEARS_AHEAD);
+  const firstYear = Math.min(year, limits.first ?? thisYear - YEARS_BACK);
+  const lastYear = Math.max(year, limits.last ?? thisYear + YEARS_AHEAD);
   const years = Array.from({ length: lastYear - firstYear + 1 }, (_, at) => firstYear + at);
   return (
     <div {...divProps}>
@@ -327,22 +336,24 @@ const RadixDatePicker: React.FC<RadixDatePickerProps> = ({
             }
           `}</style>
           <Box className="rdp-custom">
-            <DayPicker
-              mode="single"
-              selected={selectedDate}
-              onSelect={handleSelect}
-              // Open on the chosen date's month, not on today's.
-              {...(selectedDate ? { defaultMonth: selectedDate } : {})}
-              disabled={disabled ? { before: new Date(0) } : outsideLimits}
-              required={required}
-              components={{
-                MonthCaption: JumpCaption,
-                Chevron: ({ orientation }) =>
-                  orientation === 'left' ?
-                    <ChevronLeft size={16} /> :
-                    <ChevronRight size={16} />
-              }}
-            />
+            <YearLimits.Provider value={{ first: yearOf(earliest), last: yearOf(latest) }}>
+              <DayPicker
+                mode="single"
+                selected={selectedDate}
+                onSelect={handleSelect}
+                // Open on the chosen date's month, not on today's.
+                {...(selectedDate ? { defaultMonth: selectedDate } : {})}
+                disabled={disabled ? { before: new Date(0) } : outsideLimits}
+                required={required}
+                components={{
+                  MonthCaption: JumpCaption,
+                  Chevron: ({ orientation }) =>
+                    orientation === 'left' ?
+                      <ChevronLeft size={16} /> :
+                      <ChevronRight size={16} />
+                }}
+              />
+            </YearLimits.Provider>
             {clearable && value && (
               <Flex justify="end" pt="2">
                 <Button

@@ -90,6 +90,24 @@ describe('RadixDatePicker: the month and year jump', () => {
     expect(screen.getAllByRole('option').map((option) => option.textContent)[0]).toBe('1996');
   });
 
+  it('lists every year back to its earliest day and on to its latest, when it has them', async () => {
+    const user = userEvent.setup();
+    render(
+      <Theme>
+        <RadixDatePicker aria-label="Birth date" onChange={vi.fn()} earliest="1906-01-01" latest="2026-10-15" />
+      </Theme>,
+    );
+    await user.click(screen.getByRole('button', { name: /^Birth date/ }));
+    await user.click(calendarList('Year'));
+    const years = screen.getAllByRole('option').map((option) => option.textContent);
+    expect(years[0]).toBe('1906');
+    expect(years[years.length - 1]).toBe('2026');
+    await user.keyboard('{Escape}');
+    // A 51-year-old's year, past the thirty-year default.
+    await jumpCalendar('Year', '1975', user);
+    expect(shownMonth()).toBe('1975-10');
+  });
+
   it('is chosen through the helper the pages’ tests use', async () => {
     const { onChange, trigger } = renderPicker('2026-10-01');
     await pickDate(trigger, '2021-02-28');
