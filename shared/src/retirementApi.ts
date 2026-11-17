@@ -680,14 +680,24 @@ export interface RetirementModelWarning {
    * age (or planning age, without one) is at or below the age they reach in the start year, so the plan has them
    * die at the end of its first year or before it (`person_uuid`). PENSION_SURVIVOR_UNSET: a pension
    * or annuity of one of a married couple has no survivor percent, so it stops at its owner's death
-   * (a single-life pension; `cash_flow_uuid`, `person_uuid` the owner). See retirementModelWarnings.
+   * (a single-life pension; `cash_flow_uuid`, `person_uuid` the owner). SS_BENEFIT_ASSUMES_WORK: an
+   * adult's typed Social Security benefit, with work stopping years before the claim (`person_uuid`):
+   * the Statement's figure assumes work goes on. See retirementModelWarnings.
    */
-  code: 'BALANCE_UNAVAILABLE' | 'TAX_SPLIT_INVALID' | 'SETTINGS_INVALID' | 'CASH_FLOW_INVALID' | 'ASSET_MIX_MISSING' | 'DEATH_AGE_PASSED' | 'PENSION_SURVIVOR_UNSET';
+  code:
+    | 'BALANCE_UNAVAILABLE'
+    | 'TAX_SPLIT_INVALID'
+    | 'SETTINGS_INVALID'
+    | 'CASH_FLOW_INVALID'
+    | 'ASSET_MIX_MISSING'
+    | 'DEATH_AGE_PASSED'
+    | 'PENSION_SURVIVOR_UNSET'
+    | 'SS_BENEFIT_ASSUMES_WORK';
   /** The account it is about; null for the codes about no account. */
   account_uuid: string | null;
   /** For CASH_FLOW_INVALID and PENSION_SURVIVOR_UNSET: the flow (the model's) it is about. */
   cash_flow_uuid?: string;
-  /** For DEATH_AGE_PASSED and PENSION_SURVIVOR_UNSET: the person it is about. */
+  /** For DEATH_AGE_PASSED, PENSION_SURVIVOR_UNSET and SS_BENEFIT_ASSUMES_WORK: the person it is about. */
   person_uuid?: string;
   message: string;
 }
@@ -871,8 +881,29 @@ export interface RetirementProjectionPerson {
   ss_claim_age_months: number;
   /** The share of the benefit at full retirement age a claim at that age pays. */
   ss_claim_factor: number;
-  /** Today's dollars a month at full retirement age, as entered (null: none). */
+  /**
+   * Today's dollars a month at full retirement age, as the plan uses it (null: none): computed from
+   * their SSA Statement's earnings record at their planned retirement age when they have one
+   * (`ss_benefit_source` statement), else as typed.
+   */
   ss_benefit_at_fra: string | null;
+  /** `statement`: computed from the uploaded SSA Statement; `typed`: the figure entered; `none`. */
+  ss_benefit_source: 'statement' | 'typed' | 'none';
+  /** The figure typed, kept but not used while there is a statement (null: none). */
+  ss_typed_benefit_at_fra: string | null;
+  /**
+   * With a statement: its date; SSA's estimate at full retirement age (which assumes work goes on
+   * at the latest earnings until then); our computation of that same assumption (to compare); the
+   * credits (posted and planned) and whether they reach 40; and the AIME. Null without one.
+   */
+  ss_statement: {
+    statement_date: string;
+    ssa_full_retirement_estimate: string | null;
+    statement_assumption_benefit: string;
+    credits: number;
+    insured: boolean;
+    aime: string;
+  } | null;
   /** Today's dollars a month from the claim age (before the plan's ss_cut); 0 for a person the plan doesn't model, as the engine counts them. */
   ss_monthly_benefit: string;
   /** The age they die at in the projection, in years: the plan's death age, else the planning age. Null for a person the plan doesn't model. */

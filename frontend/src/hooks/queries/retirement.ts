@@ -19,6 +19,9 @@ import {
   createRetirementCashFlow,
   createRetirementPlan,
   deleteHouseholdPerson,
+  deleteSocialSecurityStatement,
+  getSocialSecurityStatement,
+  uploadSocialSecurityStatement,
   deleteRetirementAccountSettings,
   deleteRetirementCashFlow,
   deleteRetirementPlan,
@@ -87,6 +90,25 @@ export function useUpdateHouseholdPersonMutation() {
     mutationFn: ({ uuid, data }: { uuid: string; data: HouseholdPersonUpdateInput }) => updateHouseholdPerson(uuid, data),
     onSuccess: invalidate,
   });
+}
+
+/** A household adult's SSA Statement (`statement: null` when they have none). */
+export function useSocialSecurityStatementQuery(personUuid: string, enabled = true) {
+  return useQuery({ queryKey: retirementKeys.statement(personUuid), queryFn: () => getSocialSecurityStatement(personUuid), enabled });
+}
+
+/** Upload (or replace) a statement: every model reads it, so retirementKeys.all. */
+export function useUploadSocialSecurityStatementMutation() {
+  const invalidate = useInvalidateRetirement();
+  return useMutation({
+    mutationFn: ({ personUuid, file }: { personUuid: string; file: File }) => uploadSocialSecurityStatement(personUuid, file),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteSocialSecurityStatementMutation() {
+  const invalidate = useInvalidateRetirement();
+  return useMutation({ mutationFn: (personUuid: string) => deleteSocialSecurityStatement(personUuid), onSuccess: invalidate });
 }
 
 export function useDeleteHouseholdPersonMutation() {

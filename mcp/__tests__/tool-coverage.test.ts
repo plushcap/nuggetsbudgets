@@ -1048,6 +1048,15 @@ const CASES: Record<string, ToolCase[]> = {
     },
   ],
   delete_household_person: [{ args: { uuid: PERSON }, calls: [send('DELETE', `/api/household-people/${PERSON}`)] }],
+  upload_social_security_statement: [
+    {
+      args: { uuid: PERSON, xml: '<osss:OnlineSocialSecurityStatementData/>' },
+      calls: [send('POST', `/api/household-people/${PERSON}/social-security-statement`, { xml: '<osss:OnlineSocialSecurityStatementData/>' })],
+      rejects: [{ xml: '' }, { xml: undefined }, { xml: 'x'.repeat(1024 * 1024 + 1) }],
+    },
+  ],
+  get_social_security_statement: [{ args: { uuid: PERSON }, calls: [get(`/api/household-people/${PERSON}/social-security-statement`)] }],
+  delete_social_security_statement: [{ args: { uuid: PERSON }, calls: [send('DELETE', `/api/household-people/${PERSON}/social-security-statement`)] }],
   list_retirement_plans: [{ args: {}, calls: [get('/api/retirement/plans')] }],
   create_retirement_plan: [
     { label: 'the base plan', args: { name: 'Our plan', notes: 'n' }, calls: [send('POST', '/api/retirement/plans', { name: 'Our plan', notes: 'n' })] },

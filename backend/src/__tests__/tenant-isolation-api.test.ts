@@ -364,6 +364,11 @@ describeDb('Tenant isolation through the API', () => {
 
     // A's retirement plan: a person in it, a fate for the budget item, the account's settings and a cash flow.
     seed.person = await one(`INSERT INTO household_people (name, birth_date, relationship) VALUES ($1, '1980-05-01', 'self')`, [m('person')]);
+    // The person's SSA Statement: its date the marker the reads look for.
+    await a.pool.query(
+      `INSERT INTO social_security_statements (person_id, statement_date, earnings) VALUES ($1, '2024-02-29', '[{"year": 2023, "fica": "41000.00", "medicare": "41000.00"}]')`,
+      [seed.person.id],
+    );
     seed.plan = await one(`INSERT INTO retirement_plans (name) VALUES ($1)`, [m('plan')]);
     await a.pool.query('INSERT INTO retirement_plan_people (plan_id, person_id, retirement_age_months) VALUES ($1, $2, 804)', [seed.plan.id, seed.person.id]);
     await a.pool.query(`INSERT INTO retirement_spending_items (plan_id, budget_item_id, fate) VALUES ($1, $2, 'continues')`, [seed.plan.id, seed.budgetItem.id]);
@@ -586,6 +591,7 @@ describeDb('Tenant isolation through the API', () => {
       ['/api/budgets/events', AMOUNTS.budgetEvent],
       ['/api/investments/holdings', seed.security.uuid],
       ['/api/household-people', seed.person.uuid],
+      [`/api/household-people/${seed.person.uuid}/social-security-statement`, '2024-02-29'],
       ['/api/retirement/plans', seed.plan.uuid],
       [`/api/retirement/plans/${seed.plan.uuid}/model`, seed.person.uuid],
       [`/api/retirement/plans/${seed.plan.uuid}/projection`, seed.person.uuid],
@@ -719,6 +725,9 @@ describeDb('Tenant isolation through the API', () => {
     // A's retirement plan, with bodies the routes accept.
     const plan = `/api/retirement/plans/${seed.plan.uuid}`;
     await refused('PUT /api/household-people/:uuid', 'PUT', `/api/household-people/${seed.person.uuid}`, { name: HIJACK });
+    await refused('GET /api/household-people/:uuid/social-security-statement', 'GET', `/api/household-people/${seed.person.uuid}/social-security-statement`);
+    await refused('POST /api/household-people/:uuid/social-security-statement', 'POST', `/api/household-people/${seed.person.uuid}/social-security-statement`, { xml: HIJACK });
+    await refused('DELETE /api/household-people/:uuid/social-security-statement', 'DELETE', `/api/household-people/${seed.person.uuid}/social-security-statement`);
     await refused('PUT /api/retirement/plans/:uuid', 'PUT', plan, { name: HIJACK });
     await refused('POST /api/retirement/plans (a scenario of A\'s)', 'POST', '/api/retirement/plans', { name: HIJACK, parent_plan_uuid: seed.plan.uuid }, [400]);
     await refused('PUT /api/retirement/plans/:uuid/people/:personUuid', 'PUT', `${plan}/people/${seed.person.uuid}`, { planning_age_years: 90 });

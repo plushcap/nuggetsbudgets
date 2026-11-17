@@ -104,6 +104,9 @@ export const TOKEN_ROUTES: readonly string[] = [
   'POST /api/household-people',
   'DELETE /api/household-people/:uuid',
   'PUT /api/household-people/:uuid',
+  'GET /api/household-people/:uuid/social-security-statement',
+  'POST /api/household-people/:uuid/social-security-statement',
+  'DELETE /api/household-people/:uuid/social-security-statement',
 
   'GET /api/investments/events',
   'POST /api/investments/events/buy',

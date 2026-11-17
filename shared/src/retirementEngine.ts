@@ -378,7 +378,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
 
   // People. Social Security pays from the first month the person is the claim age throughout
   // (retirementSocialSecurity.ts): SSA counts an age attained the day before the birthday.
-  const ssPlans = new Map(socialSecurityPlans(model).map((plan) => [plan.person_uuid, plan]));
+  const ssPlans = new Map(socialSecurityPlans(model, options.retirement_override).map((plan) => [plan.person_uuid, plan]));
   const states = new Map<string, PersonState>();
   for (const person of model.people) {
     const birthIndex = monthIndexOf(person.birth_date);

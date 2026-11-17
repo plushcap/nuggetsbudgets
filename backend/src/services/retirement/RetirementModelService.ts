@@ -51,6 +51,7 @@ import {
   type SpendingFate,
   type TaxTreatment,
 } from '@nuggets/shared';
+import { statementRecordsByPerson } from './SocialSecurityStatementService.js';
 import { getDb } from '../../db/withTenant.js';
 import { appToday } from '../../utils/appDate.js';
 import { addMonths, firstOfMonth } from '../../utils/calendarDate.js';
@@ -344,6 +345,7 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
   const accountRows = await accountSettingsOf(planIds);
   const spendingRows = await spendingItemsOf(planIds);
   const flowRows = await cashFlowsOf(planIds);
+  const statements = await statementRecordsByPerson();
 
   const personUuid = new Map(people.map((p) => [p.id, p.uuid]));
   const uuidOfPerson = (id: number | null): string | null => (id === null ? null : (personUuid.get(id) ?? null));
@@ -414,6 +416,8 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
       ss_claim_age_months: row ? row.ss_claim_age_months : null,
       planning_age_years: row ? row.planning_age_years : 95,
       death_age_years: row ? row.death_age_years : null,
+      // An adult's SSA Statement: the plan computes their benefit from its earnings record.
+      ss_earnings: statements.get(p.id) ?? null,
     };
   });
   const peopleMeta = people.map((p) => {

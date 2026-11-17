@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { RetirementPlanSettings } from './retirementSettings.js';
+import type { SsEarningsRecord } from './socialSecurityEarnings.js';
 
 /**
  * The retirement engine's input and output. The backend builds a {@link RetirementModel} for a
@@ -197,8 +198,14 @@ export interface RetirementModelPerson {
   annual_salary_cents: number;
   /** Real, above inflation, a year. */
   salary_growth_percent: number;
-  /** Monthly, at full retirement age, in today's dollars; null for none. */
+  /** Monthly, at full retirement age, in today's dollars, as typed; null for none. Not read when `ss_earnings` is set. */
   ss_benefit_at_fra_cents: number | null;
+  /**
+   * The earnings record from their SSA Statement, when one was uploaded (adults only): the plan then
+   * computes the benefit at full retirement age from it at the retirement age it projects
+   * (`benefitAtFraCents`, socialSecurityEarnings.ts) in place of `ss_benefit_at_fra_cents`.
+   */
+  ss_earnings?: SsEarningsRecord | null;
   /** 744 (62) to 840 (70); null claims at full retirement age. */
   ss_claim_age_months: number | null;
   planning_age_years: number;

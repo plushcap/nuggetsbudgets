@@ -1,0 +1,214 @@
+import { SaxesParser } from 'saxes';
+
+/**
+ * Reads the Statement data XML that my Social Security offers for download (SSA's schema,
+ * namespace http://ssa.gov/osss/schemas/2.0: OnlineSocialSecurityStatementData). Pure: no I/O, no
+ * logging (the file is a person's earnings; nothing of it is logged anywhere).
+ *
+ * Safe by construction: saxes is a non-validating parser that never fetches anything and expands
+ * only XML's five predefined entities and character references, and this reader refuses any
+ * document type declaration outright (no DTD, so no external entities and no entity expansion:
+ * no XXE, no "billion laughs"), any processing instruction, more than {@link MAX_ELEMENTS}
+ * elements or {@link MAX_DEPTH} levels, and text over {@link MAX_TEXT} characters. The size is
+ * bounded before it gets here (the route's limits).
+ *
+ * The name on the statement is read past and never kept.
+ */
+
+export const SSA_STATEMENT_NAMESPACE_PREFIX = 'http://ssa.gov/osss/schemas/';
+const ROOT = 'OnlineSocialSecurityStatementData';
+
+const MAX_ELEMENTS = 5000;
+const MAX_DEPTH = 8;
+const MAX_TEXT = 1000;
+/** The largest whole-dollar figure read (an estimate or a year's earnings). */
+const MAX_DOLLARS = 100_000_000;
+
+/** An estimate at an age: the age in months, the benefit a month in cents (whole dollars, as given). */
+export interface StatementEstimate {
+  age_months: number;
+  monthly_cents: number;
+}
+
+/** A year of the earnings record, in cents; null where it isn't posted yet (SSA writes -1, or leaves it out). */
+export interface StatementEarningsYear {
+  year: number;
+  fica_cents: number | null;
+  medicare_cents: number | null;
+}
+
+export interface ParsedSocialSecurityStatement {
+  /** FileCreationDate's calendar day, as written ('YYYY-MM-DD'). */
+  statement_date: string;
+  /** DateOfBirth ('YYYY-MM-DD'); null when it is missing. */
+  birth_date: string | null;
+  /** Age62RetirementEstimate … Age70RetirementEstimate, by age. */
+  by_age: StatementEstimate[];
+  early: StatementEstimate | null;
+  full: StatementEstimate | null;
+  delayed: StatementEstimate | null;
+  disability_cents: number | null;
+  death_benefit_cents: number | null;
+  survivors: {
+    child_cents: number | null;
+    family_cents: number | null;
+    retired_spouse_cents: number | null;
+    spouse_with_child_cents: number | null;
+  };
+  earnings: StatementEarningsYear[];
+}
+
+/** Not a Statement data file this can read: `reason` says why, for people (the service answers it 400 SS_STATEMENT_INVALID). */
+export class StatementParseError extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+    this.name = 'StatementParseError';
+  }
+}
+
+const statementInvalid = (reason: string): StatementParseError => new StatementParseError(reason);
+
+interface Node {
+  name: string;
+  attributes: Record<string, string>;
+  children: Node[];
+  text: string;
+}
+
+/** The document as a small tree of the statement namespace's elements (others are kept, by local name, and ignored). */
+function parseTree(xml: string): Node {
+  const parser = new SaxesParser({ xmlns: true, position: false });
+  const stack: Node[] = [];
+  let root: Node | null = null;
+  let count = 0;
+  let failure: string | null = null;
+  const fail = (reason: string) => {
+    failure ??= reason;
+  };
+  parser.on('doctype', () => fail('it has a document type declaration'));
+  parser.on('processinginstruction', () => fail('it has a processing instruction'));
+  parser.on('opentag', (tag) => {
+    // Refused already: the rest is read past, building nothing.
+    if (failure) return;
+    count += 1;
+    if (count > MAX_ELEMENTS) fail('it has too many elements');
+    if (stack.length >= MAX_DEPTH) fail('it is nested too deeply');
+    if (stack.length === 0 && (tag.local !== ROOT || !String(tag.uri ?? '').startsWith(SSA_STATEMENT_NAMESPACE_PREFIX))) {
+      fail('it isn’t SSA’s Statement data');
+    }
+    const attributes: Record<string, string> = {};
+    for (const attribute of Object.values(tag.attributes)) {
+      if (typeof attribute === 'object' && attribute.prefix !== 'xmlns' && attribute.local !== 'xmlns') attributes[attribute.local] = attribute.value;
+    }
+    const node: Node = { name: tag.local ?? '', attributes, children: [], text: '' };
+    stack.at(-1)?.children.push(node);
+    stack.push(node);
+    if (!root) root = node;
+  });
+  parser.on('text', (text) => {
+    const node = stack.at(-1);
+    if (!node) return;
+    node.text += text;
+    if (node.text.length > MAX_TEXT) fail('a value is too long');
+  });
+  parser.on('closetag', () => {
+    if (!failure) stack.pop();
+  });
+  parser.on('error', (err) => {
+    // saxes' message names the parser's position, not the file's content; it isn't passed on.
+    void err;
+    fail('it isn’t well-formed XML');
+  });
+  try {
+    parser.write(xml).close();
+  } catch {
+    fail('it isn’t well-formed XML');
+  }
+  if (failure) throw statementInvalid(failure);
+  if (!root) throw statementInvalid('it is empty');
+  return root;
+}
+
+const child = (node: Node | undefined, name: string): Node | undefined => node?.children.find((c) => c.name === name);
+const textOf = (node: Node | undefined): string | null => {
+  const text = node?.text.trim();
+  return text === undefined || text === '' ? null : text;
+};
+
+/** Whole dollars (or dollars and cents) as cents; null when missing, negative (SSA's -1: not posted) or unreadable. */
+function dollarsCents(node: Node | undefined): number | null {
+  const text = textOf(node)?.replace(/[$,]/g, '');
+  if (text === null || text === undefined) return null;
+  if (!/^-?\d+(\.\d{1,2})?$/.test(text)) return null;
+  const value = Number(text);
+  if (value < 0 || value > MAX_DOLLARS) return null;
+  return Math.round(value * 100);
+}
+
+const isDay = (text: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+  const [y, m, d] = text.split('-').map(Number) as [number, number, number];
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+};
+
+/** An estimate element: RetirementAge (Years, and Months when given) and Estimate. */
+function estimateOf(node: Node | undefined): StatementEstimate | null {
+  if (!node) return null;
+  const age = child(node, 'RetirementAge');
+  const years = Number(textOf(child(age, 'Years')));
+  const monthsText = textOf(child(age, 'Months'));
+  const months = monthsText === null ? 0 : Number(monthsText);
+  const monthly = dollarsCents(child(node, 'Estimate'));
+  if (!Number.isInteger(years) || years < 50 || years > 80 || !Number.isInteger(months) || months < 0 || months > 11 || monthly === null) return null;
+  return { age_months: years * 12 + months, monthly_cents: monthly };
+}
+
+/** Parse a Statement data file, or throw a {@link StatementParseError}. */
+export function parseSocialSecurityStatement(xml: string): ParsedSocialSecurityStatement {
+  if (typeof xml !== 'string' || xml.trim() === '') throw statementInvalid('it is empty');
+  const root = parseTree(xml.replace(/^\uFEFF/, ''));
+
+  const created = textOf(child(root, 'FileCreationDate'));
+  const statementDate = created?.slice(0, 10) ?? '';
+  if (!isDay(statementDate)) throw statementInvalid('it has no file creation date');
+  const birth = textOf(child(child(root, 'UserInformation'), 'DateOfBirth'));
+  const birthDate = birth !== null && isDay(birth.slice(0, 10)) ? birth.slice(0, 10) : null;
+
+  const estimates = child(root, 'EstimatedBenefits');
+  const byAge: StatementEstimate[] = [];
+  for (let age = 62; age <= 70; age += 1) {
+    const estimate = estimateOf(child(estimates, `Age${age}RetirementEstimate`));
+    if (estimate) byAge.push(estimate);
+  }
+
+  const record = child(root, 'EarningsRecord');
+  const earnings = new Map<number, StatementEarningsYear>();
+  for (const node of record?.children ?? []) {
+    if (node.name !== 'Earnings') continue;
+    const start = Number(node.attributes['startYear']);
+    const end = Number(node.attributes['endYear'] ?? node.attributes['startYear']);
+    // One year an element; a span (SSA gives one for years summed before 1951, say) isn't a year's earnings.
+    if (!Number.isInteger(start) || start < 1937 || start > 2200 || end !== start) continue;
+    earnings.set(start, { year: start, fica_cents: dollarsCents(child(node, 'FicaEarnings')), medicare_cents: dollarsCents(child(node, 'MedicareEarnings')) });
+  }
+  if (!estimates && !record) throw statementInvalid('it has neither estimates nor an earnings record');
+
+  return {
+    statement_date: statementDate,
+    birth_date: birthDate,
+    by_age: byAge,
+    early: estimateOf(child(estimates, 'EarlyRetirementEstimate')),
+    full: estimateOf(child(estimates, 'FullRetirementEstimate')),
+    delayed: estimateOf(child(estimates, 'DelayedRetirementEstimate')),
+    disability_cents: dollarsCents(child(estimates, 'DisabilityEstimate')),
+    death_benefit_cents: dollarsCents(child(estimates, 'OneTimeDeathBenefit')),
+    survivors: {
+      child_cents: dollarsCents(child(estimates, 'SurvivorsEstimateChild')),
+      family_cents: dollarsCents(child(estimates, 'SurvivorsEstimateFamily')),
+      retired_spouse_cents: dollarsCents(child(estimates, 'SurvivorsEstimateRetired')),
+      spouse_with_child_cents: dollarsCents(child(estimates, 'SurvivorsEstimateSpouseChild')),
+    },
+    earnings: [...earnings.values()].sort((a, b) => a.year - b.year),
+  };
+}

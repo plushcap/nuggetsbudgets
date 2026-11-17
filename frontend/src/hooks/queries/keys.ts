@@ -171,4 +171,5 @@ export const retirementKeys = {
   plans: () => [...retirementKeys.all, 'plans'] as const,
   model: (planUuid: string) => [...retirementKeys.all, 'model', planUuid] as const,
   cashFlows: (planUuid: string) => [...retirementKeys.all, 'cashFlows', planUuid] as const,
+  statement: (personUuid: string) => [...retirementKeys.all, 'statement', personUuid] as const,
 };
