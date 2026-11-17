@@ -12,7 +12,7 @@ import {
   HOUSEHOLD_RELATIONSHIPS,
   HOUSEHOLD_SEXES,
   INFLATION_CLASSES,
-  MILESTONE_KINDS,
+  SPENDING_MILESTONE_KINDS,
   RETIREMENT_PROJECTION_DETAILS,
   RETIREMENT_ROUTE_SIMULATION_MAX_PATHS,
   SIMULATION_PATHS_MIN,
@@ -105,7 +105,7 @@ const SETTINGS_DESCRIPTION =
   'tax_mode (federal, the default: the federal income tax by its brackets each year, with required minimum distributions from 72, 73 or 75 by birth year, a joint return while a married couple both live, the survivor single; flat: the flat effective rates and no required distributions), ' +
   'state_tax_percent (0 to 20, default 0: a flat state income tax on federal taxable income, federal mode), taxable_gains_share_percent (0 to 100, default 50: the long-term gains share of a taxable account’s withdrawals when its lots don’t say, federal mode), ' +
   'effective_tax_percent { traditional, taxable, roth, hsa, 529, cash, pension, salary, social_security } (flat effective rates, flat mode), ' +
-  'ss_cut { enabled, from_year, percent } (Social Security benefits cut from a year), spending_curve (flat | smile | phases), ' +
+  'ss_cut { enabled, from_year, percent } (Social Security benefits cut from a year), social_security_enabled (default true; false pays no one Social Security: a household outside the US system), spending_curve (flat | smile | phases), ' +
   'phases { slow_go_age, slow_go_percent, no_go_age, no_go_percent }, target { min_ending_balance } (decimal text: success also needs the ending balance at or above it), ' +
   'simulation { paths (100 to 5000, default 1000), seed (1 to 2147483647: the same seed gives the same run), target_success_percent (50 to 99, default 85: the confidence the spending supported is solved for) } (the market simulation). ' +
   'survivor_spending_percent (default 75: after the death of an adult of the plan, self, spouse or partner, at their death age or planning age, with another living on, budget-line and expense-flow spending is this percent of what it would have been, from the year after the death). ' +
@@ -136,10 +136,15 @@ const centsText = (cents: number): string => `${Math.floor(cents / 100)}.${Strin
 const ageText = (months: number): string => `${Math.floor(months / 12)} years ${months % 12} months`;
 
 const milestoneArgs = {
-  milestone_kind: z.enum(MILESTONE_KINDS).nullable().optional(),
+  milestone_kind: z.enum(SPENDING_MILESTONE_KINDS).nullable().optional(),
   milestone_person_id: rowId().nullable().optional(),
   milestone_age_years: wholeNumber(0, 120).nullable().optional(),
   milestone_date: calendarDay.nullable().optional(),
+  milestone_account_uuid: uuid
+    .nullable()
+    .optional()
+    .describe('For milestone_kind loan_payoff: the loan, mortgage or line of credit account (its uuid, from get_retirement_plan_model’s liabilities) whose payoff ends the item.'),
+  include_one_offs: booleanInput.optional().describe('Count the item’s one-off months (over 3 times its median month and over 500) in its actual figure; they are left out by default.'),
 };
 
 const cashFlowArgs = {
@@ -175,7 +180,11 @@ const cashFlowArgs = {
  * text), a category's, the warnings' messages (which repeat those names) and the people named in a
  * simulation's depletion. Marked untrusted, with UNTRUSTED_FIELDS (notes among them).
  */
-const RETIREMENT_UNTRUSTED_FIELDS: readonly string[] = ['name', 'plan_name', 'category_name', 'message', 'median_name', 'p10_name'];
+const RETIREMENT_UNTRUSTED_FIELDS: readonly string[] = ['name', 'plan_name', 'category_name', 'message', 'median_name', 'p10_name', 'median_first_name', 'text', 'names'];
+
+/** What the planner is and isn't, said with every retirement answer (SCOPE_TEXT in @nuggets/shared). */
+const NOT_ADVICE =
+  'The retirement tools are a model, not financial, tax or legal advice; they follow US federal rules (tax, Social Security, required distributions, the early-withdrawal tax, Medicare) as of the tables’ date, and a ledger in another currency should use flat rates with Social Security off. Say so when you report an answer.';
 
 export function registerRetirementTools(server: McpServer, ctx: ToolContext): void {
   // ------------------------------------------------------------ household people
@@ -362,6 +371,9 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       'Return everything a plan projects from, the scenario merged over the base: model (the engine’s input: people, accounts with balance, treatment, allocation, fee and contributions, spending lines with fate and monthly amount, cash flows, the effective settings, start_date) and, beside it, ' +
       'people / accounts / spending (each with source: base, scenario or default, which says where its row comes from, and for a scenario’s row its overridden_fields, the fields it changes; accounts with tax_treatment as stored, suggested_tax_treatment, allocation_source (account: the account’s own asset_mix, from a statement; look_through: its holdings by their securities’ compositions, or types where a security has none, used only when the account’s use_look_through is on and it has priced holdings; default: neither, by treatment, cash all cash and others 60/40, with an ASSET_MIX_MISSING warning to set the mix), allocation_as_of (for account, the mix’s statement date; for look_through, the oldest price or composition date it rests on: say when it is stale), prices_as_of (the holdings’ oldest price date, which also dates the fee), has_holdings, asset_mix, asset_mix_as_of, use_look_through, look_through_unavailable (look-through chosen but no priced holdings, so the mix or the default was used), in_model and the settings row; spending with actual_monthly_cents (the last 12 months’ average, or the bill schedule, or the plan amount: actual_source), planned_monthly_cents and the fate row), ' +
       'income_items (Income budget items, a hint for salaries), cash_flows (source, the base flow a scenario’s changes, and overridden_fields: the fields it changes), removed_cash_flows (base flows a scenario removes) and warnings. ' +
+      'Spending items also carry one_offs (months left out of the actual figure as one-offs, with actual_with_one_offs_monthly_cents, the figure with them), short_history (fewer than 12 months), and loan_account_uuid / loan_payoff_date (the loan an item pays, and when it is paid off: its default fate ends then). ' +
+      'liabilities: the loans, mortgages and lines of credit owed on, with owed_cents, monthly_payment_cents (the last 12 months’ payments into it), payoff_date (at the pace the balance fell; null when it didn’t) and the budget items that pay them. ' +
+      'spending_basis: what the spending figures leave out over their 12-month window (unreviewed transactions, archived items’ spending, loan payments booked as transfers under no item). money: the ledger’s currency, and us false when it isn’t USD. ' +
       'Money here is integer cents (*_cents) in today’s money, unlike get_retirement_projection’s decimal amounts. The ids the set_* tools take (people’s, accounts’ and budget items’ uuids) are here.',
     inputSchema: { uuid },
     readOnly: true,
@@ -374,12 +386,14 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     title: 'Run retirement projection',
     description:
       'Run a plan’s (or scenario’s) projection on the server, with the engine the Retirement page runs, and return its answers: summary (success: no shortfall and the ending balance at or above the target; depletion_year: the first year with a shortfall; ending_balance; total_shortfall), ' +
-      'earliest_retirement (for each working person, the earliest retirement age in months up to 75 at which the plan succeeds, and its date; null when none does), sustainable_spending (the most spending the plan supports: monthly_spending a month in today’s money in year, the first full calendar year of the household’s retirement, when the last working person has retired; scope optional means essential spending kept and optional scaled by multiplier, all means everything scaled; capped true means the plan supports more than monthly_spending, which is then a floor), ' +
+      'confidence (THE HEADLINE: the earliest retirement at the plan’s target confidence, target_success_percent, default 85, solved on the market paths: earliest per working person with the others at their plans, joint when two or more work: the first month all of them retiring together holds, with each one’s age; success_rate, the plan as planned on those paths; steady, the same at steady median returns. basis steady_returns means the plan was too large to simulate and the dates are the steady ones: say so. Lead with the confidence date and give the steady-returns date as the secondary figure, never alone), ' +
+      'earliest_retirement (the steady-returns answer: for each working person, the earliest retirement age in months up to 75 at which the plan succeeds at steady returns, and its date; null means no date was found by 75 with these inputs, often incomplete ones: see assumed), sustainable_spending (at steady returns: the most spending the plan supports: monthly_spending a month in today’s money in year, the first full calendar year of the household’s retirement, when the last working person has retired; scope optional means essential spending kept and optional scaled by multiplier, all means everything scaled; capped true means the plan supports more than monthly_spending, which is then a floor; simulation.spending_supported is the one at the target confidence), ' +
+      'assumed (every default in force that drives the answer, nobody’s choice: name them when you report), scope (not advice; US federal rules as of a date; what is left out), amounts_in today (every amount is in today’s money, real terms), ' +
       'people (each one’s full retirement age, the claim age used, the claim factor and Social Security benefit a month; ss_benefit_source, statement when the benefit at full retirement age (ss_benefit_at_fra) is computed from their uploaded SSA Statement’s earnings at their planned retirement age, else typed or none, with ss_typed_benefit_at_fra and ss_statement: its date, SSA’s estimate, our computation of that estimate, credits, insured and the AIME; death_age_years and death_year, the end of the year they die in; spouse_eligibility: spouse for a married self and spouse, partner_not_eligible for an unmarried couple, whom Social Security pays no spousal or survivor benefit; ss_spousal, the spousal top-up on their own benefit and when it starts; ss_survivor, the benefit after their spouse’s death when it is larger than their own, and its top-up over it), ' +
-      'years (each with alive per person, filing_status married or single, survivor_household when spending is at the survivor share, taxes, tax_mode, rmd (the required minimum distributions) and marginal_rate_percent (the federal ordinary-income bracket the next amount of ordinary income falls in: not the rate on long-term gains, the NIIT or state tax; null in flat mode); with detail summary, the default, a compact year-by-year series; with detail years, every figure: balances and withdrawals by treatment, income by source, Social Security by person as own, spousal and survivor, and tax: federal_ordinary, capital_gains, niit, state, payroll, total, taxable_social_security, rmd, agi, taxable_income, capital_gains_income (the long-term gains withdrawn), marginal_rate_percent and returns (one joint, or one or two single); in flat mode only its total is filled), warnings (the model’s, by code; among them DEATH_AGE_PASSED: a person’s death age, or planning age, is at or below their age today, so the plan has them die at the end of its first year or before, with person_uuid; PENSION_SURVIVOR_UNSET: a pension or annuity of one of a married couple has no survivor_percent, so it stops at its owner’s death, with cash_flow_uuid and person_uuid: ask whether it is joint-and-survivor, and set its percent, or 0 for single-life), the disclosure and the assumptions (the effective settings, the return set’s source and as-of date, and tax: the mode, the published tables’ years, their sources and what isn’t modelled). ' +
-      'With simulate true it also runs the market simulation (Monte Carlo: lognormal, correlated yearly returns for stock, bonds and cash around the return set, seeded): simulation.spending_supported (the spending a month, scaled as sustainable_spending is, at which target_success_percent of the paths succeed: lead with this amount), success_rate and shortfall_chance (shares 0 to 1 of the paths: no shortfall and the target met; any year short, a cut), bands (the 10th to 90th percentiles of the total balance by year), ending_balance percentiles, depletion (the year by which half the paths, median_year, and one in ten, p10_year, run out, with the age then of the first person alive that year, median_name / p10_name; null when fewer paths run out), the method, and the volatility and correlation assumptions with their sources. ' +
+      'years (each with alive per person, filing_status married or single, survivor_household when spending is at the survivor share, taxes, early_withdrawal_penalty (the 10% additional tax on traditional money before 59½, 20% on an HSA’s non-medical money before 65, part of taxes), healthcare (the plan’s own premiums: a Marketplace plan from the end of work to 65, then Medicare, part of spending), tax_mode, rmd (the required minimum distributions) and marginal_rate_percent (the federal ordinary-income bracket the next amount of ordinary income falls in: not the rate on long-term gains, the NIIT or state tax; null in flat mode); with detail summary, the default, a compact year-by-year series; with detail years, every figure: balances and withdrawals by treatment, income by source, Social Security by person as own, spousal and survivor, and tax: federal_ordinary, capital_gains, niit, state, payroll, total, taxable_social_security, rmd, agi, taxable_income, capital_gains_income (the long-term gains withdrawn), marginal_rate_percent and returns (one joint, or one or two single); in flat mode only its total is filled), warnings (the model’s, by code; among them DEATH_AGE_PASSED: a person’s death age, or planning age, is at or below their age today, so the plan has them die at the end of its first year or before, with person_uuid; PENSION_SURVIVOR_UNSET: a pension or annuity of one of a married couple has no survivor_percent, so it stops at its owner’s death, with cash_flow_uuid and person_uuid: ask whether it is joint-and-survivor, and set its percent, or 0 for single-life), the disclosure and the assumptions (the effective settings, the return set’s source and as-of date, and tax: the mode, the published tables’ years, their sources and what isn’t modelled). ' +
+      'With simulate true it also runs the market simulation (Monte Carlo: lognormal, correlated yearly returns for stock, bonds and cash around the return set, seeded): simulation.spending_supported (the spending a month, scaled as sustainable_spending is, at which target_success_percent of the paths succeed: lead with this amount), success_rate and shortfall_chance (shares 0 to 1 of the paths: no shortfall and the target met; any year short, a cut), bands (the 10th to 90th percentiles of the total balance by year), ending_balance percentiles, depletion (the year by which half the paths, median_year, and one in ten, p10_year, run out, with the age then of the first person alive that year, median_name / p10_name; null when fewer paths run out), shortfall (among the paths that fall short: median_total short over the plan and median_first_year, with the age then; before_age_chance, the share that first fall short before early_age, 85: report these, a small late cut isn’t running dry), noise_points (success rates closer than this are within the run’s noise), the method, and the volatility and correlation assumptions with their sources. ' +
       `paths and seed replace the plan’s (at most ${RETIREMENT_ROUTE_SIMULATION_MAX_PATHS} paths here; a plan set to more is capped, paths_capped; a run past the server’s time limit, or with too many running, is refused 503 SIMULATION_TIMED_OUT or SIMULATION_BUSY: try again later or with fewer paths). Report amounts first and the chance second, say results vary with each run (give the seed) and that it is hypothetical. ` +
-      'Amounts are decimal text in today’s money, in the ledger’s currency (get_general_settings). The projection is hypothetical, not a guarantee: say so, with the disclosure, when you report it. To compare a scenario with the base, call it for each.',
+      'Amounts are decimal text in today’s money, in the ledger’s currency (get_general_settings). The projection is hypothetical, not a guarantee: say so, with the disclosure, when you report it. ' + NOT_ADVICE + ' To compare a scenario with the base, call it for each.',
     inputSchema: {
       uuid,
       detail: z.enum(RETIREMENT_PROJECTION_DETAILS).optional().describe('summary (default) or years.'),
@@ -401,6 +415,8 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       'Put a household person in a plan, or change how the plan models them: retirement_age_months (null: already retired or not working), annual_salary (gross, a year), salary_growth_percent (real, above inflation, a year), ' +
       'ss_benefit_at_fra (Social Security a month at full retirement age, from their SSA Statement; null for none; not used while they have a statement uploaded with upload_social_security_statement, whose earnings record the plan computes it from), ss_claim_age_months (744 to 840, 62 to 70; null claims at full retirement age), planning_age_years (50 to 120: how long the plan runs for them, and the age they die at, at the end of that year, unless death_age_years says otherwise), death_age_years (0 to 120: the age they die at, at the end of that year, for a scenario of an early death; null is their planning age; the plan runs on to the last survivor’s). ' +
       'A married self and spouse get the spousal top-up (up to half the other’s benefit at full retirement age, less their own, reduced if started early, from the later of the two claims) and, after a death, the survivor benefit; an unmarried partner gets neither. ' +
+      'ss_benefit_in_payment (a benefit already being paid, a month, for someone past their claim: paid as typed from the plan’s start with no claim factor, in place of the others; null for none). ' +
+      'healthcare_included (default true: the plan buys an adult healthcare after work, a Marketplace plan from the end of employer cover to 65 at the national benchmark for their age, then Medicare: Part B’s standard premium, Part D’s base premium and an average Medigap Plan G premium, the 2026 US figures; false for a person covered otherwise, a retiree plan in the budget, say), healthcare_pre65_monthly and healthcare_medicare_monthly (their own premiums a month in place of those defaults; null for the default). ' +
       AGES_IN_MONTHS + ' ' + TODAYS_DOLLARS + ' Only the fields sent change. ' + SCENARIO_ROWS + ' estimate_social_security_benefit shows the benefit at each claim age.',
     inputSchema: {
       plan_uuid: uuid,
@@ -412,6 +428,10 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       ss_claim_age_months: wholeNumber(SS_MIN_CLAIM_AGE_MONTHS, SS_MAX_CLAIM_AGE_MONTHS).nullable().optional(),
       planning_age_years: wholeNumber(50, 120).optional(),
       death_age_years: wholeNumber(0, 120).nullable().optional(),
+      ss_benefit_in_payment: decimalArg().nullable().optional(),
+      healthcare_included: booleanInput.optional(),
+      healthcare_pre65_monthly: decimalArg().nullable().optional(),
+      healthcare_medicare_monthly: decimalArg().nullable().optional(),
     },
     destructive: true,
     handler: async ({ plan_uuid, person_uuid, ...body }, { client }) =>
@@ -437,7 +457,8 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     title: 'Set a plan’s account settings',
     description:
       'Set how a plan uses an account: included, annual_contribution (the member’s own, a year), annual_employer_contribution (a year, on top of the salary), employer_contribution_treatment (traditional or roth), ' +
-      'contribution_split (for a mixed account only: how the member’s own contribution splits; null uses the account’s tax_split; ' + SPLIT_DESCRIPTION + '), expected_return_percent (a nominal return a year that overrides the allocation’s; null uses the return set: the way for a scenario to try another return). ' +
+      'contribution_split (for a mixed account only: how the member’s own contribution splits; null uses the account’s tax_split; ' + SPLIT_DESCRIPTION + '), expected_return_percent (a nominal return a year that overrides the allocation’s; null uses the return set: the way for a scenario to try another return), ' +
+      'contribution_percent (the member’s own contribution as a percent of the owner’s salary, 0 to 100, in place of annual_contribution, so it grows with the salary; null for the amount), employer_match_percent with employer_match_limit_percent (an employer match on top of annual_employer_contribution: 50 and 6 is 50% of the member’s contribution on the part of it up to 6% of the salary; both or neither, null clears). Contributions stay within the IRS limits and the wages. ' +
       TODAYS_DOLLARS + ' Only the fields sent change. ' + SCENARIO_ROWS + ' The account’s own tax treatment, owner, split and asset mix (and whether to use its holdings’ look-through) are facts of the account, the same in every plan and scenario: set_account_retirement_facts sets them.',
     inputSchema: {
       plan_uuid: uuid,
@@ -448,6 +469,9 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       contribution_split: taxSplitArg().nullable().optional().describe(SPLIT_DESCRIPTION),
       employer_contribution_treatment: z.enum(EMPLOYER_CONTRIBUTION_TREATMENTS).optional(),
       expected_return_percent: decimalArg().nullable().optional(),
+      contribution_percent: decimalArg().nullable().optional(),
+      employer_match_percent: decimalArg().nullable().optional(),
+      employer_match_limit_percent: decimalArg().nullable().optional(),
       stock_percent: movedArg(MIX_MOVED),
       bond_percent: movedArg(MIX_MOVED),
       cash_percent: movedArg(MIX_MOVED),
@@ -500,7 +524,8 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     description:
       'Set what happens to a budget item’s spending in a plan: fate continues, changes (by change_percent, e.g. -30 or 20, at a milestone), ends (at a milestone), starts (at a milestone) or excluded; ' +
       'amount_basis actual (the last 12 months’ average), planned (the item’s plan amount) or custom (custom_monthly_amount, in today’s money a month); ' +
-      'milestone_kind retirement (milestone_person_id: whose; none: the household’s, when the last working person retires), person_age (milestone_person_id + milestone_age_years) or date (milestone_date), needed by changes, ends and starts and taken by no other fate; ' +
+      'milestone_kind retirement (milestone_person_id: whose; none: the household’s, when the last working person retires), person_age (milestone_person_id + milestone_age_years), date (milestone_date) or loan_payoff (milestone_account_uuid: the month that loan is paid off; an item that pays a loan defaults to it), needed by changes, ends and starts and taken by no other fate; ' +
+      'include_one_offs (count the item’s one-off months in its actual figure); ' +
       'inflation_class general, healthcare, education or none; follows_curve (applies the plan’s spending curve after retirement). ' +
       'Only the fields sent change and the row is then checked whole (a custom basis needs its amount; change_percent only with changes). ' + SCENARIO_ROWS,
     inputSchema: {

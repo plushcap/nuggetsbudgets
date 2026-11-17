@@ -5,6 +5,9 @@ import {
   assetType,
   budgetExpenseType,
   contributionLimitOfSubtype,
+  earlyAccessOfSubtype,
+  spendingFate,
+  type RetirementSpendingBasis,
   planHorizonYears,
   budgetItemStatus,
   budgetPriority,
@@ -13,7 +16,8 @@ import {
   cashFlowFrequency,
   cashFlowStartKind,
   defaultAccountIncluded,
-  defaultSpendingFate,
+  ONE_OFF_MIN_CENTS,
+  ONE_OFF_MULTIPLE,
   employerContributionTreatment,
   splitFractions,
   taxSplitSchema,
@@ -55,9 +59,11 @@ import {
   type TaxTreatment,
 } from '@nuggets/shared';
 import { statementRecordsByPerson } from './SocialSecurityStatementService.js';
+import { loansOf } from './loans.js';
+import { readTenantMoneyFormat } from '../tenantMoneyFormat.js';
 import { getDb } from '../../db/withTenant.js';
 import { appToday } from '../../utils/appDate.js';
-import { addMonths, firstOfMonth } from '../../utils/calendarDate.js';
+import { addDays, addMonths, firstOfMonth } from '../../utils/calendarDate.js';
 import { createLogger } from '../../utils/logger.js';
 import { numericToCents } from '../../utils/money.js';
 import { accountBalanceService } from '../AccountBalanceService.js';
@@ -220,6 +226,15 @@ interface Baseline {
   months: number;
   source: 'history' | 'bill' | 'planned';
   plannedCents: number;
+  /** The one-off months left out of `actualCents` (each counted at the item's median month instead), and the figure with them counted. */
+  oneOffs: { month: string; cents: number }[];
+  withOneOffsCents: number;
+}
+
+/** The median of some numbers (the lower middle of an even count). */
+function medianOf(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor((sorted.length - 1) / 2)] ?? 0;
 }
 
 /**
@@ -230,6 +245,8 @@ interface Baseline {
 async function baselinesOf(
   items: Array<{ id: number; expense_type: string | null; isbill: boolean; default_budget_amount: string | null; recurring_payment_amount: string | null; recurring_payment_frequency: number | null }>,
   today: string,
+  /** Items whose payments to a loan count too (transfer and payment transactions): those that pay one. */
+  transferItemIds: readonly number[] = [],
 ): Promise<Map<number, Baseline>> {
   const out = new Map<number, Baseline>();
   if (items.length === 0) return out;
@@ -243,7 +260,8 @@ async function baselinesOf(
         FROM transactions t
        WHERE t.budget_item_id = ANY(${items.map((i) => i.id)}::int[])
          AND t.transaction_date >= ${windowStart}::date AND t.transaction_date < ${monthStart}::date
-         AND t.type IN (${sql.lit(transactionType.enum.expense)}, ${sql.lit(transactionType.enum.income)})
+         AND (t.type IN (${sql.lit(transactionType.enum.expense)}, ${sql.lit(transactionType.enum.income)})
+              OR (t.type IN (${sql.lit(transactionType.enum.payment)}, ${sql.lit(transactionType.enum.transfer)}) AND t.budget_item_id = ANY(${[...transferItemIds]}::int[])))
          AND (t.is_split_parent IS NULL OR t.is_split_parent = false)
        GROUP BY t.budget_item_id
     )
@@ -262,25 +280,112 @@ async function baselinesOf(
     return { ...r, months: Math.max(0, monthsBetween(from, monthStart)) };
   });
   const byId = new Map(rows.map((r) => [r.id, r]));
+  // Each item's spend by month, for its one-offs.
+  const { rows: monthly } = await sql<{ id: number; month: string; total: string }>`
+    SELECT t.budget_item_id AS id, to_char(date_trunc('month', t.transaction_date), 'YYYY-MM') AS month, SUM(t.amount) AS total
+      FROM transactions t
+     WHERE t.budget_item_id = ANY(${items.map((i) => i.id)}::int[])
+       AND t.transaction_date >= ${windowStart}::date AND t.transaction_date < ${monthStart}::date
+       AND (t.type IN (${sql.lit(transactionType.enum.expense)}, ${sql.lit(transactionType.enum.income)})
+            OR (t.type IN (${sql.lit(transactionType.enum.payment)}, ${sql.lit(transactionType.enum.transfer)}) AND t.budget_item_id = ANY(${[...transferItemIds]}::int[])))
+       AND (t.is_split_parent IS NULL OR t.is_split_parent = false)
+     GROUP BY 1, 2
+  `.execute(getDb());
+  const monthsOf = new Map<number, Map<string, number>>();
+  for (const m of monthly) {
+    const of = monthsOf.get(m.id) ?? new Map<string, number>();
+    of.set(m.month, numericToCents(m.total));
+    monthsOf.set(m.id, of);
+  }
   for (const item of items) {
     const row = byId.get(item.id);
     const plannedCents = Math.abs(numericToCents(item.default_budget_amount));
-    const sign = item.expense_type === budgetExpenseType.enum.Expense ? -1 : 1;
+    const sign = item.expense_type === budgetExpenseType.enum.Income ? 1 : -1;
     if (row && row.transactions > 0 && row.months > 0) {
-      const average = Math.round((sign * numericToCents(row.total)) / row.months);
-      out.set(item.id, { actualCents: Math.max(0, average), months: row.months, source: 'history', plannedCents });
+      const total = sign * numericToCents(row.total);
+      // One-offs: a month over ONE_OFF_MULTIPLE times the item's median month (the months it
+      // averages over, a month with nothing spent counting as 0) and over ONE_OFF_MIN_CENTS. Each is
+      // counted at the median instead. Not for a bill (its schedule says it comes) or income.
+      const oneOffs: { month: string; cents: number }[] = [];
+      let trimmed = total;
+      if (sign === -1 && !item.isbill) {
+        const of = monthsOf.get(item.id) ?? new Map<string, number>();
+        const months: { month: string; cents: number }[] = [];
+        for (let at = 0; at < row.months; at += 1) {
+          const day = addMonths(monthStart, at - row.months);
+          const key = day.slice(0, 7);
+          months.push({ month: key, cents: -(of.get(key) ?? 0) });
+        }
+        const median = medianOf(months.map((m) => m.cents));
+        for (const m of months) {
+          if (m.cents > ONE_OFF_MULTIPLE * median && m.cents > ONE_OFF_MIN_CENTS) {
+            oneOffs.push(m);
+            trimmed -= m.cents - median;
+          }
+        }
+      }
+      const average = Math.max(0, Math.round(trimmed / row.months));
+      const withOneOffs = Math.max(0, Math.round(total / row.months));
+      out.set(item.id, { actualCents: average, months: row.months, source: 'history', plannedCents, oneOffs, withOneOffsCents: withOneOffs });
       continue;
     }
     const frequency = item.recurring_payment_frequency ?? 0;
     const billCents = Math.abs(numericToCents(item.recurring_payment_amount));
     if (item.isbill && frequency >= 1 && billCents > 0) {
       // A year's payments (amount × 12 ÷ months between payments), a month.
-      out.set(item.id, { actualCents: Math.round(billCents / frequency), months: 0, source: 'bill', plannedCents });
+      const bill = Math.round(billCents / frequency);
+      out.set(item.id, { actualCents: bill, months: 0, source: 'bill', plannedCents, oneOffs: [], withOneOffsCents: bill });
       continue;
     }
-    out.set(item.id, { actualCents: plannedCents, months: 0, source: 'planned', plannedCents });
+    out.set(item.id, { actualCents: plannedCents, months: 0, source: 'planned', plannedCents, oneOffs: [], withOneOffsCents: plannedCents });
   }
   return out;
+}
+
+/** The people whose healthcare the plan buys: its adults. */
+const ADULT_RELATIONSHIPS: ReadonlySet<string> = new Set(['self', 'spouse', 'partner']);
+
+/** A category of health insurance premiums: its name says health (or medical) and insurance (or premium). */
+const HEALTH_INSURANCE = /^(?=.*\b(health|medical)\b)(?=.*\b(insurance|premiums?)\b)/i;
+
+/**
+ * What the spending figures leave out over their window (RetirementSpendingBasis): transactions
+ * not yet reviewed, the spend of items archived since, and loan payments booked under no paying item.
+ */
+async function spendingBasisOf(today: string, unfiled: { count: number; cents: number }): Promise<RetirementSpendingBasis> {
+  const monthStart = firstOfMonth(today);
+  const windowStart = addMonths(monthStart, -12);
+  const { rows: unreviewed } = await sql<{ n: number; total: string | null }>`
+    SELECT count(*)::int AS n, SUM(-t.amount) AS total
+      FROM transactions t
+     WHERE t.transaction_date >= ${windowStart}::date AND t.transaction_date < ${monthStart}::date
+       AND t.type = ${sql.lit(transactionType.enum.expense)} AND t.amount < 0
+       AND t.review_status <> 'reviewed'
+       AND (t.is_split_parent IS NULL OR t.is_split_parent = false)
+  `.execute(getDb());
+  const { rows: archived } = await sql<{ name: string; total: string | null }>`
+    SELECT bi.name, SUM(-t.amount) AS total
+      FROM transactions t
+      JOIN budget_items bi ON bi.id = t.budget_item_id
+     WHERE t.transaction_date >= ${windowStart}::date AND t.transaction_date < ${monthStart}::date
+       AND t.type = ${sql.lit(transactionType.enum.expense)}
+       AND bi.status = ${sql.lit(budgetItemStatus.enum.archived)} AND bi.expense_type = ${sql.lit(budgetExpenseType.enum.Expense)}
+       AND (t.is_split_parent IS NULL OR t.is_split_parent = false)
+     GROUP BY bi.id, bi.name
+    HAVING SUM(-t.amount) > 0
+     ORDER BY 2 DESC, bi.id
+  `.execute(getDb());
+  return {
+    window_start: windowStart,
+    window_end: addDays(monthStart, -1),
+    unreviewed: { count: unreviewed[0]?.n ?? 0, cents: numericToCents(unreviewed[0]?.total ?? null) },
+    archived: {
+      count: archived.length,
+      monthly_cents: Math.round(archived.reduce((sum, a) => sum + numericToCents(a.total), 0) / 12),
+      names: archived.slice(0, 5).map((a) => a.name),
+    },
+    loan_transfers: { count: unfiled.count, monthly_cents: Math.round(unfiled.cents / 12) },
+  };
 }
 
 /** Calendar months from one 'YYYY-MM-DD' day's month to another's. */
@@ -340,11 +445,11 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
       .orderBy('name')
       .orderBy('id')
       .execute();
-  const budgetItems = await getDb()
+  const allBudgetItems = await getDb()
       .selectFrom('budget_items as bi')
       .leftJoin('categories as c', 'c.id', 'bi.category_id')
       .select(['bi.id', 'bi.uuid', 'bi.name', 'bi.expense_type', 'bi.priority', 'bi.isbill', 'bi.default_budget_amount', 'bi.recurring_payment_amount', 'bi.recurring_payment_frequency', 'c.name as category_name'])
-      .where('bi.expense_type', 'in', [budgetExpenseType.enum.Expense, budgetExpenseType.enum.Income])
+      .where('bi.expense_type', 'in', [budgetExpenseType.enum.Expense, budgetExpenseType.enum.Income, budgetExpenseType.enum['Transfer: Payment']])
       .where((eb) => eb.or([eb('bi.status', 'is', null), eb('bi.status', '!=', budgetItemStatus.enum.archived)]))
       .orderBy('c.name')
       .orderBy('bi.name')
@@ -355,6 +460,11 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
   const spendingRows = await spendingItemsOf(planIds);
   const flowRows = await cashFlowsOf(planIds);
   const statements = await statementRecordsByPerson();
+  // The loans the household owes on, and the items that pay them: a Transfer: Payment item is spending only when it pays one.
+  const loans = await loansOf(today);
+  const budgetItems = allBudgetItems.filter((i) => i.expense_type !== budgetExpenseType.enum['Transfer: Payment'] || loans.loanOfItem.has(i.id));
+  const loanById = new Map(loans.loans.map((l) => [l.id, l]));
+  const { currency } = await readTenantMoneyFormat();
 
   const personUuid = new Map(people.map((p) => [p.id, p.uuid]));
   const uuidOfPerson = (id: number | null): string | null => (id === null ? null : (personUuid.get(id) ?? null));
@@ -368,6 +478,7 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
   const rowsOf = <T extends { plan_id: number }>(rows: T[], planId: number) => rows.filter((r) => r.plan_id === planId);
   const accountByUuid = new Map(accounts.map((a) => [a.uuid, a]));
   const categoryOfItem = new Map(budgetItems.map((i) => [i.uuid, i.category_name]));
+  const loanIdOfItem = new Map(budgetItems.flatMap((i) => { const loan = loans.loanOfItem.get(i.id); return loan ? [[i.uuid, loan.id] as const] : []; }));
   const merged = mergeScenario(
     {
       settings: baseSettings,
@@ -393,7 +504,7 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
         const account = accountByUuid.get(row.account_uuid);
         return account ? (defaultAccountSettings({ ...account, tax_treatment: account.tax_treatment as TaxTreatment | null }) as Partial<typeof row>) : {};
       },
-      spending: (row) => defaultSpendingValues(categoryOfItem.get(row.budget_item_uuid) ?? null) as Partial<typeof row>,
+      spending: (row) => defaultSpendingValues(categoryOfItem.get(row.budget_item_uuid) ?? null, loanIdOfItem.get(row.budget_item_uuid) ?? null) as Partial<typeof row>,
     },
   );
   const warnings: RetirementModelAnswer['warnings'] = [];
@@ -427,6 +538,12 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
       death_age_years: row ? row.death_age_years : null,
       // An adult's SSA Statement: the plan computes their benefit from its earnings record.
       ss_earnings: statements.get(p.id) ?? null,
+      ss_benefit_in_payment_cents: row ? centsOrNull(row.ss_benefit_in_payment) : null,
+      // The plan buys an adult healthcare after work unless they are left out (the defaults when no amount is set).
+      healthcare:
+        row && ADULT_RELATIONSHIPS.has(p.relationship) && row.healthcare_included
+          ? { pre65_monthly_cents: centsOrNull(row.healthcare_pre65_monthly), medicare_monthly_cents: centsOrNull(row.healthcare_medicare_monthly) }
+          : null,
     };
   });
   const peopleMeta = people.map((p) => {
@@ -491,6 +608,7 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
           : `${account.name} has no mix of its own, so the plan assumes 60% stock and 40% bonds. Set its mix from a statement.`,
       });
     }
+    const early = earlyAccessOfSubtype(account.subtype);
     if (inModel) {
       modelAccounts.push({
         uuid: account.uuid,
@@ -511,6 +629,14 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
         gains_fraction: gainsFraction(treatment, taxSplit, held, balanceCents),
         // Which IRS limit a traditional or Roth account's contributions are capped at: an IRA's, or a workplace plan's.
         contribution_limit: contributionLimitOfSubtype(account.subtype),
+        contribution_percent: row && row.contribution_percent !== null ? Number(row.contribution_percent) : null,
+        employer_match:
+          row && row.employer_match_percent !== null && row.employer_match_limit_percent !== null
+            ? { percent: Number(row.employer_match_percent), up_to_percent: Number(row.employer_match_limit_percent) }
+            : null,
+        // The 10% early-withdrawal tax: a 457(b) never owes it; the rule of 55 reaches a workplace plan, not an IRA.
+        early_withdrawal_exempt: early.exempt,
+        rule_of_55: treatment === taxTreatment.enum.mixed || early.rule_of_55,
       });
     }
     accountsMeta.push({
@@ -540,37 +666,58 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
   }
 
   // Spending: Expense items; Income items are hints for the salary figure.
-  const baselines = await baselinesOf(budgetItems, today);
+  const baselines = await baselinesOf(budgetItems, today, [...loans.loanOfItem.keys()]);
   const spendingRowOf = new Map(merged.spending.map((r) => [r.budget_item_uuid, r]));
   const modelSpending: RetirementModel['spending'] = [];
+  const loanEndUnset: string[] = [];
+  const healthInsuranceItems: string[] = [];
   const spendingMeta: RetirementModelAnswer['spending'] = [];
   const incomeItems: RetirementModelAnswer['income_items'] = [];
   for (const item of budgetItems) {
-    const baseline = baselines.get(item.id) ?? { actualCents: 0, months: 0, source: 'planned' as const, plannedCents: 0 };
+    const baseline = baselines.get(item.id) ?? { actualCents: 0, months: 0, source: 'planned' as const, plannedCents: 0, oneOffs: [], withOneOffsCents: 0 };
     if (item.expense_type === budgetExpenseType.enum.Income) {
       incomeItems.push({ budget_item_uuid: item.uuid, name: item.name, actual_monthly_cents: baseline.actualCents, history_months: baseline.months, planned_monthly_cents: baseline.plannedCents });
       continue;
     }
-    const row = spendingRowOf.get(item.uuid);
-    const fallback = defaultSpendingFate({ category_name: item.category_name });
-    const basis = (row?.amount_basis ?? fallback.amount_basis) as SpendingAmountBasis;
+    // The row as merged, else the defaults (an item that pays a loan ends at its payoff).
+    const row = spendingRowOf.get(item.uuid) ?? null;
+    const values = row ?? defaultSpendingValues(item.category_name, loanIdOfItem.get(item.uuid) ?? null);
+    const basis = values.amount_basis as SpendingAmountBasis;
+    const actual = values.include_one_offs ? baseline.withOneOffsCents : baseline.actualCents;
     const monthly =
       basis === spendingAmountBasis.enum.custom
-        ? numericToCents(row?.custom_monthly_amount ?? null)
+        ? numericToCents(values.custom_monthly_amount === null ? null : String(values.custom_monthly_amount))
         : basis === spendingAmountBasis.enum.planned
           ? baseline.plannedCents
-          : baseline.actualCents;
+          : actual;
+    const itemLoan = loans.loanOfItem.get(item.id) ?? null;
+    // A loan payoff milestone is the month the loan is paid off; one that can't be worked out
+    // (the balance didn't fall) leaves the item going on, warned of (LOAN_END_UNSET).
+    let fate = values.fate as SpendingFate;
+    let milestone: RetirementMilestone | null;
+    if (values.milestone_kind === 'loan_payoff') {
+      const payoff = values.milestone_account_id === null ? null : (loanById.get(values.milestone_account_id)?.payoff_date ?? null);
+      milestone = payoff === null ? null : { kind: 'date', date: payoff };
+      if (payoff === null) {
+        fate = spendingFate.enum.continues;
+        loanEndUnset.push(item.name);
+      }
+    } else {
+      milestone = row ? milestoneOf(row.milestone_kind, uuidOfPerson(row.milestone_person_id), row.milestone_age_years, row.milestone_date) : null;
+      if (itemLoan && fate === spendingFate.enum.continues) loanEndUnset.push(item.name);
+    }
     modelSpending.push({
       budget_item_uuid: item.uuid,
       name: item.name,
       monthly_cents: monthly,
       essential: item.priority === budgetPriority.enum.Essential,
-      fate: (row?.fate ?? fallback.fate) as SpendingFate,
-      change_percent: row && row.change_percent !== null ? Number(row.change_percent) : null,
-      milestone: row ? milestoneOf(row.milestone_kind, uuidOfPerson(row.milestone_person_id), row.milestone_age_years, row.milestone_date) : null,
-      inflation_class: (row?.inflation_class ?? fallback.inflation_class) as InflationClass,
-      follows_curve: row?.follows_curve ?? fallback.follows_curve,
+      fate,
+      change_percent: fate === spendingFate.enum.changes && values.change_percent !== null ? Number(values.change_percent) : null,
+      milestone,
+      inflation_class: values.inflation_class as InflationClass,
+      follows_curve: values.follows_curve,
     });
+    if (fate !== spendingFate.enum.ends && fate !== spendingFate.enum.excluded && HEALTH_INSURANCE.test(item.category_name ?? '')) healthInsuranceItems.push(item.name);
     spendingMeta.push({
       budget_item_uuid: item.uuid,
       name: item.name,
@@ -582,6 +729,55 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
       history_months: baseline.months,
       planned_monthly_cents: baseline.plannedCents,
       row: row ? apiRow<typeof row, NonNullable<SpendingMeta['row']>>(row) : null,
+      one_offs: baseline.oneOffs,
+      actual_with_one_offs_monthly_cents: baseline.withOneOffsCents,
+      short_history: baseline.source === 'history' && baseline.months < 12,
+      loan_account_uuid: itemLoan?.uuid ?? null,
+      loan_payoff_date: itemLoan?.payoff_date ?? null,
+    });
+  }
+
+  // What the spending leaves out, and the warnings about the spending lines.
+  const spendingBasis = await spendingBasisOf(today, loans.unfiled);
+  const understated: string[] = [];
+  if (spendingBasis.unreviewed.count > 0) {
+    understated.push(`${spendingBasis.unreviewed.count} unreviewed ${spendingBasis.unreviewed.count === 1 ? 'transaction' : 'transactions'} (${dollarsOf(spendingBasis.unreviewed.cents)}), counted under whatever item they are filed under, or none`);
+  }
+  if (spendingBasis.archived.count > 0) {
+    understated.push(`${dollarsOf(spendingBasis.archived.monthly_cents)} a month spent under ${spendingBasis.archived.count} archived ${spendingBasis.archived.count === 1 ? 'item' : 'items'}, no longer in the plan`);
+  }
+  if (spendingBasis.loan_transfers.count > 0) {
+    understated.push(
+      `${dollarsOf(spendingBasis.loan_transfers.monthly_cents)} a month of loan payments booked as transfers under no expense or payment item (${spendingBasis.loan_transfers.count} ${spendingBasis.loan_transfers.count === 1 ? 'payment' : 'payments'})`,
+    );
+  }
+  if (understated.length > 0) {
+    warnings.push({
+      code: 'SPENDING_UNDERSTATED',
+      account_uuid: null,
+      message: `The spending figures may be low. Over the last 12 months they leave out: ${understated.join('; ')}. Review the transactions, file loan payments under a payment item, or set those items’ amounts on the Spending tab.`,
+    });
+  }
+  const covered = modelPeople.some((p) => p.in_plan && p.healthcare);
+  if (covered && healthInsuranceItems.length > 0) {
+    warnings.push({
+      code: 'HEALTHCARE_DOUBLE_COUNTED',
+      account_uuid: null,
+      message: `The plan buys healthcare after work on its own (a Marketplace plan before 65, then Medicare), and ${namesList(healthInsuranceItems)} ${healthInsuranceItems.length === 1 ? 'goes' : 'go'} on after retirement too: the premiums may be counted twice. Have ${healthInsuranceItems.length === 1 ? 'it' : 'them'} end at retirement on the Spending tab, or leave the people out of the plan’s healthcare.`,
+    });
+  }
+  if (loanEndUnset.length > 0) {
+    warnings.push({
+      code: 'LOAN_END_UNSET',
+      account_uuid: null,
+      message: `${namesList(loanEndUnset)} ${loanEndUnset.length === 1 ? 'pays a loan but goes' : 'pay loans but go'} on for the whole plan, its end unknown. Set an end date on the Spending tab (or “ends when paid off”, when the loan’s balance is falling).`,
+    });
+  }
+  if (currency !== 'USD') {
+    warnings.push({
+      code: 'NOT_US_CURRENCY',
+      account_uuid: null,
+      message: `The household’s money is in ${currency}, and the plan’s rules are the United States’: federal income tax, Social Security and required distributions. ${settings.tax_mode === 'flat' && settings.social_security_enabled === false ? 'It uses flat tax rates with Social Security off.' : 'Use flat tax rates and turn Social Security off on the Assumptions tab if they don’t apply.'}`,
     });
   }
 
@@ -667,7 +863,28 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
     }),
     removed_cash_flows: removed,
     warnings,
+    liabilities: loans.loans.map((l) => ({
+      account_uuid: l.uuid,
+      name: l.name,
+      account_type: l.account_type,
+      owed_cents: l.owed_cents,
+      monthly_payment_cents: l.monthly_payment_cents,
+      payoff_date: l.payoff_date,
+      budget_item_uuids: budgetItems.filter((i) => l.item_ids.includes(i.id)).map((i) => i.uuid),
+    })),
+    spending_basis: spendingBasis,
+    money: { currency, us: currency === 'USD' },
   };
+}
+
+/** Whole dollars, as a warning says an amount. */
+const dollarsOf = (cents: number): string => `$${Math.round(cents / 100).toLocaleString('en-US')}`;
+
+/** Names as a list: "A", "A and B", "A, B and 2 more". */
+function namesList(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? '';
+  if (names.length <= 3) return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
 }
 
 /** A merged row as the API sends it: without the merge's `source` or its numeric keys (rowAnswer), its instants as ISO text. */

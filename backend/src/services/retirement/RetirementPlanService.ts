@@ -42,7 +42,9 @@ import {
   type RetirementSpendingItemBody,
   type RetirementSpendingItemPutBody,
 } from '@nuggets/shared';
+import { readTenantMoneyFormat } from '../tenantMoneyFormat.js';
 import { getDb } from '../../db/withTenant.js';
+import { appToday } from '../../utils/appDate.js';
 import { present } from '../../utils/present.js';
 import { createLogger } from '../../utils/logger.js';
 import { errorCode, errorConstraint } from '../../utils/errors.js';
@@ -69,6 +71,7 @@ import {
   staleWrite,
 } from './RetirementError.js';
 import { personByUuid } from './HouseholdPeopleService.js';
+import { LOAN_ACCOUNT_TYPES, loanAccountsOfItems } from './loans.js';
 
 const logger = createLogger({ service: 'RetirementPlanService' });
 
@@ -139,7 +142,7 @@ function readsAs(basis: object, identity: object): object {
 }
 
 /** The internal numeric keys a plan row's answer leaves out: the row's, its plan's and what it is of (its uuid says which). */
-const ROW_IDS = ['id', 'plan_id', 'person_id', 'account_id', 'budget_item_id'] as const;
+const ROW_IDS = ['id', 'plan_id', 'person_id', 'account_id', 'budget_item_id', 'milestone_account_id'] as const;
 
 /** A plan row (a person's, an account's or a spending item's) as the API answers it: uuids only. */
 export function rowAnswer<T extends object>(row: T): Omit<T, (typeof ROW_IDS)[number]> {
@@ -262,6 +265,10 @@ export async function createPlan(input: RetirementPlanCreateInput, userId: numbe
     if (existing) throw basePlanExists();
   }
 
+  // A ledger outside US dollars: the US federal brackets and Social Security likely don't apply,
+  // so its base plan starts on the flat rates with Social Security off (both can be changed).
+  const { currency } = await readTenantMoneyFormat();
+  const baseSettings = currency === 'USD' ? DEFAULT_RETIREMENT_SETTINGS : { ...DEFAULT_RETIREMENT_SETTINGS, tax_mode: 'flat' as const, social_security_enabled: false };
   let created: { id: number; uuid: string };
   try {
     created = await getDb()
@@ -271,7 +278,7 @@ export async function createPlan(input: RetirementPlanCreateInput, userId: numbe
         parent_plan_id: parentId,
         notes: input.notes ?? null,
         // The base holds a whole settings document; a scenario only what it changes.
-        settings: asJson(parentId === null ? DEFAULT_RETIREMENT_SETTINGS : {}),
+        settings: asJson(parentId === null ? baseSettings : {}),
         created_by_user_id: userId,
         updated_by_user_id: userId,
       })
@@ -387,6 +394,10 @@ interface PlanPersonValues {
   ss_claim_age_months: number | null;
   planning_age_years: number;
   death_age_years: number | null;
+  ss_benefit_in_payment: Amount | null;
+  healthcare_included: boolean;
+  healthcare_pre65_monthly: Amount | null;
+  healthcare_medicare_monthly: Amount | null;
 }
 
 interface AccountSettingsValues {
@@ -396,6 +407,9 @@ interface AccountSettingsValues {
   contribution_split: TaxSplit | null;
   employer_contribution_treatment: string;
   expected_return_percent: Amount | null;
+  contribution_percent: Amount | null;
+  employer_match_percent: Amount | null;
+  employer_match_limit_percent: Amount | null;
 }
 
 interface SpendingValues {
@@ -409,9 +423,23 @@ interface SpendingValues {
   milestone_date: string | null;
   inflation_class: string;
   follows_curve: boolean;
+  milestone_account_id: number | null;
+  include_one_offs: boolean;
 }
 
-const PLAN_PERSON_FIELDS = ['retirement_age_months', 'annual_salary', 'salary_growth_percent', 'ss_benefit_at_fra', 'ss_claim_age_months', 'planning_age_years', 'death_age_years'] as const;
+const PLAN_PERSON_FIELDS = [
+  'retirement_age_months',
+  'annual_salary',
+  'salary_growth_percent',
+  'ss_benefit_at_fra',
+  'ss_claim_age_months',
+  'planning_age_years',
+  'death_age_years',
+  'ss_benefit_in_payment',
+  'healthcare_included',
+  'healthcare_pre65_monthly',
+  'healthcare_medicare_monthly',
+] as const;
 
 /**
  * A plan person's fields when no row says otherwise (a person a scenario adds that the base doesn't
@@ -426,6 +454,10 @@ export function defaultPlanPerson(): PlanPersonValues {
     ss_claim_age_months: null,
     planning_age_years: 95,
     death_age_years: null,
+    ss_benefit_in_payment: null,
+    healthcare_included: true,
+    healthcare_pre65_monthly: null,
+    healthcare_medicare_monthly: null,
   };
 }
 
@@ -513,6 +545,9 @@ const ACCOUNT_SETTING_FIELDS = [
   'contribution_split',
   'employer_contribution_treatment',
   'expected_return_percent',
+  'contribution_percent',
+  'employer_match_percent',
+  'employer_match_limit_percent',
 ] as const;
 
 /** An account's plan settings when no row says otherwise. */
@@ -524,6 +559,9 @@ export function defaultAccountSettings(account: Parameters<typeof defaultAccount
     contribution_split: null,
     employer_contribution_treatment: employerContributionTreatment.enum.traditional,
     expected_return_percent: null,
+    contribution_percent: null,
+    employer_match_percent: null,
+    employer_match_limit_percent: null,
   };
 }
 
@@ -591,6 +629,13 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
     }
     values.contribution_split = null;
   }
+  // A match is a rate and the salary percent it is on, both or neither.
+  if ((values.employer_match_percent === null) !== (values.employer_match_limit_percent === null)) {
+    throw invalidRow({
+      field: values.employer_match_percent === null ? 'employer_match_percent' : 'employer_match_limit_percent',
+      message: 'An employer match needs both its percent of the contribution and the salary percent it is on (50% up to 6%, say), or neither.',
+    });
+  }
   const row = {
     ...values,
     contribution_split: values.contribution_split === null ? null : asJson(values.contribution_split),
@@ -627,11 +672,19 @@ const SPENDING_FIELDS = [
   'milestone_date',
   'inflation_class',
   'follows_curve',
+  'milestone_account_id',
+  'include_one_offs',
 ] as const;
 
-/** A budget item's plan fate when no row says otherwise (defaultSpendingFate, by its category's name). */
-export function defaultSpendingValues(categoryName: string | null): SpendingValues {
+/**
+ * A budget item's plan fate when no row says otherwise (defaultSpendingFate, by its category's
+ * name): for an item that pays a loan (`loanAccountId`, loans.ts), it ends when that loan is paid off.
+ */
+export function defaultSpendingValues(categoryName: string | null, loanAccountId: number | null = null): SpendingValues {
   const fallback = defaultSpendingFate({ category_name: categoryName });
+  if (loanAccountId !== null) {
+    return { ...defaultSpendingValues(categoryName), fate: spendingFate.enum.ends, milestone_kind: 'loan_payoff', milestone_account_id: loanAccountId };
+  }
   return {
     fate: fallback.fate,
     amount_basis: fallback.amount_basis,
@@ -643,6 +696,8 @@ export function defaultSpendingValues(categoryName: string | null): SpendingValu
     milestone_date: null,
     inflation_class: fallback.inflation_class,
     follows_curve: fallback.follows_curve,
+    milestone_account_id: null,
+    include_one_offs: false,
   };
 }
 
@@ -650,7 +705,38 @@ function spendingQuery() {
   return getDb()
     .selectFrom('retirement_spending_items as r')
     .innerJoin('budget_items as bi', 'bi.id', 'r.budget_item_id')
-    .select(['r.id', 'r.uuid', 'r.plan_id', 'r.budget_item_id', 'bi.uuid as budget_item_uuid', ...SPENDING_FIELDS.map((f) => `r.${f}` as const), 'r.overridden_fields', 'r.created_at', 'r.updated_at']);
+    .leftJoin('accounts as ma', 'ma.id', 'r.milestone_account_id')
+    .select([
+      'r.id',
+      'r.uuid',
+      'r.plan_id',
+      'r.budget_item_id',
+      'bi.uuid as budget_item_uuid',
+      ...SPENDING_FIELDS.map((f) => `r.${f}` as const),
+      'ma.uuid as milestone_account_uuid',
+      'r.overridden_fields',
+      'r.created_at',
+      'r.updated_at',
+    ]);
+}
+
+/** The budget item kinds a plan's spending takes a fate for: expenses, and payments to a loan (Transfer: Payment). */
+export const SPENDING_ITEM_TYPES = [budgetExpenseType.enum.Expense, budgetExpenseType.enum['Transfer: Payment']] as const;
+
+
+/**
+ * A spending body as stored: its `milestone_account_uuid` read as the loan account's id (refused,
+ * 400 INVALID_REFERENCE, when it names no loan, mortgage or line of credit of the ledger).
+ */
+async function withAccountId(body: RetirementSpendingItemBody): Promise<Omit<RetirementSpendingItemBody, 'milestone_account_uuid'> & { milestone_account_id?: number | null }> {
+  const { milestone_account_uuid: uuid, ...rest } = body;
+  if (uuid === undefined) return rest;
+  if (uuid === null) return { ...rest, milestone_account_id: null };
+  const account = await getDb().selectFrom('accounts').select(['id', 'account_type']).where('uuid', '=', uuid).forKeyShare().executeTakeFirst();
+  if (!account || !(LOAN_ACCOUNT_TYPES as readonly string[]).includes(account.account_type)) {
+    throw invalidReferenceNamed('milestone_account_uuid', 'A loan payoff milestone names a loan, mortgage or line of credit account of this tenant.');
+  }
+  return { ...rest, milestone_account_id: account.id };
 }
 
 export function spendingItemsOf(planIds: number[]) {
@@ -662,8 +748,8 @@ export function spendingItemsOf(planIds: number[]) {
  * `changes` to `continues` drops its percent and milestone, one moved off `custom` its amount, so
  * a partial PUT needn't send the nulls.
  */
-function withClearedFields(body: RetirementSpendingItemBody): RetirementSpendingItemBody {
-  const out: RetirementSpendingItemBody = { ...body };
+function withClearedFields<B extends Omit<RetirementSpendingItemBody, 'milestone_account_uuid'> & { milestone_account_id?: number | null }>(body: B): B {
+  const out: B = { ...body };
   if (body.fate !== undefined) {
     if (body.fate !== spendingFate.enum.changes && body.change_percent === undefined) out.change_percent = null;
     const atMilestone = body.fate === spendingFate.enum.changes || body.fate === spendingFate.enum.ends || body.fate === spendingFate.enum.starts;
@@ -672,8 +758,11 @@ function withClearedFields(body: RetirementSpendingItemBody): RetirementSpending
       if (body.milestone_person_id === undefined) out.milestone_person_id = null;
       if (body.milestone_age_years === undefined) out.milestone_age_years = null;
       if (body.milestone_date === undefined) out.milestone_date = null;
+      if (body.milestone_account_id === undefined) out.milestone_account_id = null;
     }
   }
+  // Another milestone sent without the account: the loan's is no longer it.
+  if (body.milestone_kind !== undefined && body.milestone_kind !== 'loan_payoff' && body.milestone_account_id === undefined) out.milestone_account_id = null;
   if (body.amount_basis !== undefined && body.amount_basis !== spendingAmountBasis.enum.custom && body.custom_monthly_amount === undefined) {
     out.custom_monthly_amount = null;
   }
@@ -694,7 +783,8 @@ function storedSpending<V extends SpendingValues>(plan: { parent_plan_id: number
  * archived), as the bulk change requires: else 400 INVALID_REFERENCE (another ledger's or none is 404).
  */
 export async function putSpendingItem(planUuid: string, budgetItemUuid: string, input: RetirementSpendingItemPutBody, userId: number) {
-  const { if_updated_at: ifUpdatedAt, ...body } = input;
+  const { if_updated_at: ifUpdatedAt, ...sent } = input;
+  const body = await withAccountId(sent);
   const plan = await lockedPlan(planUuid);
   const item = await getDb()
     .selectFrom('budget_items as bi')
@@ -704,9 +794,10 @@ export async function putSpendingItem(planUuid: string, budgetItemUuid: string, 
     .forKeyShare('bi')
     .executeTakeFirst();
   if (!item) throw budgetItemNotFound();
-  if (item.expense_type !== budgetExpenseType.enum.Expense || item.status === budgetItemStatus.enum.archived) throw notAnExpenseItem();
+  if (!(SPENDING_ITEM_TYPES as readonly (string | null)[]).includes(item.expense_type) || item.status === budgetItemStatus.enum.archived) throw notAnExpenseItem();
   const rowOf = (planId: number) => spendingQuery().where('r.plan_id', '=', planId).where('r.budget_item_id', '=', item.id).executeTakeFirst();
-  const defaults = defaultSpendingValues(item.category_name);
+  const loans = await loanAccountsOfItems([item.id], await appToday());
+  const defaults = defaultSpendingValues(item.category_name, loans.get(item.id) ?? null);
   const { basis, overridden, own } = await rowBasis('spending', plan, rowOf, defaults);
   refuseStale('spending fate', own, ifUpdatedAt);
   if (nothingToStore('spending', plan, own, basis, body)) return readsAs(basis, { budget_item_uuid: budgetItemUuid });
@@ -747,7 +838,7 @@ async function bulkExpenseItems(uuids: readonly string[]) {
     .leftJoin('categories as c', 'c.id', 'bi.category_id')
     .select(['bi.id', 'bi.uuid', 'c.name as category_name'])
     .where('bi.uuid', 'in', wanted)
-    .where('bi.expense_type', '=', budgetExpenseType.enum.Expense)
+    .where('bi.expense_type', 'in', [...SPENDING_ITEM_TYPES])
     .where((eb) => eb.or([eb('bi.status', 'is', null), eb('bi.status', '!=', budgetItemStatus.enum.archived)]))
     .orderBy('bi.id')
     .forKeyShare('bi')
@@ -765,8 +856,9 @@ async function bulkExpenseItems(uuids: readonly string[]) {
  * a row.
  */
 export async function putSpendingItems(planUuid: string, input: RetirementSpendingBulkBody, userId: number): Promise<RetirementSpendingBulkResult> {
-  const { budget_item_uuids: uuids, ...body } = input;
+  const { budget_item_uuids: uuids, ...sent } = input;
   const plan = await lockedPlan(planUuid);
+  const body = await withAccountId(sent);
   const items = await bulkExpenseItems(uuids);
   const planIds = plan.parent_plan_id === null ? [plan.id] : [plan.id, plan.parent_plan_id];
   const existing = await spendingQuery()
@@ -777,8 +869,9 @@ export async function putSpendingItems(planUuid: string, input: RetirementSpendi
   const cleared = withClearedFields(body);
 
   const rows = [];
+  const loans = await loanAccountsOfItems(items.map((item) => item.id), await appToday());
   for (const item of items) {
-    const defaults = defaultSpendingValues(item.category_name);
+    const defaults = defaultSpendingValues(item.category_name, loans.get(item.id) ?? null);
     const { basis, overridden } = await rowBasis('spending', plan, async (planId) => rowAt.get(`${planId}:${item.id}`), defaults);
     const values = overlay<SpendingValues>(pick(defaults, basis), cleared);
     const problem = spendingItemProblem(values);

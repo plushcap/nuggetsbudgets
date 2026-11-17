@@ -1145,6 +1145,12 @@ const CASES: Record<string, ToolCase[]> = {
       rejects: [{ death_age_years: 121 }, { death_age_years: 72.5 }],
     },
     {
+      label: 'a benefit in payment and the plan’s healthcare for them',
+      args: { plan_uuid: PLAN, person_uuid: PERSON, ss_benefit_in_payment: 1850.25, healthcare_included: true, healthcare_pre65_monthly: 910, healthcare_medicare_monthly: null },
+      calls: [send('PUT', `/api/retirement/plans/${PLAN}/people/${PERSON}`, { ss_benefit_in_payment: 1850.25, healthcare_included: true, healthcare_pre65_monthly: 910, healthcare_medicare_monthly: null })],
+      rejects: [{ healthcare_pre65_monthly: 'lots' }],
+    },
+    {
       label: 'the death age back to the planning age',
       args: { plan_uuid: SCENARIO, person_uuid: PERSON, death_age_years: null },
       calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/people/${PERSON}`, { death_age_years: null })],
@@ -1175,6 +1181,11 @@ const CASES: Record<string, ToolCase[]> = {
         { bond_percent: null },
         { cash_percent: '10' },
       ],
+    },
+    {
+      label: 'a percent of salary and a match',
+      args: { plan_uuid: PLAN, account_uuid: ACCOUNT, contribution_percent: 8, employer_match_percent: 50, employer_match_limit_percent: 6 },
+      calls: [send('PUT', `/api/retirement/plans/${PLAN}/accounts/${ACCOUNT}`, { contribution_percent: 8, employer_match_percent: 50, employer_match_limit_percent: 6 })],
     },
     {
       label: 'back to the account split and the return set',
@@ -1241,6 +1252,12 @@ const CASES: Record<string, ToolCase[]> = {
       rejects: [{ fate: 'vanishes' }, { milestone_age_years: 121 }],
     },
     {
+      label: 'ends when a loan is paid off, its one-offs counted',
+      args: { plan_uuid: PLAN, budget_item_uuid: ITEM, fate: 'ends', milestone_kind: 'loan_payoff', milestone_account_uuid: ACCOUNT, include_one_offs: true },
+      calls: [send('PUT', `/api/retirement/plans/${PLAN}/spending/${ITEM}`, { fate: 'ends', milestone_kind: 'loan_payoff', milestone_account_uuid: ACCOUNT, include_one_offs: true })],
+      rejects: [{ milestone_kind: 'payday' }],
+    },
+    {
       label: 'ends on a date',
       args: { plan_uuid: SCENARIO, budget_item_uuid: ITEM, fate: 'ends', milestone_kind: 'date', milestone_date: '2040-01-01' },
       calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/spending/${ITEM}`, { fate: 'ends', milestone_kind: 'date', milestone_date: '2040-01-01' })],
@@ -1266,6 +1283,11 @@ const CASES: Record<string, ToolCase[]> = {
       label: 'a custom amount in a scenario',
       args: { plan_uuid: SCENARIO, budget_item_uuids: [ITEM], amount_basis: 'custom', custom_monthly_amount: 120 },
       calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/spending`, { budget_item_uuids: [ITEM], amount_basis: 'custom', custom_monthly_amount: 120 })],
+    },
+    {
+      label: 'two items that end when a loan is paid off',
+      args: { plan_uuid: PLAN, budget_item_uuids: [ITEM, ITEM2], fate: 'ends', milestone_kind: 'loan_payoff', milestone_account_uuid: ACCOUNT },
+      calls: [send('PUT', `/api/retirement/plans/${PLAN}/spending`, { budget_item_uuids: [ITEM, ITEM2], fate: 'ends', milestone_kind: 'loan_payoff', milestone_account_uuid: ACCOUNT })],
     },
   ],
   reset_retirement_spending_fates: [

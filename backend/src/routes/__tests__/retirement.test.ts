@@ -32,10 +32,16 @@ describe('Retirement planning routes', () => {
   const planId = async (uuid: string) => (await one<{ id: number }>('SELECT id FROM retirement_plans WHERE uuid = $1', [uuid])).id;
   /** As a ledger member who isn't its admin (the app is the admin's otherwise). */
   const asMember = { 'x-test-member': '1' };
-  const model = async (planUuid: string) => {
+  /** The model, its warnings but those about inputs the fixtures leave out on purpose (no Social Security or contributions, unreviewed spending, a health insurance item, a small early withdrawal): `rawModel` has them all. */
+  const BACKGROUND_WARNINGS: ReadonlySet<string> = new Set(['SS_BENEFIT_MISSING', 'NO_CONTRIBUTIONS', 'SPENDING_UNDERSTATED', 'HEALTHCARE_DOUBLE_COUNTED', 'EARLY_WITHDRAWAL_PENALTY']);
+  const rawModel = async (planUuid: string) => {
     const res = await get(`/api/retirement/plans/${planUuid}/model`);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     return res.body as RetirementModelAnswer;
+  };
+  const model = async (planUuid: string) => {
+    const answer = await rawModel(planUuid);
+    return { ...answer, warnings: answer.warnings.filter((w) => !BACKGROUND_WARNINGS.has(w.code)) };
   };
 
   let self: Ref;
