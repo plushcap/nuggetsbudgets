@@ -71,10 +71,10 @@ const renderCards = (props: Partial<React.ComponentProps<typeof AnswerCards>> & 
   );
 
 describe('earliestFor', () => {
-  it('names the others held to their plans, never a pronoun', () => {
-    expect(earliestFor('Morgan', [])).toBe('Morgan');
-    expect(earliestFor('Morgan', ['Sasha'])).toBe('Morgan, if Sasha keeps to Sasha’s plan');
-    expect(earliestFor('Morgan', ['Sasha', 'Riley'])).toBe('Morgan, if Sasha and Riley keep to their own plans');
+  it('names the others held to their plans, never a pronoun, for the card’s note', () => {
+    expect(earliestFor([])).toBeNull();
+    expect(earliestFor(['Sasha'])).toBe('with Sasha’s plan as set');
+    expect(earliestFor(['Sasha', 'Riley'])).toBe('with Sasha’s and Riley’s plans as set');
   });
 });
 
@@ -84,18 +84,20 @@ describe('AnswerCards: the headline at the plan’s confidence', () => {
     const band = screen.getByRole('group', { name: 'Plan' });
     expect(within(band).getByText('Working it out…')).toBeInTheDocument();
     expect(within(band).queryByText(/At steady returns: [A-Z]/)).toBeNull();
-    expect(within(band).queryByText(/Earliest at/)).toBeNull();
+    expect(within(band).queryByText(/retires ·/)).toBeNull();
   });
 
   it('leads with the date at the confidence, the steady date under it, a card each and one for both', () => {
     renderCards({ model: couple, confidence: confidence({}) });
     const band = screen.getByRole('group', { name: 'Plan' });
-    const morgan = within(band).getByText('Earliest at 85% confidence: Morgan, if Sasha keeps to Sasha’s plan').parentElement as HTMLElement;
+    // A short label; the condition in the note.
+    const morgan = within(band).getByText('Morgan retires · 85% confidence').parentElement as HTMLElement;
     expect(morgan).toHaveTextContent('Mar 2032');
     expect(morgan).toHaveTextContent('at 62');
+    expect(morgan).toHaveTextContent('with Sasha’s plan as set');
     expect(morgan).toHaveTextContent('At steady returns: Mar 2030');
-    expect(within(band).getByText('Earliest at 85% confidence: Sasha, if Morgan keeps to Morgan’s plan')).toBeInTheDocument();
-    const both = within(band).getByText('Both retire, at 85% confidence').parentElement as HTMLElement;
+    expect(within(band).getByText('Sasha retires · 85% confidence').parentElement).toHaveTextContent('with Morgan’s plan as set');
+    const both = within(band).getByText('Both retire · 85% confidence').parentElement as HTMLElement;
     expect(both).toHaveTextContent('Jan 2034');
     expect(both).toHaveTextContent('Morgan at 63 and 10 months, Sasha at 61 and 7 months');
     expect(both).toHaveTextContent('At steady returns: Jan 2032');
@@ -109,8 +111,9 @@ describe('AnswerCards: the headline at the plan’s confidence', () => {
     const single = model([person({})]);
     renderCards({ model: single, confidence: confidence({ basis: 'steady_returns', success_rate: null, paths: 0, earliest: [{ person_uuid: 'a', age_months: 60 * 12, date: '2030-03-15' }], joint: null }) });
     const band = screen.getByRole('group', { name: 'Plan' });
-    const card = within(band).getByText('At steady returns (too large to simulate): Morgan').parentElement as HTMLElement;
+    const card = within(band).getByText('Morgan retires · steady returns').parentElement as HTMLElement;
     expect(card).toHaveTextContent('Mar 2030');
+    expect(card).toHaveTextContent('too large to simulate: at steady returns');
     // No second steady line under a steady answer, and no share of paths.
     expect(card).not.toHaveTextContent('At steady returns:');
     expect(within(band).queryByText(/of market paths/)).toBeNull();

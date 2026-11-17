@@ -517,12 +517,13 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
 
       {answer.removed_cash_flows.length > 0 && (
         <Notice tone="neutral" title="Removed in this scenario">
-          <Flex direction="column" gap="2" mt="1">
+          {/* Inside the notice's own paragraph: spans laid out as flex, not divs. */}
+          <Flex as="span" direction="column" gap="2" mt="1">
             {answer.removed_cash_flows.map((removed) => {
               const name = rowOf.get(removed.base_cash_flow_uuid)?.name ?? 'A base cash flow';
               return (
-                <Flex key={removed.exclusion_uuid} align="center" justify="between" gap="3">
-                  <Text>{name}</Text>
+                <Flex as="span" key={removed.exclusion_uuid} align="center" justify="between" gap="3">
+                  <Text as="span">{name}</Text>
                   <Button size="1" variant="soft" onClick={() => void restoreBase(removed.exclusion_uuid, name)} aria-label={`Bring back ${name}`}>
                     Use base
                   </Button>

@@ -105,15 +105,18 @@ const ageInYear = (model: RetirementModel, years: readonly ProjectionYear[], yea
 };
 
 /**
- * The label of one working person's earliest retirement, the others held to their plans (the
- * question the solver asks): "Morgan", "Morgan, if Sasha keeps to Sasha’s plan". Names only,
- * never a pronoun.
+ * The condition one working person's earliest retirement is solved under, for the card's note:
+ * the others held to their plans (the question the solver asks). "with Sasha’s plan as set";
+ * nothing with no one else working. Names only, never a pronoun.
  */
-export function earliestFor(name: string, others: readonly string[]): string {
-  if (others.length === 0) return name;
-  if (others.length === 1) return `${name}, if ${others[0]} keeps to ${others[0]}’s plan`;
-  return `${name}, if ${namesText(others)} keep to their own plans`;
+export function earliestFor(others: readonly string[]): string | null {
+  if (others.length === 0) return null;
+  if (others.length === 1) return `with ${others[0]}’s plan as set`;
+  return `with ${namesText(others.map((name) => `${name}’s`))} plans as set`;
 }
+
+/** A card's label: short, "Morgan retires · 85% confidence" (the condition goes in the note). */
+export const retiresLabel = (who: string, plural: boolean, basis: string): string => `${who} ${plural ? 'retire' : 'retires'} · ${basis}`;
 
 /** A spending-supported figure: the amount, "More than" one at the search's bound, or "None". */
 const spendingValue = (spending: SustainableSpending): React.ReactNode =>
@@ -127,19 +130,16 @@ const spendingValue = (spending: SustainableSpending): React.ReactNode =>
     <Whole cents={spending.monthly_spending_cents} />
   );
 
-/** A note of two lines: the first, then a second under it (the steady-returns answer). */
-const TwoLines: React.FC<{ first: string; second?: string | null }> = ({ first, second }) => (
+/** A note of a few lines, each under the last (the age, the condition, the steady-returns answer); empty ones left out. */
+const Lines: React.FC<{ lines: readonly (string | null | undefined)[] }> = ({ lines }) => (
   <>
-    {first && (
-      <Box as="span" display="block">
-        {first}
-      </Box>
-    )}
-    {second && (
-      <Box as="span" display="block">
-        {second}
-      </Box>
-    )}
+    {lines
+      .filter((line): line is string => Boolean(line))
+      .map((line) => (
+        <Box as="span" display="block" key={line}>
+          {line}
+        </Box>
+      ))}
   </>
 );
 
@@ -171,9 +171,11 @@ export const AnswerCards: React.FC<AnswerCardsProps> = ({ model, projection, sol
   const survivor = lastSurvivor(model);
   const nameOf = (uuid: string): string => model.people.find((p) => p.uuid === uuid)?.name ?? 'someone';
   const simulated = confidence?.basis === 'simulation';
-  const heading = simulated ? `Earliest at ${target}% confidence` : 'At steady returns (too large to simulate)';
+  const basisText = simulated ? `${target}% confidence` : 'steady returns';
+  /** Said once under a card when the confidence answer fell back to steady returns. */
+  const fallback = simulated ? null : 'too large to simulate: at steady returns';
   const steadyLine = (date: string | null | undefined): string | null => (simulated ? `At steady returns: ${date ? monthYear(date) : 'no date by 75'}` : null);
-  const noDate = (key: string, note: string) => (
+  const noDate = (key: string, note: React.ReactNode) => (
     <Stat key={key} label={key} value={NO_DATE_TEXT} note={note} noteTone="red">
       {onShowAssumed && (
         <Button size="1" variant="ghost" color="gold" className="self-start" onClick={onShowAssumed}>
@@ -188,10 +190,10 @@ export const AnswerCards: React.FC<AnswerCardsProps> = ({ model, projection, sol
   const jointCard = (): React.ReactNode => {
     const joint = confidence?.joint;
     if (!confidence || !joint) return null;
-    const together = `${joint.people.length === 2 ? 'Both' : 'All'} retire${simulated ? `, at ${target}% confidence` : ', at steady returns (too large to simulate)'}`;
-    if (joint.date === null) return noDate(together, steadyLine(confidence.steady.joint?.date) ?? 'no month to 75 holds for everyone at once');
+    const together = retiresLabel(joint.people.length === 2 ? 'Both' : 'All', true, basisText);
+    if (joint.date === null) return noDate(together, <Lines lines={['together, the same month', fallback, steadyLine(confidence.steady.joint?.date) ?? 'no month to 75 holds for everyone at once']} />);
     const ages = joint.people.map((p) => `${nameOf(p.person_uuid)} at ${p.age_months === null ? '—' : ageText(p.age_months)}`).join(', ');
-    return <Stat key="joint" label={together} value={monthYear(joint.date)} note={<TwoLines first={ages} second={steadyLine(confidence.steady.joint?.date)} />} />;
+    return <Stat key="joint" label={together} value={monthYear(joint.date)} note={<Lines lines={[ages, fallback, steadyLine(confidence.steady.joint?.date)]} />} />;
   };
 
   const steadySummary = depleted
@@ -207,15 +209,18 @@ export const AnswerCards: React.FC<AnswerCardsProps> = ({ model, projection, sol
       ) : (
         <>
           {confidence.earliest.map((answer) => {
-            const cardLabel = `${heading}: ${earliestFor(nameOf(answer.person_uuid), working.filter((u) => u !== answer.person_uuid).map(nameOf))}`;
+            const cardLabel = retiresLabel(nameOf(answer.person_uuid), false, basisText);
+            const condition = earliestFor(working.filter((u) => u !== answer.person_uuid).map(nameOf));
             const steady = confidence.steady.earliest.find((e) => e.person_uuid === answer.person_uuid);
-            if (answer.date === null || answer.age_months === null) return noDate(cardLabel, steadyLine(steady?.date) ?? 'the plan doesn’t hold even at 75');
+            if (answer.date === null || answer.age_months === null) {
+              return noDate(cardLabel, <Lines lines={[condition, fallback, steadyLine(steady?.date) ?? 'the plan doesn’t hold even at 75']} />);
+            }
             return (
               <Stat
                 key={answer.person_uuid}
                 label={cardLabel}
                 value={monthYear(answer.date)}
-                note={<TwoLines first={`at ${ageText(answer.age_months)}`} second={steadyLine(steady?.date)} />}
+                note={<Lines lines={[`at ${ageText(answer.age_months)}`, condition, fallback, steadyLine(steady?.date)]} />}
               />
             );
           })}
@@ -603,6 +608,42 @@ const TAB_NAMES: Record<RetirementTab, string> = {
 };
 
 /**
+ * The model's warnings, after the answers so a phone shows the dates first: one shown as it is;
+ * more folded into one "N things to check" (their titles said), opened to each warning with its
+ * button to the tab that fixes it.
+ */
+export const ThingsToCheck: React.FC<{ checks: readonly React.ReactNode[]; titles: readonly string[] }> = ({ checks, titles }) => {
+  const [open, setOpen] = useState(false);
+  if (checks.length === 0) return null;
+  if (checks.length === 1) return <>{checks[0]}</>;
+  const distinct = [...new Set(titles)];
+  return (
+    <Card size="2">
+      <Collapsible.Root open={open} onOpenChange={setOpen}>
+        <Flex direction="column" gap="2">
+          <Collapsible.Trigger asChild>
+            <Button variant="ghost" color="amber" size="2" className="self-start">
+              {checks.length} things to check
+              <ChevronDown size={15} aria-hidden="true" className={open ? 'rotate-180 transition-transform' : 'transition-transform'} />
+            </Button>
+          </Collapsible.Trigger>
+          {!open && (
+            <Text as="p" size="2" color="gray">
+              {distinct.join(' · ')}
+            </Text>
+          )}
+        </Flex>
+        <Collapsible.Content>
+          <Flex direction="column" gap="3" mt="3">
+            {checks}
+          </Flex>
+        </Collapsible.Content>
+      </Collapsible.Root>
+    </Card>
+  );
+};
+
+/**
  * "Assumed for you": every default in force that drives the answer (assumedForYou), folded away
  * until asked for, each with the tab that changes it.
  */
@@ -673,26 +714,34 @@ const RetirementOverview: React.FC<RetirementTabProps> = ({ answer, plan, base, 
     </Button>
   );
 
+  // The things to check, after the answers: each warning with the tab that fixes it.
+  const checks: React.ReactNode[] = answer.warnings.map((warning) => {
+    const tab = WARNING_TABS[warning.code];
+    return (
+      <Notice
+        key={`${warning.code}-${warning.account_uuid ?? ''}-${warning.cash_flow_uuid ?? ''}-${warning.person_uuid ?? ''}`}
+        tone="warn"
+        title={WARNING_TITLES[warning.code]}
+        {...(tab ? { actions: tabButton(tab) } : {})}
+      >
+        {warning.message}
+      </Notice>
+    );
+  });
+  if (!answer.money.us && !answer.warnings.some((w) => w.code === 'NOT_US_CURRENCY')) {
+    checks.push(
+      <Notice key="not-us" tone="warn" title={WARNING_TITLES.NOT_US_CURRENCY} actions={tabButton('assumptions')}>
+        This ledger’s currency is {answer.money.currency}, and the plan’s tax and Social Security follow US federal rules. Use flat tax rates and turn Social Security off on the Assumptions tab.
+      </Notice>,
+    );
+  }
+  const checkTitles = [
+    ...answer.warnings.map((w) => WARNING_TITLES[w.code]),
+    ...(checks.length > answer.warnings.length ? [WARNING_TITLES.NOT_US_CURRENCY] : []),
+  ];
+
   return (
     <PageStack roomy>
-      {answer.warnings.map((warning) => {
-        const tab = WARNING_TABS[warning.code];
-        return (
-          <Notice
-            key={`${warning.code}-${warning.account_uuid ?? ''}-${warning.cash_flow_uuid ?? ''}-${warning.person_uuid ?? ''}`}
-            tone="warn"
-            title={WARNING_TITLES[warning.code]}
-            {...(tab ? { actions: tabButton(tab) } : {})}
-          >
-            {warning.message}
-          </Notice>
-        );
-      })}
-      {!answer.money.us && !answer.warnings.some((w) => w.code === 'NOT_US_CURRENCY') && (
-        <Notice tone="warn" title={WARNING_TITLES.NOT_US_CURRENCY} actions={tabButton('assumptions')}>
-          This ledger’s currency is {answer.money.currency}, and the plan’s tax and Social Security follow US federal rules. Use flat tax rates and turn Social Security off on the Assumptions tab.
-        </Notice>
-      )}
       {noOne && (
         <Notice tone="warn" title="No one is in the plan" actions={tabButton('people')}>
           Add the people who work and retire on the People tab: the plan’s years run to their planning age.
@@ -730,6 +779,7 @@ const RetirementOverview: React.FC<RetirementTabProps> = ({ answer, plan, base, 
           </Flex>
         )}
       </Flex>
+      <ThingsToCheck checks={checks} titles={checkTitles} />
       <AssumedForYou items={assumed} open={assumedOpen} onOpenChange={setAssumedOpen} openTab={openTab} anchor={assumedRef} />
 
       {others.length > 0 && (

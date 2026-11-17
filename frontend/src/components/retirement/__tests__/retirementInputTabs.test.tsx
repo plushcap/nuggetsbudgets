@@ -22,6 +22,7 @@ import RetirementPeople from '../RetirementPeople';
 import RetirementSpending, { fateText, loanEndUnset } from '../RetirementSpending';
 import RetirementAccounts, { settingsBody } from '../RetirementAccounts';
 import RetirementAssumptions from '../RetirementAssumptions';
+import RetirementCashFlows from '../RetirementCashFlows';
 import { createDefaultRetirementAccountForm } from '../../../types/forms';
 import type { RetirementTabProps } from '../types';
 
@@ -213,6 +214,50 @@ const fail = { status: 500, body: { error: 'x', code: 'INTERNAL_ERROR', requestI
 
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.unstubAllGlobals());
+
+/** React's console error for an element where HTML can't hold it (a <p> in a <p>, say). */
+const nestingErrors = (spy: ReturnType<typeof vi.spyOn>): string[] =>
+  spy.mock.calls.map((call: unknown[]) => call.map(String).join(' ')).filter((text: string) => /cannot be a descendant of|cannot contain a nested|validateDOMNesting/.test(text));
+
+describe('the tabs’ markup', () => {
+  it.each([
+    ['People', RetirementPeople],
+    ['Spending', RetirementSpending],
+    ['Accounts', RetirementAccounts],
+    ['Assumptions', RetirementAssumptions],
+  ] as const)('%s nests no paragraph in a paragraph', async (_name, Tab) => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      serve({});
+      renderWithProviders(
+        <Theme>
+          <Tab {...propsOf(answerOf())} />
+        </Theme>,
+      );
+      await screen.findAllByRole('heading');
+      await waitFor(() => expect(document.body.textContent?.length ?? 0).toBeGreaterThan(0));
+      expect(nestingErrors(spy)).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('Income & events nests no block in its removed-flows notice', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      serve({});
+      renderWithProviders(
+        <Theme>
+          <RetirementCashFlows {...propsOf(answerOf({ removed_cash_flows: [{ base_cash_flow_uuid: uuidFor(90, 1), exclusion_uuid: uuidFor(90, 2) }] }))} isScenario />
+        </Theme>,
+      );
+      expect(await screen.findByText('Removed in this scenario')).toBeInTheDocument();
+      expect(nestingErrors(spy)).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
 
 describe('People: healthcare after work and Social Security in payment', () => {
   it('says Social Security is off when the plan pays none', async () => {

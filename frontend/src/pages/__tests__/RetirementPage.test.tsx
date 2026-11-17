@@ -306,7 +306,7 @@ describe('RetirementPage', () => {
     renderPage();
     const band = await screen.findByRole('group', { name: 'Our plan at a glance' });
     // The headline is the earliest at the plan's confidence, the steady-returns date under it.
-    expect(await within(band).findByText('Earliest at 85% confidence: Sam')).toBeInTheDocument();
+    expect(await within(band).findByText('Sam retires · 85% confidence')).toBeInTheDocument();
     expect(within(band).getByText(/^At steady returns: [A-Z][a-z]{2} \d{4}$/)).toBeInTheDocument();
     // The last survivor's age, named; the share of market paths that last.
     expect(within(band).getByText('Lasts to Sam’s 95')).toBeInTheDocument();
@@ -559,7 +559,13 @@ describe('RetirementPage', () => {
       },
     });
     renderPage();
-    const ss = (await screen.findByText('No Social Security entered')).closest('[role="note"]') as HTMLElement;
+    // After the answers, folded into one "things to check" that names them; opened, each has its tab.
+    const toggle = await screen.findByRole('button', { name: /^2 things to check/ });
+    const band = screen.getByRole('group', { name: 'Our plan at a glance' });
+    expect(band.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText('No Social Security entered · A loan payment never ends')).toBeInTheDocument();
+    await userEvent.click(toggle);
+    const ss = (await screen.findByText('No Social Security entered', { selector: 'span' })).closest('[role="note"]') as HTMLElement;
     expect(within(ss).getByRole('button', { name: 'Go to People' })).toBeInTheDocument();
     const loan = screen.getByText('A loan payment never ends').closest('[role="note"]') as HTMLElement;
     await userEvent.click(within(loan).getByRole('button', { name: 'Go to Spending' }));

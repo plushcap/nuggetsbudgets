@@ -383,7 +383,8 @@ export const SpendingBasisNote: React.FC<{ basis: RetirementModelAnswer['spendin
   }
   return (
     <Notice tone={left.length > 0 ? 'warn' : 'neutral'} title="Spending basis">
-      <Text as="p" size="2">
+      {/* Inside the notice's own paragraph: spans as blocks, not paragraphs. */}
+      <Text as="span" size="2" className="block">
         The actual figures average the 12 months from {mediumDate(basis.window_start)} to {mediumDate(basis.window_end)}.{' '}
         {left.length === 0 ? 'Nothing in them is left out.' : 'Left out of them: '}
         {left.map((part, at) => (
@@ -394,7 +395,7 @@ export const SpendingBasisNote: React.FC<{ basis: RetirementModelAnswer['spendin
         ))}
         {left.length > 0 && '.'}
       </Text>
-      <Text as="p" size="2" mt="2">
+      <Text as="span" size="2" mt="2" className="block">
         Savings and transfer items aren’t spending: money put into the plan’s accounts is their contributions (Accounts tab).
       </Text>
     </Notice>
