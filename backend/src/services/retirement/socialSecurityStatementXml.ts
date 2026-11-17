@@ -80,11 +80,13 @@ interface Node {
   text: string;
 }
 
-/** The document as a small tree of the statement namespace's elements (others are kept, by local name, and ignored). */
+/** The document as a small tree of the elements in the root's namespace (SSA's); those of another namespace are left out, with everything inside them. */
 function parseTree(xml: string): Node {
   const parser = new SaxesParser({ xmlns: true, position: false });
   const stack: Node[] = [];
   let root: Node | null = null;
+  let rootUri = '';
+  const foreign = new WeakSet<Node>();
   let count = 0;
   let failure: string | null = null;
   const fail = (reason: string) => {
@@ -106,14 +108,22 @@ function parseTree(xml: string): Node {
       if (typeof attribute === 'object' && attribute.prefix !== 'xmlns' && attribute.local !== 'xmlns') attributes[attribute.local] = attribute.value;
     }
     const node: Node = { name: tag.local ?? '', attributes, children: [], text: '' };
-    stack.at(-1)?.children.push(node);
+    // Only the root's namespace is the statement's: an element of another (or of none), and all
+    // inside it, is kept off the tree (still on the stack, so its end tag closes it).
+    const parent = stack.at(-1);
+    const inside = parent === undefined || (!foreign.has(parent) && String(tag.uri ?? '') === rootUri);
+    if (inside) parent?.children.push(node);
+    else foreign.add(node);
     stack.push(node);
-    if (!root) root = node;
+    if (!root) {
+      root = node;
+      rootUri = String(tag.uri ?? '');
+    }
   });
   const addText = (text: string) => {
     const node = stack.at(-1);
     // The indentation between elements is no value.
-    if (!node || failure || text.trim() === '') return;
+    if (!node || foreign.has(node) || failure || text.trim() === '') return;
     node.text += text;
     if (node.text.length > MAX_TEXT) fail('a value is too long');
   };
@@ -160,13 +170,16 @@ const isDay = (text: string): boolean => {
   return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
 };
 
+/** A plain decimal whole number (no sign, exponent, hex or spaces), else NaN. */
+const wholeNumber = (text: string | null | undefined): number => (text !== null && text !== undefined && /^\d{1,4}$/.test(text) ? Number(text) : Number.NaN);
+
 /** An estimate element: RetirementAge (Years, and Months when given) and Estimate. */
 function estimateOf(node: Node | undefined): StatementEstimate | null {
   if (!node) return null;
   const age = child(node, 'RetirementAge');
-  const years = Number(textOf(child(age, 'Years')));
+  const years = wholeNumber(textOf(child(age, 'Years')));
   const monthsText = textOf(child(age, 'Months'));
-  const months = monthsText === null ? 0 : Number(monthsText);
+  const months = monthsText === null ? 0 : wholeNumber(monthsText);
   const monthly = dollarsCents(child(node, 'Estimate'));
   if (!Number.isInteger(years) || years < 50 || years > 80 || !Number.isInteger(months) || months < 0 || months > 11 || monthly === null) return null;
   return { age_months: years * 12 + months, monthly_cents: monthly };
@@ -199,12 +212,19 @@ export function parseSocialSecurityStatement(xml: string): ParsedSocialSecurityS
   const earnings = new Map<number, StatementEarningsYear>();
   for (const node of record?.children ?? []) {
     if (node.name !== 'Earnings') continue;
-    const start = Number(node.attributes['startYear']);
-    const end = Number(node.attributes['endYear'] ?? node.attributes['startYear']);
+    const start = wholeNumber(node.attributes['startYear']);
+    const end = wholeNumber(node.attributes['endYear'] ?? node.attributes['startYear']);
     // One year an element; a span (SSA gives one for years summed before 1951, say) isn't a year's
     // earnings, nor is a year after the statement's.
     if (!Number.isInteger(start) || start < 1937 || start > statementYear || end !== start) continue;
-    earnings.set(start, { year: start, fica_cents: dollarsCents(child(node, 'FicaEarnings')), medicare_cents: dollarsCents(child(node, 'MedicareEarnings')) });
+    // A year given twice is summed (computePia sums one too); unposted with unposted stays unposted.
+    const before = earnings.get(start);
+    const add = (a: number | null | undefined, b: number | null) => (a === null || a === undefined ? b : b === null ? a : a + b);
+    earnings.set(start, {
+      year: start,
+      fica_cents: add(before?.fica_cents, dollarsCents(child(node, 'FicaEarnings'))),
+      medicare_cents: add(before?.medicare_cents, dollarsCents(child(node, 'MedicareEarnings'))),
+    });
   }
   if (!estimates && !record) throw statementInvalid('it has neither estimates nor an earnings record');
 

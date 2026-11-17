@@ -247,12 +247,16 @@ export interface SsEarningsRecord {
   earnings: EarningsYear[];
   /** The statement's estimate at full retirement age, a month in cents (whole dollars); null when it has none. */
   fra_estimate_cents: number | null;
+  /** The years the statement lists as not posted yet (SSA's -1). */
+  unposted_years?: number[] | undefined;
 }
 
 /** What a projection of future earnings reads of a person. */
 export interface EarningsPerson {
   birth_date: string;
   annual_salary_cents: number;
+  /** Raises above inflation, in percent a year, from the plan's start (as the engine pays the salary). */
+  salary_growth_percent?: number | undefined;
   planning_age_years: number;
   death_age_years: number | null;
 }
@@ -276,22 +280,40 @@ function latestEarnings(record: SsEarningsRecord): number {
  * The earnings a plan has the person earn: the posted years, then from the year after the last
  * posted one their salary a year (the latest posted year's earnings when the plan has no salary) up
  * to the month they retire (`retirementAgeMonths`; that year counts the months worked), or their
- * death when sooner, and nothing after. Null `retirementAgeMonths` (not working, or retired): no
- * more. Today's dollars, no raises: the formula indexes wages, so a raise in line with wages adds
- * nothing (a later year's cap applies in {@link computePia}).
+ * death when sooner, and nothing after. The salary grows by the plan's raises above inflation
+ * (`salary_growth_percent`) each year from the year of `startDate` (the plan's start), as the
+ * engine pays it; still in today's dollars, and capped at the current taxable maximum held flat
+ * (in {@link computePia}).
+ *
+ * Null `retirementAgeMonths` (not working, or already retired): no more years, but one: when the
+ * statement lists years after the last posted one as not posted yet, they were presumably still
+ * working then, so each such year is the latest posted year's earnings (not a zero).
  */
-export function plannedEarnings(record: SsEarningsRecord, person: EarningsPerson, retirementAgeMonths: number | null): EarningsYear[] {
+export function plannedEarnings(record: SsEarningsRecord, person: EarningsPerson, retirementAgeMonths: number | null, startDate?: string): EarningsYear[] {
   const out = record.earnings.map((e) => ({ ...e }));
-  if (retirementAgeMonths === null) return out;
+  if (retirementAgeMonths === null) {
+    const last = lastPostedYear(record);
+    const latest = latestEarnings(record);
+    const statementYear = Number(record.statement_date.slice(0, 4));
+    for (const year of new Set(record.unposted_years ?? [])) {
+      if (year > last && year <= statementYear && latest > 0 && record.earnings.length > 0) out.push({ year, cents: latest });
+    }
+    return out;
+  }
   const birthIndex = monthIndexOf(person.birth_date);
   const deathIndex = (Number(person.birth_date.slice(0, 4)) + (person.death_age_years ?? person.planning_age_years) + 1) * 12;
   const stopIndex = Math.min(birthIndex + retirementAgeMonths, deathIndex);
-  const annual = person.annual_salary_cents > 0 ? person.annual_salary_cents : latestEarnings(record);
+  const salaried = person.annual_salary_cents > 0;
+  const annual = salaried ? person.annual_salary_cents : latestEarnings(record);
   if (annual <= 0) return out;
+  // Raises only on a salary the plan sets, from its start year (none before it).
+  const growth = salaried ? (person.salary_growth_percent ?? 0) / 100 : 0;
+  const startYear = startDate ? Number(startDate.slice(0, 4)) : Number.POSITIVE_INFINITY;
   const stopYear = Math.floor(stopIndex / 12);
   for (let year = lastPostedYear(record) + 1; year <= stopYear; year += 1) {
     const months = year < stopYear ? 12 : stopIndex - stopYear * 12;
-    if (months > 0) out.push({ year, cents: Math.round((annual * months) / 12) });
+    const pay = annual * (1 + growth) ** Math.max(0, year - startYear);
+    if (months > 0) out.push({ year, cents: Math.round((pay * months) / 12) });
   }
   return out;
 }
@@ -331,7 +353,7 @@ export function statementCalibration(record: SsEarningsRecord, birthDate: string
  * planned earnings (0 without 40 credits), by the figures in effect on the plan's start (`startDate`).
  */
 export function earningsBenefit(record: SsEarningsRecord, person: EarningsPerson, retirementAgeMonths: number | null, startDate: string): PiaResult {
-  return computePia(plannedEarnings(record, person, retirementAgeMonths), person.birth_date, ssaFiguresOn(startDate));
+  return computePia(plannedEarnings(record, person, retirementAgeMonths, startDate), person.birth_date, ssaFiguresOn(startDate));
 }
 
 /** A person as the benefit's source reads them (a model person). */

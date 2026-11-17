@@ -1166,6 +1166,27 @@ describe('RetirementPage: a Social Security statement', () => {
     expect(within(samCard).queryByText('Our calculation of the statement')).toBeNull();
   });
 
+  it('with no typed benefit, the no-earnings notice doesn’t say the typed one is used', async () => {
+    serve({
+      'GET /retirement/plans/:uuid/model': (req: ApiRequest) => modelAnswer({ planUuid: req.params.uuid, samOver: { ss_benefit_at_fra_cents: null } }),
+      'GET /household-people/:uuid/social-security-statement': { statement: { ...statement, earnings: [{ year: 2025, fica: null, medicare: null }] } },
+    });
+    renderPage('/retirement?tab=people');
+    const samCard = await screen.findByRole('region', { name: 'Sam' });
+    const notice = await within(samCard).findByText('No earnings on this statement');
+    expect(notice.closest('[role="note"]')).not.toHaveTextContent('uses the benefit typed');
+    expect(notice.closest('[role="note"]')).toHaveTextContent('none is typed');
+  });
+
+  it('shows the statement’s figures as soon as it is uploaded, before the plan’s model has caught up', async () => {
+    // The model still has no record for Sam (it hasn't refetched): the statement's own earnings are used.
+    serve({ 'GET /household-people/:uuid/social-security-statement': { statement } });
+    renderPage('/retirement?tab=people');
+    const samCard = await screen.findByRole('region', { name: 'Sam' });
+    expect(await within(samCard).findByText('Our calculation of the statement')).toBeInTheDocument();
+    expect(within(samCard).queryByText('No earnings on this statement')).toBeNull();
+  });
+
   it('removes it after asking', async () => {
     const server = withStatement({ 'DELETE /household-people/:uuid/social-security-statement': ok });
     renderPage('/retirement?tab=people');

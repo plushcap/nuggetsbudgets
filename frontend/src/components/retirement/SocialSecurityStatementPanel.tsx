@@ -8,6 +8,7 @@ import {
   takesSocialSecurityStatement,
   type RetirementModelPerson,
   type SocialSecurityStatementAnswer,
+  type SsEarningsRecord,
 } from '@nuggets/shared';
 import KeyValueList, { KeyValueRow } from '../KeyValueList';
 import Notice from '../Notice';
@@ -47,6 +48,22 @@ interface PanelProps {
   /** The model's start: the figures in effect then. */
   startDate: string;
   today: string;
+}
+
+/**
+ * The plan's earnings record, read off the statement answer itself (as the server's model builds
+ * it: posted Social Security earnings, the unposted years), so the panel doesn't wait on the plan's
+ * model to catch up after an upload. Null with no posted year: nothing to work from.
+ */
+function recordOfStatement(statement: SocialSecurityStatementAnswer): SsEarningsRecord | null {
+  const posted = statement.earnings.filter((e) => e.fica !== null);
+  if (posted.length === 0) return null;
+  return {
+    statement_date: statement.statement_date,
+    earnings: posted.map((e) => ({ year: e.year, cents: Math.round(Number(e.fica) * 100) })),
+    fra_estimate_cents: statement.full_retirement_estimate === null ? null : Math.round(Number(statement.full_retirement_estimate) * 100),
+    unposted_years: statement.earnings.filter((e) => e.fica === null).map((e) => e.year),
+  };
 }
 
 /** The earnings table behind "Show earnings": the posted years, then the ones the plan has them earn. */
@@ -89,7 +106,8 @@ const EarningsTable: React.FC<{ statement: SocialSecurityStatementAnswer; person
       </Table.Root>
       <Text as="p" color="gray" className={SMALL_TEXT} mt="2">
         The benefit counts the highest 35 years, each indexed to wage growth to the year they turn 60. Planned years are this plan’s salary to its
-        retirement age, up to the year’s taxable maximum.
+        retirement age (with its raises), up to the year’s taxable maximum. For someone not working, a recent year not posted yet counts as their
+        latest posted year’s earnings.
       </Text>
     </Box>
   );
@@ -155,16 +173,20 @@ const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, st
     </Button>
   );
 
+  const record = statement ? recordOfStatement(statement) : null;
+
   // A statement with no posted earnings (estimates only, or nothing posted yet): nothing to compute from.
-  if (statement && !person.ss_earnings) {
+  if (statement && !record) {
     return (
       <Box mt="4">
         <Text as="p" weight="bold" size="2">
           Social Security statement
         </Text>
         <Notice tone="warn" title="No earnings on this statement">
-          The statement from {mediumDate(statement.statement_date)} has no posted earnings, so the plan can’t work out a benefit from it and uses the
-          benefit typed in {person.name}’s plan settings.
+          The statement from {mediumDate(statement.statement_date)} has no posted earnings, so the plan can’t work out a benefit from it
+          {person.ss_benefit_at_fra_cents === null
+            ? `, and none is typed in ${person.name}’s plan settings: the plan pays them no benefit on their own record.`
+            : ` and uses the benefit typed in ${person.name}’s plan settings.`}
           {statement.full_retirement_estimate !== null && (
             <>
               {' '}
@@ -181,7 +203,7 @@ const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, st
     );
   }
 
-  if (!statement || !person.ss_earnings) {
+  if (!statement || !record) {
     const spouse = person.relationship === 'spouse' ? people.find((p) => p.in_plan && p.relationship === 'self') : person.relationship === 'self' ? people.find((p) => p.in_plan && p.relationship === 'spouse') : undefined;
     const spouseHasRecord = spouse !== undefined && (spouse.ss_earnings != null || (spouse.ss_benefit_at_fra_cents ?? 0) > 0);
     return (
@@ -204,7 +226,9 @@ const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, st
     );
   }
 
-  const summary = benefitSummary(person, startDate);
+  // The record as the statement has it (the model's may not have caught up after an upload).
+  const withRecord: RetirementModelPerson = { ...person, ss_earnings: record };
+  const summary = benefitSummary(withRecord, startDate);
   const computation = summary.computation;
   const age = ageOfDay(statement.statement_date, today);
   const ssa = statement.full_retirement_estimate;
@@ -295,7 +319,7 @@ const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, st
           {showEarnings ? 'Hide earnings' : 'Show earnings'}
         </Button>
       </Flex>
-      {showEarnings && <EarningsTable statement={statement} person={person} startDate={startDate} />}
+      {showEarnings && <EarningsTable statement={statement} person={withRecord} startDate={startDate} />}
       <ConfirmationDialog {...dialogProps} isLoading={remove.isPending} />
     </Box>
   );

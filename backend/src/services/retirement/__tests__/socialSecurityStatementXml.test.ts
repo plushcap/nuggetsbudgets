@@ -100,6 +100,45 @@ describe('parseSocialSecurityStatement', () => {
     expect(s.earnings).toEqual([{ year: 2020, fica_cents: 500_000, medicare_cents: null }]);
   });
 
+  it('reads only the statement’s own namespace: an element of another is left out', () => {
+    const s = parseSocialSecurityStatement(
+      doc(`${created}<osss:EarningsRecord xmlns:x="http://example.com/x">
+        <x:Earnings startYear="2020" endYear="2020"><x:FicaEarnings>9000</x:FicaEarnings></x:Earnings>
+        <osss:Earnings startYear="2021" endYear="2021"><x:FicaEarnings>9000</x:FicaEarnings><osss:FicaEarnings>4000</osss:FicaEarnings></osss:Earnings>
+        <Earnings startYear="2022" endYear="2022"><FicaEarnings>9000</FicaEarnings></Earnings>
+      </osss:EarningsRecord>`),
+    );
+    expect(s.earnings).toEqual([{ year: 2021, fica_cents: 400_000, medicare_cents: null }]);
+  });
+
+  it('sums a year given twice, as the computation does', () => {
+    const s = parseSocialSecurityStatement(
+      doc(`${created}<osss:EarningsRecord>
+        <osss:Earnings startYear="2021" endYear="2021"><osss:FicaEarnings>4000</osss:FicaEarnings><osss:MedicareEarnings>4000</osss:MedicareEarnings></osss:Earnings>
+        <osss:Earnings startYear="2021" endYear="2021"><osss:FicaEarnings>1500</osss:FicaEarnings></osss:Earnings>
+        <osss:Earnings startYear="2022" endYear="2022"><osss:FicaEarnings>-1</osss:FicaEarnings></osss:Earnings>
+        <osss:Earnings startYear="2022" endYear="2022"><osss:FicaEarnings>-1</osss:FicaEarnings></osss:Earnings>
+      </osss:EarningsRecord>`),
+    );
+    expect(s.earnings).toEqual([
+      { year: 2021, fica_cents: 550_000, medicare_cents: 400_000 },
+      { year: 2022, fica_cents: null, medicare_cents: null },
+    ]);
+  });
+
+  it('reads years and ages as plain whole numbers only', () => {
+    const s = parseSocialSecurityStatement(
+      doc(`${created}<osss:EstimatedBenefits><osss:FullRetirementEstimate><osss:RetirementAge><osss:Years>6.7e1</osss:Years></osss:RetirementAge><osss:Estimate>2000</osss:Estimate></osss:FullRetirementEstimate>
+          <osss:Age62RetirementEstimate><osss:RetirementAge><osss:Years>0x3E</osss:Years></osss:RetirementAge><osss:Estimate>1500</osss:Estimate></osss:Age62RetirementEstimate></osss:EstimatedBenefits>
+        <osss:EarningsRecord><osss:Earnings startYear="0x7E4" endYear="0x7E4"><osss:FicaEarnings>5000</osss:FicaEarnings></osss:Earnings>
+          <osss:Earnings startYear="2.02e3" endYear="2.02e3"><osss:FicaEarnings>5000</osss:FicaEarnings></osss:Earnings>
+          <osss:Earnings startYear=" 2019" endYear="2019"><osss:FicaEarnings>5000</osss:FicaEarnings></osss:Earnings></osss:EarningsRecord>`),
+    );
+    expect(s.full).toBeNull();
+    expect(s.by_age).toEqual([]);
+    expect(s.earnings).toEqual([]);
+  });
+
   it('reads another version of the schema and a byte-order mark', () => {
     const s = parseSocialSecurityStatement(`\uFEFF${doc(`${created}<osss:EarningsRecord/>`, 'osss:OnlineSocialSecurityStatementData xmlns:osss="http://ssa.gov/osss/schemas/2.1"')}`);
     expect(s.statement_date).toBe('2026-03-04');

@@ -159,6 +159,24 @@ describe('plannedEarnings', () => {
     expect(plannedEarnings({ ...early, earnings: [] }, worker, 55 * 12)[0]?.year).toBe(2026);
   });
 
+  it('for someone not working, a last year SSA hasn’t posted yet is the latest posted year’s earnings', () => {
+    const early = { ...record, statement_date: '2026-03-01', earnings: record.earnings.filter((e) => e.year < 2025), unposted_years: [2025] };
+    const latest = early.earnings.at(-1)?.cents;
+    expect(plannedEarnings(early, worker, null).find((e) => e.year === 2025)?.cents).toBe(latest);
+    // Without the statement saying so, nothing is added.
+    expect(plannedEarnings({ ...early, unposted_years: [] }, worker, null).some((e) => e.year === 2025)).toBe(false);
+    // An unposted year before the last posted one isn't the latest: left as it is.
+    expect(plannedEarnings({ ...record, unposted_years: [2010] }, worker, null).filter((e) => e.year === 2010)).toHaveLength(1);
+  });
+
+  it('grows the planned salary by the plan’s raises above inflation from the plan’s start, still capped later', () => {
+    const raised = plannedEarnings(record, { ...worker, salary_growth_percent: 2 }, 55 * 12, '2026-06-01');
+    expect(raised.find((e) => e.year === 2026)?.cents).toBe(9_000_000);
+    expect(raised.find((e) => e.year === 2028)?.cents).toBe(Math.round(9_000_000 * 1.02 ** 2));
+    const capped = computePia(plannedEarnings(record, { ...worker, annual_salary_cents: 18_000_000, salary_growth_percent: 5 }, 55 * 12, '2026-06-01'), BIRTH, IN_2026);
+    expect(capped.years.find((y) => y.year === 2029)?.earnings_cents).toBe(18_450_000);
+  });
+
   it('uses the latest posted year’s earnings when the plan has no salary', () => {
     const planned = plannedEarnings(record, { ...worker, annual_salary_cents: 0 }, 56 * 12);
     expect(planned.find((e) => e.year === 2028)?.cents).toBe(record.earnings.at(-1)?.cents);

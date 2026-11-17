@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
-import type { RetirementModelAnswer, SocialSecurityStatementAnswer } from '@nuggets/shared';
+import { statementCalibration, type RetirementModelAnswer, type SocialSecurityStatementAnswer } from '@nuggets/shared';
+import { recordOf } from '../../services/retirement/SocialSecurityStatementService.js';
 import { createHouseholdPeopleRoutes, createRetirementRoutes } from '../retirement.js';
 import { answerError } from '../../utils/apiError.js';
 import { getDirname } from '../../utils/esm-compat.js';
@@ -120,10 +121,14 @@ describe('Social Security statement routes', () => {
   });
 
   it('takes the text as JSON (the MCP tool’s form), replacing the last one', async () => {
-    const changed = FIXTURE.replace('2026-06-01T09:30', '2026-07-01T09:30').replace('<osss:DateOfBirth>1975-06-15', '<osss:DateOfBirth>1975-06-16');
+    const changed = FIXTURE.replace('2026-06-01T09:30', '2026-07-01T09:30').replace('<osss:DateOfBirth>1975-06-15', '<osss:DateOfBirth>1972-06-16');
     const res = await request(app).post(url(self)).send({ xml: changed });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(res.body.statement).toMatchObject({ statement_date: '2026-07-01', birth_date_matches: false });
+    // Worked out with the person's birth date, as the plan's projection does, whatever the statement says.
+    const s = res.body.statement as SocialSecurityStatementAnswer;
+    const record = recordOf({ statement_date: s.statement_date, full_retirement_estimate: s.full_retirement_estimate, earnings: s.earnings });
+    expect(s.computed.statement_assumption_benefit).toBe((statementCalibration(record, '1975-06-15').ours_cents / 100).toFixed(2));
     const count = (await tenant.pool.query('SELECT count(*)::int AS n FROM social_security_statements WHERE person_id = $1', [self.id])).rows[0] as { n: number };
     expect(count.n).toBe(1);
     const got = await request(app).get(url(self));
@@ -173,6 +178,19 @@ describe('Social Security statement routes', () => {
     expect(model.model.people.find((p) => p.uuid === pat.uuid)?.ss_earnings ?? null).toBeNull();
     await request(app).delete(url(pat));
     await request(app).delete(`/api/retirement/plans/${planUuid}/people/${pat.uuid}`);
+  });
+
+  it('refuses a statement dated after the household’s today', async () => {
+    const today = ((await tenant.pool.query('SELECT app_today()::text AS d')).rows[0] as { d: string }).d;
+    const tomorrow = ((await tenant.pool.query('SELECT (app_today() + 1)::text AS d')).rows[0] as { d: string }).d;
+    const dated = (day: string) => FIXTURE.replace('2026-06-01T09:30', `${day}T09:30`);
+    const res = await request(app).post(url(spouse)).send({ xml: dated(tomorrow) });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('SS_STATEMENT_INVALID');
+    expect(res.body.error).toMatch(/dated after today/);
+    const ok = await request(app).post(url(spouse)).send({ xml: dated(today) });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    await request(app).delete(url(spouse));
   });
 
   it('refuses a child’s statement', async () => {

@@ -102,6 +102,9 @@ export function recordOf(row: Pick<Row, 'statement_date' | 'full_retirement_esti
     earnings: earningsOf(row.earnings)
       .filter((e) => e.fica !== null)
       .map((e) => ({ year: e.year, cents: numericToCents(e.fica) })),
+    unposted_years: earningsOf(row.earnings)
+      .filter((e) => e.fica === null)
+      .map((e) => e.year),
     fra_estimate_cents: row.full_retirement_estimate === null ? null : numericToCents(row.full_retirement_estimate),
   };
 }
@@ -117,8 +120,9 @@ async function answerOf(row: Row, person: { uuid: string; birth_date: string }):
   const record = recordOf(row);
   const ageDays = Math.max(0, daysBetween(row.statement_date, today));
   // The statement's own posted years by the figures of its date: the credits it shows. Checked
-  // against SSA's estimate with the birth date SSA used, the statement's (the plan uses the person's).
-  const birthDate = row.birth_date ?? person.birth_date;
+  // against SSA's estimate with the person's birth date, as the plan's projection is (a statement's
+  // that differs is said on the page).
+  const birthDate = person.birth_date;
   const posted = computePia(record.earnings, birthDate, ssaFiguresOn(row.statement_date));
   const calibration = statementCalibration(record, birthDate);
   return {
@@ -187,6 +191,8 @@ export async function putSocialSecurityStatement(personUuid: string, xml: string
     if (err instanceof StatementParseError) throw statementInvalid(err.reason);
     throw err;
   }
+  // A date after the household's today would count later years as the statement's and never go stale.
+  if (parsed.statement_date > (await appToday())) throw statementInvalid('it is dated after today');
   const estimates: SocialSecurityStatementEstimates = {
     by_age: parsed.by_age.map((e) => ({ age_months: e.age_months, monthly_cents: e.monthly_cents })),
     early: storedEstimate(parsed.early),
