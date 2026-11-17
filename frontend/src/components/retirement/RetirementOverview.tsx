@@ -4,6 +4,7 @@ import {
   DISCLOSURE_TEXT,
   MODEL_TAX_TREATMENTS,
   fullRetirementAgeMonths,
+  personWorks,
   type ProjectionYear,
   type RetirementModel,
   type RetirementModelWarning,
@@ -58,7 +59,7 @@ export function yearMarkers(model: RetirementModel): YearMarker[] {
   for (const person of model.people.filter((p) => p.in_plan)) {
     // A death age set (a scenario's what-if) is marked; nothing of theirs after it is.
     const deathYear = Number(person.birth_date.slice(0, 4)) + (person.death_age_years ?? person.planning_age_years);
-    if (person.retirement_age_months !== null) {
+    if (personWorks(model, person) && person.retirement_age_months !== null) {
       const year = yearAt(person.birth_date, person.retirement_age_months);
       if (year <= deathYear) at(year).retire.push(person.name);
     }
@@ -398,7 +399,13 @@ const WARNING_TITLES: Record<RetirementModelWarning['code'], string> = {
   ASSET_MIX_MISSING: 'A mix is assumed',
   DEATH_AGE_PASSED: 'A death age has passed',
   PENSION_SURVIVOR_UNSET: 'A pension stops at a death',
+  SURPLUS_NO_ACCOUNT: 'No account to save in',
+  NEGATIVE_BALANCE: 'A balance is below zero',
+  CONTRIBUTION_CAPPED: 'Contributions over the limit',
 };
+
+/** The warnings fixed on the Accounts tab. */
+const ACCOUNT_WARNINGS: ReadonlySet<RetirementModelWarning['code']> = new Set(['ASSET_MIX_MISSING', 'SURPLUS_NO_ACCOUNT', 'NEGATIVE_BALANCE', 'CONTRIBUTION_CAPPED']);
 
 /** Overview: the plan's answers, its charts and its year-by-year table. */
 const RetirementOverview: React.FC<RetirementTabProps> = ({ answer, plan, base, scenarios, projection, openTab }) => {
@@ -417,7 +424,7 @@ const RetirementOverview: React.FC<RetirementTabProps> = ({ answer, plan, base, 
           key={`${warning.code}-${warning.account_uuid ?? ''}-${warning.cash_flow_uuid ?? ''}-${warning.person_uuid ?? ''}`}
           tone="warn"
           title={WARNING_TITLES[warning.code]}
-          {...(warning.code === 'ASSET_MIX_MISSING'
+          {...(ACCOUNT_WARNINGS.has(warning.code)
             ? { actions: <Button size="2" variant="soft" onClick={() => openTab('accounts')}>Go to Accounts</Button> }
             : warning.code === 'DEATH_AGE_PASSED'
               ? { actions: <Button size="2" variant="soft" onClick={() => openTab('people')}>Go to People</Button> }

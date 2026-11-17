@@ -16,7 +16,7 @@ const person = (over: Partial<RetirementModelPerson>): RetirementModelPerson => 
   relationship: 'self',
   in_plan: true,
   retirement_age_months: 65 * 12,
-  annual_salary_cents: 0,
+  annual_salary_cents: 5_000_000,
   salary_growth_percent: 0,
   ss_benefit_at_fra_cents: null,
   ss_claim_age_months: null,

@@ -11,6 +11,7 @@ import {
   SPENDING_FATES,
   defaultSpendingFate,
   householdRetirementMonthIndex,
+  personWorks,
   spendingItemProblem,
   type RetirementModel,
   type RetirementModelPerson,
@@ -252,7 +253,7 @@ const fateText = (item: RetirementModelSpendingItem | undefined, people: readonl
  * no one in the plan works.
  */
 export function firstRetiredYear(model: RetirementModel): number | null {
-  if (!model.people.some((p) => p.in_plan && p.retirement_age_months !== null)) return null;
+  if (!model.people.some((p) => personWorks(model, p))) return null;
   return Math.ceil(householdRetirementMonthIndex(model) / 12);
 }
 

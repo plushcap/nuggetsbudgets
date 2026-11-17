@@ -240,7 +240,7 @@ const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, desc
                   id={id('cola')}
                   label="Yearly increase (COLA)"
                   unit="%"
-                  hint="A pension’s cost-of-living increase, in dollars a year. Leave it empty to keep pace with inflation; 0 for a fixed pension."
+                  hint="A pension’s cost-of-living increase, in dollars a year. Leave it empty to keep pace with inflation; 0 for a fixed pension. The amount is in today’s dollars at its start; a COLA (or none) applies from its start."
                   error={errors.cola_percent}
                 />
                 {hasSurvivorShare({ direction, kind }) && (
