@@ -112,8 +112,8 @@ export function createRetirementRoutes(): Router {
    * the disclosure and the assumptions. In dollars. For the MCP tools; the page runs it itself.
    * A year's `marginal_rate_percent` is its federal ordinary-income bracket, not the rate on gains.
    * `simulate=true` adds the market simulation (`paths` and `seed` in place of the plan's; the
-   * paths at most RETIREMENT_ROUTE_SIMULATION_MAX_PATHS here: up to about 3 s of CPU with the
-   * spending supported solved). So no request transaction: the model is read in a short one, and
+   * paths at most RETIREMENT_ROUTE_SIMULATION_MAX_PATHS here: about 3 s of CPU with the spending
+   * supported solved, up to about 7 s for a long plan on a fast machine). So no request transaction: the model is read in a short one, and
    * the engine runs after it, the simulation in a worker thread with a time limit (503
    * SIMULATION_TIMED_OUT or SIMULATION_BUSY past it; simulationRunner.ts).
    */

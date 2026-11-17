@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isMainThread } from 'node:worker_threads';
+import { isMainThread, Worker } from 'node:worker_threads';
 import { simulateRetirement, type RetirementModel } from '@nuggets/shared';
 import { DomainError } from '../../domainErrors.js';
 import { MAX_CONCURRENT_SIMULATIONS, runSimulation } from '../simulationRunner.js';
@@ -30,6 +30,16 @@ describe('runSimulation', () => {
     expect(refused).toMatchObject({ status: 503, code: 'SIMULATION_TIMED_OUT' });
     // The slot is given back: the next run runs.
     await expect(runSimulation(plan(), { paths: 100, solve_spending: false })).resolves.toMatchObject({ paths: 100 });
+  });
+
+  it('ends the worker at once when the model can’t be sent to it', async () => {
+    const terminate = vi.spyOn(Worker.prototype, 'terminate');
+    const started = Date.now();
+    const unsendable = { ...plan(), f: () => 1 } as unknown as RetirementModel;
+    await expect(runSimulation(unsendable, { paths: 10 }, 60_000)).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(terminate).toHaveBeenCalled();
+    terminate.mockRestore();
   });
 
   it('runs at most a few at once, and answers SIMULATION_BUSY to one that waits past its limit', async () => {

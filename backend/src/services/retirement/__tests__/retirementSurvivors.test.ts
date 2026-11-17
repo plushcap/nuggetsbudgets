@@ -294,7 +294,8 @@ describe('death ages already passed', () => {
 });
 
 describe('a married couple’s pension with no survivor percent', () => {
-  const spouse = person({ uuid: 'person-b', name: 'Blair', relationship: 'spouse', birth_date: '1966-03-15' });
+  // Younger than its owner (born 1967), so outlives them at the same planning age.
+  const spouse = person({ uuid: 'person-b', name: 'Blair', relationship: 'spouse', birth_date: '1970-03-15' });
   const pension = cashFlow({ uuid: 'pension', name: 'Teachers’ pension', direction: 'income', kind: 'pension', amount_cents: 300_000, frequency: 'monthly', owner_person_uuid: 'person-a' });
 
   it('is warned of: it stops at its owner’s death', () => {
@@ -313,5 +314,12 @@ describe('a married couple’s pension with no survivor percent', () => {
     expect(retirementModelWarnings(model({ people: [person({ death_age_years: 50 }), spouse], cash_flows: [pension] })).map((w) => w.code)).toEqual(['DEATH_AGE_PASSED']);
     // Part-time work stops at a death by design: no warning.
     expect(retirementModelWarnings(model({ people: [person(), spouse], cash_flows: [{ ...pension, kind: 'part_time' }] }))).toEqual([]);
+  });
+
+  it('isn’t, when the spouse doesn’t outlive the owner: there are no survivor years to lose it in', () => {
+    // The spouse dead before the plan starts.
+    expect(retirementModelWarnings(model({ people: [person(), { ...spouse, death_age_years: 50 }], cash_flows: [pension] })).map((w) => w.code)).toEqual(['DEATH_AGE_PASSED']);
+    // The spouse dying first.
+    expect(retirementModelWarnings(model({ people: [person({ death_age_years: 95 }), { ...spouse, death_age_years: 70 }], cash_flows: [pension] }))).toEqual([]);
   });
 });

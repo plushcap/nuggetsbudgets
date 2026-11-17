@@ -41,11 +41,16 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
   const couple = marriedCouple(model);
   // An owner who died before the start: the plan has no year of theirs to lose the pension in.
   const deadAtStart = new Set(model.people.filter((p) => deathMonthIndex(p) <= startIndex).map((p) => p.uuid));
+  const deathOf = new Map(model.people.map((p) => [p.uuid, deathMonthIndex(p)]));
+  const outlives = (survivor: string | undefined, owner: string): boolean =>
+    survivor !== undefined && !deadAtStart.has(survivor) && (deathOf.get(survivor) ?? 0) > (deathOf.get(owner) ?? 0);
   if (couple) {
     const nameOf = new Map(model.people.map((p) => [p.uuid, p.name]));
     for (const flow of model.cash_flows) {
       if (flow.direction !== 'income' || (flow.kind !== 'pension' && flow.kind !== 'annuity')) continue;
       if (flow.survivor_percent !== null || flow.owner_person_uuid === null || !couple.includes(flow.owner_person_uuid) || deadAtStart.has(flow.owner_person_uuid)) continue;
+      // Only when the spouse outlives the owner: with no survivor years, the pension stopping costs nothing.
+      if (!outlives(couple.find((uuid) => uuid !== flow.owner_person_uuid), flow.owner_person_uuid)) continue;
       const owner = nameOf.get(flow.owner_person_uuid) ?? 'its owner';
       warnings.push({
         code: 'PENSION_SURVIVOR_UNSET',

@@ -322,7 +322,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     inputSchema: {
       uuid,
       detail: z.enum(RETIREMENT_PROJECTION_DETAILS).optional().describe('summary (default) or years.'),
-      simulate: booleanInput.optional().describe('true to add the market simulation (up to a few seconds). Default false.'),
+      simulate: booleanInput.optional().describe('true to add the market simulation (several seconds; longer for a long plan on a slow server). Default false.'),
       paths: z.coerce.number().int().min(SIMULATION_PATHS_MIN).max(RETIREMENT_ROUTE_SIMULATION_MAX_PATHS).optional().describe(`The simulation’s paths, ${SIMULATION_PATHS_MIN} to ${RETIREMENT_ROUTE_SIMULATION_MAX_PATHS}, in place of the plan’s.`),
       seed: z.coerce.number().int().min(1).max(SIMULATION_SEED_MAX).optional().describe('The simulation’s seed, in place of the plan’s: another seed is another run.'),
     },

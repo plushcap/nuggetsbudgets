@@ -20,8 +20,12 @@ const logger = createLogger({ service: 'RetirementSimulation' });
  * it the answer is 503 SIMULATION_TIMED_OUT, or SIMULATION_BUSY when it never started.
  */
 
-/** How long a simulation may take, its wait for a slot included. A capped run takes about 3 s. */
-export const SIMULATION_TIME_LIMIT_MS = 15_000;
+/**
+ * How long a simulation may take, its wait for a slot included. A capped run takes about 3 s on a
+ * fast machine, and a young couple's plan to age 100 about 7 s; a small home server can be two or
+ * three times slower, and a run may wait for two others first.
+ */
+export const SIMULATION_TIME_LIMIT_MS = 60_000;
 
 /** How many simulations run at once. */
 export const MAX_CONCURRENT_SIMULATIONS = 2;
@@ -92,7 +96,11 @@ export async function runSimulation(model: RetirementModel, options: SimulationO
       });
       worker.once('error', (err) => finish(() => reject(err)));
       worker.once('exit', (code) => finish(() => reject(new Error(`The market simulation's worker exited (${code}) before it answered`))));
-      worker.postMessage({ model, options });
+      try {
+        worker.postMessage({ model, options });
+      } catch (err) {
+        finish(() => reject(err));
+      }
     });
   } finally {
     release();
