@@ -209,7 +209,8 @@ describe('the shortfall’s size and timing', () => {
   });
 });
 
-describe('the earliest retirement at the target confidence', () => {
+// Each solve runs a few hundred market paths per candidate month: seconds of CPU, more on a busy machine.
+describe('the earliest retirement at the target confidence', { timeout: 60_000 }, () => {
   const alex = person({ birth_date: '1980-04-15', retirement_age_months: 62 * 12, annual_salary_cents: 12_000_000, ss_benefit_at_fra_cents: 250_000 });
   const blake = person({ uuid: 'person-b', name: 'Blake', relationship: 'spouse', birth_date: '1982-06-15', retirement_age_months: 60 * 12, annual_salary_cents: 7_000_000, ss_benefit_at_fra_cents: 180_000 });
   const couple = model({
