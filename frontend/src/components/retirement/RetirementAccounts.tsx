@@ -47,7 +47,8 @@ import type { RetirementTabProps } from './types';
 
 const splitShape = z.record(z.string(), z.string());
 
-const accountSchema = z.object({
+const accountSchema = z
+  .object({
   tax_treatment: z.enum(['unset', ...TAX_TREATMENTS]),
   owner_person: z.string(),
   tax_split: splitShape,
@@ -56,13 +57,23 @@ const accountSchema = z.object({
   asset_mix_as_of: z.string(),
   use_look_through: z.boolean(),
   included: z.boolean(),
+  contribution_kind: z.enum(['amount', 'percent']),
   annual_contribution: amountValue('Your contribution', { optional: true }),
+  contribution_percent: numberText('Your contribution', 0, 100, { decimals: 2, optional: true }),
   annual_employer_contribution: amountValue('Employer contribution', { optional: true }),
+  employer_match_percent: numberText('Match', 0, 200, { decimals: 2, optional: true }),
+  employer_match_limit_percent: numberText('Up to', 0, 100, { decimals: 2, optional: true }),
   contribution_same_as_balance: z.boolean(),
   contribution_split: splitShape,
   employer_contribution_treatment: z.enum(EMPLOYER_CONTRIBUTION_TREATMENTS),
   expected_return_percent: numberText('Expected return', -50, 50, { decimals: 3, optional: true }),
-});
+  })
+  .refine((v) => v.contribution_kind === 'amount' || v.contribution_percent.trim() !== '', { message: 'Give the percent of salary, or choose an amount a year', path: ['contribution_percent'] })
+  // A match is both figures or neither: "50% of contributions up to 6% of salary".
+  .refine((v) => (v.employer_match_percent.trim() === '') === (v.employer_match_limit_percent.trim() === ''), {
+    message: 'Give both: the match’s percent and the salary percent it goes up to (or neither)',
+    path: ['employer_match_limit_percent'],
+  });
 
 /** Whether a mixed account's split, or an account's mix, is old enough to ask for a newer statement (or has no date). */
 export function splitIsStale(asOf: string | null | undefined, today: string): boolean {
@@ -87,8 +98,12 @@ const formOf = (meta: RetirementModelAccountMeta, account: Account | undefined, 
     asset_mix_as_of: meta.asset_mix_as_of ?? '',
     use_look_through: meta.use_look_through,
     included: row ? row.included : (model?.included ?? meta.suggested_tax_treatment !== 'none'),
+    contribution_kind: row?.contribution_percent !== null && row?.contribution_percent !== undefined ? 'percent' : 'amount',
     annual_contribution: row && Number(row.annual_contribution) > 0 ? Number(row.annual_contribution) : null,
+    contribution_percent: percentText(row?.contribution_percent),
     annual_employer_contribution: row && Number(row.annual_employer_contribution) > 0 ? Number(row.annual_employer_contribution) : null,
+    employer_match_percent: percentText(row?.employer_match_percent),
+    employer_match_limit_percent: percentText(row?.employer_match_limit_percent),
     contribution_same_as_balance: !row?.contribution_split,
     contribution_split: row?.contribution_split ? splitForm(row.contribution_split as TaxSplit) : splitFormFromFractions(model?.tax_split),
     employer_contribution_treatment: row?.employer_contribution_treatment ?? 'traditional',
@@ -97,20 +112,34 @@ const formOf = (meta: RetirementModelAccountMeta, account: Account | undefined, 
 };
 
 /** The plan's settings body the form says (a contribution split only for a mixed account). */
-const settingsBody = (values: RetirementAccountFormData, isMixed: boolean): RetirementAccountSettingsBody => ({
+export const settingsBody = (values: RetirementAccountFormData, isMixed: boolean): RetirementAccountSettingsBody => {
+  const percent = values.contribution_kind === 'percent';
+  const match = values.employer_match_percent.trim();
+  const limit = values.employer_match_limit_percent.trim();
+  const matched = match !== '' && limit !== '';
+  return {
   included: values.included,
-  annual_contribution: amountText(values.annual_contribution) ?? '0.00',
+  // One or the other: a percent of salary sends no amount, an amount no percent.
+  annual_contribution: percent ? '0.00' : (amountText(values.annual_contribution) ?? '0.00'),
+  contribution_percent: percent ? values.contribution_percent.trim() || null : null,
   annual_employer_contribution: amountText(values.annual_employer_contribution) ?? '0.00',
+  employer_match_percent: matched ? match : null,
+  employer_match_limit_percent: matched ? limit : null,
   employer_contribution_treatment: values.employer_contribution_treatment,
   expected_return_percent: values.expected_return_percent.trim() || null,
   ...(isMixed ? { contribution_split: values.contribution_same_as_balance ? null : splitOf(values.contribution_split) } : {}),
-});
+  };
+};
 
 /** The plan-side fields, to tell whether they changed. */
 const PLAN_FIELDS = [
   'included',
+  'contribution_kind',
   'annual_contribution',
+  'contribution_percent',
   'annual_employer_contribution',
+  'employer_match_percent',
+  'employer_match_limit_percent',
   'contribution_same_as_balance',
   'contribution_split',
   'employer_contribution_treatment',
@@ -143,10 +172,12 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
     resolver: zodResolver(accountSchema) as never,
   });
   useFormReset(reset, initial, [open, meta.account_uuid]);
-  const [treatment, included, sameAsBalance, asOf, mixAsOf, useLookThrough] = useWatch({
+  const [treatment, included, sameAsBalance, asOf, mixAsOf, useLookThrough, contributionKind, ownerUuid] = useWatch({
     control,
-    name: ['tax_treatment', 'included', 'contribution_same_as_balance', 'tax_split_as_of', 'asset_mix_as_of', 'use_look_through'],
+    name: ['tax_treatment', 'included', 'contribution_same_as_balance', 'tax_split_as_of', 'asset_mix_as_of', 'use_look_through', 'contribution_kind', 'owner_person'],
   });
+  // The salary a percent is of: the owner's, else the first in-plan person's (as the engine reads it).
+  const salaryPerson = people.find((p) => p.uuid === ownerUuid) ?? people.find((p) => p.in_plan);
   const hasHoldings = meta.has_holdings;
   const { errors } = formState;
   const effective: TaxTreatment = treatment === 'unset' ? meta.suggested_tax_treatment : treatment;
@@ -288,8 +319,64 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
               {included && (
                 <>
                   <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-                    <AmountField control={control} name="annual_contribution" id={id('contribution')} label="Your contributions, a year" error={errors.annual_contribution} />
-                    <AmountField control={control} name="annual_employer_contribution" id={id('employer')} label="Employer contributions, a year" error={errors.annual_employer_contribution} />
+                    <SelectField
+                      control={control}
+                      name="contribution_kind"
+                      id={id('contribution-kind')}
+                      label="Your contributions"
+                      choices={[
+                        { value: 'amount', label: 'An amount a year' },
+                        { value: 'percent', label: 'A percent of salary' },
+                      ]}
+                    />
+                    {contributionKind === 'percent' ? (
+                      <TextNumberField
+                        control={control}
+                        name="contribution_percent"
+                        id={id('contribution-percent')}
+                        label="Your contributions, of salary"
+                        unit="%"
+                        hint={`Of ${salaryPerson ? `${salaryPerson.name}’s` : 'the owner’s'} salary each year, so it grows with the salary; within the IRS limits and their wages.`}
+                        error={errors.contribution_percent}
+                      />
+                    ) : (
+                      <AmountField
+                        control={control}
+                        name="annual_contribution"
+                        id={id('contribution')}
+                        label="Your contributions, a year, in today’s dollars"
+                        hint="Kept level in today’s dollars while the owner works; within the IRS limits and their wages."
+                        error={errors.annual_contribution}
+                      />
+                    )}
+                  </Grid>
+                  <AmountField
+                    control={control}
+                    name="annual_employer_contribution"
+                    id={id('employer')}
+                    label="Employer contributions, a fixed amount a year, in today’s dollars"
+                    hint="A contribution that doesn’t depend on yours (a profit share, say). A match goes below."
+                    error={errors.annual_employer_contribution}
+                  />
+                  <Grid columns={{ initial: '1', sm: '2' }} gap="4">
+                    <TextNumberField
+                      control={control}
+                      name="employer_match_percent"
+                      id={id('match')}
+                      label="Employer match, of your contributions"
+                      unit="%"
+                      hint="50 in “50% of contributions up to 6% of salary”. Empty for no match."
+                      error={errors.employer_match_percent}
+                    />
+                    <TextNumberField
+                      control={control}
+                      name="employer_match_limit_percent"
+                      id={id('match-limit')}
+                      label="On contributions up to"
+                      unit="% of salary"
+                      hint="6 in “50% up to 6%”. On top of the fixed amount; it grows with the salary."
+                      error={errors.employer_match_limit_percent}
+                    />
                   </Grid>
                   {takesEmployerTreatment && (
                     <SelectField
@@ -509,6 +596,8 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
             const model = modelOf.get(meta.account_uuid);
             const account = accountOf.get(meta.account_uuid);
             const contribution = model ? model.annual_contribution_cents + model.annual_employer_contribution_cents : 0;
+            const contributionPercent = model?.contribution_percent ?? null;
+            const match = model?.employer_match ?? null;
             const source = allocationSourceText(meta, today);
             return (
               <TableRow key={meta.account_uuid}>
@@ -559,7 +648,19 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                     </Badge>
                   )}
                 </Table.Cell>
-                <MoneyCell>{contribution > 0 ? <Money amount={centsToAmount(contribution)} /> : '—'}</MoneyCell>
+                <MoneyCell>
+                  {contribution > 0 ? <Money amount={centsToAmount(contribution)} /> : contributionPercent === null && match === null ? '—' : null}
+                  {contributionPercent !== null && (
+                    <Text as="div" color="gray" className={SMALL_TEXT}>
+                      {contributionPercent > 0 ? `${percentText(contributionPercent)} of salary` : 'Nothing of salary'}
+                    </Text>
+                  )}
+                  {match !== null && (
+                    <Text as="div" color="gray" className={SMALL_TEXT}>
+                      Match {percentText(match.percent)} up to {percentText(match.up_to_percent)}
+                    </Text>
+                  )}
+                </MoneyCell>
                 <Table.Cell>
                   {mixText(model)}
                   <Text as="div" color="gray" className={SMALL_TEXT}>

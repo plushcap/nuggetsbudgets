@@ -5,9 +5,13 @@ import { z } from 'zod';
 import toast from 'react-hot-toast';
 import { Badge, Button, Dialog, Flex, Grid, Link as TextLink, Text } from '@radix-ui/themes';
 import {
+  DEFAULT_MEDICARE_MONTHLY_CENTS,
+  RETIREMENT_HEALTHCARE_AS_OF,
+  RETIREMENT_HEALTHCARE_SOURCES,
   SS_MAX_CLAIM_AGE_MONTHS,
   SS_MIN_CLAIM_AGE_MONTHS,
   claimFactor,
+  defaultPre65MonthlyCents,
   planBenefitAtFraCents,
   fullRetirementAgeMonths,
   monthlyBenefitCents,
@@ -33,12 +37,13 @@ import { centsToAmount } from '../../utils/currency';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
+import { websiteHref } from '../../utils/safeUrls';
 import HouseholdPeopleCard from './HouseholdPeopleCard';
 import SocialSecurityStatementPanel from './SocialSecurityStatementPanel';
 import ScenarioChange from './ScenarioChange';
 import { bodyToSend } from './scenarioBody';
 import { AmountField, SelectField, TextNumberField, amountText, amountValue, numberText, type Choice } from './formParts';
-import { RELATIONSHIP_LABELS, ageOn, ageText, percentText } from './retirementText';
+import { RELATIONSHIP_LABELS, ageOn, ageText, mediumDate, percentText } from './retirementText';
 import type { RetirementTabProps } from './types';
 
 const FRA = 'fra';
@@ -53,6 +58,10 @@ const planPersonSchema = z.object({
   ss_claim_age: z.string(),
   planning_age_years: numberText('Planning age', 50, 120, { decimals: 0 }),
   death_age_years: numberText('Dies at age', 0, 120, { decimals: 0, optional: true }),
+  ss_benefit_in_payment: amountValue('Social Security already received', { optional: true }),
+  healthcare_included: z.boolean(),
+  healthcare_pre65_monthly: amountValue('Marketplace premium', { optional: true }),
+  healthcare_medicare_monthly: amountValue('Medicare', { optional: true }),
 });
 
 /** The claim ages, a month apart from 62 to 70, as months; and "at full retirement age". */
@@ -67,9 +76,12 @@ const claimChoices = (birthDate: string): Choice[] => {
 
 const MONTH_CHOICES: Choice[] = Array.from({ length: 12 }, (_, m) => ({ value: String(m), label: m === 0 ? 'No months' : `${m} ${m === 1 ? 'month' : 'months'}` }));
 
+const centsOrNull = (cents: number | null | undefined): number | null => (cents === null || cents === undefined ? null : centsToAmount(cents));
+
 const formOf = (person: RetirementModelPerson): PlanPersonFormData => {
   if (!person.in_plan) return createDefaultPlanPersonForm();
   const age = person.retirement_age_months;
+  const healthcare = person.healthcare ?? null;
   return {
     working: age !== null,
     retirement_age_years: String(Math.floor((age ?? 65 * 12) / 12)),
@@ -80,8 +92,55 @@ const formOf = (person: RetirementModelPerson): PlanPersonFormData => {
     ss_claim_age: person.ss_claim_age_months === null ? FRA : String(person.ss_claim_age_months),
     planning_age_years: String(person.planning_age_years),
     death_age_years: person.death_age_years === null ? '' : String(person.death_age_years),
+    ss_benefit_in_payment: centsOrNull(person.ss_benefit_in_payment_cents),
+    healthcare_included: healthcare !== null,
+    healthcare_pre65_monthly: centsOrNull(healthcare?.pre65_monthly_cents),
+    healthcare_medicare_monthly: centsOrNull(healthcare?.medicare_monthly_cents),
   };
 };
+
+/** A typed amount the form holds: a number, not an empty or unreadable box. */
+const typed = (value: number | null): value is number => value !== null && !Number.isNaN(value);
+
+/** The healthcare defaults' sources, as links, with what each says. */
+export const HealthcareSources: React.FC = () => (
+  <Flex direction="column" gap="2" m="0" p="0" asChild>
+    <ul className="list-none" aria-label="Healthcare sources">
+      {RETIREMENT_HEALTHCARE_SOURCES.map((source) => {
+        const href = websiteHref(source.url);
+        return (
+          <li key={source.url}>
+            <Text as="p" color="gray" className={SMALL_TEXT}>
+              {href ? (
+                <TextLink href={href} target="_blank" rel="noopener noreferrer">
+                  {source.label}
+                </TextLink>
+              ) : (
+                source.label
+              )}
+              : {source.note}
+            </Text>
+          </li>
+        );
+      })}
+    </ul>
+  </Flex>
+);
+
+/**
+ * A person's healthcare after work as the plan buys it: each line a month in today's dollars, their
+ * own figure or the default (the Marketplace benchmark at their age today, growing with their age).
+ */
+export function healthcareLines(person: RetirementModelPerson, today: string): { pre65Cents: number; pre65Default: boolean; medicareCents: number; medicareDefault: boolean } | null {
+  const cover = person.healthcare ?? null;
+  if (cover === null) return null;
+  return {
+    pre65Cents: cover.pre65_monthly_cents ?? defaultPre65MonthlyCents(ageOn(person.birth_date, today)),
+    pre65Default: cover.pre65_monthly_cents === null,
+    medicareCents: cover.medicare_monthly_cents ?? DEFAULT_MEDICARE_MONTHLY_CENTS,
+    medicareDefault: cover.medicare_monthly_cents === null,
+  };
+}
 
 /** What a claim at this age pays: the factor and the monthly amount, as SSA works it out. */
 export const ClaimPreview: React.FC<{ birthDate: string; benefitAtFra: number | null; claim: string }> = ({ birthDate, benefitAtFra, claim }) => {
@@ -193,6 +252,8 @@ interface PlanPersonDialogProps {
   settings?: RetirementPlanSettings;
   /** The household's people, for the milestones part-time pay runs to. */
   people?: readonly RetirementModelPerson[];
+  /** The household's today: the default Marketplace premium is their age's. */
+  today: string;
 }
 
 /** The body the form says. */
@@ -205,9 +266,13 @@ const personBody = (values: PlanPersonFormData): RetirementPlanPersonBody => ({
   ss_claim_age_months: values.ss_claim_age === FRA ? null : Number(values.ss_claim_age),
   planning_age_years: Number(values.planning_age_years),
   death_age_years: values.death_age_years.trim() === '' ? null : Number(values.death_age_years),
+  ss_benefit_in_payment: amountText(values.ss_benefit_in_payment),
+  healthcare_included: values.healthcare_included,
+  healthcare_pre65_monthly: amountText(values.healthcare_pre65_monthly),
+  healthcare_medicare_monthly: amountText(values.healthcare_medicare_monthly),
 });
 
-const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange, person, planUuid, isScenario, startDate, cashFlows, people, settings }) => {
+const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange, person, planUuid, isScenario, startDate, cashFlows, people, settings, today }) => {
   const put = usePutRetirementPlanPersonMutation();
   const initial = formOf(person);
   const { control, handleSubmit, reset, formState, setValue } = useForm<PlanPersonFormData>({
@@ -221,6 +286,10 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
   const ageYears = useWatch({ control, name: 'retirement_age_years' });
   const ageMonths = useWatch({ control, name: 'retirement_age_months' });
   const salary = useWatch({ control, name: 'annual_salary' });
+  const inPayment = useWatch({ control, name: 'ss_benefit_in_payment' });
+  const healthcareIncluded = useWatch({ control, name: 'healthcare_included' });
+  const receiving = typed(inPayment);
+  const ageToday = ageOn(person.birth_date, today);
   const { errors } = formState;
   // With a statement the benefit is worked out from its earnings at the retirement age and salary
   // in the form, as the plan will: the typed figure is kept but not used.
@@ -289,16 +358,18 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
               id={id('ss')}
               label="Social Security at full retirement age, a month"
               error={errors.ss_benefit_at_fra}
-              disabled={fromStatement !== null}
+              disabled={fromStatement !== null || receiving}
               hint={
-                fromStatement !== null ? (
+                receiving ? (
+                  'Not used while a benefit is already being received (below).'
+                ) : fromStatement !== null ? (
                   <>
-                    From {person.name}’s Social Security statement: the plan works it out from the earnings record at this retirement age and salary,{' '}
+                    In today’s dollars. From {person.name}’s Social Security statement: the plan works it out from the earnings record at this retirement age and salary,{' '}
                     <Money amount={centsToAmount(fromStatement)} /> a month. Remove the statement (People tab) to type a figure instead.
                   </>
                 ) : (
                   <>
-                    Where to find it: your Social Security Statement at{' '}
+                    In today’s dollars. Where to find it: your Social Security Statement at{' '}
                     <TextLink href="https://www.ssa.gov/myaccount/" target="_blank" rel="noopener noreferrer">
                       ssa.gov/myaccount
                     </TextLink>
@@ -308,8 +379,65 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
                 )
               }
             />
-            <SelectField control={control} name="ss_claim_age" id={id('claim')} label="Claims Social Security at" choices={claimChoices(person.birth_date)} />
-            <ClaimPreview birthDate={person.birth_date} benefitAtFra={fromStatement !== null ? fromStatement / 100 : benefit} claim={claim} />
+            {!receiving && (
+              <>
+                <SelectField control={control} name="ss_claim_age" id={id('claim')} label="Claims Social Security at" choices={claimChoices(person.birth_date)} />
+                <ClaimPreview birthDate={person.birth_date} benefitAtFra={fromStatement !== null ? fromStatement / 100 : benefit} claim={claim} />
+              </>
+            )}
+            <AmountField
+              control={control}
+              name="ss_benefit_in_payment"
+              id={id('ss-in-payment')}
+              label="Already receiving Social Security, a month, in today’s dollars"
+              error={errors.ss_benefit_in_payment}
+              hint={
+                receiving
+                  ? 'Paid as typed from the plan’s start, with no claim-age factor: it replaces the benefit at full retirement age, the claim age and the statement. Empty once it isn’t being paid.'
+                  : 'For someone past their claim: the monthly benefit on their latest payment notice. Empty if they haven’t claimed yet.'
+              }
+            />
+            <ToggleField
+              label="The plan buys their healthcare after work"
+              hint="A Marketplace (ACA) premium from when work ends to 65, then Medicare for life: spending lines the plan adds for them, in today’s dollars, growing at healthcare’s inflation. Off for someone covered another way (a retiree plan already in the budget)."
+              checked={healthcareIncluded}
+              onCheckedChange={(checked) => setValue('healthcare_included', checked, { shouldDirty: true })}
+            />
+            {healthcareIncluded && (
+              <>
+                <Grid columns={{ initial: '1', sm: '2' }} gap="4">
+                  <AmountField
+                    control={control}
+                    name="healthcare_pre65_monthly"
+                    id={id('healthcare-pre65')}
+                    label="Marketplace premium before 65, a month, in today’s dollars"
+                    error={errors.healthcare_pre65_monthly}
+                    hint={
+                      <>
+                        Empty for the default: the national benchmark silver premium for their age each year, <Money amount={centsToAmount(defaultPre65MonthlyCents(ageToday))} /> a month at {ageToday}, with no
+                        premium tax credit.
+                      </>
+                    }
+                  />
+                  <AmountField
+                    control={control}
+                    name="healthcare_medicare_monthly"
+                    id={id('healthcare-medicare')}
+                    label="Medicare from 65, a month, in today’s dollars"
+                    error={errors.healthcare_medicare_monthly}
+                    hint={
+                      <>
+                        Empty for the default: Part B, Part D and an average Medigap Plan G premium, <Money amount={centsToAmount(DEFAULT_MEDICARE_MONTHLY_CENTS)} /> a month.
+                      </>
+                    }
+                  />
+                </Grid>
+                <Text as="p" color="gray" className={SMALL_TEXT}>
+                  The defaults, as of {mediumDate(RETIREMENT_HEALTHCARE_AS_OF)}:
+                </Text>
+                <HealthcareSources />
+              </>
+            )}
             <TextNumberField
               control={control}
               name="planning_age_years"
@@ -393,6 +521,8 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
           const source = sourceOf(person.uuid);
           const claimMonths = person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date);
           const benefit = planBenefitAtFraCents(answer.model, person);
+          const inPaymentCents = person.ss_benefit_in_payment_cents ?? null;
+          const healthcare = healthcareLines(person, today);
           return (
             <SectionCard
               key={person.uuid}
@@ -420,6 +550,14 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
                 <KeyValueRow label="Retires at" value={person.retirement_age_months === null ? 'Not working' : ageText(person.retirement_age_months)} />
                 <KeyValueRow label="Salary, a year" value={<Money amount={centsToAmount(person.annual_salary_cents)} />} />
                 <KeyValueRow label="Raises above inflation" value={`${percentText(person.salary_growth_percent)} a year`} />
+                {inPaymentCents !== null ? (
+                  <KeyValueRow
+                    label="Already receiving Social Security"
+                    value={<><Money amount={centsToAmount(inPaymentCents)} /> a month</>}
+                    note="Paid as typed from the plan’s start, in today’s dollars, in place of the benefit at full retirement age and the statement"
+                  />
+                ) : (
+                  <>
                 <KeyValueRow
                   label="Social Security at full retirement age"
                   value={benefit === null ? 'None' : <Money amount={centsToAmount(benefit)} />}
@@ -442,7 +580,25 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
                   value={`${ageText(claimMonths)} (${percentText(claimFactor(person.birth_date, claimMonths) * 100)})`}
                   {...(benefit !== null ? { note: <>Pays <Money amount={centsToAmount(monthlyBenefitCents(benefit, person.birth_date, claimMonths))} /> a month</> } : {})}
                 />
+                  </>
+                )}
                 <SocialSecurityRows person={person} plan={ssPlans.get(person.uuid)} people={people} startDate={answer.model.start_date} cashFlows={answer.model.cash_flows} settings={answer.model.settings} />
+                {healthcare === null ? (
+                  <KeyValueRow label="Healthcare after work" value="Not in the plan" note="Covered another way: the plan buys them none" />
+                ) : (
+                  <>
+                    <KeyValueRow
+                      label="Healthcare before 65"
+                      value={<><Money amount={centsToAmount(healthcare.pre65Cents)} /> a month</>}
+                      note={healthcare.pre65Default ? `The Marketplace benchmark at ${ageOn(person.birth_date, today)}, rising with age; from when work ends` : 'Their own figure; from when work ends'}
+                    />
+                    <KeyValueRow
+                      label="Medicare from 65"
+                      value={<><Money amount={centsToAmount(healthcare.medicareCents)} /> a month</>}
+                      note={healthcare.medicareDefault ? 'Part B, Part D and Medigap Plan G, the national figures' : 'Their own figure'}
+                    />
+                  </>
+                )}
                 <KeyValueRow label="Plan to age" value={String(person.planning_age_years)} />
                 {person.death_age_years !== null && (
                   <KeyValueRow
@@ -481,7 +637,7 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
         </SectionCard>
       )}
       <HouseholdPeopleCard people={household} loading={isLoading} />
-      {editing && <PlanPersonDialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)} person={editing} planUuid={plan.uuid} isScenario={isScenario} startDate={answer.model.start_date} cashFlows={answer.model.cash_flows} settings={answer.model.settings} people={people} />}
+      {editing && <PlanPersonDialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)} person={editing} planUuid={plan.uuid} isScenario={isScenario} startDate={answer.model.start_date} cashFlows={answer.model.cash_flows} settings={answer.model.settings} people={people} today={today} />}
     </PageStack>
   );
 };

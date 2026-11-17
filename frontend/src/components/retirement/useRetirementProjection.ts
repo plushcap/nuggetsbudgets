@@ -3,8 +3,10 @@ import {
   earliestRetirement,
   maxSustainableSpending,
   projectRetirement,
+  retirementConfidence,
   simulateRetirement,
   type EarliestRetirement,
+  type RetirementConfidence,
   type RetirementModel,
   type RetirementProjection,
   type RetirementSimulation,
@@ -36,7 +38,7 @@ export function useRetirementProjection(model: RetirementModel | undefined): Ret
 /** A worker's request: which answer, for which model. */
 export interface RetirementWorkerRequest {
   id: number;
-  kind: 'solve' | 'simulate';
+  kind: 'solve' | 'simulate' | 'confidence';
   model: RetirementModel;
 }
 
@@ -53,12 +55,15 @@ function workerAnswer<A>(
   failure: string,
   /**
    * End the worker when a request is dropped unanswered (another model came, or the page left),
-   * so a long run that is no longer wanted doesn't hold up the next: for a hook one component
-   * uses at a time, since another's request on the worker would end with it.
+   * so a long run that is no longer wanted doesn't hold up the next. Only when no other request
+   * waits on the worker (two components asking at once: the Overview's plan and the one compared
+   * with it): ending it then would drop theirs too.
    */
   cancelStale = false,
 ) {
   let worker: Worker | null | undefined;
+  /** The requests the current worker hasn't answered yet. */
+  const waiting = new Set<number>();
   const current = (): Worker | null => {
     if (worker === undefined) {
       try {
@@ -93,11 +98,13 @@ function workerAnswer<A>(
       const onMessage = (event: MessageEvent<{ id: number; answer: A }>) => {
         if (done || event.data.id !== id) return;
         done = true;
+        waiting.delete(id);
         setAnswer({ model, value: event.data.answer });
       };
       const onFailure = () => {
         if (done) return;
         done = true;
+        waiting.delete(id);
         // The worker didn't load or failed: from here on this answer is worked out on the page.
         if (worker === target) {
           target.terminate();
@@ -109,15 +116,17 @@ function workerAnswer<A>(
       target.addEventListener('error', onFailure);
       target.addEventListener('messageerror', onFailure);
       const request: RetirementWorkerRequest = { id, kind, model };
+      waiting.add(id);
       target.postMessage(request);
       return () => {
         const stale = !done;
         done = true;
+        waiting.delete(id);
         target.removeEventListener('message', onMessage);
         target.removeEventListener('error', onFailure);
         target.removeEventListener('messageerror', onFailure);
         // A new worker starts with the next request.
-        if (stale && cancelStale && worker === target) {
+        if (stale && cancelStale && worker === target && waiting.size === 0) {
           target.terminate();
           worker = undefined;
         }
@@ -153,5 +162,19 @@ export const useRetirementSimulation = workerAnswer<RetirementSimulation>(
   () => new Worker(new URL('./retirementSimulation.worker.ts', import.meta.url), { type: 'module' }),
   (model) => simulateRetirement(model),
   'The retirement simulation failed',
+  true,
+);
+
+/**
+ * The earliest retirement at the plan's target confidence (retirementConfidence: per working
+ * person, together, and the same at steady returns), from a worker of its own
+ * (retirementConfidence.worker.ts): a few seconds for a large plan, so a plan changed meanwhile
+ * ends the run rather than wait for it.
+ */
+export const useRetirementConfidence = workerAnswer<RetirementConfidence>(
+  'confidence',
+  () => new Worker(new URL('./retirementConfidence.worker.ts', import.meta.url), { type: 'module' }),
+  (model) => retirementConfidence(model),
+  'The retirement confidence solve failed',
   true,
 );

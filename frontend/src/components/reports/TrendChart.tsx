@@ -20,12 +20,14 @@ export interface TrendSeries {
 }
 
 interface TrendChartProps {
-  /** The lines, the main one first. Every line's labels come from the first line's. */
+  /** The lines, the main one first. A line may stop short of the others: the labels are the longest line's, which starts where the others do. */
   series: readonly TrendSeries[];
   /** The chart's height in px. */
   height?: number;
   /** Tint the area under the first line. Default: yes; not for lines of equal standing (one per account). */
   area?: boolean;
+  /** The tooltip's amounts in whole units ($1,235): a projection's, which is no more exact than that. */
+  wholeUnits?: boolean;
 }
 
 /** How a line is drawn: the main one 2.5px solid, a dashed one 2px in 5-4 dashes (the design's two-line chart). */
@@ -84,7 +86,7 @@ export const ChartTooltipBox: React.FC<{ children: React.ReactNode }> = ({ child
 );
 
 /** What the pointer is over: the point's label, then each line's amount there. */
-const SliceTooltip: React.FC<SliceTooltipProps<TrendSeries> & { dashed: ReadonlySet<string> }> = ({ slice, dashed }) => {
+const SliceTooltip: React.FC<SliceTooltipProps<TrendSeries> & { dashed: ReadonlySet<string>; wholeUnits: boolean }> = ({ slice, dashed, wholeUnits }) => {
   const [first] = slice.points;
   return (
     <ChartTooltipBox>
@@ -104,7 +106,7 @@ const SliceTooltip: React.FC<SliceTooltipProps<TrendSeries> & { dashed: Readonly
               </Text>
             </Flex>
             <Text size="2" weight="bold" className="whitespace-nowrap tabular-nums">
-              {ledgerMoney(Number(point.data.y))}
+              {ledgerMoney(Number(point.data.y), { wholeUnits })}
             </Text>
           </Flex>
         ))}
@@ -119,9 +121,11 @@ const SliceTooltip: React.FC<SliceTooltipProps<TrendSeries> & { dashed: Readonly
  *
  * The amounts' axis has round ticks labelled as precisely as their step needs (moneyAxis).
  */
-const TrendChart: React.FC<TrendChartProps> = ({ series, height = 240, area = true }) => {
+const TrendChart: React.FC<TrendChartProps> = ({ series, height = 240, area = true, wholeUnits = false }) => {
   const chart = useChartTheme();
-  const main = series[0]?.data ?? [];
+  // The labels along the bottom: the longest line's (lines may end at different points: a
+  // shorter plan's stops where its years do).
+  const main = series.reduce<TrendPoint[]>((longest, line) => (line.data.length > longest.length ? line.data : longest), []);
   const axis = moneyAxis(series.flatMap((line) => line.data.map((point) => point.y)), 4);
   const narrow = useMediaQuery(NARROW);
   const every = labelEvery(main.length, narrow ? LABELS.narrow : LABELS.wide);
@@ -151,7 +155,7 @@ const TrendChart: React.FC<TrendChartProps> = ({ series, height = 240, area = tr
         }}
         axisLeft={{ tickSize: 0, tickPadding: 10, tickValues: axis.tickValues, format: (value: number | string) => axis.format(Number(value)) }}
         enableSlices="x"
-        sliceTooltip={({ axis: sliceAxis, slice }) => <SliceTooltip axis={sliceAxis} slice={slice} dashed={dashed} />}
+        sliceTooltip={({ axis: sliceAxis, slice }) => <SliceTooltip axis={sliceAxis} slice={slice} dashed={dashed} wholeUnits={wholeUnits} />}
         theme={{ ...chart.nivo, axis: { ...chart.nivo.axis, domain: { line: { strokeWidth: 0 } } } }}
       />
     </Box>

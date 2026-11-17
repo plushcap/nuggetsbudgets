@@ -31,6 +31,7 @@ import type {
   HouseholdSex,
   InflationClass,
   MilestoneKind,
+  SpendingMilestoneKind,
   ModelTaxTreatment,
   RetirementPlanSettings,
   RetirementReturnSetId,
@@ -630,6 +631,13 @@ export interface PlanPersonFormData {
   planning_age_years: string;
   /** The age they die at, a scenario's what-if; '' is their planning age. */
   death_age_years: string;
+  /** A benefit already being paid, a month in today's dollars (null: none); it replaces the benefit at full retirement age and the statement. */
+  ss_benefit_in_payment: number | null;
+  /** Whether the plan buys them healthcare after work: a Marketplace premium before 65, Medicare from 65. */
+  healthcare_included: boolean;
+  /** Each a month in today's dollars; null is the default (the national figures). */
+  healthcare_pre65_monthly: number | null;
+  healthcare_medicare_monthly: number | null;
 }
 
 export const createDefaultPlanPersonForm = (): PlanPersonFormData => ({
@@ -642,6 +650,10 @@ export const createDefaultPlanPersonForm = (): PlanPersonFormData => ({
   ss_claim_age: 'fra',
   planning_age_years: '95',
   death_age_years: '',
+  ss_benefit_in_payment: null,
+  healthcare_included: true,
+  healthcare_pre65_monthly: null,
+  healthcare_medicare_monthly: null,
 });
 
 /** A budget item's fate in retirement (Spending tab). */
@@ -650,12 +662,17 @@ export interface SpendingFateFormData {
   amount_basis: SpendingAmountBasis;
   custom_monthly_amount: number | null;
   change_percent: string;
-  milestone_kind: MilestoneKind;
+  /** `loan_payoff`: when the loan in milestone_account is paid off. */
+  milestone_kind: SpendingMilestoneKind;
   milestone_person: string;
   milestone_age_years: string;
   milestone_date: string;
+  /** For `loan_payoff`: the loan account's uuid ('' for none chosen). */
+  milestone_account: string;
   inflation_class: InflationClass;
   follows_curve: boolean;
+  /** Whether the item's one-off months count in its actual figure. */
+  include_one_offs: boolean;
 }
 
 export const createDefaultSpendingFateForm = (): SpendingFateFormData => ({
@@ -667,8 +684,10 @@ export const createDefaultSpendingFateForm = (): SpendingFateFormData => ({
   milestone_person: 'household',
   milestone_age_years: '',
   milestone_date: '',
+  milestone_account: '',
   inflation_class: 'general',
   follows_curve: false,
+  include_one_offs: false,
 });
 
 /** "keep": the bulk dialog leaves that field of each selected item as it is (nothing sent for it). */
@@ -789,8 +808,14 @@ export interface RetirementAccountFormData {
   use_look_through: boolean;
   /** The plan's. */
   included: boolean;
+  /** The member's own contribution: a fixed amount a year, or a percent of the owner's salary. */
+  contribution_kind: 'amount' | 'percent';
   annual_contribution: number | null;
+  contribution_percent: string;
   annual_employer_contribution: number | null;
+  /** An employer match, "50% of contributions up to 6% of salary": both or neither ('' for none). */
+  employer_match_percent: string;
+  employer_match_limit_percent: string;
   /** A mixed account: the member's contribution is split as the balance is, or by its own split. */
   contribution_same_as_balance: boolean;
   contribution_split: TaxSplitFormData;
@@ -807,8 +832,12 @@ export const createDefaultRetirementAccountForm = (): RetirementAccountFormData 
   asset_mix_as_of: '',
   use_look_through: false,
   included: true,
+  contribution_kind: 'amount',
   annual_contribution: null,
+  contribution_percent: '',
   annual_employer_contribution: null,
+  employer_match_percent: '',
+  employer_match_limit_percent: '',
   contribution_same_as_balance: true,
   contribution_split: createDefaultTaxSplitForm(),
   employer_contribution_treatment: 'traditional',
@@ -837,6 +866,8 @@ export interface RetirementAssumptionsFormData {
     salary: string;
     social_security: string;
   };
+  /** Off: the plan pays no Social Security (a household outside the US system). */
+  social_security_enabled: boolean;
   ss_cut: { enabled: boolean; from_year: string; percent: string };
   spending_curve: RetirementSpendingCurve;
   phases: { slow_go_age: string; slow_go_percent: string; no_go_age: string; no_go_percent: string };
@@ -874,6 +905,7 @@ export const createRetirementAssumptionsForm = (settings: RetirementPlanSettings
     salary: text(settings.effective_tax_percent.salary),
     social_security: text(settings.effective_tax_percent.social_security),
   },
+  social_security_enabled: settings.social_security_enabled,
   ss_cut: { enabled: settings.ss_cut.enabled, from_year: text(settings.ss_cut.from_year), percent: text(settings.ss_cut.percent) },
   spending_curve: settings.spending_curve,
   phases: {

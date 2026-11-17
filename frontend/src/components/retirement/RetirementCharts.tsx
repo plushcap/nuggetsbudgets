@@ -20,6 +20,9 @@ export interface YearMarker {
 
 const NARROW = '(max-width: 519px)';
 
+/** Projected money in whole units of the ledger's currency: a projection is no more exact than that. */
+const WHOLE = { wholeUnits: true } as const;
+
 /** One label in every so many years along the bottom. */
 const yearTicks = (years: readonly number[], room: number): string[] => {
   const every = Math.max(1, Math.ceil(years.length / room));
@@ -196,15 +199,15 @@ export const BurnDownChart: React.FC<BurnDownProps> = ({ years, markers }) => {
       summary={
         first && last && peak
           ? balanceSummaryText(
-              { year: first.year, total: ledgerMoney(centsToAmount(first.total_balance_cents)) },
-              { year: peak.year, total: ledgerMoney(centsToAmount(peak.total_balance_cents)) },
-              { year: last.year, total: ledgerMoney(centsToAmount(last.total_balance_cents)) },
+              { year: first.year, total: ledgerMoney(centsToAmount(first.total_balance_cents), WHOLE) },
+              { year: peak.year, total: ledgerMoney(centsToAmount(peak.total_balance_cents), WHOLE) },
+              { year: last.year, total: ledgerMoney(centsToAmount(last.total_balance_cents), WHOLE) },
             )
           : 'No years to show.'
       }
-      note="Today’s dollars, at each year’s end"
+      note="In today’s dollars, at each year’s end"
       columns={['Year', ...treatments.map((t) => TREATMENT_SHORT[t]), 'Total']}
-      rows={years.map((y) => [String(y.year), ...treatments.map((t) => <Money key={t} amount={centsToAmount(y.balances[t])} />), <Money key="total" amount={centsToAmount(y.total_balance_cents)} />])}
+      rows={years.map((y) => [String(y.year), ...treatments.map((t) => <Money key={t} amount={centsToAmount(y.balances[t])} wholeUnits />), <Money key="total" amount={centsToAmount(y.total_balance_cents)} wholeUnits />])}
     >
       <Box height="300px">
         <ResponsiveLine
@@ -234,7 +237,7 @@ export const BurnDownChart: React.FC<BurnDownProps> = ({ years, markers }) => {
                 <Flex key={point.id} justify="between" gap="4">
                   <Text size="2">{String(point.seriesId)}</Text>
                   <Text size="2" weight="bold" className="tabular-nums">
-                    {ledgerMoney(Number(point.data.y))}
+                    {ledgerMoney(Number(point.data.y), WHOLE)}
                   </Text>
                 </Flex>
               ))}
@@ -298,12 +301,12 @@ export const IncomeSpendingChart: React.FC<{ years: readonly ProjectionYear[] }>
       title="Income and spending by year"
       summary={
         retired
-          ? `From ${retired.year} the savings make up what income doesn’t cover: ${ledgerMoney(centsToAmount(retired.withdrawals_total_cents))} that year.`
+          ? `From ${retired.year} the savings make up what income doesn’t cover: ${ledgerMoney(centsToAmount(retired.withdrawals_total_cents), WHOLE)} that year.`
           : 'Income covers spending in every year, without drawing on savings.'
       }
-      note="Bars: income and withdrawals · lines: spending"
+      note="In today’s dollars · bars: income and withdrawals · lines: spending"
       columns={['Year', ...keys, 'Essential spending', 'All spending']}
-      rows={data.map((d) => [d.year, ...keys.map((k) => <Money key={k} amount={d[k]} />), <Money key="e" amount={d.essentialSpending} />, <Money key="t" amount={d.allSpending} />])}
+      rows={data.map((d) => [d.year, ...keys.map((k) => <Money key={k} amount={d[k]} wholeUnits />), <Money key="e" amount={d.essentialSpending} wholeUnits />, <Money key="t" amount={d.allSpending} wholeUnits />])}
     >
       <Box height="300px">
         <ResponsiveBar<IncomeBar>
@@ -329,10 +332,10 @@ export const IncomeSpendingChart: React.FC<{ years: readonly ProjectionYear[] }>
                 {indexValue}
               </Text>
               <Text as="div" size="2">
-                {id}: {ledgerMoney(Number(value))}
+                {id}: {ledgerMoney(Number(value), WHOLE)}
               </Text>
               <Text as="div" size="2">
-                Spending: {ledgerMoney(d.allSpending)} ({ledgerMoney(d.essentialSpending)} essential)
+                Spending: {ledgerMoney(d.allSpending, WHOLE)} ({ledgerMoney(d.essentialSpending, WHOLE)} essential)
               </Text>
             </ChartTooltipBox>
           )}

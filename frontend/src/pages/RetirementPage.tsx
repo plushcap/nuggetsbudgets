@@ -1,7 +1,8 @@
 import React from 'react';
 import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { Button } from '@radix-ui/themes';
+import { Button, Flex, Text } from '@radix-ui/themes';
+import { DISCLOSURE_TEXT, SCOPE_TEXT } from '@nuggets/shared';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -9,6 +10,7 @@ import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
 import Notice from '../components/Notice';
 import { eyebrowText } from '../components/Eyebrow';
+import { SMALL_TEXT } from '../components/templateStyles';
 import { ParamTabPanel, ParamTabs, useParamTab, type ParamTab } from '../components/TabNav';
 import ScenarioPicker from '../components/retirement/ScenarioPicker';
 import HouseholdPeopleCard from '../components/retirement/HouseholdPeopleCard';
@@ -53,6 +55,20 @@ const TABS: readonly ParamTab<RetirementTab>[] = [
 const PLAN_PARAM = 'plan';
 
 const SUBTITLE = 'When the household can retire, and how long the savings last, in today’s dollars.';
+
+/** The page's footer, under every tab: what the planner is and isn't, and the hypothetical legend, once each. */
+const RetirementFooter: React.FC = () => (
+  <Flex asChild direction="column" gap="2" mt="6">
+    <footer aria-label="About these projections">
+      <Text as="p" color="gray" className={SMALL_TEXT}>
+        {SCOPE_TEXT}
+      </Text>
+      <Text as="p" color="gray" className={SMALL_TEXT}>
+        {DISCLOSURE_TEXT}
+      </Text>
+    </footer>
+  </Flex>
+);
 
 /** No base plan yet: the household's people first, then "Start a plan". */
 const StartPlan: React.FC = () => {
@@ -190,6 +206,7 @@ const RetirementPage: React.FC = () => {
         actions={<ScenarioPicker base={base} scenarios={scenarios} current={plan} onChoose={choosePlan} />}
       />
       {body}
+      <RetirementFooter />
     </PageContainer>
   );
 };

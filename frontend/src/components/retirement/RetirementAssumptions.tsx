@@ -6,7 +6,6 @@ import toast from 'react-hot-toast';
 import { Button, Flex, Grid, Link as TextLink, Table, Text } from '@radix-ui/themes';
 import {
   DEFAULT_RETIREMENT_SETTINGS,
-  DISCLOSURE_TEXT,
   RETIREMENT_RETURN_RISK,
   RETIREMENT_RETURN_SETS,
   RETIREMENT_RETURN_SET_IDS,
@@ -72,6 +71,7 @@ const assumptionsSchema = z
       salary: rate('Salary'),
       social_security: rate('Social Security'),
     }),
+    social_security_enabled: z.boolean(),
     ss_cut: z.object({ enabled: z.boolean(), from_year: numberText('From year', 2000, 2200, { decimals: 0 }), percent: rate('Cut') }),
     spending_curve: z.enum(RETIREMENT_SPENDING_CURVES),
     phases: z.object({
@@ -105,6 +105,7 @@ function settingsOf(form: RetirementAssumptionsFormData): RetirementPlanSettings
     state_tax_percent: n(form.state_tax_percent),
     taxable_gains_share_percent: n(form.taxable_gains_share_percent),
     effective_tax_percent: map(form.effective_tax_percent),
+    social_security_enabled: form.social_security_enabled,
     ss_cut: { enabled: form.ss_cut.enabled, from_year: n(form.ss_cut.from_year), percent: n(form.ss_cut.percent) },
     spending_curve: form.spending_curve,
     phases: map(form.phases),
@@ -169,7 +170,7 @@ export const MethodNotes: React.FC = () => (
       Market ups and downs are simulated separately, on the Overview: the same plan over many random market paths (Market ups and downs).
     </Text>
     <Text as="p" color="gray" className={SMALL_TEXT}>
-      Not modeled yet: Medicare premiums, Social Security for an unmarried partner, divorced spouses or children, and claiming strategies such as taking a survivor benefit early and one’s own at 70. {RETIREMENT_TAX_NOT_MODELLED}
+      Healthcare after work is a spending line of its own for each adult (a Marketplace premium before 65, then Medicare; People tab). Traditional money taken before 59½ owes the 10% early-withdrawal tax (not a workplace plan left at 55 or later, nor a 457(b)); Roth withdrawals come out of contributions first. Not modeled yet: 72(t) payments and Roth ladders, Social Security for an unmarried partner, divorced spouses or children, and claiming strategies such as taking a survivor benefit early and one’s own at 70. {RETIREMENT_TAX_NOT_MODELLED}
     </Text>
   </Flex>
 );
@@ -252,7 +253,7 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
     resolver: zodResolver(assumptionsSchema) as never,
   });
   useFormReset(reset, initial, [plan.uuid, JSON.stringify(effective)]);
-  const [returnSet, curve, cutEnabled, taxMode] = useWatch({ control, name: ['return_set', 'spending_curve', 'ss_cut.enabled', 'tax_mode'] });
+  const [returnSet, curve, cutEnabled, taxMode, ssEnabled] = useWatch({ control, name: ['return_set', 'spending_curve', 'ss_cut.enabled', 'tax_mode', 'social_security_enabled'] });
   const { errors } = formState;
   const scenarioChanges = isScenario ? Object.keys(plan.settings).length : 0;
 
@@ -309,6 +310,7 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
               id={id('return-set')}
               label="Return set"
               choices={RETIREMENT_RETURN_SET_IDS.map((set) => ({ value: set, label: returnSetLabel(set) }))}
+              hint={returnSet === 'custom' ? 'Your own figures, below.' : `${returnSetLabel(returnSet)}. ${RETIREMENT_RETURN_SETS[returnSet].source_note}`}
             />
             {returnSet === 'custom' && (
               <Grid columns="3" gap="3">
@@ -370,12 +372,24 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
           </FormSection>
           <FormSection title="Social Security">
             <ToggleField
-              label="Allow for the trust fund running short"
-              hint="The trustees project the fund can pay about 78% of benefits from the early 2030s unless the law changes."
-              checked={cutEnabled}
-              onCheckedChange={(checked) => setValue('ss_cut.enabled', checked, { shouldDirty: true })}
+              label="Pay Social Security"
+              hint={
+                ssEnabled
+                  ? 'The plan pays each person’s benefit by US Social Security rules. A household outside the US system turns this off.'
+                  : 'Off: the plan pays no Social Security to anyone, whatever the People tab says. For a household outside the US system.'
+              }
+              checked={ssEnabled}
+              onCheckedChange={(checked) => setValue('social_security_enabled', checked, { shouldDirty: true })}
             />
-            {cutEnabled && (
+            {ssEnabled && (
+              <ToggleField
+                label="Allow for the trust fund running short"
+                hint="The trustees project the fund can pay about 78% of benefits from the early 2030s unless the law changes."
+                checked={cutEnabled}
+                onCheckedChange={(checked) => setValue('ss_cut.enabled', checked, { shouldDirty: true })}
+              />
+            )}
+            {ssEnabled && cutEnabled && (
               <Grid columns="2" gap="3">
                 <TextNumberField control={control} name="ss_cut.from_year" id={id('cut-year')} label="From" unit="year" error={errors.ss_cut?.from_year} />
                 <TextNumberField control={control} name="ss_cut.percent" id={id('cut-percent')} label="Benefits cut by" unit="%" error={errors.ss_cut?.percent} />
@@ -487,9 +501,6 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
         <SectionCard title="Method" padded>
           <MethodNotes />
         </SectionCard>
-        <Notice tone="neutral" title="Hypothetical">
-          {DISCLOSURE_TEXT}
-        </Notice>
       </PageStack>
     </Grid>
   );

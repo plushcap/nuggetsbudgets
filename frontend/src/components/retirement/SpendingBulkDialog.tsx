@@ -176,7 +176,7 @@ const SpendingBulkDialog: React.FC<SpendingBulkDialogProps> = ({ open, onOpenCha
               <SelectField control={control} name="amount_basis" id={id('basis')} label="Amount" choices={[KEEP, ...choicesOf(BASIS_LABELS)]} />
             </Grid>
             {basis === 'custom' && (
-              <AmountField control={control} name="custom_monthly_amount" id={id('custom')} label="Custom amount, a month, for each" error={errors.custom_monthly_amount} />
+              <AmountField control={control} name="custom_monthly_amount" id={id('custom')} label="Custom amount, a month, for each, in today’s dollars" error={errors.custom_monthly_amount} />
             )}
             {fate === 'changes' && (
               <TextNumberField control={control} name="change_percent" id={id('change')} label="Changes by" unit="%" hint="−30 for 30% less, 20 for 20% more." error={errors.change_percent} />

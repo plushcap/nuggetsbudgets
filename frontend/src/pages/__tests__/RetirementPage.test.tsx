@@ -6,9 +6,12 @@ import {
   DEFAULT_RETIREMENT_SETTINGS,
   DISCLOSURE_TEXT,
   RETIREMENT_RETURN_RISK,
+  RETIREMENT_RETURN_SETS,
   benefitAtFraCents,
   planBenefitAtFraCents,
   projectRetirement,
+  SCOPE_TEXT,
+  retirementConfidence,
   simulateRetirement,
   type ProjectionYear,
   type RetirementModel,
@@ -70,6 +73,9 @@ const household = {
 type AccountMetaOver = Partial<RetirementModelAnswer['accounts'][number]>;
 type ModelPerson = RetirementModelAnswer['model']['people'][number];
 
+/** A spending row's figures with no one-off months, no short history and no loan. */
+const NO_EXTRAS = (cents: number) => ({ one_offs: [], actual_with_one_offs_monthly_cents: cents, short_history: false, loan_account_uuid: null, loan_payoff_date: null });
+
 function modelAnswer({
   planUuid = BASE_UUID,
   scenarioRows = false,
@@ -105,6 +111,7 @@ function modelAnswerOf({ planUuid, scenarioRows, splitAsOf, accountMeta, warning
           ss_claim_age_months: 67 * 12,
           planning_age_years: 95,
           death_age_years: null,
+          healthcare: { pre65_monthly_cents: null, medicare_monthly_cents: null },
         },
         {
           uuid: AVA,
@@ -178,13 +185,16 @@ function modelAnswerOf({ planUuid, scenarioRows, splitAsOf, accountMeta, warning
       },
     ],
     spending: [
-      { budget_item_uuid: GROCERIES, name: 'Groceries', category_name: 'Food', priority: 'high', source: 'default', actual_monthly_cents: 90_000, actual_source: 'history', history_months: 12, planned_monthly_cents: 85_000, row: null },
-      { budget_item_uuid: TRAVEL, name: 'Travel', category_name: 'Fun', priority: 'low', source: scenarioRows ? 'scenario' : 'default', actual_monthly_cents: 40_000, actual_source: 'history', history_months: 12, planned_monthly_cents: 50_000, row: null },
+      { budget_item_uuid: GROCERIES, name: 'Groceries', category_name: 'Food', priority: 'high', source: 'default', actual_monthly_cents: 90_000, actual_source: 'history', history_months: 12, planned_monthly_cents: 85_000, row: null, ...NO_EXTRAS(90_000) },
+      { budget_item_uuid: TRAVEL, name: 'Travel', category_name: 'Fun', priority: 'low', source: scenarioRows ? 'scenario' : 'default', actual_monthly_cents: 40_000, actual_source: 'history', history_months: 12, planned_monthly_cents: 50_000, row: null, ...NO_EXTRAS(40_000) },
     ],
     income_items: [{ budget_item_uuid: uuidFor(42, 9), name: 'Paycheck', actual_monthly_cents: 650_000, history_months: 12, planned_monthly_cents: 650_000 }],
     cash_flows: [],
     removed_cash_flows: [],
     warnings,
+    liabilities: [],
+    spending_basis: { window_start: '2025-11-01', window_end: '2026-10-31', unreviewed: { count: 0, cents: 0 }, archived: { count: 0, monthly_cents: 0, names: [] }, loan_transfers: { count: 0, monthly_cents: 0 } },
+    money: { currency: 'USD', us: true },
   };
 }
 
@@ -244,14 +254,14 @@ const renderPage = (route = '/retirement') => renderWithProviders(<Theme><Retire
 
 /**
  * The page's workers, answered at once on the test's thread: the solvers as they are, the market
- * simulation with 100 paths (the plan's 1,000 would take seconds a render here). The models it
- * was asked for are kept, so a test can see what was run.
+ * simulation and the confidence solve with 100 paths (the plan's 1,000 would take seconds a render
+ * here). The models the simulation was asked for are kept, so a test can see what was run.
  */
 const simulated: RetirementModel[] = [];
 class AnsweringWorker extends EventTarget {
   postMessage({ id, kind, model }: RetirementWorkerRequest) {
     if (kind === 'simulate') simulated.push(model);
-    const answer = kind === 'solve' ? solveRetirement(model) : simulateRetirement(model, { paths: 100 });
+    const answer = kind === 'solve' ? solveRetirement(model) : kind === 'confidence' ? retirementConfidence(model, { paths: 100 }) : simulateRetirement(model, { paths: 100 });
     this.dispatchEvent(new MessageEvent('message', { data: { id, answer } }));
   }
   terminate() {}
@@ -293,27 +303,41 @@ describe('RetirementPage', () => {
     serve();
     renderPage();
     const band = await screen.findByRole('group', { name: 'Our plan at a glance' });
-    expect(within(band).getByText('Earliest retirement: Sam')).toBeInTheDocument();
-    expect(within(band).getByText('Lasts to age 95')).toBeInTheDocument();
-    expect(within(band).getByText('Spending supported')).toBeInTheDocument();
+    // The headline is the earliest at the plan's confidence, the steady-returns date under it.
+    expect(await within(band).findByText('Earliest at 85% confidence: Sam')).toBeInTheDocument();
+    expect(within(band).getByText(/^At steady returns: [A-Z][a-z]{2} \d{4}$/)).toBeInTheDocument();
+    // The last survivor's age, named; the share of market paths that last.
+    expect(within(band).getByText('Lasts to Sam’s 95')).toBeInTheDocument();
+    expect(within(band).getByText(/^(\d+%|under 1%|over 99%) of market paths$/)).toBeInTheDocument();
+    expect(within(band).getByText('Spending supported at 85% confidence')).toBeInTheDocument();
+    expect(within(band).getByText('Spending supported at steady returns')).toBeInTheDocument();
     expect(within(band).getByText('Ending balance')).toBeInTheDocument();
     // The earliest retirement is a month and an age.
     expect(within(band).getByText(/^at \d+/)).toBeInTheDocument();
+    // Whole dollars: no cents in the cards.
+    expect(band.textContent).not.toMatch(/\$[\d,]+\.\d\d/);
     const table = screen.getByRole('region', { name: 'Year by year' });
     // From this year (2026, the months left) to the year Sam is 95.
     expect(within(table).getByRole('rowheader', { name: /2026/ })).toHaveTextContent('2 months');
     expect(within(table).getByRole('rowheader', { name: '2075' })).toBeInTheDocument();
+    expect(within(table).getByRole('columnheader', { name: 'Sam' })).toBeInTheDocument();
+    expect(table.textContent).not.toMatch(/\$[\d,]+\.\d\d/);
     expect(within(table).getByRole('button', { name: 'Export CSV' })).toBeInTheDocument();
-    // The page's legend, and the market simulation's.
-    expect(screen.getAllByText(DISCLOSURE_TEXT)).toHaveLength(2);
+    // The page's footer: the scope and the legend, once each.
+    expect(screen.getAllByText(DISCLOSURE_TEXT)).toHaveLength(1);
+    expect(screen.getAllByText(SCOPE_TEXT)).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'See the assumptions' })).toBeInTheDocument();
+    // The answer's assumptions in force: the default Social Security cut and no state tax.
+    expect(screen.getByText('Social Security reduced 22% from 2033')).toBeInTheDocument();
+    expect(screen.getByText('Federal tax only — no state tax set')).toBeInTheDocument();
+    expect(screen.getByText('In today’s dollars, after inflation.')).toBeInTheDocument();
   });
 
   it('shows the market simulation: the spending at the confidence first, the chances, the bands, the method and the seed', async () => {
     serve();
     renderPage();
     const band = await screen.findByRole('group', { name: 'Market ups and downs' });
-    expect(within(band).getByText('Spending supported, 85% confidence')).toBeInTheDocument();
+    expect(within(band).getByText('Spending supported at 85% confidence')).toBeInTheDocument();
     expect(await within(band).findByText(/a month in \d{4}, today’s dollars, holding in 85% of markets/)).toBeInTheDocument();
     expect(within(band).getByText('Plan as it is holds')).toBeInTheDocument();
     expect(within(band).getByText('Chance of a cut')).toBeInTheDocument();
@@ -326,8 +350,12 @@ describe('RetirementPage', () => {
     expect(screen.getByText(/A Monte Carlo simulation/)).toBeInTheDocument();
     expect(screen.getByText(new RegExp(`stock ${RETIREMENT_RETURN_RISK.volatility_percent.stock}%`))).toBeInTheDocument();
     expect(screen.getByText(/1,000 paths, seed 20261116\. Results vary with each run and over time/)).toBeInTheDocument();
-    expect(screen.getAllByText(DISCLOSURE_TEXT).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText(DISCLOSURE_TEXT)).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Run again' })).toBeInTheDocument();
+    // How large and how late a shortfall is, and the chance of one before 85.
+    expect(within(band).getByText('Short before 85')).toBeInTheDocument();
+    expect(within(band).getByText('How short')).toBeInTheDocument();
+    expect(screen.getByText(/Differences under about 2 points are noise at 1,000 paths/)).toBeInTheDocument();
   });
 
   it('runs again from a scenario by saving a new seed in the base plan, which the scenario shares', async () => {
@@ -493,6 +521,67 @@ describe('RetirementPage', () => {
     expect(await screen.findByText(/couldn’t be computed, so the plan leaves it out/)).toBeInTheDocument();
   });
 
+  it('lists what was assumed for you, closed until asked, each with the tab that changes it', async () => {
+    serve();
+    renderPage();
+    const toggle = await screen.findByRole('button', { name: /^Assumed for you \(\d+\)$/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('list', { name: 'Assumed for you' })).toBeNull();
+    await userEvent.click(toggle);
+    const list = screen.getByRole('list', { name: 'Assumed for you' });
+    const planningAge = within(list).getByText('Sam lives to 95.').closest('li') as HTMLElement;
+    expect(within(list).getByText(/Social Security is cut 22% from 2033/)).toBeInTheDocument();
+    await userEvent.click(within(planningAge).getByRole('button', { name: 'Change on People' }));
+    expect(await screen.findByRole('tab', { name: /^People/, selected: true })).toBeInTheDocument();
+  });
+
+  it('names the return set by its label, and the taxes’ early-withdrawal column', async () => {
+    serve();
+    renderPage();
+    await screen.findByRole('region', { name: 'Year by year' });
+    expect(screen.getByText(new RegExp(`Returns: ${RETIREMENT_RETURN_SETS[DEFAULT_RETIREMENT_SETTINGS.return_set as keyof typeof RETIREMENT_RETURN_SETS].label.replace(/[()]/g, '.')}`))).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('radio', { name: 'Taxes by year' }));
+    const table = await screen.findByRole('region', { name: 'Taxes by year' });
+    expect(within(table).getByRole('columnheader', { name: 'Early withdrawal' })).toBeInTheDocument();
+  });
+
+  it('sends each new warning to the tab that fixes it', async () => {
+    mockApi({
+      'GET /retirement/plans': { base: basePlan, scenarios: [] },
+      'GET /retirement/plans/:uuid/model': {
+        ...modelAnswer(),
+        warnings: [
+          { code: 'SS_BENEFIT_MISSING', account_uuid: null, person_uuid: SAM, message: 'Sam has no Social Security benefit.' },
+          { code: 'LOAN_END_UNSET', account_uuid: null, message: 'Car loan continues for the whole plan.' },
+        ],
+      },
+    });
+    renderPage();
+    const ss = (await screen.findByText('No Social Security entered')).closest('[role="note"]') as HTMLElement;
+    expect(within(ss).getByRole('button', { name: 'Go to People' })).toBeInTheDocument();
+    const loan = screen.getByText('A loan payment never ends').closest('[role="note"]') as HTMLElement;
+    await userEvent.click(within(loan).getByRole('button', { name: 'Go to Spending' }));
+    expect(await screen.findByRole('tab', { name: /^Spending/, selected: true })).toBeInTheDocument();
+  });
+
+  it('says the plan’s rules are US federal when the ledger’s currency isn’t US dollars, and leaves out a cut that is off', async () => {
+    const answer = modelAnswer();
+    mockApi({
+      'GET /retirement/plans': { base: basePlan, scenarios: [] },
+      'GET /retirement/plans/:uuid/model': {
+        ...answer,
+        model: { ...answer.model, settings: { ...DEFAULT_RETIREMENT_SETTINGS, ss_cut: { ...DEFAULT_RETIREMENT_SETTINGS.ss_cut, enabled: false }, state_tax_percent: 4 } },
+        money: { currency: 'EUR', us: false },
+      },
+    });
+    renderPage();
+    const notice = (await screen.findByText('The plan’s rules are US federal')).closest('[role="note"]') as HTMLElement;
+    expect(notice).toHaveTextContent('EUR');
+    expect(within(notice).getByRole('button', { name: 'Go to Assumptions' })).toBeInTheDocument();
+    expect(screen.queryByText(/Social Security reduced/)).toBeNull();
+    expect(screen.queryByText('Federal tax only — no state tax set')).toBeNull();
+  });
+
   it('saves a person’s plan figures, and shows what the claim age pays', async () => {
     const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ uuid: uuidFor(43, 1), person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 70 * 12, planning_age_years: 95, death_age_years: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
     renderPage('/retirement?tab=people');
@@ -516,6 +605,10 @@ describe('RetirementPage', () => {
       ss_claim_age_months: 67 * 12,
       planning_age_years: 95,
       death_age_years: null,
+      ss_benefit_in_payment: null,
+      healthcare_included: true,
+      healthcare_pre65_monthly: null,
+      healthcare_medicare_monthly: null,
     });
   });
 
@@ -570,8 +663,10 @@ describe('RetirementPage', () => {
       milestone_person_id: null,
       milestone_age_years: null,
       milestone_date: null,
+      milestone_account_uuid: null,
       inflation_class: 'general',
       follows_curve: false,
+      include_one_offs: false,
     });
   });
 
