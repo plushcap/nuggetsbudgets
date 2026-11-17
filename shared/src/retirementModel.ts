@@ -254,6 +254,12 @@ export interface RetirementModelAccount {
    * `taxable_gains_share_percent` applies). Read in the `federal` tax mode.
    */
   gains_fraction: number | null;
+  /**
+   * For a traditional or Roth account, which IRS contribution limit applies: an IRA's, or a
+   * workplace plan's (401(k), 403(b), 457(b)). Absent or null: a workplace plan's
+   * (contributionLimitOfSubtype in retirementContributionLimits.ts reads it from the account's kind).
+   */
+  contribution_limit?: 'workplace' | 'ira' | null | undefined;
 }
 
 export interface RetirementModelSpendingItem {

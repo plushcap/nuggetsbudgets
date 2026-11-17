@@ -294,32 +294,34 @@ describe('death ages already passed', () => {
 });
 
 describe('a married couple’s pension with no survivor percent', () => {
+  // With a cash account to save the pension's surplus in: else SURPLUS_NO_ACCOUNT says so too.
+  const saving = (over: Parameters<typeof model>[0]) => model({ accounts: [account()], ...over });
   // Younger than its owner (born 1967), so outlives them at the same planning age.
   const spouse = person({ uuid: 'person-b', name: 'Blair', relationship: 'spouse', birth_date: '1970-03-15' });
   const pension = cashFlow({ uuid: 'pension', name: 'Teachers’ pension', direction: 'income', kind: 'pension', amount_cents: 300_000, frequency: 'monthly', owner_person_uuid: 'person-a' });
 
   it('is warned of: it stops at its owner’s death', () => {
-    const warnings = retirementModelWarnings(model({ people: [person(), spouse], cash_flows: [pension] }));
+    const warnings = retirementModelWarnings(saving({ people: [person(), spouse], cash_flows: [pension] }));
     expect(warnings).toEqual([expect.objectContaining({ code: 'PENSION_SURVIVOR_UNSET', cash_flow_uuid: 'pension', person_uuid: 'person-a' })]);
     expect(warnings[0]?.message).toContain('Teachers’ pension stops at Alex’s death');
   });
 
   it('isn’t, with a survivor percent, without an owner, for a single person or an unmarried couple', () => {
     const partner = { ...spouse, relationship: 'partner' as const };
-    expect(retirementModelWarnings(model({ people: [person(), spouse], cash_flows: [{ ...pension, survivor_percent: 0 }] }))).toEqual([]);
-    expect(retirementModelWarnings(model({ people: [person(), spouse], cash_flows: [{ ...pension, owner_person_uuid: null }] }))).toEqual([]);
-    expect(retirementModelWarnings(model({ people: [person()], cash_flows: [pension] }))).toEqual([]);
-    expect(retirementModelWarnings(model({ people: [person(), partner], cash_flows: [pension] }))).toEqual([]);
+    expect(retirementModelWarnings(saving({ people: [person(), spouse], cash_flows: [{ ...pension, survivor_percent: 0 }] }))).toEqual([]);
+    expect(retirementModelWarnings(saving({ people: [person(), spouse], cash_flows: [{ ...pension, owner_person_uuid: null }] }))).toEqual([]);
+    expect(retirementModelWarnings(saving({ people: [person()], cash_flows: [pension] }))).toEqual([]);
+    expect(retirementModelWarnings(saving({ people: [person(), partner], cash_flows: [pension] }))).toEqual([]);
     // An owner dead before the plan starts: no year loses it (their death age is warned of instead).
-    expect(retirementModelWarnings(model({ people: [person({ death_age_years: 50 }), spouse], cash_flows: [pension] })).map((w) => w.code)).toEqual(['DEATH_AGE_PASSED']);
+    expect(retirementModelWarnings(saving({ people: [person({ death_age_years: 50 }), spouse], cash_flows: [pension] })).map((w) => w.code)).toEqual(['DEATH_AGE_PASSED']);
     // Part-time work stops at a death by design: no warning.
-    expect(retirementModelWarnings(model({ people: [person(), spouse], cash_flows: [{ ...pension, kind: 'part_time' }] }))).toEqual([]);
+    expect(retirementModelWarnings(saving({ people: [person(), spouse], cash_flows: [{ ...pension, kind: 'part_time' }] }))).toEqual([]);
   });
 
   it('isn’t, when the spouse doesn’t outlive the owner: there are no survivor years to lose it in', () => {
     // The spouse dead before the plan starts.
-    expect(retirementModelWarnings(model({ people: [person(), { ...spouse, death_age_years: 50 }], cash_flows: [pension] })).map((w) => w.code)).toEqual(['DEATH_AGE_PASSED']);
+    expect(retirementModelWarnings(saving({ people: [person(), { ...spouse, death_age_years: 50 }], cash_flows: [pension] })).map((w) => w.code)).toEqual(['DEATH_AGE_PASSED']);
     // The spouse dying first.
-    expect(retirementModelWarnings(model({ people: [person({ death_age_years: 95 }), { ...spouse, death_age_years: 70 }], cash_flows: [pension] }))).toEqual([]);
+    expect(retirementModelWarnings(saving({ people: [person({ death_age_years: 95 }), { ...spouse, death_age_years: 70 }], cash_flows: [pension] }))).toEqual([]);
   });
 });

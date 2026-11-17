@@ -1,4 +1,5 @@
 import { monthIndexOf } from './retirementDates.js';
+import { projectRetirement, type ProjectionReport } from './retirementEngine.js';
 import type { RetirementModelWarning } from './retirementApi.js';
 import type { RetirementModel } from './retirementModel.js';
 import { deathMonthIndex, marriedCouple } from './retirementSocialSecurity.js';
@@ -14,6 +15,16 @@ import { deathMonthIndex, marriedCouple } from './retirementSocialSecurity.js';
  * - **PENSION_SURVIVOR_UNSET:** a pension or annuity owned by one of a married couple with no
  *   `survivor_percent`. The engine reads that as single-life: it stops at the owner's death, so the
  *   survivor's years go without it. A joint-and-survivor pension needs its percent set.
+ * - **NEGATIVE_BALANCE:** an included account below 0 (an overdrawn account, say): the engine
+ *   treats it as a debt, paid first out of a surplus or the withdrawal, which doesn't grow.
+ * - **SURPLUS_NO_ACCOUNT:** the projection saves a surplus but the plan has no taxable or cash
+ *   account of its own (a mixed account's parts don't count), so the engine keeps it in an
+ *   implicit "Unallocated savings" bucket at the cash return. Including a savings account says where.
+ * - **CONTRIBUTION_CAPPED:** an account's contributions in the plan's first year (its first whole
+ *   year when the first is a part one) are more than the IRS limits or the person's wages allow,
+ *   so the engine pays in less (retirementContributionLimits.ts).
+ *
+ * The last two run the projection once, to see what it does.
  */
 export function retirementModelWarnings(model: RetirementModel): RetirementModelWarning[] {
   const warnings: RetirementModelWarning[] = [];
@@ -61,5 +72,45 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
       });
     }
   }
+  const accountName = new Map(model.accounts.map((a) => [a.uuid, a.name]));
+  for (const account of model.accounts) {
+    if (!account.included || account.balance_cents >= 0) continue;
+    warnings.push({
+      code: 'NEGATIVE_BALANCE',
+      account_uuid: account.uuid,
+      message: `${account.name} is below zero (${dollars(account.balance_cents)}), so the plan treats it as a debt: it is paid off first, out of the first surplus or withdrawal. If it is a loan or a card, mark the account a liability, which keeps it out of the plan.`,
+    });
+  }
+
+  const report: ProjectionReport = { unallocated_saved_cents: 0, capped: [] };
+  projectRetirement(model, { report });
+  if (report.unallocated_saved_cents > 0) {
+    warnings.push({
+      code: 'SURPLUS_NO_ACCOUNT',
+      account_uuid: null,
+      message: 'The plan saves money in some years but has no savings account to put it in (a taxable or cash account of its own), so it keeps it as “Unallocated savings” at the cash return. Include a savings or brokerage account in the plan to say where it goes.',
+    });
+  }
+  // The first year with a cap; a part first year's contributions are its months' share, so the
+  // first whole year says it better when it is capped too.
+  const firstYear = report.capped[0]?.year;
+  const partFirst = firstYear === startYear && startIndex % 12 !== 0;
+  const whole = report.capped.filter((c) => firstYear !== undefined && c.year === firstYear + 1);
+  const shown = partFirst && whole.length > 0 ? whole : report.capped.filter((c) => c.year === firstYear);
+  const nameOfPerson = new Map(model.people.map((p) => [p.uuid, p.name]));
+  for (const cap of shown) {
+    const name = accountName.get(cap.account_uuid) ?? 'An account';
+    const who = cap.person_uuid === null ? 'the household' : (nameOfPerson.get(cap.person_uuid) ?? 'its owner');
+    const why = cap.reason === 'wages' ? `more than ${who}’s wages that year` : `more than the IRS limits allow ${who} that year`;
+    warnings.push({
+      code: 'CONTRIBUTION_CAPPED',
+      account_uuid: cap.account_uuid,
+      ...(cap.person_uuid !== null && { person_uuid: cap.person_uuid }),
+      message: `${name}’s contributions in ${cap.year}, ${dollars(cap.asked_cents)} with the employer’s, are ${why}, so the plan pays in ${dollars(cap.paid_cents)}. Lower them on the Accounts tab.`,
+    });
+  }
   return warnings;
 }
+
+/** Whole dollars, as a warning says an amount. */
+const dollars = (cents: number): string => `${cents < 0 ? '−' : ''}$${Math.round(Math.abs(cents) / 100).toLocaleString('en-US')}`;

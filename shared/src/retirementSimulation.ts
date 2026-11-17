@@ -1,4 +1,4 @@
-import { householdRetirementMonthIndex, maxSustainableSpending, projectRetirement, type ProjectionOptions } from './retirementEngine.js';
+import { householdRetirementMonthIndex, maxSustainableSpending, projectRetirement, spendingReportRow, type ProjectionOptions } from './retirementEngine.js';
 import type { ProjectionYear, RetirementModel, SustainableSpending } from './retirementModel.js';
 import {
   SIMULATION_PATHS_MAX,
@@ -19,10 +19,16 @@ import {
  * The method:
  * - **Returns are lognormal**, a year at a time and independent from year to year: the gross real
  *   return 1 + r of a class is exp(μ + σZ), Z standard normal. μ = ln(1 + g), g the return set's
- *   return made real at the plan's inflation, so **the geometric mean (the median) matches the
- *   set**: the median path grows as the deterministic projection does, and the arithmetic mean is
- *   higher, (1 + g)·exp(σ²/2) − 1. The sets' figures are compound (geometric) forecasts, which is
- *   why. σ is set so the return's standard deviation is the class's volatility (below), exactly:
+ *   return made real at the plan's inflation, so **each class's geometric mean (its median)
+ *   matches the set**, and its arithmetic mean is higher, (1 + g)·exp(σ²/2) − 1. The sets' figures
+ *   are compound (geometric) forecasts, which is why. An account's return a year is its
+ *   allocation's weighted average of the classes' (accountPathRate: rebalanced to its mix every
+ *   year), and the median of that mix is *above* the weighted average of the classes' medians, the
+ *   deterministic projection's rate: a mix's variance is less than its classes' weighted variance
+ *   (they aren't perfectly correlated), so less is lost to volatility drag. For 60/40 at the
+ *   default risk that is about +0.26% a year. This is the rebalancing (diversification) return,
+ *   real and kept: so a 100% one-class account's median path grows as the deterministic one, and a
+ *   mixed account's a little faster. The page and SIMULATION_METHOD_TEXT say so. σ is set so the return's standard deviation is the class's volatility (below), exactly:
  *   e^{σ²} = (1 + √(1 + 4v²/(1 + g)²)) / 2.
  * - **Correlated** through the classes' correlation matrix, applied to the normals (the log
  *   returns) by its Cholesky factor.
@@ -85,7 +91,9 @@ export const RETIREMENT_RETURN_RISK: RetirementReturnRiskTable = {
 /** The method in a few sentences, as the page and the projection route say it (FINRA Rule 2214: describe the method and its assumptions). */
 export const SIMULATION_METHOD_TEXT =
   'A Monte Carlo simulation: the plan is projected once on each of many market paths. Each year of a path draws a real return for stock, bonds and cash at random, ' +
-  'lognormal and correlated, centred so the median return is the return set’s and spread by each class’s volatility. Inflation, spending and income stay as planned; only returns vary. ' +
+  'lognormal and correlated, centred so each class’s median return is the return set’s and spread by each class’s volatility. ' +
+  'An account holding a mix is kept at its mix each year, so its median grows a little faster than the steady-returns line (about a quarter of a point a year for 60/40 stock and bonds): the classes don’t fall together. ' +
+  'Inflation, spending and income stay as planned; only returns vary. ' +
   'The draws come from a seed, so the same seed gives the same run; results vary with each run and over time. The spending supported is solved on the same paths.';
 
 /** A simulation's run: how many paths, the seed, the target confidence (percent), and whether to solve the spending supported at it. */
@@ -458,10 +466,11 @@ function confidenceSpending(
   };
   const run = (essential: number, optional: number) => projectRetirement(model, { essential_multiplier: essential, optional_multiplier: optional });
   const fullYear = Math.ceil(householdRetirementMonthIndex(model) / 12);
-  const reportYear = (years: readonly ProjectionYear[]): ProjectionYear | undefined => years.find((row) => row.year >= fullYear && row.months === 12) ?? years[years.length - 1];
-  const monthly = (essential: number, optional: number): number => {
-    const row = reportYear(run(essential, optional).years);
-    return row && row.months > 0 ? Math.round(row.spending.total_cents / row.months) : 0;
+  const reportYear = (years: readonly ProjectionYear[]): ProjectionYear | undefined => spendingReportRow(years, fullYear, null);
+  /** The answer at a scale: the spending a month in the year it is read in, and that year (spendingReportRow). */
+  const answerAt = (essential: number, optional: number, scope: SustainableSpending['scope']): { monthly: number; year: number | null } => {
+    const row = spendingReportRow(run(essential, optional).years, fullYear, scope);
+    return { monthly: row && row.months > 0 ? Math.round(row.spending.total_cents / row.months) : 0, year: row?.year ?? null };
   };
   const peak = (years: readonly ProjectionYear[]): number => years.reduce((most, row) => Math.max(most, row.spending.total_cents), 0);
   const deterministic = maxSustainableSpending(model);
@@ -510,9 +519,11 @@ function confidenceSpending(
 
   if (optionalPeak > 0 && passes(1, 0)) {
     const { scale, capped } = searchMax((m) => passes(1, m), optionalPeak, guessFor('optional'));
-    return { scope: 'optional', multiplier: scale, monthly_spending_cents: monthly(1, scale), year, achievable: true, capped };
+    const at = answerAt(1, scale, 'optional');
+    return { scope: 'optional', multiplier: scale, monthly_spending_cents: at.monthly, year: at.year ?? year, achievable: true, capped };
   }
   if (!passes(0, 0)) return { scope: 'all', multiplier: 0, monthly_spending_cents: 0, year, achievable: false, capped: false };
   const { scale, capped } = searchMax((m) => passes(m, m), peak(run(1, 1).years), guessFor('all'));
-  return { scope: 'all', multiplier: scale, monthly_spending_cents: monthly(scale, scale), year, achievable: true, capped };
+  const at = answerAt(scale, scale, 'all');
+  return { scope: 'all', multiplier: scale, monthly_spending_cents: at.monthly, year: at.year ?? year, achievable: true, capped };
 }

@@ -159,7 +159,7 @@ describe('projectRetirement: income and contributions', () => {
 });
 
 describe('projectRetirement: fates, curves and flows', () => {
-  const retiree = person({ birth_date: '1967-07-10', retirement_age_months: 60 * 12 });
+  const retiree = person({ birth_date: '1967-07-10', retirement_age_months: 60 * 12, annual_salary_cents: 6_000_000 });
   const child = person({ uuid: 'child', name: 'Sam', birth_date: '2010-09-01', relationship: 'child', in_plan: false });
 
   it('ends an item when a child reaches an age', () => {
@@ -280,8 +280,8 @@ describe('projectRetirement: a mixed account (several sources in one balance)', 
     expect(first.balances.traditional).toBe(500_000);
     expect(first.balances.roth).toBe(1_500_000 + 500_000);
     expect(first.contributions_cents).toBe(2_500_000);
-    // Only the traditional $5,000 is pre-tax.
-    expect(first.taxes_cents).toBe(Math.round((10_000_000 - 500_000) * 0.22));
+    // Only the traditional $5,000 is pre-tax; the Roth match is income to the employee.
+    expect(first.taxes_cents).toBe(Math.round((10_000_000 - 500_000 + 500_000) * 0.22));
   });
 
   it("splits the member's contribution by the account's split without its own, and keeps a pre-tax match traditional", () => {
@@ -446,7 +446,7 @@ describe('the household retirement: when the last working person retires', () =>
   });
 
   it('takes the latest of two working people, and today when no one works', () => {
-    const later = person({ uuid: 'person-b', birth_date: '1970-03-15', retirement_age_months: 780 }); // March 2035
+    const later = person({ uuid: 'person-b', birth_date: '1970-03-15', retirement_age_months: 780, annual_salary_cents: 5_000_000 }); // March 2035
     const item = spendingItem({ monthly_cents: 50_000, fate: 'starts', milestone: null });
     const both = projectRetirement(model({ people: [a, later], spending: [item] }));
     expect(yearOf(both.years, 2034).spending.total_cents).toBe(0);
@@ -492,7 +492,7 @@ describe('Social Security: from the first month the person is the claim age all 
 describe('earliestRetirement: a plan that succeeds early but not late', () => {
   it('finds retiring today when a later age fails (no binary search over a non-monotonic plan)', () => {
     const plan = model({
-      people: [person({ birth_date: '1972-01-15', retirement_age_months: 60 * 12 })],
+      people: [person({ birth_date: '1972-01-15', retirement_age_months: 60 * 12, annual_salary_cents: 100_000 })],
       accounts: [account({ balance_cents: 30_000_000 })],
       spending: [
         spendingItem({ monthly_cents: 50_000 }),
@@ -526,7 +526,7 @@ describe('earliestRetirement: a plan that succeeds early but not late', () => {
   it('answers retiring today in a plan that later ages fail, started on the 1st', () => {
     const plan = model({
       start_date: '2027-01-01',
-      people: [person({ birth_date: '1972-01-15', retirement_age_months: 60 * 12 })],
+      people: [person({ birth_date: '1972-01-15', retirement_age_months: 60 * 12, annual_salary_cents: 100_000 })],
       accounts: [account({ balance_cents: 30_000_000 })],
       spending: [
         spendingItem({ monthly_cents: 50_000 }),
@@ -571,8 +571,8 @@ describe('earliestRetirement: the yearly scan and its monthly refinement', () =>
   });
 
   it('refines to a month between the yearly ages', () => {
-    // The first plan above: 52 years and 9 months today (621 months), the earliest 818, 16 years and
-    // 5 months on: no yearly age, found by the monthly pass after 621 + 12 × 17 = 825 succeeds (813 fails).
+    // The first plan above: 52 years and 9 months today (621 months), the earliest 815, 16 years and
+    // 2 months on: no yearly age, found by the monthly pass after 621 + 12 × 17 = 825 succeeds (813 fails).
     const plan = model({
       people: [person({ birth_date: '1975-04-15', retirement_age_months: 67 * 12, annual_salary_cents: 8_000_000, ss_benefit_at_fra_cents: 220_000 })],
       accounts: [account({ tax_treatment: 'traditional', balance_cents: 20_000_000, expected_return_percent: 6.5, annual_contribution_cents: 1_500_000 })],
@@ -582,7 +582,7 @@ describe('earliestRetirement: the yearly scan and its monthly refinement', () =>
         spendingItem({ budget_item_uuid: 'travel', monthly_cents: 80_000, essential: false, fate: 'starts', milestone: { kind: 'retirement', person_uuid: null } }),
       ],
     });
-    expect(earliestRetirement(plan)[0]?.age_months).toBe(818);
+    expect(earliestRetirement(plan)[0]?.age_months).toBe(815);
   });
 });
 

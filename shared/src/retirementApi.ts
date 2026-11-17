@@ -680,9 +680,25 @@ export interface RetirementModelWarning {
    * age (or planning age, without one) is at or below the age they reach in the start year, so the plan has them
    * die at the end of its first year or before it (`person_uuid`). PENSION_SURVIVOR_UNSET: a pension
    * or annuity of one of a married couple has no survivor percent, so it stops at its owner's death
-   * (a single-life pension; `cash_flow_uuid`, `person_uuid` the owner). See retirementModelWarnings.
+   * (a single-life pension; `cash_flow_uuid`, `person_uuid` the owner). SURPLUS_NO_ACCOUNT: the plan
+   * saves a surplus but has no taxable or cash account of its own to save it in, so it is kept in an
+   * implicit "Unallocated savings" bucket at the cash return; include a savings account.
+   * NEGATIVE_BALANCE: an included account's balance is below 0, so the plan treats it as a debt paid
+   * first (`account_uuid`). CONTRIBUTION_CAPPED: an account's contributions are more than the IRS
+   * limits or the person's wages allow, so the plan pays in less (`account_uuid`, `person_uuid`). See
+   * retirementModelWarnings.
    */
-  code: 'BALANCE_UNAVAILABLE' | 'TAX_SPLIT_INVALID' | 'SETTINGS_INVALID' | 'CASH_FLOW_INVALID' | 'ASSET_MIX_MISSING' | 'DEATH_AGE_PASSED' | 'PENSION_SURVIVOR_UNSET';
+  code:
+    | 'BALANCE_UNAVAILABLE'
+    | 'TAX_SPLIT_INVALID'
+    | 'SETTINGS_INVALID'
+    | 'CASH_FLOW_INVALID'
+    | 'ASSET_MIX_MISSING'
+    | 'DEATH_AGE_PASSED'
+    | 'PENSION_SURVIVOR_UNSET'
+    | 'SURPLUS_NO_ACCOUNT'
+    | 'NEGATIVE_BALANCE'
+    | 'CONTRIBUTION_CAPPED';
   /** The account it is about; null for the codes about no account. */
   account_uuid: string | null;
   /** For CASH_FLOW_INVALID and PENSION_SURVIVOR_UNSET: the flow (the model's) it is about. */

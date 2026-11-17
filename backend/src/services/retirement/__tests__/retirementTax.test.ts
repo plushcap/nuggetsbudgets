@@ -388,9 +388,9 @@ describe('the federal mode in a household', () => {
         ).years,
         2027,
       ).tax.payroll_cents;
-    // 8,000 less wages saves 1.45% Medicare and 0.9% additional Medicare: 188, not 7.65% (612).
-    expect(payrollWith(0, null) - payrollWith(800_000, null)).toBe(18_800);
-    expect(payrollWith(0, 'w') - payrollWith(800_000, 'w')).toBe(18_800);
+    // 4,000 less wages saves 1.45% Medicare and 0.9% additional Medicare: 94, not 7.65% (306).
+    expect(payrollWith(0, null) - payrollWith(400_000, null)).toBe(9_400);
+    expect(payrollWith(0, 'w') - payrollWith(400_000, 'w')).toBe(9_400);
   });
 
   it('takes an owner’s HSA contributions off their own wages', () => {
