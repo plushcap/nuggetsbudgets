@@ -1,8 +1,6 @@
 import React from 'react';
 import { Box, Flex, Text } from '@radix-ui/themes';
-import { ResponsiveLine } from '@nivo/line';
-
-type LineMarker = NonNullable<React.ComponentProps<typeof ResponsiveLine>['markers']>[number];
+import { ResponsiveLine, type LineCustomSvgLayerProps } from '@nivo/line';
 import { ResponsiveBar, type BarCustomLayerProps } from '@nivo/bar';
 import { MODEL_TAX_TREATMENTS, type ModelTaxTreatment, type ProjectionYear } from '@nuggets/shared';
 import ChartFigure from '../ChartFigure';
@@ -51,6 +49,112 @@ const Legend: React.FC<{ items: { label: string; color: string; dashed?: boolean
   </Flex>
 );
 
+type ChartTheme = ReturnType<typeof useChartTheme>;
+
+/** One tax treatment's balances, a series of the burn-down chart. */
+type BalanceSeries = { id: string; color: string; data: { x: string; y: number }[] };
+
+/** A marker's badge: a circle with its number, over its line above the plot. */
+const BADGE_RADIUS = 7;
+/** The height of one row of badges, and the space between the plot and the first. */
+const BADGE_ROW = 17;
+const BADGE_GAP = 6;
+/** Badges closer than this (centre to centre) go on another row. */
+const BADGE_MIN_GAP = BADGE_RADIUS * 2 + 2;
+/** Rows of badges at most: beyond them a badge overlaps the row whose badge is furthest away. */
+const MAX_BADGE_ROWS = 6;
+/** The narrowest plot the badges' rows are worked out for: a phone's (390px less the gutters, card and axis), and a desktop's at its narrowest. */
+const NARROW_PLOT_WIDTH = 240;
+const WIDE_PLOT_WIDTH = 360;
+
+/**
+ * The rows of badges the markers need on a plot this wide or wider, by their years' places on the
+ * point scale (evenly spaced): the room the chart keeps above the plot. A wider plot spreads them
+ * further apart, so it needs no more.
+ */
+export function badgeRowsNeeded(markerYears: readonly number[], years: readonly number[], plotWidth: number): number {
+  if (markerYears.length === 0) return 0;
+  const step = years.length > 1 ? plotWidth / (years.length - 1) : 0;
+  const xs = markerYears.map((year) => Math.max(0, years.indexOf(year)) * step);
+  return Math.max(...badgeRows(xs)) + 1;
+}
+
+/**
+ * The row each badge goes on, for badges at these x positions (in order, left to right): the
+ * first row whose last badge it clears, else the row whose last badge is furthest away, so
+ * markers a year or two apart on a phone stack rather than overlap.
+ */
+export function badgeRows(xs: readonly number[], minGap = BADGE_MIN_GAP, maxRows = MAX_BADGE_ROWS): number[] {
+  const lastX: number[] = [];
+  return xs.map((x) => {
+    let row = lastX.findIndex((prev) => x - prev >= minGap);
+    if (row === -1) {
+      if (lastX.length < maxRows) row = lastX.length;
+      else row = lastX.reduce((best, prev, at) => (prev < (lastX[best] ?? Infinity) ? at : best), 0);
+    }
+    lastX[row] = x;
+    return row;
+  });
+}
+
+/**
+ * The marked years drawn on the chart: a dashed line at each, and above the plot a numbered
+ * badge, which the key under the chart spells out. A label written along the line was clipped
+ * at the plot's top once it ran longer than the plot is tall ("Morgan and Sasha claim SS").
+ */
+const yearMarkerLayer = (markers: readonly YearMarker[], chart: ChartTheme, maxRows: number) =>
+  function YearMarkers({ xScale, innerHeight }: LineCustomSvgLayerProps<BalanceSeries>) {
+    // Numbered by the key's order; a year the scale doesn't have (no series to draw) is left out.
+    const placed = markers
+      .map((m, at) => ({ year: m.year, number: at + 1, x: Number((xScale as unknown as (v: string) => number)(String(m.year))) }))
+      .filter((m) => Number.isFinite(m.x));
+    // No more rows than the room kept above the plot: a badge beyond them would be cut off.
+    const rows = badgeRows(placed.map((m) => m.x), BADGE_MIN_GAP, maxRows);
+    return (
+      <g>
+        {placed.map(({ year, number, x }, at) => {
+          const cy = -BADGE_GAP - BADGE_RADIUS - (rows[at] ?? 0) * BADGE_ROW;
+          return (
+            <g key={year} data-marker-year={year}>
+              <line x1={x} x2={x} y1={cy + BADGE_RADIUS} y2={innerHeight} stroke={chart.axis} strokeWidth={1} strokeDasharray="4 4" />
+              <circle cx={x} cy={cy} r={BADGE_RADIUS} fill={chart.panel} stroke={chart.text} strokeWidth={1} />
+              <text x={x} y={cy} textAnchor="middle" dominantBaseline="central" fontSize={10} fontWeight={600} fill={chart.textStrong}>
+                {number}
+              </text>
+            </g>
+          );
+        })}
+      </g>
+    );
+  };
+
+/** The marked years in words, under the chart, each by its badge's number: never cut short. */
+const MarkerKey: React.FC<{ markers: readonly YearMarker[]; chart: ChartTheme }> = ({ markers, chart }) =>
+  markers.length === 0 ? null : (
+    <Flex asChild direction="column" gap="1" mt="2">
+      <ol aria-label="Marked years">
+        {markers.map((m, at) => (
+          <Flex asChild key={m.year} align="start" gap="2">
+            <li>
+              <svg width="16" height="16" viewBox="0 0 16 16" className="shrink-0" aria-hidden="true">
+                <circle cx="8" cy="8" r="7" fill={chart.panel} stroke={chart.text} strokeWidth={1} />
+                <text x="8" y="8" textAnchor="middle" dominantBaseline="central" fontSize={10} fontWeight={600} fill={chart.textStrong}>
+                  {at + 1}
+                </text>
+              </svg>
+              <Text size="1" color="gray">
+                <Text weight="medium" className="tabular-nums">
+                  {m.year}
+                </Text>{' '}
+                {m.label}
+              </Text>
+            </li>
+          </Flex>
+        ))}
+      </ol>
+    </Flex>
+  );
+
 interface BurnDownProps {
   years: readonly ProjectionYear[];
   markers: readonly YearMarker[];
@@ -66,7 +170,7 @@ export const BurnDownChart: React.FC<BurnDownProps> = ({ years, markers }) => {
   const narrow = useMediaQuery(NARROW);
   const treatments = heldTreatments(years);
   const colorOf = (t: ModelTaxTreatment) => chart.series[MODEL_TAX_TREATMENTS.indexOf(t) % chart.series.length] ?? chart.accent;
-  const data = treatments.map((t) => ({
+  const data: BalanceSeries[] = treatments.map((t) => ({
     id: TREATMENT_SHORT[t],
     color: colorOf(t),
     data: years.map((y) => ({ x: String(y.year), y: centsToAmount(y.balances[t]) })),
@@ -75,18 +179,15 @@ export const BurnDownChart: React.FC<BurnDownProps> = ({ years, markers }) => {
   const first = years[0];
   const last = years[years.length - 1];
   const peak = years.reduce<ProjectionYear | undefined>((best, y) => (!best || y.total_balance_cents > best.total_balance_cents ? y : best), undefined);
-  const chartMarkers: LineMarker[] = markers
-    .filter((m) => years.some((y) => y.year === m.year))
-    .map((m) => ({
-      axis: 'x' as const,
-      value: String(m.year),
-      legend: m.label,
-      legendOrientation: 'vertical' as const,
-      // lint:guard colour: the chart theme's axis colour, resolved for nivo.
-      lineStyle: { stroke: chart.axis, strokeWidth: 1, strokeDasharray: '4 4' },
-      // lint:guard colour: the chart theme's text colour, resolved for nivo.
-      textStyle: { fill: chart.text, fontSize: 11 },
-    }));
+  const shown = markers.filter((m) => years.some((y) => y.year === m.year));
+  // Room above the plot for the badges: the rows they need at the narrowest this plot is drawn (the layer packs them).
+  const rowsAbove = badgeRowsNeeded(
+    shown.map((m) => m.year),
+    years.map((y) => y.year),
+    narrow ? NARROW_PLOT_WIDTH : WIDE_PLOT_WIDTH,
+  );
+  const top = rowsAbove === 0 ? 16 : BADGE_GAP + rowsAbove * BADGE_ROW;
+  const markerLayer = yearMarkerLayer(shown, chart, Math.max(1, rowsAbove));
 
   return (
     <ChartFigure
@@ -108,7 +209,7 @@ export const BurnDownChart: React.FC<BurnDownProps> = ({ years, markers }) => {
       <Box height="300px">
         <ResponsiveLine
           data={data}
-          margin={{ top: 16, right: narrow ? 16 : 28, bottom: 30, left: narrow ? 52 : 64 }}
+          margin={{ top, right: narrow ? 16 : 28, bottom: 30, left: narrow ? 52 : 64 }}
           xScale={{ type: 'point' }}
           yScale={{ type: 'linear', min: axis.min, max: axis.max, stacked: true, nice: false }}
           colors={data.map((d) => d.color)}
@@ -122,7 +223,7 @@ export const BurnDownChart: React.FC<BurnDownProps> = ({ years, markers }) => {
           axisRight={null}
           axisBottom={{ tickSize: 0, tickPadding: 10, tickValues: yearTicks(years.map((y) => y.year), narrow ? 4 : 9) }}
           axisLeft={{ tickSize: 0, tickPadding: 10, tickValues: axis.tickValues, format: (value: number | string) => axis.format(Number(value)) }}
-          markers={chartMarkers}
+          layers={['grid', 'axes', 'areas', 'lines', markerLayer, 'slices', 'crosshair', 'legends']}
           enableSlices="x"
           sliceTooltip={({ slice }) => (
             <ChartTooltipBox>
@@ -143,6 +244,7 @@ export const BurnDownChart: React.FC<BurnDownProps> = ({ years, markers }) => {
         />
       </Box>
       <Legend items={data.map((d) => ({ label: String(d.id), color: d.color, swatch: true }))} />
+      <MarkerKey markers={shown} chart={chart} />
     </ChartFigure>
   );
 };

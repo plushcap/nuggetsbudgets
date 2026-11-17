@@ -3,7 +3,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
-import { Badge, Button, Dialog, Flex, Grid, Table, Text } from '@radix-ui/themes';
+import { Badge, Button, Checkbox, Dialog, Flex, Grid, Table, Text } from '@radix-ui/themes';
 import {
   INFLATION_CLASSES,
   MILESTONE_KINDS,
@@ -28,12 +28,15 @@ import { Money } from '../LedgerMoneyFormat';
 import { PageStack } from '../PageContainer';
 import { SMALL_TEXT } from '../templateStyles';
 import { useFormReset } from '../../hooks/useFormReset';
-import { useDeleteRetirementSpendingItemMutation, usePutRetirementSpendingItemMutation } from '../../hooks/queries/retirement';
+import { useDeleteRetirementSpendingItemMutation, usePutRetirementSpendingItemMutation, useResetRetirementSpendingItemsMutation } from '../../hooks/queries/retirement';
+import { useConfirmation } from '../../hooks/useConfirmation';
+import ConfirmationDialog from '../ConfirmationDialog';
 import { createDefaultSpendingFateForm, type SpendingFateFormData } from '../../types/forms';
 import { centsToAmount } from '../../utils/currency';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import ScenarioChange from './ScenarioChange';
+import SpendingBulkDialog, { needsMilestone } from './SpendingBulkDialog';
 import { bodyToSend } from './scenarioBody';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberOf, numberText, personChoices } from './formParts';
 import { BASIS_LABELS, FATE_LABELS, INFLATION_LABELS, MILESTONE_LABELS, milestoneText, percentText } from './retirementText';
@@ -51,8 +54,6 @@ const fateSchema = z.object({
   inflation_class: z.enum(INFLATION_CLASSES),
   follows_curve: z.boolean(),
 });
-
-const needsMilestone = (fate: string) => fate === 'changes' || fate === 'ends' || fate === 'starts';
 
 /** The form for an item's fate as the plan has it (its row, or the default fate). */
 const formOf = (meta: RetirementModelSpendingMeta, item: RetirementModelSpendingItem | undefined): SpendingFateFormData => {
@@ -258,7 +259,11 @@ export function firstRetiredYear(model: RetirementModel): number | null {
 /** Spending: the budget's expense items, each with its figures and its fate in retirement. */
 const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScenario, projection }) => {
   const [editing, setEditing] = useState<string | null>(null);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+  const [bulkOpen, setBulkOpen] = useState(false);
   const remove = useDeleteRetirementSpendingItemMutation();
+  const resetMany = useResetRetirementSpendingItemsMutation();
+  const { confirmAsync, dialogProps } = useConfirmation();
   const people = answer.model.people;
   const itemOf = useMemo(() => new Map(answer.model.spending.map((item) => [item.budget_item_uuid, item])), [answer.model.spending]);
   const personId = (uuid: string) => answer.people.find((p) => p.person_uuid === uuid)?.person_id ?? null;
@@ -292,6 +297,58 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
     }
   };
 
+  // Another plan starts with nothing selected (the tab stays mounted while its model loads).
+  const [selectionPlan, setSelectionPlan] = useState(plan.uuid);
+  if (selectionPlan !== plan.uuid) {
+    setSelectionPlan(plan.uuid);
+    setSelected(new Set());
+    setBulkOpen(false);
+  }
+  // The selection, in the table's order (by category): only items the plan still lists.
+  const selectedItems = groups.flatMap(([, items]) => items).filter((meta) => selected.has(meta.budget_item_uuid));
+  // The dialog closes when its items are gone (a refetch without them), rather than open again on the next selection.
+  if (bulkOpen && selectedItems.length === 0) setBulkOpen(false);
+  const clearSelection = () => setSelected(new Set());
+  /** Add the items to the selection, or take them out when every one is in it already. */
+  const toggleItems = (uuids: readonly string[]) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      const all = uuids.every((uuid) => current.has(uuid));
+      for (const uuid of uuids) {
+        if (all) next.delete(uuid);
+        else next.add(uuid);
+      }
+      return next;
+    });
+  const checkedOf = (uuids: readonly string[]): boolean | 'indeterminate' => {
+    const count = uuids.filter((uuid) => selected.has(uuid)).length;
+    return count === 0 ? false : count === uuids.length ? true : 'indeterminate';
+  };
+  const allUuids = answer.spending.map((meta) => meta.budget_item_uuid);
+  // What a reset of the selection does: a scenario's rows go (the base's fate again); the base plan's go back to the default fates.
+  const resettable = selectedItems.filter((meta) => (isScenario ? meta.source === 'scenario' : meta.row !== null));
+
+  const resetSelected = async () => {
+    const n = `${resettable.length} ${resettable.length === 1 ? 'item' : 'items'}`;
+    const confirmed = await confirmAsync({
+      title: isScenario ? `Use the base plan’s fate for ${n}?` : `Reset the fate of ${n}?`,
+      message: isScenario
+        ? 'This scenario’s changes to their fates are removed; they follow the base plan again.'
+        : 'Their fates in the plan are removed: each goes back to the default for its category. Scenarios that change them keep their changes.',
+      confirmText: isScenario ? 'Use base' : 'Reset',
+      variant: 'warning',
+    });
+    if (!confirmed) return;
+    try {
+      const result = await resetMany.mutateAsync({ planUuid: plan.uuid, budgetItemUuids: resettable.map((meta) => meta.budget_item_uuid) });
+      toast.success(`${result.reset} ${result.reset === 1 ? 'item' : 'items'} reset`);
+      clearSelection();
+    } catch (err) {
+      logger.error({ err }, 'Failed to reset spending fates in bulk');
+      toast.error(apiErrorMessage(err, 'Couldn’t reset them'));
+    }
+  };
+
   const editingMeta = answer.spending.find((meta) => meta.budget_item_uuid === editing);
   const incomeMonthly = answer.income_items.reduce((sum, item) => sum + item.actual_monthly_cents, 0);
 
@@ -311,9 +368,38 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
       {answer.spending.length === 0 ? (
         <EmptyState title="No expense items" description="The plan’s spending comes from the budget’s expense items. Add them on the Budgets page." />
       ) : (
-        <TableCard title="Budget expense items" note="Today’s dollars a month" minWidth="880px">
+        <TableCard
+          title="Budget expense items"
+          note="Today’s dollars a month"
+          minWidth="880px"
+          {...(selectedItems.length > 0
+            ? {
+                toolbar: (
+                  <Flex align="center" gap="2" wrap="wrap" px="4" py="2" role="group" aria-label="Selected items">
+                    <Text weight="medium" className={SMALL_TEXT} aria-live="polite">
+                      {selectedItems.length} selected
+                    </Text>
+                    <Button type="button" size="2" variant="soft" onClick={() => setBulkOpen(true)}>
+                      Set fate…
+                    </Button>
+                    <Button type="button" size="2" variant="soft" color="gray" disabled={resettable.length === 0 || resetMany.isPending} onClick={() => void resetSelected()}>
+                      {isScenario ? 'Use base' : 'Reset to default'}
+                    </Button>
+                    <Button type="button" size="2" variant="ghost" onClick={clearSelection}>
+                      Clear selection
+                    </Button>
+                  </Flex>
+                ),
+              }
+            : {})}
+        >
           <Table.Header>
             <Table.Row>
+              <Table.ColumnHeaderCell width="1%">
+                <Flex align="center">
+                  <Checkbox aria-label="Select every item" checked={checkedOf(allUuids)} onCheckedChange={() => toggleItems(allUuids)} />
+                </Flex>
+              </Table.ColumnHeaderCell>
               <Table.ColumnHeaderCell>Item</Table.ColumnHeaderCell>
               <MoneyHeaderCell>Actual</MoneyHeaderCell>
               <MoneyHeaderCell>Planned</MoneyHeaderCell>
@@ -323,75 +409,92 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
             </Table.Row>
           </Table.Header>
           <Table.Body>
-            {groups.map(([category, items]) => (
-              <React.Fragment key={category}>
-                <Table.Row>
-                  <Table.Cell colSpan={6}>
-                    <Text weight="bold" size="2">
-                      {category}
-                    </Text>
-                  </Table.Cell>
-                </Table.Row>
-                {items.map((meta) => {
-                  const item = itemOf.get(meta.budget_item_uuid);
-                  const basis = meta.row?.amount_basis ?? 'actual';
-                  return (
-                    <TableRow key={meta.budget_item_uuid}>
-                      <Table.RowHeaderCell>
-                        <Flex direction="column" gap="1">
-                          <Flex gap="2" align="center" wrap="wrap">
-                            <Text>{meta.name}</Text>
-                            <Badge color={item?.essential ? 'blue' : 'gray'} variant="soft">
-                              {item?.essential ? 'Essential' : 'Optional'}
-                            </Badge>
+            {groups.map(([category, items]) => {
+              const uuids = items.map((meta) => meta.budget_item_uuid);
+              return (
+                <React.Fragment key={category}>
+                  <Table.Row>
+                    <Table.Cell>
+                      <Flex align="center">
+                        <Checkbox aria-label={`Select every item in ${category}`} checked={checkedOf(uuids)} onCheckedChange={() => toggleItems(uuids)} />
+                      </Flex>
+                    </Table.Cell>
+                    <Table.Cell colSpan={6}>
+                      <Text weight="bold" size="2">
+                        {category}
+                      </Text>
+                    </Table.Cell>
+                  </Table.Row>
+                  {items.map((meta) => {
+                    const item = itemOf.get(meta.budget_item_uuid);
+                    const basis = meta.row?.amount_basis ?? 'actual';
+                    return (
+                      <TableRow key={meta.budget_item_uuid}>
+                        <Table.Cell>
+                          <Flex align="center">
+                            <Checkbox
+                              aria-label={`Select ${meta.name}`}
+                              checked={selected.has(meta.budget_item_uuid)}
+                              onCheckedChange={() => toggleItems([meta.budget_item_uuid])}
+                            />
                           </Flex>
-                          <ScenarioChange
-                            source={meta.source}
-                            isScenario={isScenario}
-                            what={meta.name}
-                            kind="spending"
-                            fields={meta.row?.overridden_fields}
-                            onUseBase={() => void restoreBase(meta)}
-                            busy={remove.isPending}
-                          />
-                        </Flex>
-                      </Table.RowHeaderCell>
-                      <MoneyCell>
-                        <Money amount={centsToAmount(meta.actual_monthly_cents)} />
-                        <Text as="div" color="gray" className={SMALL_TEXT}>
-                          {meta.actual_source === 'history' ? `${meta.history_months} months` : meta.actual_source === 'bill' ? 'bill schedule' : 'no history'}
-                        </Text>
-                      </MoneyCell>
-                      <MoneyCell>
-                        <Money amount={centsToAmount(meta.planned_monthly_cents)} />
-                      </MoneyCell>
-                      <Table.Cell>
-                        {basis === 'custom' && item ? (
-                          <>
-                            Custom, <Money amount={centsToAmount(item.monthly_cents)} />
-                          </>
-                        ) : (
-                          BASIS_LABELS[basis].split(' (')[0]
-                        )}
-                      </Table.Cell>
-                      <Table.Cell>
-                        {fateText(item, people)}
-                        {item && item.inflation_class !== 'general' && (
+                        </Table.Cell>
+                        <Table.RowHeaderCell>
+                          <Flex direction="column" gap="1">
+                            <Flex gap="2" align="center" wrap="wrap">
+                              <Text>{meta.name}</Text>
+                              <Badge color={item?.essential ? 'blue' : 'gray'} variant="soft">
+                                {item?.essential ? 'Essential' : 'Optional'}
+                              </Badge>
+                            </Flex>
+                            <ScenarioChange
+                              source={meta.source}
+                              isScenario={isScenario}
+                              what={meta.name}
+                              kind="spending"
+                              fields={meta.row?.overridden_fields}
+                              onUseBase={() => void restoreBase(meta)}
+                              busy={remove.isPending}
+                            />
+                          </Flex>
+                        </Table.RowHeaderCell>
+                        <MoneyCell>
+                          <Money amount={centsToAmount(meta.actual_monthly_cents)} />
                           <Text as="div" color="gray" className={SMALL_TEXT}>
-                            {INFLATION_LABELS[item.inflation_class]}
+                            {meta.actual_source === 'history' ? `${meta.history_months} months` : meta.actual_source === 'bill' ? 'bill schedule' : 'no history'}
                           </Text>
-                        )}
-                      </Table.Cell>
-                      <ActionsCell>
-                        <Button size="1" variant="ghost" onClick={() => setEditing(meta.budget_item_uuid)} aria-label={`Edit ${meta.name}`}>
-                          Edit
-                        </Button>
-                      </ActionsCell>
-                    </TableRow>
-                  );
-                })}
-              </React.Fragment>
-            ))}
+                        </MoneyCell>
+                        <MoneyCell>
+                          <Money amount={centsToAmount(meta.planned_monthly_cents)} />
+                        </MoneyCell>
+                        <Table.Cell>
+                          {basis === 'custom' && item ? (
+                            <>
+                              Custom, <Money amount={centsToAmount(item.monthly_cents)} />
+                            </>
+                          ) : (
+                            BASIS_LABELS[basis].split(' (')[0]
+                          )}
+                        </Table.Cell>
+                        <Table.Cell>
+                          {fateText(item, people)}
+                          {item && item.inflation_class !== 'general' && (
+                            <Text as="div" color="gray" className={SMALL_TEXT}>
+                              {INFLATION_LABELS[item.inflation_class]}
+                            </Text>
+                          )}
+                        </Table.Cell>
+                        <ActionsCell>
+                          <Button size="1" variant="ghost" onClick={() => setEditing(meta.budget_item_uuid)} aria-label={`Edit ${meta.name}`}>
+                            Edit
+                          </Button>
+                        </ActionsCell>
+                      </TableRow>
+                    );
+                  })}
+                </React.Fragment>
+              );
+            })}
           </Table.Body>
         </TableCard>
       )}
@@ -413,6 +516,20 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
           .
         </Notice>
       )}
+
+      {bulkOpen && selectedItems.length > 0 && (
+        <SpendingBulkDialog
+          open
+          onOpenChange={setBulkOpen}
+          items={selectedItems}
+          planUuid={plan.uuid}
+          people={people}
+          personId={personId}
+          isScenario={isScenario}
+          onDone={clearSelection}
+        />
+      )}
+      <ConfirmationDialog {...dialogProps} />
 
       {editingMeta && (
         <FateDialog

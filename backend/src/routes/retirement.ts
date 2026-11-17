@@ -9,7 +9,10 @@ import {
   retirementProjectionQuery,
   retirementPlanPersonBodySchema,
   retirementPlanUpdateSchema,
+  retirementSpendingBulkBodySchema,
+  retirementSpendingBulkResetSchema,
   retirementSpendingItemBodySchema,
+  type RetirementSpendingBulkResetBody,
 } from '@nuggets/shared';
 import { parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
 import { tenantHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
@@ -32,6 +35,8 @@ import {
   putAccountSettings,
   putPlanPerson,
   putSpendingItem,
+  putSpendingItems,
+  resetSpendingItems,
   updateCashFlow,
   updatePlan,
 } from '../services/retirement/RetirementPlanService.js';
@@ -129,6 +134,13 @@ export function createRetirementRoutes(): Router {
     res.json({ deleted: true });
   }));
 
+  // Several items at once, all or none: one fate (PUT), or back to the default or the base's (reset).
+  router.put('/plans/:uuid/spending', validateBody(retirementSpendingBulkBodySchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await putSpendingItems(param(req, 'uuid'), req.body, req.user.userId));
+  }));
+  router.post('/plans/:uuid/spending/reset', validateBody(retirementSpendingBulkResetSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await resetSpendingItems(param(req, 'uuid'), (req.body as RetirementSpendingBulkResetBody).budget_item_uuids));
+  }));
   router.put('/plans/:uuid/spending/:budgetItemUuid', validateBody(retirementSpendingItemBodySchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     res.json(await putSpendingItem(param(req, 'uuid'), param(req, 'budgetItemUuid'), req.body, req.user.userId));
   }));
