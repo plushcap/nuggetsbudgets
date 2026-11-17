@@ -271,6 +271,9 @@ export function projectionAnswer(
                 total: centsText(ss.earnings_test.total_cents),
                 months: ss.earnings_test.months,
                 monthly_from_fra: centsText(ss.earnings_test.own_monthly_from_fra_cents),
+                survivor_monthly_from_fra: ss.earnings_test.survivor_monthly_from_fra_cents === null ? null : centsText(ss.earnings_test.survivor_monthly_from_fra_cents),
+                recomputed_rise: centsText(ss.earnings_test.recomputed_rise_cents),
+                alive_at_fra: ss.earnings_test.alive_at_fra,
               }
             : null,
       };

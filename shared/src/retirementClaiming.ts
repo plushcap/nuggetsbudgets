@@ -81,7 +81,7 @@ export interface ClaimingAnswer {
   current: ClaimingStrategy | null;
   /** The best found; null when there is no one to search (no adult with a benefit still to claim). */
   best: ClaimingStrategy | null;
-  /** The three best, each a different pair of claim years (the best first). */
+  /** The best first, then at most two more that beat the plan and are other choices (meaningfullyDifferent): a year or more apart, or another survivor claim. */
   top: ClaimingStrategy[];
   /** For each person alone, the others at their plan ages: their best ages. */
   each: { person_uuid: string; best: ClaimingStrategy }[];
@@ -310,7 +310,15 @@ export function optimizeClaiming(planModel: RetirementModel, options: ClaimingOp
   // Never worse than the plan as it stands: then it is the answer.
   const found = best as Scored | null;
   const finalBest = found === null || better(current, found) ? current : found;
-  const top = finalBest ? [finalBest, ...ranked.filter((s) => !sameYears(s, finalBest))].slice(0, 3) : [];
+  // The next best are other choices, not the best a month either way: each a year or more apart in
+  // some person's claim age, or another survivor claim, from the best and each other; and only those
+  // that beat the plan as it stands (none, when no other choice does).
+  const top: Scored[] = finalBest ? [finalBest] : [];
+  for (const s of ranked) {
+    if (top.length >= 3) break;
+    if (!better(s, current) || !top.every((t) => meaningfullyDifferent(s, t))) continue;
+    top.push(s);
+  }
   return {
     people,
     current: current ? gain(current) : null,
@@ -323,14 +331,20 @@ export function optimizeClaiming(planModel: RetirementModel, options: ClaimingOp
   };
 }
 
-/** Two strategies with the same claim years for everyone (and survivor claim years). */
-function sameYears(a: { ages: readonly ClaimingAges[] }, b: { ages: readonly ClaimingAges[] }): boolean {
-  return a.ages.every((x, i) => {
+/**
+ * Whether two strategies are different choices for someone: claim ages a year or more apart, or a
+ * survivor claim taken where the other has none, or a year or more apart.
+ */
+export function meaningfullyDifferent(a: { ages: readonly ClaimingAges[] }, b: { ages: readonly ClaimingAges[] }): boolean {
+  return a.ages.some((x, i) => {
     const y = b.ages[i];
-    const year = (v: number | null): number | null => (v === null ? null : Math.floor(v / 12));
-    return y !== undefined && year(x.claim_age_months) === year(y.claim_age_months) && year(x.survivor_claim_age_months) === year(y.survivor_claim_age_months);
+    if (!y) return true;
+    if (Math.abs(x.claim_age_months - y.claim_age_months) >= 12) return true;
+    if ((x.survivor_claim_age_months === null) !== (y.survivor_claim_age_months === null)) return true;
+    return x.survivor_claim_age_months !== null && y.survivor_claim_age_months !== null && Math.abs(x.survivor_claim_age_months - y.survivor_claim_age_months) >= 12;
   });
 }
+
 
 // ---------------------------------------------------------------------------
 // The answer in dollars: GET /api/retirement/plans/:uuid/claiming, and the page's words.
@@ -348,15 +362,23 @@ const signedDollars = (cents: number): string => `${cents < 0 ? '−' : '+'}$${M
 /**
  * A strategy in words: "Claim at 70 and 67: +$512 a month for life" (the people in the search's
  * order; a survivor's survivor claim age said after: "Sam takes the survivor benefit at 64 and 7
- * months").
+ * months"). With `baseMonthlyCents`, the spending the plan supports as it stands, the gain's share of
+ * it too: "+$130 a month for life, about 1% more".
  */
-export function claimingSummary(strategy: Pick<ClaimingStrategy, 'ages' | 'gain_monthly_cents'>, people: readonly Pick<ClaimingPerson, 'person_uuid' | 'name'>[]): string {
+export function claimingSummary(
+  strategy: Pick<ClaimingStrategy, 'ages' | 'gain_monthly_cents'>,
+  people: readonly Pick<ClaimingPerson, 'person_uuid' | 'name'>[],
+  baseMonthlyCents?: number,
+): string {
   const ages = strategy.ages.map((a) => claimAgeText(a.claim_age_months));
   const claim = ages.length === 2 ? `Claim at ${ages[0] ?? ''} and ${ages[1] ?? ''}` : `Claim at ${ages.join(', ')}`;
   const survivors = strategy.ages
     .filter((a) => a.survivor_claim_age_months !== null)
     .map((a) => `${people.find((p) => p.person_uuid === a.person_uuid)?.name ?? 'the survivor'} takes the survivor benefit at ${claimAgeText(a.survivor_claim_age_months ?? 0)}`);
-  const gain = strategy.gain_monthly_cents === 0 ? 'the same as the plan now' : `${signedDollars(strategy.gain_monthly_cents)} a month for life`;
+  const dollars = Math.round(strategy.gain_monthly_cents / 100);
+  const share = baseMonthlyCents !== undefined && baseMonthlyCents > 0 ? (Math.abs(strategy.gain_monthly_cents) / baseMonthlyCents) * 100 : null;
+  const shareText = share === null ? '' : `, ${share < 0.5 ? 'under 1%' : `about ${Math.round(share)}%`} ${strategy.gain_monthly_cents > 0 ? 'more' : 'less'}`;
+  const gain = dollars === 0 ? 'the same as the plan now' : `${signedDollars(strategy.gain_monthly_cents)} a month for life${shareText}`;
   return `${claim}${survivors.length ? ` (${survivors.join('; ')})` : ''}: ${gain}`;
 }
 
@@ -367,7 +389,7 @@ export interface ClaimingStrategyAnswer {
   ending_balance: string;
   gain_monthly: string;
   gain_ending: string;
-  /** In words: "Claim at 70 and 67: +$512 a month for life". */
+  /** In words: "Claim at 70 and 67: +$512 a month for life, about 4% more". The amounts here are whole dollars. */
   summary: string;
 }
 
@@ -392,14 +414,16 @@ export const CLAIMING_METHOD_TEXT =
 
 /** The optimizer's answer in dollars, for a plan. */
 export function claimingInDollars(plan: RetirementClaimingAnswer['plan'], answer: ClaimingAnswer): RetirementClaimingAnswer {
+  // Projected money in whole dollars, as the projection's pages show it: no more exact than that.
+  const whole = (cents: number): string => centsText(Math.round(cents / 100) * 100);
   const inDollars = (s: ClaimingStrategy): ClaimingStrategyAnswer => ({
     ages: s.ages.map((a) => ({ ...a })),
-    monthly_spending: centsText(s.monthly_spending_cents),
+    monthly_spending: whole(s.monthly_spending_cents),
     achievable: s.achievable,
-    ending_balance: centsText(s.ending_balance_cents),
-    gain_monthly: centsText(s.gain_monthly_cents),
-    gain_ending: centsText(s.gain_ending_cents),
-    summary: claimingSummary(s, answer.people),
+    ending_balance: whole(s.ending_balance_cents),
+    gain_monthly: whole(s.gain_monthly_cents),
+    gain_ending: whole(s.gain_ending_cents),
+    summary: claimingSummary(s, answer.people, answer.current?.monthly_spending_cents),
   });
   return {
     plan,

@@ -1143,8 +1143,9 @@ export interface RetirementProjectionPerson {
   ss_spousal: { start_age_months: number; start_year: number; monthly_benefit: string } | null;
   /**
    * After their spouse's death (as the projection has it), the benefit a month (before the cut):
-   * the larger of their own and the survivor benefit, from `start_age_months`; `top_up` is its excess
-   * over their own. Null when none is due (not married, they die first, or the spouse has no benefit).
+   * the larger of their own and the survivor benefit, from `start_age_months`, as it starts; `top_up` is
+   * its excess over their own once both are paid, after its recomputation for months the earnings test
+   * withheld. Null when none is due (not married, they die first, or the spouse has no benefit).
    */
   ss_survivor: { start_age_months: number; start_year: number; monthly_benefit: string; top_up: string } | null;
   /** Their survivor claim age as set, in months (60 to 70); null: their own claim age. */
@@ -1161,7 +1162,21 @@ export interface RetirementProjectionPerson {
   /** Their record's family maximum a month, and whether it cuts the benefits on it; null without a benefit. */
   ss_family_maximum: { monthly: string; applied: boolean } | null;
   /** What the earnings test withholds of their benefits, by year, and their own benefit from full retirement age once recomputed; null when nothing is. */
-  ss_earnings_test: { withheld: { year: number; amount: string; months: number }[]; total: string; months: number; monthly_from_fra: string } | null;
+  /**
+   * What the earnings test withholds of their benefits, by year; their own benefit from full
+   * retirement age once recomputed (`monthly_from_fra`), a survivor benefit's from their survivor full
+   * retirement age (`survivor_monthly_from_fra`, null without one), and what the recomputations add a
+   * month in all (`recomputed_rise`: own, spousal and survivor); null when nothing is withheld.
+   */
+  ss_earnings_test: {
+    withheld: { year: number; amount: string; months: number }[];
+    total: string;
+    months: number;
+    monthly_from_fra: string;
+    survivor_monthly_from_fra: string | null;
+    recomputed_rise: string;
+    alive_at_fra: boolean;
+  } | null;
 }
 
 /** GET /api/retirement/plans/:uuid/projection: the engine run on the server over the plan's model, the same code the page runs. */

@@ -121,10 +121,13 @@ describe('ClaimingSuggestions', () => {
         <ClaimingSuggestions model={model([person({})])} planUuid={PLAN} basePlanUuid={PLAN} isScenario={false} answer={claiming} />
       </Theme>,
     );
-    expect(screen.getByText('Claim at 70 and 70 (Blair takes the survivor benefit at 62): +$512 a month for life')).toBeInTheDocument();
+    // The gain with its share of what the plan supports now ($5,000 a month): about 10% more.
+    expect(screen.getByText('Claim at 70 and 70 (Blair takes the survivor benefit at 62): +$512 a month for life, about 10% more')).toBeInTheDocument();
+    // Projected money in whole dollars, never cents.
+    expect(document.body.textContent).not.toMatch(/\$[\d,]+\.\d\d/);
     expect(screen.getAllByText(/Next best/)).toHaveLength(2);
     // The next two, not the best again.
-    expect(screen.getByText('Claim at 70 and 67: +$400 a month for life')).toBeInTheDocument();
+    expect(screen.getByText('Claim at 70 and 67: +$400 a month for life, about 8% more')).toBeInTheDocument();
     expect(screen.getByText(/^Claim at 67 and 70 \(Blair/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Apply the best claim ages to this plan' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(2));
@@ -163,6 +166,17 @@ describe('ClaimingSuggestions', () => {
     expect(screen.queryByRole('button', { name: 'Apply in a new scenario' })).toBeNull();
   });
 
+  it('shows no next best that is the best a month either way', () => {
+    mockApi({});
+    const near = { ...claiming, top: [strategy(840, 840, 51_200), strategy(839, 840, 51_100), strategy(830, 840, 51_000)] };
+    renderWithProviders(
+      <Theme>
+        <ClaimingSuggestions model={model([person({})])} planUuid={PLAN} basePlanUuid={PLAN} isScenario={false} answer={near} />
+      </Theme>,
+    );
+    expect(screen.queryByText(/Next best/)).toBeNull();
+  });
+
   it('says when the plan’s ages are already the best, and offers nothing to apply', () => {
     mockApi({});
     renderWithProviders(
@@ -197,7 +211,9 @@ describe('ClaimingSuggestions', () => {
       </Theme>,
     );
     // Living to 100 on savings, claiming at 70 beats the plan's 62.
-    expect((await screen.findAllByText(/^Claim at 70: \+\$[\d,]+ a month for life$/)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/^Claim at 70: \+\$[\d,]+ a month for life, about \d+% more$/)).length).toBeGreaterThan(0);
+    // The next best are other choices: no claim age within a year of the best's.
+    for (const row of screen.queryAllByText(/^Claim at 69 and 1[01] months/)) expect(row).toBeNull();
   });
 });
 

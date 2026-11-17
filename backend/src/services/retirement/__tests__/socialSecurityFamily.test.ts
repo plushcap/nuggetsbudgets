@@ -5,6 +5,7 @@ import {
   familyMaximumBendPoints,
   familyMaximumCents,
   projectRetirement,
+  retirementModelWarnings,
   socialSecurityPlans,
   type FormerSpouse,
   type PersonSocialSecurityPlan,
@@ -208,6 +209,44 @@ describe('the earnings test', () => {
     // 97.96% of $3,000, $2,938.
     expect(withheld.reduce((sum, w) => sum + w.survivor_months, 0)).toBe(72);
     expect(pays(p.get('a'))).toEqual(['survivor 2031-01..2037-07 220600', 'survivor 2037-07..2040-07 293800', 'own 2040-07..2066-01 186000', 'survivor 2040-07..2066-01 107800']);
+  });
+
+  it('counts a survivor benefit’s months withheld only before the survivor’s full retirement age', () => {
+    // Born 1961-12-15: survivor full retirement age 66y10m (802), retirement full retirement age 67
+    // (804). Survivor benefit from 65y11m (791), on $3,000; a salary rising 500% a year withholds it
+    // to 67. Only the 10 months before 66y10m are a reduction to recompute: from then it is paid as
+    // if taken at 801 months: 1 − 0.285 × 1/82 = 99.65%, $2,989, not $3,000.
+    const p = plans([
+      person({ uuid: 'a', birth_date: '1961-12-15', annual_salary_cents: 400_000, salary_growth_percent: 500, retirement_age_months: 804, ss_benefit_at_fra_cents: 100_000, ss_claim_age_months: 840, ss_survivor_claim_age_months: 791 }),
+      person({ uuid: 'b', relationship: 'spouse', birth_date: '1960-01-15', ss_benefit_at_fra_cents: 300_000, ss_claim_age_months: 804, death_age_years: 66 }),
+    ]);
+    const test = p.get('a')?.earnings_test;
+    expect(test?.withheld.reduce((sum, w) => sum + w.survivor_months, 0)).toBe(10);
+    expect(test?.survivor_monthly_from_fra_cents).toBe(298_900);
+    // The survivor top-up the answer says is after the recomputation.
+    expect(p.get('a')?.survivor?.top_up_cents).toBe(298_900 - 124_000);
+    expect(test?.recomputed_rise_cents).toBe(298_900 - (test?.survivor_monthly_cents ?? 0));
+  });
+
+  it('says a survivor’s withholding is paid back, and nothing is for someone who dies before full retirement age', () => {
+    const survivor = federalModel({
+      start_date: '2030-07-01',
+      people: [
+        person({ uuid: 'a', name: 'Avery', birth_date: '1970-06-15', annual_salary_cents: 10_000_000, retirement_age_months: 804, ss_benefit_at_fra_cents: 150_000, ss_claim_age_months: 840, ss_survivor_claim_age_months: 720 }),
+        person({ uuid: 'b', name: 'Blake', relationship: 'spouse', birth_date: '1965-06-15', ss_benefit_at_fra_cents: 300_000, ss_claim_age_months: 804, death_age_years: 65 }),
+      ],
+    });
+    const warning = retirementModelWarnings(survivor).find((w) => w.code === 'SS_EARNINGS_TEST');
+    // The survivor benefit's recomputation: $2,206 to $2,938, $732 a month more.
+    expect(warning?.message).toMatch(/the benefits are recomputed for the months withheld, \$732 a month more/);
+    // In payment with no claim age, working, dying at 64: nothing is paid back, and SSA's raise isn't promised.
+    const dies = federalModel({
+      start_date: '2026-11-17',
+      people: [person({ uuid: 'c', name: 'Casey', birth_date: '1965-03-15', ss_benefit_in_payment_cents: 150_000, annual_salary_cents: 5_000_000, retirement_age_months: 792, death_age_years: 64 })],
+    });
+    const message = retirementModelWarnings(dies).find((w) => w.code === 'SS_EARNINGS_TEST')?.message ?? '';
+    expect(message).toMatch(/they die before full retirement age, so none of it is paid back/);
+    expect(message).not.toMatch(/SSA raises the benefit/);
   });
 
   it('recomputes a spousal benefit only for the months it was withheld in', () => {

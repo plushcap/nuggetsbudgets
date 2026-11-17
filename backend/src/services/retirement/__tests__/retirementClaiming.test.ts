@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { maxSustainableSpending, optimizeClaiming, type RetirementModel } from '@nuggets/shared';
+import { claimingInDollars, claimingSummary, maxSustainableSpending, meaningfullyDifferent, optimizeClaiming, type RetirementModel } from '@nuggets/shared';
 import { account, model, person, spendingItem } from './retirementFixtures.js';
 
 /**
@@ -98,6 +98,32 @@ describe('optimizeClaiming', () => {
       expect(Math.round(applied.monthly_spending_cents / 100)).toBeGreaterThanOrEqual(Math.round(maxSustainableSpending(plan).monthly_spending_cents / 100));
     }
   }, 60_000);
+
+  it('picks next best that are other choices, a year or more apart or another survivor claim, and answers whole dollars', () => {
+    const m = withMoney([
+      person({ uuid: 'a', birth_date: '1966-04-15', ss_benefit_at_fra_cents: 250_000, ss_claim_age_months: 744, planning_age_years: 100 }),
+      person({ uuid: 'b', relationship: 'spouse', birth_date: '1967-09-02', ss_benefit_at_fra_cents: 180_000, ss_claim_age_months: 744, planning_age_years: 100 }),
+    ]);
+    const answer = optimizeClaiming(m);
+    for (let i = 0; i < answer.top.length; i += 1) {
+      for (let j = 0; j < i; j += 1) expect(meaningfullyDifferent(answer.top[i]!, answer.top[j]!)).toBe(true);
+      if (i > 0) expect(answer.top[i]!.gain_monthly_cents).toBeGreaterThan(0);
+    }
+    const dollars = claimingInDollars({ uuid: 'p', name: 'P', is_scenario: false, base_plan_uuid: 'p' }, answer);
+    for (const s of [dollars.best, dollars.current, ...dollars.top]) {
+      for (const amount of [s?.monthly_spending, s?.ending_balance, s?.gain_monthly, s?.gain_ending]) expect(amount).toMatch(/^-?\d+\.00$/);
+    }
+    expect(dollars.best?.summary).toMatch(/a month for life, (about \d+%|under 1%) more$/);
+  });
+
+  it('says a gain with its share of the plan’s spending', () => {
+    const ages = [{ person_uuid: 'a', claim_age_months: 840, survivor_claim_age_months: null }];
+    const people = [{ person_uuid: 'a', name: 'Alex' }];
+    expect(claimingSummary({ ages, gain_monthly_cents: 13_000 }, people, 1_200_000)).toBe('Claim at 70: +$130 a month for life, about 1% more');
+    expect(claimingSummary({ ages, gain_monthly_cents: 4_000 }, people, 1_200_000)).toBe('Claim at 70: +$40 a month for life, under 1% more');
+    expect(claimingSummary({ ages, gain_monthly_cents: 40 }, people, 1_200_000)).toBe('Claim at 70: the same as the plan now');
+    expect(claimingSummary({ ages, gain_monthly_cents: 13_000 }, people)).toBe('Claim at 70: +$130 a month for life');
+  });
 
   it('stops at its work budget with the best found so far, and says so', () => {
     const m = withMoney([person({ uuid: 'a', birth_date: '1966-04-15', ss_benefit_at_fra_cents: 250_000, planning_age_years: 100 })]);

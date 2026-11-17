@@ -4,6 +4,7 @@ import { Button, Flex, Link as TextLink, Text } from '@radix-ui/themes';
 import {
   SS_CREDITS_NEEDED,
   claimingSummary,
+  meaningfullyDifferent,
   planBenefitSummary,
   type ClaimingAnswer,
   type ClaimingStrategy,
@@ -84,10 +85,11 @@ export const ClaimingSuggestions: React.FC<ClaimingProps> = ({ model, planUuid, 
     }
   };
   const best = answer.best;
+  const base = answer.current.monthly_spending_cents;
   const already = best.gain_monthly_cents <= 0;
-  // The best is the first of the top three (a copy of it, from the worker): the next two after it.
-  const sameAges = (a: ClaimingStrategy, b: ClaimingStrategy) => JSON.stringify(a.ages) === JSON.stringify(b.ages);
-  const others = answer.top.filter((s) => !sameAges(s, best)).slice(0, 2);
+  // The best is the first of the top (a copy of it, from the worker); the others are other choices
+  // (meaningfullyDifferent), which the optimizer picked; checked again here for an answer from elsewhere.
+  const others = answer.top.filter((s) => meaningfullyDifferent(s, best)).slice(0, 2);
   return (
     <SectionCard
       title="When to claim Social Security"
@@ -97,12 +99,12 @@ export const ClaimingSuggestions: React.FC<ClaimingProps> = ({ model, planUuid, 
       <Flex direction="column" gap="3">
         {already ? (
           <Notice tone="success" title="The plan’s claim ages are already the best found">
-            {claimingSummary(best, answer.people)}.
+            {claimingSummary(best, answer.people, base)}.
           </Notice>
         ) : (
           <Notice
             tone="info"
-            title={claimingSummary(best, answer.people)}
+            title={claimingSummary(best, answer.people, base)}
             actions={
               <Flex gap="2" wrap="wrap">
                 <Button size="2" onClick={() => void apply(best, 'plan')} loading={busy} aria-label="Apply the best claim ages to this plan">
@@ -117,8 +119,8 @@ export const ClaimingSuggestions: React.FC<ClaimingProps> = ({ model, planUuid, 
               </Flex>
             }
           >
-            The plan supports <Money amount={centsToAmount(best.monthly_spending_cents)} /> a month against <Money amount={centsToAmount(answer.current.monthly_spending_cents)} /> with the
-            claim ages it has now; the money left at the end changes by <Money amount={centsToAmount(best.gain_ending_cents)} />.
+            The plan supports <Money wholeUnits amount={centsToAmount(best.monthly_spending_cents)} /> a month against <Money wholeUnits amount={centsToAmount(answer.current.monthly_spending_cents)} /> with the
+            claim ages it has now; the money left at the end changes by <Money wholeUnits amount={centsToAmount(best.gain_ending_cents)} />.
           </Notice>
         )}
         {others.length > 0 && (
@@ -127,8 +129,8 @@ export const ClaimingSuggestions: React.FC<ClaimingProps> = ({ model, planUuid, 
               <KeyValueRow
                 key={s.ages.map((a) => `${a.claim_age_months}-${a.survivor_claim_age_months ?? ''}`).join('/')}
                 label="Next best"
-                value={claimingSummary(s, answer.people)}
-                note={<><Money amount={centsToAmount(s.monthly_spending_cents)} /> a month supported</>}
+                value={claimingSummary(s, answer.people, base)}
+                note={<><Money wholeUnits amount={centsToAmount(s.monthly_spending_cents)} /> a month supported</>}
               />
             ))}
             {answer.people.length > 1 &&
@@ -139,7 +141,7 @@ export const ClaimingSuggestions: React.FC<ClaimingProps> = ({ model, planUuid, 
                   <KeyValueRow
                     key={`each-${e.person_uuid}`}
                     label={`${name} alone`}
-                    value={`${claimingSummary({ ages: [ages], gain_monthly_cents: e.best.gain_monthly_cents }, answer.people).replace(/^Claim/, `${name} claims`)}`}
+                    value={`${claimingSummary({ ages: [ages], gain_monthly_cents: e.best.gain_monthly_cents }, answer.people, base).replace(/^Claim/, `${name} claims`)}`}
                     note="The others at the plan’s claim ages"
                   />
                 ) : null;
