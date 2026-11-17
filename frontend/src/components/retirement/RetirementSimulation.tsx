@@ -299,19 +299,20 @@ const RetirementSimulationSection: React.FC<SimulationSectionProps> = ({ model, 
           </Button>
         }
       >
-        <Flex direction="column" gap="2">
-          <Text as="p" size="2">
+        {/* Inside the callout's paragraph: spans, shown as blocks. */}
+        <Flex as="span" direction="column" gap="2">
+          <Text as="span" className="block" size="2">
             {SIMULATION_METHOD_TEXT}
           </Text>
-          <Text as="p" size="2">
+          <Text as="span" className="block" size="2">
             {riskText()} {paths.toLocaleString('en-US')} paths, seed {seed}. Results vary with each run and over time: Run again draws new markets.
           </Text>
-          <Text as="p" size="2">
+          <Text as="span" className="block" size="2">
             {isScenario
               ? `Run again sets the seed of the base plan, ${base.name}, which its scenarios share, so this scenario and the base are compared on the same markets.${ownSeed ? ' This scenario’s own seed is cleared, so it takes the new one too.' : ''}`
               : 'Run again sets this plan’s seed, which its scenarios share unless they set their own, so they are compared on the same markets.'}
           </Text>
-          <Text as="p" color="gray" className={SMALL_TEXT}>
+          <Text as="span" color="gray" className={`block ${SMALL_TEXT}`}>
             {DISCLOSURE_TEXT}
           </Text>
         </Flex>
