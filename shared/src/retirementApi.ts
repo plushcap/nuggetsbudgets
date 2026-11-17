@@ -3,7 +3,9 @@ import {
   calendarDay,
   decimalInput,
   isNonNegativeDecimal,
+  queryBoolean,
   queryEnum,
+  queryInt,
   rowIdInput,
   wholeNumberInput,
 } from './primitives.js';
@@ -27,10 +29,13 @@ import {
   type HouseholdRelationship,
   type ModelTaxTreatment,
   type RetirementModel,
+  type RetirementFilingStatus,
   type RetirementModelCashFlow,
   type TaxTreatment,
 } from './retirementModel.js';
 import {
+  SIMULATION_PATHS_MIN,
+  SIMULATION_SEED_MAX,
   retirementPlanSettingsPatchSchema,
   type RetirementPlanSettings,
   type RetirementReturnSetId,
@@ -166,6 +171,8 @@ export const retirementPlanPersonBodySchema = z
     ss_benefit_at_fra: planAmount('ss_benefit_at_fra').nullable(),
     ss_claim_age_months: wholeNumberInput(744, 840, 'ss_claim_age_months must be from 744 (62) to 840 (70)').nullable(),
     planning_age_years: wholeNumberInput(50, 120, 'planning_age_years must be from 50 to 120'),
+    /** The age they die at (a scenario's lever: an early death); null is their planning age. */
+    death_age_years: wholeNumberInput(0, 120, 'death_age_years must be from 0 to 120').nullable(),
   })
   .partial();
 export type RetirementPlanPersonBody = z.infer<typeof retirementPlanPersonBodySchema>;
@@ -182,6 +189,7 @@ export const retirementPlanPersonSchema = z.object({
   ss_benefit_at_fra: nullableResponseAmount,
   ss_claim_age_months: z.number().int().nullable(),
   planning_age_years: z.number().int(),
+  death_age_years: z.number().int().nullable(),
   /** A scenario's row: the fields it overrides (the rest are the base's); empty in a base plan's row. */
   overridden_fields: z.array(z.string()),
   created_at: instant,
@@ -257,6 +265,50 @@ export const retirementSpendingItemBodySchema = z
   })
   .partial();
 export type RetirementSpendingItemBody = z.infer<typeof retirementSpendingItemBodySchema>;
+
+/** The most budget items one bulk change of a plan's spending fates may name. */
+export const RETIREMENT_SPENDING_BULK_MAX = 500;
+
+const BUDGET_ITEM_UUIDS = `budget_item_uuids must be the uuids of 1 to ${RETIREMENT_SPENDING_BULK_MAX} budget items`;
+const budgetItemUuids = z
+  .array(z.uuid({ error: BUDGET_ITEM_UUIDS }), { error: BUDGET_ITEM_UUIDS })
+  .min(1, BUDGET_ITEM_UUIDS)
+  .max(RETIREMENT_SPENDING_BULK_MAX, BUDGET_ITEM_UUIDS);
+
+/**
+ * PUT /api/retirement/plans/:uuid/spending body: one fate for several budget items, all or none.
+ * Every uuid must name an expense item of the ledger the page lists (not archived): 400
+ * INVALID_REFERENCE otherwise, nothing changed. The fields are a single PUT's, laid over each
+ * item's row as the single PUT lays them (in a scenario, only the fields sent join its
+ * overrides), and each item's result is checked whole: the first that can't be saved refuses the
+ * lot (400 VALIDATION_ERROR, naming the item). At least one field must be sent.
+ */
+export const retirementSpendingBulkBodySchema = retirementSpendingItemBodySchema
+  .extend({ budget_item_uuids: budgetItemUuids })
+  .refine((body) => Object.entries(body).some(([key, value]) => key !== 'budget_item_uuids' && value !== undefined), {
+    error: 'Send at least one field of the fate to apply',
+    path: ['fate'],
+  });
+export type RetirementSpendingBulkBody = z.infer<typeof retirementSpendingBulkBodySchema>;
+
+/** Its answer: how many items' rows it wrote. */
+export const retirementSpendingBulkResponseSchema = z.object({ saved: z.number().int().nonnegative() });
+export type RetirementSpendingBulkResult = z.infer<typeof retirementSpendingBulkResponseSchema>;
+
+/**
+ * POST /api/retirement/plans/:uuid/spending/reset body: the plan's rows for these items removed, all
+ * or none (a base plan's: back to the default fate; a scenario's: back to the base's). The same
+ * uuid rules as the bulk PUT; an item the plan has no row for is left as it is.
+ */
+export const retirementSpendingBulkResetSchema = z.object({ budget_item_uuids: budgetItemUuids });
+export type RetirementSpendingBulkResetBody = z.infer<typeof retirementSpendingBulkResetSchema>;
+
+/** Its answer: how many rows it removed, and how many items had none. */
+export const retirementSpendingBulkResetResponseSchema = z.object({
+  reset: z.number().int().nonnegative(),
+  unchanged: z.number().int().nonnegative(),
+});
+export type RetirementSpendingBulkResetResult = z.infer<typeof retirementSpendingBulkResetResponseSchema>;
 
 export const retirementSpendingItemSchema = z.object({
   id: z.number().int(),
@@ -377,6 +429,11 @@ const cashFlowFields = {
   essential: z.boolean({ error: 'essential must be true or false' }),
   owner_person_id: personRef('owner_person_id').nullable(),
   taxable: z.boolean({ error: 'taxable must be true or false' }),
+  /**
+   * A pension's or annuity's share, in percent, that goes on after its owner's death (a
+   * joint-and-survivor option); null is 0 for one with an owner. Read only for a pension or annuity.
+   */
+  survivor_percent: percentInput('survivor_percent', 2, 5, 0, 100).nullable(),
   /** In a scenario, with overrides_cash_flow_id: the base flow is removed. */
   excluded: z.boolean({ error: 'excluded must be true or false' }),
 };
@@ -421,6 +478,7 @@ export const retirementCashFlowSchema = z.object({
   essential: z.boolean(),
   owner_person_id: z.number().int().nullable(),
   taxable: z.boolean(),
+  survivor_percent: nullableResponseDecimal,
   overrides_cash_flow_id: z.number().int().nullable(),
   overrides_cash_flow_uuid: z.uuid().nullable(),
   excluded: z.boolean(),
@@ -618,13 +676,19 @@ export interface RetirementModelWarning {
    * scenario's change of a base flow no longer fits together over the base flow as it now stands,
    * so the flow is left out (its `cash_flow_uuid`; the meta's `left_out`). ASSET_MIX_MISSING: an
    * included non-cash account has no mix of its own (and no look-through in use), so it is projected
-   * at the default 60/40; set its mix from a statement.
+   * at the default 60/40; set its mix from a statement. DEATH_AGE_PASSED: an in-plan person's death
+   * age (or planning age, without one) is at or below the age they reach in the start year, so the plan has them
+   * die at the end of its first year or before it (`person_uuid`). PENSION_SURVIVOR_UNSET: a pension
+   * or annuity of one of a married couple has no survivor percent, so it stops at its owner's death
+   * (a single-life pension; `cash_flow_uuid`, `person_uuid` the owner). See retirementModelWarnings.
    */
-  code: 'BALANCE_UNAVAILABLE' | 'TAX_SPLIT_INVALID' | 'SETTINGS_INVALID' | 'CASH_FLOW_INVALID' | 'ASSET_MIX_MISSING';
-  /** The account it is about; null for SETTINGS_INVALID and CASH_FLOW_INVALID. */
+  code: 'BALANCE_UNAVAILABLE' | 'TAX_SPLIT_INVALID' | 'SETTINGS_INVALID' | 'CASH_FLOW_INVALID' | 'ASSET_MIX_MISSING' | 'DEATH_AGE_PASSED' | 'PENSION_SURVIVOR_UNSET';
+  /** The account it is about; null for the codes about no account. */
   account_uuid: string | null;
-  /** For CASH_FLOW_INVALID: the flow (the scenario's row) it is about. */
+  /** For CASH_FLOW_INVALID and PENSION_SURVIVOR_UNSET: the flow (the model's) it is about. */
   cash_flow_uuid?: string;
+  /** For DEATH_AGE_PASSED and PENSION_SURVIVOR_UNSET: the person it is about. */
+  person_uuid?: string;
   message: string;
 }
 
@@ -653,10 +717,79 @@ export interface RetirementModelAnswer {
 export const RETIREMENT_PROJECTION_DETAILS = ['summary', 'years'] as const;
 export type RetirementProjectionDetail = (typeof RETIREMENT_PROJECTION_DETAILS)[number];
 
+/**
+ * The most paths the projection route simulates: a plan set to more runs this many there (the
+ * answer says so, `paths_capped`), so a request stays within a few seconds' work (in a worker thread). The page, in its
+ * worker, runs the plan's own number.
+ */
+export const RETIREMENT_ROUTE_SIMULATION_MAX_PATHS = 2_000;
+
 /** GET /api/retirement/plans/:uuid/projection query. */
 export const retirementProjectionQuery = z.object({
   detail: queryEnum(RETIREMENT_PROJECTION_DETAILS, { default: 'summary' }),
+  /** Also run the market simulation (retirementSimulation.ts), with the plan's simulation settings. */
+  simulate: queryBoolean({ default: false }),
+  /** The simulation's paths, in place of the plan's: at most {@link RETIREMENT_ROUTE_SIMULATION_MAX_PATHS} here. */
+  paths: queryInt({ min: SIMULATION_PATHS_MIN, max: RETIREMENT_ROUTE_SIMULATION_MAX_PATHS }),
+  /** The simulation's seed, in place of the plan's. */
+  seed: queryInt({ min: 1, max: SIMULATION_SEED_MAX }),
 });
+
+/** Percentiles of a figure across the simulation's paths, in dollars (decimal text). */
+export interface RetirementSimulationPercentiles {
+  p10: string;
+  p25: string;
+  p50: string;
+  p75: string;
+  p90: string;
+}
+
+/** The market simulation's answer on the projection route (`simulate=true`): amounts are decimal text in today's dollars. */
+export interface RetirementProjectionSimulation {
+  paths: number;
+  /** True when the plan's paths were more than the route runs. */
+  paths_capped: boolean;
+  seed: number;
+  target_success_percent: number;
+  /** The spending supported with `target_success_percent` of the paths succeeding: scaled as sustainable_spending is. */
+  spending_supported: RetirementProjectionAnswer['sustainable_spending'];
+  /** The share of paths (0 to 1) with no shortfall and the ending balance at or above the target. */
+  success_rate: number;
+  /** The share of paths with a shortfall in any year: a cut to planned spending. */
+  shortfall_chance: number;
+  /** The total balance at each year's end. */
+  bands: (RetirementSimulationPercentiles & { year: number })[];
+  ending_balance: RetirementSimulationPercentiles;
+  /**
+   * When the money runs out: the year by which half the paths have (median_year) and one in ten
+   * (p10_year), null when fewer do, each with the age then of the first in-plan person alive in
+   * that year (a survivor's, once the first has died): median_person_uuid / median_name and
+   * p10_person_uuid / p10_name. person_uuid and name are the first in-plan person's.
+   */
+  depletion: {
+    person_uuid: string | null;
+    name: string | null;
+    depleted_share: number;
+    median_year: number | null;
+    p10_year: number | null;
+    median_person_uuid: string | null;
+    median_name: string | null;
+    p10_person_uuid: string | null;
+    p10_name: string | null;
+    median_age: number | null;
+    p10_age: number | null;
+  };
+  /** How the paths are drawn, in a few sentences. */
+  method: string;
+  assumptions: {
+    /** Each class's real geometric mean return, percent a year, the draws are centred on. */
+    real_geometric_percent: { stock: number; bond: number; cash: number };
+    volatility_percent: { stock: number; bond: number; cash: number };
+    correlation: { stock_bond: number; stock_cash: number; bond_cash: number };
+    as_of: string;
+    sources: { label: string; url: string; note: string }[];
+  };
+}
 
 /** A figure by account treatment, in dollars (decimal text). */
 export type TreatmentAmounts = Record<ModelTaxTreatment, string>;
@@ -674,8 +807,20 @@ export interface RetirementProjectionYearSummary {
   contributions: string;
   withdrawals_total: string;
   taxes: string;
+  /** The tax mode the year was taxed in: `federal` (the brackets) or `flat` (the flat effective rates). */
+  tax_mode: 'federal' | 'flat';
+  /** Required minimum distributions taken (federal mode; 0 in flat). */
+  rmd: string;
+  /** The federal ordinary-income bracket of the next dollar of ordinary income, in percent: not the rate on long-term gains, the NIIT or the state's (null in flat mode). */
+  marginal_rate_percent: number | null;
   surplus: string;
   shortfall: string;
+  /** Each in-plan person: alive this year (a person dies at the end of the year they reach their death age). */
+  alive: { person_uuid: string; alive: boolean }[];
+  /** `married` while a married couple (self and spouse) both live, else `single`. */
+  filing_status: RetirementFilingStatus;
+  /** Whether spending is at the survivor share this year (an adult of the plan, self, spouse or partner, has died and another lives on). */
+  survivor_household: boolean;
 }
 
 /** One year of the projection, whole (`detail=years`). */
@@ -684,6 +829,30 @@ export interface RetirementProjectionYearDetail extends RetirementProjectionYear
   income: { salary: string; social_security: string; pension_annuity: string; other: string; total: string };
   spending: { essential: string; optional: string; total: string };
   withdrawals: TreatmentAmounts;
+  /** Social Security by in-plan person: their own, the spousal top-up and the survivor top-up (the plan's cut applied). */
+  social_security_by_person: { person_uuid: string; own: string; spousal: string; survivor: string; total: string }[];
+  /**
+   * The year's taxes by kind (federal mode; in flat mode only `total` is filled): the federal tax on
+   * ordinary income, on long-term gains, the net investment income tax, the flat state tax and payroll
+   * tax; the taxable part of Social Security, the required distributions, AGI, taxable income, the
+   * long-term gains withdrawn, and the number of returns (a joint one, or one or two single).
+   */
+  tax: {
+    mode: 'federal' | 'flat';
+    federal_ordinary: string;
+    capital_gains: string;
+    niit: string;
+    state: string;
+    payroll: string;
+    total: string;
+    taxable_social_security: string;
+    rmd: string;
+    agi: string;
+    taxable_income: string;
+    capital_gains_income: string;
+    marginal_rate_percent: number | null;
+    returns: number;
+  };
 }
 
 /** A plan person as the projection reads them, with their Social Security worked out. */
@@ -706,6 +875,23 @@ export interface RetirementProjectionPerson {
   ss_benefit_at_fra: string | null;
   /** Today's dollars a month from the claim age (before the plan's ss_cut); 0 for a person the plan doesn't model, as the engine counts them. */
   ss_monthly_benefit: string;
+  /** The age they die at in the projection, in years: the plan's death age, else the planning age. Null for a person the plan doesn't model. */
+  death_age_years: number | null;
+  /** The year they die in (at its end); null for a person the plan doesn't model. */
+  death_year: number | null;
+  /**
+   * `spouse`: married in the plan (self and spouse), so spousal and survivor benefits apply;
+   * `partner_not_eligible`: an unmarried couple, which Social Security pays neither; null otherwise.
+   */
+  spouse_eligibility: 'spouse' | 'partner_not_eligible' | null;
+  /** The spousal top-up on their own benefit a month (before the cut), from `start_age_months` until either dies; null when none is due. */
+  ss_spousal: { start_age_months: number; start_year: number; monthly_benefit: string } | null;
+  /**
+   * After their spouse's death (as the projection has it), the benefit a month (before the cut):
+   * the larger of their own and the survivor benefit, from `start_age_months`; `top_up` is its excess
+   * over their own. Null when none is due (not married, they die first, or the spouse has no benefit).
+   */
+  ss_survivor: { start_age_months: number; start_year: number; monthly_benefit: string; top_up: string } | null;
 }
 
 /** GET /api/retirement/plans/:uuid/projection: the engine run on the server over the plan's model, the same code the page runs. */
@@ -747,6 +933,8 @@ export interface RetirementProjectionAnswer {
   };
   people: RetirementProjectionPerson[];
   years: RetirementProjectionYearSummary[] | RetirementProjectionYearDetail[];
+  /** The market simulation, with `simulate=true`; null without. */
+  simulation: RetirementProjectionSimulation | null;
   warnings: RetirementModelWarning[];
   /** The hypothetical legend every projection is shown with. */
   disclosure: string;
@@ -756,5 +944,7 @@ export interface RetirementProjectionAnswer {
     /** The nominal returns the settings choose, in percent a year, before fees. */
     returns: RetirementReturns;
     return_set: { id: RetirementReturnSetId; label: string; as_of: string | null; source_url: string | null; source_note: string | null };
+    /** The tax engine: the mode, the published tables' years and sources, and what isn't modelled. */
+    tax: { mode: 'federal' | 'flat'; as_of: string; table_years: number[]; sources: { label: string; url: string; note: string }[]; not_modelled: string };
   };
 }

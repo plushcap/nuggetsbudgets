@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { DEFAULT_RETIREMENT_SETTINGS, projectRetirement, type RetirementModel, type RetirementModelPerson } from '@nuggets/shared';
 import { renderWithProviders } from '../../../test/renderWithProviders';
 import { AnswerCards, yearMarkers } from '../RetirementOverview';
+import { IncomeSpendingChart } from '../RetirementCharts';
 import { milestoneText } from '../retirementText';
 import { firstRetiredYear } from '../RetirementSpending';
 
@@ -19,6 +21,7 @@ const person = (over: Partial<RetirementModelPerson>): RetirementModelPerson => 
   ss_benefit_at_fra_cents: null,
   ss_claim_age_months: null,
   planning_age_years: 95,
+  death_age_years: null,
   ...over,
 });
 
@@ -52,6 +55,17 @@ describe('yearMarkers', () => {
     ]);
     expect(yearMarkers(model([person({ ss_benefit_at_fra_cents: 1, ss_claim_age_months: 65 * 12 })]))).toEqual([{ year: 2035, label: 'Morgan retires · Morgan claims SS' }]);
   });
+
+  it('marks a death a scenario sets, and nothing of theirs after it', () => {
+    // Morgan dies at 62 (the end of 2032), before retiring at 65 or claiming at 67.
+    const markers = yearMarkers(model([person({ death_age_years: 62, ss_benefit_at_fra_cents: 200_000 }), person({ uuid: 'b', name: 'Sasha', birth_date: '1972-03-15', relationship: 'spouse' })]));
+    expect(markers).toEqual([
+      { year: 2032, label: 'Morgan dies (what-if)' },
+      { year: 2037, label: 'Sasha retires' },
+    ]);
+    // The planning age is no marker: it is where the chart ends.
+    expect(yearMarkers(model([person({ retirement_age_months: null })]))).toEqual([]);
+  });
 });
 
 describe('the household retirement in words and years', () => {
@@ -84,5 +98,26 @@ describe('AnswerCards', () => {
     );
     const band = screen.getByRole('group', { name: 'Plan' });
     expect(within(band).getByText(/More than/)).toHaveTextContent('More than $5,000.00');
+  });
+});
+
+describe('IncomeSpendingChart', () => {
+  it('splits Social Security into each one’s own and the spousal and survivor top-ups', async () => {
+    // Morgan ($2,000 at 67) dies at 70, the end of 2040; Sasha, with no record, takes the spousal half while both live, then Morgan's $2,000.
+    const plan = model([
+      person({ retirement_age_months: null, ss_benefit_at_fra_cents: 200_000, ss_claim_age_months: 67 * 12, death_age_years: 70 }),
+      person({ uuid: 'b', name: 'Sasha', relationship: 'spouse', retirement_age_months: null, ss_claim_age_months: 67 * 12 }),
+    ]);
+    renderWithProviders(
+      <Theme>
+        <IncomeSpendingChart years={projectRetirement(plan).years} />
+      </Theme>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Show data' }));
+    expect(screen.getByRole('columnheader', { name: 'Spousal & survivor SS' })).toBeInTheDocument();
+    const rowOf = (year: string) => screen.getAllByRole('row').find((row) => row.textContent?.startsWith(year));
+    // 2040: Morgan's own $24,000 and Sasha's $12,000 spousal, after the 22% cut; 2041: Sasha's survivor $24,000, cut.
+    expect(rowOf('2040')).toHaveTextContent('2040$18,720.00$9,360.00');
+    expect(rowOf('2041')).toHaveTextContent('2041$0.00$18,720.00');
   });
 });

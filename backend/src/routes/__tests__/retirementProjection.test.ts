@@ -3,10 +3,17 @@ import request from 'supertest';
 import express, { type Express } from 'express';
 import {
   DISCLOSURE_TEXT,
+  RETIREMENT_RETURN_RISK,
   RETIREMENT_RETURN_SETS,
+  RETIREMENT_ROUTE_SIMULATION_MAX_PATHS,
+  RETIREMENT_TAX_AS_OF,
+  RETIREMENT_TAX_NOT_MODELLED,
+  RETIREMENT_TAX_SOURCES,
+  SIMULATION_METHOD_TEXT,
   earliestRetirement,
   maxSustainableSpending,
   projectRetirement,
+  simulateRetirement,
   type RetirementModelAnswer,
   type RetirementProjectionAnswer,
   type RetirementProjectionYearDetail,
@@ -140,8 +147,14 @@ describe('Retirement projection and account facts routes', () => {
           contributions: amount(y.contributions_cents),
           withdrawals_total: amount(y.withdrawals_total_cents),
           taxes: amount(y.taxes_cents),
+          tax_mode: 'federal',
+          rmd: amount(y.tax.rmd_cents),
+          marginal_rate_percent: y.tax.marginal_rate_percent,
           surplus: amount(y.surplus_cents),
           shortfall: amount(y.shortfall_cents),
+          alive: y.alive,
+          filing_status: y.filing_status,
+          survivor_household: y.survivor_household,
         });
       });
       // The figures move: salary before retirement, Social Security after the claim.
@@ -164,6 +177,14 @@ describe('Retirement projection and account facts routes', () => {
       const set = RETIREMENT_RETURN_SETS.vanguard_2026_09;
       expect(answer.assumptions.returns).toEqual({ stock_percent: set.stock_percent, bond_percent: set.bond_percent, cash_percent: set.cash_percent });
       expect(answer.assumptions.return_set).toEqual({ id: 'vanguard_2026_09', label: set.label, as_of: set.as_of, source_url: set.source_url, source_note: set.source_note });
+      // The federal tax engine, the default, with its tables and sources.
+      expect(answer.assumptions.tax).toEqual({ mode: 'federal', as_of: RETIREMENT_TAX_AS_OF, table_years: [2026, 2027], sources: [...RETIREMENT_TAX_SOURCES], not_modelled: RETIREMENT_TAX_NOT_MODELLED });
+      // Alex works to 62 on 120,000 a year: federal and payroll tax while working; required distributions from 75 (born 1975).
+      const working = projection.years[1]!;
+      expect(working.tax.federal_ordinary_cents).toBeGreaterThan(0);
+      expect(working.tax.payroll_cents).toBeGreaterThan(0);
+      const rmdYears = projection.years.filter((y) => y.tax.rmd_cents > 0).map((y) => y.year);
+      if (rmdYears.length > 0) expect(rmdYears[0]).toBeGreaterThanOrEqual(1975 + 75);
     });
 
     it('answers every figure of every year with detail=years, and refuses another detail', async () => {
@@ -184,9 +205,93 @@ describe('Retirement projection and account facts routes', () => {
         total: amount(y.income.total_cents),
       });
       expect(first.spending).toEqual({ essential: amount(y.spending.essential_cents), optional: amount(y.spending.optional_cents), total: amount(y.spending.total_cents) });
+      expect(first.tax).toEqual({
+        mode: 'federal',
+        federal_ordinary: amount(y.tax.federal_ordinary_cents),
+        capital_gains: amount(y.tax.capital_gains_cents),
+        niit: amount(y.tax.niit_cents),
+        state: amount(y.tax.state_cents),
+        payroll: amount(y.tax.payroll_cents),
+        total: amount(y.tax.total_cents),
+        taxable_social_security: amount(y.tax.taxable_social_security_cents),
+        rmd: amount(y.tax.rmd_cents),
+        agi: amount(y.tax.agi_cents),
+        taxable_income: amount(y.tax.taxable_income_cents),
+        capital_gains_income: amount(y.tax.capital_gains_income_cents),
+        marginal_rate_percent: y.tax.marginal_rate_percent,
+        returns: 1,
+      });
+      expect(first.tax.total).toBe(first.taxes);
+      expect(first.social_security_by_person).toEqual(
+        y.social_security_by_person.map((p) => ({ person_uuid: p.person_uuid, own: amount(p.own_cents), spousal: amount(p.spousal_cents), survivor: amount(p.survivor_cents), total: amount(p.total_cents) })),
+      );
 
       const bad = await get(`/api/retirement/plans/${planUuid}/projection?detail=everything`);
       expect(bad.status).toBe(400);
+    });
+
+    it('adds the market simulation with simulate=true, in dollars, the engine’s figures for the seed', async () => {
+      const plain = (await get(`/api/retirement/plans/${planUuid}/projection`).expect(200)).body as RetirementProjectionAnswer;
+      expect(plain.simulation).toBeNull();
+      const res = await get(`/api/retirement/plans/${planUuid}/projection?simulate=true&paths=200&seed=77`).expect(200);
+      const sim = (res.body as RetirementProjectionAnswer).simulation;
+      const { model } = await modelOf(planUuid);
+      const run = simulateRetirement(model, { paths: 200, seed: 77 });
+      expect(sim).toMatchObject({
+        paths: 200,
+        paths_capped: false,
+        seed: 77,
+        target_success_percent: 85,
+        success_rate: run.success_rate,
+        shortfall_chance: run.shortfall_chance,
+        method: SIMULATION_METHOD_TEXT,
+        depletion: { ...run.depletion, name: 'Alex' },
+        ending_balance: { p10: amount(run.ending_balance.p10_cents), p50: amount(run.ending_balance.p50_cents), p90: amount(run.ending_balance.p90_cents) },
+      });
+      expect(sim?.spending_supported.monthly_spending).toBe(amount(run.confidence_spending?.monthly_spending_cents ?? -1));
+      expect(sim?.bands).toHaveLength(run.bands.length);
+      expect(sim?.bands[0]).toEqual({
+        year: run.bands[0]?.year,
+        p10: amount(run.bands[0]?.p10_cents ?? 0),
+        p25: amount(run.bands[0]?.p25_cents ?? 0),
+        p50: amount(run.bands[0]?.p50_cents ?? 0),
+        p75: amount(run.bands[0]?.p75_cents ?? 0),
+        p90: amount(run.bands[0]?.p90_cents ?? 0),
+      });
+      expect(sim?.assumptions).toMatchObject({ volatility_percent: RETIREMENT_RETURN_RISK.volatility_percent, correlation: RETIREMENT_RETURN_RISK.correlation, as_of: RETIREMENT_RETURN_RISK.as_of });
+      expect(sim?.assumptions.sources.length).toBeGreaterThan(0);
+    });
+
+    it('caps the plan’s paths at the route’s limit, and refuses paths and a seed out of range', async () => {
+      await put(`/api/retirement/plans/${scenarioUuid}`, { settings: { simulation: { paths: 5000 } } }).expect(200);
+      const capped = (await get(`/api/retirement/plans/${scenarioUuid}/projection?simulate=true`).expect(200)).body as RetirementProjectionAnswer;
+      expect(capped.simulation).toMatchObject({ paths: RETIREMENT_ROUTE_SIMULATION_MAX_PATHS, paths_capped: true, seed: 20_261_116 });
+      await put(`/api/retirement/plans/${scenarioUuid}`, { settings: {} }).expect(200);
+      for (const query of ['paths=99', 'paths=2001', 'seed=0', 'seed=2147483648', 'simulate=yes']) {
+        expect((await get(`/api/retirement/plans/${planUuid}/projection?simulate=true&${query}`)).status, query).toBe(400);
+      }
+      await put(`/api/retirement/plans/${planUuid}`, { settings: { simulation: { paths: 50 } } }).expect(400);
+    });
+
+    it('taxes a scenario at the flat rates when it chooses the flat mode, and adds a state tax in the federal one', async () => {
+      const flat = await post('/api/retirement/plans', { name: 'Flat taxes', parent_plan_uuid: planUuid });
+      await put(`/api/retirement/plans/${flat.body.uuid}`, { settings: { tax_mode: 'flat' } }).expect(200);
+      const answer = (await get(`/api/retirement/plans/${flat.body.uuid}/projection?detail=years`).expect(200)).body as RetirementProjectionAnswer;
+      expect(answer.assumptions.tax.mode).toBe('flat');
+      const year = answer.years[1] as RetirementProjectionYearDetail;
+      expect(year.tax_mode).toBe('flat');
+      expect(year.marginal_rate_percent).toBeNull();
+      expect(year.tax).toMatchObject({ mode: 'flat', federal_ordinary: '0.00', rmd: '0.00', total: year.taxes });
+
+      const state = await post('/api/retirement/plans', { name: 'Moves to a taxing state', parent_plan_uuid: planUuid });
+      await put(`/api/retirement/plans/${state.body.uuid}`, { settings: { state_tax_percent: 5 } }).expect(200);
+      const taxed = ((await get(`/api/retirement/plans/${state.body.uuid}/projection?detail=years`).expect(200)).body as RetirementProjectionAnswer).years[1] as RetirementProjectionYearDetail;
+      expect(Number(taxed.tax.state)).toBeCloseTo(Number(taxed.tax.taxable_income) * 0.05, 1);
+      expect(Number(taxed.tax.state)).toBeGreaterThan(0);
+      // A state rate out of range is refused.
+      await put(`/api/retirement/plans/${state.body.uuid}`, { settings: { state_tax_percent: 25 } }).expect(400);
+      await request(app).delete(`/api/retirement/plans/${flat.body.uuid}`).expect(200);
+      await request(app).delete(`/api/retirement/plans/${state.body.uuid}`).expect(200);
     });
 
     it('runs a scenario merged over the base, its settings included', async () => {
@@ -198,6 +303,62 @@ describe('Retirement projection and account facts routes', () => {
       expect(answer.earliest_retirement[0]).toMatchObject({ planned_age_months: 804 });
       expect(answer.assumptions.return_set).toEqual({ id: 'custom', label: 'Custom', as_of: null, source_url: null, source_note: null });
       expect(answer.assumptions.returns).toEqual({ stock_percent: 6, bond_percent: 4.3, cash_percent: 3.0 });
+    });
+
+    it('answers each person’s spousal and survivor benefits, and a scenario’s early death', async () => {
+      const spouse = await one(`INSERT INTO household_people (name, birth_date, relationship) VALUES ('Blake', '1975-03-10', 'spouse') RETURNING id, uuid`);
+      await put(`/api/retirement/plans/${planUuid}/people/${spouse.uuid}`, { retirement_age_months: null, ss_benefit_at_fra: '1000.00', ss_claim_age_months: 67 * 12, planning_age_years: 92 }).expect(200);
+      const early = (await post('/api/retirement/plans', { name: 'Alex dies at 75', parent_plan_uuid: planUuid }).expect(201)).body.uuid as string;
+      const death = await put(`/api/retirement/plans/${early}/people/${self.uuid}`, { death_age_years: 75 });
+      expect(death.status, JSON.stringify(death.body)).toBe(200);
+      expect(death.body).toMatchObject({ death_age_years: 75, overridden_fields: ['death_age_years'] });
+
+      // Both born 1975 (full retirement age 67), both dying in 2067: Blake's own $1,000, and half of
+      // Alex's $2,500 less it, a $250 top-up, from both claims (April 2042); no survivor benefit.
+      const base = (await get(`/api/retirement/plans/${planUuid}/projection`).expect(200)).body as RetirementProjectionAnswer;
+      expect(base.people.find((p) => p.person_uuid === spouse.uuid)).toMatchObject({
+        spouse_eligibility: 'spouse',
+        ss_monthly_benefit: '1000.00',
+        ss_spousal: { start_age_months: 804, start_year: 2042, monthly_benefit: '250.00' },
+        ss_survivor: null,
+        death_age_years: 92,
+        death_year: 2067,
+      });
+      expect(base.people.find((p) => p.person_uuid === self.uuid)).toMatchObject({ spouse_eligibility: 'spouse', ss_spousal: null, ss_survivor: null, death_year: 2067 });
+
+      // Alex dies at the end of 2050: Blake takes Alex's $2,500 from 2051, $1,500 over their own.
+      const res = await get(`/api/retirement/plans/${early}/projection?detail=years`).expect(200);
+      const answer = res.body as RetirementProjectionAnswer;
+      expect(answer.people.find((p) => p.person_uuid === spouse.uuid)).toMatchObject({
+        ss_survivor: { start_year: 2051, monthly_benefit: '2500.00', top_up: '1500.00' },
+      });
+      expect(answer.people.find((p) => p.person_uuid === self.uuid)).toMatchObject({ death_age_years: 75, death_year: 2050 });
+      const years = answer.years as RetirementProjectionYearDetail[];
+      const y2050 = years.find((y) => y.year === 2050)!;
+      const y2051 = years.find((y) => y.year === 2051)!;
+      expect(y2050).toMatchObject({ filing_status: 'married', survivor_household: false });
+      expect(y2051).toMatchObject({ filing_status: 'single', survivor_household: true });
+      expect(y2051.alive).toEqual([
+        { person_uuid: self.uuid, alive: false },
+        { person_uuid: spouse.uuid, alive: true },
+      ]);
+      // After the plan's 22% cut from 2033: $1,500 × 12 × 0.78.
+      expect(y2051.social_security_by_person.find((p) => p.person_uuid === spouse.uuid)).toMatchObject({ own: '9360.00', spousal: '0.00', survivor: '14040.00' });
+      // Spending drops to 75%.
+      expect(Number(y2051.spending.total)).toBeCloseTo(Number(y2050.spending.total) * 0.75, 0);
+      // The horizon still runs to Blake's planning age.
+      expect(answer.summary.final_year).toBe(2067);
+      const { model } = await modelOf(early);
+      expect(answer.summary.ending_balance).toBe(amount(projectRetirement(model).summary.ending_balance_cents));
+
+      // A death age already passed (Alex is 51): a warning naming them, in the projection and the model.
+      const passed = (await post('/api/retirement/plans', { name: 'Alex died at 40', parent_plan_uuid: planUuid }).expect(201)).body.uuid as string;
+      await put(`/api/retirement/plans/${passed}/people/${self.uuid}`, { death_age_years: 40 }).expect(200);
+      const warned = (await get(`/api/retirement/plans/${passed}/projection`).expect(200)).body as RetirementProjectionAnswer;
+      expect(warned.warnings.filter((w) => w.code === 'DEATH_AGE_PASSED')).toEqual([
+        expect.objectContaining({ code: 'DEATH_AGE_PASSED', person_uuid: self.uuid, account_uuid: null, message: expect.stringContaining('Alex’s death age, 40') }),
+      ]);
+      expect((await modelOf(passed)).warnings.map((w) => w.code)).toContain('DEATH_AGE_PASSED');
     });
 
     it('is not found for another ledger’s plan', async () => {

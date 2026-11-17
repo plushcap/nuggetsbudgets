@@ -42,7 +42,7 @@ import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import ScenarioChange from './ScenarioChange';
-import { cashFlowBody, cashFlowForm, cashFlowTemplates, type PersonIds } from './cashFlowForm';
+import { cashFlowBody, cashFlowForm, cashFlowTemplates, hasSurvivorShare, type PersonIds } from './cashFlowForm';
 import { bodyToSend } from './scenarioBody';
 import { AmountField, DateField, SelectField, TextNumberField, amountValue, choicesOf, numberText, personChoices } from './formParts';
 import { CASH_FLOW_KIND_LABELS, END_LABELS, FREQUENCY_LABELS, INFLATION_LABELS, START_LABELS, cashFlowTiming } from './retirementText';
@@ -69,6 +69,7 @@ const flowSchema = z.object({
   essential: z.boolean(),
   taxable: z.boolean(),
   owner_person: z.string(),
+  survivor_percent: numberText('Survivor share', 0, 100, { decimals: 2, optional: true }),
 });
 
 const DIRECTION_LABELS = { income: 'Income', expense: 'Expense' } as const;
@@ -119,9 +120,9 @@ const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, desc
     resolver: zodResolver(flowSchema) as never,
   });
   useFormReset(reset, initial, [open, resetKey]);
-  const [direction, frequency, repeats, startKind, endKind, essential, taxable] = useWatch({
+  const [direction, kind, frequency, repeats, startKind, endKind, essential, taxable, owner] = useWatch({
     control,
-    name: ['direction', 'frequency', 'repeats', 'start_kind', 'end_kind', 'essential', 'taxable'],
+    name: ['direction', 'kind', 'frequency', 'repeats', 'start_kind', 'end_kind', 'essential', 'taxable', 'owner_person'],
   });
   const { errors } = formState;
   const id = (name: string) => `cash-flow-${name}`;
@@ -242,6 +243,21 @@ const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, desc
                   hint="A pension’s cost-of-living increase, in dollars a year. Leave it empty to keep pace with inflation; 0 for a fixed pension."
                   error={errors.cola_percent}
                 />
+                {hasSurvivorShare({ direction, kind }) && (
+                  <TextNumberField
+                    control={control}
+                    name="survivor_percent"
+                    id={id('survivor')}
+                    label="Paid on after the owner’s death"
+                    unit="%"
+                    hint={
+                      owner === 'none'
+                        ? 'For a pension with an owner (Whose): a death in the plan doesn’t change one with none.'
+                        : 'A joint-and-survivor option: the share the survivor keeps, often 50%, 75% or 100%. 0 for a single-life pension, which stops (left empty, it stops too, and a married couple’s plan asks which it is).'
+                    }
+                    error={errors.survivor_percent}
+                  />
+                )}
                 <ToggleField label="Taxed as income" checked={taxable} onCheckedChange={(checked) => setValue('taxable', checked, { shouldDirty: true })} />
               </>
             ) : (
@@ -386,6 +402,8 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
     const flow = modelFlowOf.get(meta.uuid) ?? meta.left_out?.flow;
     return flow ? [{ flow, problem: meta.left_out?.problem ?? null }] : [];
   });
+  // A pension or annuity of one of a married couple with no survivor percent: it stops at its owner's death.
+  const survivorUnset = new Map(answer.warnings.filter((w) => w.code === 'PENSION_SURVIVOR_UNSET' && w.cash_flow_uuid !== undefined).map((w) => [w.cash_flow_uuid, w.message]));
   return (
     <PageStack roomy>
       <TableCard
@@ -424,6 +442,16 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
                         </Badge>
                         <Text color="red" className={SMALL_TEXT}>
                           The base plan’s flow changed and this scenario’s change no longer fits it: {problem} Edit it, or use the base.
+                        </Text>
+                      </>
+                    )}
+                    {survivorUnset.has(flow.uuid) && (
+                      <>
+                        <Badge color="amber" variant="soft">
+                          Stops at a death
+                        </Badge>
+                        <Text color="amber" className={SMALL_TEXT}>
+                          {survivorUnset.get(flow.uuid)}
                         </Text>
                       </>
                     )}

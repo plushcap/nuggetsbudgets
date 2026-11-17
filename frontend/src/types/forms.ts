@@ -36,6 +36,7 @@ import type {
   RetirementReturnSetId,
   RetirementSpendingCurve,
   RetirementWithdrawalOrder,
+  RetirementTaxMode,
   SpendingAmountBasis,
   SpendingFate,
   TaxTreatment,
@@ -627,6 +628,8 @@ export interface PlanPersonFormData {
   /** The claim age in months (744 to 840), or 'fra' for full retirement age. */
   ss_claim_age: string;
   planning_age_years: string;
+  /** The age they die at, a scenario's what-if; '' is their planning age. */
+  death_age_years: string;
 }
 
 export const createDefaultPlanPersonForm = (): PlanPersonFormData => ({
@@ -638,6 +641,7 @@ export const createDefaultPlanPersonForm = (): PlanPersonFormData => ({
   ss_benefit_at_fra: null,
   ss_claim_age: 'fra',
   planning_age_years: '95',
+  death_age_years: '',
 });
 
 /** A budget item's fate in retirement (Spending tab). */
@@ -667,6 +671,36 @@ export const createDefaultSpendingFateForm = (): SpendingFateFormData => ({
   follows_curve: false,
 });
 
+/** "keep": the bulk dialog leaves that field of each selected item as it is (nothing sent for it). */
+export type KeepChoice = 'keep';
+
+/** One fate for the budget items selected on the Spending tab: only the fields not `keep` are sent. */
+export interface BulkSpendingFateFormData {
+  fate: SpendingFate | KeepChoice;
+  amount_basis: SpendingAmountBasis | KeepChoice;
+  custom_monthly_amount: number | null;
+  change_percent: string;
+  milestone_kind: MilestoneKind;
+  milestone_person: string;
+  milestone_age_years: string;
+  milestone_date: string;
+  inflation_class: InflationClass | KeepChoice;
+  follows_curve: 'yes' | 'no' | KeepChoice;
+}
+
+export const createDefaultBulkSpendingFateForm = (): BulkSpendingFateFormData => ({
+  fate: 'keep',
+  amount_basis: 'keep',
+  custom_monthly_amount: null,
+  change_percent: '',
+  milestone_kind: 'retirement',
+  milestone_person: 'household',
+  milestone_age_years: '',
+  milestone_date: '',
+  inflation_class: 'keep',
+  follows_curve: 'keep',
+});
+
 /** A future income or expense that isn't a budget item (Income & events tab). */
 export interface CashFlowFormData {
   name: string;
@@ -691,6 +725,8 @@ export interface CashFlowFormData {
   essential: boolean;
   taxable: boolean;
   owner_person: string;
+  /** A pension's or annuity's share paid on after its owner's death, in percent; '' is none. */
+  survivor_percent: string;
 }
 
 export const createDefaultCashFlowForm = (): CashFlowFormData => ({
@@ -714,6 +750,7 @@ export const createDefaultCashFlowForm = (): CashFlowFormData => ({
   essential: true,
   taxable: true,
   owner_person: 'none',
+  survivor_percent: '',
 });
 
 /** A split of a mixed account's money by treatment, each part's percent as text ('' for none). */
@@ -786,6 +823,9 @@ export interface RetirementAssumptionsFormData {
   return_set: RetirementReturnSetId;
   custom_returns: { stock_percent: string; bond_percent: string; cash_percent: string };
   withdrawal_order: RetirementWithdrawalOrder;
+  tax_mode: RetirementTaxMode;
+  state_tax_percent: string;
+  taxable_gains_share_percent: string;
   effective_tax_percent: {
     traditional: string;
     taxable: string;
@@ -801,6 +841,9 @@ export interface RetirementAssumptionsFormData {
   spending_curve: RetirementSpendingCurve;
   phases: { slow_go_age: string; slow_go_percent: string; no_go_age: string; no_go_percent: string };
   min_ending_balance: number | null;
+  simulation: { paths: string; seed: string; target_success_percent: string };
+  /** After a death in the plan: the household's spending, as a percent of what it would have been. */
+  survivor_spending_percent: string;
 }
 
 const text = (value: number): string => String(value);
@@ -817,6 +860,9 @@ export const createRetirementAssumptionsForm = (settings: RetirementPlanSettings
     cash_percent: text(settings.custom_returns.cash_percent),
   },
   withdrawal_order: settings.withdrawal_order,
+  tax_mode: settings.tax_mode,
+  state_tax_percent: text(settings.state_tax_percent),
+  taxable_gains_share_percent: text(settings.taxable_gains_share_percent),
   effective_tax_percent: {
     traditional: text(settings.effective_tax_percent.traditional),
     taxable: text(settings.effective_tax_percent.taxable),
@@ -837,4 +883,10 @@ export const createRetirementAssumptionsForm = (settings: RetirementPlanSettings
     no_go_percent: text(settings.phases.no_go_percent),
   },
   min_ending_balance: Number(settings.target.min_ending_balance) || null,
+  simulation: {
+    paths: text(settings.simulation.paths),
+    seed: text(settings.simulation.seed),
+    target_success_percent: text(settings.simulation.target_success_percent),
+  },
+  survivor_spending_percent: text(settings.survivor_spending_percent),
 });

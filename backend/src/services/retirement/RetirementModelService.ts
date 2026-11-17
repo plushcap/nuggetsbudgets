@@ -20,6 +20,7 @@ import {
   phasesProblem,
   retirementPlanSettingsPatchSchema,
   mergeRetirementSettings,
+  retirementModelWarnings,
   retirementPlanSettingsSchema,
   securityType,
   spendingAmountBasis,
@@ -87,6 +88,10 @@ const logger = createLogger({ service: 'RetirementModelService' });
  *   included non-cash account.
  * - Fee: the holdings' value-weighted expense ratio (a security without one counts as none),
  *   whenever the account has priced holdings, whichever the mix's source; else none.
+ * - Gains fraction (the federal tax mode's long-term gains share of a taxable withdrawal): for an
+ *   account with taxable money and priced open lots, the lots' unrealized gain (market value less
+ *   the remaining shares' cost basis) over the larger of the balance and the lots' value, 0 to 1 (a
+ *   loss is 0: the plan doesn't harvest losses); else null, and the plan's gains share applies.
  * - A budget item's actual figure: its average spend over the last 12 complete calendar months
  *   before the household's today (its transactions dated in them, filed under a period or not, the
  *   period closed or not), over the calendar months
@@ -116,6 +121,8 @@ interface Holdings {
   valueCents: number;
   allocation: RetirementAllocation;
   feePercent: number;
+  /** The open priced lots' market value less their remaining cost basis, in cents. */
+  gainCents: number;
   /** The oldest of the held securities' latest price dates and the composition snapshots used. */
   asOf: string | null;
   /** The oldest of the held securities' latest price dates. */
@@ -128,9 +135,10 @@ const older = (a: string | null, b: string | null): string | null => (a === null
 async function holdingsOf(accountIds: number[]): Promise<Map<number, Holdings>> {
   const out = new Map<number, Holdings>();
   if (accountIds.length === 0) return out;
-  const { rows } = await sql<{ account_id: number; security_id: number; security_type: string; expense_ratio: string | null; market_value: string | null; price_date: string | null }>`
+  const { rows } = await sql<{ account_id: number; security_id: number; security_type: string; expense_ratio: string | null; market_value: string | null; price_date: string | null; cost_basis: string | null }>`
     SELECT tl.account_id, tl.security_id, s.security_type, s.expense_ratio_percentage AS expense_ratio,
-           round(SUM(tl.shares_remaining) * lp.close, 2) AS market_value, lp.price_date::text AS price_date
+           round(SUM(tl.shares_remaining) * lp.close, 2) AS market_value, lp.price_date::text AS price_date,
+           round(SUM(tl.shares_remaining * tl.cost_basis_per_share), 2) AS cost_basis
       FROM tax_lots tl
       JOIN securities s ON s.id = tl.security_id
       LEFT JOIN LATERAL (
@@ -162,9 +170,9 @@ async function holdingsOf(accountIds: number[]): Promise<Map<number, Holdings>> 
     snapshotOf.set(c.security_id, c.snapshot_date);
   }
 
-  const sums = new Map<number, { value: number; stock: number; bond: number; cash: number; fee: number; asOf: string | null; pricesAsOf: string | null }>();
+  const sums = new Map<number, { value: number; stock: number; bond: number; cash: number; fee: number; gain: number; asOf: string | null; pricesAsOf: string | null }>();
   for (const h of held) {
-    const sum = sums.get(h.account_id) ?? { value: 0, stock: 0, bond: 0, cash: 0, fee: 0, asOf: null, pricesAsOf: null };
+    const sum = sums.get(h.account_id) ?? { value: 0, stock: 0, bond: 0, cash: 0, fee: 0, gain: 0, asOf: null, pricesAsOf: null };
     const weights = mixOf.get(h.security_id);
     const total = weights ? weights.stock + weights.bond + weights.cash : 0;
     sum.asOf = older(sum.asOf, h.price_date);
@@ -179,6 +187,7 @@ async function holdingsOf(accountIds: number[]): Promise<Map<number, Holdings>> 
     }
     sum.value += h.cents;
     sum.fee += h.cents * Number(h.expense_ratio ?? 0);
+    sum.gain += h.cents - numericToCents(h.cost_basis);
     sums.set(h.account_id, sum);
   }
   for (const [accountId, s] of sums) {
@@ -186,11 +195,19 @@ async function holdingsOf(accountIds: number[]): Promise<Map<number, Holdings>> 
       valueCents: s.value,
       allocation: { stock: s.stock / s.value, bond: s.bond / s.value, cash: s.cash / s.value },
       feePercent: s.fee / s.value,
+      gainCents: s.gain,
       asOf: s.asOf,
       pricesAsOf: s.pricesAsOf,
     });
   }
   return out;
+}
+
+/** A taxable withdrawal's long-term gains share from the account's lots (see the header), or null without priced lots or taxable money. */
+function gainsFraction(treatment: string, taxSplit: Partial<Record<string, number>> | null, held: Holdings | undefined, balanceCents: number): number | null {
+  const taxableMoney = treatment === taxTreatment.enum.taxable || (treatment === taxTreatment.enum.mixed && (taxSplit?.['taxable'] ?? 0) > 0);
+  if (!taxableMoney || !held || held.valueCents <= 0) return null;
+  return Math.min(1, Math.max(0, held.gainCents / Math.max(balanceCents, held.valueCents)));
 }
 
 interface Baseline {
@@ -396,6 +413,7 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
       ss_benefit_at_fra_cents: row ? centsOrNull(row.ss_benefit_at_fra) : null,
       ss_claim_age_months: row ? row.ss_claim_age_months : null,
       planning_age_years: row ? row.planning_age_years : 95,
+      death_age_years: row ? row.death_age_years : null,
     };
   });
   const peopleMeta = people.map((p) => {
@@ -472,6 +490,7 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
         tax_split_as_of: mixed ? account.tax_split_as_of : null,
         contribution_split: mixed && row ? readSplit(row.contribution_split) : null,
         employer_contribution_treatment: (row?.employer_contribution_treatment ?? employerContributionTreatment.enum.traditional) as EmployerContributionTreatment,
+        gains_fraction: gainsFraction(treatment, taxSplit, held, balanceCents),
       });
     }
     accountsMeta.push({
@@ -578,6 +597,8 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
     cash_flows: modelFlows,
     settings,
   };
+  // What the model itself may not mean: a death age already passed, a pension that stops at a death.
+  warnings.push(...retirementModelWarnings(model));
   return {
     plan: { uuid: plan.uuid, name: plan.name, is_scenario: scenario !== null, base_plan_uuid: base.uuid },
     model,
@@ -640,5 +661,6 @@ function cashFlowOf(f: CashFlowRow, uuidOfPerson: (id: number | null) => string 
     essential: f.essential,
     owner_person_uuid: uuidOfPerson(f.owner_person_id),
     taxable: f.taxable,
+    survivor_percent: f.survivor_percent === null ? null : Number(f.survivor_percent),
   };
 }

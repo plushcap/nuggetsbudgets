@@ -9,6 +9,7 @@ import type {
   RetirementPlanCreateInput,
   RetirementPlanPersonBody,
   RetirementPlanUpdateInput,
+  RetirementSpendingBulkBody,
   RetirementSpendingItemBody,
   TaxSplit,
   TaxTreatment,
@@ -31,6 +32,8 @@ import {
   putRetirementAccountSettings,
   putRetirementPlanPerson,
   putRetirementSpendingItem,
+  putRetirementSpendingItems,
+  resetRetirementSpendingItems,
   updateHouseholdPerson,
   updateRetirementCashFlow,
   updateRetirementPlan,
@@ -155,6 +158,22 @@ export function usePutRetirementSpendingItemMutation() {
   return useMutation({
     mutationFn: ({ planUuid, budgetItemUuid, data }: { planUuid: string; budgetItemUuid: string; data: RetirementSpendingItemBody }) =>
       putRetirementSpendingItem(planUuid, budgetItemUuid, data),
+    onSuccess: invalidate,
+  });
+}
+
+export function usePutRetirementSpendingItemsMutation() {
+  const invalidate = useInvalidateRetirement();
+  return useMutation({
+    mutationFn: ({ planUuid, data }: { planUuid: string; data: RetirementSpendingBulkBody }) => putRetirementSpendingItems(planUuid, data),
+    onSuccess: invalidate,
+  });
+}
+
+export function useResetRetirementSpendingItemsMutation() {
+  const invalidate = useInvalidateRetirement();
+  return useMutation({
+    mutationFn: ({ planUuid, budgetItemUuids }: { planUuid: string; budgetItemUuids: string[] }) => resetRetirementSpendingItems(planUuid, budgetItemUuids),
     onSuccess: invalidate,
   });
 }

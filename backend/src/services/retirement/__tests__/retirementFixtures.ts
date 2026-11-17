@@ -25,6 +25,7 @@ export const person = (over: Partial<RetirementModelPerson> = {}): RetirementMod
   ss_benefit_at_fra_cents: null,
   ss_claim_age_months: null,
   planning_age_years: 95,
+  death_age_years: null,
   ...over,
 });
 
@@ -44,6 +45,7 @@ export const account = (over: Partial<RetirementModelAccount> = {}): RetirementM
   tax_split_as_of: null,
   contribution_split: null,
   employer_contribution_treatment: 'traditional',
+  gains_fraction: null,
   ...over,
 });
 
@@ -75,6 +77,7 @@ export const cashFlow = (over: Partial<RetirementModelCashFlow> = {}): Retiremen
   essential: true,
   owner_person_uuid: null,
   taxable: true,
+  survivor_percent: null,
   ...over,
 });
 
@@ -87,7 +90,12 @@ export const model = (over: Partial<Omit<RetirementModel, 'settings'>> & { setti
     spending: [],
     cash_flows: [],
     ...rest,
-    // No Social Security cut unless a test asks: it would move every figure from 2033.
-    settings: mergeRetirementSettings(DEFAULT_RETIREMENT_SETTINGS, { ss_cut: { enabled: false } }, settings ?? {}),
+    // No Social Security cut unless a test asks: it would move every figure from 2033. The flat tax
+    // mode unless a test asks for the federal one (federalModel): the hand-computed figures of the
+    // engine's tests are the flat rates', which must stay as they were.
+    settings: mergeRetirementSettings(DEFAULT_RETIREMENT_SETTINGS, { ss_cut: { enabled: false }, tax_mode: 'flat' }, settings ?? {}),
   };
 };
+
+/** A model in the federal tax mode (the default for a real plan). */
+export const federalModel = (over: Parameters<typeof model>[0] = {}): RetirementModel => model({ ...over, settings: { tax_mode: 'federal', ...(over.settings ?? {}) } });

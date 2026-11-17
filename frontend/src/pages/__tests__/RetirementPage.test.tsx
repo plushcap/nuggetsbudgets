@@ -2,7 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
-import { DEFAULT_RETIREMENT_SETTINGS, DISCLOSURE_TEXT, type RetirementModelAnswer, type RetirementPlan } from '@nuggets/shared';
+import {
+  DEFAULT_RETIREMENT_SETTINGS,
+  DISCLOSURE_TEXT,
+  RETIREMENT_RETURN_RISK,
+  projectRetirement,
+  simulateRetirement,
+  type ProjectionYear,
+  type RetirementModel,
+  type RetirementModelAnswer,
+  type RetirementPlan,
+} from '@nuggets/shared';
+import { solveRetirement, type RetirementWorkerRequest } from '../../components/retirement/useRetirementProjection';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { mockApi, type ApiRequest, type ApiRoute } from '../../test/apiServer';
 import { account, uuidFor } from '../../test/fixtures';
@@ -51,8 +62,24 @@ const household = {
 
 /** The model the server builds for a plan; `scenarioRows` marks Sam's row and the travel fate as the scenario's. */
 type AccountMetaOver = Partial<RetirementModelAnswer['accounts'][number]>;
+type ModelPerson = RetirementModelAnswer['model']['people'][number];
 
-function modelAnswer({ planUuid = BASE_UUID, scenarioRows = false, splitAsOf = '2026-01-10', accountMeta = {} as AccountMetaOver, warnings = [] as RetirementModelAnswer['warnings'] } = {}): RetirementModelAnswer {
+function modelAnswer({
+  planUuid = BASE_UUID,
+  scenarioRows = false,
+  splitAsOf = '2026-01-10',
+  accountMeta = {} as AccountMetaOver,
+  warnings = [] as RetirementModelAnswer['warnings'],
+  samOver = {} as Partial<ModelPerson>,
+  extraPeople = [] as ModelPerson[],
+} = {}): RetirementModelAnswer {
+  const answer = modelAnswerOf({ planUuid, scenarioRows, splitAsOf, accountMeta, warnings });
+  answer.model.people = [...answer.model.people.map((p) => (p.uuid === SAM ? { ...p, ...samOver } : p)), ...extraPeople];
+  answer.people = [...answer.people, ...extraPeople.map((p, at) => ({ person_uuid: p.uuid, person_id: 3 + at, source: 'base' as const, overridden_fields: [] }))];
+  return answer;
+}
+
+function modelAnswerOf({ planUuid, scenarioRows, splitAsOf, accountMeta, warnings }: { planUuid: string; scenarioRows: boolean; splitAsOf: string; accountMeta: AccountMetaOver; warnings: RetirementModelAnswer['warnings'] }): RetirementModelAnswer {
   return {
     plan: { uuid: planUuid, name: planUuid === BASE_UUID ? 'Our plan' : 'Retire early', is_scenario: planUuid !== BASE_UUID, base_plan_uuid: BASE_UUID },
     model: {
@@ -71,6 +98,7 @@ function modelAnswer({ planUuid = BASE_UUID, scenarioRows = false, splitAsOf = '
           ss_benefit_at_fra_cents: 300_000,
           ss_claim_age_months: 67 * 12,
           planning_age_years: 95,
+          death_age_years: null,
         },
         {
           uuid: AVA,
@@ -84,6 +112,7 @@ function modelAnswer({ planUuid = BASE_UUID, scenarioRows = false, splitAsOf = '
           ss_benefit_at_fra_cents: null,
           ss_claim_age_months: null,
           planning_age_years: 95,
+          death_age_years: null,
         },
       ],
       accounts: [
@@ -103,6 +132,7 @@ function modelAnswer({ planUuid = BASE_UUID, scenarioRows = false, splitAsOf = '
           tax_split_as_of: splitAsOf,
           contribution_split: null,
           employer_contribution_treatment: 'traditional',
+          gains_fraction: null,
         },
       ],
       spending: [
@@ -206,8 +236,25 @@ function serve(
 
 const renderPage = (route = '/retirement') => renderWithProviders(<Theme><RetirementPage /></Theme>, { route });
 
+/**
+ * The page's workers, answered at once on the test's thread: the solvers as they are, the market
+ * simulation with 100 paths (the plan's 1,000 would take seconds a render here). The models it
+ * was asked for are kept, so a test can see what was run.
+ */
+const simulated: RetirementModel[] = [];
+class AnsweringWorker extends EventTarget {
+  postMessage({ id, kind, model }: RetirementWorkerRequest) {
+    if (kind === 'simulate') simulated.push(model);
+    const answer = kind === 'solve' ? solveRetirement(model) : simulateRetirement(model, { paths: 100 });
+    this.dispatchEvent(new MessageEvent('message', { data: { id, answer } }));
+  }
+  terminate() {}
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  simulated.length = 0;
+  vi.stubGlobal('Worker', AnsweringWorker);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -249,8 +296,142 @@ describe('RetirementPage', () => {
     expect(within(table).getByRole('rowheader', { name: /2026/ })).toHaveTextContent('2 months');
     expect(within(table).getByRole('rowheader', { name: '2075' })).toBeInTheDocument();
     expect(within(table).getByRole('button', { name: 'Export CSV' })).toBeInTheDocument();
-    expect(screen.getByText(DISCLOSURE_TEXT)).toBeInTheDocument();
+    // The page's legend, and the market simulation's.
+    expect(screen.getAllByText(DISCLOSURE_TEXT)).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'See the assumptions' })).toBeInTheDocument();
+  });
+
+  it('shows the market simulation: the spending at the confidence first, the chances, the bands, the method and the seed', async () => {
+    serve();
+    renderPage();
+    const band = await screen.findByRole('group', { name: 'Market ups and downs' });
+    expect(within(band).getByText('Spending supported, 85% confidence')).toBeInTheDocument();
+    expect(await within(band).findByText(/a month in \d{4}, today’s dollars, holding in 85% of markets/)).toBeInTheDocument();
+    expect(within(band).getByText('Plan as it is holds')).toBeInTheDocument();
+    expect(within(band).getByText('Chance of a cut')).toBeInTheDocument();
+    expect(within(band).getByText('Money runs out')).toBeInTheDocument();
+    const run = simulateRetirement(simulated[0] as RetirementModel, { paths: 100 });
+    expect(within(band).getByText(`${Math.round(run.success_rate * 100)}%`, { exact: false })).toBeInTheDocument();
+    // The fan chart and its table of the bands, a row a year.
+    expect(screen.getByText('Savings across markets')).toBeInTheDocument();
+    // The method, the risk assumptions, the seed and the legend, with Run again.
+    expect(screen.getByText(/A Monte Carlo simulation/)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`stock ${RETIREMENT_RETURN_RISK.volatility_percent.stock}%`))).toBeInTheDocument();
+    expect(screen.getByText(/1,000 paths, seed 20261116\. Results vary with each run and over time/)).toBeInTheDocument();
+    expect(screen.getAllByText(DISCLOSURE_TEXT).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole('button', { name: 'Run again' })).toBeInTheDocument();
+  });
+
+  it('runs again from a scenario by saving a new seed in the base plan, which the scenario shares', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid': (req: ApiRequest) => ({ ...basePlan, settings: (req.body as { settings: object }).settings }) });
+    renderPage(`/retirement?plan=${SCENARIO_UUID}`);
+    expect(await screen.findByText(/Run again sets the seed of the base plan, Our plan, which its scenarios share/)).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', { name: 'Run again' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
+    const [put] = server.calls('PUT /retirement/plans/:uuid');
+    expect(put?.params.uuid).toBe(BASE_UUID);
+    const body = put?.body as { settings: typeof DEFAULT_RETIREMENT_SETTINGS };
+    // The base's whole document, only the seed changed.
+    expect({ ...body.settings, simulation: { ...body.settings.simulation, seed: 0 } }).toEqual({ ...DEFAULT_RETIREMENT_SETTINGS, simulation: { ...DEFAULT_RETIREMENT_SETTINGS.simulation, seed: 0 } });
+    expect(body.settings.simulation.seed).not.toBe(DEFAULT_RETIREMENT_SETTINGS.simulation.seed);
+    expect(Number.isInteger(body.settings.simulation.seed)).toBe(true);
+  });
+
+  it('runs again from a scenario with a seed of its own by clearing it, so it takes the base’s new one', async () => {
+    const own = { ...scenario, settings: { inflation_percent: 3, simulation: { seed: 42, paths: 500 } } };
+    const server = serve(
+      { 'PUT /retirement/plans/:uuid': (req: ApiRequest) => ({ ...(req.params.uuid === BASE_UUID ? basePlan : own), settings: (req.body as { settings: object }).settings }) },
+      { plans: { base: basePlan, scenarios: [own] } },
+    );
+    renderPage(`/retirement?plan=${SCENARIO_UUID}`);
+    expect(await screen.findByText(/This scenario’s own seed is cleared/)).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', { name: 'Run again' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(2));
+    const [first, second] = server.calls('PUT /retirement/plans/:uuid');
+    expect(first?.params.uuid).toBe(BASE_UUID);
+    expect(second?.params.uuid).toBe(SCENARIO_UUID);
+    expect(second?.body).toEqual({ settings: { inflation_percent: 3, simulation: { paths: 500 } } });
+  });
+
+  it('runs again on the base by saving a new seed in its settings', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid': (req: ApiRequest) => ({ ...basePlan, settings: (req.body as { settings: object }).settings }) });
+    renderPage('/retirement');
+    expect(await screen.findByText(/Run again sets this plan’s seed, which its scenarios share unless they set their own/)).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', { name: 'Run again' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.params.uuid).toBe(BASE_UUID);
+  });
+
+  it('shows the market risk with its sources and saves the simulation settings on the Assumptions tab', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid': (req: ApiRequest) => ({ ...scenario, settings: (req.body as { settings: object }).settings }) });
+    renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=assumptions`);
+    const paths = await screen.findByLabelText('Paths');
+    expect(screen.getByText(/Correlation: stock and bonds 0\.1/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Vanguard Capital Markets Model forecasts/ })).toHaveAttribute('href', expect.stringContaining('vanguard'));
+    await userEvent.clear(paths);
+    await userEvent.type(paths, '50');
+    await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
+    expect(await screen.findByText('Paths: a whole number from 100 to 5000')).toBeInTheDocument();
+    await userEvent.clear(paths);
+    await userEvent.type(paths, '2500');
+    const confidence = screen.getByLabelText('Confidence');
+    await userEvent.clear(confidence);
+    await userEvent.type(confidence, '90');
+    await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { simulation: { paths: 2500, target_success_percent: 90 } } });
+  });
+
+  it('shows the federal brackets with their sources, and saves a scenario’s state rate and gains share', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid': (req: ApiRequest) => ({ ...scenario, settings: (req.body as { settings: object }).settings }) });
+    renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=assumptions`);
+    const state = await screen.findByLabelText('State income tax');
+    const brackets2027 = screen.getByLabelText('2027 federal brackets');
+    expect(within(brackets2027).getByRole('row', { name: /^24%/ })).toHaveTextContent('$218,250');
+    expect(within(brackets2027).getByRole('row', { name: /^24%/ })).toHaveTextContent('$109,125');
+    expect(screen.getByLabelText('2026 federal brackets')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'IRS Rev. Proc. 2026-35 (tax year 2027)' })).toHaveAttribute('href', expect.stringContaining('irs.gov'));
+    expect(screen.getAllByText(/Not modelled: Medicare’s IRMAA surcharges/).length).toBeGreaterThan(0);
+    // The flat rates are only for the flat mode.
+    expect(screen.queryByLabelText('Traditional withdrawals')).not.toBeInTheDocument();
+    await userEvent.clear(state);
+    await userEvent.type(state, '4.5');
+    const gains = screen.getByLabelText('Gains in taxable withdrawals');
+    await userEvent.clear(gains);
+    await userEvent.type(gains, '40');
+    await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { state_tax_percent: 4.5, taxable_gains_share_percent: 40 } });
+  });
+
+  it('switches a scenario to the flat rates, which then show', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid': (req: ApiRequest) => ({ ...scenario, settings: (req.body as { settings: object }).settings }) });
+    renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=assumptions`);
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Taxes' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Flat effective rates' }));
+    expect(await screen.findByLabelText('Traditional withdrawals')).toBeInTheDocument();
+    expect(screen.queryByLabelText('State income tax')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { tax_mode: 'flat' } });
+  });
+
+  it('shows the taxes by year: the parts, the required distributions and the bracket', async () => {
+    serve();
+    renderPage();
+    await screen.findByRole('region', { name: 'Year by year' });
+    await userEvent.click(screen.getByRole('radio', { name: 'Taxes by year' }));
+    const table = await screen.findByRole('region', { name: 'Taxes by year' });
+    const projection = projectRetirement(modelAnswer().model);
+    const working = projection.years[1] as ProjectionYear;
+    expect(working.tax.mode).toBe('federal');
+    const row = within(table).getByRole('row', { name: new RegExp(`^${working.year}`) });
+    expect(row).toHaveTextContent('Single');
+    expect(row).toHaveTextContent(`${working.tax.marginal_rate_percent}%`);
+    expect(within(table).getByRole('columnheader', { name: 'Required dist.' })).toBeInTheDocument();
+    expect(screen.getByText(/the federal tax brackets with required distributions/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('radio', { name: 'Year by year' }));
+    expect(await screen.findByRole('region', { name: 'Year by year' })).toBeInTheDocument();
   });
 
   it('shows a model warning as a notice', async () => {
@@ -263,7 +444,7 @@ describe('RetirementPage', () => {
   });
 
   it('saves a person’s plan figures, and shows what the claim age pays', async () => {
-    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ id: 1, uuid: uuidFor(43, 1), plan_id: 1, person_id: 1, person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 70 * 12, planning_age_years: 95, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ id: 1, uuid: uuidFor(43, 1), plan_id: 1, person_id: 1, person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 70 * 12, planning_age_years: 95, death_age_years: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
     renderPage('/retirement?tab=people');
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
     const dialog = await screen.findByRole('dialog');
@@ -284,6 +465,7 @@ describe('RetirementPage', () => {
       ss_benefit_at_fra: '3000.00',
       ss_claim_age_months: 67 * 12,
       planning_age_years: 95,
+      death_age_years: null,
     });
   });
 
@@ -299,7 +481,7 @@ describe('RetirementPage', () => {
   });
 
   it('saves only the fields changed in a scenario', async () => {
-    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ id: 1, uuid: uuidFor(43, 1), plan_id: 2, person_id: 1, person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, overridden_fields: ['retirement_age_months'], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ id: 1, uuid: uuidFor(43, 1), plan_id: 2, person_id: 1, person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, death_age_years: null, overridden_fields: ['retirement_age_months'], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
     renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=people`);
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
     const dialog = await screen.findByRole('dialog');
@@ -425,6 +607,92 @@ describe('RetirementPage', () => {
     expect(server.calls('POST /retirement/plans/:uuid/cash-flows')).toHaveLength(0);
   });
 
+  it('selects a category’s items and a row, and applies one fate to them in one request', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid/spending': { saved: 2 } });
+    renderPage('/retirement?tab=spending');
+    const table = await screen.findByRole('region', { name: 'Budget expense items' });
+    // No selection, no bar.
+    expect(within(table).queryByRole('group', { name: 'Selected items' })).toBeNull();
+    await userEvent.click(within(table).getByRole('checkbox', { name: 'Select every item in Food' }));
+    expect(within(table).getByRole('checkbox', { name: 'Select Groceries' })).toBeChecked();
+    expect(within(table).getByRole('checkbox', { name: 'Select Travel' })).not.toBeChecked();
+    // Part of the table: the header's box says so.
+    expect(within(table).getByRole('checkbox', { name: 'Select every item' })).toHaveAttribute('data-state', 'indeterminate');
+    await userEvent.click(within(table).getByRole('checkbox', { name: 'Select Travel' }));
+    const bar = within(table).getByRole('group', { name: 'Selected items' });
+    expect(bar).toHaveTextContent('2 selected');
+
+    await userEvent.click(within(bar).getByRole('button', { name: 'Set fate…' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Set the fate of 2 items')).toBeInTheDocument();
+    // Applying nothing is refused, and nothing is sent.
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply to 2 items' }));
+    expect(await within(dialog).findByText('Choose at least one thing to change.')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'In retirement it' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Ends' }));
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Grows with' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Healthcare (faster)' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply to 2 items' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/spending')).toHaveLength(1));
+    const call = server.calls('PUT /retirement/plans/:uuid/spending')[0];
+    expect(call?.params).toEqual({ uuid: BASE_UUID });
+    // Only the fields set: the fate with its whole milestone, and the inflation; not the basis or the curve.
+    expect(call?.body).toEqual({
+      budget_item_uuids: [GROCERIES, TRAVEL],
+      fate: 'ends',
+      milestone_kind: 'retirement',
+      milestone_person_id: null,
+      milestone_age_years: null,
+      milestone_date: null,
+      inflation_class: 'healthcare',
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // The selection is cleared once it is saved.
+    expect(within(table).queryByRole('group', { name: 'Selected items' })).toBeNull();
+  });
+
+  it('says which item a bulk change was refused for, and asks for a change’s percent first', async () => {
+    const server = serve({
+      'PUT /retirement/plans/:uuid/spending': {
+        status: 400,
+        body: { error: 'x', code: 'VALIDATION_ERROR', message: 'custom_monthly_amount is only for the custom basis.', field: 'custom_monthly_amount', budget_item_uuid: TRAVEL, requestId: 'r' },
+      },
+    });
+    const toast = (await import('react-hot-toast')).default;
+    renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=spending`);
+    const table = await screen.findByRole('region', { name: 'Budget expense items' });
+    await userEvent.click(within(table).getByRole('checkbox', { name: 'Select every item' }));
+    await userEvent.click(within(within(table).getByRole('group', { name: 'Selected items' })).getByRole('button', { name: 'Set fate…' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'In retirement it' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Changes' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply to 2 items' }));
+    expect(await within(dialog).findByText('Give the change, in percent (−30 for 30% less).')).toBeInTheDocument();
+    expect(server.calls('PUT /retirement/plans/:uuid/spending')).toHaveLength(0);
+    await userEvent.type(within(dialog).getByLabelText('Changes by'), '-10');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply to 2 items' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/spending')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/spending')[0]?.params).toEqual({ uuid: SCENARIO_UUID });
+    expect(server.calls('PUT /retirement/plans/:uuid/spending')[0]?.body).toMatchObject({ budget_item_uuids: [GROCERIES, TRAVEL], fate: 'changes', change_percent: '-10' });
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Travel: .*Nothing was saved\.$/)));
+    // The dialog stays open, the selection kept.
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('puts the base’s fate back for a scenario’s selected items in one request', async () => {
+    const server = serve({ 'POST /retirement/plans/:uuid/spending/reset': { reset: 1, unchanged: 0 } });
+    renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=spending`);
+    const table = await screen.findByRole('region', { name: 'Budget expense items' });
+    await userEvent.click(within(table).getByRole('checkbox', { name: 'Select every item' }));
+    // Only Travel is the scenario's own: Groceries follows the base already.
+    await userEvent.click(within(within(table).getByRole('group', { name: 'Selected items' })).getByRole('button', { name: 'Use base' }));
+    const confirm = await screen.findByRole('alertdialog');
+    expect(confirm).toHaveTextContent('Use the base plan’s fate for 1 item?');
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Use base' }));
+    await waitFor(() => expect(server.calls('POST /retirement/plans/:uuid/spending/reset')).toHaveLength(1));
+    expect(server.calls('POST /retirement/plans/:uuid/spending/reset')[0]?.body).toEqual({ budget_item_uuids: [TRAVEL] });
+  });
+
   it('stores nothing when a scenario’s dialog is saved unchanged', async () => {
     const server = serve({
       'PUT /retirement/plans/:uuid/people/:personUuid': { status: 500, body: { error: 'x', code: 'INTERNAL_ERROR', requestId: 'r' } },
@@ -451,14 +719,14 @@ describe('RetirementPage', () => {
       id: 10, uuid: BASE_FLOW, plan_id: 1, name: 'Pension', direction: 'income', kind: 'pension', amount: '1000.00', frequency: 'monthly', every_n_years: null,
       start_kind: 'person_age', start_person_id: 1, start_age_years: 75, start_date: null, end_kind: 'never', end_person_id: null, end_age_years: null, end_date: null,
       inflation_class: 'general', cola_percent: null, essential: true, owner_person_id: 1, taxable: true, overrides_cash_flow_id: null, overrides_cash_flow_uuid: null,
-      excluded: false, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...over,
+      survivor_percent: null, excluded: false, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...over,
     });
     const change = flowRow({ id: 11, uuid: CHANGE, plan_id: 2, end_kind: 'person_age', end_person_id: 1, end_age_years: 70, overrides_cash_flow_id: 10, overrides_cash_flow_uuid: BASE_FLOW, overridden_fields: ['end_kind', 'end_person_id', 'end_age_years', 'end_date'] });
     const problem = 'A flow can\'t end before it starts: the end age is below the start age.';
     const leftOutFlow = {
       uuid: CHANGE, name: 'Pension', direction: 'income', kind: 'pension', amount_cents: 100_000, frequency: 'monthly', every_n_years: null,
       start: { kind: 'person_age', person_uuid: SAM, age_years: 75 }, end: { kind: 'person_age', person_uuid: SAM, age_years: 70 },
-      inflation_class: 'general', cola_percent: null, essential: true, owner_person_uuid: SAM, taxable: true,
+      inflation_class: 'general', cola_percent: null, essential: true, owner_person_uuid: SAM, taxable: true, survivor_percent: null,
     } as const;
     const server = serve({
       'GET /retirement/plans/:uuid/model': (req: ApiRequest) => {
@@ -625,6 +893,147 @@ describe('RetirementPage', () => {
     expect(recent).not.toHaveTextContent('Over six months');
   });
 
+  describe('spouses and survivors', () => {
+    const LEE = uuidFor(41, 3);
+    const lee = (over: Partial<ModelPerson> = {}): ModelPerson => ({
+      uuid: LEE,
+      name: 'Lee',
+      birth_date: '1982-08-20',
+      relationship: 'spouse',
+      in_plan: true,
+      retirement_age_months: null,
+      annual_salary_cents: 0,
+      salary_growth_percent: 0,
+      ss_benefit_at_fra_cents: 100_000,
+      ss_claim_age_months: 67 * 12,
+      planning_age_years: 95,
+      death_age_years: null,
+      ...over,
+    });
+    const withLee = (over: Partial<ModelPerson> = {}, samOver: Partial<ModelPerson> = {}) =>
+      serve({ 'GET /retirement/plans/:uuid/model': (req: ApiRequest) => modelAnswer({ planUuid: req.params.uuid, extraPeople: [lee(over)], samOver }) });
+
+    it('shows each spouse’s spousal top-up and survivor benefit', async () => {
+      withLee();
+      renderPage('/retirement?tab=people');
+      // Lee: own $1,000; half of Sam's $3,000 less it, a $500 top-up from Lee's claim at 67 (2049).
+      const leeCard = await screen.findByRole('region', { name: 'Lee' });
+      const spousal = within(leeCard).getByText('Spousal top-up').closest('div')!.parentElement!;
+      expect(spousal).toHaveTextContent('+$500.00 a month');
+      expect(spousal).toHaveTextContent('From 67 (2049), while both live');
+      // Sam dies at the end of 2075 (95), Lee in 2077: Lee takes Sam's $3,000.
+      const survivor = within(leeCard).getByText('Survivor benefit').closest('div')!.parentElement!;
+      expect(survivor).toHaveTextContent('$3,000.00 a month');
+      expect(survivor).toHaveTextContent('After Sam’s death (the end of 2075)');
+      const samCard = screen.getByRole('region', { name: 'Sam' });
+      expect(within(samCard).getByText(/Their own benefit is at least half of Lee’s/)).toBeInTheDocument();
+      expect(within(samCard).getByText(/In this plan they don’t outlive Lee/)).toBeInTheDocument();
+    });
+
+    it('says why there is no spousal top-up when a death comes before both claims', async () => {
+      // Sam dies at 60 (2040), before claiming at 67; Lee's own $1,000 is under half of Sam's $3,000.
+      withLee({}, { death_age_years: 60 });
+      renderPage('/retirement?tab=people');
+      const leeCard = await screen.findByRole('region', { name: 'Lee' });
+      expect(within(leeCard).getByText(/one of them dies before both have claimed/)).toBeInTheDocument();
+      // Sam died unclaimed before full retirement age: Lee gets Sam's whole $3,000 from Lee's claim.
+      expect(within(leeCard).getByText(/After Sam’s death \(the end of 2040\)/)).toBeInTheDocument();
+    });
+
+    it('says a partner gets neither benefit', async () => {
+      withLee({ relationship: 'partner' });
+      renderPage('/retirement?tab=people');
+      const leeCard = await screen.findByRole('region', { name: 'Lee' });
+      expect(within(leeCard).getByText(/Social Security pays them only to a spouse: Lee is a partner/)).toBeInTheDocument();
+      expect(within(leeCard).queryByText('Spousal top-up')).toBeNull();
+    });
+
+    it('saves a scenario’s death age, and marks the death on the overview', async () => {
+      const server = serve({
+        'GET /retirement/plans/:uuid/model': (req: ApiRequest) =>
+          modelAnswer({ planUuid: req.params.uuid, scenarioRows: req.params.uuid === SCENARIO_UUID, extraPeople: [lee()], samOver: req.params.uuid === SCENARIO_UUID ? { death_age_years: 70 } : {} }),
+        'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ id: 1, uuid: uuidFor(43, 1), plan_id: 2, person_id: 1, person_uuid: SAM, retirement_age_months: 65 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, death_age_years: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }),
+      });
+      renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=people`);
+      const samCard = await screen.findByRole('region', { name: 'Sam' });
+      expect(within(samCard).getByText('70, at the end of 2050')).toBeInTheDocument();
+      // Lee outlives Sam: Sam's $3,000 from Lee's claim.
+      expect(within(screen.getByRole('region', { name: 'Lee' })).getByText(/After Sam’s death \(the end of 2050\)/)).toBeInTheDocument();
+      await userEvent.click(within(samCard).getByRole('button', { name: 'Edit Sam’s plan' }));
+      const dialog = await screen.findByRole('dialog');
+      const death = within(dialog).getByLabelText('Dies at age');
+      expect(death).toHaveValue('70');
+      await userEvent.clear(death);
+      await userEvent.type(death, '72');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
+      expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.body).toEqual({ death_age_years: 72 });
+    });
+  });
+
+  it('says a couple’s pension with no survivor share stops at a death, beside the flow and on the overview', async () => {
+    const FLOW = uuidFor(45, 1);
+    const pension = {
+      uuid: FLOW, name: 'Pension', direction: 'income', kind: 'pension', amount_cents: 100_000, frequency: 'monthly', every_n_years: null,
+      start: { kind: 'now' }, end: { kind: 'never' }, inflation_class: 'general', cola_percent: null, essential: true, owner_person_uuid: SAM, taxable: true, survivor_percent: null,
+    } as const;
+    const message = 'Pension stops at Sam’s death: it has no survivor percent, so the plan treats it as a single-life pension.';
+    serve({
+      'GET /retirement/plans/:uuid/model': () => {
+        const answer = modelAnswer();
+        return {
+          ...answer,
+          model: { ...answer.model, cash_flows: [pension] },
+          cash_flows: [{ uuid: FLOW, source: 'base', overrides_cash_flow_uuid: null, overridden_fields: [] }],
+          warnings: [{ code: 'PENSION_SURVIVOR_UNSET', account_uuid: null, cash_flow_uuid: FLOW, person_uuid: SAM, message }],
+        };
+      },
+    });
+    renderPage('/retirement?tab=events');
+    const row = await screen.findByRole('row', { name: /Pension/ });
+    expect(row).toHaveTextContent('Stops at a death');
+    expect(row).toHaveTextContent(message);
+    await userEvent.click(screen.getByRole('tab', { name: /^Overview/ }));
+    expect(await screen.findByText('A pension stops at a death')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Go to Income & events' })).toBeInTheDocument();
+  });
+
+  it('shows a death age already passed on the overview, with the way to People', async () => {
+    mockApi({
+      'GET /retirement/plans': { base: basePlan, scenarios: [] },
+      'GET /retirement/plans/:uuid/model': { ...modelAnswer(), warnings: [{ code: 'DEATH_AGE_PASSED', account_uuid: null, person_uuid: SAM, message: 'Sam’s death age, 40, isn’t past their age today.' }] },
+    });
+    renderPage();
+    expect(await screen.findByText('A death age has passed')).toBeInTheDocument();
+    expect(screen.getByText(/Sam’s death age, 40/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Go to People' })).toBeInTheDocument();
+  });
+
+  it('saves a pension’s survivor share', async () => {
+    const server = serve({ 'POST /retirement/plans/:uuid/cash-flows': { status: 500, body: { error: 'x', code: 'INTERNAL_ERROR', requestId: 'r' } } });
+    renderPage('/retirement?tab=events');
+    await userEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Pension' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Amount, in today’s dollars'), '1500');
+    await userEvent.type(within(dialog).getByLabelText('Paid on after the owner’s death'), '50');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(server.calls('POST /retirement/plans/:uuid/cash-flows')).toHaveLength(1));
+    expect(server.calls('POST /retirement/plans/:uuid/cash-flows')[0]?.body).toMatchObject({ kind: 'pension', owner_person_id: 1, survivor_percent: '50' });
+  });
+
+  it('saves a scenario’s survivor spending share as only that change', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid': (req: ApiRequest) => ({ ...scenario, settings: (req.body as { settings: object }).settings }) });
+    renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=assumptions`);
+    const share = await screen.findByLabelText('After a death, spending is');
+    expect(share).toHaveValue('75');
+    await userEvent.clear(share);
+    await userEvent.type(share, '60');
+    await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { survivor_spending_percent: 60 } });
+  });
+
   it('saves a scenario’s assumptions as only what it changes', async () => {
     const server = serve({ 'PUT /retirement/plans/:uuid': (req: ApiRequest) => ({ ...scenario, settings: (req.body as { settings: object }).settings }) });
     renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=assumptions`);
@@ -636,6 +1045,6 @@ describe('RetirementPage', () => {
     const [put] = server.calls('PUT /retirement/plans/:uuid');
     expect(put?.params.uuid).toBe(SCENARIO_UUID);
     expect(put?.body).toEqual({ settings: { inflation_percent: 3 } });
-    expect(screen.getByRole('link', { name: /Vanguard/ })).toHaveAttribute('href', expect.stringContaining('vanguard.com'));
+    expect(screen.getByRole('link', { name: /Vanguard VCMM/ })).toHaveAttribute('href', expect.stringContaining('vanguard.com'));
   });
 });

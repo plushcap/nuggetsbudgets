@@ -117,8 +117,10 @@ read   GET    /api/retirement/plans/:uuid/model
 write  DELETE /api/retirement/plans/:uuid/people/:personUuid
 write  PUT    /api/retirement/plans/:uuid/people/:personUuid
 read   GET    /api/retirement/plans/:uuid/projection
+write  PUT    /api/retirement/plans/:uuid/spending
 write  DELETE /api/retirement/plans/:uuid/spending/:budgetItemUuid
 write  PUT    /api/retirement/plans/:uuid/spending/:budgetItemUuid
+write  POST   /api/retirement/plans/:uuid/spending/reset
 read   GET    /api/settings/general
 read   GET    /api/tags
 write  POST   /api/tags

@@ -533,6 +533,17 @@ describe('Retirement planning routes', () => {
   });
 
   describe('the model', () => {
+    it('reads a taxable account’s gains share from its lots’ unrealized gain', async () => {
+      // Each lot's basis from 100.00 a share to 60.00: 40.00 of gain on each of 20 shares, 800.00 over 2,000.00.
+      await tenant.pool.query('UPDATE tax_lots SET cost_basis_per_share = 60, total_cost_basis = 600 WHERE account_id = $1', [brokerage.id]);
+      try {
+        const answer = await model(basePlan.uuid);
+        expect(answer.model.accounts.find((a) => a.uuid === brokerage.uuid)?.gains_fraction).toBeCloseTo(0.4, 10);
+      } finally {
+        await tenant.pool.query('UPDATE tax_lots SET cost_basis_per_share = 100, total_cost_basis = 1000 WHERE account_id = $1', [brokerage.id]);
+      }
+    });
+
     it('reads balances, allocation and fees: the look-through where it is chosen, the account\'s mix, and the treatment', async () => {
       const answer = await model(basePlan.uuid);
       expect(answer.plan).toEqual({ uuid: basePlan.uuid, name: 'Our plan', is_scenario: false, base_plan_uuid: basePlan.uuid });
@@ -556,6 +567,10 @@ describe('Retirement planning routes', () => {
       expect(b?.allocation.cash).toBeCloseTo(0, 10);
       // Value-weighted: (0.10 + 0.50) / 2.
       expect(b?.fee_percent).toBeCloseTo(0.3, 10);
+      // Bought at the price it has: no gain, so withdrawals from it are all basis. Accounts without lots say nothing.
+      expect(b?.gains_fraction).toBe(0);
+      expect(acct(checking.uuid)?.gains_fraction).toBeNull();
+      expect(acct(workplace.uuid)?.gains_fraction).toBeNull();
       // As of the oldest data it rests on: the fund's composition snapshot, 10 days old (the prices are a day old).
       const days = await one<{ ten: string; one: string }>('SELECT (app_today() - 10)::text AS ten, (app_today() - 1)::text AS one');
       expect(meta(brokerage.uuid)).toMatchObject({
@@ -745,6 +760,45 @@ describe('Retirement planning routes', () => {
       });
       expect(answer.model.cash_flows.find((f) => f.name === 'Car')).toMatchObject({ frequency: 'once', every_n_years: 8, start: { kind: 'now' }, end: { kind: 'never' } });
       expect(answer.model.settings.inflation_percent).toBe(2.4);
+    });
+  });
+
+  describe('survivors: a death age, the survivor spending share and a pension\'s survivor share', () => {
+    it('takes them in a scenario over the base, and refuses them out of range', async () => {
+      const scenario = (await post('/api/retirement/plans', { name: 'Early death', parent_plan_uuid: basePlan.uuid }).expect(201)).body as { uuid: string };
+      const row = await put(`/api/retirement/plans/${scenario.uuid}/people/${self.uuid}`, { death_age_years: 72 });
+      expect(row.status, JSON.stringify(row.body)).toBe(200);
+      expect(row.body).toMatchObject({ death_age_years: 72, planning_age_years: 95, overridden_fields: ['death_age_years'] });
+      for (const death_age_years of [121, -1, 72.5, 'old']) {
+        expect((await put(`/api/retirement/plans/${scenario.uuid}/people/${self.uuid}`, { death_age_years })).status, String(death_age_years)).toBe(400);
+      }
+      expect((await model(scenario.uuid)).model.people.find((p) => p.uuid === self.uuid)?.death_age_years).toBe(72);
+      expect((await model(basePlan.uuid)).model.people.find((p) => p.uuid === self.uuid)?.death_age_years).toBeNull();
+
+      await put(`/api/retirement/plans/${scenario.uuid}`, { settings: { survivor_spending_percent: 60 } }).expect(200);
+      expect((await model(scenario.uuid)).model.settings.survivor_spending_percent).toBe(60);
+      expect((await model(basePlan.uuid)).model.settings.survivor_spending_percent).toBe(75);
+      expect((await put(`/api/retirement/plans/${scenario.uuid}`, { settings: { survivor_spending_percent: 101 } })).status).toBe(400);
+
+      const flow = await post(`/api/retirement/plans/${basePlan.uuid}/cash-flows`, {
+        name: 'Joint pension', direction: 'income', kind: 'pension', amount: 500, frequency: 'monthly', owner_person_id: self.id, survivor_percent: 50,
+      });
+      expect(flow.status, JSON.stringify(flow.body)).toBe(201);
+      expect(flow.body).toMatchObject({ survivor_percent: '50.00' });
+      for (const survivor_percent of [100.5, -1, 33.333]) {
+        expect((await put(`/api/retirement/plans/${basePlan.uuid}/cash-flows/${flow.body.uuid}`, { survivor_percent })).status, String(survivor_percent)).toBe(400);
+      }
+      const change = await post(`/api/retirement/plans/${scenario.uuid}/cash-flows`, { overrides_cash_flow_id: flow.body.id, survivor_percent: 100 });
+      expect(change.status, JSON.stringify(change.body)).toBe(201);
+      expect(change.body).toMatchObject({ survivor_percent: '100.00', overridden_fields: ['survivor_percent'] });
+      expect((await model(scenario.uuid)).model.cash_flows.find((f) => f.uuid === change.body.uuid)?.survivor_percent).toBe(100);
+      expect((await model(basePlan.uuid)).model.cash_flows.find((f) => f.uuid === flow.body.uuid)?.survivor_percent).toBe(50);
+      // The base flow cleared to null reads as none.
+      const cleared = await put(`/api/retirement/plans/${basePlan.uuid}/cash-flows/${flow.body.uuid}`, { survivor_percent: null });
+      expect(cleared.body).toMatchObject({ survivor_percent: null });
+
+      await del(`/api/retirement/plans/${basePlan.uuid}/cash-flows/${flow.body.uuid}`).expect(200);
+      await del(`/api/retirement/plans/${scenario.uuid}`).expect(200);
     });
   });
 
@@ -1018,6 +1072,100 @@ describe('Retirement planning routes', () => {
         expect((await request(freshApp).get('/api/retirement/plans').expect(200)).body).toEqual({ base: null, scenarios: [] });
       } finally {
         await fresh.cleanup();
+      }
+    });
+  });
+
+  describe('spending fates in bulk', () => {
+    const rowsOf = (planId: number, items: Ref[]) =>
+      tenant.pool
+        .query<{ budget_item_id: number; fate: string; change_percent: string | null; milestone_kind: string | null; inflation_class: string; overridden_fields: string[] }>(
+          'SELECT budget_item_id, fate, change_percent, milestone_kind, inflation_class, overridden_fields FROM retirement_spending_items WHERE plan_id = $1 AND budget_item_id = ANY($2) ORDER BY budget_item_id',
+          [planId, items.map((i) => i.id)],
+        )
+        .then((r) => r.rows);
+
+    it('applies one fate to several items of the base plan, checked whole, and resets them', async () => {
+      const url = `/api/retirement/plans/${basePlan.uuid}/spending`;
+      const set = await put(url, { budget_item_uuids: [newItem.uuid, insurance.uuid, newItem.uuid], fate: 'ends', milestone_kind: 'retirement' });
+      expect(set.status, JSON.stringify(set.body)).toBe(200);
+      expect(set.body).toEqual({ saved: 2 });
+      const rows = await rowsOf(basePlan.id, [newItem, insurance]);
+      expect(rows.map((r) => [r.budget_item_id, r.fate, r.milestone_kind, r.overridden_fields])).toEqual([
+        [insurance.id, 'ends', 'retirement', []],
+        [newItem.id, 'ends', 'retirement', []],
+      ].sort((a, b) => Number(a[0]) - Number(b[0])));
+      // Each item keeps what the body doesn't send: the insurance its healthcare inflation (its category's default).
+      expect(rows.find((r) => r.budget_item_id === insurance.id)?.inflation_class).toBe('healthcare');
+
+      // All or none: the hobby (changes −30%) takes a new percent, the new item (ends) can't, so neither changes.
+      const hobbyBefore = await rowsOf(basePlan.id, [hobby]);
+      const refused = await put(url, { budget_item_uuids: [hobby.uuid, newItem.uuid], change_percent: 15 });
+      expect(refused.status).toBe(400);
+      expect(refused.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'change_percent', budget_item_uuid: newItem.uuid });
+      expect(await rowsOf(basePlan.id, [hobby])).toEqual(hobbyBefore);
+
+      // A body with no field, another ledger's person, too many items.
+      const empty = await put(url, { budget_item_uuids: [newItem.uuid] });
+      expect(empty.status).toBe(400);
+      expect(empty.body.code).toBe('VALIDATION_ERROR');
+      const theirs = await one('SELECT id FROM household_people LIMIT 1', [], other);
+      const foreign = await put(url, { budget_item_uuids: [newItem.uuid], milestone_kind: 'person_age', milestone_person_id: theirs.id, milestone_age_years: 70 });
+      expect(foreign.body).toMatchObject({ code: 'INVALID_REFERENCE', field: 'milestone_person_id' });
+      const tooMany = await put(url, { budget_item_uuids: Array.from({ length: 501 }, () => crypto.randomUUID()), fate: 'excluded' });
+      expect(tooMany.status).toBe(400);
+      expect(tooMany.body.code).toBe('VALIDATION_ERROR');
+
+      const reset = await post(`${url}/reset`, { budget_item_uuids: [newItem.uuid, insurance.uuid, groceries.uuid] });
+      expect(reset.status, JSON.stringify(reset.body)).toBe(200);
+      expect(reset.body).toEqual({ reset: 2, unchanged: 1 });
+      expect(await rowsOf(basePlan.id, [newItem, insurance])).toEqual([]);
+    });
+
+    it("refuses an income item, an archived one, another ledger's and an unknown one, changing nothing", async () => {
+      const url = `/api/retirement/plans/${basePlan.uuid}/spending`;
+      const archived = await one(`SELECT id, uuid FROM budget_items WHERE name = 'Old thing'`);
+      const theirs = await one(`INSERT INTO budget_items (name, expense_type, default_budget_amount) VALUES ('Theirs', 'Expense', 10) RETURNING id, uuid`, [], other);
+      for (const bad of [salary.uuid, archived.uuid, theirs.uuid, crypto.randomUUID()]) {
+        const res = await put(url, { budget_item_uuids: [newItem.uuid, bad], fate: 'excluded' });
+        expect(res.status, bad).toBe(400);
+        expect(res.body).toMatchObject({ code: 'INVALID_REFERENCE', field: 'budget_item_uuids' });
+        const reset = await post(`${url}/reset`, { budget_item_uuids: [bad] });
+        expect(reset.body).toMatchObject({ code: 'INVALID_REFERENCE', field: 'budget_item_uuids' });
+      }
+      expect(await rowsOf(basePlan.id, [newItem])).toEqual([]);
+      const theirRows = await one<{ n: number }>('SELECT count(*)::int AS n FROM retirement_spending_items WHERE budget_item_id = $1', [theirs.id], other);
+      expect(theirRows.n).toBe(0);
+    });
+
+    it("stores only the fields sent in a scenario's overrides, and reset brings the base's back", async () => {
+      const bulk = (await post('/api/retirement/plans', { name: 'Bulk fates', parent_plan_uuid: basePlan.uuid }).expect(201)).body as { uuid: string; id: number };
+      try {
+        const url = `/api/retirement/plans/${bulk.uuid}/spending`;
+        await put(url, { budget_item_uuids: [hobby.uuid, groceries.uuid], inflation_class: 'healthcare' }).expect(200);
+        const rows = await rowsOf(bulk.id, [hobby, groceries]);
+        expect(rows.map((r) => r.overridden_fields)).toEqual([['inflation_class'], ['inflation_class']]);
+        let answer = await model(bulk.uuid);
+        // The hobby keeps the base's fate (changes −30%) with the scenario's inflation; groceries the default fate.
+        expect(answer.model.spending.find((s) => s.budget_item_uuid === hobby.uuid)).toMatchObject({ fate: 'changes', change_percent: -30, inflation_class: 'healthcare' });
+        expect(answer.model.spending.find((s) => s.budget_item_uuid === groceries.uuid)).toMatchObject({ fate: 'continues', inflation_class: 'healthcare' });
+        expect(answer.spending.find((s) => s.budget_item_uuid === hobby.uuid)).toMatchObject({ source: 'scenario' });
+
+        // A fate sent with what it takes joins the overrides; the inflation stays the scenario's.
+        await put(url, { budget_item_uuids: [hobby.uuid], fate: 'excluded' }).expect(200);
+        const [hobbyRow] = await rowsOf(bulk.id, [hobby]);
+        expect(hobbyRow?.overridden_fields).toEqual(expect.arrayContaining(['inflation_class', 'fate']));
+        expect(hobbyRow?.overridden_fields).not.toContain('amount_basis');
+        expect(hobbyRow).toMatchObject({ fate: 'excluded', change_percent: null, milestone_kind: null, inflation_class: 'healthcare' });
+        // The base row is untouched.
+        expect((await rowsOf(basePlan.id, [hobby]))[0]).toMatchObject({ fate: 'changes', overridden_fields: [] });
+
+        expect((await post(`${url}/reset`, { budget_item_uuids: [hobby.uuid, groceries.uuid] }).expect(200)).body).toEqual({ reset: 2, unchanged: 0 });
+        answer = await model(bulk.uuid);
+        expect(answer.spending.find((s) => s.budget_item_uuid === hobby.uuid)).toMatchObject({ source: 'base' });
+        expect(answer.model.spending.find((s) => s.budget_item_uuid === hobby.uuid)).toMatchObject({ fate: 'changes', inflation_class: 'general' });
+      } finally {
+        await del(`/api/retirement/plans/${bulk.uuid}`).expect(200);
       }
     });
   });

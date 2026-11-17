@@ -52,6 +52,10 @@ export const invalidReferenceNamed = (field: string, message: string): Retiremen
 export const invalidRow = (problem: RetirementRowProblem): RetirementError =>
   new RetirementError(400, 'VALIDATION_ERROR', problem.message, { field: problem.field });
 
+/** One item of a bulk change that can't be saved: the row's problem, and the item it is. */
+export const invalidRowOfItem = (problem: RetirementRowProblem, budgetItemUuid: string): RetirementError =>
+  new RetirementError(400, 'VALIDATION_ERROR', problem.message, { field: problem.field, budget_item_uuid: budgetItemUuid });
+
 /** A scenario-only field (an override, an exclusion) on the base plan's flow. */
 export const notAScenario = (field: string): RetirementError =>
   new RetirementError(400, 'VALIDATION_ERROR', `${field} is only for a scenario's cash flow.`, { field });

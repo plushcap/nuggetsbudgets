@@ -38,6 +38,7 @@ const MERCHANT = U(7);
 const MERCHANT2 = U(8);
 const RULE = U(9);
 const ITEM = U(10);
+const ITEM2 = U(21);
 const PERIOD = U(11);
 const TAG = U(12);
 const TAG2 = U(13);
@@ -1079,6 +1080,11 @@ const CASES: Record<string, ToolCase[]> = {
       calls: [send('PUT', `/api/retirement/plans/${SCENARIO}`, { settings: { inflation_percent: 3 } })],
     },
     {
+      label: 'the tax mode, a state rate and the gains share',
+      args: { uuid: SCENARIO, settings: { tax_mode: 'flat', state_tax_percent: 4.5, taxable_gains_share_percent: 40 }, settings_mode: 'replace' },
+      calls: [send('PUT', `/api/retirement/plans/${SCENARIO}`, { settings: { tax_mode: 'flat', state_tax_percent: 4.5, taxable_gains_share_percent: 40 } })],
+    },
+    {
       label: 'name and notes alone',
       args: { uuid: PLAN, notes: null },
       calls: [send('PUT', `/api/retirement/plans/${PLAN}`, { notes: null })],
@@ -1096,6 +1102,12 @@ const CASES: Record<string, ToolCase[]> = {
   get_retirement_projection: [
     { args: { uuid: PLAN }, calls: [get(`/api/retirement/plans/${PLAN}/projection`)] },
     { label: 'every year', args: { uuid: PLAN, detail: 'years' }, calls: [get(`/api/retirement/plans/${PLAN}/projection`, { detail: 'years' })], rejects: [{ detail: 'all' }] },
+    {
+      label: 'with the market simulation',
+      args: { uuid: PLAN, simulate: true, paths: 500, seed: 42 },
+      calls: [get(`/api/retirement/plans/${PLAN}/projection`, { simulate: 'true', paths: '500', seed: '42' })],
+      rejects: [{ paths: 99 }, { paths: 2001 }, { seed: 0 }, { paths: 150.5 }],
+    },
   ],
   set_retirement_plan_person: [
     {
@@ -1112,6 +1124,17 @@ const CASES: Record<string, ToolCase[]> = {
       label: 'already retired, no Social Security',
       args: { plan_uuid: SCENARIO, person_uuid: PERSON, retirement_age_months: null, ss_benefit_at_fra: null, ss_claim_age_months: null },
       calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/people/${PERSON}`, { retirement_age_months: null, ss_benefit_at_fra: null, ss_claim_age_months: null })],
+    },
+    {
+      label: 'a scenario of an early death',
+      args: { plan_uuid: SCENARIO, person_uuid: PERSON, death_age_years: 72 },
+      calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/people/${PERSON}`, { death_age_years: 72 })],
+      rejects: [{ death_age_years: 121 }, { death_age_years: 72.5 }],
+    },
+    {
+      label: 'the death age back to the planning age',
+      args: { plan_uuid: SCENARIO, person_uuid: PERSON, death_age_years: null },
+      calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/people/${PERSON}`, { death_age_years: null })],
     },
   ],
   reset_retirement_plan_person: [
@@ -1213,6 +1236,32 @@ const CASES: Record<string, ToolCase[]> = {
   reset_retirement_spending_fate: [
     { args: { plan_uuid: SCENARIO, budget_item_uuid: ITEM }, calls: [send('DELETE', `/api/retirement/plans/${SCENARIO}/spending/${ITEM}`)] },
   ],
+  set_retirement_spending_fates: [
+    {
+      label: 'one fate for two items',
+      args: {
+        plan_uuid: PLAN, budget_item_uuids: [ITEM, ITEM2], fate: 'changes', change_percent: -25.5, milestone_kind: 'person_age',
+        milestone_person_id: 4, milestone_age_years: 70, inflation_class: 'healthcare', follows_curve: true,
+      },
+      calls: [send('PUT', `/api/retirement/plans/${PLAN}/spending`, {
+        budget_item_uuids: [ITEM, ITEM2], fate: 'changes', change_percent: -25.5, milestone_kind: 'person_age',
+        milestone_person_id: 4, milestone_age_years: 70, inflation_class: 'healthcare', follows_curve: true,
+      })],
+      rejects: [{ budget_item_uuids: [] }, { fate: 'vanishes' }],
+    },
+    {
+      label: 'a custom amount in a scenario',
+      args: { plan_uuid: SCENARIO, budget_item_uuids: [ITEM], amount_basis: 'custom', custom_monthly_amount: 120 },
+      calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/spending`, { budget_item_uuids: [ITEM], amount_basis: 'custom', custom_monthly_amount: 120 })],
+    },
+  ],
+  reset_retirement_spending_fates: [
+    {
+      args: { plan_uuid: SCENARIO, budget_item_uuids: [ITEM, ITEM2] },
+      calls: [send('POST', `/api/retirement/plans/${SCENARIO}/spending/reset`, { budget_item_uuids: [ITEM, ITEM2] })],
+      rejects: [{ budget_item_uuids: [] }],
+    },
+  ],
   list_retirement_cash_flows: [{ args: { plan_uuid: PLAN }, calls: [get(`/api/retirement/plans/${PLAN}/cash-flows`)] }],
   create_retirement_cash_flow: [
     {
@@ -1230,6 +1279,13 @@ const CASES: Record<string, ToolCase[]> = {
         inflation_class: 'none', cola_percent: 1.5, essential: true, owner_person_id: 4, taxable: true,
       })],
       rejects: [{ direction: 'sideways' }, { every_n_years: 0 }, { start_person_id: -1 }],
+    },
+    {
+      label: 'a joint-and-survivor pension',
+      args: { plan_uuid: PLAN, name: 'Joint pension', direction: 'income', kind: 'pension', amount: 1200, frequency: 'monthly', owner_person_id: 4, survivor_percent: 50 },
+      calls: [send('POST', `/api/retirement/plans/${PLAN}/cash-flows`, {
+        name: 'Joint pension', direction: 'income', kind: 'pension', amount: 1200, frequency: 'monthly', owner_person_id: 4, survivor_percent: 50,
+      })],
     },
     {
       label: 'a scenario that leaves a base flow out',
@@ -1255,6 +1311,11 @@ const CASES: Record<string, ToolCase[]> = {
       calls: [send('PUT', `/api/retirement/plans/${PLAN}/cash-flows/${FLOW}`, {
         frequency: 'annual', every_n_years: 5, start_kind: 'person_age', start_person_id: 4, start_age_years: 60, cola_percent: 2, owner_person_id: 4,
       })],
+    },
+    {
+      label: 'a survivor share in a scenario',
+      args: { plan_uuid: SCENARIO, cash_flow_uuid: FLOW, survivor_percent: '66.67' },
+      calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/cash-flows/${FLOW}`, { survivor_percent: '66.67' })],
     },
   ],
   delete_retirement_cash_flow: [

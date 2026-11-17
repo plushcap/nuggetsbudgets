@@ -1198,6 +1198,10 @@ export interface RetirementCashFlows {
   start_date: string | null;
   start_kind: Generated<string>;
   start_person_id: number | null;
+  /**
+   * For a pension or annuity: the share, in percent, paid on after its owner's death; NULL is none.
+   */
+  survivor_percent: Numeric | null;
   taxable: Generated<boolean>;
   tenant_id: Generated<number>;
   updated_at: Generated<Timestamp>;
@@ -1209,6 +1213,10 @@ export interface RetirementPlanPeople {
   annual_salary: Generated<Numeric>;
   created_at: Generated<Timestamp>;
   created_by_user_id: number | null;
+  /**
+   * The age they die at, in years (the end of the year they reach it); NULL is their planning age.
+   */
+  death_age_years: number | null;
   id: Generated<number>;
   /**
    * In a scenario's row: the fields it overrides (overriddenFieldsAfter in @nuggets/shared); its other fields are the base row's, or the defaults. Empty in a base plan's row.

@@ -4,14 +4,10 @@
  * Zod's settings come first, as on the page: @nuggets/shared builds its schemas when it loads.
  */
 import '../../zodConfig';
-import { earliestRetirement, maxSustainableSpending, type RetirementModel } from '@nuggets/shared';
+import { earliestRetirement, maxSustainableSpending } from '@nuggets/shared';
+import type { RetirementWorkerRequest } from './useRetirementProjection';
 
-interface SolveRequest {
-  id: number;
-  model: RetirementModel;
-}
-
-self.onmessage = (event: MessageEvent<SolveRequest>) => {
+self.onmessage = (event: MessageEvent<RetirementWorkerRequest>) => {
   const { id, model } = event.data;
-  self.postMessage({ id, solved: { earliest: earliestRetirement(model), sustainable: maxSustainableSpending(model) } });
+  self.postMessage({ id, answer: { earliest: earliestRetirement(model), sustainable: maxSustainableSpending(model) } });
 };

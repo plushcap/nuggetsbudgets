@@ -202,6 +202,11 @@ export interface RetirementModelPerson {
   /** 744 (62) to 840 (70); null claims at full retirement age. */
   ss_claim_age_months: number | null;
   planning_age_years: number;
+  /**
+   * The age they die at, in years (a scenario's "dies at" lever): the projection has them die at the
+   * end of the year they reach it. Null: at their planning age.
+   */
+  death_age_years: number | null;
 }
 
 /** An account's mix: fractions that sum to 1. */
@@ -242,6 +247,13 @@ export interface RetirementModelAccount {
    * type takes it under its own treatment).
    */
   employer_contribution_treatment: EmployerContributionTreatment;
+  /**
+   * The share of a withdrawal from the account's taxable money that is long-term gains, 0 to 1:
+   * its open lots' unrealized gain over its value (the balance, or the lots' market value when
+   * larger), for an account with priced lots; null for one without (the plan's
+   * `taxable_gains_share_percent` applies). Read in the `federal` tax mode.
+   */
+  gains_fraction: number | null;
 }
 
 export interface RetirementModelSpendingItem {
@@ -280,6 +292,12 @@ export interface RetirementModelCashFlow {
   owner_person_uuid: string | null;
   /** For income. */
   taxable: boolean;
+  /**
+   * For a pension or annuity with an owner: the share, in percent, that goes on after the owner's
+   * death (a joint-and-survivor option). Null: 0 for one with an owner (a single-life pension); a
+   * flow with no owner isn't changed by a death. Not read for other kinds.
+   */
+  survivor_percent: number | null;
 }
 
 export interface RetirementModel {
@@ -297,12 +315,60 @@ export interface RetirementModel {
 /** An amount for each treatment an account can have in a projection. */
 export type TreatmentCents = Record<ModelTaxTreatment, number>;
 
+/** A tax filing status, for the tax engine: `married` while a married couple (self and spouse) are both alive, else `single`. */
+export type RetirementFilingStatus = 'married' | 'single';
+
+/** One in-plan person's Social Security in a year, in cents (the plan's cut applied): their own, the spousal top-up, the survivor top-up. */
+export interface PersonSocialSecurityYear {
+  person_uuid: string;
+  own_cents: number;
+  /** On top of their own, while their spouse is alive and has claimed. */
+  spousal_cents: number;
+  /** On top of their own, after their spouse's death: the survivor benefit's excess over their own. */
+  survivor_cents: number;
+  total_cents: number;
+}
+
+/** A year's taxes by kind, in cents (the `federal` tax mode; in `flat` mode, only `mode` and `total_cents` are filled, the rest 0 or null). */
+export interface ProjectionYearTax {
+  mode: 'federal' | 'flat';
+  federal_ordinary_cents: number;
+  capital_gains_cents: number;
+  niit_cents: number;
+  state_cents: number;
+  /** Social Security and Medicare on wages (the employee's share). */
+  payroll_cents: number;
+  total_cents: number;
+  /** The part of the Social Security benefits taxed (26 USC 86). */
+  taxable_social_security_cents: number;
+  /** The required minimum distributions taken from traditional money (part of `withdrawals.traditional`). */
+  rmd_cents: number;
+  agi_cents: number;
+  taxable_income_cents: number;
+  /** The long-term gains in the taxable withdrawals. */
+  capital_gains_income_cents: number;
+  /**
+   * The federal ordinary-income bracket of the next dollar of ordinary income, in percent (the
+   * highest of the year's returns); not the rate on long-term gains, the NIIT or the state's. Null in `flat` mode.
+   */
+  marginal_rate_percent: number | null;
+  /** The returns filed: one joint, one single, or two single (an unmarried couple). */
+  returns: number;
+}
+
 export interface ProjectionYear {
   year: number;
   /** 12, or the months left of the start year. */
   months: number;
   /** Each in-plan person's age at their birthday this year. */
   ages: { person_uuid: string; age_years: number }[];
+  /** Each in-plan person: alive this year (a person dies at the end of the year they reach their death age). */
+  alive: { person_uuid: string; alive: boolean }[];
+  filing_status: RetirementFilingStatus;
+  /** Whether the household's spending is at the survivor share this year (an adult of the plan, self, spouse or partner, has died and another lives on). */
+  survivor_household: boolean;
+  /** Social Security by in-plan person; their totals sum to `income.social_security_cents`. */
+  social_security_by_person: PersonSocialSecurityYear[];
   /** At the year's end, after growth. */
   balances: TreatmentCents;
   total_balance_cents: number;
@@ -318,8 +384,10 @@ export interface ProjectionYear {
   contributions_cents: number;
   withdrawals: TreatmentCents;
   withdrawals_total_cents: number;
-  /** On income and withdrawals. */
+  /** On income and withdrawals: in `federal` mode the sum of `tax`'s federal, state and payroll parts. */
   taxes_cents: number;
+  /** The year's taxes in parts, and the required distributions. */
+  tax: ProjectionYearTax;
   /** Net income left after spending, saved into an account. */
   surplus_cents: number;
   /** Spending no account could pay for. */
