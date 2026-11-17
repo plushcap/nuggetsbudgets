@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Button, Flex, Select, Table, Text } from '@radix-ui/themes';
+import { Button, Flex, SegmentedControl, Select, Table, Text } from '@radix-ui/themes';
 import {
   DISCLOSURE_TEXT,
   MODEL_TAX_TREATMENTS,
@@ -81,11 +81,13 @@ export function yearMarkers(model: RetirementModel): YearMarker[] {
     }));
 }
 
-/** The first in-plan person's age in a year: what a depletion year is said as. */
+/** The age in a year of the first in-plan person alive then (a survivor's, once the first has died): what a depletion year is said as. */
 const ageInYear = (model: RetirementModel, years: readonly ProjectionYear[], year: number): { name: string; age: number } | null => {
-  const first = model.people.find((p) => p.in_plan);
-  const age = years.find((y) => y.year === year)?.ages.find((a) => a.person_uuid === first?.uuid)?.age_years;
-  return first && age !== undefined ? { name: first.name, age } : null;
+  const row = years.find((y) => y.year === year);
+  const living = row?.alive.find((a) => a.alive)?.person_uuid ?? model.people.find((p) => p.in_plan)?.uuid;
+  const person = model.people.find((p) => p.uuid === living);
+  const age = row?.ages.find((a) => a.person_uuid === living)?.age_years;
+  return person && age !== undefined ? { name: person.name, age } : null;
 };
 
 interface AnswerCardsProps {
@@ -174,6 +176,20 @@ const CSV_COLUMNS: CsvColumn<ProjectionYear>[] = [
   { name: 'spending_total', value: (y) => csvAmount(centsToAmount(y.spending.total_cents)) },
   { name: 'contributions', value: (y) => csvAmount(centsToAmount(y.contributions_cents)) },
   { name: 'taxes', value: (y) => csvAmount(centsToAmount(y.taxes_cents)) },
+  { name: 'tax_mode', value: (y) => y.tax.mode },
+  { name: 'filing_status', value: (y) => y.filing_status },
+  { name: 'tax_federal_ordinary', value: (y) => csvAmount(centsToAmount(y.tax.federal_ordinary_cents)) },
+  { name: 'tax_capital_gains', value: (y) => csvAmount(centsToAmount(y.tax.capital_gains_cents)) },
+  { name: 'tax_niit', value: (y) => csvAmount(centsToAmount(y.tax.niit_cents)) },
+  { name: 'tax_state', value: (y) => csvAmount(centsToAmount(y.tax.state_cents)) },
+  { name: 'tax_payroll', value: (y) => csvAmount(centsToAmount(y.tax.payroll_cents)) },
+  { name: 'taxable_social_security', value: (y) => csvAmount(centsToAmount(y.tax.taxable_social_security_cents)) },
+  { name: 'agi', value: (y) => csvAmount(centsToAmount(y.tax.agi_cents)) },
+  { name: 'taxable_income', value: (y) => csvAmount(centsToAmount(y.tax.taxable_income_cents)) },
+  { name: 'marginal_rate_percent', value: (y) => y.tax.marginal_rate_percent ?? '' },
+  { name: 'rmd', value: (y) => csvAmount(centsToAmount(y.tax.rmd_cents)) },
+  { name: 'capital_gains_income', value: (y) => csvAmount(centsToAmount(y.tax.capital_gains_income_cents)) },
+  { name: 'tax_returns', value: (y) => y.tax.returns },
   { name: 'surplus', value: (y) => csvAmount(centsToAmount(y.surplus_cents)) },
   { name: 'withdrawals_total', value: (y) => csvAmount(centsToAmount(y.withdrawals_total_cents)) },
   ...MODEL_TAX_TREATMENTS.map((t) => ({ name: `withdrawals_${t}`, value: (y: ProjectionYear) => csvAmount(centsToAmount(y.withdrawals[t])) })),
@@ -182,19 +198,104 @@ const CSV_COLUMNS: CsvColumn<ProjectionYear>[] = [
   { name: 'balance_total', value: (y) => csvAmount(centsToAmount(y.total_balance_cents)) },
 ];
 
-const YearTable: React.FC<{ model: RetirementModel; projection: RetirementProjection; planName: string }> = ({ model, projection, planName }) => {
+type YearView = 'years' | 'taxes';
+
+/** The table's export: every column, the in-plan people's ages after the year. */
+const yearCsv = (model: RetirementModel, planName: string, projection: RetirementProjection) => {
   const inPlan = model.people.filter((p) => p.in_plan);
   const csvColumns: CsvColumn<ProjectionYear>[] = [
     CSV_COLUMNS[0] as CsvColumn<ProjectionYear>,
     ...inPlan.map((p) => ({ name: `age_${fileNamePart(p.name).replace(/-/g, '_')}`, value: (y: ProjectionYear) => y.ages.find((a) => a.person_uuid === p.uuid)?.age_years })),
     ...CSV_COLUMNS.slice(1),
   ];
+  return <ExportCsvButton files={[{ label: 'Year by year', fileName: `retirement-${fileNamePart(planName)}.csv`, build: () => csvOf(csvColumns, projection.years) }]} />;
+};
+
+/** The two views of the years: the whole year, or its taxes. */
+const ViewPicker: React.FC<{ view: YearView; onView: (view: YearView) => void }> = ({ view, onView }) => (
+  <SegmentedControl.Root value={view} onValueChange={(value) => onView(value as YearView)} size="1" aria-label="Year view">
+    <SegmentedControl.Item value="years">Year by year</SegmentedControl.Item>
+    <SegmentedControl.Item value="taxes">Taxes by year</SegmentedControl.Item>
+  </SegmentedControl.Root>
+);
+
+const FILING_TEXT: Record<ProjectionYear['filing_status'], string> = { married: 'Joint', single: 'Single' };
+
+/** Taxes by year: the federal tax's parts, the taxable Social Security, the required distributions and the bracket. */
+const TaxTable: React.FC<{ model: RetirementModel; projection: RetirementProjection; planName: string; view: YearView; onView: (view: YearView) => void }> = ({
+  model,
+  projection,
+  planName,
+  view,
+  onView,
+}) => {
+  const flat = model.settings.tax_mode === 'flat';
+  return (
+    <TableCard
+      title="Taxes by year"
+      note={flat ? 'Today’s dollars. The plan uses flat effective rates, so only the totals are known: choose the federal brackets on the Assumptions tab for the parts.' : 'Today’s dollars, federal and state income tax and payroll tax'}
+      minWidth="1000px"
+      actions={
+        <Flex gap="3" align="center" wrap="wrap">
+          <ViewPicker view={view} onView={onView} />
+          {yearCsv(model, planName, projection)}
+        </Flex>
+      }
+    >
+      <Table.Header>
+        <Table.Row>
+          <Table.ColumnHeaderCell>Year</Table.ColumnHeaderCell>
+          <Table.ColumnHeaderCell>Filing</Table.ColumnHeaderCell>
+          <MoneyHeaderCell>Ordinary</MoneyHeaderCell>
+          <MoneyHeaderCell>Gains</MoneyHeaderCell>
+          <MoneyHeaderCell>NIIT</MoneyHeaderCell>
+          <MoneyHeaderCell>State</MoneyHeaderCell>
+          <MoneyHeaderCell>Payroll</MoneyHeaderCell>
+          <MoneyHeaderCell>Total</MoneyHeaderCell>
+          <MoneyHeaderCell>Taxable SS</MoneyHeaderCell>
+          <MoneyHeaderCell>Required dist.</MoneyHeaderCell>
+          <Table.ColumnHeaderCell justify="end">Bracket</Table.ColumnHeaderCell>
+        </Table.Row>
+      </Table.Header>
+      <Table.Body>
+        {projection.years.map((y) => (
+          <TableRow key={y.year}>
+            <Table.RowHeaderCell>{y.year}</Table.RowHeaderCell>
+            <Table.Cell>{FILING_TEXT[y.filing_status]}{y.tax.returns > 1 ? ` ×${y.tax.returns}` : ''}</Table.Cell>
+            {[y.tax.federal_ordinary_cents, y.tax.capital_gains_cents, y.tax.niit_cents, y.tax.state_cents, y.tax.payroll_cents].map((cents, at) => (
+              <MoneyCell key={at}>{flat ? '—' : <Money amount={centsToAmount(cents)} />}</MoneyCell>
+            ))}
+            <MoneyCell>
+              <Money amount={centsToAmount(y.taxes_cents)} />
+            </MoneyCell>
+            <MoneyCell>{flat ? '—' : <Money amount={centsToAmount(y.tax.taxable_social_security_cents)} />}</MoneyCell>
+            <MoneyCell>{y.tax.rmd_cents > 0 ? <Money amount={centsToAmount(y.tax.rmd_cents)} /> : '—'}</MoneyCell>
+            <Table.Cell justify="end">{y.tax.marginal_rate_percent === null ? '—' : `${y.tax.marginal_rate_percent}%`}</Table.Cell>
+          </TableRow>
+        ))}
+      </Table.Body>
+    </TableCard>
+  );
+};
+
+const YearTable: React.FC<{ model: RetirementModel; projection: RetirementProjection; planName: string; view: YearView; onView: (view: YearView) => void }> = ({
+  model,
+  projection,
+  planName,
+  view,
+  onView,
+}) => {
   return (
     <TableCard
       title="Year by year"
       note="Today’s dollars"
       minWidth="900px"
-      actions={<ExportCsvButton files={[{ label: 'Year by year', fileName: `retirement-${fileNamePart(planName)}.csv`, build: () => csvOf(csvColumns, projection.years) }]} />}
+      actions={
+        <Flex gap="3" align="center" wrap="wrap">
+          <ViewPicker view={view} onView={onView} />
+          {yearCsv(model, planName, projection)}
+        </Flex>
+      }
     >
       <Table.Header>
         <Table.Row>
@@ -291,6 +392,7 @@ const Comparison: React.FC<{ planUuid: string; planName: string; otherName: stri
 const RetirementOverview: React.FC<RetirementTabProps> = ({ answer, plan, base, scenarios, projection, openTab }) => {
   const solved = useRetirementSolved(answer.model);
   const [compareWith, setCompareWith] = useState<string>(NONE);
+  const [yearView, setYearView] = useState<YearView>('years');
   const others = [base, ...scenarios].filter((p) => p.uuid !== plan.uuid);
   const compared = others.find((p) => p.uuid === compareWith);
   const markers = useMemo(() => yearMarkers(answer.model), [answer.model]);
@@ -340,7 +442,11 @@ const RetirementOverview: React.FC<RetirementTabProps> = ({ answer, plan, base, 
       {!noOne && <RetirementSimulationSection model={answer.model} plan={plan} base={base} years={projection.years} />}
       <BurnDownChart years={projection.years} markers={markers} />
       <IncomeSpendingChart years={projection.years} />
-      <YearTable model={answer.model} projection={projection} planName={plan.name} />
+      {yearView === 'years' ? (
+        <YearTable model={answer.model} projection={projection} planName={plan.name} view={yearView} onView={setYearView} />
+      ) : (
+        <TaxTable model={answer.model} projection={projection} planName={plan.name} view={yearView} onView={setYearView} />
+      )}
 
       <Notice
         tone="info"
@@ -351,7 +457,11 @@ const RetirementOverview: React.FC<RetirementTabProps> = ({ answer, plan, base, 
           </Button>
         }
       >
-        Returns: {returnSetLabel(answer.model.settings.return_set)}. Inflation {percentText(answer.model.settings.inflation_percent)} a year, flat tax rates, and
+        Returns: {returnSetLabel(answer.model.settings.return_set)}. Inflation {percentText(answer.model.settings.inflation_percent)} a year,{' '}
+        {answer.model.settings.tax_mode === 'federal'
+          ? `the federal tax brackets with required distributions${answer.model.settings.state_tax_percent > 0 ? ` and a ${percentText(answer.model.settings.state_tax_percent)} state tax` : ''},`
+          : 'flat tax rates,'}{' '}
+        and
         withdrawals {answer.model.settings.withdrawal_order === 'conventional' ? 'from cash and taxable accounts first, Roth and HSA last' : 'from every account by its balance'}.
         Every figure is in today’s dollars, after inflation.
       </Notice>

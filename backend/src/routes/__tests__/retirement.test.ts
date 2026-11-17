@@ -533,6 +533,17 @@ describe('Retirement planning routes', () => {
   });
 
   describe('the model', () => {
+    it('reads a taxable account’s gains share from its lots’ unrealized gain', async () => {
+      // Each lot's basis from 100.00 a share to 60.00: 40.00 of gain on each of 20 shares, 800.00 over 2,000.00.
+      await tenant.pool.query('UPDATE tax_lots SET cost_basis_per_share = 60, total_cost_basis = 600 WHERE account_id = $1', [brokerage.id]);
+      try {
+        const answer = await model(basePlan.uuid);
+        expect(answer.model.accounts.find((a) => a.uuid === brokerage.uuid)?.gains_fraction).toBeCloseTo(0.4, 10);
+      } finally {
+        await tenant.pool.query('UPDATE tax_lots SET cost_basis_per_share = 100, total_cost_basis = 1000 WHERE account_id = $1', [brokerage.id]);
+      }
+    });
+
     it('reads balances, allocation and fees: the look-through where it is chosen, the account\'s mix, and the treatment', async () => {
       const answer = await model(basePlan.uuid);
       expect(answer.plan).toEqual({ uuid: basePlan.uuid, name: 'Our plan', is_scenario: false, base_plan_uuid: basePlan.uuid });
@@ -556,6 +567,10 @@ describe('Retirement planning routes', () => {
       expect(b?.allocation.cash).toBeCloseTo(0, 10);
       // Value-weighted: (0.10 + 0.50) / 2.
       expect(b?.fee_percent).toBeCloseTo(0.3, 10);
+      // Bought at the price it has: no gain, so withdrawals from it are all basis. Accounts without lots say nothing.
+      expect(b?.gains_fraction).toBe(0);
+      expect(acct(checking.uuid)?.gains_fraction).toBeNull();
+      expect(acct(workplace.uuid)?.gains_fraction).toBeNull();
       // As of the oldest data it rests on: the fund's composition snapshot, 10 days old (the prices are a day old).
       const days = await one<{ ten: string; one: string }>('SELECT (app_today() - 10)::text AS ten, (app_today() - 1)::text AS one');
       expect(meta(brokerage.uuid)).toMatchObject({

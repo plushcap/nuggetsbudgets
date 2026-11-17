@@ -11,6 +11,7 @@ import {
   type RetirementModelPerson,
   type RetirementReturnSetId,
   type RetirementSpendingCurve,
+  type RetirementTaxMode,
   type RetirementWithdrawalOrder,
   type SpendingAmountBasis,
   type SpendingFate,
@@ -102,6 +103,11 @@ export const CASH_FLOW_KIND_LABELS: Record<CashFlowKind, string> = {
 };
 
 export const FREQUENCY_LABELS: Record<CashFlowFrequency, string> = { once: 'Once', monthly: 'A month', annual: 'A year' };
+
+export const TAX_MODE_LABELS: Record<RetirementTaxMode, string> = {
+  federal: 'Federal brackets, with required distributions',
+  flat: 'Flat effective rates',
+};
 
 export const WITHDRAWAL_ORDER_LABELS: Record<RetirementWithdrawalOrder, string> = {
   conventional: 'Conventional: cash, taxable, traditional, Roth, HSA last',

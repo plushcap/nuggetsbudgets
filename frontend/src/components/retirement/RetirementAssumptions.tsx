@@ -3,7 +3,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
-import { Button, Flex, Grid, Link as TextLink, Text } from '@radix-ui/themes';
+import { Button, Flex, Grid, Link as TextLink, Table, Text } from '@radix-ui/themes';
 import {
   DEFAULT_RETIREMENT_SETTINGS,
   DISCLOSURE_TEXT,
@@ -11,6 +11,14 @@ import {
   RETIREMENT_RETURN_SETS,
   RETIREMENT_RETURN_SET_IDS,
   RETIREMENT_SPENDING_CURVES,
+  RETIREMENT_TAX_AS_OF,
+  RETIREMENT_TAX_MODES,
+  RETIREMENT_TAX_NOT_MODELLED,
+  RETIREMENT_TAX_SOURCES,
+  FEDERAL_FIXED_AMOUNTS,
+  FEDERAL_TAX_TABLES,
+  formatMoney,
+  PAYROLL_TAX,
   RETIREMENT_WITHDRAWAL_ORDERS,
   SIMULATION_PATHS_MAX,
   SIMULATION_PATHS_MIN,
@@ -35,7 +43,7 @@ import { createRetirementAssumptionsForm, type RetirementAssumptionsFormData } f
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { AmountField, SelectField, TextNumberField, amountValue, choicesOf, numberText } from './formParts';
-import { SPENDING_CURVE_LABELS, WITHDRAWAL_ORDER_LABELS, mediumDate, percentText, returnSetLabel } from './retirementText';
+import { SPENDING_CURVE_LABELS, TAX_MODE_LABELS, WITHDRAWAL_ORDER_LABELS, mediumDate, percentText, returnSetLabel } from './retirementText';
 import type { RetirementTabProps } from './types';
 
 const rate = (label: string) => numberText(label, 0, 100, { decimals: 3 });
@@ -50,6 +58,9 @@ const assumptionsSchema = z
     return_set: z.enum(RETIREMENT_RETURN_SET_IDS),
     custom_returns: z.object({ stock_percent: signed('Stock', -50, 50), bond_percent: signed('Bonds', -50, 50), cash_percent: signed('Cash', -50, 50) }),
     withdrawal_order: z.enum(RETIREMENT_WITHDRAWAL_ORDERS),
+    tax_mode: z.enum(RETIREMENT_TAX_MODES),
+    state_tax_percent: numberText('State tax', 0, 20, { decimals: 3 }),
+    taxable_gains_share_percent: numberText('Gains share', 0, 100, { decimals: 3 }),
     effective_tax_percent: z.object({
       traditional: rate('Traditional'),
       taxable: rate('Taxable'),
@@ -90,6 +101,9 @@ function settingsOf(form: RetirementAssumptionsFormData): RetirementPlanSettings
     return_set: form.return_set,
     custom_returns: map(form.custom_returns),
     withdrawal_order: form.withdrawal_order,
+    tax_mode: form.tax_mode,
+    state_tax_percent: n(form.state_tax_percent),
+    taxable_gains_share_percent: n(form.taxable_gains_share_percent),
     effective_tax_percent: map(form.effective_tax_percent),
     ss_cut: { enabled: form.ss_cut.enabled, from_year: n(form.ss_cut.from_year), percent: n(form.ss_cut.percent) },
     spending_curve: form.spending_curve,
@@ -140,7 +154,10 @@ export const MethodNotes: React.FC = () => (
       The plan steps through each calendar year, from this year (only the months left of it) to the year the last person reaches their planning age. Everything is in today’s dollars: returns are real (after inflation and fund fees), general spending stays level, and healthcare and education grow by their extra inflation.
     </Text>
     <Text as="p" size="2">
-      Each year: salaries until retirement, Social Security from the claim age (cut from the trust fund’s year if that’s on), and the other income; then spending (each budget item by its fate, and the cash flows); contributions while the owner works; and taxes at the flat rates above. A surplus is saved in the first taxable account; a shortfall is withdrawn in the withdrawal order, grossed up for its tax. Then the accounts grow.
+      Each year: salaries until retirement, Social Security from the claim age (cut from the trust fund’s year if that’s on), and the other income; then spending (each budget item by its fate, and the cash flows); contributions while the owner works; and taxes. A surplus is saved in the first taxable account; a shortfall is withdrawn in the withdrawal order, grossed up for its tax. Then the accounts grow.
+    </Text>
+    <Text as="p" size="2">
+      Taxes, with the federal brackets (the default): each year’s federal income tax on wages (less pre-tax contributions), taxable pensions and other income, traditional withdrawals and the taxable part of Social Security, after the standard deduction (more at 65, and the senior deduction for 2025 to 2028); long-term gains on taxable-account withdrawals stacked on top at 0, 15 and 20%; the 3.8% net investment income tax; payroll tax on wages; and the state rate on federal taxable income. A married couple files jointly while both live, the survivor single (an unmarried couple files two single returns). Required minimum distributions come out of traditional money from 72 (born before 1951), 73 (born 1951–1959) or 75 (born 1960 or later), by the Uniform Lifetime Table, and what isn’t spent is saved after its tax. A part first year is taxed as its share of a whole year at the same pace. Payroll tax is on wages less HSA contributions. The withdrawal is solved so that what is left after its tax covers the need. With flat rates instead, each kind of income and withdrawal is taxed at its own rate, and there are no required distributions.
     </Text>
     <Text as="p" size="2">
       The plan holds when no year is short and the ending balance meets the target. The earliest retirement is searched month by month; the spending supported scales optional spending (or, if essential spending alone fails, all of it) until the plan only just holds.
@@ -152,10 +169,78 @@ export const MethodNotes: React.FC = () => (
       Market ups and downs are simulated separately, on the Overview: the same plan over many random market paths (Market ups and downs).
     </Text>
     <Text as="p" color="gray" className={SMALL_TEXT}>
-      Not modeled yet: the federal tax brackets (the survivor’s single filing included), required minimum distributions, Medicare premiums, Social Security for an unmarried partner, divorced spouses or children, and claiming strategies such as taking a survivor benefit early and one’s own at 70.
+      Not modeled yet: Medicare premiums, Social Security for an unmarried partner, divorced spouses or children, and claiming strategies such as taking a survivor benefit early and one’s own at 70. {RETIREMENT_TAX_NOT_MODELLED}
     </Text>
   </Flex>
 );
+
+/** A statutory figure: US dollars by law, whatever the ledger's currency. */
+const dollars = (amount: number): string => formatMoney(amount, { currency: 'USD', locale: 'en-US', wholeUnits: true });
+
+/** The federal brackets and the other tax figures, with their as-of date and sources. */
+export const TaxTablesCard: React.FC = () => {
+  const f = FEDERAL_FIXED_AMOUNTS;
+  const last = FEDERAL_TAX_TABLES[FEDERAL_TAX_TABLES.length - 1];
+  return (
+    <SectionCard title="Federal taxes" description="The federal tax mode’s figures, nominal, by tax year" padded>
+      <Flex direction="column" gap="4">
+        {FEDERAL_TAX_TABLES.map((table) => (
+          <Flex key={table.year} direction="column" gap="2">
+            <Text size="2" weight="medium">
+              {table.year}
+            </Text>
+            <Table.Root size="1" aria-label={`${table.year} federal brackets`}>
+              <Table.Header>
+                <Table.Row>
+                  <Table.ColumnHeaderCell>Rate</Table.ColumnHeaderCell>
+                  <Table.ColumnHeaderCell justify="end">Joint, from</Table.ColumnHeaderCell>
+                  <Table.ColumnHeaderCell justify="end">Single, from</Table.ColumnHeaderCell>
+                </Table.Row>
+              </Table.Header>
+              <Table.Body>
+                {table.brackets.married.map(([from, rate], i) => (
+                  <Table.Row key={rate}>
+                    <Table.RowHeaderCell>{rate}%</Table.RowHeaderCell>
+                    <Table.Cell justify="end">{dollars(from)}</Table.Cell>
+                    <Table.Cell justify="end">{dollars(table.brackets.single[i]?.[0] ?? 0)}</Table.Cell>
+                  </Table.Row>
+                ))}
+              </Table.Body>
+            </Table.Root>
+            <Text color="gray" className={SMALL_TEXT}>
+              Standard deduction {dollars(table.standard_deduction.married)} joint, {dollars(table.standard_deduction.single)} single; at 65 or older, {dollars(table.additional_65.married)} more for each spouse, {dollars(table.additional_65.single)} single. Long-term gains 0% to {dollars(table.capital_gains.married.zero_max)} joint ({dollars(table.capital_gains.single.zero_max)} single), 15% to {dollars(table.capital_gains.married.fifteen_max)} ({dollars(table.capital_gains.single.fifteen_max)}), then 20%.{' '}
+              <TextLink href={table.source.url} target="_blank" rel="noopener noreferrer">
+                {table.source.label}
+              </TextLink>
+            </Text>
+          </Flex>
+        ))}
+        <Text size="2">
+          After {last?.year ?? ''} the brackets, deductions and breakpoints hold in today’s dollars (they rise with inflation). Fixed in law, so worth less each year: the Social Security thresholds ({dollars(f.social_security.single[0])} and {dollars(f.social_security.single[1])} single, {dollars(f.social_security.married[0])} and {dollars(f.social_security.married[1])} joint), the net investment income tax’s {f.niit.rate_percent}% over {dollars(f.niit.threshold.single)} ({dollars(f.niit.threshold.married)} joint), and the senior deduction of {dollars(f.senior_deduction.amount)} for each person 65 or older in {f.senior_deduction.first_year} to {f.senior_deduction.last_year}, less {f.senior_deduction.phase_out_percent}% of income over {dollars(f.senior_deduction.threshold.single)} ({dollars(f.senior_deduction.threshold.married)} joint). Payroll tax: {PAYROLL_TAX.social_security_percent}% to {dollars(PAYROLL_TAX.wage_base)} of wages and {PAYROLL_TAX.medicare_percent}% on all, {f.additional_medicare.rate_percent}% more over {dollars(f.additional_medicare.threshold.single)} ({dollars(f.additional_medicare.threshold.married)} joint).
+        </Text>
+        <Flex direction="column" gap="3" m="0" p="0" asChild>
+          <ul className="list-none" aria-label="Tax sources">
+            {RETIREMENT_TAX_SOURCES.map((source) => (
+              <li key={source.url}>
+                <Flex direction="column" gap="1">
+                  <TextLink href={source.url} target="_blank" rel="noopener noreferrer" weight="medium">
+                    {source.label}
+                  </TextLink>
+                  <Text color="gray" className={SMALL_TEXT}>
+                    {source.note}
+                  </Text>
+                </Flex>
+              </li>
+            ))}
+          </ul>
+        </Flex>
+        <Text color="gray" className={SMALL_TEXT}>
+          As of {mediumDate(RETIREMENT_TAX_AS_OF)}. {RETIREMENT_TAX_NOT_MODELLED}
+        </Text>
+      </Flex>
+    </SectionCard>
+  );
+};
 
 /** Assumptions: the plan's settings, the return sets with their sources, the method and the disclosure. */
 const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, base, isScenario }) => {
@@ -167,7 +252,7 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
     resolver: zodResolver(assumptionsSchema) as never,
   });
   useFormReset(reset, initial, [plan.uuid, JSON.stringify(effective)]);
-  const [returnSet, curve, cutEnabled] = useWatch({ control, name: ['return_set', 'spending_curve', 'ss_cut.enabled'] });
+  const [returnSet, curve, cutEnabled, taxMode] = useWatch({ control, name: ['return_set', 'spending_curve', 'ss_cut.enabled', 'tax_mode'] });
   const { errors } = formState;
   const scenarioChanges = isScenario ? Object.keys(plan.settings).length : 0;
 
@@ -233,8 +318,40 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
             )}
           </FormSection>
           {/* One column: the order on its own row, then the rates in a grid of their own, so no cell stands empty. */}
-          <FormSection title="Withdrawals and taxes" description="Flat effective rates: the share of each that goes to tax, not the top bracket." columns={1}>
+          <FormSection
+            title="Withdrawals and taxes"
+            description={
+              taxMode === 'federal'
+                ? 'The federal income tax by its brackets each year, with required minimum distributions, and a flat state rate. The brackets are in the Federal taxes card.'
+                : 'Flat effective rates: the share of each that goes to tax, not the top bracket. No required distributions.'
+            }
+            columns={1}
+          >
             <SelectField control={control} name="withdrawal_order" id={id('order')} label="Withdrawal order" choices={choicesOf(WITHDRAWAL_ORDER_LABELS)} />
+            <SelectField control={control} name="tax_mode" id={id('tax-mode')} label="Taxes" choices={choicesOf(TAX_MODE_LABELS)} />
+            {taxMode === 'federal' && (
+              <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3">
+                <TextNumberField
+                  control={control}
+                  name="state_tax_percent"
+                  id={id('state-tax')}
+                  label="State income tax"
+                  unit="% of federal taxable income"
+                  hint="A flat rate; 0 for a state without an income tax."
+                  error={errors.state_tax_percent}
+                />
+                <TextNumberField
+                  control={control}
+                  name="taxable_gains_share_percent"
+                  id={id('gains-share')}
+                  label="Gains in taxable withdrawals"
+                  unit="%"
+                  hint="The long-term gains share of what is taken from a taxable account. An account with priced holdings uses its own unrealized gain instead."
+                  error={errors.taxable_gains_share_percent}
+                />
+              </Grid>
+            )}
+            {taxMode === 'flat' && (
             <Grid columns={{ initial: '2', sm: '3' }} gapX="4" gapY="3">
               {TAX_FIELDS.map((field) => (
                 <TextNumberField
@@ -248,6 +365,7 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
                 />
               ))}
             </Grid>
+            )}
           </FormSection>
           <FormSection title="Social Security">
             <ToggleField
@@ -364,6 +482,7 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
             </Text>
           </Flex>
         </SectionCard>
+        <TaxTablesCard />
         <SectionCard title="Method" padded>
           <MethodNotes />
         </SectionCard>

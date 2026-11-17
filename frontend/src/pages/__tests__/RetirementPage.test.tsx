@@ -6,7 +6,9 @@ import {
   DEFAULT_RETIREMENT_SETTINGS,
   DISCLOSURE_TEXT,
   RETIREMENT_RETURN_RISK,
+  projectRetirement,
   simulateRetirement,
+  type ProjectionYear,
   type RetirementModel,
   type RetirementModelAnswer,
   type RetirementPlan,
@@ -130,6 +132,7 @@ function modelAnswerOf({ planUuid, scenarioRows, splitAsOf, accountMeta, warning
           tax_split_as_of: splitAsOf,
           contribution_split: null,
           employer_contribution_treatment: 'traditional',
+          gains_fraction: null,
         },
       ],
       spending: [
@@ -377,6 +380,58 @@ describe('RetirementPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
     expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { simulation: { paths: 2500, target_success_percent: 90 } } });
+  });
+
+  it('shows the federal brackets with their sources, and saves a scenario’s state rate and gains share', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid': (req: ApiRequest) => ({ ...scenario, settings: (req.body as { settings: object }).settings }) });
+    renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=assumptions`);
+    const state = await screen.findByLabelText('State income tax');
+    const brackets2027 = screen.getByLabelText('2027 federal brackets');
+    expect(within(brackets2027).getByRole('row', { name: /^24%/ })).toHaveTextContent('$218,250');
+    expect(within(brackets2027).getByRole('row', { name: /^24%/ })).toHaveTextContent('$109,125');
+    expect(screen.getByLabelText('2026 federal brackets')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'IRS Rev. Proc. 2026-35 (tax year 2027)' })).toHaveAttribute('href', expect.stringContaining('irs.gov'));
+    expect(screen.getAllByText(/Not modelled: Medicare’s IRMAA surcharges/).length).toBeGreaterThan(0);
+    // The flat rates are only for the flat mode.
+    expect(screen.queryByLabelText('Traditional withdrawals')).not.toBeInTheDocument();
+    await userEvent.clear(state);
+    await userEvent.type(state, '4.5');
+    const gains = screen.getByLabelText('Gains in taxable withdrawals');
+    await userEvent.clear(gains);
+    await userEvent.type(gains, '40');
+    await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { state_tax_percent: 4.5, taxable_gains_share_percent: 40 } });
+  });
+
+  it('switches a scenario to the flat rates, which then show', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid': (req: ApiRequest) => ({ ...scenario, settings: (req.body as { settings: object }).settings }) });
+    renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=assumptions`);
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Taxes' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Flat effective rates' }));
+    expect(await screen.findByLabelText('Traditional withdrawals')).toBeInTheDocument();
+    expect(screen.queryByLabelText('State income tax')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { tax_mode: 'flat' } });
+  });
+
+  it('shows the taxes by year: the parts, the required distributions and the bracket', async () => {
+    serve();
+    renderPage();
+    await screen.findByRole('region', { name: 'Year by year' });
+    await userEvent.click(screen.getByRole('radio', { name: 'Taxes by year' }));
+    const table = await screen.findByRole('region', { name: 'Taxes by year' });
+    const projection = projectRetirement(modelAnswer().model);
+    const working = projection.years[1] as ProjectionYear;
+    expect(working.tax.mode).toBe('federal');
+    const row = within(table).getByRole('row', { name: new RegExp(`^${working.year}`) });
+    expect(row).toHaveTextContent('Single');
+    expect(row).toHaveTextContent(`${working.tax.marginal_rate_percent}%`);
+    expect(within(table).getByRole('columnheader', { name: 'Required dist.' })).toBeInTheDocument();
+    expect(screen.getByText(/the federal tax brackets with required distributions/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('radio', { name: 'Year by year' }));
+    expect(await screen.findByRole('region', { name: 'Year by year' })).toBeInTheDocument();
   });
 
   it('shows a model warning as a notice', async () => {

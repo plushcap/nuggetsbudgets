@@ -45,6 +45,7 @@ export * from './socialSecurity.js';
 export * from './retirementDefaults.js';
 export * from './retirementScenario.js';
 export * from './retirementSocialSecurity.js';
+export * from './retirementTax.js';
 export * from './retirementEngine.js';
 export * from './retirementSimulation.js';
 export * from './retirementApi.js';

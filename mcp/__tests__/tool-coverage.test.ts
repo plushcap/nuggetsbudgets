@@ -1080,6 +1080,11 @@ const CASES: Record<string, ToolCase[]> = {
       calls: [send('PUT', `/api/retirement/plans/${SCENARIO}`, { settings: { inflation_percent: 3 } })],
     },
     {
+      label: 'the tax mode, a state rate and the gains share',
+      args: { uuid: SCENARIO, settings: { tax_mode: 'flat', state_tax_percent: 4.5, taxable_gains_share_percent: 40 }, settings_mode: 'replace' },
+      calls: [send('PUT', `/api/retirement/plans/${SCENARIO}`, { settings: { tax_mode: 'flat', state_tax_percent: 4.5, taxable_gains_share_percent: 40 } })],
+    },
+    {
       label: 'name and notes alone',
       args: { uuid: PLAN, notes: null },
       calls: [send('PUT', `/api/retirement/plans/${PLAN}`, { notes: null })],

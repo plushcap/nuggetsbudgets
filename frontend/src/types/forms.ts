@@ -36,6 +36,7 @@ import type {
   RetirementReturnSetId,
   RetirementSpendingCurve,
   RetirementWithdrawalOrder,
+  RetirementTaxMode,
   SpendingAmountBasis,
   SpendingFate,
   TaxTreatment,
@@ -822,6 +823,9 @@ export interface RetirementAssumptionsFormData {
   return_set: RetirementReturnSetId;
   custom_returns: { stock_percent: string; bond_percent: string; cash_percent: string };
   withdrawal_order: RetirementWithdrawalOrder;
+  tax_mode: RetirementTaxMode;
+  state_tax_percent: string;
+  taxable_gains_share_percent: string;
   effective_tax_percent: {
     traditional: string;
     taxable: string;
@@ -856,6 +860,9 @@ export const createRetirementAssumptionsForm = (settings: RetirementPlanSettings
     cash_percent: text(settings.custom_returns.cash_percent),
   },
   withdrawal_order: settings.withdrawal_order,
+  tax_mode: settings.tax_mode,
+  state_tax_percent: text(settings.state_tax_percent),
+  taxable_gains_share_percent: text(settings.taxable_gains_share_percent),
   effective_tax_percent: {
     traditional: text(settings.effective_tax_percent.traditional),
     taxable: text(settings.effective_tax_percent.taxable),

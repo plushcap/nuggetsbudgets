@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RETIREMENT_TAX_MODES, type RetirementTaxMode } from './retirementTax.js';
 
 /**
  * A retirement plan's settings: the `retirement_plans.settings` document. Rates, ages and choices;
@@ -18,6 +19,8 @@ export type RetirementReturnSetId = z.infer<typeof retirementReturnSetId>;
 export const RETIREMENT_WITHDRAWAL_ORDERS = ['conventional', 'proportional'] as const;
 export const retirementWithdrawalOrder = z.enum(RETIREMENT_WITHDRAWAL_ORDERS);
 export type RetirementWithdrawalOrder = z.infer<typeof retirementWithdrawalOrder>;
+
+export const retirementTaxMode = z.enum(RETIREMENT_TAX_MODES);
 
 export const RETIREMENT_SPENDING_CURVES = ['flat', 'smile', 'phases'] as const;
 export const retirementSpendingCurve = z.enum(RETIREMENT_SPENDING_CURVES);
@@ -135,7 +138,20 @@ export interface RetirementPlanSettings {
   /** Used when `return_set` is `custom`. */
   custom_returns: RetirementReturns;
   withdrawal_order: RetirementWithdrawalOrder;
-  /** Flat effective rates, in percent: by account treatment for withdrawals, and for salary and Social Security. */
+  /**
+   * How taxes are worked out: `federal`, the federal income tax by its brackets (retirementTax.ts),
+   * with required minimum distributions, and a flat state rate; or `flat`, the flat effective rates
+   * of `effective_tax_percent` (and no required distributions).
+   */
+  tax_mode: RetirementTaxMode;
+  /** In `federal` mode: a flat state income tax, in percent of federal taxable income. */
+  state_tax_percent: number;
+  /**
+   * In `federal` mode: the share of a taxable account's withdrawals that is long-term gains, in
+   * percent, for an account whose lots don't say (the model's `gains_fraction` is used when they do).
+   */
+  taxable_gains_share_percent: number;
+  /** Flat effective rates, in percent (the `flat` tax mode): by account treatment for withdrawals, and for salary and Social Security. */
   effective_tax_percent: {
     traditional: number;
     /** The gains share of a taxable withdrawal, as a rate on the whole of it. */
@@ -175,6 +191,9 @@ export const DEFAULT_RETIREMENT_SETTINGS: RetirementPlanSettings = {
   return_set: 'vanguard_2026_09',
   custom_returns: { stock_percent: 5.8, bond_percent: 4.3, cash_percent: 3.0 },
   withdrawal_order: 'conventional',
+  tax_mode: 'federal',
+  state_tax_percent: 0,
+  taxable_gains_share_percent: 50,
   effective_tax_percent: {
     traditional: 15,
     taxable: 5,
@@ -202,6 +221,9 @@ export const retirementPlanSettingsPatchSchema = z.strictObject({
   return_set: retirementReturnSetId.optional(),
   custom_returns: z.strictObject(returnsShape).partial().optional(),
   withdrawal_order: retirementWithdrawalOrder.optional(),
+  tax_mode: retirementTaxMode.optional(),
+  state_tax_percent: percent(0, 20).optional(),
+  taxable_gains_share_percent: percent(0, 100).optional(),
   effective_tax_percent: z.strictObject(taxShape).partial().optional(),
   ss_cut: z.strictObject(ssCutShape).partial().optional(),
   spending_curve: retirementSpendingCurve.optional(),
@@ -244,6 +266,9 @@ export function mergeRetirementSettings(base: RetirementPlanSettings, ...patches
       return_set: patch.return_set ?? out.return_set,
       custom_returns: overlay(out.custom_returns, patch.custom_returns),
       withdrawal_order: patch.withdrawal_order ?? out.withdrawal_order,
+      tax_mode: patch.tax_mode ?? out.tax_mode,
+      state_tax_percent: patch.state_tax_percent ?? out.state_tax_percent,
+      taxable_gains_share_percent: patch.taxable_gains_share_percent ?? out.taxable_gains_share_percent,
       effective_tax_percent: overlay(out.effective_tax_percent, patch.effective_tax_percent),
       ss_cut: overlay(out.ss_cut, patch.ss_cut),
       spending_curve: patch.spending_curve ?? out.spending_curve,

@@ -247,6 +247,13 @@ export interface RetirementModelAccount {
    * type takes it under its own treatment).
    */
   employer_contribution_treatment: EmployerContributionTreatment;
+  /**
+   * The share of a withdrawal from the account's taxable money that is long-term gains, 0 to 1:
+   * its open lots' unrealized gain over its value (the balance, or the lots' market value when
+   * larger), for an account with priced lots; null for one without (the plan's
+   * `taxable_gains_share_percent` applies). Read in the `federal` tax mode.
+   */
+  gains_fraction: number | null;
 }
 
 export interface RetirementModelSpendingItem {
@@ -322,6 +329,30 @@ export interface PersonSocialSecurityYear {
   total_cents: number;
 }
 
+/** A year's taxes by kind, in cents (the `federal` tax mode; in `flat` mode, only `mode` and `total_cents` are filled, the rest 0 or null). */
+export interface ProjectionYearTax {
+  mode: 'federal' | 'flat';
+  federal_ordinary_cents: number;
+  capital_gains_cents: number;
+  niit_cents: number;
+  state_cents: number;
+  /** Social Security and Medicare on wages (the employee's share). */
+  payroll_cents: number;
+  total_cents: number;
+  /** The part of the Social Security benefits taxed (26 USC 86). */
+  taxable_social_security_cents: number;
+  /** The required minimum distributions taken from traditional money (part of `withdrawals.traditional`). */
+  rmd_cents: number;
+  agi_cents: number;
+  taxable_income_cents: number;
+  /** The long-term gains in the taxable withdrawals. */
+  capital_gains_income_cents: number;
+  /** The ordinary bracket of the next dollar, in percent; null in `flat` mode. */
+  marginal_rate_percent: number | null;
+  /** The returns filed: one joint, one single, or two single (an unmarried couple). */
+  returns: number;
+}
+
 export interface ProjectionYear {
   year: number;
   /** 12, or the months left of the start year. */
@@ -350,8 +381,10 @@ export interface ProjectionYear {
   contributions_cents: number;
   withdrawals: TreatmentCents;
   withdrawals_total_cents: number;
-  /** On income and withdrawals. */
+  /** On income and withdrawals: in `federal` mode the sum of `tax`'s federal, state and payroll parts. */
   taxes_cents: number;
+  /** The year's taxes in parts, and the required distributions. */
+  tax: ProjectionYearTax;
   /** Net income left after spending, saved into an account. */
   surplus_cents: number;
   /** Spending no account could pay for. */

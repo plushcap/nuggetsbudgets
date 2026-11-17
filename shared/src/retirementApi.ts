@@ -801,6 +801,12 @@ export interface RetirementProjectionYearSummary {
   contributions: string;
   withdrawals_total: string;
   taxes: string;
+  /** The tax mode the year was taxed in: `federal` (the brackets) or `flat` (the flat effective rates). */
+  tax_mode: 'federal' | 'flat';
+  /** Required minimum distributions taken (federal mode; 0 in flat). */
+  rmd: string;
+  /** The federal ordinary bracket of the next dollar, in percent (null in flat mode). */
+  marginal_rate_percent: number | null;
   surplus: string;
   shortfall: string;
   /** Each in-plan person: alive this year (a person dies at the end of the year they reach their death age). */
@@ -819,6 +825,28 @@ export interface RetirementProjectionYearDetail extends RetirementProjectionYear
   withdrawals: TreatmentAmounts;
   /** Social Security by in-plan person: their own, the spousal top-up and the survivor top-up (the plan's cut applied). */
   social_security_by_person: { person_uuid: string; own: string; spousal: string; survivor: string; total: string }[];
+  /**
+   * The year's taxes by kind (federal mode; in flat mode only `total` is filled): the federal tax on
+   * ordinary income, on long-term gains, the net investment income tax, the flat state tax and payroll
+   * tax; the taxable part of Social Security, the required distributions, AGI, taxable income, the
+   * long-term gains withdrawn, and the number of returns (a joint one, or one or two single).
+   */
+  tax: {
+    mode: 'federal' | 'flat';
+    federal_ordinary: string;
+    capital_gains: string;
+    niit: string;
+    state: string;
+    payroll: string;
+    total: string;
+    taxable_social_security: string;
+    rmd: string;
+    agi: string;
+    taxable_income: string;
+    capital_gains_income: string;
+    marginal_rate_percent: number | null;
+    returns: number;
+  };
 }
 
 /** A plan person as the projection reads them, with their Social Security worked out. */
@@ -910,5 +938,7 @@ export interface RetirementProjectionAnswer {
     /** The nominal returns the settings choose, in percent a year, before fees. */
     returns: RetirementReturns;
     return_set: { id: RetirementReturnSetId; label: string; as_of: string | null; source_url: string | null; source_note: string | null };
+    /** The tax engine: the mode, the published tables' years and sources, and what isn't modelled. */
+    tax: { mode: 'federal' | 'flat'; as_of: string; table_years: number[]; sources: { label: string; url: string; note: string }[]; not_modelled: string };
   };
 }

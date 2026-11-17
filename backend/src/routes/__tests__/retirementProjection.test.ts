@@ -6,6 +6,9 @@ import {
   RETIREMENT_RETURN_RISK,
   RETIREMENT_RETURN_SETS,
   RETIREMENT_ROUTE_SIMULATION_MAX_PATHS,
+  RETIREMENT_TAX_AS_OF,
+  RETIREMENT_TAX_NOT_MODELLED,
+  RETIREMENT_TAX_SOURCES,
   SIMULATION_METHOD_TEXT,
   earliestRetirement,
   maxSustainableSpending,
@@ -144,6 +147,9 @@ describe('Retirement projection and account facts routes', () => {
           contributions: amount(y.contributions_cents),
           withdrawals_total: amount(y.withdrawals_total_cents),
           taxes: amount(y.taxes_cents),
+          tax_mode: 'federal',
+          rmd: amount(y.tax.rmd_cents),
+          marginal_rate_percent: y.tax.marginal_rate_percent,
           surplus: amount(y.surplus_cents),
           shortfall: amount(y.shortfall_cents),
           alive: y.alive,
@@ -171,6 +177,14 @@ describe('Retirement projection and account facts routes', () => {
       const set = RETIREMENT_RETURN_SETS.vanguard_2026_09;
       expect(answer.assumptions.returns).toEqual({ stock_percent: set.stock_percent, bond_percent: set.bond_percent, cash_percent: set.cash_percent });
       expect(answer.assumptions.return_set).toEqual({ id: 'vanguard_2026_09', label: set.label, as_of: set.as_of, source_url: set.source_url, source_note: set.source_note });
+      // The federal tax engine, the default, with its tables and sources.
+      expect(answer.assumptions.tax).toEqual({ mode: 'federal', as_of: RETIREMENT_TAX_AS_OF, table_years: [2026, 2027], sources: [...RETIREMENT_TAX_SOURCES], not_modelled: RETIREMENT_TAX_NOT_MODELLED });
+      // Alex works to 62 on 120,000 a year: federal and payroll tax while working; required distributions from 75 (born 1975).
+      const working = projection.years[1]!;
+      expect(working.tax.federal_ordinary_cents).toBeGreaterThan(0);
+      expect(working.tax.payroll_cents).toBeGreaterThan(0);
+      const rmdYears = projection.years.filter((y) => y.tax.rmd_cents > 0).map((y) => y.year);
+      if (rmdYears.length > 0) expect(rmdYears[0]).toBeGreaterThanOrEqual(1975 + 75);
     });
 
     it('answers every figure of every year with detail=years, and refuses another detail', async () => {
@@ -191,6 +205,23 @@ describe('Retirement projection and account facts routes', () => {
         total: amount(y.income.total_cents),
       });
       expect(first.spending).toEqual({ essential: amount(y.spending.essential_cents), optional: amount(y.spending.optional_cents), total: amount(y.spending.total_cents) });
+      expect(first.tax).toEqual({
+        mode: 'federal',
+        federal_ordinary: amount(y.tax.federal_ordinary_cents),
+        capital_gains: amount(y.tax.capital_gains_cents),
+        niit: amount(y.tax.niit_cents),
+        state: amount(y.tax.state_cents),
+        payroll: amount(y.tax.payroll_cents),
+        total: amount(y.tax.total_cents),
+        taxable_social_security: amount(y.tax.taxable_social_security_cents),
+        rmd: amount(y.tax.rmd_cents),
+        agi: amount(y.tax.agi_cents),
+        taxable_income: amount(y.tax.taxable_income_cents),
+        capital_gains_income: amount(y.tax.capital_gains_income_cents),
+        marginal_rate_percent: y.tax.marginal_rate_percent,
+        returns: 1,
+      });
+      expect(first.tax.total).toBe(first.taxes);
       expect(first.social_security_by_person).toEqual(
         y.social_security_by_person.map((p) => ({ person_uuid: p.person_uuid, own: amount(p.own_cents), spousal: amount(p.spousal_cents), survivor: amount(p.survivor_cents), total: amount(p.total_cents) })),
       );
@@ -240,6 +271,27 @@ describe('Retirement projection and account facts routes', () => {
         expect((await get(`/api/retirement/plans/${planUuid}/projection?simulate=true&${query}`)).status, query).toBe(400);
       }
       await put(`/api/retirement/plans/${planUuid}`, { settings: { simulation: { paths: 50 } } }).expect(400);
+    });
+
+    it('taxes a scenario at the flat rates when it chooses the flat mode, and adds a state tax in the federal one', async () => {
+      const flat = await post('/api/retirement/plans', { name: 'Flat taxes', parent_plan_uuid: planUuid });
+      await put(`/api/retirement/plans/${flat.body.uuid}`, { settings: { tax_mode: 'flat' } }).expect(200);
+      const answer = (await get(`/api/retirement/plans/${flat.body.uuid}/projection?detail=years`).expect(200)).body as RetirementProjectionAnswer;
+      expect(answer.assumptions.tax.mode).toBe('flat');
+      const year = answer.years[1] as RetirementProjectionYearDetail;
+      expect(year.tax_mode).toBe('flat');
+      expect(year.marginal_rate_percent).toBeNull();
+      expect(year.tax).toMatchObject({ mode: 'flat', federal_ordinary: '0.00', rmd: '0.00', total: year.taxes });
+
+      const state = await post('/api/retirement/plans', { name: 'Moves to a taxing state', parent_plan_uuid: planUuid });
+      await put(`/api/retirement/plans/${state.body.uuid}`, { settings: { state_tax_percent: 5 } }).expect(200);
+      const taxed = ((await get(`/api/retirement/plans/${state.body.uuid}/projection?detail=years`).expect(200)).body as RetirementProjectionAnswer).years[1] as RetirementProjectionYearDetail;
+      expect(Number(taxed.tax.state)).toBeCloseTo(Number(taxed.tax.taxable_income) * 0.05, 1);
+      expect(Number(taxed.tax.state)).toBeGreaterThan(0);
+      // A state rate out of range is refused.
+      await put(`/api/retirement/plans/${state.body.uuid}`, { settings: { state_tax_percent: 25 } }).expect(400);
+      await request(app).delete(`/api/retirement/plans/${flat.body.uuid}`).expect(200);
+      await request(app).delete(`/api/retirement/plans/${state.body.uuid}`).expect(200);
     });
 
     it('runs a scenario merged over the base, its settings included', async () => {

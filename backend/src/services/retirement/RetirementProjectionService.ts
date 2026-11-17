@@ -1,9 +1,13 @@
 import {
   DISCLOSURE_TEXT,
+  FEDERAL_TAX_TABLES,
   MODEL_TAX_TREATMENTS,
   RETIREMENT_RETURN_RISK,
   RETIREMENT_RETURN_SETS,
   RETIREMENT_ROUTE_SIMULATION_MAX_PATHS,
+  RETIREMENT_TAX_AS_OF,
+  RETIREMENT_TAX_NOT_MODELLED,
+  RETIREMENT_TAX_SOURCES,
   SIMULATION_METHOD_TEXT,
   claimFactor,
   earliestRetirement,
@@ -52,6 +56,9 @@ function yearSummary(y: ProjectionYear): RetirementProjectionYearSummary {
     contributions: centsToAmount(y.contributions_cents),
     withdrawals_total: centsToAmount(y.withdrawals_total_cents),
     taxes: centsToAmount(y.taxes_cents),
+    tax_mode: y.tax.mode,
+    rmd: centsToAmount(y.tax.rmd_cents),
+    marginal_rate_percent: y.tax.marginal_rate_percent,
     surplus: centsToAmount(y.surplus_cents),
     shortfall: centsToAmount(y.shortfall_cents),
     alive: y.alive,
@@ -84,6 +91,22 @@ function yearDetail(y: ProjectionYear): RetirementProjectionYearDetail {
       survivor: centsToAmount(p.survivor_cents),
       total: centsToAmount(p.total_cents),
     })),
+    tax: {
+      mode: y.tax.mode,
+      federal_ordinary: centsToAmount(y.tax.federal_ordinary_cents),
+      capital_gains: centsToAmount(y.tax.capital_gains_cents),
+      niit: centsToAmount(y.tax.niit_cents),
+      state: centsToAmount(y.tax.state_cents),
+      payroll: centsToAmount(y.tax.payroll_cents),
+      total: centsToAmount(y.tax.total_cents),
+      taxable_social_security: centsToAmount(y.tax.taxable_social_security_cents),
+      rmd: centsToAmount(y.tax.rmd_cents),
+      agi: centsToAmount(y.tax.agi_cents),
+      taxable_income: centsToAmount(y.tax.taxable_income_cents),
+      capital_gains_income: centsToAmount(y.tax.capital_gains_income_cents),
+      marginal_rate_percent: y.tax.marginal_rate_percent,
+      returns: y.tax.returns,
+    },
   };
 }
 
@@ -215,6 +238,13 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
       return_set: set
         ? { id: settings.return_set, label: set.label, as_of: set.as_of, source_url: set.source_url, source_note: set.source_note }
         : { id: settings.return_set, label: 'Custom', as_of: null, source_url: null, source_note: null },
+      tax: {
+        mode: settings.tax_mode,
+        as_of: RETIREMENT_TAX_AS_OF,
+        table_years: FEDERAL_TAX_TABLES.map((t) => t.year),
+        sources: [...RETIREMENT_TAX_SOURCES],
+        not_modelled: RETIREMENT_TAX_NOT_MODELLED,
+      },
     },
   };
 }
