@@ -2,8 +2,6 @@ import { sql } from 'kysely';
 import {
   suggestedTaxTreatment,
   DEFAULT_RETIREMENT_SETTINGS,
-  assetType,
-  type TaxTreatment,
   budgetExpenseType,
   budgetItemStatus,
   cashFlowEndKind,
@@ -22,6 +20,9 @@ import {
   layScenarioRow,
   neutralizeScenarioRow,
   overriddenFieldsAfter,
+  overriddenFieldsWithout,
+  planPersonAgeProblem,
+  cashFlowAmountProblem,
   RETIREMENT_LIMITS,
   phasesProblem,
   problemTouches,
@@ -30,6 +31,10 @@ import {
   retirementPlanSettingsSchema,
   spendingItemProblem,
   type RetirementAccountSettingsBody,
+  type RetirementAccountsBulkBody,
+  type RetirementAccountsBulkResult,
+  type RetirementCashFlowsBulkBody,
+  type RetirementCashFlowsBulkResult,
   type RetirementCashFlowCreateInput,
   type RetirementCashFlowUpdateInput,
   type RetirementPlanCreateInput,
@@ -53,6 +58,11 @@ import {
   accountNotFound,
   basePlanExists,
   budgetItemNotFound,
+  cannotCopyBase,
+  copyNotOfBase,
+  fieldsOnAddition,
+  fieldsOnBase,
+  ofBulkRow,
   cashFlowFieldMissing,
   cashFlowNotFound,
   invalidReference,
@@ -72,8 +82,8 @@ import {
 } from './RetirementError.js';
 import { personByUuid } from './HouseholdPeopleService.js';
 import { LOAN_ACCOUNT_TYPES, loanAccountsOfItems } from './loans.js';
-import { accountReading, keptAccountIds, type LimitCandidate } from './accountReading.js';
-import { accountBalanceService } from '../AccountBalanceService.js';
+import { accountIncludedByDefault, effectiveIncluded } from './accountReading.js';
+import { guardAccountLimit } from './accountLimit.js';
 
 const logger = createLogger({ service: 'RetirementPlanService' });
 
@@ -246,6 +256,7 @@ export async function listPlans() {
  */
 export async function createPlan(input: RetirementPlanCreateInput, userId: number) {
   let parentId: number | null = null;
+  let copyFrom: { id: number; settings: unknown } | null = null;
   if (input.parent_plan_uuid) {
     // Locked as a plan's writes lock it, so two new scenarios at once are counted one after the other.
     const parent = await getDb()
@@ -264,6 +275,7 @@ export async function createPlan(input: RetirementPlanCreateInput, userId: numbe
     const limit = RETIREMENT_LIMITS.scenarios_per_plan;
     if (Number(count) >= limit) throw limitReached('SCENARIO_LIMIT', `A plan has at most ${limit} scenarios. Delete one you no longer need first.`, limit);
     parentId = parent.id;
+    if (input.copy_from_plan_uuid !== undefined) copyFrom = await scenarioToCopy(input.copy_from_plan_uuid, parent.id);
   } else {
     const existing = await getDb().selectFrom('retirement_plans').select('id').where('parent_plan_id', 'is', null).executeTakeFirst();
     if (existing) throw basePlanExists();
@@ -281,8 +293,8 @@ export async function createPlan(input: RetirementPlanCreateInput, userId: numbe
         name: input.name,
         parent_plan_id: parentId,
         notes: input.notes ?? null,
-        // The base holds a whole settings document; a scenario only what it changes.
-        settings: asJson(parentId === null ? baseSettings : {}),
+        // The base holds a whole settings document; a scenario only what it changes (a copy, the copied scenario's).
+        settings: asJson(parentId === null ? baseSettings : ((copyFrom?.settings ?? {}) as object)),
         created_by_user_id: userId,
         updated_by_user_id: userId,
       })
@@ -308,8 +320,49 @@ export async function createPlan(input: RetirementPlanCreateInput, userId: numbe
        FOR KEY SHARE OF hp
     `.execute(getDb());
   }
-  logger.info({ planId: created.id, scenario: parentId !== null }, 'Retirement plan created');
+  if (copyFrom) await copyScenarioRows(copyFrom.id, created.id, userId);
+  logger.info({ planId: created.id, scenario: parentId !== null, copiedFrom: copyFrom?.id ?? null }, 'Retirement plan created');
   return planAnswer(await planByUuid(created.uuid));
+}
+
+/**
+ * The scenario a new scenario copies: one of the base named (`parentId`, already locked, so a write
+ * of the scenario, which locks its base first, waits until the copy is made). The base itself is
+ * 400 CANNOT_COPY_BASE; none, or another base's, 400 INVALID_REFERENCE.
+ */
+async function scenarioToCopy(uuid: string, parentId: number): Promise<{ id: number; settings: unknown }> {
+  const source = await getDb().selectFrom('retirement_plans').select(['id', 'parent_plan_id', 'settings']).where('uuid', '=', uuid).executeTakeFirst();
+  if (!source) throw copyNotOfBase();
+  if (source.parent_plan_id === null) throw source.id === parentId ? cannotCopyBase() : copyNotOfBase();
+  if (source.parent_plan_id !== parentId) throw copyNotOfBase();
+  return { id: source.id, settings: source.settings ?? {} };
+}
+
+/** A column list for a copy: the columns named, as identifiers (constants, never input). */
+const columnList = (columns: readonly string[]) => sql.join(columns.map((c) => sql.ref(c)));
+
+/**
+ * A copy of a scenario's rows into another scenario of the same base, in the request's
+ * transaction: its people, accounts, spending fates and cash flows (its changes and removals of
+ * base flows, which name the same base flows, and its additions), each with the fields it
+ * overrides as they are, new uuids, written by `userId`.
+ */
+async function copyScenarioRows(fromId: number, toId: number, userId: number): Promise<void> {
+  const copies: [string, readonly string[]][] = [
+    ['retirement_plan_people', ['person_id', ...PLAN_PERSON_FIELDS, 'overridden_fields']],
+    ['retirement_account_settings', ['account_id', ...ACCOUNT_SETTING_FIELDS, 'included_chosen', 'overridden_fields']],
+    ['retirement_spending_items', ['budget_item_id', ...SPENDING_FIELDS, 'overridden_fields']],
+    ['retirement_cash_flows', [...CASH_FLOW_FIELDS, 'overrides_cash_flow_id', 'overridden_fields']],
+  ];
+  for (const [table, columns] of copies) {
+    await sql`
+      INSERT INTO ${sql.table(table)} (plan_id, ${columnList(columns)}, created_by_user_id, updated_by_user_id)
+      SELECT ${toId}::int, ${columnList(columns)}, ${userId}::int, ${userId}::int
+        FROM ${sql.table(table)}
+       WHERE plan_id = ${fromId}
+       ORDER BY id
+    `.execute(getDb());
+  }
 }
 
 /**
@@ -391,6 +444,7 @@ export async function deleteScenario(uuid: string): Promise<void> {
 type Amount = string | number;
 
 interface PlanPersonValues {
+  in_plan: boolean;
   retirement_age_months: number | null;
   annual_salary: Amount;
   salary_growth_percent: Amount;
@@ -436,6 +490,7 @@ interface SpendingValues {
 }
 
 const PLAN_PERSON_FIELDS = [
+  'in_plan',
   'retirement_age_months',
   'annual_salary',
   'salary_growth_percent',
@@ -458,6 +513,7 @@ const PLAN_PERSON_FIELDS = [
  */
 export function defaultPlanPerson(): PlanPersonValues {
   return {
+    in_plan: true,
     retirement_age_months: null,
     annual_salary: '0.00',
     salary_growth_percent: '0.000',
@@ -512,31 +568,52 @@ export function planPeopleOf(planIds: number[]) {
 }
 
 /**
- * Refuse a person added to a plan past RETIREMENT_LIMITS.plan_people (409 PLAN_PEOPLE_LIMIT): the
- * plan's people with them, and for the base plan each scenario's (the base's with the scenario's
- * own), since a scenario models the base's people and its own. Under the plan's lock.
+ * The people a plan models (merged in_plan true): a base plan's rows that are in the plan; for a
+ * scenario, its rows over the base's (its in_plan when it overrides it, else the base row's, else
+ * the default's, in the plan: a scenario's row for someone the base doesn't model puts them in).
+ */
+function modelledPeople(rows: readonly { plan_id: number; person_id: number; in_plan: boolean; overridden_fields: string[] }[], planId: number, baseId: number): Set<number> {
+  const baseRows = rows.filter((r) => r.plan_id === baseId);
+  if (planId === baseId) return new Set(baseRows.filter((r) => r.in_plan).map((r) => r.person_id));
+  const own = new Map(rows.filter((r) => r.plan_id === planId).map((r) => [r.person_id, r]));
+  const baseOf = new Map(baseRows.map((r) => [r.person_id, r]));
+  const out = new Set<number>();
+  for (const r of baseRows) if (!own.has(r.person_id) && r.in_plan) out.add(r.person_id);
+  for (const [personId, r] of own) {
+    const inPlan = r.overridden_fields.includes('in_plan') ? r.in_plan : (baseOf.get(personId)?.in_plan ?? true);
+    if (inPlan) out.add(personId);
+  }
+  return out;
+}
+
+/**
+ * Refuse a person put in a plan past RETIREMENT_LIMITS.plan_people (409 PLAN_PEOPLE_LIMIT): the
+ * people the plan models with them, and for the base plan each scenario's (the base's with the
+ * scenario's own), since a scenario models the base's people and its own. A person kept out of
+ * the plan (in_plan false) doesn't count. Under the plan's lock.
  */
 async function refusePlanPeopleLimit(plan: { id: number; parent_plan_id: number | null }, personId: number): Promise<void> {
   const baseId = plan.parent_plan_id ?? plan.id;
-  // Each plan the person would join: the plan itself; for the base, its scenarios too.
-  const { rows } = await sql<{ people: number }>`
-    SELECT count(DISTINCT x.person_id)::int AS people
-      FROM retirement_plans p
-      CROSS JOIN LATERAL (
-        SELECT r.person_id FROM retirement_plan_people r WHERE r.plan_id IN (p.id, ${baseId})
-        UNION SELECT ${personId}::int
-      ) x
-     WHERE p.id = ${plan.id} OR (${plan.parent_plan_id === null} AND p.parent_plan_id = ${plan.id})
-     GROUP BY p.id
-     ORDER BY 1 DESC
-     LIMIT 1
-  `.execute(getDb());
+  const scenarios = plan.parent_plan_id === null ? (await getDb().selectFrom('retirement_plans').select('id').where('parent_plan_id', '=', plan.id).execute()).map((p) => p.id) : [];
+  const plans = [plan.id, ...scenarios];
+  const rows = await getDb()
+    .selectFrom('retirement_plan_people')
+    .select(['plan_id', 'person_id', 'in_plan', 'overridden_fields'])
+    .where('plan_id', 'in', [...new Set([baseId, ...plans])])
+    .execute();
   const limit = RETIREMENT_LIMITS.plan_people;
-  if ((rows[0]?.people ?? 0) > limit) {
-    throw limitReached('PLAN_PEOPLE_LIMIT', `A plan models at most ${limit} people. Take someone out of the plan first.`, limit);
+  for (const planId of plans) {
+    const people = modelledPeople(rows, planId, baseId);
+    people.add(personId);
+    if (people.size > limit) throw limitReached('PLAN_PEOPLE_LIMIT', `A plan models at most ${limit} people. Take someone out of the plan first.`, limit);
   }
 }
 
+/**
+ * Put a household person in a plan, or change how it models them (the body laid over their row).
+ * `in_plan: false` takes them out of the plan and keeps their figures; `true` puts them back. The
+ * ages sent are checked against their age on the household's today (planPersonAgeProblem).
+ */
 export async function putPlanPerson(planUuid: string, personUuid: string, body: RetirementPlanPersonBody, userId: number) {
   const { if_updated_at: ifUpdatedAt, ...fields } = body;
   const plan = await lockedPlan(planUuid);
@@ -546,7 +623,8 @@ export async function putPlanPerson(planUuid: string, personUuid: string, body: 
   const { basis, overridden, own } = await rowBasis('people', plan, rowOf, defaults);
   refuseStale('plan person', own, ifUpdatedAt);
   if (nothingToStore('people', plan, own, basis, fields)) return readsAs(basis, { person_uuid: personUuid });
-  if (!own) await refusePlanPeopleLimit(plan, person.id);
+  // Modelled now: a row (the plan's, or the base's under a scenario) that is in the plan.
+  const modelledBefore = 'id' in basis && (basis as PlanPersonValues).in_plan;
   // The salary's and the typed benefit's dates follow their values (item: out-of-date warnings).
   Object.assign(
     fields,
@@ -556,6 +634,7 @@ export async function putPlanPerson(planUuid: string, personUuid: string, body: 
     ]),
   );
   const values = overlay<PlanPersonValues>(pick(defaults, basis), fields);
+  if (values.in_plan && !modelledBefore) await refusePlanPeopleLimit(plan, person.id);
   // A salary is paid only to the retirement age: with none, the plan would leave it out unsaid.
   // Refused when the write sends either; a row stored so is warned of (SALARY_WITHOUT_RETIREMENT_AGE).
   if (Number(values.annual_salary) > 0 && values.retirement_age_months === null && (fields.annual_salary !== undefined || fields.retirement_age_months !== undefined)) {
@@ -564,7 +643,13 @@ export async function putPlanPerson(planUuid: string, personUuid: string, body: 
       message: 'A salary needs a retirement age: give the age they stop working, or set the salary to 0 if they don’t work.',
     });
   }
-  const row = { ...values, overridden_fields: plan.parent_plan_id === null ? [] : overriddenFieldsAfter('people', overridden, sentKeys(fields)) };
+  // The ages, when the write sends one: an old row isn't refused for a change of something else.
+  const sent = sentKeys(fields);
+  if (sent.includes('retirement_age_months') || sent.includes('planning_age_years')) {
+    const problem = planPersonAgeProblem({ birth_date: person.birth_date, retirement_age_months: values.retirement_age_months, planning_age_years: values.planning_age_years }, await appToday(), sent);
+    if (problem) throw invalidRow(problem);
+  }
+  const row = { ...values, overridden_fields: plan.parent_plan_id === null ? [] : overriddenFieldsAfter('people', overridden, sent) };
   await getDb()
     .insertInto('retirement_plan_people')
     .values({ plan_id: plan.id, person_id: person.id, ...row, created_by_user_id: userId, updated_by_user_id: userId })
@@ -573,9 +658,39 @@ export async function putPlanPerson(planUuid: string, personUuid: string, body: 
   return rowAnswer(present(await rowOf(plan.id), 'the row just written'));
 }
 
-export async function deletePlanPerson(planUuid: string, personUuid: string): Promise<void> {
+/** A scenario row's overrides after `fields` (each with its group) go back to the base's; the base plan's row has no base (400 NOT_A_SCENARIO). */
+function overridesAfterReset(kind: ScenarioRowKind, plan: { parent_plan_id: number | null }, overridden: readonly string[], fields: readonly string[]): string[] {
+  if (plan.parent_plan_id === null) throw fieldsOnBase();
+  return overriddenFieldsWithout(kind, overridden, fields);
+}
+
+/**
+ * Remove a plan's row for a person (a base plan's: no longer modelled, their figures gone; a
+ * scenario's: back to the base's). With `fields`, a scenario's row takes only those fields back
+ * to the base's; a row that then overrides nothing is removed, unless the base has no row for the
+ * person (the scenario's row is what puts them in its plan).
+ */
+export async function deletePlanPerson(planUuid: string, personUuid: string, fields?: readonly string[]): Promise<void> {
   const plan = await lockedPlan(planUuid);
   const person = await personByUuid(personUuid);
+  if (fields !== undefined) {
+    if (plan.parent_plan_id === null) throw fieldsOnBase();
+    const own = await planPeopleQuery().where('r.plan_id', '=', plan.id).where('r.person_id', '=', person.id).executeTakeFirst();
+    if (!own) throw planRowNotFound('person');
+    const after = overridesAfterReset('people', plan, own.overridden_fields, fields);
+    const base = await planPeopleQuery().where('r.plan_id', '=', plan.parent_plan_id).where('r.person_id', '=', person.id).executeTakeFirst();
+    // Taking in_plan back to the base's can put them in the plan again.
+    const inPlanBefore = own.overridden_fields.includes('in_plan') ? own.in_plan : (base?.in_plan ?? true);
+    const inPlanAfter = after.includes('in_plan') ? own.in_plan : (base?.in_plan ?? true);
+    if (inPlanAfter && !inPlanBefore) await refusePlanPeopleLimit(plan, person.id);
+    if (after.length === 0 && base) {
+      await getDb().deleteFrom('retirement_plan_people').where('id', '=', own.id).execute();
+    } else {
+      await getDb().updateTable('retirement_plan_people').set({ overridden_fields: after }).where('id', '=', own.id).execute();
+    }
+    logger.info({ planId: plan.id, personId: person.id, fields: fields.length }, 'Retirement plan person fields back to the base');
+    return;
+  }
   const deleted = await getDb().deleteFrom('retirement_plan_people').where('plan_id', '=', plan.id).where('person_id', '=', person.id).executeTakeFirst();
   if (deleted.numDeletedRows === 0n) throw planRowNotFound('person');
   logger.info({ planId: plan.id, personId: person.id }, 'Retirement plan person removed');
@@ -613,57 +728,62 @@ export function defaultAccountSettings(account: Parameters<typeof defaultAccount
   };
 }
 
+/** A plan's account rows, with the account's facts its default inclusion rests on (readAccountRow takes them off). */
 function accountSettingsQuery() {
   return getDb()
     .selectFrom('retirement_account_settings as r')
     .innerJoin('accounts as a', 'a.id', 'r.account_id')
-    .select(['r.id', 'r.uuid', 'r.plan_id', 'r.account_id', 'a.uuid as account_uuid', ...ACCOUNT_SETTING_FIELDS.map((f) => `r.${f}` as const), 'r.overridden_fields', 'r.created_at', 'r.updated_at']);
+    .select([
+      'r.id',
+      'r.uuid',
+      'r.plan_id',
+      'r.account_id',
+      'a.uuid as account_uuid',
+      ...ACCOUNT_SETTING_FIELDS.map((f) => `r.${f}` as const),
+      'r.included_chosen',
+      'r.overridden_fields',
+      'r.created_at',
+      'r.updated_at',
+      'a.type as account_asset_type',
+      'a.account_type as account_kind',
+      'a.subtype as account_subtype',
+      'a.tax_treatment as account_tax_treatment',
+      'a.close_account as account_closed',
+      'a.hide_account as account_hidden',
+    ]);
 }
 
-export function accountSettingsOf(planIds: number[]) {
-  return planIds.length === 0 ? Promise.resolve([]) : accountSettingsQuery().where('r.plan_id', 'in', planIds).orderBy('r.id').execute();
+type StoredAccountRow = Awaited<ReturnType<ReturnType<typeof accountSettingsQuery>['executeTakeFirstOrThrow']>>;
+
+/**
+ * A plan's account row as the plan reads it: `included` the row's own choice (included_chosen, or a
+ * scenario's override), else the account's default now, so a row saved only for its contributions
+ * follows the default when it changes. The account's facts taken off.
+ */
+function readAccountRow(row: StoredAccountRow) {
+  const { account_asset_type: type, account_kind, account_subtype: subtype, account_tax_treatment: treatment, account_closed: closed, account_hidden: hidden, ...rest } = row;
+  const byDefault = accountIncludedByDefault({ type, account_type: account_kind, subtype, tax_treatment: treatment, close_account: closed, hide_account: hidden });
+  return { ...rest, included: effectiveIncluded(rest, byDefault) };
+}
+
+export async function accountSettingsOf(planIds: number[]) {
+  if (planIds.length === 0) return [];
+  return (await accountSettingsQuery().where('r.plan_id', 'in', planIds).orderBy('r.id').execute()).map(readAccountRow);
+}
+
+async function accountRowOf(planId: number, accountId: number) {
+  const row = await accountSettingsQuery().where('r.plan_id', '=', planId).where('r.account_id', '=', accountId).executeTakeFirst();
+  return row === undefined ? undefined : readAccountRow(row);
 }
 
 /**
- * Refuse including an account past RETIREMENT_LIMITS.plan_accounts (409 PLAN_ACCOUNT_LIMIT): when
- * the account isn't one the model keeps now (left out, or left out by the limit) and the plan's model
- * already includes the limit's worth of others. Judged as the model judges (accountReading: an
- * account it can't have isn't counted, and isn't refused: it wouldn't count; keptAccountIds: the
- * ranking). Under the plan's lock. A base plan's check counts the base alone: a scenario that
- * includes accounts of its own past the limit then has its last ones left out by the model, with a
- * PLAN_ACCOUNT_LIMIT warning (buildRetirementModel), not refused here.
+ * One account's settings in a plan, the body laid over its row (a scenario's: over the base's). In a
+ * base plan, `included` sent unlike the account's default is the plan's choice (included_chosen);
+ * sent like it, the row follows the default from then on; the same value the row reads already
+ * changes nothing. Including an account (included: true) is checked against the 40-account limit
+ * (guardAccountLimit): refused, 409 PLAN_ACCOUNT_LIMIT, when it would push out an account the model
+ * keeps now.
  */
-async function refusePlanAccountLimit(plan: { id: number; parent_plan_id: number | null }, accountId: number): Promise<void> {
-  const accounts = await getDb()
-    .selectFrom('accounts')
-    .select(['id', 'type', 'account_type', 'subtype', 'tax_treatment', 'tax_split', 'close_account', 'hide_account'])
-    .where((eb) => eb.or([eb('type', 'is', null), eb('type', '!=', assetType.enum.Liability)]))
-    .execute();
-  const balances = await accountBalanceService.tryGetBalances(accounts.map((a) => a.id));
-  const target = accounts.find((a) => a.id === accountId);
-  if (!target || !accountReading(target, balances).inModel) return;
-  const rows = await accountSettingsOf(plan.parent_plan_id === null ? [plan.id] : [plan.id, plan.parent_plan_id]);
-  const rowOf = (planId: number, id: number) => rows.find((r) => r.plan_id === planId && r.account_id === id);
-  const candidates: LimitCandidate[] = [];
-  for (const account of accounts) {
-    const reading = accountReading(account, balances);
-    if (!reading.inModel) continue;
-    const byDefault = defaultAccountIncluded({ ...account, tax_treatment: account.tax_treatment as TaxTreatment | null });
-    const base = rowOf(plan.parent_plan_id ?? plan.id, account.id);
-    const own = plan.parent_plan_id === null ? undefined : rowOf(plan.id, account.id);
-    const ownChoice = own !== undefined && own.overridden_fields.includes('included');
-    const included = ownChoice ? own.included : base ? base.included : byDefault;
-    if (!included) continue;
-    candidates.push({ id: account.id, explicit: (ownChoice && own.included) || (!byDefault && included), balanceCents: reading.balanceCents ?? 0 });
-  }
-  const others = candidates.filter((c) => c.id !== accountId).length;
-  const keptNow = candidates.some((c) => c.id === accountId) && keptAccountIds(candidates).has(accountId);
-  const limit = RETIREMENT_LIMITS.plan_accounts;
-  if (!keptNow && others >= limit) {
-    throw limitReached('PLAN_ACCOUNT_LIMIT', `A plan includes at most ${limit} accounts. Leave out one it no longer needs first.`, limit);
-  }
-}
-
 export async function putAccountSettings(planUuid: string, accountUuid: string, input: RetirementAccountSettingsBody, userId: number) {
   const { if_updated_at: ifUpdatedAt, ...sent } = input;
   // The member's contribution is an amount or a percent of salary: sending one sets the other aside.
@@ -681,9 +801,11 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
     .forKeyShare()
     .executeTakeFirst();
   if (!account) throw accountNotFound();
-  const rowOf = (planId: number) => accountSettingsQuery().where('r.plan_id', '=', planId).where('r.account_id', '=', account.id).executeTakeFirst();
+  type AccountRow = AccountSettingsValues & { overridden_fields: string[]; updated_at: Date; included_chosen: boolean };
+  const rowOf = (planId: number) => accountRowOf(planId, account.id) as Promise<AccountRow | undefined>;
+  const byDefault = accountIncludedByDefault(account);
   const defaults = defaultAccountSettings({ ...account, tax_treatment: account.tax_treatment as Parameters<typeof defaultAccountIncluded>[0]['tax_treatment'] });
-  const { basis, overridden, own } = await rowBasis('accounts', plan, rowOf as (planId: number) => Promise<(AccountSettingsValues & { overridden_fields: string[]; updated_at: Date }) | undefined>, defaults);
+  const { basis, overridden, own } = await rowBasis('accounts', plan, rowOf, defaults);
   refuseStale('plan account', own, ifUpdatedAt);
   if (nothingToStore('accounts', plan, own, basis, body)) return readsAs(basis, { account_uuid: accountUuid });
   // The contributions' date follows them (out-of-date warnings).
@@ -698,8 +820,15 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
     ]),
   );
   const values = overlay<AccountSettingsValues>(pick(defaults, basis), body);
-  // Including it (the body says so) is checked against the limit, as the model would keep it.
-  if (body.included === true) await refusePlanAccountLimit(plan, account.id);
+  // A base plan's choice of inclusion: sent unlike the default. A scenario says its choice in its
+  // overrides (included_chosen is a base row's).
+  let chosen = false;
+  if (plan.parent_plan_id === null) {
+    if (body.included === undefined) chosen = own?.included_chosen ?? false;
+    else if (own !== undefined && own.included === body.included) chosen = own.included_chosen;
+    else chosen = body.included !== byDefault;
+    if (!chosen) values.included = byDefault;
+  }
   // A split of the member's contribution is a mixed account's (its parts the schema has checked).
   // One sent for another account is refused; one stored from when the account was mixed is dropped.
   if (account.tax_treatment !== taxTreatment.enum.mixed) {
@@ -723,23 +852,74 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
   const row = {
     ...values,
     contribution_split: values.contribution_split === null ? null : asJson(values.contribution_split),
+    included_chosen: chosen,
     overridden_fields: plan.parent_plan_id === null ? [] : overriddenFieldsAfter('accounts', overridden, sentKeys(body)),
   };
-  await getDb()
-    .insertInto('retirement_account_settings')
-    .values({ plan_id: plan.id, account_id: account.id, ...row, created_by_user_id: userId, updated_by_user_id: userId })
-    .onConflict((oc) => oc.columns(['tenant_id', 'plan_id', 'account_id']).doUpdateSet({ ...row, updated_by_user_id: userId }))
-    .execute();
+  const write = async () => {
+    await getDb()
+      .insertInto('retirement_account_settings')
+      .values({ plan_id: plan.id, account_id: account.id, ...row, created_by_user_id: userId, updated_by_user_id: userId })
+      .onConflict((oc) => oc.columns(['tenant_id', 'plan_id', 'account_id']).doUpdateSet({ ...row, updated_by_user_id: userId }))
+      .execute();
+  };
+  // Including it is checked against the limit (turning it off pushes no one out).
+  if (body.included === true) await guardAccountLimit([plan], { planId: plan.id, accountId: account.id, including: true }, write);
+  else await write();
   return rowAnswer(present(await rowOf(plan.id), 'the row just written'));
 }
 
-export async function deleteAccountSettings(planUuid: string, accountUuid: string): Promise<void> {
+/**
+ * Remove a plan's row for an account (a base plan's: the defaults again; a scenario's: the base's),
+ * or with `fields`, take only those fields of a scenario's row back to the base's (a row that then
+ * overrides nothing is removed). Either is checked against the 40-account limit when it can change
+ * the account's inclusion: refused when it would leave out an account the model keeps now.
+ */
+export async function deleteAccountSettings(planUuid: string, accountUuid: string, fields?: readonly string[]): Promise<void> {
   const plan = await lockedPlan(planUuid);
   const account = await getDb().selectFrom('accounts').select('id').where('uuid', '=', accountUuid).executeTakeFirst();
   if (!account) throw accountNotFound();
-  const deleted = await getDb().deleteFrom('retirement_account_settings').where('plan_id', '=', plan.id).where('account_id', '=', account.id).executeTakeFirst();
+  const written = { planId: plan.id, accountId: account.id };
+  if (fields !== undefined) {
+    if (plan.parent_plan_id === null) throw fieldsOnBase();
+    const own = await accountRowOf(plan.id, account.id);
+    if (!own) throw planRowNotFound('account');
+    const after = overridesAfterReset('accounts', plan, own.overridden_fields, fields);
+    const write = async () => {
+      if (after.length === 0) await getDb().deleteFrom('retirement_account_settings').where('id', '=', own.id).execute();
+      else await getDb().updateTable('retirement_account_settings').set({ overridden_fields: after }).where('id', '=', own.id).execute();
+    };
+    if (own.overridden_fields.includes('included') && !after.includes('included')) await guardAccountLimit([plan], written, write);
+    else await write();
+    logger.info({ planId: plan.id, accountId: account.id, fields: fields.length }, 'Retirement plan account fields back to the base');
+    return;
+  }
+  const deleted = await guardAccountLimit([plan], written, () =>
+    getDb().deleteFrom('retirement_account_settings').where('plan_id', '=', plan.id).where('account_id', '=', account.id).executeTakeFirst(),
+  );
   if (deleted.numDeletedRows === 0n) throw planRowNotFound('account');
   logger.info({ planId: plan.id, accountId: account.id }, 'Retirement plan account settings removed');
+}
+
+/**
+ * The same settings for several accounts of a plan, all or none, in the request's transaction:
+ * each written as putAccountSettings writes one (so each inclusion is checked against the limit),
+ * in the order sent. Every uuid must name an account of this ledger (400 INVALID_REFERENCE
+ * otherwise, nothing written); the first that can't be saved refuses the lot, naming it.
+ */
+export async function putAccountsSettings(planUuid: string, input: RetirementAccountsBulkBody, userId: number): Promise<RetirementAccountsBulkResult> {
+  await lockedPlan(planUuid);
+  const wanted = [...new Set(input.account_uuids.map((uuid) => uuid.toLowerCase()))];
+  const found = await getDb().selectFrom('accounts').select('uuid').where('uuid', 'in', wanted).execute();
+  if (found.length !== wanted.length) throw invalidReferenceNamed('account_uuids', 'Every account_uuids entry must be an account of this tenant.');
+  for (const uuid of input.account_uuids) {
+    try {
+      await putAccountSettings(planUuid, uuid, input.settings, userId);
+    } catch (err) {
+      throw ofBulkRow(err, 'account_uuid', uuid);
+    }
+  }
+  logger.info({ accounts: input.account_uuids.length }, 'Retirement plan account settings set in bulk');
+  return { saved: input.account_uuids.length };
 }
 
 // ---------------------------------------------------------------------------
@@ -901,10 +1081,34 @@ export async function putSpendingItem(planUuid: string, budgetItemUuid: string, 
   return rowAnswer(plan.parent_plan_id === null ? written : { ...written, ...pick(defaults, values) });
 }
 
-export async function deleteSpendingItem(planUuid: string, budgetItemUuid: string): Promise<void> {
+/**
+ * Remove a plan's fate for a budget item (a base plan's: the default fate again; a scenario's: the
+ * base's), or with `fields`, take only those fields of a scenario's row back to the base's: the
+ * person-naming fields it no longer overrides stored neutral (neutralizeScenarioRow), and a row
+ * that then overrides nothing removed.
+ */
+export async function deleteSpendingItem(planUuid: string, budgetItemUuid: string, fields?: readonly string[]): Promise<void> {
   const plan = await lockedPlan(planUuid);
   const item = await getDb().selectFrom('budget_items').select('id').where('uuid', '=', budgetItemUuid).executeTakeFirst();
   if (!item) throw budgetItemNotFound();
+  if (fields !== undefined) {
+    if (plan.parent_plan_id === null) throw fieldsOnBase();
+    const own = await spendingQuery().where('r.plan_id', '=', plan.id).where('r.budget_item_id', '=', item.id).executeTakeFirst();
+    if (!own) throw planRowNotFound('spending item');
+    const after = overridesAfterReset('spending', plan, own.overridden_fields, fields);
+    if (after.length === 0) {
+      await getDb().deleteFrom('retirement_spending_items').where('id', '=', own.id).execute();
+    } else {
+      const values = Object.fromEntries(SPENDING_FIELDS.map((f) => [f, own[f]])) as unknown as SpendingValues;
+      await getDb()
+        .updateTable('retirement_spending_items')
+        .set({ ...neutralizeScenarioRow('spending', values, after), overridden_fields: after })
+        .where('id', '=', own.id)
+        .execute();
+    }
+    logger.info({ planId: plan.id, budgetItemId: item.id, fields: fields.length }, 'Retirement spending fate fields back to the base');
+    return;
+  }
   const deleted = await getDb().deleteFrom('retirement_spending_items').where('plan_id', '=', plan.id).where('budget_item_id', '=', item.id).executeTakeFirst();
   if (deleted.numDeletedRows === 0n) throw planRowNotFound('spending item');
   logger.info({ planId: plan.id, budgetItemId: item.id }, 'Retirement spending fate removed');
@@ -1140,6 +1344,11 @@ export async function createCashFlow(planUuid: string, body: RetirementCashFlowC
     };
   }
   const row = await checkedCashFlow(overlay(basis as CashFlowValues, fields));
+  // A pension or annuity pays something: checked when the write sends its kind or amount.
+  if (fields.kind !== undefined || fields.amount !== undefined) {
+    const amountProblem = cashFlowAmountProblem(row);
+    if (amountProblem) throw invalidRow(amountProblem);
+  }
   try {
     const { id } = await getDb()
       .insertInto('retirement_cash_flows')
@@ -1214,6 +1423,10 @@ export async function updateCashFlow(planUuid: string, flowUuid: string, input: 
     row = overlay(Object.fromEntries(CASH_FLOW_FIELDS.map((c) => [c, flow[c]])) as CashFlowValues, body);
     if (cashFlowProblem(row)) throw invalidRow(problem);
   }
+  if (body.kind !== undefined || body.amount !== undefined) {
+    const amountProblem = cashFlowAmountProblem(effective);
+    if (amountProblem) throw invalidRow(amountProblem);
+  }
   await refuseMissingPeople(row);
   await getDb()
     .updateTable('retirement_cash_flows')
@@ -1223,10 +1436,96 @@ export async function updateCashFlow(planUuid: string, flowUuid: string, input: 
   return flowAsRead(flow.id);
 }
 
-/** Delete a flow. A base flow's scenario changes go with it; a scenario's change, deleted, brings the base flow back. */
-export async function deleteCashFlow(planUuid: string, flowUuid: string): Promise<void> {
+/**
+ * Delete a flow. A base flow's scenario changes go with it; a scenario's change, deleted, brings the
+ * base flow back. With `fields`, a scenario's change of a base flow takes only those fields back to
+ * the base flow's (each with its group; the person-naming ones it no longer overrides stored
+ * neutral); a change that then changes nothing is deleted, bringing the base flow back, and a
+ * removal (excluded) stays one. Refused (400) when the result no longer fits together because of
+ * what was reset, and for a base plan's flow (NOT_A_SCENARIO) or a scenario's own (NO_BASE_ROW).
+ */
+export async function deleteCashFlow(planUuid: string, flowUuid: string, fields?: readonly string[]): Promise<void> {
   const plan = await lockedPlan(planUuid);
   const flow = await cashFlowOfPlan(plan.id, flowUuid);
+  if (fields !== undefined) {
+    if (plan.parent_plan_id === null) throw fieldsOnBase();
+    if (flow.overrides_cash_flow_id === null) throw fieldsOnAddition();
+    const after = overridesAfterReset('cash_flows', plan, flow.overridden_fields, fields);
+    if (after.length === 0 && !flow.excluded) {
+      await getDb().deleteFrom('retirement_cash_flows').where('id', '=', flow.id).execute();
+    } else {
+      const base = await cashFlowQuery().where('f.id', '=', flow.overrides_cash_flow_id).executeTakeFirst();
+      if (base && !flow.excluded) {
+        const problem = cashFlowProblem(layScenarioRow('cash_flows', base, { ...flow, overridden_fields: after }));
+        const reset = flow.overridden_fields.filter((f) => !after.includes(f));
+        if (problem && problemTouches('cash_flows', problem, reset)) throw invalidRow(problem);
+      }
+      const values = Object.fromEntries(CASH_FLOW_FIELDS.map((c) => [c, flow[c]])) as CashFlowValues;
+      await getDb()
+        .updateTable('retirement_cash_flows')
+        .set({ ...storedFlow(flow.overrides_cash_flow_id, values, after), overridden_fields: after })
+        .where('id', '=', flow.id)
+        .execute();
+    }
+    logger.info({ planId: plan.id, cashFlowId: flow.id, fields: fields.length }, 'Retirement cash flow fields back to the base');
+    return;
+  }
   await getDb().deleteFrom('retirement_cash_flows').where('id', '=', flow.id).execute();
   logger.info({ planId: plan.id, cashFlowId: flow.id }, 'Retirement cash flow deleted');
+}
+
+/** The start or end a bulk change sends: a start_kind or end_kind without the rest of its group clears the rest. */
+function withClearedTiming(changes: RetirementCashFlowUpdateInput): RetirementCashFlowUpdateInput {
+  const out = { ...changes };
+  for (const prefix of ['start', 'end'] as const) {
+    if (changes[`${prefix}_kind`] === undefined) continue;
+    for (const field of [`${prefix}_person_id`, `${prefix}_age_years`, `${prefix}_date`] as const) {
+      if (changes[field] === undefined) out[field] = null;
+    }
+  }
+  return out;
+}
+
+/**
+ * Several of a plan's cash flows at once, all or none, in the request's transaction (see
+ * retirementCashFlowsBulkBodySchema): each uuid names one of the plan's own flows or, in a
+ * scenario, one of the base's. `delete`: a base plan's flow is deleted; a scenario's own addition
+ * is deleted, and a base flow (or the scenario's change of one) is left out of the scenario, as the
+ * page's Remove does. `update`: the start or end sent, each flow written as updateCashFlow writes it
+ * (a base flow in a scenario gets a change of its own, or its change is updated). The first that
+ * can't be changed refuses the lot, naming it.
+ */
+export async function bulkCashFlows(planUuid: string, input: RetirementCashFlowsBulkBody, userId: number): Promise<RetirementCashFlowsBulkResult> {
+  const plan = await lockedPlan(planUuid);
+  const own = await cashFlowsOf([plan.id]);
+  const base = plan.parent_plan_id === null ? [] : await cashFlowsOf([plan.parent_plan_id]);
+  const ownOf = new Map(own.map((f) => [f.uuid, f]));
+  const baseOf = new Map(base.map((f) => [f.uuid, f]));
+  const uuids = input.flow_uuids.map((u) => u.toLowerCase());
+  if (uuids.some((uuid) => !ownOf.has(uuid) && !baseOf.has(uuid))) {
+    throw invalidReferenceNamed('flow_uuids', 'Every flow_uuids entry must be a cash flow of this plan (or, in a scenario, of its base plan).');
+  }
+  const changes = input.action === 'update' ? withClearedTiming(input.changes) : null;
+  for (const uuid of uuids) {
+    try {
+      const mine = ownOf.get(uuid);
+      // A base flow in a scenario: the scenario's change of it, if it has one.
+      const baseFlow = baseOf.get(uuid);
+      const change = mine ?? (baseFlow ? own.find((f) => f.overrides_cash_flow_id === baseFlow.id) : undefined);
+      if (changes === null) {
+        if (plan.parent_plan_id === null || (mine && mine.overrides_cash_flow_id === null)) await deleteCashFlow(planUuid, uuid);
+        else if (change) {
+          if (!change.excluded) await updateCashFlow(planUuid, change.uuid, { excluded: true }, userId);
+        } else if (baseFlow) await createCashFlow(planUuid, { overrides_cash_flow_id: baseFlow.id, excluded: true }, userId);
+      } else if (change) {
+        await updateCashFlow(planUuid, change.uuid, changes, userId);
+      } else if (baseFlow) {
+        await createCashFlow(planUuid, { ...changes, overrides_cash_flow_id: baseFlow.id }, userId);
+      }
+    } catch (err) {
+      throw ofBulkRow(err, 'cash_flow_uuid', uuid);
+    }
+  }
+  logger.info({ planId: plan.id, flows: uuids.length, action: input.action }, 'Retirement cash flows changed in bulk');
+  return { changed: uuids.length };
 }

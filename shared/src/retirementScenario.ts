@@ -42,6 +42,8 @@ export const SCENARIO_FIELD_GROUPS = {
     ['salary_as_of'],
     ['ss_benefit_as_of'],
     ['ss_survivor_claim_age_months'],
+    // Whether the plan models them: a person taken out keeps their figures, for putting back.
+    ['in_plan'],
   ],
   accounts: [
     ['included'],
@@ -130,6 +132,26 @@ export function overriddenFieldsAfter(kind: ScenarioRowKind, existing: readonly 
   }
   const order = scenarioFields(kind);
   return order.filter((field) => out.has(field));
+}
+
+/**
+ * The fields a scenario row overrides after "use the base's" for `reset` (field names): those it
+ * overrode less each reset field's whole group, in the kind's order. A name that isn't one of the
+ * kind's fields resets nothing (the caller refuses it first: {@link unknownScenarioFields}).
+ */
+export function overriddenFieldsWithout(kind: ScenarioRowKind, existing: readonly string[], reset: readonly string[]): string[] {
+  const resetSet = new Set(reset);
+  const dropped = new Set<string>();
+  for (const group of SCENARIO_FIELD_GROUPS[kind] as readonly (readonly string[])[]) {
+    if (group.some((field) => resetSet.has(field))) for (const field of group) dropped.add(field);
+  }
+  return scenarioFields(kind).filter((field) => existing.includes(field) && !dropped.has(field));
+}
+
+/** The names in `fields` that aren't fields of the kind a scenario can override. */
+export function unknownScenarioFields(kind: ScenarioRowKind, fields: readonly string[]): string[] {
+  const known = new Set(scenarioFields(kind));
+  return fields.filter((field) => !known.has(field));
 }
 
 /**

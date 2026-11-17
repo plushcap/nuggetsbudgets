@@ -3,7 +3,13 @@ import multer from 'multer';
 import {
   householdPersonCreateSchema,
   householdPersonUpdateSchema,
+  retirementAccountFieldsQuery,
   retirementAccountSettingsBodySchema,
+  retirementAccountsBulkBodySchema,
+  retirementCashFlowFieldsQuery,
+  retirementCashFlowsBulkBodySchema,
+  retirementPersonFieldsQuery,
+  retirementSpendingFieldsQuery,
   retirementCashFlowCreateSchema,
   retirementCashFlowUpdateSchema,
   retirementPlanCreateSchema,
@@ -29,6 +35,7 @@ import {
   updateHouseholdPerson,
 } from '../services/retirement/HouseholdPeopleService.js';
 import {
+  bulkCashFlows,
   createCashFlow,
   createPlan,
   deleteAccountSettings,
@@ -40,6 +47,7 @@ import {
   listCashFlows,
   listPlans,
   putAccountSettings,
+  putAccountsSettings,
   putPlanPerson,
   putSpendingItem,
   putSpendingItems,
@@ -162,7 +170,7 @@ export function createRetirementRoutes(): Router {
     res.json(await listPlans());
   }));
 
-  /** Start the base plan, or a scenario of it. Body: { name, parent_plan_uuid?, notes? } */
+  /** Start the base plan, or a scenario of it (a copy of another, with copy_from_plan_uuid). Body: { name, parent_plan_uuid?, notes?, copy_from_plan_uuid? } */
   router.post('/plans', validateBody(retirementPlanCreateSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     res.status(201).json(await createPlan(req.body, req.user.userId));
   }));
@@ -244,20 +252,25 @@ export function createRetirementRoutes(): Router {
   }));
 
   // A plan's rows. PUT lays the body over the row (or the base's, in a scenario); DELETE removes
-  // it: in a scenario, back to the base's.
+  // it: in a scenario, back to the base's. DELETE with ?fields=a,b takes only those fields of a
+  // scenario's row back to the base's (each with its group); the rest stay its own.
   router.put('/plans/:uuid/people/:personUuid', validateBody(retirementPlanPersonBodySchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     res.json(await putPlanPerson(param(req, 'uuid'), param(req, 'personUuid'), req.body, req.user.userId));
   }));
-  router.delete('/plans/:uuid/people/:personUuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    await deletePlanPerson(param(req, 'uuid'), param(req, 'personUuid'));
+  router.delete('/plans/:uuid/people/:personUuid', validateQuery(retirementPersonFieldsQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    await deletePlanPerson(param(req, 'uuid'), param(req, 'personUuid'), parsedQuery(req, retirementPersonFieldsQuery).fields);
     res.json({ deleted: true });
   }));
 
+  // Several accounts at once, all or none: the same settings for each.
+  router.put('/plans/:uuid/accounts', validateBody(retirementAccountsBulkBodySchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await putAccountsSettings(param(req, 'uuid'), req.body, req.user.userId));
+  }));
   router.put('/plans/:uuid/accounts/:accountUuid', validateBody(retirementAccountSettingsBodySchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     res.json(await putAccountSettings(param(req, 'uuid'), param(req, 'accountUuid'), req.body, req.user.userId));
   }));
-  router.delete('/plans/:uuid/accounts/:accountUuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    await deleteAccountSettings(param(req, 'uuid'), param(req, 'accountUuid'));
+  router.delete('/plans/:uuid/accounts/:accountUuid', validateQuery(retirementAccountFieldsQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    await deleteAccountSettings(param(req, 'uuid'), param(req, 'accountUuid'), parsedQuery(req, retirementAccountFieldsQuery).fields);
     res.json({ deleted: true });
   }));
 
@@ -271,8 +284,8 @@ export function createRetirementRoutes(): Router {
   router.put('/plans/:uuid/spending/:budgetItemUuid', validateBody(retirementSpendingItemPutSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     res.json(await putSpendingItem(param(req, 'uuid'), param(req, 'budgetItemUuid'), req.body, req.user.userId));
   }));
-  router.delete('/plans/:uuid/spending/:budgetItemUuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    await deleteSpendingItem(param(req, 'uuid'), param(req, 'budgetItemUuid'));
+  router.delete('/plans/:uuid/spending/:budgetItemUuid', validateQuery(retirementSpendingFieldsQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    await deleteSpendingItem(param(req, 'uuid'), param(req, 'budgetItemUuid'), parsedQuery(req, retirementSpendingFieldsQuery).fields);
     res.json({ deleted: true });
   }));
 
@@ -283,11 +296,15 @@ export function createRetirementRoutes(): Router {
   router.post('/plans/:uuid/cash-flows', validateBody(retirementCashFlowCreateSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     res.status(201).json(await createCashFlow(param(req, 'uuid'), req.body, req.user.userId));
   }));
+  // Several flows at once, all or none: taken out of the plan, or their start or end set.
+  router.post('/plans/:uuid/cash-flows/bulk', validateBody(retirementCashFlowsBulkBodySchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await bulkCashFlows(param(req, 'uuid'), req.body, req.user.userId));
+  }));
   router.put('/plans/:uuid/cash-flows/:flowUuid', validateBody(retirementCashFlowUpdateSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     res.json(await updateCashFlow(param(req, 'uuid'), param(req, 'flowUuid'), req.body, req.user.userId));
   }));
-  router.delete('/plans/:uuid/cash-flows/:flowUuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    await deleteCashFlow(param(req, 'uuid'), param(req, 'flowUuid'));
+  router.delete('/plans/:uuid/cash-flows/:flowUuid', validateQuery(retirementCashFlowFieldsQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    await deleteCashFlow(param(req, 'uuid'), param(req, 'flowUuid'), parsedQuery(req, retirementCashFlowFieldsQuery).fields);
     res.json({ deleted: true });
   }));
 

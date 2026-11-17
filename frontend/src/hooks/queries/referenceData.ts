@@ -19,7 +19,7 @@ import {
 import {
   institutionKeys, accountKeys, budgetKeys, categoryKeys, merchantKeys, tagKeys, transactionKeys,
 } from './keys';
-import { invalidateKeys } from './invalidation';
+import { invalidateKeys, invalidateRetirementModels } from './invalidation';
 
 /**
  * Shared hooks for the "reference data" domains: institutions, categories,
@@ -78,6 +78,8 @@ function useInvalidateCategories() {
   return () => {
     void qc.invalidateQueries({ queryKey: categoryKeys.all });
     void qc.invalidateQueries({ queryKey: transactionKeys.all });
+    // A retirement plan's spending lines take their defaults from their category's name.
+    invalidateRetirementModels(qc);
   };
 }
 export function useCreateCategoryMutation() {

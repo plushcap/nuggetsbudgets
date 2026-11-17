@@ -11,7 +11,7 @@ import {
   adjustAccountBalance,
 } from '../../services/api';
 import { accountKeys, budgetKeys, netWorthKeys } from './keys';
-import { invalidateTransactionData, useKeepPreviousLedgerData } from './invalidation';
+import { invalidateRetirementModels, invalidateTransactionData, useKeepPreviousLedgerData } from './invalidation';
 
 type QueryOverrides = {
   meta?: Record<string, unknown>;
@@ -121,6 +121,8 @@ export function useUpdateAccountWithImageMutation() {
       // Which account is the envelope account, and whether it is hidden or closed, decide the
       // envelope accounts' money through a period (Close-Out, the Budget page).
       void queryClient.invalidateQueries({ queryKey: [...budgetKeys.all, 'envelopeBalance'] });
+      // The retirement plans read its treatment, and whether it is hidden or closed.
+      invalidateRetirementModels(queryClient);
     },
   });
 }

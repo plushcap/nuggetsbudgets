@@ -16,6 +16,7 @@ import { accountIdByUuid } from './AccountQueries.js';
 import { firstMissingReference, missingReferenceError } from '../tenantReferences.js';
 import { holdDayRangesShared } from '../goalDayRanges.js';
 import { tenantMoneyText } from '../tenantMoneyFormat.js';
+import { allPlans, guardAccountLimit } from '../retirement/accountLimit.js';
 
 const logger = createLogger({ service: 'AccountService' });
 
@@ -387,13 +388,14 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
   }
 
   logger.debug({ uuid, accountId }, 'Executing account UPDATE query');
-  const updated = await getDb()
-    .updateTable('accounts')
-    .set(updateValues)
-    .where('id', '=', accountId)
-    .returningAll()
-    .executeTakeFirst();
-  await dropContributionSplitsOffMixed(accountId, tax_treatment);
+  const write = async () => {
+    const row = await getDb().updateTable('accounts').set(updateValues).where('id', '=', accountId).returningAll().executeTakeFirst();
+    await dropContributionSplitsOffMixed(accountId, tax_treatment);
+    return row;
+  };
+  // A change of the account's treatment or split can make it one the retirement plans count:
+  // refused when it would push an account they keep out at their 40-account limit.
+  const updated = tax_treatment !== undefined || tax_split !== undefined ? await guardAccountLimit(await allPlans(), null, write) : await write();
   if (accountImagePath) {
     // The image it replaced goes, in the same transaction, so it doesn't stay behind in
     // the database and every backup: unless a merchant or a goal of the ledger
@@ -446,13 +448,19 @@ export async function setAccountRetirementFacts(uuid: string, facts: AccountReti
   if (asset_mix !== undefined) values.asset_mix = asset_mix === null ? null : JSON.stringify(asset_mix);
   if (dates.asset_mix_as_of !== undefined) values.asset_mix_as_of = dates.asset_mix_as_of;
   if (use_look_through !== undefined) values.use_look_through = use_look_through;
-  const updated = await getDb()
-    .updateTable('accounts')
-    .set(values)
-    .where('id', '=', stored.id)
-    .returning(['id', 'uuid', 'name', 'tax_treatment', 'owner_person_id', 'tax_split', 'tax_split_as_of', 'asset_mix', 'asset_mix_as_of', 'use_look_through', 'updated_at'])
-    .executeTakeFirstOrThrow();
-  await dropContributionSplitsOffMixed(stored.id, tax_treatment);
+  // A change of the treatment or split can make the account one the plans count: refused (409
+  // PLAN_ACCOUNT_LIMIT) when it would push an account a plan keeps out at the 40-account limit.
+  const write = async () => {
+    const row = await getDb()
+      .updateTable('accounts')
+      .set(values)
+      .where('id', '=', stored.id)
+      .returning(['id', 'uuid', 'name', 'tax_treatment', 'owner_person_id', 'tax_split', 'tax_split_as_of', 'asset_mix', 'asset_mix_as_of', 'use_look_through', 'updated_at'])
+      .executeTakeFirstOrThrow();
+    await dropContributionSplitsOffMixed(stored.id, tax_treatment);
+    return row;
+  };
+  const updated = tax_treatment !== undefined || tax_split !== undefined ? await guardAccountLimit(await allPlans(), null, write) : await write();
   logger.info({ accountId: stored.id, fields: Object.keys(facts).filter((k) => facts[k as keyof AccountRetirementFactsInput] !== undefined) }, 'Account retirement facts changed');
   return updated;
 }

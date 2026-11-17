@@ -1,9 +1,9 @@
 import { sql } from 'kysely';
-import { RETIREMENT_LIMITS, type HouseholdPersonCreateInput, type HouseholdPersonUpdateInput } from '@nuggets/shared';
+import { RETIREMENT_LIMITS, adultAgeProblem, type HouseholdPersonCreateInput, type HouseholdPersonUpdateInput } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { appToday } from '../../utils/appDate.js';
 import { createLogger } from '../../utils/logger.js';
-import { invalidReferenceNamed, invalidRow, limitReached, personInUse, personNotFound, type PersonUse } from './RetirementError.js';
+import { invalidReferenceNamed, invalidRow, limitReached, personInUse, personNotFound, selfExists, type PersonUse } from './RetirementError.js';
 
 const logger = createLogger({ service: 'HouseholdPeopleService' });
 
@@ -121,6 +121,24 @@ async function refuseFutureBirth(birthDate: string | undefined): Promise<void> {
   if (birthDate > (await appToday())) throw invalidRow({ field: 'birth_date', message: 'A birth date can’t be after today.' });
 }
 
+/** Refuse a self, spouse or partner younger than an adult of a plan on the household's today (adultAgeProblem). */
+async function refuseChildAdult(birthDate: string, relationship: string): Promise<void> {
+  const problem = adultAgeProblem(birthDate, relationship, await appToday());
+  if (problem) throw invalidRow(problem);
+}
+
+/**
+ * Refuse a second 'self' (409 SELF_EXISTS): the plans' "you" is one person. Under the household's
+ * people lock, so two at once are counted one after the other.
+ */
+async function refuseSecondSelf(relationship: string, exceptId: number | null): Promise<void> {
+  if (relationship !== 'self') return;
+  await sql`SELECT pg_advisory_xact_lock(${HOUSEHOLD_PEOPLE_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb());
+  let query = getDb().selectFrom('household_people').select('id').where('relationship', '=', 'self');
+  if (exceptId !== null) query = query.where('id', '!=', exceptId);
+  if (await query.executeTakeFirst()) throw selfExists();
+}
+
 export async function listHouseholdPeople() {
   const people = await personQuery().orderBy('sort_order').orderBy('birth_date').orderBy('id').execute();
   return { people: people.map(householdPersonAnswer) };
@@ -146,8 +164,10 @@ function personById(id: number) {
 export async function createHouseholdPerson(input: HouseholdPersonCreateInput, userId: number) {
   await refuseNonMember(input.user_id);
   await refuseFutureBirth(input.birth_date);
+  await refuseChildAdult(input.birth_date, input.relationship);
   const family = await familyColumns(input, input.relationship);
   await sql`SELECT pg_advisory_xact_lock(${HOUSEHOLD_PEOPLE_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb());
+  await refuseSecondSelf(input.relationship, null);
   const { count } = await getDb().selectFrom('household_people').select((eb) => eb.fn.countAll<string>().as('count')).executeTakeFirstOrThrow();
   const limit = RETIREMENT_LIMITS.household_people;
   if (Number(count) >= limit) {
@@ -177,6 +197,9 @@ export async function updateHouseholdPerson(uuid: string, input: HouseholdPerson
   await refuseNonMember(input.user_id);
   await refuseFutureBirth(input.birth_date);
   const relationship = input.relationship ?? person.relationship;
+  // An adult's age and the one self, when the write changes the birth date or the relationship.
+  if (input.birth_date !== undefined || input.relationship !== undefined) await refuseChildAdult(input.birth_date ?? person.birth_date, relationship);
+  if (input.relationship !== undefined && input.relationship !== person.relationship) await refuseSecondSelf(relationship, person.id);
   const family = await familyColumns(input, relationship);
   // A former spouse is an adult's, and still in high school a child's: a change of relationship takes off what no longer fits.
   const cleared = {
@@ -204,16 +227,19 @@ export async function updateHouseholdPerson(uuid: string, input: HouseholdPerson
 }
 
 /**
- * Where a person is used, as the plans read them: one of a plan's people; a spending fate's
- * milestone; a cash flow's start, end or owner. A scenario's row counts only for the fields it
- * overrides (its other columns are never read), and a scenario's removal of a base flow not at
- * all (it removes the flow, whatever it was written with).
+ * Where a person is used, as the plans read them: one of a plan's people, in the plan (a row kept
+ * out of it, in_plan false as the plan reads it, only holds their figures, and goes with them); a
+ * spending fate's milestone; a cash flow's start, end or owner. A scenario's row counts only for
+ * the fields it overrides (its other columns are never read), and a scenario's removal of a base
+ * flow not at all (it removes the flow, whatever it was written with).
  */
 async function personUses(personId: number): Promise<PersonUse[]> {
   const { rows } = await sql<PersonUse>`
     SELECT p.uuid AS plan_uuid, p.name AS plan_name, p.parent_plan_id IS NOT NULL AS is_scenario, 'plan_person' AS kind, NULL::text AS name
       FROM retirement_plan_people r JOIN retirement_plans p ON p.id = r.plan_id
+      LEFT JOIN retirement_plan_people b ON b.plan_id = p.parent_plan_id AND b.person_id = r.person_id
      WHERE r.person_id = ${personId}
+       AND CASE WHEN p.parent_plan_id IS NULL OR 'in_plan' = ANY(r.overridden_fields) THEN r.in_plan ELSE COALESCE(b.in_plan, true) END
     UNION ALL
     SELECT p.uuid, p.name, p.parent_plan_id IS NOT NULL, 'spending', bi.name::text
       FROM retirement_spending_items r
@@ -286,6 +312,8 @@ export async function deleteHouseholdPerson(uuid: string): Promise<void> {
   const uses = await personUses(person.id);
   if (uses.length > 0) throw personInUse(uses);
   await clearUnreadReferences(person.id);
+  // The plans' rows that keep them out of the plan, with their figures: nothing models them.
+  await getDb().deleteFrom('retirement_plan_people').where('person_id', '=', person.id).execute();
   await getDb().deleteFrom('household_people').where('id', '=', person.id).execute();
   logger.info({ personId: person.id }, 'Household person deleted');
 }

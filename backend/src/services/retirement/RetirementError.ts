@@ -60,6 +60,57 @@ export const staleWrite = (what: string): RetirementError =>
 export const limitReached = (code: 'PLAN_PEOPLE_LIMIT' | 'HOUSEHOLD_PEOPLE_LIMIT' | 'CASH_FLOW_LIMIT' | 'SCENARIO_LIMIT' | 'PLAN_ACCOUNT_LIMIT', message: string, limit: number): RetirementError =>
   new RetirementError(409, code, message, { limit });
 
+/**
+ * A write that would push accounts the model keeps out of a plan at the 40-account limit: named,
+ * with what to do. `ofFacts`: a change of an account's facts (it would count in every plan), not a
+ * plan's row.
+ */
+export const accountsPushedOut = (
+  accounts: readonly { uuid: string; name: string }[],
+  plan: { name: string; isScenario: boolean; ofFacts: boolean },
+  limit: number,
+): RetirementError => {
+  const names = accounts.slice(0, 5).map((a) => `“${a.name}”`);
+  const more = accounts.length > names.length ? ` and ${accounts.length - names.length} more` : '';
+  const list = names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1] ?? ''}`;
+  const where = `${plan.isScenario ? 'the scenario' : 'the plan'} “${plan.name}”`;
+  const what = plan.ofFacts
+    ? `With this change to the account, ${where} would include more than its ${limit} accounts and leave out ${list}${more}.`
+    : `This change would leave ${list}${more} out of ${where}, which includes at most ${limit} accounts.`;
+  return new RetirementError(
+    409,
+    'PLAN_ACCOUNT_LIMIT',
+    `${what} Leave out an account it no longer needs first (on the Accounts tab), then try again.`,
+    { limit, pushed_account_uuids: accounts.map((a) => a.uuid), plan_name: plan.name },
+  );
+};
+
+/** A second 'self' in the household: the plans' "you" is one person. */
+export const selfExists = (): RetirementError =>
+  new RetirementError(409, 'SELF_EXISTS', 'The household already has someone as Self. Choose another Relationship, or change theirs first.', { field: 'relationship' });
+
+/** A copy of the base plan asked for: a new scenario starts as the base already. */
+export const cannotCopyBase = (): RetirementError =>
+  new RetirementError(400, 'CANNOT_COPY_BASE', 'copy_from_plan_uuid names the base plan: a new scenario starts as the base plan already, so leave copy_from_plan_uuid out.', { field: 'copy_from_plan_uuid' });
+
+/** A copy of a plan that isn't a scenario of the parent named. */
+export const copyNotOfBase = (): RetirementError =>
+  new RetirementError(400, 'INVALID_REFERENCE', 'copy_from_plan_uuid must be a scenario of the plan parent_plan_uuid names.', { field: 'copy_from_plan_uuid' });
+
+/** `fields` (one field back to the base's) on a base plan's row: there is no base to go back to. */
+export const fieldsOnBase = (): RetirementError =>
+  new RetirementError(400, 'NOT_A_SCENARIO', 'fields takes a scenario’s change back to the base plan’s, one field at a time: this is the base plan. Delete the row without fields to go back to the defaults.', { field: 'fields' });
+
+/** `fields` on a scenario's own cash flow, which changes no base flow: it has nothing to go back to. */
+export const fieldsOnAddition = (): RetirementError =>
+  new RetirementError(400, 'NO_BASE_ROW', 'This cash flow is the scenario’s own, not a change of a base plan’s flow, so its fields have no base value: edit it, or delete it.', { field: 'fields' });
+
+/** A refusal of one row of a bulk change, with the row it is (`account_uuid`, `cash_flow_uuid`). */
+export function ofBulkRow(err: unknown, key: 'account_uuid' | 'cash_flow_uuid', uuid: string): unknown {
+  if (!(err instanceof RetirementError)) return err;
+  return new RetirementError(err.status, err.code, err.message, { ...err.details, [key]: uuid }, { heading: err.heading });
+}
+
 /** A plan whose projection would run past RETIREMENT_LIMITS.horizon_years (a birth date stored before birth dates were checked). */
 export const planTooLong = (years: number, limit: number): RetirementError =>
   new RetirementError(

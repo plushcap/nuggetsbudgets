@@ -63,3 +63,4 @@ export * from './retirementFigures.js';
 export * from './retirementClaiming.js';
 export * from './retirementProjectionAnswer.js';
 export * from './retirementApi.js';
+export * from './retirementValidation.js';

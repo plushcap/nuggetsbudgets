@@ -4,10 +4,12 @@ import { z } from 'zod';
 import {
   calendarDay,
   decimalInput,
+  emptyAsUndefined,
   isNonNegativeDecimal,
   queryBoolean,
   queryEnum,
   queryInt,
+  readDecimal,
   rowIdInput,
   wholeNumberInput,
 } from './primitives.js';
@@ -36,6 +38,8 @@ import {
   type RetirementModelCashFlow,
   type TaxTreatment,
 } from './retirementModel.js';
+import { SCENARIO_FIELD_GROUPS, scenarioFields, type ScenarioRowKind } from './retirementScenario.js';
+import { RETIREMENT_AMOUNT_MAX_TEXT, RETIREMENT_SALARY_GROWTH_MAX_PERCENT, RETIREMENT_SALARY_GROWTH_MIN_PERCENT, type RetirementFieldProblem } from './retirementValidation.js';
 import {
   SIMULATION_PATHS_MIN,
   SIMULATION_SEED_MAX,
@@ -65,9 +69,29 @@ import {
 const text = (field: string, max: number) =>
   z.string({ error: `${field} must be text` }).trim().min(1, `${field} is required`).max(max, `${field} must be at most ${max} characters`);
 
-/** Money of a plan: zero or more, at most 2 decimals, what numeric(12,2) holds (else 400, never rounded). */
+/**
+ * Money of a plan: zero or more, at most 2 decimals, what numeric(12,2) holds (else 400, never
+ * rounded). Too large says the most it may be ("annual_salary must be at most 9,999,999,999.99").
+ */
 const planAmount = (field: string) =>
-  decimalInput(2, `${field} must be an amount`, { precision: 12 }).refine(isNonNegativeDecimal, `${field} must be zero or more`);
+  z
+    .union([z.number(), z.string().trim()], { error: `${field} must be an amount` })
+    .superRefine((value, context) => {
+      const read = readDecimal(value, 2, 12);
+      if ('problem' in read) {
+        const message =
+          read.problem === 'range'
+            ? typeof value === 'string' && value.trim().startsWith('-')
+              ? `${field} must be zero or more`
+              : `${field} must be at most ${RETIREMENT_AMOUNT_MAX_TEXT}`
+            : read.problem === 'scale'
+              ? `${field} must be an amount with at most 2 decimal places`
+              : `${field} must be an amount`;
+        context.addIssue({ code: 'custom', message, continue: false });
+        return;
+      }
+      if (!isNonNegativeDecimal(value)) context.addIssue({ code: 'custom', message: `${field} must be zero or more` });
+    });
 
 /** A percent at a column's scale and precision, from `min` to `max`. */
 const percentInput = (field: string, scale: number, precision: number, min: number, max: number) =>
@@ -150,11 +174,24 @@ export const householdPeopleListSchema = z.object({ people: z.array(householdPer
  * 409 BASE_PLAN_EXISTS), with the household's self, spouse and partner in it; with one, a scenario
  * of it (a scenario of a scenario is 400 SCENARIO_OF_SCENARIO).
  */
-export const retirementPlanCreateSchema = z.object({
-  name: text('name', 100),
-  parent_plan_uuid: z.uuid({ error: 'parent_plan_uuid must be a plan uuid' }).nullable().optional(),
-  notes: z.string().max(10_000).nullable().optional(),
-});
+export const retirementPlanCreateSchema = z
+  .object({
+    name: text('name', 100),
+    parent_plan_uuid: z.uuid({ error: 'parent_plan_uuid must be a plan uuid' }).nullable().optional(),
+    notes: z.string().max(10_000).nullable().optional(),
+    /**
+     * A scenario of the same base to duplicate (with parent_plan_uuid): the new scenario starts with
+     * a copy of its settings and every row it has (people, accounts, spending, cash flows and their
+     * changes and removals), each overriding what it overrides. The base itself is 400
+     * CANNOT_COPY_BASE (a new scenario starts as the base: leave this out); another plan's
+     * scenario, 400 INVALID_REFERENCE.
+     */
+    copy_from_plan_uuid: z.uuid({ error: 'copy_from_plan_uuid must be a scenario uuid' }).optional(),
+  })
+  .refine((body) => body.copy_from_plan_uuid === undefined || (body.parent_plan_uuid !== undefined && body.parent_plan_uuid !== null), {
+    error: 'copy_from_plan_uuid copies a scenario into a new scenario: send parent_plan_uuid, the base plan, with it',
+    path: ['parent_plan_uuid'],
+  });
 export type RetirementPlanCreateInput = z.infer<typeof retirementPlanCreateSchema>;
 
 /**
@@ -193,13 +230,23 @@ export type RetirementPlansAnswer = z.infer<typeof retirementPlansAnswerSchema>;
 // ---------------------------------------------------------------------------
 // A plan's people: PUT/DELETE /api/retirement/plans/:uuid/people/:personUuid
 
+const salaryGrowthMessage = `Raises above inflation must be from ${RETIREMENT_SALARY_GROWTH_MIN_PERCENT}% to ${RETIREMENT_SALARY_GROWTH_MAX_PERCENT}% a year (salary_growth_percent)`;
+
 export const retirementPlanPersonBodySchema = z
   .object({
+    /**
+     * Whether the plan models them (default true). false takes them out of the plan and keeps their
+     * figures, so true puts them back as they were; DELETE removes the row (in a scenario: back to the base's).
+     */
+    in_plan: z.boolean({ error: 'in_plan must be true or false' }),
     /** The age they retire at, in months (65*12+6); null is already retired or not working. */
     retirement_age_months: wholeNumberInput(0, 1440, 'retirement_age_months must be a whole number of months from 0 to 1440').nullable(),
     annual_salary: planAmount('annual_salary'),
-    /** Real, above inflation, in percent a year. */
-    salary_growth_percent: percentInput('salary_growth_percent', 3, 6, -50, 50),
+    /** Real, above inflation, in percent a year: at most RETIREMENT_SALARY_GROWTH_MAX_PERCENT. */
+    salary_growth_percent: decimalInput(3, salaryGrowthMessage, { precision: 6 }).refine(
+      (v) => Number(v) >= RETIREMENT_SALARY_GROWTH_MIN_PERCENT && Number(v) <= RETIREMENT_SALARY_GROWTH_MAX_PERCENT,
+      salaryGrowthMessage,
+    ),
     /** Monthly, at full retirement age, in today's dollars. */
     ss_benefit_at_fra: planAmount('ss_benefit_at_fra').nullable(),
     ss_claim_age_months: wholeNumberInput(744, 840, 'ss_claim_age_months must be from 744 (62) to 840 (70)').nullable(),
@@ -229,6 +276,7 @@ export type RetirementPlanPersonBody = z.infer<typeof retirementPlanPersonBodySc
 export const retirementPlanPersonSchema = z.object({
   uuid: z.uuid().nullable(),
   person_uuid: z.uuid(),
+  in_plan: z.boolean(),
   retirement_age_months: z.number().int().nullable(),
   annual_salary: responseAmount,
   salary_growth_percent: responseDecimal,
@@ -291,7 +339,10 @@ export type RetirementAccountSettingsBody = z.infer<typeof retirementAccountSett
 export const retirementAccountSettingsSchema = z.object({
   uuid: z.uuid().nullable(),
   account_uuid: z.uuid(),
+  /** Whether the plan includes it: the row's choice, or the account's default when the row makes none (included_chosen false). */
   included: z.boolean(),
+  /** Whether `included` is the plan's own choice (a base plan's row sent one other than the account's default); else it follows the default. */
+  included_chosen: z.boolean().optional(),
   annual_contribution: responseAmount,
   annual_employer_contribution: responseAmount,
   contribution_split: taxSplitShapeSchema.nullable(),
@@ -498,7 +549,7 @@ const cashFlowFields = {
   /** Today's dollars: a month for monthly, a year for annual, the lump for once. */
   amount: planAmount('amount'),
   frequency: cashFlowFrequency,
-  every_n_years: wholeNumberInput(1, 100, 'every_n_years must be from 1 to 100').nullable(),
+  every_n_years: wholeNumberInput(1, 100, 'Every N years must be a whole number from 1 to 100 (every_n_years)').nullable(),
   start_kind: cashFlowStartKind,
   start_person_id: personRef('start_person_id').nullable(),
   start_age_years: wholeNumberInput(0, 120, 'start_age_years must be from 0 to 120').nullable(),
@@ -631,6 +682,137 @@ export function cashFlowProblem(row: CashFlowRow): RetirementRowProblem | null {
     date: row.end_date,
   });
 }
+
+/** The kinds of cash flow whose amount must be above zero: a pension or annuity of nothing is a mistake. */
+const PAID_KINDS: readonly string[] = [cashFlowKind.enum.pension, cashFlowKind.enum.annuity];
+
+/**
+ * Why a cash flow's amount doesn't fit its kind, or null: a pension or an annuity pays more than
+ * zero. The server checks it when a write sends the kind or the amount; a form checks it too.
+ */
+export function cashFlowAmountProblem(row: { kind: string; amount: number | string }): RetirementFieldProblem | null {
+  if (PAID_KINDS.includes(row.kind) && !(Number(row.amount) > 0)) {
+    return { field: 'amount', message: `A ${row.kind === cashFlowKind.enum.annuity ? 'annuity' : 'pension'} pays something: give its Amount, more than 0.` };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// One field of a scenario's row back to the base's:
+// DELETE /api/retirement/plans/:uuid/{people|accounts|spending|cash-flows}/:rowUuid?fields=a,b
+
+/** The names a field takes in the API that aren't its column's (a spending row's loan is named by its uuid). */
+const FIELD_ALIASES: Partial<Record<ScenarioRowKind, Record<string, string>>> = {
+  spending: { milestone_account_uuid: 'milestone_account_id' },
+};
+
+/**
+ * `fields`: a comma-separated list of the kind's fields a scenario can override. Each takes the
+ * fields it goes with (SCENARIO_FIELD_GROUPS: a fate with its milestone). Absent, the route
+ * removes the whole row, as without the parameter. A name the kind doesn't have is 400.
+ */
+function rowFieldsQuery(kind: ScenarioRowKind) {
+  const aliases = FIELD_ALIASES[kind] ?? {};
+  const known = new Set(scenarioFields(kind));
+  const names = [...scenarioFields(kind).map((f) => Object.entries(aliases).find(([, column]) => column === f)?.[0] ?? f)];
+  const message = `fields must be a comma-separated list of: ${names.join(', ')}`;
+  const list = z
+    .string({ error: message })
+    .max(2_000, { error: message, abort: true })
+    .transform((text) => text.split(',').map((f) => f.trim()).filter((f) => f.length > 0).map((f) => aliases[f] ?? f))
+    .superRefine((fields, context) => {
+      const unknown = fields.filter((f) => !known.has(f));
+      if (fields.length === 0 || unknown.length > 0) {
+        context.addIssue({ code: 'custom', message: unknown.length > 0 ? `${unknown.slice(0, 5).join(', ')}: not a field of this row. ${message}` : message });
+      }
+    });
+  return z.object({ fields: emptyAsUndefined(list) });
+}
+
+export const retirementPersonFieldsQuery = rowFieldsQuery('people');
+export const retirementAccountFieldsQuery = rowFieldsQuery('accounts');
+export const retirementSpendingFieldsQuery = rowFieldsQuery('spending');
+export const retirementCashFlowFieldsQuery = rowFieldsQuery('cash_flows');
+export type RetirementRowFieldsQuery = z.infer<typeof retirementPersonFieldsQuery>;
+
+/** Every field a kind's `fields` takes, as the API names them (for a page's "use base" of one field). */
+export function retirementResettableFields(kind: ScenarioRowKind): string[] {
+  const aliases = FIELD_ALIASES[kind] ?? {};
+  return (SCENARIO_FIELD_GROUPS[kind] as readonly (readonly string[])[]).flat().map((f) => Object.entries(aliases).find(([, column]) => column === f)?.[0] ?? f);
+}
+
+// ---------------------------------------------------------------------------
+// Bulk edits: PUT /api/retirement/plans/:uuid/accounts, POST /api/retirement/plans/:uuid/cash-flows/bulk
+
+/** The most accounts or cash flows one bulk edit may name. */
+export const RETIREMENT_ROWS_BULK_MAX = 200;
+
+const uuidList = (field: string, what: string) => {
+  const message = `${field} must be the uuids of 1 to ${RETIREMENT_ROWS_BULK_MAX} ${what}, each once`;
+  return z
+    .array(z.uuid({ error: message }), { error: message })
+    .min(1, message)
+    .max(RETIREMENT_ROWS_BULK_MAX, message)
+    .refine((uuids) => new Set(uuids.map((u) => u.toLowerCase())).size === uuids.length, message);
+};
+
+/**
+ * PUT /api/retirement/plans/:uuid/accounts body: the same settings for several accounts of the
+ * ledger, all or none. Each account's row is written as a single PUT of `settings` writes it (laid
+ * over its row, or the base's in a scenario; the 40-account limit checked), one after another in
+ * the order sent; the first that can't be saved refuses the lot, naming the account
+ * (`account_uuid`). At least one setting.
+ */
+export const retirementAccountsBulkBodySchema = z.object({
+  account_uuids: uuidList('account_uuids', 'accounts'),
+  settings: retirementAccountSettingsBodySchema
+    .omit({ if_updated_at: true })
+    .refine((body) => Object.values(body).some((value) => value !== undefined), { error: 'Send at least one setting to apply', path: ['included'] }),
+});
+export type RetirementAccountsBulkBody = z.infer<typeof retirementAccountsBulkBodySchema>;
+
+/** Its answer: how many accounts' rows it wrote. */
+export const retirementAccountsBulkResponseSchema = z.object({ saved: z.number().int().nonnegative() });
+export type RetirementAccountsBulkResult = z.infer<typeof retirementAccountsBulkResponseSchema>;
+
+/** The timing a bulk change of cash flows may set: the start and the end, each with its person, age and date. */
+export const retirementCashFlowTimingSchema = z
+  .object({
+    start_kind: cashFlowFields.start_kind,
+    start_person_id: cashFlowFields.start_person_id,
+    start_age_years: cashFlowFields.start_age_years,
+    start_date: cashFlowFields.start_date,
+    end_kind: cashFlowFields.end_kind,
+    end_person_id: cashFlowFields.end_person_id,
+    end_age_years: cashFlowFields.end_age_years,
+    end_date: cashFlowFields.end_date,
+  })
+  .partial()
+  .strict()
+  .refine((body) => Object.values(body).some((value) => value !== undefined), { error: 'Send a start or an end to change', path: ['start_kind'] });
+
+/**
+ * POST /api/retirement/plans/:uuid/cash-flows/bulk body, all or none: `delete` takes the flows out
+ * of the plan (in a base plan, deleted; in a scenario, its own additions deleted and the base's
+ * flows, or its changes of them, left out of the scenario, as its Remove does); `update` sets their
+ * start or end (`changes`; a start_kind or end_kind sent without the rest of its group clears the
+ * rest), each flow as a single PUT sets it (in a scenario a base flow gets a change of its own).
+ * Each uuid names a flow the plan reads: its own, or in a scenario one of the base's. The first
+ * flow that can't be changed refuses the lot, naming it (`cash_flow_uuid`).
+ */
+export const retirementCashFlowsBulkBodySchema = z.discriminatedUnion(
+  'action',
+  [
+    z.object({ action: z.literal('delete'), flow_uuids: uuidList('flow_uuids', 'cash flows') }).strict(),
+    z.object({ action: z.literal('update'), flow_uuids: uuidList('flow_uuids', 'cash flows'), changes: retirementCashFlowTimingSchema }).strict(),
+  ],
+  { error: 'action must be delete or update' },
+);
+export type RetirementCashFlowsBulkBody = z.infer<typeof retirementCashFlowsBulkBodySchema>;
+
+/** Its answer: how many flows it changed. */
+export const retirementCashFlowsBulkResponseSchema = z.object({ changed: z.number().int().nonnegative() });
+export type RetirementCashFlowsBulkResult = z.infer<typeof retirementCashFlowsBulkResponseSchema>;
 
 // ---------------------------------------------------------------------------
 // The model: GET /api/retirement/plans/:uuid/model

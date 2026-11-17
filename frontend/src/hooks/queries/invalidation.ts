@@ -13,6 +13,7 @@ import {
   merchantKeys,
   netWorthKeys,
   reportKeys,
+  retirementKeys,
   tagKeys,
   tenantKeys,
   transactionKeys,
@@ -21,8 +22,9 @@ import {
 /**
  * Everything a write to transactions can change: the transactions, account balances and
  * budget spend, and every total derived from them (tag and merchant totals, bills paid,
- * net worth, goal progress, reports, investment cash). Invalidating only marks the
- * queries not on screen as stale, so a broad list costs nothing until they're shown.
+ * net worth, goal progress, reports, investment cash, and the retirement plans' models, which
+ * read the balances and the spending history). Invalidating only marks the queries not on
+ * screen as stale, so a broad list costs nothing until they're shown.
  */
 const TRANSACTION_DERIVED = [
   transactionKeys.all,
@@ -36,7 +38,17 @@ const TRANSACTION_DERIVED = [
   goalKeys.all,
   reportKeys.all,
   investmentKeys.all,
+  retirementKeys.models(),
 ];
+
+/**
+ * What a change of the ledger's accounts, budget items or categories outside the Retirement page
+ * moves in it: every plan's model reads them live (balances, treatments, spending lines and their
+ * categories).
+ */
+export function invalidateRetirementModels(qc: QueryClient): void {
+  void qc.invalidateQueries({ queryKey: retirementKeys.models() });
+}
 
 /** Whether a query is about the record with this uuid: its key names it, at any depth. */
 const namesRecord = (query: Query, uuid: string) => JSON.stringify(query.queryKey).includes(uuid);

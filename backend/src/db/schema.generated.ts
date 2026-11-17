@@ -1201,6 +1201,10 @@ export interface RetirementAccountSettings {
   id: Generated<number>;
   included: Generated<boolean>;
   /**
+   * Whether included is the plan's own choice (sent unlike the account's default); false: the row follows the account's default inclusion, as no row would.
+   */
+  included_chosen: Generated<boolean>;
+  /**
    * In a scenario's row: the fields it overrides (overriddenFieldsAfter in @nuggets/shared); its other fields are the base row's, or the defaults. Empty in a base plan's row.
    */
   overridden_fields: Generated<string[]>;
@@ -1278,6 +1282,10 @@ export interface RetirementPlanPeople {
    */
   healthcare_pre65_monthly: Numeric | null;
   id: Generated<number>;
+  /**
+   * Whether the plan models the person; false keeps their figures out of the plan, for putting them back. A scenario overrides it as any field (overridden_fields).
+   */
+  in_plan: Generated<boolean>;
   /**
    * In a scenario's row: the fields it overrides (overriddenFieldsAfter in @nuggets/shared); its other fields are the base row's, or the defaults. Empty in a base plan's row.
    */
