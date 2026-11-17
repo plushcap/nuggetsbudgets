@@ -1060,10 +1060,13 @@ const CASES: Record<string, ToolCase[]> = {
   ],
   update_retirement_plan: [
     {
-      label: 'merges the settings sent over the stored ones',
+      label: 'merges the settings sent over the stored ones, as of when it read them',
       args: { uuid: SCENARIO, name: 'Later', settings: { ss_cut: { percent: 30 }, spending_curve: 'smile' } },
       responses: [
-        { base: { uuid: PLAN, settings: { inflation_percent: 2.4 } }, scenarios: [{ uuid: SCENARIO, settings: { ss_cut: { enabled: true }, inflation_percent: 3 } }] },
+        {
+          base: { uuid: PLAN, settings: { inflation_percent: 2.4 }, updated_at: '2026-11-17T10:00:00.000Z' },
+          scenarios: [{ uuid: SCENARIO, settings: { ss_cut: { enabled: true }, inflation_percent: 3 }, updated_at: '2026-11-17T11:30:00.123Z' }],
+        },
         { ok: true },
       ],
       calls: [
@@ -1071,6 +1074,7 @@ const CASES: Record<string, ToolCase[]> = {
         send('PUT', `/api/retirement/plans/${SCENARIO}`, {
           name: 'Later',
           settings: { ss_cut: { enabled: true, percent: 30 }, inflation_percent: 3, spending_curve: 'smile' },
+          if_updated_at: '2026-11-17T11:30:00.123Z',
         }),
       ],
     },
@@ -1097,7 +1101,7 @@ const CASES: Record<string, ToolCase[]> = {
       error: /No retirement plan/,
     },
   ],
-  delete_retirement_plan: [{ args: { uuid: PLAN }, calls: [send('DELETE', `/api/retirement/plans/${PLAN}`)] }],
+  delete_retirement_plan: [{ args: { uuid: SCENARIO }, calls: [send('DELETE', `/api/retirement/scenarios/${SCENARIO}`)] }],
   get_retirement_plan_model: [{ args: { uuid: SCENARIO }, calls: [get(`/api/retirement/plans/${SCENARIO}/model`)] }],
   get_retirement_projection: [
     { args: { uuid: PLAN }, calls: [get(`/api/retirement/plans/${PLAN}/projection`)] },

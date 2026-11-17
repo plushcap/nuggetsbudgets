@@ -168,13 +168,22 @@ const cashFlowArgs = {
   excluded: booleanInput.optional().describe('Only in a scenario, with overrides_cash_flow_id: removes that base flow from the scenario.'),
 };
 
+/**
+ * Text in the retirement tools' results that people other than the user write: every name (a
+ * person's, a plan's, a cash flow's, a budget item's, an account's, which defaults to the bank's
+ * text), a category's, the warnings' messages (which repeat those names) and the people named in a
+ * simulation's depletion. Marked untrusted, with UNTRUSTED_FIELDS (notes among them).
+ */
+const RETIREMENT_UNTRUSTED_FIELDS: readonly string[] = ['name', 'category_name', 'message', 'median_name', 'p10_name'];
+
 export function registerRetirementTools(server: McpServer, ctx: ToolContext): void {
   // ------------------------------------------------------------ household people
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'list_household_people',
     title: 'List household people',
     description:
-      'Return the household’s people (the ledger’s, shared by every member): each with id (the numeric id other retirement tools take as *_person_id), uuid, name, birth_date, relationship (self, spouse, partner, child, dependent, other), sex, user_id (the member this person is: a label only) and sort_order. ' +
+      'Return the household’s people (the ledger’s, shared by every member): each with id (the numeric id other retirement tools take as *_person_id), uuid, name, birth_date, relationship (self, spouse, partner, child, dependent, other), sex, user_id (the member this person is: a label only, null once that user is no longer a member of the ledger) and sort_order. ' +
       'A retirement plan models some of them (see get_retirement_plan_model); the others are there for milestones (a child’s age, say).',
     inputSchema: {},
     readOnly: true,
@@ -182,6 +191,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'create_household_person',
     title: 'Create household person',
     description:
@@ -200,6 +210,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'update_household_person',
     title: 'Update household person',
     description: 'Change a household person by uuid: only the fields sent (name, birth_date, relationship, sex, user_id, sort_order).',
@@ -217,6 +228,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'delete_household_person',
     title: 'Delete household person',
     description:
@@ -228,6 +240,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
 
   // ------------------------------------------------------------ plans
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'list_retirement_plans',
     title: 'List retirement plans',
     description:
@@ -239,6 +252,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'create_retirement_plan',
     title: 'Create retirement plan or scenario',
     description:
@@ -254,12 +268,14 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'update_retirement_plan',
     title: 'Update retirement plan',
     description:
       'Change a plan’s or scenario’s name, notes and settings. ' + SETTINGS_DESCRIPTION + ' ' +
       'By default (settings_mode merge) the settings sent are laid over the plan’s stored ones (one nested object deep: { "ss_cut": { "percent": 30 } } keeps ss_cut’s other keys), so a scenario keeps its other changes. ' +
-      'settings_mode replace stores exactly what is sent: for a scenario, a key left out goes back to the base plan’s; for the base plan, to the default. The effective settings are in get_retirement_projection’s assumptions.',
+      'settings_mode replace stores exactly what is sent: for a scenario, a key left out goes back to the base plan’s; for the base plan, to the default. The effective settings are in get_retirement_projection’s assumptions. ' +
+      'A merge is refused with code STALE_WRITE when someone saved the plan between its read and its write: call it again to merge over their change.',
     inputSchema: {
       uuid,
       name: z.string().min(1).max(100).optional(),
@@ -274,12 +290,15 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
         if (settings_mode === 'replace') {
           body.settings = settings;
         } else {
-          const plans = await client.get<{ base: { uuid: string; settings: Settings } | null; scenarios: { uuid: string; settings: Settings }[] }>(
-            '/api/retirement/plans'
-          );
+          const plans = await client.get<{
+            base: { uuid: string; settings: Settings; updated_at?: string } | null;
+            scenarios: { uuid: string; settings: Settings; updated_at?: string }[];
+          }>('/api/retirement/plans');
           const plan = [plans.base, ...plans.scenarios].find((p) => p?.uuid === uuid);
           if (!plan) throw new Error(`No retirement plan ${uuid}: list_retirement_plans gives the plans' uuids.`);
           body.settings = mergeSettings(isPlainObject(plan.settings) ? plan.settings : {}, settings);
+          // The settings as read: a change saved since is refused (409 STALE_WRITE), not overwritten.
+          if (typeof plan.updated_at === 'string') body.if_updated_at = plan.updated_at;
         }
       }
       return client.put(apiPath`/api/retirement/plans/${uuid}`, body);
@@ -287,15 +306,19 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'delete_retirement_plan',
-    title: 'Delete retirement plan',
-    description: 'Delete a plan by uuid. Deleting the base plan deletes its scenarios with it. Nothing in the ledger (accounts, budget items) is touched.',
+    title: 'Delete retirement scenario',
+    description:
+      'Delete a scenario of the base plan by uuid: its changes go, and the base plan stays as it is. Nothing in the ledger (accounts, budget items) is touched. ' +
+      'This tool can’t delete the base plan (code NOT_A_SCENARIO): that removes every scenario, setting and cash flow with no undo, so it takes a ledger admin, in the app (Retirement page, Plan menu).',
     inputSchema: { uuid },
     destructive: true,
-    handler: async ({ uuid }, { client }) => client.request('DELETE', apiPath`/api/retirement/plans/${uuid}`),
+    handler: async ({ uuid }, { client }) => client.request('DELETE', apiPath`/api/retirement/scenarios/${uuid}`),
   });
 
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'get_retirement_plan_model',
     title: 'Get retirement plan model (inputs)',
     description:
@@ -309,6 +332,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'get_retirement_projection',
     title: 'Run retirement projection',
     description:
@@ -333,6 +357,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
 
   // ------------------------------------------------------------ a plan's people
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'set_retirement_plan_person',
     title: 'Set a plan person',
     description:
@@ -357,6 +382,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'reset_retirement_plan_person',
     title: 'Reset a plan person',
     description:
@@ -369,6 +395,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
 
   // ------------------------------------------------------------ a plan's accounts
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'set_retirement_account_settings',
     title: 'Set a plan’s account settings',
     description:
@@ -394,6 +421,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'reset_retirement_account_settings',
     title: 'Reset a plan’s account settings',
     description: 'Delete a plan’s settings for an account: in the base plan the defaults apply again; in a scenario the base plan’s settings ("use base").',
@@ -404,6 +432,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'set_account_retirement_facts',
     title: 'Set an account’s tax treatment, owner, split and mix',
     description:
@@ -428,6 +457,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
 
   // ------------------------------------------------------------ a plan's spending
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'set_retirement_spending_fate',
     title: 'Set a budget item’s fate in a plan',
     description:
@@ -453,6 +483,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'reset_retirement_spending_fate',
     title: 'Reset a budget item’s fate in a plan',
     description: 'Delete a plan’s fate for a budget item: in the base plan the default fate applies again; in a scenario the base plan’s ("use base").',
@@ -463,6 +494,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'set_retirement_spending_fates',
     title: 'Set one fate for several budget items in a plan',
     description:
@@ -485,6 +517,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'reset_retirement_spending_fates',
     title: 'Reset several budget items’ fates in a plan',
     description:
@@ -498,6 +531,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
 
   // ------------------------------------------------------------ a plan's cash flows
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'list_retirement_cash_flows',
     title: 'List a plan’s cash flows',
     description:
@@ -509,6 +543,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'create_retirement_cash_flow',
     title: 'Create a plan cash flow',
     description:
@@ -525,6 +560,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'update_retirement_cash_flow',
     title: 'Update a plan cash flow',
     description:
@@ -536,6 +572,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'delete_retirement_cash_flow',
     title: 'Delete a plan cash flow',
     description:
@@ -548,6 +585,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
 
   // ------------------------------------------------------------ Social Security
   registerTool(server, ctx, {
+    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'estimate_social_security_benefit',
     title: 'Social Security claim-age helper',
     description:
