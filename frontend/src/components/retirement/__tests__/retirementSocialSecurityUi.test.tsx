@@ -13,7 +13,7 @@ import {
   type RetirementModelPerson,
 } from '@nuggets/shared';
 import { renderWithProviders } from '../../../test/renderWithProviders';
-import { mockApi } from '../../../test/apiServer';
+import { mockApi, type ApiRequest } from '../../../test/apiServer';
 import { uuidFor } from '../../../test/fixtures';
 import '../../../test/datePicker';
 import { ClaimingSuggestions, CoverageNotes } from '../SocialSecurityClaiming';
@@ -114,7 +114,7 @@ const planRow = (body: object, personUuid: string) => ({
 
 describe('ClaimingSuggestions', () => {
   it('says the best ages and what they add a month, and applies them to the plan', async () => {
-    const server = mockApi({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req) => planRow(req.body as object, req.params.personUuid ?? A) });
+    const server = mockApi({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => planRow(req.body as object, req.params.personUuid ?? A) });
     renderWithProviders(
       <Theme>
         <ClaimingSuggestions model={model([person({})])} planUuid={PLAN} basePlanUuid={PLAN} isScenario={false} answer={claiming} />
@@ -135,7 +135,7 @@ describe('ClaimingSuggestions', () => {
     const SCENARIO = uuidFor(40, 9);
     const server = mockApi({
       'POST /retirement/plans': { status: 201, body: { uuid: SCENARIO, name: 'x', parent_plan_uuid: PLAN, settings: {}, notes: null, created_at: STAMP, updated_at: STAMP } },
-      'PUT /retirement/plans/:uuid/people/:personUuid': (req) => planRow(req.body as object, req.params.personUuid ?? A),
+      'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => planRow(req.body as object, req.params.personUuid ?? A),
     });
     renderWithProviders(
       <Theme>
@@ -324,7 +324,7 @@ describe('the household dialog’s family facts', () => {
   });
 
   it('asks for the former spouse’s facts before saving', async () => {
-    const server = mockApi({ 'PUT /household-people/:uuid': (req) => household({ ...(req.body as object) }) });
+    const server = mockApi({ 'PUT /household-people/:uuid': (req: ApiRequest) => household({ ...(req.body as object) }) });
     renderWithProviders(
       <Theme>
         <HouseholdPeopleCard people={[household({})]} />
@@ -340,7 +340,7 @@ describe('the household dialog’s family facts', () => {
   });
 
   it('marks a child still in high school, and sends no former spouse for them', async () => {
-    const server = mockApi({ 'PUT /household-people/:uuid': (req) => household({ relationship: 'child', ...(req.body as object) }) });
+    const server = mockApi({ 'PUT /household-people/:uuid': (req: ApiRequest) => household({ relationship: 'child', ...(req.body as object) }) });
     renderWithProviders(
       <Theme>
         <HouseholdPeopleCard people={[household({ uuid: KID, name: 'Kit', relationship: 'child', birth_date: '2010-02-02' })]} />

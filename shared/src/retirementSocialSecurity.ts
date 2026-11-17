@@ -57,6 +57,8 @@ import { CHILD_BENEFIT_END_AGE, CHILD_BENEFIT_SHARE, earningsTestExempt, earning
  *   month off work after claiming (SSA's grace year), a month without wages is paid whatever the
  *   year's earnings. At full retirement age the reduction of their own and spousal benefits is
  *   recomputed for the whole months withheld (as if claimed that much later), so they rise from then.
+ *   In a part first year the test reads the calendar year's earnings (the salary from January) and
+ *   withholds the share of what is due that the year's months in the plan are.
  *
  * Left out: a spouse's benefit while caring for a child under 16 before 62 and a mother's or father's
  * benefit (both "child in care"), a disabled adult child's benefit (from a disability before 22, at
@@ -515,10 +517,17 @@ export function socialSecurityPlans(
         const yearEnd = Math.min((year + 1) * 12, e.fraIndex, e.deathIndex);
         if (yearEnd <= yearStart) continue;
         const inFraYear = year === fraYear;
+        // A part first year (the plan starts in November, say): the test is on the calendar year's
+        // earnings, so the salary counts from January as the plan pays it, the part-time pay is made
+        // a year's, and what is due is the share of the year's months in the plan (the months before
+        // the start being the past's).
+        const partFirst = year === startYear && startIndex > year * 12;
+        const earnFrom = partFirst ? year * 12 : yearStart;
+        const planMonths = (year + 1) * 12 - yearStart;
         // Earnings counted: the salary to the retirement (in the year of full retirement age, the months before it), and the part-time pay's share.
-        const salaryMonths = Math.max(0, Math.min(inFraYear ? yearEnd : (year + 1) * 12, workedTo, e.deathIndex) - yearStart);
+        const salaryMonths = Math.max(0, Math.min(inFraYear ? yearEnd : (year + 1) * 12, workedTo, e.deathIndex) - earnFrom);
         const salary = Math.round((person.annual_salary_cents * (1 + person.salary_growth_percent / 100) ** (year - startYear) * salaryMonths) / 12);
-        const partYear = partTime.get(year) ?? 0;
+        const partYear = partFirst ? Math.round(((partTime.get(year) ?? 0) * 12) / planMonths) : (partTime.get(year) ?? 0);
         const partCounted = inFraYear ? Math.round((partYear * Math.max(0, e.fraIndex - year * 12)) / 12) : partYear;
         const earnings = salary + partCounted;
         // The months whose benefits it may withhold: those claimed, before full retirement age; in the
@@ -528,7 +537,7 @@ export function socialSecurityPlans(
         const hasMonthOff = !partTimeSubstantial && Math.max(firstMonth, workedTo) < yearEnd;
         const grace = hasMonthOff && !graceUsed;
         if (hasMonthOff) graceUsed = true;
-        const due = earningsTestWithholding(earnings, year, inFraYear);
+        const due = partFirst ? Math.floor((earningsTestWithholding(earnings, year, inFraYear) * planMonths) / 12) : earningsTestWithholding(earnings, year, inFraYear);
         if (due <= 0) continue;
         const monthsOpen = grace ? Math.max(0, Math.min(yearEnd, workedTo) - firstMonth) : Math.max(0, yearEnd - firstMonth);
         const lastOpen = firstMonth + monthsOpen;

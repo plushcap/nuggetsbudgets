@@ -7,6 +7,7 @@ import {
   socialSecurityPlans,
   type FormerSpouse,
   type PersonSocialSecurityPlan,
+  type RetirementModelPerson,
 } from '@nuggets/shared';
 import { cashFlow, federalModel, model, person } from './retirementFixtures.js';
 
@@ -17,7 +18,7 @@ import { cashFlow, federalModel, model, person } from './retirementFixtures.js';
  */
 
 const START = '2026-11-17';
-const plans = (people: Parameters<typeof model>[0]['people']): Map<string, PersonSocialSecurityPlan> =>
+const plans = (people: RetirementModelPerson[]): Map<string, PersonSocialSecurityPlan> =>
   new Map(socialSecurityPlans({ ...model({ people }), start_date: START }).map((p) => [p.person_uuid, p]));
 /** A month index as 'YYYY-MM'. */
 const month = (index: number): string => `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`;
@@ -166,6 +167,20 @@ describe('the earnings test', () => {
     ]);
     // Six months: 6 months early, 96.67%: $1,933.
     expect(test?.own_monthly_from_fra_cents).toBe(193_300);
+  });
+
+  it('in a part first year, reads the calendar year’s earnings and withholds the plan’s months’ share', () => {
+    // The plan starts in November 2027; they claimed at 62 in April 2027 ($1,400) and earn $60,000 all
+    // year. The year's $17,220 due, two months of twelve in the plan: $2,870, more than November and
+    // December pay ($2,800): both withheld. Counting only the plan's two months' pay ($10,000) would
+    // withhold nothing.
+    const p = new Map(
+      socialSecurityPlans({
+        ...model({ people: [person({ uuid: 'a', birth_date: '1965-03-15', ss_benefit_at_fra_cents: 200_000, ss_claim_age_months: 744, annual_salary_cents: 6_000_000, retirement_age_months: 768 })] }),
+        start_date: '2027-11-01',
+      }).map((x) => [x.person_uuid, x]),
+    );
+    expect(p.get('a')?.earnings_test?.withheld[0]).toEqual({ year: 2027, earnings_cents: 6_000_000, cents: 280_000, months: 2 });
   });
 
   it('has the 2026 and 2027 exempt amounts', () => {

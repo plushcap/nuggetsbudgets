@@ -157,6 +157,7 @@ function answerOf(over: Partial<RetirementModelAnswer> = {}, people: RetirementM
           contribution_percent: '10.00',
           employer_match_percent: '50.00',
           employer_match_limit_percent: '6.00',
+          contributions_as_of: '2026-10-01',
           overridden_fields: [],
           created_at: STAMP,
           updated_at: STAMP,
