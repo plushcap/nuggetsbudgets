@@ -1,11 +1,13 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import express, { type Express } from 'express';
+import { Worker } from 'node:worker_threads';
 import { RETIREMENT_LIMITS, type RetirementModelAnswer, type RetirementProjectionAnswer } from '@nuggets/shared';
 import { createHouseholdPeopleRoutes, createRetirementRoutes } from '../retirement.js';
 import { createAccountsRoutes } from '../accounts.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import { accountBalanceService } from '../../services/AccountBalanceService.js';
+import { MODEL_WARNINGS_INLINE_ROWS } from '../../services/retirement/simulationRunner.js';
 
 /**
  * The retirement routes' guards: the limits on a plan's size (people, household, cash flows,
@@ -169,6 +171,27 @@ describe('Retirement planning guards', () => {
       }
     });
 
+    it('works out a large model’s own warnings in a worker thread, not on the main thread', async () => {
+      const postMessage = vi.spyOn(Worker.prototype, 'postMessage');
+      try {
+        // A small one's run here: milliseconds.
+        await get(`/api/retirement/plans/${base.uuid}/model`).expect(200);
+        expect(postMessage).not.toHaveBeenCalled();
+        await tenant.pool.query(
+          `INSERT INTO budget_items (name, expense_type, default_budget_amount) SELECT 'Line ' || g, 'Expense', 1 FROM generate_series(1, $1) g`,
+          [MODEL_WARNINGS_INLINE_ROWS + 1],
+        );
+        const answer = (await get(`/api/retirement/plans/${base.uuid}/model`).expect(200)).body as RetirementModelAnswer;
+        expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ kind: 'warnings' }));
+        // The model's own warnings are in the answer, from the worker: Alex earns, so no salary warning, and the checking account saves the surplus.
+        expect(answer.warnings.map((w) => w.code)).not.toContain('SURPLUS_NO_ACCOUNT');
+        expect(answer.spending.length).toBeGreaterThan(MODEL_WARNINGS_INLINE_ROWS);
+      } finally {
+        postMessage.mockRestore();
+        await tenant.pool.query(`DELETE FROM budget_items WHERE name LIKE 'Line %'`);
+      }
+    });
+
     it('refuses to project a plan stored past the horizon, and bounds the answer within it', async () => {
       // A birth date stored before they were checked: a plan of nine centuries.
       const late = await person('Far future', '2999-01-01');
@@ -245,6 +268,45 @@ describe('Retirement planning guards', () => {
   });
 
   describe('concurrent and stale writes', () => {
+    it('deletes a person and a base plan at once without a deadlock', async () => {
+      // A ledger of its own: it makes and deletes base plans.
+      const fresh = await createTestTenant('Retirement guards deadlock');
+      const freshApp = express();
+      freshApp.use(express.json());
+      freshApp.use(fresh.context());
+      freshApp.use((req, _res, next) => {
+        (req as unknown as { tenant: { id: number; isAdmin: boolean } }).tenant = { id: fresh.tenantId, isAdmin: true };
+        next();
+      });
+      freshApp.use('/api/household-people', createHouseholdPeopleRoutes());
+      freshApp.use('/api/retirement', createRetirementRoutes());
+      const q = async (text: string, params: unknown[] = []) => (await fresh.pool.query(text, params)).rows[0] as { id: number; uuid: string };
+      try {
+        const failures: string[] = [];
+        for (let round = 0; round < 15; round += 1) {
+          const p = await q(`INSERT INTO household_people (name, birth_date, relationship) VALUES ($1, '1980-01-01', 'other') RETURNING id, uuid`, [`U${round}`]);
+          const plan = (await request(freshApp).post('/api/retirement/plans').send({ name: `B${round}` }).expect(201)).body as { uuid: string };
+          const baseId = (await q('SELECT id FROM retirement_plans WHERE uuid = $1', [plan.uuid])).id;
+          const scenario = (await request(freshApp).post('/api/retirement/plans').send({ name: 'S', parent_plan_uuid: plan.uuid }).expect(201)).body as { uuid: string };
+          const scenarioId = (await q('SELECT id FROM retirement_plans WHERE uuid = $1', [scenario.uuid])).id;
+          await fresh.pool.query(`INSERT INTO retirement_cash_flows (plan_id, name, direction, kind, amount, frequency) SELECT $1, 'f' || g, 'expense', 'expense', 1, 'monthly' FROM generate_series(1, 150) g`, [baseId]);
+          // As an older write left them: each change names the person in a group it doesn't override.
+          await fresh.pool.query(
+            `INSERT INTO retirement_cash_flows (plan_id, name, direction, kind, amount, frequency, owner_person_id, start_kind, start_person_id, start_age_years, overrides_cash_flow_id, overridden_fields)
+             SELECT $1, f.name, 'expense', 'expense', 2, 'monthly', $2, 'person_age', $2, 60, f.id, ARRAY['amount'] FROM retirement_cash_flows f WHERE f.plan_id = $3`,
+            [scenarioId, p.id, baseId],
+          );
+          const answers = await Promise.all([request(freshApp).delete(`/api/household-people/${p.uuid}`), request(freshApp).delete(`/api/retirement/plans/${plan.uuid}`)]);
+          for (const a of answers) if (a.status >= 500) failures.push(`${a.status} ${JSON.stringify(a.body)}`);
+          await request(freshApp).delete(`/api/retirement/plans/${plan.uuid}`);
+          await request(freshApp).delete(`/api/household-people/${p.uuid}`);
+        }
+        expect(failures).toEqual([]);
+      } finally {
+        await fresh.cleanup();
+      }
+    }, 120_000);
+
     it('refuses a write whose if_updated_at is stale, and takes the current one', async () => {
       const plan = (await get('/api/retirement/plans').expect(200)).body.base as { uuid: string; updated_at: string };
       const fresh = await put(`/api/retirement/plans/${plan.uuid}`, { notes: 'First', if_updated_at: plan.updated_at });
@@ -287,6 +349,29 @@ describe('Retirement planning guards', () => {
   });
 
   describe('smaller checks', () => {
+    it('refuses a salary without a retirement age, and warns of one stored so', async () => {
+      const at = await person('At home', '1985-01-01', 'other');
+      try {
+        await put(`/api/retirement/plans/${base.uuid}/people/${at.uuid}`, {}).expect(200);
+        const salary = await put(`/api/retirement/plans/${base.uuid}/people/${at.uuid}`, { annual_salary: 50000 });
+        expect(salary.status).toBe(400);
+        expect(salary.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'annual_salary' });
+        // With the age it goes; taking the age away again, the salary kept, is refused naming the age.
+        await put(`/api/retirement/plans/${base.uuid}/people/${at.uuid}`, { annual_salary: 50000, retirement_age_months: 65 * 12 }).expect(200);
+        const noAge = await put(`/api/retirement/plans/${base.uuid}/people/${at.uuid}`, { retirement_age_months: null });
+        expect(noAge.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'retirement_age_months' });
+        // A row stored so before the check: the model says the salary is left out.
+        await tenant.pool.query('UPDATE retirement_plan_people SET retirement_age_months = NULL WHERE plan_id = $1 AND person_id = $2', [base.id, at.id]);
+        const model = (await get(`/api/retirement/plans/${base.uuid}/model`).expect(200)).body as RetirementModelAnswer;
+        expect(model.warnings).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'SALARY_WITHOUT_RETIREMENT_AGE', person_uuid: at.uuid })]));
+        // An unrelated change of that row still saves.
+        await put(`/api/retirement/plans/${base.uuid}/people/${at.uuid}`, { planning_age_years: 90 }).expect(200);
+      } finally {
+        await del(`/api/retirement/plans/${base.uuid}/people/${at.uuid}`).expect(200);
+        await del(`/api/household-people/${at.uuid}`).expect(200);
+      }
+    });
+
     it('refuses a single spending PUT for an income item or an archived one, as the bulk one does', async () => {
       const income = await one(`INSERT INTO budget_items (name, expense_type, default_budget_amount) VALUES ('Pay', 'Income', 5000) RETURNING id, uuid`);
       const archived = await one(`INSERT INTO budget_items (name, expense_type, status, default_budget_amount) VALUES ('Gone', 'Expense', 'archived', 5) RETURNING id, uuid`);

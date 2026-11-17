@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { Worker, type ResourceLimits } from 'node:worker_threads';
-import type { ProjectionJob, RetirementModel, RetirementProjectionAnswer, RetirementSimulation, SimulationOptions } from '@nuggets/shared';
+import { retirementModelWarnings, type ProjectionJob, type RetirementModel, type RetirementModelWarning, type RetirementProjectionAnswer, type RetirementSimulation, type SimulationOptions } from '@nuggets/shared';
 import { getDirname } from '../../utils/esm-compat.js';
 import { createLogger } from '../../utils/logger.js';
 import { RetirementError, figuresOutOfRange, projectionInProgress, simulationFailed } from './RetirementError.js';
@@ -46,41 +46,54 @@ function workerFile(): string {
   return existsSync(built) ? built : path.join(here, 'simulationWorker.ts');
 }
 
-let running = 0;
-const waiting: (() => void)[] = [];
+/** A set of slots: jobs at most `max` at once, the others waiting their turn. */
+interface Slots {
+  max: number;
+  running: number;
+  waiting: (() => void)[];
+}
+
+/** The projections' and simulations' slots. */
+const HEAVY: Slots = { max: MAX_CONCURRENT_SIMULATIONS, running: 0, waiting: [] };
+/**
+ * A model's own warnings (one projection, tens of milliseconds): slots of their own, so the page's
+ * model never waits behind long simulations, and a short limit.
+ */
+const LIGHT: Slots = { max: 4, running: 0, waiting: [] };
+export const MODEL_WARNINGS_TIME_LIMIT_MS = 15_000;
 /** The users with a projection running or waiting (one each). */
 const usersRunning = new Set<number>();
 
 /** Wait for a slot until `deadline` or until `signal` aborts; false when either came first. */
-function acquire(deadline: number, signal: AbortSignal | undefined): Promise<boolean> {
+function acquire(slots: Slots, deadline: number, signal: AbortSignal | undefined): Promise<boolean> {
   if (signal?.aborted) return Promise.resolve(false);
-  if (running < MAX_CONCURRENT_SIMULATIONS) {
-    running += 1;
+  if (slots.running < slots.max) {
+    slots.running += 1;
     return Promise.resolve(true);
   }
   return new Promise((resolve) => {
     const giveUp = () => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', giveUp);
-      const at = waiting.indexOf(take);
-      if (at >= 0) waiting.splice(at, 1);
+      const at = slots.waiting.indexOf(take);
+      if (at >= 0) slots.waiting.splice(at, 1);
       resolve(false);
     };
     const take = () => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', giveUp);
-      running += 1;
+      slots.running += 1;
       resolve(true);
     };
     const timer = setTimeout(giveUp, Math.max(0, deadline - Date.now()));
     signal?.addEventListener('abort', giveUp, { once: true });
-    waiting.push(take);
+    slots.waiting.push(take);
   });
 }
 
-function release(): void {
-  running -= 1;
-  waiting.shift()?.();
+function release(slots: Slots): void {
+  slots.running -= 1;
+  slots.waiting.shift()?.();
 }
 
 export const simulationTimedOut = (): RetirementError =>
@@ -106,8 +119,9 @@ type WorkerAnswer = { ok: true; result: unknown } | { ok: false; reason: 'out_of
 
 /** A job in a worker thread of its own, within the time limit and a slot. */
 async function runInWorker<T>(job: WorkerJob, { timeLimitMs = SIMULATION_TIME_LIMIT_MS, signal, resourceLimits = WORKER_RESOURCE_LIMITS }: WorkerRunOptions): Promise<T> {
+  const slots = job.kind === 'warnings' ? LIGHT : HEAVY;
   const deadline = Date.now() + timeLimitMs;
-  if (!(await acquire(deadline, signal))) throw signal?.aborted ? projectionAborted() : simulationBusy();
+  if (!(await acquire(slots, deadline, signal))) throw signal?.aborted ? projectionAborted() : simulationBusy();
   try {
     return await new Promise<T>((resolve, reject) => {
       const worker = new Worker(workerFile(), { resourceLimits });
@@ -150,7 +164,7 @@ async function runInWorker<T>(job: WorkerJob, { timeLimitMs = SIMULATION_TIME_LI
       if (signal?.aborted) onAbort();
     });
   } finally {
-    release();
+    release(slots);
   }
 }
 
@@ -171,4 +185,22 @@ export async function runProjection(job: ProjectionJob, userId: number, run: Wor
   } finally {
     usersRunning.delete(userId);
   }
+}
+
+/**
+ * The most rows (accounts, cash flows and budget lines) a model's own warnings are worked out for
+ * on the main thread: about 10 ms at 1,500 rows over a 121-year horizon, measured, against about
+ * 110 ms to start a worker for them. Past it they go to a worker.
+ */
+export const MODEL_WARNINGS_INLINE_ROWS = 1_000;
+
+/**
+ * A model's own warnings (retirementModelWarnings, which run one projection), for GET /model: on
+ * this thread for a model of at most MODEL_WARNINGS_INLINE_ROWS rows (milliseconds), else in a
+ * worker thread of the light slots within MODEL_WARNINGS_TIME_LIMIT_MS, so a model with thousands
+ * of budget lines doesn't hold up the main thread.
+ */
+export function runModelWarnings(model: RetirementModel, run: Omit<WorkerRunOptions, 'timeLimitMs'> = {}): Promise<RetirementModelWarning[]> {
+  if (model.accounts.length + model.cash_flows.length + model.spending.length <= MODEL_WARNINGS_INLINE_ROWS) return Promise.resolve(retirementModelWarnings(model));
+  return runInWorker<RetirementModelWarning[]>({ kind: 'warnings', model }, { ...run, timeLimitMs: MODEL_WARNINGS_TIME_LIMIT_MS });
 }

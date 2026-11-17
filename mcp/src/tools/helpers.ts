@@ -82,11 +82,27 @@ function jsonContent(value: unknown) {
 }
 
 /**
- * A failed call's content. A refusal's body (and, for a tool whose results name `message` as
- * untrusted, its message) is marked as the tool's results are: a refusal can quote names others
- * wrote (PERSON_IN_USE names the plans, flows and items that use a person).
+ * The fields of a refusal's body that are the API's own words, never text people wrote: its
+ * `code`, `requestId`, the `field`(s) and `kind` it names (a vocabulary) and every uuid.
  */
-function errorContent(err: unknown, untrusted: ReadonlySet<string> = new Set()) {
+const REFUSAL_OWN_FIELDS: ReadonlySet<string> = new Set(['code', 'requestId', 'field', 'fields', 'kind']);
+const ownField = (key: string): boolean => REFUSAL_OWN_FIELDS.has(key) || key === 'uuid' || key.endsWith('_uuid');
+
+/**
+ * A refusal's body with every string in it marked untrusted but its own words (ownField): a
+ * refusal's text (its `error`, its `message`, what it names) can quote names others wrote
+ * (PERSON_IN_USE names the plans, flows and items that use a person; BUDGET_PERIOD_CLOSED a period).
+ */
+export function markRefusal(value: unknown, key?: string): unknown {
+  if (typeof value === 'string') return (key !== undefined && ownField(key)) || value === '' ? value : { untrusted: value };
+  // A list's items are the list's field's: a `fields` list stays the field names it is.
+  if (Array.isArray(value)) return value.map((item) => markRefusal(item, typeof item === 'string' ? key : undefined));
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([k, field]) => [k, markRefusal(field, k)]));
+}
+
+/** A failed call's content: a refusal's message and body marked untrusted (markRefusal), its status and code as they are. */
+function errorContent(err: unknown) {
   // A query the route's own schema refused before the request (queryString):
   // the route's 400, as the caller would have had it, with its message.
   if (err instanceof QueryStringError) {
@@ -105,8 +121,8 @@ function errorContent(err: unknown, untrusted: ReadonlySet<string> = new Set()) 
             {
               status: err.status,
               code: err.code,
-              message: untrusted.has('message') && err.message ? { untrusted: err.message } : err.message,
-              body: markUntrusted(err.body, untrusted),
+              message: markRefusal(err.message),
+              body: markRefusal(err.body),
             },
             null,
             2
@@ -161,7 +177,7 @@ export function registerTool<Shape extends ZodRawShape>(
         if (!(err instanceof NuggetsApiError) && !(err instanceof QueryStringError)) {
           ctx.logger?.warn({ err, tool: def.name, requestId: ctx.requestId }, 'MCP tool call failed');
         }
-        return errorContent(err, untrusted);
+        return errorContent(err);
       }
     }
   );

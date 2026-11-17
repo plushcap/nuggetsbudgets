@@ -60,3 +60,24 @@ export function centsText(cents: number): string {
   const fraction = String(magnitude % 100).padStart(2, '0');
   return `${cents < 0 ? '-' : ''}${whole}.${fraction}`;
 }
+
+/**
+ * The work a simulation may do on the server, in path-years × the model's size: what a capped
+ * run of the largest plans finishes in, well inside the route's time limit. A path costs about
+ * (200 + its people, accounts, cash flows and budget lines) units a year of the horizon: measured
+ * at about 0.25 µs a unit on a fast machine (a plan of 52 years and 30 rows, 3 ms a path; one of
+ * 121 years and 318 rows, 16 ms), the spending supported solved. This budget is 5 to 10 s of it
+ * there, so a home server two or three times slower stays under the 60 s limit with a wait.
+ */
+export const SIMULATION_WORK_BUDGET = 32_000_000;
+
+/** A path's work for a model: its horizon's years × (200 + its people, accounts, cash flows and budget lines). */
+export function simulationPathWork(model: Pick<RetirementModel, 'start_date' | 'people' | 'accounts' | 'cash_flows' | 'spending'>): number {
+  const rows = 200 + model.people.length + model.accounts.length + model.cash_flows.length + model.spending.length;
+  return Math.max(1, planHorizonYears(model)) * rows;
+}
+
+/** The most paths the server simulates for a model within SIMULATION_WORK_BUDGET, never under `floor` (the fewest paths a run has). */
+export function simulationPathsAllowed(model: Pick<RetirementModel, 'start_date' | 'people' | 'accounts' | 'cash_flows' | 'spending'>, floor: number): number {
+  return Math.max(floor, Math.floor(SIMULATION_WORK_BUDGET / simulationPathWork(model)));
+}

@@ -83,6 +83,11 @@ describe('retirement tools', () => {
     expect(out.code).toBe('PERSON_IN_USE');
     expect(out.message).toEqual({ untrusted: expect.stringContaining(injected) });
     expect(out.body.message).toEqual({ untrusted: expect.stringContaining(injected) });
+    // The heading repeats the message: marked too. Only the code and the request id are the API's own words.
+    expect(out.body.error).toEqual({ untrusted: expect.stringContaining(injected) });
+    expect(out.body.code).toBe('PERSON_IN_USE');
+    expect(out.body.uses).toBe(1);
+    expect(out.body.used_in[0].is_scenario).toBe(false);
     expect(out.body.used_in[0].name).toEqual({ untrusted: injected });
     expect(out.body.used_in[0].kind).toBe('cash_flow');
     expect(out.body.used_in[0].plan_name).toEqual({ untrusted: 'Our plan' });

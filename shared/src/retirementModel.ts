@@ -255,11 +255,12 @@ export interface RetirementModelAccount {
    */
   gains_fraction: number | null;
   /**
-   * For a traditional or Roth account, which IRS contribution limit applies: an IRA's, or a
-   * workplace plan's (401(k), 403(b), 457(b)). Absent or null: a workplace plan's
-   * (contributionLimitOfSubtype in retirementContributionLimits.ts reads it from the account's kind).
+   * For a traditional or Roth account, which IRS contribution limit applies: an IRA's, a SEP's, or
+   * a workplace plan's (401(k), 403(b), 457(b)); contributionLimitOfSubtype reads it from the
+   * account's kind. Null: an account of no known kind, held to the wages only (no IRS limit).
+   * Absent: a workplace plan's (a model built by hand).
    */
-  contribution_limit?: 'workplace' | 'ira' | null | undefined;
+  contribution_limit?: 'workplace' | 'ira' | 'sep' | null | undefined;
 }
 
 export interface RetirementModelSpendingItem {

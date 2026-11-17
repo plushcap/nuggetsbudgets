@@ -1,7 +1,9 @@
 import {
   RETIREMENT_LIMITS,
   RETIREMENT_ROUTE_SIMULATION_MAX_PATHS,
+  SIMULATION_PATHS_MIN,
   planHorizonYears,
+  simulationPathsAllowed,
   type ProjectionJob,
   type RetirementModelAnswer,
   type RetirementProjectionAnswer,
@@ -19,9 +21,8 @@ import { runProjection, type WorkerRunOptions } from './simulationRunner.js';
  * earliestRetirement, maxSustainableSpending and, when asked, simulateRetirement), so the same
  * model gives the same figures, in dollars. Read only: nothing is written or stored. The model is
  * read in a short transaction of the ledger's; the engine's work runs after it, with none open, in
- * a worker thread (simulationRunner.ts). The one projection on the main thread is the model's
- * warnings pass (retirementModelWarnings, in buildRetirementModel): a single run, which the limits
- * bound (tens of milliseconds for the largest plan they allow), and skipped for a plan past them.
+ * a worker thread (simulationRunner.ts), the model's own warnings (retirementModelWarnings, which
+ * run a projection) with it: none on the main thread.
  *
  * A plan past RETIREMENT_LIMITS (stored before they were checked: a birth date years ahead, say)
  * is refused before any work: 400 PLAN_TOO_LONG, or 409 PLAN_PEOPLE_LIMIT. The answer is then
@@ -34,11 +35,12 @@ export interface SimulationRequest {
   seed?: number | undefined;
 }
 
-/** The job for a model answer: its simulation's paths at most the route's cap. */
+/** The job for a model answer: its simulation's paths at most the route's cap, and the model's work budget (simulationPathsAllowed). */
 export function projectionJob(answer: RetirementModelAnswer, detail: RetirementProjectionDetail, simulate: SimulationRequest | null): ProjectionJob {
   if (simulate === null) return { answer, detail, simulation: null };
   const wanted = simulate.paths ?? answer.model.settings.simulation.paths;
-  const paths = Math.min(wanted, RETIREMENT_ROUTE_SIMULATION_MAX_PATHS);
+  // At most the route's cap, and fewer for a large model (its years and rows): the answer says so (paths_capped).
+  const paths = Math.min(wanted, RETIREMENT_ROUTE_SIMULATION_MAX_PATHS, simulationPathsAllowed(answer.model, SIMULATION_PATHS_MIN));
   return { answer, detail, simulation: { paths, wanted, ...(simulate.seed !== undefined && { seed: simulate.seed }) } };
 }
 
@@ -65,7 +67,8 @@ export async function retirementProjection(
   simulate: SimulationRequest | null = null,
   run: WorkerRunOptions = {},
 ): Promise<RetirementProjectionAnswer> {
-  const answer = await withTenant(tenantId, () => buildRetirementModel(planUuid));
+  // The model's own warnings are the job's, in the worker.
+  const answer = await withTenant(tenantId, () => buildRetirementModel(planUuid, { modelWarnings: false }));
   refuseOversizedPlan(answer);
   return runProjection(projectionJob(answer, detail, simulate), userId, run);
 }

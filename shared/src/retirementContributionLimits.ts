@@ -11,11 +11,18 @@
  *   account's member and employer money together, less the catch-up, at most `annual_additions`
  *   (415(c)), and at most the person's wages.
  * - **IRAs**: traditional and Roth together, at most `ira` plus `ira_catch_up` from 50 (219(b)(5)).
+ * - **SEP IRAs**: employer money (a self-employed person's own counts as it): the member's and the
+ *   employer's together at most the 415(c) limit and 25% of the person's wages (408(j), 404(h));
+ *   no deferral limit, no catch-up.
+ * - **A traditional or Roth account of no known kind** (no subtype, or one not listed, such as a
+ *   "Rollover IRA" named some other way): no IRS limit, only the wages (the plan can't tell which
+ *   limit it is under; its owner's limits are theirs to keep to).
  * - **HSAs**: `hsa_family` for a household of more than one person (the plan can't tell the
  *   coverage; a household with others in it most often has family cover), else `hsa_self_only`,
  *   plus $1,000 from the year the owner turns 55 (223(b)(3)).
  *
- * Not modelled: the Roth-only catch-up for higher earners (from 2026), SIMPLE plans' lower limits,
+ * Not modelled: the Roth-only catch-up for higher earners (from 2026), SIMPLE plans' lower limits
+ * (a SIMPLE IRA is held to a 401(k)'s),
  * a spousal IRA's contribution from the other spouse's wages, and the separate 457(b) limit.
  */
 export interface ContributionLimitTable {
@@ -74,6 +81,9 @@ export interface YearContributionLimits {
   hsa_cents: number;
 }
 
+/** A SEP's share of the person's wages it may take (26 USC 404(h)(1)(C), 408(j)). */
+export const SEP_WAGE_SHARE = 0.25;
+
 export function contributionLimitsFor(year: number, startYear: number, inflationPercent: number, age: number, familyHsa: boolean): YearContributionLimits {
   const g = 1 + inflationPercent / 100;
   const table = CONTRIBUTION_LIMIT_TABLES.find((t) => t.year === year) ?? (year < FIRST.year ? FIRST : LAST);
@@ -89,10 +99,18 @@ export function contributionLimitsFor(year: number, startYear: number, inflation
   };
 }
 
-/** An account kind's limit (accounts.subtype, as ACCOUNT_SUBTYPES lists them): an IRA's for a traditional or Roth IRA, else a workplace plan's (null: none read). */
-export function contributionLimitOfSubtype(subtype: string | null | undefined): 'workplace' | 'ira' | null {
-  const kind = (subtype ?? '').trim().toLowerCase();
-  if (kind === 'ira' || kind === 'roth ira') return 'ira';
-  if (kind === '401k' || kind === 'roth 401k' || kind === '403b' || kind === '457b' || kind === 'sep ira' || kind === 'simple ira') return 'workplace';
+/** The IRS limit an account is under, by its kind. */
+export type ContributionLimitKind = 'workplace' | 'ira' | 'sep';
+
+/**
+ * An account kind's limit (accounts.subtype, compared without case): a SEP IRA's; a workplace
+ * plan's for a 401(k), 403(b), 457(b) or SIMPLE IRA; an IRA's for any other kind that says IRA
+ * (traditional, Roth, rollover); null for one of no known kind (no IRS limit, only the wages).
+ */
+export function contributionLimitOfSubtype(subtype: string | null | undefined): ContributionLimitKind | null {
+  const kind = (subtype ?? '').trim().toLowerCase().replace(/[()\s-]+/g, ' ').trim();
+  if (kind === 'sep ira' || kind === 'sep') return 'sep';
+  if (/^(roth )?(401 ?k|403 ?b|457 ?b?)$/.test(kind) || kind === 'simple ira' || kind === 'tsp') return 'workplace';
+  if (/\bira\b/.test(kind)) return 'ira';
   return null;
 }

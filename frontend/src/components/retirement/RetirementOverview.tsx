@@ -403,6 +403,7 @@ const WARNING_TITLES: Record<RetirementModelWarning['code'], string> = {
   NEGATIVE_BALANCE: 'A balance is below zero',
   CONTRIBUTION_CAPPED: 'Contributions over the limit',
   PLAN_TOO_LARGE: 'Too large to project',
+  SALARY_WITHOUT_RETIREMENT_AGE: 'A salary is left out',
 };
 
 /** The warnings fixed on the Accounts tab. */

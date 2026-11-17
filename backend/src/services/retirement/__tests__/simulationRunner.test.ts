@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isMainThread, Worker } from 'node:worker_threads';
-import { RetirementFiguresOutOfRange, runProjectionJob, simulateRetirement, type ProjectionJob, type RetirementModel } from '@nuggets/shared';
+import { RetirementFiguresOutOfRange, SIMULATION_WORK_BUDGET, runProjectionJob, simulateRetirement, simulationPathWork, simulationPathsAllowed, type ProjectionJob, type RetirementModel } from '@nuggets/shared';
 import { DomainError } from '../../domainErrors.js';
 import { MAX_CONCURRENT_SIMULATIONS, runProjection, runSimulation } from '../simulationRunner.js';
-import { account, model, person, spendingItem } from './retirementFixtures.js';
+import { account, cashFlow, model, person, spendingItem } from './retirementFixtures.js';
 
 const plan = (): RetirementModel =>
   model({
@@ -106,6 +106,24 @@ describe('runProjection', () => {
     expect(() => runProjectionJob(job(huge))).toThrow(RetirementFiguresOutOfRange);
     return expect(runProjection(job(huge), 9)).rejects.toMatchObject({ status: 422, code: 'PROJECTION_OUT_OF_RANGE' });
   }, 60_000);
+});
+
+describe('simulationPathsAllowed', () => {
+  it('lets a typical plan run the route’s 2,000 paths and the largest the limits allow far fewer, in budget', () => {
+    expect(simulationPathsAllowed(plan(), 100)).toBeGreaterThanOrEqual(2_000);
+    // A newborn to 120 (121 years) with 200 cash flows and 100 budget lines: about 500 paths.
+    const largest = model({
+      start_date: '2026-11-17',
+      people: [person({ birth_date: '2026-11-17', planning_age_years: 120 }), ...Array.from({ length: 7 }, (_, i) => person({ uuid: `p${i}`, birth_date: '1980-01-01' }))],
+      cash_flows: Array.from({ length: 200 }, (_, i) => cashFlow({ uuid: `f${i}` })),
+      spending: Array.from({ length: 100 }, (_, i) => spendingItem({ budget_item_uuid: `s${i}` })),
+    });
+    const allowed = simulationPathsAllowed(largest, 100);
+    expect(allowed).toBeLessThan(1_000);
+    expect(allowed * simulationPathWork(largest)).toBeLessThanOrEqual(SIMULATION_WORK_BUDGET);
+    // Never under the fewest a run has.
+    expect(simulationPathsAllowed({ ...largest, spending: Array.from({ length: 50_000 }, (_, i) => spendingItem({ budget_item_uuid: `x${i}` })) }, 100)).toBe(100);
+  });
 });
 
 describe('runSimulation, slots', () => {

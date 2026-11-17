@@ -1,6 +1,7 @@
 import { type RetirementModelAnswer, type RetirementProjectionAnswer, type RetirementProjectionDetail, type RetirementProjectionSimulation, type RetirementProjectionYearDetail, type RetirementProjectionYearSummary, type RetirementSimulationPercentiles, type TreatmentAmounts } from './retirementApi.js';
 import { earliestRetirement, maxSustainableSpending, projectRetirement } from './retirementEngine.js';
 import { centsText } from './retirementLimits.js';
+import { retirementModelWarnings } from './retirementWarnings.js';
 import { MODEL_TAX_TREATMENTS, type ProjectionYear, type SustainableSpending, type TreatmentCents } from './retirementModel.js';
 import { DISCLOSURE_TEXT, RETIREMENT_RETURN_SETS, settingsReturns } from './retirementSettings.js';
 import { RETIREMENT_RETURN_RISK, SIMULATION_METHOD_TEXT, simulateRetirement, type RetirementSimulation, type SimulationOptions, type SimulationPercentiles } from './retirementSimulation.js';
@@ -224,8 +225,13 @@ export interface ProjectionJob {
   simulation: (SimulationOptions & { wanted: number }) | null;
 }
 
-/** The whole projection answer for a job: the projection, the solvers and, when asked, the simulation (the worker thread runs this). */
+/**
+ * The whole projection answer for a job: the model's own warnings (retirementModelWarnings, which
+ * the job's answer is built without), the projection, the solvers and, when asked, the simulation
+ * (the worker thread runs this).
+ */
 export function runProjectionJob(job: ProjectionJob): RetirementProjectionAnswer {
+  job = { ...job, answer: { ...job.answer, warnings: [...job.answer.warnings, ...retirementModelWarnings(job.answer.model)] } };
   const simulation = job.simulation === null ? null : simulationInDollars(job.answer, simulateRetirement(job.answer.model, job.simulation), job.simulation.wanted);
   return projectionAnswer(job.answer, job.detail, simulation);
 }

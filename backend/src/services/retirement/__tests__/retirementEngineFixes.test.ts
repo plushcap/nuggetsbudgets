@@ -396,6 +396,26 @@ describe('contribution limits', () => {
     expect(contributionLimitOfSubtype('401k')).toBe('workplace');
     expect(contributionLimitOfSubtype(null)).toBeNull();
   });
+
+  it('holds a SEP IRA to 415(c) and a quarter of the wages, with no deferral limit', () => {
+    expect(contributionLimitOfSubtype('SEP IRA')).toBe('sep');
+    // $300,000 of wages: 25% is $75,000, the 415(c) limit too; past the $25,500 a 401(k) would take.
+    const sep = at('1982-03-15', { tax_treatment: 'traditional', contribution_limit: 'sep', annual_contribution_cents: 4_000_000, annual_employer_contribution_cents: 5_000_000 });
+    expect(sep.year.contributions_cents).toBe(7_500_000);
+    // $100,000 of wages: $25,000.
+    expect(at('1982-03-15', { tax_treatment: 'traditional', contribution_limit: 'sep', annual_contribution_cents: 4_000_000 }, 10_000_000).year.contributions_cents).toBe(2_500_000);
+  });
+
+  it('reads an IRA by any name, and holds an account of no known kind to the wages only', () => {
+    expect(contributionLimitOfSubtype('Rollover IRA')).toBe('ira');
+    expect(contributionLimitOfSubtype('Traditional IRA')).toBe('ira');
+    expect(contributionLimitOfSubtype('403b')).toBe('workplace');
+    expect(contributionLimitOfSubtype('SIMPLE IRA')).toBe('workplace');
+    expect(contributionLimitOfSubtype('Cash balance plan')).toBeNull();
+    // No IRS limit read: $40,000 asked, $40,000 paid, at most the wages.
+    expect(at('1982-03-15', { tax_treatment: 'traditional', contribution_limit: null, annual_contribution_cents: 4_000_000 }).year.contributions_cents).toBe(4_000_000);
+    expect(at('1982-03-15', { tax_treatment: 'traditional', contribution_limit: null, annual_contribution_cents: 4_000_000 }, 3_000_000).year.contributions_cents).toBe(3_000_000);
+  });
 });
 
 describe('the simulation’s method', () => {

@@ -20,7 +20,7 @@ import { MODEL_TAX_TREATMENTS } from './retirementModel.js';
 import { settingsReturns, type RetirementPlanSettings } from './retirementSettings.js';
 import { deathMonthIndex, marriedCouple, socialSecurityPlans, type PersonSocialSecurityPlan } from './retirementSocialSecurity.js';
 import { additionalMedicareTax, payrollTax, requiredDistributionCents, returnTax, taxYearParams, type ReturnTax, type TaxYearParams } from './retirementTax.js';
-import { contributionLimitsFor } from './retirementContributionLimits.js';
+import { SEP_WAGE_SHARE, contributionLimitsFor } from './retirementContributionLimits.js';
 
 /**
  * The deterministic retirement projection, and the two solvers built on it. Pure: the same model
@@ -188,16 +188,17 @@ const INHERITED_YEARS = 10;
 
 /**
  * Which IRS limit an account's contributions are under: a mixed account is a workplace plan; a
- * traditional or Roth account a workplace plan unless the model says it is an IRA
- * (`contribution_limit`); an HSA its own; any other kind none.
+ * traditional or Roth account the kind the model says (`contribution_limit`: an IRA's, a SEP's, a
+ * workplace plan's; absent, a workplace plan's; null, none but the wages: `wages`); an HSA its
+ * own; any other kind none.
  */
-function contributionLimitKind(account: RetirementModelAccount): 'workplace' | 'ira' | 'hsa' | null {
+function contributionLimitKind(account: RetirementModelAccount): 'workplace' | 'ira' | 'sep' | 'hsa' | 'wages' | null {
   switch (account.tax_treatment) {
     case 'mixed':
       return 'workplace';
     case 'traditional':
     case 'roth':
-      return account.contribution_limit === 'ira' ? 'ira' : 'workplace';
+      return account.contribution_limit === undefined ? 'workplace' : (account.contribution_limit ?? 'wages');
     case 'hsa':
       return 'hsa';
     default:
@@ -546,7 +547,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     /** Whose IRS limits apply: the in-plan owner, else the first in-plan person. */
     limitHolder: PersonState | undefined;
     /** Which limit: a workplace plan's, an IRA's, an HSA's; null for an account with none (taxable, cash, 529, pension). */
-    limit: 'workplace' | 'ira' | 'hsa' | null;
+    limit: 'workplace' | 'ira' | 'sep' | 'hsa' | 'wages' | null;
   }[] = [];
   for (const account of model.accounts) {
     if (!account.included) continue;
@@ -881,6 +882,14 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
           byLimit = Math.min(member, Math.max(0, part(limits.deferral_cents) - usedOf(`deferral:${who}`)));
         } else if (entry.limit === 'ira') {
           byLimit = Math.min(member, Math.max(0, part(limits.ira_cents) - usedOf(`ira:${who}`)));
+        } else if (entry.limit === 'sep') {
+          // All of it employer money: the member's and the employer's together within 415(c) and a quarter of the wages.
+          const wages = entry.ownerUuid === null ? householdWagesLeft : (wagesLeft.get(entry.ownerUuid) ?? 0);
+          const room = Math.max(0, Math.min(part(limits.annual_additions_cents), Math.round(Math.max(0, wages) * SEP_WAGE_SHARE)) - usedOf(`sep:${who}`));
+          byLimit = Math.min(member, room);
+          employer = Math.min(employer, room - byLimit);
+        } else if (entry.limit === 'wages') {
+          byLimit = member;
         } else {
           // The employer's HSA money counts against the limit too: the member's is cut first.
           const key = familyHsa ? 'hsa:household' : `hsa:${who}`;
@@ -897,6 +906,10 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
           use(`deferral:${who}`, paidMember);
         } else if (entry.limit === 'ira') {
           use(`ira:${who}`, paidMember);
+        } else if (entry.limit === 'sep') {
+          use(`sep:${who}`, paidMember + employer);
+        } else if (entry.limit === 'wages') {
+          // No IRS limit read: only the wages.
         } else {
           use(familyHsa ? 'hsa:household' : `hsa:${who}`, paidMember + employer);
         }

@@ -44,6 +44,8 @@ import {
 } from '../services/retirement/RetirementPlanService.js';
 import { buildRetirementModel } from '../services/retirement/RetirementModelService.js';
 import { retirementProjection } from '../services/retirement/RetirementProjectionService.js';
+import { runModelWarnings } from '../services/retirement/simulationRunner.js';
+import { withTenant } from '../db/withTenant.js';
 
 const param = (req: AuthenticatedRequest, name: string): string => String(req.params[name]);
 
@@ -112,9 +114,22 @@ export function createRetirementRoutes(): Router {
     res.json({ deleted: true });
   }));
 
-  /** The engine's input for the plan, the scenario merged, with each row's source and the baselines. */
-  router.get('/plans/:uuid/model', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    res.json(await buildRetirementModel(param(req, 'uuid')));
+  /**
+   * The engine's input for the plan, the scenario merged, with each row's source and the
+   * baselines. The model is read in a short transaction; its own warnings (which run a
+   * projection) are worked out after it, in a worker thread (runModelWarnings), not on the main
+   * thread. A plan past the limits has PLAN_TOO_LARGE in their place.
+   */
+  router.get('/plans/:uuid/model', tenantNetworkHandler(async (req: AuthenticatedRequest, res: Response, tenantId) => {
+    const answer = await withTenant(tenantId, () => buildRetirementModel(param(req, 'uuid'), { modelWarnings: false }));
+    if (!answer.warnings.some((w) => w.code === 'PLAN_TOO_LARGE')) {
+      const gone = new AbortController();
+      res.once('close', () => {
+        if (!res.writableFinished) gone.abort();
+      });
+      answer.warnings.push(...(await runModelWarnings(answer.model, { signal: gone.signal })));
+    }
+    res.json(answer);
   }));
 
   /**
@@ -123,8 +138,9 @@ export function createRetirementRoutes(): Router {
    * the disclosure and the assumptions. In dollars. For the MCP tools; the page runs it itself.
    * A year's `marginal_rate_percent` is its federal ordinary-income bracket, not the rate on gains.
    * `simulate=true` adds the market simulation (`paths` and `seed` in place of the plan's; the
-   * paths at most RETIREMENT_ROUTE_SIMULATION_MAX_PATHS here: about 3 s of CPU with the spending
-   * supported solved, up to about 7 s for a long plan on a fast machine). So no request
+   * paths at most RETIREMENT_ROUTE_SIMULATION_MAX_PATHS here, and fewer for a large plan, within
+   * SIMULATION_WORK_BUDGET: about 10 s of CPU on a fast machine at the most, a typical plan’s 2,000
+   * paths about 6 s; `paths_capped` says when it ran fewer). So no request
    * transaction: the model is read in a short one, and all of the engine's work runs after it in a
    * worker thread with a time limit (503 SIMULATION_TIMED_OUT or SIMULATION_BUSY past it,
    * SIMULATION_FAILED when the worker fails; 429 PROJECTION_IN_PROGRESS while the user has another

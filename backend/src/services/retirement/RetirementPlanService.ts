@@ -475,6 +475,14 @@ export async function putPlanPerson(planUuid: string, personUuid: string, body: 
   if (nothingToStore('people', plan, own, basis, fields)) return readsAs(basis, { person_uuid: personUuid });
   if (!own) await refusePlanPeopleLimit(plan, person.id);
   const values = overlay<PlanPersonValues>(pick(defaults, basis), fields);
+  // A salary is paid only to the retirement age: with none, the plan would leave it out unsaid.
+  // Refused when the write sends either; a row stored so is warned of (SALARY_WITHOUT_RETIREMENT_AGE).
+  if (Number(values.annual_salary) > 0 && values.retirement_age_months === null && (fields.annual_salary !== undefined || fields.retirement_age_months !== undefined)) {
+    throw invalidRow({
+      field: fields.retirement_age_months !== undefined ? 'retirement_age_months' : 'annual_salary',
+      message: 'A salary needs a retirement age: give the age they stop working, or set the salary to 0 if they don’t work.',
+    });
+  }
   const row = { ...values, overridden_fields: plan.parent_plan_id === null ? [] : overriddenFieldsAfter('people', overridden, sentKeys(fields)) };
   await getDb()
     .insertInto('retirement_plan_people')

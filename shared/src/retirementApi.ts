@@ -702,7 +702,9 @@ export interface RetirementModelWarning {
    * limits or the person's wages allow, so the plan pays in less (`account_uuid`, `person_uuid`).
    * PLAN_TOO_LARGE: the plan runs more years, or models more people, than RETIREMENT_LIMITS allows
    * (stored before the limits were checked), so it can't be projected (the projection route
-   * refuses it) and the warnings that run it are left out. See retirementModelWarnings.
+   * refuses it) and the warnings that run it are left out. SALARY_WITHOUT_RETIREMENT_AGE: an in-plan
+   * person has a salary but no retirement age, so the salary is left out (`person_uuid`). See
+   * retirementModelWarnings.
    */
   code:
     | 'BALANCE_UNAVAILABLE'
@@ -715,7 +717,8 @@ export interface RetirementModelWarning {
     | 'SURPLUS_NO_ACCOUNT'
     | 'NEGATIVE_BALANCE'
     | 'CONTRIBUTION_CAPPED'
-    | 'PLAN_TOO_LARGE';
+    | 'PLAN_TOO_LARGE'
+    | 'SALARY_WITHOUT_RETIREMENT_AGE';
   /** The account it is about; null for the codes about no account. */
   account_uuid: string | null;
   /** For CASH_FLOW_INVALID and PENSION_SURVIVOR_UNSET: the flow (the model's) it is about. */

@@ -39,8 +39,9 @@ describe('A closed budget period', () => {
     expect(resultJson(result)).toMatchObject({
       status: 409,
       code: 'BUDGET_PERIOD_CLOSED',
-      message: expect.stringContaining('October 2031 is closed'),
-      body: { budget_period_uuid: PERIOD, budget_period_name: 'October 2031' },
+      message: { untrusted: expect.stringContaining('October 2031 is closed') },
+      // A period's name is the household's text: marked, as the message that repeats it.
+      body: { budget_period_uuid: PERIOD, budget_period_name: { untrusted: 'October 2031' } },
     });
     // One request: the tool doesn't try again, or try anything else.
     expect(stub.calls).toHaveLength(1);

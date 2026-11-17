@@ -15,6 +15,9 @@ import { deathMonthIndex, marriedCouple } from './retirementSocialSecurity.js';
  * - **PENSION_SURVIVOR_UNSET:** a pension or annuity owned by one of a married couple with no
  *   `survivor_percent`. The engine reads that as single-life: it stops at the owner's death, so the
  *   survivor's years go without it. A joint-and-survivor pension needs its percent set.
+ * - **SALARY_WITHOUT_RETIREMENT_AGE:** an in-plan person with a salary and no retirement age:
+ *   the engine counts them as not working, so the salary isn't paid (the plan-person PUT refuses
+ *   to store such a row; one stored before it did is said).
  * - **NEGATIVE_BALANCE:** an included account below 0 (an overdrawn account, say): the engine
  *   treats it as a debt, paid first out of a surplus or the withdrawal, which doesn't grow.
  * - **SURPLUS_NO_ACCOUNT:** the projection saves a surplus but the plan has no taxable or cash
@@ -47,6 +50,15 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
       account_uuid: null,
       person_uuid: person.uuid,
       message: `${person.name}’s ${which}, ${deathAge}, isn’t past the age they reach this year, ${age}: ${when}. Set a later ${which} for them.`,
+    });
+  }
+  for (const person of model.people) {
+    if (!person.in_plan || person.annual_salary_cents <= 0 || person.retirement_age_months !== null) continue;
+    warnings.push({
+      code: 'SALARY_WITHOUT_RETIREMENT_AGE',
+      account_uuid: null,
+      person_uuid: person.uuid,
+      message: `${person.name} has a salary but no retirement age, so the plan counts them as not working and leaves the salary out. Give them a retirement age, or set the salary to 0.`,
     });
   }
   const couple = marriedCouple(model);

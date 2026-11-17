@@ -545,7 +545,7 @@ describe('Retirement planning routes', () => {
       expect((await del(`/api/household-people/${temp.uuid}`)).body.code).toBe('PERSON_IN_USE');
       await del(`/api/retirement/plans/${basePlan.uuid}/spending/${newItem.uuid}`).expect(200);
       await del(`/api/household-people/${temp.uuid}`).expect(200);
-      await put(`/api/retirement/plans/${basePlan.uuid}/people/${spouse.uuid}`, { annual_salary: 50000 }).expect(200);
+      await put(`/api/retirement/plans/${basePlan.uuid}/people/${spouse.uuid}`, { annual_salary: 50000, retirement_age_months: 67 * 12 }).expect(200);
     });
   });
 

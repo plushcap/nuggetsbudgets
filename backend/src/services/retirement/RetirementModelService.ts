@@ -313,7 +313,12 @@ function storedMix(stored: unknown): AssetMix | null {
   return parsed.success ? parsed.data : null;
 }
 
-export async function buildRetirementModel(planUuid: string): Promise<RetirementModelAnswer> {
+/**
+ * The model answer. `modelWarnings: false` leaves out retirementModelWarnings (the warnings of the
+ * model itself, which run a projection): the routes have them worked out in a worker thread
+ * (modelWarningsOf), off the main thread and after the transaction.
+ */
+export async function buildRetirementModel(planUuid: string, { modelWarnings = true } = {}): Promise<RetirementModelAnswer> {
   const plan = await planByUuid(planUuid);
   const base = plan.parent_plan_id === null ? plan : await getDb()
     .selectFrom('retirement_plans')
@@ -620,7 +625,7 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
           ? `This plan would run ${horizon} years, more than the ${RETIREMENT_LIMITS.horizon_years} a plan may, so it can’t be projected. Check the birth dates and planning ages of its people.`
           : `This plan models ${inPlan} people, more than the ${RETIREMENT_LIMITS.plan_people} a plan may, so it can’t be projected. Take someone out of it.`,
     });
-  } else {
+  } else if (modelWarnings) {
     warnings.push(...retirementModelWarnings(model));
   }
   return {

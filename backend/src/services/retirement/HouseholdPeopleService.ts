@@ -184,10 +184,15 @@ async function clearUnreadReferences(personId: number): Promise<void> {
 /**
  * Delete a person: refused (409 PERSON_IN_USE, naming where) while any plan uses them, as one of
  * its people, a milestone or a cash flow's start, end or owner (personUses). An account they own
- * is left without an owner. Locked first, so a plan row added at the same time waits for the
- * delete and then fails its reference check, or the delete waits for it and counts it.
+ * is left without an owner. The plans are locked first, then the person, so a plan row added at
+ * the same time waits for the delete and then fails its reference check, or the delete waits for
+ * it and counts it.
  */
 export async function deleteHouseholdPerson(uuid: string): Promise<void> {
+  // The plans first, as their writes and deletes take them (the base, then its scenarios), and
+  // the person after, as a plan's write takes its person after its plan: the delete waits for a
+  // plan write or a plan's delete in flight rather than meeting it in a deadlock.
+  await sql`SELECT id FROM retirement_plans ORDER BY parent_plan_id NULLS FIRST, id FOR NO KEY UPDATE`.execute(getDb());
   const person = await personByUuid(uuid, { lock: true });
   const uses = await personUses(person.id);
   if (uses.length > 0) throw personInUse(uses);
