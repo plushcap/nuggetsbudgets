@@ -193,7 +193,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     name: 'list_household_people',
     title: 'List household people',
     description:
-      'Return the household’s people (the ledger’s, shared by every member): each with id (the numeric id other retirement tools take as *_person_id), uuid, name, birth_date, relationship (self, spouse, partner, child, dependent, other), sex, user_id (the member this person is: a label only, null once that user is no longer a member of the ledger) and sort_order. ' +
+      'Return the household’s people (the ledger’s, shared by every member): each with id (the numeric id other retirement tools take as *_person_id), uuid, name, birth_date, relationship (self, spouse, partner, child, dependent, other), sex, user_id (the member this person is: a label only, null once that user is no longer a member of the ledger), sort_order, in_high_school (a child’s Social Security benefit runs to 19) and former_spouse (a divorced adult’s former spouse, for Social Security; null for none). ' +
       'A retirement plan models some of them (see get_retirement_plan_model); the others are there for milestones (a child’s age, say).',
     inputSchema: {},
     readOnly: true,
@@ -205,7 +205,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     name: 'create_household_person',
     title: 'Create household person',
     description:
-      'Add a person to the household. Required: name, birth_date (YYYY-MM-DD), relationship. Optional: sex, user_id (a member of this ledger it is: a label only), sort_order. ' +
+      'Add a person to the household. Required: name, birth_date (YYYY-MM-DD), relationship. Optional: sex, user_id (a member of this ledger it is: a label only), sort_order, in_high_school (a child of 18 still in high school: their Social Security child’s benefit runs to 19), former_spouse (for an adult: a former spouse whose Social Security record may pay a divorced spouse’s benefit: benefit_at_fra, their benefit a month at full retirement age; birth_date; marriage_years, at least 10 for any benefit; divorce_date, null for more than two years ago; death_date when they have died, for a surviving divorced spouse’s benefit; null removes it). ' +
       'Adding a person doesn’t put them in a plan: set_retirement_plan_person does (the base plan starts with the household’s self, spouse and partner).',
     inputSchema: {
       name: z.string().min(1).max(100),
@@ -214,6 +214,17 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       sex: z.enum(HOUSEHOLD_SEXES).nullable().optional(),
       user_id: rowId().nullable().optional(),
       sort_order: z.coerce.number().int().optional(),
+      in_high_school: booleanInput.optional(),
+      former_spouse: z
+        .object({
+          benefit_at_fra: decimalArg(),
+          birth_date: calendarDay,
+          marriage_years: wholeNumber(0, 100),
+          divorce_date: calendarDay.nullable().optional(),
+          death_date: calendarDay.nullable().optional(),
+        })
+        .nullable()
+        .optional(),
     },
     destructive: false,
     handler: async (args, { client }) => client.post('/api/household-people', args),
@@ -223,7 +234,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'update_household_person',
     title: 'Update household person',
-    description: 'Change a household person by uuid: only the fields sent (name, birth_date, relationship, sex, user_id, sort_order).',
+    description: 'Change a household person by uuid: only the fields sent (name, birth_date, relationship, sex, user_id, sort_order, in_high_school, former_spouse). in_high_school (a child of 18 still in high school: their Social Security child’s benefit runs to 19), former_spouse (for an adult: a former spouse whose Social Security record may pay a divorced spouse’s benefit: benefit_at_fra, their benefit a month at full retirement age; birth_date; marriage_years, at least 10 for any benefit; divorce_date, null for more than two years ago; death_date when they have died, for a surviving divorced spouse’s benefit; null removes it).',
     inputSchema: {
       uuid,
       name: z.string().min(1).max(100).optional(),
@@ -232,6 +243,17 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       sex: z.enum(HOUSEHOLD_SEXES).nullable().optional(),
       user_id: rowId().nullable().optional(),
       sort_order: z.coerce.number().int().optional(),
+      in_high_school: booleanInput.optional(),
+      former_spouse: z
+        .object({
+          benefit_at_fra: decimalArg(),
+          birth_date: calendarDay,
+          marriage_years: wholeNumber(0, 100),
+          divorce_date: calendarDay.nullable().optional(),
+          death_date: calendarDay.nullable().optional(),
+        })
+        .nullable()
+        .optional(),
     },
     destructive: true,
     handler: async ({ uuid, ...body }, { client }) => client.put(apiPath`/api/household-people/${uuid}`, body),
@@ -381,6 +403,21 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   registerTool(server, ctx, {
+    // A strategy's summary names the household's people.
+    untrustedFields: [...RETIREMENT_UNTRUSTED_FIELDS, 'summary'],
+    name: 'get_retirement_claiming_suggestions',
+    title: 'Suggest Social Security claim ages',
+    description:
+      'The claiming optimizer for a plan: the Social Security claim ages (62 to 70, by month) for its adults, each alone and the couple together, that let the plan spend the most for life at steady returns (the higher ending balance breaking a tie), and for a married survivor in the plan the age they take the survivor benefit at (60 to 70: survivor-first strategies). ' +
+      'Answers best, top (the best and up to two other choices), each (each person alone, the others at their plan ages) and current (the plan as it stands), each with ages (person_uuid, claim_age_months, survivor_claim_age_months), monthly_spending, ending_balance, gain_monthly and gain_ending against the plan now, and summary in words ("Claim at 70 and 67: +512 a month for life, about 4% more", in the ledger’s money); the amounts are whole units; top holds only other choices (a year or more apart, or another survivor claim) that beat the plan as it stands, so it may have fewer than three; people (whom it moved, and the ages searched); complete false when it stopped at its work budget (then the best found so far); reason when there is no one to search. ' +
+      'A suggestion only: nothing changes. To apply one, set ss_claim_age_months (and ss_survivor_claim_age_months) with set_retirement_plan_person, in the plan or in a new scenario (create_retirement_plan with parent_plan_uuid), after the user agrees. ' +
+      TODAYS_DOLLARS + ' It takes a second or a few; one runs at a time for a user, with get_retirement_projection (429 PROJECTION_IN_PROGRESS while another runs).',
+    inputSchema: { uuid },
+    readOnly: true,
+    handler: async ({ uuid }, { client }) => client.get(apiPath`/api/retirement/plans/${uuid}/claiming`),
+  });
+
+  registerTool(server, ctx, {
     untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'get_retirement_projection',
     title: 'Run retirement projection',
@@ -416,6 +453,8 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       'ss_benefit_at_fra (Social Security a month at full retirement age, from their SSA Statement; null for none; not used while they have a statement uploaded with upload_social_security_statement, whose earnings record the plan computes it from), ss_claim_age_months (744 to 840, 62 to 70; null claims at full retirement age), planning_age_years (50 to 120: how long the plan runs for them, and the age they die at, at the end of that year, unless death_age_years says otherwise), death_age_years (0 to 120: the age they die at, at the end of that year, for a scenario of an early death; null is their planning age; the plan runs on to the last survivor’s). ' +
       'A married self and spouse get the spousal top-up (up to half the other’s benefit at full retirement age, less their own, reduced if started early, from the later of the two claims) and, after a death, the survivor benefit; an unmarried partner gets neither. ' +
       'ss_benefit_in_payment (a benefit already being paid, a month, for someone past their claim: paid as typed from the plan’s start with no claim factor, in place of the others; null for none). ' +
+      'ss_survivor_claim_age_months (720 to 840, 60 to 70: the age a married survivor takes the survivor benefit at after their spouse’s death, reduced to 71.5% at 60, so they can take it before their own and switch later, or the reverse; null at their own claim age). ' +
+      'salary_as_of and ss_benefit_as_of (YYYY-MM-DD: the day the salary and the typed benefit were last set; set to today when they change unless sent; the plan warns when one is over a year old). ' +
       'healthcare_included (default true: the plan buys an adult healthcare after work, a Marketplace plan from the end of employer cover to 65 at the national benchmark for their age, then Medicare: Part B’s standard premium, Part D’s base premium and an average Medigap Plan G premium, the 2026 US figures; false for a person covered otherwise, a retiree plan in the budget, say), healthcare_pre65_monthly and healthcare_medicare_monthly (their own premiums a month in place of those defaults; null for the default). ' +
       AGES_IN_MONTHS + ' ' + TODAYS_DOLLARS + ' Only the fields sent change. ' + SCENARIO_ROWS + ' estimate_social_security_benefit shows the benefit at each claim age.',
     inputSchema: {
@@ -432,6 +471,9 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       healthcare_included: booleanInput.optional(),
       healthcare_pre65_monthly: decimalArg().nullable().optional(),
       healthcare_medicare_monthly: decimalArg().nullable().optional(),
+      ss_survivor_claim_age_months: wholeNumber(720, SS_MAX_CLAIM_AGE_MONTHS).nullable().optional(),
+      salary_as_of: calendarDay.nullable().optional(),
+      ss_benefit_as_of: calendarDay.nullable().optional(),
     },
     destructive: true,
     handler: async ({ plan_uuid, person_uuid, ...body }, { client }) =>
@@ -458,7 +500,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     description:
       'Set how a plan uses an account: included, annual_contribution (the member’s own, a year), annual_employer_contribution (a year, on top of the salary), employer_contribution_treatment (traditional or roth), ' +
       'contribution_split (for a mixed account only: how the member’s own contribution splits; null uses the account’s tax_split; ' + SPLIT_DESCRIPTION + '), expected_return_percent (a nominal return a year that overrides the allocation’s; null uses the return set: the way for a scenario to try another return), ' +
-      'contribution_percent (the member’s own contribution as a percent of the owner’s salary, 0 to 100, in place of annual_contribution, so it grows with the salary; null for the amount), employer_match_percent with employer_match_limit_percent (an employer match on top of annual_employer_contribution: 50 and 6 is 50% of the member’s contribution on the part of it up to 6% of the salary; both or neither, null clears). Contributions stay within the IRS limits and the wages. ' +
+      'contribution_percent (the member’s own contribution as a percent of the owner’s salary, 0 to 100, in place of annual_contribution, so it grows with the salary; null for the amount), employer_match_percent with employer_match_limit_percent (an employer match on top of annual_employer_contribution: 50 and 6 is 50% of the member’s contribution on the part of it up to 6% of the salary; both or neither, null clears). Contributions stay within the IRS limits and the wages. contributions_as_of (YYYY-MM-DD: the day the contributions were last set; set to today when they change unless sent; the plan warns when it is over a year old). ' +
       TODAYS_DOLLARS + ' Only the fields sent change. ' + SCENARIO_ROWS + ' The account’s own tax treatment, owner, split and asset mix (and whether to use its holdings’ look-through) are facts of the account, the same in every plan and scenario: set_account_retirement_facts sets them.',
     inputSchema: {
       plan_uuid: uuid,
@@ -472,6 +514,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       contribution_percent: decimalArg().nullable().optional(),
       employer_match_percent: decimalArg().nullable().optional(),
       employer_match_limit_percent: decimalArg().nullable().optional(),
+      contributions_as_of: calendarDay.nullable().optional(),
       stock_percent: movedArg(MIX_MOVED),
       bond_percent: movedArg(MIX_MOVED),
       cash_percent: movedArg(MIX_MOVED),

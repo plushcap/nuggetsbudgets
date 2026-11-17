@@ -115,6 +115,7 @@ read   GET    /api/retirement/plans/:uuid/cash-flows
 write  POST   /api/retirement/plans/:uuid/cash-flows
 write  DELETE /api/retirement/plans/:uuid/cash-flows/:flowUuid
 write  PUT    /api/retirement/plans/:uuid/cash-flows/:flowUuid
+read   GET    /api/retirement/plans/:uuid/claiming
 read   GET    /api/retirement/plans/:uuid/model
 write  DELETE /api/retirement/plans/:uuid/people/:personUuid
 write  PUT    /api/retirement/plans/:uuid/people/:personUuid

@@ -1,15 +1,15 @@
 import React, { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
-import { Button, Dialog, Flex, Table, TextField } from '@radix-ui/themes';
+import { Button, Dialog, Flex, Grid, Table, Text, TextField } from '@radix-ui/themes';
 import { HOUSEHOLD_RELATIONSHIPS, HOUSEHOLD_SEXES, type HouseholdPerson } from '@nuggets/shared';
 import TableCard, { ActionsCell, ActionsHeaderCell, TableRow } from '../TableCard';
 import EmptyState from '../EmptyState';
 import PageLoader from '../PageLoader';
 import FormActions from '../FormActions';
-import { FormField } from '../FormSection';
+import { FormField, ToggleField } from '../FormSection';
 import ConfirmationDialog from '../ConfirmationDialog';
 import { fieldErrorProps } from '../forms/FieldError';
 import { useConfirmation } from '../../hooks/useConfirmation';
@@ -23,7 +23,7 @@ import {
 import { createDefaultHouseholdPersonForm, type HouseholdPersonFormData } from '../../types/forms';
 import { apiErrorMessage, errorCode } from '../../utils/errors';
 import { logger } from '../../utils/logger';
-import { DateField, SelectField, choicesOf } from './formParts';
+import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberText } from './formParts';
 import { RELATIONSHIP_LABELS, ageOn, mediumDate } from './retirementText';
 
 const SEX_LABELS = { none: 'Not given', female: 'Female', male: 'Male' } as const;
@@ -40,12 +40,65 @@ const personSchema = (today: string) =>
       .refine((day) => day <= today, 'A birth date can’t be in the future'),
     relationship: z.enum(HOUSEHOLD_RELATIONSHIPS),
     sex: z.enum(['none', ...HOUSEHOLD_SEXES]),
+    in_high_school: z.boolean(),
+    has_former_spouse: z.boolean(),
+    former_spouse_benefit: amountValue('Their benefit at full retirement age', { optional: true }),
+    former_spouse_birth_date: z.string(),
+    former_spouse_marriage_years: numberText('Years married', 0, 100, { decimals: 0, optional: true }),
+    former_spouse_divorce_date: z.string(),
+    former_spouse_death_date: z.string(),
+  })
+  .superRefine((values, context) => {
+    if (!values.has_former_spouse || !ADULT_RELATIONSHIPS.includes(values.relationship)) return;
+    if (values.former_spouse_benefit === null || Number.isNaN(values.former_spouse_benefit)) context.addIssue({ code: 'custom', path: ['former_spouse_benefit'], message: 'Give their benefit at full retirement age' });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(values.former_spouse_birth_date)) context.addIssue({ code: 'custom', path: ['former_spouse_birth_date'], message: 'Give their birth date' });
+    if (values.former_spouse_marriage_years.trim() === '') context.addIssue({ code: 'custom', path: ['former_spouse_marriage_years'], message: 'Give how many years you were married' });
+    for (const field of ['former_spouse_birth_date', 'former_spouse_divorce_date', 'former_spouse_death_date'] as const) {
+      if (values[field] > today) context.addIssue({ code: 'custom', path: [field], message: 'Can’t be in the future' });
+    }
   });
 
-const formOf = (person: HouseholdPerson | null): HouseholdPersonFormData =>
-  person
-    ? { name: person.name, birth_date: person.birth_date, relationship: person.relationship, sex: person.sex ?? 'none' }
-    : createDefaultHouseholdPersonForm();
+/** The relationships a former spouse is recorded for: the household's adults. */
+const ADULT_RELATIONSHIPS: readonly string[] = ['self', 'spouse', 'partner'];
+
+const formOf = (person: HouseholdPerson | null): HouseholdPersonFormData => {
+  if (!person) return createDefaultHouseholdPersonForm();
+  const former = person.former_spouse;
+  return {
+    name: person.name,
+    birth_date: person.birth_date,
+    relationship: person.relationship,
+    sex: person.sex ?? 'none',
+    in_high_school: person.in_high_school,
+    has_former_spouse: former !== null,
+    former_spouse_benefit: former ? Number(former.benefit_at_fra) : null,
+    former_spouse_birth_date: former?.birth_date ?? '',
+    former_spouse_marriage_years: former ? String(former.marriage_years) : '',
+    former_spouse_divorce_date: former?.divorce_date ?? '',
+    former_spouse_death_date: former?.death_date ?? '',
+  };
+};
+
+/** The family facts a save sends: in_high_school for a child, the former spouse (or none) for an adult. */
+export function familyBody(values: HouseholdPersonFormData) {
+  const adult = ADULT_RELATIONSHIPS.includes(values.relationship);
+  return {
+    ...(values.relationship === 'child' ? { in_high_school: values.in_high_school } : {}),
+    ...(adult
+      ? {
+          former_spouse: values.has_former_spouse
+            ? {
+                benefit_at_fra: amountText(values.former_spouse_benefit) ?? '0.00',
+                birth_date: values.former_spouse_birth_date,
+                marriage_years: Number(values.former_spouse_marriage_years),
+                divorce_date: values.former_spouse_divorce_date === '' ? null : values.former_spouse_divorce_date,
+                death_date: values.former_spouse_death_date === '' ? null : values.former_spouse_death_date,
+              }
+            : null,
+        }
+      : {}),
+  };
+}
 
 interface PersonDialogProps {
   open: boolean;
@@ -61,15 +114,18 @@ const PersonDialog: React.FC<PersonDialogProps> = ({ open, onOpenChange, person,
   const create = useCreateHouseholdPersonMutation();
   const update = useUpdateHouseholdPersonMutation();
   const initial = person ? formOf(person) : { ...createDefaultHouseholdPersonForm(relationship) };
-  const { register, control, handleSubmit, reset, formState } = useForm<HouseholdPersonFormData>({
+  const { register, control, handleSubmit, reset, formState, setValue } = useForm<HouseholdPersonFormData>({
     defaultValues: initial,
-    resolver: zodResolver(personSchema(today)),
+    resolver: zodResolver(personSchema(today)) as never,
   });
   useFormReset(reset, initial, [open, person?.uuid]);
   const { errors } = formState;
+  const relationshipNow = useWatch({ control, name: 'relationship' });
+  const inHighSchool = useWatch({ control, name: 'in_high_school' });
+  const hasFormer = useWatch({ control, name: 'has_former_spouse' });
 
   const onSubmit = async (values: HouseholdPersonFormData) => {
-    const data = { name: values.name.trim(), birth_date: values.birth_date, relationship: values.relationship, sex: values.sex === 'none' ? null : values.sex };
+    const data = { name: values.name.trim(), birth_date: values.birth_date, relationship: values.relationship, sex: values.sex === 'none' ? null : values.sex, ...familyBody(values) };
     try {
       if (person) await update.mutateAsync({ uuid: person.uuid, data });
       else await create.mutateAsync(data);
@@ -103,6 +159,76 @@ const PersonDialog: React.FC<PersonDialogProps> = ({ open, onOpenChange, person,
               hint="Optional. Kept for life-expectancy tables a later version may use."
               choices={choicesOf(SEX_LABELS)}
             />
+            {relationshipNow === 'child' && (
+              <ToggleField
+                label="Still in high school at 18"
+                hint="Social Security pays a child’s benefit on a parent’s record to 18, or to 19 while still a full-time student in high school."
+                checked={inHighSchool}
+                onCheckedChange={(checked) => setValue('in_high_school', checked, { shouldDirty: true })}
+              />
+            )}
+            {ADULT_RELATIONSHIPS.includes(relationshipNow) && (
+              <>
+                <ToggleField
+                  label="A former spouse"
+                  hint="After a marriage of 10 years or more, a divorced person not remarried may be paid on a former spouse’s record: up to half their benefit from 62, or a survivor’s benefit from 60 after their death. It doesn’t reduce what the former spouse or their family is paid."
+                  checked={hasFormer}
+                  onCheckedChange={(checked) => setValue('has_former_spouse', checked, { shouldDirty: true })}
+                />
+                {hasFormer && (
+                  <Flex direction="column" gap="4">
+                    <Grid columns={{ initial: '1', sm: '2' }} gap="4">
+                      <AmountField
+                        control={control}
+                        name="former_spouse_benefit"
+                        id="household-person-former-benefit"
+                        label="Their benefit at full retirement age, a month"
+                        error={errors.former_spouse_benefit}
+                        hint="In today’s dollars, from their Statement if you know it, or an estimate."
+                      />
+                      <TextNumberField
+                        control={control}
+                        name="former_spouse_marriage_years"
+                        id="household-person-former-years"
+                        label="Years married"
+                        unit="years"
+                        error={errors.former_spouse_marriage_years}
+                      />
+                    </Grid>
+                    <DateField
+                      control={control}
+                      name="former_spouse_birth_date"
+                      id="household-person-former-birth"
+                      label="Their birth date"
+                      error={errors.former_spouse_birth_date}
+                      earliest={earliestBirthDate(today)}
+                      latest={today}
+                    />
+                    <DateField
+                      control={control}
+                      name="former_spouse_divorce_date"
+                      id="household-person-former-divorce"
+                      label="Divorced on (optional)"
+                      hint="Empty for more than two years ago. While the former spouse lives, the benefit waits until the divorce is two years old."
+                      error={errors.former_spouse_divorce_date}
+                      latest={today}
+                    />
+                    <DateField
+                      control={control}
+                      name="former_spouse_death_date"
+                      id="household-person-former-death"
+                      label="Died on (optional)"
+                      hint="Empty while they are alive."
+                      error={errors.former_spouse_death_date}
+                      latest={today}
+                    />
+                    <Text as="p" size="1" color="gray">
+                      Remarried? A spouse in the plan stops this benefit: the plan pays it only to a person with no spouse in it.
+                    </Text>
+                  </Flex>
+                )}
+              </>
+            )}
             <FormActions>
               <Dialog.Close>
                 <Button type="button" size="3" variant="soft" color="gray">

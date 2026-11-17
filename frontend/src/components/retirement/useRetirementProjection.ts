@@ -2,9 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   earliestRetirement,
   maxSustainableSpending,
+  optimizeClaiming,
   projectRetirement,
   retirementConfidence,
   simulateRetirement,
+  type ClaimingAnswer,
   type EarliestRetirement,
   type RetirementConfidence,
   type RetirementModel,
@@ -38,7 +40,7 @@ export function useRetirementProjection(model: RetirementModel | undefined): Ret
 /** A worker's request: which answer, for which model. */
 export interface RetirementWorkerRequest {
   id: number;
-  kind: 'solve' | 'simulate' | 'confidence';
+  kind: 'solve' | 'simulate' | 'confidence' | 'claiming';
   model: RetirementModel;
 }
 
@@ -162,6 +164,19 @@ export const useRetirementSimulation = workerAnswer<RetirementSimulation>(
   () => new Worker(new URL('./retirementSimulation.worker.ts', import.meta.url), { type: 'module' }),
   (model) => simulateRetirement(model),
   'The retirement simulation failed',
+  true,
+);
+
+/**
+ * The claiming optimizer's suggestions for the model (optimizeClaiming: the claim ages that let the
+ * plan spend the most for life), from a worker of its own (retirementClaiming.worker.ts), within its
+ * work budget; a plan changed meanwhile ends the run.
+ */
+export const useRetirementClaiming = workerAnswer<ClaimingAnswer>(
+  'claiming',
+  () => new Worker(new URL('./retirementClaiming.worker.ts', import.meta.url), { type: 'module' }),
+  (model) => optimizeClaiming(model),
+  'The claiming optimizer failed',
   true,
 );
 

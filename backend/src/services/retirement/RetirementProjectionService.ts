@@ -7,13 +7,14 @@ import {
   simulationPathsWithinBudget,
   type ProjectionJob,
   type RetirementModelAnswer,
+  type RetirementClaimingAnswer,
   type RetirementProjectionAnswer,
   type RetirementProjectionDetail,
 } from '@nuggets/shared';
 import { withTenant } from '../../db/withTenant.js';
 import { buildRetirementModel } from './RetirementModelService.js';
 import { limitReached, planTooLong, simulationTooLarge } from './RetirementError.js';
-import { runProjection, type WorkerRunOptions } from './simulationRunner.js';
+import { runClaiming, runProjection, type WorkerRunOptions } from './simulationRunner.js';
 
 /**
  * A plan's projection worked out on the server (GET /api/retirement/plans/:uuid/projection), for
@@ -74,4 +75,15 @@ export async function retirementProjection(
   const answer = await withTenant(tenantId, () => buildRetirementModel(planUuid, { modelWarnings: false }));
   refuseOversizedPlan(answer);
   return runProjection(projectionJob(answer, detail, simulate), userId, run);
+}
+
+/**
+ * The claiming optimizer's suggestions for a plan (GET /api/retirement/plans/:uuid/claiming): the
+ * model read live in a short transaction, then optimizeClaiming in a worker thread with none open.
+ * Read only: nothing is written. A plan past the limits is refused first, as the projection is.
+ */
+export async function retirementClaiming(tenantId: number, userId: number, planUuid: string, run: WorkerRunOptions = {}): Promise<RetirementClaimingAnswer> {
+  const answer = await withTenant(tenantId, () => buildRetirementModel(planUuid, { modelWarnings: false }));
+  refuseOversizedPlan(answer);
+  return runClaiming(answer.model, answer.plan, userId, run);
 }

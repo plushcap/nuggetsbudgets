@@ -53,7 +53,7 @@ import {
   getSocialSecurityStatement,
   putSocialSecurityStatement,
 } from '../services/retirement/SocialSecurityStatementService.js';
-import { retirementProjection } from '../services/retirement/RetirementProjectionService.js';
+import { retirementClaiming, retirementProjection } from '../services/retirement/RetirementProjectionService.js';
 import { runModelWarnings } from '../services/retirement/simulationRunner.js';
 import { withTenant } from '../db/withTenant.js';
 
@@ -225,6 +225,22 @@ export function createRetirementRoutes(): Router {
       if (!res.writableFinished) gone.abort();
     });
     res.json(await retirementProjection(tenantId, req.user.userId, param(req, 'uuid'), detail, simulate ? { paths, seed } : null, { signal: gone.signal }));
+  }));
+
+  /**
+   * The claiming optimizer's suggestions for the plan (optimizeClaiming in @nuggets/shared): the claim
+   * ages, and a married survivor's survivor claim age, that let the plan spend the most for life at
+   * steady returns, the best, the top three and each person's alone, in dollars. Never applied: the
+   * page's Apply saves them as a plan person's write does. As the projection: no request
+   * transaction, the work in a worker thread within its budget and time limit, ended when the
+   * client goes away.
+   */
+  router.get('/plans/:uuid/claiming', tenantNetworkHandler(async (req: AuthenticatedRequest, res: Response, tenantId) => {
+    const gone = new AbortController();
+    res.once('close', () => {
+      if (!res.writableFinished) gone.abort();
+    });
+    res.json(await retirementClaiming(tenantId, req.user.userId, param(req, 'uuid'), { signal: gone.signal }));
   }));
 
   // A plan's rows. PUT lays the body over the row (or the base's, in a scenario); DELETE removes

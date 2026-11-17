@@ -363,6 +363,7 @@ member          GET    /api/retirement/plans/:uuid/cash-flows
 member          POST   /api/retirement/plans/:uuid/cash-flows
 member          DELETE /api/retirement/plans/:uuid/cash-flows/:flowUuid
 member          PUT    /api/retirement/plans/:uuid/cash-flows/:flowUuid
+member          GET    /api/retirement/plans/:uuid/claiming
 member          GET    /api/retirement/plans/:uuid/model
 member          DELETE /api/retirement/plans/:uuid/people/:personUuid
 member          PUT    /api/retirement/plans/:uuid/people/:personUuid

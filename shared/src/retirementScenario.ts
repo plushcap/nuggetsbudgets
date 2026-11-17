@@ -39,6 +39,9 @@ export const SCENARIO_FIELD_GROUPS = {
     ['healthcare_included'],
     ['healthcare_pre65_monthly'],
     ['healthcare_medicare_monthly'],
+    ['salary_as_of'],
+    ['ss_benefit_as_of'],
+    ['ss_survivor_claim_age_months'],
   ],
   accounts: [
     ['included'],
@@ -49,6 +52,7 @@ export const SCENARIO_FIELD_GROUPS = {
     ['employer_contribution_treatment'],
     ['expected_return_percent'],
     ['employer_match_percent', 'employer_match_limit_percent'],
+    ['contributions_as_of'],
   ],
   spending: [
     ['fate', 'change_percent', 'milestone_kind', 'milestone_person_id', 'milestone_age_years', 'milestone_date', 'milestone_account_id'],

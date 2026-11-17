@@ -718,7 +718,31 @@ export interface HouseholdPeople {
   birth_date: string;
   created_at: Generated<Timestamp>;
   created_by_user_id: number | null;
+  /**
+   * A former spouse's Social Security benefit at full retirement age, a month in today's dollars; NULL: no former spouse recorded (the other former_spouse_ columns are NULL too).
+   */
+  former_spouse_benefit_at_fra: Numeric | null;
+  /**
+   * The former spouse's birth date.
+   */
+  former_spouse_birth_date: string | null;
+  /**
+   * The day the former spouse died; NULL: alive.
+   */
+  former_spouse_death_date: string | null;
+  /**
+   * The day the divorce was final; NULL: more than two years ago.
+   */
+  former_spouse_divorce_date: string | null;
+  /**
+   * How long the marriage lasted, in whole years (10 or more for a divorced spouse's benefit).
+   */
+  former_spouse_marriage_years: number | null;
   id: Generated<number>;
+  /**
+   * A child of 18 still in high school: their Social Security child's benefit runs to 19.
+   */
+  in_high_school: Generated<boolean>;
   name: string;
   relationship: string;
   /**
@@ -1152,6 +1176,10 @@ export interface RetirementAccountSettings {
    * For a mixed account: the member's own contribution by treatment, in percent (as accounts.tax_split); NULL uses the account's tax_split.
    */
   contribution_split: Json | null;
+  /**
+   * The day the contributions (the member's, the employer's and the match) were last set, as retirement_plan_people.salary_as_of.
+   */
+  contributions_as_of: string | null;
   created_at: Generated<Timestamp>;
   created_by_user_id: number | null;
   /**
@@ -1262,9 +1290,17 @@ export interface RetirementPlanPeople {
    */
   retirement_age_months: number | null;
   /**
+   * The day annual_salary was last set (by the service when it changes, or as the member gives it): the Overview warns when it is over a year old.
+   */
+  salary_as_of: string | null;
+  /**
    * Real salary growth a year, above inflation.
    */
   salary_growth_percent: Generated<Numeric>;
+  /**
+   * The day the typed Social Security benefit (ss_benefit_at_fra or ss_benefit_in_payment) was last set, as salary_as_of.
+   */
+  ss_benefit_as_of: string | null;
   /**
    * The monthly Social Security benefit at full retirement age, in today's dollars.
    */
@@ -1274,6 +1310,10 @@ export interface RetirementPlanPeople {
    */
   ss_benefit_in_payment: Numeric | null;
   ss_claim_age_months: number | null;
+  /**
+   * The age, in months (720 to 840), a married survivor takes the survivor benefit at after their spouse's death; NULL: at their own claim age.
+   */
+  ss_survivor_claim_age_months: number | null;
   tenant_id: Generated<number>;
   updated_at: Generated<Timestamp>;
   updated_by_user_id: number | null;

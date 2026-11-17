@@ -3,7 +3,8 @@ import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
-import { Badge, Button, Dialog, Flex, Grid, Table, Text } from '@radix-ui/themes';
+import { Badge, Button, Dialog, Flex, Grid, Link as TextLink, Table, Text } from '@radix-ui/themes';
+import { Link as RouterLink } from 'react-router-dom';
 import {
   RETIREMENT_LIMITS,
   EMPLOYER_CONTRIBUTION_TREATMENTS,
@@ -46,6 +47,33 @@ import { AmountField, DateField, SelectField, TextNumberField, amountText, amoun
 import { HOLDINGS_STALE_DAYS, SPLIT_STALE_DAYS, TREATMENT_LABELS, TREATMENT_SHORT, ageOfDay, mediumDate, percentText } from './retirementText';
 import type { RetirementTabProps } from './types';
 
+/** Where recording a buy (which makes a tax lot) is. */
+export const RECORD_BUY_PATH = '/investments/buy';
+
+/**
+ * A taxable account's gains share as the plan's tax reads it: from its open lots (their gain over
+ * their value) when it has priced ones, else the plan's default share, with a link to add lots.
+ * Nothing for an account with no taxable money.
+ */
+export const GainsShareNote: React.FC<{ model: RetirementModelAccount | undefined; defaultPercent: number }> = ({ model, defaultPercent }) => {
+  if (!model || !(model.tax_treatment === 'taxable' || (model.tax_treatment === 'mixed' && (model.tax_split?.taxable ?? 0) > 0))) return null;
+  if (model.gains_fraction !== null) {
+    return (
+      <Text as="div" color="gray" className={SMALL_TEXT}>
+        Gains {percentText(Math.round(model.gains_fraction * 1000) / 10)} of a withdrawal: from its lots
+      </Text>
+    );
+  }
+  return (
+    <Text as="div" color="gray" className={SMALL_TEXT}>
+      Gains {percentText(defaultPercent)} of a withdrawal: the plan’s default (no lots).{' '}
+      <TextLink asChild>
+        <RouterLink to={RECORD_BUY_PATH}>Add its lots</RouterLink>
+      </TextLink>
+    </Text>
+  );
+};
+
 const splitShape = z.record(z.string(), z.string());
 
 const accountSchema = z
@@ -68,6 +96,7 @@ const accountSchema = z
   contribution_split: splitShape,
   employer_contribution_treatment: z.enum(EMPLOYER_CONTRIBUTION_TREATMENTS),
   expected_return_percent: numberText('Expected return', -50, 50, { decimals: 3, optional: true }),
+  contributions_as_of: z.string(),
   })
   .refine((v) => v.contribution_kind === 'amount' || v.contribution_percent.trim() !== '', { message: 'Give the percent of salary, or choose an amount a year', path: ['contribution_percent'] })
   // A match is both figures or neither: "50% of contributions up to 6% of salary".
@@ -110,6 +139,7 @@ const formOf = (meta: RetirementModelAccountMeta, account: Account | undefined, 
     contribution_split: row?.contribution_split ? splitForm(row.contribution_split as TaxSplit) : splitFormFromFractions(model?.tax_split),
     employer_contribution_treatment: row?.employer_contribution_treatment ?? 'traditional',
     expected_return_percent: percentText(row?.expected_return_percent),
+    contributions_as_of: row?.contributions_as_of ?? '',
   };
 };
 
@@ -129,6 +159,7 @@ export const settingsBody = (values: RetirementAccountFormData, isMixed: boolean
   employer_match_limit_percent: matched ? limit : null,
   employer_contribution_treatment: values.employer_contribution_treatment,
   expected_return_percent: values.expected_return_percent.trim() || null,
+  contributions_as_of: values.contributions_as_of === '' ? null : values.contributions_as_of,
   ...(isMixed ? { contribution_split: values.contribution_same_as_balance ? null : splitOf(values.contribution_split) } : {}),
   };
 };
@@ -146,6 +177,7 @@ const PLAN_FIELDS = [
   'contribution_split',
   'employer_contribution_treatment',
   'expected_return_percent',
+  'contributions_as_of',
 ] as const;
 const TAX_FACT_FIELDS = ['tax_treatment', 'owner_person', 'tax_split', 'tax_split_as_of'] as const;
 const MIX_FACT_FIELDS = ['asset_mix', 'asset_mix_as_of', 'use_look_through'] as const;
@@ -243,6 +275,8 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
         const data = bodyToSend(settingsBody(values, isMixed), opened, isScenario);
         // Including it is sent only when it changed: the server checks an include against the limit of accounts.
         if (values.included === initial.included) delete data.included;
+        // The contributions' date only when changed here: unsent, the server sets it to today as they change.
+        if (data.contributions_as_of === opened.contributions_as_of) delete data.contributions_as_of;
         if (Object.keys(data).length > 0) {
           await put.mutateAsync({ planUuid, accountUuid: meta.account_uuid, data });
           savedAny = true;
@@ -386,6 +420,14 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
                       />
                     )}
                   </Grid>
+                  <DateField
+                    control={control}
+                    name="contributions_as_of"
+                    id={id('contributions-as-of')}
+                    label="Contributions as of"
+                    hint="Set to today when they change. The plan asks you to check them after a year: pay and the IRS limits change each year."
+                    latest={today}
+                  />
                   <AmountField
                     control={control}
                     name="annual_employer_contribution"
@@ -662,6 +704,7 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                           {account.tax_split_as_of && ` · as of ${mediumDate(account.tax_split_as_of)}`}
                         </Text>
                       )}
+                      <GainsShareNote model={model} defaultPercent={answer.model.settings.taxable_gains_share_percent} />
                     </Flex>
                   ) : (
                     <Flex direction="column" gap="1" align="start">
@@ -694,6 +737,11 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                   {match !== null && (
                     <Text as="div" color="gray" className={SMALL_TEXT}>
                       Match {percentText(match.percent)} up to {percentText(match.up_to_percent)}
+                    </Text>
+                  )}
+                  {model?.contributions_as_of && (contribution > 0 || contributionPercent !== null || match !== null) && (
+                    <Text as="div" color="gray" className={SMALL_TEXT}>
+                      As of {mediumDate(model.contributions_as_of)}
                     </Text>
                   )}
                 </MoneyCell>

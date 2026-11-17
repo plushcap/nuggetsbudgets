@@ -39,9 +39,9 @@ import { fullRetirementAgeMonths } from './socialSecurity.js';
  *
  * Not modelled: the windfall elimination and government pension offsets (repealed in January 2025),
  * the special minimum PIA, the old-start and transitional-guarantee methods for very early births,
- * recomputations for work after claiming, the earnings test, and disability freezes. A plan's
- * part-time work (a `part_time` cash flow) isn't counted as earnings: only the salary to the
- * retirement age is.
+ * recomputations for work after claiming, and disability freezes. The earnings test is applied to
+ * the plan's benefits, not here (retirementSocialSecurity.ts). The future earnings are the salary to
+ * the retirement age and the person's part-time pay (plannedEarnings).
  */
 
 /** The national average wage index by year, in cents (2025's is $72,800.33). */

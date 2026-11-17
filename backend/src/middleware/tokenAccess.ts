@@ -181,6 +181,7 @@ export const TOKEN_ROUTES: readonly string[] = [
   'DELETE /api/retirement/plans/:uuid/people/:personUuid',
   'PUT /api/retirement/plans/:uuid/people/:personUuid',
   'GET /api/retirement/plans/:uuid/projection',
+  'GET /api/retirement/plans/:uuid/claiming',
   'PUT /api/retirement/plans/:uuid/spending',
   'POST /api/retirement/plans/:uuid/spending/reset',
   'DELETE /api/retirement/plans/:uuid/spending/:budgetItemUuid',

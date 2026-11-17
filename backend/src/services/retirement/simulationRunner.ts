@@ -1,7 +1,16 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { Worker, type ResourceLimits } from 'node:worker_threads';
-import { retirementModelWarnings, type ProjectionJob, type RetirementModel, type RetirementModelWarning, type RetirementProjectionAnswer, type RetirementSimulation, type SimulationOptions } from '@nuggets/shared';
+import {
+  retirementModelWarnings,
+  type ProjectionJob,
+  type RetirementClaimingAnswer,
+  type RetirementModel,
+  type RetirementModelWarning,
+  type RetirementProjectionAnswer,
+  type RetirementSimulation,
+  type SimulationOptions,
+} from '@nuggets/shared';
 import { getDirname } from '../../utils/esm-compat.js';
 import { createLogger } from '../../utils/logger.js';
 import { RetirementError, figuresOutOfRange, projectionInProgress, simulationFailed } from './RetirementError.js';
@@ -182,6 +191,21 @@ export async function runProjection(job: ProjectionJob, userId: number, run: Wor
   usersRunning.add(userId);
   try {
     return await runInWorker<RetirementProjectionAnswer>({ kind: 'projection', ...job }, run);
+  } finally {
+    usersRunning.delete(userId);
+  }
+}
+
+/**
+ * The claiming optimizer's suggestions for a plan's model (optimizeClaiming, within
+ * CLAIMING_WORK_BUDGET: about a second for a typical couple, a few for the largest plan), in a worker
+ * thread of the heavy slots, one heavy job at a time for `userId` as a projection is.
+ */
+export async function runClaiming(model: RetirementModel, plan: RetirementClaimingAnswer['plan'], userId: number, run: WorkerRunOptions = {}): Promise<RetirementClaimingAnswer> {
+  if (usersRunning.has(userId)) throw projectionInProgress();
+  usersRunning.add(userId);
+  try {
+    return await runInWorker<RetirementClaimingAnswer>({ kind: 'claiming', model, plan }, run);
   } finally {
     usersRunning.delete(userId);
   }

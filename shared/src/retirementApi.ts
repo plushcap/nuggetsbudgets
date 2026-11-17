@@ -97,6 +97,24 @@ export const householdPersonCreateSchema = z.object({
   user_id: rowIdInput('user_id must be a user id').nullable().optional(),
   sex: householdSex.nullable().optional(),
   sort_order: wholeNumberInput(-1_000_000, 1_000_000, 'sort_order must be a whole number').optional(),
+  /** A child of 18 still in high school: their Social Security child's benefit runs to 19. Only for a child (else 400). */
+  in_high_school: z.boolean({ error: 'in_high_school must be true or false' }).optional(),
+  /**
+   * A former spouse whose record may pay a divorced spouse's benefit (an adult's only, else 400);
+   * null removes it. Their benefit at full retirement age, birth date and the marriage's length;
+   * the divorce's date (null: more than two years ago) and, when they have died, the day.
+   */
+  former_spouse: z
+    .object({
+      benefit_at_fra: decimalInput(2, 'former_spouse.benefit_at_fra must be an amount', { precision: 12 }).refine(isNonNegativeDecimal, 'former_spouse.benefit_at_fra must be zero or more'),
+      birth_date: calendarDay,
+      marriage_years: wholeNumberInput(0, 100, 'former_spouse.marriage_years must be a whole number of years from 0 to 100'),
+      divorce_date: calendarDay.nullable().optional(),
+      death_date: calendarDay.nullable().optional(),
+    })
+    .strict()
+    .nullable()
+    .optional(),
 });
 export type HouseholdPersonCreateInput = z.infer<typeof householdPersonCreateSchema>;
 
@@ -113,6 +131,10 @@ export const householdPersonSchema = z.object({
   user_id: z.number().int().nullable(),
   sex: householdSex.nullable(),
   sort_order: z.number().int(),
+  in_high_school: z.boolean(),
+  former_spouse: z
+    .object({ benefit_at_fra: responseAmount, birth_date: dayText, marriage_years: z.number().int(), divorce_date: dayText.nullable(), death_date: dayText.nullable() })
+    .nullable(),
   created_at: instant,
   updated_at: instant,
 });
@@ -192,6 +214,12 @@ export const retirementPlanPersonBodySchema = z
     healthcare_pre65_monthly: planAmount('healthcare_pre65_monthly').nullable(),
     /** Medicare's cost a month from 65 (Part B, Part D and a Medigap plan), in today's dollars; null: the national figures. */
     healthcare_medicare_monthly: planAmount('healthcare_medicare_monthly').nullable(),
+    /** The day the salary was last set: set to today when the salary changes, unless sent; for an "out of date" warning after a year. */
+    salary_as_of: calendarDay.nullable(),
+    /** The day the typed Social Security benefit (at full retirement age, or in payment) was last set, as salary_as_of. */
+    ss_benefit_as_of: calendarDay.nullable(),
+    /** The age a married survivor takes the survivor benefit at, in months (720, 60, to 840, 70); null: their own claim age. */
+    ss_survivor_claim_age_months: wholeNumberInput(720, 840, 'ss_survivor_claim_age_months must be from 720 (60) to 840 (70)').nullable(),
     /** The plan's own row's `updated_at` as read: a change saved since (or the row gone) is 409 STALE_WRITE. */
     if_updated_at: ifUpdatedAt,
   })
@@ -212,6 +240,9 @@ export const retirementPlanPersonSchema = z.object({
   healthcare_included: z.boolean(),
   healthcare_pre65_monthly: nullableResponseAmount,
   healthcare_medicare_monthly: nullableResponseAmount,
+  salary_as_of: dayText.nullable(),
+  ss_benefit_as_of: dayText.nullable(),
+  ss_survivor_claim_age_months: z.number().int().nullable(),
   /** A scenario's row: the fields it overrides (the rest are the base's); empty in a base plan's row. */
   overridden_fields: z.array(z.string()),
   created_at: instant.nullable(),
@@ -246,6 +277,8 @@ export const retirementAccountSettingsBodySchema = z
     employer_match_percent: percentInput('employer_match_percent', 2, 6, 0, 200).nullable(),
     /** The salary percent the match is on (6 in "50% up to 6%"); set and cleared with employer_match_percent. */
     employer_match_limit_percent: percentInput('employer_match_limit_percent', 2, 5, 0, 100).nullable(),
+    /** The day the contributions were last set: set to today when any of them changes, unless sent; for an "out of date" warning after a year. */
+    contributions_as_of: calendarDay.nullable(),
     /** The plan's own row's `updated_at` as read: a change saved since (or the row gone) is 409 STALE_WRITE. */
     if_updated_at: ifUpdatedAt,
   })
@@ -267,6 +300,7 @@ export const retirementAccountSettingsSchema = z.object({
   contribution_percent: nullableResponseDecimal,
   employer_match_percent: nullableResponseDecimal,
   employer_match_limit_percent: nullableResponseDecimal,
+  contributions_as_of: dayText.nullable(),
   /** A scenario's row: the fields it overrides (the rest are the base's); empty in a base plan's row. */
   overridden_fields: z.array(z.string()),
   created_at: instant.nullable(),
@@ -815,7 +849,10 @@ export interface RetirementModelWarning {
    * (`person_uuid`). NO_CONTRIBUTIONS: a working adult has no contributions into any account. LOAN_END_UNSET: an
    * item that pays a loan continues for the whole plan, its payoff unknown. NOT_US_CURRENCY: the
    * ledger's currency isn't US dollars, and the plan's tax and Social Security are US federal rules.
-   * See retirementModelWarnings.
+   * INPUT_STALE: a figure typed by hand (a salary, a typed Social Security benefit or a statement,
+   * an account's contributions) was last set over a year ago (`person_uuid` or `account_uuid`).
+   * SS_EARNINGS_TEST: the earnings test withholds benefits of someone who claims before full
+   * retirement age while earning (`person_uuid`). See retirementModelWarnings.
    */
   code:
     | 'BALANCE_UNAVAILABLE'
@@ -839,7 +876,9 @@ export interface RetirementModelWarning {
     | 'SS_BENEFIT_MISSING'
     | 'NO_CONTRIBUTIONS'
     | 'LOAN_END_UNSET'
-    | 'NOT_US_CURRENCY';
+    | 'NOT_US_CURRENCY'
+    | 'INPUT_STALE'
+    | 'SS_EARNINGS_TEST';
   /** The account it is about; null for the codes about no account. */
   account_uuid: string | null;
   /** For CASH_FLOW_INVALID and PENSION_SURVIVOR_UNSET: the flow (the model's) it is about. */
@@ -1012,8 +1051,12 @@ export interface RetirementProjectionYearDetail extends RetirementProjectionYear
   income: { salary: string; social_security: string; pension_annuity: string; other: string; total: string };
   spending: { essential: string; optional: string; total: string };
   withdrawals: TreatmentAmounts;
-  /** Social Security by in-plan person: their own, the spousal top-up and the survivor top-up (the plan's cut applied). */
-  social_security_by_person: { person_uuid: string; own: string; spousal: string; survivor: string; total: string }[];
+  /**
+   * Social Security by in-plan person: their own, the spousal top-up, the survivor top-up, the
+   * children's benefits on their record, and what the earnings test withholds of them (the plan's cut
+   * applied); `total` is the four less the withheld.
+   */
+  social_security_by_person: { person_uuid: string; own: string; spousal: string; survivor: string; children: string; withheld: string; total: string }[];
   /**
    * The year's taxes by kind (federal mode; in flat mode only `total` is filled): the federal tax on
    * ordinary income, on long-term gains, the net investment income tax, the flat state tax and payroll
@@ -1100,10 +1143,40 @@ export interface RetirementProjectionPerson {
   ss_spousal: { start_age_months: number; start_year: number; monthly_benefit: string } | null;
   /**
    * After their spouse's death (as the projection has it), the benefit a month (before the cut):
-   * the larger of their own and the survivor benefit, from `start_age_months`; `top_up` is its excess
-   * over their own. Null when none is due (not married, they die first, or the spouse has no benefit).
+   * the larger of their own and the survivor benefit, from `start_age_months`, as it starts; `top_up` is
+   * its excess over their own once both are paid, after its recomputation for months the earnings test
+   * withheld. Null when none is due (not married, they die first, or the spouse has no benefit).
    */
   ss_survivor: { start_age_months: number; start_year: number; monthly_benefit: string; top_up: string } | null;
+  /** Their survivor claim age as set, in months (60 to 70); null: their own claim age. */
+  ss_survivor_claim_age_months: number | null;
+  /**
+   * A benefit on a former spouse's record: a divorced spouse's (`spousal`, its top-up a month) or a
+   * surviving divorced spouse's (`survivor`, the whole benefit), before the cut; null when none. With
+   * `ineligible` the reason none is due (remarried in the plan, a marriage under 10 years).
+   */
+  ss_divorced: { kind: 'spousal' | 'survivor'; start_age_months: number; start_year: number; monthly_benefit: string } | null;
+  ss_divorced_ineligible: 'married_in_plan' | 'marriage_too_short' | null;
+  /** The children's benefits on their record: each child, while the parent is paid (`worker`) or after their death (`survivor`), a month at the start. */
+  ss_children: { child_uuid: string; name: string; as: 'worker' | 'survivor'; start_year: number; end_year: number; monthly_benefit: string }[];
+  /** Their record's family maximum a month, and whether it cuts the benefits on it; null without a benefit. */
+  ss_family_maximum: { monthly: string; applied: boolean } | null;
+  /** What the earnings test withholds of their benefits, by year, and their own benefit from full retirement age once recomputed; null when nothing is. */
+  /**
+   * What the earnings test withholds of their benefits, by year; their own benefit from full
+   * retirement age once recomputed (`monthly_from_fra`), a survivor benefit's from their survivor full
+   * retirement age (`survivor_monthly_from_fra`, null without one), and what the recomputations add a
+   * month in all (`recomputed_rise`: own, spousal and survivor); null when nothing is withheld.
+   */
+  ss_earnings_test: {
+    withheld: { year: number; amount: string; months: number }[];
+    total: string;
+    months: number;
+    monthly_from_fra: string;
+    survivor_monthly_from_fra: string | null;
+    recomputed_rise: string;
+    alive_at_fra: boolean;
+  } | null;
 }
 
 /** GET /api/retirement/plans/:uuid/projection: the engine run on the server over the plan's model, the same code the page runs. */
@@ -1172,5 +1245,7 @@ export interface RetirementProjectionAnswer {
     tax: { mode: 'federal' | 'flat'; as_of: string; table_years: number[]; sources: { label: string; url: string; note: string }[]; not_modelled: string };
     /** The healthcare defaults: their date and sources (retirementHealthcare.ts). */
     healthcare: { as_of: string; medicare_monthly: string; aca_age_40_monthly: string; sources: { label: string; url: string; note: string }[] };
+    /** Every built-in figure with its date and sources (RETIREMENT_FIGURES), and the oldest date: "Figures as of". */
+    figures: { as_of: string; items: { id: string; label: string; as_of: string; sources: { label: string; url: string }[] }[] };
   };
 }

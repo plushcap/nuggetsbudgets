@@ -116,7 +116,7 @@ describe('IncomeSpendingChart', () => {
       </Theme>,
     );
     await userEvent.click(screen.getByRole('button', { name: 'Show data' }));
-    expect(screen.getByRole('columnheader', { name: 'Spousal & survivor SS' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Family SS' })).toBeInTheDocument();
     const rowOf = (year: string) => screen.getAllByRole('row').find((row) => row.textContent?.startsWith(year));
     // 2040: Morgan's own $24,000 and Sasha's $12,000 spousal, after the 22% cut; 2041: Sasha's survivor $24,000, cut.
     expect(rowOf('2040')).toHaveTextContent('2040$18,720$9,360');

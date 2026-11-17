@@ -105,8 +105,8 @@ describe('a married couple in the projection', () => {
     const projection = projectRetirement(model({ people: [alex, blake], accounts: [cash] }));
     const y2028 = yearOf(projection.years, 2028);
     expect(y2028.social_security_by_person).toEqual([
-      { person_uuid: 'alex', own_cents: 2_400_000, spousal_cents: 0, survivor_cents: 0, total_cents: 2_400_000 },
-      { person_uuid: 'blake', own_cents: 0, spousal_cents: 1_200_000, survivor_cents: 0, total_cents: 1_200_000 },
+      { person_uuid: 'alex', own_cents: 2_400_000, spousal_cents: 0, survivor_cents: 0, children_cents: 0, withheld_cents: 0, total_cents: 2_400_000 },
+      { person_uuid: 'blake', own_cents: 0, spousal_cents: 1_200_000, survivor_cents: 0, children_cents: 0, withheld_cents: 0, total_cents: 1_200_000 },
     ]);
     expect(y2028.income.social_security_cents).toBe(3_600_000);
     // 2027: July to December.
@@ -141,8 +141,8 @@ describe('a married couple in the projection', () => {
     ]);
     expect(y2031.filing_status).toBe('single');
     expect(y2031.social_security_by_person).toEqual([
-      { person_uuid: 'alex', own_cents: 0, spousal_cents: 0, survivor_cents: 0, total_cents: 0 },
-      { person_uuid: 'blake', own_cents: 0, spousal_cents: 0, survivor_cents: 2_400_000, total_cents: 2_400_000 },
+      { person_uuid: 'alex', own_cents: 0, spousal_cents: 0, survivor_cents: 0, children_cents: 0, withheld_cents: 0, total_cents: 0 },
+      { person_uuid: 'blake', own_cents: 0, spousal_cents: 0, survivor_cents: 2_400_000, children_cents: 0, withheld_cents: 0, total_cents: 2_400_000 },
     ]);
     // The horizon still runs to Blake's planning age (95 in 2055).
     expect(projection.years.at(-1)?.year).toBe(2055);

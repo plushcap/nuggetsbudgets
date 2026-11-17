@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isMainThread, Worker } from 'node:worker_threads';
 import { RetirementFiguresOutOfRange, SIMULATION_WORK_BUDGET, collapseSpending, projectRetirement, retirementModelWarnings, simulationPathsWithinBudget, runProjectionJob, simulateRetirement, simulationPathWork, simulationPathsAllowed, type ProjectionJob, type RetirementModel } from '@nuggets/shared';
 import { DomainError } from '../../domainErrors.js';
-import { MAX_CONCURRENT_SIMULATIONS, MODEL_WARNINGS_INLINE_ROWS, runModelWarnings, runProjection, runSimulation } from '../simulationRunner.js';
+import { MAX_CONCURRENT_SIMULATIONS, MODEL_WARNINGS_INLINE_ROWS, runClaiming, runModelWarnings, runProjection, runSimulation } from '../simulationRunner.js';
 import { account, cashFlow, model, person, spendingItem } from './retirementFixtures.js';
 
 const plan = (): RetirementModel =>
@@ -51,6 +51,18 @@ describe('runSimulation', () => {
     // The slot is given back.
     await expect(runSimulation(plan(), { paths: 100, solve_spending: false })).resolves.toMatchObject({ paths: 100 });
   }, 60_000);
+
+  it('answers a projection’s and a claiming search’s worker out of memory as SIMULATION_FAILED too', async () => {
+    const heavy = { ...plan(), spending: Array.from({ length: 300_000 }, (_, i) => spendingItem({ budget_item_uuid: `item-${i}`, name: `Item ${i}`, monthly_cents: 1 })) };
+    const small = { resourceLimits: { maxOldGenerationSizeMb: 16 } };
+    const answer = { plan: { uuid: 'p', name: 'P', is_scenario: false, base_plan_uuid: 'p' }, model: heavy } as unknown as ProjectionJob['answer'];
+    const projection = await runProjection({ answer, detail: 'summary', simulation: null }, 901, small).catch((err: unknown) => err);
+    expect(projection).toMatchObject({ status: 503, code: 'SIMULATION_FAILED' });
+    const claiming = await runClaiming(heavy, answer.plan, 902, small).catch((err: unknown) => err);
+    expect(claiming).toMatchObject({ status: 503, code: 'SIMULATION_FAILED' });
+    // Each user's turn is given back.
+    await expect(runClaiming(plan(), answer.plan, 902)).resolves.toMatchObject({ plan: { uuid: 'p' } });
+  }, 120_000);
 
   it('ends the worker when the request is given up, and frees its slot', async () => {
     const terminate = vi.spyOn(Worker.prototype, 'terminate');

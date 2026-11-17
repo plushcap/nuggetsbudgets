@@ -253,7 +253,19 @@ export const BurnDownChart: React.FC<BurnDownProps> = ({ years, markers }) => {
 };
 
 /** Social Security in two parts: each person's own benefit, and the spousal and survivor top-ups on it. */
-const INCOME_KEYS = ['Salary', 'Social Security', 'Spousal & survivor SS', 'Pensions & annuities', 'Other income', 'From savings'] as const;
+const INCOME_KEYS = ['Salary', 'Social Security', 'Family SS', 'Pensions & annuities', 'Other income', 'From savings'] as const;
+
+/** A year's Social Security as paid: each person's own, and the rest (spousal, survivor, children's), the earnings test's withholding taken from their own first. */
+function socialSecurityParts(y: ProjectionYear): { own: number; family: number } {
+  let own = 0;
+  let family = 0;
+  for (const p of y.social_security_by_person) {
+    const fromOwn = Math.min(p.own_cents, p.withheld_cents);
+    own += p.own_cents - fromOwn;
+    family += p.spousal_cents + p.survivor_cents + p.children_cents - (p.withheld_cents - fromOwn);
+  }
+  return { own, family };
+}
 type IncomeKey = (typeof INCOME_KEYS)[number];
 type IncomeBar = Record<IncomeKey, number> & { year: string; essentialSpending: number; allSpending: number };
 
@@ -282,8 +294,9 @@ export const IncomeSpendingChart: React.FC<{ years: readonly ProjectionYear[] }>
   const data: IncomeBar[] = years.map((y) => ({
     year: String(y.year),
     Salary: centsToAmount(y.income.salary_cents),
-    'Social Security': centsToAmount(y.social_security_by_person.reduce((sum, p) => sum + p.own_cents, 0)),
-    'Spousal & survivor SS': centsToAmount(y.social_security_by_person.reduce((sum, p) => sum + p.spousal_cents + p.survivor_cents, 0)),
+    'Social Security': centsToAmount(socialSecurityParts(y).own),
+    // Spousal, survivor and children's benefits.
+    'Family SS': centsToAmount(socialSecurityParts(y).family),
     'Pensions & annuities': centsToAmount(y.income.pension_annuity_cents),
     'Other income': centsToAmount(y.income.other_cents),
     'From savings': centsToAmount(y.withdrawals_total_cents),
