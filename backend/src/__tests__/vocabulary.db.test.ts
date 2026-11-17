@@ -41,6 +41,8 @@ const NOT_LISTS: Readonly<Record<string, string>> = {
   'holding_events.holding_events_adjusted_through_action_check': 'the event types that can be adjusted for later splits, a few of the list',
   'login_throttles.login_throttles_throttle_key_check': 'a hex digest (regex)',
   'retirement_plans.retirement_plans_settings_check': 'the settings are a JSON object',
+  'social_security_statements.social_security_statements_estimates_check': 'the estimates are a JSON object',
+  'social_security_statements.social_security_statements_earnings_check': 'the earnings are a JSON array',
   'accounts.accounts_tax_split_check': 'the split is a JSON object',
   'accounts.accounts_asset_mix_check': 'the mix is a JSON object',
   'accounts.accounts_tax_split_mixed_check': 'a split exactly when the treatment is mixed',

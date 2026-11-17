@@ -141,7 +141,7 @@ const HouseholdPeopleCard: React.FC<HouseholdPeopleCardProps> = ({ people, loadi
   const deletePerson = async (person: HouseholdPerson) => {
     const confirmed = await confirmAsync({
       title: `Delete ${person.name}?`,
-      message: 'They leave the household’s people. Accounts they own keep their balances, with no owner.',
+      message: 'They leave the household’s people, with their Social Security statement if they have one. Accounts they own keep their balances, with no owner.',
       confirmText: 'Delete',
     });
     if (!confirmed) return;

@@ -1424,6 +1424,41 @@ export interface Sessions {
   uuid: Generated<string>;
 }
 
+export interface SocialSecurityStatements {
+  /**
+   * The date of birth on the statement, to compare with the person's; never used in its place.
+   */
+  birth_date: string | null;
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  /**
+   * The earnings record by year, [{"year": 2020, "fica": "52000.00", "medicare": "52000.00"}], null where a year isn't posted yet.
+   */
+  earnings: Generated<Json>;
+  /**
+   * SSA's other estimates, whole dollars a month as given (socialSecurityStatementEstimatesSchema in @nuggets/shared): by claim age, early, delayed, disability, survivors and the death benefit.
+   */
+  estimates: Generated<Json>;
+  /**
+   * The full retirement age the statement gives, in months.
+   */
+  full_retirement_age_months: number | null;
+  /**
+   * SSA's estimate a month at full retirement age, whole dollars as given; NULL when the statement has none.
+   */
+  full_retirement_estimate: Numeric | null;
+  id: Generated<number>;
+  person_id: number;
+  /**
+   * The statement file's creation date.
+   */
+  statement_date: string;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
+  uuid: Generated<string>;
+}
+
 export interface StoredImages {
   byte_size: number;
   created_at: Generated<Timestamp>;
@@ -1803,6 +1838,7 @@ export interface DB {
   security_corporate_actions: SecurityCorporateActions;
   security_prices: SecurityPrices;
   sessions: Sessions;
+  social_security_statements: SocialSecurityStatements;
   stored_images: StoredImages;
   system_settings: SystemSettings;
   taggings: Taggings;

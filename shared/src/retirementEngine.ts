@@ -21,6 +21,7 @@ import { settingsReturns, type RetirementPlanSettings } from './retirementSettin
 import { deathMonthIndex, marriedCouple, socialSecurityPlans, type PersonSocialSecurityPlan } from './retirementSocialSecurity.js';
 import { additionalMedicareTax, payrollTax, requiredDistributionCents, returnTax, taxYearParams, type ReturnTax, type TaxYearParams } from './retirementTax.js';
 import { SEP_WAGE_SHARE, contributionLimitsFor } from './retirementContributionLimits.js';
+import { hasWages, personWorks } from './retirementWork.js';
 
 /**
  * The deterministic retirement projection, and the two solvers built on it. Pure: the same model
@@ -209,20 +210,8 @@ function contributionLimitKind(account: RetirementModelAccount): 'workplace' | '
 /** The household's adults, whose deaths turn its spending to the survivor share, and whose last death ends the plan. */
 const ADULT_RELATIONSHIPS: ReadonlySet<string> = new Set(['self', 'spouse', 'partner']);
 
-/** Whether a person has wages to retire from: a salary, or part-time work of their own. */
-function hasWages(model: Pick<RetirementModel, 'cash_flows'>, person: RetirementModelPerson): boolean {
-  return person.annual_salary_cents > 0 || model.cash_flows.some((flow) => flow.direction === 'income' && flow.kind === 'part_time' && flow.owner_person_uuid === person.uuid);
-}
-
-/**
- * Whether an in-plan person works, so has a retirement the household waits for: a retirement age,
- * and wages to retire from (a salary above 0, or a part-time cash flow of their own). An adult with
- * a retirement age but no wages (at home, say) is not working: they don't hold back the household's
- * retirement, and their accounts take no contributions.
- */
-export function personWorks(model: Pick<RetirementModel, 'cash_flows'>, person: RetirementModelPerson): boolean {
-  return person.in_plan && person.retirement_age_months !== null && hasWages(model, person);
-}
+// Who works: retirementWork.ts (Social Security's earnings record reads it too).
+export { personWorks } from './retirementWork.js';
 
 /** A split's parts above zero, largest first (ties in treatment order). */
 function partsOf(split: Partial<Record<ModelTaxTreatment, number>>): [ModelTaxTreatment, number][] {
@@ -465,7 +454,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
 
   // People. Social Security pays from the first month the person is the claim age throughout
   // (retirementSocialSecurity.ts): SSA counts an age attained the day before the birthday.
-  const ssPlans = new Map(socialSecurityPlans(model).map((plan) => [plan.person_uuid, plan]));
+  const ssPlans = new Map(socialSecurityPlans(model, options.retirement_override).map((plan) => [plan.person_uuid, plan]));
   const states = new Map<string, PersonState>();
   for (const person of model.people) {
     const birthIndex = monthIndexOf(person.birth_date);

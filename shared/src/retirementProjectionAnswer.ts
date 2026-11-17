@@ -7,6 +7,8 @@ import { DISCLOSURE_TEXT, RETIREMENT_RETURN_SETS, settingsReturns } from './reti
 import { RETIREMENT_RETURN_RISK, SIMULATION_METHOD_TEXT, simulateRetirement, type RetirementSimulation, type SimulationOptions, type SimulationPercentiles } from './retirementSimulation.js';
 import { claimFactor, fullRetirementAgeMonths, monthlyBenefitCents } from './socialSecurity.js';
 import { socialSecurityPlans } from './retirementSocialSecurity.js';
+import { benefitSummary } from './socialSecurityEarnings.js';
+import { hasWages } from './retirementWork.js';
 import { FEDERAL_TAX_TABLES, RETIREMENT_TAX_AS_OF, RETIREMENT_TAX_NOT_MODELLED, RETIREMENT_TAX_SOURCES } from './retirementTax.js';
 
 /**
@@ -167,6 +169,8 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
       const fra = fullRetirementAgeMonths(p.birth_date);
       const claim = p.ss_claim_age_months ?? fra;
       const ss = ssPlanOf.get(p.uuid);
+      const benefit = benefitSummary(p, model.start_date, hasWages(model, p));
+      const atFra = benefit.benefit_at_fra_cents;
       return {
         person_uuid: p.uuid,
         name: p.name,
@@ -178,8 +182,21 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
         full_retirement_age_months: fra,
         ss_claim_age_months: claim,
         ss_claim_factor: claimFactor(p.birth_date, claim),
-        ss_benefit_at_fra: p.ss_benefit_at_fra_cents === null ? null : centsText(p.ss_benefit_at_fra_cents),
-        ss_monthly_benefit: centsText(!p.in_plan || p.ss_benefit_at_fra_cents === null ? 0 : monthlyBenefitCents(p.ss_benefit_at_fra_cents, p.birth_date, claim)),
+        ss_benefit_at_fra: atFra === null ? null : centsText(atFra),
+        ss_benefit_source: benefit.source,
+        ss_typed_benefit_at_fra: p.ss_benefit_at_fra_cents === null ? null : centsText(p.ss_benefit_at_fra_cents),
+        ss_statement:
+          benefit.computation && p.ss_earnings
+            ? {
+                statement_date: p.ss_earnings.statement_date,
+                ssa_full_retirement_estimate: p.ss_earnings.fra_estimate_cents === null ? null : centsText(p.ss_earnings.fra_estimate_cents),
+                statement_assumption_benefit: centsText(benefit.calibration?.ours_cents ?? 0),
+                credits: benefit.computation.credits,
+                insured: benefit.computation.insured,
+                aime: centsText(Math.round(benefit.computation.aime_dollars * 100)),
+              }
+            : null,
+        ss_monthly_benefit: centsText(!p.in_plan || atFra === null ? 0 : monthlyBenefitCents(atFra, p.birth_date, claim)),
         death_age_years: ss ? ss.death_age_years : null,
         death_year: ss ? yearOf(ss.death_index) - 1 : null,
         spouse_eligibility: ss?.eligibility ?? null,

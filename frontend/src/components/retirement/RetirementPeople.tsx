@@ -7,11 +7,14 @@ import { Badge, Button, Dialog, Flex, Grid, Link as TextLink, Text } from '@radi
 import {
   SS_MAX_CLAIM_AGE_MONTHS,
   SS_MIN_CLAIM_AGE_MONTHS,
+  benefitAtFraCents,
   claimFactor,
+  hasWages,
   fullRetirementAgeMonths,
   monthlyBenefitCents,
   socialSecurityPlans,
   type PersonSocialSecurityPlan,
+  type RetirementModelCashFlow,
   type RetirementModelPerson,
   type RetirementPlanPersonBody,
 } from '@nuggets/shared';
@@ -31,6 +34,7 @@ import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import HouseholdPeopleCard from './HouseholdPeopleCard';
+import SocialSecurityStatementPanel from './SocialSecurityStatementPanel';
 import ScenarioChange from './ScenarioChange';
 import { bodyToSend } from './scenarioBody';
 import { AmountField, SelectField, TextNumberField, amountText, amountValue, numberText, type Choice } from './formParts';
@@ -104,7 +108,20 @@ const yearOfIndex = (index: number): number => Math.floor(index / 12);
  * A person's Social Security beyond their own benefit: the spousal top-up while both live and the
  * survivor benefit after their spouse's death, as the projection pays them; or why there is none.
  */
-export const SocialSecurityRows: React.FC<{ person: RetirementModelPerson; plan: PersonSocialSecurityPlan | undefined; people: readonly RetirementModelPerson[] }> = ({ person, plan, people }) => {
+export const SocialSecurityRows: React.FC<{
+  person: RetirementModelPerson;
+  plan: PersonSocialSecurityPlan | undefined;
+  people: readonly RetirementModelPerson[];
+  startDate: string;
+  /** The plan's cash flows: a person with part-time pay works (retirementWork.ts). */
+  cashFlows?: readonly RetirementModelCashFlow[];
+}> = ({
+  person,
+  plan,
+  people,
+  startDate,
+  cashFlows,
+}) => {
   if (!plan || plan.eligibility === null) return null;
   const spouse = people.find((p) => p.uuid === plan.spouse_uuid);
   const spouseName = spouse?.name ?? 'their partner';
@@ -120,7 +137,11 @@ export const SocialSecurityRows: React.FC<{ person: RetirementModelPerson; plan:
   // Each dies at the end of the year they reach their death age (else their planning age).
   const spouseDeathYear = spouse ? Number(spouse.birth_date.slice(0, 4)) + (spouse.death_age_years ?? spouse.planning_age_years) : null;
   const outlives = spouseDeathYear !== null && spouseDeathYear < yearOfIndex(plan.death_index) - 1;
-  const spouseBenefit = spouse?.ss_benefit_at_fra_cents ?? null;
+  // As the plan uses them: from a statement's earnings record, else typed.
+  // A person who doesn't work in the plan earns no more years on their record.
+  const flows = { cash_flows: cashFlows ? [...cashFlows] : [] };
+  const spouseBenefit = spouse ? benefitAtFraCents(spouse, startDate, null, hasWages(flows, spouse)) : null;
+  const ownBenefit = benefitAtFraCents(person, startDate, null, hasWages(flows, person));
   return (
     <>
       <KeyValueRow
@@ -131,7 +152,7 @@ export const SocialSecurityRows: React.FC<{ person: RetirementModelPerson; plan:
             ? `From ${ageText(plan.spousal.start_age_months)} (${yearOfIndex(plan.spousal.start_index)}), while both live: half of ${spouseName}’s benefit at full retirement age less their own, reduced if started early.`
             : spouseBenefit === null || spouseBenefit === 0
               ? `${spouseName} has no Social Security benefit entered.`
-              : (person.ss_benefit_at_fra_cents ?? 0) * 2 >= spouseBenefit
+              : (ownBenefit ?? 0) * 2 >= spouseBenefit
                 ? `Their own benefit is at least half of ${spouseName}’s.`
                 : 'In this plan one of them dies before both have claimed, so it never starts.'
         }
@@ -161,12 +182,17 @@ interface PlanPersonDialogProps {
   person: RetirementModelPerson;
   planUuid: string;
   isScenario: boolean;
+  /** The model's start: the Social Security figures in effect then. */
+  startDate: string;
+  /** The plan's cash flows: a person with part-time pay works (retirementWork.ts). */
+  cashFlows?: readonly RetirementModelCashFlow[];
 }
 
 /** The body the form says. */
 const personBody = (values: PlanPersonFormData): RetirementPlanPersonBody => ({
   retirement_age_months: values.working ? Number(values.retirement_age_years) * 12 + Number(values.retirement_age_months) : null,
-  annual_salary: amountText(values.annual_salary) ?? '0.00',
+  // Not working is no salary: the server refuses a salary without a retirement age.
+  annual_salary: values.working ? (amountText(values.annual_salary) ?? '0.00') : '0.00',
   salary_growth_percent: values.salary_growth_percent.trim(),
   ss_benefit_at_fra: amountText(values.ss_benefit_at_fra),
   ss_claim_age_months: values.ss_claim_age === FRA ? null : Number(values.ss_claim_age),
@@ -174,7 +200,7 @@ const personBody = (values: PlanPersonFormData): RetirementPlanPersonBody => ({
   death_age_years: values.death_age_years.trim() === '' ? null : Number(values.death_age_years),
 });
 
-const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange, person, planUuid, isScenario }) => {
+const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange, person, planUuid, isScenario, startDate, cashFlows }) => {
   const put = usePutRetirementPlanPersonMutation();
   const initial = formOf(person);
   const { control, handleSubmit, reset, formState, setValue } = useForm<PlanPersonFormData>({
@@ -185,7 +211,25 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
   const working = useWatch({ control, name: 'working' });
   const benefit = useWatch({ control, name: 'ss_benefit_at_fra' });
   const claim = useWatch({ control, name: 'ss_claim_age' });
+  const ageYears = useWatch({ control, name: 'retirement_age_years' });
+  const ageMonths = useWatch({ control, name: 'retirement_age_months' });
+  const salary = useWatch({ control, name: 'annual_salary' });
   const { errors } = formState;
+  // With a statement the benefit is worked out from its earnings at the retirement age and salary
+  // in the form, as the plan will: the typed figure is kept but not used.
+  const fromStatement = person.ss_earnings
+    ? benefitAtFraCents(
+        {
+          ...person,
+          retirement_age_months: working && ageYears.trim() !== '' && !Number.isNaN(Number(ageYears)) ? Number(ageYears) * 12 + Number(ageMonths) : null,
+          annual_salary_cents: salary === null || Number.isNaN(salary) ? 0 : Math.round(salary * 100),
+        },
+        startDate,
+        null,
+        // Not working, or no salary: no more years on the record (a part-time flow of theirs aside).
+        working && ((salary !== null && !Number.isNaN(salary) && salary > 0) || hasWages({ cash_flows: cashFlows ? [...cashFlows] : [] }, { ...person, annual_salary_cents: 0 })),
+      )
+    : null;
   const id = (name: string) => `plan-person-${name}`;
 
   const onSubmit = async (values: PlanPersonFormData) => {
@@ -242,18 +286,27 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
               id={id('ss')}
               label="Social Security at full retirement age, a month"
               error={errors.ss_benefit_at_fra}
+              disabled={fromStatement !== null}
               hint={
-                <>
-                  Where to find it: your Social Security Statement at{' '}
-                  <TextLink href="https://www.ssa.gov/myaccount/" target="_blank" rel="noopener noreferrer">
-                    ssa.gov/myaccount
-                  </TextLink>
-                  , the estimate at full retirement age. Leave it empty for none.
-                </>
+                fromStatement !== null ? (
+                  <>
+                    From {person.name}’s Social Security statement: the plan works it out from the earnings record at this retirement age and salary,{' '}
+                    <Money amount={centsToAmount(fromStatement)} /> a month. Remove the statement (People tab) to type a figure instead.
+                  </>
+                ) : (
+                  <>
+                    Where to find it: your Social Security Statement at{' '}
+                    <TextLink href="https://www.ssa.gov/myaccount/" target="_blank" rel="noopener noreferrer">
+                      ssa.gov/myaccount
+                    </TextLink>
+                    , the estimate at full retirement age (it assumes you work until then). Leave it empty for none, or add the statement itself on the
+                    People tab and the plan works it out.
+                  </>
+                )
               }
             />
             <SelectField control={control} name="ss_claim_age" id={id('claim')} label="Claims Social Security at" choices={claimChoices(person.birth_date)} />
-            <ClaimPreview birthDate={person.birth_date} benefitAtFra={benefit} claim={claim} />
+            <ClaimPreview birthDate={person.birth_date} benefitAtFra={fromStatement !== null ? fromStatement / 100 : benefit} claim={claim} />
             <TextNumberField
               control={control}
               name="planning_age_years"
@@ -336,6 +389,7 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
         {inPlan.map((person) => {
           const source = sourceOf(person.uuid);
           const claimMonths = person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date);
+          const benefit = benefitAtFraCents(person, answer.model.start_date, null, hasWages(answer.model, person));
           return (
             <SectionCard
               key={person.uuid}
@@ -365,16 +419,27 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
                 <KeyValueRow label="Raises above inflation" value={`${percentText(person.salary_growth_percent)} a year`} />
                 <KeyValueRow
                   label="Social Security at full retirement age"
-                  value={person.ss_benefit_at_fra_cents === null ? 'None' : <Money amount={centsToAmount(person.ss_benefit_at_fra_cents)} />}
+                  value={benefit === null ? 'None' : <Money amount={centsToAmount(benefit)} />}
+                  {...(person.ss_earnings
+                    ? {
+                        note:
+                          person.ss_benefit_at_fra_cents !== null && person.ss_benefit_at_fra_cents !== benefit ? (
+                            <>
+                              From the statement’s earnings at this retirement age, in place of the <Money amount={centsToAmount(person.ss_benefit_at_fra_cents)} />{' '}
+                              typed
+                            </>
+                          ) : (
+                            'From the statement’s earnings at this retirement age'
+                          ),
+                      }
+                    : {})}
                 />
                 <KeyValueRow
                   label="Claims at"
                   value={`${ageText(claimMonths)} (${percentText(claimFactor(person.birth_date, claimMonths) * 100)})`}
-                  {...(person.ss_benefit_at_fra_cents !== null
-                    ? { note: <>Pays <Money amount={centsToAmount(monthlyBenefitCents(person.ss_benefit_at_fra_cents, person.birth_date, claimMonths))} /> a month</> }
-                    : {})}
+                  {...(benefit !== null ? { note: <>Pays <Money amount={centsToAmount(monthlyBenefitCents(benefit, person.birth_date, claimMonths))} /> a month</> } : {})}
                 />
-                <SocialSecurityRows person={person} plan={ssPlans.get(person.uuid)} people={people} />
+                <SocialSecurityRows person={person} plan={ssPlans.get(person.uuid)} people={people} startDate={answer.model.start_date} cashFlows={answer.model.cash_flows} />
                 <KeyValueRow label="Plan to age" value={String(person.planning_age_years)} />
                 {person.death_age_years !== null && (
                   <KeyValueRow
@@ -384,6 +449,7 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
                   />
                 )}
               </KeyValueList>
+              <SocialSecurityStatementPanel person={person} people={people} startDate={answer.model.start_date} today={today} />
               {!isScenario && (
                 <Flex mt="3">
                   <Button size="1" variant="ghost" color="gray" onClick={() => void removeRow(person, false)} aria-label={`Take ${person.name} out of the plan`}>
@@ -412,7 +478,7 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
         </SectionCard>
       )}
       <HouseholdPeopleCard people={household} loading={isLoading} />
-      {editing && <PlanPersonDialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)} person={editing} planUuid={plan.uuid} isScenario={isScenario} />}
+      {editing && <PlanPersonDialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)} person={editing} planUuid={plan.uuid} isScenario={isScenario} startDate={answer.model.start_date} cashFlows={answer.model.cash_flows} />}
     </PageStack>
   );
 };

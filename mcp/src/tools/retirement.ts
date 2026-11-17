@@ -20,6 +20,7 @@ import {
   SPENDING_AMOUNT_BASES,
   SPENDING_FATES,
   SS_MAX_CLAIM_AGE_MONTHS,
+  SS_STATEMENT_MAX_BYTES,
   SS_MIN_CLAIM_AGE_MONTHS,
   TAX_TREATMENTS,
   calendarDay,
@@ -238,6 +239,42 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     handler: async ({ uuid }, { client }) => client.request('DELETE', apiPath`/api/household-people/${uuid}`),
   });
 
+  // ------------------------------------------------------------ an adult's SSA Statement
+  registerTool(server, ctx, {
+    name: 'upload_social_security_statement',
+    title: 'Upload Social Security statement',
+    description:
+      'Save a household adult’s (self, spouse or partner) SSA Statement from the text of its Statement data XML file (my Social Security at ssa.gov/myaccount → “Download Statement data”), replacing the one they had. ' +
+      'The server keeps the statement’s date, the birth date on it, SSA’s estimates and the earnings record by year (not the name, not the file), and a retirement plan then computes their benefit at full retirement age from the earnings at the plan’s retirement age (stopping work early lowers it), in place of a typed ss_benefit_at_fra; spousal and survivor benefits follow. ' +
+      'Refused: 400 SS_STATEMENT_INVALID for text that isn’t that file (a PDF’s text, an earnings table), 400 SS_STATEMENT_NOT_ADULT for a child. Answers the statement as get_social_security_statement does.',
+    inputSchema: {
+      uuid,
+      xml: z.string().min(1).max(SS_STATEMENT_MAX_BYTES).describe('The whole Statement data XML file, as text.'),
+    },
+    destructive: true,
+    handler: async ({ uuid, xml }, { client }) => client.post(apiPath`/api/household-people/${uuid}/social-security-statement`, { xml }),
+  });
+
+  registerTool(server, ctx, {
+    name: 'get_social_security_statement',
+    title: 'Get Social Security statement',
+    description:
+      'Return a household person’s SSA Statement (statement: null when they have none): statement_date, age_days and stale (over a year old: ask for a new one), birth_date and birth_date_matches (the person’s), full_retirement_age_months, full_retirement_estimate (SSA’s, a month: it assumes work goes on at the latest earnings until then), estimates (by claim age, disability, survivors, death benefit), earnings by year (fica and medicare; null: not posted yet) and computed: credits, insured (40 credits), statement_assumption_benefit (our computation of SSA’s estimate, to compare) and difference_percent. ' +
+      'The benefit a plan uses with it is in get_retirement_projection’s people (ss_benefit_source statement, ss_benefit_at_fra).',
+    inputSchema: { uuid },
+    readOnly: true,
+    handler: async ({ uuid }, { client }) => client.get(apiPath`/api/household-people/${uuid}/social-security-statement`),
+  });
+
+  registerTool(server, ctx, {
+    name: 'delete_social_security_statement',
+    title: 'Delete Social Security statement',
+    description: 'Remove a household person’s SSA Statement (404 when they have none): plans go back to their typed ss_benefit_at_fra.',
+    inputSchema: { uuid },
+    destructive: true,
+    handler: async ({ uuid }, { client }) => client.request('DELETE', apiPath`/api/household-people/${uuid}/social-security-statement`),
+  });
+
   // ------------------------------------------------------------ plans
   registerTool(server, ctx, {
     untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
@@ -338,7 +375,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     description:
       'Run a plan’s (or scenario’s) projection on the server, with the engine the Retirement page runs, and return its answers: summary (success: no shortfall and the ending balance at or above the target; depletion_year: the first year with a shortfall; ending_balance; total_shortfall), ' +
       'earliest_retirement (for each working person, the earliest retirement age in months up to 75 at which the plan succeeds, and its date; null when none does), sustainable_spending (the most spending the plan supports: monthly_spending a month in today’s money in year, the first full calendar year of the household’s retirement, when the last working person has retired; scope optional means essential spending kept and optional scaled by multiplier, all means everything scaled; capped true means the plan supports more than monthly_spending, which is then a floor), ' +
-      'people (each one’s full retirement age, the claim age used, the claim factor and Social Security benefit a month; death_age_years and death_year, the end of the year they die in; spouse_eligibility: spouse for a married self and spouse, partner_not_eligible for an unmarried couple, whom Social Security pays no spousal or survivor benefit; ss_spousal, the spousal top-up on their own benefit and when it starts; ss_survivor, the benefit after their spouse’s death when it is larger than their own, and its top-up over it), ' +
+      'people (each one’s full retirement age, the claim age used, the claim factor and Social Security benefit a month; ss_benefit_source, statement when the benefit at full retirement age (ss_benefit_at_fra) is computed from their uploaded SSA Statement’s earnings at their planned retirement age, else typed or none, with ss_typed_benefit_at_fra and ss_statement: its date, SSA’s estimate, our computation of that estimate, credits, insured and the AIME; death_age_years and death_year, the end of the year they die in; spouse_eligibility: spouse for a married self and spouse, partner_not_eligible for an unmarried couple, whom Social Security pays no spousal or survivor benefit; ss_spousal, the spousal top-up on their own benefit and when it starts; ss_survivor, the benefit after their spouse’s death when it is larger than their own, and its top-up over it), ' +
       'years (each with alive per person, filing_status married or single, survivor_household when spending is at the survivor share, taxes, tax_mode, rmd (the required minimum distributions) and marginal_rate_percent (the federal ordinary-income bracket the next amount of ordinary income falls in: not the rate on long-term gains, the NIIT or state tax; null in flat mode); with detail summary, the default, a compact year-by-year series; with detail years, every figure: balances and withdrawals by treatment, income by source, Social Security by person as own, spousal and survivor, and tax: federal_ordinary, capital_gains, niit, state, payroll, total, taxable_social_security, rmd, agi, taxable_income, capital_gains_income (the long-term gains withdrawn), marginal_rate_percent and returns (one joint, or one or two single); in flat mode only its total is filled), warnings (the model’s, by code; among them DEATH_AGE_PASSED: a person’s death age, or planning age, is at or below their age today, so the plan has them die at the end of its first year or before, with person_uuid; PENSION_SURVIVOR_UNSET: a pension or annuity of one of a married couple has no survivor_percent, so it stops at its owner’s death, with cash_flow_uuid and person_uuid: ask whether it is joint-and-survivor, and set its percent, or 0 for single-life), the disclosure and the assumptions (the effective settings, the return set’s source and as-of date, and tax: the mode, the published tables’ years, their sources and what isn’t modelled). ' +
       'With simulate true it also runs the market simulation (Monte Carlo: lognormal, correlated yearly returns for stock, bonds and cash around the return set, seeded): simulation.spending_supported (the spending a month, scaled as sustainable_spending is, at which target_success_percent of the paths succeed: lead with this amount), success_rate and shortfall_chance (shares 0 to 1 of the paths: no shortfall and the target met; any year short, a cut), bands (the 10th to 90th percentiles of the total balance by year), ending_balance percentiles, depletion (the year by which half the paths, median_year, and one in ten, p10_year, run out, with the age then of the first person alive that year, median_name / p10_name; null when fewer paths run out), the method, and the volatility and correlation assumptions with their sources. ' +
       `paths and seed replace the plan’s (at most ${RETIREMENT_ROUTE_SIMULATION_MAX_PATHS} paths here; a plan set to more is capped, paths_capped; a run past the server’s time limit, or with too many running, is refused 503 SIMULATION_TIMED_OUT or SIMULATION_BUSY: try again later or with fewer paths). Report amounts first and the chance second, say results vary with each run (give the seed) and that it is hypothetical. ` +
@@ -362,7 +399,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     title: 'Set a plan person',
     description:
       'Put a household person in a plan, or change how the plan models them: retirement_age_months (null: already retired or not working), annual_salary (gross, a year), salary_growth_percent (real, above inflation, a year), ' +
-      'ss_benefit_at_fra (Social Security a month at full retirement age, from their SSA Statement; null for none), ss_claim_age_months (744 to 840, 62 to 70; null claims at full retirement age), planning_age_years (50 to 120: how long the plan runs for them, and the age they die at, at the end of that year, unless death_age_years says otherwise), death_age_years (0 to 120: the age they die at, at the end of that year, for a scenario of an early death; null is their planning age; the plan runs on to the last survivor’s). ' +
+      'ss_benefit_at_fra (Social Security a month at full retirement age, from their SSA Statement; null for none; not used while they have a statement uploaded with upload_social_security_statement, whose earnings record the plan computes it from), ss_claim_age_months (744 to 840, 62 to 70; null claims at full retirement age), planning_age_years (50 to 120: how long the plan runs for them, and the age they die at, at the end of that year, unless death_age_years says otherwise), death_age_years (0 to 120: the age they die at, at the end of that year, for a scenario of an early death; null is their planning age; the plan runs on to the last survivor’s). ' +
       'A married self and spouse get the spousal top-up (up to half the other’s benefit at full retirement age, less their own, reduced if started early, from the later of the two claims) and, after a death, the survivor benefit; an unmarried partner gets neither. ' +
       AGES_IN_MONTHS + ' ' + TODAYS_DOLLARS + ' Only the fields sent change. ' + SCENARIO_ROWS + ' estimate_social_security_benefit shows the benefit at each claim age.',
     inputSchema: {

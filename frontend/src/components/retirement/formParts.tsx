@@ -138,10 +138,12 @@ interface AmountFieldProps<T extends FieldValues> {
   label: string;
   error?: FieldError | undefined;
   hint?: React.ReactNode;
+  /** Shown but not editable (the figure comes from elsewhere: the hint says where). */
+  disabled?: boolean;
 }
 
 /** Money, in a CurrencyInput: null for an empty box, NaN for text it can't read. */
-export function AmountField<T extends FieldValues>({ control, name, id, label, error, hint }: AmountFieldProps<T>) {
+export function AmountField<T extends FieldValues>({ control, name, id, label, error, hint, disabled = false }: AmountFieldProps<T>) {
   return (
     <FormField label={label} htmlFor={id} hint={hint} error={error?.message}>
       <Controller
@@ -153,6 +155,7 @@ export function AmountField<T extends FieldValues>({ control, name, id, label, e
             {...nullableAmountInput(field.value as number | null, field.onChange)}
             onBlur={field.onBlur}
             hideOwnHint
+            disabled={disabled}
             placeholder="0.00"
             {...fieldErrorProps(id, error)}
           />
