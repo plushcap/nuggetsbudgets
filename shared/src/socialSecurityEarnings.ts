@@ -296,11 +296,14 @@ function latestEarnings(record: SsEarningsRecord): number {
  */
 export function plannedEarnings(record: SsEarningsRecord, person: EarningsPerson, retirementAgeMonths: number | null, startDate?: string): EarningsYear[] {
   const out = record.earnings.map((e) => ({ ...e }));
+  // Years filled in as not posted yet (the latest posted year's earnings): already the year's pay.
+  const filled = new Set<number>();
   const withPartTime = (): EarningsYear[] => {
-    // Part-time pay in the years after the last posted one that its flows run (their own schedule).
+    // Part-time pay in the years after the last posted one that its flows run (their own schedule),
+    // but a year already filled in.
     const last = lastPostedYear(record);
     for (const pay of person.part_time_earnings ?? []) {
-      if (pay.year <= last || pay.cents <= 0) continue;
+      if (pay.year <= last || pay.cents <= 0 || filled.has(pay.year)) continue;
       const same = out.find((e) => e.year === pay.year);
       if (same) same.cents += pay.cents;
       else out.push({ year: pay.year, cents: pay.cents });
@@ -312,7 +315,10 @@ export function plannedEarnings(record: SsEarningsRecord, person: EarningsPerson
     const latest = latestEarnings(record);
     const statementYear = Number(record.statement_date.slice(0, 4));
     for (const year of new Set(record.unposted_years ?? [])) {
-      if (year > last && year <= statementYear && latest > 0 && record.earnings.length > 0) out.push({ year, cents: latest });
+      if (year > last && year <= statementYear && latest > 0 && record.earnings.length > 0) {
+        out.push({ year, cents: latest });
+        filled.add(year);
+      }
     }
     return withPartTime();
   }

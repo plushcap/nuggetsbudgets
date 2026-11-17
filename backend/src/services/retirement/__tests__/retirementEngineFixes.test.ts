@@ -407,9 +407,9 @@ describe('contribution limits', () => {
   });
 
   it('gives a SEP a quarter of the gross wages, whatever is paid in before it, shared by the person’s SEPs', () => {
-    const paid = (accounts: NonNullable<Parameters<typeof account>[0]>[]) => {
+    const paid = (accounts: NonNullable<Parameters<typeof account>[0]>[], salary = 10_000_000) => {
       const plan = model({
-        people: [person({ birth_date: '1982-03-15', retirement_age_months: 67 * 12, annual_salary_cents: 10_000_000 })],
+        people: [person({ birth_date: '1982-03-15', retirement_age_months: 67 * 12, annual_salary_cents: salary })],
         accounts: [...accounts.map((a) => account({ owner_person_uuid: 'person-a', ...a })), account({ uuid: 'cash' })],
       });
       const report: ProjectionReport = { unallocated_saved_cents: 0, capped: [] };
@@ -428,6 +428,12 @@ describe('contribution limits', () => {
     // Two SEPs share the quarter: $20,000 and $5,000.
     const two = paid([{ ...sep, uuid: 'sep1', annual_contribution_cents: 2_000_000 }, { ...sep, uuid: 'sep2', annual_contribution_cents: 2_000_000 }]);
     expect([two('sep1'), two('sep2')]).toEqual([2_000_000, 500_000]);
+    // Employer money, not held to the wages the other contributions leave: $20,000 of wages, a
+    // $20,000 401(k) and a $5,000 SEP, the SEP is $5,000 either order.
+    const small = { ...sep, annual_contribution_cents: 500_000 };
+    expect(paid([k401, small], 2_000_000)('sep')).toBe(500_000);
+    expect(paid([small, k401], 2_000_000)('sep')).toBe(500_000);
+    expect(paid([small, k401], 2_000_000)('k')).toBe(2_000_000);
   });
 
   it.each([
@@ -454,6 +460,11 @@ describe('contribution limits', () => {
     ['Rollover IRA', 'ira'],
     ['Traditional IRA', 'ira'],
     ['roth  ira', 'ira'],
+    ['Rollover IRA 401k', 'ira'],
+    ['Roth IRA conversion from 401(k)', 'ira'],
+    ['Non-inherited IRA', 'ira'],
+    ['IRA-BDA', 'inherited'],
+    ['Thrift Savings Plan', 'workplace'],
     ['Cash balance plan', null],
     ['Brokerage', null],
     ['', null],

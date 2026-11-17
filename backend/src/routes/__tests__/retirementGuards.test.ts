@@ -130,6 +130,30 @@ describe('Retirement planning guards', () => {
       }
     });
 
+    it('includes at most 40 accounts in a plan: refused on include, and the rest left out with a warning', async () => {
+      const extra = await one(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Zz extra', 'checking', 'cash', 'Asset') RETURNING id, uuid`);
+      await put(`/api/retirement/plans/${base.uuid}/accounts/${extra.uuid}`, { included: false }).expect(200);
+      // Checking and 39 more: 40, every one included by default.
+      await tenant.pool.query(
+        `INSERT INTO accounts (name, account_type, account_group, type) SELECT 'Filler ' || lpad(g::text, 2, '0'), 'checking', 'cash', 'Asset' FROM generate_series(1, $1) g`,
+        [RETIREMENT_LIMITS.plan_accounts - 1],
+      );
+      try {
+        const refused = await put(`/api/retirement/plans/${base.uuid}/accounts/${extra.uuid}`, { included: true });
+        expect(refused.status).toBe(409);
+        expect(refused.body).toMatchObject({ code: 'PLAN_ACCOUNT_LIMIT', limit: RETIREMENT_LIMITS.plan_accounts });
+        // One more included by default (no row): the model leaves the last by name out, and says so.
+        await tenant.pool.query(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Zz over', 'checking', 'cash', 'Asset')`);
+        const model = (await get(`/api/retirement/plans/${base.uuid}/model`).expect(200)).body as RetirementModelAnswer;
+        expect(model.model.accounts.filter((a) => a.included)).toHaveLength(RETIREMENT_LIMITS.plan_accounts);
+        expect(model.model.accounts.find((a) => a.name === 'Zz over')?.included).toBe(false);
+        expect(model.warnings.map((w) => w.code)).toContain('PLAN_ACCOUNT_LIMIT');
+      } finally {
+        await tenant.pool.query(`DELETE FROM retirement_account_settings WHERE account_id IN (SELECT id FROM accounts WHERE name LIKE 'Filler %' OR name LIKE 'Zz %')`);
+        await tenant.pool.query(`DELETE FROM accounts WHERE name LIKE 'Filler %' OR name LIKE 'Zz %'`);
+      }
+    });
+
     it('keeps at most 30 people in a household', async () => {
       const { n } = await one<{ n: number }>('SELECT count(*)::int AS n FROM household_people');
       await tenant.pool.query(

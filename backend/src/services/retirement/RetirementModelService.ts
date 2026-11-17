@@ -607,6 +607,22 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
         .map((f) => ({ base_cash_flow_uuid: f.overrides_cash_flow_uuid as string, exclusion_uuid: f.uuid }))
     : [];
 
+  // At most RETIREMENT_LIMITS.plan_accounts included (stored before the limit, or a ledger whose
+  // accounts are included by default): the first that many, by name, the rest left out, said.
+  const includedAccounts = modelAccounts.filter((a) => a.included);
+  if (includedAccounts.length > RETIREMENT_LIMITS.plan_accounts) {
+    const over = includedAccounts.slice(RETIREMENT_LIMITS.plan_accounts);
+    for (const account of over) account.included = false;
+    warnings.push({
+      code: 'PLAN_ACCOUNT_LIMIT',
+      account_uuid: null,
+      message: `This plan includes ${includedAccounts.length} accounts, more than the ${RETIREMENT_LIMITS.plan_accounts} a plan may, so it leaves out the last ${over.length} by name (${over
+        .slice(0, 3)
+        .map((a) => a.name)
+        .join(', ')}${over.length > 3 ? ', …' : ''}). Leave out the accounts the plan doesn’t need on the Accounts tab.`,
+    });
+  }
+
   const model: RetirementModel = {
     start_date: today,
     people: modelPeople,

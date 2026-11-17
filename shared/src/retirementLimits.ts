@@ -17,6 +17,11 @@ export const RETIREMENT_LIMITS = {
   household_people: 30,
   /** Cash flows of one plan: the base's, or a scenario's own changes and additions. */
   cash_flows_per_plan: 200,
+  /**
+   * Accounts a plan includes: each costs a simulation's path about 15 rows' work a year (its
+   * buckets, growth and withdrawals), so 200 of them ran close to a minute.
+   */
+  plan_accounts: 40,
   /** Scenarios of the base plan. */
   scenarios_per_plan: 20,
   /** Years a projection runs, the start year included. */
@@ -74,12 +79,19 @@ export function centsText(cents: number): string {
 export const SIMULATION_WORK_BUDGET = 26_000_000;
 
 /**
- * A path's work for a model: its horizon's years × (200 + its people, accounts and cash flows + 4 ×
- * its budget lines as the simulation runs them: collapseSpending's kinds).
+ * An included account's work a path-year, in rows: measured about 6 to 7 µs against about 0.45 µs
+ * a row (200 accounts with 200 cash flows, 121 years: 1.06 ms a path-year against 0.026 ms with none).
+ */
+const ACCOUNT_WORK = 15;
+
+/**
+ * A path's work for a model: its horizon's years × (200 + its people and cash flows + 15 × its
+ * included accounts + 4 × its budget lines as the simulation runs them: collapseSpending's kinds).
  */
 export function simulationPathWork(model: RetirementModel): number {
   const lines = collapseSpending(model).spending.length;
-  const rows = 200 + model.people.length + model.accounts.length + model.cash_flows.length + 4 * lines;
+  const included = model.accounts.filter((a) => a.included).length;
+  const rows = 200 + model.people.length + ACCOUNT_WORK * included + model.cash_flows.length + 4 * lines;
   return Math.max(1, planHorizonYears(model)) * rows;
 }
 

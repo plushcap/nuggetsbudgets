@@ -1,6 +1,7 @@
 import { monthIndexOf } from './retirementDates.js';
 import type { RetirementModel, RetirementModelPerson } from './retirementModel.js';
-import { hasWages, withPartTimeEarnings } from './retirementWork.js';
+import { hasWages } from './retirementWork.js';
+import { withPartTimeEarnings, type PlanOfPerson } from './retirementTiming.js';
 import { fullRetirementAgeMonths, monthlyBenefitCents, spousalTopUpCents, survivorBenefitCents } from './socialSecurity.js';
 import { benefitAtFraCents, benefitSummary, type BenefitSummary, type RetirementAgeOverride } from './socialSecurityEarnings.js';
 
@@ -165,7 +166,7 @@ export function socialSecurityPlans(
   return [...base.values()];
 }
 
-export type PlanOfPerson = Pick<RetirementModel, 'people' | 'start_date'> & Partial<Pick<RetirementModel, 'cash_flows'>>;
+export type { PlanOfPerson } from './retirementTiming.js';
 
 /**
  * A person's benefit at full retirement age as the plan pays it (benefitAtFraCents): with their
@@ -173,7 +174,7 @@ export type PlanOfPerson = Pick<RetirementModel, 'people' | 'start_date'> & Part
  * (retirementWork.ts). The projection, the People tab and the statement panel all read it so.
  */
 export function planBenefitAtFraCents(model: PlanOfPerson, person: RetirementModelPerson, override?: RetirementAgeOverride | null): number | null {
-  return benefitAtFraCents(withPartTimeEarnings(model, person), model.start_date, override, hasWages(model, person));
+  return benefitAtFraCents(withPartTimeEarnings(model, person, override), model.start_date, override, hasWages(model, person));
 }
 
 /** benefitSummary as the plan reads it (planBenefitAtFraCents). */

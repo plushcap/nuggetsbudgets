@@ -21,6 +21,7 @@ import {
   statementCalibration,
   retirementModelWarnings,
   type EarningsYear,
+  type RetirementModel,
   type SsEarningsRecord,
 } from '@nuggets/shared';
 import { account, cashFlow, model, person } from './retirementFixtures.js';
@@ -329,6 +330,38 @@ describe('part-time pay on the record', () => {
     expect(partTimeEarnings(model({ start_date: START, people: [morgan], cash_flows: [shop] }), morgan)).toEqual([
       { year: 2026, cents: 1_050_000 },
       { year: 2027, cents: 1_800_000 },
+    ]);
+  });
+});
+
+describe('part-time pay as the engine pays it', () => {
+  const START = '2026-11-17';
+  const alex = person({ uuid: 'a', name: 'Alex', birth_date: '1970-06-01', retirement_age_months: 60 * 12, planning_age_years: 90 });
+  const pay = (over: Parameters<typeof cashFlow>[0]) => cashFlow({ uuid: 'f', direction: 'income', kind: 'part_time', amount_cents: 3_000_000, owner_person_uuid: 'a', ...over });
+  const engineYears = (m: RetirementModel) =>
+    projectRetirement(m)
+      .years.filter((y) => y.income.other_cents > 0)
+      .map((y) => ({ year: y.year, cents: y.income.other_cents }));
+
+  it.each([
+    ['a once lump before the start', pay({ frequency: 'once', end: null, start: { kind: 'date', date: '2020-03-01' } })],
+    ['every two years from before the start', pay({ frequency: 'annual', every_n_years: 2, start: { kind: 'date', date: '2025-06-01' }, end: { kind: 'date', date: '2034-01-01' } })],
+    ['annual from a November', pay({ frequency: 'annual', start: { kind: 'date', date: '2027-11-01' }, end: { kind: 'date', date: '2029-01-01' } })],
+    ['monthly to the household’s retirement', pay({ frequency: 'monthly', amount_cents: 100_000, end: { kind: 'retirement', person_uuid: null } })],
+  ] as const)('credits %s in the years the engine pays it', (_label, flow) => {
+    // Bea works to 2034: the household retires then, not when Alex does (2030).
+    const bea = person({ uuid: 'b', name: 'Bea', relationship: 'spouse', birth_date: '1974-01-01', retirement_age_months: 60 * 12, annual_salary_cents: 5_000_000 });
+    const m = model({ start_date: START, people: [alex, bea], cash_flows: [flow] });
+    expect(partTimeEarnings(m, alex)).toEqual(engineYears(m));
+  });
+
+  it('doesn’t add part-time pay to a year already filled in as not yet posted', () => {
+    const unposted: SsEarningsRecord = { statement_date: '2026-06-01', earnings: [{ year: 2024, cents: 6_000_000 }], fra_estimate_cents: null, unposted_years: [2025, 2026] };
+    const planned = plannedEarnings(unposted, { ...alex, part_time_earnings: [{ year: 2026, cents: 500_000 }, { year: 2027, cents: 900_000 }] }, null);
+    expect(planned.filter((e) => e.year >= 2025)).toEqual([
+      { year: 2025, cents: 6_000_000 },
+      { year: 2026, cents: 6_000_000 },
+      { year: 2027, cents: 900_000 },
     ]);
   });
 });

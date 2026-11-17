@@ -11,7 +11,6 @@ import type {
   RetirementModelAccount,
   RetirementModelCashFlow,
   RetirementModelPerson,
-  RetirementModelSpendingItem,
   RetirementProjection,
   SustainableSpending,
   TreatmentCents,
@@ -22,6 +21,7 @@ import { deathMonthIndex, marriedCouple, socialSecurityPlans, type PersonSocialS
 import { additionalMedicareTax, payrollTax, requiredDistributionCents, returnTax, taxYearParams, type ReturnTax, type TaxYearParams } from './retirementTax.js';
 import { SEP_WAGE_SHARE, contributionLimitsFor } from './retirementContributionLimits.js';
 import { hasWages, personWorks } from './retirementWork.js';
+import { flowRealRate, flowSpan, flowYearCents, milestoneMonthIndex, modelTiming, realRate } from './retirementTiming.js';
 
 /**
  * The deterministic retirement projection, and the two solvers built on it. Pure: the same model
@@ -285,22 +285,6 @@ function decimalCents(text: string): number {
   return Number(whole) * 100 + Number(fraction.padEnd(2, '0').slice(0, 2));
 }
 
-/** The real growth a year of an inflation class, or of a nominal COLA. */
-function realRate(settings: RetirementPlanSettings, inflationClass: RetirementModelSpendingItem['inflation_class'], colaPercent: number | null = null): number {
-  const i = settings.inflation_percent / 100;
-  if (colaPercent !== null) return (1 + colaPercent / 100) / (1 + i) - 1;
-  switch (inflationClass) {
-    case 'general':
-      return 0;
-    case 'healthcare':
-      return (1 + i + settings.healthcare_extra_inflation_percent / 100) / (1 + i) - 1;
-    case 'education':
-      return (1 + i + settings.education_extra_inflation_percent / 100) / (1 + i) - 1;
-    case 'none':
-      return 1 / (1 + i) - 1;
-  }
-}
-
 /** An account's real return a year: its nominal (its override, or its allocation at the plan's return set), less its fee, over inflation. */
 function accountRealRate(account: RetirementModelAccount, settings: RetirementPlanSettings): number {
   const returns = settingsReturns(settings);
@@ -505,21 +489,9 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
   const familyHsa = model.people.length > 1;
   const report = options.report;
 
-  const milestoneIndex = (milestone: RetirementMilestone | null): number => {
-    if (milestone === null) return householdRetireIndex;
-    switch (milestone.kind) {
-      case 'retirement': {
-        const state = milestone.person_uuid === null ? undefined : states.get(milestone.person_uuid);
-        return state?.person.in_plan ? state.retireIndex : householdRetireIndex;
-      }
-      case 'person_age': {
-        const state = states.get(milestone.person_uuid);
-        return state ? state.birthIndex + milestone.age_years * 12 : Number.POSITIVE_INFINITY;
-      }
-      case 'date':
-        return monthIndexOf(milestone.date);
-    }
-  };
+  // When things happen: one definition (retirementTiming.ts), which the earnings record reads too.
+  const timing = modelTiming(model, options.retirement_override);
+  const milestoneIndex = (milestone: RetirementMilestone | null): number => milestoneMonthIndex(timing, milestone);
 
   // Accounts, as buckets: one per treatment, so a mixed account is one bucket per part of its split.
   const taxRate = (treatment: ModelTaxTreatment): number => settings.effective_tax_percent[treatment] / 100;
@@ -634,9 +606,8 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
 
   const spendingRates = model.spending.map((item) => realRate(settings, item.inflation_class));
   const spendingMilestones = model.spending.map((item) => milestoneIndex(item.milestone));
-  const flowRates = model.cash_flows.map((flow) => realRate(settings, flow.inflation_class, flow.direction === 'income' ? flow.cola_percent : null));
-  const flowStarts = model.cash_flows.map((flow) => (flow.start.kind === 'now' ? startIndex : milestoneIndex(flow.start)));
-  const flowEnds = model.cash_flows.map((flow) => (flow.end === null || flow.end.kind === 'never' ? Number.POSITIVE_INFINITY : milestoneIndex(flow.end)));
+  const flowRates = model.cash_flows.map((flow) => flowRealRate(settings, flow));
+  const flowSpans = model.cash_flows.map((flow) => flowSpan(timing, flow));
 
   const curveFactor = (year: number, phaseState: PersonState | undefined): number => {
     switch (settings.spending_curve) {
@@ -660,26 +631,9 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
   /** Whether a flow's year is a lump (a once flow, or one every N years) rather than a run of months. */
   const isLump = (flow: RetirementModelCashFlow): boolean => flow.frequency === 'once' || (flow.every_n_years !== null && flow.every_n_years >= 1);
 
-  /**
-   * A flow's cents in a year: months it runs for monthly and annual, its lumps for once and every N
-   * years. An expense's growth counts from the plan's start; an income's from its own start (its
-   * amount is today's dollars at the start, and a COLA, or a fixed amount's shrinking, runs from it).
-   */
-  const flowCents = (flow: RetirementModelCashFlow, f: number, year: number, yearStart: number, yearEnd: number): number => {
-    const from = flowStarts[f] ?? startIndex;
-    const to = flowEnds[f] ?? Number.POSITIVE_INFINITY;
-    const growthFrom = flow.direction === 'income' && Number.isFinite(from) ? Math.max(startYear, Math.floor(from / 12)) : startYear;
-    const growth = (1 + (flowRates[f] ?? 0)) ** Math.max(0, year - growthFrom);
-    if (flow.frequency === 'monthly') return flow.amount_cents * overlap(yearStart, yearEnd, from, to) * growth;
-    const every = flow.every_n_years !== null && flow.every_n_years >= 1 ? flow.every_n_years : null;
-    if (flow.frequency === 'annual' && every === null) return ((flow.amount_cents * overlap(yearStart, yearEnd, from, to)) / 12) * growth;
-    if (!Number.isFinite(from)) return 0;
-    const firstYear = Math.floor(from / 12);
-    if (year < firstYear) return 0;
-    if (every === null ? year !== firstYear : (year - firstYear) % every !== 0) return 0;
-    const occurs = from + (year - firstYear) * 12;
-    return occurs >= startIndex && occurs < to ? flow.amount_cents * growth : 0;
-  };
+  /** A flow's cents in a year (flowYearCents, retirementTiming.ts). */
+  const flowCents = (flow: RetirementModelCashFlow, f: number, year: number): number =>
+    flowYearCents(flow, flowSpans[f] ?? { from: startIndex, to: Number.POSITIVE_INFINITY }, flowRates[f] ?? 0, year, timing);
 
   /** 6. Growth for a year: at the constant rate, or at the year's rate on the returns path. A debt (a balance below 0) doesn't grow. */
   const grow = (elapsed: number, months: number): void => {
@@ -799,7 +753,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     });
 
     model.cash_flows.forEach((flow, f) => {
-      let raw = flowCents(flow, f, year, yearStart, yearEnd);
+      let raw = flowCents(flow, f, year);
       if (raw === 0) return;
       const lump = isLump(flow);
       if (flow.direction === 'income') {
@@ -893,7 +847,10 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
           employer = Math.min(employer, room);
           byLimit = Math.min(member, room - employer);
         }
-        const paidMember = Math.min(byLimit, wageRoom);
+        // A SEP is employer money: its cap is its quarter of the gross wages, not the wages other
+        // contributions leave; and it leaves the wages as they are for the others.
+        const sep = entry.limit === 'sep';
+        const paidMember = sep ? byLimit : Math.min(byLimit, wageRoom);
         member = paidMember;
         if (entry.limit === 'workplace') {
           // 415(c): the member's and the employer's money together, the catch-up aside, and at most the wages.
@@ -909,8 +866,10 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         } else {
           use(familyHsa ? 'hsa:household' : `hsa:${who}`, paidMember + employer);
         }
-        householdWagesLeft -= paidMember;
-        if (entry.ownerUuid !== null) wagesLeft.set(entry.ownerUuid, (wagesLeft.get(entry.ownerUuid) ?? 0) - paidMember);
+        if (!sep) {
+          householdWagesLeft -= paidMember;
+          if (entry.ownerUuid !== null) wagesLeft.set(entry.ownerUuid, (wagesLeft.get(entry.ownerUuid) ?? 0) - paidMember);
+        }
         if (report && member + employer < asked) {
           report.capped.push({ year, account_uuid: entry.account.uuid, person_uuid: who, asked_cents: asked, paid_cents: member + employer, reason: paidMember < byLimit ? 'wages' : 'irs_limit' });
         }

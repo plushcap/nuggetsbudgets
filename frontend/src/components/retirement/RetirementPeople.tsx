@@ -15,6 +15,7 @@ import {
   type PersonSocialSecurityPlan,
   type RetirementModelCashFlow,
   type RetirementModelPerson,
+  type RetirementPlanSettings,
   type RetirementPlanPersonBody,
 } from '@nuggets/shared';
 import SectionCard from '../SectionCard';
@@ -114,12 +115,15 @@ export const SocialSecurityRows: React.FC<{
   startDate: string;
   /** The plan's cash flows: a person with part-time pay works (retirementWork.ts). */
   cashFlows?: readonly RetirementModelCashFlow[];
+  /** The plan's settings: a part-time flow's growth, as the engine pays it. */
+  settings?: RetirementPlanSettings;
 }> = ({
   person,
   plan,
   people,
   startDate,
   cashFlows,
+  settings,
 }) => {
   if (!plan || plan.eligibility === null) return null;
   const spouse = people.find((p) => p.uuid === plan.spouse_uuid);
@@ -138,7 +142,7 @@ export const SocialSecurityRows: React.FC<{
   const outlives = spouseDeathYear !== null && spouseDeathYear < yearOfIndex(plan.death_index) - 1;
   // As the plan uses them: from a statement's earnings record, else typed.
   // As the projection reads it: part-time pay on the record, no more years for one who doesn't work.
-  const planOf = { people: [...people], start_date: startDate, cash_flows: cashFlows ? [...cashFlows] : [] };
+  const planOf = { people: [...people], start_date: startDate, cash_flows: cashFlows ? [...cashFlows] : [], ...(settings && { settings }) };
   const spouseBenefit = spouse ? planBenefitAtFraCents(planOf, spouse) : null;
   const ownBenefit = planBenefitAtFraCents(planOf, person);
   return (
@@ -185,6 +189,8 @@ interface PlanPersonDialogProps {
   startDate: string;
   /** The plan's cash flows: a person with part-time pay works (retirementWork.ts). */
   cashFlows?: readonly RetirementModelCashFlow[];
+  /** The plan's settings: a part-time flow's growth, as the engine pays it. */
+  settings?: RetirementPlanSettings;
   /** The household's people, for the milestones part-time pay runs to. */
   people?: readonly RetirementModelPerson[];
 }
@@ -201,7 +207,7 @@ const personBody = (values: PlanPersonFormData): RetirementPlanPersonBody => ({
   death_age_years: values.death_age_years.trim() === '' ? null : Number(values.death_age_years),
 });
 
-const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange, person, planUuid, isScenario, startDate, cashFlows, people }) => {
+const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange, person, planUuid, isScenario, startDate, cashFlows, people, settings }) => {
   const put = usePutRetirementPlanPersonMutation();
   const initial = formOf(person);
   const { control, handleSubmit, reset, formState, setValue } = useForm<PlanPersonFormData>({
@@ -225,7 +231,7 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
     annual_salary_cents: !working || salary === null || Number.isNaN(salary) ? 0 : Math.round(salary * 100),
   };
   const fromStatement = person.ss_earnings
-    ? planBenefitAtFraCents({ people: [...(people ?? [person])].map((p) => (p.uuid === person.uuid ? asForm : p)), start_date: startDate, cash_flows: cashFlows ? [...cashFlows] : [] }, asForm)
+    ? planBenefitAtFraCents({ people: [...(people ?? [person])].map((p) => (p.uuid === person.uuid ? asForm : p)), start_date: startDate, cash_flows: cashFlows ? [...cashFlows] : [], ...(settings && { settings }) }, asForm)
     : null;
   const id = (name: string) => `plan-person-${name}`;
 
@@ -436,7 +442,7 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
                   value={`${ageText(claimMonths)} (${percentText(claimFactor(person.birth_date, claimMonths) * 100)})`}
                   {...(benefit !== null ? { note: <>Pays <Money amount={centsToAmount(monthlyBenefitCents(benefit, person.birth_date, claimMonths))} /> a month</> } : {})}
                 />
-                <SocialSecurityRows person={person} plan={ssPlans.get(person.uuid)} people={people} startDate={answer.model.start_date} cashFlows={answer.model.cash_flows} />
+                <SocialSecurityRows person={person} plan={ssPlans.get(person.uuid)} people={people} startDate={answer.model.start_date} cashFlows={answer.model.cash_flows} settings={answer.model.settings} />
                 <KeyValueRow label="Plan to age" value={String(person.planning_age_years)} />
                 {person.death_age_years !== null && (
                   <KeyValueRow
@@ -446,7 +452,7 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
                   />
                 )}
               </KeyValueList>
-              <SocialSecurityStatementPanel person={person} people={people} startDate={answer.model.start_date} today={today} cashFlows={answer.model.cash_flows} />
+              <SocialSecurityStatementPanel person={person} people={people} startDate={answer.model.start_date} today={today} cashFlows={answer.model.cash_flows} settings={answer.model.settings} />
               {!isScenario && (
                 <Flex mt="3">
                   <Button size="1" variant="ghost" color="gray" onClick={() => void removeRow(person, false)} aria-label={`Take ${person.name} out of the plan`}>
@@ -475,7 +481,7 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
         </SectionCard>
       )}
       <HouseholdPeopleCard people={household} loading={isLoading} />
-      {editing && <PlanPersonDialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)} person={editing} planUuid={plan.uuid} isScenario={isScenario} startDate={answer.model.start_date} cashFlows={answer.model.cash_flows} people={people} />}
+      {editing && <PlanPersonDialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)} person={editing} planUuid={plan.uuid} isScenario={isScenario} startDate={answer.model.start_date} cashFlows={answer.model.cash_flows} settings={answer.model.settings} people={people} />}
     </PageStack>
   );
 };

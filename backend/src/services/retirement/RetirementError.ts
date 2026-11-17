@@ -57,7 +57,7 @@ export const staleWrite = (what: string): RetirementError =>
   new RetirementError(409, 'STALE_WRITE', `This ${what} was changed since it was read, so this change wasn’t saved over it. Load it again and make the change once more.`);
 
 /** A plan, a household or a base plan at one of RETIREMENT_LIMITS. */
-export const limitReached = (code: 'PLAN_PEOPLE_LIMIT' | 'HOUSEHOLD_PEOPLE_LIMIT' | 'CASH_FLOW_LIMIT' | 'SCENARIO_LIMIT', message: string, limit: number): RetirementError =>
+export const limitReached = (code: 'PLAN_PEOPLE_LIMIT' | 'HOUSEHOLD_PEOPLE_LIMIT' | 'CASH_FLOW_LIMIT' | 'SCENARIO_LIMIT' | 'PLAN_ACCOUNT_LIMIT', message: string, limit: number): RetirementError =>
   new RetirementError(409, code, message, { limit });
 
 /** A plan whose projection would run past RETIREMENT_LIMITS.horizon_years (a birth date stored before birth dates were checked). */

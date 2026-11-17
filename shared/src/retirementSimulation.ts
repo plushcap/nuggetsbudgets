@@ -352,7 +352,6 @@ const percentiles = (sorted: ArrayLike<number>): SimulationPercentiles => ({
 const clampInt = (value: number, min: number, max: number, fallback: number): number =>
   Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : Math.min(max, Math.max(min, Math.round(fallback)));
 
-/** The plan's market simulation: `options` over the plan's `simulation` settings. */
 /** Past this many budget lines, a simulation sums the lines that behave alike (collapseSpending). */
 export const SPENDING_COLLAPSE_MIN = 100;
 
@@ -375,6 +374,7 @@ export function collapseSpending(model: RetirementModel): RetirementModel {
   return { ...model, spending: [...groups.values()] };
 }
 
+/** The plan's market simulation: `options` over the plan's `simulation` settings. */
 export function simulateRetirement(input: RetirementModel, options: SimulationOptions = {}): RetirementSimulation {
   // Thousands of budget lines cost a path thousands of lines a year: summed by kind first.
   const model = collapseSpending(input);

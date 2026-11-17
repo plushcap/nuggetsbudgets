@@ -116,21 +116,23 @@ function subtypeWords(subtype: string): string {
 
 /**
  * An account kind's limit (accounts.subtype, free text as people type it), the first that matches:
- * 1. inherited or beneficiary: `inherited` (no contributions);
+ * 1. inherited or beneficiary (a "BDA" too), not negated ("non-inherited"): `inherited` (no contributions);
  * 2. a SEP (SEP IRA, Roth SEP, SARSEP): `sep`;
  * 3. a SIMPLE IRA: `workplace` (its lower deferral limit isn't modelled: a 401(k)'s is used);
- * 4. a 401(k) of any kind (solo, individual, SIMPLE, Roth), a 403(b) (403(b)(7) too), a 457(b), the
- *    TSP (Roth TSP too) or a 401(a): `workplace` (a 401(a)'s own money is held to a deferral's limit,
- *    though such plans most often take employer money only);
- * 5. any other kind that says IRA (traditional, Roth, rollover): `ira`;
+ * 4. any other kind that says IRA (traditional, Roth, rollover; "Rollover IRA 401k" too: the IRA
+ *    is the account, the 401(k) where it came from): `ira`;
+ * 5. a 401(k) of any kind (solo, individual, SIMPLE, Roth), a 403(b) (403(b)(7) too), a 457(b), the
+ *    TSP (the Thrift Savings Plan, Roth TSP too) or a 401(a): `workplace` (a 401(a)'s own money is
+ *    held to a deferral's limit, though such plans most often take employer money only);
  * 6. else null: of no known kind (no IRS limit, only the wages).
  */
 export function contributionLimitOfSubtype(subtype: string | null | undefined): ContributionLimitKind | null {
   const words = subtypeWords(subtype ?? '');
-  if (/\b(inherited|inherit|beneficiary|bene)\b/.test(words)) return 'inherited';
+  const inherited = /\b(inherited|inherit|beneficiary|bene|bda)\b/.test(words) && !/\bnon ?(inherited|inherit|beneficiary)\b/.test(words);
+  if (inherited) return 'inherited';
   if (/\b(sep|sarsep)\b/.test(words)) return 'sep';
   if (/\bsimple ira\b/.test(words)) return 'workplace';
-  if (/\b(401 ?k|403 ?b\d*|457 ?b?|401 ?a|tsp)\b/.test(words)) return 'workplace';
   if (/\bira\b/.test(words)) return 'ira';
+  if (/\b(401 ?k|403 ?b\d*|457 ?b?|401 ?a|tsp)\b/.test(words) || /\bthrift savings plan\b/.test(words)) return 'workplace';
   return null;
 }

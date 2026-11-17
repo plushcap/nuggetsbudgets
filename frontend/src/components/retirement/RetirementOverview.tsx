@@ -407,6 +407,7 @@ const WARNING_TITLES: Record<RetirementModelWarning['code'], string> = {
   SALARY_WITHOUT_RETIREMENT_AGE: 'A salary is left out',
   SS_BENEFIT_ASSUMES_WORK: 'Social Security may be overstated',
   WARNINGS_UNAVAILABLE: 'Some checks are missing',
+  PLAN_ACCOUNT_LIMIT: 'Too many accounts included',
 };
 
 /** The warnings fixed on the Accounts tab. */

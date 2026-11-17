@@ -1,6 +1,9 @@
 import { sql } from 'kysely';
 import {
   DEFAULT_RETIREMENT_SETTINGS,
+  assetType,
+  suggestedTaxTreatment,
+  type TaxTreatment,
   budgetExpenseType,
   budgetItemStatus,
   cashFlowEndKind,
@@ -535,6 +538,34 @@ export function accountSettingsOf(planIds: number[]) {
   return planIds.length === 0 ? Promise.resolve([]) : accountSettingsQuery().where('r.plan_id', 'in', planIds).orderBy('r.id').execute();
 }
 
+/**
+ * Refuse including one more account in a plan past RETIREMENT_LIMITS.plan_accounts (409
+ * PLAN_ACCOUNT_LIMIT): the accounts the plan includes now (its rows', a scenario's over the base's,
+ * else by default), but the one being included. Under the plan's lock.
+ */
+async function refusePlanAccountLimit(plan: { id: number; parent_plan_id: number | null }, accountId: number): Promise<void> {
+  const accounts = await getDb()
+    .selectFrom('accounts')
+    .select(['id', 'type', 'account_type', 'subtype', 'tax_treatment', 'close_account', 'hide_account'])
+    .where((eb) => eb.or([eb('type', 'is', null), eb('type', '!=', assetType.enum.Liability)]))
+    .execute();
+  const rows = await accountSettingsOf(plan.parent_plan_id === null ? [plan.id] : [plan.id, plan.parent_plan_id]);
+  const rowOf = (planId: number, id: number) => rows.find((r) => r.plan_id === planId && r.account_id === id);
+  let included = 0;
+  for (const account of accounts) {
+    if (account.id === accountId) continue;
+    const treatment = (account.tax_treatment ?? suggestedTaxTreatment(account as Parameters<typeof suggestedTaxTreatment>[0])) as string;
+    if (treatment === taxTreatment.enum.none) continue;
+    const base = rowOf(plan.parent_plan_id ?? plan.id, account.id);
+    const own = plan.parent_plan_id === null ? undefined : rowOf(plan.id, account.id);
+    const fallback = base ? base.included : defaultAccountIncluded({ ...account, tax_treatment: account.tax_treatment as TaxTreatment | null });
+    const isIncluded = own && own.overridden_fields.includes('included') ? own.included : fallback;
+    if (isIncluded) included += 1;
+  }
+  const limit = RETIREMENT_LIMITS.plan_accounts;
+  if (included >= limit) throw limitReached('PLAN_ACCOUNT_LIMIT', `A plan includes at most ${limit} accounts. Leave out one it no longer needs first.`, limit);
+}
+
 export async function putAccountSettings(planUuid: string, accountUuid: string, input: RetirementAccountSettingsBody, userId: number) {
   const { if_updated_at: ifUpdatedAt, ...body } = input;
   const plan = await lockedPlan(planUuid);
@@ -551,6 +582,7 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
   refuseStale('plan account', own, ifUpdatedAt);
   if (nothingToStore('accounts', plan, own, basis, body)) return readsAs(basis, { account_uuid: accountUuid });
   const values = overlay<AccountSettingsValues>(pick(defaults, basis), body);
+  if (values.included && !pick(defaults, basis).included) await refusePlanAccountLimit(plan, account.id);
   // A split of the member's contribution is a mixed account's (its parts the schema has checked).
   // One sent for another account is refused; one stored from when the account was mixed is dropped.
   if (account.tax_treatment !== taxTreatment.enum.mixed) {

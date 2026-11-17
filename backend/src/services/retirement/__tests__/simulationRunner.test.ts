@@ -132,6 +132,10 @@ describe('simulationPathsAllowed', () => {
     const allowed = simulationPathsAllowed(largest, 100);
     expect(allowed).toBeLessThan(1_000);
     expect(allowed * simulationPathWork(largest)).toBeLessThanOrEqual(SIMULATION_WORK_BUDGET);
+    // An included account costs a path about 15 rows' work: 40 of them halve the paths.
+    const accounts = { ...largest, accounts: Array.from({ length: 40 }, (_, i) => account({ uuid: `a${i}` })) };
+    expect(simulationPathWork(accounts) - simulationPathWork(largest)).toBe(121 * 15 * 40);
+    expect(simulationPathsAllowed(accounts, 100)).toBeLessThan(allowed / 2 + 50);
     // Lines that behave alike are summed: 6,000 of a kind cost what one does.
     const alike = { ...largest, spending: Array.from({ length: 6_000 }, (_, i) => spendingItem({ budget_item_uuid: `x${i}` })) };
     expect(collapseSpending(alike).spending).toHaveLength(1);

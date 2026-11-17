@@ -10,6 +10,7 @@ import {
   type PlanOfPerson,
   type RetirementModelCashFlow,
   type RetirementModelPerson,
+  type RetirementPlanSettings,
   type SocialSecurityStatementAnswer,
   type SsEarningsRecord,
 } from '@nuggets/shared';
@@ -53,6 +54,8 @@ interface PanelProps {
   today: string;
   /** The plan's cash flows: part-time pay on the record, and who works (retirementWork.ts), as the projection reads them. */
   cashFlows?: readonly RetirementModelCashFlow[];
+  /** The plan's settings: a part-time flow's growth, as the engine pays it. */
+  settings?: RetirementPlanSettings;
 }
 
 /**
@@ -124,7 +127,7 @@ const EarningsTable: React.FC<{ statement: SocialSecurityStatementAnswer; person
  * computation of that estimate (so the method can be checked), and the benefit this plan uses at its
  * retirement age; the earnings by year; replace and remove.
  */
-const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, startDate, today, cashFlows }) => {
+const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, startDate, today, cashFlows, settings }) => {
   const eligible = takesSocialSecurityStatement(person.relationship);
   const query = useSocialSecurityStatementQuery(person.uuid, eligible);
   const upload = useUploadSocialSecurityStatementMutation();
@@ -234,7 +237,7 @@ const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, st
   // The record as the statement has it (the model's may not have caught up after an upload).
   const withRecord: RetirementModelPerson = { ...person, ss_earnings: record };
   // As the projection reads it: their part-time pay on the record, none more for one who doesn't work.
-  const planOf: PlanOfPerson = { people: people.map((p) => (p.uuid === person.uuid ? withRecord : p)), start_date: startDate, cash_flows: cashFlows ? [...cashFlows] : [] };
+  const planOf: PlanOfPerson = { people: people.map((p) => (p.uuid === person.uuid ? withRecord : p)), start_date: startDate, cash_flows: cashFlows ? [...cashFlows] : [], ...(settings && { settings }) };
   const summary = planBenefitSummary(planOf, withRecord);
   const computation = summary.computation;
   const age = ageOfDay(statement.statement_date, today);
