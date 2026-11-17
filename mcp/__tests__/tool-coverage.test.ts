@@ -38,6 +38,7 @@ const MERCHANT = U(7);
 const MERCHANT2 = U(8);
 const RULE = U(9);
 const ITEM = U(10);
+const ITEM2 = U(21);
 const PERIOD = U(11);
 const TAG = U(12);
 const TAG2 = U(13);
@@ -1218,6 +1219,32 @@ const CASES: Record<string, ToolCase[]> = {
   ],
   reset_retirement_spending_fate: [
     { args: { plan_uuid: SCENARIO, budget_item_uuid: ITEM }, calls: [send('DELETE', `/api/retirement/plans/${SCENARIO}/spending/${ITEM}`)] },
+  ],
+  set_retirement_spending_fates: [
+    {
+      label: 'one fate for two items',
+      args: {
+        plan_uuid: PLAN, budget_item_uuids: [ITEM, ITEM2], fate: 'changes', change_percent: -25.5, milestone_kind: 'person_age',
+        milestone_person_id: 4, milestone_age_years: 70, inflation_class: 'healthcare', follows_curve: true,
+      },
+      calls: [send('PUT', `/api/retirement/plans/${PLAN}/spending`, {
+        budget_item_uuids: [ITEM, ITEM2], fate: 'changes', change_percent: -25.5, milestone_kind: 'person_age',
+        milestone_person_id: 4, milestone_age_years: 70, inflation_class: 'healthcare', follows_curve: true,
+      })],
+      rejects: [{ budget_item_uuids: [] }, { fate: 'vanishes' }],
+    },
+    {
+      label: 'a custom amount in a scenario',
+      args: { plan_uuid: SCENARIO, budget_item_uuids: [ITEM], amount_basis: 'custom', custom_monthly_amount: 120 },
+      calls: [send('PUT', `/api/retirement/plans/${SCENARIO}/spending`, { budget_item_uuids: [ITEM], amount_basis: 'custom', custom_monthly_amount: 120 })],
+    },
+  ],
+  reset_retirement_spending_fates: [
+    {
+      args: { plan_uuid: SCENARIO, budget_item_uuids: [ITEM, ITEM2] },
+      calls: [send('POST', `/api/retirement/plans/${SCENARIO}/spending/reset`, { budget_item_uuids: [ITEM, ITEM2] })],
+      rejects: [{ budget_item_uuids: [] }],
+    },
   ],
   list_retirement_cash_flows: [{ args: { plan_uuid: PLAN }, calls: [get(`/api/retirement/plans/${PLAN}/cash-flows`)] }],
   create_retirement_cash_flow: [

@@ -1,6 +1,8 @@
 import { sql } from 'kysely';
 import {
   DEFAULT_RETIREMENT_SETTINGS,
+  budgetExpenseType,
+  budgetItemStatus,
   cashFlowEndKind,
   employerContributionTreatment,
   taxTreatment,
@@ -29,6 +31,9 @@ import {
   type RetirementPlanPersonBody,
   type RetirementPlanSettingsPatch,
   type RetirementPlanUpdateInput,
+  type RetirementSpendingBulkBody,
+  type RetirementSpendingBulkResetResult,
+  type RetirementSpendingBulkResult,
   type RetirementSpendingItemBody,
 } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
@@ -45,6 +50,7 @@ import {
   invalidReference,
   invalidReferenceNamed,
   invalidRow,
+  invalidRowOfItem,
   notAScenario,
   overrideExists,
   overrideNotOfBase,
@@ -535,6 +541,91 @@ export async function deleteSpendingItem(planUuid: string, budgetItemUuid: strin
   if (!item) throw budgetItemNotFound();
   const deleted = await getDb().deleteFrom('retirement_spending_items').where('plan_id', '=', plan.id).where('budget_item_id', '=', item.id).executeTakeFirst();
   if (deleted.numDeletedRows === 0n) throw planRowNotFound('spending item');
+}
+
+/**
+ * The expense items named, for a bulk change of their fates: each must be an expense item of this
+ * ledger the Spending tab lists (not archived), or the request is 400 INVALID_REFERENCE before
+ * anything is written. Held FOR KEY SHARE in id order, as the single PUT holds its item.
+ */
+async function bulkExpenseItems(uuids: readonly string[]) {
+  const wanted = [...new Set(uuids.map((uuid) => uuid.toLowerCase()))];
+  const items = await getDb()
+    .selectFrom('budget_items as bi')
+    .leftJoin('categories as c', 'c.id', 'bi.category_id')
+    .select(['bi.id', 'bi.uuid', 'c.name as category_name'])
+    .where('bi.uuid', 'in', wanted)
+    .where('bi.expense_type', '=', budgetExpenseType.enum.Expense)
+    .where((eb) => eb.or([eb('bi.status', 'is', null), eb('bi.status', '!=', budgetItemStatus.enum.archived)]))
+    .orderBy('bi.id')
+    .forKeyShare('bi')
+    .execute();
+  if (items.length !== wanted.length) throw invalidReferenceNamed('budget_item_uuids', 'Every item must be an expense item of this tenant that isn’t archived.');
+  return items;
+}
+
+/**
+ * One fate for several budget items (the Spending tab's selection, the MCP tool), all or none, in
+ * the request's transaction. Each item's row is worked out as putSpendingItem works it (the body
+ * laid over its row, or the base's in a scenario, with the fields a fate no longer takes cleared)
+ * and checked whole; the first that can't be saved refuses the lot, naming the item. In a scenario
+ * only the fields sent join each row's overrides. The schema requires a field, so every item gets
+ * a row.
+ */
+export async function putSpendingItems(planUuid: string, input: RetirementSpendingBulkBody, userId: number): Promise<RetirementSpendingBulkResult> {
+  const { budget_item_uuids: uuids, ...body } = input;
+  const plan = await planByUuid(planUuid);
+  const items = await bulkExpenseItems(uuids);
+  const planIds = plan.parent_plan_id === null ? [plan.id] : [plan.id, plan.parent_plan_id];
+  const existing = await spendingQuery()
+    .where('r.plan_id', 'in', planIds)
+    .where('r.budget_item_id', 'in', items.map((item) => item.id))
+    .execute();
+  const rowAt = new Map(existing.map((row) => [`${row.plan_id}:${row.budget_item_id}`, row]));
+  const cleared = withClearedFields(body);
+
+  const rows = [];
+  for (const item of items) {
+    const defaults = defaultSpendingValues(item.category_name);
+    const { basis, overridden } = await rowBasis('spending', plan, async (planId) => rowAt.get(`${planId}:${item.id}`), defaults);
+    const values = overlay<SpendingValues>(pick(defaults, basis), cleared);
+    const problem = spendingItemProblem(values);
+    if (problem) throw invalidRowOfItem(problem, item.uuid);
+    rows.push({
+      budget_item_id: item.id,
+      ...values,
+      overridden_fields: plan.parent_plan_id === null ? [] : overriddenFieldsAfter('spending', overridden, sentKeys(body)),
+    });
+  }
+  // A person the body names must be this ledger's (one a row keeps is: its key says so).
+  if (body.milestone_person_id !== undefined && body.milestone_person_id !== null) await refuseMissing({ milestone_person_id: body.milestone_person_id });
+  for (const row of rows) {
+    const { budget_item_id: _item, ...set } = row;
+    await getDb()
+      .insertInto('retirement_spending_items')
+      .values({ plan_id: plan.id, ...row, created_by_user_id: userId, updated_by_user_id: userId })
+      .onConflict((oc) => oc.columns(['tenant_id', 'plan_id', 'budget_item_id']).doUpdateSet({ ...set, updated_by_user_id: userId }))
+      .execute();
+  }
+  logger.info({ planId: plan.id, items: rows.length }, 'Retirement spending fates set in bulk');
+  return { saved: rows.length };
+}
+
+/**
+ * The plan's rows for several budget items removed, all or none (a base plan's: back to the
+ * default fate; a scenario's: back to the base's). The items are checked as for the bulk PUT; one
+ * the plan has no row for is counted unchanged.
+ */
+export async function resetSpendingItems(planUuid: string, uuids: readonly string[]): Promise<RetirementSpendingBulkResetResult> {
+  const plan = await planByUuid(planUuid);
+  const items = await bulkExpenseItems(uuids);
+  const deleted = await getDb()
+    .deleteFrom('retirement_spending_items')
+    .where('plan_id', '=', plan.id)
+    .where('budget_item_id', 'in', items.map((item) => item.id))
+    .executeTakeFirst();
+  const reset = Number(deleted.numDeletedRows);
+  return { reset, unchanged: items.length - reset };
 }
 
 // ---------------------------------------------------------------------------

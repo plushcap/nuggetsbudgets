@@ -16,6 +16,8 @@ import {
   retirementPlanPersonSchema,
   retirementPlanSchema,
   retirementPlansAnswerSchema,
+  retirementSpendingBulkResetResponseSchema,
+  retirementSpendingBulkResponseSchema,
   retirementSpendingItemSchema,
   type HouseholdPerson,
   type HouseholdPersonCreateInput,
@@ -32,6 +34,9 @@ import {
   type RetirementPlanPersonBody,
   type RetirementPlansAnswer,
   type RetirementPlanUpdateInput,
+  type RetirementSpendingBulkBody,
+  type RetirementSpendingBulkResetResult,
+  type RetirementSpendingBulkResult,
   type RetirementSpendingItem,
   type RetirementSpendingItemBody,
   type AccountRetirementFactsInput,
@@ -109,6 +114,18 @@ export const putRetirementSpendingItem = async (planUuid: string, budgetItemUuid
 export const deleteRetirementSpendingItem = async (planUuid: string, budgetItemUuid: string): Promise<void> => {
   await apiDelete<unknown>(`/retirement/plans/${planUuid}/spending/${budgetItemUuid}`);
 };
+
+/** One fate for several items, all or none: in a scenario, only the fields sent are stored. */
+export const putRetirementSpendingItems = async (planUuid: string, data: RetirementSpendingBulkBody): Promise<RetirementSpendingBulkResult> =>
+  parseAnswer(retirementSpendingBulkResponseSchema, await apiPut<unknown>(`/retirement/plans/${planUuid}/spending`, data), 'plan spending items');
+
+/** Several items' rows removed: the default fate again, or in a scenario the base's. */
+export const resetRetirementSpendingItems = async (planUuid: string, budgetItemUuids: string[]): Promise<RetirementSpendingBulkResetResult> =>
+  parseAnswer(
+    retirementSpendingBulkResetResponseSchema,
+    await apiPost<unknown>(`/retirement/plans/${planUuid}/spending/reset`, { budget_item_uuids: budgetItemUuids }),
+    'plan spending items reset',
+  );
 
 /** The plan's own flows: a scenario's are its changes, removals and additions. */
 export const getRetirementCashFlows = async (planUuid: string): Promise<{ cash_flows: RetirementCashFlow[] }> =>

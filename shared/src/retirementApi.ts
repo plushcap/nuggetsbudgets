@@ -262,6 +262,50 @@ export const retirementSpendingItemBodySchema = z
   .partial();
 export type RetirementSpendingItemBody = z.infer<typeof retirementSpendingItemBodySchema>;
 
+/** The most budget items one bulk change of a plan's spending fates may name. */
+export const RETIREMENT_SPENDING_BULK_MAX = 500;
+
+const BUDGET_ITEM_UUIDS = `budget_item_uuids must be the uuids of 1 to ${RETIREMENT_SPENDING_BULK_MAX} budget items`;
+const budgetItemUuids = z
+  .array(z.uuid({ error: BUDGET_ITEM_UUIDS }), { error: BUDGET_ITEM_UUIDS })
+  .min(1, BUDGET_ITEM_UUIDS)
+  .max(RETIREMENT_SPENDING_BULK_MAX, BUDGET_ITEM_UUIDS);
+
+/**
+ * PUT /api/retirement/plans/:uuid/spending body: one fate for several budget items, all or none.
+ * Every uuid must name an expense item of the ledger the page lists (not archived): 400
+ * INVALID_REFERENCE otherwise, nothing changed. The fields are a single PUT's, laid over each
+ * item's row as the single PUT lays them (in a scenario, only the fields sent join its
+ * overrides), and each item's result is checked whole: the first that can't be saved refuses the
+ * lot (400 VALIDATION_ERROR, naming the item). At least one field must be sent.
+ */
+export const retirementSpendingBulkBodySchema = retirementSpendingItemBodySchema
+  .extend({ budget_item_uuids: budgetItemUuids })
+  .refine((body) => Object.entries(body).some(([key, value]) => key !== 'budget_item_uuids' && value !== undefined), {
+    error: 'Send at least one field of the fate to apply',
+    path: ['fate'],
+  });
+export type RetirementSpendingBulkBody = z.infer<typeof retirementSpendingBulkBodySchema>;
+
+/** Its answer: how many items' rows it wrote. */
+export const retirementSpendingBulkResponseSchema = z.object({ saved: z.number().int().nonnegative() });
+export type RetirementSpendingBulkResult = z.infer<typeof retirementSpendingBulkResponseSchema>;
+
+/**
+ * POST /api/retirement/plans/:uuid/spending/reset body: the plan's rows for these items removed, all
+ * or none (a base plan's: back to the default fate; a scenario's: back to the base's). The same
+ * uuid rules as the bulk PUT; an item the plan has no row for is left as it is.
+ */
+export const retirementSpendingBulkResetSchema = z.object({ budget_item_uuids: budgetItemUuids });
+export type RetirementSpendingBulkResetBody = z.infer<typeof retirementSpendingBulkResetSchema>;
+
+/** Its answer: how many rows it removed, and how many items had none. */
+export const retirementSpendingBulkResetResponseSchema = z.object({
+  reset: z.number().int().nonnegative(),
+  unchanged: z.number().int().nonnegative(),
+});
+export type RetirementSpendingBulkResetResult = z.infer<typeof retirementSpendingBulkResetResponseSchema>;
+
 export const retirementSpendingItemSchema = z.object({
   id: z.number().int(),
   uuid: z.uuid(),

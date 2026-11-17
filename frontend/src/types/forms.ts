@@ -667,6 +667,36 @@ export const createDefaultSpendingFateForm = (): SpendingFateFormData => ({
   follows_curve: false,
 });
 
+/** "keep": the bulk dialog leaves that field of each selected item as it is (nothing sent for it). */
+export type KeepChoice = 'keep';
+
+/** One fate for the budget items selected on the Spending tab: only the fields not `keep` are sent. */
+export interface BulkSpendingFateFormData {
+  fate: SpendingFate | KeepChoice;
+  amount_basis: SpendingAmountBasis | KeepChoice;
+  custom_monthly_amount: number | null;
+  change_percent: string;
+  milestone_kind: MilestoneKind;
+  milestone_person: string;
+  milestone_age_years: string;
+  milestone_date: string;
+  inflation_class: InflationClass | KeepChoice;
+  follows_curve: 'yes' | 'no' | KeepChoice;
+}
+
+export const createDefaultBulkSpendingFateForm = (): BulkSpendingFateFormData => ({
+  fate: 'keep',
+  amount_basis: 'keep',
+  custom_monthly_amount: null,
+  change_percent: '',
+  milestone_kind: 'retirement',
+  milestone_person: 'household',
+  milestone_age_years: '',
+  milestone_date: '',
+  inflation_class: 'keep',
+  follows_curve: 'keep',
+});
+
 /** A future income or expense that isn't a budget item (Income & events tab). */
 export interface CashFlowFormData {
   name: string;

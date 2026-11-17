@@ -451,6 +451,40 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/spending/${budget_item_uuid}`),
   });
 
+  registerTool(server, ctx, {
+    name: 'set_retirement_spending_fates',
+    title: 'Set one fate for several budget items in a plan',
+    description:
+      'Apply the same fate fields to several expense budget items of a plan at once (1 to 500 budget_item_uuids), all or none: the fields are set_retirement_spending_fate’s, laid over each item’s row as that tool lays them, and each item’s row is then checked whole; ' +
+      'the first item that can’t be saved refuses the lot (400 VALIDATION_ERROR with its budget_item_uuid and field), and a uuid that isn’t an expense item of the ledger (an income or archived item) refuses it with 400 INVALID_REFERENCE. ' +
+      'Send at least one field. In a scenario only the fields sent are stored as each item’s overrides (the rest keep following the base plan). Answers { saved }.',
+    inputSchema: {
+      plan_uuid: uuid,
+      budget_item_uuids: z.array(uuid).min(1).max(500),
+      fate: z.enum(SPENDING_FATES).optional(),
+      amount_basis: z.enum(SPENDING_AMOUNT_BASES).optional(),
+      custom_monthly_amount: decimalArg().nullable().optional(),
+      change_percent: decimalArg().nullable().optional(),
+      ...milestoneArgs,
+      inflation_class: z.enum(INFLATION_CLASSES).optional(),
+      follows_curve: booleanInput.optional(),
+    },
+    destructive: true,
+    handler: async ({ plan_uuid, ...body }, { client }) => client.put(apiPath`/api/retirement/plans/${plan_uuid}/spending`, body),
+  });
+
+  registerTool(server, ctx, {
+    name: 'reset_retirement_spending_fates',
+    title: 'Reset several budget items’ fates in a plan',
+    description:
+      'Delete a plan’s fates for several expense budget items at once (1 to 500 budget_item_uuids), all or none: in the base plan the default fate applies again; in a scenario the base plan’s ("use base"). ' +
+      'An item the plan has no fate for is left as it is. Answers { reset, unchanged }.',
+    inputSchema: { plan_uuid: uuid, budget_item_uuids: z.array(uuid).min(1).max(500) },
+    destructive: true,
+    handler: async ({ plan_uuid, budget_item_uuids }, { client }) =>
+      client.post(apiPath`/api/retirement/plans/${plan_uuid}/spending/reset`, { budget_item_uuids }),
+  });
+
   // ------------------------------------------------------------ a plan's cash flows
   registerTool(server, ctx, {
     name: 'list_retirement_cash_flows',

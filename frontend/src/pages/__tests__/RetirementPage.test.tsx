@@ -507,6 +507,92 @@ describe('RetirementPage', () => {
     expect(server.calls('POST /retirement/plans/:uuid/cash-flows')).toHaveLength(0);
   });
 
+  it('selects a category’s items and a row, and applies one fate to them in one request', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid/spending': { saved: 2 } });
+    renderPage('/retirement?tab=spending');
+    const table = await screen.findByRole('region', { name: 'Budget expense items' });
+    // No selection, no bar.
+    expect(within(table).queryByRole('group', { name: 'Selected items' })).toBeNull();
+    await userEvent.click(within(table).getByRole('checkbox', { name: 'Select every item in Food' }));
+    expect(within(table).getByRole('checkbox', { name: 'Select Groceries' })).toBeChecked();
+    expect(within(table).getByRole('checkbox', { name: 'Select Travel' })).not.toBeChecked();
+    // Part of the table: the header's box says so.
+    expect(within(table).getByRole('checkbox', { name: 'Select every item' })).toHaveAttribute('data-state', 'indeterminate');
+    await userEvent.click(within(table).getByRole('checkbox', { name: 'Select Travel' }));
+    const bar = within(table).getByRole('group', { name: 'Selected items' });
+    expect(bar).toHaveTextContent('2 selected');
+
+    await userEvent.click(within(bar).getByRole('button', { name: 'Set fate…' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Set the fate of 2 items')).toBeInTheDocument();
+    // Applying nothing is refused, and nothing is sent.
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply to 2 items' }));
+    expect(await within(dialog).findByText('Choose at least one thing to change.')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'In retirement it' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Ends' }));
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Grows with' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Healthcare (faster)' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply to 2 items' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/spending')).toHaveLength(1));
+    const call = server.calls('PUT /retirement/plans/:uuid/spending')[0];
+    expect(call?.params).toEqual({ uuid: BASE_UUID });
+    // Only the fields set: the fate with its whole milestone, and the inflation; not the basis or the curve.
+    expect(call?.body).toEqual({
+      budget_item_uuids: [GROCERIES, TRAVEL],
+      fate: 'ends',
+      milestone_kind: 'retirement',
+      milestone_person_id: null,
+      milestone_age_years: null,
+      milestone_date: null,
+      inflation_class: 'healthcare',
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // The selection is cleared once it is saved.
+    expect(within(table).queryByRole('group', { name: 'Selected items' })).toBeNull();
+  });
+
+  it('says which item a bulk change was refused for, and asks for a change’s percent first', async () => {
+    const server = serve({
+      'PUT /retirement/plans/:uuid/spending': {
+        status: 400,
+        body: { error: 'x', code: 'VALIDATION_ERROR', message: 'custom_monthly_amount is only for the custom basis.', field: 'custom_monthly_amount', budget_item_uuid: TRAVEL, requestId: 'r' },
+      },
+    });
+    const toast = (await import('react-hot-toast')).default;
+    renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=spending`);
+    const table = await screen.findByRole('region', { name: 'Budget expense items' });
+    await userEvent.click(within(table).getByRole('checkbox', { name: 'Select every item' }));
+    await userEvent.click(within(within(table).getByRole('group', { name: 'Selected items' })).getByRole('button', { name: 'Set fate…' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'In retirement it' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Changes' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply to 2 items' }));
+    expect(await within(dialog).findByText('Give the change, in percent (−30 for 30% less).')).toBeInTheDocument();
+    expect(server.calls('PUT /retirement/plans/:uuid/spending')).toHaveLength(0);
+    await userEvent.type(within(dialog).getByLabelText('Changes by'), '-10');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply to 2 items' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/spending')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/spending')[0]?.params).toEqual({ uuid: SCENARIO_UUID });
+    expect(server.calls('PUT /retirement/plans/:uuid/spending')[0]?.body).toMatchObject({ budget_item_uuids: [GROCERIES, TRAVEL], fate: 'changes', change_percent: '-10' });
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Travel: .*Nothing was saved\.$/)));
+    // The dialog stays open, the selection kept.
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('puts the base’s fate back for a scenario’s selected items in one request', async () => {
+    const server = serve({ 'POST /retirement/plans/:uuid/spending/reset': { reset: 1, unchanged: 0 } });
+    renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=spending`);
+    const table = await screen.findByRole('region', { name: 'Budget expense items' });
+    await userEvent.click(within(table).getByRole('checkbox', { name: 'Select every item' }));
+    // Only Travel is the scenario's own: Groceries follows the base already.
+    await userEvent.click(within(within(table).getByRole('group', { name: 'Selected items' })).getByRole('button', { name: 'Use base' }));
+    const confirm = await screen.findByRole('alertdialog');
+    expect(confirm).toHaveTextContent('Use the base plan’s fate for 1 item?');
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Use base' }));
+    await waitFor(() => expect(server.calls('POST /retirement/plans/:uuid/spending/reset')).toHaveLength(1));
+    expect(server.calls('POST /retirement/plans/:uuid/spending/reset')[0]?.body).toEqual({ budget_item_uuids: [TRAVEL] });
+  });
+
   it('stores nothing when a scenario’s dialog is saved unchanged', async () => {
     const server = serve({
       'PUT /retirement/plans/:uuid/people/:personUuid': { status: 500, body: { error: 'x', code: 'INTERNAL_ERROR', requestId: 'r' } },

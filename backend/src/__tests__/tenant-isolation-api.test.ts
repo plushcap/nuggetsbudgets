@@ -724,6 +724,8 @@ describeDb('Tenant isolation through the API', () => {
     await refused('PUT /api/retirement/plans/:uuid/people/:personUuid', 'PUT', `${plan}/people/${seed.person.uuid}`, { planning_age_years: 90 });
     await refused('PUT /api/retirement/plans/:uuid/accounts/:accountUuid', 'PUT', `${plan}/accounts/${seed.account.uuid}`, { included: false });
     await refused('PUT /api/retirement/plans/:uuid/spending/:budgetItemUuid', 'PUT', `${plan}/spending/${seed.budgetItem.uuid}`, { fate: 'excluded' });
+    await refused('PUT /api/retirement/plans/:uuid/spending', 'PUT', `${plan}/spending`, { budget_item_uuids: [seed.budgetItem.uuid], fate: 'excluded' });
+    await refused('POST /api/retirement/plans/:uuid/spending/reset', 'POST', `${plan}/spending/reset`, { budget_item_uuids: [seed.budgetItem.uuid] });
     await refused('POST /api/retirement/plans/:uuid/cash-flows', 'POST', `${plan}/cash-flows`, {
       name: HIJACK, direction: 'income', kind: 'other', amount: 1, frequency: 'monthly',
     });
