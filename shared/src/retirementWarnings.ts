@@ -73,7 +73,8 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
   }
   for (const person of model.people) {
     if (!person.in_plan || person.ss_earnings || !takesSocialSecurityStatement(person.relationship)) continue;
-    if (person.retirement_age_months === null || !person.ss_benefit_at_fra_cents) continue;
+    // Only for someone who works and stops early: a person the plan pays no wages has no "stop" to speak of.
+    if (!personWorks(model, person) || person.retirement_age_months === null || !person.ss_benefit_at_fra_cents) continue;
     const claim = person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date);
     const gap = claim - person.retirement_age_months;
     if (gap <= EARLY_STOP_YEARS * 12) continue;
@@ -149,8 +150,16 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
   // age) gets no contributions at all: said, as the engine drops them.
   const personOf = new Map(model.people.map((p) => [p.uuid, p]));
   for (const account of model.accounts) {
-    if (!account.included || account.annual_contribution_cents + account.annual_employer_contribution_cents <= 0 || account.owner_person_uuid === null) continue;
-    const owner = personOf.get(account.owner_person_uuid);
+    if (!account.included || account.annual_contribution_cents + account.annual_employer_contribution_cents <= 0) continue;
+    const owner = account.owner_person_uuid === null ? undefined : personOf.get(account.owner_person_uuid);
+    if (account.contribution_limit === 'inherited') {
+      warnings.push({
+        code: 'CONTRIBUTION_CAPPED',
+        account_uuid: account.uuid,
+        message: `${account.name} is an inherited account, which takes no contributions, so the plan pays nothing into it. Move the contribution to an account of the owner’s own.`,
+      });
+      continue;
+    }
     if (!owner?.in_plan || personWorks(model, owner)) continue;
     warnings.push({
       code: 'CONTRIBUTION_CAPPED',

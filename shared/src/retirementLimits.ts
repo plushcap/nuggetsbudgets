@@ -1,6 +1,7 @@
 import { monthIndexOf } from './retirementDates.js';
 import type { RetirementModel } from './retirementModel.js';
 import { deathMonthIndex } from './retirementSocialSecurity.js';
+import { collapseSpending } from './retirementSimulation.js';
 
 /**
  * How large a retirement plan may be. The projection and its solvers cost a projection per step,
@@ -62,22 +63,32 @@ export function centsText(cents: number): string {
 }
 
 /**
- * The work a simulation may do on the server, in path-years × the model's size: what a capped
- * run of the largest plans finishes in, well inside the route's time limit. A path costs about
- * (200 + its people, accounts, cash flows and budget lines) units a year of the horizon: measured
- * at about 0.25 µs a unit on a fast machine (a plan of 52 years and 30 rows, 3 ms a path; one of
- * 121 years and 318 rows, 16 ms), the spending supported solved. This budget is 5 to 10 s of it
- * there, so a home server two or three times slower stays under the 60 s limit with a wait.
+ * The work a simulation may do on the server, in path-years × the model's size (simulationPathWork):
+ * the most a run takes, well inside the route's time limit. Measured on a fast machine, the
+ * spending supported solved, about 0.4 to 0.6 µs a unit: a two-person plan of 49 years and 30
+ * budget lines, 1,500 or so paths in about 5 s; the largest the limits allow (121 years, 8 people,
+ * 20 accounts, 200 cash flows), about 500 paths in 10 to 14 s with no budget lines, 30, or 6,000
+ * of a few kinds (collapseSpending). A model past it at the fewest paths a run has is refused
+ * (simulationPathsWithinBudget), not run long.
  */
-export const SIMULATION_WORK_BUDGET = 32_000_000;
+export const SIMULATION_WORK_BUDGET = 26_000_000;
 
-/** A path's work for a model: its horizon's years × (200 + its people, accounts, cash flows and budget lines). */
-export function simulationPathWork(model: Pick<RetirementModel, 'start_date' | 'people' | 'accounts' | 'cash_flows' | 'spending'>): number {
-  const rows = 200 + model.people.length + model.accounts.length + model.cash_flows.length + model.spending.length;
+/**
+ * A path's work for a model: its horizon's years × (200 + its people, accounts and cash flows + 4 ×
+ * its budget lines as the simulation runs them: collapseSpending's kinds).
+ */
+export function simulationPathWork(model: RetirementModel): number {
+  const lines = collapseSpending(model).spending.length;
+  const rows = 200 + model.people.length + model.accounts.length + model.cash_flows.length + 4 * lines;
   return Math.max(1, planHorizonYears(model)) * rows;
 }
 
 /** The most paths the server simulates for a model within SIMULATION_WORK_BUDGET, never under `floor` (the fewest paths a run has). */
-export function simulationPathsAllowed(model: Pick<RetirementModel, 'start_date' | 'people' | 'accounts' | 'cash_flows' | 'spending'>, floor: number): number {
+export function simulationPathsAllowed(model: RetirementModel, floor: number): number {
   return Math.max(floor, Math.floor(SIMULATION_WORK_BUDGET / simulationPathWork(model)));
+}
+
+/** The most paths the budget allows a model (simulationPathWork), with no floor: fewer than a run's least and it can't be simulated on the server. */
+export function simulationPathsWithinBudget(model: RetirementModel): number {
+  return Math.floor(SIMULATION_WORK_BUDGET / simulationPathWork(model));
 }

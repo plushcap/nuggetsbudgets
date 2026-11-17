@@ -705,8 +705,9 @@ export interface RetirementModelWarning {
    * refuses it) and the warnings that run it are left out. SALARY_WITHOUT_RETIREMENT_AGE: an in-plan
    * person has a salary but no retirement age, so the salary is left out (`person_uuid`).
    * SS_BENEFIT_ASSUMES_WORK: an adult's typed Social Security benefit, with work stopping years
-   * before the claim (`person_uuid`): the Statement's figure assumes work goes on. See
-   * retirementModelWarnings.
+   * before the claim (`person_uuid`): the Statement's figure assumes work goes on. WARNINGS_UNAVAILABLE: the model's own warnings
+   * (retirementModelWarnings) couldn't be worked out (the server busy): the model answers without
+   * them. See retirementModelWarnings.
    */
   code:
     | 'BALANCE_UNAVAILABLE'
@@ -721,7 +722,8 @@ export interface RetirementModelWarning {
     | 'CONTRIBUTION_CAPPED'
     | 'PLAN_TOO_LARGE'
     | 'SALARY_WITHOUT_RETIREMENT_AGE'
-    | 'SS_BENEFIT_ASSUMES_WORK';
+    | 'SS_BENEFIT_ASSUMES_WORK'
+    | 'WARNINGS_UNAVAILABLE';
   /** The account it is about; null for the codes about no account. */
   account_uuid: string | null;
   /** For CASH_FLOW_INVALID and PENSION_SURVIVOR_UNSET: the flow (the model's) it is about. */

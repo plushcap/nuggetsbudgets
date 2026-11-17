@@ -81,24 +81,44 @@ function jsonContent(value: unknown) {
   return { content: [{ type: 'text' as const, text }] };
 }
 
-/**
- * The fields of a refusal's body that are the API's own words, never text people wrote: its
- * `code`, `requestId`, the `field`(s) and `kind` it names (a vocabulary) and every uuid.
- */
-const REFUSAL_OWN_FIELDS: ReadonlySet<string> = new Set(['code', 'requestId', 'field', 'fields', 'kind']);
-const ownField = (key: string): boolean => REFUSAL_OWN_FIELDS.has(key) || key === 'uuid' || key.endsWith('_uuid');
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CODE_SHAPE = /^[A-Za-z0-9_.:-]{1,64}$/;
+const FIELD_SHAPE = /^[A-Za-z0-9_.[\]-]{1,128}$/;
+const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 /**
- * A refusal's body with every string in it marked untrusted but its own words (ownField): a
- * refusal's text (its `error`, its `message`, what it names) can quote names others wrote
- * (PERSON_IN_USE names the plans, flows and items that use a person; BUDGET_PERIOD_CLOSED a period).
+ * The shape a refusal's own word under `key` has, or null for a key whose values are always text:
+ * a uuid under `uuid` and `*_uuid` (`*_uuids` lists too); a code under `code`, `kind`, `requestId`;
+ * a field path under `field` and `fields`.
+ */
+function ownShape(key: string | undefined): RegExp | null {
+  if (key === undefined) return null;
+  if (key === 'uuid' || key.endsWith('_uuid') || key.endsWith('_uuids')) return UUID_SHAPE;
+  if (key === 'code' || key === 'kind' || key === 'requestId') return CODE_SHAPE;
+  if (key === 'field' || key === 'fields') return FIELD_SHAPE;
+  return null;
+}
+
+/**
+ * A refusal's body with every string in it marked untrusted but the API's own words: a value under
+ * a key of ownShape that has that key's shape (a uuid, a code, a field path); anything else, a
+ * value of the wrong shape under such a key included, is wrapped. An object with a key that isn't
+ * an identifier is wrapped whole (its keys could be text too). A refusal's text (its `error`, its
+ * `message`, what it names) can quote names others wrote (PERSON_IN_USE names the plans, flows and
+ * items that use a person; BUDGET_PERIOD_CLOSED a period).
  */
 export function markRefusal(value: unknown, key?: string): unknown {
-  if (typeof value === 'string') return (key !== undefined && ownField(key)) || value === '' ? value : { untrusted: value };
-  // A list's items are the list's field's: a `fields` list stays the field names it is.
-  if (Array.isArray(value)) return value.map((item) => markRefusal(item, typeof item === 'string' ? key : undefined));
+  if (typeof value === 'string') {
+    if (value === '') return value;
+    const shape = ownShape(key);
+    return shape !== null && shape.test(value) ? value : { untrusted: value };
+  }
+  // A list's items are the list's key's: a `fields` list's field names, an `account_uuids` list's uuids.
+  if (Array.isArray(value)) return value.map((item) => markRefusal(item, key));
   if (value === null || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).map(([k, field]) => [k, markRefusal(field, k)]));
+  const entries = Object.entries(value);
+  if (entries.some(([k]) => !IDENTIFIER.test(k))) return { untrusted: value };
+  return Object.fromEntries(entries.map(([k, field]) => [k, markRefusal(field, k)]));
 }
 
 /** A failed call's content: a refusal's message and body marked untrusted (markRefusal), its status and code as they are. */

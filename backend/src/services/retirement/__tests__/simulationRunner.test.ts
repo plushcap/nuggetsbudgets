@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isMainThread, Worker } from 'node:worker_threads';
-import { RetirementFiguresOutOfRange, SIMULATION_WORK_BUDGET, runProjectionJob, simulateRetirement, simulationPathWork, simulationPathsAllowed, type ProjectionJob, type RetirementModel } from '@nuggets/shared';
+import { RetirementFiguresOutOfRange, SIMULATION_WORK_BUDGET, collapseSpending, projectRetirement, retirementModelWarnings, simulationPathsWithinBudget, runProjectionJob, simulateRetirement, simulationPathWork, simulationPathsAllowed, type ProjectionJob, type RetirementModel } from '@nuggets/shared';
 import { DomainError } from '../../domainErrors.js';
-import { MAX_CONCURRENT_SIMULATIONS, runProjection, runSimulation } from '../simulationRunner.js';
+import { MAX_CONCURRENT_SIMULATIONS, MODEL_WARNINGS_INLINE_ROWS, runModelWarnings, runProjection, runSimulation } from '../simulationRunner.js';
 import { account, cashFlow, model, person, spendingItem } from './retirementFixtures.js';
 
 const plan = (): RetirementModel =>
@@ -108,6 +108,17 @@ describe('runProjection', () => {
   }, 60_000);
 });
 
+describe('runModelWarnings', () => {
+  it('answers a large model’s warnings from a worker, and a note in their place when the worker fails', async () => {
+    const lines = Array.from({ length: MODEL_WARNINGS_INLINE_ROWS + 1 }, (_, i) => spendingItem({ budget_item_uuid: `s${i}`, monthly_cents: 100 }));
+    const large = { ...plan(), spending: lines };
+    expect(await runModelWarnings(large)).toEqual(retirementModelWarnings(large));
+    // A model the worker can't be sent: no warnings to give, and the model still answers.
+    const unsendable = { ...large, f: () => 1 } as unknown as RetirementModel;
+    expect((await runModelWarnings(unsendable)).map((w) => w.code)).toEqual(['WARNINGS_UNAVAILABLE']);
+  });
+});
+
 describe('simulationPathsAllowed', () => {
   it('lets a typical plan run the route’s 2,000 paths and the largest the limits allow far fewer, in budget', () => {
     expect(simulationPathsAllowed(plan(), 100)).toBeGreaterThanOrEqual(2_000);
@@ -121,8 +132,35 @@ describe('simulationPathsAllowed', () => {
     const allowed = simulationPathsAllowed(largest, 100);
     expect(allowed).toBeLessThan(1_000);
     expect(allowed * simulationPathWork(largest)).toBeLessThanOrEqual(SIMULATION_WORK_BUDGET);
-    // Never under the fewest a run has.
-    expect(simulationPathsAllowed({ ...largest, spending: Array.from({ length: 50_000 }, (_, i) => spendingItem({ budget_item_uuid: `x${i}` })) }, 100)).toBe(100);
+    // Lines that behave alike are summed: 6,000 of a kind cost what one does.
+    const alike = { ...largest, spending: Array.from({ length: 6_000 }, (_, i) => spendingItem({ budget_item_uuid: `x${i}` })) };
+    expect(collapseSpending(alike).spending).toHaveLength(1);
+    expect(simulationPathsAllowed(alike, 100)).toBeGreaterThan(allowed);
+    // 6,000 that each differ (a change of their own): past the budget at the fewest paths, so refused; never under the floor.
+    const distinct = {
+      ...largest,
+      spending: Array.from({ length: 6_000 }, (_, i) => spendingItem({ budget_item_uuid: `d${i}`, fate: 'changes', change_percent: -(i % 99) - Math.floor(i / 99) / 100, milestone: { kind: 'retirement', person_uuid: null } })),
+    };
+    expect(simulationPathsAllowed(distinct, 100)).toBe(100);
+    expect(simulationPathsWithinBudget(distinct)).toBeLessThan(100);
+  });
+});
+
+describe('collapseSpending', () => {
+  it('sums the lines that behave alike, and leaves a model of few lines as it is', () => {
+    const few = plan();
+    expect(collapseSpending(few)).toBe(few);
+    const lines = Array.from({ length: 150 }, (_, i) =>
+      spendingItem({ budget_item_uuid: `l${i}`, monthly_cents: 1_000 + i, essential: i % 2 === 0, inflation_class: i % 3 === 0 ? 'healthcare' : 'general' }),
+    );
+    const many = { ...few, spending: lines };
+    const collapsed = collapseSpending(many);
+    expect(collapsed.spending).toHaveLength(4);
+    expect(collapsed.spending.reduce((sum, s) => sum + s.monthly_cents, 0)).toBe(lines.reduce((sum, s) => sum + s.monthly_cents, 0));
+    // The same spending each year, to a cent a line.
+    const before = projectRetirement(many).years;
+    const after = projectRetirement(collapsed).years;
+    before.forEach((y, i) => expect(Math.abs(y.spending.total_cents - (after[i]?.spending.total_cents ?? 0))).toBeLessThanOrEqual(150));
   });
 });
 

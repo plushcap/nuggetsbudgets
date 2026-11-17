@@ -136,3 +136,11 @@ export const overrideExists = (): RetirementError =>
 /** A new flow (not an override) without the fields it needs. */
 export const cashFlowFieldMissing = (field: string): RetirementError =>
   new RetirementError(400, 'VALIDATION_ERROR', `${field} is required`, { field });
+
+/** A plan whose market simulation would take more work than the server gives one, even at the fewest paths (simulationPathsWithinBudget). */
+export const simulationTooLarge = (): RetirementError =>
+  new RetirementError(
+    422,
+    'SIMULATION_TOO_LARGE',
+    'This plan is too large to simulate on the server: its budget lines differ in too many ways. Ask without the simulation, or run it on the Retirement page.',
+  );

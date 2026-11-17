@@ -4,6 +4,7 @@ import {
   SIMULATION_PATHS_MIN,
   planHorizonYears,
   simulationPathsAllowed,
+  simulationPathsWithinBudget,
   type ProjectionJob,
   type RetirementModelAnswer,
   type RetirementProjectionAnswer,
@@ -11,7 +12,7 @@ import {
 } from '@nuggets/shared';
 import { withTenant } from '../../db/withTenant.js';
 import { buildRetirementModel } from './RetirementModelService.js';
-import { limitReached, planTooLong } from './RetirementError.js';
+import { limitReached, planTooLong, simulationTooLarge } from './RetirementError.js';
 import { runProjection, type WorkerRunOptions } from './simulationRunner.js';
 
 /**
@@ -39,6 +40,8 @@ export interface SimulationRequest {
 export function projectionJob(answer: RetirementModelAnswer, detail: RetirementProjectionDetail, simulate: SimulationRequest | null): ProjectionJob {
   if (simulate === null) return { answer, detail, simulation: null };
   const wanted = simulate.paths ?? answer.model.settings.simulation.paths;
+  // Too large to simulate within the budget even at the fewest paths a run has: refused, not run for a minute.
+  if (simulationPathsWithinBudget(answer.model) < SIMULATION_PATHS_MIN) throw simulationTooLarge();
   // At most the route's cap, and fewer for a large model (its years and rows): the answer says so (paths_capped).
   const paths = Math.min(wanted, RETIREMENT_ROUTE_SIMULATION_MAX_PATHS, simulationPathsAllowed(answer.model, SIMULATION_PATHS_MIN));
   return { answer, detail, simulation: { paths, wanted, ...(simulate.seed !== undefined && { seed: simulate.seed }) } };

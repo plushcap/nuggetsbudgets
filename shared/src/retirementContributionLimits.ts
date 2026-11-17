@@ -99,18 +99,38 @@ export function contributionLimitsFor(year: number, startYear: number, inflation
   };
 }
 
-/** The IRS limit an account is under, by its kind. */
-export type ContributionLimitKind = 'workplace' | 'ira' | 'sep';
+/**
+ * The IRS limit an account is under, by its kind. `inherited`: an inherited (beneficiary) IRA or
+ * plan, which takes no contributions at all.
+ */
+export type ContributionLimitKind = 'workplace' | 'ira' | 'sep' | 'inherited';
+
+/** A subtype as words: lower case, "401(k)" as "401k", "403(b)(7)" as "403b7", punctuation as spaces. */
+function subtypeWords(subtype: string): string {
+  return subtype
+    .toLowerCase()
+    .replace(/[()]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
 
 /**
- * An account kind's limit (accounts.subtype, compared without case): a SEP IRA's; a workplace
- * plan's for a 401(k), 403(b), 457(b) or SIMPLE IRA; an IRA's for any other kind that says IRA
- * (traditional, Roth, rollover); null for one of no known kind (no IRS limit, only the wages).
+ * An account kind's limit (accounts.subtype, free text as people type it), the first that matches:
+ * 1. inherited or beneficiary: `inherited` (no contributions);
+ * 2. a SEP (SEP IRA, Roth SEP, SARSEP): `sep`;
+ * 3. a SIMPLE IRA: `workplace` (its lower deferral limit isn't modelled: a 401(k)'s is used);
+ * 4. a 401(k) of any kind (solo, individual, SIMPLE, Roth), a 403(b) (403(b)(7) too), a 457(b), the
+ *    TSP (Roth TSP too) or a 401(a): `workplace` (a 401(a)'s own money is held to a deferral's limit,
+ *    though such plans most often take employer money only);
+ * 5. any other kind that says IRA (traditional, Roth, rollover): `ira`;
+ * 6. else null: of no known kind (no IRS limit, only the wages).
  */
 export function contributionLimitOfSubtype(subtype: string | null | undefined): ContributionLimitKind | null {
-  const kind = (subtype ?? '').trim().toLowerCase().replace(/[()\s-]+/g, ' ').trim();
-  if (kind === 'sep ira' || kind === 'sep') return 'sep';
-  if (/^(roth )?(401 ?k|403 ?b|457 ?b?)$/.test(kind) || kind === 'simple ira' || kind === 'tsp') return 'workplace';
-  if (/\bira\b/.test(kind)) return 'ira';
+  const words = subtypeWords(subtype ?? '');
+  if (/\b(inherited|inherit|beneficiary|bene)\b/.test(words)) return 'inherited';
+  if (/\b(sep|sarsep)\b/.test(words)) return 'sep';
+  if (/\bsimple ira\b/.test(words)) return 'workplace';
+  if (/\b(401 ?k|403 ?b\d*|457 ?b?|401 ?a|tsp)\b/.test(words)) return 'workplace';
+  if (/\bira\b/.test(words)) return 'ira';
   return null;
 }

@@ -8,6 +8,7 @@ import { createAccountsRoutes } from '../accounts.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import { accountBalanceService } from '../../services/AccountBalanceService.js';
 import { MODEL_WARNINGS_INLINE_ROWS } from '../../services/retirement/simulationRunner.js';
+import { projectionJob } from '../../services/retirement/RetirementProjectionService.js';
 
 /**
  * The retirement routes' guards: the limits on a plan's size (people, household, cash flows,
@@ -190,6 +191,28 @@ describe('Retirement planning guards', () => {
         postMessage.mockRestore();
         await tenant.pool.query(`DELETE FROM budget_items WHERE name LIKE 'Line %'`);
       }
+    });
+
+    it('refuses a simulation past the work budget at the fewest paths, and runs fewer paths for a large plan', async () => {
+      const model = (await get(`/api/retirement/plans/${base.uuid}/model`).expect(200)).body as RetirementModelAnswer;
+      // The plan as it is: within the budget, at the paths asked.
+      expect(projectionJob(model, 'summary', { paths: 500 }).simulation).toMatchObject({ paths: 500, wanted: 500 });
+      // Thousands of budget lines each with a change of its own: they can't be summed, and it would run a minute.
+      const lines = Array.from({ length: 6_000 }, (_, i) => ({
+        budget_item_uuid: `00000000-0000-7000-8000-${String(i).padStart(12, '0')}`,
+        name: `Line ${i}`,
+        monthly_cents: 1_000,
+        essential: false,
+        fate: 'changes' as const,
+        change_percent: -(i % 99) - Math.floor(i / 99) / 100,
+        milestone: { kind: 'retirement' as const, person_uuid: null },
+        inflation_class: 'general' as const,
+        follows_curve: false,
+      }));
+      const huge = { ...model, model: { ...model.model, spending: lines } };
+      expect(() => projectionJob(huge, 'summary', { paths: 500 })).toThrow(expect.objectContaining({ status: 422, code: 'SIMULATION_TOO_LARGE' }));
+      // Without the simulation it answers.
+      expect(projectionJob(huge, 'summary', null).simulation).toBeNull();
     });
 
     it('refuses to project a plan stored past the horizon, and bounds the answer within it', async () => {

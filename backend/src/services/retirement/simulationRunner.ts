@@ -200,7 +200,20 @@ export const MODEL_WARNINGS_INLINE_ROWS = 1_000;
  * worker thread of the light slots within MODEL_WARNINGS_TIME_LIMIT_MS, so a model with thousands
  * of budget lines doesn't hold up the main thread.
  */
-export function runModelWarnings(model: RetirementModel, run: Omit<WorkerRunOptions, 'timeLimitMs'> = {}): Promise<RetirementModelWarning[]> {
-  if (model.accounts.length + model.cash_flows.length + model.spending.length <= MODEL_WARNINGS_INLINE_ROWS) return Promise.resolve(retirementModelWarnings(model));
-  return runInWorker<RetirementModelWarning[]>({ kind: 'warnings', model }, { ...run, timeLimitMs: MODEL_WARNINGS_TIME_LIMIT_MS });
+export async function runModelWarnings(model: RetirementModel, run: Omit<WorkerRunOptions, 'timeLimitMs'> = {}): Promise<RetirementModelWarning[]> {
+  if (model.accounts.length + model.cash_flows.length + model.spending.length <= MODEL_WARNINGS_INLINE_ROWS) return retirementModelWarnings(model);
+  try {
+    return await runInWorker<RetirementModelWarning[]>({ kind: 'warnings', model }, { ...run, timeLimitMs: MODEL_WARNINGS_TIME_LIMIT_MS });
+  } catch (err) {
+    // Busy, past its limit or failed (each logged where it happened): the model answers without
+    // them, saying so, rather than not at all.
+    logger.warn({ err }, 'A retirement model’s own warnings could not be worked out');
+    return [
+      {
+        code: 'WARNINGS_UNAVAILABLE',
+        account_uuid: null,
+        message: 'The plan’s checks of itself (a surplus with nowhere to go, contributions over the limits, and the like) couldn’t be worked out just now. Reload the page to try again.',
+      },
+    ];
+  }
 }

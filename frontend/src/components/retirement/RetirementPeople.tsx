@@ -7,9 +7,8 @@ import { Badge, Button, Dialog, Flex, Grid, Link as TextLink, Text } from '@radi
 import {
   SS_MAX_CLAIM_AGE_MONTHS,
   SS_MIN_CLAIM_AGE_MONTHS,
-  benefitAtFraCents,
   claimFactor,
-  hasWages,
+  planBenefitAtFraCents,
   fullRetirementAgeMonths,
   monthlyBenefitCents,
   socialSecurityPlans,
@@ -138,10 +137,10 @@ export const SocialSecurityRows: React.FC<{
   const spouseDeathYear = spouse ? Number(spouse.birth_date.slice(0, 4)) + (spouse.death_age_years ?? spouse.planning_age_years) : null;
   const outlives = spouseDeathYear !== null && spouseDeathYear < yearOfIndex(plan.death_index) - 1;
   // As the plan uses them: from a statement's earnings record, else typed.
-  // A person who doesn't work in the plan earns no more years on their record.
-  const flows = { cash_flows: cashFlows ? [...cashFlows] : [] };
-  const spouseBenefit = spouse ? benefitAtFraCents(spouse, startDate, null, hasWages(flows, spouse)) : null;
-  const ownBenefit = benefitAtFraCents(person, startDate, null, hasWages(flows, person));
+  // As the projection reads it: part-time pay on the record, no more years for one who doesn't work.
+  const planOf = { people: [...people], start_date: startDate, cash_flows: cashFlows ? [...cashFlows] : [] };
+  const spouseBenefit = spouse ? planBenefitAtFraCents(planOf, spouse) : null;
+  const ownBenefit = planBenefitAtFraCents(planOf, person);
   return (
     <>
       <KeyValueRow
@@ -186,6 +185,8 @@ interface PlanPersonDialogProps {
   startDate: string;
   /** The plan's cash flows: a person with part-time pay works (retirementWork.ts). */
   cashFlows?: readonly RetirementModelCashFlow[];
+  /** The household's people, for the milestones part-time pay runs to. */
+  people?: readonly RetirementModelPerson[];
 }
 
 /** The body the form says. */
@@ -200,7 +201,7 @@ const personBody = (values: PlanPersonFormData): RetirementPlanPersonBody => ({
   death_age_years: values.death_age_years.trim() === '' ? null : Number(values.death_age_years),
 });
 
-const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange, person, planUuid, isScenario, startDate, cashFlows }) => {
+const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange, person, planUuid, isScenario, startDate, cashFlows, people }) => {
   const put = usePutRetirementPlanPersonMutation();
   const initial = formOf(person);
   const { control, handleSubmit, reset, formState, setValue } = useForm<PlanPersonFormData>({
@@ -217,18 +218,14 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
   const { errors } = formState;
   // With a statement the benefit is worked out from its earnings at the retirement age and salary
   // in the form, as the plan will: the typed figure is kept but not used.
+  // Not working is no salary (the form saves it so); the rest as the projection reads it.
+  const asForm: RetirementModelPerson = {
+    ...person,
+    retirement_age_months: working && ageYears.trim() !== '' && !Number.isNaN(Number(ageYears)) ? Number(ageYears) * 12 + Number(ageMonths) : null,
+    annual_salary_cents: !working || salary === null || Number.isNaN(salary) ? 0 : Math.round(salary * 100),
+  };
   const fromStatement = person.ss_earnings
-    ? benefitAtFraCents(
-        {
-          ...person,
-          retirement_age_months: working && ageYears.trim() !== '' && !Number.isNaN(Number(ageYears)) ? Number(ageYears) * 12 + Number(ageMonths) : null,
-          annual_salary_cents: salary === null || Number.isNaN(salary) ? 0 : Math.round(salary * 100),
-        },
-        startDate,
-        null,
-        // Not working, or no salary: no more years on the record (a part-time flow of theirs aside).
-        working && ((salary !== null && !Number.isNaN(salary) && salary > 0) || hasWages({ cash_flows: cashFlows ? [...cashFlows] : [] }, { ...person, annual_salary_cents: 0 })),
-      )
+    ? planBenefitAtFraCents({ people: [...(people ?? [person])].map((p) => (p.uuid === person.uuid ? asForm : p)), start_date: startDate, cash_flows: cashFlows ? [...cashFlows] : [] }, asForm)
     : null;
   const id = (name: string) => `plan-person-${name}`;
 
@@ -389,7 +386,7 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
         {inPlan.map((person) => {
           const source = sourceOf(person.uuid);
           const claimMonths = person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date);
-          const benefit = benefitAtFraCents(person, answer.model.start_date, null, hasWages(answer.model, person));
+          const benefit = planBenefitAtFraCents(answer.model, person);
           return (
             <SectionCard
               key={person.uuid}
@@ -449,7 +446,7 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
                   />
                 )}
               </KeyValueList>
-              <SocialSecurityStatementPanel person={person} people={people} startDate={answer.model.start_date} today={today} />
+              <SocialSecurityStatementPanel person={person} people={people} startDate={answer.model.start_date} today={today} cashFlows={answer.model.cash_flows} />
               {!isScenario && (
                 <Flex mt="3">
                   <Button size="1" variant="ghost" color="gray" onClick={() => void removeRow(person, false)} aria-label={`Take ${person.name} out of the plan`}>
@@ -478,7 +475,7 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
         </SectionCard>
       )}
       <HouseholdPeopleCard people={household} loading={isLoading} />
-      {editing && <PlanPersonDialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)} person={editing} planUuid={plan.uuid} isScenario={isScenario} startDate={answer.model.start_date} cashFlows={answer.model.cash_flows} />}
+      {editing && <PlanPersonDialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)} person={editing} planUuid={plan.uuid} isScenario={isScenario} startDate={answer.model.start_date} cashFlows={answer.model.cash_flows} people={people} />}
     </PageStack>
   );
 };

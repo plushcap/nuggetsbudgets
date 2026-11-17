@@ -209,8 +209,8 @@ export function createRetirementRoutes(): Router {
    * A year's `marginal_rate_percent` is its federal ordinary-income bracket, not the rate on gains.
    * `simulate=true` adds the market simulation (`paths` and `seed` in place of the plan's; the
    * paths at most RETIREMENT_ROUTE_SIMULATION_MAX_PATHS here, and fewer for a large plan, within
-   * SIMULATION_WORK_BUDGET: about 10 s of CPU on a fast machine at the most, a typical plan’s 2,000
-   * paths about 6 s; `paths_capped` says when it ran fewer). So no request
+   * SIMULATION_WORK_BUDGET: at most 10 to 14 s of CPU on a fast machine for the largest plan, a typical plan's
+   * 1,500 or so paths about 5 s; `paths_capped` says when it ran fewer; 422 SIMULATION_TOO_LARGE past it). So no request
    * transaction: the model is read in a short one, and all of the engine's work runs after it in a
    * worker thread with a time limit (503 SIMULATION_TIMED_OUT or SIMULATION_BUSY past it,
    * SIMULATION_FAILED when the worker fails; 429 PROJECTION_IN_PROGRESS while the user has another

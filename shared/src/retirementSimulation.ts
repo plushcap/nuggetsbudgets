@@ -353,7 +353,31 @@ const clampInt = (value: number, min: number, max: number, fallback: number): nu
   Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : Math.min(max, Math.max(min, Math.round(fallback)));
 
 /** The plan's market simulation: `options` over the plan's `simulation` settings. */
-export function simulateRetirement(model: RetirementModel, options: SimulationOptions = {}): RetirementSimulation {
+/** Past this many budget lines, a simulation sums the lines that behave alike (collapseSpending). */
+export const SPENDING_COLLAPSE_MIN = 100;
+
+/**
+ * A model whose budget lines that behave alike (the same fate, change, milestone, inflation class,
+ * curve and priority) are one line of their sum: the same spending each year to the cent but for
+ * each line's rounding (a cent a line a year at most), at a cost a year of one line per kind, not
+ * per item. Only for a model of more than SPENDING_COLLAPSE_MIN lines; a smaller one as it is.
+ */
+export function collapseSpending(model: RetirementModel): RetirementModel {
+  if (model.spending.length <= SPENDING_COLLAPSE_MIN) return model;
+  const groups = new Map<string, RetirementModel['spending'][number]>();
+  for (const item of model.spending) {
+    if (item.fate === 'excluded' || item.monthly_cents === 0) continue;
+    const key = JSON.stringify([item.fate, item.change_percent, item.milestone, item.inflation_class, item.follows_curve, item.essential]);
+    const group = groups.get(key);
+    if (group) group.monthly_cents += item.monthly_cents;
+    else groups.set(key, { ...item, budget_item_uuid: `group-${groups.size}`, name: 'Budget lines', milestone: item.milestone });
+  }
+  return { ...model, spending: [...groups.values()] };
+}
+
+export function simulateRetirement(input: RetirementModel, options: SimulationOptions = {}): RetirementSimulation {
+  // Thousands of budget lines cost a path thousands of lines a year: summed by kind first.
+  const model = collapseSpending(input);
   const settings = model.settings.simulation;
   const paths = clampInt(options.paths ?? settings.paths, SIMULATION_PATHS_MIN, SIMULATION_PATHS_MAX, settings.paths);
   const seed = clampInt(options.seed ?? settings.seed, 1, SIMULATION_SEED_MAX, settings.seed);

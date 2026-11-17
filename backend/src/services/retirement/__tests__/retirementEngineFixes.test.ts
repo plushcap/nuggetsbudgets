@@ -406,6 +406,67 @@ describe('contribution limits', () => {
     expect(at('1982-03-15', { tax_treatment: 'traditional', contribution_limit: 'sep', annual_contribution_cents: 4_000_000 }, 10_000_000).year.contributions_cents).toBe(2_500_000);
   });
 
+  it('gives a SEP a quarter of the gross wages, whatever is paid in before it, shared by the person’s SEPs', () => {
+    const paid = (accounts: NonNullable<Parameters<typeof account>[0]>[]) => {
+      const plan = model({
+        people: [person({ birth_date: '1982-03-15', retirement_age_months: 67 * 12, annual_salary_cents: 10_000_000 })],
+        accounts: [...accounts.map((a) => account({ owner_person_uuid: 'person-a', ...a })), account({ uuid: 'cash' })],
+      });
+      const report: ProjectionReport = { unallocated_saved_cents: 0, capped: [] };
+      projectRetirement(plan, { report });
+      const asked = (uuid: string) => accounts.find((a) => a.uuid === uuid)?.annual_contribution_cents ?? 0;
+      const cut = (uuid: string) => report.capped.find((c) => c.year === 2027 && c.account_uuid === uuid)?.paid_cents;
+      return (uuid: string) => cut(uuid) ?? asked(uuid);
+    };
+    const k401 = { uuid: 'k', tax_treatment: 'traditional' as const, contribution_limit: 'workplace' as const, annual_contribution_cents: 2_000_000 };
+    const sep = { uuid: 'sep', tax_treatment: 'traditional' as const, contribution_limit: 'sep' as const, annual_contribution_cents: 2_500_000 };
+    const ira = { uuid: 'ira', tax_treatment: 'roth' as const, contribution_limit: 'ira' as const, annual_contribution_cents: 700_000 };
+    // $100,000 of wages: the 401(k)'s $20,000 first or after, the SEP takes its $25,000.
+    expect(paid([k401, sep])('sep')).toBe(2_500_000);
+    expect(paid([sep, k401])('sep')).toBe(2_500_000);
+    expect(paid([ira, sep])('sep')).toBe(2_500_000);
+    // Two SEPs share the quarter: $20,000 and $5,000.
+    const two = paid([{ ...sep, uuid: 'sep1', annual_contribution_cents: 2_000_000 }, { ...sep, uuid: 'sep2', annual_contribution_cents: 2_000_000 }]);
+    expect([two('sep1'), two('sep2')]).toEqual([2_000_000, 500_000]);
+  });
+
+  it.each([
+    ['Inherited IRA', 'inherited'],
+    ['Beneficiary Roth IRA', 'inherited'],
+    ['inherited 401(k)', 'inherited'],
+    ['SEP IRA', 'sep'],
+    ['Roth SEP', 'sep'],
+    ['SARSEP', 'sep'],
+    ['sep-ira', 'sep'],
+    ['SIMPLE IRA', 'workplace'],
+    ['Solo 401(k)', 'workplace'],
+    ['Individual 401k', 'workplace'],
+    ['SIMPLE 401(k)', 'workplace'],
+    ['401(k)', 'workplace'],
+    ['Roth 401k', 'workplace'],
+    ['403(b)', 'workplace'],
+    ['403(b)(7)', 'workplace'],
+    ['457(b)', 'workplace'],
+    ['TSP', 'workplace'],
+    ['Roth TSP', 'workplace'],
+    ['401(a)', 'workplace'],
+    ['IRA', 'ira'],
+    ['Rollover IRA', 'ira'],
+    ['Traditional IRA', 'ira'],
+    ['roth  ira', 'ira'],
+    ['Cash balance plan', null],
+    ['Brokerage', null],
+    ['', null],
+  ] as const)('reads the subtype %j as %j', (subtype, kind) => {
+    expect(contributionLimitOfSubtype(subtype)).toBe(kind);
+  });
+
+  it('pays nothing into an inherited account, and says so', () => {
+    const inherited = at('1982-03-15', { tax_treatment: 'traditional', contribution_limit: 'inherited', annual_contribution_cents: 500_000 });
+    expect(inherited.year.contributions_cents).toBe(0);
+    expect(retirementModelWarnings(inherited.plan).find((w) => w.account_uuid === 'acct')?.message).toContain('inherited account');
+  });
+
   it('reads an IRA by any name, and holds an account of no known kind to the wages only', () => {
     expect(contributionLimitOfSubtype('Rollover IRA')).toBe('ira');
     expect(contributionLimitOfSubtype('Traditional IRA')).toBe('ira');

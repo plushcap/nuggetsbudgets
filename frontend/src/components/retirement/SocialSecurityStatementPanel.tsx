@@ -4,8 +4,11 @@ import { Badge, Box, Button, Flex, Link as TextLink, Table, Text } from '@radix-
 import {
   SS_CREDITS_NEEDED,
   SS_STATEMENT_MAX_BYTES,
-  benefitSummary,
+  hasWages,
+  planBenefitSummary,
   takesSocialSecurityStatement,
+  type PlanOfPerson,
+  type RetirementModelCashFlow,
   type RetirementModelPerson,
   type SocialSecurityStatementAnswer,
   type SsEarningsRecord,
@@ -48,6 +51,8 @@ interface PanelProps {
   /** The model's start: the figures in effect then. */
   startDate: string;
   today: string;
+  /** The plan's cash flows: part-time pay on the record, and who works (retirementWork.ts), as the projection reads them. */
+  cashFlows?: readonly RetirementModelCashFlow[];
 }
 
 /**
@@ -67,8 +72,8 @@ function recordOfStatement(statement: SocialSecurityStatementAnswer): SsEarnings
 }
 
 /** The earnings table behind "Show earnings": the posted years, then the ones the plan has them earn. */
-const EarningsTable: React.FC<{ statement: SocialSecurityStatementAnswer; person: RetirementModelPerson; startDate: string }> = ({ statement, person, startDate }) => {
-  const computation = benefitSummary(person, startDate).computation;
+const EarningsTable: React.FC<{ statement: SocialSecurityStatementAnswer; person: RetirementModelPerson; planOf: PlanOfPerson }> = ({ statement, person, planOf }) => {
+  const computation = planBenefitSummary(planOf, person).computation;
   const posted = new Map(statement.earnings.map((e) => [e.year, e]));
   const lastPosted = statement.earnings.filter((e) => e.fica !== null).reduce((latest, e) => Math.max(latest, e.year), 0);
   const rows = new Map<number, { fica: string | number | null; medicare: string | null; counted: boolean; planned: boolean }>();
@@ -119,7 +124,7 @@ const EarningsTable: React.FC<{ statement: SocialSecurityStatementAnswer; person
  * computation of that estimate (so the method can be checked), and the benefit this plan uses at its
  * retirement age; the earnings by year; replace and remove.
  */
-const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, startDate, today }) => {
+const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, startDate, today, cashFlows }) => {
   const eligible = takesSocialSecurityStatement(person.relationship);
   const query = useSocialSecurityStatementQuery(person.uuid, eligible);
   const upload = useUploadSocialSecurityStatementMutation();
@@ -228,13 +233,16 @@ const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, st
 
   // The record as the statement has it (the model's may not have caught up after an upload).
   const withRecord: RetirementModelPerson = { ...person, ss_earnings: record };
-  const summary = benefitSummary(withRecord, startDate);
+  // As the projection reads it: their part-time pay on the record, none more for one who doesn't work.
+  const planOf: PlanOfPerson = { people: people.map((p) => (p.uuid === person.uuid ? withRecord : p)), start_date: startDate, cash_flows: cashFlows ? [...cashFlows] : [] };
+  const summary = planBenefitSummary(planOf, withRecord);
   const computation = summary.computation;
   const age = ageOfDay(statement.statement_date, today);
   const ssa = statement.full_retirement_estimate;
   const ours = statement.computed.statement_assumption_benefit;
   const planned = summary.benefit_at_fra_cents ?? 0;
-  const retires = person.retirement_age_months;
+  // A person the plan pays no wages doesn't stop work: they don't work again (retirementWork.ts).
+  const retires = hasWages(planOf, person) ? person.retirement_age_months : null;
   // Credits with the work in this plan, and those already posted.
   const credits = computation?.credits ?? statement.computed.credits;
   const posted = statement.computed.credits;
@@ -319,7 +327,7 @@ const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, st
           {showEarnings ? 'Hide earnings' : 'Show earnings'}
         </Button>
       </Flex>
-      {showEarnings && <EarningsTable statement={statement} person={withRecord} startDate={startDate} />}
+      {showEarnings && <EarningsTable statement={statement} person={withRecord} planOf={planOf} />}
       <ConfirmationDialog {...dialogProps} isLoading={remove.isPending} />
     </Box>
   );

@@ -265,9 +265,10 @@ export interface RetirementModelAccount {
    * For a traditional or Roth account, which IRS contribution limit applies: an IRA's, a SEP's, or
    * a workplace plan's (401(k), 403(b), 457(b)); contributionLimitOfSubtype reads it from the
    * account's kind. Null: an account of no known kind, held to the wages only (no IRS limit).
-   * Absent: a workplace plan's (a model built by hand).
+   * `inherited`: an inherited (beneficiary) account, which takes no contributions. Absent: a
+   * workplace plan's (a model built by hand).
    */
-  contribution_limit?: 'workplace' | 'ira' | 'sep' | null | undefined;
+  contribution_limit?: 'workplace' | 'ira' | 'sep' | 'inherited' | null | undefined;
 }
 
 export interface RetirementModelSpendingItem {

@@ -193,7 +193,9 @@ const INHERITED_YEARS = 10;
  * workplace plan's; absent, a workplace plan's; null, none but the wages: `wages`); an HSA its
  * own; any other kind none.
  */
-function contributionLimitKind(account: RetirementModelAccount): 'workplace' | 'ira' | 'sep' | 'hsa' | 'wages' | null {
+function contributionLimitKind(account: RetirementModelAccount): 'workplace' | 'ira' | 'sep' | 'hsa' | 'wages' | 'inherited' | null {
+  // An inherited account takes no contributions, whatever its treatment.
+  if (account.contribution_limit === 'inherited') return 'inherited';
   switch (account.tax_treatment) {
     case 'mixed':
       return 'workplace';
@@ -536,7 +538,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     /** Whose IRS limits apply: the in-plan owner, else the first in-plan person. */
     limitHolder: PersonState | undefined;
     /** Which limit: a workplace plan's, an IRA's, an HSA's; null for an account with none (taxable, cash, 529, pension). */
-    limit: 'workplace' | 'ira' | 'sep' | 'hsa' | 'wages' | null;
+    limit: 'workplace' | 'ira' | 'sep' | 'hsa' | 'wages' | 'inherited' | null;
   }[] = [];
   for (const account of model.accounts) {
     if (!account.included) continue;
@@ -853,8 +855,11 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     };
     let householdWagesLeft = earnedByPerson.reduce((sum, wages) => sum + wages, 0);
     const wagesLeft = new Map(planStates.map((state, i) => [state.person.uuid, earnedByPerson[i] ?? 0]));
+    // A SEP's quarter is of the gross wages (before any contribution), whatever else is paid in first.
+    const grossWages = new Map(wagesLeft);
+    const householdGrossWages = householdWagesLeft;
     for (const entry of contributionsByAccount) {
-      if (entry.member === 0 && entry.employer === 0) continue;
+      if ((entry.member === 0 && entry.employer === 0) || entry.limit === 'inherited') continue;
       const worked = overlap(yearStart, yearEnd, Number.NEGATIVE_INFINITY, entry.untilIndex);
       if (worked === 0) continue;
       let member = Math.round((entry.member * worked) / 12);
@@ -872,8 +877,10 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         } else if (entry.limit === 'ira') {
           byLimit = Math.min(member, Math.max(0, part(limits.ira_cents) - usedOf(`ira:${who}`)));
         } else if (entry.limit === 'sep') {
-          // All of it employer money: the member's and the employer's together within 415(c) and a quarter of the wages.
-          const wages = entry.ownerUuid === null ? householdWagesLeft : (wagesLeft.get(entry.ownerUuid) ?? 0);
+          // All of it employer money: the member's and the employer's together within 415(c) and a
+          // quarter of the gross wages, less what the person's SEPs took this year (other plans' and
+          // IRAs' money doesn't reduce it).
+          const wages = entry.ownerUuid === null ? householdGrossWages : (grossWages.get(entry.ownerUuid) ?? 0);
           const room = Math.max(0, Math.min(part(limits.annual_additions_cents), Math.round(Math.max(0, wages) * SEP_WAGE_SHARE)) - usedOf(`sep:${who}`));
           byLimit = Math.min(member, room);
           employer = Math.min(employer, room - byLimit);

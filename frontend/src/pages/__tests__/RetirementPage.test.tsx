@@ -7,6 +7,7 @@ import {
   DISCLOSURE_TEXT,
   RETIREMENT_RETURN_RISK,
   benefitAtFraCents,
+  planBenefitAtFraCents,
   projectRetirement,
   simulateRetirement,
   type ProjectionYear,
@@ -1164,6 +1165,26 @@ describe('RetirementPage: a Social Security statement', () => {
     expect(within(table).getByRole('rowheader', { name: '2025' })).toBeInTheDocument();
     // The plan's salary to 55 (May 2035): 2026 on, planned.
     expect(within(table).getByRole('rowheader', { name: '2030 Planned' })).toBeInTheDocument();
+  });
+
+  it('credits no more years to someone the plan pays no wages, as the projection does', async () => {
+    // A retirement age (as plans were seeded) but no salary: the plan pays Sam no wages.
+    serve({
+      'GET /retirement/plans/:uuid/model': (req: ApiRequest) => modelAnswer({ planUuid: req.params.uuid, samOver: { ss_earnings: record, retirement_age_months: 55 * 12, annual_salary_cents: 0 } }),
+      'GET /household-people/:uuid/social-security-statement': { statement },
+    });
+    renderPage('/retirement?tab=people');
+    const samCard = await screen.findByRole('region', { name: 'Sam' });
+    const sam = { ...modelAnswer().model.people[0]!, ss_earnings: record, retirement_age_months: 55 * 12, annual_salary_cents: 0 };
+    const planned = planBenefitAtFraCents({ people: [sam], start_date: '2026-11-16', cash_flows: [] }, sam) ?? 0;
+    // The posted record alone: what the projection pays.
+    expect(planned).toBe(benefitAtFraCents({ ...sam, retirement_age_months: null }, '2026-11-16'));
+    const dollars = `$${(planned / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
+    expect(await within(samCard).findByText(/If Sam doesn’t work again:/)).toHaveTextContent(`${dollars} a month at full retirement age`);
+    const credits = within(samCard).getByText('Credits').closest('div')!.parentElement!;
+    expect(credits).toHaveTextContent('40 needed; 96 posted.');
+    await userEvent.click(within(samCard).getByRole('button', { name: 'Show earnings' }));
+    expect(within(within(samCard).getByRole('table')).queryByRole('rowheader', { name: '2030 Planned' })).not.toBeInTheDocument();
   });
 
   it('below 40 credits, says how many of the 40 needed', async () => {

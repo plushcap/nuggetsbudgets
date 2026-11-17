@@ -6,9 +6,7 @@ import { MODEL_TAX_TREATMENTS, type ProjectionYear, type SustainableSpending, ty
 import { DISCLOSURE_TEXT, RETIREMENT_RETURN_SETS, settingsReturns } from './retirementSettings.js';
 import { RETIREMENT_RETURN_RISK, SIMULATION_METHOD_TEXT, simulateRetirement, type RetirementSimulation, type SimulationOptions, type SimulationPercentiles } from './retirementSimulation.js';
 import { claimFactor, fullRetirementAgeMonths, monthlyBenefitCents } from './socialSecurity.js';
-import { socialSecurityPlans } from './retirementSocialSecurity.js';
-import { benefitSummary } from './socialSecurityEarnings.js';
-import { hasWages } from './retirementWork.js';
+import { planBenefitSummary, socialSecurityPlans } from './retirementSocialSecurity.js';
 import { FEDERAL_TAX_TABLES, RETIREMENT_TAX_AS_OF, RETIREMENT_TAX_NOT_MODELLED, RETIREMENT_TAX_SOURCES } from './retirementTax.js';
 
 /**
@@ -169,7 +167,7 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
       const fra = fullRetirementAgeMonths(p.birth_date);
       const claim = p.ss_claim_age_months ?? fra;
       const ss = ssPlanOf.get(p.uuid);
-      const benefit = benefitSummary(p, model.start_date, hasWages(model, p));
+      const benefit = planBenefitSummary(model, p);
       const atFra = benefit.benefit_at_fra_cents;
       return {
         person_uuid: p.uuid,
