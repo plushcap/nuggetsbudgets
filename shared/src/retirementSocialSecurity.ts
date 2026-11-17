@@ -1,7 +1,9 @@
 import { monthIndexOf } from './retirementDates.js';
 import type { RetirementModel, RetirementModelPerson } from './retirementModel.js';
-import { fullRetirementAgeMonths, monthlyBenefitCents, spousalTopUpCents, survivorBenefitCents } from './socialSecurity.js';
-import { benefitAtFraCents, type RetirementAgeOverride } from './socialSecurityEarnings.js';
+import { hasWages } from './retirementWork.js';
+import { withPartTimeEarnings, type PlanOfPerson } from './retirementTiming.js';
+import { claimFactor, fullRetirementAgeMonths, monthlyBenefitCents, spousalTopUpCents, survivorBenefitCents } from './socialSecurity.js';
+import { benefitAtFraCents, benefitSummary, type BenefitSummary, type RetirementAgeOverride } from './socialSecurityEarnings.js';
 
 /**
  * Each in-plan person's Social Security over their life in the plan, as the projection pays it: their
@@ -89,20 +91,36 @@ export function marriedCouple(model: Pick<RetirementModel, 'people'>): [string, 
  * `override`: a retirement age under test for one person (the engine's `retirement_override`), which
  * changes their benefit when it is computed from their earnings record.
  */
-export function socialSecurityPlans(model: Pick<RetirementModel, 'people' | 'start_date'>, override?: RetirementAgeOverride | null): PersonSocialSecurityPlan[] {
+export function socialSecurityPlans(
+  model: Pick<RetirementModel, 'people' | 'start_date'> & Partial<Pick<RetirementModel, 'cash_flows'>>,
+  override?: RetirementAgeOverride | null,
+): PersonSocialSecurityPlan[] {
   const inPlan = model.people.filter((p) => p.in_plan);
   const couple = coupleOf(inPlan);
-  const benefitOf = new Map(inPlan.map((person) => [person.uuid, benefitAtFraCents(person, model.start_date, override)]));
+  // A person who doesn't work in the plan (no salary or part-time pay) earns no more years on their record.
+  // A benefit already in payment is paid as it is; its full-retirement-age figure (for a spouse's
+  // or a survivor's benefit) is read back through the claim age's factor.
+  const startIndex = monthIndexOf(model.start_date);
+  const inPayment = (person: RetirementModelPerson): number | null => (person.ss_benefit_in_payment_cents ?? null);
+  const benefitOf = new Map(
+    inPlan.map((person) => {
+      const paid = inPayment(person);
+      if (paid === null) return [person.uuid, planBenefitAtFraCents(model, person, override)];
+      const factor = claimFactor(person.birth_date, person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date));
+      return [person.uuid, factor > 0 ? Math.round(paid / factor) : paid];
+    }),
+  );
   const base = new Map(
     inPlan.map((person) => {
       const benefit = benefitOf.get(person.uuid) ?? null;
       const birthIndex = monthIndexOf(person.birth_date);
       const claimAge = person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date);
+      const paid = inPayment(person);
       const plan: PersonSocialSecurityPlan = {
         person_uuid: person.uuid,
-        claim_index: birthIndex + claimAge + dayAdjustment(person.birth_date),
+        claim_index: paid !== null ? Math.min(startIndex, birthIndex + claimAge + dayAdjustment(person.birth_date)) : birthIndex + claimAge + dayAdjustment(person.birth_date),
         claim_age_months: claimAge,
-        own_monthly_cents: benefit === null ? 0 : monthlyBenefitCents(benefit, person.birth_date, claimAge),
+        own_monthly_cents: paid !== null ? paid : benefit === null ? 0 : monthlyBenefitCents(benefit, person.birth_date, claimAge),
         death_index: deathMonthIndex(person),
         death_age_years: person.death_age_years ?? person.planning_age_years,
         eligibility: null,
@@ -158,4 +176,20 @@ export function socialSecurityPlans(model: Pick<RetirementModel, 'people' | 'sta
     }
   }
   return [...base.values()];
+}
+
+export type { PlanOfPerson } from './retirementTiming.js';
+
+/**
+ * A person's benefit at full retirement age as the plan pays it (benefitAtFraCents): with their
+ * part-time pay on their earnings record, and no more years for one who doesn't work in the plan
+ * (retirementWork.ts). The projection, the People tab and the statement panel all read it so.
+ */
+export function planBenefitAtFraCents(model: PlanOfPerson, person: RetirementModelPerson, override?: RetirementAgeOverride | null): number | null {
+  return benefitAtFraCents(withPartTimeEarnings(model, person, override), model.start_date, override, hasWages(model, person));
+}
+
+/** benefitSummary as the plan reads it (planBenefitAtFraCents). */
+export function planBenefitSummary(model: PlanOfPerson, person: RetirementModelPerson): BenefitSummary {
+  return benefitSummary(withPartTimeEarnings(model, person), model.start_date, hasWages(model, person));
 }

@@ -4,9 +4,11 @@ import { Box, Button, Flex, Heading, Text } from '@radix-ui/themes';
 import { ResponsiveLine, type LineCustomSvgLayerProps } from '@nivo/line';
 import {
   DEFAULT_RETIREMENT_SETTINGS,
-  DISCLOSURE_TEXT,
   RETIREMENT_RETURN_RISK,
+  SHORTFALL_EARLY_AGE,
   SIMULATION_METHOD_TEXT,
+  SIMULATION_NOISE_PATHS,
+  SIMULATION_NOISE_POINTS,
   SIMULATION_SEED_MAX,
   type ProjectionYear,
   type RetirementModel,
@@ -18,7 +20,6 @@ import StatBand, { Stat } from '../StatBand';
 import Notice from '../Notice';
 import ChartFigure from '../ChartFigure';
 import { PageStack } from '../PageContainer';
-import { SMALL_TEXT } from '../templateStyles';
 import { Money, ledgerMoney } from '../LedgerMoneyFormat';
 import { ChartTooltipBox, LineKey } from '../reports/TrendChart';
 import { useChartTheme } from '../../hooks/useChartTheme';
@@ -28,7 +29,7 @@ import { moneyAxis } from '../../utils/moneyAxis';
 import { centsToAmount } from '../../utils/currency';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
-import { useRetirementSimulation } from './useRetirementProjection';
+import { projectedMoney } from './retirementText';
 
 const NARROW = '(max-width: 519px)';
 
@@ -111,18 +112,18 @@ export const SimulationFanChart: React.FC<{ run: RetirementSimulation; years: re
       title="Savings across markets"
       summary={
         last
-          ? `In ${last.year}, half the markets leave more than ${ledgerMoney(centsToAmount(last.p50_cents))}; one in ten leaves less than ${ledgerMoney(centsToAmount(last.p10_cents))} and one in ten more than ${ledgerMoney(centsToAmount(last.p90_cents))}, in today’s dollars.`
+          ? `In ${last.year}, half the markets leave more than ${projectedMoney(last.p50_cents)}; one in ten leaves less than ${projectedMoney(last.p10_cents)} and one in ten more than ${projectedMoney(last.p90_cents)}, in today’s dollars.`
           : 'No years to show.'
       }
-      note="Today’s dollars · bands: 10th–90th and 25th–75th percentiles"
+      note="In today’s dollars · bands: 10th–90th and 25th–75th percentiles"
       columns={['Year', '10th', '25th', 'Median', '75th', '90th', 'As planned']}
       rows={run.bands.map((b) => [
         String(b.year),
-        <Money key="p10" amount={centsToAmount(b.p10_cents)} />,
-        <Money key="p25" amount={centsToAmount(b.p25_cents)} />,
-        <Money key="p50" amount={centsToAmount(b.p50_cents)} />,
-        <Money key="p75" amount={centsToAmount(b.p75_cents)} />,
-        <Money key="p90" amount={centsToAmount(b.p90_cents)} />,
+        <Money key="p10" amount={centsToAmount(b.p10_cents)} wholeUnits />,
+        <Money key="p25" amount={centsToAmount(b.p25_cents)} wholeUnits />,
+        <Money key="p50" amount={centsToAmount(b.p50_cents)} wholeUnits />,
+        <Money key="p75" amount={centsToAmount(b.p75_cents)} wholeUnits />,
+        <Money key="p90" amount={centsToAmount(b.p90_cents)} wholeUnits />,
         <Money key="plan" amount={centsToAmount(planned.get(b.year) ?? 0)} />,
       ])}
     >
@@ -154,10 +155,10 @@ export const SimulationFanChart: React.FC<{ run: RetirementSimulation; years: re
                 {band && (
                   <>
                     <Text as="div" size="2">
-                      Middle half: {ledgerMoney(centsToAmount(band.p25_cents))} to {ledgerMoney(centsToAmount(band.p75_cents))}
+                      Middle half: {projectedMoney(band.p25_cents)} to {projectedMoney(band.p75_cents)}
                     </Text>
                     <Text as="div" size="2">
-                      8 in 10: {ledgerMoney(centsToAmount(band.p10_cents))} to {ledgerMoney(centsToAmount(band.p90_cents))}
+                      8 in 10: {projectedMoney(band.p10_cents)} to {projectedMoney(band.p90_cents)}
                     </Text>
                   </>
                 )}
@@ -165,7 +166,7 @@ export const SimulationFanChart: React.FC<{ run: RetirementSimulation; years: re
                   <Flex key={point.id} justify="between" gap="4">
                     <Text size="2">{String(point.seriesId)}</Text>
                     <Text size="2" weight="bold" className="tabular-nums">
-                      {ledgerMoney(Number(point.data.y))}
+                      {ledgerMoney(Number(point.data.y), { wholeUnits: true })}
                     </Text>
                   </Flex>
                 ))}
@@ -210,21 +211,36 @@ interface SimulationSectionProps {
   /** The base plan, whose seed "Run again" sets. */
   base: RetirementPlan;
   years: readonly ProjectionYear[];
+  /** The simulation of the model (useRetirementSimulation, run once for the Overview's cards and this); null while it runs. */
+  run: RetirementSimulation | null;
 }
 
 const objectOf = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 
 /**
+ * How large and how late the shortfalls are, in words: among the paths that fall short, the
+ * median total short and the median first year short (with the age then of the person it is said
+ * by). Null when no path falls short.
+ */
+export function shortfallText(run: RetirementSimulation, nameOf: (uuid: string | null) => string | null): { value: string; note: string } | null {
+  const { median_total_cents: total, median_first_year: year, median_first_person_uuid: who, median_first_age: age } = run.shortfall;
+  if (run.shortfall_chance === 0 || total === null) return null;
+  const name = nameOf(who);
+  const when = year === null ? '' : `; first short in ${year}${name !== null && age !== null ? ` (${name} ${age})` : ''}`;
+  return { value: projectedMoney(total), note: `in all, the median of the markets that fall short${when}` };
+}
+
+/**
  * Market ups and downs: the plan run over many market paths (simulateRetirement, in its worker).
- * The amount first (the spending supported at the plan's confidence), the chances second, then
- * the fan chart and the method, the assumptions and the seed, with "Run again" to save a new one.
+ * The amount first (the spending supported at the plan's confidence), the chances second (a
+ * shortfall at any age, and one before 85), how large and how late a shortfall is, then the fan
+ * chart and the method, the assumptions and the seed, with "Run again" to save a new one.
  *
  * "Run again" always sets the base plan's seed, which its scenarios inherit, so a scenario and
  * the base are compared on the same markets. Run from a scenario that sets a seed of its own, it
  * also clears that one, so the scenario takes the base's new seed too.
  */
-const RetirementSimulationSection: React.FC<SimulationSectionProps> = ({ model, plan, base, years }) => {
-  const run = useRetirementSimulation(model);
+const RetirementSimulationSection: React.FC<SimulationSectionProps> = ({ model, plan, base, years, run }) => {
   const update = useUpdateRetirementPlanMutation();
   const { paths, seed, target_success_percent: target } = model.settings.simulation;
   const nameOf = (uuid: string | null): string | null => model.people.find((p) => p.uuid === uuid)?.name ?? null;
@@ -235,12 +251,12 @@ const RetirementSimulationSection: React.FC<SimulationSectionProps> = ({ model, 
     const baseSimulation = objectOf(base.settings.simulation);
     const baseSeed = typeof baseSimulation['seed'] === 'number' ? baseSimulation['seed'] : DEFAULT_RETIREMENT_SETTINGS.simulation.seed;
     try {
-      await update.mutateAsync({ uuid: base.uuid, data: { settings: { ...base.settings, simulation: { ...baseSimulation, seed: nextSeed(baseSeed) } } } });
+      await update.mutateAsync({ uuid: base.uuid, data: { settings: { ...base.settings, simulation: { ...baseSimulation, seed: nextSeed(baseSeed) } }, if_updated_at: base.updated_at } });
       if (ownSeed) {
         const rest = Object.fromEntries(Object.entries(objectOf(plan.settings.simulation)).filter(([key]) => key !== 'seed'));
         const others = Object.fromEntries(Object.entries(plan.settings).filter(([key]) => key !== 'simulation'));
         const settings = Object.keys(rest).length > 0 ? { ...others, simulation: rest } : others;
-        await update.mutateAsync({ uuid: plan.uuid, data: { settings } });
+        await update.mutateAsync({ uuid: plan.uuid, data: { settings, if_updated_at: plan.updated_at } });
       }
     } catch (err) {
       logger.error({ err }, 'Failed to save a new simulation seed');
@@ -250,6 +266,8 @@ const RetirementSimulationSection: React.FC<SimulationSectionProps> = ({ model, 
 
   const spending = run?.confidence_spending ?? null;
   const depletion = run ? depletionText(run, nameOf) : null;
+  const shortfall = run ? shortfallText(run, nameOf) : null;
+  const earlyAge = run?.shortfall.early_age ?? SHORTFALL_EARLY_AGE;
   return (
     <PageStack>
       <Heading as="h2" size="4">
@@ -258,7 +276,7 @@ const RetirementSimulationSection: React.FC<SimulationSectionProps> = ({ model, 
       <StatBand surface="card" label="Market ups and downs">
         <Stat
           lead
-          label={`Spending supported, ${target}% confidence`}
+          label={`Spending supported at ${target}% confidence`}
           value={
             !run || !spending ? (
               'Running…'
@@ -266,10 +284,10 @@ const RetirementSimulationSection: React.FC<SimulationSectionProps> = ({ model, 
               'None'
             ) : spending.capped ? (
               <>
-                More than <Money amount={centsToAmount(spending.monthly_spending_cents)} />
+                More than <Money amount={centsToAmount(spending.monthly_spending_cents)} wholeUnits />
               </>
             ) : (
-              <Money amount={centsToAmount(spending.monthly_spending_cents)} />
+              <Money amount={centsToAmount(spending.monthly_spending_cents)} wholeUnits />
             )
           }
           note={
@@ -285,10 +303,20 @@ const RetirementSimulationSection: React.FC<SimulationSectionProps> = ({ model, 
           label="Chance of a cut"
           value={run ? chanceText(run.shortfall_chance) : '…'}
           {...(run && run.shortfall_chance > 0.25 ? { tone: 'red' as const } : {})}
-          note="of markets with a year short"
+          note="of markets with a year short, at any age"
         />
+        <Stat
+          label={`Short before ${earlyAge}`}
+          value={run ? chanceText(run.shortfall.before_age_chance) : '…'}
+          {...(run && run.shortfall.before_age_chance > 0.1 ? { tone: 'red' as const } : {})}
+          note={`of markets first short before ${earlyAge}`}
+        />
+        <Stat label="How short" value={run ? (shortfall?.value ?? 'Never') : '…'} note={run ? (shortfall?.note ?? 'no market falls short') : ''} />
         <Stat label="Money runs out" value={depletion?.value ?? '…'} note={depletion?.note ?? ''} />
       </StatBand>
+      <Text as="p" size="2" color="gray">
+        Differences under about {SIMULATION_NOISE_POINTS} points are noise at {SIMULATION_NOISE_PATHS.toLocaleString('en-US')} paths: runs with other seeds can differ by that much.
+      </Text>
       {run && <SimulationFanChart run={run} years={years} />}
       <Notice
         tone="neutral"
@@ -311,9 +339,6 @@ const RetirementSimulationSection: React.FC<SimulationSectionProps> = ({ model, 
             {isScenario
               ? `Run again sets the seed of the base plan, ${base.name}, which its scenarios share, so this scenario and the base are compared on the same markets.${ownSeed ? ' This scenario’s own seed is cleared, so it takes the new one too.' : ''}`
               : 'Run again sets this plan’s seed, which its scenarios share unless they set their own, so they are compared on the same markets.'}
-          </Text>
-          <Text as="span" color="gray" className={`block ${SMALL_TEXT}`}>
-            {DISCLOSURE_TEXT}
           </Text>
         </Flex>
       </Notice>

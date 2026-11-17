@@ -38,7 +38,7 @@ describe('update_budget_item and an item with history', () => {
       expect(resultJson(result)).toMatchObject({
         status: 409,
         code: 'BUDGET_ITEM_DEFINITION_LOCKED',
-        message: expect.stringContaining('has transactions or budget history'),
+        message: { untrusted: expect.stringContaining('has transactions or budget history') },
         body: { fields: Object.keys(change) },
       });
       expect(stub.calls).toHaveLength(1);

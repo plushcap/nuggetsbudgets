@@ -108,7 +108,6 @@ read   GET    /api/notifications/rules
 write  PUT    /api/notifications/rules
 read   GET    /api/retirement/plans
 write  POST   /api/retirement/plans
-write  DELETE /api/retirement/plans/:uuid
 write  PUT    /api/retirement/plans/:uuid
 write  DELETE /api/retirement/plans/:uuid/accounts/:accountUuid
 write  PUT    /api/retirement/plans/:uuid/accounts/:accountUuid
@@ -124,6 +123,7 @@ write  PUT    /api/retirement/plans/:uuid/spending
 write  DELETE /api/retirement/plans/:uuid/spending/:budgetItemUuid
 write  PUT    /api/retirement/plans/:uuid/spending/:budgetItemUuid
 write  POST   /api/retirement/plans/:uuid/spending/reset
+write  DELETE /api/retirement/scenarios/:uuid
 read   GET    /api/settings/general
 read   GET    /api/tags
 write  POST   /api/tags

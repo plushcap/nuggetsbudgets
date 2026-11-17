@@ -7,6 +7,7 @@ import {
   type InflationClass,
   type MilestoneKind,
   type RetirementMilestone,
+  type RetirementModel,
   type RetirementModelCashFlow,
   type RetirementModelPerson,
   type RetirementReturnSetId,
@@ -21,6 +22,8 @@ import {
   RETIREMENT_RETURN_SETS,
 } from '@nuggets/shared';
 import { calendarDaysBetween, formatCalendarDate } from '../../utils/dateUtils';
+import { centsToAmount } from '../../utils/currency';
+import { ledgerMoney } from '../LedgerMoneyFormat';
 
 const pad = (n: number, width: number): string => String(n).padStart(width, '0');
 
@@ -204,3 +207,38 @@ export function balanceSummaryText(
   if (peak.year === first.year) return `${start}, falling to ${last.total} in ${last.year}, in today’s dollars.`;
   return `${start}, peaking at ${peak.total} in ${peak.year}, to ${last.total} in ${last.year}, in today’s dollars.`;
 }
+
+/**
+ * Projected money, as the result views show it: whole units of the ledger's currency ("$1,235"),
+ * since a projection decades out is no more exact than that. The inputs keep their cents.
+ */
+export const projectedMoney = (cents: number): string => ledgerMoney(centsToAmount(cents), { wholeUnits: true });
+
+/** Projected money in a CSV: whole units, pre-signed, no grouping ("-1235"); half a unit rounds away from zero. */
+export function csvWholeAmount(cents: number | null | undefined): string {
+  if (cents === null || cents === undefined || !Number.isFinite(cents)) return '';
+  const units = Math.round(Math.abs(cents) / 100);
+  return units === 0 ? '0' : `${cents < 0 ? '-' : ''}${units}`;
+}
+
+/** The adults who work and retire: the plan's own people, not its children. */
+const ADULT_RELATIONSHIPS: ReadonlySet<HouseholdRelationship> = new Set(PLAN_RELATIONSHIPS);
+
+/**
+ * The in-plan adult who lives longest (their death age, else their planning age): the plan runs
+ * to their last year, and "lasts to" is said by their age then. Null with no one in the plan.
+ */
+export function lastSurvivor(model: RetirementModel): { name: string; age: number } | null {
+  const inPlan = model.people.filter((p) => p.in_plan);
+  const adults = inPlan.filter((p) => ADULT_RELATIONSHIPS.has(p.relationship));
+  let best: { name: string; age: number; year: number } | null = null;
+  for (const person of adults.length > 0 ? adults : inPlan) {
+    const age = person.death_age_years ?? person.planning_age_years;
+    const year = Number(person.birth_date.slice(0, 4)) + age;
+    if (!best || year > best.year) best = { name: person.name, age, year };
+  }
+  return best && { name: best.name, age: best.age };
+}
+
+/** Names as a list: "Morgan", "Morgan and Sasha", "Morgan, Sasha and Riley". */
+export const namesText = (names: readonly string[]): string => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);

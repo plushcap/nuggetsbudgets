@@ -12,13 +12,14 @@ import {
   retirementPlanUpdateSchema,
   retirementSpendingBulkBodySchema,
   retirementSpendingBulkResetSchema,
-  retirementSpendingItemBodySchema,
+  retirementSpendingItemPutSchema,
   SS_STATEMENT_MAX_BYTES,
   socialSecurityStatementUploadSchema,
   type RetirementSpendingBulkResetBody,
   type SocialSecurityStatementUpload,
 } from '@nuggets/shared';
 import { parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
+import { requireTenantAdmin } from '../middleware/tenant.js';
 import { answerMalformedId, hasMalformedId } from '../middleware/routeParams.js';
 import { tenantHandler, tenantNetworkHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
 import {
@@ -34,6 +35,7 @@ import {
   deleteCashFlow,
   deletePlan,
   deletePlanPerson,
+  deleteScenario,
   deleteSpendingItem,
   listCashFlows,
   listPlans,
@@ -52,6 +54,8 @@ import {
   putSocialSecurityStatement,
 } from '../services/retirement/SocialSecurityStatementService.js';
 import { retirementProjection } from '../services/retirement/RetirementProjectionService.js';
+import { runModelWarnings } from '../services/retirement/simulationRunner.js';
+import { withTenant } from '../db/withTenant.js';
 
 const param = (req: AuthenticatedRequest, name: string): string => String(req.params[name]);
 
@@ -145,7 +149,10 @@ export function createHouseholdPeopleRoutes(): Router {
 
 /**
  * Retirement plans and scenarios, mounted at /api/retirement. Any member of the ledger may use all
- * of it. A refusal the services throw (a RetirementError) propagates to the route wrapper.
+ * of it but deleting the base plan, a ledger admin's (DELETE /plans/:uuid: it removes every
+ * scenario, setting and cash flow, with no undo); a member deletes a scenario with DELETE
+ * /scenarios/:uuid. A refusal the services throw (a RetirementError) propagates to the route
+ * wrapper.
  */
 export function createRetirementRoutes(): Router {
   const router = Router();
@@ -165,15 +172,34 @@ export function createRetirementRoutes(): Router {
     res.json(await updatePlan(param(req, 'uuid'), req.body, req.user.userId));
   }));
 
-  /** Delete a plan; the base plan's scenarios go with it. */
-  router.delete('/plans/:uuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+  /** Delete a plan, a ledger admin's: the base plan's scenarios go with it. Not open to MCP tokens. */
+  router.delete('/plans/:uuid', requireTenantAdmin, tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     await deletePlan(param(req, 'uuid'));
     res.json({ deleted: true });
   }));
 
-  /** The engine's input for the plan, the scenario merged, with each row's source and the baselines. */
-  router.get('/plans/:uuid/model', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    res.json(await buildRetirementModel(param(req, 'uuid')));
+  /** Delete a scenario, any member's; the base plan is 400 NOT_A_SCENARIO. */
+  router.delete('/scenarios/:uuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    await deleteScenario(param(req, 'uuid'));
+    res.json({ deleted: true });
+  }));
+
+  /**
+   * The engine's input for the plan, the scenario merged, with each row's source and the
+   * baselines. The model is read in a short transaction; its own warnings (which run a
+   * projection) are worked out after it, in a worker thread (runModelWarnings), not on the main
+   * thread. A plan past the limits has PLAN_TOO_LARGE in their place.
+   */
+  router.get('/plans/:uuid/model', tenantNetworkHandler(async (req: AuthenticatedRequest, res: Response, tenantId) => {
+    const answer = await withTenant(tenantId, () => buildRetirementModel(param(req, 'uuid'), { modelWarnings: false }));
+    if (!answer.warnings.some((w) => w.code === 'PLAN_TOO_LARGE')) {
+      const gone = new AbortController();
+      res.once('close', () => {
+        if (!res.writableFinished) gone.abort();
+      });
+      answer.warnings.push(...(await runModelWarnings(answer.model, { signal: gone.signal })));
+    }
+    res.json(answer);
   }));
 
   /**
@@ -182,14 +208,23 @@ export function createRetirementRoutes(): Router {
    * the disclosure and the assumptions. In dollars. For the MCP tools; the page runs it itself.
    * A year's `marginal_rate_percent` is its federal ordinary-income bracket, not the rate on gains.
    * `simulate=true` adds the market simulation (`paths` and `seed` in place of the plan's; the
-   * paths at most RETIREMENT_ROUTE_SIMULATION_MAX_PATHS here: about 3 s of CPU with the spending
-   * supported solved, up to about 7 s for a long plan on a fast machine). So no request transaction: the model is read in a short one, and
-   * the engine runs after it, the simulation in a worker thread with a time limit (503
-   * SIMULATION_TIMED_OUT or SIMULATION_BUSY past it; simulationRunner.ts).
+   * paths at most RETIREMENT_ROUTE_SIMULATION_MAX_PATHS here, and fewer for a large plan, within
+   * SIMULATION_WORK_BUDGET: at most 10 to 14 s of CPU on a fast machine for the largest plan, a typical plan's
+   * 1,500 or so paths about 5 s; `paths_capped` says when it ran fewer; 422 SIMULATION_TOO_LARGE past it). So no request
+   * transaction: the model is read in a short one, and all of the engine's work runs after it in a
+   * worker thread with a time limit (503 SIMULATION_TIMED_OUT or SIMULATION_BUSY past it,
+   * SIMULATION_FAILED when the worker fails; 429 PROJECTION_IN_PROGRESS while the user has another
+   * running; simulationRunner.ts), ended when the client goes away.
    */
   router.get('/plans/:uuid/projection', validateQuery(retirementProjectionQuery), tenantNetworkHandler(async (req: AuthenticatedRequest, res: Response, tenantId) => {
     const { detail, simulate, paths, seed } = parsedQuery(req, retirementProjectionQuery);
-    res.json(await retirementProjection(tenantId, param(req, 'uuid'), detail, simulate ? { paths, seed } : null));
+    // The response's close before it is sent: the client went away (a request's own 'close' also
+    // comes when its body has been read, which a GET's is at once).
+    const gone = new AbortController();
+    res.once('close', () => {
+      if (!res.writableFinished) gone.abort();
+    });
+    res.json(await retirementProjection(tenantId, req.user.userId, param(req, 'uuid'), detail, simulate ? { paths, seed } : null, { signal: gone.signal }));
   }));
 
   // A plan's rows. PUT lays the body over the row (or the base's, in a scenario); DELETE removes
@@ -217,7 +252,7 @@ export function createRetirementRoutes(): Router {
   router.post('/plans/:uuid/spending/reset', validateBody(retirementSpendingBulkResetSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     res.json(await resetSpendingItems(param(req, 'uuid'), (req.body as RetirementSpendingBulkResetBody).budget_item_uuids));
   }));
-  router.put('/plans/:uuid/spending/:budgetItemUuid', validateBody(retirementSpendingItemBodySchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+  router.put('/plans/:uuid/spending/:budgetItemUuid', validateBody(retirementSpendingItemPutSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     res.json(await putSpendingItem(param(req, 'uuid'), param(req, 'budgetItemUuid'), req.body, req.user.userId));
   }));
   router.delete('/plans/:uuid/spending/:budgetItemUuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {

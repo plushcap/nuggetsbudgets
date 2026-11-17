@@ -16,7 +16,7 @@ const person = (over: Partial<RetirementModelPerson>): RetirementModelPerson => 
   relationship: 'self',
   in_plan: true,
   retirement_age_months: 65 * 12,
-  annual_salary_cents: 0,
+  annual_salary_cents: 5_000_000,
   salary_growth_percent: 0,
   ss_benefit_at_fra_cents: null,
   ss_claim_age_months: null,
@@ -92,12 +92,14 @@ describe('AnswerCards', () => {
           model={plan}
           projection={projectRetirement(plan)}
           label="Plan"
+          confidence={null}
+          run={null}
           solved={{ earliest: [], sustainable: { scope: 'optional', multiplier: 2, monthly_spending_cents: 500_000, year: 2027, achievable: true, capped: true } }}
         />
       </Theme>,
     );
     const band = screen.getByRole('group', { name: 'Plan' });
-    expect(within(band).getByText(/More than/)).toHaveTextContent('More than $5,000.00');
+    expect(within(band).getByText(/More than/)).toHaveTextContent('More than $5,000');
   });
 });
 
@@ -117,7 +119,7 @@ describe('IncomeSpendingChart', () => {
     expect(screen.getByRole('columnheader', { name: 'Spousal & survivor SS' })).toBeInTheDocument();
     const rowOf = (year: string) => screen.getAllByRole('row').find((row) => row.textContent?.startsWith(year));
     // 2040: Morgan's own $24,000 and Sasha's $12,000 spousal, after the 22% cut; 2041: Sasha's survivor $24,000, cut.
-    expect(rowOf('2040')).toHaveTextContent('2040$18,720.00$9,360.00');
-    expect(rowOf('2041')).toHaveTextContent('2041$0.00$18,720.00');
+    expect(rowOf('2040')).toHaveTextContent('2040$18,720$9,360');
+    expect(rowOf('2041')).toHaveTextContent('2041$0$18,720');
   });
 });

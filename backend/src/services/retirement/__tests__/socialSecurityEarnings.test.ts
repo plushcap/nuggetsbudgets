@@ -6,6 +6,11 @@ import {
   computePia,
   earningsBenefit,
   earliestRetirement,
+  fullRetirementAgeMonths,
+  monthlyBenefitCents,
+  partTimeEarnings,
+  personWorks,
+  planBenefitAtFraCents,
   plannedEarnings,
   projectRetirement,
   socialSecurityPlans,
@@ -16,9 +21,10 @@ import {
   statementCalibration,
   retirementModelWarnings,
   type EarningsYear,
+  type RetirementModel,
   type SsEarningsRecord,
 } from '@nuggets/shared';
-import { account, model, person } from './retirementFixtures.js';
+import { account, cashFlow, model, person } from './retirementFixtures.js';
 
 /**
  * The benefit at full retirement age from an earnings record (socialSecurityEarnings.ts), worked by
@@ -177,9 +183,11 @@ describe('plannedEarnings', () => {
     expect(capped.years.find((y) => y.year === 2029)?.earnings_cents).toBe(18_450_000);
   });
 
-  it('uses the latest posted year’s earnings when the plan has no salary', () => {
+  it('adds no years for a plan with no salary but the part-time pay it is given, in the years it runs', () => {
     const planned = plannedEarnings(record, { ...worker, annual_salary_cents: 0 }, 56 * 12);
-    expect(planned.find((e) => e.year === 2028)?.cents).toBe(record.earnings.at(-1)?.cents);
+    expect(planned.find((e) => e.year === 2028)).toBeUndefined();
+    const partTime = plannedEarnings(record, { ...worker, annual_salary_cents: 0, part_time_earnings: [{ year: 2027, cents: 1_800_000 }] }, null);
+    expect(partTime.filter((e) => e.year > 2025)).toEqual([{ year: 2027, cents: 1_800_000 }]);
   });
 
   it('adds nothing for someone not working, or retired before the last posted year', () => {
@@ -248,6 +256,24 @@ describe('the plan’s benefit', () => {
     expect(benefitSummary({ ...withStatement, ss_earnings: null, ss_benefit_at_fra_cents: null }, START)).toMatchObject({ source: 'none', computation: null });
   });
 
+  it('credits no more years to an adult who doesn’t work in the plan, whatever their retirement age', () => {
+    // At home: a retirement age (as plans were seeded) but no salary and no part-time pay.
+    const atHome = { ...withStatement, annual_salary_cents: 0 };
+    const stopped = earningsBenefit(record, atHome, null, START).benefit_at_fra_cents;
+    const plans = socialSecurityPlans(model({ start_date: START, people: [atHome] }));
+    expect(plans[0]?.own_monthly_cents).toBe(monthlyBenefitCents(stopped, BIRTH, fullRetirementAgeMonths(BIRTH)));
+    // A salary carried on to 55 would have paid more.
+    expect(earningsBenefit(record, withStatement, 55 * 12, START).benefit_at_fra_cents).toBeGreaterThan(stopped);
+    // What the projection's answer says agrees, and the engine pays it.
+    expect(benefitSummary(atHome, START, false).benefit_at_fra_cents).toBe(stopped);
+    expect(personWorks(model({ start_date: START, people: [atHome] }), atHome)).toBe(false);
+    // Part-time pay of their own goes on the record, the years it runs.
+    const partTime = cashFlow({ uuid: 'shop', direction: 'income', kind: 'part_time', amount_cents: 200_000, owner_person_uuid: 'morgan' });
+    const withShop = { ...atHome, part_time_earnings: partTimeEarnings(model({ start_date: START, people: [atHome], cash_flows: [partTime] }), atHome) };
+    const working = socialSecurityPlans(model({ start_date: START, people: [atHome], cash_flows: [partTime] }));
+    expect(working[0]?.own_monthly_cents).toBe(monthlyBenefitCents(earningsBenefit(record, withShop, 55 * 12, START).benefit_at_fra_cents, BIRTH, fullRetirementAgeMonths(BIRTH)));
+  });
+
   it('drives the spousal top-up from the worker’s computed benefit', () => {
     const spouse = person({ uuid: 'sam', name: 'Sam', relationship: 'spouse', birth_date: '1976-02-10', ss_benefit_at_fra_cents: null });
     const m = model({ start_date: START, people: [withStatement, spouse] });
@@ -286,13 +312,69 @@ describe('the plan’s benefit', () => {
   });
 });
 
+describe('part-time pay on the record', () => {
+  // 29 years at $90,000, no salary in the plan, and $1,500 a month of part-time work to January 2028.
+  const START = '2026-06-01';
+  const history: SsEarningsRecord = { statement_date: START, earnings: Array.from({ length: 29 }, (_, i) => ({ year: 1997 + i, cents: 9_000_000 })), fra_estimate_cents: null };
+  const morgan = person({ uuid: 'm', name: 'Morgan', birth_date: '1975-06-15', retirement_age_months: 67 * 12, annual_salary_cents: 0, ss_earnings: history });
+  const shop = cashFlow({ uuid: 'pt', direction: 'income', kind: 'part_time', amount_cents: 150_000, frequency: 'monthly', end: { kind: 'date', date: '2028-01-01' }, owner_person_uuid: 'm' });
+
+  it('credits the part-time pay in the years it runs, not the latest full-time year to the retirement age', () => {
+    const none = planBenefitAtFraCents(model({ start_date: START, people: [morgan] }), morgan) ?? 0;
+    const withShop = planBenefitAtFraCents(model({ start_date: START, people: [morgan], cash_flows: [shop] }), morgan) ?? 0;
+    // A year and a half of $18,000 a year replaces no year of the best 35 by much: barely more.
+    expect(withShop).toBeGreaterThanOrEqual(none);
+    expect(withShop - none).toBeLessThan(10_000);
+    // Crediting the latest $90,000 a year to 67 had it at $3,714.50.
+    expect(withShop).toBeLessThan(371_450);
+    expect(partTimeEarnings(model({ start_date: START, people: [morgan], cash_flows: [shop] }), morgan)).toEqual([
+      { year: 2026, cents: 1_050_000 },
+      { year: 2027, cents: 1_800_000 },
+    ]);
+  });
+});
+
+describe('part-time pay as the engine pays it', () => {
+  const START = '2026-11-17';
+  const alex = person({ uuid: 'a', name: 'Alex', birth_date: '1970-06-01', retirement_age_months: 60 * 12, planning_age_years: 90 });
+  const pay = (over: Parameters<typeof cashFlow>[0]) => cashFlow({ uuid: 'f', direction: 'income', kind: 'part_time', amount_cents: 3_000_000, owner_person_uuid: 'a', ...over });
+  const engineYears = (m: RetirementModel) =>
+    projectRetirement(m)
+      .years.filter((y) => y.income.other_cents > 0)
+      .map((y) => ({ year: y.year, cents: y.income.other_cents }));
+
+  it.each([
+    ['a once lump before the start', pay({ frequency: 'once', end: null, start: { kind: 'date', date: '2020-03-01' } })],
+    ['every two years from before the start', pay({ frequency: 'annual', every_n_years: 2, start: { kind: 'date', date: '2025-06-01' }, end: { kind: 'date', date: '2034-01-01' } })],
+    ['annual from a November', pay({ frequency: 'annual', start: { kind: 'date', date: '2027-11-01' }, end: { kind: 'date', date: '2029-01-01' } })],
+    ['monthly to the household’s retirement', pay({ frequency: 'monthly', amount_cents: 100_000, end: { kind: 'retirement', person_uuid: null } })],
+  ] as const)('credits %s in the years the engine pays it', (_label, flow) => {
+    // Bea works to 2034: the household retires then, not when Alex does (2030).
+    const bea = person({ uuid: 'b', name: 'Bea', relationship: 'spouse', birth_date: '1974-01-01', retirement_age_months: 60 * 12, annual_salary_cents: 5_000_000 });
+    const m = model({ start_date: START, people: [alex, bea], cash_flows: [flow] });
+    expect(partTimeEarnings(m, alex)).toEqual(engineYears(m));
+  });
+
+  it('doesn’t add part-time pay to a year already filled in as not yet posted', () => {
+    const unposted: SsEarningsRecord = { statement_date: '2026-06-01', earnings: [{ year: 2024, cents: 6_000_000 }], fra_estimate_cents: null, unposted_years: [2025, 2026] };
+    const planned = plannedEarnings(unposted, { ...alex, part_time_earnings: [{ year: 2026, cents: 500_000 }, { year: 2027, cents: 900_000 }] }, null);
+    expect(planned.filter((e) => e.year >= 2025)).toEqual([
+      { year: 2025, cents: 6_000_000 },
+      { year: 2026, cents: 6_000_000 },
+      { year: 2027, cents: 900_000 },
+    ]);
+  });
+});
+
 describe('the typed benefit warning', () => {
   it('warns when a typed benefit goes with stopping work years before the claim, not with a statement', () => {
-    const typed = person({ uuid: 'm', name: 'Morgan', birth_date: BIRTH, retirement_age_months: 55 * 12, ss_benefit_at_fra_cents: 200_000 });
+    const typed = person({ uuid: 'm', name: 'Morgan', birth_date: BIRTH, retirement_age_months: 55 * 12, annual_salary_cents: 8_000_000, ss_benefit_at_fra_cents: 200_000 });
     const codes = (p: typeof typed) => retirementModelWarnings(model({ start_date: '2026-06-01', people: [p] })).map((w) => w.code);
     expect(codes(typed)).toContain('SS_BENEFIT_ASSUMES_WORK');
     expect(codes({ ...typed, ss_earnings: record })).not.toContain('SS_BENEFIT_ASSUMES_WORK');
     expect(codes({ ...typed, retirement_age_months: 66 * 12 })).not.toContain('SS_BENEFIT_ASSUMES_WORK');
     expect(codes({ ...typed, relationship: 'child' })).not.toContain('SS_BENEFIT_ASSUMES_WORK');
+    // Someone the plan pays no wages (a retirement age as plans were seeded, no salary) doesn't "stop work".
+    expect(codes({ ...typed, annual_salary_cents: 0 })).not.toContain('SS_BENEFIT_ASSUMES_WORK');
   });
 });

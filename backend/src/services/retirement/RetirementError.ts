@@ -23,14 +23,79 @@ export const cashFlowNotFound = (): RetirementError => new RetirementError(404, 
 export const planRowNotFound = (what: 'person' | 'account' | 'spending item'): RetirementError =>
   new RetirementError(404, 'NOT_FOUND', `This plan has no settings for that ${what}`);
 
-/** The person is in a plan (a plan's person, a milestone, a cash flow's start, end or owner). */
-export const personInUse = (uses: number): RetirementError =>
-  new RetirementError(
+/** Where a person is used: the plan (or scenario), and what in it names them. */
+export interface PersonUse {
+  plan_uuid: string;
+  plan_name: string;
+  is_scenario: boolean;
+  /** `plan_person`: one of the plan's people; `spending`: a spending fate's milestone; `cash_flow`: a cash flow's start, end or owner. */
+  kind: 'plan_person' | 'spending' | 'cash_flow';
+  /** The budget item's or cash flow's name; null for `plan_person`. */
+  name: string | null;
+}
+
+const useText = (use: PersonUse): string => {
+  const plan = `${use.is_scenario ? 'the scenario' : 'the plan'} “${use.plan_name}”`;
+  if (use.kind === 'plan_person') return `one of the people of ${plan}`;
+  return use.kind === 'spending' ? `the spending fate of “${use.name ?? ''}” in ${plan}` : `the cash flow “${use.name ?? ''}” in ${plan}`;
+};
+
+/** The person is in a plan (a plan's person, a milestone, a cash flow's start, end or owner): the answer names where. */
+export const personInUse = (uses: PersonUse[]): RetirementError => {
+  const named = uses.slice(0, 5).map(useText);
+  const more = uses.length > named.length ? `, and ${uses.length - named.length} more` : '';
+  return new RetirementError(
     409,
     'PERSON_IN_USE',
-    'This person is in a retirement plan. Take them out of every plan, and out of the milestones and cash flows that name them, first.',
-    { uses },
+    `This person is in a retirement plan: ${named.join('; ')}${more}. Take them out of those first.`,
+    { uses: uses.length, used_in: uses },
   );
+};
+
+/** A write whose `if_updated_at` isn't the row's: someone saved it since it was read (or it is gone). */
+export const staleWrite = (what: string): RetirementError =>
+  new RetirementError(409, 'STALE_WRITE', `This ${what} was changed since it was read, so this change wasn’t saved over it. Load it again and make the change once more.`);
+
+/** A plan, a household or a base plan at one of RETIREMENT_LIMITS. */
+export const limitReached = (code: 'PLAN_PEOPLE_LIMIT' | 'HOUSEHOLD_PEOPLE_LIMIT' | 'CASH_FLOW_LIMIT' | 'SCENARIO_LIMIT' | 'PLAN_ACCOUNT_LIMIT', message: string, limit: number): RetirementError =>
+  new RetirementError(409, code, message, { limit });
+
+/** A plan whose projection would run past RETIREMENT_LIMITS.horizon_years (a birth date stored before birth dates were checked). */
+export const planTooLong = (years: number, limit: number): RetirementError =>
+  new RetirementError(
+    400,
+    'PLAN_TOO_LONG',
+    `This plan would run ${years} years, more than the ${limit} a plan may. Check the birth dates and planning ages of the plan’s people.`,
+    { years, limit },
+  );
+
+/** A projection that reaches figures too large to write exactly (a return far above any market's, compounded for decades). */
+export const figuresOutOfRange = (): RetirementError =>
+  new RetirementError(
+    422,
+    'PROJECTION_OUT_OF_RANGE',
+    'The projection reaches figures too large to work out exactly. Check the plan’s expected returns, amounts and balances for a figure far larger than intended.',
+  );
+
+/** The worker thread failed (out of memory, or an error of the engine's): a refusal, the cause logged. */
+export const simulationFailed = (): RetirementError =>
+  new RetirementError(
+    503,
+    'SIMULATION_FAILED',
+    'The projection couldn’t be worked out just now: it needed more memory than the server gives it, or failed. Try again with fewer paths, or a simpler plan.',
+  );
+
+/** The user has a projection running already: one at a time each. */
+export const projectionInProgress = (): RetirementError =>
+  new RetirementError(429, 'PROJECTION_IN_PROGRESS', 'A projection you asked for is still being worked out. Wait for it to finish, then try again.');
+
+/** The scenario route given the base plan: deleting the base plan is a ledger admin's (DELETE /api/retirement/plans/:uuid). */
+export const notAScenarioPlan = (): RetirementError =>
+  new RetirementError(400, 'NOT_A_SCENARIO', 'This is the base plan, not a scenario. Deleting the base plan, with its scenarios, takes an admin.');
+
+/** A spending fate for a budget item the Spending tab doesn't list: an income item, or an archived one. */
+export const notAnExpenseItem = (): RetirementError =>
+  new RetirementError(400, 'INVALID_REFERENCE', 'Only an expense item that isn’t archived has a retirement fate.', { field: 'budget_item_uuid' });
 
 export const basePlanExists = (): RetirementError =>
   new RetirementError(409, 'BASE_PLAN_EXISTS', 'This household already has a base retirement plan. Make a scenario of it instead.');
@@ -71,3 +136,11 @@ export const overrideExists = (): RetirementError =>
 /** A new flow (not an override) without the fields it needs. */
 export const cashFlowFieldMissing = (field: string): RetirementError =>
   new RetirementError(400, 'VALIDATION_ERROR', `${field} is required`, { field });
+
+/** A plan whose market simulation would take more work than the server gives one, even at the fewest paths (simulationPathsWithinBudget). */
+export const simulationTooLarge = (): RetirementError =>
+  new RetirementError(
+    422,
+    'SIMULATION_TOO_LARGE',
+    'This plan is too large to simulate on the server: its budget lines differ in too many ways. Ask without the simulation, or run it on the Retirement page.',
+  );

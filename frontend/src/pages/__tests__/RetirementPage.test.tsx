@@ -1,13 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import toast from 'react-hot-toast';
 import { Theme } from '@radix-ui/themes';
 import {
   DEFAULT_RETIREMENT_SETTINGS,
   DISCLOSURE_TEXT,
   RETIREMENT_RETURN_RISK,
+  RETIREMENT_RETURN_SETS,
   benefitAtFraCents,
+  planBenefitAtFraCents,
   projectRetirement,
+  SCOPE_TEXT,
+  retirementConfidence,
   simulateRetirement,
   type ProjectionYear,
   type RetirementModel,
@@ -31,6 +36,9 @@ import RetirementPage from '../RetirementPage';
 
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }));
 vi.mock('../../hooks/useHouseholdToday', () => ({ useHouseholdToday: () => ({ today: '2026-11-16', known: true }) }));
+/** The caller's role on the ledger: an admin, unless a test says a member. */
+const auth = vi.hoisted(() => ({ tenantRole: 'admin' as 'admin' | 'member', orgRole: null as 'admin' | 'member' | null }));
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ tenantRole: auth.tenantRole, orgRole: auth.orgRole, isDeploymentAdmin: false }) }));
 
 const STAMP = '2026-10-01T12:00:00.000Z';
 const BASE_UUID = uuidFor(40, 1);
@@ -42,7 +50,6 @@ const GROCERIES = uuidFor(42, 1);
 const TRAVEL = uuidFor(42, 2);
 
 const plan = (overrides: Partial<RetirementPlan>): RetirementPlan => ({
-  id: 1,
   uuid: BASE_UUID,
   name: 'Our plan',
   parent_plan_uuid: null,
@@ -54,7 +61,7 @@ const plan = (overrides: Partial<RetirementPlan>): RetirementPlan => ({
 });
 
 const basePlan = plan({});
-const scenario = plan({ id: 2, uuid: SCENARIO_UUID, name: 'Retire early', parent_plan_uuid: BASE_UUID, settings: {} });
+const scenario = plan({ uuid: SCENARIO_UUID, name: 'Retire early', parent_plan_uuid: BASE_UUID, settings: {} });
 
 const household = {
   people: [
@@ -66,6 +73,9 @@ const household = {
 /** The model the server builds for a plan; `scenarioRows` marks Sam's row and the travel fate as the scenario's. */
 type AccountMetaOver = Partial<RetirementModelAnswer['accounts'][number]>;
 type ModelPerson = RetirementModelAnswer['model']['people'][number];
+
+/** A spending row's figures with no one-off months, no short history and no loan. */
+const NO_EXTRAS = (cents: number) => ({ one_offs: [], actual_with_one_offs_monthly_cents: cents, short_history: false, loan_account_uuid: null, loan_payoff_date: null });
 
 function modelAnswer({
   planUuid = BASE_UUID,
@@ -102,6 +112,7 @@ function modelAnswerOf({ planUuid, scenarioRows, splitAsOf, accountMeta, warning
           ss_claim_age_months: 67 * 12,
           planning_age_years: 95,
           death_age_years: null,
+          healthcare: { pre65_monthly_cents: null, medicare_monthly_cents: null },
         },
         {
           uuid: AVA,
@@ -151,12 +162,12 @@ function modelAnswerOf({ planUuid, scenarioRows, splitAsOf, accountMeta, warning
     accounts: [
       {
         account_uuid: K401,
-        account_id: 7,
         name: 'Work 401(k)',
         account_type: 'investment',
         subtype: '401k',
         source: 'default',
         in_model: true,
+        left_out_for_limit: false,
         balance_cents: 45_000_000,
         balance_unavailable: false,
         tax_treatment: 'mixed',
@@ -176,13 +187,16 @@ function modelAnswerOf({ planUuid, scenarioRows, splitAsOf, accountMeta, warning
       },
     ],
     spending: [
-      { budget_item_uuid: GROCERIES, budget_item_id: 1, name: 'Groceries', category_name: 'Food', priority: 'high', source: 'default', actual_monthly_cents: 90_000, actual_source: 'history', history_months: 12, planned_monthly_cents: 85_000, row: null },
-      { budget_item_uuid: TRAVEL, budget_item_id: 2, name: 'Travel', category_name: 'Fun', priority: 'low', source: scenarioRows ? 'scenario' : 'default', actual_monthly_cents: 40_000, actual_source: 'history', history_months: 12, planned_monthly_cents: 50_000, row: null },
+      { budget_item_uuid: GROCERIES, name: 'Groceries', category_name: 'Food', priority: 'high', source: 'default', actual_monthly_cents: 90_000, actual_source: 'history', history_months: 12, planned_monthly_cents: 85_000, row: null, ...NO_EXTRAS(90_000) },
+      { budget_item_uuid: TRAVEL, name: 'Travel', category_name: 'Fun', priority: 'low', source: scenarioRows ? 'scenario' : 'default', actual_monthly_cents: 40_000, actual_source: 'history', history_months: 12, planned_monthly_cents: 50_000, row: null, ...NO_EXTRAS(40_000) },
     ],
     income_items: [{ budget_item_uuid: uuidFor(42, 9), name: 'Paycheck', actual_monthly_cents: 650_000, history_months: 12, planned_monthly_cents: 650_000 }],
     cash_flows: [],
     removed_cash_flows: [],
     warnings,
+    liabilities: [],
+    spending_basis: { window_start: '2025-11-01', window_end: '2026-10-31', unreviewed: { count: 0, cents: 0 }, archived: { count: 0, monthly_cents: 0, names: [] }, loan_transfers: { count: 0, monthly_cents: 0 } },
+    money: { currency: 'USD', us: true },
   };
 }
 
@@ -242,14 +256,14 @@ const renderPage = (route = '/retirement') => renderWithProviders(<Theme><Retire
 
 /**
  * The page's workers, answered at once on the test's thread: the solvers as they are, the market
- * simulation with 100 paths (the plan's 1,000 would take seconds a render here). The models it
- * was asked for are kept, so a test can see what was run.
+ * simulation and the confidence solve with 100 paths (the plan's 1,000 would take seconds a render
+ * here). The models the simulation was asked for are kept, so a test can see what was run.
  */
 const simulated: RetirementModel[] = [];
 class AnsweringWorker extends EventTarget {
   postMessage({ id, kind, model }: RetirementWorkerRequest) {
     if (kind === 'simulate') simulated.push(model);
-    const answer = kind === 'solve' ? solveRetirement(model) : simulateRetirement(model, { paths: 100 });
+    const answer = kind === 'solve' ? solveRetirement(model) : kind === 'confidence' ? retirementConfidence(model, { paths: 100 }) : simulateRetirement(model, { paths: 100 });
     this.dispatchEvent(new MessageEvent('message', { data: { id, answer } }));
   }
   terminate() {}
@@ -257,6 +271,8 @@ class AnsweringWorker extends EventTarget {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  auth.tenantRole = 'admin';
+  auth.orgRole = null;
   simulated.length = 0;
   vi.stubGlobal('Worker', AnsweringWorker);
 });
@@ -289,27 +305,41 @@ describe('RetirementPage', () => {
     serve();
     renderPage();
     const band = await screen.findByRole('group', { name: 'Our plan at a glance' });
-    expect(within(band).getByText('Earliest retirement: Sam')).toBeInTheDocument();
-    expect(within(band).getByText('Lasts to age 95')).toBeInTheDocument();
-    expect(within(band).getByText('Spending supported')).toBeInTheDocument();
+    // The headline is the earliest at the plan's confidence, the steady-returns date under it.
+    expect(await within(band).findByText('Sam retires · 85% confidence')).toBeInTheDocument();
+    expect(within(band).getByText(/^At steady returns: [A-Z][a-z]{2} \d{4}$/)).toBeInTheDocument();
+    // The last survivor's age, named; the share of market paths that last.
+    expect(within(band).getByText('Lasts to Sam’s 95')).toBeInTheDocument();
+    expect(within(band).getByText(/^(\d+%|under 1%|over 99%) of market paths$/)).toBeInTheDocument();
+    expect(within(band).getByText('Spending supported at 85% confidence')).toBeInTheDocument();
+    expect(within(band).getByText('Spending supported at steady returns')).toBeInTheDocument();
     expect(within(band).getByText('Ending balance')).toBeInTheDocument();
     // The earliest retirement is a month and an age.
     expect(within(band).getByText(/^at \d+/)).toBeInTheDocument();
+    // Whole dollars: no cents in the cards.
+    expect(band.textContent).not.toMatch(/\$[\d,]+\.\d\d/);
     const table = screen.getByRole('region', { name: 'Year by year' });
     // From this year (2026, the months left) to the year Sam is 95.
     expect(within(table).getByRole('rowheader', { name: /2026/ })).toHaveTextContent('2 months');
     expect(within(table).getByRole('rowheader', { name: '2075' })).toBeInTheDocument();
+    expect(within(table).getByRole('columnheader', { name: 'Sam' })).toBeInTheDocument();
+    expect(table.textContent).not.toMatch(/\$[\d,]+\.\d\d/);
     expect(within(table).getByRole('button', { name: 'Export CSV' })).toBeInTheDocument();
-    // The page's legend, and the market simulation's.
-    expect(screen.getAllByText(DISCLOSURE_TEXT)).toHaveLength(2);
+    // The page's footer: the scope and the legend, once each.
+    expect(screen.getAllByText(DISCLOSURE_TEXT)).toHaveLength(1);
+    expect(screen.getAllByText(SCOPE_TEXT)).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'See the assumptions' })).toBeInTheDocument();
+    // The answer's assumptions in force: the default Social Security cut and no state tax.
+    expect(screen.getByText('Social Security reduced 22% from 2033')).toBeInTheDocument();
+    expect(screen.getByText('Federal tax only — no state tax set')).toBeInTheDocument();
+    expect(screen.getByText('In today’s dollars, after inflation.')).toBeInTheDocument();
   });
 
   it('shows the market simulation: the spending at the confidence first, the chances, the bands, the method and the seed', async () => {
     serve();
     renderPage();
     const band = await screen.findByRole('group', { name: 'Market ups and downs' });
-    expect(within(band).getByText('Spending supported, 85% confidence')).toBeInTheDocument();
+    expect(within(band).getByText('Spending supported at 85% confidence')).toBeInTheDocument();
     expect(await within(band).findByText(/a month in \d{4}, today’s dollars, holding in 85% of markets/)).toBeInTheDocument();
     expect(within(band).getByText('Plan as it is holds')).toBeInTheDocument();
     expect(within(band).getByText('Chance of a cut')).toBeInTheDocument();
@@ -322,8 +352,12 @@ describe('RetirementPage', () => {
     expect(screen.getByText(/A Monte Carlo simulation/)).toBeInTheDocument();
     expect(screen.getByText(new RegExp(`stock ${RETIREMENT_RETURN_RISK.volatility_percent.stock}%`))).toBeInTheDocument();
     expect(screen.getByText(/1,000 paths, seed 20261116\. Results vary with each run and over time/)).toBeInTheDocument();
-    expect(screen.getAllByText(DISCLOSURE_TEXT).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText(DISCLOSURE_TEXT)).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Run again' })).toBeInTheDocument();
+    // How large and how late a shortfall is, and the chance of one before 85.
+    expect(within(band).getByText('Short before 85')).toBeInTheDocument();
+    expect(within(band).getByText('How short')).toBeInTheDocument();
+    expect(screen.getByText(/Differences under about 2 points are noise at 1,000 paths/)).toBeInTheDocument();
   });
 
   it('runs again from a scenario by saving a new seed in the base plan, which the scenario shares', async () => {
@@ -354,7 +388,49 @@ describe('RetirementPage', () => {
     const [first, second] = server.calls('PUT /retirement/plans/:uuid');
     expect(first?.params.uuid).toBe(BASE_UUID);
     expect(second?.params.uuid).toBe(SCENARIO_UUID);
-    expect(second?.body).toEqual({ settings: { inflation_percent: 3, simulation: { paths: 500 } } });
+    expect(second?.body).toEqual({ settings: { inflation_percent: 3, simulation: { paths: 500 } }, if_updated_at: STAMP });
+  });
+
+  it('deletes a scenario with the scenario route, as any member', async () => {
+    auth.tenantRole = 'member';
+    const server = serve({ 'DELETE /retirement/scenarios/:uuid': ok });
+    renderPage(`/retirement?plan=${SCENARIO_UUID}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Scenario' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete scenario' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete scenario' }));
+    await waitFor(() => expect(server.calls('DELETE /retirement/scenarios/:uuid')).toHaveLength(1));
+    expect(server.calls('DELETE /retirement/scenarios/:uuid')[0]?.params.uuid).toBe(SCENARIO_UUID);
+  });
+
+  it('offers deleting the base plan only to a ledger admin, naming what goes', async () => {
+    auth.tenantRole = 'member';
+    serve({});
+    const first = renderPage('/retirement');
+    await userEvent.click(await screen.findByRole('button', { name: 'Plan' }));
+    expect(await screen.findByRole('menuitem', { name: 'Deleting the plan takes a ledger admin' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByRole('menuitem', { name: 'Delete plan' })).not.toBeInTheDocument();
+    first.unmount();
+
+    // The organization's admin may, a member of the ledger or not.
+    auth.orgRole = 'admin';
+    const orgAdmin = renderPage('/retirement');
+    await userEvent.click(await screen.findByRole('button', { name: 'Plan' }));
+    expect(await screen.findByRole('menuitem', { name: 'Delete plan' })).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    orgAdmin.unmount();
+    auth.orgRole = null;
+
+    auth.tenantRole = 'admin';
+    const server = serve({ 'DELETE /retirement/plans/:uuid': ok });
+    renderPage('/retirement');
+    await userEvent.click(await screen.findByRole('button', { name: 'Plan' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete plan' }));
+    const confirm = await screen.findByRole('alertdialog');
+    expect(within(confirm).getByText(/Its scenario goes with it: “Retire early”/)).toBeInTheDocument();
+    expect(within(confirm).getByText(/can’t be undone/)).toBeInTheDocument();
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Delete plan' }));
+    await waitFor(() => expect(server.calls('DELETE /retirement/plans/:uuid')).toHaveLength(1));
+    expect(server.calls('DELETE /retirement/plans/:uuid')[0]?.params.uuid).toBe(BASE_UUID);
   });
 
   it('runs again on the base by saving a new seed in its settings', async () => {
@@ -383,7 +459,7 @@ describe('RetirementPage', () => {
     await userEvent.type(confidence, '90');
     await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
-    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { simulation: { paths: 2500, target_success_percent: 90 } } });
+    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { simulation: { paths: 2500, target_success_percent: 90 } } , if_updated_at: STAMP });
   });
 
   it('shows the federal brackets with their sources, and saves a scenario’s state rate and gains share', async () => {
@@ -405,7 +481,7 @@ describe('RetirementPage', () => {
     await userEvent.type(gains, '40');
     await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
-    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { state_tax_percent: 4.5, taxable_gains_share_percent: 40 } });
+    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { state_tax_percent: 4.5, taxable_gains_share_percent: 40 } , if_updated_at: STAMP });
   });
 
   it('switches a scenario to the flat rates, which then show', async () => {
@@ -417,7 +493,7 @@ describe('RetirementPage', () => {
     expect(screen.queryByLabelText('State income tax')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
-    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { tax_mode: 'flat' } });
+    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { tax_mode: 'flat' } , if_updated_at: STAMP });
   });
 
   it('shows the taxes by year: the parts, the required distributions and the bracket', async () => {
@@ -447,8 +523,75 @@ describe('RetirementPage', () => {
     expect(await screen.findByText(/couldn’t be computed, so the plan leaves it out/)).toBeInTheDocument();
   });
 
+  it('lists what was assumed for you, closed until asked, each with the tab that changes it', async () => {
+    serve();
+    renderPage();
+    const toggle = await screen.findByRole('button', { name: /^Assumed for you \(\d+\)$/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('list', { name: 'Assumed for you' })).toBeNull();
+    await userEvent.click(toggle);
+    const list = screen.getByRole('list', { name: 'Assumed for you' });
+    const planningAge = within(list).getByText('Sam lives to 95.').closest('li') as HTMLElement;
+    expect(within(list).getByText(/Social Security is cut 22% from 2033/)).toBeInTheDocument();
+    await userEvent.click(within(planningAge).getByRole('button', { name: 'Change on People' }));
+    expect(await screen.findByRole('tab', { name: /^People/, selected: true })).toBeInTheDocument();
+  });
+
+  it('names the return set by its label, and the taxes’ early-withdrawal column', async () => {
+    serve();
+    renderPage();
+    await screen.findByRole('region', { name: 'Year by year' });
+    expect(screen.getByText(new RegExp(`Returns: ${RETIREMENT_RETURN_SETS[DEFAULT_RETIREMENT_SETTINGS.return_set as keyof typeof RETIREMENT_RETURN_SETS].label.replace(/[()]/g, '.')}`))).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('radio', { name: 'Taxes by year' }));
+    const table = await screen.findByRole('region', { name: 'Taxes by year' });
+    expect(within(table).getByRole('columnheader', { name: 'Early withdrawal' })).toBeInTheDocument();
+  });
+
+  it('sends each new warning to the tab that fixes it', async () => {
+    mockApi({
+      'GET /retirement/plans': { base: basePlan, scenarios: [] },
+      'GET /retirement/plans/:uuid/model': {
+        ...modelAnswer(),
+        warnings: [
+          { code: 'SS_BENEFIT_MISSING', account_uuid: null, person_uuid: SAM, message: 'Sam has no Social Security benefit.' },
+          { code: 'LOAN_END_UNSET', account_uuid: null, message: 'Car loan continues for the whole plan.' },
+        ],
+      },
+    });
+    renderPage();
+    // After the answers, folded into one "things to check" that names them; opened, each has its tab.
+    const toggle = await screen.findByRole('button', { name: /^2 things to check/ });
+    const band = screen.getByRole('group', { name: 'Our plan at a glance' });
+    expect(band.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText('No Social Security entered · A loan payment never ends')).toBeInTheDocument();
+    await userEvent.click(toggle);
+    const ss = (await screen.findByText('No Social Security entered', { selector: 'span' })).closest('[role="note"]') as HTMLElement;
+    expect(within(ss).getByRole('button', { name: 'Go to People' })).toBeInTheDocument();
+    const loan = screen.getByText('A loan payment never ends').closest('[role="note"]') as HTMLElement;
+    await userEvent.click(within(loan).getByRole('button', { name: 'Go to Spending' }));
+    expect(await screen.findByRole('tab', { name: /^Spending/, selected: true })).toBeInTheDocument();
+  });
+
+  it('says the plan’s rules are US federal when the ledger’s currency isn’t US dollars, and leaves out a cut that is off', async () => {
+    const answer = modelAnswer();
+    mockApi({
+      'GET /retirement/plans': { base: basePlan, scenarios: [] },
+      'GET /retirement/plans/:uuid/model': {
+        ...answer,
+        model: { ...answer.model, settings: { ...DEFAULT_RETIREMENT_SETTINGS, ss_cut: { ...DEFAULT_RETIREMENT_SETTINGS.ss_cut, enabled: false }, state_tax_percent: 4 } },
+        money: { currency: 'EUR', us: false },
+      },
+    });
+    renderPage();
+    const notice = (await screen.findByText('The plan’s rules are US federal')).closest('[role="note"]') as HTMLElement;
+    expect(notice).toHaveTextContent('EUR');
+    expect(within(notice).getByRole('button', { name: 'Go to Assumptions' })).toBeInTheDocument();
+    expect(screen.queryByText(/Social Security reduced/)).toBeNull();
+    expect(screen.queryByText('Federal tax only — no state tax set')).toBeNull();
+  });
+
   it('saves a person’s plan figures, and shows what the claim age pays', async () => {
-    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ id: 1, uuid: uuidFor(43, 1), plan_id: 1, person_id: 1, person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 70 * 12, planning_age_years: 95, death_age_years: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ uuid: uuidFor(43, 1), person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 70 * 12, planning_age_years: 95, death_age_years: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
     renderPage('/retirement?tab=people');
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
     const dialog = await screen.findByRole('dialog');
@@ -470,6 +613,10 @@ describe('RetirementPage', () => {
       ss_claim_age_months: 67 * 12,
       planning_age_years: 95,
       death_age_years: null,
+      ss_benefit_in_payment: null,
+      healthcare_included: true,
+      healthcare_pre65_monthly: null,
+      healthcare_medicare_monthly: null,
     });
   });
 
@@ -485,7 +632,7 @@ describe('RetirementPage', () => {
   });
 
   it('saves only the fields changed in a scenario', async () => {
-    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ id: 1, uuid: uuidFor(43, 1), plan_id: 2, person_id: 1, person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, death_age_years: null, overridden_fields: ['retirement_age_months'], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ uuid: uuidFor(43, 1), person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, death_age_years: null, overridden_fields: ['retirement_age_months'], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
     renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=people`);
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
     const dialog = await screen.findByRole('dialog');
@@ -524,8 +671,10 @@ describe('RetirementPage', () => {
       milestone_person_id: null,
       milestone_age_years: null,
       milestone_date: null,
+      milestone_account_uuid: null,
       inflation_class: 'general',
       follows_curve: false,
+      include_one_offs: false,
     });
   });
 
@@ -720,12 +869,12 @@ describe('RetirementPage', () => {
     const BASE_FLOW = uuidFor(44, 1);
     const CHANGE = uuidFor(44, 2);
     const flowRow = (over: object) => ({
-      id: 10, uuid: BASE_FLOW, plan_id: 1, name: 'Pension', direction: 'income', kind: 'pension', amount: '1000.00', frequency: 'monthly', every_n_years: null,
+      id: 10, uuid: BASE_FLOW, name: 'Pension', direction: 'income', kind: 'pension', amount: '1000.00', frequency: 'monthly', every_n_years: null,
       start_kind: 'person_age', start_person_id: 1, start_age_years: 75, start_date: null, end_kind: 'never', end_person_id: null, end_age_years: null, end_date: null,
       inflation_class: 'general', cola_percent: null, essential: true, owner_person_id: 1, taxable: true, overrides_cash_flow_id: null, overrides_cash_flow_uuid: null,
       survivor_percent: null, excluded: false, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...over,
     });
-    const change = flowRow({ id: 11, uuid: CHANGE, plan_id: 2, end_kind: 'person_age', end_person_id: 1, end_age_years: 70, overrides_cash_flow_id: 10, overrides_cash_flow_uuid: BASE_FLOW, overridden_fields: ['end_kind', 'end_person_id', 'end_age_years', 'end_date'] });
+    const change = flowRow({ id: 11, uuid: CHANGE, end_kind: 'person_age', end_person_id: 1, end_age_years: 70, overrides_cash_flow_id: 10, overrides_cash_flow_uuid: BASE_FLOW, overridden_fields: ['end_kind', 'end_person_id', 'end_age_years', 'end_date'] });
     const problem = 'A flow can\'t end before it starts: the end age is below the start age.';
     const leftOutFlow = {
       uuid: CHANGE, name: 'Pension', direction: 'income', kind: 'pension', amount_cents: 100_000, frequency: 'monthly', every_n_years: null,
@@ -878,6 +1027,65 @@ describe('RetirementPage', () => {
     expect(await screen.findByRole('dialog', { name: 'Roth IRA' })).toBeInTheDocument();
   });
 
+  it('says which accounts the plan left out past its limit of accounts, and sends the warning to Accounts', async () => {
+    const OVER = uuidFor(45, 1);
+    serve({
+      'GET /retirement/plans/:uuid/model': (req: ApiRequest) => {
+        const answer = modelAnswer({ planUuid: req.params.uuid });
+        const [k401Meta] = answer.accounts;
+        const [k401Model] = answer.model.accounts;
+        return {
+          ...answer,
+          model: { ...answer.model, accounts: [...answer.model.accounts, { ...k401Model, uuid: OVER, name: 'Old savings', tax_treatment: 'cash', included: false }] },
+          accounts: [...answer.accounts, { ...k401Meta, account_uuid: OVER, name: 'Old savings', tax_treatment: 'cash', left_out_for_limit: true, settings: null }],
+          warnings: [{ code: 'PLAN_ACCOUNT_LIMIT', account_uuid: null, message: 'This plan includes 41 accounts, more than the 40 a plan may, so it leaves out 1: Old savings.' }],
+        };
+      },
+    });
+    const view = renderPage('/retirement');
+    expect(await screen.findByText(/leaves out 1: Old savings/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Go to Accounts' })).toBeInTheDocument();
+    view.unmount();
+    renderPage('/retirement?tab=accounts');
+    const row = await screen.findByRole('row', { name: /^Old savings/ });
+    expect(row).toHaveTextContent('Left out (limit of 40)');
+  });
+
+  it('shows a left-out account as the plan chose it, and leaves it out on purpose', async () => {
+    const OVER = uuidFor(45, 2);
+    const server = serve({
+      'GET /retirement/plans/:uuid/model': (req: ApiRequest) => {
+        const answer = modelAnswer({ planUuid: req.params.uuid });
+        const [k401Meta] = answer.accounts;
+        const [k401Model] = answer.model.accounts;
+        return {
+          ...answer,
+          model: { ...answer.model, accounts: [...answer.model.accounts, { ...k401Model, uuid: OVER, name: 'Old savings', tax_treatment: 'cash', included: false }] },
+          accounts: [...answer.accounts, { ...k401Meta, account_uuid: OVER, name: 'Old savings', tax_treatment: 'cash', left_out_for_limit: true, settings: null }],
+        };
+      },
+      'PUT /retirement/plans/:uuid/accounts/:accountUuid': (req: ApiRequest) => ({
+        uuid: uuidFor(45, 3), account_uuid: OVER, included: false, annual_contribution: '0.00', annual_employer_contribution: '0.00', contribution_split: null,
+        employer_contribution_treatment: 'traditional', expected_return_percent: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object),
+      }),
+    });
+    renderPage('/retirement?tab=accounts');
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Old savings' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Old savings' });
+    // Included by default, as the plan chose it, and the limit's reason beside it.
+    expect(within(dialog).getByRole('switch', { name: /Included in the plan/ })).toBeChecked();
+    expect(within(dialog).getByText(/Included, but left out by the limit/)).toBeInTheDocument();
+    // Saving with nothing changed sends nothing and says nothing.
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(0);
+    expect(toast.success).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Old savings' }));
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Old savings' })).getByRole('button', { name: 'Leave out of the plan' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')[0]?.body).toEqual({ included: false });
+  });
+
   it('asks for a newer mix when its statement is over six months old, and for nothing when it is recent', async () => {
     const mix = (asOf: string): AccountMetaOver => ({ allocation_source: 'account', allocation_as_of: asOf, use_look_through: false, asset_mix: { stock: 80, bond: 20, cash: 0 }, asset_mix_as_of: asOf });
     serve({}, { splitAsOf: '2026-10-01', accountMeta: mix('2026-03-31') });
@@ -956,7 +1164,7 @@ describe('RetirementPage', () => {
       const server = serve({
         'GET /retirement/plans/:uuid/model': (req: ApiRequest) =>
           modelAnswer({ planUuid: req.params.uuid, scenarioRows: req.params.uuid === SCENARIO_UUID, extraPeople: [lee()], samOver: req.params.uuid === SCENARIO_UUID ? { death_age_years: 70 } : {} }),
-        'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ id: 1, uuid: uuidFor(43, 1), plan_id: 2, person_id: 1, person_uuid: SAM, retirement_age_months: 65 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, death_age_years: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }),
+        'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ uuid: uuidFor(43, 1), person_uuid: SAM, retirement_age_months: 65 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, death_age_years: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }),
       });
       renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=people`);
       const samCard = await screen.findByRole('region', { name: 'Sam' });
@@ -1035,7 +1243,7 @@ describe('RetirementPage', () => {
     await userEvent.type(share, '60');
     await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
-    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { survivor_spending_percent: 60 } });
+    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { survivor_spending_percent: 60 } , if_updated_at: STAMP });
   });
 
   it('saves a scenario’s assumptions as only what it changes', async () => {
@@ -1048,7 +1256,7 @@ describe('RetirementPage', () => {
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
     const [put] = server.calls('PUT /retirement/plans/:uuid');
     expect(put?.params.uuid).toBe(SCENARIO_UUID);
-    expect(put?.body).toEqual({ settings: { inflation_percent: 3 } });
+    expect(put?.body).toEqual({ settings: { inflation_percent: 3 }, if_updated_at: STAMP });
     expect(screen.getByRole('link', { name: /Vanguard VCMM/ })).toHaveAttribute('href', expect.stringContaining('vanguard.com'));
   });
 });
@@ -1119,6 +1327,26 @@ describe('RetirementPage: a Social Security statement', () => {
     expect(within(table).getByRole('rowheader', { name: '2025' })).toBeInTheDocument();
     // The plan's salary to 55 (May 2035): 2026 on, planned.
     expect(within(table).getByRole('rowheader', { name: '2030 Planned' })).toBeInTheDocument();
+  });
+
+  it('credits no more years to someone the plan pays no wages, as the projection does', async () => {
+    // A retirement age (as plans were seeded) but no salary: the plan pays Sam no wages.
+    serve({
+      'GET /retirement/plans/:uuid/model': (req: ApiRequest) => modelAnswer({ planUuid: req.params.uuid, samOver: { ss_earnings: record, retirement_age_months: 55 * 12, annual_salary_cents: 0 } }),
+      'GET /household-people/:uuid/social-security-statement': { statement },
+    });
+    renderPage('/retirement?tab=people');
+    const samCard = await screen.findByRole('region', { name: 'Sam' });
+    const sam = { ...modelAnswer().model.people[0]!, ss_earnings: record, retirement_age_months: 55 * 12, annual_salary_cents: 0 };
+    const planned = planBenefitAtFraCents({ people: [sam], start_date: '2026-11-16', cash_flows: [] }, sam) ?? 0;
+    // The posted record alone: what the projection pays.
+    expect(planned).toBe(benefitAtFraCents({ ...sam, retirement_age_months: null }, '2026-11-16'));
+    const dollars = `$${(planned / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
+    expect(await within(samCard).findByText(/If Sam doesn’t work again:/)).toHaveTextContent(`${dollars} a month at full retirement age`);
+    const credits = within(samCard).getByText('Credits').closest('div')!.parentElement!;
+    expect(credits).toHaveTextContent('40 needed; 96 posted.');
+    await userEvent.click(within(samCard).getByRole('button', { name: 'Show earnings' }));
+    expect(within(within(samCard).getByRole('table')).queryByRole('rowheader', { name: '2030 Planned' })).not.toBeInTheDocument();
   });
 
   it('below 40 credits, says how many of the 40 needed', async () => {

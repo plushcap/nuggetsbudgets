@@ -1,3 +1,5 @@
+import type { RetirementConfidence } from './retirementConfidence.js';
+import type { RetirementAssumedItem } from './retirementAssumed.js';
 import { z } from 'zod';
 import {
   calendarDay,
@@ -23,6 +25,7 @@ import {
   householdSex,
   inflationClass,
   milestoneKind,
+  spendingMilestoneKind,
   spendingAmountBasis,
   spendingFate,
   type AssetMix,
@@ -74,6 +77,13 @@ const percentInput = (field: string, scale: number, precision: number, min: numb
   );
 
 const personRef = (field: string) => rowIdInput(`${field} must be a household person id`);
+
+/**
+ * A write's precondition: the `updated_at` the writer read (an instant, as the answers give it).
+ * When the stored row's differs, someone saved it since, and the write is refused (409
+ * STALE_WRITE) rather than laid over a change the writer never saw. Compared to the millisecond.
+ */
+const ifUpdatedAt = z.iso.datetime({ offset: true, error: 'if_updated_at must be the updated_at the row was read with' });
 
 // ---------------------------------------------------------------------------
 // Household people: GET/POST /api/household-people, PUT/DELETE /api/household-people/:uuid
@@ -133,11 +143,12 @@ export const retirementPlanUpdateSchema = z.object({
   name: text('name', 100).optional(),
   notes: z.string().max(10_000).nullable().optional(),
   settings: retirementPlanSettingsPatchSchema.optional(),
+  /** The plan's `updated_at` as read: a change saved since is 409 STALE_WRITE. The page and the MCP settings merge send it. */
+  if_updated_at: ifUpdatedAt.optional(),
 });
 export type RetirementPlanUpdateInput = z.infer<typeof retirementPlanUpdateSchema>;
 
 export const retirementPlanSchema = z.object({
-  id: z.number().int(),
   uuid: z.uuid(),
   name: z.string(),
   /** The base plan's uuid for a scenario; null for the base. */
@@ -173,15 +184,22 @@ export const retirementPlanPersonBodySchema = z
     planning_age_years: wholeNumberInput(50, 120, 'planning_age_years must be from 50 to 120'),
     /** The age they die at (a scenario's lever: an early death); null is their planning age. */
     death_age_years: wholeNumberInput(0, 120, 'death_age_years must be from 0 to 120').nullable(),
+    /** A benefit already being paid, a month in today's dollars, for someone past their claim: paid as typed from the plan's start. */
+    ss_benefit_in_payment: planAmount('ss_benefit_in_payment').nullable(),
+    /** Whether the plan buys them healthcare after work (a Marketplace premium before 65, then Medicare). */
+    healthcare_included: z.boolean({ error: 'healthcare_included must be true or false' }),
+    /** The Marketplace premium a month before 65, in today's dollars; null: the national benchmark for their age. */
+    healthcare_pre65_monthly: planAmount('healthcare_pre65_monthly').nullable(),
+    /** Medicare's cost a month from 65 (Part B, Part D and a Medigap plan), in today's dollars; null: the national figures. */
+    healthcare_medicare_monthly: planAmount('healthcare_medicare_monthly').nullable(),
+    /** The plan's own row's `updated_at` as read: a change saved since (or the row gone) is 409 STALE_WRITE. */
+    if_updated_at: ifUpdatedAt,
   })
   .partial();
 export type RetirementPlanPersonBody = z.infer<typeof retirementPlanPersonBodySchema>;
 
 export const retirementPlanPersonSchema = z.object({
-  id: z.number().int(),
-  uuid: z.uuid(),
-  plan_id: z.number().int(),
-  person_id: z.number().int(),
+  uuid: z.uuid().nullable(),
   person_uuid: z.uuid(),
   retirement_age_months: z.number().int().nullable(),
   annual_salary: responseAmount,
@@ -190,10 +208,14 @@ export const retirementPlanPersonSchema = z.object({
   ss_claim_age_months: z.number().int().nullable(),
   planning_age_years: z.number().int(),
   death_age_years: z.number().int().nullable(),
+  ss_benefit_in_payment: nullableResponseAmount,
+  healthcare_included: z.boolean(),
+  healthcare_pre65_monthly: nullableResponseAmount,
+  healthcare_medicare_monthly: nullableResponseAmount,
   /** A scenario's row: the fields it overrides (the rest are the base's); empty in a base plan's row. */
   overridden_fields: z.array(z.string()),
-  created_at: instant,
-  updated_at: instant,
+  created_at: instant.nullable(),
+  updated_at: instant.nullable(),
 });
 export type RetirementPlanPerson = z.infer<typeof retirementPlanPersonSchema>;
 
@@ -218,6 +240,14 @@ export const retirementAccountSettingsBodySchema = z
      * account's (PUT /api/accounts/:uuid/retirement), the same in every plan and scenario.
      */
     expected_return_percent: percentInput('expected_return_percent', 3, 6, -50, 50).nullable(),
+    /** The member's own contribution as a percent of the owner's salary, in place of annual_contribution (null: the amount). */
+    contribution_percent: percentInput('contribution_percent', 2, 5, 0, 100).nullable(),
+    /** An employer match: this percent of the member's contribution (50 in "50% up to 6%"), with employer_match_limit_percent; null: none. */
+    employer_match_percent: percentInput('employer_match_percent', 2, 6, 0, 200).nullable(),
+    /** The salary percent the match is on (6 in "50% up to 6%"); set and cleared with employer_match_percent. */
+    employer_match_limit_percent: percentInput('employer_match_limit_percent', 2, 5, 0, 100).nullable(),
+    /** The plan's own row's `updated_at` as read: a change saved since (or the row gone) is 409 STALE_WRITE. */
+    if_updated_at: ifUpdatedAt,
   })
   .partial()
   // An unknown key is refused: the mix moved to the account (asset_mix), so a stock_percent sent
@@ -226,10 +256,7 @@ export const retirementAccountSettingsBodySchema = z
 export type RetirementAccountSettingsBody = z.infer<typeof retirementAccountSettingsBodySchema>;
 
 export const retirementAccountSettingsSchema = z.object({
-  id: z.number().int(),
-  uuid: z.uuid(),
-  plan_id: z.number().int(),
-  account_id: z.number().int(),
+  uuid: z.uuid().nullable(),
   account_uuid: z.uuid(),
   included: z.boolean(),
   annual_contribution: responseAmount,
@@ -237,10 +264,13 @@ export const retirementAccountSettingsSchema = z.object({
   contribution_split: taxSplitShapeSchema.nullable(),
   employer_contribution_treatment: employerContributionTreatment,
   expected_return_percent: nullableResponseDecimal,
+  contribution_percent: nullableResponseDecimal,
+  employer_match_percent: nullableResponseDecimal,
+  employer_match_limit_percent: nullableResponseDecimal,
   /** A scenario's row: the fields it overrides (the rest are the base's); empty in a base plan's row. */
   overridden_fields: z.array(z.string()),
-  created_at: instant,
-  updated_at: instant,
+  created_at: instant.nullable(),
+  updated_at: instant.nullable(),
 });
 export type RetirementAccountSettings = z.infer<typeof retirementAccountSettingsSchema>;
 
@@ -255,16 +285,27 @@ export const retirementSpendingItemBodySchema = z
     custom_monthly_amount: planAmount('custom_monthly_amount').nullable(),
     /** For `changes`: e.g. -30 or 20. */
     change_percent: percentInput('change_percent', 2, 7, -100, 1000).nullable(),
-    milestone_kind: milestoneKind.nullable(),
+    milestone_kind: spendingMilestoneKind.nullable(),
     /** For `retirement`, whose (null: the household's retirement, when the last working person retires); for `person_age`, whose age. */
     milestone_person_id: personRef('milestone_person_id').nullable(),
     milestone_age_years: wholeNumberInput(0, 120, 'milestone_age_years must be from 0 to 120').nullable(),
     milestone_date: calendarDay.nullable(),
+    /** For `loan_payoff`: the loan, mortgage or line of credit account whose payoff ends the item (its uuid). */
+    milestone_account_uuid: z.uuid({ error: 'milestone_account_uuid must be the uuid of a loan account' }).nullable(),
     inflation_class: inflationClass,
     follows_curve: z.boolean({ error: 'follows_curve must be true or false' }),
+    /** Whether the item's one-off months (over 3 times its median month and $500) count in its actual figure; left out by default. */
+    include_one_offs: z.boolean({ error: 'include_one_offs must be true or false' }),
   })
   .partial();
 export type RetirementSpendingItemBody = z.infer<typeof retirementSpendingItemBodySchema>;
+
+/** PUT /api/retirement/plans/:uuid/spending/:budgetItemUuid body: the fields, and the precondition. */
+export const retirementSpendingItemPutSchema = retirementSpendingItemBodySchema.extend({
+  /** The plan's own row's `updated_at` as read: a change saved since (or the row gone) is 409 STALE_WRITE. */
+  if_updated_at: ifUpdatedAt.optional(),
+});
+export type RetirementSpendingItemPutBody = z.infer<typeof retirementSpendingItemPutSchema>;
 
 /** The most budget items one bulk change of a plan's spending fates may name. */
 export const RETIREMENT_SPENDING_BULK_MAX = 500;
@@ -311,25 +352,24 @@ export const retirementSpendingBulkResetResponseSchema = z.object({
 export type RetirementSpendingBulkResetResult = z.infer<typeof retirementSpendingBulkResetResponseSchema>;
 
 export const retirementSpendingItemSchema = z.object({
-  id: z.number().int(),
-  uuid: z.uuid(),
-  plan_id: z.number().int(),
-  budget_item_id: z.number().int(),
+  uuid: z.uuid().nullable(),
   budget_item_uuid: z.uuid(),
   fate: spendingFate,
   amount_basis: spendingAmountBasis,
   custom_monthly_amount: nullableResponseAmount,
   change_percent: nullableResponseDecimal,
-  milestone_kind: milestoneKind.nullable(),
+  milestone_kind: spendingMilestoneKind.nullable(),
   milestone_person_id: z.number().int().nullable(),
   milestone_age_years: z.number().int().nullable(),
   milestone_date: nullableDayText,
+  milestone_account_uuid: z.uuid().nullable(),
   inflation_class: inflationClass,
   follows_curve: z.boolean(),
+  include_one_offs: z.boolean(),
   /** A scenario's row: the fields it overrides (the rest are the base's); empty in a base plan's row. */
   overridden_fields: z.array(z.string()),
-  created_at: instant,
-  updated_at: instant,
+  created_at: instant.nullable(),
+  updated_at: instant.nullable(),
 });
 export type RetirementSpendingItem = z.infer<typeof retirementSpendingItemSchema>;
 
@@ -383,6 +423,7 @@ export interface SpendingItemRow {
   milestone_person_id: number | null;
   milestone_age_years: number | null;
   milestone_date: string | null;
+  milestone_account_id?: number | null;
 }
 
 /** Why a spending fate row can't be saved (the database's checks, said for people), or null. */
@@ -396,6 +437,15 @@ export function spendingItemProblem(row: SpendingItemRow): RetirementRowProblem 
   const needsMilestone = row.fate === spendingFate.enum.changes || row.fate === spendingFate.enum.ends || row.fate === spendingFate.enum.starts;
   if (needsMilestone && row.milestone_kind === null) return { field: 'milestone_kind', message: `The ${row.fate} fate needs a milestone: when it happens.`, missing: true };
   if (!needsMilestone && row.milestone_kind !== null) return { field: 'milestone_kind', message: `The ${row.fate} fate takes no milestone.` };
+  const account = row.milestone_account_id ?? null;
+  if (row.milestone_kind === 'loan_payoff') {
+    if (account === null) return { field: 'milestone_account_uuid', message: 'A loan payoff milestone needs milestone_account_uuid: the loan’s account.', missing: true };
+    if (row.milestone_person_id !== null || row.milestone_age_years !== null || row.milestone_date !== null) {
+      return { field: 'milestone_kind', message: 'A loan payoff milestone takes the loan’s account only: no person, age or date.' };
+    }
+    return null;
+  }
+  if (account !== null) return { field: 'milestone_account_uuid', message: 'milestone_account_uuid is only for a loan payoff milestone.' };
   return milestoneProblem('milestone', {
     kind: row.milestone_kind,
     person_id: row.milestone_person_id,
@@ -452,13 +502,19 @@ export const retirementCashFlowCreateSchema = z
 export type RetirementCashFlowCreateInput = z.infer<typeof retirementCashFlowCreateSchema>;
 
 /** PUT …/cash-flows/:flowUuid body: the fields to change. */
-export const retirementCashFlowUpdateSchema = z.object(cashFlowFields).partial();
+export const retirementCashFlowUpdateSchema = z
+  .object({
+    ...cashFlowFields,
+    /** The flow's `updated_at` as read: a change saved since is 409 STALE_WRITE. */
+    if_updated_at: ifUpdatedAt,
+  })
+  .partial();
 export type RetirementCashFlowUpdateInput = z.infer<typeof retirementCashFlowUpdateSchema>;
 
 export const retirementCashFlowSchema = z.object({
+  /** The numeric id a scenario's change names as `overrides_cash_flow_id`. */
   id: z.number().int(),
   uuid: z.uuid(),
-  plan_id: z.number().int(),
   name: z.string(),
   direction: cashFlowDirection,
   kind: cashFlowKind,
@@ -574,13 +630,14 @@ export interface RetirementModelPersonMeta {
 
 export interface RetirementModelAccountMeta {
   account_uuid: string;
-  account_id: number;
   name: string;
   account_type: string;
   subtype: string | null;
   source: RetirementRowOrigin;
   /** Whether the model has the account: not when its balance is unavailable or its treatment is `none`. */
   in_model: boolean;
+  /** Included, but left out of the model past RETIREMENT_LIMITS.plan_accounts (a PLAN_ACCOUNT_LIMIT warning says which). */
+  left_out_for_limit: boolean;
   balance_cents: number | null;
   balance_unavailable: boolean;
   /** As stored on the account (null: unset). */
@@ -619,7 +676,6 @@ export interface RetirementModelAccountMeta {
 
 export interface RetirementModelSpendingMeta {
   budget_item_uuid: string;
-  budget_item_id: number;
   name: string;
   category_name: string | null;
   priority: string | null;
@@ -633,6 +689,61 @@ export interface RetirementModelSpendingMeta {
   planned_monthly_cents: number;
   /** The fate row as merged (null: none, the default fate applies), as the API sends it (retirementSpendingItemSchema reads it). */
   row: z.input<typeof retirementSpendingItemSchema> | null;
+  /**
+   * The months of its history left out of the actual figure as one-offs (a month more than
+   * {@link ONE_OFF_MULTIPLE} times the item's median month and over {@link ONE_OFF_MIN_CENTS}):
+   * each month ('YYYY-MM') and its spend, in cents. Left out unless the row's `include_one_offs`.
+   */
+  one_offs: { month: string; cents: number }[];
+  /** The actual figure with the one-offs counted, today's dollars a month (the same as `actual_monthly_cents` with none). */
+  actual_with_one_offs_monthly_cents: number;
+  /** Whether the actual figure rests on fewer than 12 months of history. */
+  short_history: boolean;
+  /**
+   * The loan or mortgage account the item pays (its transactions in the window are transfers
+   * into it), with that loan's payoff: the item's default fate ends then (`loan_payoff`).
+   */
+  loan_account_uuid: string | null;
+  /** The month the loan is paid off ('YYYY-MM-DD', its first), as derived; null when it can't be. */
+  loan_payoff_date: string | null;
+}
+
+/** A one-off month is more than this multiple of the item's median month … */
+export const ONE_OFF_MULTIPLE = 3;
+/** … and more than this, in cents. */
+export const ONE_OFF_MIN_CENTS = 50_000;
+
+/**
+ * A loan, mortgage or line of credit the ledger owes on (a liability account with a balance), for
+ * the Spending tab: what is owed, the average payment a month booked into it over the 12 months
+ * (transfers and payments in), and when it is paid off at the pace the balance fell over those
+ * months (the balance 12 months ago less today's, a month: so interest is in it); null when the
+ * balance didn't fall.
+ */
+export interface RetirementLiabilityMeta {
+  account_uuid: string;
+  name: string;
+  account_type: string;
+  owed_cents: number;
+  monthly_payment_cents: number;
+  payoff_date: string | null;
+  /** The Expense and Transfer: Payment budget items whose window transactions pay it. */
+  budget_item_uuids: string[];
+}
+
+/**
+ * What the spending figures leave out, for the Spending tab's "Spending basis" note and the
+ * SPENDING_UNDERSTATED warning: over the window the actual figures average (12 complete months),
+ * the transactions not yet reviewed (counted as filed, which may be under no item), the spend of
+ * items archived since (no longer in the plan), and loan payments booked as transfers (in no
+ * expense item, so not spending unless a loan's payment line is in the plan).
+ */
+export interface RetirementSpendingBasis {
+  window_start: string;
+  window_end: string;
+  unreviewed: { count: number; cents: number };
+  archived: { count: number; monthly_cents: number; names: string[] };
+  loan_transfers: { count: number; monthly_cents: number };
 }
 
 /** An Income budget item, for the page to show beside the salary figure. */
@@ -680,9 +791,31 @@ export interface RetirementModelWarning {
    * age (or planning age, without one) is at or below the age they reach in the start year, so the plan has them
    * die at the end of its first year or before it (`person_uuid`). PENSION_SURVIVOR_UNSET: a pension
    * or annuity of one of a married couple has no survivor percent, so it stops at its owner's death
-   * (a single-life pension; `cash_flow_uuid`, `person_uuid` the owner). SS_BENEFIT_ASSUMES_WORK: an
-   * adult's typed Social Security benefit, with work stopping years before the claim (`person_uuid`):
-   * the Statement's figure assumes work goes on. See retirementModelWarnings.
+   * (a single-life pension; `cash_flow_uuid`, `person_uuid` the owner). SURPLUS_NO_ACCOUNT: the plan
+   * saves a surplus but has no taxable or cash account of its own to save it in, so it is kept in an
+   * implicit "Unallocated savings" bucket at the cash return; include a savings account.
+   * NEGATIVE_BALANCE: an included account's balance is below 0, so the plan treats it as a debt paid
+   * first (`account_uuid`). CONTRIBUTION_CAPPED: an account's contributions are more than the IRS
+   * limits or the person's wages allow, so the plan pays in less (`account_uuid`, `person_uuid`).
+   * PLAN_TOO_LARGE: the plan runs more years, or models more people, than RETIREMENT_LIMITS allows
+   * (stored before the limits were checked), so it can't be projected (the projection route
+   * refuses it) and the warnings that run it are left out. SALARY_WITHOUT_RETIREMENT_AGE: an in-plan
+   * person has a salary but no retirement age, so the salary is left out (`person_uuid`).
+   * SS_BENEFIT_ASSUMES_WORK: an adult's typed Social Security benefit, with work stopping years
+   * before the claim (`person_uuid`): the Statement's figure assumes work goes on. WARNINGS_UNAVAILABLE: the model's own warnings
+   * (retirementModelWarnings) couldn't be worked out (the server busy): the model answers without
+   * them. PLAN_ACCOUNT_LIMIT: the plan includes more accounts than RETIREMENT_LIMITS.plan_accounts,
+   * so the last by name are left out. EARLY_WITHDRAWAL_PENALTY: the plan pays the 10% additional
+   * tax on traditional money taken before 59½ (or the 20% on an HSA's for other than medical costs
+   * before 65), its total said. SPENDING_UNDERSTATED: the spending figures leave things out
+   * (RetirementSpendingBasis: unreviewed transactions, archived items, loan payments as transfers).
+   * HEALTHCARE_DOUBLE_COUNTED: a budget item of a health-insurance category goes on after
+   * retirement beside the plan's own healthcare premiums. SS_BENEFIT_MISSING: an adult of the plan
+   * has no Social Security benefit, statement or benefit in payment, so the plan pays them none
+   * (`person_uuid`). NO_CONTRIBUTIONS: a working adult has no contributions into any account. LOAN_END_UNSET: an
+   * item that pays a loan continues for the whole plan, its payoff unknown. NOT_US_CURRENCY: the
+   * ledger's currency isn't US dollars, and the plan's tax and Social Security are US federal rules.
+   * See retirementModelWarnings.
    */
   code:
     | 'BALANCE_UNAVAILABLE'
@@ -692,7 +825,21 @@ export interface RetirementModelWarning {
     | 'ASSET_MIX_MISSING'
     | 'DEATH_AGE_PASSED'
     | 'PENSION_SURVIVOR_UNSET'
-    | 'SS_BENEFIT_ASSUMES_WORK';
+    | 'SURPLUS_NO_ACCOUNT'
+    | 'NEGATIVE_BALANCE'
+    | 'CONTRIBUTION_CAPPED'
+    | 'PLAN_TOO_LARGE'
+    | 'SALARY_WITHOUT_RETIREMENT_AGE'
+    | 'SS_BENEFIT_ASSUMES_WORK'
+    | 'WARNINGS_UNAVAILABLE'
+    | 'PLAN_ACCOUNT_LIMIT'
+    | 'EARLY_WITHDRAWAL_PENALTY'
+    | 'SPENDING_UNDERSTATED'
+    | 'HEALTHCARE_DOUBLE_COUNTED'
+    | 'SS_BENEFIT_MISSING'
+    | 'NO_CONTRIBUTIONS'
+    | 'LOAN_END_UNSET'
+    | 'NOT_US_CURRENCY';
   /** The account it is about; null for the codes about no account. */
   account_uuid: string | null;
   /** For CASH_FLOW_INVALID and PENSION_SURVIVOR_UNSET: the flow (the model's) it is about. */
@@ -713,6 +860,12 @@ export interface RetirementModelAnswer {
   cash_flows: RetirementModelCashFlowMeta[];
   removed_cash_flows: RetirementRemovedCashFlow[];
   warnings: RetirementModelWarning[];
+  /** The loans the ledger owes on, with their payoff (RetirementLiabilityMeta). */
+  liabilities: RetirementLiabilityMeta[];
+  /** What the spending figures leave out (RetirementSpendingBasis). */
+  spending_basis: RetirementSpendingBasis;
+  /** The ledger's currency (General Settings), and whether the plan's US federal rules fit it (USD). */
+  money: { currency: string; us: boolean };
 }
 
 
@@ -789,6 +942,22 @@ export interface RetirementProjectionSimulation {
     median_age: number | null;
     p10_age: number | null;
   };
+  /**
+   * The size and timing of the shortfalls: among the paths with one, the median total short over
+   * the plan and the median first year short (with the age then, as `depletion` says ages); and the
+   * share of all paths that first fall short before `early_age` (85), beside `shortfall_chance`.
+   */
+  shortfall: {
+    median_total: string | null;
+    median_first_year: number | null;
+    median_first_person_uuid: string | null;
+    median_first_name: string | null;
+    median_first_age: number | null;
+    before_age_chance: number;
+    early_age: number;
+  };
+  /** Success rates closer than this many points are within the run's noise. */
+  noise_points: number;
   /** How the paths are drawn, in a few sentences. */
   method: string;
   assumptions: {
@@ -823,6 +992,10 @@ export interface RetirementProjectionYearSummary {
   rmd: string;
   /** The federal ordinary-income bracket of the next dollar of ordinary income, in percent: not the rate on long-term gains, the NIIT or the state's (null in flat mode). */
   marginal_rate_percent: number | null;
+  /** The additional tax on early withdrawals, part of `taxes`. */
+  early_withdrawal_penalty: string;
+  /** The plan's own healthcare premiums for its people (a Marketplace plan before 65, then Medicare), part of `spending_total`. */
+  healthcare: string;
   surplus: string;
   shortfall: string;
   /** Each in-plan person: alive this year (a person dies at the end of the year they reach their death age). */
@@ -891,6 +1064,14 @@ export interface RetirementProjectionPerson {
   ss_benefit_source: 'statement' | 'typed' | 'none';
   /** The figure typed, kept but not used while there is a statement (null: none). */
   ss_typed_benefit_at_fra: string | null;
+  /** A benefit already in payment, a month, paid as typed from the plan's start (no claim factor); null: none. It replaces the others. */
+  ss_benefit_in_payment: string | null;
+  /**
+   * The plan's own healthcare for them after work (an adult; null when left out): each premium a
+   * month in today's dollars as the plan uses it now, and whether it is the default (the national
+   * averages) or their own figure. The Marketplace premium is their age's today.
+   */
+  healthcare: { pre65_monthly: string; pre65_default: boolean; medicare_monthly: string; medicare_default: boolean } | null;
   /**
    * With a statement: its date; SSA's estimate at full retirement age (which assumes work goes on
    * at the latest earnings until then); our computation of that same assumption (to compare); the
@@ -950,7 +1131,14 @@ export interface RetirementProjectionAnswer {
     age_months: number | null;
     date: string | null;
   }[];
-  /** The most spending the plan supports (see maxSustainableSpending). */
+  /**
+   * The headline: the earliest retirement at the plan's target confidence on the market paths
+   * (retirementConfidence), each working person's and, with two or more, all retiring together
+   * (`joint`), with the steady-returns answers beside it (`steady`). `basis: steady_returns` when the
+   * plan is too large to simulate: then the dates are the steady-returns ones, and say so.
+   */
+  confidence: RetirementConfidence;
+  /** The most spending the plan supports at steady returns (see maxSustainableSpending); the simulation's `spending_supported` is at the target confidence. */
   sustainable_spending: {
     scope: 'optional' | 'all';
     multiplier: number;
@@ -967,8 +1155,13 @@ export interface RetirementProjectionAnswer {
   /** The market simulation, with `simulate=true`; null without. */
   simulation: RetirementProjectionSimulation | null;
   warnings: RetirementModelWarning[];
-  /** The hypothetical legend every projection is shown with. */
+  /** The hypothetical legend every projection is shown with, and what the planner is and isn't (SCOPE_TEXT): not advice, US federal rules as of a date, what's left out. */
   disclosure: string;
+  scope: string;
+  /** Every default in force that drives the answer (assumedForYou), with the tab that changes it. */
+  assumed: RetirementAssumedItem[];
+  /** Every figure is in today's dollars (real terms, after inflation). */
+  amounts_in: 'today';
   assumptions: {
     /** The effective settings: the defaults, the base's and the scenario's, merged. */
     settings: RetirementPlanSettings;
@@ -977,5 +1170,7 @@ export interface RetirementProjectionAnswer {
     return_set: { id: RetirementReturnSetId; label: string; as_of: string | null; source_url: string | null; source_note: string | null };
     /** The tax engine: the mode, the published tables' years and sources, and what isn't modelled. */
     tax: { mode: 'federal' | 'flat'; as_of: string; table_years: number[]; sources: { label: string; url: string; note: string }[]; not_modelled: string };
+    /** The healthcare defaults: their date and sources (retirementHealthcare.ts). */
+    healthcare: { as_of: string; medicare_monthly: string; aca_age_40_monthly: string; sources: { label: string; url: string; note: string }[] };
   };
 }

@@ -28,10 +28,20 @@ describe('Retirement planning routes', () => {
   const post = (url: string, body: object) => request(app).post(url).send(body);
   const put = (url: string, body: object) => request(app).put(url).send(body);
   const del = (url: string) => request(app).delete(url);
-  const model = async (planUuid: string) => {
+  /** A plan's numeric id (the answers carry only its uuid), for the fixtures' own queries. */
+  const planId = async (uuid: string) => (await one<{ id: number }>('SELECT id FROM retirement_plans WHERE uuid = $1', [uuid])).id;
+  /** As a ledger member who isn't its admin (the app is the admin's otherwise). */
+  const asMember = { 'x-test-member': '1' };
+  /** The model, its warnings but those about inputs the fixtures leave out on purpose (no Social Security or contributions, unreviewed spending, a health insurance item, a small early withdrawal): `rawModel` has them all. */
+  const BACKGROUND_WARNINGS: ReadonlySet<string> = new Set(['SS_BENEFIT_MISSING', 'NO_CONTRIBUTIONS', 'SPENDING_UNDERSTATED', 'HEALTHCARE_DOUBLE_COUNTED', 'EARLY_WITHDRAWAL_PENALTY']);
+  const rawModel = async (planUuid: string) => {
     const res = await get(`/api/retirement/plans/${planUuid}/model`);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     return res.body as RetirementModelAnswer;
+  };
+  const model = async (planUuid: string) => {
+    const answer = await rawModel(planUuid);
+    return { ...answer, warnings: answer.warnings.filter((w) => !BACKGROUND_WARNINGS.has(w.code)) };
   };
 
   let self: Ref;
@@ -90,6 +100,11 @@ describe('Retirement planning routes', () => {
     app = express();
     app.use(express.json());
     app.use(tenant.context());
+    // The ledger's admin, unless the request says it is a member's (requireTenantAdmin reads req.tenant).
+    app.use((req, _res, next) => {
+      (req as unknown as { tenant: { id: number; isAdmin: boolean } }).tenant = { id: tenant.tenantId, isAdmin: req.header('x-test-member') !== '1' };
+      next();
+    });
     app.use('/api/household-people', createHouseholdPeopleRoutes());
     app.use('/api/retirement', createRetirementRoutes());
     app.use('/api/accounts', createAccountsRoutes());
@@ -196,13 +211,18 @@ describe('Retirement planning routes', () => {
       expect(created.body).toMatchObject({ name: 'Our plan', parent_plan_uuid: null });
       // The base holds a whole settings document.
       expect(created.body.settings).toMatchObject({ inflation_percent: 2.4, return_set: 'vanguard_2026_09' });
-      basePlan = created.body;
+      basePlan = { uuid: created.body.uuid, id: await planId(created.body.uuid) };
+      // No numeric ids in a plan's answer: its uuid and its parent's.
+      expect(created.body).not.toHaveProperty('id');
 
       const answer = await model(basePlan.uuid);
       const inPlan = answer.model.people.filter((p) => p.in_plan).map((p) => p.name);
       expect(inPlan).toEqual(['Alex', 'Samantha']);
       expect(answer.people.find((p) => p.person_uuid === child.uuid)?.source).toBe('default');
-      expect(answer.model.people.find((p) => p.uuid === self.uuid)).toMatchObject({ retirement_age_months: 804, planning_age_years: 95 });
+      // Each starts with no salary, so as not working: no retirement age until one is given.
+      expect(answer.model.people.find((p) => p.uuid === self.uuid)).toMatchObject({ retirement_age_months: null, annual_salary_cents: 0, planning_age_years: 95 });
+      // The rest of the file has Alex working, to 67.
+      await put(`/api/retirement/plans/${basePlan.uuid}/people/${self.uuid}`, { retirement_age_months: 804 }).expect(200);
     });
 
     it('refuses a second base plan and a scenario of a scenario', async () => {
@@ -226,7 +246,7 @@ describe('Retirement planning routes', () => {
       expect(list.body.scenarios.map((s: { uuid: string }) => s.uuid)).toEqual([scenario.uuid]);
 
       // Deleting the base deletes its scenarios: shown on a throwaway pair in a fresh ledger below.
-      await del(`/api/retirement/plans/${scenario.uuid}`).expect(200);
+      await del(`/api/retirement/scenarios/${scenario.uuid}`).expect(200);
       await get(`/api/retirement/plans/${scenario.uuid}/model`).expect(404);
     });
 
@@ -240,10 +260,13 @@ describe('Retirement planning routes', () => {
       expect(reversed.status).toBe(400);
       expect(reversed.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'settings.phases.slow_go_age' });
       const probe = (await post('/api/retirement/plans', { name: 'Phase probe', parent_plan_uuid: basePlan.uuid }).expect(201)).body;
+      // The field named is the one sent: no-go here, before the (default) slow-go of 75.
       const merged = await put(`/api/retirement/plans/${probe.uuid}`, { settings: { phases: { no_go_age: 70 } } });
-      expect(merged.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'settings.phases.slow_go_age' });
+      expect(merged.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'settings.phases.no_go_age' });
+      const baseNoGo = await put(`/api/retirement/plans/${basePlan.uuid}`, { settings: { phases: { no_go_age: 70 } } });
+      expect(baseNoGo.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'settings.phases.no_go_age' });
       await put(`/api/retirement/plans/${probe.uuid}`, { settings: { phases: { no_go_age: 80 } } }).expect(200);
-      await del(`/api/retirement/plans/${probe.uuid}`).expect(200);
+      await del(`/api/retirement/scenarios/${probe.uuid}`).expect(200);
       await put(`/api/retirement/plans/${basePlan.uuid}`, { settings: {} }).expect(200);
     });
   });
@@ -528,7 +551,7 @@ describe('Retirement planning routes', () => {
       expect((await del(`/api/household-people/${temp.uuid}`)).body.code).toBe('PERSON_IN_USE');
       await del(`/api/retirement/plans/${basePlan.uuid}/spending/${newItem.uuid}`).expect(200);
       await del(`/api/household-people/${temp.uuid}`).expect(200);
-      await put(`/api/retirement/plans/${basePlan.uuid}/people/${spouse.uuid}`, { annual_salary: 50000 }).expect(200);
+      await put(`/api/retirement/plans/${basePlan.uuid}/people/${spouse.uuid}`, { annual_salary: 50000, retirement_age_months: 67 * 12 }).expect(200);
     });
   });
 
@@ -654,7 +677,7 @@ describe('Retirement planning routes', () => {
         await facts(workplace.uuid, { asset_mix: { stock: 50, bond: 50, cash: 0 }, asset_mix_as_of: '2026-10-31' });
         const inScenario = await model(probe.uuid);
         expect(inScenario.model.accounts.find((a) => a.uuid === workplace.uuid)?.allocation).toEqual({ stock: 0.5, bond: 0.5, cash: 0 });
-        await del(`/api/retirement/plans/${probe.uuid}`).expect(200);
+        await del(`/api/retirement/scenarios/${probe.uuid}`).expect(200);
       } finally {
         await facts(brokerage.uuid, { use_look_through: true, asset_mix: null, asset_mix_as_of: null });
         await facts(workplace.uuid, { use_look_through: false, asset_mix: { stock: 70, bond: 20, cash: 10 }, asset_mix_as_of: '2026-09-30' });
@@ -665,9 +688,11 @@ describe('Retirement planning routes', () => {
       vi.spyOn(accountBalanceService, 'tryGetBalances').mockResolvedValueOnce(null);
       const answer = await model(basePlan.uuid);
       expect(answer.model.accounts).toEqual([]);
-      expect(answer.warnings.map((w) => [w.code, w.account_uuid]).sort()).toEqual(
+      expect(answer.warnings.filter((w) => w.account_uuid !== null).map((w) => [w.code, w.account_uuid]).sort()).toEqual(
         [checking.uuid, brokerage.uuid, workplace.uuid].map((uuid) => ['BALANCE_UNAVAILABLE', uuid]).sort(),
       );
+      // With no account left, the salary's surplus has nowhere to go but the unallocated savings: said too.
+      expect(answer.warnings.filter((w) => w.account_uuid === null).map((w) => w.code)).toEqual(['SURPLUS_NO_ACCOUNT']);
       expect(answer.accounts.every((a) => a.balance_unavailable && a.balance_cents === null && !a.in_model)).toBe(true);
     });
 
@@ -798,7 +823,7 @@ describe('Retirement planning routes', () => {
       expect(cleared.body).toMatchObject({ survivor_percent: null });
 
       await del(`/api/retirement/plans/${basePlan.uuid}/cash-flows/${flow.body.uuid}`).expect(200);
-      await del(`/api/retirement/plans/${scenario.uuid}`).expect(200);
+      await del(`/api/retirement/scenarios/${scenario.uuid}`).expect(200);
     });
   });
 
@@ -806,7 +831,8 @@ describe('Retirement planning routes', () => {
     let scenario: { uuid: string; id: number };
 
     it('overrides a person from the base row, and "Use base" brings the base back', async () => {
-      scenario = (await post('/api/retirement/plans', { name: 'Work longer', parent_plan_uuid: basePlan.uuid }).expect(201)).body;
+      const made = (await post('/api/retirement/plans', { name: 'Work longer', parent_plan_uuid: basePlan.uuid }).expect(201)).body as { uuid: string };
+      scenario = { uuid: made.uuid, id: await planId(made.uuid) };
       const row = await put(`/api/retirement/plans/${scenario.uuid}/people/${self.uuid}`, { retirement_age_months: 70 * 12 });
       expect(row.status, JSON.stringify(row.body)).toBe(200);
       // Only the age sent: the rest is the base's.
@@ -978,13 +1004,16 @@ describe('Retirement planning routes', () => {
       const before = Number(await rows());
       const person = await put(`/api/retirement/plans/${scenario.uuid}/people/${spouse.uuid}`, {});
       expect(person.status, JSON.stringify(person.body)).toBe(200);
-      const baseSpouse = await one<{ id: number; retirement_age_months: number }>('SELECT id, retirement_age_months FROM retirement_plan_people WHERE plan_id = $1 AND person_id = $2', [basePlan.id, spouse.id]);
-      // The base's row: the scenario follows it.
-      expect(person.body).toMatchObject({ id: baseSpouse.id, retirement_age_months: baseSpouse.retirement_age_months, overridden_fields: [] });
+      const baseSpouse = await one<{ uuid: string; retirement_age_months: number }>('SELECT uuid, retirement_age_months FROM retirement_plan_people WHERE plan_id = $1 AND person_id = $2', [basePlan.id, spouse.id]);
+      // The base's row: the scenario follows it. Its uuid, no numeric ids.
+      expect(person.body).toMatchObject({ uuid: baseSpouse.uuid, retirement_age_months: baseSpouse.retirement_age_months, overridden_fields: [] });
+      expect(person.body).not.toHaveProperty('id');
+      expect(person.body).not.toHaveProperty('plan_id');
       const item = await put(`/api/retirement/plans/${scenario.uuid}/spending/${newItem.uuid}`, {});
       expect(item.status, JSON.stringify(item.body)).toBe(200);
       // No row in either plan: the defaults, with no id.
-      expect(item.body).toMatchObject({ id: null, uuid: null, plan_id: scenario.id, budget_item_uuid: newItem.uuid, fate: 'continues', overridden_fields: [] });
+      expect(item.body).toMatchObject({ uuid: null, budget_item_uuid: newItem.uuid, fate: 'continues', overridden_fields: [] });
+      expect(item.body).not.toHaveProperty('plan_id');
       expect((await put(`/api/retirement/plans/${scenario.uuid}/accounts/${brokerage.uuid}`, {})).status).toBe(200);
       expect(Number(await rows())).toBe(before);
       const answer = await model(scenario.uuid);
@@ -993,11 +1022,11 @@ describe('Retirement planning routes', () => {
       // A person the base doesn't model: the scenario's row is what puts them in its plan, so one is made.
       const added = await put(`/api/retirement/plans/${scenario.uuid}/people/${child.uuid}`, {});
       expect(added.status, JSON.stringify(added.body)).toBe(200);
-      expect(added.body).toMatchObject({ id: expect.any(Number), plan_id: scenario.id, person_uuid: child.uuid });
+      expect(added.body).toMatchObject({ uuid: expect.any(String), person_uuid: child.uuid });
       expect((await model(scenario.uuid)).model.people.find((p) => p.uuid === child.uuid)?.in_plan).toBe(true);
       await del(`/api/retirement/plans/${scenario.uuid}/people/${child.uuid}`).expect(200);
       // A base plan's PUT still writes its row.
-      expect((await put(`/api/retirement/plans/${basePlan.uuid}/spending/${newItem.uuid}`, {})).body.id).toEqual(expect.any(Number));
+      expect((await put(`/api/retirement/plans/${basePlan.uuid}/spending/${newItem.uuid}`, {})).body.uuid).toEqual(expect.any(String));
       await del(`/api/retirement/plans/${basePlan.uuid}/spending/${newItem.uuid}`).expect(200);
     });
 
@@ -1064,9 +1093,16 @@ describe('Retirement planning routes', () => {
         const freshApp = express();
         freshApp.use(express.json());
         freshApp.use(fresh.context());
+        freshApp.use((req, _res, next) => {
+          (req as unknown as { tenant: { id: number; isAdmin: boolean } }).tenant = { id: fresh.tenantId, isAdmin: req.header('x-test-member') !== '1' };
+          next();
+        });
         freshApp.use('/api/retirement', createRetirementRoutes());
         const base = (await request(freshApp).post('/api/retirement/plans').send({ name: 'Base' }).expect(201)).body;
         const child = (await request(freshApp).post('/api/retirement/plans').send({ name: 'Child', parent_plan_uuid: base.uuid }).expect(201)).body;
+        // The base plan is a ledger admin's to delete; a member deletes a scenario, never the base.
+        expect((await request(freshApp).delete(`/api/retirement/plans/${base.uuid}`).set(asMember)).body.code).toBe('TENANT_ADMIN_REQUIRED');
+        expect((await request(freshApp).delete(`/api/retirement/scenarios/${base.uuid}`).set(asMember)).body.code).toBe('NOT_A_SCENARIO');
         await request(freshApp).delete(`/api/retirement/plans/${base.uuid}`).expect(200);
         await request(freshApp).get(`/api/retirement/plans/${child.uuid}/model`).expect(404);
         expect((await request(freshApp).get('/api/retirement/plans').expect(200)).body).toEqual({ base: null, scenarios: [] });
@@ -1139,12 +1175,15 @@ describe('Retirement planning routes', () => {
     });
 
     it("stores only the fields sent in a scenario's overrides, and reset brings the base's back", async () => {
-      const bulk = (await post('/api/retirement/plans', { name: 'Bulk fates', parent_plan_uuid: basePlan.uuid }).expect(201)).body as { uuid: string; id: number };
+      const made = (await post('/api/retirement/plans', { name: 'Bulk fates', parent_plan_uuid: basePlan.uuid }).expect(201)).body as { uuid: string };
+      const bulk = { uuid: made.uuid, id: await planId(made.uuid) };
       try {
         const url = `/api/retirement/plans/${bulk.uuid}/spending`;
         await put(url, { budget_item_uuids: [hobby.uuid, groceries.uuid], inflation_class: 'healthcare' }).expect(200);
         const rows = await rowsOf(bulk.id, [hobby, groceries]);
         expect(rows.map((r) => r.overridden_fields)).toEqual([['inflation_class'], ['inflation_class']]);
+        // The fate it doesn't override is stored neutral (never read: the base's is), naming no one.
+        expect(rows.map((r) => [r.fate, r.milestone_kind])).toEqual([['continues', null], ['continues', null]]);
         let answer = await model(bulk.uuid);
         // The hobby keeps the base's fate (changes −30%) with the scenario's inflation; groceries the default fate.
         expect(answer.model.spending.find((s) => s.budget_item_uuid === hobby.uuid)).toMatchObject({ fate: 'changes', change_percent: -30, inflation_class: 'healthcare' });
@@ -1165,7 +1204,7 @@ describe('Retirement planning routes', () => {
         expect(answer.spending.find((s) => s.budget_item_uuid === hobby.uuid)).toMatchObject({ source: 'base' });
         expect(answer.model.spending.find((s) => s.budget_item_uuid === hobby.uuid)).toMatchObject({ fate: 'changes', inflation_class: 'general' });
       } finally {
-        await del(`/api/retirement/plans/${bulk.uuid}`).expect(200);
+        await del(`/api/retirement/scenarios/${bulk.uuid}`).expect(200);
       }
     });
   });

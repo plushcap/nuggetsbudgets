@@ -117,7 +117,7 @@ export function createAccountsRoutes(): Router {
    * For the MCP tools, which set them without re-sending the account's other fields.
    */
   router.put('/:uuid/retirement', validateBody(accountRetirementFactsSchema), tenantHandler(async (req, res) => {
-    res.json(await setAccountRetirementFacts(String(req.params.uuid), req.body as AccountRetirementFactsInput));
+    res.json(await setAccountRetirementFacts(String(req.params.uuid), req.body as AccountRetirementFactsInput, req.user.userId));
   }));
 
   // Update existing account (including hiding and closing it, and replacing its image).

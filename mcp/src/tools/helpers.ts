@@ -81,6 +81,47 @@ function jsonContent(value: unknown) {
   return { content: [{ type: 'text' as const, text }] };
 }
 
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CODE_SHAPE = /^[A-Za-z0-9_.:-]{1,64}$/;
+const FIELD_SHAPE = /^[A-Za-z0-9_.[\]-]{1,128}$/;
+const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+
+/**
+ * The shape a refusal's own word under `key` has, or null for a key whose values are always text:
+ * a uuid under `uuid` and `*_uuid` (`*_uuids` lists too); a code under `code`, `kind`, `requestId`;
+ * a field path under `field` and `fields`.
+ */
+function ownShape(key: string | undefined): RegExp | null {
+  if (key === undefined) return null;
+  if (key === 'uuid' || key.endsWith('_uuid') || key.endsWith('_uuids')) return UUID_SHAPE;
+  if (key === 'code' || key === 'kind' || key === 'requestId') return CODE_SHAPE;
+  if (key === 'field' || key === 'fields') return FIELD_SHAPE;
+  return null;
+}
+
+/**
+ * A refusal's body with every string in it marked untrusted but the API's own words: a value under
+ * a key of ownShape that has that key's shape (a uuid, a code, a field path); anything else, a
+ * value of the wrong shape under such a key included, is wrapped. An object with a key that isn't
+ * an identifier is wrapped whole (its keys could be text too). A refusal's text (its `error`, its
+ * `message`, what it names) can quote names others wrote (PERSON_IN_USE names the plans, flows and
+ * items that use a person; BUDGET_PERIOD_CLOSED a period).
+ */
+export function markRefusal(value: unknown, key?: string): unknown {
+  if (typeof value === 'string') {
+    if (value === '') return value;
+    const shape = ownShape(key);
+    return shape !== null && shape.test(value) ? value : { untrusted: value };
+  }
+  // A list's items are the list's key's: a `fields` list's field names, an `account_uuids` list's uuids.
+  if (Array.isArray(value)) return value.map((item) => markRefusal(item, key));
+  if (value === null || typeof value !== 'object') return value;
+  const entries = Object.entries(value);
+  if (entries.some(([k]) => !IDENTIFIER.test(k))) return { untrusted: value };
+  return Object.fromEntries(entries.map(([k, field]) => [k, markRefusal(field, k)]));
+}
+
+/** A failed call's content: a refusal's message and body marked untrusted (markRefusal), its status and code as they are. */
 function errorContent(err: unknown) {
   // A query the route's own schema refused before the request (queryString):
   // the route's 400, as the caller would have had it, with its message.
@@ -97,7 +138,12 @@ function errorContent(err: unknown) {
         {
           type: 'text' as const,
           text: JSON.stringify(
-            { status: err.status, code: err.code, message: err.message, body: err.body },
+            {
+              status: err.status,
+              code: err.code,
+              message: markRefusal(err.message),
+              body: markRefusal(err.body),
+            },
             null,
             2
           ),

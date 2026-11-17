@@ -169,6 +169,14 @@ export interface Accounts {
    * Indicates if this account should have a zero balance at month-end for close-out verification
    */
   require_zero_balance: Generated<boolean>;
+  /**
+   * When the account's retirement facts were last changed; NULL before any change.
+   */
+  retirement_facts_updated_at: Timestamp | null;
+  /**
+   * Who last changed the account's retirement facts (tax treatment, owner, tax split, asset mix, look-through); NULL before any change.
+   */
+  retirement_facts_updated_by_user_id: number | null;
   routing_number: string | null;
   simplefin_connection_id: number | null;
   subtype: string | null;
@@ -1137,6 +1145,10 @@ export interface RetirementAccountSettings {
   annual_contribution: Generated<Numeric>;
   annual_employer_contribution: Generated<Numeric>;
   /**
+   * The member's own contribution as a percent of the owner's salary, in place of annual_contribution (NULL: the amount).
+   */
+  contribution_percent: Numeric | null;
+  /**
    * For a mixed account: the member's own contribution by treatment, in percent (as accounts.tax_split); NULL uses the account's tax_split.
    */
   contribution_split: Json | null;
@@ -1146,6 +1158,14 @@ export interface RetirementAccountSettings {
    * Where the employer's contribution goes in a workplace account: traditional (pre-tax) or roth.
    */
   employer_contribution_treatment: Generated<string>;
+  /**
+   * The salary percent the employer matches up to (6 in "50% up to 6%").
+   */
+  employer_match_limit_percent: Numeric | null;
+  /**
+   * An employer match: this percent of the member's contribution, on the part of it up to employer_match_limit_percent of the salary; on top of annual_employer_contribution.
+   */
+  employer_match_percent: Numeric | null;
   /**
    * A nominal annual return that overrides the one from the allocation.
    */
@@ -1217,6 +1237,18 @@ export interface RetirementPlanPeople {
    * The age they die at, in years (the end of the year they reach it); NULL is their planning age.
    */
   death_age_years: number | null;
+  /**
+   * Whether the plan buys the person healthcare after work (a Marketplace premium before 65, then Medicare).
+   */
+  healthcare_included: Generated<boolean>;
+  /**
+   * Medicare's cost a month from 65 (Part B, Part D, Medigap), today's dollars; NULL: the national figures.
+   */
+  healthcare_medicare_monthly: Numeric | null;
+  /**
+   * The Marketplace premium a month before 65, today's dollars; NULL: the national benchmark for their age.
+   */
+  healthcare_pre65_monthly: Numeric | null;
   id: Generated<number>;
   /**
    * In a scenario's row: the fields it overrides (overriddenFieldsAfter in @nuggets/shared); its other fields are the base row's, or the defaults. Empty in a base plan's row.
@@ -1237,6 +1269,10 @@ export interface RetirementPlanPeople {
    * The monthly Social Security benefit at full retirement age, in today's dollars.
    */
   ss_benefit_at_fra: Numeric | null;
+  /**
+   * A Social Security benefit already being paid, a month in today's dollars: paid as typed from the plan's start, in place of the benefit at full retirement age.
+   */
+  ss_benefit_in_payment: Numeric | null;
   ss_claim_age_months: number | null;
   tenant_id: Generated<number>;
   updated_at: Generated<Timestamp>;
@@ -1274,7 +1310,15 @@ export interface RetirementSpendingItems {
    */
   follows_curve: Generated<boolean>;
   id: Generated<number>;
+  /**
+   * Whether the item's one-off months (over 3 times its median month and $500) count in its actual figure; they are left out by default.
+   */
+  include_one_offs: Generated<boolean>;
   inflation_class: Generated<string>;
+  /**
+   * For a loan_payoff milestone: the loan's account; the item ends the month its balance is paid off at the pace it fell over the last 12 months. Deleting the account deletes the row (the default fate applies again).
+   */
+  milestone_account_id: number | null;
   milestone_age_years: number | null;
   milestone_date: string | null;
   milestone_kind: string | null;

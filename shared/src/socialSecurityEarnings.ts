@@ -259,6 +259,12 @@ export interface EarningsPerson {
   salary_growth_percent?: number | undefined;
   planning_age_years: number;
   death_age_years: number | null;
+  /**
+   * Their part-time pay by calendar year, as the plan's part-time flows of theirs run it
+   * (partTimeEarnings in retirementWork.ts): credited to the record in those years, whatever the
+   * retirement age. Absent: none.
+   */
+  part_time_earnings?: readonly EarningsYear[] | undefined;
 }
 
 /**
@@ -278,12 +284,11 @@ function latestEarnings(record: SsEarningsRecord): number {
 
 /**
  * The earnings a plan has the person earn: the posted years, then from the year after the last
- * posted one their salary a year (the latest posted year's earnings when the plan has no salary) up
- * to the month they retire (`retirementAgeMonths`; that year counts the months worked), or their
+ * posted one their salary a year (none when the plan gives them no salary) up to the month they retire (`retirementAgeMonths`; that year counts the months worked), or their
  * death when sooner, and nothing after. The salary grows by the plan's raises above inflation
  * (`salary_growth_percent`) each year from the year of `startDate` (the plan's start), as the
  * engine pays it; still in today's dollars, and capped at the current taxable maximum held flat
- * (in {@link computePia}).
+ * (in {@link computePia}). Their part-time pay (`part_time_earnings`) is added in the years it runs.
  *
  * Null `retirementAgeMonths` (not working, or already retired): no more years, but one: when the
  * statement lists years after the last posted one as not posted yet, they were presumably still
@@ -291,23 +296,41 @@ function latestEarnings(record: SsEarningsRecord): number {
  */
 export function plannedEarnings(record: SsEarningsRecord, person: EarningsPerson, retirementAgeMonths: number | null, startDate?: string): EarningsYear[] {
   const out = record.earnings.map((e) => ({ ...e }));
+  // Years filled in as not posted yet (the latest posted year's earnings): already the year's pay.
+  const filled = new Set<number>();
+  const withPartTime = (): EarningsYear[] => {
+    // Part-time pay in the years after the last posted one that its flows run (their own schedule),
+    // but a year already filled in.
+    const last = lastPostedYear(record);
+    for (const pay of person.part_time_earnings ?? []) {
+      if (pay.year <= last || pay.cents <= 0 || filled.has(pay.year)) continue;
+      const same = out.find((e) => e.year === pay.year);
+      if (same) same.cents += pay.cents;
+      else out.push({ year: pay.year, cents: pay.cents });
+    }
+    return out.sort((a, b) => a.year - b.year);
+  };
   if (retirementAgeMonths === null) {
     const last = lastPostedYear(record);
     const latest = latestEarnings(record);
     const statementYear = Number(record.statement_date.slice(0, 4));
     for (const year of new Set(record.unposted_years ?? [])) {
-      if (year > last && year <= statementYear && latest > 0 && record.earnings.length > 0) out.push({ year, cents: latest });
+      if (year > last && year <= statementYear && latest > 0 && record.earnings.length > 0) {
+        out.push({ year, cents: latest });
+        filled.add(year);
+      }
     }
-    return out;
+    return withPartTime();
   }
   const birthIndex = monthIndexOf(person.birth_date);
   const deathIndex = (Number(person.birth_date.slice(0, 4)) + (person.death_age_years ?? person.planning_age_years) + 1) * 12;
   const stopIndex = Math.min(birthIndex + retirementAgeMonths, deathIndex);
-  const salaried = person.annual_salary_cents > 0;
-  const annual = salaried ? person.annual_salary_cents : latestEarnings(record);
-  if (annual <= 0) return out;
-  // Raises only on a salary the plan sets, from its start year (none before it).
-  const growth = salaried ? (person.salary_growth_percent ?? 0) / 100 : 0;
+  // A salary to the retirement age; with none, no more years but their part-time pay's (a person
+  // the plan pays no wages earns none).
+  const annual = person.annual_salary_cents;
+  if (annual <= 0) return withPartTime();
+  // Raises on the salary, from the plan's start year (none before it).
+  const growth = (person.salary_growth_percent ?? 0) / 100;
   const startYear = startDate ? Number(startDate.slice(0, 4)) : Number.POSITIVE_INFINITY;
   const stopYear = Math.floor(stopIndex / 12);
   for (let year = lastPostedYear(record) + 1; year <= stopYear; year += 1) {
@@ -315,7 +338,7 @@ export function plannedEarnings(record: SsEarningsRecord, person: EarningsPerson
     const pay = annual * (1 + growth) ** Math.max(0, year - startYear);
     if (months > 0) out.push({ year, cents: Math.round((pay * months) / 12) });
   }
-  return out;
+  return withPartTime();
 }
 
 /**
@@ -324,7 +347,7 @@ export function plannedEarnings(record: SsEarningsRecord, person: EarningsPerson
  * year they reach it, its months before). Used to check our computation against SSA's estimate.
  */
 export function statementAssumptionEarnings(record: SsEarningsRecord, birthDate: string): EarningsYear[] {
-  return plannedEarnings(record, { birth_date: birthDate, annual_salary_cents: 0, planning_age_years: 120, death_age_years: null }, fullRetirementAgeMonths(birthDate));
+  return plannedEarnings(record, { birth_date: birthDate, annual_salary_cents: latestEarnings(record), planning_age_years: 120, death_age_years: null }, fullRetirementAgeMonths(birthDate));
 }
 
 /** Our computation of the statement's own estimate, beside SSA's: `ours_cents` the PIA rounded down to a dollar, as a Statement shows it. */
@@ -373,11 +396,13 @@ export interface RetirementAgeOverride {
 /**
  * The benefit at full retirement age a plan uses for a person, in cents: computed from their
  * statement's earnings record at the retirement age under test (`override`, else their plan's) when
- * they have one, else the figure typed (null: none).
+ * they have one, else the figure typed (null: none). `wages` false: a person who doesn't work in the
+ * plan (no salary, no part-time pay of their own: retirementWork.ts), whose record gains no more
+ * years, whatever their retirement age.
  */
-export function benefitAtFraCents(person: BenefitPerson, startDate: string, override?: RetirementAgeOverride | null): number | null {
+export function benefitAtFraCents(person: BenefitPerson, startDate: string, override?: RetirementAgeOverride | null, wages = true): number | null {
   if (!person.ss_earnings) return person.ss_benefit_at_fra_cents;
-  const age = override && override.person_uuid === person.uuid ? override.age_months : person.retirement_age_months;
+  const age = !wages ? null : override && override.person_uuid === person.uuid ? override.age_months : person.retirement_age_months;
   return earningsBenefit(person.ss_earnings, person, age, startDate).benefit_at_fra_cents;
 }
 
@@ -393,9 +418,10 @@ export interface BenefitSummary {
   calibration: StatementCalibration | null;
 }
 
-export function benefitSummary(person: BenefitPerson, startDate: string): BenefitSummary {
+/** `wages` as benefitAtFraCents takes it. */
+export function benefitSummary(person: BenefitPerson, startDate: string, wages = true): BenefitSummary {
   if (person.ss_earnings) {
-    const computation = earningsBenefit(person.ss_earnings, person, person.retirement_age_months, startDate);
+    const computation = earningsBenefit(person.ss_earnings, person, wages ? person.retirement_age_months : null, startDate);
     return {
       source: 'statement',
       benefit_at_fra_cents: computation.benefit_at_fra_cents,

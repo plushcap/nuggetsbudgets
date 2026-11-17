@@ -108,7 +108,9 @@ export const RETIREMENT_TAX_SOURCES: readonly { label: string; url: string; note
 /** What the tax engine leaves out, as the Assumptions tab and the route say it. */
 export const RETIREMENT_TAX_NOT_MODELLED =
   'Not modelled: Medicare’s IRMAA surcharges, ACA premium credits, the alternative minimum tax, itemized deductions, a state’s own rules (its brackets, its exemptions of Social Security or pensions), ' +
-  'qualified charitable distributions, Roth conversions and bracket filling, tax credits, the early-withdrawal penalty, and the tax on cash interest and on a taxable account’s dividends as they are earned.';
+  'qualified charitable distributions, Roth conversions and bracket filling, tax credits, and the tax on cash interest and on a taxable account’s dividends as they are earned. ' +
+  'The early-withdrawal tax is modelled (10% on traditional money before 59½, with the rule of 55 for a workplace plan and a 457(b) exempt; 20% on an HSA’s non-medical money before 65), but not 72(t) equal payments, ' +
+  'Roth conversion ladders, the 10% on an annuity’s or a mixed plan’s after-tax earnings, or Roth earnings: a Roth withdrawal is taken as its contributions first, free of tax and the 10%, with no limit kept on them.';
 
 // ---------------------------------------------------------------------------
 // Required minimum distributions

@@ -6,7 +6,6 @@ import toast from 'react-hot-toast';
 import { Button, Flex, Grid, Link as TextLink, Table, Text } from '@radix-ui/themes';
 import {
   DEFAULT_RETIREMENT_SETTINGS,
-  DISCLOSURE_TEXT,
   RETIREMENT_RETURN_RISK,
   RETIREMENT_RETURN_SETS,
   RETIREMENT_RETURN_SET_IDS,
@@ -72,6 +71,7 @@ const assumptionsSchema = z
       salary: rate('Salary'),
       social_security: rate('Social Security'),
     }),
+    social_security_enabled: z.boolean(),
     ss_cut: z.object({ enabled: z.boolean(), from_year: numberText('From year', 2000, 2200, { decimals: 0 }), percent: rate('Cut') }),
     spending_curve: z.enum(RETIREMENT_SPENDING_CURVES),
     phases: z.object({
@@ -105,6 +105,7 @@ function settingsOf(form: RetirementAssumptionsFormData): RetirementPlanSettings
     state_tax_percent: n(form.state_tax_percent),
     taxable_gains_share_percent: n(form.taxable_gains_share_percent),
     effective_tax_percent: map(form.effective_tax_percent),
+    social_security_enabled: form.social_security_enabled,
     ss_cut: { enabled: form.ss_cut.enabled, from_year: n(form.ss_cut.from_year), percent: n(form.ss_cut.percent) },
     spending_curve: form.spending_curve,
     phases: map(form.phases),
@@ -154,22 +155,22 @@ export const MethodNotes: React.FC = () => (
       The plan steps through each calendar year, from this year (only the months left of it) to the year the last person reaches their planning age. Everything is in today’s dollars: returns are real (after inflation and fund fees), general spending stays level, and healthcare and education grow by their extra inflation.
     </Text>
     <Text as="p" size="2">
-      Each year: salaries until retirement, Social Security from the claim age (cut from the trust fund’s year if that’s on), and the other income; then spending (each budget item by its fate, and the cash flows); contributions while the owner works; and taxes. A surplus is saved in the first taxable account; a shortfall is withdrawn in the withdrawal order, grossed up for its tax. Then the accounts grow.
+      Each year: salaries until retirement, Social Security from the claim age (cut from the trust fund’s year if that’s on), and the other income; then spending (each budget item by its fate, and the cash flows); contributions while the owner works, within the IRS limits and their wages; and taxes. A surplus pays off any account below zero first, then is saved in the first taxable account (else the first cash account; with neither, it is kept as unallocated savings at the cash return, and the Overview says so); a shortfall is withdrawn in the withdrawal order, grossed up for its tax. Then the accounts grow.
     </Text>
     <Text as="p" size="2">
-      Taxes, with the federal brackets (the default): each year’s federal income tax on wages (less pre-tax contributions), taxable pensions and other income, traditional withdrawals and the taxable part of Social Security, after the standard deduction (more at 65, and the senior deduction for 2025 to 2028); long-term gains on taxable-account withdrawals stacked on top at 0, 15 and 20%; the 3.8% net investment income tax; payroll tax on wages; and the state rate on federal taxable income. A married couple files jointly while both live, the survivor single (an unmarried couple files two single returns). Required minimum distributions come out of traditional money from 72 (born before 1951), 73 (born 1951–1959) or 75 (born 1960 or later), by the Uniform Lifetime Table, and what isn’t spent is saved after its tax. A part first year is taxed as its share of a whole year at the same pace. Payroll tax is on each person’s wages less their HSA contributions. The withdrawal is solved so that what is left after its tax covers the need. With flat rates instead, each kind of income and withdrawal is taxed at its own rate, and there are no required distributions.
+      Taxes, with the federal brackets (the default): each year’s federal income tax on wages (less pre-tax contributions), taxable pensions and other income, traditional withdrawals and the taxable part of Social Security, after the standard deduction (more at 65, and the senior deduction for 2025 to 2028); long-term gains on taxable-account withdrawals stacked on top at 0, 15 and 20%; the 3.8% net investment income tax; payroll tax on wages; and the state rate on federal taxable income. A married couple files jointly while both live, the survivor single (an unmarried couple files two single returns). Required minimum distributions come out of traditional money from 72 (born before 1951), 73 (born 1951–1959) or 75 (born 1960 or later), by the Uniform Lifetime Table, and what isn’t spent is saved after its tax. A part first year is taxed as its share of a whole year at the same pace, but a one-off sum is taxed whole. Payroll tax is on each person’s wages and part-time pay less their HSA contributions; an employer’s Roth match is taxed as income. The withdrawal is solved so that what is left after its tax covers the need. With flat rates instead, each kind of income and withdrawal is taxed at its own rate, and there are no required distributions.
     </Text>
     <Text as="p" size="2">
       The plan holds when no year is short and the ending balance meets the target. The earliest retirement is searched month by month; the spending supported scales optional spending (or, if essential spending alone fails, all of it) until the plan only just holds.
     </Text>
     <Text as="p" size="2">
-      Each person dies at the end of the year they reach their planning age (or the age a scenario sets). A married couple’s Social Security has the spousal top-up, up to half the other’s benefit at full retirement age, from the later of the two claims; after a death the survivor keeps the larger of the two benefits (the survivor benefit taken at their own claim, or at the death if they have claimed). From the year after a death, spending drops to the survivor share, pensions go on at their survivor share, part-time work stops, and the accounts pass to the survivor.
+      Each person dies at the end of the year they reach their planning age (or the age a scenario sets). A married couple’s Social Security has the spousal top-up, up to half the other’s benefit at full retirement age, from the later of the two claims; after a death the survivor keeps the larger of the two benefits (the survivor benefit taken at their own claim, or at the death if they have claimed). From the year after a death, spending drops to the survivor share, pensions go on at their survivor share, part-time work stops, and the accounts pass to the survivor: a spouse rolls traditional money over, while an unmarried partner draws it out evenly over ten years. The plan ends with the last adult.
     </Text>
     <Text as="p" color="gray" className={SMALL_TEXT}>
       Market ups and downs are simulated separately, on the Overview: the same plan over many random market paths (Market ups and downs).
     </Text>
     <Text as="p" color="gray" className={SMALL_TEXT}>
-      Not modeled yet: Medicare premiums, Social Security for an unmarried partner, divorced spouses or children, and claiming strategies such as taking a survivor benefit early and one’s own at 70. {RETIREMENT_TAX_NOT_MODELLED}
+      Healthcare after work is a spending line of its own for each adult (a Marketplace premium before 65, then Medicare; People tab). Traditional money taken before 59½ owes the 10% early-withdrawal tax (not a workplace plan left at 55 or later, nor a 457(b)); Roth withdrawals come out of contributions first. Not modeled yet: 72(t) payments and Roth ladders, Social Security for an unmarried partner, divorced spouses or children, and claiming strategies such as taking a survivor benefit early and one’s own at 70. {RETIREMENT_TAX_NOT_MODELLED}
     </Text>
   </Flex>
 );
@@ -252,7 +253,7 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
     resolver: zodResolver(assumptionsSchema) as never,
   });
   useFormReset(reset, initial, [plan.uuid, JSON.stringify(effective)]);
-  const [returnSet, curve, cutEnabled, taxMode] = useWatch({ control, name: ['return_set', 'spending_curve', 'ss_cut.enabled', 'tax_mode'] });
+  const [returnSet, curve, cutEnabled, taxMode, ssEnabled] = useWatch({ control, name: ['return_set', 'spending_curve', 'ss_cut.enabled', 'tax_mode', 'social_security_enabled'] });
   const { errors } = formState;
   const scenarioChanges = isScenario ? Object.keys(plan.settings).length : 0;
 
@@ -260,7 +261,8 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
     const next = settingsOf(values);
     const settings = isScenario ? settingsPatch(baseSettingsOf(base.settings), next) : next;
     try {
-      await update.mutateAsync({ uuid: plan.uuid, data: { settings } });
+      // As of the plan read: a save of someone else's since is refused (STALE_WRITE), not overwritten.
+      await update.mutateAsync({ uuid: plan.uuid, data: { settings, if_updated_at: plan.updated_at } });
       toast.success('Assumptions saved');
     } catch (err) {
       logger.error({ err }, 'Failed to save retirement assumptions');
@@ -270,7 +272,7 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
 
   const restoreBase = async () => {
     try {
-      await update.mutateAsync({ uuid: plan.uuid, data: { settings: {} } });
+      await update.mutateAsync({ uuid: plan.uuid, data: { settings: {}, if_updated_at: plan.updated_at } });
       toast.success('The base plan’s assumptions again');
     } catch (err) {
       logger.error({ err }, 'Failed to reset scenario assumptions');
@@ -308,6 +310,7 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
               id={id('return-set')}
               label="Return set"
               choices={RETIREMENT_RETURN_SET_IDS.map((set) => ({ value: set, label: returnSetLabel(set) }))}
+              hint={returnSet === 'custom' ? 'Your own figures, below.' : `${returnSetLabel(returnSet)}. ${RETIREMENT_RETURN_SETS[returnSet].source_note}`}
             />
             {returnSet === 'custom' && (
               <Grid columns="3" gap="3">
@@ -369,12 +372,24 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
           </FormSection>
           <FormSection title="Social Security">
             <ToggleField
-              label="Allow for the trust fund running short"
-              hint="The trustees project the fund can pay about 78% of benefits from the early 2030s unless the law changes."
-              checked={cutEnabled}
-              onCheckedChange={(checked) => setValue('ss_cut.enabled', checked, { shouldDirty: true })}
+              label="Pay Social Security"
+              hint={
+                ssEnabled
+                  ? 'The plan pays each person’s benefit by US Social Security rules. A household outside the US system turns this off.'
+                  : 'Off: the plan pays no Social Security to anyone, whatever the People tab says. For a household outside the US system.'
+              }
+              checked={ssEnabled}
+              onCheckedChange={(checked) => setValue('social_security_enabled', checked, { shouldDirty: true })}
             />
-            {cutEnabled && (
+            {ssEnabled && (
+              <ToggleField
+                label="Allow for the trust fund running short"
+                hint="The trustees project the fund can pay about 78% of benefits from the early 2030s unless the law changes."
+                checked={cutEnabled}
+                onCheckedChange={(checked) => setValue('ss_cut.enabled', checked, { shouldDirty: true })}
+              />
+            )}
+            {ssEnabled && cutEnabled && (
               <Grid columns="2" gap="3">
                 <TextNumberField control={control} name="ss_cut.from_year" id={id('cut-year')} label="From" unit="year" error={errors.ss_cut?.from_year} />
                 <TextNumberField control={control} name="ss_cut.percent" id={id('cut-percent')} label="Benefits cut by" unit="%" error={errors.ss_cut?.percent} />
@@ -478,7 +493,7 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
               </ul>
             </Flex>
             <Text color="gray" className={SMALL_TEXT}>
-              As of {mediumDate(RETIREMENT_RETURN_RISK.as_of)}. Returns are drawn lognormal, a year at a time, with the median at the return set’s figure; inflation stays at the rate above.
+              As of {mediumDate(RETIREMENT_RETURN_RISK.as_of)}. Returns are drawn lognormal, a year at a time, with each class’s median at the return set’s figure; an account with a mix is kept at its mix each year, so its median grows a little faster than at steady returns. Inflation stays at the rate above.
             </Text>
           </Flex>
         </SectionCard>
@@ -486,9 +501,6 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
         <SectionCard title="Method" padded>
           <MethodNotes />
         </SectionCard>
-        <Notice tone="neutral" title="Hypothetical">
-          {DISCLOSURE_TEXT}
-        </Notice>
       </PageStack>
     </Grid>
   );

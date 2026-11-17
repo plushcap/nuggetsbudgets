@@ -463,6 +463,7 @@ describeDb('Tenant isolation through the API', () => {
       'period-items': seed.periodItem.uuid,
       periods: seed.period.uuid,
       plans: seed.plan.uuid,
+      scenarios: seed.plan.uuid,
       rules: seed.merchantRule.uuid,
       securities: seed.security.uuid,
       sessions: sessions.a.uuid,

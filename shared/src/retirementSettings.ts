@@ -44,28 +44,31 @@ export interface RetirementReturnSet extends RetirementReturns {
 /** The named sets: nominal, before fees. Figures marked approximate in their note are read off a chart or a range, not a published table. */
 export const RETIREMENT_RETURN_SETS: Readonly<Record<Exclude<RetirementReturnSetId, 'custom'>, RetirementReturnSet>> = {
   vanguard_2026_09: {
-    label: 'Vanguard VCMM, September 2026',
+    label: 'Vanguard VCMM stock figure, September 2026 (bond and cash approximate)',
     as_of: '2026-09-30',
     source_url: 'https://corporate.vanguard.com/content/corporatesite/us/en/corp/vemo/vemo-return-forecasts.html',
-    source_note: 'US equities: the 10-year median. The bond and cash figures are approximate.',
+    source_note:
+      'Vanguard’s figure: US equities, the 10-year median of its Capital Markets Model (September 30, 2026). Approximate, not Vanguard’s published figures: the bond and cash returns. The volatilities the simulation uses are Vanguard’s from March 2026. A 10-year outlook, applied here to every year of the plan.',
     stock_percent: 5.8,
     bond_percent: 4.3,
     cash_percent: 3.0,
   },
   jpm_2027: {
-    label: 'J.P. Morgan 2027 Long-Term Capital Market Assumptions',
+    label: 'J.P. Morgan 2027 LTCMA stock and bond figures (cash approximate)',
     as_of: '2026-09-30',
     source_url: 'https://am.jpmorgan.com/us/en/asset-management/adv/insights/portfolio-insights/ltcma/',
-    source_note: 'US large cap and intermediate Treasuries. The cash figure is approximate.',
+    source_note:
+      'J.P. Morgan’s figures: US large cap and intermediate Treasuries, its 2027 Long-Term Capital Market Assumptions (a 10- to 15-year outlook). Approximate: the cash return. The volatilities the simulation uses are Vanguard’s from March 2026.',
     stock_percent: 7.5,
     bond_percent: 4.6,
     cash_percent: 3.1,
   },
   cautious: {
-    label: 'Cautious',
+    label: 'Cautious (our own low set)',
     as_of: '2026-11-01',
     source_url: 'https://interactive.researchaffiliates.com/asset-allocation',
-    source_note: 'A low set, near the bottom of the published forecasts for US equities. The cash figure is approximate.',
+    source_note:
+      'Not any forecaster’s figures: a low set chosen near the bottom of the published forecasts for US equities (Research Affiliates’ among them). The bond and cash figures are approximate. The volatilities the simulation uses are Vanguard’s from March 2026.',
     stock_percent: 4.0,
     bond_percent: 3.5,
     cash_percent: 2.5,
@@ -75,6 +78,17 @@ export const RETIREMENT_RETURN_SETS: Readonly<Record<Exclude<RetirementReturnSet
 /** The hypothetical legend every projection is shown with. */
 export const DISCLOSURE_TEXT =
   'These projections are hypothetical, do not reflect actual investment results and are not guarantees of future results. Results change as your data and assumptions change.';
+
+/** The tax rules' date the scope text names (retirementTax.ts's tables are as of it). */
+export const RETIREMENT_RULES_AS_OF = 'November 2026';
+
+/**
+ * What the planner is and isn't, beside the legend: on the page's footer, in the CSV, in the MCP
+ * server's instructions and the retirement tools, and in the projection answer.
+ */
+export const SCOPE_TEXT =
+  `Not financial, tax or legal advice: a model of your own figures and assumptions. It follows US federal rules (income tax, Social Security, required distributions, the early-withdrawal tax, Medicare) as of ${RETIREMENT_RULES_AS_OF}, and a flat state rate you set. ` +
+  'Left out: state tax rules beyond that rate, premium tax credits and IRMAA, Roth conversions, 72(t) payments and Roth ladders, the Social Security earnings test, long-term care, and tax rules outside the US.';
 
 const PHASES_ORDER_MESSAGE = 'phases.slow_go_age must be below phases.no_go_age';
 
@@ -166,6 +180,8 @@ export interface RetirementPlanSettings {
   };
   /** The trust-fund shortfall: benefits cut by `percent` from `from_year`. */
   ss_cut: { enabled: boolean; from_year: number; percent: number };
+  /** Whether the plan pays Social Security at all: off for a household outside the US system (a new plan of a ledger not in US dollars starts with it off). */
+  social_security_enabled: boolean;
   spending_curve: RetirementSpendingCurve;
   phases: { slow_go_age: number; slow_go_percent: number; no_go_age: number; no_go_percent: number };
   /** Success also needs the ending balance at or above this, in today's dollars. */
@@ -206,6 +222,7 @@ export const DEFAULT_RETIREMENT_SETTINGS: RetirementPlanSettings = {
     social_security: 10,
   },
   ss_cut: { enabled: true, from_year: 2033, percent: 22 },
+  social_security_enabled: true,
   spending_curve: 'flat',
   phases: { slow_go_age: 75, slow_go_percent: -10, no_go_age: 85, no_go_percent: -20 },
   target: { min_ending_balance: '0.00' },
@@ -226,6 +243,7 @@ export const retirementPlanSettingsPatchSchema = z.strictObject({
   taxable_gains_share_percent: percent(0, 100).optional(),
   effective_tax_percent: z.strictObject(taxShape).partial().optional(),
   ss_cut: z.strictObject(ssCutShape).partial().optional(),
+  social_security_enabled: z.boolean().optional(),
   spending_curve: retirementSpendingCurve.optional(),
   phases: z
     .strictObject(phasesShape)
@@ -271,6 +289,7 @@ export function mergeRetirementSettings(base: RetirementPlanSettings, ...patches
       taxable_gains_share_percent: patch.taxable_gains_share_percent ?? out.taxable_gains_share_percent,
       effective_tax_percent: overlay(out.effective_tax_percent, patch.effective_tax_percent),
       ss_cut: overlay(out.ss_cut, patch.ss_cut),
+      social_security_enabled: patch.social_security_enabled ?? out.social_security_enabled,
       spending_curve: patch.spending_curve ?? out.spending_curve,
       phases: overlay(out.phases, patch.phases),
       target: overlay(out.target, patch.target),

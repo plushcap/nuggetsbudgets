@@ -2,6 +2,9 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import express, { type Express } from 'express';
 import {
+  CONFIDENCE_WORK_BUDGET,
+  SCOPE_TEXT,
+  retirementConfidence,
   DISCLOSURE_TEXT,
   RETIREMENT_RETURN_RISK,
   RETIREMENT_RETURN_SETS,
@@ -99,7 +102,8 @@ describe('Retirement projection and account facts routes', () => {
     await other?.cleanup();
   });
 
-  describe('GET /api/retirement/plans/:uuid/projection', () => {
+  // Each projection also solves the headline at the target confidence (seconds of CPU a call): more than the default limit on a busy machine.
+  describe('GET /api/retirement/plans/:uuid/projection', { timeout: 60_000 }, () => {
     const modelOf = async (uuid: string) => (await get(`/api/retirement/plans/${uuid}/model`).expect(200)).body as RetirementModelAnswer;
 
     it('answers the engine’s figures on the plan’s model, in dollars, with the solvers, the disclosure and the assumptions', async () => {
@@ -150,6 +154,8 @@ describe('Retirement projection and account facts routes', () => {
           tax_mode: 'federal',
           rmd: amount(y.tax.rmd_cents),
           marginal_rate_percent: y.tax.marginal_rate_percent,
+          early_withdrawal_penalty: amount(y.tax.early_withdrawal_penalty_cents),
+          healthcare: amount(y.spending.healthcare_cents),
           surplus: amount(y.surplus_cents),
           shortfall: amount(y.shortfall_cents),
           alive: y.alive,
@@ -262,6 +268,32 @@ describe('Retirement projection and account facts routes', () => {
       });
       expect(sim?.assumptions).toMatchObject({ volatility_percent: RETIREMENT_RETURN_RISK.volatility_percent, correlation: RETIREMENT_RETURN_RISK.correlation, as_of: RETIREMENT_RETURN_RISK.as_of });
       expect(sim?.assumptions.sources.length).toBeGreaterThan(0);
+      // The shortfall's size and timing, and the noise note.
+      expect(sim?.shortfall).toEqual({
+        median_total: run.shortfall.median_total_cents === null ? null : amount(run.shortfall.median_total_cents),
+        median_first_year: run.shortfall.median_first_year,
+        median_first_person_uuid: run.shortfall.median_first_person_uuid,
+        median_first_name: run.shortfall.median_first_person_uuid === null ? null : 'Alex',
+        median_first_age: run.shortfall.median_first_age,
+        before_age_chance: run.shortfall.before_age_chance,
+        early_age: 85,
+      });
+      expect(sim?.noise_points).toBe(2);
+      // The headline's confidence on the same seed.
+      expect((res.body as RetirementProjectionAnswer).confidence).toEqual(retirementConfidence(model, { seed: 77, work_budget: CONFIDENCE_WORK_BUDGET / 2 }));
+    });
+
+    it('leads with the earliest retirement at the target confidence, with the steady-returns answer, the scope and what was assumed', async () => {
+      const answer = (await get(`/api/retirement/plans/${planUuid}/projection`).expect(200)).body as RetirementProjectionAnswer;
+      const { model } = await modelOf(planUuid);
+      expect(answer.confidence).toEqual(retirementConfidence(model));
+      expect(answer.confidence.target_success_percent).toBe(85);
+      expect(answer.confidence.steady.earliest.map((e) => e.age_months)).toEqual(answer.earliest_retirement.map((e) => e.age_months));
+      expect(answer.scope).toBe(SCOPE_TEXT);
+      expect(answer.scope).toMatch(/^Not financial, tax or legal advice/);
+      expect(answer.amounts_in).toBe('today');
+      expect(answer.assumed.map((a) => a.key)).toEqual(expect.arrayContaining(['state_tax', 'ss_cut', 'return_horizon']));
+      expect(answer.assumptions.healthcare).toMatchObject({ medicare_monthly: '435.89', aca_age_40_monthly: '625.00' });
     });
 
     it('caps the plan’s paths at the route’s limit, and refuses paths and a seed out of range', async () => {
@@ -292,8 +324,8 @@ describe('Retirement projection and account facts routes', () => {
       expect(Number(taxed.tax.state)).toBeGreaterThan(0);
       // A state rate out of range is refused.
       await put(`/api/retirement/plans/${state.body.uuid}`, { settings: { state_tax_percent: 25 } }).expect(400);
-      await request(app).delete(`/api/retirement/plans/${flat.body.uuid}`).expect(200);
-      await request(app).delete(`/api/retirement/plans/${state.body.uuid}`).expect(200);
+      await request(app).delete(`/api/retirement/scenarios/${flat.body.uuid}`).expect(200);
+      await request(app).delete(`/api/retirement/scenarios/${state.body.uuid}`).expect(200);
     });
 
     it('runs a scenario merged over the base, its settings included', async () => {
@@ -346,8 +378,8 @@ describe('Retirement projection and account facts routes', () => {
       ]);
       // After the plan's 22% cut from 2033: $1,500 × 12 × 0.78.
       expect(y2051.social_security_by_person.find((p) => p.person_uuid === spouse.uuid)).toMatchObject({ own: '9360.00', spousal: '0.00', survivor: '14040.00' });
-      // Spending drops to 75%.
-      expect(Number(y2051.spending.total)).toBeCloseTo(Number(y2050.spending.total) * 0.75, 0);
+      // Spending drops to 75%: the household's, not the healthcare the plan buys each person (Blake's goes on, Alex's stops).
+      expect(Number(y2051.spending.total) - Number(y2051.healthcare)).toBeCloseTo((Number(y2050.spending.total) - Number(y2050.healthcare)) * 0.75, 0);
       // The horizon still runs to Blake's planning age.
       expect(answer.summary.final_year).toBe(2067);
       const { model } = await modelOf(early);

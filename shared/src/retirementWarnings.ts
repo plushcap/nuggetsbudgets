@@ -1,9 +1,13 @@
 import { monthIndexOf } from './retirementDates.js';
+import { personWorks, projectRetirement, type ProjectionReport } from './retirementEngine.js';
 import type { RetirementModelWarning } from './retirementApi.js';
 import type { RetirementModel } from './retirementModel.js';
 import { deathMonthIndex, marriedCouple } from './retirementSocialSecurity.js';
 import { fullRetirementAgeMonths } from './socialSecurity.js';
 import { takesSocialSecurityStatement } from './socialSecurityStatementApi.js';
+
+/** Years between the end of work and the claim past which a typed benefit is said to be overstated. */
+export const EARLY_STOP_YEARS = 2;
 
 /**
  * What the model itself says may not be meant, as warnings beside the ones the model's build
@@ -21,10 +25,20 @@ import { takesSocialSecurityStatement } from './socialSecurityStatementApi.js';
  * - **PENSION_SURVIVOR_UNSET:** a pension or annuity owned by one of a married couple with no
  *   `survivor_percent`. The engine reads that as single-life: it stops at the owner's death, so the
  *   survivor's years go without it. A joint-and-survivor pension needs its percent set.
+ * - **SALARY_WITHOUT_RETIREMENT_AGE:** an in-plan person with a salary and no retirement age:
+ *   the engine counts them as not working, so the salary isn't paid (the plan-person PUT refuses
+ *   to store such a row; one stored before it did is said).
+ * - **NEGATIVE_BALANCE:** an included account below 0 (an overdrawn account, say): the engine
+ *   treats it as a debt, paid first out of a surplus or the withdrawal, which doesn't grow.
+ * - **SURPLUS_NO_ACCOUNT:** the projection saves a surplus but the plan has no taxable or cash
+ *   account of its own (a mixed account's parts don't count), so the engine keeps it in an
+ *   implicit "Unallocated savings" bucket at the cash return. Including a savings account says where.
+ * - **CONTRIBUTION_CAPPED:** an account's contributions in the plan's first year (its first whole
+ *   year when the first is a part one) are more than the IRS limits or the person's wages allow,
+ *   so the engine pays in less (retirementContributionLimits.ts).
+ *
+ * The last two run the projection once, to see what it does.
  */
-/** Years between the end of work and the claim past which a typed benefit is said to be overstated. */
-export const EARLY_STOP_YEARS = 2;
-
 export function retirementModelWarnings(model: RetirementModel): RetirementModelWarning[] {
   const warnings: RetirementModelWarning[] = [];
   const startIndex = monthIndexOf(model.start_date);
@@ -49,8 +63,18 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
     });
   }
   for (const person of model.people) {
+    if (!person.in_plan || person.annual_salary_cents <= 0 || person.retirement_age_months !== null) continue;
+    warnings.push({
+      code: 'SALARY_WITHOUT_RETIREMENT_AGE',
+      account_uuid: null,
+      person_uuid: person.uuid,
+      message: `${person.name} has a salary but no retirement age, so the plan counts them as not working and leaves the salary out. Give them a retirement age, or set the salary to 0.`,
+    });
+  }
+  for (const person of model.people) {
     if (!person.in_plan || person.ss_earnings || !takesSocialSecurityStatement(person.relationship)) continue;
-    if (person.retirement_age_months === null || !person.ss_benefit_at_fra_cents) continue;
+    // Only for someone who works and stops early: a person the plan pays no wages has no "stop" to speak of.
+    if (!personWorks(model, person) || person.retirement_age_months === null || !person.ss_benefit_at_fra_cents) continue;
     const claim = person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date);
     const gap = claim - person.retirement_age_months;
     if (gap <= EARLY_STOP_YEARS * 12) continue;
@@ -85,5 +109,106 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
       });
     }
   }
+  const accountName = new Map(model.accounts.map((a) => [a.uuid, a.name]));
+  for (const account of model.accounts) {
+    if (!account.included || account.balance_cents >= 0) continue;
+    warnings.push({
+      code: 'NEGATIVE_BALANCE',
+      account_uuid: account.uuid,
+      message: `${account.name} is below zero (${dollars(account.balance_cents)}), so the plan treats it as a debt: it is paid off first, out of the first surplus or withdrawal. If it is a loan or a card, mark the account a liability, which keeps it out of the plan.`,
+    });
+  }
+
+  // Silent zeros that matter: an adult paid no Social Security with nothing entered for it, and a
+  // working adult who saves into no account.
+  for (const person of model.people) {
+    if (!person.in_plan || !takesSocialSecurityStatement(person.relationship) || model.settings.social_security_enabled === false) continue;
+    if (person.ss_benefit_at_fra_cents !== null || person.ss_earnings || (person.ss_benefit_in_payment_cents ?? null) !== null) continue;
+    warnings.push({
+      code: 'SS_BENEFIT_MISSING',
+      account_uuid: null,
+      person_uuid: person.uuid,
+      message: `${person.name} has no Social Security benefit, statement or payment entered, so the plan pays them none. Add their SSA statement, or the benefit at full retirement age from it, on the People tab (or set it to $0 if they have none).`,
+    });
+  }
+  for (const person of model.people) {
+    if (!personWorks(model, person) || !takesSocialSecurityStatement(person.relationship)) continue;
+    const pays = model.accounts.some(
+      (a) =>
+        a.included &&
+        (a.owner_person_uuid === person.uuid || a.owner_person_uuid === null) &&
+        (a.annual_contribution_cents > 0 || a.annual_employer_contribution_cents > 0 || (a.contribution_percent ?? 0) > 0 || (a.employer_match?.percent ?? 0) > 0),
+    );
+    if (pays) continue;
+    warnings.push({
+      code: 'NO_CONTRIBUTIONS',
+      account_uuid: null,
+      person_uuid: person.uuid,
+      message: `${person.name} works in the plan but pays into no account: no contributions are entered, theirs or an employer’s. Pay-cheque deposits are net of a 401(k), so enter them on the Accounts tab (an amount or a percent of salary, and the employer’s match).`,
+    });
+  }
+
+  const report: ProjectionReport = { unallocated_saved_cents: 0, capped: [] };
+  projectRetirement(model, { report });
+  if ((report.early_withdrawal_penalty_cents ?? 0) > 0) {
+    const years = report.early_withdrawal_years ?? [];
+    const first = years[0];
+    const last = years[years.length - 1];
+    warnings.push({
+      code: 'EARLY_WITHDRAWAL_PENALTY',
+      account_uuid: null,
+      message: `The plan pays ${dollars(report.early_withdrawal_penalty_cents ?? 0)} of the additional tax on early withdrawals${first === undefined ? '' : first === last ? ` in ${first}` : ` from ${first} to ${last}`}: 10% of traditional money taken before 59½ (20% of an HSA’s spent on other than medical costs before 65). It already takes penalty-free money first; working longer, saving more in a taxable account, or a 401(k) left at 55 or later (the rule of 55) would avoid it. 72(t) payments and Roth conversion ladders aren’t modelled.`,
+    });
+  }
+  if (report.unallocated_saved_cents > 0) {
+    warnings.push({
+      code: 'SURPLUS_NO_ACCOUNT',
+      account_uuid: null,
+      message: 'The plan saves money in some years but has no savings account to put it in (a taxable or cash account of its own), so it keeps it as “Unallocated savings” at the cash return. Include a savings or brokerage account in the plan to say where it goes.',
+    });
+  }
+  // The first year with a cap; a part first year's contributions are its months' share, so the
+  // first whole year says it better when it is capped too.
+  const firstYear = report.capped[0]?.year;
+  const partFirst = firstYear === startYear && startIndex % 12 !== 0;
+  const whole = report.capped.filter((c) => firstYear !== undefined && c.year === firstYear + 1);
+  const shown = partFirst && whole.length > 0 ? whole : report.capped.filter((c) => c.year === firstYear);
+  const nameOfPerson = new Map(model.people.map((p) => [p.uuid, p.name]));
+  for (const cap of shown) {
+    const name = accountName.get(cap.account_uuid) ?? 'An account';
+    const who = cap.person_uuid === null ? 'the household' : (nameOfPerson.get(cap.person_uuid) ?? 'its owner');
+    const why = cap.reason === 'wages' ? `more than ${who}’s wages that year` : `more than the IRS limits allow ${who} that year`;
+    warnings.push({
+      code: 'CONTRIBUTION_CAPPED',
+      account_uuid: cap.account_uuid,
+      ...(cap.person_uuid !== null && { person_uuid: cap.person_uuid }),
+      message: `${name}’s contributions in ${cap.year}, ${dollars(cap.asked_cents)} with the employer’s, are ${why}, so the plan pays in ${dollars(cap.paid_cents)}. Lower them on the Accounts tab.`,
+    });
+  }
+  // An account whose in-plan owner isn't working (no salary or part-time pay, or no retirement
+  // age) gets no contributions at all: said, as the engine drops them.
+  const personOf = new Map(model.people.map((p) => [p.uuid, p]));
+  for (const account of model.accounts) {
+    if (!account.included || account.annual_contribution_cents + account.annual_employer_contribution_cents <= 0) continue;
+    const owner = account.owner_person_uuid === null ? undefined : personOf.get(account.owner_person_uuid);
+    if (account.contribution_limit === 'inherited') {
+      warnings.push({
+        code: 'CONTRIBUTION_CAPPED',
+        account_uuid: account.uuid,
+        message: `${account.name} is an inherited account, which takes no contributions, so the plan pays nothing into it. Move the contribution to an account of the owner’s own.`,
+      });
+      continue;
+    }
+    if (!owner?.in_plan || personWorks(model, owner)) continue;
+    warnings.push({
+      code: 'CONTRIBUTION_CAPPED',
+      account_uuid: account.uuid,
+      person_uuid: owner.uuid,
+      message: `${account.name} belongs to ${owner.name}, who isn’t working in the plan (no salary or part-time pay, or no retirement age), so the plan pays nothing into it. Give ${owner.name} a salary and a retirement age, or move the contribution to an earner’s account.`,
+    });
+  }
   return warnings;
 }
+
+/** Whole dollars, as a warning says an amount. */
+const dollars = (cents: number): string => `${cents < 0 ? '−' : ''}$${Math.round(Math.abs(cents) / 100).toLocaleString('en-US')}`;

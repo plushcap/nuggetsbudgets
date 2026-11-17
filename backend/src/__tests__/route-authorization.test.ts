@@ -177,6 +177,7 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['POST /api/settings/general', 'tenantAdmin'], // the ledger's own time zone
   ['POST /api/budget-periods/:uuid/reopen', 'tenantAdmin'], // a closed month opened again; closing it is a member's
   ['POST /api/budget-periods/:uuid/close-earlier', 'tenantAdmin'], // every earlier month closed without its checks
+  ['DELETE /api/retirement/plans/:uuid', 'tenantAdmin'], // the base plan with every scenario, no undo; a member deletes a scenario
 
   // Any signed-in user, in any ledger or none: their own account, sessions, devices, tokens.
   ['* /api/auth/*', 'user'],

@@ -90,9 +90,14 @@ export const createRetirementPlan = async (data: RetirementPlanCreateInput): Pro
 export const updateRetirementPlan = async (uuid: string, data: RetirementPlanUpdateInput): Promise<RetirementPlan> =>
   parseAnswer(retirementPlanSchema, await apiPut<unknown>(`/retirement/plans/${uuid}`, data), 'retirement plan');
 
-/** Deleting the base plan deletes its scenarios too. */
+/** Delete the base plan, with its scenarios: a ledger admin's (403 TENANT_ADMIN_REQUIRED otherwise). */
 export const deleteRetirementPlan = async (uuid: string): Promise<void> => {
   await apiDelete<unknown>(`/retirement/plans/${uuid}`);
+};
+
+/** Delete a scenario: any member's (the base plan is 400 NOT_A_SCENARIO). */
+export const deleteRetirementScenario = async (uuid: string): Promise<void> => {
+  await apiDelete<unknown>(`/retirement/scenarios/${uuid}`);
 };
 
 /**

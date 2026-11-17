@@ -409,7 +409,8 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
       expect(write.body.result.isError).toBe(true);
       const reported = JSON.parse(toolText(write));
       expect(reported).toMatchObject({ status: 403, code: 'TOKEN_READ_ONLY' });
-      expect(reported.message).toMatch(/read-only/);
+      // A refusal's text is marked untrusted, as every refusal's is (it can quote names others wrote); its code is plain.
+      expect(reported.message).toEqual({ untrusted: expect.stringMatching(/read-only/) });
       expect((await a.pool.query('SELECT 1 FROM categories WHERE name = $1', ['MCP read write'])).rowCount).toBe(0);
     });
 

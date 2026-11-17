@@ -381,6 +381,10 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
   if (asset_mix !== undefined) updateValues.asset_mix = asset_mix === null ? null : JSON.stringify(asset_mix);
   if (dates.asset_mix_as_of !== undefined) updateValues.asset_mix_as_of = dates.asset_mix_as_of;
   if (use_look_through !== undefined) updateValues.use_look_through = use_look_through;
+  if ([tax_treatment, owner_person_id, tax_split, tax_split_as_of, asset_mix, asset_mix_as_of, use_look_through].some((v) => v !== undefined)) {
+    updateValues.retirement_facts_updated_by_user_id = userId;
+    updateValues.retirement_facts_updated_at = sql<Date>`NOW()`;
+  }
 
   logger.debug({ uuid, accountId }, 'Executing account UPDATE query');
   const updated = await getDb()
@@ -422,7 +426,7 @@ async function dropContributionSplitsOffMixed(accountId: number, treatmentAfter:
  * re-sending the account's other fields. The row is locked FOR UPDATE first, so two changes of
  * the treatment and the split can't each pass the check against the other's old value.
  */
-export async function setAccountRetirementFacts(uuid: string, facts: AccountRetirementFactsInput) {
+export async function setAccountRetirementFacts(uuid: string, facts: AccountRetirementFactsInput, userId: number) {
   const stored = await getDb()
     .selectFrom('accounts')
     .select(['id', 'tax_treatment', 'tax_split', 'tax_split_as_of', 'asset_mix', 'asset_mix_as_of'])
@@ -433,7 +437,8 @@ export async function setAccountRetirementFacts(uuid: string, facts: AccountReti
   const { tax_treatment, owner_person_id, tax_split, tax_split_as_of, asset_mix, asset_mix_as_of, use_look_through } = facts;
   const dates = await refuseRetirementFactsProblem(stored, { tax_treatment, owner_person_id, tax_split, tax_split_as_of, asset_mix, asset_mix_as_of });
 
-  const values: UpdateObject<DB, 'accounts'> = { updated_at: sql<Date>`NOW()` };
+  // Who changed them, and when: the facts change every plan of the ledger.
+  const values: UpdateObject<DB, 'accounts'> = { updated_at: sql<Date>`NOW()`, retirement_facts_updated_by_user_id: userId, retirement_facts_updated_at: sql<Date>`NOW()` };
   if (tax_treatment !== undefined) values.tax_treatment = tax_treatment;
   if (owner_person_id !== undefined) values.owner_person_id = owner_person_id;
   if (tax_split !== undefined) values.tax_split = tax_split === null ? null : JSON.stringify(tax_split);
@@ -448,6 +453,7 @@ export async function setAccountRetirementFacts(uuid: string, facts: AccountReti
     .returning(['id', 'uuid', 'name', 'tax_treatment', 'owner_person_id', 'tax_split', 'tax_split_as_of', 'asset_mix', 'asset_mix_as_of', 'use_look_through', 'updated_at'])
     .executeTakeFirstOrThrow();
   await dropContributionSplitsOffMixed(stored.id, tax_treatment);
+  logger.info({ accountId: stored.id, fields: Object.keys(facts).filter((k) => facts[k as keyof AccountRetirementFactsInput] !== undefined) }, 'Account retirement facts changed');
   return updated;
 }
 

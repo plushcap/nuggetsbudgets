@@ -355,7 +355,7 @@ member          GET    /api/reports/sankey/:rootTagUuid
 member          GET    /api/reports/spending-by-merchant
 member          GET    /api/retirement/plans
 member          POST   /api/retirement/plans
-member          DELETE /api/retirement/plans/:uuid
+tenantAdmin     DELETE /api/retirement/plans/:uuid
 member          PUT    /api/retirement/plans/:uuid
 member          DELETE /api/retirement/plans/:uuid/accounts/:accountUuid
 member          PUT    /api/retirement/plans/:uuid/accounts/:accountUuid
@@ -371,6 +371,7 @@ member          PUT    /api/retirement/plans/:uuid/spending
 member          DELETE /api/retirement/plans/:uuid/spending/:budgetItemUuid
 member          PUT    /api/retirement/plans/:uuid/spending/:budgetItemUuid
 member          POST   /api/retirement/plans/:uuid/spending/reset
+member          DELETE /api/retirement/scenarios/:uuid
 member          GET    /api/settings/general
 tenantAdmin     POST   /api/settings/general
 member          GET    /api/settings/timezones

@@ -6,17 +6,21 @@ import toast from 'react-hot-toast';
 import { Badge, Button, Checkbox, Dialog, Flex, Grid, Table, Text } from '@radix-ui/themes';
 import {
   INFLATION_CLASSES,
-  MILESTONE_KINDS,
   SPENDING_AMOUNT_BASES,
   SPENDING_FATES,
+  SPENDING_MILESTONE_KINDS,
   defaultSpendingFate,
   householdRetirementMonthIndex,
+  personWorks,
   spendingItemProblem,
+  type RetirementLiabilityMeta,
   type RetirementModel,
+  type RetirementModelAnswer,
   type RetirementModelPerson,
   type RetirementModelSpendingItem,
   type RetirementModelSpendingMeta,
   type RetirementSpendingItemBody,
+  type SpendingMilestoneKind,
 } from '@nuggets/shared';
 import StatBand, { Stat } from '../StatBand';
 import TableCard, { ActionsCell, ActionsHeaderCell, MoneyCell, MoneyHeaderCell, TableRow } from '../TableCard';
@@ -33,13 +37,14 @@ import { useConfirmation } from '../../hooks/useConfirmation';
 import ConfirmationDialog from '../ConfirmationDialog';
 import { createDefaultSpendingFateForm, type SpendingFateFormData } from '../../types/forms';
 import { centsToAmount } from '../../utils/currency';
+import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import ScenarioChange from './ScenarioChange';
 import SpendingBulkDialog, { needsMilestone } from './SpendingBulkDialog';
 import { bodyToSend } from './scenarioBody';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberOf, numberText, personChoices } from './formParts';
-import { BASIS_LABELS, FATE_LABELS, INFLATION_LABELS, MILESTONE_LABELS, milestoneText, percentText } from './retirementText';
+import { BASIS_LABELS, FATE_LABELS, INFLATION_LABELS, MILESTONE_LABELS, mediumDate, milestoneText, monthYear, percentText } from './retirementText';
 import type { RetirementTabProps } from './types';
 
 const fateSchema = z.object({
@@ -47,19 +52,51 @@ const fateSchema = z.object({
   amount_basis: z.enum(SPENDING_AMOUNT_BASES),
   custom_monthly_amount: amountValue('Custom amount', { optional: true }),
   change_percent: numberText('Change', -100, 1000, { optional: true }),
-  milestone_kind: z.enum(MILESTONE_KINDS),
+  milestone_kind: z.enum(SPENDING_MILESTONE_KINDS),
   milestone_person: z.string(),
   milestone_age_years: numberText('Age', 0, 120, { decimals: 0, optional: true }),
   milestone_date: z.string(),
+  milestone_account: z.string(),
   inflation_class: z.enum(INFLATION_CLASSES),
   follows_curve: z.boolean(),
+  include_one_offs: z.boolean(),
 });
+
+/** The milestones a spending fate can have: the cash flows' and a loan's payoff. */
+export const SPENDING_MILESTONE_LABELS: Record<SpendingMilestoneKind, string> = { ...MILESTONE_LABELS, loan_payoff: 'When a loan is paid off' };
+
+/** A loan's payoff in words: "paid off Mar 2031", or that it can't be told. */
+export const payoffText = (liability: Pick<RetirementLiabilityMeta, 'payoff_date'> | undefined): string =>
+  liability?.payoff_date ? `paid off ${monthYear(liability.payoff_date)}` : 'not falling: set an end date';
+
+/**
+ * The loan an item's fate ends with, as the plan has it: the row's loan payoff milestone, or the
+ * default fate of an item that pays a loan (it ends when the loan is paid off). Null for any other.
+ */
+export function loanMilestoneOf(meta: Pick<RetirementModelSpendingMeta, 'row' | 'loan_account_uuid'>): string | null {
+  if (meta.row) return meta.row.milestone_kind === 'loan_payoff' ? (meta.row.milestone_account_uuid ?? null) : null;
+  return meta.loan_account_uuid ?? null;
+}
+
+/**
+ * Whether the item pays a loan but goes on for the whole plan, its end unknown (the model's
+ * LOAN_END_UNSET): its fate is to end at a loan's payoff, and that loan's balance isn't falling.
+ */
+export function loanEndUnset(meta: Pick<RetirementModelSpendingMeta, 'row' | 'loan_account_uuid'>, liabilities: readonly RetirementLiabilityMeta[]): boolean {
+  const loan = loanMilestoneOf(meta);
+  if (loan === null) return false;
+  return !liabilities.find((l) => l.account_uuid === loan)?.payoff_date;
+}
 
 /** The form for an item's fate as the plan has it (its row, or the default fate). */
 const formOf = (meta: RetirementModelSpendingMeta, item: RetirementModelSpendingItem | undefined): SpendingFateFormData => {
   const form = createDefaultSpendingFateForm();
   const row = meta.row;
-  if (!row) return { ...form, inflation_class: defaultSpendingFate({ category_name: meta.category_name }).inflation_class };
+  if (!row) {
+    const defaults = { ...form, inflation_class: defaultSpendingFate({ category_name: meta.category_name }).inflation_class };
+    // An item that pays a loan ends, by default, when the loan is paid off.
+    return meta.loan_account_uuid ? { ...defaults, fate: 'ends', milestone_kind: 'loan_payoff', milestone_account: meta.loan_account_uuid } : defaults;
+  }
   const milestone = item?.milestone ?? null;
   return {
     fate: row.fate,
@@ -70,8 +107,10 @@ const formOf = (meta: RetirementModelSpendingMeta, item: RetirementModelSpending
     milestone_person: milestone && milestone.kind !== 'date' && milestone.person_uuid ? milestone.person_uuid : 'household',
     milestone_age_years: row.milestone_age_years === null || row.milestone_age_years === undefined ? '' : String(row.milestone_age_years),
     milestone_date: row.milestone_date ?? '',
+    milestone_account: row.milestone_account_uuid ?? '',
     inflation_class: row.inflation_class,
     follows_curve: row.follows_curve,
+    include_one_offs: row.include_one_offs ?? false,
   };
 };
 
@@ -84,9 +123,11 @@ interface FateDialogProps {
   people: readonly RetirementModelPerson[];
   personId: (uuid: string) => number | null;
   isScenario: boolean;
+  /** The ledger's loans: a fate may end at one's payoff. */
+  liabilities: readonly RetirementLiabilityMeta[];
 }
 
-const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item, planUuid, people, personId, isScenario }) => {
+const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item, planUuid, people, personId, isScenario, liabilities }) => {
   const put = usePutRetirementSpendingItemMutation();
   const initial = formOf(meta, item);
   const { control, handleSubmit, reset, formState, setValue, setError } = useForm<SpendingFateFormData>({
@@ -94,7 +135,11 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
     resolver: zodResolver(fateSchema) as never,
   });
   useFormReset(reset, initial, [open, meta.budget_item_uuid]);
-  const [fate, basis, kind, followsCurve] = useWatch({ control, name: ['fate', 'amount_basis', 'milestone_kind', 'follows_curve'] });
+  const [fate, basis, kind, followsCurve, includeOneOffs, loanUuid] = useWatch({ control, name: ['fate', 'amount_basis', 'milestone_kind', 'follows_curve', 'include_one_offs', 'milestone_account'] });
+  const oneOffs = meta.one_offs ?? EMPTY_LIST;
+  const loan = liabilities.find((l) => l.account_uuid === loanUuid);
+  // A loan payoff is offered while there is a loan (or the item already ends at one).
+  const kinds = SPENDING_MILESTONE_KINDS.filter((k) => k !== 'loan_payoff' || liabilities.length > 0 || initial.milestone_kind === 'loan_payoff');
   const { errors } = formState;
   const id = (name: string) => `fate-${name}`;
 
@@ -103,17 +148,20 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
     const withMilestone = needsMilestone(values.fate);
     const k = values.milestone_kind;
     const person = values.milestone_person === 'household' ? null : personId(values.milestone_person);
+    const byLoan = withMilestone && k === 'loan_payoff';
     return {
       fate: values.fate,
       amount_basis: values.amount_basis,
       custom_monthly_amount: values.amount_basis === 'custom' ? amountText(values.custom_monthly_amount) : null,
       change_percent: values.fate === 'changes' ? values.change_percent.trim() || null : null,
       milestone_kind: withMilestone ? k : null,
-      milestone_person_id: withMilestone && k !== 'date' ? person : null,
+      milestone_person_id: withMilestone && k !== 'date' && k !== 'loan_payoff' ? person : null,
       milestone_age_years: withMilestone && k === 'person_age' ? numberOf(values.milestone_age_years) : null,
       milestone_date: withMilestone && k === 'date' ? values.milestone_date || null : null,
+      milestone_account_uuid: byLoan ? values.milestone_account || null : null,
       inflation_class: values.inflation_class,
       follows_curve: values.follows_curve,
+      include_one_offs: values.include_one_offs,
     };
   };
 
@@ -128,9 +176,12 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
       milestone_person_id: body.milestone_person_id ?? null,
       milestone_age_years: body.milestone_age_years ?? null,
       milestone_date: body.milestone_date ?? null,
+      // Only whether one is given matters here: the server reads the account by its uuid.
+      milestone_account_id: body.milestone_account_uuid ? 0 : null,
     });
     if (problem) {
       const field = ({
+        milestone_account_uuid: 'milestone_account',
         custom_monthly_amount: 'custom_monthly_amount',
         change_percent: 'change_percent',
         milestone_person_id: 'milestone_person',
@@ -143,6 +194,7 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
         milestone_person: 'Choose whose age.',
         milestone_age_years: 'Give the age.',
         milestone_date: 'Give the date.',
+        milestone_account: 'Choose the loan.',
       };
       setError(field, { message: (problem.missing && said[field]) || problem.message });
       return;
@@ -172,6 +224,7 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
           Actual: <Money amount={centsToAmount(meta.actual_monthly_cents)} /> a month
           {meta.actual_source === 'history' ? ` (the last ${meta.history_months} months)` : meta.actual_source === 'bill' ? ' (its bill schedule)' : ' (no history yet: its budget amount)'}
           . Planned: <Money amount={centsToAmount(meta.planned_monthly_cents)} /> a month.
+          {meta.short_history && meta.actual_source === 'history' && ` Fewer than 12 months of history: the actual figure may not be a whole year’s pattern.`}
         </Dialog.Description>
         <form onSubmit={handleSubmit(onSubmit)} noValidate>
           <Flex direction="column" gap="4">
@@ -180,7 +233,39 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
               <SelectField control={control} name="amount_basis" id={id('basis')} label="Amount" choices={choicesOf(BASIS_LABELS)} />
             </Grid>
             {basis === 'custom' && (
-              <AmountField control={control} name="custom_monthly_amount" id={id('custom')} label="Custom amount, a month" error={errors.custom_monthly_amount} />
+              <AmountField
+                control={control}
+                name="custom_monthly_amount"
+                id={id('custom')}
+                label="Custom amount, a month, in today’s dollars"
+                hint="The plan grows it with the item’s inflation from today."
+                error={errors.custom_monthly_amount}
+              />
+            )}
+            {oneOffs.length > 0 && (
+              <Flex direction="column" gap="2">
+                <ToggleField
+                  label="Count the one-off months"
+                  hint={
+                    includeOneOffs
+                      ? <>Counted: the actual figure is <Money amount={centsToAmount(meta.actual_with_one_offs_monthly_cents)} /> a month with them.</>
+                      : <>Left out of the actual figure (a month over 3 times the item’s usual and $500). With them it would be <Money amount={centsToAmount(meta.actual_with_one_offs_monthly_cents)} /> a month.</>
+                  }
+                  checked={includeOneOffs}
+                  onCheckedChange={(checked) => setValue('include_one_offs', checked, { shouldDirty: true })}
+                />
+                <Flex direction="column" gap="1" m="0" p="0" asChild>
+                  <ul className="list-none" aria-label={includeOneOffs ? 'One-offs counted' : 'One-offs left out'}>
+                    {oneOffs.map((o) => (
+                      <li key={o.month}>
+                        <Text className={SMALL_TEXT} color="gray">
+                          {monthYear(`${o.month}-01`)}: <Money amount={centsToAmount(o.cents)} />
+                        </Text>
+                      </li>
+                    ))}
+                  </ul>
+                </Flex>
+              </Flex>
             )}
             {fate === 'changes' && (
               <TextNumberField
@@ -195,7 +280,18 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
             )}
             {needsMilestone(fate) && (
               <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-                <SelectField control={control} name="milestone_kind" id={id('when')} label="When" choices={choicesOf(MILESTONE_LABELS)} error={errors.milestone_kind} />
+                <SelectField control={control} name="milestone_kind" id={id('when')} label="When" choices={choicesOf(SPENDING_MILESTONE_LABELS, kinds)} error={errors.milestone_kind} />
+                {kind === 'loan_payoff' && (
+                  <SelectField
+                    control={control}
+                    name="milestone_account"
+                    id={id('loan')}
+                    label="Which loan"
+                    choices={liabilities.map((l) => ({ value: l.account_uuid, label: l.name }))}
+                    error={errors.milestone_account}
+                    hint={loan ? `${loan.name}: ${payoffText(loan)}, at the pace its balance fell over the last 12 months.` : undefined}
+                  />
+                )}
                 {kind === 'retirement' && (
                   <SelectField control={control} name="milestone_person" id={id('whose')} label="Whose retirement" choices={personChoices(people, { household: true, inPlanOnly: true })} />
                 )}
@@ -232,8 +328,22 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
   );
 };
 
-/** An item's fate in words: "Continues", "Ends when the last of us retires", "Changes −30% at Sam's retirement". */
-const fateText = (item: RetirementModelSpendingItem | undefined, people: readonly RetirementModelPerson[]): string => {
+/** An item's fate in words: "Continues", "Ends when the last of us retires", "Changes −30% at Sam's retirement", "Ends when the Mortgage is paid off (Mar 2031)". */
+export const fateText = (
+  item: RetirementModelSpendingItem | undefined,
+  people: readonly RetirementModelPerson[],
+  meta?: Pick<RetirementModelSpendingMeta, 'row' | 'loan_account_uuid'>,
+  liabilities: readonly RetirementLiabilityMeta[] = [],
+): string => {
+  const loanUuid = meta ? loanMilestoneOf(meta) : null;
+  if (loanUuid !== null) {
+    const loan = liabilities.find((l) => l.account_uuid === loanUuid);
+    const name = loan?.name ?? 'the loan';
+    // A payoff that can't be told leaves the item going on (the engine's LOAN_END_UNSET).
+    if (!loan?.payoff_date) return `Continues: ${name}’s end is unknown`;
+    const verb = item?.fate === 'changes' ? `Changes ${item.change_percent !== null && item.change_percent > 0 ? '+' : ''}${percentText(item.change_percent ?? 0)}` : FATE_LABELS[item?.fate ?? 'ends'];
+    return `${verb} when ${name} is paid off (${monthYear(loan.payoff_date)})`;
+  }
   if (!item) return FATE_LABELS.continues;
   switch (item.fate) {
     case 'continues':
@@ -246,13 +356,92 @@ const fateText = (item: RetirementModelSpendingItem | undefined, people: readonl
   }
 };
 
+/** What the actual figures rest on and leave out (the answer's spending basis). */
+export const SpendingBasisNote: React.FC<{ basis: RetirementModelAnswer['spending_basis'] | undefined }> = ({ basis }) => {
+  if (!basis) return null;
+  const left: React.ReactNode[] = [];
+  if (basis.unreviewed.count > 0) {
+    left.push(
+      <>
+        {basis.unreviewed.count} {basis.unreviewed.count === 1 ? 'transaction' : 'transactions'} not yet reviewed (<Money amount={centsToAmount(basis.unreviewed.cents)} />), counted under whatever item they are filed under, or none
+      </>,
+    );
+  }
+  if (basis.archived.count > 0) {
+    left.push(
+      <>
+        the spending of {basis.archived.count} archived {basis.archived.count === 1 ? 'item' : 'items'} ({basis.archived.names.join(', ')}), <Money amount={centsToAmount(basis.archived.monthly_cents)} /> a month
+      </>,
+    );
+  }
+  if (basis.loan_transfers.count > 0) {
+    left.push(
+      <>
+        {basis.loan_transfers.count} loan {basis.loan_transfers.count === 1 ? 'payment' : 'payments'} booked as transfers, <Money amount={centsToAmount(basis.loan_transfers.monthly_cents)} /> a month: in no expense item, so not spending unless a loan’s payment item is in the plan
+      </>,
+    );
+  }
+  return (
+    <Notice tone={left.length > 0 ? 'warn' : 'neutral'} title="Spending basis">
+      {/* Inside the notice's own paragraph: spans as blocks, not paragraphs. */}
+      <Text as="span" size="2" className="block">
+        The actual figures average the 12 months from {mediumDate(basis.window_start)} to {mediumDate(basis.window_end)}.{' '}
+        {left.length === 0 ? 'Nothing in them is left out.' : 'Left out of them: '}
+        {left.map((part, at) => (
+          <React.Fragment key={at}>
+            {at > 0 && '; '}
+            {part}
+          </React.Fragment>
+        ))}
+        {left.length > 0 && '.'}
+      </Text>
+      <Text as="span" size="2" mt="2" className="block">
+        Savings and transfer items aren’t spending: money put into the plan’s accounts is their contributions (Accounts tab).
+      </Text>
+    </Notice>
+  );
+};
+
+/** The ledger's loans: what is owed, the payment a month, and when each is paid off. */
+export const LoansCard: React.FC<{ liabilities: readonly RetirementLiabilityMeta[] }> = ({ liabilities }) => {
+  if (liabilities.length === 0) return null;
+  return (
+    <TableCard title="Loans" note="Paid off at the pace each balance fell over the last 12 months">
+      <Table.Header>
+        <Table.Row>
+          <Table.ColumnHeaderCell>Loan</Table.ColumnHeaderCell>
+          <MoneyHeaderCell>Owed</MoneyHeaderCell>
+          <MoneyHeaderCell>Payment a month</MoneyHeaderCell>
+          <Table.ColumnHeaderCell>Paid off</Table.ColumnHeaderCell>
+        </Table.Row>
+      </Table.Header>
+      <Table.Body>
+        {liabilities.map((loan) => (
+          <TableRow key={loan.account_uuid}>
+            <Table.RowHeaderCell>{loan.name}</Table.RowHeaderCell>
+            <MoneyCell>
+              <Money amount={centsToAmount(loan.owed_cents)} />
+            </MoneyCell>
+            <MoneyCell>
+              <Money amount={centsToAmount(loan.monthly_payment_cents)} />
+            </MoneyCell>
+            <Table.Cell>
+              {loan.payoff_date ? monthYear(loan.payoff_date) : <Text color="amber">Not falling: set an end date on the item that pays it</Text>}
+            </Table.Cell>
+          </TableRow>
+        ))}
+      </Table.Body>
+    </TableCard>
+  );
+};
+
 /**
  * The first whole calendar year of the household's retirement, as the engine counts it (when the
  * last working person in the plan retires; that year itself when it is in January), or null when
  * no one in the plan works.
  */
 export function firstRetiredYear(model: RetirementModel): number | null {
-  if (!model.people.some((p) => p.in_plan && p.retirement_age_months !== null)) return null;
+  if (!model.people.some((p) => personWorks(model, p))) return null;
   return Math.ceil(householdRetirementMonthIndex(model) / 12);
 }
 
@@ -267,6 +456,8 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
   const people = answer.model.people;
   const itemOf = useMemo(() => new Map(answer.model.spending.map((item) => [item.budget_item_uuid, item])), [answer.model.spending]);
   const personId = (uuid: string) => answer.people.find((p) => p.person_uuid === uuid)?.person_id ?? null;
+  const liabilities = answer.liabilities ?? EMPTY_LIST;
+  const loanName = (uuid: string | null) => liabilities.find((l) => l.account_uuid === uuid)?.name ?? null;
 
   const groups = useMemo(() => {
     const byCategory = new Map<string, RetirementModelSpendingMeta[]>();
@@ -447,6 +638,33 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                                 {item?.essential ? 'Essential' : 'Optional'}
                               </Badge>
                             </Flex>
+                            {meta.short_history && meta.actual_source === 'history' && (
+                              <Text color="gray" className={SMALL_TEXT}>
+                                Short history: {meta.history_months} {meta.history_months === 1 ? 'month' : 'months'}
+                              </Text>
+                            )}
+                            {(meta.one_offs?.length ?? 0) > 0 && (
+                              <Text color="gray" className={SMALL_TEXT}>
+                                {meta.row?.include_one_offs
+                                  ? `${meta.one_offs.length} one-off ${meta.one_offs.length === 1 ? 'month' : 'months'} counted`
+                                  : `${meta.one_offs.length} one-off ${meta.one_offs.length === 1 ? 'month' : 'months'} left out`}
+                              </Text>
+                            )}
+                            {meta.loan_account_uuid && (
+                              <Text color="gray" className={SMALL_TEXT}>
+                                Pays {loanName(meta.loan_account_uuid) ?? 'a loan'}: {meta.loan_payoff_date ? `paid off ${monthYear(meta.loan_payoff_date)}` : 'its payoff can’t be told'}
+                              </Text>
+                            )}
+                            {loanEndUnset(meta, liabilities) && (
+                              <Flex gap="2" align="center" wrap="wrap">
+                                <Text color="amber" className={SMALL_TEXT}>
+                                  Goes on for the whole plan: the loan’s end is unknown.
+                                </Text>
+                                <Button size="1" variant="soft" color="amber" onClick={() => setEditing(meta.budget_item_uuid)} aria-label={`Set an end date for ${meta.name}`}>
+                                  Set an end date
+                                </Button>
+                              </Flex>
+                            )}
                             <ScenarioChange
                               source={meta.source}
                               isScenario={isScenario}
@@ -477,7 +695,7 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                           )}
                         </Table.Cell>
                         <Table.Cell>
-                          {fateText(item, people)}
+                          {fateText(item, people, meta, liabilities)}
                           {item && item.inflation_class !== 'general' && (
                             <Text as="div" color="gray" className={SMALL_TEXT}>
                               {INFLATION_LABELS[item.inflation_class]}
@@ -498,6 +716,9 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
           </Table.Body>
         </TableCard>
       )}
+
+      <SpendingBasisNote basis={answer.spending_basis} />
+      <LoansCard liabilities={liabilities} />
 
       {answer.income_items.length > 0 && (
         <Notice tone="neutral" title="Income in the budget">
@@ -541,6 +762,7 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
           people={people}
           personId={personId}
           isScenario={isScenario}
+          liabilities={liabilities}
         />
       )}
     </PageStack>
