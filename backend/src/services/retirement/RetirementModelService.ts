@@ -70,7 +70,7 @@ import {
   spendingItemsOf,
   type CashFlowRow,
 } from './RetirementPlanService.js';
-import { accountReading, readSplit } from './accountReading.js';
+import { accountReading, keptAccountIds, readSplit } from './accountReading.js';
 
 const logger = createLogger({ service: 'RetirementModelService' });
 
@@ -434,26 +434,29 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
   const accountsMeta: RetirementModelAnswer['accounts'] = [];
   const readingOf = (account: (typeof accounts)[number]) => accountReading(account, balances);
   // At most RETIREMENT_LIMITS.plan_accounts included (stored before the limit, or a ledger whose
-  // accounts are included by default): those the plan's rows include first, then those included by
-  // default by balance, largest first (id as the tiebreak); the rest left out, said, and marked.
+  // accounts are included by default): ranked by keptAccountIds (those the plan chose first, then the
+  // largest balances); the rest left out, said, and marked.
+  const defaultIncludedOf = (account: (typeof accounts)[number]) => defaultAccountIncluded({ ...account, tax_treatment: account.tax_treatment as TaxTreatment | null });
   const candidates = accounts.filter((account) => {
-    const reading = readingOf(account);
     const row = accountRowOf.get(account.uuid);
-    return reading.inModel && (row ? row.included : defaultAccountIncluded({ ...account, tax_treatment: account.tax_treatment as TaxTreatment | null }));
+    return readingOf(account).inModel && (row ? row.included : defaultIncludedOf(account));
   });
   const trimmed = new Set<number>();
   if (candidates.length > RETIREMENT_LIMITS.plan_accounts) {
-    const ranked = [...candidates].sort((a, b) => {
-      const explicit = Number(accountRowOf.has(b.uuid)) - Number(accountRowOf.has(a.uuid));
-      return explicit || (readingOf(b).balanceCents ?? 0) - (readingOf(a).balanceCents ?? 0) || a.id - b.id;
-    });
-    const over = ranked.slice(RETIREMENT_LIMITS.plan_accounts);
+    const kept = keptAccountIds(
+      candidates.map((account) => {
+        const row = accountRowOf.get(account.uuid);
+        const chose = row !== undefined && row.included && (!defaultIncludedOf(account) || (row.source === 'scenario' && row.overridden_fields.includes('included')));
+        return { id: account.id, explicit: chose, balanceCents: readingOf(account).balanceCents ?? 0 };
+      }),
+    );
+    const over = candidates.filter((account) => !kept.has(account.id));
     for (const account of over) trimmed.add(account.id);
     const names = over.map((a) => a.name);
     warnings.push({
       code: 'PLAN_ACCOUNT_LIMIT',
       account_uuid: null,
-      message: `This plan includes ${candidates.length} accounts, more than the ${RETIREMENT_LIMITS.plan_accounts} a plan may, so it leaves out ${over.length}: ${names.slice(0, 10).join(', ')}${names.length > 10 ? `, and ${names.length - 10} more (see Accounts)` : ''}. Those the plan’s settings include are kept first, then the largest balances. Leave out the accounts the plan doesn’t need on the Accounts tab.`,
+      message: `This plan includes ${candidates.length} accounts, more than the ${RETIREMENT_LIMITS.plan_accounts} a plan may, so it leaves out ${over.length}: ${names.slice(0, 10).join(', ')}${names.length > 10 ? `, and ${names.length - 10} more (see Accounts)` : ''}. Those the plan’s settings choose to include are kept first, then the largest balances. Leave out the accounts the plan doesn’t need on the Accounts tab.`,
     });
   }
   for (const account of accounts) {

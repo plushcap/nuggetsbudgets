@@ -30,3 +30,22 @@ export function accountReading(
   return { treatment, outOfRange, balanceCents, mixed, taxSplit, inModel };
 }
 
+
+/** An account the include limit ranks: its id, whether the plan chose it (explicit), its balance. */
+export interface LimitCandidate {
+  id: number;
+  explicit: boolean;
+  balanceCents: number;
+}
+
+/**
+ * The accounts kept when more than RETIREMENT_LIMITS.plan_accounts are included: those the plan
+ * chose (`explicit`: a row including one the default leaves out, or a scenario's own choice to
+ * include it) first, then by balance, largest first, id as the tiebreak. A row that only says what
+ * the default says (any write of an account's settings stores one) is no choice: it doesn't move
+ * the account up. The model's build and the include limit's check both rank by it.
+ */
+export function keptAccountIds(candidates: readonly LimitCandidate[]): Set<number> {
+  const ranked = [...candidates].sort((a, b) => Number(b.explicit) - Number(a.explicit) || b.balanceCents - a.balanceCents || a.id - b.id);
+  return new Set(ranked.slice(0, RETIREMENT_LIMITS.plan_accounts).map((c) => c.id));
+}

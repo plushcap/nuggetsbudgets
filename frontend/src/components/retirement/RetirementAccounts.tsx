@@ -87,8 +87,8 @@ const formOf = (meta: RetirementModelAccountMeta, account: Account | undefined, 
     asset_mix: mixForm(meta.asset_mix),
     asset_mix_as_of: meta.asset_mix_as_of ?? '',
     use_look_through: meta.use_look_through,
-    // As the model has it: one left out past the plan's limit of accounts reads as left out.
-    included: meta.left_out_for_limit ? false : row ? row.included : (model?.included ?? meta.suggested_tax_treatment !== 'none'),
+    // The plan's choice (its row's, else the default); one left out by the limit of accounts says so beside it.
+    included: row ? row.included : meta.left_out_for_limit || (model?.included ?? meta.suggested_tax_treatment !== 'none'),
     annual_contribution: row && Number(row.annual_contribution) > 0 ? Number(row.annual_contribution) : null,
     annual_employer_contribution: row && Number(row.annual_employer_contribution) > 0 ? Number(row.annual_employer_contribution) : null,
     contribution_same_as_balance: !row?.contribution_split,
@@ -178,6 +178,7 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
     if (mixProblem) return setError('asset_mix', { message: mixProblem });
     if (!noMix && !values.asset_mix_as_of) return setError('asset_mix_as_of', { message: 'Give the statement’s date, so the plan can ask for a newer one.' });
 
+    let savedAny = false;
     try {
       const taxChanged = changed(values, initial, TAX_FACT_FIELDS);
       const mixChanged = changed(values, initial, MIX_FACT_FIELDS);
@@ -202,19 +203,38 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
             : {}),
         };
         await facts.mutateAsync({ uuid: meta.account_uuid, facts: body });
+        savedAny = true;
       }
       // A split stored from when the account was mixed is the server's to drop (it does on any write).
       if (changed(values, initial, PLAN_FIELDS)) {
         const opened = settingsBody(initial, mixedOf(initial));
         // A scenario stores only what changed here; the rest keeps following the base plan (nothing changed: nothing sent).
         const data = bodyToSend(settingsBody(values, isMixed), opened, isScenario);
-        if (Object.keys(data).length > 0) await put.mutateAsync({ planUuid, accountUuid: meta.account_uuid, data });
+        // Including it is sent only when it changed: the server checks an include against the limit of accounts.
+        if (values.included === initial.included) delete data.included;
+        if (Object.keys(data).length > 0) {
+          await put.mutateAsync({ planUuid, accountUuid: meta.account_uuid, data });
+          savedAny = true;
+        }
       }
-      toast.success(`${meta.name} saved`);
+      // Nothing changed: nothing was saved, so nothing is said.
+      if (savedAny) toast.success(`${meta.name} saved`);
       onOpenChange(false);
     } catch (err) {
       logger.error({ err }, 'Failed to save a retirement account');
       toast.error(apiErrorMessage(err, 'Couldn’t save the account'));
+    }
+  };
+
+  /** One left out by the limit of accounts, left out on purpose: stored, so the limit's warning goes once it is under it. */
+  const leaveOut = async () => {
+    try {
+      await put.mutateAsync({ planUuid, accountUuid: meta.account_uuid, data: { included: false } });
+      toast.success(`${meta.name} left out of the plan`);
+      onOpenChange(false);
+    } catch (err) {
+      logger.error({ err }, 'Failed to leave a retirement account out');
+      toast.error(apiErrorMessage(err, 'Couldn’t leave it out'));
     }
   };
 
@@ -289,11 +309,18 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
               <ToggleField
                 label="Included in the plan"
                 {...(meta.left_out_for_limit && {
-                  hint: `Left out: the plan includes at most ${RETIREMENT_LIMITS.plan_accounts} accounts, those its settings include first, then the largest balances. Leave out another to include this one.`,
+                  hint: `Included, but left out by the limit: the plan includes at most ${RETIREMENT_LIMITS.plan_accounts} accounts, those it chose first, then the largest balances. Leave out another to make room for this one, or leave this one out.`,
                 })}
                 checked={included}
                 onCheckedChange={(checked) => setValue('included', checked, { shouldDirty: true })}
               />
+              {meta.left_out_for_limit && (
+                <Flex>
+                  <Button type="button" size="2" variant="soft" color="gray" loading={put.isPending} onClick={() => void leaveOut()}>
+                    Leave out of the plan
+                  </Button>
+                </Flex>
+              )}
               {included && (
                 <>
                   <Grid columns={{ initial: '1', sm: '2' }} gap="4">
