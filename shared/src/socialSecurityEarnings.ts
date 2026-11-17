@@ -257,9 +257,13 @@ export interface EarningsPerson {
   death_age_years: number | null;
 }
 
-/** The last posted year, or the year before the statement's when nothing is posted. */
+/**
+ * The last posted year, or the year before the statement's when nothing is posted. A year SSA hasn't
+ * posted yet (left out of `earnings`) after it is a planned year: the salary, not zero.
+ */
 function lastPostedYear(record: SsEarningsRecord): number {
-  return record.earnings.reduce((latest, e) => Math.max(latest, e.year), Number(record.statement_date.slice(0, 4)) - 1);
+  if (record.earnings.length === 0) return Number(record.statement_date.slice(0, 4)) - 1;
+  return record.earnings.reduce((latest, e) => Math.max(latest, e.year), 0);
 }
 
 /** The latest posted year's earnings, in cents (0 with none). */

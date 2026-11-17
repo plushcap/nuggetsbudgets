@@ -1137,6 +1137,15 @@ describe('RetirementPage: a Social Security statement', () => {
     expect(within(samCard).getByText('Our calculation differs from SSA’s')).toBeInTheDocument();
   });
 
+  it('says when a statement has no earnings to work from, and keeps the typed benefit', async () => {
+    serve({ 'GET /household-people/:uuid/social-security-statement': { statement: { ...statement, earnings: [] } } });
+    renderPage('/retirement?tab=people');
+    const samCard = await screen.findByRole('region', { name: 'Sam' });
+    expect(await within(samCard).findByText('No earnings on this statement')).toBeInTheDocument();
+    expect(within(samCard).getByRole('button', { name: 'Replace' })).toBeInTheDocument();
+    expect(within(samCard).queryByText('Our calculation of the statement')).toBeNull();
+  });
+
   it('removes it after asking', async () => {
     const server = withStatement({ 'DELETE /household-people/:uuid/social-security-statement': ok });
     renderPage('/retirement?tab=people');

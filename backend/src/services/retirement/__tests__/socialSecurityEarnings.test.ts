@@ -150,6 +150,15 @@ describe('plannedEarnings', () => {
     expect(added[4]?.cents).toBe(3_750_000);
   });
 
+  it('plans a year SSA hasn’t posted yet (left out of the record), not a year of zero', () => {
+    // Statement of March 2026 with 2025 not posted: 2025 is the plan's salary.
+    const early = { ...record, statement_date: '2026-03-01', earnings: record.earnings.filter((e) => e.year < 2025) };
+    const planned = plannedEarnings(early, worker, 55 * 12);
+    expect(planned.find((e) => e.year === 2025)?.cents).toBe(9_000_000);
+    // Nothing posted at all: from the statement's year.
+    expect(plannedEarnings({ ...early, earnings: [] }, worker, 55 * 12)[0]?.year).toBe(2026);
+  });
+
   it('uses the latest posted year’s earnings when the plan has no salary', () => {
     const planned = plannedEarnings(record, { ...worker, annual_salary_cents: 0 }, 56 * 12);
     expect(planned.find((e) => e.year === 2028)?.cents).toBe(record.earnings.at(-1)?.cents);

@@ -149,6 +149,38 @@ const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, st
     </FilePickerButton>
   );
 
+  const removeButton = (
+    <Button size="1" variant="ghost" color="red" onClick={() => void removeStatement()} aria-label={`Remove ${person.name}’s Social Security statement`}>
+      Remove
+    </Button>
+  );
+
+  // A statement with no posted earnings (estimates only, or nothing posted yet): nothing to compute from.
+  if (statement && !person.ss_earnings) {
+    return (
+      <Box mt="4">
+        <Text as="p" weight="bold" size="2">
+          Social Security statement
+        </Text>
+        <Notice tone="warn" title="No earnings on this statement">
+          The statement from {mediumDate(statement.statement_date)} has no posted earnings, so the plan can’t work out a benefit from it and uses the
+          benefit typed in {person.name}’s plan settings.
+          {statement.full_retirement_estimate !== null && (
+            <>
+              {' '}
+              SSA’s estimate at full retirement age on it is <Money amount={statement.full_retirement_estimate} />.
+            </>
+          )}
+        </Notice>
+        <Flex gap="3" mt="2" align="center">
+          {picker('Replace', 'ghost')}
+          {removeButton}
+        </Flex>
+        <ConfirmationDialog {...dialogProps} isLoading={remove.isPending} />
+      </Box>
+    );
+  }
+
   if (!statement || !person.ss_earnings) {
     const spouse = person.relationship === 'spouse' ? people.find((p) => p.in_plan && p.relationship === 'self') : person.relationship === 'self' ? people.find((p) => p.in_plan && p.relationship === 'spouse') : undefined;
     const spouseHasRecord = spouse !== undefined && (spouse.ss_earnings != null || (spouse.ss_benefit_at_fra_cents ?? 0) > 0);
@@ -187,9 +219,7 @@ const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, st
         </Text>
         <Flex gap="3" align="center">
           {picker('Replace', 'ghost')}
-          <Button size="1" variant="ghost" color="red" onClick={() => void removeStatement()} aria-label={`Remove ${person.name}’s Social Security statement`}>
-            Remove
-          </Button>
+          {removeButton}
         </Flex>
       </Flex>
       <Flex direction="column" gap="2" mt="2">

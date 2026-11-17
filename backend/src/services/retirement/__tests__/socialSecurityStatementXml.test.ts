@@ -81,6 +81,25 @@ describe('parseSocialSecurityStatement', () => {
     ]);
   });
 
+  it('leaves out a full retirement age no law gives, and years after the statement’s', () => {
+    const fra = (years: number) =>
+      parseSocialSecurityStatement(
+        doc(`${created}<osss:EstimatedBenefits><osss:FullRetirementEstimate><osss:RetirementAge><osss:Years>${years}</osss:Years></osss:RetirementAge><osss:Estimate>2000</osss:Estimate></osss:FullRetirementEstimate></osss:EstimatedBenefits>
+          <osss:EarningsRecord><osss:Earnings startYear="2027" endYear="2027"><osss:FicaEarnings>5000</osss:FicaEarnings></osss:Earnings><osss:Earnings startYear="2199" endYear="2199"><osss:FicaEarnings>5000</osss:FicaEarnings></osss:Earnings></osss:EarningsRecord>`),
+      );
+    expect(fra(55).full).toBeNull();
+    expect(fra(75).full).toBeNull();
+    expect(fra(67).full?.age_months).toBe(804);
+    expect(fra(67).earnings).toEqual([]);
+  });
+
+  it('reads a CDATA value, and indentation of any length isn’t a value', () => {
+    const s = parseSocialSecurityStatement(
+      doc(`${created}<osss:EarningsRecord>${' '.repeat(5000)}<osss:Earnings startYear="2020" endYear="2020"><osss:FicaEarnings><![CDATA[5000]]></osss:FicaEarnings></osss:Earnings>${'\n  '.repeat(2000)}</osss:EarningsRecord>`),
+    );
+    expect(s.earnings).toEqual([{ year: 2020, fica_cents: 500_000, medicare_cents: null }]);
+  });
+
   it('reads another version of the schema and a byte-order mark', () => {
     const s = parseSocialSecurityStatement(`\uFEFF${doc(`${created}<osss:EarningsRecord/>`, 'osss:OnlineSocialSecurityStatementData xmlns:osss="http://ssa.gov/osss/schemas/2.1"')}`);
     expect(s.statement_date).toBe('2026-03-04');
@@ -93,6 +112,7 @@ describe('parseSocialSecurityStatement', () => {
     [doc(`${created}<osss:A><osss:B></osss:A>`), 'it isn’t well-formed XML'],
     ['<html><body>Your Statement</body></html>', 'it isn’t SSA’s Statement data'],
     [doc(created, 'OnlineSocialSecurityStatementData xmlns="http://example.com/other"'), 'it isn’t SSA’s Statement data'],
+    [doc(created, 'OnlineSocialSecurityStatementData xmlns="http://ssa.gov/osss/schemas/evil.example"'), 'it isn’t SSA’s Statement data'],
     [doc('<osss:EarningsRecord/>'), 'it has no file creation date'],
     [doc('<osss:FileCreationDate>2026-02-30T10:00:00Z</osss:FileCreationDate><osss:EarningsRecord/>'), 'it has no file creation date'],
     [doc(created), 'it has neither estimates nor an earnings record'],

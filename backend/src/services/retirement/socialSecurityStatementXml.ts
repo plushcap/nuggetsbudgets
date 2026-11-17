@@ -17,6 +17,11 @@ import { SaxesParser } from 'saxes';
 
 export const SSA_STATEMENT_NAMESPACE_PREFIX = 'http://ssa.gov/osss/schemas/';
 const ROOT = 'OnlineSocialSecurityStatementData';
+/** SSA's namespace, any version of it: http://ssa.gov/osss/schemas/2.0. */
+const isStatementNamespace = (uri: string): boolean =>
+  uri.startsWith(SSA_STATEMENT_NAMESPACE_PREFIX) && /^\d{1,3}(\.\d{1,3}){0,2}$/.test(uri.slice(SSA_STATEMENT_NAMESPACE_PREFIX.length));
+/** The full retirement age a statement can give, in months (65 to 67 in law; 60 to 70 read). */
+const FRA_AGE_MONTHS = { min: 60 * 12, max: 70 * 12 } as const;
 
 const MAX_ELEMENTS = 5000;
 const MAX_DEPTH = 8;
@@ -93,7 +98,7 @@ function parseTree(xml: string): Node {
     count += 1;
     if (count > MAX_ELEMENTS) fail('it has too many elements');
     if (stack.length >= MAX_DEPTH) fail('it is nested too deeply');
-    if (stack.length === 0 && (tag.local !== ROOT || !String(tag.uri ?? '').startsWith(SSA_STATEMENT_NAMESPACE_PREFIX))) {
+    if (stack.length === 0 && (tag.local !== ROOT || !isStatementNamespace(String(tag.uri ?? '')))) {
       fail('it isn’t SSA’s Statement data');
     }
     const attributes: Record<string, string> = {};
@@ -105,12 +110,15 @@ function parseTree(xml: string): Node {
     stack.push(node);
     if (!root) root = node;
   });
-  parser.on('text', (text) => {
+  const addText = (text: string) => {
     const node = stack.at(-1);
-    if (!node) return;
+    // The indentation between elements is no value.
+    if (!node || failure || text.trim() === '') return;
     node.text += text;
     if (node.text.length > MAX_TEXT) fail('a value is too long');
-  });
+  };
+  parser.on('text', addText);
+  parser.on('cdata', addText);
   parser.on('closetag', () => {
     if (!failure) stack.pop();
   });
@@ -164,6 +172,10 @@ function estimateOf(node: Node | undefined): StatementEstimate | null {
   return { age_months: years * 12 + months, monthly_cents: monthly };
 }
 
+/** The full-retirement estimate, when its age is one a full retirement age can be (else none). */
+const fullOf = (estimate: StatementEstimate | null): StatementEstimate | null =>
+  estimate && estimate.age_months >= FRA_AGE_MONTHS.min && estimate.age_months <= FRA_AGE_MONTHS.max ? estimate : null;
+
 /** Parse a Statement data file, or throw a {@link StatementParseError}. */
 export function parseSocialSecurityStatement(xml: string): ParsedSocialSecurityStatement {
   if (typeof xml !== 'string' || xml.trim() === '') throw statementInvalid('it is empty');
@@ -182,14 +194,16 @@ export function parseSocialSecurityStatement(xml: string): ParsedSocialSecurityS
     if (estimate) byAge.push(estimate);
   }
 
+  const statementYear = Number(statementDate.slice(0, 4));
   const record = child(root, 'EarningsRecord');
   const earnings = new Map<number, StatementEarningsYear>();
   for (const node of record?.children ?? []) {
     if (node.name !== 'Earnings') continue;
     const start = Number(node.attributes['startYear']);
     const end = Number(node.attributes['endYear'] ?? node.attributes['startYear']);
-    // One year an element; a span (SSA gives one for years summed before 1951, say) isn't a year's earnings.
-    if (!Number.isInteger(start) || start < 1937 || start > 2200 || end !== start) continue;
+    // One year an element; a span (SSA gives one for years summed before 1951, say) isn't a year's
+    // earnings, nor is a year after the statement's.
+    if (!Number.isInteger(start) || start < 1937 || start > statementYear || end !== start) continue;
     earnings.set(start, { year: start, fica_cents: dollarsCents(child(node, 'FicaEarnings')), medicare_cents: dollarsCents(child(node, 'MedicareEarnings')) });
   }
   if (!estimates && !record) throw statementInvalid('it has neither estimates nor an earnings record');
@@ -199,7 +213,7 @@ export function parseSocialSecurityStatement(xml: string): ParsedSocialSecurityS
     birth_date: birthDate,
     by_age: byAge,
     early: estimateOf(child(estimates, 'EarlyRetirementEstimate')),
-    full: estimateOf(child(estimates, 'FullRetirementEstimate')),
+    full: fullOf(estimateOf(child(estimates, 'FullRetirementEstimate'))),
     delayed: estimateOf(child(estimates, 'DelayedRetirementEstimate')),
     disability_cents: dollarsCents(child(estimates, 'DisabilityEstimate')),
     death_benefit_cents: dollarsCents(child(estimates, 'OneTimeDeathBenefit')),

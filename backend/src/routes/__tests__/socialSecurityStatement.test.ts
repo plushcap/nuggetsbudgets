@@ -51,6 +51,14 @@ describe('Social Security statement routes', () => {
   let child: Ref;
   let othersPerson: Ref;
   const one = async (on: TestTenant, text: string, params: unknown[] = []) => (await on.pool.query(text, params)).rows[0] as Ref;
+  /** The ledger's base plan, started by the first test that needs it. */
+  const basePlanUuid = async (): Promise<string> => {
+    const plans = await request(app).get('/api/retirement/plans');
+    if (plans.body.base) return plans.body.base.uuid as string;
+    const made = await request(app).post('/api/retirement/plans').send({ name: 'Base' });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    return made.body.uuid as string;
+  };
   const url = (person: Ref) => `/api/household-people/${person.uuid}/social-security-statement`;
 
   beforeAll(async () => {
@@ -152,6 +160,21 @@ describe('Social Security statement routes', () => {
     expect(none.n).toBe(0);
   });
 
+  it('takes a statement without earnings, which leaves the plan the typed benefit', async () => {
+    const pat = await one(tenant, `INSERT INTO household_people (name, birth_date, relationship) VALUES ('Jo', '1981-08-08', 'partner') RETURNING id, uuid`);
+    const estimatesOnly = FIXTURE.replace(/<osss:EarningsRecord>[\s\S]*<\/osss:EarningsRecord>/, '').replace('<osss:Years>67</osss:Years>\n            </osss:RetirementAge>\n            <osss:Estimate>2186', '<osss:Years>75</osss:Years>\n            </osss:RetirementAge>\n            <osss:Estimate>2186');
+    const res = await request(app).post(url(pat)).send({ xml: estimatesOnly });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    // An age no law gives isn't kept (and isn't a 500 from the table's check).
+    expect(res.body.statement).toMatchObject({ full_retirement_age_months: null, full_retirement_estimate: null, earnings: [] });
+    const planUuid = await basePlanUuid();
+    await request(app).put(`/api/retirement/plans/${planUuid}/people/${pat.uuid}`).send({ ss_benefit_at_fra: '1500.00' });
+    const model = (await request(app).get(`/api/retirement/plans/${planUuid}/model`)).body as RetirementModelAnswer;
+    expect(model.model.people.find((p) => p.uuid === pat.uuid)?.ss_earnings ?? null).toBeNull();
+    await request(app).delete(url(pat));
+    await request(app).delete(`/api/retirement/plans/${planUuid}/people/${pat.uuid}`);
+  });
+
   it('refuses a child’s statement', async () => {
     const res = await request(app).post(url(child)).send({ xml: FIXTURE });
     expect(res.status).toBe(400);
@@ -172,8 +195,7 @@ describe('Social Security statement routes', () => {
   });
 
   it('the plan’s model reads it: the person computes from the earnings, a spouse without one types', async () => {
-    const plan = await request(app).post('/api/retirement/plans').send({ name: 'Base' });
-    expect(plan.status, JSON.stringify(plan.body)).toBe(201);
+    const plan = { body: { uuid: await basePlanUuid() } };
     await request(app).put(`/api/retirement/plans/${plan.body.uuid}/people/${self.uuid}`).send({ retirement_age_months: 55 * 12, annual_salary: '60000.00', ss_benefit_at_fra: '3000.00' });
     const res = await request(app).get(`/api/retirement/plans/${plan.body.uuid}/model`);
     expect(res.status).toBe(200);

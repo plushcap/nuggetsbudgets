@@ -227,12 +227,21 @@ export async function deleteSocialSecurityStatement(personUuid: string): Promise
   logger.info({ personId: person.id, statementId: deleted.id }, 'Social Security statement removed');
 }
 
-/** The earnings records a plan reads, by person id: the adults' statements only. */
+/**
+ * The earnings records a plan reads, by person id: the adults' statements with posted earnings. One
+ * with none (estimates only, or nothing posted yet) gives the plan nothing to compute from: the
+ * typed benefit stays.
+ */
 export async function statementRecordsByPerson(): Promise<Map<number, SsEarningsRecord>> {
   const rows = await getDb()
     .selectFrom('social_security_statements as s')
     .innerJoin('household_people as p', 'p.id', 's.person_id')
     .select(['s.person_id', 's.statement_date', 's.full_retirement_estimate', 's.earnings', 'p.relationship'])
     .execute();
-  return new Map(rows.filter((r) => takesSocialSecurityStatement(r.relationship as HouseholdRelationship)).map((r) => [r.person_id, recordOf(r)]));
+  return new Map(
+    rows
+      .filter((r) => takesSocialSecurityStatement(r.relationship as HouseholdRelationship))
+      .map((r) => [r.person_id, recordOf(r)] as const)
+      .filter(([, record]) => record.earnings.length > 0),
+  );
 }
