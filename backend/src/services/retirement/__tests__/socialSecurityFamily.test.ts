@@ -200,9 +200,14 @@ describe('the earnings test', () => {
       }).map((x) => [x.person_uuid, x]),
     );
     const withheld = p.get('a')?.earnings_test?.withheld ?? [];
-    expect(withheld[0]).toEqual({ year: 2031, earnings_cents: 10_000_000, cents: 12 * 220_600, months: 12, own_months: 0, spousal_months: 0 });
+    expect(withheld[0]).toMatchObject({ year: 2031, earnings_cents: 10_000_000, cents: 12 * 220_600, months: 12, own_months: 0, spousal_months: 0 });
     // Their own benefit was never withheld: nothing to recompute.
     expect(p.get('a')?.earnings_test?.own_monthly_from_fra_cents).toBe(186_000);
+    // The survivor benefit is: 72 months withheld (2031–2036), so from their survivor full retirement
+    // age (67, July 2037) it is paid as if taken at 60y6m + 72 months = 66y6m: 1 − 0.285 × 6/84 =
+    // 97.96% of $3,000, $2,938.
+    expect(withheld.reduce((sum, w) => sum + w.survivor_months, 0)).toBe(72);
+    expect(pays(p.get('a'))).toEqual(['survivor 2031-01..2037-07 220600', 'survivor 2037-07..2040-07 293800', 'own 2040-07..2066-01 186000', 'survivor 2040-07..2066-01 107800']);
   });
 
   it('recomputes a spousal benefit only for the months it was withheld in', () => {

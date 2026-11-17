@@ -2,7 +2,17 @@ import { monthIndexOf, previousDay } from './retirementDates.js';
 import type { RetirementModel, RetirementModelPerson } from './retirementModel.js';
 import { hasWages } from './retirementWork.js';
 import { modelTiming, partTimeEarnings, withPartTimeEarnings, type PlanOfPerson } from './retirementTiming.js';
-import { SS_MIN_CLAIM_AGE_MONTHS, SS_SURVIVOR_MIN_AGE_MONTHS, claimFactor, fullRetirementAgeMonths, monthlyBenefitCents, spousalFactor, survivorBenefitCents } from './socialSecurity.js';
+import {
+  SS_MIN_CLAIM_AGE_MONTHS,
+  SS_SURVIVOR_MIN_AGE_MONTHS,
+  claimFactor,
+  fullRetirementAgeMonths,
+  monthlyBenefitCents,
+  spousalFactor,
+  survivorBenefitCents,
+  survivorFullRetirementAgeMonths,
+  type DeceasedRecord,
+} from './socialSecurity.js';
 import { benefitAtFraCents, benefitSummary, ssaFiguresOn, type BenefitSummary, type RetirementAgeOverride } from './socialSecurityEarnings.js';
 import { CHILD_BENEFIT_END_AGE, CHILD_BENEFIT_SHARE, earningsTestExempt, earningsTestWithholding, familyMaximumCents } from './socialSecurityFamily.js';
 
@@ -56,14 +66,17 @@ import { CHILD_BENEFIT_END_AGE, CHILD_BENEFIT_SHARE, earningsTestExempt, earning
  *   months before full retirement age, at most what those months pay. In their first year with a
  *   month off work after claiming (SSA's grace year), a month without wages is paid whatever the
  *   year's earnings. At full retirement age the reduction of their own and spousal benefits is
- *   recomputed for the whole months withheld (as if claimed that much later), so they rise from then.
+ *   recomputed for the whole months withheld (as if claimed that much later), so they rise from then;
+ *   a survivor benefit likewise from their survivor full retirement age. Approximations: a month is
+ *   counted only when wholly withheld (SSA withholds whole months and refunds the excess), and a part
+ *   first year's withholding is the year's months' share, not taken from January.
  *   In a part first year the test reads the calendar year's earnings (the salary from January) and
  *   withholds the share of what is due that the year's months in the plan are.
  *
  * Left out: a spouse's benefit while caring for a child under 16 before 62 and a mother's or father's
  * benefit (both "child in care"), a disabled adult child's benefit (from a disability before 22, at
  * any age), the earnings test's withholding from a spouse's benefit on a working worker's record,
- * the recomputation of a survivor benefit for months withheld, the redistribution of what a survivor's
+ * the redistribution of what a survivor's
  * own benefit offsets, more than one former spouse, and the reduced-survivor limit for a survivor
  * already on a reduced benefit of their own.
  */
@@ -87,15 +100,17 @@ export interface SsWithholding {
   cents: number;
   /** The whole months withheld (SSA withholds from the year's first months on; a month part paid isn't counted). */
   months: number;
-  /** Of them, the months their own benefit, and a spousal benefit, was due in: what is recomputed at full retirement age. */
+  /** Of them, the months their own benefit, a spousal benefit and a survivor benefit was due in: what is recomputed at full retirement age. */
   own_months: number;
   spousal_months: number;
+  survivor_months: number;
 }
 
 /** The months withheld that are recomputed at full retirement age, by benefit. */
 interface WithheldMonths {
   own: number;
   spousal: number;
+  survivor: number;
 }
 
 /** A child's benefit on a person's record. */
@@ -261,6 +276,8 @@ export function socialSecurityPlans(
   }
   const familyMax = new Map([...earners.values()].map((e) => [e.person.uuid, e.pia > 0 ? familyMaximumCents(e.pia, e.eligibilityYear, figures) : 0]));
   const ageAt = (e: Earner, index: number): number => index - e.birthIndex - dayAdjustment(e.person.birth_date);
+  /** The month a person's survivor full retirement age starts paying (the claim-month rule). */
+  const survivorFraIndex = (e: Earner): number => e.birthIndex + survivorFullRetirementAgeMonths(e.person.birth_date) + dayAdjustment(e.person.birth_date);
   /** Their own benefit a month as claimed: in payment as typed, else the benefit at full retirement age × the claim factor. */
   const ownMonthlyOf = (e: Earner): number => (e.paid !== null ? e.paid : e.pia > 0 ? monthlyBenefitCents(e.pia, e.person.birth_date, e.claimAge) : 0);
   /**
@@ -290,6 +307,8 @@ export function socialSecurityPlans(
     survivorAmount: number;
     /** The full rate it counts at against the family maximum: the same benefit unreduced for the survivor's age. */
     survivorFullRate: number;
+    /** The deceased's record, to recompute the survivor benefit at the survivor's full retirement age for months withheld. */
+    survivorRecord: DeceasedRecord | null;
   }
   const pairings: Pairing[] = [];
   if (couple?.married) {
@@ -304,6 +323,7 @@ export function socialSecurityPlans(
       let survivorStart: number | null = null;
       let survivorAmount = 0;
       let survivorFullRate = 0;
+      let survivorRecord: DeceasedRecord | null = null;
       if (other.pia > 0 && other.deathIndex < self.deathIndex) {
         const at =
           survivorAge === null
@@ -320,6 +340,7 @@ export function socialSecurityPlans(
           survivorStart = at;
           survivorAmount = survivorBenefitCents(record, self.person.birth_date, ageAt(self, at));
           survivorFullRate = survivorBenefitCents(record, self.person.birth_date, 120 * 12);
+          survivorRecord = record;
         }
       }
       pairings.push({
@@ -330,6 +351,7 @@ export function socialSecurityPlans(
         survivorStart,
         survivorAmount,
         survivorFullRate,
+        survivorRecord,
       });
     }
   }
@@ -353,6 +375,8 @@ export function socialSecurityPlans(
     start: number;
     /** For a survivor's: the whole benefit; for a spouse's: the excess before the age reduction. */
     amount: number;
+    /** For a survivor's: the former spouse's record, to recompute it for months withheld. */
+    record?: DeceasedRecord;
   }
   const divorced = new Map<string, Divorced>();
   const divorcedIneligible = new Map<string, 'married_in_plan' | 'marriage_too_short'>();
@@ -378,17 +402,14 @@ export function socialSecurityPlans(
       const ownAt = survivorAge === null ? self.claimIndex : self.birthIndex + Math.max(SS_SURVIVOR_MIN_AGE_MONTHS, survivorAge) + dayAdjustment(self.person.birth_date);
       const start = Math.max(monthIndexOf(former.death_date) + 1, ownAt, self.birthIndex + SS_SURVIVOR_MIN_AGE_MONTHS + dayAdjustment(self.person.birth_date));
       if (start < self.deathIndex && former.benefit_at_fra_cents > 0) {
-        const amount = survivorBenefitCents(
-          {
-            benefit_at_fra_cents: former.benefit_at_fra_cents,
-            birth_date: former.birth_date,
-            claim_age_months: null,
-            death_age_months: monthIndexOf(former.death_date) - formerBirthIndex - dayAdjustment(former.birth_date),
-          },
-          self.person.birth_date,
-          ageAt(self, start),
-        );
-        if (amount > 0) divorced.set(self.person.uuid, { self, kind: 'survivor', start, amount });
+        const record: DeceasedRecord = {
+          benefit_at_fra_cents: former.benefit_at_fra_cents,
+          birth_date: former.birth_date,
+          claim_age_months: null,
+          death_age_months: monthIndexOf(former.death_date) - formerBirthIndex - dayAdjustment(former.birth_date),
+        };
+        const amount = survivorBenefitCents(record, self.person.birth_date, ageAt(self, start));
+        if (amount > 0) divorced.set(self.person.uuid, { self, kind: 'survivor', start, amount, record });
       }
     }
   }
@@ -396,7 +417,7 @@ export function socialSecurityPlans(
   // The months anything changes: each a stretch with the same benefits.
   const lastIndex = Math.max(startIndex, ...[...earners.values()].map((e) => e.deathIndex));
   const marks = new Set<number>([startIndex, lastIndex]);
-  for (const e of earners.values()) for (const index of [e.claimIndex, e.deathIndex, e.fraIndex]) marks.add(index);
+  for (const e of earners.values()) for (const index of [e.claimIndex, e.deathIndex, e.fraIndex, survivorFraIndex(e)]) marks.add(index);
   for (const p of pairings) {
     marks.add(p.spousalStart);
     marks.add(p.spousalEnd);
@@ -414,6 +435,17 @@ export function socialSecurityPlans(
 
   /** Each stretch's benefits by person, with the months withheld so far recomputed from full retirement age (`arf`). */
   const stretches = (arf: ReadonlyMap<string, WithheldMonths>) => {
+    /**
+     * A survivor benefit at `t`: as it started, or from the survivor's full retirement age recomputed
+     * for the months withheld before it, as if taken that much later (to their survivor full
+     * retirement age at most).
+     */
+    const survivorAt = (self: Earner, start: number, amount: number, record: DeceasedRecord | null, t: number): number => {
+      const months = arf.get(self.person.uuid)?.survivor ?? 0;
+      if (months <= 0 || record === null || t < survivorFraIndex(self)) return amount;
+      const fra = survivorFullRetirementAgeMonths(self.person.birth_date);
+      return survivorBenefitCents(record, self.person.birth_date, Math.min(fra, ageAt(self, start) + months));
+    };
     const out: { from: number; to: number; paid: Map<string, Kinds>; childPaid: Map<string, { record: string; as: 'worker' | 'survivor'; cents: number }>; capped: Set<string> }[] = [];
     for (let i = 0; i + 1 < edges.length; i += 1) {
       const from = edges[i] ?? 0;
@@ -466,8 +498,9 @@ export function socialSecurityPlans(
             spouseOffset = partner.self.pia;
           }
         }
-        if (partner && !living && partner.survivorStart !== null && t >= partner.survivorStart && alive(partner.self) && partner.survivorAmount > ownAt(partner.self)) {
-          survivorWhole = partner.survivorAmount;
+        const survivorNow = partner && partner.survivorStart !== null ? survivorAt(partner.self, partner.survivorStart, partner.survivorAmount, partner.survivorRecord, t) : 0;
+        if (partner && !living && partner.survivorStart !== null && t >= partner.survivorStart && alive(partner.self) && survivorNow > ownAt(partner.self)) {
+          survivorWhole = survivorNow;
           survivorFull = partner.survivorFullRate;
         }
         const kidFull = kids.reduce((sum, [, choice]) => sum + choice.rate, 0);
@@ -514,7 +547,7 @@ export function socialSecurityPlans(
           const age = months > 0 && t >= d.self.fraIndex ? Math.min(d.self.fra, startAge + months) : startAge;
           row.spousal += spousalPayable(d.amount, d.self.person.birth_date, age);
         } else {
-          row.survivor += Math.max(0, d.amount - row.own);
+          row.survivor += Math.max(0, survivorAt(d.self, d.start, d.amount, d.record ?? null, t) - row.own);
         }
       }
       out.push({ from, to, paid, childPaid, capped });
@@ -585,6 +618,7 @@ export function socialSecurityPlans(
         let months = 0;
         let ownMonths = 0;
         let spousalMonths = 0;
+        let survivorMonths = 0;
         for (const row of monthsDue) {
           const total = row.own + row.spousal + row.survivor + row.children;
           if (total <= 0) continue;
@@ -593,8 +627,9 @@ export function socialSecurityPlans(
           months += 1;
           if (row.own > 0) ownMonths += 1;
           if (row.spousal > 0) spousalMonths += 1;
+          if (row.survivor > 0) survivorMonths += 1;
         }
-        withheld.push({ year, earnings_cents: earnings, cents, months, own_months: ownMonths, spousal_months: spousalMonths });
+        withheld.push({ year, earnings_cents: earnings, cents, months, own_months: ownMonths, spousal_months: spousalMonths, survivor_months: survivorMonths });
       }
       if (withheld.length > 0) result.set(person.uuid, withheld);
     }
@@ -605,9 +640,12 @@ export function socialSecurityPlans(
   const withheld = earningsTest(first);
   // At full retirement age the reduction is recomputed for the whole months withheld.
   const arf = new Map<string, WithheldMonths>(
-    [...withheld.entries()].map(([uuid, years]) => [uuid, { own: years.reduce((sum, y) => sum + y.own_months, 0), spousal: years.reduce((sum, y) => sum + y.spousal_months, 0) }]),
+    [...withheld.entries()].map(([uuid, years]) => [
+      uuid,
+      { own: years.reduce((sum, y) => sum + y.own_months, 0), spousal: years.reduce((sum, y) => sum + y.spousal_months, 0), survivor: years.reduce((sum, y) => sum + y.survivor_months, 0) },
+    ]),
   );
-  const runs = [...arf.values()].some((m) => m.own > 0 || m.spousal > 0) ? stretches(arf) : first;
+  const runs = [...arf.values()].some((m) => m.own > 0 || m.spousal > 0 || m.survivor > 0) ? stretches(arf) : first;
 
   return [...earners.values()].map((e) => {
     const uuid = e.person.uuid;

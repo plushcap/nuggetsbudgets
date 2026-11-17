@@ -212,11 +212,14 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
       const first = test.withheld[0]?.year;
       const last = test.withheld[test.withheld.length - 1]?.year;
       const rise = test.own_monthly_from_fra_cents - plan.own_monthly_cents;
+      const person = model.people.find((p) => p.uuid === plan.person_uuid);
+      // A benefit in payment with no claim age: the plan can't recompute it, SSA would.
+      const noClaimAge = person !== undefined && (person.ss_benefit_in_payment_cents ?? null) !== null && person.ss_claim_age_months === null;
       warnings.push({
         code: 'SS_EARNINGS_TEST',
         account_uuid: null,
         person_uuid: plan.person_uuid,
-        message: `${nameOfPlan.get(plan.person_uuid) ?? 'Someone'} claims Social Security before full retirement age while still earning, so the earnings test withholds ${dollars(test.total_cents)}${first === undefined ? '' : first === last ? ` in ${first}` : ` from ${first} to ${last}`} (about ${test.months} ${test.months === 1 ? 'month' : 'months'} of benefits).${rise > 0 ? ` It isn’t lost: from full retirement age the benefit is recomputed, ${dollars(rise)} a month more.` : ''} Claiming after they stop work avoids it.`,
+        message: `${nameOfPlan.get(plan.person_uuid) ?? 'Someone'} claims Social Security before full retirement age while still earning, so the earnings test withholds ${dollars(test.total_cents)}${first === undefined ? '' : first === last ? ` in ${first}` : ` from ${first} to ${last}`} (about ${test.months} ${test.months === 1 ? 'month' : 'months'} of benefits).${rise > 0 ? ` It isn’t lost: from full retirement age the benefit is recomputed, ${dollars(rise)} a month more.` : ''}${noClaimAge ? ' SSA raises the benefit at full retirement age for the months withheld; enter the age they claimed at on the People tab and the plan does too.' : ''} Claiming after they stop work avoids it.`,
       });
     }
   }
