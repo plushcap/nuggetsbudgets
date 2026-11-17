@@ -21,6 +21,7 @@ import { centsToAmount } from '../../utils/currency';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { useRetirementClaiming } from './useRetirementProjection';
+import { RetryButton } from './WorkerFailure';
 
 /** The body that applies one person's ages of a strategy. */
 const agesBody = (ages: ClaimingStrategy['ages'][number], survivorSearched: boolean) => ({
@@ -44,10 +45,19 @@ interface ClaimingProps {
  */
 export const ClaimingSuggestions: React.FC<ClaimingProps> = ({ model, planUuid, basePlanUuid, isScenario, answer: given }) => {
   const fromWorker = useRetirementClaiming(given === undefined ? model : undefined);
-  const answer = given === undefined ? fromWorker : given;
+  const answer = given === undefined ? fromWorker.value : given;
   const put = usePutRetirementPlanPersonMutation();
   const create = useCreateRetirementPlanMutation();
   const [busy, setBusy] = useState(false);
+  if (given === undefined && fromWorker.status === 'failed') {
+    return (
+      <SectionCard title="When to claim Social Security" padded>
+        <Notice tone="danger" title="Couldn’t work out the best claim ages" actions={<RetryButton onRetry={fromWorker.retry} what="the best claim ages" size="2" />}>
+          The optimizer stopped before it answered. Retry runs it again.
+        </Notice>
+      </SectionCard>
+    );
+  }
   if (answer === null) {
     return (
       <SectionCard title="When to claim Social Security" padded>

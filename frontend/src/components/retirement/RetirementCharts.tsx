@@ -20,6 +20,9 @@ export interface YearMarker {
 
 const NARROW = '(max-width: 519px)';
 
+/** The charts' note when no other dollars are given. */
+const TODAYS_DOLLARS = 'In today’s dollars';
+
 /** Projected money in whole units of the ledger's currency: a projection is no more exact than that. */
 const WHOLE = { wholeUnits: true } as const;
 
@@ -161,14 +164,16 @@ const MarkerKey: React.FC<{ markers: readonly YearMarker[]; chart: ChartTheme }>
 interface BurnDownProps {
   years: readonly ProjectionYear[];
   markers: readonly YearMarker[];
+  /** What the figures are in ("In today’s dollars", or future dollars): the years are given in it. */
+  dollars?: string;
 }
 
 /**
- * The balances by tax treatment, stacked, year by year (today's dollars), with a line at each
+ * The balances by tax treatment, stacked, year by year (in the dollars given), with a line at each
  * retirement and Social Security claim: how the savings build while the household works and are
  * drawn down after.
  */
-export const BurnDownChart: React.FC<BurnDownProps> = ({ years, markers }) => {
+export const BurnDownChart: React.FC<BurnDownProps> = ({ years, markers, dollars = TODAYS_DOLLARS }) => {
   const chart = useChartTheme();
   const narrow = useMediaQuery(NARROW);
   const treatments = heldTreatments(years);
@@ -205,7 +210,7 @@ export const BurnDownChart: React.FC<BurnDownProps> = ({ years, markers }) => {
             )
           : 'No years to show.'
       }
-      note="In today’s dollars, at each year’s end"
+      note={`${dollars}, at each year’s end`}
       columns={['Year', ...treatments.map((t) => TREATMENT_SHORT[t]), 'Total']}
       rows={years.map((y) => [String(y.year), ...treatments.map((t) => <Money key={t} amount={centsToAmount(y.balances[t])} wholeUnits />), <Money key="total" amount={centsToAmount(y.total_balance_cents)} wholeUnits />])}
     >
@@ -267,28 +272,43 @@ function socialSecurityParts(y: ProjectionYear): { own: number; family: number }
   return { own, family };
 }
 type IncomeKey = (typeof INCOME_KEYS)[number];
-type IncomeBar = Record<IncomeKey, number> & { year: string; essentialSpending: number; allSpending: number };
+type IncomeBar = Record<IncomeKey, number> & { year: string; essentialSpending: number; allSpending: number; taxes: number; saved: number };
 
-/** A line over the bars: essential, then total spending, a point at each year's middle. */
-const spendingLines = (essentialColor: string, totalColor: string) =>
-  function SpendingLines({ bars, xScale, yScale }: BarCustomLayerProps<IncomeBar>) {
+/** The lines over the bars, by the bar's field each follows. */
+type OverLineKey = 'essentialSpending' | 'allSpending' | 'taxes' | 'saved';
+interface OverLine {
+  key: OverLineKey;
+  color: string;
+  dashed?: boolean;
+}
+
+/** What a line is called, in the legend and the data table. */
+const LINE_LABELS: Record<OverLineKey, string> = { allSpending: 'All spending', essentialSpending: 'Essential spending', taxes: 'Taxes', saved: 'Saved' };
+
+/** Lines over the bars: total and essential spending, the taxes and what is saved, a point at each year's middle. */
+const overLines = (lines: readonly OverLine[]) =>
+  function OverLines({ bars, xScale, yScale }: BarCustomLayerProps<IncomeBar>) {
     const byYear = new Map<string, IncomeBar>();
     for (const bar of bars) byYear.set(String(bar.data.indexValue), bar.data.data);
     const step = (xScale as unknown as { bandwidth: () => number }).bandwidth?.() ?? 0;
     const x = (year: string) => Number((xScale as unknown as (v: string) => number)(year)) + step / 2;
     const y = (v: number) => Number((yScale as unknown as (v: number) => number)(v));
-    const path = (key: 'essentialSpending' | 'allSpending') =>
-      [...byYear.entries()].map(([year, d], at) => `${at === 0 ? 'M' : 'L'}${x(year)},${y(d[key])}`).join(' ');
+    const path = (key: OverLineKey) => [...byYear.entries()].map(([year, d], at) => `${at === 0 ? 'M' : 'L'}${x(year)},${y(d[key])}`).join(' ');
     return (
       <g>
-        <path d={path('allSpending')} fill="none" stroke={totalColor} strokeWidth={2} />
-        <path d={path('essentialSpending')} fill="none" stroke={essentialColor} strokeWidth={2} strokeDasharray="5 4" />
+        {lines.map((line) => (
+          <path key={line.key} d={path(line.key)} fill="none" stroke={line.color} strokeWidth={2} {...(line.dashed ? { strokeDasharray: '5 4' } : {})} />
+        ))}
       </g>
     );
   };
 
-/** Each year's income by source, stacked, with what is drawn from savings, against the spending lines. */
-export const IncomeSpendingChart: React.FC<{ years: readonly ProjectionYear[] }> = ({ years }) => {
+/**
+ * Each year's income by source, stacked, with what is drawn from savings, against lines for the
+ * spending, the taxes and what is saved (contributions and the surplus): where the money comes
+ * from and where it goes. The taxes' and the savings' lines show when some year has them.
+ */
+export const IncomeSpendingChart: React.FC<{ years: readonly ProjectionYear[]; dollars?: string }> = ({ years, dollars = TODAYS_DOLLARS }) => {
   const chart = useChartTheme();
   const narrow = useMediaQuery(NARROW);
   const data: IncomeBar[] = years.map((y) => ({
@@ -302,24 +322,34 @@ export const IncomeSpendingChart: React.FC<{ years: readonly ProjectionYear[] }>
     'From savings': centsToAmount(y.withdrawals_total_cents),
     essentialSpending: centsToAmount(y.spending.essential_cents),
     allSpending: centsToAmount(y.spending.total_cents),
+    taxes: centsToAmount(y.taxes_cents),
+    saved: centsToAmount(y.contributions_cents + y.surplus_cents),
   }));
   const keys = INCOME_KEYS.filter((key) => data.some((d) => d[key] > 0));
   const colors = keys.map((key) => chart.series[INCOME_KEYS.indexOf(key) + 1] ?? chart.accent);
-  const axis = moneyAxis([0, ...data.map((d) => Math.max(d.allSpending, keys.reduce((s, k) => s + d[k], 0)))], 4);
+  const lines: OverLine[] = [
+    { key: 'essentialSpending', color: chart.warning, dashed: true },
+    { key: 'allSpending', color: chart.textStrong },
+    ...(years.some((y) => y.taxes_cents > 0) ? [{ key: 'taxes' as const, color: chart.negative }] : []),
+    ...(years.some((y) => y.contributions_cents + y.surplus_cents > 0) ? [{ key: 'saved' as const, color: chart.positive, dashed: true }] : []),
+  ];
+  const axis = moneyAxis([0, ...data.map((d) => Math.max(d.allSpending, d.taxes, d.saved, keys.reduce((s, k) => s + d[k], 0)))], 4);
   const ticks = new Set(yearTicks(years.map((y) => y.year), narrow ? 4 : 9));
   const retired = years.find((y) => y.income.salary_cents === 0 && y.withdrawals_total_cents > 0);
+  const taxCents = years.reduce((sum, y) => sum + y.taxes_cents, 0);
+  const savedCents = years.reduce((sum, y) => sum + y.contributions_cents + y.surplus_cents, 0);
   return (
     <ChartFigure
       card
       title="Income and spending by year"
-      summary={
+      summary={`${
         retired
           ? `From ${retired.year} the savings make up what income doesn’t cover: ${ledgerMoney(centsToAmount(retired.withdrawals_total_cents), WHOLE)} that year.`
           : 'Income covers spending in every year, without drawing on savings.'
-      }
-      note="In today’s dollars · bars: income and withdrawals · lines: spending"
-      columns={['Year', ...keys, 'Essential spending', 'All spending']}
-      rows={data.map((d) => [d.year, ...keys.map((k) => <Money key={k} amount={d[k]} wholeUnits />), <Money key="e" amount={d.essentialSpending} wholeUnits />, <Money key="t" amount={d.allSpending} wholeUnits />])}
+      } Over the plan, ${ledgerMoney(centsToAmount(taxCents), WHOLE)} goes in taxes and ${ledgerMoney(centsToAmount(savedCents), WHOLE)} is saved.`}
+      note={`${dollars} · bars: income and withdrawals · lines: spending, taxes and savings`}
+      columns={['Year', ...keys, ...lines.map((line) => LINE_LABELS[line.key])]}
+      rows={data.map((d) => [d.year, ...keys.map((k) => <Money key={k} amount={d[k]} wholeUnits />), ...lines.map((line) => <Money key={line.key} amount={d[line.key]} wholeUnits />)])}
     >
       <Box height="300px">
         <ResponsiveBar<IncomeBar>
@@ -337,7 +367,7 @@ export const IncomeSpendingChart: React.FC<{ years: readonly ProjectionYear[] }>
           axisBottom={{ tickSize: 0, tickPadding: 8, format: (value) => (ticks.has(String(value)) ? String(value) : '') }}
           axisLeft={{ tickSize: 0, tickPadding: 10, tickValues: axis.tickValues, format: (value) => axis.format(Number(value)) }}
           enableLabel={false}
-          layers={['grid', 'axes', 'bars', spendingLines(chart.warning, chart.textStrong), 'markers', 'legends']}
+          layers={['grid', 'axes', 'bars', overLines(lines), 'markers', 'legends']}
           theme={chart.nivo}
           tooltip={({ id, value, indexValue, data: d }) => (
             <ChartTooltipBox>
@@ -350,6 +380,9 @@ export const IncomeSpendingChart: React.FC<{ years: readonly ProjectionYear[] }>
               <Text as="div" size="2">
                 Spending: {ledgerMoney(d.allSpending, WHOLE)} ({ledgerMoney(d.essentialSpending, WHOLE)} essential)
               </Text>
+              <Text as="div" size="2">
+                Taxes: {ledgerMoney(d.taxes, WHOLE)} · Saved: {ledgerMoney(d.saved, WHOLE)}
+              </Text>
             </ChartTooltipBox>
           )}
         />
@@ -357,8 +390,7 @@ export const IncomeSpendingChart: React.FC<{ years: readonly ProjectionYear[] }>
       <Legend
         items={[
           ...keys.map((key, at) => ({ label: key, color: colors[at] ?? chart.accent, swatch: true })),
-          { label: 'All spending', color: chart.textStrong },
-          { label: 'Essential spending', color: chart.warning, dashed: true },
+          ...lines.map((line) => ({ label: LINE_LABELS[line.key], color: line.color, ...(line.dashed ? { dashed: true } : {}) })),
         ]}
       />
     </ChartFigure>

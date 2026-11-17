@@ -6,9 +6,6 @@
  */
 import '../../zodConfig';
 import { optimizeClaiming } from '@nuggets/shared';
-import type { RetirementWorkerRequest } from './useRetirementProjection';
+import { answerRequests } from './workerReply';
 
-self.onmessage = (event: MessageEvent<RetirementWorkerRequest>) => {
-  const { id, model } = event.data;
-  self.postMessage({ id, answer: optimizeClaiming(model) });
-};
+self.onmessage = answerRequests(optimizeClaiming);

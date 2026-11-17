@@ -94,6 +94,7 @@ beforeEach(() => vi.clearAllMocks());
 const planRow = (body: object, personUuid: string) => ({
   uuid: uuidFor(43, 1),
   person_uuid: personUuid,
+  in_plan: true,
   retirement_age_months: null,
   annual_salary: '0.00',
   salary_growth_percent: '0.000',

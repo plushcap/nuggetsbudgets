@@ -6,9 +6,6 @@
  */
 import '../../zodConfig';
 import { retirementConfidence } from '@nuggets/shared';
-import type { RetirementWorkerRequest } from './useRetirementProjection';
+import { answerRequests } from './workerReply';
 
-self.onmessage = (event: MessageEvent<RetirementWorkerRequest>) => {
-  const { id, model } = event.data;
-  self.postMessage({ id, answer: retirementConfidence(model) });
-};
+self.onmessage = answerRequests((model) => retirementConfidence(model));

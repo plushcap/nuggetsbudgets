@@ -27,6 +27,7 @@ import { mockApi, type ApiRequest, type ApiRoute } from '../../test/apiServer';
 import { account, uuidFor } from '../../test/fixtures';
 import '../../test/datePicker';
 import RetirementPage from '../RetirementPage';
+import { useLocation } from 'react-router-dom';
 
 /**
  * Planning → Retirement, through the API's edge: the page asks for the plans, the plan's model
@@ -351,7 +352,9 @@ describe('RetirementPage', () => {
     // The method, the risk assumptions, the seed and the legend, with Run again.
     expect(screen.getByText(/A Monte Carlo simulation/)).toBeInTheDocument();
     expect(screen.getByText(new RegExp(`stock ${RETIREMENT_RETURN_RISK.volatility_percent.stock}%`))).toBeInTheDocument();
-    expect(screen.getByText(/1,000 paths, seed 20261116\. Results vary with each run and over time/)).toBeInTheDocument();
+    expect(screen.getByText(/1,000 paths, seed 20261116\. Run again draws new markets/)).toBeInTheDocument();
+    // "Results vary" is said once, in the method.
+    expect(screen.getAllByText(/results vary/i)).toHaveLength(1);
     expect(screen.getAllByText(DISCLOSURE_TEXT)).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Run again' })).toBeInTheDocument();
     // How large and how late a shortfall is, and the chance of one before 85.
@@ -1425,5 +1428,229 @@ describe('RetirementPage: a Social Security statement', () => {
     await userEvent.click(within(confirm).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(server.calls('DELETE /household-people/:uuid/social-security-statement')).toHaveLength(1));
     expect(server.calls('DELETE /household-people/:uuid/social-security-statement')[0]?.params.uuid).toBe(SAM);
+  });
+});
+
+/** The address as the router has it, shown so a test can read what the page put there. */
+function Address() {
+  return <output data-testid="address">{useLocation().search}</output>;
+}
+const address = () => new URLSearchParams(screen.getByTestId('address').textContent ?? '');
+const renderPageAt = (route: string) =>
+  renderWithProviders(
+    <Theme>
+      <RetirementPage />
+      <Address />
+    </Theme>,
+    { route },
+  );
+/** A figure in whole dollars, as a number ("$1,234,567" → 1234567). */
+const dollarsIn = (text: string | null | undefined) => Number((text ?? '').replace(/[^\d]/g, ''));
+
+describe('RetirementPage: the Overview’s views, failures, scenarios and first setup', () => {
+  it('keeps the compare choice, the taxes view and the dollars in the address, beside the other parameters', async () => {
+    serve();
+    renderPageAt('/retirement?tab=overview');
+    await screen.findByRole('group', { name: 'Our plan at a glance' });
+    await userEvent.click(screen.getByRole('combobox', { name: 'Compare with' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Retire early' }));
+    expect(await screen.findByText('Compared with Retire early')).toBeInTheDocument();
+    expect(address().get('compare')).toBe(SCENARIO_UUID);
+    expect(address().get('tab')).toBe('overview');
+    await userEvent.click(screen.getByRole('radio', { name: 'Taxes by year' }));
+    expect(address().get('years')).toBe('taxes');
+    await userEvent.click(screen.getByRole('radio', { name: 'Future dollars' }));
+    expect(address().get('dollars')).toBe('future');
+    expect(address().get('compare')).toBe(SCENARIO_UUID);
+    // Back to the defaults: left out of the address.
+    await userEvent.click(screen.getByRole('radio', { name: 'Year by year' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Today’s dollars' }));
+    expect(address().has('years')).toBe(false);
+    expect(address().has('dollars')).toBe(false);
+  });
+
+  it('opens on the choices the address names', async () => {
+    serve();
+    renderPageAt(`/retirement?compare=${SCENARIO_UUID}&years=taxes&dollars=future`);
+    expect(await screen.findByRole('region', { name: 'Taxes by year' })).toBeInTheDocument();
+    expect(await screen.findByText('Compared with Retire early')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Future dollars' })).toBeChecked();
+    expect(screen.getByText(/^These answers are in today’s dollars/)).toBeInTheDocument();
+  });
+
+  it('shows the table and the charts in future dollars, and keeps the answer cards in today’s', async () => {
+    serve();
+    renderPageAt('/retirement');
+    const band = await screen.findByRole('group', { name: 'Our plan at a glance' });
+    await within(band).findByText('Sam retires · 85% confidence');
+    const cards = band.textContent;
+    const balanceIn2075 = () => screen.getByRole('rowheader', { name: '2075' }).closest('tr')?.lastElementChild?.textContent;
+    const today = dollarsIn(balanceIn2075());
+    await userEvent.click(screen.getByRole('radio', { name: 'Future dollars' }));
+    const table = screen.getByRole('region', { name: 'Year by year' });
+    expect(within(table).getByText(/^In future dollars \(each year’s own, at [\d.]+% inflation a year\), at steady returns$/)).toBeInTheDocument();
+    const inflation = 1 + DEFAULT_RETIREMENT_SETTINGS.inflation_percent / 100;
+    // 2075 is 49 years after the plan's start (2026): its balance in that year's dollars, to the dollar.
+    expect(Math.abs(dollarsIn(balanceIn2075()) - today * inflation ** 49)).toBeLessThan(today * inflation ** 49 * 0.001 + 2);
+    expect(screen.getByText(/^In future dollars \(each year’s own, at [\d.]+% inflation a year\) · bars/)).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Our plan at a glance' }).textContent).toBe(cards);
+  });
+
+  it('keeps the Year column in place as the tables scroll, and adds a treatment’s columns chosen', async () => {
+    serve();
+    renderPageAt('/retirement');
+    const table = await screen.findByRole('region', { name: 'Year by year' });
+    expect(within(table).getByRole('columnheader', { name: 'Year' }).className).toMatch(/\bsticky\b.*\bleft-0\b/);
+    expect(within(table).getByRole('rowheader', { name: '2075' }).className).toMatch(/\bsticky\b.*\bleft-0\b.*bg-\[var\(--color-panel-solid\)\]/);
+    await userEvent.click(within(table).getByRole('button', { name: /^Columns/ }));
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Balance: Traditional' }));
+    await userEvent.keyboard('{Escape}');
+    expect(within(table).getByRole('columnheader', { name: 'Balance: Traditional' })).toBeInTheDocument();
+    expect(JSON.parse(sessionStorage.getItem('retirement.yearColumns') ?? '[]')).toEqual(['balance_traditional']);
+    sessionStorage.removeItem('retirement.yearColumns');
+    await userEvent.click(screen.getByRole('radio', { name: 'Taxes by year' }));
+    const taxes = await screen.findByRole('region', { name: 'Taxes by year' });
+    expect(within(taxes).getByRole('rowheader', { name: '2075' }).className).toMatch(/\bsticky\b.*\bleft-0\b/);
+  });
+
+  it('on a phone, shows each year and its balance, each opening to its other figures from the keyboard', async () => {
+    const wide = window.matchMedia;
+    window.matchMedia = (query: string) => ({ ...wide(query), matches: query.includes('max-width: 519px') });
+    try {
+      serve();
+      renderPageAt('/retirement');
+      const table = await screen.findByRole('region', { name: 'Year by year' });
+      expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Year', 'Balance', 'Details']);
+      const toggle = within(table).getByRole('button', { name: 'Show 2030’s figures' });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      const details = document.getElementById(toggle.getAttribute('aria-controls') ?? '') as HTMLElement;
+      expect(details).not.toBeVisible();
+      toggle.focus();
+      await userEvent.keyboard('{Enter}');
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(toggle).toHaveAccessibleName('Hide 2030’s figures');
+      expect(details).toBeVisible();
+      for (const label of ['Income', 'Spending', 'Taxes', 'Saved', 'Withdrawn']) expect(within(details).getByText(label)).toBeInTheDocument();
+    } finally {
+      window.matchMedia = wide;
+    }
+  });
+
+  it('gives every chart a name, a summary and its data, and says “Income & events”, not cash flows', async () => {
+    serve();
+    renderPageAt(`/retirement?compare=${SCENARIO_UUID}`);
+    await screen.findByRole('group', { name: 'Market ups and downs' });
+    await screen.findByText('Compared with Retire early');
+    await screen.findByRole('img', { name: 'Savings across markets' });
+    const charts = screen.getAllByRole('img');
+    expect(charts.map((c) => c.getAttribute('aria-label'))).toEqual(
+      expect.arrayContaining(['Total savings, compared', 'Savings across markets', 'Savings by tax treatment', 'Income and spending by year', expect.stringMatching(/^Where the money goes in \d{4}$/)]),
+    );
+    for (const chart of charts) {
+      expect(chart.getAttribute('aria-label')).toBeTruthy();
+      expect(document.getElementById(chart.getAttribute('aria-describedby') ?? '')?.textContent?.length ?? 0).toBeGreaterThan(10);
+      expect(within(chart.closest('figure') as HTMLElement).getByRole('button', { name: /Show data/ })).toBeInTheDocument();
+    }
+    expect(document.body.textContent).not.toMatch(/cash flow/i);
+  });
+
+  it('says a failed worker failed, with Retry, never works it out on the page, and retries in a fresh worker', async () => {
+    const answering = AnsweringWorker.prototype.postMessage;
+    // Every worker fails: the page's workers (kept from the tests before) and any new one.
+    AnsweringWorker.prototype.postMessage = function fail(this: AnsweringWorker) {
+      this.dispatchEvent(new Event('error'));
+    };
+    let band: HTMLElement;
+    try {
+      serve();
+      renderPageAt('/retirement');
+      band = await screen.findByRole('group', { name: 'Our plan at a glance' });
+      expect(await within(band).findByText('Couldn’t work this out')).toBeInTheDocument();
+      expect(within(band).queryByText('Working it out…')).toBeNull();
+      expect(await screen.findByText('Couldn’t run the market simulation')).toBeInTheDocument();
+      // Nothing was simulated, here or anywhere.
+      expect(simulated).toHaveLength(0);
+    } finally {
+      AnsweringWorker.prototype.postMessage = answering;
+    }
+    await userEvent.click(within(band).getByRole('button', { name: 'Retry the earliest retirement' }));
+    expect(await within(band).findByText('Sam retires · 85% confidence')).toBeInTheDocument();
+    await userEvent.click(screen.getAllByRole('button', { name: 'Retry the market simulation' })[0] as HTMLElement);
+    expect(await screen.findByRole('group', { name: 'Market ups and downs' })).toBeInTheDocument();
+    expect(simulated).toHaveLength(1);
+    await userEvent.click(within(band).getByRole('button', { name: 'Retry the spending supported' }));
+    expect(within(band).queryByText('Couldn’t work this out')).toBeNull();
+  });
+
+  it('compares the base and every scenario in one table, opened on demand, reusing the shown plan’s answers', async () => {
+    const server = serve();
+    renderPageAt('/retirement');
+    await within(await screen.findByRole('group', { name: 'Our plan at a glance' })).findByText('Sam retires · 85% confidence');
+    expect(screen.queryByRole('region', { name: 'All scenarios compared' })).toBeNull();
+    const before = server.calls('GET /retirement/plans/:uuid/model').length;
+    const open = screen.getByRole('button', { name: 'Compare all scenarios' });
+    expect(open).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(open);
+    const table = await screen.findByRole('region', { name: 'All scenarios compared' });
+    const columns = within(table).getAllByRole('columnheader').map((h) => h.textContent);
+    expect(columns).toEqual(['Plan', 'Earliest at 85%', 'At steady returns', 'Success rate', 'Spending a month at 85%', 'At steady returns', 'Ending balance', 'What it changes']);
+    const scenarioRow = (await within(table).findByRole('rowheader', { name: /Retire early/ })).closest('tr') as HTMLElement;
+    await waitFor(() => expect(within(scenarioRow).getByText(/^(\d+%|under 1%|over 99%)$/)).toBeInTheDocument());
+    expect(scenarioRow).toHaveTextContent(/Sam: Retirement age/);
+    expect(scenarioRow).toHaveTextContent(/Sam: [A-Z][a-z]{2} \d{4}/);
+    const baseRow = within(table).getByRole('rowheader', { name: /Our plan/ }).closest('tr') as HTMLElement;
+    expect(baseRow).toHaveTextContent('The base plan');
+    expect(baseRow).toHaveTextContent('Shown');
+    // Only the scenario's model was fetched for it: the plan shown already has its answers.
+    expect(server.calls('GET /retirement/plans/:uuid/model').slice(before).map((c) => c.params.uuid)).not.toContain(BASE_UUID);
+  });
+
+  it('says on a scenario’s Overview what it changes', async () => {
+    serve();
+    renderPageAt(`/retirement?plan=${SCENARIO_UUID}`);
+    const card = await screen.findByRole('region', { name: 'What this scenario changes' });
+    expect(within(card).getByText('Sam')).toBeInTheDocument();
+    expect(within(card).getByText('Retirement age, Plan to age')).toBeInTheDocument();
+  });
+
+  it('guides a first setup while the plan has no spending, each step to its tab, and can be put away', async () => {
+    const answer = modelAnswer();
+    serve({ 'GET /retirement/plans/:uuid/model': () => ({ ...answer, model: { ...answer.model, spending: [] }, spending: [] }) });
+    const first = renderPageAt('/retirement');
+    const guide = await screen.findByRole('region', { name: 'Set up the plan' });
+    expect(within(guide).getByText('2 of 5 done')).toBeInTheDocument();
+    expect(within(guide).getByRole('progressbar', { name: 'Plan setup' })).toHaveAttribute('aria-valuetext', '2 of 5 steps done');
+    await userEvent.click(within(guide).getByRole('button', { name: 'None needed' }));
+    expect(within(guide).getByText('3 of 5 done')).toBeInTheDocument();
+    await userEvent.click(within(guide).getByRole('button', { name: 'Go to Spending' }));
+    expect(address().get('tab')).toBe('spending');
+    first.unmount();
+
+    renderPageAt('/retirement');
+    const again = await screen.findByRole('region', { name: 'Set up the plan' });
+    expect(within(again).getByText('3 of 5 done')).toBeInTheDocument();
+    await userEvent.click(within(again).getByRole('button', { name: 'Hide these steps' }));
+    expect(screen.queryByRole('region', { name: 'Set up the plan' })).toBeNull();
+    expect(JSON.parse(localStorage.getItem(`retirement.setupGuide.${BASE_UUID}`) ?? '{}')).toEqual({ noEvents: true, dismissed: true });
+    localStorage.removeItem(`retirement.setupGuide.${BASE_UUID}`);
+  });
+
+  it('shows no setup guide for a plan that has its people, accounts and spending', async () => {
+    serve();
+    renderPageAt('/retirement');
+    await screen.findByRole('group', { name: 'Our plan at a glance' });
+    expect(screen.queryByRole('region', { name: 'Set up the plan' })).toBeNull();
+  });
+
+  it('explains its words in plain language, opened from beside the answer cards', async () => {
+    serve();
+    renderPageAt('/retirement');
+    await screen.findByRole('group', { name: 'Our plan at a glance' });
+    const [fromCards] = screen.getAllByRole('button', { name: 'What these mean' });
+    await userEvent.click(fromCards as HTMLElement);
+    for (const term of ['Confidence', 'Success rate', 'Steady returns', 'Today’s dollars', 'Full retirement age']) expect(screen.getByText(term, { selector: 'dt' })).toBeVisible();
+    expect(screen.getByText(/at least 85 of every 100 market paths/)).toBeInTheDocument();
+    // The focus moves to the glossary, so the keyboard is where the words are.
+    expect(document.activeElement?.textContent).toMatch(/^What these mean/);
   });
 });
