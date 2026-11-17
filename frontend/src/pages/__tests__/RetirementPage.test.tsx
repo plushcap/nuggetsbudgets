@@ -6,12 +6,15 @@ import {
   DEFAULT_RETIREMENT_SETTINGS,
   DISCLOSURE_TEXT,
   RETIREMENT_RETURN_RISK,
+  benefitAtFraCents,
   projectRetirement,
   simulateRetirement,
   type ProjectionYear,
   type RetirementModel,
   type RetirementModelAnswer,
   type RetirementPlan,
+  type SocialSecurityStatementAnswer,
+  type SsEarningsRecord,
 } from '@nuggets/shared';
 import { solveRetirement, type RetirementWorkerRequest } from '../../components/retirement/useRetirementProjection';
 import { renderWithProviders } from '../../test/renderWithProviders';
@@ -230,6 +233,7 @@ function serve(
     'GET /retirement/plans/:uuid/cash-flows': { cash_flows: [] },
     'GET /accounts': { accounts: [k401(splitAsOf)] },
     'GET /accounts/:uuid': k401(splitAsOf),
+    'GET /household-people/:uuid/social-security-statement': { statement: null },
     ...extra,
   });
 }
@@ -1046,5 +1050,151 @@ describe('RetirementPage', () => {
     expect(put?.params.uuid).toBe(SCENARIO_UUID);
     expect(put?.body).toEqual({ settings: { inflation_percent: 3 } });
     expect(screen.getByRole('link', { name: /Vanguard VCMM/ })).toHaveAttribute('href', expect.stringContaining('vanguard.com'));
+  });
+});
+
+describe('RetirementPage: a Social Security statement', () => {
+  // A made-up record for Sam (born 1980): $60,000 a year from 2002 to 2025.
+  const record: SsEarningsRecord = {
+    statement_date: '2026-03-02',
+    earnings: Array.from({ length: 24 }, (_, i) => ({ year: 2002 + i, cents: 6_000_000 })),
+    fra_estimate_cents: 260_000,
+  };
+  const statement: SocialSecurityStatementAnswer = {
+    uuid: uuidFor(44, 1),
+    person_uuid: SAM,
+    statement_date: '2026-03-02',
+    age_days: 259,
+    stale: false,
+    birth_date: '1980-05-15',
+    birth_date_matches: true,
+    full_retirement_age_months: 804,
+    full_retirement_estimate: '2600.00',
+    estimates: { by_age: [], early: null, delayed: null, disability: null, death_benefit: null, survivors: { child: null, family: null, retired_spouse: null, spouse_with_child: null } },
+    earnings: record.earnings.map((e) => ({ year: e.year, fica: '60000.00', medicare: '60000.00' })),
+    computed: { credits: 96, insured: true, statement_assumption_benefit: '2600.00', difference_percent: 0, differs: false },
+    created_at: STAMP,
+    updated_at: STAMP,
+  };
+  const withStatement = (extra: Record<string, ApiRoute> = {}) =>
+    serve({
+      'GET /retirement/plans/:uuid/model': (req: ApiRequest) => modelAnswer({ planUuid: req.params.uuid, samOver: { ss_earnings: record, retirement_age_months: 55 * 12 } }),
+      'GET /household-people/:uuid/social-security-statement': { statement },
+      ...extra,
+    });
+
+  it('offers to add one, with where to download it, and uploads the file', async () => {
+    const server = serve({ 'POST /household-people/:uuid/social-security-statement': { status: 201, body: { statement } } });
+    renderPage('/retirement?tab=people');
+    const samCard = await screen.findByRole('region', { name: 'Sam' });
+    expect(await within(samCard).findByText(/Download Statement Data as an XML file/)).toBeInTheDocument();
+    expect(within(samCard).getByRole('link', { name: 'ssa.gov/myaccount' })).toHaveAttribute('href', 'https://www.ssa.gov/myaccount/');
+    const input = samCard.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(within(samCard).getByRole('button', { name: 'Add your Social Security statement' })).toBeInTheDocument();
+    await userEvent.upload(input, new File(['<osss:OnlineSocialSecurityStatementData/>'], 'Statement.xml', { type: 'text/xml' }));
+    await waitFor(() => expect(server.calls('POST /household-people/:uuid/social-security-statement')).toHaveLength(1));
+    const [post] = server.calls('POST /household-people/:uuid/social-security-statement');
+    expect(post?.params.uuid).toBe(SAM);
+    expect((post?.body as FormData).get('file')).toBeInstanceOf(File);
+  });
+
+  it('shows what the statement says and the benefit this plan uses at its retirement age', async () => {
+    withStatement();
+    renderPage('/retirement?tab=people');
+    const samCard = await screen.findByRole('region', { name: 'Sam' });
+    const planned = benefitAtFraCents({ ...modelAnswer().model.people[0]!, ss_earnings: record, retirement_age_months: 55 * 12 }, '2026-11-16') ?? 0;
+    const dollars = `$${(planned / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
+    expect(await within(samCard).findByText('SSA’s estimate at full retirement age')).toBeInTheDocument();
+    expect(within(samCard).getByText('Our calculation of the statement')).toBeInTheDocument();
+    expect(within(samCard).getByText(/If Sam stops work at 55:/)).toHaveTextContent(`${dollars} a month at full retirement age, instead of $2,600.00 on the statement`);
+    // The benefit row says it is the statement's, not the $3,000 typed.
+    expect(within(samCard).getByText(/From the statement’s earnings at this retirement age, in place of the/)).toHaveTextContent('$3,000.00');
+    // Past 40, the count alone: 96 posted (24 years) and 40 from the plan's salary to 55 (2026 to May 2035).
+    const credits = within(samCard).getByText('Credits').closest('div')!.parentElement!;
+    expect(credits).toHaveTextContent('136');
+    expect(credits).not.toHaveTextContent('of 40');
+    expect(credits).toHaveTextContent('40 needed; 96 posted, the rest from the work in this plan.');
+    await userEvent.click(within(samCard).getByRole('button', { name: 'Show earnings' }));
+    const table = within(samCard).getByRole('table');
+    expect(within(table).getByRole('rowheader', { name: '2025' })).toBeInTheDocument();
+    // The plan's salary to 55 (May 2035): 2026 on, planned.
+    expect(within(table).getByRole('rowheader', { name: '2030 Planned' })).toBeInTheDocument();
+  });
+
+  it('below 40 credits, says how many of the 40 needed', async () => {
+    // Seven posted years, and Sam not working: 28 credits, all posted.
+    const short = { ...record, earnings: record.earnings.slice(0, 7) };
+    serve({
+      'GET /retirement/plans/:uuid/model': (req: ApiRequest) => modelAnswer({ planUuid: req.params.uuid, samOver: { ss_earnings: short, retirement_age_months: null } }),
+      'GET /household-people/:uuid/social-security-statement': { statement: { ...statement, earnings: statement.earnings.slice(0, 7), computed: { ...statement.computed, credits: 28, insured: false } } },
+    });
+    renderPage('/retirement?tab=people');
+    const samCard = await screen.findByRole('region', { name: 'Sam' });
+    const credits = (await within(samCard).findByText('Credits')).closest('div')!.parentElement!;
+    expect(credits).toHaveTextContent('28 of 40 needed');
+    expect(credits).toHaveTextContent('28 posted.');
+    expect(within(samCard).getByText('Fewer than 40 credits')).toBeInTheDocument();
+  });
+
+  it('takes the typed benefit out of the dialog while there is a statement', async () => {
+    withStatement();
+    renderPage('/retirement?tab=people');
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText('Social Security at full retirement age, a month')).toBeDisabled();
+    expect(within(dialog).getByText(/From Sam’s Social Security statement/)).toBeInTheDocument();
+  });
+
+  it('warns when the statement is old or our calculation differs', async () => {
+    withStatement({
+      'GET /household-people/:uuid/social-security-statement': {
+        statement: { ...statement, stale: true, age_days: 500, statement_date: '2025-07-04', computed: { ...statement.computed, differs: true, difference_percent: 4.2, statement_assumption_benefit: '2709.00' } },
+      },
+    });
+    renderPage('/retirement?tab=people');
+    const samCard = await screen.findByRole('region', { name: 'Sam' });
+    expect(await within(samCard).findByText('Time for a new statement')).toBeInTheDocument();
+    expect(within(samCard).getByText('Our calculation differs from SSA’s')).toBeInTheDocument();
+  });
+
+  it('says when a statement has no earnings to work from, and keeps the typed benefit', async () => {
+    serve({ 'GET /household-people/:uuid/social-security-statement': { statement: { ...statement, earnings: [] } } });
+    renderPage('/retirement?tab=people');
+    const samCard = await screen.findByRole('region', { name: 'Sam' });
+    expect(await within(samCard).findByText('No earnings on this statement')).toBeInTheDocument();
+    expect(within(samCard).getByRole('button', { name: 'Replace' })).toBeInTheDocument();
+    expect(within(samCard).queryByText('Our calculation of the statement')).toBeNull();
+  });
+
+  it('with no typed benefit, the no-earnings notice doesn’t say the typed one is used', async () => {
+    serve({
+      'GET /retirement/plans/:uuid/model': (req: ApiRequest) => modelAnswer({ planUuid: req.params.uuid, samOver: { ss_benefit_at_fra_cents: null } }),
+      'GET /household-people/:uuid/social-security-statement': { statement: { ...statement, earnings: [{ year: 2025, fica: null, medicare: null }] } },
+    });
+    renderPage('/retirement?tab=people');
+    const samCard = await screen.findByRole('region', { name: 'Sam' });
+    const notice = await within(samCard).findByText('No earnings on this statement');
+    expect(notice.closest('[role="note"]')).not.toHaveTextContent('uses the benefit typed');
+    expect(notice.closest('[role="note"]')).toHaveTextContent('none is typed');
+  });
+
+  it('shows the statement’s figures as soon as it is uploaded, before the plan’s model has caught up', async () => {
+    // The model still has no record for Sam (it hasn't refetched): the statement's own earnings are used.
+    serve({ 'GET /household-people/:uuid/social-security-statement': { statement } });
+    renderPage('/retirement?tab=people');
+    const samCard = await screen.findByRole('region', { name: 'Sam' });
+    expect(await within(samCard).findByText('Our calculation of the statement')).toBeInTheDocument();
+    expect(within(samCard).queryByText('No earnings on this statement')).toBeNull();
+  });
+
+  it('removes it after asking', async () => {
+    const server = withStatement({ 'DELETE /household-people/:uuid/social-security-statement': ok });
+    renderPage('/retirement?tab=people');
+    const samCard = await screen.findByRole('region', { name: 'Sam' });
+    await userEvent.click(await within(samCard).findByRole('button', { name: 'Remove Sam’s Social Security statement' }));
+    const confirm = await screen.findByRole('alertdialog');
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(server.calls('DELETE /household-people/:uuid/social-security-statement')).toHaveLength(1));
+    expect(server.calls('DELETE /household-people/:uuid/social-security-statement')[0]?.params.uuid).toBe(SAM);
   });
 });

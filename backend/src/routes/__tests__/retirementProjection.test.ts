@@ -170,9 +170,11 @@ describe('Retirement projection and account facts routes', () => {
       ]);
       expect(answer.disclosure).toBe(DISCLOSURE_TEXT);
       // Neither account has a mix of its own (nor uses its holdings' look-through): the default 60/40, with a prompt each.
+      // And Alex's typed benefit goes with stopping work at 62, five years before claiming at 67.
       expect(answer.warnings.map((w) => [w.code, w.account_uuid]).sort()).toEqual(
-        [brokerage.uuid, workplace.uuid].map((uuid) => ['ASSET_MIX_MISSING', uuid]).sort(),
+        [...[brokerage.uuid, workplace.uuid].map((uuid) => ['ASSET_MIX_MISSING', uuid]), ['SS_BENEFIT_ASSUMES_WORK', null]].sort(),
       );
+      expect(answer.people[0]).toMatchObject({ ss_benefit_source: 'typed', ss_typed_benefit_at_fra: '2500.00', ss_statement: null });
       expect(answer.assumptions.settings).toEqual(model.settings);
       const set = RETIREMENT_RETURN_SETS.vanguard_2026_09;
       expect(answer.assumptions.returns).toEqual({ stock_percent: set.stock_percent, bond_percent: set.bond_percent, cash_percent: set.cash_percent });

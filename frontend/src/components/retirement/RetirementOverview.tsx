@@ -62,7 +62,8 @@ export function yearMarkers(model: RetirementModel): YearMarker[] {
       const year = yearAt(person.birth_date, person.retirement_age_months);
       if (year <= deathYear) at(year).retire.push(person.name);
     }
-    if (person.ss_benefit_at_fra_cents !== null) {
+    // A claim with a benefit: typed, or a statement's earnings record.
+    if (person.ss_benefit_at_fra_cents !== null || person.ss_earnings) {
       const year = yearAt(person.birth_date, person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date));
       if (year <= deathYear) at(year).claim.push(person.name);
     }
@@ -398,6 +399,7 @@ const WARNING_TITLES: Record<RetirementModelWarning['code'], string> = {
   ASSET_MIX_MISSING: 'A mix is assumed',
   DEATH_AGE_PASSED: 'A death age has passed',
   PENSION_SURVIVOR_UNSET: 'A pension stops at a death',
+  SS_BENEFIT_ASSUMES_WORK: 'Social Security may be overstated',
 };
 
 /** Overview: the plan's answers, its charts and its year-by-year table. */

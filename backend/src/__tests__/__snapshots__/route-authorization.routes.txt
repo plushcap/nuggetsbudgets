@@ -187,6 +187,9 @@ member          GET    /api/household-people
 member          POST   /api/household-people
 member          DELETE /api/household-people/:uuid
 member          PUT    /api/household-people/:uuid
+member          DELETE /api/household-people/:uuid/social-security-statement
+member          GET    /api/household-people/:uuid/social-security-statement
+member          POST   /api/household-people/:uuid/social-security-statement
 member          GET    /api/images/:uuid
 orgAdmin        GET    /api/import/accounts
 member          POST   /api/import/fix-budget-period-items

@@ -1,0 +1,210 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osss:OnlineSocialSecurityStatementData xmlns:osss="http://ssa.gov/osss/schemas/2.0">
+    <osss:FileCreationDate>2026-06-01T09:30:00.000-04:00</osss:FileCreationDate>
+    <osss:UserInformation>
+        <osss:Name>Morgan Example</osss:Name>
+        <osss:DateOfBirth>1975-06-15</osss:DateOfBirth>
+    </osss:UserInformation>
+    <osss:EstimatedBenefits>
+        <osss:EarlyRetirementEstimate>
+            <osss:RetirementAge>
+                <osss:Years>62</osss:Years>
+            </osss:RetirementAge>
+            <osss:Estimate>1506</osss:Estimate>
+        </osss:EarlyRetirementEstimate>
+        <osss:FullRetirementEstimate>
+            <osss:RetirementAge>
+                <osss:Years>67</osss:Years>
+            </osss:RetirementAge>
+            <osss:Estimate>2186</osss:Estimate>
+        </osss:FullRetirementEstimate>
+        <osss:DelayedRetirementEstimate>
+            <osss:RetirementAge>
+                <osss:Years>70</osss:Years>
+            </osss:RetirementAge>
+            <osss:Estimate>2721</osss:Estimate>
+        </osss:DelayedRetirementEstimate>
+        <osss:Age62RetirementEstimate>
+            <osss:RetirementAge>
+                <osss:Years>62</osss:Years>
+            </osss:RetirementAge>
+            <osss:Estimate>1506</osss:Estimate>
+        </osss:Age62RetirementEstimate>
+        <osss:Age63RetirementEstimate>
+            <osss:RetirementAge>
+                <osss:Years>63</osss:Years>
+            </osss:RetirementAge>
+            <osss:Estimate>1621</osss:Estimate>
+        </osss:Age63RetirementEstimate>
+        <osss:Age64RetirementEstimate>
+            <osss:RetirementAge>
+                <osss:Years>64</osss:Years>
+            </osss:RetirementAge>
+            <osss:Estimate>1735</osss:Estimate>
+        </osss:Age64RetirementEstimate>
+        <osss:Age65RetirementEstimate>
+            <osss:RetirementAge>
+                <osss:Years>65</osss:Years>
+            </osss:RetirementAge>
+            <osss:Estimate>1885</osss:Estimate>
+        </osss:Age65RetirementEstimate>
+        <osss:Age66RetirementEstimate>
+            <osss:RetirementAge>
+                <osss:Years>66</osss:Years>
+            </osss:RetirementAge>
+            <osss:Estimate>2036</osss:Estimate>
+        </osss:Age66RetirementEstimate>
+        <osss:Age67RetirementEstimate>
+            <osss:RetirementAge>
+                <osss:Years>67</osss:Years>
+            </osss:RetirementAge>
+            <osss:Estimate>2186</osss:Estimate>
+        </osss:Age67RetirementEstimate>
+        <osss:Age68RetirementEstimate>
+            <osss:RetirementAge>
+                <osss:Years>68</osss:Years>
+            </osss:RetirementAge>
+            <osss:Estimate>2366</osss:Estimate>
+        </osss:Age68RetirementEstimate>
+        <osss:Age69RetirementEstimate>
+            <osss:RetirementAge>
+                <osss:Years>69</osss:Years>
+            </osss:RetirementAge>
+            <osss:Estimate>2544</osss:Estimate>
+        </osss:Age69RetirementEstimate>
+        <osss:Age70RetirementEstimate>
+            <osss:RetirementAge>
+                <osss:Years>70</osss:Years>
+            </osss:RetirementAge>
+            <osss:Estimate>2721</osss:Estimate>
+        </osss:Age70RetirementEstimate>
+        <osss:DisabilityEstimate>1850</osss:DisabilityEstimate>
+        <osss:OneTimeDeathBenefit>255</osss:OneTimeDeathBenefit>
+        <osss:SurvivorsEstimateChild>1300</osss:SurvivorsEstimateChild>
+        <osss:SurvivorsEstimateFamily>3400</osss:SurvivorsEstimateFamily>
+        <osss:SurvivorsEstimateRetired>1750</osss:SurvivorsEstimateRetired>
+        <osss:SurvivorsEstimateSpouseChild>1300</osss:SurvivorsEstimateSpouseChild>
+    </osss:EstimatedBenefits>
+    <osss:EarningsRecord>
+        <osss:Earnings startYear="1997" endYear="1997">
+            <osss:FicaEarnings>14250</osss:FicaEarnings>
+            <osss:MedicareEarnings>14250</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="1998" endYear="1998">
+            <osss:FicaEarnings>15248</osss:FicaEarnings>
+            <osss:MedicareEarnings>15248</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="1999" endYear="1999">
+            <osss:FicaEarnings>16315</osss:FicaEarnings>
+            <osss:MedicareEarnings>16315</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2000" endYear="2000">
+            <osss:FicaEarnings>17457</osss:FicaEarnings>
+            <osss:MedicareEarnings>17457</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2001" endYear="2001">
+            <osss:FicaEarnings>18679</osss:FicaEarnings>
+            <osss:MedicareEarnings>18679</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2002" endYear="2002">
+            <osss:FicaEarnings>19986</osss:FicaEarnings>
+            <osss:MedicareEarnings>19986</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2003" endYear="2003">
+            <osss:FicaEarnings>21385</osss:FicaEarnings>
+            <osss:MedicareEarnings>21385</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2004" endYear="2004">
+            <osss:FicaEarnings>22882</osss:FicaEarnings>
+            <osss:MedicareEarnings>22882</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2005" endYear="2005">
+            <osss:FicaEarnings>24484</osss:FicaEarnings>
+            <osss:MedicareEarnings>24484</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2006" endYear="2006">
+            <osss:FicaEarnings>26198</osss:FicaEarnings>
+            <osss:MedicareEarnings>26198</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2007" endYear="2007">
+            <osss:FicaEarnings>28032</osss:FicaEarnings>
+            <osss:MedicareEarnings>28032</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2008" endYear="2008">
+            <osss:FicaEarnings>29994</osss:FicaEarnings>
+            <osss:MedicareEarnings>29994</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2009" endYear="2009">
+            <osss:FicaEarnings>31044</osss:FicaEarnings>
+            <osss:MedicareEarnings>31044</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2010" endYear="2010">
+            <osss:FicaEarnings>32130</osss:FicaEarnings>
+            <osss:MedicareEarnings>32130</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2011" endYear="2011">
+            <osss:FicaEarnings>33255</osss:FicaEarnings>
+            <osss:MedicareEarnings>33255</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2012" endYear="2012">
+            <osss:FicaEarnings>34419</osss:FicaEarnings>
+            <osss:MedicareEarnings>34419</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2013" endYear="2013">
+            <osss:FicaEarnings>35624</osss:FicaEarnings>
+            <osss:MedicareEarnings>35624</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2014" endYear="2014">
+            <osss:FicaEarnings>36870</osss:FicaEarnings>
+            <osss:MedicareEarnings>36870</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2015" endYear="2015">
+            <osss:FicaEarnings>38161</osss:FicaEarnings>
+            <osss:MedicareEarnings>38161</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2016" endYear="2016">
+            <osss:FicaEarnings>39497</osss:FicaEarnings>
+            <osss:MedicareEarnings>39497</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2017" endYear="2017">
+            <osss:FicaEarnings>40879</osss:FicaEarnings>
+            <osss:MedicareEarnings>40879</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2018" endYear="2018">
+            <osss:FicaEarnings>42310</osss:FicaEarnings>
+            <osss:MedicareEarnings>42310</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2019" endYear="2019">
+            <osss:FicaEarnings>43791</osss:FicaEarnings>
+            <osss:MedicareEarnings>43791</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2020" endYear="2020">
+            <osss:FicaEarnings>45323</osss:FicaEarnings>
+            <osss:MedicareEarnings>45323</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2021" endYear="2021">
+            <osss:FicaEarnings>46910</osss:FicaEarnings>
+            <osss:MedicareEarnings>46910</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2022" endYear="2022">
+            <osss:FicaEarnings>48551</osss:FicaEarnings>
+            <osss:MedicareEarnings>48551</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2023" endYear="2023">
+            <osss:FicaEarnings>50251</osss:FicaEarnings>
+            <osss:MedicareEarnings>50251</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2024" endYear="2024">
+            <osss:FicaEarnings>52009</osss:FicaEarnings>
+            <osss:MedicareEarnings>52009</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:Earnings startYear="2025" endYear="2025">
+            <osss:FicaEarnings>53830</osss:FicaEarnings>
+            <osss:MedicareEarnings>53830</osss:MedicareEarnings>
+        </osss:Earnings>
+        <osss:FicaTaxTotalEmployer>61000</osss:FicaTaxTotalEmployer>
+        <osss:FicaTaxTotalIndividual>61000</osss:FicaTaxTotalIndividual>
+        <osss:MedicareTaxTotalEmployer>14300</osss:MedicareTaxTotalEmployer>
+        <osss:MedicareTaxTotalIndividual>14300</osss:MedicareTaxTotalIndividual>
+    </osss:EarningsRecord>
+</osss:OnlineSocialSecurityStatementData>

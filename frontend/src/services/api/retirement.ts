@@ -40,8 +40,9 @@ import {
   type RetirementSpendingItem,
   type RetirementSpendingItemBody,
   type AccountRetirementFactsInput,
+  type SocialSecurityStatementGetAnswer,
 } from '@nuggets/shared';
-import { apiDelete, apiGet, apiPost, apiPut } from './base';
+import { apiDelete, apiGet, apiPost, apiPostFormData, apiPut } from './base';
 import { parseAnswer } from './parseAnswer';
 
 // Household people.
@@ -58,6 +59,22 @@ export const updateHouseholdPerson = async (uuid: string, data: HouseholdPersonU
 /** 409 PERSON_IN_USE while a plan, a milestone or a cash flow names them. */
 export const deleteHouseholdPerson = async (uuid: string): Promise<void> => {
   await apiDelete<unknown>(`/household-people/${uuid}`);
+};
+
+// An adult's SSA Statement.
+
+export const getSocialSecurityStatement = async (personUuid: string): Promise<SocialSecurityStatementGetAnswer> =>
+  apiGet<SocialSecurityStatementGetAnswer>(`/household-people/${personUuid}/social-security-statement`);
+
+/** The Statement data XML file itself; 400 SS_STATEMENT_INVALID when it isn't one, 413 when too large. */
+export const uploadSocialSecurityStatement = async (personUuid: string, file: File): Promise<SocialSecurityStatementGetAnswer> => {
+  const form = new FormData();
+  form.append('file', file);
+  return apiPostFormData<SocialSecurityStatementGetAnswer>(`/household-people/${personUuid}/social-security-statement`, form);
+};
+
+export const deleteSocialSecurityStatement = async (personUuid: string): Promise<void> => {
+  await apiDelete<unknown>(`/household-people/${personUuid}/social-security-statement`);
 };
 
 // Plans and scenarios.

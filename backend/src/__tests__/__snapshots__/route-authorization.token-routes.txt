@@ -36,6 +36,9 @@ read   GET    /api/household-people
 write  POST   /api/household-people
 write  DELETE /api/household-people/:uuid
 write  PUT    /api/household-people/:uuid
+write  DELETE /api/household-people/:uuid/social-security-statement
+read   GET    /api/household-people/:uuid/social-security-statement
+write  POST   /api/household-people/:uuid/social-security-statement
 write  POST   /api/investments/compositions
 write  POST   /api/investments/corporate-actions/merger-cash
 write  POST   /api/investments/corporate-actions/merger-stock

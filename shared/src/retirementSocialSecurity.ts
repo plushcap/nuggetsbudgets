@@ -1,6 +1,7 @@
 import { monthIndexOf } from './retirementDates.js';
 import type { RetirementModel, RetirementModelPerson } from './retirementModel.js';
 import { fullRetirementAgeMonths, monthlyBenefitCents, spousalTopUpCents, survivorBenefitCents } from './socialSecurity.js';
+import { benefitAtFraCents, type RetirementAgeOverride } from './socialSecurityEarnings.js';
 
 /**
  * Each in-plan person's Social Security over their life in the plan, as the projection pays it: their
@@ -11,7 +12,11 @@ import { fullRetirementAgeMonths, monthlyBenefitCents, spousalTopUpCents, surviv
  * - **Married** is one in-plan `self` and one in-plan `spouse`: only a spouse has spousal and survivor
  *   benefits. A `partner` has none (Social Security pays them only on a marriage); the answer says so.
  * - **Own benefit:** the benefit at full retirement age × the claim factor, from the claim month (see
- *   the engine), to their death.
+ *   the engine), to their death. The benefit at full retirement age is the one computed from their
+ *   SSA Statement's earnings record at the retirement age under test when they have one
+ *   (`benefitAtFraCents`, socialSecurityEarnings.ts: so a plan that stops work early, or the
+ *   earliest-retirement search, gets the smaller benefit), else the figure typed. The spousal and
+ *   survivor benefits below read the same figure for the worker.
  * - **Spousal top-up:** from the later of their own claim and the worker's (deemed filing: never before
  *   their own claim), while both are alive, max(0, ½ worker's benefit at full retirement age − own),
  *   reduced for a start before their full retirement age (25/36 % a month for 36 months, 5/12 %
@@ -80,18 +85,24 @@ export function marriedCouple(model: Pick<RetirementModel, 'people'>): [string, 
   return couple?.married ? [couple.a.uuid, couple.b.uuid] : null;
 }
 
-export function socialSecurityPlans(model: Pick<RetirementModel, 'people'>): PersonSocialSecurityPlan[] {
+/**
+ * `override`: a retirement age under test for one person (the engine's `retirement_override`), which
+ * changes their benefit when it is computed from their earnings record.
+ */
+export function socialSecurityPlans(model: Pick<RetirementModel, 'people' | 'start_date'>, override?: RetirementAgeOverride | null): PersonSocialSecurityPlan[] {
   const inPlan = model.people.filter((p) => p.in_plan);
   const couple = coupleOf(inPlan);
+  const benefitOf = new Map(inPlan.map((person) => [person.uuid, benefitAtFraCents(person, model.start_date, override)]));
   const base = new Map(
     inPlan.map((person) => {
+      const benefit = benefitOf.get(person.uuid) ?? null;
       const birthIndex = monthIndexOf(person.birth_date);
       const claimAge = person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date);
       const plan: PersonSocialSecurityPlan = {
         person_uuid: person.uuid,
         claim_index: birthIndex + claimAge + dayAdjustment(person.birth_date),
         claim_age_months: claimAge,
-        own_monthly_cents: person.ss_benefit_at_fra_cents === null ? 0 : monthlyBenefitCents(person.ss_benefit_at_fra_cents, person.birth_date, claimAge),
+        own_monthly_cents: benefit === null ? 0 : monthlyBenefitCents(benefit, person.birth_date, claimAge),
         death_index: deathMonthIndex(person),
         death_age_years: person.death_age_years ?? person.planning_age_years,
         eligibility: null,
@@ -115,8 +126,8 @@ export function socialSecurityPlans(model: Pick<RetirementModel, 'people'>): Per
       if (!couple.married) continue;
       const birthIndex = monthIndexOf(self.birth_date);
       const ageAt = (index: number): number => index - birthIndex - dayAdjustment(self.birth_date);
-      const own = self.ss_benefit_at_fra_cents ?? 0;
-      const worker = other.ss_benefit_at_fra_cents ?? 0;
+      const own = benefitOf.get(self.uuid) ?? 0;
+      const worker = benefitOf.get(other.uuid) ?? 0;
       // Spousal: from the later claim, while both live.
       const spousalStart = Math.max(plan.claim_index, otherPlan.claim_index);
       const spousalEnd = Math.min(plan.death_index, otherPlan.death_index);

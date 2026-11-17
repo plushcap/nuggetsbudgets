@@ -1,4 +1,5 @@
-import { Router, Response } from 'express';
+import { Router, Response, type NextFunction, type Request } from 'express';
+import multer from 'multer';
 import {
   householdPersonCreateSchema,
   householdPersonUpdateSchema,
@@ -12,9 +13,13 @@ import {
   retirementSpendingBulkBodySchema,
   retirementSpendingBulkResetSchema,
   retirementSpendingItemBodySchema,
+  SS_STATEMENT_MAX_BYTES,
+  socialSecurityStatementUploadSchema,
   type RetirementSpendingBulkResetBody,
+  type SocialSecurityStatementUpload,
 } from '@nuggets/shared';
 import { parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
+import { answerMalformedId, hasMalformedId } from '../middleware/routeParams.js';
 import { tenantHandler, tenantNetworkHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
 import {
   createHouseholdPerson,
@@ -41,12 +46,61 @@ import {
   updatePlan,
 } from '../services/retirement/RetirementPlanService.js';
 import { buildRetirementModel } from '../services/retirement/RetirementModelService.js';
+import {
+  deleteSocialSecurityStatement,
+  getSocialSecurityStatement,
+  putSocialSecurityStatement,
+} from '../services/retirement/SocialSecurityStatementService.js';
 import { retirementProjection } from '../services/retirement/RetirementProjectionService.js';
 
 const param = (req: AuthenticatedRequest, name: string): string => String(req.params[name]);
 
 /**
- * The household's people: GET/POST /api/household-people, PUT/DELETE /api/household-people/:uuid.
+ * multer's limits for a Statement data file: one file of at most SS_STATEMENT_MAX_BYTES (a real one
+ * is about 10 KB) and nothing else of size. Kept in memory: it is parsed, never stored. Over a limit
+ * is a 400 UPLOAD_REJECTED (413 for the file too large), by answerError.
+ */
+export const SS_STATEMENT_UPLOAD_LIMITS = {
+  fileSize: SS_STATEMENT_MAX_BYTES,
+  files: 1,
+  fields: 5,
+  parts: 6,
+  fieldSize: 1024,
+} as const;
+
+const statementUpload = multer({ storage: multer.memoryStorage(), limits: SS_STATEMENT_UPLOAD_LIMITS }).single('file');
+
+/**
+ * A statement upload's body: the file itself (multipart, field `file`), as the page sends it, or
+ * JSON `{ xml }` with its text, as the MCP tool does. Runs after the mount's guards
+ * (authenticateToken, resolveTenant, requireTenantMember), so nothing is read before them; a
+ * malformed person id is the 404 it would be anyway.
+ */
+function statementBody(req: Request, res: Response, next: NextFunction): void {
+  if (hasMalformedId(res)) {
+    answerMalformedId(res);
+    return;
+  }
+  if (req.is('multipart/form-data')) {
+    statementUpload(req, res, (err?: unknown) => {
+      if (err) {
+        next(err);
+        return;
+      }
+      if (req.file) {
+        next();
+        return;
+      }
+      validateBody(socialSecurityStatementUploadSchema)(req, res, next);
+    });
+    return;
+  }
+  validateBody(socialSecurityStatementUploadSchema)(req, res, next);
+}
+
+/**
+ * The household's people: GET/POST /api/household-people, PUT/DELETE /api/household-people/:uuid,
+ * and an adult's SSA Statement: GET/POST/DELETE /api/household-people/:uuid/social-security-statement.
  * Any member of the ledger may use them; they are shared household data.
  */
 export function createHouseholdPeopleRoutes(): Router {
@@ -62,6 +116,22 @@ export function createHouseholdPeopleRoutes(): Router {
 
   router.put('/:uuid', validateBody(householdPersonUpdateSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     res.json(await updateHouseholdPerson(param(req, 'uuid'), req.body, req.user.userId));
+  }));
+
+  // A person's SSA Statement: the latest one uploaded (a new one replaces it). Earnings figures are
+  // personal data: the services log ids only.
+  router.get('/:uuid/social-security-statement', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json({ statement: await getSocialSecurityStatement(param(req, 'uuid')) });
+  }));
+
+  router.post('/:uuid/social-security-statement', statementBody, tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const xml = req.file ? req.file.buffer.toString('utf8') : (req.body as SocialSecurityStatementUpload).xml;
+    res.status(201).json({ statement: await putSocialSecurityStatement(param(req, 'uuid'), xml, req.user.userId) });
+  }));
+
+  router.delete('/:uuid/social-security-statement', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    await deleteSocialSecurityStatement(param(req, 'uuid'));
+    res.json({ deleted: true });
   }));
 
   // A person in a plan is 409 PERSON_IN_USE.
