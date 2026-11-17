@@ -7,10 +7,16 @@ import { Button, Flex, Grid, Link as TextLink, Text } from '@radix-ui/themes';
 import {
   DEFAULT_RETIREMENT_SETTINGS,
   DISCLOSURE_TEXT,
+  RETIREMENT_RETURN_RISK,
   RETIREMENT_RETURN_SETS,
   RETIREMENT_RETURN_SET_IDS,
   RETIREMENT_SPENDING_CURVES,
   RETIREMENT_WITHDRAWAL_ORDERS,
+  SIMULATION_PATHS_MAX,
+  SIMULATION_PATHS_MIN,
+  SIMULATION_SEED_MAX,
+  SIMULATION_TARGET_MAX,
+  SIMULATION_TARGET_MIN,
   mergeRetirementSettings,
   retirementPlanSettingsPatchSchema,
   type RetirementPlanSettings,
@@ -64,6 +70,11 @@ const assumptionsSchema = z
       no_go_percent: signed('No-go change', -100, 100),
     }),
     min_ending_balance: amountValue('Ending balance', { optional: true }),
+    simulation: z.object({
+      paths: numberText('Paths', SIMULATION_PATHS_MIN, SIMULATION_PATHS_MAX, { decimals: 0 }),
+      seed: numberText('Seed', 1, SIMULATION_SEED_MAX, { decimals: 0 }),
+      target_success_percent: numberText('Confidence', SIMULATION_TARGET_MIN, SIMULATION_TARGET_MAX, { decimals: 2 }),
+    }),
   })
   .refine((v) => Number(v.phases.slow_go_age) < Number(v.phases.no_go_age), { message: 'The slow-go age comes before the no-go age', path: ['phases', 'no_go_age'] });
 
@@ -83,6 +94,7 @@ function settingsOf(form: RetirementAssumptionsFormData): RetirementPlanSettings
     spending_curve: form.spending_curve,
     phases: map(form.phases),
     target: { min_ending_balance: (form.min_ending_balance ?? 0).toFixed(2) },
+    simulation: map(form.simulation),
   };
 }
 
@@ -132,7 +144,10 @@ export const MethodNotes: React.FC = () => (
       The plan holds when no year is short and the ending balance meets the target. The earliest retirement is searched month by month; the spending supported scales optional spending (or, if essential spending alone fails, all of it) until the plan only just holds.
     </Text>
     <Text as="p" color="gray" className={SMALL_TEXT}>
-      Not modeled yet: market ups and downs, the federal tax brackets, required minimum distributions, Medicare premiums, and spousal or survivor Social Security benefits.
+      Market ups and downs are simulated separately, on the Overview: the same plan over many random market paths (Market ups and downs).
+    </Text>
+    <Text as="p" color="gray" className={SMALL_TEXT}>
+      Not modeled yet: the federal tax brackets, required minimum distributions, Medicare premiums, and spousal or survivor Social Security benefits.
     </Text>
   </Flex>
 );
@@ -262,6 +277,15 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
               error={errors.min_ending_balance}
             />
           </FormSection>
+          <FormSection
+            title="Market simulation"
+            description="The Overview’s market ups and downs: how many random market paths, the seed they are drawn from (the same seed gives the same run), and the confidence the spending supported is solved for."
+            columns={2}
+          >
+            <TextNumberField control={control} name="simulation.paths" id={id('paths')} label="Paths" hint={`${SIMULATION_PATHS_MIN} to ${SIMULATION_PATHS_MAX.toLocaleString('en-US')}`} error={errors.simulation?.paths} />
+            <TextNumberField control={control} name="simulation.target_success_percent" id={id('confidence')} label="Confidence" unit="% of markets" error={errors.simulation?.target_success_percent} />
+            <TextNumberField control={control} name="simulation.seed" id={id('seed')} label="Seed" error={errors.simulation?.seed} />
+          </FormSection>
           <FormActions>
             <Button type="button" size="3" variant="soft" color="gray" onClick={() => reset(initial)} disabled={!formState.isDirty}>
               Undo changes
@@ -293,6 +317,37 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
                 </li>
               ))}
             </ul>
+          </Flex>
+        </SectionCard>
+        <SectionCard title="Market risk" description="Used with every return set, by the market simulation" padded>
+          <Flex direction="column" gap="3">
+            <Text size="2">
+              Volatility a year: stock {percentText(RETIREMENT_RETURN_RISK.volatility_percent.stock)} · bonds {percentText(RETIREMENT_RETURN_RISK.volatility_percent.bond)} · cash{' '}
+              {percentText(RETIREMENT_RETURN_RISK.volatility_percent.cash)}
+            </Text>
+            <Text size="2">
+              Correlation: stock and bonds {RETIREMENT_RETURN_RISK.correlation.stock_bond} · stock and cash {RETIREMENT_RETURN_RISK.correlation.stock_cash} · bonds and cash{' '}
+              {RETIREMENT_RETURN_RISK.correlation.bond_cash}
+            </Text>
+            <Flex direction="column" gap="3" m="0" p="0" asChild>
+              <ul className="list-none" aria-label="Market risk sources">
+                {RETIREMENT_RETURN_RISK.sources.map((source) => (
+                  <li key={source.url}>
+                    <Flex direction="column" gap="1">
+                      <TextLink href={source.url} target="_blank" rel="noopener noreferrer" weight="medium">
+                        {source.label}
+                      </TextLink>
+                      <Text color="gray" className={SMALL_TEXT}>
+                        {source.note}
+                      </Text>
+                    </Flex>
+                  </li>
+                ))}
+              </ul>
+            </Flex>
+            <Text color="gray" className={SMALL_TEXT}>
+              As of {mediumDate(RETIREMENT_RETURN_RISK.as_of)}. Returns are drawn lognormal, a year at a time, with the median at the return set’s figure; inflation stays at the rate above.
+            </Text>
           </Flex>
         </SectionCard>
         <SectionCard title="Method" padded>

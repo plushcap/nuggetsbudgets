@@ -1,7 +1,10 @@
 import {
   DISCLOSURE_TEXT,
   MODEL_TAX_TREATMENTS,
+  RETIREMENT_RETURN_RISK,
   RETIREMENT_RETURN_SETS,
+  RETIREMENT_ROUTE_SIMULATION_MAX_PATHS,
+  SIMULATION_METHOD_TEXT,
   claimFactor,
   earliestRetirement,
   fullRetirementAgeMonths,
@@ -9,10 +12,15 @@ import {
   monthlyBenefitCents,
   projectRetirement,
   settingsReturns,
+  simulateRetirement,
   type ProjectionYear,
   type RetirementModelAnswer,
   type RetirementProjectionAnswer,
   type RetirementProjectionDetail,
+  type RetirementProjectionSimulation,
+  type RetirementSimulationPercentiles,
+  type SimulationPercentiles,
+  type SustainableSpending,
   type RetirementProjectionYearDetail,
   type RetirementProjectionYearSummary,
   type TreatmentAmounts,
@@ -68,8 +76,61 @@ function yearDetail(y: ProjectionYear): RetirementProjectionYearDetail {
   };
 }
 
+const spendingAnswer = (s: SustainableSpending): RetirementProjectionAnswer['sustainable_spending'] => ({
+  scope: s.scope,
+  multiplier: s.multiplier,
+  monthly_spending: centsToAmount(s.monthly_spending_cents),
+  year: s.year,
+  achievable: s.achievable,
+  capped: s.capped,
+});
+
+const percentileAmounts = (p: SimulationPercentiles): RetirementSimulationPercentiles => ({
+  p10: centsToAmount(p.p10_cents),
+  p25: centsToAmount(p.p25_cents),
+  p50: centsToAmount(p.p50_cents),
+  p75: centsToAmount(p.p75_cents),
+  p90: centsToAmount(p.p90_cents),
+});
+
+/** What to simulate: the paths and the seed in place of the plan's (each within the route's limits). */
+export interface SimulationRequest {
+  paths?: number | undefined;
+  seed?: number | undefined;
+}
+
+/** The market simulation in dollars, its paths at most the route's cap. */
+export function simulationAnswer(answer: RetirementModelAnswer, request: SimulationRequest): RetirementProjectionSimulation {
+  const { model } = answer;
+  const wanted = request.paths ?? model.settings.simulation.paths;
+  const paths = Math.min(wanted, RETIREMENT_ROUTE_SIMULATION_MAX_PATHS);
+  const run = simulateRetirement(model, { paths, ...(request.seed !== undefined && { seed: request.seed }) });
+  const person = model.people.find((p) => p.uuid === run.depletion.person_uuid);
+  return {
+    paths: run.paths,
+    paths_capped: wanted > paths,
+    seed: run.seed,
+    target_success_percent: run.target_success_percent,
+    // Solved unless asked not to, which the route never does.
+    spending_supported: spendingAnswer(run.confidence_spending ?? { scope: 'all', multiplier: 0, monthly_spending_cents: 0, year: null, achievable: false, capped: false }),
+    success_rate: run.success_rate,
+    shortfall_chance: run.shortfall_chance,
+    bands: run.bands.map((band) => ({ year: band.year, ...percentileAmounts(band) })),
+    ending_balance: percentileAmounts(run.ending_balance),
+    depletion: { ...run.depletion, name: person?.name ?? null },
+    method: SIMULATION_METHOD_TEXT,
+    assumptions: {
+      real_geometric_percent: run.returns.real_geometric_percent,
+      volatility_percent: run.returns.risk.volatility_percent,
+      correlation: run.returns.risk.correlation,
+      as_of: RETIREMENT_RETURN_RISK.as_of,
+      sources: RETIREMENT_RETURN_RISK.sources,
+    },
+  };
+}
+
 /** The projection's answer for a model answer: exported so a test can run it on a model it holds. */
-export function projectionAnswer(answer: RetirementModelAnswer, detail: RetirementProjectionDetail): RetirementProjectionAnswer {
+export function projectionAnswer(answer: RetirementModelAnswer, detail: RetirementProjectionDetail, simulate: SimulationRequest | null = null): RetirementProjectionAnswer {
   const { model } = answer;
   const projection = projectRetirement(model);
   const earliest = earliestRetirement(model);
@@ -97,14 +158,7 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
       age_months: e.age_months,
       date: e.date,
     })),
-    sustainable_spending: {
-      scope: sustainable.scope,
-      multiplier: sustainable.multiplier,
-      monthly_spending: centsToAmount(sustainable.monthly_spending_cents),
-      year: sustainable.year,
-      achievable: sustainable.achievable,
-      capped: sustainable.capped,
-    },
+    sustainable_spending: spendingAnswer(sustainable),
     people: model.people.map((p) => {
       const fra = fullRetirementAgeMonths(p.birth_date);
       const claim = p.ss_claim_age_months ?? fra;
@@ -124,6 +178,7 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
       };
     }),
     years: detail === 'years' ? projection.years.map(yearDetail) : projection.years.map(yearSummary),
+    simulation: simulate ? simulationAnswer(answer, simulate) : null,
     warnings: answer.warnings,
     disclosure: DISCLOSURE_TEXT,
     assumptions: {
@@ -137,6 +192,6 @@ export function projectionAnswer(answer: RetirementModelAnswer, detail: Retireme
 }
 
 /** The plan's projection: its model, read live, through the engine. */
-export async function retirementProjection(planUuid: string, detail: RetirementProjectionDetail): Promise<RetirementProjectionAnswer> {
-  return projectionAnswer(await buildRetirementModel(planUuid), detail);
+export async function retirementProjection(planUuid: string, detail: RetirementProjectionDetail, simulate: SimulationRequest | null = null): Promise<RetirementProjectionAnswer> {
+  return projectionAnswer(await buildRetirementModel(planUuid), detail, simulate);
 }

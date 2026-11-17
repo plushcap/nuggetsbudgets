@@ -14,6 +14,9 @@ import {
   INFLATION_CLASSES,
   MILESTONE_KINDS,
   RETIREMENT_PROJECTION_DETAILS,
+  RETIREMENT_ROUTE_SIMULATION_MAX_PATHS,
+  SIMULATION_PATHS_MIN,
+  SIMULATION_SEED_MAX,
   SPENDING_AMOUNT_BASES,
   SPENDING_FATES,
   SS_MAX_CLAIM_AGE_MONTHS,
@@ -99,7 +102,8 @@ const SETTINGS_DESCRIPTION =
   'return_set (vanguard_2026_09 | jpm_2027 | cautious | custom), custom_returns { stock_percent, bond_percent, cash_percent } (nominal, before fees; used with custom), ' +
   'withdrawal_order (conventional | proportional), effective_tax_percent { traditional, taxable, roth, hsa, 529, cash, pension, salary, social_security } (flat effective rates), ' +
   'ss_cut { enabled, from_year, percent } (Social Security benefits cut from a year), spending_curve (flat | smile | phases), ' +
-  'phases { slow_go_age, slow_go_percent, no_go_age, no_go_percent }, target { min_ending_balance } (decimal text: success also needs the ending balance at or above it). ' +
+  'phases { slow_go_age, slow_go_percent, no_go_age, no_go_percent }, target { min_ending_balance } (decimal text: success also needs the ending balance at or above it), ' +
+  'simulation { paths (100 to 5000, default 1000), seed (1 to 2147483647: the same seed gives the same run), target_success_percent (50 to 99, default 85: the confidence the spending supported is solved for) } (the market simulation). ' +
   'Numbers are JSON numbers; unknown keys are refused.';
 
 type Settings = Record<string, unknown>;
@@ -303,14 +307,19 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       'Run a plan’s (or scenario’s) projection on the server, with the engine the Retirement page runs, and return its answers: summary (success: no shortfall and the ending balance at or above the target; depletion_year: the first year with a shortfall; ending_balance; total_shortfall), ' +
       'earliest_retirement (for each working person, the earliest retirement age in months up to 75 at which the plan succeeds, and its date; null when none does), sustainable_spending (the most spending the plan supports: monthly_spending a month in today’s money in year, the first full calendar year of the household’s retirement, when the last working person has retired; scope optional means essential spending kept and optional scaled by multiplier, all means everything scaled; capped true means the plan supports more than monthly_spending, which is then a floor), ' +
       'people (each one’s full retirement age, the claim age used, the claim factor and Social Security benefit a month), years (detail summary, the default: a compact year-by-year series; detail years: every figure, balances and withdrawals by treatment, income by source), warnings, the disclosure and the assumptions (the effective settings and the return set’s source and as-of date). ' +
+      'With simulate true it also runs the market simulation (Monte Carlo: lognormal, correlated yearly returns for stock, bonds and cash around the return set, seeded): simulation.spending_supported (the spending a month, scaled as sustainable_spending is, at which target_success_percent of the paths succeed: lead with this amount), success_rate and shortfall_chance (shares 0 to 1 of the paths: no shortfall and the target met; any year short, a cut), bands (the 10th to 90th percentiles of the total balance by year), ending_balance percentiles, depletion (the year by which half the paths, median_year, and one in ten, p10_year, run out, with the first person’s age then; null when fewer paths run out), the method, and the volatility and correlation assumptions with their sources. ' +
+      `paths and seed replace the plan’s (at most ${RETIREMENT_ROUTE_SIMULATION_MAX_PATHS} paths here; a plan set to more is capped, paths_capped). Report amounts first and the chance second, say results vary with each run (give the seed) and that it is hypothetical. ` +
       'Amounts are decimal text in today’s money, in the ledger’s currency (get_general_settings). The projection is hypothetical, not a guarantee: say so, with the disclosure, when you report it. To compare a scenario with the base, call it for each.',
     inputSchema: {
       uuid,
       detail: z.enum(RETIREMENT_PROJECTION_DETAILS).optional().describe('summary (default) or years.'),
+      simulate: booleanInput.optional().describe('true to add the market simulation (a second or two). Default false.'),
+      paths: z.coerce.number().int().min(SIMULATION_PATHS_MIN).max(RETIREMENT_ROUTE_SIMULATION_MAX_PATHS).optional().describe(`The simulation’s paths, ${SIMULATION_PATHS_MIN} to ${RETIREMENT_ROUTE_SIMULATION_MAX_PATHS}, in place of the plan’s.`),
+      seed: z.coerce.number().int().min(1).max(SIMULATION_SEED_MAX).optional().describe('The simulation’s seed, in place of the plan’s: another seed is another run.'),
     },
     readOnly: true,
-    handler: async ({ uuid, detail }, { client }) =>
-      client.get(apiPath`/api/retirement/plans/${uuid}/projection`, queryString(retirementProjectionQuery, { detail })),
+    handler: async ({ uuid, detail, simulate, paths, seed }, { client }) =>
+      client.get(apiPath`/api/retirement/plans/${uuid}/projection`, queryString(retirementProjectionQuery, { detail, simulate, paths, seed })),
   });
 
   // ------------------------------------------------------------ a plan's people

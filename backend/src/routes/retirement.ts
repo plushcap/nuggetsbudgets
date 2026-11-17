@@ -105,10 +105,12 @@ export function createRetirementRoutes(): Router {
    * The plan's projection, worked out here by the engine the page runs: the summary, the earliest
    * retirement, the sustainable spending (a month in the first full year of retirement), the years (`detail`: summary or years), the warnings,
    * the disclosure and the assumptions. In dollars. For the MCP tools; the page runs it itself.
+   * `simulate=true` adds the market simulation (`paths` and `seed` in place of the plan's; the
+   * paths at most RETIREMENT_ROUTE_SIMULATION_MAX_PATHS here, about a second and a half's work).
    */
   router.get('/plans/:uuid/projection', validateQuery(retirementProjectionQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const { detail } = parsedQuery(req, retirementProjectionQuery);
-    res.json(await retirementProjection(param(req, 'uuid'), detail));
+    const { detail, simulate, paths, seed } = parsedQuery(req, retirementProjectionQuery);
+    res.json(await retirementProjection(param(req, 'uuid'), detail, simulate ? { paths, seed } : null));
   }));
 
   // A plan's rows. PUT lays the body over the row (or the base's, in a scenario); DELETE removes

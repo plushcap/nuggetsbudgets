@@ -2,7 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
-import { DEFAULT_RETIREMENT_SETTINGS, DISCLOSURE_TEXT, type RetirementModelAnswer, type RetirementPlan } from '@nuggets/shared';
+import {
+  DEFAULT_RETIREMENT_SETTINGS,
+  DISCLOSURE_TEXT,
+  RETIREMENT_RETURN_RISK,
+  simulateRetirement,
+  type RetirementModel,
+  type RetirementModelAnswer,
+  type RetirementPlan,
+} from '@nuggets/shared';
+import { solveRetirement, type RetirementWorkerRequest } from '../../components/retirement/useRetirementProjection';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { mockApi, type ApiRequest, type ApiRoute } from '../../test/apiServer';
 import { account, uuidFor } from '../../test/fixtures';
@@ -206,8 +215,25 @@ function serve(
 
 const renderPage = (route = '/retirement') => renderWithProviders(<Theme><RetirementPage /></Theme>, { route });
 
+/**
+ * The page's workers, answered at once on the test's thread: the solvers as they are, the market
+ * simulation with 100 paths (the plan's 1,000 would take seconds a render here). The models it
+ * was asked for are kept, so a test can see what was run.
+ */
+const simulated: RetirementModel[] = [];
+class AnsweringWorker extends EventTarget {
+  postMessage({ id, kind, model }: RetirementWorkerRequest) {
+    if (kind === 'simulate') simulated.push(model);
+    const answer = kind === 'solve' ? solveRetirement(model) : simulateRetirement(model, { paths: 100 });
+    this.dispatchEvent(new MessageEvent('message', { data: { id, answer } }));
+  }
+  terminate() {}
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  simulated.length = 0;
+  vi.stubGlobal('Worker', AnsweringWorker);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -249,8 +275,64 @@ describe('RetirementPage', () => {
     expect(within(table).getByRole('rowheader', { name: /2026/ })).toHaveTextContent('2 months');
     expect(within(table).getByRole('rowheader', { name: '2075' })).toBeInTheDocument();
     expect(within(table).getByRole('button', { name: 'Export CSV' })).toBeInTheDocument();
-    expect(screen.getByText(DISCLOSURE_TEXT)).toBeInTheDocument();
+    // The page's legend, and the market simulation's.
+    expect(screen.getAllByText(DISCLOSURE_TEXT)).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'See the assumptions' })).toBeInTheDocument();
+  });
+
+  it('shows the market simulation: the spending at the confidence first, the chances, the bands, the method and the seed', async () => {
+    serve();
+    renderPage();
+    const band = await screen.findByRole('group', { name: 'Market ups and downs' });
+    expect(within(band).getByText('Spending supported, 85% confidence')).toBeInTheDocument();
+    expect(await within(band).findByText(/a month in \d{4}, today’s dollars, holding in 85% of markets/)).toBeInTheDocument();
+    expect(within(band).getByText('Plan as it is holds')).toBeInTheDocument();
+    expect(within(band).getByText('Chance of a cut')).toBeInTheDocument();
+    expect(within(band).getByText('Money runs out')).toBeInTheDocument();
+    const run = simulateRetirement(simulated[0] as RetirementModel, { paths: 100 });
+    expect(within(band).getByText(`${Math.round(run.success_rate * 100)}%`, { exact: false })).toBeInTheDocument();
+    // The fan chart and its table of the bands, a row a year.
+    expect(screen.getByText('Savings across markets')).toBeInTheDocument();
+    // The method, the risk assumptions, the seed and the legend, with Run again.
+    expect(screen.getByText(/A Monte Carlo simulation/)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`stock ${RETIREMENT_RETURN_RISK.volatility_percent.stock}%`))).toBeInTheDocument();
+    expect(screen.getByText(/1,000 paths, seed 20261116\. Results vary with each run and over time/)).toBeInTheDocument();
+    expect(screen.getAllByText(DISCLOSURE_TEXT).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole('button', { name: 'Run again' })).toBeInTheDocument();
+  });
+
+  it('runs again with a new seed saved in the plan’s settings, and only the seed changed in a scenario', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid': (req: ApiRequest) => ({ ...scenario, settings: (req.body as { settings: object }).settings }) });
+    renderPage(`/retirement?plan=${SCENARIO_UUID}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Run again' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
+    const [put] = server.calls('PUT /retirement/plans/:uuid');
+    expect(put?.params.uuid).toBe(SCENARIO_UUID);
+    const body = put?.body as { settings: { simulation: { seed: number } } };
+    expect(Object.keys(body.settings)).toEqual(['simulation']);
+    expect(Object.keys(body.settings.simulation)).toEqual(['seed']);
+    expect(body.settings.simulation.seed).not.toBe(DEFAULT_RETIREMENT_SETTINGS.simulation.seed);
+    expect(Number.isInteger(body.settings.simulation.seed)).toBe(true);
+  });
+
+  it('shows the market risk with its sources and saves the simulation settings on the Assumptions tab', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid': (req: ApiRequest) => ({ ...scenario, settings: (req.body as { settings: object }).settings }) });
+    renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=assumptions`);
+    const paths = await screen.findByLabelText('Paths');
+    expect(screen.getByText(/Correlation: stock and bonds 0\.1/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Vanguard Capital Markets Model forecasts/ })).toHaveAttribute('href', expect.stringContaining('vanguard'));
+    await userEvent.clear(paths);
+    await userEvent.type(paths, '50');
+    await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
+    expect(await screen.findByText('Paths: a whole number from 100 to 5000')).toBeInTheDocument();
+    await userEvent.clear(paths);
+    await userEvent.type(paths, '2500');
+    const confidence = screen.getByLabelText('Confidence');
+    await userEvent.clear(confidence);
+    await userEvent.type(confidence, '90');
+    await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { simulation: { paths: 2500, target_success_percent: 90 } } });
   });
 
   it('shows a model warning as a notice', async () => {
@@ -636,6 +718,6 @@ describe('RetirementPage', () => {
     const [put] = server.calls('PUT /retirement/plans/:uuid');
     expect(put?.params.uuid).toBe(SCENARIO_UUID);
     expect(put?.body).toEqual({ settings: { inflation_percent: 3 } });
-    expect(screen.getByRole('link', { name: /Vanguard/ })).toHaveAttribute('href', expect.stringContaining('vanguard.com'));
+    expect(screen.getByRole('link', { name: /Vanguard VCMM/ })).toHaveAttribute('href', expect.stringContaining('vanguard.com'));
   });
 });

@@ -6,19 +6,19 @@ import type { RetirementSolved } from '../useRetirementProjection';
 /** A worker that answers only when the test says, so the order of answers can be chosen. */
 class FakeWorker extends EventTarget {
   static last: FakeWorker | null = null;
-  posted: { id: number; model: RetirementModel }[] = [];
+  posted: { id: number; kind: string; model: RetirementModel }[] = [];
   terminated = false;
   constructor() {
     super();
     FakeWorker.last = this;
   }
-  postMessage(message: { id: number; model: RetirementModel }) {
+  postMessage(message: { id: number; kind: string; model: RetirementModel }) {
     this.posted.push(message);
   }
   answer(at: number, solved: RetirementSolved) {
     const request = this.posted[at];
     if (!request) throw new Error('no such request');
-    this.dispatchEvent(new MessageEvent('message', { data: { id: request.id, solved } }));
+    this.dispatchEvent(new MessageEvent('message', { data: { id: request.id, answer: solved } }));
   }
   fail() {
     this.dispatchEvent(new Event('error'));

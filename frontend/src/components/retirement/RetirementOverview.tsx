@@ -24,6 +24,7 @@ import { centsToAmount } from '../../utils/currency';
 import { csvAmount, csvOf, fileNamePart, type CsvColumn } from '../../utils/reportCsv';
 import { BurnDownChart, IncomeSpendingChart, balanceSeries, type YearMarker } from './RetirementCharts';
 import { useRetirementProjection, useRetirementSolved, type RetirementSolved } from './useRetirementProjection';
+import RetirementSimulationSection from './RetirementSimulation';
 import { addMonthsToDay, ageText, monthYear, percentText, returnSetLabel } from './retirementText';
 import type { RetirementTabProps } from './types';
 
@@ -328,6 +329,7 @@ const RetirementOverview: React.FC<RetirementTabProps> = ({ answer, plan, base, 
       )}
       {compared && <Comparison planUuid={compared.uuid} planName={plan.name} otherName={compared.name} projection={projection} />}
 
+      {!noOne && <RetirementSimulationSection model={answer.model} plan={plan} years={projection.years} />}
       <BurnDownChart years={projection.years} markers={markers} />
       <IncomeSpendingChart years={projection.years} />
       <YearTable model={answer.model} projection={projection} planName={plan.name} />

@@ -801,6 +801,7 @@ export interface RetirementAssumptionsFormData {
   spending_curve: RetirementSpendingCurve;
   phases: { slow_go_age: string; slow_go_percent: string; no_go_age: string; no_go_percent: string };
   min_ending_balance: number | null;
+  simulation: { paths: string; seed: string; target_success_percent: string };
 }
 
 const text = (value: number): string => String(value);
@@ -837,4 +838,9 @@ export const createRetirementAssumptionsForm = (settings: RetirementPlanSettings
     no_go_percent: text(settings.phases.no_go_percent),
   },
   min_ending_balance: Number(settings.target.min_ending_balance) || null,
+  simulation: {
+    paths: text(settings.simulation.paths),
+    seed: text(settings.simulation.seed),
+    target_success_percent: text(settings.simulation.target_success_percent),
+  },
 });

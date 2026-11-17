@@ -75,6 +75,21 @@ export interface ProjectionOptions {
    * be anyway). Default false.
    */
   stop_at_shortfall?: boolean;
+  /**
+   * One market path for a simulation (retirementSimulation.ts): each asset class's real return,
+   * as a fraction, in each year from the start year (index 0; the first, part year's as an
+   * annual rate). It replaces the return set's constant returns in the growth step; see
+   * {@link accountPathRate}. A year past a list's end grows at the constant return. Absent, the
+   * projection is the deterministic one.
+   */
+  returns_path?: RetirementReturnsPath;
+}
+
+/** Real annual returns by asset class and year, as fractions: `stock[0]` is the start year's. */
+export interface RetirementReturnsPath {
+  stock: ArrayLike<number>;
+  bond: ArrayLike<number>;
+  cash: ArrayLike<number>;
 }
 
 const WITHDRAWAL_RANK: Record<ModelTaxTreatment, number> = { cash: 0, taxable: 1, traditional: 2, pension: 3, roth: 4, '529': 5, hsa: 6 };
@@ -123,6 +138,7 @@ interface Bucket {
   /** Withdrawal tax, as a fraction. */
   tax: number;
   index: number;
+  account: RetirementModelAccount;
 }
 
 interface PersonState {
@@ -173,6 +189,32 @@ function accountRealRate(account: RetirementModelAccount, settings: RetirementPl
     account.expected_return_percent ??
     account.allocation.stock * returns.stock_percent + account.allocation.bond * returns.bond_percent + account.allocation.cash * returns.cash_percent;
   return (1 + (nominal - account.fee_percent) / 100) / (1 + settings.inflation_percent / 100) - 1;
+}
+
+/**
+ * An account's real return in one year of a returns path: each class's real return made nominal
+ * at the plan's inflation, weighted by the account's allocation, less its fee, made real again. An
+ * account with a return override keeps its override as the mean and moves with its allocation's
+ * classes: the override plus the year's allocation-weighted nominal return less the allocation's
+ * expected one. So a path at the return set's own returns gives the constant rate (to rounding).
+ */
+function accountPathRate(account: RetirementModelAccount, settings: RetirementPlanSettings, path: RetirementReturnsPath, elapsed: number): number {
+  const i = settings.inflation_percent / 100;
+  const real = (list: ArrayLike<number>, fallback: number): number => (elapsed < list.length ? (list[elapsed] ?? fallback) : fallback);
+  const returns = settingsReturns(settings);
+  const expected = { stock: (1 + returns.stock_percent / 100) / (1 + i) - 1, bond: (1 + returns.bond_percent / 100) / (1 + i) - 1, cash: (1 + returns.cash_percent / 100) / (1 + i) - 1 };
+  const nominalOf = (r: number): number => ((1 + r) * (1 + i) - 1) * 100;
+  const { allocation } = account;
+  const pathNominal =
+    allocation.stock * nominalOf(real(path.stock, expected.stock)) + allocation.bond * nominalOf(real(path.bond, expected.bond)) + allocation.cash * nominalOf(real(path.cash, expected.cash));
+  const nominal =
+    account.expected_return_percent === null
+      ? pathNominal
+      : account.expected_return_percent +
+        pathNominal -
+        (allocation.stock * returns.stock_percent + allocation.bond * returns.bond_percent + allocation.cash * returns.cash_percent);
+  // A draw far down, with a fee or an override below the set's, can fall past −100%: a total loss at worst.
+  return Math.max(-1, (1 + (nominal - account.fee_percent) / 100) / (1 + i) - 1);
 }
 
 /** Taking `gross` from a bucket taxed at `tax`: what reaches the household. */
@@ -287,7 +329,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     const bucketOf = (treatment: ModelTaxTreatment): Bucket => {
       let bucket = own.get(treatment);
       if (!bucket) {
-        bucket = { treatment, balance: 0, rate, tax: taxRate(treatment), index: buckets.length };
+        bucket = { treatment, balance: 0, rate, tax: taxRate(treatment), index: buckets.length, account };
         buckets.push(bucket);
         own.set(treatment, bucket);
       }
@@ -503,8 +545,18 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       shortfall = withdrawFrom(withdrawalOrder, -net);
     }
 
-    // 6. Growth.
-    for (const bucket of buckets) bucket.balance += Math.round(bucket.balance * ((1 + bucket.rate) ** (months / 12) - 1));
+    // 6. Growth: at the constant rate, or at the year's rate on the returns path.
+    const path = options.returns_path;
+    const pathRates = path ? new Map<RetirementModelAccount, number>() : null;
+    for (const bucket of buckets) {
+      let rate = bucket.rate;
+      if (path && pathRates) {
+        const known = pathRates.get(bucket.account);
+        rate = known ?? accountPathRate(bucket.account, settings, path, elapsed);
+        if (known === undefined) pathRates.set(bucket.account, rate);
+      }
+      bucket.balance += Math.round(bucket.balance * ((1 + rate) ** (months / 12) - 1));
+    }
 
     const balances = zeroTreatments();
     for (const bucket of buckets) balances[bucket.treatment] += bucket.balance;

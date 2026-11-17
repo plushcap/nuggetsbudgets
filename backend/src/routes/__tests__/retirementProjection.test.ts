@@ -3,10 +3,14 @@ import request from 'supertest';
 import express, { type Express } from 'express';
 import {
   DISCLOSURE_TEXT,
+  RETIREMENT_RETURN_RISK,
   RETIREMENT_RETURN_SETS,
+  RETIREMENT_ROUTE_SIMULATION_MAX_PATHS,
+  SIMULATION_METHOD_TEXT,
   earliestRetirement,
   maxSustainableSpending,
   projectRetirement,
+  simulateRetirement,
   type RetirementModelAnswer,
   type RetirementProjectionAnswer,
   type RetirementProjectionYearDetail,
@@ -187,6 +191,49 @@ describe('Retirement projection and account facts routes', () => {
 
       const bad = await get(`/api/retirement/plans/${planUuid}/projection?detail=everything`);
       expect(bad.status).toBe(400);
+    });
+
+    it('adds the market simulation with simulate=true, in dollars, the engine’s figures for the seed', async () => {
+      const plain = (await get(`/api/retirement/plans/${planUuid}/projection`).expect(200)).body as RetirementProjectionAnswer;
+      expect(plain.simulation).toBeNull();
+      const res = await get(`/api/retirement/plans/${planUuid}/projection?simulate=true&paths=200&seed=77`).expect(200);
+      const sim = (res.body as RetirementProjectionAnswer).simulation;
+      const { model } = await modelOf(planUuid);
+      const run = simulateRetirement(model, { paths: 200, seed: 77 });
+      expect(sim).toMatchObject({
+        paths: 200,
+        paths_capped: false,
+        seed: 77,
+        target_success_percent: 85,
+        success_rate: run.success_rate,
+        shortfall_chance: run.shortfall_chance,
+        method: SIMULATION_METHOD_TEXT,
+        depletion: { ...run.depletion, name: 'Alex' },
+        ending_balance: { p10: amount(run.ending_balance.p10_cents), p50: amount(run.ending_balance.p50_cents), p90: amount(run.ending_balance.p90_cents) },
+      });
+      expect(sim?.spending_supported.monthly_spending).toBe(amount(run.confidence_spending?.monthly_spending_cents ?? -1));
+      expect(sim?.bands).toHaveLength(run.bands.length);
+      expect(sim?.bands[0]).toEqual({
+        year: run.bands[0]?.year,
+        p10: amount(run.bands[0]?.p10_cents ?? 0),
+        p25: amount(run.bands[0]?.p25_cents ?? 0),
+        p50: amount(run.bands[0]?.p50_cents ?? 0),
+        p75: amount(run.bands[0]?.p75_cents ?? 0),
+        p90: amount(run.bands[0]?.p90_cents ?? 0),
+      });
+      expect(sim?.assumptions).toMatchObject({ volatility_percent: RETIREMENT_RETURN_RISK.volatility_percent, correlation: RETIREMENT_RETURN_RISK.correlation, as_of: RETIREMENT_RETURN_RISK.as_of });
+      expect(sim?.assumptions.sources.length).toBeGreaterThan(0);
+    });
+
+    it('caps the plan’s paths at the route’s limit, and refuses paths and a seed out of range', async () => {
+      await put(`/api/retirement/plans/${scenarioUuid}`, { settings: { simulation: { paths: 5000 } } }).expect(200);
+      const capped = (await get(`/api/retirement/plans/${scenarioUuid}/projection?simulate=true`).expect(200)).body as RetirementProjectionAnswer;
+      expect(capped.simulation).toMatchObject({ paths: RETIREMENT_ROUTE_SIMULATION_MAX_PATHS, paths_capped: true, seed: 20_261_116 });
+      await put(`/api/retirement/plans/${scenarioUuid}`, { settings: {} }).expect(200);
+      for (const query of ['paths=99', 'paths=2001', 'seed=0', 'seed=2147483648', 'simulate=yes']) {
+        expect((await get(`/api/retirement/plans/${planUuid}/projection?simulate=true&${query}`)).status, query).toBe(400);
+      }
+      await put(`/api/retirement/plans/${planUuid}`, { settings: { simulation: { paths: 50 } } }).expect(400);
     });
 
     it('runs a scenario merged over the base, its settings included', async () => {

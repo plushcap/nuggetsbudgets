@@ -1096,6 +1096,12 @@ const CASES: Record<string, ToolCase[]> = {
   get_retirement_projection: [
     { args: { uuid: PLAN }, calls: [get(`/api/retirement/plans/${PLAN}/projection`)] },
     { label: 'every year', args: { uuid: PLAN, detail: 'years' }, calls: [get(`/api/retirement/plans/${PLAN}/projection`, { detail: 'years' })], rejects: [{ detail: 'all' }] },
+    {
+      label: 'with the market simulation',
+      args: { uuid: PLAN, simulate: true, paths: 500, seed: 42 },
+      calls: [get(`/api/retirement/plans/${PLAN}/projection`, { simulate: 'true', paths: '500', seed: '42' })],
+      rejects: [{ paths: 99 }, { paths: 2001 }, { seed: 0 }, { paths: 150.5 }],
+    },
   ],
   set_retirement_plan_person: [
     {

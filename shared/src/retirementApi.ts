@@ -3,7 +3,9 @@ import {
   calendarDay,
   decimalInput,
   isNonNegativeDecimal,
+  queryBoolean,
   queryEnum,
+  queryInt,
   rowIdInput,
   wholeNumberInput,
 } from './primitives.js';
@@ -31,6 +33,8 @@ import {
   type TaxTreatment,
 } from './retirementModel.js';
 import {
+  SIMULATION_PATHS_MIN,
+  SIMULATION_SEED_MAX,
   retirementPlanSettingsPatchSchema,
   type RetirementPlanSettings,
   type RetirementReturnSetId,
@@ -653,10 +657,74 @@ export interface RetirementModelAnswer {
 export const RETIREMENT_PROJECTION_DETAILS = ['summary', 'years'] as const;
 export type RetirementProjectionDetail = (typeof RETIREMENT_PROJECTION_DETAILS)[number];
 
+/**
+ * The most paths the projection route simulates: a plan set to more runs this many there (the
+ * answer says so, `paths_capped`), so a request stays within a couple of seconds. The page, in its
+ * worker, runs the plan's own number.
+ */
+export const RETIREMENT_ROUTE_SIMULATION_MAX_PATHS = 2_000;
+
 /** GET /api/retirement/plans/:uuid/projection query. */
 export const retirementProjectionQuery = z.object({
   detail: queryEnum(RETIREMENT_PROJECTION_DETAILS, { default: 'summary' }),
+  /** Also run the market simulation (retirementSimulation.ts), with the plan's simulation settings. */
+  simulate: queryBoolean({ default: false }),
+  /** The simulation's paths, in place of the plan's: at most {@link RETIREMENT_ROUTE_SIMULATION_MAX_PATHS} here. */
+  paths: queryInt({ min: SIMULATION_PATHS_MIN, max: RETIREMENT_ROUTE_SIMULATION_MAX_PATHS }),
+  /** The simulation's seed, in place of the plan's. */
+  seed: queryInt({ min: 1, max: SIMULATION_SEED_MAX }),
 });
+
+/** Percentiles of a figure across the simulation's paths, in dollars (decimal text). */
+export interface RetirementSimulationPercentiles {
+  p10: string;
+  p25: string;
+  p50: string;
+  p75: string;
+  p90: string;
+}
+
+/** The market simulation's answer on the projection route (`simulate=true`): amounts are decimal text in today's dollars. */
+export interface RetirementProjectionSimulation {
+  paths: number;
+  /** True when the plan's paths were more than the route runs. */
+  paths_capped: boolean;
+  seed: number;
+  target_success_percent: number;
+  /** The spending supported with `target_success_percent` of the paths succeeding: scaled as sustainable_spending is. */
+  spending_supported: RetirementProjectionAnswer['sustainable_spending'];
+  /** The share of paths (0 to 1) with no shortfall and the ending balance at or above the target. */
+  success_rate: number;
+  /** The share of paths with a shortfall in any year: a cut to planned spending. */
+  shortfall_chance: number;
+  /** The total balance at each year's end. */
+  bands: (RetirementSimulationPercentiles & { year: number })[];
+  ending_balance: RetirementSimulationPercentiles;
+  /**
+   * When the money runs out: the year by which half the paths have (median_year) and one in ten
+   * (p10_year), null when fewer do, with the first in-plan person's age in that year (an age past
+   * their own planning age is a year the plan still runs for another person).
+   */
+  depletion: {
+    person_uuid: string | null;
+    name: string | null;
+    depleted_share: number;
+    median_year: number | null;
+    p10_year: number | null;
+    median_age: number | null;
+    p10_age: number | null;
+  };
+  /** How the paths are drawn, in a few sentences. */
+  method: string;
+  assumptions: {
+    /** Each class's real geometric mean return, percent a year, the draws are centred on. */
+    real_geometric_percent: { stock: number; bond: number; cash: number };
+    volatility_percent: { stock: number; bond: number; cash: number };
+    correlation: { stock_bond: number; stock_cash: number; bond_cash: number };
+    as_of: string;
+    sources: { label: string; url: string; note: string }[];
+  };
+}
 
 /** A figure by account treatment, in dollars (decimal text). */
 export type TreatmentAmounts = Record<ModelTaxTreatment, string>;
@@ -747,6 +815,8 @@ export interface RetirementProjectionAnswer {
   };
   people: RetirementProjectionPerson[];
   years: RetirementProjectionYearSummary[] | RetirementProjectionYearDetail[];
+  /** The market simulation, with `simulate=true`; null without. */
+  simulation: RetirementProjectionSimulation | null;
   warnings: RetirementModelWarning[];
   /** The hypothetical legend every projection is shown with. */
   disclosure: string;
