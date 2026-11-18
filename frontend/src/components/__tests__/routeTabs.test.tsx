@@ -98,7 +98,7 @@ describe('InvestmentsTabs', () => {
     ['/investments/exposure', 'Analysis', 'Analysis', 'Exposure'],
     ['/investments/value-series', 'Analysis', 'Analysis', 'Value'],
     ['/investments/tax', 'Costs & tax', 'Costs & tax', 'Tax'],
-    ['/investments/settings', 'Costs & tax', 'Costs & tax', 'Cost basis'],
+    ['/investments/planning', 'Costs & tax', 'Costs & tax', 'Tax planning'],
     ['/investments/securities/abc/edit', 'Data', 'Data', 'Securities'],
     ['/investments/freshness', 'Data', 'Data', 'Data health'],
   ])('on %s the %s tab is current', (route, tab, pillGroup, pill) => {
@@ -113,7 +113,7 @@ describe('InvestmentsTabs', () => {
     expect(links('Analysis')).toEqual(['Allocation', 'Exposure', 'Performance', 'Value']);
     analysis.unmount();
     const costs = at('/investments/costs', <InvestmentsTabs />);
-    expect(links('Costs & tax')).toEqual(['Costs', 'Tax', 'Planning', 'Cost basis']);
+    expect(links('Costs & tax')).toEqual(['Costs', 'Tax', 'Tax planning']);
     costs.unmount();
     at('/investments/securities', <InvestmentsTabs />);
     expect(links('Data')).toEqual(['Securities', 'Reconciliation', 'Data health']);

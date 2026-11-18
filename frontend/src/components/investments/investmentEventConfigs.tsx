@@ -29,8 +29,6 @@ import {
   type SellEventInput,
   type SpinoffActionInput,
   type SplitActionInput,
-  accountGroup,
-  accountType,
   corporateActionType,
   costBasisMethod,
 } from '@nuggets/shared';
@@ -68,6 +66,7 @@ import { isUnreadableAmount } from '../forms/optionalAmount';
 import type { AmountSpec, CustomSpec, DateSpec, DecimalSpec, EventAddress, InvestmentEventConfig, Option, OptionLists, SelectSpec, SwitchSpec } from './investmentEventForm';
 import BuyTotalField from './BuyTotalField';
 import SellLotsField, { SELL_LOTS_ID, SHARE_PLACES, lotFieldId, lotTally, type SellLookups } from './SellLotsField';
+import { holdsInvestments } from '../../utils/accountKinds';
 
 /**
  * Each investment event's field config for InvestmentEventForm: its fields,
@@ -84,7 +83,7 @@ const PRICE_PLACES = 4;
 
 const investmentAccounts = (lists: OptionLists): Option[] =>
   lists.accounts
-    .filter((a) => a.account_type === accountType.enum.investment || a.account_group === accountGroup.enum.investments)
+    .filter(holdsInvestments)
     .map((a) => ({ value: a.uuid, label: a.name }));
 
 const securityOptions = (lists: OptionLists): Option[] => lists.securities.map((s) => ({ value: s.uuid, label: `${s.ticker} — ${s.name}` }));

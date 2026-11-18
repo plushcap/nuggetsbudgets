@@ -99,6 +99,26 @@ const renderPage = (one: AccountWire, query = '') =>
   );
 const CREATED = 'just created';
 
+/** An investment account's allocation, as GET /accounts/:uuid/allocation answers it: no holdings, no mix. */
+const noAllocation = (one: AccountWire) => ({
+  account_uuid: one.uuid,
+  source: 'none',
+  allocation: null,
+  percent: null,
+  plan_percent: null,
+  as_of: null,
+  prices_as_of: null,
+  use_look_through: false,
+  has_holdings: false,
+  method: 'fifo',
+  method_set: false,
+  holdings: [],
+  totals: { holdings_value: '0.00', cost_basis: '0.00', unrealized_gain: '0.00', securities: 0 },
+  reconciliation: { holdings_value: '0.00', balance: '900.00', cash_beside_holdings: '0.00', holdings_exceed_balance: false, excess: '0.00' },
+});
+/** An investment account's page on its Transactions tab, which is the ledger view every account has. */
+const TRANSACTIONS_TAB = '?tab=transactions';
+
 const band = async () => within(await screen.findByRole('group', { name: /against the bank$/ }));
 const openMenu = async () => userEvent.click(await screen.findByRole('button', { name: 'More account actions' }));
 
@@ -135,11 +155,12 @@ describe('AccountDetailPage', () => {
   // of the holdings' value, with advice to adjust the balance by it, would be wrong.
   it('does not compare an investment account’s cash with the broker’s total, and points at the reconciliation', async () => {
     const brokerage = connected({ account_type: 'investment', account_group: 'investments', import_account_rebalance: false });
-    api(brokerage);
-    renderPage(brokerage);
-    const figures = await band();
-    expect(await figures.findByText('Not compared: the broker’s total includes holdings')).toBeInTheDocument();
-    expect(figures.queryByText('$100.25')).not.toBeInTheDocument();
+    api(brokerage, '900.00', { 'GET /accounts/:uuid/allocation': noAllocation(brokerage) });
+    renderPage(brokerage, TRANSACTIONS_TAB);
+    // An investment account's band is its holdings', not the bank comparison.
+    expect(await screen.findByRole('group', { name: /figures$/ })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: /against the bank$/ })).toBeNull();
+    expect(await screen.findByText('The broker’s balance includes holdings')).toBeInTheDocument();
     expect(screen.queryByText('Balances don’t match')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Reconciliation compares/ })).toHaveAttribute('href', '/investments/reconciliation');
   });
@@ -147,10 +168,9 @@ describe('AccountDetailPage', () => {
   // An account that rebalances to the imported balance holds the broker's total, so the two do compare.
   it('still compares an investment account that rebalances to the imported balance', async () => {
     const brokerage = connected({ account_type: 'investment', account_group: 'investments', import_account_rebalance: true });
-    api(brokerage);
-    renderPage(brokerage);
-    expect(await (await band()).findByText('Nuggets is below the bank')).toBeInTheDocument();
-    expect(screen.getByText('Balances don’t match')).toBeInTheDocument();
+    api(brokerage, '900.00', { 'GET /accounts/:uuid/allocation': noAllocation(brokerage) });
+    renderPage(brokerage, TRANSACTIONS_TAB);
+    expect(await screen.findByText('Balances don’t match')).toBeInTheDocument();
   });
 
   it('words a debt the way it reads: the bank shows more owed, or less', async () => {
@@ -295,9 +315,9 @@ describe('AccountDetailPage', () => {
 
   it("starts Adjust balance empty for a broker's total, which the account's cash isn't set against", async () => {
     const brokerage = connected({ account_type: 'investment', account_group: 'investments', import_account_rebalance: false });
-    api(brokerage);
-    renderPage(brokerage);
-    await band();
+    api(brokerage, '900.00', { 'GET /accounts/:uuid/allocation': noAllocation(brokerage) });
+    renderPage(brokerage, TRANSACTIONS_TAB);
+    await screen.findByRole('group', { name: /figures$/ });
     await userEvent.click(screen.getByRole('button', { name: 'Adjust balance' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Adjust balance' }));
     expect(dialog.getByRole('textbox', { name: 'New balance' })).toHaveValue('');

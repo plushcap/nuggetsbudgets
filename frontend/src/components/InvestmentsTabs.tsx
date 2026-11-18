@@ -33,11 +33,12 @@ export const INVESTMENT_TABS: readonly RouteTab[] = [
   {
     label: 'Costs & tax',
     to: '/investments/costs',
+    // Where the cost-basis settings were: it sends to the account's Edit account → Investments.
+    also: ['/investments/settings'],
     pills: [
       { label: 'Costs', to: '/investments/costs' },
       { label: 'Tax', to: '/investments/tax' },
-      { label: 'Planning', to: '/investments/planning' },
-      { label: 'Cost basis', to: '/investments/settings' },
+      { label: 'Tax planning', to: '/investments/planning' },
     ],
   },
   {

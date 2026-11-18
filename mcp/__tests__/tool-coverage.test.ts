@@ -340,6 +340,7 @@ const CASES: Record<string, ToolCase[]> = {
   list_accounts: [{ args: {}, calls: [get('/api/accounts')] }],
   get_account: [{ args: { uuid: ACCOUNT }, calls: [get(`/api/accounts/${ACCOUNT}`)] }],
   get_account_balance: [{ args: { uuid: ACCOUNT }, calls: [get(`/api/accounts/${ACCOUNT}/balance`)] }],
+  get_account_allocation: [{ args: { uuid: ACCOUNT }, calls: [get(`/api/accounts/${ACCOUNT}/allocation`)] }],
   get_account_balance_history: [
     {
       args: { uuid: ACCOUNT, limit: 12 },

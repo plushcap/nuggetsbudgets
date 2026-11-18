@@ -42,9 +42,10 @@ export const NAV_ITEMS: NavItem[] = [
   { name: 'Retirement', href: '/retirement', section: 'planning' },
   { name: 'Close-Out', href: '/close-out', section: 'planning', period: true },
   { name: 'Accounts', href: '/accounts', section: 'ledger' },
+  // Right after Accounts: it reads the same accounts.
+  { name: 'Investments', href: '/investments', section: 'ledger', beta: true },
   { name: 'Transactions', href: '/transactions', section: 'ledger', tab: 'Activity', also: ['/transfertransaction'], ownSearch: true },
   { name: 'Tags', href: '/tags', section: 'ledger' },
-  { name: 'Investments', href: '/investments', section: 'ledger', beta: true },
   { name: 'Reports', href: '/reports', section: 'insights' },
 ];
 

@@ -2,7 +2,6 @@ import React from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Badge, Box, Button, DropdownMenu, Flex, Grid, Link as TextLink, Table, Text, Tooltip } from '@radix-ui/themes';
 import { ChevronDown } from 'lucide-react';
-import { dataQuality, type AcquisitionMethod, type DataQuality } from '@nuggets/shared';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import { eyebrowText } from '../components/Eyebrow';
@@ -14,8 +13,9 @@ import StatBand, { Stat } from '../components/StatBand';
 import SectionCard from '../components/SectionCard';
 import AllocationBar, { type AllocationSegment } from '../components/AllocationBar';
 import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../components/TableCard';
+import PositionAccountGroup from '../components/investments/PositionAccountGroup';
 import { Money } from '../components/LedgerMoneyFormat';
-import { TONE_TEXT, type BarTone, type TextTone } from '../components/displayTones';
+import type { BarTone, TextTone } from '../components/displayTones';
 import { cx } from '../components/templateStyles';
 import {
   useFundCompositionQuery,
@@ -31,7 +31,7 @@ import { centsOf, centsToAmount } from '../utils/currency';
 import { DateUtils } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { errorStatus } from '../utils/errors';
-import { holdingEventLabel, isLongTermOn, signedEventAmount } from '../utils/investmentText';
+import { holdingEventLabel, signedEventAmount } from '../utils/investmentText';
 
 /** The history shows a position's latest events; the activity ledger has them all. */
 const HISTORY_LIMIT = 100;
@@ -44,33 +44,6 @@ const SHARE_TONES: readonly BarTone[] = ['ink', 'gold', 'blue', 'plum', 'green']
 /** Columns a phone's table leaves out, and the lines under a row's first cell that stand in for them. */
 const DESKTOP_ONLY = 'max-sm:hidden';
 const PHONE_ONLY = 'sm:hidden';
-
-/** How a lot was acquired, in words (tax_lots.acquisition_method). */
-const ACQUISITION_LABELS: Record<AcquisitionMethod, string> = {
-  purchase: 'Purchase',
-  dividend_reinvest: 'Reinvested dividend',
-  split_adjustment: 'Split adjustment',
-  spinoff: 'Spinoff',
-  transfer_in: 'Transfer in',
-  inheritance: 'Inheritance',
-  gift_received: 'Gift',
-  employer_match: 'Employer match',
-  espp: 'ESPP',
-  manual_adjustment: 'Manual adjustment',
-  historical_balance_plant: 'Opening balance',
-  merger: 'Merger',
-};
-
-/** What is uncertain about a lot that isn't complete, and what that affects (tax_lots.data_quality). */
-const QUALITY_WARNINGS: Record<Exclude<DataQuality, 'complete'>, string> = {
-  imputed_date: 'Acquisition date estimated: the term shown here may be off.',
-  imputed_basis: 'Cost basis estimated: the gain on this lot is approximate.',
-  aggregate_only: 'One lot standing in for several purchases: it is left out of wash-sale checks.',
-  unknown_provenance: 'How this lot was acquired isn’t recorded: it is left out of wash-sale checks.',
-};
-
-const labelOf = <Key extends string>(labels: Record<Key, string>, value: string): string | undefined =>
-  Object.prototype.hasOwnProperty.call(labels, value) ? labels[value as Key] : undefined;
 
 /** "asset_class" as "Asset class". */
 const dimensionLabel = (dimension: string): string => {
@@ -143,9 +116,16 @@ const PositionDetailPage: React.FC = () => {
   const eventTotal = eventsPage?.pagination.total ?? events.length;
 
   const openLots = lots.filter((lot) => lot.is_open);
+  const accountById = new Map(accounts.map((account) => [account.id, account]));
+  // The open lots by account, newest first, the accounts by name.
+  const groups = [...new Set(openLots.map((lot) => lot.account_id))]
+    .map((accountId) => ({
+      accountId,
+      lots: openLots.filter((lot) => lot.account_id === accountId).sort((a, b) => b.acquisition_date.localeCompare(a.acquisition_date) || b.id - a.id),
+    }))
+    .sort((a, b) => (accountById.get(a.accountId)?.name ?? '').localeCompare(accountById.get(b.accountId)?.name ?? ''));
   // The position across accounts: one holding per account that has open lots of it.
   const holdings = allHoldings.filter((holding) => holding.security_uuid === securityUuid);
-  const accountById = new Map(accounts.map((account) => [account.id, account]));
   const accountName = (id: number): string => accountById.get(id)?.name ?? 'Account';
   const heldIn = [...new Set(holdings.map((holding) => holding.account_id))];
   const severalAccounts = new Set(openLots.map((lot) => lot.account_id)).size > 1;
@@ -310,95 +290,45 @@ const PositionDetailPage: React.FC = () => {
                       : undefined
                   }
                 />
+                <Stat
+                  label="Accounts"
+                  value={String(heldIn.length)}
+                  note={heldIn.length <= 3 ? heldIn.map(accountName).join(', ') : undefined}
+                />
               </StatBand>
             )}
 
-            <TableCard
-              title="Open lots"
-              {...(openLots.length > 0 ? { note: counted(openLots.length, 'lot', 'lots') } : {})}
-              minWidth="0"
-              empty={
-                openLots.length === 0 ? (
-                  <EmptyState
-                    bare
-                    compact
-                    level={3}
-                    title="No open lots"
-                    description="Every share of this security has been sold or moved out, or none was ever bought."
-                    action={
-                      <Button variant="soft" color="gray" asChild>
-                        <Link to={`/investments/buy${eventQuery}`}>Record a buy</Link>
-                      </Button>
-                    }
+            {openLots.length === 0 ? (
+              <SectionCard title="Open lots" padded>
+                <EmptyState
+                  bare
+                  compact
+                  level={3}
+                  title="No open lots"
+                  description="Every share of this security has been sold or moved out, or none was ever bought."
+                  action={
+                    <Button variant="soft" color="gray" asChild>
+                      <Link to={`/investments/buy${eventQuery}`}>Record a buy</Link>
+                    </Button>
+                  }
+                />
+              </SectionCard>
+            ) : (
+              // One group per account that holds it, with the cost-basis method in effect there.
+              groups.map(({ accountId, lots: groupLots }) => {
+                const groupAccount = accountById.get(accountId);
+                return (
+                  <PositionAccountGroup
+                    key={accountId}
+                    account={{ uuid: groupAccount?.uuid ?? '', name: accountName(accountId) }}
+                    security={{ uuid: securityUuid ?? '', ticker: security?.ticker ?? '' }}
+                    lots={groupLots}
+                    holding={holdings.find((h) => h.account_id === accountId)}
+                    price={latestPrice}
                   />
-                ) : undefined
-              }
-            >
-              <Table.Header>
-                <Table.Row>
-                  <Table.ColumnHeaderCell>Acquired</Table.ColumnHeaderCell>
-                  {severalAccounts && <Table.ColumnHeaderCell className={DESKTOP_ONLY}>Account</Table.ColumnHeaderCell>}
-                  <Table.ColumnHeaderCell className={DESKTOP_ONLY}>Method</Table.ColumnHeaderCell>
-                  <MoneyHeaderCell>Shares</MoneyHeaderCell>
-                  <MoneyHeaderCell className={DESKTOP_ONLY}>Cost/share</MoneyHeaderCell>
-                  <MoneyHeaderCell>Basis</MoneyHeaderCell>
-                  <Table.ColumnHeaderCell className={DESKTOP_ONLY}>Term</Table.ColumnHeaderCell>
-                </Table.Row>
-              </Table.Header>
-              <Table.Body>
-                {openLots.map((lot) => {
-                  const longTerm = isLongTermOn(lot.holding_period_start);
-                  const term = longTerm === null ? undefined : longTerm ? 'Long' : 'Short';
-                  const warning = lot.data_quality === dataQuality.enum.complete ? undefined : (labelOf(QUALITY_WARNINGS, lot.data_quality) ?? lot.data_quality);
-                  const method = labelOf(ACQUISITION_LABELS, lot.acquisition_method) ?? lot.acquisition_method;
-                  return (
-                    <TableRow key={lot.uuid} align="center">
-                      <Table.RowHeaderCell>
-                        <Flex direction="column">
-                          <Text size="2" weight="medium" className="whitespace-nowrap">
-                            {DateUtils.formatForDisplay(lot.acquisition_date)}
-                          </Text>
-                          {/* A phone's table keeps the date, the shares and the basis: the rest moves under the date. */}
-                          <Text color="gray" weight="regular" className={cx('note-text', PHONE_ONLY)}>
-                            {eyebrowText(term && `${term} term`, method)}
-                          </Text>
-                          {severalAccounts && (
-                            <Text color="gray" weight="regular" className={cx('note-text', PHONE_ONLY)}>
-                              {accountName(lot.account_id)}
-                            </Text>
-                          )}
-                          {warning && (
-                            <Text weight="regular" className={cx('note-text', TONE_TEXT.amber)}>
-                              {warning}
-                            </Text>
-                          )}
-                        </Flex>
-                      </Table.RowHeaderCell>
-                      {severalAccounts && (
-                        <Table.Cell className={DESKTOP_ONLY}>
-                          <Text size="2" color="gray">
-                            {accountName(lot.account_id)}
-                          </Text>
-                        </Table.Cell>
-                      )}
-                      <Table.Cell className={DESKTOP_ONLY}>
-                        <Text size="2" color="gray">
-                          {method}
-                        </Text>
-                      </Table.Cell>
-                      <MoneyCell>{sharesText(lot.shares_remaining)}</MoneyCell>
-                      <MoneyCell className={DESKTOP_ONLY}>
-                        <Money amount={lot.cost_basis_per_share} />
-                      </MoneyCell>
-                      <MoneyCell>
-                        <Money amount={lot.total_cost_basis} />
-                      </MoneyCell>
-                      <Table.Cell className={cx('whitespace-nowrap', DESKTOP_ONLY)}>{term ?? '—'}</Table.Cell>
-                    </TableRow>
-                  );
-                })}
-              </Table.Body>
-            </TableCard>
+                );
+              })
+            )}
 
             <TableCard
               title="History"

@@ -13,6 +13,7 @@ member          DELETE /api/accounts/:uuid
 member          GET    /api/accounts/:uuid
 member          PUT    /api/accounts/:uuid
 member          POST   /api/accounts/:uuid/adjust-balance
+member          GET    /api/accounts/:uuid/allocation
 member          GET    /api/accounts/:uuid/balance
 member          GET    /api/accounts/:uuid/balance-history
 orgAdmin        POST   /api/accounts/:uuid/connect-bank
@@ -20,6 +21,7 @@ member          POST   /api/accounts/:uuid/disconnect-bank
 member          PATCH  /api/accounts/:uuid/import-settings
 member          PUT    /api/accounts/:uuid/instructions
 member          PUT    /api/accounts/:uuid/retirement
+member          GET    /api/accounts/:uuid/retirement-plan
 member          GET    /api/accounts/:uuid/transactions
 member          GET    /api/accounts/zero-balance/:periodUuid
 deploymentAdmin GET    /api/admin/database/migrations
@@ -218,6 +220,8 @@ member          POST   /api/investments/corporate-actions/merger-stock
 member          POST   /api/investments/corporate-actions/return-of-capital
 member          POST   /api/investments/corporate-actions/spinoff
 member          POST   /api/investments/corporate-actions/split
+member          DELETE /api/investments/cost-basis-method
+member          GET    /api/investments/cost-basis-method
 member          POST   /api/investments/cost-basis-method
 member          GET    /api/investments/events
 member          POST   /api/investments/events/buy
@@ -232,6 +236,7 @@ member          GET    /api/investments/holdings
 member          GET    /api/investments/holdings/:securityUuid/lots
 member          PATCH  /api/investments/lots/:uuid
 member          POST   /api/investments/lots/batch-import
+member          GET    /api/investments/overview
 member          POST   /api/investments/prices
 member          POST   /api/investments/prices/bulk
 member          GET    /api/investments/reports/concentration

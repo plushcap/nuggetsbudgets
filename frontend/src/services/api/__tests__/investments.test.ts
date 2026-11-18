@@ -27,6 +27,7 @@ const reads: Array<[string, string, () => Promise<unknown>, unknown]> = [
   ['getSecuritiesPaginated', 'GET /investments/securities/paginated', () => investments.getSecuritiesPaginated(), STRAY],
   ['getUnusedPassThroughSecurities', 'GET /investments/securities/cleanup/pass-through-unused', () => investments.getUnusedPassThroughSecurities(), STRAY],
   ['getHoldings', 'GET /investments/holdings', () => investments.getHoldings(), [STRAY]],
+  ['getCostBasisMethods', 'GET /investments/cost-basis-method', () => investments.getCostBasisMethods(ACCOUNT), STRAY],
   ['getLots', 'GET /investments/holdings/:uuid/lots', () => investments.getLots(SECURITY), [STRAY]],
   ['getHoldingEvents', 'GET /investments/events', () => investments.getHoldingEvents(), STRAY],
   ['getRealizedGainLoss', 'GET /investments/reports/realized-gain-loss', () => investments.getRealizedGainLoss(), [STRAY]],

@@ -731,6 +731,19 @@ export const sellTaxImpactQuery = z.object({
 });
 export type SellTaxImpactQuery = z.infer<typeof sellTaxImpactQuery>;
 
+/** GET /cost-basis-method: the account whose methods are asked for (required). */
+export const costBasisMethodQuery = z.object({
+  account: z.preprocess(givenOrUndefined, z.uuid({ error: (issue) => (issue.input === undefined ? 'account is required' : 'account must be a uuid') })),
+});
+export type CostBasisMethodQuery = z.infer<typeof costBasisMethodQuery>;
+
+/** DELETE /cost-basis-method: the security whose own method in the account is removed (it then follows the account's). */
+export const costBasisOverrideQuery = z.object({
+  account: z.preprocess(givenOrUndefined, z.uuid({ error: (issue) => (issue.input === undefined ? 'account and security are required' : 'account must be a uuid') })),
+  security: z.preprocess(givenOrUndefined, z.uuid({ error: (issue) => (issue.input === undefined ? 'account and security are required' : 'security must be a uuid') })),
+});
+export type CostBasisOverrideQuery = z.infer<typeof costBasisOverrideQuery>;
+
 const MIN_LOSS_FORMAT = 'min_loss must be an amount in dollars, written in digits (such as 100 or 99.95)';
 
 /**

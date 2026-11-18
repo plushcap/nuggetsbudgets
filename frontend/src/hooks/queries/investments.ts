@@ -40,6 +40,9 @@ import {
   getReconciliation,
   getValueSeries,
   setCostBasisMethod,
+  getCostBasisMethods,
+  getInvestmentsOverview,
+  removeCostBasisOverride,
   type HoldingEventsFilters,
   type InvestmentDateRange,
 } from '../../services/api/investments';
@@ -228,6 +231,21 @@ export function useReconciliationQuery() {
 /** The portfolio's recorded daily values, from `startDate` on. `options.enabled: false` holds the request until it is wanted. */
 export function useValueSeriesQuery(startDate?: string, options?: { enabled?: boolean }) {
   return useQuery({ queryKey: [...investmentKeys.all, 'valueSeries', startDate ?? null], queryFn: () => getValueSeries(startDate), ...options });
+}
+/** An account's cost-basis methods (its own, and its securities'); held while `account` is undefined. */
+export function useCostBasisMethodsQuery(account: string | undefined) {
+  return useQuery({ queryKey: investmentKeys.costBasisMethods(account ?? ''), queryFn: () => getCostBasisMethods(account as string), enabled: !!account });
+}
+/** The investment accounts together (Investments' Overview). */
+export function useInvestmentsOverviewQuery() {
+  return useQuery({ queryKey: investmentKeys.overview(), queryFn: getInvestmentsOverview });
+}
+export function useRemoveCostBasisOverrideMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ account, security }: { account: string; security: string }) => removeCostBasisOverride(account, security),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: investmentKeys.all }),
+  });
 }
 export function useSetCostBasisMethodMutation() {
   const qc = useQueryClient();

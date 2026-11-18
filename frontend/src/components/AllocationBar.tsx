@@ -1,7 +1,7 @@
 import React from 'react';
-import { Box, Flex, Text } from '@radix-ui/themes';
+import { Box, Flex, Grid, Text } from '@radix-ui/themes';
 import { ledgerMoney } from './LedgerMoneyFormat';
-import { BAR_FILL, BAR_SERIES, SWATCH_EDGE, classes, type BarTone } from './displayTones';
+import { BAR_FILL, BAR_SERIES, PALE_EDGE, SWATCH_EDGE, classes, type BarTone } from './displayTones';
 
 export interface AllocationSegment {
   /** What the share is ("Spending", "Envelopes", "Retirement"). */
@@ -16,6 +16,8 @@ export interface AllocationSegment {
   tone?: BarTone;
   /** The amount as the legend shows it, when it isn't money (shares, a count). Default: the ledger's money format. */
   display?: React.ReactNode;
+  /** The share as the `stats` legend shows it, when the page has it worked out ("61.8%"). Default: its share of the bar. */
+  percent?: string;
 }
 
 export interface AllocationBarProps {
@@ -28,9 +30,11 @@ export interface AllocationBarProps {
   /**
    * `inline` (the default): the legend runs in a row under the bar, each share with its amount.
    * `list`: one share per line, its amount and percentage on the right (a report's card).
+   * `stats`: a column per share, its percentage large with its amount under it (an account's or a
+   *   portfolio's allocation).
    * `none`: the bar alone.
    */
-  legend?: 'inline' | 'list' | 'none';
+  legend?: 'inline' | 'list' | 'stats' | 'none';
   /** Show each share's percentage of the total beside its amount. Default: only in the `list` legend. */
   showPercent?: boolean;
   /** The bar's height: `1` 12px (the default), `2` 14px. */
@@ -82,7 +86,7 @@ const AllocationBar: React.FC<AllocationBarProps> = ({ segments, heading, aside,
       width="10px"
       height="10px"
       aria-hidden="true"
-      className={classes(BAR_FILL[tones[at] ?? 'ink'], tones[at] === 'muted' && SWATCH_EDGE)}
+      className={classes(BAR_FILL[tones[at] ?? 'ink'], tones[at] === 'muted' && SWATCH_EDGE, tones[at] === 'pale' && PALE_EDGE)}
     />
   );
 
@@ -140,6 +144,31 @@ const AllocationBar: React.FC<AllocationBarProps> = ({ segments, heading, aside,
             ))}
           </ul>
         </Flex>
+      )}
+
+      {legend === 'stats' && (
+        <Grid asChild columns={{ initial: '2', sm: String(Math.max(1, segments.length)) }} gapX="5" gapY="3" m="0" p="0">
+          <ul className="list-none">
+            {segments.map((segment, at) => (
+              <Flex asChild key={`${segment.label}-${at}`} direction="column" gap="1" minWidth="0">
+                <li>
+                  <Flex as="span" align="center" gap="2">
+                    {swatch(at)}
+                    <Text as="span" size="2">
+                      {segment.label}
+                    </Text>
+                  </Flex>
+                  <Text as="span" size="5" weight="bold" className="tabular-nums">
+                    {segment.percent ?? percentText(shares[at] ?? 0)}
+                  </Text>
+                  <Text as="span" size="2" color="gray" className="tabular-nums">
+                    {money(segment)}
+                  </Text>
+                </li>
+              </Flex>
+            ))}
+          </ul>
+        </Grid>
       )}
 
       {legend === 'list' && (

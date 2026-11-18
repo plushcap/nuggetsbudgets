@@ -870,9 +870,14 @@ export interface AssetMixFormData {
 export const createDefaultAssetMixForm = (): AssetMixFormData => ({ stock: '', bond: '', cash: '' });
 
 /** An account in a plan (Accounts tab): its own facts, and the plan's settings for it. */
-export interface RetirementAccountFormData {
-  /** The account's own facts, which every plan reads. 'unset' leaves the suggestion. */
+/**
+ * An account's own tax and retirement facts (PUT /api/accounts/:uuid/retirement), which every plan
+ * reads: the edit account page's "Taxes & retirement" tab, and the Retirement page's account dialog.
+ */
+export interface AccountFactsFormData {
+  /** 'unset' leaves the suggestion (suggestedTaxTreatment). */
   tax_treatment: TaxTreatment | 'unset';
+  /** A household person's uuid, or 'none'. */
   owner_person: string;
   /** A mixed account's balance by treatment, and the statement's date. */
   tax_split: TaxSplitFormData;
@@ -881,6 +886,20 @@ export interface RetirementAccountFormData {
   asset_mix: AssetMixFormData;
   asset_mix_as_of: string;
   use_look_through: boolean;
+}
+
+export const createDefaultAccountFactsForm = (): AccountFactsFormData => ({
+  tax_treatment: 'unset',
+  owner_person: 'none',
+  tax_split: createDefaultTaxSplitForm(),
+  tax_split_as_of: '',
+  asset_mix: createDefaultAssetMixForm(),
+  asset_mix_as_of: '',
+  use_look_through: false,
+});
+
+/** The Retirement page's account dialog: the account's facts, and the plan's choices for it. */
+export interface RetirementAccountFormData extends AccountFactsFormData {
   /** The plan's. */
   included: boolean;
   /** The member's own contribution: a fixed amount a year, or a percent of the owner's salary. */
@@ -901,13 +920,7 @@ export interface RetirementAccountFormData {
 }
 
 export const createDefaultRetirementAccountForm = (): RetirementAccountFormData => ({
-  tax_treatment: 'unset',
-  owner_person: 'none',
-  tax_split: createDefaultTaxSplitForm(),
-  tax_split_as_of: '',
-  asset_mix: createDefaultAssetMixForm(),
-  asset_mix_as_of: '',
-  use_look_through: false,
+  ...createDefaultAccountFactsForm(),
   included: true,
   contribution_kind: 'amount',
   annual_contribution: null,

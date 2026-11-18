@@ -32,6 +32,7 @@ import StatusDot, { type StatusTone } from '../components/StatusDot';
 import { FormField } from '../components/FormSection';
 import FormActions from '../components/FormActions';
 import { SMALL_TEXT } from '../components/templateStyles';
+import { accountEditPath } from '../utils/accountPaths';
 
 // How fresh the bank's balance is (the API's three words): the stalest first, so what needs
 // attention is at the top.
@@ -343,7 +344,7 @@ const SimpleFinAccountsPage: React.FC = () => {
                                 <Link to={`/accounts/${account.uuid}`}>Open {account.name}</Link>
                               </DropdownMenu.Item>
                               <DropdownMenu.Item asChild>
-                                <Link to={`/accounts/edit/${account.uuid}`}>Import settings</Link>
+                                <Link to={accountEditPath(account.uuid, 'bank')}>Import settings</Link>
                               </DropdownMenu.Item>
                               <DropdownMenu.Separator />
                               <DropdownMenu.Item color="red" onSelect={() => void unmap(bankAccount, account)}>

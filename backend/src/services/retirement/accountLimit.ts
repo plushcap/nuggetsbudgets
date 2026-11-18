@@ -101,6 +101,20 @@ function inclusionOf(state: Snapshot, balances: Map<number, number> | null, plan
   return planAccountInclusion(state.accounts, balances, baseRows, scenarioRows);
 }
 
+/**
+ * The base plan and the accounts its model includes: the model's own inclusion
+ * (planAccountInclusion, past the limit only those it keeps), over the accounts and balances it
+ * reads. The account page's "In the retirement plan" and Investments' Overview read it, so they say
+ * what the plan does. Null without a base plan.
+ */
+export async function basePlanInclusion(): Promise<{ plan: { id: number; uuid: string; name: string }; kept: Set<number> } | null> {
+  const plan = await getDb().selectFrom('retirement_plans').select(['id', 'uuid', 'name', 'parent_plan_id']).where('parent_plan_id', 'is', null).executeTakeFirst();
+  if (!plan) return null;
+  const state = await snapshot([plan]);
+  const balances = await accountBalanceService.tryGetBalances(state.accounts.map((a) => a.id));
+  return { plan: { id: plan.id, uuid: plan.uuid, name: plan.name }, kept: inclusionOf(state, balances, plan).kept };
+}
+
 /** Every plan of the ledger: the base and its scenarios. */
 export async function allPlans(): Promise<LimitPlan[]> {
   return getDb().selectFrom('retirement_plans').select(['id', 'parent_plan_id', 'name']).orderBy('parent_plan_id', (ob) => ob.nullsFirst()).orderBy('id').execute();

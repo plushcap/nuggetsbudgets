@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Link, matchPath, useLocation, useSearchParams } from 'react-router-dom';
-import { Box, Button, Flex, TabNav as RadixTabNav, Tabs } from '@radix-ui/themes';
+import { Box, Button, Flex, TabNav as RadixTabNav, Tabs, VisuallyHidden } from '@radix-ui/themes';
 import { pillProps } from './templateStyles';
 
 /** A page a pill leads to. */
@@ -150,6 +150,10 @@ export default TabNav;
 export interface ParamTab<Value extends string = string> {
   value: Value;
   label: string;
+  /** An amber dot after the label, and `dotLabel` for a screen reader: the tab holds unsaved changes. */
+  dot?: boolean;
+  /** What the dot says to a screen reader. Default: "unsaved changes". */
+  dotLabel?: string;
 }
 
 /**
@@ -184,6 +188,11 @@ interface ParamTabsProps<Value extends string> {
   param?: string;
   /** `ParamTabPanel`s, one per tab; only the current one is rendered. */
   children: React.ReactNode;
+  /**
+   * Asked before the tab changes: call `go` to change it (now, or after a question such as
+   * "Save your changes?"). Without it the tab changes at once.
+   */
+  onBeforeChange?: (next: Value, go: () => void) => void;
 }
 
 /**
@@ -191,15 +200,22 @@ interface ParamTabsProps<Value extends string> {
  * and gold bar as TabNav, whose current tab lives in the address (`?tab=`), so a tab can be
  * linked to and survives a reload. Put each job in a `ParamTabPanel`.
  */
-export function ParamTabs<Value extends string>({ label, tabs, param = 'tab', children }: ParamTabsProps<Value>) {
+export function ParamTabs<Value extends string>({ label, tabs, param = 'tab', children, onBeforeChange }: ParamTabsProps<Value>) {
   const [value, setValue] = useParamTab(tabs, param);
   const ref = useCurrentTabInView(value);
+  const change = (next: Value) => (onBeforeChange ? onBeforeChange(next, () => setValue(next)) : setValue(next));
   return (
-    <Tabs.Root ref={ref} value={value} onValueChange={(next) => setValue(next as Value)}>
+    <Tabs.Root ref={ref} value={value} onValueChange={(next) => change(next as Value)}>
       <Tabs.List aria-label={label} size="2">
         {tabs.map((tab) => (
           <Tabs.Trigger key={tab.value} value={tab.value}>
             {tab.label}
+            {tab.dot && (
+              <>
+                <Box as="span" aria-hidden="true" display="inline-block" ml="2" width="7px" height="7px" className="rounded-full bg-[var(--amber-9)] align-middle" />
+                <VisuallyHidden> ({tab.dotLabel ?? 'unsaved changes'})</VisuallyHidden>
+              </>
+            )}
           </Tabs.Trigger>
         ))}
       </Tabs.List>

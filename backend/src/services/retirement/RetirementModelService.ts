@@ -19,7 +19,6 @@ import {
   ONE_OFF_MIN_CENTS,
   ONE_OFF_MULTIPLE,
   employerContributionTreatment,
-  assetMixSchema,
   milestoneKind,
   mergeScenario,
   phasesProblem,
@@ -27,12 +26,10 @@ import {
   mergeRetirementSettings,
   retirementModelWarnings,
   retirementPlanSettingsSchema,
-  securityType,
   spendingAmountBasis,
   suggestedTaxTreatment,
   taxTreatment,
   transactionType,
-  type AssetMix,
   type CashFlowDirection,
   type CashFlowEnd,
   type CashFlowFrequency,
@@ -77,6 +74,7 @@ import {
   type CashFlowRow,
 } from './RetirementPlanService.js';
 import { accountReading, planAccountInclusion, readSplit } from './accountReading.js';
+import { accountHoldings, chooseAllocation, storedMix, type AccountHoldings } from '../investments/AccountAllocationService.js';
 
 const logger = createLogger({ service: 'RetirementModelService' });
 
@@ -108,109 +106,11 @@ const logger = createLogger({ service: 'RetirementModelService' });
  *   payments); any other item without history its plan amount (default_budget_amount).
  */
 
-/** The share of an asset-class composition's value (`Domestic Stock`, `Foreign Bond`, `Cash`, …) that is stock, bond or cash. */
-function assetClassOf(value: string): keyof RetirementAllocation {
-  const v = value.toLowerCase();
-  if (/cash|money market/.test(v)) return 'cash';
-  if (/bond|fixed|preferred|convertible/.test(v)) return 'bond';
-  return 'stock';
-}
-
-/** A security with no composition, by its type: stock, ETF, mutual fund (and crypto, other) as stock. */
-function securityTypeClass(type: string): keyof RetirementAllocation {
-  if (type === securityType.enum.bond) return 'bond';
-  if (type === securityType.enum.money_market) return 'cash';
-  return 'stock';
-}
-
 const SIXTY_FORTY: RetirementAllocation = { stock: 0.6, bond: 0.4, cash: 0 };
 const ALL_CASH: RetirementAllocation = { stock: 0, bond: 0, cash: 1 };
 
-interface Holdings {
-  valueCents: number;
-  allocation: RetirementAllocation;
-  feePercent: number;
-  /** The open priced lots' market value less their remaining cost basis, in cents. */
-  gainCents: number;
-  /** The oldest of the held securities' latest price dates and the composition snapshots used. */
-  asOf: string | null;
-  /** The oldest of the held securities' latest price dates. */
-  pricesAsOf: string | null;
-}
-
-const older = (a: string | null, b: string | null): string | null => (a === null ? b : b === null ? a : a < b ? a : b);
-
-/** Each account's holdings: market value, allocation and value-weighted fee. Accounts without open lots of value are absent. */
-async function holdingsOf(accountIds: number[]): Promise<Map<number, Holdings>> {
-  const out = new Map<number, Holdings>();
-  if (accountIds.length === 0) return out;
-  const { rows } = await sql<{ account_id: number; security_id: number; security_type: string; expense_ratio: string | null; market_value: string | null; price_date: string | null; cost_basis: string | null }>`
-    SELECT tl.account_id, tl.security_id, s.security_type, s.expense_ratio_percentage AS expense_ratio,
-           round(SUM(tl.shares_remaining) * lp.close, 2) AS market_value, lp.price_date::text AS price_date,
-           round(SUM(tl.shares_remaining * tl.cost_basis_per_share), 2) AS cost_basis
-      FROM tax_lots tl
-      JOIN securities s ON s.id = tl.security_id
-      LEFT JOIN LATERAL (
-        SELECT close, price_date FROM security_prices sp WHERE sp.security_id = tl.security_id ORDER BY sp.price_date DESC LIMIT 1
-      ) lp ON true
-     WHERE tl.is_open = true AND tl.account_id = ANY(${accountIds}::int[])
-     GROUP BY tl.account_id, tl.security_id, s.security_type, s.expense_ratio_percentage, lp.close, lp.price_date
-  `.execute(getDb());
-  const held = rows.map((r) => ({ ...r, cents: numericToCents(r.market_value) })).filter((r) => r.cents > 0);
-  if (held.length === 0) return out;
-
-  const securityIds = [...new Set(held.map((h) => h.security_id))];
-  const { rows: comp } = await sql<{ security_id: number; dimension_value: string; weight_percentage: string; snapshot_date: string }>`
-    SELECT fc.security_id, fc.dimension_value, fc.weight_percentage, fc.snapshot_date::text AS snapshot_date
-      FROM fund_compositions fc
-      JOIN (
-        SELECT security_id, MAX(snapshot_date) AS latest FROM fund_compositions
-         WHERE dimension = 'asset_class' AND security_id = ANY(${securityIds}::int[])
-         GROUP BY security_id
-      ) m ON m.security_id = fc.security_id AND m.latest = fc.snapshot_date
-     WHERE fc.dimension = 'asset_class'
-  `.execute(getDb());
-  const mixOf = new Map<number, RetirementAllocation>();
-  const snapshotOf = new Map<number, string>();
-  for (const c of comp) {
-    const mix = mixOf.get(c.security_id) ?? { stock: 0, bond: 0, cash: 0 };
-    mix[assetClassOf(c.dimension_value)] += Number(c.weight_percentage);
-    mixOf.set(c.security_id, mix);
-    snapshotOf.set(c.security_id, c.snapshot_date);
-  }
-
-  const sums = new Map<number, { value: number; stock: number; bond: number; cash: number; fee: number; gain: number; asOf: string | null; pricesAsOf: string | null }>();
-  for (const h of held) {
-    const sum = sums.get(h.account_id) ?? { value: 0, stock: 0, bond: 0, cash: 0, fee: 0, gain: 0, asOf: null, pricesAsOf: null };
-    const weights = mixOf.get(h.security_id);
-    const total = weights ? weights.stock + weights.bond + weights.cash : 0;
-    sum.asOf = older(sum.asOf, h.price_date);
-    sum.pricesAsOf = older(sum.pricesAsOf, h.price_date);
-    if (weights && total > 0) {
-      sum.stock += (h.cents * weights.stock) / total;
-      sum.bond += (h.cents * weights.bond) / total;
-      sum.cash += (h.cents * weights.cash) / total;
-      sum.asOf = older(sum.asOf, snapshotOf.get(h.security_id) ?? null);
-    } else {
-      sum[securityTypeClass(h.security_type)] += h.cents;
-    }
-    sum.value += h.cents;
-    sum.fee += h.cents * Number(h.expense_ratio ?? 0);
-    sum.gain += h.cents - numericToCents(h.cost_basis);
-    sums.set(h.account_id, sum);
-  }
-  for (const [accountId, s] of sums) {
-    out.set(accountId, {
-      valueCents: s.value,
-      allocation: { stock: s.stock / s.value, bond: s.bond / s.value, cash: s.cash / s.value },
-      feePercent: s.fee / s.value,
-      gainCents: s.gain,
-      asOf: s.asOf,
-      pricesAsOf: s.pricesAsOf,
-    });
-  }
-  return out;
-}
+/** An account's priced holdings, as AccountAllocationService reads them (the one definition of an account's mix). */
+type Holdings = AccountHoldings;
 
 /** A taxable withdrawal's long-term gains share from the account's lots (see the header), or null without priced lots or taxable money. */
 function gainsFraction(treatment: string, taxSplit: Partial<Record<string, number>> | null, held: Holdings | undefined, balanceCents: number): number | null {
@@ -407,12 +307,6 @@ type SpendingMeta = RetirementModelAnswer['spending'][number];
 
 const centsOrNull = (value: string | null): number | null => (value === null ? null : numericToCents(value));
 
-/** An account's stored mix in percent, or null when unset or it doesn't read (then the default applies, with a warning). */
-function storedMix(stored: unknown): AssetMix | null {
-  if (stored === null || stored === undefined) return null;
-  const parsed = assetMixSchema.safeParse(stored);
-  return parsed.success ? parsed.data : null;
-}
 
 /**
  * The model answer. `modelWarnings: false` leaves out retirementModelWarnings (the warnings of the
@@ -583,7 +477,7 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
 
   // Accounts.
   const balances = await accountBalanceService.tryGetBalances(accounts.map((a) => a.id));
-  const holdings = await holdingsOf(accounts.map((a) => a.id));
+  const { priced: holdings } = await accountHoldings(accounts.map((a) => a.id));
   const accountRowOf = new Map(merged.accounts.map((r) => [r.account_uuid, r]));
   const modelAccounts: RetirementModelAccount[] = [];
   const accountsMeta: RetirementModelAnswer['accounts'] = [];
@@ -614,22 +508,11 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
     // The account's mix as read off a statement, unless it asks for the holdings' look-through (and has priced holdings).
     const mixPercent = storedMix(account.asset_mix);
     const lookThroughUnavailable = account.use_look_through && !held;
-    let allocation: RetirementAllocation;
-    let allocationSource: RetirementAllocationSource;
-    let allocationAsOf: string | null;
-    if (account.use_look_through && held) {
-      allocation = held.allocation;
-      allocationSource = 'look_through';
-      allocationAsOf = held.asOf;
-    } else if (mixPercent) {
-      allocation = { stock: mixPercent.stock / 100, bond: mixPercent.bond / 100, cash: mixPercent.cash / 100 };
-      allocationSource = 'account';
-      allocationAsOf = account.asset_mix_as_of;
-    } else {
-      allocation = treatment === taxTreatment.enum.cash ? ALL_CASH : SIXTY_FORTY;
-      allocationSource = 'default';
-      allocationAsOf = null;
-    }
+    // The account's mix by the one definition (chooseAllocation); with none, the plan's default by treatment.
+    const chosen = chooseAllocation(account, held);
+    const allocation: RetirementAllocation = chosen.allocation ?? (treatment === taxTreatment.enum.cash ? ALL_CASH : SIXTY_FORTY);
+    const allocationSource: RetirementAllocationSource = chosen.source === 'look_through' ? 'look_through' : chosen.source === 'typed' ? 'account' : 'default';
+    const allocationAsOf: string | null = chosen.asOf;
     if (outOfRange) {
       warnings.push({ code: 'BALANCE_UNAVAILABLE', account_uuid: account.uuid, message: `The balance of ${account.name} is larger than a plan can read, so the plan leaves it out. Check its transactions.` });
     } else if (balanceCents === null) {

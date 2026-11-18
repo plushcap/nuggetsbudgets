@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { API_BASE_URL, getAuthHeaders, handleResponse, apiGet, apiPost, apiPostFormData, apiPutFormData } from './base';
 import type { Account, AccountTransactionsResponse } from './types';
 import {
+  accountAllocationResponseSchema,
   accountBalanceAdjustedResponseSchema,
   accountBalanceHistoryQuery,
   accountBalanceResponseSchema,
@@ -19,15 +20,19 @@ import {
   accountListResponseSchema,
   accountRegisterQuery,
   accountResponseSchema,
+  accountRetirementPlanResponseSchema,
   accountRowResponseSchema,
   dayText,
   queryString,
   responseAmount,
   transactionPageResponseSchema,
+  type AccountAllocation,
   type AccountBalanceAdjusted,
+  type AccountRetirementPlan,
   type AccountRow,
 } from '@nuggets/shared';
 import { parseAnswer } from './parseAnswer';
+
 import { logger } from '../../utils/logger';
 
 
@@ -209,3 +214,11 @@ export const getAccountTransactions = async (
     throw error;
   }
 };
+
+/** GET /accounts/:uuid/allocation: the account's money by class, its holdings and their gaps (the one allocation definition). */
+export const getAccountAllocation = async (uuid: string): Promise<AccountAllocation> =>
+  parseAnswer(accountAllocationResponseSchema, await apiGet<unknown>(`/accounts/${encodeURIComponent(uuid)}/allocation`), 'account allocation');
+
+/** GET /accounts/:uuid/retirement-plan: the base retirement plan's choices for the account. */
+export const getAccountRetirementPlan = async (uuid: string): Promise<AccountRetirementPlan> =>
+  parseAnswer(accountRetirementPlanResponseSchema, await apiGet<unknown>(`/accounts/${encodeURIComponent(uuid)}/retirement-plan`), 'account retirement plan');

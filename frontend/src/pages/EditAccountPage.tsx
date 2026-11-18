@@ -3,7 +3,7 @@ import { useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { withUnreadableAmounts } from '../components/forms/optionalAmount';
-import { ACCOUNT_TYPE_LABELS, accountUpdateSchemaFor, assetType } from '@nuggets/shared';
+import { ACCOUNT_TYPE_LABELS, accountGroup, accountUpdateSchemaFor, assetType } from '@nuggets/shared';
 import { groupFollowsKind } from '../utils/accountKinds';
 import { logger } from '../utils/logger';
 import { apiErrorMessage } from '../utils/errors';
@@ -37,6 +37,14 @@ import { accountFormData, accountFormValues } from '../utils/accountFormData';
 import AccountImageField, { useAccountImage } from '../components/forms/AccountImageField';
 import AccountBankConnectionSection from '../components/accounts/AccountBankConnectionSection';
 import PageContainer, { PageStack } from '../components/PageContainer';
+import { ParamTabPanel, ParamTabs, useParamTab, type ParamTab } from '../components/TabNav';
+import AccountBudgetingFields from '../components/accounts/AccountBudgetingFields';
+import AccountInvestmentsTab, { useInvestmentsDraft } from '../components/accounts/AccountInvestmentsTab';
+import AccountTaxesTab, { useTaxesDraft } from '../components/accounts/AccountTaxesTab';
+import UnsavedChangesDialog from '../components/UnsavedChangesDialog';
+import { useLeaveGuard } from '../hooks/useLeaveGuard';
+import { holdsInvestments } from '../utils/accountKinds';
+import type { AccountEditTab } from '../utils/accountPaths';
 
 /** Whether "More" has anything in it already, so the form opens it. */
 const hasMoreValues = (account: Account): boolean =>
@@ -46,11 +54,8 @@ const hasMoreValues = (account: Account): boolean =>
     account.notes ||
     account.instructions ||
     account.account_image ||
-    account.default_pay_from_account_id != null ||
-    account.is_envelope_account ||
     account.exclude_account_balance ||
     account.hide_transactions ||
-    account.require_zero_balance ||
     // A group someone chose (another than its type's own), or one from before today's lists.
     !groupFollowsKind(account.type || assetType.enum.Asset, account.account_type, account.account_group)
   );
@@ -113,10 +118,53 @@ interface EditAccountFormProps {
   users: User[];
 }
 
+/** The Details tab's fields: sent from the form by its Save, and as saved by any other write. */
+const DETAILS_FIELDS = [
+  'name',
+  'type',
+  'account_type',
+  'account_group',
+  'subtype',
+  'institution_id',
+  'account_number',
+  'routing_number',
+  'notes',
+  'instructions',
+  'icon',
+  'custom_sort',
+  'exclude_account_balance',
+  'hide_transactions',
+  'is_envelope_account',
+  'require_zero_balance',
+  'default_pay_from_account_id',
+] as const satisfies readonly (keyof AccountFormData)[];
+
+type TabFields = readonly (keyof AccountFormData)[];
+const pick = (values: AccountFormData, keys: TabFields): Partial<AccountFormData> => Object.fromEntries(keys.map((key) => [key, values[key]]));
+/** Whether the fields differ from what was saved ('' and no value are the same). */
+const differs = (a: AccountFormData, b: AccountFormData, keys: TabFields) => keys.some((key) => (a[key] ?? '') !== (b[key] ?? ''));
+
+const TAB_LABELS: Record<AccountEditTab, string> = {
+  details: 'Details',
+  bank: 'Bank connection',
+  investments: 'Investments',
+  taxes: 'Taxes & retirement',
+};
+/** The tabs an account has, by its group: an investment account has all four, any other the first two. */
+const tabsFor = (investments: boolean): readonly AccountEditTab[] => (investments ? ['details', 'bank', 'investments', 'taxes'] : ['details', 'bank']);
+
+/** The groups whose accounts take the Budgeting group (envelope account, zero balance at month-end): cash and credit. */
+const BUDGETING_GROUPS: ReadonlySet<string> = new Set([accountGroup.enum.cash, accountGroup.enum['credit cards'], accountGroup.enum.credit_cards]);
+
+/** What the unsaved-changes dialog is asking about: leaving a tab for another, or leaving the page. */
+type Leaving = { kind: 'switch'; from: AccountEditTab; go: () => void } | { kind: 'leave'; from: AccountEditTab; to: string };
+
 /**
- * The edit page's three sections, each with its own save: the account's fields (Save), its
- * bank connection (each switch as it changes) and hiding, closing or unlinking it (each
- * button, after a confirmation).
+ * The edit page, in tabs by the account's group (`?tab=`), each saving on its own: Details (the
+ * account's fields, a Budgeting group for cash and credit accounts, and Hide or close in red at the
+ * foot), Bank connection (each switch as it changes, Disconnect in red), and for an investment
+ * account Investments (selling, allocation, per-security overrides) and Taxes & retirement. A tab
+ * with unsaved changes shows an amber dot; leaving it, or the page, asks Stay, Discard or Save.
  */
 const EditAccountForm: React.FC<EditAccountFormProps> = ({ account, institutions, otherAccounts, users }) => {
   const { orgRole, isDeploymentAdmin } = useAuth();
@@ -127,11 +175,13 @@ const EditAccountForm: React.FC<EditAccountFormProps> = ({ account, institutions
   const { confirmAsync, dialogProps } = useConfirmation();
   const uuid = account.uuid;
   const accountPath = `/accounts/${uuid}`;
+  const investments = holdsInvestments(account);
 
-  // The photo is a File, kept outside react-hook-form.
+  // The photo is a File, kept outside react-hook-form; the one last sent isn't sent again.
   const image = useAccountImage();
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  // Which of the "Hide or close" buttons is saving.
+  const [sentImage, setSentImage] = useState<File | null>(null);
+  const [savingDetails, setSavingDetails] = useState(false);
+  // Which of the danger buttons is saving.
   const [changing, setChanging] = useState<'hide_account' | 'close_account' | 'disconnect' | null>(null);
 
   // react-hook-form drives form state + validation: the shared update schema for this
@@ -143,7 +193,34 @@ const EditAccountForm: React.FC<EditAccountFormProps> = ({ account, institutions
     resolver,
   });
   const { handleSubmit, setValue, getValues, control } = form;
-  const [importAccountId, hidden, closed] = useWatch({ control, name: ['import_account_id', 'hide_account', 'close_account'] });
+  const [importAccountId, hidden, closed, formType] = useWatch({ control, name: ['import_account_id', 'hide_account', 'close_account', 'type'] });
+  // The account's fields as the server has them: a flag's Save sends them with the flag changed,
+  // so it never sends the Details tab's unsaved edits.
+  const [saved, setSaved] = useState<AccountFormData>(() => accountFormValues(account));
+  const watched = useWatch({ control }) as AccountFormData;
+  const detailsDirty = differs(watched, saved, DETAILS_FIELDS) || (image.file !== null && image.file !== sentImage);
+  /** The form's values with the Details tab's unsaved edits put back as saved, and `keep`'s as they are. */
+  const valuesToSend = (keep: TabFields): AccountFormData => ({ ...getValues(), ...pick(saved, DETAILS_FIELDS), ...pick(getValues(), keep) });
+
+  // A tab's data is asked for once it has been opened, and kept from then on.
+  const [tab, setTab] = useParamTab(tabsFor(investments).map((value) => ({ value, label: TAB_LABELS[value] })));
+  const [opened, setOpened] = useState<ReadonlySet<AccountEditTab>>(() => new Set([tab]));
+  if (!opened.has(tab)) setOpened(new Set([...opened, tab]));
+  const investmentsDraft = useInvestmentsDraft(account, investments && opened.has('investments'));
+  const taxesDraft = useTaxesDraft(account, investments && opened.has('taxes'));
+
+  const dirtyOf: Record<AccountEditTab, boolean> = {
+    details: detailsDirty,
+    bank: false,
+    investments: investments && investmentsDraft.dirty,
+    taxes: investments && taxesDraft.dirty,
+  };
+  const tabs: ParamTab<AccountEditTab>[] = tabsFor(investments).map((value) => ({ value, label: TAB_LABELS[value], dot: dirtyOf[value] }));
+  // The Budgeting group: its switches for cash and credit accounts, and wherever one is on (so it can
+  // be turned off); the default pay-from account for every liability.
+  const budgetingSwitches = BUDGETING_GROUPS.has(saved.account_group) || saved.is_envelope_account || saved.require_zero_balance;
+  const liability = formType === assetType.enum.Liability;
+  const budgeting = budgetingSwitches || liability || watched.is_envelope_account;
 
   // Surface validation failures: without this, react-hook-form silently swallows
   // a blocked submit (no onSubmit, no toast), so clicking Save appears to do
@@ -161,26 +238,80 @@ const EditAccountForm: React.FC<EditAccountFormProps> = ({ account, institutions
     toast.error(invalid ? `Please fix: ${invalid}` : 'Please fix the highlighted fields before saving.');
   };
 
-  const onSubmit = async () => {
-    setIsSubmitting(true);
-
+  /** Details' Save: its fields from the form, the rest as saved. True when it saved. */
+  const saveDetails = async (): Promise<boolean> => {
+    const values = valuesToSend(DETAILS_FIELDS);
+    const photo = image.file !== sentImage ? image.file : null;
+    setSavingDetails(true);
     try {
-      await updateAccountWithImageMutation.mutateAsync({ uuid, formData: accountFormData(getValues(), image.file) });
+      await updateAccountWithImageMutation.mutateAsync({ uuid, formData: accountFormData(values, photo) });
+      setSaved((was) => ({ ...was, ...pick(values, DETAILS_FIELDS) }));
+      if (photo) setSentImage(photo);
       toast.success('Account updated');
-      navigate('/accounts');
+      return true;
     } catch (error) {
       logger.error({ err: error, uuid }, 'Failed to update account');
       // The server's reason when it refuses the change (an asset account with incomes made a
       // liability, 409 ACCOUNT_HAS_INCOME), and the request's reference on a failure.
       toast.error(apiErrorMessage(error, 'Failed to update account. Please try again.'));
+      return false;
     } finally {
-      setIsSubmitting(false);
+      setSavingDetails(false);
     }
+  };
+  /** Details' Save through the form's checks: true when it saved. */
+  const submitDetails = () =>
+    new Promise<boolean>((resolve) => {
+      void handleSubmit(
+        async () => resolve(await saveDetails()),
+        (errors) => {
+          onInvalid(errors);
+          resolve(false);
+        },
+      )();
+    });
+  const discardDetails = () => {
+    for (const key of DETAILS_FIELDS) setValue(key, saved[key] as never);
+    image.remove();
+  };
+
+  const tabActions: Record<AccountEditTab, { save: () => Promise<boolean>; discard: () => void; summary?: string | undefined }> = {
+    details: { save: submitDetails, discard: discardDetails, summary: undefined },
+    bank: { save: async () => true, discard: () => undefined },
+    investments: { save: investmentsDraft.save, discard: investmentsDraft.discard, summary: investmentsDraft.summary },
+    taxes: { save: taxesDraft.save, discard: taxesDraft.discard, summary: taxesDraft.summary },
+  };
+
+  // Leaving a tab, or the page, with unsaved changes asks first.
+  const [leaving, setLeaving] = useState<Leaving | null>(null);
+  const [savingToLeave, setSavingToLeave] = useState(false);
+  const dirtyTab = tabsFor(investments).find((value) => dirtyOf[value]);
+  useLeaveGuard(dirtyTab !== undefined, (to) => dirtyTab && setLeaving({ kind: 'leave', from: dirtyTab, to }));
+  const go = (next: Leaving) => (next.kind === 'switch' ? next.go() : navigate(next.to));
+  const leaveTo = (to: string) => (dirtyTab ? setLeaving({ kind: 'leave', from: dirtyTab, to }) : navigate(to));
+  const answer = async (choice: 'discard' | 'save') => {
+    if (!leaving) return;
+    const actions = tabActions[leaving.from];
+    if (choice === 'save') {
+      setSavingToLeave(true);
+      const ok = await actions.save();
+      setSavingToLeave(false);
+      if (!ok) {
+        // Stay, on the tab with the problem.
+        setLeaving(null);
+        if (tab !== leaving.from) setTab(leaving.from);
+        return;
+      }
+    } else {
+      actions.discard();
+    }
+    setLeaving(null);
+    go(leaving);
   };
 
   /**
    * Hide or show, close or reopen: the account as it is stored with that one flag changed,
-   * so edits not yet saved in the form above aren't sent with it. Closing sets a flag; the
+   * so edits not yet saved on Details aren't sent with it. Closing sets a flag; the
    * account and its history stay.
    */
   const changeFlag = async (flag: 'hide_account' | 'close_account', value: boolean) => {
@@ -189,7 +320,7 @@ const EditAccountForm: React.FC<EditAccountFormProps> = ({ account, institutions
         flag === 'hide_account'
           ? {
               title: `Hide ${account.name}?`,
-              message: 'It leaves the account lists and net worth. Its transactions stay, and you can show it again from this page.',
+              message: 'It leaves the account lists. Its transactions stay, it still counts in net worth, and you can show it again from this page.',
               confirmText: 'Hide account',
               variant: 'warning',
             }
@@ -204,7 +335,7 @@ const EditAccountForm: React.FC<EditAccountFormProps> = ({ account, institutions
     }
     setChanging(flag);
     try {
-      const stored = { ...accountFormValues(account), hide_account: !!hidden, close_account: !!closed, [flag]: value };
+      const stored = { ...valuesToSend([]), hide_account: !!hidden, close_account: !!closed, [flag]: value };
       await updateAccountWithImageMutation.mutateAsync({ uuid, formData: accountFormData(stored, null) });
       setValue(flag, value);
       toast.success(
@@ -252,93 +383,126 @@ const EditAccountForm: React.FC<EditAccountFormProps> = ({ account, institutions
         eyebrow="Ledger · Accounts"
         title={`Edit ${account.name}`}
         subtitle={eyebrowText(account.institution_name, typeLabel, closed && 'Closed', hidden && 'Hidden')}
-        backPath={accountPath}
+        onBack={() => leaveTo(accountPath)}
         backLabel="Back to the account"
+        actions={
+          <Button size="3" variant="soft" color="gray" onClick={() => leaveTo(accountPath)}>
+            View account
+          </Button>
+        }
       />
 
       <PageStack>
-        <FormCard onSubmit={handleSubmit(onSubmit, onInvalid)} label="Account">
-          <AccountFormFields
-            form={form}
-            mode="edit"
-            institutions={institutions}
-            accounts={otherAccounts}
-            accountPath={accountPath}
-            moreOpen={hasMoreValues(account)}
-            imageSlot={
-              <AccountImageField image={image} savedUrl={account.account_image ? `${config.backendBaseUrl}${account.account_image}` : null} />
-            }
-          />
-          <FormActions>
-            <Button size="3" type="button" variant="soft" color="gray" onClick={() => navigate(accountPath)}>
-              Cancel
-            </Button>
-            <Button size="3" type="submit" disabled={isSubmitting} loading={isSubmitting}>
-              Save
-            </Button>
-          </FormActions>
-        </FormCard>
+        <ParamTabs
+          label="Account settings"
+          tabs={tabs}
+          onBeforeChange={(next, change) => (dirtyOf[tab] && next !== tab ? setLeaving({ kind: 'switch', from: tab, go: change }) : change())}
+        >
+          <ParamTabPanel value="details">
+            <PageStack>
+              <FormCard onSubmit={handleSubmit(() => void saveDetails(), onInvalid)} label="Account">
+                <AccountFormFields
+                  form={form}
+                  mode="edit"
+                  institutions={institutions}
+                  accountPath={accountPath}
+                  moreOpen={hasMoreValues(account)}
+                  {...(budgeting ? { afterAccount: <AccountBudgetingFields form={form} accounts={otherAccounts} liability={liability} switches={budgetingSwitches} /> } : {})}
+                  imageSlot={
+                    <AccountImageField image={image} savedUrl={account.account_image ? `${config.backendBaseUrl}${account.account_image}` : null} />
+                  }
+                />
+                <FormActions>
+                  <Button size="3" type="button" variant="soft" color="gray" onClick={discardDetails} disabled={!detailsDirty || savingDetails}>
+                    Cancel
+                  </Button>
+                  <Button size="3" type="submit" disabled={savingDetails} loading={savingDetails}>
+                    Save details
+                  </Button>
+                </FormActions>
+              </FormCard>
 
-        <AccountBankConnectionSection account={account} form={form} users={users} canConnect={canConnectBank} />
+              <SettingsSection
+                danger
+                title="Hide or close"
+                description="A hidden account leaves the account lists and still counts in net worth. A closed account keeps its history and stops importing. Neither deletes anything."
+                actions={
+                  <>
+                    <Button
+                      size="3"
+                      type="button"
+                      variant="soft"
+                      color="gray"
+                      onClick={() => void changeFlag('hide_account', !hidden)}
+                      disabled={changing !== null}
+                      loading={changing === 'hide_account'}
+                    >
+                      {hidden ? 'Show account' : 'Hide account'}
+                    </Button>
+                    {closed ? (
+                      <Button
+                        size="3"
+                        type="button"
+                        variant="soft"
+                        color="gray"
+                        onClick={() => void changeFlag('close_account', false)}
+                        disabled={changing !== null}
+                        loading={changing === 'close_account'}
+                      >
+                        Reopen account
+                      </Button>
+                    ) : (
+                      <Button
+                        size="3"
+                        type="button"
+                        color="red"
+                        onClick={() => void changeFlag('close_account', true)}
+                        disabled={changing !== null}
+                        loading={changing === 'close_account'}
+                      >
+                        Close account
+                      </Button>
+                    )}
+                  </>
+                }
+              />
+            </PageStack>
+          </ParamTabPanel>
 
-        <SettingsSection
-          danger
-          title="Hide or close"
-          description="A hidden account leaves the account lists and net worth. A closed account keeps its history and still counts in net worth. Neither deletes anything."
-          actions={
-            <>
-              <Button
-                size="3"
-                type="button"
-                variant="soft"
-                color="gray"
-                onClick={() => void changeFlag('hide_account', !hidden)}
-                disabled={changing !== null}
-                loading={changing === 'hide_account'}
-              >
-                {hidden ? 'Show account' : 'Hide account'}
-              </Button>
-              {closed ? (
-                <Button
-                  size="3"
-                  type="button"
-                  variant="soft"
-                  color="gray"
-                  onClick={() => void changeFlag('close_account', false)}
-                  disabled={changing !== null}
-                  loading={changing === 'close_account'}
-                >
-                  Reopen account
-                </Button>
-              ) : (
-                <Button
-                  size="3"
-                  type="button"
-                  color="red"
-                  onClick={() => void changeFlag('close_account', true)}
-                  disabled={changing !== null}
-                  loading={changing === 'close_account'}
-                >
-                  Close account
-                </Button>
-              )}
-              {importAccountId && (
-                <Button
-                  size="3"
-                  type="button"
-                  color="red"
-                  onClick={() => void handleDisconnectBank()}
-                  disabled={changing !== null}
-                  loading={changing === 'disconnect'}
-                >
-                  Disconnect bank
-                </Button>
-              )}
-            </>
-          }
-        />
+          <ParamTabPanel value="bank">
+            <AccountBankConnectionSection
+              account={account}
+              form={form}
+              users={users}
+              canConnect={canConnectBank}
+              {...(importAccountId ? { onDisconnect: () => void handleDisconnectBank(), disconnecting: changing === 'disconnect' } : {})}
+            />
+          </ParamTabPanel>
+
+          {investments && (
+            <ParamTabPanel value="investments">
+              <AccountInvestmentsTab account={account} draft={investmentsDraft} />
+            </ParamTabPanel>
+          )}
+
+          {investments && (
+            <ParamTabPanel value="taxes">
+              <AccountTaxesTab account={account} draft={taxesDraft} />
+            </ParamTabPanel>
+          )}
+        </ParamTabs>
       </PageStack>
 
+      <UnsavedChangesDialog
+        open={leaving !== null}
+        name={leaving ? TAB_LABELS[leaving.from] : ''}
+        summary={leaving ? tabActions[leaving.from].summary : undefined}
+        action={leaving?.kind ?? 'switch'}
+        saving={savingToLeave}
+        onStay={() => setLeaving(null)}
+        onDiscard={() => void answer('discard')}
+        onSave={() => void answer('save')}
+      />
       <ConfirmationDialog {...dialogProps} />
     </PageContainer>
   );

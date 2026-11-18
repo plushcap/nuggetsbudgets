@@ -123,7 +123,7 @@ const expectShown = async (shown: Record<string, string>) => {
 };
 
 const savedBody = async () => {
-  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Save details' }));
   await waitFor(() => expect(api.updateAccountWithImage).toHaveBeenCalledTimes(1));
   expect(toast.error).not.toHaveBeenCalled();
   const [uuid, formData] = api.updateAccountWithImage.mock.calls[0] as [string, FormData];
@@ -203,7 +203,7 @@ describe('EditAccountPage selects', () => {
     await act(async () => institutionsCall.resolve(institutions));
 
     await expectShown({ Type: 'Credit card', Group: 'Credit Cards' });
-    expect(screen.getByText('A debt: net worth counts what it owes.')).toBeInTheDocument();
+    expect(screen.getByText(/^A debt: net worth counts what it owes\./)).toBeInTheDocument();
     const body = await savedBody();
     expect(body.get('type')).toBe('Liability');
     expect(body.get('account_type')).toBe('credit_card');
@@ -224,7 +224,7 @@ describe('EditAccountPage selects', () => {
     await act(async () => institutionsCall.resolve(institutions));
 
     await expectShown({ Type: 'Credit Card · Asset' });
-    expect(screen.getByText('An asset: net worth counts what it holds.')).toBeInTheDocument();
+    expect(screen.getByText(/^An asset: net worth counts what it holds\./)).toBeInTheDocument();
     const body = await savedBody();
     expect(body.get('type')).toBe('Asset');
     expect(body.get('account_type')).toBe('credit_card');

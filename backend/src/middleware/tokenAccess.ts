@@ -62,6 +62,7 @@ export const TOKEN_ROUTES: readonly string[] = [
   'POST /api/accounts',
   'GET /api/accounts/:uuid',
   'POST /api/accounts/:uuid/adjust-balance',
+  'GET /api/accounts/:uuid/allocation',
   'GET /api/accounts/:uuid/balance',
   'GET /api/accounts/:uuid/balance-history',
   'PUT /api/accounts/:uuid/instructions',

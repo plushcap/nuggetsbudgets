@@ -13,6 +13,7 @@ import KeyValueList, { KeyValueRow } from '../components/KeyValueList';
 import TableCard, { MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../components/TableCard';
 import EmptyState from '../components/EmptyState';
 import StatusDot from '../components/StatusDot';
+import Notice from '../components/Notice';
 import AdvisoryDisclaimer from '../components/AdvisoryDisclaimer';
 import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
 import { BLOCK_GAP, cx } from '../components/templateStyles';
@@ -27,8 +28,9 @@ import { formatCalendarDate } from '../utils/dateUtils';
 import { decimalTextProblem } from '../utils/decimalText';
 import { focusFirstError } from '../utils/focusFirstError';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { COST_BASIS_METHODS, COST_BASIS_METHOD_LABELS, type CostBasisMethod, sellTaxImpactQuery, accountGroup, accountType } from '@nuggets/shared';
+import { COST_BASIS_METHODS, COST_BASIS_METHOD_LABELS, type CostBasisMethod, sellTaxImpactQuery } from '@nuggets/shared';
 import { oneOf } from '../utils/vocabularyOptions';
+import { holdsInvestments } from '../utils/accountKinds';
 
 /** What each method does to a sale, under its picker: which shares it sells. */
 const METHOD_HINTS: Record<CostBasisMethod, string> = {
@@ -110,7 +112,7 @@ const FORM_ID = 'sell-tax-form';
 const InvestmentPlanningPage: React.FC = () => {
   const { data: accounts = EMPTY_LIST } = useAccountsQuery();
   const { data: securities = EMPTY_LIST } = useSecuritiesQuery();
-  const investmentAccounts = accounts.filter((a) => a.account_type === accountType.enum.investment || a.account_group === accountGroup.enum.investments);
+  const investmentAccounts = accounts.filter(holdsInvestments);
 
   // Sell-tax calculator inputs. Calculate stays enabled: one pressed too soon says what to fill in.
   const { control, register, handleSubmit, formState: { errors } } = useForm<SellTaxFormData>({
@@ -141,6 +143,12 @@ const InvestmentPlanningPage: React.FC = () => {
   // bought and the wash-sale warning, which the server decides by the rule it checks a sale
   // with, on the household's day.
   const candidates = tlh?.candidates ?? EMPTY_LIST;
+  // The loss lots the server left out, in IRAs, 401(k)s and the like: a loss there saves no tax.
+  const excluded = tlh?.excluded_tax_advantaged;
+  const excludedText =
+    excluded && excluded.lots > 0
+      ? `${excluded.lots === 1 ? '1 lot at a loss' : `${excluded.lots} lots at a loss`} in ${excluded.accounts === 1 ? '1 tax-advantaged account' : `${excluded.accounts} tax-advantaged accounts`} ${excluded.lots === 1 ? 'is' : 'are'} not listed: a loss there saves no tax.`
+      : null;
   // A security the pickers don't list (an inactive one) has no page to open.
   const listed = new Set(securities.map((security) => security.uuid));
   // What the portfolio is worth, as the concentration check counts it: every priced holding.
@@ -217,6 +225,7 @@ const InvestmentPlanningPage: React.FC = () => {
                     {apiErrorMessage(error, 'Could not calculate — check that a price exists.')}
                   </Text>
                 ) : impact && submitted ? (
+                  <Flex direction="column" gap="3">
                   <KeyValueList>
                     <KeyValueRow
                       label="Proceeds"
@@ -229,14 +238,27 @@ const InvestmentPlanningPage: React.FC = () => {
                       value={<Money amount={impact.plan.totalRealized} tone="signed" plusSign />}
                       note={`Long-term ${ledgerMoney(impact.plan.longTermRealized)} · short-term ${ledgerMoney(impact.plan.shortTermRealized)}`}
                     />
-                    <KeyValueRow
-                      total
-                      label="Estimated tax"
-                      value={<Money amount={impact.tax.estimatedTotalTax} />}
-                      note={`Long-term at ${rateText(submitted.lt_rate)}, short-term at ${rateText(submitted.st_rate)}`}
-                    />
-                    <KeyValueRow label="Net after tax" value={<Money amount={impact.tax.netProceedsAfterTax} />} />
+                    {impact.tax ? (
+                      <>
+                        <KeyValueRow
+                          total
+                          label="Estimated tax"
+                          value={<Money amount={impact.tax.estimatedTotalTax} />}
+                          note={`Long-term at ${rateText(submitted.lt_rate)}, short-term at ${rateText(submitted.st_rate)}`}
+                        />
+                        <KeyValueRow label="Net after tax" value={<Money amount={impact.tax.netProceedsAfterTax} />} />
+                      </>
+                    ) : (
+                      // A tax-advantaged account: a sale inside it owes no capital-gains tax.
+                      <KeyValueRow total label="Capital-gains tax" value="None" note="A tax-advantaged account" />
+                    )}
                   </KeyValueList>
+                  {impact.tax_advantaged && impact.note && (
+                    <Notice tone="info" title="No capital-gains tax here">
+                      {impact.note}
+                    </Notice>
+                  )}
+                  </Flex>
                 ) : (
                   <Text as="p" size="2" color="gray">
                     {isFetching ? 'Calculating…' : 'Fill in the sale and press Calculate: its proceeds, gain and estimated tax appear here.'}
@@ -281,13 +303,24 @@ const InvestmentPlanningPage: React.FC = () => {
             <TableCard
               title="Loss-harvest candidates"
               minWidth="0"
-              {...(candidates.length === 0 ? { empty: <EmptyState bare compact level="none" title="No lots are currently at a loss." /> } : {})}
-              {...(tlh && candidates.length > 0
+              {...(candidates.length === 0
+                ? { empty: <EmptyState bare compact level="none" title={excludedText ? 'No lots in taxable accounts are at a loss.' : 'No lots are currently at a loss.'} /> }
+                : {})}
+              {...(tlh && (candidates.length > 0 || excludedText)
                 ? {
                     footer: (
-                      <StatusDot tone="amber" variant="plain">
-                        {tlh.note}
-                      </StatusDot>
+                      <Flex direction="column" gap="2">
+                        {candidates.length > 0 && (
+                          <StatusDot tone="amber" variant="plain">
+                            {tlh.note}
+                          </StatusDot>
+                        )}
+                        {excludedText && (
+                          <Text as="p" color="gray" className="note-text">
+                            {excludedText}
+                          </Text>
+                        )}
+                      </Flex>
                     ),
                   }
                 : {})}

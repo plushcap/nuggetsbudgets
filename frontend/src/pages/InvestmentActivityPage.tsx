@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Badge, Button, DropdownMenu, Flex, Select, Table, Text, Tooltip } from '@radix-ui/themes';
 import { ChevronDown } from 'lucide-react';
-import { HOLDING_EVENT_TYPES, HOLDING_EVENT_TYPE_LABELS, accountGroup, accountType, type HoldingEventType } from '@nuggets/shared';
+import { HOLDING_EVENT_TYPES, HOLDING_EVENT_TYPE_LABELS, type HoldingEventType } from '@nuggets/shared';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import { eyebrowText } from '../components/Eyebrow';
@@ -22,6 +22,7 @@ import { DateUtils } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { holdingEventLabel, signedEventAmount } from '../utils/investmentText';
 import { oneOf } from '../utils/vocabularyOptions';
+import { holdsInvestments } from '../utils/accountKinds';
 
 const DEFAULT_PAGE_SIZE = 50;
 /** The smallest page size the pager offers: a ledger no longer than it has no size to choose. */
@@ -83,7 +84,7 @@ const InvestmentActivityPage: React.FC = () => {
   // Hidden accounts too: their events are in the ledger all the same.
   const { data: accounts = EMPTY_LIST } = useAccountsQuery(true);
   const investmentAccounts = accounts.filter(
-    (a) => a.account_type === accountType.enum.investment || a.account_group === accountGroup.enum.investments || a.uuid === account,
+    (a) => holdsInvestments(a) || a.uuid === account,
   );
 
   const { data, isLoading, isError, error, refetch, isFetching } = useHoldingEventsQuery({

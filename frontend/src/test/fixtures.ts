@@ -725,7 +725,11 @@ export const investmentAnswers = {
 export const created = <T>(body: T) => ({ status: 201, body });
 
 /** The planning page's reports with nothing to show. */
-export const noTaxLossHarvest = checked(taxLossHarvestResponseSchema, 'tax-loss harvest', { candidates: [], note: 'Check wash-sale risk before harvesting.' });
+export const noTaxLossHarvest = checked(taxLossHarvestResponseSchema, 'tax-loss harvest', {
+  candidates: [],
+  note: 'Check wash-sale risk before harvesting.',
+  excluded_tax_advantaged: { accounts: 0, lots: 0, reason: 'Lots in tax-advantaged accounts are left out: a loss there saves no tax.' },
+});
 export const noConcentration = checked(concentrationResponseSchema, 'concentration', { threshold_pct: 10, rows: [] });
 
 // --- merchants, tags, categories, institutions, attachments, notes ----

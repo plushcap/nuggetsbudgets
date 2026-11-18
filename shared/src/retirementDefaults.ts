@@ -62,6 +62,30 @@ export function suggestedTaxTreatment(account: TaxTreatmentAccount): TaxTreatmen
   return 'none';
 }
 
+/** An account as the tax rules read it: its kind, and the treatment the member set (null when unset). */
+export interface StoredTaxTreatmentAccount extends TaxTreatmentAccount {
+  /** A stored value outside {@link TaxTreatment} (none today: a CHECK refuses one) reads as not tax-advantaged. */
+  tax_treatment?: string | null | undefined;
+}
+
+/**
+ * The treatments whose money grows without a capital-gains tax: a sale inside the account realizes
+ * no gain or loss for the household's taxes. `mixed` isn't one (it may hold after-tax money, whose
+ * gains are taxed), nor `taxable`, `cash` or `none`.
+ */
+export const TAX_ADVANTAGED_TREATMENTS = ['traditional', 'roth', 'hsa', '529', 'pension'] as const satisfies readonly TaxTreatment[];
+
+const TAX_ADVANTAGED: ReadonlySet<string> = new Set(TAX_ADVANTAGED_TREATMENTS);
+
+/**
+ * Whether an account is tax-advantaged: its treatment, or the suggestion for it while none is set
+ * ({@link suggestedTaxTreatment}), is one of {@link TAX_ADVANTAGED_TREATMENTS}. Harvesting a loss
+ * there saves no tax, and a sale there owes no capital-gains tax.
+ */
+export function isTaxAdvantaged(account: StoredTaxTreatmentAccount): boolean {
+  return TAX_ADVANTAGED.has(account.tax_treatment ?? suggestedTaxTreatment(account));
+}
+
 export interface InclusionAccount extends TaxTreatmentAccount {
   tax_treatment?: TaxTreatment | null | undefined;
   close_account?: boolean | null | undefined;

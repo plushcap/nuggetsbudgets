@@ -9,7 +9,7 @@ import FormSelectRoot from './FormSelectRoot';
 import { fieldErrorProps } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
 import RadixIconPicker from '../RadixIconPicker';
-import type { Account, Institution } from '../../services/api';
+import type { Institution } from '../../services/api';
 import { ACCOUNT_GROUP_LABELS, ACCOUNT_SUBTYPES, assetType } from '@nuggets/shared';
 import {
   ACCOUNT_GROUP_CHOICES,
@@ -27,9 +27,10 @@ import {
  *
  * Create and edit share one form shape. The add form shows the fields POST /accounts
  * keeps (it has no subtype, sort order, month-end rule or default counterparty: those are
- * the edit form's). The photo is a File the page holds (`imageSlot`), and the bank
- * connection and the hide / close actions are sections of the edit page, each with its
- * own save.
+ * the edit form's). The photo is a File the page holds (`imageSlot`). On the edit page these
+ * fields are its Details tab; the envelope account, the month-end rule and the default
+ * counterparty are its Budgeting tab (AccountBudgetingFields), and the bank connection and the
+ * hide / close actions are sections of their own, each with its own save.
  */
 export interface AccountFormData {
   name: string;
@@ -135,12 +136,15 @@ export const withCurrentValue = (
     ? [...options, { value: current, label: ownLabel(labels, current) ?? `${current} (legacy value)` }]
     : options;
 
+/** The envelope account switch: on the add form, and the edit page's Budgeting tab (AccountBudgetingFields). */
+export const ENVELOPE_ACCOUNT_FIELD = ['is_envelope_account', 'Envelope account', 'Where your envelope savings sit: Close-Out compares its balance with them. One per ledger.'] as const;
+
 /** The switches of "More": [field, label, what it does, the forms that show it]. */
 const settingFields = [
-  ['is_envelope_account', 'Envelope account', 'Where your envelope savings sit: Close-Out compares its balance with them. One per ledger.', 'both'],
+  // On the edit page it is the Budgeting tab's, with the month-end rule and the default counterparty.
+  [...ENVELOPE_ACCOUNT_FIELD, 'add'],
   ['exclude_account_balance', 'Exclude from net worth', 'Its balance is left out of net worth.', 'both'],
   ['hide_transactions', 'Hide its transactions', 'They are left out of lists and reports.', 'both'],
-  ['require_zero_balance', 'Zero balance at month-end', 'Close-Out asks for it to be brought to zero each month.', 'edit'],
   // On the edit page these two are the "Hide or close" section's buttons.
   ['hide_account', 'Hide the account', 'It is left out of account lists and net worth.', 'add'],
   ['close_account', 'Already closed', 'A closed account keeps its history.', 'add'],
@@ -158,12 +162,12 @@ interface AccountFormFieldsProps {
   mode: 'add' | 'edit';
   /** The page's photo field (AccountImageField), shown beside the icon under "More". */
   imageSlot?: React.ReactNode;
-  /** Asset accounts offered as the "default pay-from" for liability accounts (edit). */
-  accounts?: Account[];
   /** The account's own page (edit), where Adjust balance is. */
   accountPath?: string;
   /** Whether "More" starts open: when the account already has something in it. Read once. */
   moreOpen?: boolean;
+  /** Groups after "The account" (the edit page's Budgeting group, for cash and credit accounts). */
+  afterAccount?: React.ReactNode;
 }
 
 /**
@@ -177,15 +181,14 @@ const AccountFormFields: React.FC<AccountFormFieldsProps> = ({
   loadingInstitutions,
   mode,
   imageSlot,
-  accounts = [],
   accountPath,
   moreOpen = false,
+  afterAccount,
 }) => {
   const { register, control, watch, setValue, getValues, formState: { errors } } = form;
   const editing = mode === 'edit';
   const selectedType = watch('type');
   const selectedAccountType = watch('account_type');
-  const isEnvelopeAccount = watch('is_envelope_account');
   // The one "Type" picker: its choice is the class and account type together, and sets the
   // group with them (utils/accountKinds.ts).
   const selectedKind = kindKey(selectedType, selectedAccountType);
@@ -226,17 +229,6 @@ const AccountFormFields: React.FC<AccountFormFieldsProps> = ({
     setValue('account_group', group, changed);
   };
   const kindError = (errors.account_type ?? errors.type) as { message?: string } | undefined;
-  // Only asset accounts make sense as the counterparty; the parent already
-  // excludes the account being edited from this list.
-  const payFromOptions = accounts.filter((a) => a.type === assetType.enum.Asset && !a.hide_account && !a.close_account);
-  // The default counterparty applies to liabilities (pay-from) and to the envelope
-  // account (the other side of a Close-Out reconciliation transfer, either direction).
-  const showCounterpartyAccount = editing && (selectedType === assetType.enum.Liability || isEnvelopeAccount);
-  const counterpartyLabel = selectedType === assetType.enum.Liability ? 'Default pay-from account' : 'Default transfer account';
-  const counterpartyHelp = selectedType === assetType.enum.Liability
-    ? 'Pre-filled as the source when paying this account from Close-Out.'
-    : 'Pre-filled as the other side when transferring to or from this envelope account on Close-Out.';
-
   return (
     <Flex direction="column" gap={scaled(22)} minWidth="0">
         <FormSection title="The account">
@@ -282,11 +274,9 @@ const AccountFormFields: React.FC<AccountFormFieldsProps> = ({
             htmlFor="account_kind"
             required
             error={kindError?.message}
-            hint={
-              selectedType === assetType.enum.Liability
-                ? 'A debt: net worth counts what it owes.'
-                : 'An asset: net worth counts what it holds.'
-            }
+            hint={`${selectedType === assetType.enum.Liability ? 'A debt: net worth counts what it owes.' : 'An asset: net worth counts what it holds.'}${
+              editing ? ' The kind decides which tabs this account has.' : ''
+            }`}
           >
             <FormSelectRoot value={selectedKind} onValueChange={chooseKind} size="3">
               <Select.Trigger id="account_kind" {...fieldErrorProps('account_kind', kindError, fieldHintId('account_kind'))} />
@@ -356,6 +346,8 @@ const AccountFormFields: React.FC<AccountFormFieldsProps> = ({
             </>
           )}
         </FormSection>
+
+        {afterAccount}
 
         <FormSection title="Starting point">
           {editing ? (
@@ -460,34 +452,6 @@ const AccountFormFields: React.FC<AccountFormFieldsProps> = ({
           </FormField>
 
           {imageSlot}
-
-          {showCounterpartyAccount && (
-            <FormField label={counterpartyLabel} htmlFor="default_pay_from_account_id" hint={counterpartyHelp}>
-              <Controller
-                control={control}
-                name="default_pay_from_account_id"
-                render={({ field }) => (
-                  <FormSelectRoot
-                    value={field.value != null ? field.value.toString() : 'none'}
-                    onValueChange={(value) => field.onChange(value === 'none' ? null : parseInt(value))}
-                    size="3"
-                  >
-                    <Select.Trigger
-                      id="default_pay_from_account_id"
-                      placeholder="None"
-                      {...fieldErrorProps('default_pay_from_account_id', undefined, fieldHintId('default_pay_from_account_id'))}
-                    />
-                    <Select.Content>
-                      <Select.Item value="none">None</Select.Item>
-                      {payFromOptions.map((a) => (
-                        <Select.Item key={a.id} value={a.id.toString()}>{a.name}</Select.Item>
-                      ))}
-                    </Select.Content>
-                  </FormSelectRoot>
-                )}
-              />
-            </FormField>
-          )}
 
           <FormField label="Notes" htmlFor="notes" span="full">
             <TextArea id="notes" size="3" rows={3} {...register('notes')} />

@@ -9,7 +9,6 @@ import { Link as RouterLink } from 'react-router-dom';
 import {
   RETIREMENT_LIMITS,
   EMPLOYER_CONTRIBUTION_TREATMENTS,
-  TAX_TREATMENTS,
   type Account,
   type RetirementAccountSettingsBody,
   type RetirementModelAccount,
@@ -21,7 +20,6 @@ import TableCard, { ActionsCell, ActionsHeaderCell, MoneyCell, MoneyHeaderCell, 
 import EmptyState from '../EmptyState';
 import FormActions from '../FormActions';
 import FormSection, { ToggleField } from '../FormSection';
-import SettingsCheckField from '../SettingsCheckField';
 import Notice from '../Notice';
 import { Money } from '../LedgerMoneyFormat';
 import { PageStack } from '../PageContainer';
@@ -34,7 +32,6 @@ import {
   usePutRetirementAccountSettingsMutation,
   useResetRetirementRowFieldsMutation,
   useUpdateAccountRetirementFactsMutation,
-  type AccountRetirementFacts,
 } from '../../hooks/queries/retirement';
 import { createDefaultRetirementAccountForm, type RetirementAccountFormData } from '../../types/forms';
 import { centsToAmount } from '../../utils/currency';
@@ -46,10 +43,12 @@ import AccountsBulkDialog, { accountsText } from './AccountsBulkDialog';
 import { fieldLabel } from './retirementFieldLabel';
 import { retirementErrorText } from './retirementErrors';
 import { bodyToSend } from './scenarioBody';
-import { AssetMixEditor, mixForm, mixFormEmpty, mixFormProblem, mixOf } from './AssetMixEditor';
 import { TaxSplitEditor, splitForm, splitFormFromFractions, splitFormProblem, splitOf } from './TaxSplitEditor';
-import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberText, personChoices } from './formParts';
-import { HOLDINGS_STALE_DAYS, SPLIT_STALE_DAYS, TREATMENT_LABELS, TREATMENT_SHORT, ageOfDay, mediumDate, percentText } from './retirementText';
+import { AccountFactsFields } from '../accounts/AccountFactsFields';
+import { accountFactsBody, accountFactsChanged, accountFactsForm, accountFactsProblem, accountFactsSchema, effectiveTreatment, splitIsStale } from '../accounts/accountFacts';
+import { accountFactsPath } from '../../utils/accountPaths';
+import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, numberText } from './formParts';
+import { HOLDINGS_STALE_DAYS, TREATMENT_LABELS, TREATMENT_SHORT, ageOfDay, mediumDate, percentText } from './retirementText';
 import type { RetirementTabProps } from './types';
 
 /** Where recording a buy (which makes a tax lot) is. */
@@ -81,15 +80,8 @@ export const GainsShareNote: React.FC<{ model: RetirementModelAccount | undefine
 
 const splitShape = z.record(z.string(), z.string());
 
-const accountSchema = z
-  .object({
-  tax_treatment: z.enum(['unset', ...TAX_TREATMENTS]),
-  owner_person: z.string(),
-  tax_split: splitShape,
-  tax_split_as_of: z.string(),
-  asset_mix: z.object({ stock: z.string(), bond: z.string(), cash: z.string() }),
-  asset_mix_as_of: z.string(),
-  use_look_through: z.boolean(),
+const accountSchema = accountFactsSchema
+  .extend({
   included: z.boolean(),
   contribution_kind: z.enum(['amount', 'percent']),
   annual_contribution: amountValue('Your contribution', { optional: true }),
@@ -110,28 +102,17 @@ const accountSchema = z
     path: ['employer_match_limit_percent'],
   });
 
-/** Whether a mixed account's split, or an account's mix, is old enough to ask for a newer statement (or has no date). */
-export function splitIsStale(asOf: string | null | undefined, today: string): boolean {
-  return !asOf || ageOfDay(asOf, today).days >= SPLIT_STALE_DAYS;
-}
-
-/** A statement date's hint: how old it is, and a prompt for a newer one past six months. */
-const statementAgeHint = (asOf: string, today: string, what: string): string =>
-  `${ageOfDay(asOf, today).text}.${splitIsStale(asOf, today) ? ` Over six months: update ${what} from a recent statement.` : ''}`;
-
 const formOf = (meta: RetirementModelAccountMeta, account: Account | undefined, model: RetirementModelAccount | undefined, ownerUuid: string | null): RetirementAccountFormData => {
   const form = createDefaultRetirementAccountForm();
   const row = meta.settings;
   const percentText = (value: number | string | null | undefined) => (value === null || value === undefined ? '' : String(Number(value)));
   return {
     ...form,
-    tax_treatment: meta.tax_treatment ?? 'unset',
-    owner_person: ownerUuid ?? 'none',
-    tax_split: splitForm(account?.tax_split),
-    tax_split_as_of: account?.tax_split_as_of ?? '',
-    asset_mix: mixForm(meta.asset_mix),
-    asset_mix_as_of: meta.asset_mix_as_of ?? '',
-    use_look_through: meta.use_look_through,
+    // The account's facts: the shared form's (AccountFactsFields), the treatment and mix as the model reads them.
+    ...accountFactsForm(
+      { tax_treatment: meta.tax_treatment, tax_split: account?.tax_split, tax_split_as_of: account?.tax_split_as_of, asset_mix: meta.asset_mix, asset_mix_as_of: meta.asset_mix_as_of, use_look_through: meta.use_look_through },
+      ownerUuid,
+    ),
     // The plan's choice (its row's, else the default); one left out by the limit of accounts says so beside it.
     included: row ? row.included : meta.left_out_for_limit || (model?.included ?? meta.suggested_tax_treatment !== 'none'),
     contribution_kind: row?.contribution_percent !== null && row?.contribution_percent !== undefined ? 'percent' : 'amount',
@@ -184,8 +165,6 @@ const PLAN_FIELDS = [
   'expected_return_percent',
   'contributions_as_of',
 ] as const;
-const TAX_FACT_FIELDS = ['tax_treatment', 'owner_person', 'tax_split', 'tax_split_as_of'] as const;
-const MIX_FACT_FIELDS = ['asset_mix', 'asset_mix_as_of', 'use_look_through'] as const;
 const changed = (a: RetirementAccountFormData, b: RetirementAccountFormData, keys: readonly (keyof RetirementAccountFormData)[]) =>
   keys.some((key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]));
 
@@ -212,23 +191,20 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
     resolver: withTypedDates(zodResolver(accountSchema)) as never,
   });
   useFormReset(reset, initial, [open, meta.account_uuid]);
-  const [treatment, included, sameAsBalance, asOf, mixAsOf, useLookThrough, contributionKind, ownerUuid] = useWatch({
+  const [treatment, included, sameAsBalance, contributionKind, ownerUuid] = useWatch({
     control,
-    name: ['tax_treatment', 'included', 'contribution_same_as_balance', 'tax_split_as_of', 'asset_mix_as_of', 'use_look_through', 'contribution_kind', 'owner_person'],
+    name: ['tax_treatment', 'included', 'contribution_same_as_balance', 'contribution_kind', 'owner_person'],
   });
   // The salary a percent is of: the owner's, else the first in-plan person's (as the engine reads it).
   const salaryPerson = people.find((p) => p.uuid === ownerUuid) ?? people.find((p) => p.in_plan);
-  const hasHoldings = meta.has_holdings;
   // The limit's note and its button say what the switch says: only while it is on.
   const leftOutByLimit = meta.left_out_for_limit && included;
   const { errors } = formState;
-  const effective: TaxTreatment = treatment === 'unset' ? meta.suggested_tax_treatment : treatment;
+  const effective: TaxTreatment = effectiveTreatment({ tax_treatment: treatment }, meta.suggested_tax_treatment);
   const mixed = effective === 'mixed';
   const takesEmployerTreatment = mixed || effective === 'traditional' || effective === 'roth';
   const id = (name: string) => `retirement-account-${name}`;
-  const splitError = (errors.tax_split as { message?: string } | undefined)?.message;
   const contributionError = (errors.contribution_split as { message?: string } | undefined)?.message;
-  const mixError = (errors.asset_mix as { message?: string } | undefined)?.message;
 
   const mixedOf = (values: RetirementAccountFormData) => (values.tax_treatment === 'unset' ? meta.suggested_tax_treatment : values.tax_treatment) === 'mixed';
 
@@ -236,44 +212,17 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
   const save = async (values: RetirementAccountFormData, leaving: boolean) => {
     clearErrors();
     const isMixed = mixedOf(values);
-    if (isMixed) {
-      const problem = splitFormProblem(values.tax_split);
-      if (problem) return setError('tax_split', { message: problem });
-      if (!values.tax_split_as_of) return setError('tax_split_as_of', { message: 'Give the statement’s date, so the plan can ask for a newer one.' });
-      if (!values.contribution_same_as_balance) {
-        const contribution = splitFormProblem(values.contribution_split);
-        if (contribution) return setError('contribution_split', { message: contribution });
-      }
+    const problem = accountFactsProblem(values, meta.suggested_tax_treatment);
+    if (problem) return setError(problem.field, { message: problem.message });
+    if (isMixed && !values.contribution_same_as_balance) {
+      const contribution = splitFormProblem(values.contribution_split);
+      if (contribution) return setError('contribution_split', { message: contribution });
     }
-    const noMix = mixFormEmpty(values.asset_mix);
-    const mixProblem = mixFormProblem(values.asset_mix);
-    if (mixProblem) return setError('asset_mix', { message: mixProblem });
-    if (!noMix && !values.asset_mix_as_of) return setError('asset_mix_as_of', { message: 'Give the statement’s date, so the plan can ask for a newer one.' });
 
     let savedAny = false;
     try {
-      const taxChanged = changed(values, initial, TAX_FACT_FIELDS);
-      const mixChanged = changed(values, initial, MIX_FACT_FIELDS);
-      if (taxChanged || mixChanged) {
-        const body: AccountRetirementFacts = {
-          ...(taxChanged
-            ? {
-                tax_treatment: values.tax_treatment === 'unset' ? null : values.tax_treatment,
-                owner_person_id: values.owner_person === 'none' ? null : personId(values.owner_person),
-                // Mixed needs its split; any other treatment clears it.
-                tax_split: isMixed ? splitOf(values.tax_split) : null,
-                tax_split_as_of: isMixed ? values.tax_split_as_of : null,
-              }
-            : {}),
-          ...(mixChanged
-            ? {
-                // An emptied mix clears it, with its date.
-                asset_mix: noMix ? null : mixOf(values.asset_mix),
-                asset_mix_as_of: noMix ? null : values.asset_mix_as_of,
-                use_look_through: values.use_look_through,
-              }
-            : {}),
-        };
+      const body = accountFactsBody(values, initial, meta.suggested_tax_treatment, personId);
+      if (body) {
         await facts.mutateAsync({ uuid: meta.account_uuid, facts: body });
         savedAny = true;
       }
@@ -305,7 +254,7 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
 
   /** Whether leaving it out is the only edit: nothing else in the form differs from what it opened with. */
   const onlyLeftOut = (values: RetirementAccountFormData) =>
-    !changed(values, initial, [...TAX_FACT_FIELDS, ...MIX_FACT_FIELDS, ...PLAN_FIELDS.filter((key) => key !== 'included')]);
+    !accountFactsChanged(values, initial) && !changed(values, initial, PLAN_FIELDS.filter((key) => key !== 'included'));
 
   const onSubmit = (values: RetirementAccountFormData) => save(values, false);
 
@@ -327,64 +276,23 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
         </Dialog.Description>
         <form onSubmit={handleSubmit(onSubmit)} noValidate>
           <Flex direction="column" gap="5">
-            <FormSection title="The account" description="Facts about the account itself: every plan and scenario reads them.">
-              <SelectField
-                control={control}
-                name="tax_treatment"
-                id={id('treatment')}
-                label="How withdrawals are taxed"
-                hint={treatment === 'unset' ? `Not set: the plan uses the suggestion, ${TREATMENT_LABELS[meta.suggested_tax_treatment]}.` : 'Mixed is a workplace plan with several sources (pre-tax, Roth, after-tax) in one balance.'}
-                choices={[{ value: 'unset', label: `Suggested: ${TREATMENT_LABELS[meta.suggested_tax_treatment]}` }, ...choicesOf(TREATMENT_LABELS)]}
-              />
-              <SelectField control={control} name="owner_person" id={id('owner')} label="Owner" choices={personChoices(people, { none: true })} hint="Contributions stop when the owner retires." />
-            </FormSection>
-            {mixed && (
-              <FormSection title="The balance by source" description="From the plan’s statement: the share of the balance in each source. The plan treats each part by its own taxes.">
-                <TaxSplitEditor control={control} name="tax_split" idPrefix={id('split')} label="the balance" error={splitError} />
-                <DateField
-                  control={control}
-                  name="tax_split_as_of"
-                  id={id('split-as-of')}
-                  label="Statement date"
-                  latest={today}
-                  error={errors.tax_split_as_of}
-                  hint={asOf ? statementAgeHint(asOf, today, 'it') : 'The date of the statement the shares come from.'}
-                />
-              </FormSection>
-            )}
-            <FormSection
-              title="The mix"
-              description="From the account’s statement: its share in stock, bonds and cash. A fact of the account, so it is the same in every plan and scenario; a scenario that tries another return sets the expected return below."
-            >
-              <AssetMixEditor control={control} name="asset_mix" idPrefix={id('mix')} error={mixError} />
-              <DateField
-                control={control}
-                name="asset_mix_as_of"
-                id={id('mix-as-of')}
-                label="Statement date"
-                latest={today}
-                error={errors.asset_mix_as_of}
-                hint={mixAsOf ? statementAgeHint(mixAsOf, today, 'the mix') : 'The date of the statement the mix comes from.'}
-              />
-              <SettingsCheckField
-                id={id('look-through')}
-                label="Use the look-through data"
-                checked={useLookThrough}
-                disabled={!hasHoldings && !useLookThrough}
-                onCheckedChange={(checked) => setValue('use_look_through', checked, { shouldDirty: true })}
-                hint={
-                  !hasHoldings
-                    ? `The account has no priced holdings to look through, so the plan uses the mix above${useLookThrough ? ' (or the default) even with this on' : ''}.`
-                    : useLookThrough
-                      ? `On: the plan reads the mix from the funds held (their compositions), from holdings${meta.prices_as_of ? `, prices as of ${mediumDate(meta.prices_as_of)}` : ''}, not the figures above.`
-                      : 'Off: the plan uses the mix above. On, it reads the mix from the funds held (their compositions) instead.'
-                }
-              >
-                <Text as="p" size="1" color="gray">
-                  {hasHoldings ? 'The fee comes from the funds held either way.' : `Without a mix, the plan assumes ${effective === 'cash' ? 'all cash' : '60% stock and 40% bonds'}.`}
-                </Text>
-              </SettingsCheckField>
-            </FormSection>
+            {/* The account's own facts: the one form for them, which the edit account page's tab shows too. */}
+            <AccountFactsFields
+              control={control}
+              idPrefix="retirement-account"
+              suggested={meta.suggested_tax_treatment}
+              people={people}
+              today={today}
+              holdings={{ has: meta.has_holdings, pricesAsOf: meta.prices_as_of }}
+            />
+            <Text as="p" color="gray" className={SMALL_TEXT}>
+              These facts are the account’s own: its tax treatment, owner and split are on its Taxes &amp; retirement tab, its mix and
+              look-through on its Investments tab:{' '}
+              <TextLink asChild>
+                <RouterLink to={accountFactsPath(meta.account_uuid)}>Edit account</RouterLink>
+              </TextLink>
+              .
+            </Text>
             <FormSection title={isScenario ? 'In this scenario' : 'In this plan'}>
               <ToggleField
                 label="Included in the plan"
