@@ -289,3 +289,47 @@
     padding-inline-end: var(--space-4);
   }
 }
+
+/* ---- Form fields (FormSection.tsx): a column of label, control, then error and hint. In a grid
+ * of fields (.form-grid) each field takes three of its rows on a subgrid, so a row's labels,
+ * boxes and hints line up across its columns and a wrapped label can't push its box out of line.
+ * A switch row (ToggleField) is a single item of the grid, a row of its own. */
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.form-field-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.form-field-foot:empty {
+  display: none;
+}
+.form-grid > .form-field {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 6px;
+  align-content: start;
+}
+.form-grid > .form-field > .form-field-foot:empty {
+  display: block;
+}
+/* Notice variant="bar": the tone's 4px rule down the left edge. */
+.notice-bar {
+  border-left: 4px solid var(--notice-bar);
+}
+/* KeyValueList `strong`: a person's or a statement's card, every line ruled, the last one too. */
+.kv-list[data-strong] > .kv-row,
+.kv-list[data-strong] > .kv-row:first-child,
+.kv-list[data-strong] > .kv-row:last-child {
+  padding: calc(9px * var(--scaling)) 0;
+  border-bottom: 1px solid var(--hairline-soft);
+}
+/* A TableCard with a description: its column headings in spaced sentence case on white. */
+.nuggets-brand .table-card-titled .rt-TableColumnHeaderCell {
+  text-transform: none;
+  letter-spacing: 0.06em;
+}

@@ -1,11 +1,10 @@
 import React from 'react';
 import toast from 'react-hot-toast';
-import { Box, Button, Flex, Heading, Text } from '@radix-ui/themes';
+import { Box, Button, Flex, Text } from '@radix-ui/themes';
 import { ResponsiveLine, type LineCustomSvgLayerProps } from '@nivo/line';
 import {
   DEFAULT_RETIREMENT_SETTINGS,
   RETIREMENT_RETURN_RISK,
-  SHORTFALL_EARLY_AGE,
   SIMULATION_METHOD_TEXT,
   SIMULATION_NOISE_PATHS,
   SIMULATION_NOISE_POINTS,
@@ -16,10 +15,8 @@ import {
   type RetirementSimulation,
   type SimulationBand,
 } from '@nuggets/shared';
-import StatBand, { Stat } from '../StatBand';
 import Notice from '../Notice';
 import ChartFigure from '../ChartFigure';
-import { PageStack } from '../PageContainer';
 import { Money, ledgerMoney } from '../LedgerMoneyFormat';
 import { ChartTooltipBox, LineKey } from '../reports/TrendChart';
 import { useChartTheme } from '../../hooks/useChartTheme';
@@ -30,7 +27,6 @@ import { centsToAmount } from '../../utils/currency';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { projectedMoney } from './retirementText';
-import { RetryButton } from './WorkerFailure';
 
 const NARROW = '(max-width: 519px)';
 
@@ -104,9 +100,13 @@ export const SimulationFanChart: React.FC<{
   bands?: readonly SimulationBand[];
   /** What the figures are in, in words: "today’s dollars", "future dollars". */
   dollars?: string;
-}> = ({ run, years, bands = run.bands, dollars = 'today’s dollars' }) => {
+  /** The chart's title. */
+  title?: string;
+}> = ({ run, years, bands = run.bands, dollars = 'today’s dollars', title = 'Total savings' }) => {
   const chart = useChartTheme();
   const narrow = useMediaQuery(NARROW);
+  // The range in the palette's second colour (gold under the brand), under the first's median line.
+  const bandColor = chart.series[1] ?? chart.accent;
   const planned = new Map(years.map((y) => [y.year, y.total_balance_cents]));
   const data: FanSeries[] = [
     { id: 'Median market', color: chart.accent, data: bands.map((b) => ({ x: String(b.year), y: centsToAmount(b.p50_cents) })) },
@@ -117,13 +117,13 @@ export const SimulationFanChart: React.FC<{
   return (
     <ChartFigure
       card
-      title="Savings across markets"
+      title={title}
       summary={
         last
           ? `In ${last.year}, half the markets leave more than ${projectedMoney(last.p50_cents)}; one in ten leaves less than ${projectedMoney(last.p10_cents)} and one in ten more than ${projectedMoney(last.p90_cents)}, in ${dollars}.`
           : 'No years to show.'
       }
-      note={`In ${dollars} · bands: 10th–90th and 25th–75th percentiles`}
+      description={`The middle market, with the range 8 in 10 markets fall in, in ${dollars}.`}
       columns={['Year', '10th', '25th', 'Median', '75th', '90th', 'As planned']}
       rows={bands.map((b) => [
         String(b.year),
@@ -150,7 +150,7 @@ export const SimulationFanChart: React.FC<{
           axisRight={null}
           axisBottom={{ tickSize: 0, tickPadding: 10, tickValues: yearTicks(bands.map((b) => b.year), narrow ? 4 : 9) }}
           axisLeft={{ tickSize: 0, tickPadding: 10, tickValues: axis.tickValues, format: (value: number | string) => axis.format(Number(value)) }}
-          layers={['grid', 'axes', bandLayer(bands, chart.accent), 'lines', 'markers', 'slices', 'mesh', 'legends']}
+          layers={['grid', 'axes', bandLayer(bands, bandColor), 'lines', 'markers', 'slices', 'mesh', 'legends']}
           enableSlices="x"
           sliceTooltip={({ slice }) => {
             const year = Number(slice.points[0]?.data.x ?? 0);
@@ -195,7 +195,7 @@ export const SimulationFanChart: React.FC<{
         ))}
         <Flex align="center" gap="2">
           <svg width="12" height="12" viewBox="0 0 12 12" className="shrink-0">
-            <rect width="12" height="12" rx="2" fill={chart.accent} fillOpacity={0.3} />
+            <rect width="12" height="12" rx="2" fill={bandColor} fillOpacity={0.3} />
           </svg>
           <Text size="1" color="gray">
             Middle half and 8 in 10 of markets
@@ -212,21 +212,12 @@ export const riskText = (): string => {
   return `Volatility a year: stock ${v.stock}%, bonds ${v.bond}%, cash ${v.cash}%. Correlations: stock and bonds ${c.stock_bond}, stock and cash ${c.stock_cash}, bonds and cash ${c.bond_cash}.`;
 };
 
-interface SimulationSectionProps {
+interface SimulationMethodProps {
   model: RetirementModel;
   /** The plan shown: the base, or a scenario of it. */
   plan: RetirementPlan;
   /** The base plan, whose seed "Run again" sets. */
   base: RetirementPlan;
-  years: readonly ProjectionYear[];
-  /** The simulation of the model (useRetirementSimulation, run once for the Overview's cards and this); null while it runs, or when it failed. */
-  run: RetirementSimulation | null;
-  /** Given when the simulation failed: runs it again, in a fresh worker. */
-  onRetry?: (() => void) | undefined;
-  /** The fan chart's bands in the dollars `years` are in (today's, the run's own, without). */
-  bands?: readonly SimulationBand[] | undefined;
-  /** What the chart's figures are in, in words ("today’s dollars"). */
-  dollars?: string | undefined;
 }
 
 const objectOf = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
@@ -245,19 +236,16 @@ export function shortfallText(run: RetirementSimulation, nameOf: (uuid: string |
 }
 
 /**
- * Market ups and downs: the plan run over many market paths (simulateRetirement, in its worker).
- * The amount first (the spending supported at the plan's confidence), the chances second (a
- * shortfall at any age, and one before 85), how large and how late a shortfall is, then the fan
- * chart and the method, the assumptions and the seed, with "Run again" to save a new one.
+ * How the markets are simulated: the method, the return assumptions, the paths and the seed, with
+ * "Run again" to save a new seed.
  *
  * "Run again" always sets the base plan's seed, which its scenarios inherit, so a scenario and
  * the base are compared on the same markets. Run from a scenario that sets a seed of its own, it
  * also clears that one, so the scenario takes the base's new seed too.
  */
-const RetirementSimulationSection: React.FC<SimulationSectionProps> = ({ model, plan, base, years, run, onRetry, bands, dollars }) => {
+export const SimulationMethod: React.FC<SimulationMethodProps> = ({ model, plan, base }) => {
   const update = useUpdateRetirementPlanMutation();
-  const { paths, seed, target_success_percent: target } = model.settings.simulation;
-  const nameOf = (uuid: string | null): string | null => model.people.find((p) => p.uuid === uuid)?.name ?? null;
+  const { paths, seed } = model.settings.simulation;
   const isScenario = plan.uuid !== base.uuid;
   const ownSeed = isScenario && objectOf(plan.settings.simulation)['seed'] !== undefined;
 
@@ -278,96 +266,31 @@ const RetirementSimulationSection: React.FC<SimulationSectionProps> = ({ model, 
     }
   };
 
-  const spending = run?.confidence_spending ?? null;
-  const depletion = run ? depletionText(run, nameOf) : null;
-  const shortfall = run ? shortfallText(run, nameOf) : null;
-  const earlyAge = run?.shortfall.early_age ?? SHORTFALL_EARLY_AGE;
   return (
-    <PageStack>
-      <Heading as="h2" size="4">
-        Market ups and downs
-      </Heading>
-      {onRetry ? (
-        <Notice tone="danger" title="Couldn’t run the market simulation" actions={<RetryButton onRetry={onRetry} what="the market simulation" size="2" />}>
-          The simulation stopped before it answered. Retry runs it again; the answers at steady returns above don’t depend on it.
-        </Notice>
-      ) : (
-      <StatBand surface="card" label="Market ups and downs">
-        <Stat
-          lead
-          label={`Spending supported at ${target}% confidence`}
-          value={
-            !run ? (
-              'Running…'
-            ) : !spending ? (
-              '—'
-            ) : !spending.achievable ? (
-              'None'
-            ) : spending.capped ? (
-              <>
-                More than <Money amount={centsToAmount(spending.monthly_spending_cents)} wholeUnits />
-              </>
-            ) : (
-              <Money amount={centsToAmount(spending.monthly_spending_cents)} wholeUnits />
-            )
-          }
-          note={
-            !run
-              ? `${paths.toLocaleString('en-US')} market paths`
-              : !spending
-                ? 'not worked out for this plan'
-                : !spending.achievable
-                ? `not even no spending holds in ${target}% of markets`
-                : `a month${spending.year === null ? '' : ` in ${spending.year}`}, today’s dollars, holding in ${target}% of markets`
-          }
-        />
-        <Stat label="Plan as it is holds" value={run ? chanceText(run.success_rate) : '…'} note="of markets: no year short, the target met" />
-        <Stat
-          label="Chance of a cut"
-          value={run ? chanceText(run.shortfall_chance) : '…'}
-          {...(run && run.shortfall_chance > 0.25 ? { tone: 'red' as const } : {})}
-          note="of markets with a year short, at any age"
-        />
-        <Stat
-          label={`Short before ${earlyAge}`}
-          value={run ? chanceText(run.shortfall.before_age_chance) : '…'}
-          {...(run && run.shortfall.before_age_chance > 0.1 ? { tone: 'red' as const } : {})}
-          note={`of markets first short before ${earlyAge}`}
-        />
-        <Stat label="How short" value={run ? (shortfall?.value ?? 'Never') : '…'} note={run ? (shortfall?.note ?? 'no market falls short') : ''} />
-        <Stat label="Money runs out" value={depletion?.value ?? '…'} note={depletion?.note ?? ''} />
-      </StatBand>
-      )}
-      <Text as="p" size="2" color="gray">
-        Differences under about {SIMULATION_NOISE_POINTS} points are noise at {SIMULATION_NOISE_PATHS.toLocaleString('en-US')} paths: runs with other seeds can differ by that much.
-      </Text>
-      {run && <SimulationFanChart run={run} years={years} {...(bands ? { bands } : {})} {...(dollars ? { dollars } : {})} />}
-      <Notice
-        tone="neutral"
-        title="How the markets are simulated"
-        actions={
-          <Button size="2" variant="soft" onClick={() => void runAgain()} loading={update.isPending}>
-            Run again
-          </Button>
-        }
-      >
-        {/* Inside the callout's paragraph: spans, shown as blocks. */}
-        <Flex as="span" direction="column" gap="2">
-          <Text as="span" className="block" size="2">
-            {SIMULATION_METHOD_TEXT}
-          </Text>
-          <Text as="span" className="block" size="2">
-            {riskText()} {paths.toLocaleString('en-US')} paths, seed {seed}. Run again draws new markets.
-          </Text>
-          <Text as="span" className="block" size="2">
-            {isScenario
-              ? `Run again sets the seed of the base plan, ${base.name}, which its scenarios share, so this scenario and the base are compared on the same markets.${ownSeed ? ' This scenario’s own seed is cleared, so it takes the new one too.' : ''}`
-              : 'Run again sets this plan’s seed, which its scenarios share unless they set their own, so they are compared on the same markets.'}
-          </Text>
-        </Flex>
-      </Notice>
-    </PageStack>
+    <Notice
+      tone="neutral"
+      title="How the markets are simulated"
+      actions={
+        <Button size="2" variant="soft" onClick={() => void runAgain()} loading={update.isPending}>
+          Run again
+        </Button>
+      }
+    >
+      {/* Inside the callout's paragraph: spans, shown as blocks. */}
+      <Flex as="span" direction="column" gap="2">
+        <Text as="span" className="block" size="2">
+          {SIMULATION_METHOD_TEXT}
+        </Text>
+        <Text as="span" className="block" size="2">
+          {riskText()} {paths.toLocaleString('en-US')} paths, seed {seed}. Run again draws new markets. Differences under about {SIMULATION_NOISE_POINTS} points are noise at{' '}
+          {SIMULATION_NOISE_PATHS.toLocaleString('en-US')} paths: runs with other seeds can differ by that much.
+        </Text>
+        <Text as="span" className="block" size="2">
+          {isScenario
+            ? `Run again sets the seed of the base plan, ${base.name}, which its scenarios share, so this scenario and the base are compared on the same markets.${ownSeed ? ' This scenario’s own seed is cleared, so it takes the new one too.' : ''}`
+            : 'Run again sets this plan’s seed, which its scenarios share unless they set their own, so they are compared on the same markets.'}
+        </Text>
+      </Flex>
+    </Notice>
   );
 };
-
-export default RetirementSimulationSection;

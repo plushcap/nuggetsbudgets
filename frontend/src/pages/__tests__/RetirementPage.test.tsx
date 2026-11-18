@@ -12,7 +12,10 @@ import {
   planBenefitAtFraCents,
   projectRetirement,
   SCOPE_TEXT,
+  claimAgeGrid,
+  optimizeClaiming,
   retirementConfidence,
+  retirementWays,
   simulateRetirement,
   type ProjectionYear,
   type RetirementModel,
@@ -257,14 +260,25 @@ const renderPage = (route = '/retirement') => renderWithProviders(<Theme><Retire
 
 /**
  * The page's workers, answered at once on the test's thread: the solvers as they are, the market
- * simulation and the confidence solve with 100 paths (the plan's 1,000 would take seconds a render
+ * simulation, the confidence solve, the ways and the claim-age grid with 100 paths (the plan's 1,000 would take seconds a render
  * here). The models the simulation was asked for are kept, so a test can see what was run.
  */
 const simulated: RetirementModel[] = [];
 class AnsweringWorker extends EventTarget {
   postMessage({ id, kind, model }: RetirementWorkerRequest) {
     if (kind === 'simulate') simulated.push(model);
-    const answer = kind === 'solve' ? solveRetirement(model) : kind === 'confidence' ? retirementConfidence(model, { paths: 100 }) : simulateRetirement(model, { paths: 100 });
+    const answer =
+      kind === 'solve'
+        ? solveRetirement(model)
+        : kind === 'confidence'
+          ? retirementConfidence(model, { paths: 100 })
+          : kind === 'ways'
+            ? retirementWays(model, { paths: 100 })
+            : kind === 'claimGrid'
+              ? claimAgeGrid(model, { paths: 100 })
+              : kind === 'claiming'
+                ? optimizeClaiming(model)
+                : simulateRetirement(model, { paths: 100 });
     this.dispatchEvent(new MessageEvent('message', { data: { id, answer } }));
   }
   terminate() {}
@@ -286,8 +300,9 @@ describe('RetirementPage', () => {
     const server = serve({ 'POST /retirement/plans': { status: 201, body: basePlan } }, { plans: { base: null, scenarios: [] } as never });
     renderPage();
     expect(await screen.findByRole('heading', { name: 'Start a retirement plan' })).toBeInTheDocument();
-    // The household is listed under it, so people can be added first.
-    expect(await screen.findByRole('rowheader', { name: 'Sam' })).toBeInTheDocument();
+    // The household's people are kept in Settings, linked from here.
+    expect(await screen.findByRole('link', { name: 'Settings → Household people' })).toHaveAttribute('href', '/settings/household-people');
+    expect(await screen.findByText(/The plan starts with Sam,/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Start a plan' }));
     await waitFor(() => expect(server.calls('POST /retirement/plans')).toHaveLength(1));
     expect(server.calls('POST /retirement/plans')[0]?.body).toEqual({ name: 'Our retirement plan' });
@@ -306,49 +321,45 @@ describe('RetirementPage', () => {
     serve();
     renderPage();
     const band = await screen.findByRole('group', { name: 'Our plan at a glance' });
-    // The headline is the earliest at the plan's confidence, the steady-returns date under it.
-    expect(await within(band).findByText('Sam retires · 85% confidence')).toBeInTheDocument();
-    expect(within(band).getByText(/^At steady returns: [A-Z][a-z]{2} \d{4}$/)).toBeInTheDocument();
-    // The last survivor's age, named; the share of market paths that last.
-    expect(within(band).getByText('Lasts to Sam’s 95')).toBeInTheDocument();
-    expect(within(band).getByText(/^(\d+%|under 1%|over 99%) of market paths$/)).toBeInTheDocument();
-    expect(within(band).getByText('Spending supported at 85% confidence')).toBeInTheDocument();
-    expect(within(band).getByText('Spending supported at steady returns')).toBeInTheDocument();
-    expect(within(band).getByText('Ending balance')).toBeInTheDocument();
-    // The earliest retirement is a month and an age.
-    expect(within(band).getByText(/^at \d+/)).toBeInTheDocument();
-    // Whole dollars: no cents in the cards.
+    // The four answers: planned, the earliest that holds, how long the money lasts, the share that holds.
+    expect(within(band).getByText('Planned retirement')).toBeInTheDocument();
+    expect(within(band).getByText('Sam 65')).toBeInTheDocument();
+    expect(within(band).getByText('Earliest that holds')).toBeInTheDocument();
+    expect(within(band).getByText('Money lasts')).toBeInTheDocument();
+    expect(within(band).getByText('Plan holds')).toBeInTheDocument();
+    expect(await within(band).findByText('of markets · target 85%')).toBeInTheDocument();
+    // The earliest that holds, once the ways are worked out: everyone moved together.
+    expect(await within(band).findByText(/(years?|months) (sooner|later)$|^The ages planned$|^No ages up to 75 hold$/)).toBeInTheDocument();
+    // Whole dollars: no cents in the band.
     expect(band.textContent).not.toMatch(/\$[\d,]+\.\d\d/);
     const table = screen.getByRole('region', { name: 'Year by year' });
-    // From this year (2026, the months left) to the year Sam is 95.
+    // Five key years first, from this year (2026, the months left); every year to the year Sam is 95 on asking.
     expect(within(table).getByRole('rowheader', { name: /2026/ })).toHaveTextContent('2 months');
+    expect(within(table).getByText(/^Showing 5 of \d+ years$/)).toBeInTheDocument();
+    expect(within(table).queryByRole('rowheader', { name: '2075' })).toBeNull();
+    await userEvent.click(within(table).getByRole('button', { name: 'Show every year' }));
     expect(within(table).getByRole('rowheader', { name: '2075' })).toBeInTheDocument();
-    expect(within(table).getByRole('columnheader', { name: 'Sam' })).toBeInTheDocument();
+    expect(within(table).getByRole('columnheader', { name: 'Ages' })).toBeInTheDocument();
     expect(table.textContent).not.toMatch(/\$[\d,]+\.\d\d/);
     expect(within(table).getByRole('button', { name: 'Export CSV' })).toBeInTheDocument();
     // The page's footer: the scope and the legend, once each.
     expect(screen.getAllByText(DISCLOSURE_TEXT)).toHaveLength(1);
     expect(screen.getAllByText(SCOPE_TEXT)).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'See the assumptions' })).toBeInTheDocument();
-    // The answer's assumptions in force: the default Social Security cut and no state tax.
-    expect(screen.getByText('Social Security reduced 22% from 2033')).toBeInTheDocument();
-    expect(screen.getByText('Federal tax only — no state tax set')).toBeInTheDocument();
-    expect(screen.getByText('In today’s dollars, after inflation.')).toBeInTheDocument();
+    // What the answer rests on that is worth a look: no state tax, in Things to check, leading to Assumptions.
+    const checks = screen.getByRole('list', { name: 'Things to check' });
+    expect(within(checks).getByRole('link', { name: /No state tax rate set/ })).toHaveAttribute('href', '/retirement?tab=assumptions');
+    expect(screen.getByText(/In today’s dollars, after inflation\./)).toBeInTheDocument();
   });
 
-  it('shows the market simulation: the spending at the confidence first, the chances, the bands, the method and the seed', async () => {
+  it('shows the market simulation: the share that holds in the band, the bands as Total savings, the method and the seed', async () => {
     serve();
     renderPage();
-    const band = await screen.findByRole('group', { name: 'Market ups and downs' });
-    expect(within(band).getByText('Spending supported at 85% confidence')).toBeInTheDocument();
-    expect(await within(band).findByText(/a month in \d{4}, today’s dollars, holding in 85% of markets/)).toBeInTheDocument();
-    expect(within(band).getByText('Plan as it is holds')).toBeInTheDocument();
-    expect(within(band).getByText('Chance of a cut')).toBeInTheDocument();
-    expect(within(band).getByText('Money runs out')).toBeInTheDocument();
+    const band = await screen.findByRole('group', { name: 'Our plan at a glance' });
+    await within(band).findByText('of markets · target 85%');
     const run = simulateRetirement(simulated[0] as RetirementModel, { paths: 100 });
-    expect(within(band).getByText(`${Math.round(run.success_rate * 100)}%`, { exact: false })).toBeInTheDocument();
+    expect(within(band).getByText(`${Math.round(run.success_rate * 100)}%`)).toBeInTheDocument();
     // The fan chart and its table of the bands, a row a year.
-    expect(screen.getByText('Savings across markets')).toBeInTheDocument();
+    expect(screen.getByText('Total savings')).toBeInTheDocument();
     // The method, the risk assumptions, the seed and the legend, with Run again.
     expect(screen.getByText(/A Monte Carlo simulation/)).toBeInTheDocument();
     expect(screen.getByText(new RegExp(`stock ${RETIREMENT_RETURN_RISK.volatility_percent.stock}%`))).toBeInTheDocument();
@@ -357,9 +368,6 @@ describe('RetirementPage', () => {
     expect(screen.getAllByText(/results vary/i)).toHaveLength(1);
     expect(screen.getAllByText(DISCLOSURE_TEXT)).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Run again' })).toBeInTheDocument();
-    // How large and how late a shortfall is, and the chance of one before 85.
-    expect(within(band).getByText('Short before 85')).toBeInTheDocument();
-    expect(within(band).getByText('How short')).toBeInTheDocument();
     expect(screen.getByText(/Differences under about 2 points are noise at 1,000 paths/)).toBeInTheDocument();
   });
 
@@ -457,7 +465,7 @@ describe('RetirementPage', () => {
     expect(await screen.findByText('Paths: a whole number from 100 to 5000')).toBeInTheDocument();
     await userEvent.clear(paths);
     await userEvent.type(paths, '2500');
-    const confidence = screen.getByLabelText('Confidence');
+    const confidence = screen.getByLabelText('Confidence target');
     await userEvent.clear(confidence);
     await userEvent.type(confidence, '90');
     await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
@@ -512,7 +520,6 @@ describe('RetirementPage', () => {
     expect(row).toHaveTextContent('Single');
     expect(row).toHaveTextContent(`${working.tax.marginal_rate_percent}%`);
     expect(within(table).getByRole('columnheader', { name: 'Required dist.' })).toBeInTheDocument();
-    expect(screen.getByText(/the federal tax brackets with required distributions/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('radio', { name: 'Year by year' }));
     expect(await screen.findByRole('region', { name: 'Year by year' })).toBeInTheDocument();
   });
@@ -544,13 +551,15 @@ describe('RetirementPage', () => {
     serve();
     renderPage();
     await screen.findByRole('region', { name: 'Year by year' });
-    expect(screen.getByText(new RegExp(`Returns: ${RETIREMENT_RETURN_SETS[DEFAULT_RETIREMENT_SETTINGS.return_set as keyof typeof RETIREMENT_RETURN_SETS].label.replace(/[()]/g, '.')}`))).toBeInTheDocument();
     await userEvent.click(screen.getByRole('radio', { name: 'Taxes by year' }));
     const table = await screen.findByRole('region', { name: 'Taxes by year' });
     expect(within(table).getByRole('columnheader', { name: 'Early withdrawal' })).toBeInTheDocument();
+    // The return set is named by its label where it is chosen, on Assumptions.
+    await userEvent.click(screen.getByRole('tab', { name: /^Assumptions/ }));
+    expect(await screen.findByRole('combobox', { name: 'Return set' })).toHaveTextContent(RETIREMENT_RETURN_SETS[DEFAULT_RETIREMENT_SETTINGS.return_set as keyof typeof RETIREMENT_RETURN_SETS].label);
   });
 
-  it('sends each new warning to the tab that fixes it', async () => {
+  it('sends each new warning to the tab that fixes it, in Things to check', async () => {
     mockApi({
       'GET /retirement/plans': { base: basePlan, scenarios: [] },
       'GET /retirement/plans/:uuid/model': {
@@ -562,16 +571,16 @@ describe('RetirementPage', () => {
       },
     });
     renderPage();
-    // After the answers, folded into one "things to check" that names them; opened, each has its tab.
-    const toggle = await screen.findByRole('button', { name: /^2 things to check/ });
+    // After the answers: one list, each row a link to the tab that fixes it.
+    const checks = await screen.findByRole('list', { name: 'Things to check' });
     const band = screen.getByRole('group', { name: 'Our plan at a glance' });
-    expect(band.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByText('No Social Security entered · A loan payment never ends')).toBeInTheDocument();
-    await userEvent.click(toggle);
-    const ss = (await screen.findByText('No Social Security entered', { selector: 'span' })).closest('[role="note"]') as HTMLElement;
-    expect(within(ss).getByRole('button', { name: 'Go to People' })).toBeInTheDocument();
-    const loan = screen.getByText('A loan payment never ends').closest('[role="note"]') as HTMLElement;
-    await userEvent.click(within(loan).getByRole('button', { name: 'Go to Spending' }));
+    expect(band.compareDocumentPosition(checks) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const ss = within(checks).getByRole('link', { name: /No Social Security entered/ });
+    expect(ss).toHaveTextContent('Sam has no Social Security benefit.');
+    expect(ss).toHaveAttribute('href', '/retirement?tab=social-security');
+    const loan = within(checks).getByRole('link', { name: /A loan payment never ends/ });
+    expect(loan).toHaveAttribute('href', '/retirement?tab=spending');
+    await userEvent.click(loan);
     expect(await screen.findByRole('tab', { name: /^Spending/, selected: true })).toBeInTheDocument();
   });
 
@@ -586,42 +595,46 @@ describe('RetirementPage', () => {
       },
     });
     renderPage();
-    const notice = (await screen.findByText('The plan’s rules are US federal')).closest('[role="note"]') as HTMLElement;
-    expect(notice).toHaveTextContent('EUR');
-    expect(within(notice).getByRole('button', { name: 'Go to Assumptions' })).toBeInTheDocument();
-    expect(screen.queryByText(/Social Security reduced/)).toBeNull();
-    expect(screen.queryByText('Federal tax only — no state tax set')).toBeNull();
+    const checks = await screen.findByRole('list', { name: 'Things to check' });
+    const row = within(checks).getByRole('link', { name: /The plan’s rules are US federal/ });
+    expect(row).toHaveTextContent('EUR');
+    expect(row).toHaveAttribute('href', '/retirement?tab=assumptions');
+    // A state rate is set: nothing to say about it.
+    expect(within(checks).queryByText('No state tax rate set')).toBeNull();
   });
 
-  it('saves a person’s plan figures, and shows what the claim age pays', async () => {
-    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ uuid: uuidFor(43, 1), person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 70 * 12, planning_age_years: 95, death_age_years: null, ss_benefit_in_payment: null, healthcare_included: true, healthcare_pre65_monthly: null, healthcare_medicare_monthly: null, salary_as_of: null, ss_benefit_as_of: null, ss_survivor_claim_age_months: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
-    renderPage('/retirement?tab=people');
+  it('saves a person’s plan figures, and shows on Social Security what the claim age pays', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ uuid: uuidFor(43, 1), person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 70 * 12, planning_age_years: 95, death_age_years: null, ss_benefit_in_payment: null, healthcare_included: true, healthcare_pre65_monthly: null, healthcare_medicare_monthly: null, salary_as_of: null, ss_benefit_as_of: null, ss_survivor_claim_age_months: null, healthcare_cover_until_age: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
+    const view = renderPage('/retirement?tab=people');
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
-    const dialog = await screen.findByRole('dialog');
-    const age = within(dialog).getByLabelText('Retires at age');
+    // People edits a person in a card on the page: a region named by its title.
+    const dialog = await screen.findByRole('region', { name: 'Sam in Our plan' });
+    // The plan's choices only: Social Security is on its own tab.
+    expect(within(dialog).queryByLabelText('Claims at')).toBeNull();
+    const age = within(dialog).getByLabelText('Retires at');
     await userEvent.clear(age);
     await userEvent.type(age, '62');
-    // Claiming at 67 (Sam's full retirement age) pays the whole benefit.
-    expect(within(dialog).getByText(/Claiming at 67 pays 100% of the full benefit/)).toHaveTextContent('$3,000.00 a month');
-    expect(within(dialog).getByRole('link', { name: 'ssa.gov/myaccount' })).toHaveAttribute('href', 'https://www.ssa.gov/myaccount/');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
     const [put] = server.calls('PUT /retirement/plans/:uuid/people/:personUuid');
     expect(put?.params).toEqual({ uuid: BASE_UUID, personUuid: SAM });
+    // Only the People part's own fields: its Social Security and healthcare are saved on their tabs.
     expect(put?.body).toEqual({
       retirement_age_months: 62 * 12,
       annual_salary: '120000.00',
       salary_growth_percent: '0.5',
-      ss_benefit_at_fra: '3000.00',
-      ss_claim_age_months: 67 * 12,
       planning_age_years: 95,
       death_age_years: null,
-      ss_benefit_in_payment: null,
-      healthcare_included: true,
-      healthcare_pre65_monthly: null,
-      healthcare_medicare_monthly: null,
-      ss_survivor_claim_age_months: null,
     });
+    view.unmount();
+    // What the claim age pays, in the Social Security choices; where to get a statement, on the card.
+    renderPage('/retirement?tab=social-security');
+    const card = await screen.findByRole('region', { name: 'Sam' });
+    expect(await within(card).findByRole('link', { name: 'ssa.gov/myaccount' })).toHaveAttribute('href', 'https://www.ssa.gov/myaccount/');
+    await userEvent.click(within(card).getByRole('button', { name: 'Edit Sam’s Social Security choices' }));
+    const choices = await screen.findByRole('dialog', { name: 'Sam’s Social Security in Our plan' });
+    // Claiming at 67 (Sam's full retirement age) pays the whole benefit.
+    expect(within(choices).getByText(/Claiming at 67 pays 100% of the full benefit/)).toHaveTextContent('$3,000.00 a month');
   });
 
   it('marks a scenario’s own rows and puts the base back with “Use base”', async () => {
@@ -636,14 +649,14 @@ describe('RetirementPage', () => {
   });
 
   it('saves only the fields changed in a scenario', async () => {
-    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ uuid: uuidFor(43, 1), person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, death_age_years: null, ss_benefit_in_payment: null, healthcare_included: true, healthcare_pre65_monthly: null, healthcare_medicare_monthly: null, salary_as_of: null, ss_benefit_as_of: null, ss_survivor_claim_age_months: null, overridden_fields: ['retirement_age_months'], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ uuid: uuidFor(43, 1), person_uuid: SAM, retirement_age_months: 62 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, death_age_years: null, ss_benefit_in_payment: null, healthcare_included: true, healthcare_pre65_monthly: null, healthcare_medicare_monthly: null, salary_as_of: null, ss_benefit_as_of: null, ss_survivor_claim_age_months: null, healthcare_cover_until_age: null, overridden_fields: ['retirement_age_months'], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }) });
     renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=people`);
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
-    const dialog = await screen.findByRole('dialog');
-    const age = within(dialog).getByLabelText('Retires at age');
+    const dialog = await screen.findByRole('region', { name: /^Sam in / });
+    const age = within(dialog).getByLabelText('Retires at');
     await userEvent.clear(age);
     await userEvent.type(age, '62');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this scenario' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
     expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.body).toEqual({ retirement_age_months: 62 * 12 });
   });
@@ -651,12 +664,17 @@ describe('RetirementPage', () => {
   it('lists the expense items by category with their figures, and saves a fate', async () => {
     const server = serve({ 'PUT /retirement/plans/:uuid/spending/:budgetItemUuid': { status: 500, body: { error: 'x', code: 'INTERNAL_ERROR', requestId: 'r' } } });
     renderPage('/retirement?tab=spending');
-    const table = await screen.findByRole('region', { name: 'Budget expense items' });
+    const table = await screen.findByRole('region', { name: 'Budget items in retirement' });
     expect(within(table).getByText('Food')).toBeInTheDocument();
     const groceries = within(table).getByRole('row', { name: /Groceries/ });
     expect(groceries).toHaveTextContent('Essential');
+    // Today a month, by its basis (actual, 12 months), with the planned figure under it.
     expect(groceries).toHaveTextContent('$900.00');
-    expect(groceries).toHaveTextContent('$850.00');
+    expect(groceries).toHaveTextContent('Actual, 12 months');
+    expect(groceries).toHaveTextContent('Planned $850.00');
+    expect(groceries).toHaveTextContent('Continues');
+    // The amounts are the budget's: a link goes there.
+    expect(within(table).getByRole('link', { name: 'Open Budget →' })).toHaveAttribute('href', '/budgets');
     expect(within(table).getByRole('row', { name: /Travel/ })).toHaveTextContent('Optional');
     expect(screen.getByText(/Paycheck/)).toHaveTextContent('$6,500.00 a month');
     await userEvent.click(within(table).getByRole('button', { name: 'Edit Travel' }));
@@ -706,58 +724,68 @@ describe('RetirementPage', () => {
     });
   });
 
-  it('asks for a newer split when a mixed account’s statement is over six months old', async () => {
+  it('asks for a newer split when a mixed account’s statement is over six months old, on the account', async () => {
     serve({}, { splitAsOf: '2026-01-10' });
+    const view = renderPage('/retirement');
+    const checks = await screen.findByRole('list', { name: 'Things to check' });
+    expect(within(checks).getByRole('link', { name: /Work 401\(k\)’s split by source is from Jan 2026/ })).toHaveAttribute('href', `/accounts/edit/${K401}?tab=taxes`);
+    view.unmount();
     renderPage('/retirement?tab=accounts');
-    expect(await screen.findByText('Update the split of Work 401(k)')).toBeInTheDocument();
-    expect(screen.getByText(/statement of Jan 10, 2026 \(10 months old\)/)).toBeInTheDocument();
-    expect(screen.getByRole('row', { name: /Work 401\(k\)/ })).toHaveTextContent('Traditional 70%, Roth 30%');
+    const row = await screen.findByRole('row', { name: /Work 401\(k\)/ });
+    // The split is the account's, once its row has come.
+    await waitFor(() => expect(row).toHaveTextContent('Traditional 70%, Roth 30%'));
   });
 
   it('asks for nothing when the split is recent', async () => {
     serve({}, { splitAsOf: '2026-10-01' });
-    renderPage('/retirement?tab=accounts');
-    await screen.findByRole('row', { name: /Work 401\(k\)/ });
-    expect(screen.queryByText(/Update the split/)).toBeNull();
+    renderPage('/retirement');
+    const checks = await screen.findByRole('list', { name: 'Things to check' });
+    expect(within(checks).queryByText(/split by source/)).toBeNull();
   });
 
-  it('refuses a split that doesn’t add up to 100, and saves one that does through the account’s retirement facts', async () => {
-    const server = serve({ 'PUT /accounts/:uuid/retirement': accountRow('2026-11-01') });
+  it('shows the account’s facts read-only, edited on the account, and refuses a contribution split that doesn’t add up to 100', async () => {
+    const server = serve({
+      'PUT /accounts/:uuid/retirement': accountRow('2026-11-01'),
+      'PUT /retirement/plans/:uuid/accounts/:accountUuid': (req: ApiRequest) => ({
+        uuid: uuidFor(45, 3), account_uuid: K401, included: true, annual_contribution: '20000.00', annual_employer_contribution: '6000.00', contribution_split: null,
+        employer_contribution_treatment: 'traditional', expected_return_percent: null, contribution_percent: null, employer_match_percent: null, employer_match_limit_percent: null, contributions_as_of: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object),
+      }),
+    });
     renderPage('/retirement?tab=accounts');
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Work 401(k)' }));
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', { name: 'Work 401(k) in Our plan' });
+    // The facts, read-only, with the way to edit them on the account.
+    expect(dialog).toHaveTextContent('On the account: Mixed, Traditional 70%, Roth 30% · owner Sam');
+    expect(within(dialog).getByRole('link', { name: 'Edit on the account →' })).toHaveAttribute('href', `/accounts/edit/${K401}?tab=taxes`);
+    expect(within(dialog).queryByRole('combobox', { name: 'How withdrawals are taxed' })).toBeNull();
+    expect(within(dialog).queryByRole('combobox', { name: 'Owner' })).toBeNull();
+    // The plan's own split of the contributions: refused until it adds up.
+    await userEvent.click(within(dialog).getByRole('switch', { name: /Your contributions are split like the balance/ }));
     const roth = within(dialog).getByLabelText('Roth');
     await userEvent.clear(roth);
     await userEvent.type(roth, '25');
     expect(within(dialog).getByText(/Total 95% of 100%: 5% left to assign/)).toBeInTheDocument();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('The parts of a split add up to 100.');
-    expect(server.calls('PUT /accounts/:uuid/retirement')).toHaveLength(0);
-
+    expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(0);
     await userEvent.type(within(dialog).getByLabelText('Taxable'), '5');
-    expect(within(dialog).getByText('Total 100%')).toBeInTheDocument();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(server.calls('PUT /accounts/:uuid/retirement')).toHaveLength(1));
-    // Only the retirement facts: the narrow route changes nothing else on the account, so the page neither reads nor sends its form.
-    expect(server.calls('PUT /accounts/:uuid/retirement')[0]?.body).toEqual({
-      tax_treatment: 'mixed',
-      owner_person_id: 1,
-      tax_split: { traditional: 70, roth: 25, taxable: 5 },
-      tax_split_as_of: '2026-01-10',
-    });
-    expect(server.calls('GET /accounts/:uuid')).toHaveLength(0);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')[0]?.body).toMatchObject({ contribution_split: { traditional: 70, roth: 25, taxable: 5 } });
+    // Nothing about the account itself is written from the plan.
+    expect(server.calls('PUT /accounts/:uuid/retirement')).toHaveLength(0);
   });
 
-  // The account's facts are one form, shown here and on the edit account page's tab, which the dialog links to.
-  it('links the account dialog to the account’s own Taxes & retirement tab', async () => {
+  // The account's facts are edited on the account only: the dialog links to its two tabs for them.
+  it('links the account dialog to the account’s Taxes & retirement and Investments tabs, and edits only the plan’s choices', async () => {
     serve();
     renderPage('/retirement?tab=accounts');
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Work 401(k)' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('link', { name: 'Edit account' })).toHaveAttribute('href', `/accounts/edit/${K401}?tab=taxes`);
-    // The facts' fields and the plan's choices, in one dialog.
-    expect(within(dialog).getByRole('combobox', { name: 'How withdrawals are taxed' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('switch', { name: 'Included in the plan' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: 'Edit on the account →' })).toHaveAttribute('href', `/accounts/edit/${K401}?tab=taxes`);
+    expect(within(dialog).getByRole('link', { name: 'Its mix and look-through →' })).toHaveAttribute('href', `/accounts/edit/${K401}?tab=investments`);
+    expect(within(dialog).queryByRole('combobox', { name: 'How withdrawals are taxed' })).toBeNull();
+    expect(within(dialog).getByRole('switch', { name: 'In this plan' })).toBeInTheDocument();
   });
 
   it('says why a flow can’t be saved when its end is before its start, not that a value is missing', async () => {
@@ -779,7 +807,7 @@ describe('RetirementPage', () => {
   it('selects a category’s items and a row, and applies one fate to them in one request', async () => {
     const server = serve({ 'PUT /retirement/plans/:uuid/spending': { saved: 2 } });
     renderPage('/retirement?tab=spending');
-    const table = await screen.findByRole('region', { name: 'Budget expense items' });
+    const table = await screen.findByRole('region', { name: 'Budget items in retirement' });
     // No selection, no bar.
     expect(within(table).queryByRole('group', { name: 'Selected items' })).toBeNull();
     await userEvent.click(within(table).getByRole('checkbox', { name: 'Select every item in Food' }));
@@ -829,7 +857,7 @@ describe('RetirementPage', () => {
     });
     const toast = (await import('react-hot-toast')).default;
     renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=spending`);
-    const table = await screen.findByRole('region', { name: 'Budget expense items' });
+    const table = await screen.findByRole('region', { name: 'Budget items in retirement' });
     await userEvent.click(within(table).getByRole('checkbox', { name: 'Select every item' }));
     await userEvent.click(within(within(table).getByRole('group', { name: 'Selected items' })).getByRole('button', { name: 'Set fate…' }));
     const dialog = await screen.findByRole('dialog');
@@ -851,7 +879,7 @@ describe('RetirementPage', () => {
   it('puts the base’s fate back for a scenario’s selected items in one request', async () => {
     const server = serve({ 'POST /retirement/plans/:uuid/spending/reset': { reset: 1, unchanged: 0 } });
     renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=spending`);
-    const table = await screen.findByRole('region', { name: 'Budget expense items' });
+    const table = await screen.findByRole('region', { name: 'Budget items in retirement' });
     await userEvent.click(within(table).getByRole('checkbox', { name: 'Select every item' }));
     // Only Travel is the scenario's own: Groceries follows the base already.
     await userEvent.click(within(within(table).getByRole('group', { name: 'Selected items' })).getByRole('button', { name: 'Use base' }));
@@ -869,8 +897,8 @@ describe('RetirementPage', () => {
     });
     const { unmount } = renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=people`);
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
-    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await userEvent.click(within(await screen.findByRole('region', { name: /^Sam in / })).getByRole('button', { name: 'Save for this scenario' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: /^Sam in / })).toBeNull());
     expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(0);
     unmount();
 
@@ -926,7 +954,7 @@ describe('RetirementPage', () => {
     // A new amount doesn't touch the start or the end: it is sent, though the flow still ends before it starts.
     await userEvent.click(within(row).getByRole('button', { name: 'Edit Pension' }));
     dialog = await screen.findByRole('dialog');
-    const amount = within(dialog).getByLabelText('Amount, in today’s dollars');
+    const amount = within(dialog).getByLabelText('Amount');
     await userEvent.clear(amount);
     await userEvent.type(amount, '1200');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
@@ -934,49 +962,29 @@ describe('RetirementPage', () => {
     expect(server.calls('PUT /retirement/plans/:uuid/cash-flows/:flowUuid')[0]?.body).toEqual({ amount: '1200.00' });
   });
 
-  it('says how old the holdings’ data is when the look-through is on, and turns it off for the account’s mix', async () => {
+  it('says how old the holdings’ data is when the look-through is on, and leaves the mix to the account', async () => {
     const server = serve(
       { 'PUT /accounts/:uuid/retirement': accountRow('2026-01-10') },
       { accountMeta: { asset_mix: { stock: 50, bond: 40, cash: 10 }, asset_mix_as_of: '2026-10-31' } },
     );
     renderPage('/retirement?tab=accounts');
     const row = await screen.findByRole('row', { name: /Work 401\(k\)/ });
-    expect(row).toHaveTextContent('from holdings, prices as of Sep 1, 2026');
+    // The mix itself is the account's: the table says only when its data is old (the dialog's facts strip has it).
+    expect(row).not.toHaveTextContent('from holdings, prices as of Sep 1, 2026');
     expect(row).toHaveTextContent('Over a month old: turn off the look-through to use the account’s mix.');
     await userEvent.click(within(row).getByRole('button', { name: 'Edit Work 401(k)' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(/same in every plan and scenario/)).toBeInTheDocument();
-    const lookThrough = within(dialog).getByRole('checkbox', { name: 'Use the look-through data' });
-    expect(lookThrough).toBeChecked();
-    expect(lookThrough).toBeEnabled();
-    expect(within(dialog).getByText(/from holdings, prices as of Sep 1, 2026/)).toBeInTheDocument();
-    await userEvent.click(lookThrough);
-    expect(lookThrough).not.toBeChecked();
-
-    // The mix's own fields (the split editor has a Cash part too), with the running total.
-    const stock = dialog.querySelector('#retirement-account-mix-stock') as HTMLElement;
-    const bond = dialog.querySelector('#retirement-account-mix-bond') as HTMLElement;
-    await userEvent.clear(stock);
-    await userEvent.type(stock, '60');
-    expect(within(dialog).getByText('Total 110% of 100%: 10% too much')).toBeInTheDocument();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    expect(await within(dialog).findByText('Stock, bonds and cash add up to 100.')).toBeInTheDocument();
+    // The mix and its source in the facts strip; no mix or look-through to edit here.
+    expect(dialog).toHaveTextContent('80% stock, 20% bonds, 0% cash from holdings, prices as of Sep 1, 2026');
+    expect(within(dialog).queryByRole('checkbox', { name: 'Use the look-through data' })).toBeNull();
+    expect(dialog.querySelector('#retirement-account-mix-stock')).toBeNull();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(server.calls('PUT /accounts/:uuid/retirement')).toHaveLength(0);
-    await userEvent.clear(bond);
-    await userEvent.type(bond, '30');
-    expect(within(dialog).getAllByText('Total 100%').length).toBeGreaterThan(0);
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(server.calls('PUT /accounts/:uuid/retirement')).toHaveLength(1));
-    // An account fact through the narrow route, and only the mix's: no plan row, no tax facts.
-    expect(server.calls('PUT /accounts/:uuid/retirement')[0]?.body).toEqual({
-      asset_mix: { stock: 60, bond: 30, cash: 10 },
-      asset_mix_as_of: '2026-10-31',
-      use_look_through: false,
-    });
     expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(0);
   });
 
-  it('asks for the mix of an account the plan assumes one for, and offers no look-through without holdings', async () => {
+  it('asks for the mix of an account the plan assumes one for, on the account', async () => {
     serve(
       {},
       {
@@ -985,25 +993,19 @@ describe('RetirementPage', () => {
         warnings: [{ code: 'ASSET_MIX_MISSING', account_uuid: K401, message: 'Work 401(k) has no mix of its own, so the plan assumes 60% stock and 40% bonds. Set its mix from a statement.' }],
       },
     );
+    const view = renderPage('/retirement');
+    const checks = await screen.findByRole('list', { name: 'Things to check' });
+    const row = within(checks).getByRole('link', { name: /A mix is assumed/ });
+    expect(row).toHaveTextContent('Work 401(k) has no mix of its own');
+    expect(row).toHaveAttribute('href', `/accounts/edit/${K401}?tab=investments`);
+    view.unmount();
     renderPage('/retirement?tab=accounts');
-    expect(await screen.findByText('Set the mix of Work 401(k) from a statement')).toBeInTheDocument();
-    expect(screen.getByRole('row', { name: /Work 401\(k\)/ })).toHaveTextContent('assumed');
-    await userEvent.click(screen.getByRole('button', { name: 'Set the mix of Work 401(k)' }));
-    const dialog = await screen.findByRole('dialog');
-    const lookThrough = within(dialog).getByRole('checkbox', { name: 'Use the look-through data' });
-    expect(lookThrough).not.toBeChecked();
-    expect(lookThrough).toBeDisabled();
-    expect(within(dialog).getByText(/no priced holdings to look through/)).toBeInTheDocument();
-    expect(within(dialog).getByText('No mix given')).toBeInTheDocument();
-    // A mix needs its statement's date.
-    for (const [part, value] of [['stock', '70'], ['bond', '25'], ['cash', '5']] as const) {
-      await userEvent.type(dialog.querySelector(`#retirement-account-mix-${part}`) as HTMLElement, value);
-    }
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    expect(await within(dialog).findByText('Give the statement’s date, so the plan can ask for a newer one.')).toBeInTheDocument();
+    const accountRowOf = await screen.findByRole('row', { name: /Work 401\(k\)/ });
+    await userEvent.click(within(accountRowOf).getByRole('button', { name: 'Edit Work 401(k)' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('assumed');
   });
 
-  it('asks once for every account without a mix, and once for every old one, with a button for each', async () => {
+  it('lists every account without a mix, and every old one, each leading to its account', async () => {
     const missingMeta = { allocation_source: 'default', allocation_as_of: null, prices_as_of: null, holdings_value_cents: 0, has_holdings: false, use_look_through: false } as const;
     const others = [
       { uuid: uuidFor(44, 1), name: 'Brokerage', over: missingMeta },
@@ -1027,20 +1029,18 @@ describe('RetirementPage', () => {
       },
       { splitAsOf: '2026-10-01' },
     );
+    const view = renderPage('/retirement');
+    const checks = await screen.findByRole('list', { name: 'Things to check' });
+    // One row an account, each to its own account.
+    const missing = within(checks).getAllByRole('link', { name: /A mix is assumed/ });
+    expect(missing.map((l) => l.getAttribute('href'))).toEqual([K401, others[0].uuid, others[1].uuid].map((uuid) => `/accounts/edit/${uuid}?tab=investments`));
+    expect(within(checks).getByRole('link', { name: /HSA uses a mix typed from Jan 2026/ })).toHaveAttribute('href', `/accounts/edit/${others[2].uuid}?tab=investments`);
+    view.unmount();
     renderPage('/retirement?tab=accounts');
-    expect(await screen.findByText('Set the mix of Work 401(k), Brokerage and Roth IRA from a statement')).toBeInTheDocument();
-    expect(screen.getByText('Update the mix of HSA and IRA')).toBeInTheDocument();
-    expect(screen.getByText(/HSA: a statement of Jan 31, 2026 \(\d+ months old\); IRA: no statement date/)).toBeInTheDocument();
-    // One notice each, not one per account.
-    expect(screen.queryAllByText(/^Set the mix of /)).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'Set the mix of Brokerage' })).toHaveTextContent('Brokerage');
-    expect(screen.getByRole('button', { name: 'Update the mix of IRA' })).toBeInTheDocument();
     // A mix with no date says so, not "over six months".
-    const ira = screen.getByRole('row', { name: /^IRA/ });
+    const ira = await screen.findByRole('row', { name: /^IRA/ });
     expect(ira).toHaveTextContent('No statement date: read it off a recent statement.');
     expect(ira).not.toHaveTextContent('Over six months');
-    await userEvent.click(screen.getByRole('button', { name: 'Set the mix of Roth IRA' }));
-    expect(await screen.findByRole('dialog', { name: 'Roth IRA' })).toBeInTheDocument();
   });
 
   it('says which accounts the plan left out past its limit of accounts, and sends the warning to Accounts', async () => {
@@ -1060,7 +1060,7 @@ describe('RetirementPage', () => {
     });
     const view = renderPage('/retirement');
     expect(await screen.findByText(/leaves out 1: Old savings/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Go to Accounts' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Too many accounts included/ })).toHaveAttribute('href', '/retirement?tab=accounts');
     view.unmount();
     renderPage('/retirement?tab=accounts');
     const row = await screen.findByRole('row', { name: /^Old savings/ });
@@ -1087,17 +1087,17 @@ describe('RetirementPage', () => {
     });
     renderPage('/retirement?tab=accounts');
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Old savings' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Old savings' });
+    const dialog = await screen.findByRole('dialog', { name: 'Old savings in Our plan' });
     // Included by default, as the plan chose it, and the limit's reason beside it.
-    expect(within(dialog).getByRole('switch', { name: /Included in the plan/ })).toBeChecked();
+    expect(within(dialog).getByRole('switch', { name: /In this plan/ })).toBeChecked();
     expect(within(dialog).getByText(/Included, but left out by the limit/)).toBeInTheDocument();
     // Saving with nothing changed sends nothing and says nothing.
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(0);
     expect(toast.success).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'Edit Old savings' }));
-    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Old savings' })).getByRole('button', { name: 'Leave out of the plan' }));
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Old savings in Our plan' })).getByRole('button', { name: 'Leave out of the plan' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(1));
     expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')[0]?.body).toEqual({ included: false });
   });
@@ -1105,19 +1105,22 @@ describe('RetirementPage', () => {
   it('asks for a newer mix when its statement is over six months old, and for nothing when it is recent', async () => {
     const mix = (asOf: string): AccountMetaOver => ({ allocation_source: 'account', allocation_as_of: asOf, use_look_through: false, asset_mix: { stock: 80, bond: 20, cash: 0 }, asset_mix_as_of: asOf });
     serve({}, { splitAsOf: '2026-10-01', accountMeta: mix('2026-03-31') });
+    const first = renderPage('/retirement');
+    const checks = await screen.findByRole('list', { name: 'Things to check' });
+    expect(within(checks).getByRole('link', { name: /Work 401\(k\) uses a mix typed from Mar 2026/ })).toHaveAttribute('href', `/accounts/edit/${K401}?tab=investments`);
+    first.unmount();
     const { unmount } = renderPage('/retirement?tab=accounts');
-    expect(await screen.findByText('Update the mix of Work 401(k)')).toBeInTheDocument();
-    expect(screen.getByText(/statement of Mar 31, 2026 \(8 months old\)/)).toBeInTheDocument();
-    const row = screen.getByRole('row', { name: /Work 401\(k\)/ });
-    expect(row).toHaveTextContent('from a statement of Mar 31, 2026');
+    const row = await screen.findByRole('row', { name: /Work 401\(k\)/ });
     expect(row).toHaveTextContent('Over six months: update it from a recent statement.');
     unmount();
 
     serve({}, { splitAsOf: '2026-10-01', accountMeta: mix('2026-10-31') });
+    const again = renderPage('/retirement');
+    const recentChecks = await screen.findByRole('list', { name: 'Things to check' });
+    expect(within(recentChecks).queryByText(/uses a mix typed/)).toBeNull();
+    again.unmount();
     renderPage('/retirement?tab=accounts');
     const recent = await screen.findByRole('row', { name: /Work 401\(k\)/ });
-    expect(recent).toHaveTextContent('from a statement of Oct 31, 2026');
-    expect(screen.queryByText(/Update the mix/)).toBeNull();
     expect(recent).not.toHaveTextContent('Over six months');
   });
 
@@ -1141,59 +1144,63 @@ describe('RetirementPage', () => {
     const withLee = (over: Partial<ModelPerson> = {}, samOver: Partial<ModelPerson> = {}) =>
       serve({ 'GET /retirement/plans/:uuid/model': (req: ApiRequest) => modelAnswer({ planUuid: req.params.uuid, extraPeople: [lee(over)], samOver }) });
 
-    it('shows each spouse’s spousal top-up and survivor benefit', async () => {
+    it('shows each spouse’s spousal top-up and survivor benefit, on Social Security', async () => {
       withLee();
-      renderPage('/retirement?tab=people');
+      renderPage('/retirement?tab=social-security');
+      // Sam's rows, then Lee's, in the section's order.
+      const section = await screen.findByRole('region', { name: 'Spousal and survivor benefits' });
+      const [samSpousal, leeSpousal] = within(section).getAllByText('Spousal top-up').map((el) => el.closest('div')!.parentElement!);
+      const [samSurvivor, leeSurvivor] = within(section).getAllByText('Survivor benefit').map((el) => el.closest('div')!.parentElement!);
       // Lee: own $1,000; half of Sam's $3,000 less it, a $500 top-up from Lee's claim at 67 (2049).
-      const leeCard = await screen.findByRole('region', { name: 'Lee' });
-      const spousal = within(leeCard).getByText('Spousal top-up').closest('div')!.parentElement!;
-      expect(spousal).toHaveTextContent('+$500.00 a month');
-      expect(spousal).toHaveTextContent('From 67 (2049), while both live');
+      expect(leeSpousal).toHaveTextContent('+$500.00 a month');
+      expect(leeSpousal).toHaveTextContent('From 67 (2049), while both live');
       // Sam dies at the end of 2075 (95), Lee in 2077: Lee takes Sam's $3,000.
-      const survivor = within(leeCard).getByText('Survivor benefit').closest('div')!.parentElement!;
-      expect(survivor).toHaveTextContent('$3,000.00 a month');
-      expect(survivor).toHaveTextContent('After Sam’s death (the end of 2075)');
-      const samCard = screen.getByRole('region', { name: 'Sam' });
-      expect(within(samCard).getByText(/Their own benefit is at least half of Lee’s/)).toBeInTheDocument();
-      expect(within(samCard).getByText(/In this plan they don’t outlive Lee/)).toBeInTheDocument();
+      expect(leeSurvivor).toHaveTextContent('$3,000.00 a month');
+      expect(leeSurvivor).toHaveTextContent('After Sam’s death (the end of 2075)');
+      expect(samSpousal).toHaveTextContent(/Their own benefit is at least half of Lee’s/);
+      expect(samSurvivor).toHaveTextContent(/In this plan they don’t outlive Lee/);
     });
 
     it('says why there is no spousal top-up when a death comes before both claims', async () => {
       // Sam dies at 60 (2040), before claiming at 67; Lee's own $1,000 is under half of Sam's $3,000.
       withLee({}, { death_age_years: 60 });
-      renderPage('/retirement?tab=people');
-      const leeCard = await screen.findByRole('region', { name: 'Lee' });
-      expect(within(leeCard).getByText(/one of them dies before both have claimed/)).toBeInTheDocument();
+      renderPage('/retirement?tab=social-security');
+      const section = await screen.findByRole('region', { name: 'Spousal and survivor benefits' });
+      expect(within(section).getByText(/one of them dies before both have claimed/)).toBeInTheDocument();
       // Sam died unclaimed before full retirement age: Lee gets Sam's whole $3,000 from Lee's claim.
-      expect(within(leeCard).getByText(/After Sam’s death \(the end of 2040\)/)).toBeInTheDocument();
+      expect(within(section).getByText(/After Sam’s death \(the end of 2040\)/)).toBeInTheDocument();
     });
 
     it('says a partner gets neither benefit', async () => {
       withLee({ relationship: 'partner' });
-      renderPage('/retirement?tab=people');
-      const leeCard = await screen.findByRole('region', { name: 'Lee' });
-      expect(within(leeCard).getByText(/Social Security pays them only to a spouse: Lee is a partner/)).toBeInTheDocument();
-      expect(within(leeCard).queryByText('Spousal top-up')).toBeNull();
+      renderPage('/retirement?tab=social-security');
+      const section = await screen.findByRole('region', { name: 'Spousal and survivor benefits' });
+      // Said on both of them: neither is paid on the other's record.
+      expect(within(section).getAllByText(/Social Security pays them only to a spouse: Lee is a partner/)).toHaveLength(2);
+      expect(within(section).queryByText('Spousal top-up')).toBeNull();
     });
 
     it('saves a scenario’s death age, and marks the death on the overview', async () => {
       const server = serve({
         'GET /retirement/plans/:uuid/model': (req: ApiRequest) =>
           modelAnswer({ planUuid: req.params.uuid, scenarioRows: req.params.uuid === SCENARIO_UUID, extraPeople: [lee()], samOver: req.params.uuid === SCENARIO_UUID ? { death_age_years: 70 } : {} }),
-        'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ uuid: uuidFor(43, 1), person_uuid: SAM, retirement_age_months: 65 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, death_age_years: null, ss_benefit_in_payment: null, healthcare_included: true, healthcare_pre65_monthly: null, healthcare_medicare_monthly: null, salary_as_of: null, ss_benefit_as_of: null, ss_survivor_claim_age_months: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }),
+        'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => ({ uuid: uuidFor(43, 1), person_uuid: SAM, retirement_age_months: 65 * 12, annual_salary: '120000.00', salary_growth_percent: '0.500', ss_benefit_at_fra: '3000.00', ss_claim_age_months: 67 * 12, planning_age_years: 95, death_age_years: null, ss_benefit_in_payment: null, healthcare_included: true, healthcare_pre65_monthly: null, healthcare_medicare_monthly: null, salary_as_of: null, ss_benefit_as_of: null, ss_survivor_claim_age_months: null, healthcare_cover_until_age: null, overridden_fields: [], created_at: STAMP, updated_at: STAMP, ...(req.body as object) }),
       });
+      const view = renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=social-security`);
+      // Lee outlives Sam: Sam's $3,000 from Lee's claim.
+      const section = await screen.findByRole('region', { name: 'Spousal and survivor benefits' });
+      expect(within(section).getByText(/After Sam’s death \(the end of 2050\)/)).toBeInTheDocument();
+      view.unmount();
       renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=people`);
       const samCard = await screen.findByRole('region', { name: 'Sam' });
       expect(within(samCard).getByText('70, at the end of 2050')).toBeInTheDocument();
-      // Lee outlives Sam: Sam's $3,000 from Lee's claim.
-      expect(within(screen.getByRole('region', { name: 'Lee' })).getByText(/After Sam’s death \(the end of 2050\)/)).toBeInTheDocument();
       await userEvent.click(within(samCard).getByRole('button', { name: 'Edit Sam’s plan' }));
-      const dialog = await screen.findByRole('dialog');
-      const death = within(dialog).getByLabelText('Dies at age');
+      const dialog = await screen.findByRole('region', { name: /^Sam in / });
+      const death = within(dialog).getByLabelText('Dies at');
       expect(death).toHaveValue('70');
       await userEvent.clear(death);
       await userEvent.type(death, '72');
-      await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this scenario' }));
       await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
       expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.body).toEqual({ death_age_years: 72 });
     });
@@ -1222,8 +1229,7 @@ describe('RetirementPage', () => {
     expect(row).toHaveTextContent('Stops at a death');
     expect(row).toHaveTextContent(message);
     await userEvent.click(screen.getByRole('tab', { name: /^Overview/ }));
-    expect(await screen.findByText('A pension stops at a death')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Go to Income & events' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: /A pension stops at a death/ })).toHaveAttribute('href', '/retirement?tab=events');
   });
 
   it('shows a death age already passed on the overview, with the way to People', async () => {
@@ -1232,9 +1238,9 @@ describe('RetirementPage', () => {
       'GET /retirement/plans/:uuid/model': { ...modelAnswer(), warnings: [{ code: 'DEATH_AGE_PASSED', account_uuid: null, person_uuid: SAM, message: 'Sam’s death age, 40, isn’t past their age today.' }] },
     });
     renderPage();
-    expect(await screen.findByText('A death age has passed')).toBeInTheDocument();
-    expect(screen.getByText(/Sam’s death age, 40/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Go to People' })).toBeInTheDocument();
+    const row = await screen.findByRole('link', { name: /A death age has passed/ });
+    expect(row).toHaveTextContent(/Sam’s death age, 40/);
+    expect(row).toHaveAttribute('href', '/retirement?tab=people');
   });
 
   it('saves a pension’s survivor share', async () => {
@@ -1243,23 +1249,24 @@ describe('RetirementPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Add' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Pension' }));
     const dialog = await screen.findByRole('dialog');
-    await userEvent.type(within(dialog).getByLabelText('Amount, in today’s dollars'), '1500');
+    await userEvent.type(within(dialog).getByLabelText('Amount'), '1500');
     await userEvent.type(within(dialog).getByLabelText('Paid on after the owner’s death'), '50');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(server.calls('POST /retirement/plans/:uuid/cash-flows')).toHaveLength(1));
     expect(server.calls('POST /retirement/plans/:uuid/cash-flows')[0]?.body).toMatchObject({ kind: 'pension', owner_person_id: 1, survivor_percent: '50' });
   });
 
-  it('saves a scenario’s survivor spending share as only that change', async () => {
+  it('saves a scenario’s survivor spending share as only that change, on Spending', async () => {
     const server = serve({ 'PUT /retirement/plans/:uuid': (req: ApiRequest) => ({ ...scenario, settings: (req.body as { settings: object }).settings }) });
-    renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=assumptions`);
+    renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=spending`);
     const share = await screen.findByLabelText('After a death, spending is');
     expect(share).toHaveValue('75');
     await userEvent.clear(share);
     await userEvent.type(share, '60');
-    await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
+    const card = screen.getByRole('form', { name: 'Spending in retirement' });
+    await userEvent.click(within(card).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
-    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { survivor_spending_percent: 60 } , if_updated_at: STAMP });
+    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { survivor_spending_percent: 60 }, if_updated_at: STAMP });
   });
 
   it('saves a scenario’s assumptions as only what it changes', async () => {
@@ -1309,12 +1316,14 @@ describe('RetirementPage: a Social Security statement', () => {
 
   it('offers to add one, with where to download it, and uploads the file', async () => {
     const server = serve({ 'POST /household-people/:uuid/social-security-statement': { status: 201, body: { statement } } });
-    renderPage('/retirement?tab=people');
+    renderPage('/retirement?tab=social-security');
     const samCard = await screen.findByRole('region', { name: 'Sam' });
-    expect(await within(samCard).findByText(/Download Statement Data as an XML file/)).toBeInTheDocument();
+    expect(await within(samCard).findByText(/download it as a data file \(\.xml, not the PDF\)/)).toBeInTheDocument();
     expect(within(samCard).getByRole('link', { name: 'ssa.gov/myaccount' })).toHaveAttribute('href', 'https://www.ssa.gov/myaccount/');
+    // What the plan uses meanwhile: the benefit typed for Sam.
+    expect(within(samCard).getByText(/No statement yet\. Until there is one, the plan uses/)).toHaveTextContent('$3,000.00 a month at full retirement age');
     const input = samCard.querySelector('input[type="file"]') as HTMLInputElement;
-    expect(within(samCard).getByRole('button', { name: 'Add your Social Security statement' })).toBeInTheDocument();
+    expect(within(samCard).getByRole('button', { name: 'Upload a statement' })).toBeInTheDocument();
     await userEvent.upload(input, new File(['<osss:OnlineSocialSecurityStatementData/>'], 'Statement.xml', { type: 'text/xml' }));
     await waitFor(() => expect(server.calls('POST /household-people/:uuid/social-security-statement')).toHaveLength(1));
     const [post] = server.calls('POST /household-people/:uuid/social-security-statement');
@@ -1324,25 +1333,44 @@ describe('RetirementPage: a Social Security statement', () => {
 
   it('shows what the statement says and the benefit this plan uses at its retirement age', async () => {
     withStatement();
-    renderPage('/retirement?tab=people');
+    renderPage('/retirement?tab=social-security');
     const samCard = await screen.findByRole('region', { name: 'Sam' });
     const planned = benefitAtFraCents({ ...modelAnswer().model.people[0]!, ss_earnings: record, retirement_age_months: 55 * 12 }, '2026-11-16') ?? 0;
     const dollars = `$${(planned / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
-    expect(await within(samCard).findByText('SSA’s estimate at full retirement age')).toBeInTheDocument();
-    expect(within(samCard).getByText('Our calculation of the statement')).toBeInTheDocument();
-    expect(within(samCard).getByText(/If Sam stops work at 55:/)).toHaveTextContent(`${dollars} a month at full retirement age, instead of $2,600.00 on the statement`);
-    // The benefit row says it is the statement's, not the $3,000 typed.
-    expect(within(samCard).getByText(/From the statement’s earnings at this retirement age, in place of the/)).toHaveTextContent('$3,000.00');
-    // Past 40, the count alone: 96 posted (24 years) and 40 from the plan's salary to 55 (2026 to May 2035).
+    expect(await within(samCard).findByText('SSA’s estimate at 67')).toBeInTheDocument();
+    expect(within(samCard).getByText('Our calculation')).toBeInTheDocument();
+    expect(within(samCard).getByText('24 years, 2002–2025')).toBeInTheDocument();
+    // The benefit this plan uses: worked out at its retirement age, 55.
+    const planRow = within(samCard).getByText('If Sam stops work at 55').closest('div')!.parentElement!;
+    expect(planRow).toHaveTextContent(`${dollars} / month`);
+    // Past 40: insured; the count in the credits' numbers, 96 posted (24 years) and 40 from the plan's salary to 55 (2026 to May 2035).
     const credits = within(samCard).getByText('Credits').closest('div')!.parentElement!;
-    expect(credits).toHaveTextContent('136');
-    expect(credits).not.toHaveTextContent('of 40');
-    expect(credits).toHaveTextContent('40 needed; 96 posted, the rest from the work in this plan.');
-    await userEvent.click(within(samCard).getByRole('button', { name: 'Show earnings' }));
+    expect(credits).toHaveTextContent('40 of 40');
+    expect(credits).toHaveTextContent('Insured');
+    await userEvent.click(within(samCard).getByRole('button', { name: 'About Sam’s credits' }));
+    const tip = await screen.findByRole('dialog', { name: 'About Sam’s credits' });
+    expect([...tip.querySelectorAll('dd')].map((n) => n.textContent).slice(0, 2)).toEqual(['96', '40']);
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(within(samCard).getByRole('button', { name: 'Show earnings by year' }));
     const table = within(samCard).getByRole('table');
     expect(within(table).getByRole('rowheader', { name: '2025' })).toBeInTheDocument();
     // The plan's salary to 55 (May 2035): 2026 on, planned.
     expect(within(table).getByRole('rowheader', { name: '2030 Planned' })).toBeInTheDocument();
+  });
+
+  it('works the check out again in Try it when the earnings stop sooner: fewer years on the record', async () => {
+    withStatement();
+    renderPage('/retirement?tab=social-security');
+    const tryIt = await screen.findByRole('region', { name: 'Try it' });
+    const stop = within(tryIt).getByRole('radiogroup', { name: 'Sam’s earnings stop at' });
+    await userEvent.click(within(stop).getByRole('radio', { name: '51' }));
+    const label = await within(tryIt).findByText(/^Sam’s check at /);
+    const row = label.closest('.kv-row') as HTMLElement;
+    // The plan's check struck through beside the one with four years fewer on the record: less.
+    const was = within(row).getByLabelText(/^was /);
+    const now = was.nextElementSibling?.textContent ?? '';
+    const dollars = (text: string) => Number(text.replace(/[^\d]/g, ''));
+    expect(dollars(now)).toBeLessThan(dollars(was.textContent ?? ''));
   });
 
   it('credits no more years to someone the plan pays no wages, as the projection does', async () => {
@@ -1351,17 +1379,21 @@ describe('RetirementPage: a Social Security statement', () => {
       'GET /retirement/plans/:uuid/model': (req: ApiRequest) => modelAnswer({ planUuid: req.params.uuid, samOver: { ss_earnings: record, retirement_age_months: 55 * 12, annual_salary_cents: 0 } }),
       'GET /household-people/:uuid/social-security-statement': { statement },
     });
-    renderPage('/retirement?tab=people');
+    renderPage('/retirement?tab=social-security');
     const samCard = await screen.findByRole('region', { name: 'Sam' });
     const sam = { ...modelAnswer().model.people[0]!, ss_earnings: record, retirement_age_months: 55 * 12, annual_salary_cents: 0 };
     const planned = planBenefitAtFraCents({ people: [sam], start_date: '2026-11-16', cash_flows: [] }, sam) ?? 0;
     // The posted record alone: what the projection pays.
     expect(planned).toBe(benefitAtFraCents({ ...sam, retirement_age_months: null }, '2026-11-16'));
     const dollars = `$${(planned / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
-    expect(await within(samCard).findByText(/If Sam doesn’t work again:/)).toHaveTextContent(`${dollars} a month at full retirement age`);
-    const credits = within(samCard).getByText('Credits').closest('div')!.parentElement!;
-    expect(credits).toHaveTextContent('40 needed; 96 posted.');
-    await userEvent.click(within(samCard).getByRole('button', { name: 'Show earnings' }));
+    const planRow = (await within(samCard).findByText('If Sam doesn’t work again')).closest('div')!.parentElement!;
+    expect(planRow).toHaveTextContent(`${dollars} / month`);
+    await userEvent.click(within(samCard).getByRole('button', { name: 'About Sam’s credits' }));
+    const tip = await screen.findByRole('dialog', { name: 'About Sam’s credits' });
+    // No more credits from work in this plan.
+    expect([...tip.querySelectorAll('dd')].map((n) => n.textContent).slice(0, 2)).toEqual(['96', '0']);
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(within(samCard).getByRole('button', { name: 'Show earnings by year' }));
     expect(within(within(samCard).getByRole('table')).queryByRole('rowheader', { name: '2030 Planned' })).not.toBeInTheDocument();
   });
 
@@ -1372,20 +1404,20 @@ describe('RetirementPage: a Social Security statement', () => {
       'GET /retirement/plans/:uuid/model': (req: ApiRequest) => modelAnswer({ planUuid: req.params.uuid, samOver: { ss_earnings: short, retirement_age_months: null } }),
       'GET /household-people/:uuid/social-security-statement': { statement: { ...statement, earnings: statement.earnings.slice(0, 7), computed: { ...statement.computed, credits: 28, insured: false } } },
     });
-    renderPage('/retirement?tab=people');
+    renderPage('/retirement?tab=social-security');
     const samCard = await screen.findByRole('region', { name: 'Sam' });
     const credits = (await within(samCard).findByText('Credits')).closest('div')!.parentElement!;
-    expect(credits).toHaveTextContent('28 of 40 needed');
-    expect(credits).toHaveTextContent('28 posted.');
+    expect(credits).toHaveTextContent('28 of 40');
+    expect(credits).toHaveTextContent('Not insured yet');
     expect(within(samCard).getByText('Fewer than 40 credits')).toBeInTheDocument();
   });
 
-  it('takes the typed benefit out of the dialog while there is a statement', async () => {
+  it('takes the typed benefit out of the Social Security choices while there is a statement', async () => {
     withStatement();
-    renderPage('/retirement?tab=people');
-    await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
+    renderPage('/retirement?tab=social-security');
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s Social Security choices' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByLabelText('Social Security at full retirement age, a month')).toBeDisabled();
+    expect(within(dialog).getByLabelText('Social Security at full age')).toBeDisabled();
     expect(within(dialog).getByText(/From Sam’s Social Security statement/)).toBeInTheDocument();
   });
 
@@ -1395,19 +1427,21 @@ describe('RetirementPage: a Social Security statement', () => {
         statement: { ...statement, stale: true, age_days: 500, statement_date: '2025-07-04', computed: { ...statement.computed, differs: true, difference_percent: 4.2, statement_assumption_benefit: '2709.00' } },
       },
     });
-    renderPage('/retirement?tab=people');
+    renderPage('/retirement?tab=social-security');
     const samCard = await screen.findByRole('region', { name: 'Sam' });
-    expect(await within(samCard).findByText('Time for a new statement')).toBeInTheDocument();
+    // Over a year old: its date and age, in amber, and Upload new.
+    const date = await within(samCard).findByText('Statement of Jul 4, 2025 · 16 months old');
+    expect(date).toHaveClass('text-[var(--amber-11)]');
     expect(within(samCard).getByText('Our calculation differs from SSA’s')).toBeInTheDocument();
   });
 
   it('says when a statement has no earnings to work from, and keeps the typed benefit', async () => {
     serve({ 'GET /household-people/:uuid/social-security-statement': { statement: { ...statement, earnings: [] } } });
-    renderPage('/retirement?tab=people');
+    renderPage('/retirement?tab=social-security');
     const samCard = await screen.findByRole('region', { name: 'Sam' });
     expect(await within(samCard).findByText('No earnings on this statement')).toBeInTheDocument();
-    expect(within(samCard).getByRole('button', { name: 'Replace' })).toBeInTheDocument();
-    expect(within(samCard).queryByText('Our calculation of the statement')).toBeNull();
+    expect(within(samCard).getByRole('button', { name: 'Upload new' })).toBeInTheDocument();
+    expect(within(samCard).queryByText('Our calculation')).toBeNull();
   });
 
   it('with no typed benefit, the no-earnings notice doesn’t say the typed one is used', async () => {
@@ -1415,7 +1449,7 @@ describe('RetirementPage: a Social Security statement', () => {
       'GET /retirement/plans/:uuid/model': (req: ApiRequest) => modelAnswer({ planUuid: req.params.uuid, samOver: { ss_benefit_at_fra_cents: null } }),
       'GET /household-people/:uuid/social-security-statement': { statement: { ...statement, earnings: [{ year: 2025, fica: null, medicare: null }] } },
     });
-    renderPage('/retirement?tab=people');
+    renderPage('/retirement?tab=social-security');
     const samCard = await screen.findByRole('region', { name: 'Sam' });
     const notice = await within(samCard).findByText('No earnings on this statement');
     expect(notice.closest('[role="note"]')).not.toHaveTextContent('uses the benefit typed');
@@ -1425,15 +1459,15 @@ describe('RetirementPage: a Social Security statement', () => {
   it('shows the statement’s figures as soon as it is uploaded, before the plan’s model has caught up', async () => {
     // The model still has no record for Sam (it hasn't refetched): the statement's own earnings are used.
     serve({ 'GET /household-people/:uuid/social-security-statement': { statement } });
-    renderPage('/retirement?tab=people');
+    renderPage('/retirement?tab=social-security');
     const samCard = await screen.findByRole('region', { name: 'Sam' });
-    expect(await within(samCard).findByText('Our calculation of the statement')).toBeInTheDocument();
+    expect(await within(samCard).findByText('Our calculation')).toBeInTheDocument();
     expect(within(samCard).queryByText('No earnings on this statement')).toBeNull();
   });
 
   it('removes it after asking', async () => {
     const server = withStatement({ 'DELETE /household-people/:uuid/social-security-statement': ok });
-    renderPage('/retirement?tab=people');
+    renderPage('/retirement?tab=social-security');
     const samCard = await screen.findByRole('region', { name: 'Sam' });
     await userEvent.click(await within(samCard).findByRole('button', { name: 'Remove Sam’s Social Security statement' }));
     const confirm = await screen.findByRole('alertdialog');
@@ -1494,17 +1528,19 @@ describe('RetirementPage: the Overview’s views, failures, scenarios and first 
     serve();
     renderPageAt('/retirement');
     const band = await screen.findByRole('group', { name: 'Our plan at a glance' });
-    await within(band).findByText('Sam retires · 85% confidence');
+    await within(band).findByText('of markets · target 85%');
+    await within(band).findByText(/(years?|months) (sooner|later)$|^The ages planned$|^No ages up to 75 hold$/);
     const cards = band.textContent;
+    await userEvent.click(within(screen.getByRole('region', { name: 'Year by year' })).getByRole('button', { name: 'Show every year' }));
     const balanceIn2075 = () => screen.getByRole('rowheader', { name: '2075' }).closest('tr')?.lastElementChild?.textContent;
     const today = dollarsIn(balanceIn2075());
     await userEvent.click(screen.getByRole('radio', { name: 'Future dollars' }));
     const table = screen.getByRole('region', { name: 'Year by year' });
-    expect(within(table).getByText(/^In future dollars \(each year’s own, at [\d.]+% inflation a year\), at steady returns$/)).toBeInTheDocument();
+    expect(within(table).getByText(/^In future dollars \(each year’s own, at [\d.]+% inflation a year\), at steady returns\.( Ages: .+\.)?$/)).toBeInTheDocument();
     const inflation = 1 + DEFAULT_RETIREMENT_SETTINGS.inflation_percent / 100;
     // 2075 is 49 years after the plan's start (2026): its balance in that year's dollars, to the dollar.
     expect(Math.abs(dollarsIn(balanceIn2075()) - today * inflation ** 49)).toBeLessThan(today * inflation ** 49 * 0.001 + 2);
-    expect(screen.getByText(/^In future dollars \(each year’s own, at [\d.]+% inflation a year\) · bars/)).toBeInTheDocument();
+    expect(screen.getByText(/^A year, in future dollars \(each year’s own, at [\d.]+% inflation a year\)$/)).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Our plan at a glance' }).textContent).toBe(cards);
   });
 
@@ -1512,6 +1548,7 @@ describe('RetirementPage: the Overview’s views, failures, scenarios and first 
     serve();
     renderPageAt('/retirement');
     const table = await screen.findByRole('region', { name: 'Year by year' });
+    await userEvent.click(within(table).getByRole('button', { name: 'Show every year' }));
     expect(within(table).getByRole('columnheader', { name: 'Year' }).className).toMatch(/\bsticky\b.*\bleft-0\b/);
     expect(within(table).getByRole('rowheader', { name: '2075' }).className).toMatch(/\bsticky\b.*\bleft-0\b.*bg-\[var\(--color-panel-solid\)\]/);
     await userEvent.click(within(table).getByRole('button', { name: /^Columns/ }));
@@ -1532,7 +1569,8 @@ describe('RetirementPage: the Overview’s views, failures, scenarios and first 
       serve();
       renderPageAt('/retirement');
       const table = await screen.findByRole('region', { name: 'Year by year' });
-      expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Year', 'Balance', 'Details']);
+      await userEvent.click(within(table).getByRole('button', { name: 'Show every year' }));
+      expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Year', 'Savings at year end', 'Details']);
       const toggle = within(table).getByRole('button', { name: 'Show 2030’s figures' });
       expect(toggle).toHaveAttribute('aria-expanded', 'false');
       const details = document.getElementById(toggle.getAttribute('aria-controls') ?? '') as HTMLElement;
@@ -1542,7 +1580,7 @@ describe('RetirementPage: the Overview’s views, failures, scenarios and first 
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
       expect(toggle).toHaveAccessibleName('Hide 2030’s figures');
       expect(details).toBeVisible();
-      for (const label of ['Income', 'Spending', 'Taxes', 'Saved', 'Withdrawn']) expect(within(details).getByText(label)).toBeInTheDocument();
+      for (const label of ['Ages', 'Income', 'Spending', 'Taxes', 'Withdrawals']) expect(within(details).getByText(label)).toBeInTheDocument();
     } finally {
       window.matchMedia = wide;
     }
@@ -1551,17 +1589,15 @@ describe('RetirementPage: the Overview’s views, failures, scenarios and first 
   it('gives every chart a name, a summary and its data, and says “Income & events”, not cash flows', async () => {
     serve();
     renderPageAt(`/retirement?compare=${SCENARIO_UUID}`);
-    await screen.findByRole('group', { name: 'Market ups and downs' });
     await screen.findByText('Compared with Retire early');
-    await screen.findByRole('img', { name: 'Savings across markets' });
+    await screen.findByRole('img', { name: 'Total savings' });
     const charts = screen.getAllByRole('img');
-    expect(charts.map((c) => c.getAttribute('aria-label'))).toEqual(
-      expect.arrayContaining(['Total savings, compared', 'Savings across markets', 'Savings by tax treatment', 'Income and spending by year', expect.stringMatching(/^Where the money goes in \d{4}$/)]),
-    );
+    expect(charts.map((c) => c.getAttribute('aria-label'))).toEqual(expect.arrayContaining(['Total savings, compared', 'Total savings', 'Savings by tax treatment', 'Income and spending']));
     for (const chart of charts) {
       expect(chart.getAttribute('aria-label')).toBeTruthy();
       expect(document.getElementById(chart.getAttribute('aria-describedby') ?? '')?.textContent?.length ?? 0).toBeGreaterThan(10);
-      expect(within(chart.closest('figure') as HTMLElement).getByRole('button', { name: /Show data/ })).toBeInTheDocument();
+      // Show data sits on the chart's card: in its figure, or at the right of its titled header.
+      expect(within(chart.closest('section') ?? (chart.closest('figure') as HTMLElement)).getByRole('button', { name: /Show data/ })).toBeInTheDocument();
     }
     expect(document.body.textContent).not.toMatch(/cash flow/i);
   });
@@ -1577,7 +1613,7 @@ describe('RetirementPage: the Overview’s views, failures, scenarios and first 
       serve();
       renderPageAt('/retirement');
       band = await screen.findByRole('group', { name: 'Our plan at a glance' });
-      expect(await within(band).findByText('Couldn’t work this out')).toBeInTheDocument();
+      expect((await within(band).findAllByText('Couldn’t work this out')).length).toBeGreaterThan(0);
       expect(within(band).queryByText('Working it out…')).toBeNull();
       expect(await screen.findByText('Couldn’t run the market simulation')).toBeInTheDocument();
       // Nothing was simulated, here or anywhere.
@@ -1585,19 +1621,18 @@ describe('RetirementPage: the Overview’s views, failures, scenarios and first 
     } finally {
       AnsweringWorker.prototype.postMessage = answering;
     }
-    await userEvent.click(within(band).getByRole('button', { name: 'Retry the earliest retirement' }));
-    expect(await within(band).findByText('Sam retires · 85% confidence')).toBeInTheDocument();
-    await userEvent.click(screen.getAllByRole('button', { name: 'Retry the market simulation' })[0] as HTMLElement);
-    expect(await screen.findByRole('group', { name: 'Market ups and downs' })).toBeInTheDocument();
+    await userEvent.click(within(band).getByRole('button', { name: 'Retry the earliest that holds' }));
+    expect(await within(band).findByText(/(years?|months) (sooner|later)$|^The ages planned$|^No ages up to 75 hold$/)).toBeInTheDocument();
+    await userEvent.click(within(band).getByRole('button', { name: 'Retry the market simulation' }));
+    expect(await within(band).findByText('of markets · target 85%')).toBeInTheDocument();
     expect(simulated).toHaveLength(1);
-    await userEvent.click(within(band).getByRole('button', { name: 'Retry the spending supported' }));
     expect(within(band).queryByText('Couldn’t work this out')).toBeNull();
   });
 
   it('compares the base and every scenario in one table, opened on demand, reusing the shown plan’s answers', async () => {
     const server = serve();
     renderPageAt('/retirement');
-    await within(await screen.findByRole('group', { name: 'Our plan at a glance' })).findByText('Sam retires · 85% confidence');
+    await within(await screen.findByRole('group', { name: 'Our plan at a glance' })).findByText('of markets · target 85%');
     expect(screen.queryByRole('region', { name: 'All scenarios compared' })).toBeNull();
     const before = server.calls('GET /retirement/plans/:uuid/model').length;
     const open = screen.getByRole('button', { name: 'Compare all scenarios' });
@@ -1617,41 +1652,33 @@ describe('RetirementPage: the Overview’s views, failures, scenarios and first 
     expect(server.calls('GET /retirement/plans/:uuid/model').slice(before).map((c) => c.params.uuid)).not.toContain(BASE_UUID);
   });
 
-  it('says on a scenario’s Overview what it changes', async () => {
+  it('says under a scenario’s header what it changes, with the way back to the base plan', async () => {
     serve();
     renderPageAt(`/retirement?plan=${SCENARIO_UUID}`);
-    const card = await screen.findByRole('region', { name: 'What this scenario changes' });
-    expect(within(card).getByText('Sam')).toBeInTheDocument();
-    expect(within(card).getByText('Retirement age, Plan to age')).toBeInTheDocument();
+    const line = (await screen.findByText('Scenario: Retire early')).closest('[role="note"]') as HTMLElement;
+    // A changed retirement age says the age it sets.
+    await waitFor(() => expect(line).toHaveTextContent(/Sam: Retirement age \d+( and \d+ mo)?, Plan to age/));
+    expect(line).toHaveTextContent('Everything else follows the base plan, Our plan.');
+    await userEvent.click(within(line).getByRole('button', { name: 'Back to the base plan' }));
+    await waitFor(() => expect(address().has('plan')).toBe(false));
   });
 
-  it('guides a first setup while the plan has no spending, each step to its tab, and can be put away', async () => {
+  it('says what a plan with no spending lacks in Things to check, leading to its tab', async () => {
     const answer = modelAnswer();
     serve({ 'GET /retirement/plans/:uuid/model': () => ({ ...answer, model: { ...answer.model, spending: [] }, spending: [] }) });
-    const first = renderPageAt('/retirement');
-    const guide = await screen.findByRole('region', { name: 'Set up the plan' });
-    expect(within(guide).getByText('2 of 5 done')).toBeInTheDocument();
-    expect(within(guide).getByRole('progressbar', { name: 'Plan setup' })).toHaveAttribute('aria-valuetext', '2 of 5 steps done');
-    await userEvent.click(within(guide).getByRole('button', { name: 'None needed' }));
-    expect(within(guide).getByText('3 of 5 done')).toBeInTheDocument();
-    await userEvent.click(within(guide).getByRole('button', { name: 'Go to Spending' }));
-    expect(address().get('tab')).toBe('spending');
-    first.unmount();
-
     renderPageAt('/retirement');
-    const again = await screen.findByRole('region', { name: 'Set up the plan' });
-    expect(within(again).getByText('3 of 5 done')).toBeInTheDocument();
-    await userEvent.click(within(again).getByRole('button', { name: 'Hide these steps' }));
-    expect(screen.queryByRole('region', { name: 'Set up the plan' })).toBeNull();
-    expect(JSON.parse(localStorage.getItem(`retirement.setupGuide.${BASE_UUID}`) ?? '{}')).toEqual({ noEvents: true, dismissed: true });
-    localStorage.removeItem(`retirement.setupGuide.${BASE_UUID}`);
+    const checks = await screen.findByRole('list', { name: 'Things to check' });
+    const row = within(checks).getByRole('link', { name: /No spending in the plan/ });
+    expect(row).toHaveAttribute('href', '/retirement?tab=spending');
+    await userEvent.click(row);
+    await waitFor(() => expect(address().get('tab')).toBe('spending'));
   });
 
-  it('shows no setup guide for a plan that has its people, accounts and spending', async () => {
+  it('says nothing is missing for a plan that has its people, accounts and spending', async () => {
     serve();
     renderPageAt('/retirement');
-    await screen.findByRole('group', { name: 'Our plan at a glance' });
-    expect(screen.queryByRole('region', { name: 'Set up the plan' })).toBeNull();
+    const checks = await screen.findByRole('list', { name: 'Things to check' });
+    expect(within(checks).queryByText(/is in the plan$|No spending in the plan/)).toBeNull();
   });
 
   it('explains its words in plain language, opened from beside the answer cards', async () => {
@@ -1720,7 +1747,7 @@ describe('RetirementPage: the scenario picker and its menu', () => {
     const trigger = await screen.findByRole('combobox', { name: 'Plan shown' });
     expect(trigger).toHaveAttribute('title', long);
     expect(trigger.className).toMatch(/max-w-\[/);
-    // The subtitle names it too, and breaks inside a long word rather than widen the page.
-    expect(screen.getByText(new RegExp(`Scenario “${long}”`)).className).toMatch(/break-words/);
+    // The scenario's line names it too, and breaks inside a long word rather than widen the page.
+    expect(screen.getByText(`Scenario: ${long}`).className).toMatch(/break-words/);
   });
 });

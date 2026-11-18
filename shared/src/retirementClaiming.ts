@@ -107,7 +107,7 @@ export interface ClaimingOptions {
 }
 
 /** The people the search moves: in-plan adults with a benefit of their own still to claim (not one in payment), who can still claim by 70. */
-function claimingPeople(model: RetirementModel): ClaimingPerson[] {
+export function claimingPeople(model: RetirementModel): ClaimingPerson[] {
   const startIndex = monthIndexOf(model.start_date);
   const plans = new Map(socialSecurityPlans(model).map((p) => [p.person_uuid, p]));
   const out: ClaimingPerson[] = [];

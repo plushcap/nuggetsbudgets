@@ -1,5 +1,5 @@
 import React, { isValidElement, useId, useMemo, useState } from 'react';
-import { Box, Button, Flex, Table, Text } from '@radix-ui/themes';
+import { Box, Button, Flex, Link, Table, Text } from '@radix-ui/themes';
 import { ChevronDown, Table as TableIcon } from 'lucide-react';
 import SectionCard from './SectionCard';
 import { Money } from './LedgerMoneyFormat';
@@ -28,6 +28,11 @@ export interface ChartFigureProps {
   card?: boolean;
   /** With `card`: the header's right end, a legend in words ("Navy = net worth, gold dashed = assets"). */
   note?: React.ReactNode;
+  /**
+   * With `card`: a line under the title, which then reads as a title ("Total savings"), not small
+   * capitals, and Show data moves to the header's right end as a link (the retirement plan's charts).
+   */
+  description?: React.ReactNode;
   /**
    * Which columns of the data table are figures, set flush right (0 is the first column).
    * Default: each column after the first whose every cell reads as a number: money, a
@@ -70,13 +75,36 @@ export function figureColumns(rows: readonly React.ReactNode[][]): number[] {
  *
  * `card` puts it in a SectionCard, as the redesigned reports and detail pages show a chart.
  */
-const ChartFigure: React.FC<ChartFigureProps> = ({ title, summary, columns, rows, children, card = false, note, numericColumns }) => {
+const ChartFigure: React.FC<ChartFigureProps> = ({ title, summary, columns, rows, children, card = false, note, numericColumns, description }) => {
   const [showData, setShowData] = useState(false);
   const baseId = useId();
   const tableId = `${baseId}-data`;
   const summaryId = `${baseId}-summary`;
   const flushRight = useMemo(() => new Set(numericColumns ?? figureColumns(rows)), [numericColumns, rows]);
   const numeric = (column: number) => flushRight.has(column);
+  const titled = card && description !== undefined;
+  const toggle = rows.length > 0 && (
+    <Button
+      type="button"
+      size="1"
+      variant="ghost"
+      color="gray"
+      aria-expanded={showData}
+      aria-controls={tableId}
+      onClick={() => setShowData((shown) => !shown)}
+    >
+      <TableIcon aria-hidden size={12} />
+      {showData ? 'Hide data' : 'Show data'}
+      <ChevronDown aria-hidden size={12} className={`transition-transform ${showData ? 'rotate-180' : ''}`} />
+    </Button>
+  );
+  const headerToggle = rows.length > 0 && (
+    <Link asChild size="2" weight="bold" underline="always" highContrast color="gray">
+      <button type="button" aria-expanded={showData} aria-controls={tableId} onClick={() => setShowData((shown) => !shown)} className="cursor-pointer whitespace-nowrap">
+        {showData ? 'Hide data' : 'Show data'}
+      </button>
+    </Link>
+  );
   const figure = (
     <Box asChild m="0">
       <figure>
@@ -88,21 +116,7 @@ const ChartFigure: React.FC<ChartFigureProps> = ({ title, summary, columns, rows
             <Text id={summaryId} color="gray" className="note-text">
               {summary}
             </Text>
-            {rows.length > 0 && (
-              <Button
-                type="button"
-                size="1"
-                variant="ghost"
-                color="gray"
-                aria-expanded={showData}
-                aria-controls={tableId}
-                onClick={() => setShowData((shown) => !shown)}
-              >
-                <TableIcon aria-hidden size={12} />
-                {showData ? 'Hide data' : 'Show data'}
-                <ChevronDown aria-hidden size={12} className={`transition-transform ${showData ? 'rotate-180' : ''}`} />
-              </Button>
-            )}
+            {!titled && toggle}
           </figcaption>
         </Flex>
         <Box id={tableId} hidden={!showData} mt="3">
@@ -142,6 +156,27 @@ const ChartFigure: React.FC<ChartFigureProps> = ({ title, summary, columns, rows
     </Box>
   );
   if (!card) return figure;
+  if (titled) {
+    return (
+      <SectionCard
+        title={title}
+        description={description}
+        padded
+        aside={
+          <Flex align="center" gap="3">
+            {note && (
+              <Text color="gray" className="note-text">
+                {note}
+              </Text>
+            )}
+            {headerToggle}
+          </Flex>
+        }
+      >
+        {figure}
+      </SectionCard>
+    );
+  }
   return (
     <SectionCard
       label={title}

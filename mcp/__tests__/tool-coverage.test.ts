@@ -1205,9 +1205,9 @@ const CASES: Record<string, ToolCase[]> = {
     },
     {
       label: 'a survivor claim age and the dates the figures were set',
-      args: { plan_uuid: PLAN, person_uuid: PERSON, ss_survivor_claim_age_months: 720, salary_as_of: '2026-05-01', ss_benefit_as_of: null },
-      calls: [send('PUT', `/api/retirement/plans/${PLAN}/people/${PERSON}`, { ss_survivor_claim_age_months: 720, salary_as_of: '2026-05-01', ss_benefit_as_of: null })],
-      rejects: [{ ss_survivor_claim_age_months: 719 }, { ss_survivor_claim_age_months: 841 }, { salary_as_of: '2026-13-01' }],
+      args: { plan_uuid: PLAN, person_uuid: PERSON, ss_survivor_claim_age_months: 720, salary_as_of: '2026-05-01', ss_benefit_as_of: null, healthcare_cover_until_age: 25 },
+      calls: [send('PUT', `/api/retirement/plans/${PLAN}/people/${PERSON}`, { ss_survivor_claim_age_months: 720, salary_as_of: '2026-05-01', ss_benefit_as_of: null, healthcare_cover_until_age: 25 })],
+      rejects: [{ ss_survivor_claim_age_months: 719 }, { ss_survivor_claim_age_months: 841 }, { salary_as_of: '2026-13-01' }, { healthcare_cover_until_age: 31 }, { healthcare_cover_until_age: -1 }],
     },
   ],
   reset_retirement_plan_person: [

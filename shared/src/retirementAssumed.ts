@@ -1,5 +1,7 @@
 import type { RetirementModelAnswer } from './retirementApi.js';
 import { marriedCouple } from './retirementSocialSecurity.js';
+import { monthIndexOf } from './retirementDates.js';
+import { CHILD_HEALTHCARE_RELATIONSHIPS, DEFAULT_CHILD_COVER_UNTIL_AGE } from './retirementHealthcare.js';
 import { DEFAULT_RETIREMENT_SETTINGS } from './retirementSettings.js';
 import { hasWages, personWorks } from './retirementWork.js';
 
@@ -11,7 +13,7 @@ import { hasWages, personWorks } from './retirementWork.js';
  */
 
 /** The tab of the Retirement page that changes an assumption. */
-export type RetirementAssumedTab = 'people' | 'accounts' | 'spending' | 'events' | 'assumptions';
+export type RetirementAssumedTab = 'people' | 'healthcare' | 'accounts' | 'spending' | 'events' | 'assumptions';
 
 export interface RetirementAssumedItem {
   /** A stable key: the kind, and the person's or account's uuid when it is theirs. */
@@ -62,9 +64,17 @@ export function assumedForYou(answer: Pick<RetirementModelAnswer, 'model' | 'acc
       out.push({
         key: `healthcare:${person.uuid}`,
         text: `${person.name}’s healthcare after work: the national average premiums (a Marketplace plan before 65, then Medicare), not a quote.`,
-        tab: 'spending',
+        tab: 'healthcare',
       });
     }
+  }
+  for (const child of model.people.filter((p) => p.in_plan && CHILD_HEALTHCARE_RELATIONSHIPS.has(p.relationship) && p.healthcare)) {
+    const until = child.healthcare_cover_until_age ?? DEFAULT_CHILD_COVER_UNTIL_AGE;
+    // Already past it (an older dependent): the plan buys them nothing, so assumes nothing.
+    // By month, as the engine stops the cover: the month they reach it.
+    if (monthIndexOf(model.start_date) >= monthIndexOf(child.birth_date) + until * 12) continue;
+    const defaults = [...(child.healthcare?.pre65_monthly_cents === null ? ['the national average premium for their age, not a quote'] : []), ...((child.healthcare_cover_until_age ?? null) === null ? [`to ${until}, the ACA’s limit`] : [])];
+    if (defaults.length > 0) out.push({ key: `healthcare:${child.uuid}`, text: `${child.name}’s cover once no one works: ${defaults.join(', ')}.`, tab: 'healthcare' });
   }
   if (settings.social_security_enabled !== false && settings.ss_cut.enabled) {
     out.push({ key: 'ss_cut', text: `Social Security is cut ${settings.ss_cut.percent}% from ${settings.ss_cut.from_year}, the trust fund’s shortfall.`, tab: 'assumptions' });

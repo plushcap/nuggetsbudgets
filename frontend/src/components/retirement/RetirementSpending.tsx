@@ -3,7 +3,8 @@ import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
-import { Badge, Button, Checkbox, Dialog, Flex, Grid, Table, Text } from '@radix-ui/themes';
+import { Button, Checkbox, Dialog, Flex, Grid, Link as TextLink, Table, Text } from '@radix-ui/themes';
+import { Link as RouterLink } from 'react-router-dom';
 import {
   INFLATION_CLASSES,
   SPENDING_AMOUNT_BASES,
@@ -23,10 +24,14 @@ import {
   type SpendingMilestoneKind,
 } from '@nuggets/shared';
 import StatBand, { Stat } from '../StatBand';
+import InfoPopover from '../InfoPopover';
+import { Dot } from '../StatusDot';
+import { Labelled } from './OverviewParts';
+import SpendingCurveCard from './SpendingCurveCard';
 import TableCard, { ActionsCell, ActionsHeaderCell, MoneyCell, MoneyHeaderCell, TableRow } from '../TableCard';
 import EmptyState from '../EmptyState';
 import FormActions from '../FormActions';
-import { ToggleField } from '../FormSection';
+import { FORM_GRID, ToggleField } from '../FormSection';
 import Notice from '../Notice';
 import { Money } from '../LedgerMoneyFormat';
 import { PageStack } from '../PageContainer';
@@ -254,7 +259,7 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
         </Dialog.Description>
         <form onSubmit={handleSubmit(onSubmit)} noValidate>
           <Flex direction="column" gap="4">
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
+            <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
               <SelectField control={control} name="fate" id={id('fate')} label="In retirement it" choices={choicesOf(FATE_LABELS)} />
               <SelectField control={control} name="amount_basis" id={id('basis')} label="Amount" choices={choicesOf(BASIS_LABELS)} />
             </Grid>
@@ -263,7 +268,8 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
                 control={control}
                 name="custom_monthly_amount"
                 id={id('custom')}
-                label="Custom amount, a month, in today’s dollars"
+                label="Custom amount"
+                unit="/ month"
                 hint="The plan grows it with the item’s inflation from today."
                 error={errors.custom_monthly_amount}
               />
@@ -305,7 +311,7 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
               />
             )}
             {needsMilestone(fate) && (
-              <Grid columns={{ initial: '1', sm: '2' }} gap="4">
+              <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
                 <SelectField control={control} name="milestone_kind" id={id('when')} label="When" choices={choicesOf(SPENDING_MILESTONE_LABELS, kinds)} error={errors.milestone_kind} />
                 {kind === 'loan_payoff' && (
                   <SelectField
@@ -432,7 +438,7 @@ export const SpendingBasisNote: React.FC<{ basis: RetirementModelAnswer['spendin
 export const LoansCard: React.FC<{ liabilities: readonly RetirementLiabilityMeta[] }> = ({ liabilities }) => {
   if (liabilities.length === 0) return null;
   return (
-    <TableCard title="Loans" note="Paid off at the pace each balance fell over the last 12 months">
+    <TableCard title="Loans" description="Paid off at the pace each balance fell over the last 12 months">
       <Table.Header>
         <Table.Row>
           <Table.ColumnHeaderCell>Loan</Table.ColumnHeaderCell>
@@ -471,8 +477,15 @@ export function firstRetiredYear(model: RetirementModel): number | null {
   return Math.ceil(householdRetirementMonthIndex(model) / 12);
 }
 
-/** Spending: the budget's expense items, each with its figures and its fate in retirement. */
-const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScenario, projection }) => {
+/** A fate's dot: green where the spending stops, amber where it changes or starts, gray where it goes on. */
+const FATE_TONE: Record<RetirementModelSpendingItem['fate'], 'green' | 'amber' | 'gray'> = { continues: 'gray', changes: 'amber', starts: 'amber', ends: 'green', excluded: 'green' };
+
+/**
+ * Spending: the band (today, in retirement, essential, optional), the budget's expense items with
+ * what happens to each in retirement (amounts are the budget's: a link goes there), and the
+ * spending curve.
+ */
+const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, isScenario, projection }) => {
   const [editing, setEditing] = useState<string | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -500,11 +513,14 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
   const now = answer.model.spending.filter((item) => item.fate !== 'excluded' && item.fate !== 'starts');
   const todayCents = now.reduce((sum, item) => sum + item.monthly_cents, 0);
   const essentialCents = now.filter((item) => item.essential).reduce((sum, item) => sum + item.monthly_cents, 0);
+  const essentialCount = now.filter((item) => item.essential).length;
   // At retirement: the projection's first whole year after the household retires, a month.
   const retireYear = firstRetiredYear(answer.model);
   // The engine's year for it: the last projected when the plan ends before that one.
   const retiredYear = retireYear === null ? undefined : (projection.years.find((y) => y.year >= retireYear && y.months === 12) ?? projection.years[projection.years.length - 1]);
   const retiredBudgetCents = retiredYear ? Math.round(retiredYear.spending.total_cents / 12) : null;
+  // Of it, the plan's own healthcare premiums: set on the Healthcare tab, not a budget item.
+  const retiredHealthcareCents = retiredYear ? Math.round(retiredYear.spending.healthcare_cents / 12) : 0;
 
   const restoreBase = async (meta: RetirementModelSpendingMeta) => {
     try {
@@ -587,14 +603,72 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
 
   return (
     <PageStack roomy>
-      <StatBand surface="card" label="Spending a month">
-        <Stat label="Spending today" value={<Money amount={centsToAmount(todayCents)} />} note="a month, by each item’s amount" />
-        <Stat label="Essential" value={<Money amount={centsToAmount(essentialCents)} />} note="high-priority items" />
-        <Stat label="Optional" value={<Money amount={centsToAmount(todayCents - essentialCents)} />} note="the rest" />
+      <StatBand label="Spending a month">
         <Stat
-          label="At retirement"
-          value={retiredBudgetCents === null ? 'No retirement date' : <Money amount={centsToAmount(retiredBudgetCents)} />}
-          note={retireYear === null ? 'No one in the plan is working' : `a month in ${retiredYear?.year ?? retireYear}, with fates and income & events`}
+          label={
+            <Labelled text="Spending today">
+              <InfoPopover
+                label="About spending today"
+                title="Spending today"
+                rows={[
+                  { label: `Essential items (${essentialCount})`, value: <Money amount={centsToAmount(essentialCents)} /> },
+                  { label: `Optional items (${now.length - essentialCount})`, value: <Money amount={centsToAmount(todayCents - essentialCents)} /> },
+                  { label: 'Spending today', value: <Money amount={centsToAmount(todayCents)} />, total: true },
+                ]}
+                foot="Change the amounts on Budget, and the basis (actual, planned or your own) for each item below."
+              >
+                The monthly amount of every expense item in the plan as it is now, by each item’s basis: an item that starts later isn’t spent yet.
+              </InfoPopover>
+            </Labelled>
+          }
+          value={<><Money amount={centsToAmount(todayCents)} wholeUnits /> / mo</>}
+          labelTone="gold"
+          note="From the budget’s expense items"
+        />
+        <Stat
+          label={
+            <Labelled text="In retirement">
+              {retiredBudgetCents !== null && retiredYear && (
+                <InfoPopover
+                  label="About spending in retirement"
+                  title="Spending in retirement"
+                  rows={[
+                    { label: 'Spending today', value: <Money amount={centsToAmount(todayCents)} /> },
+                    { label: 'Fates, the curve, income & events', value: <>{retiredBudgetCents - retiredHealthcareCents - todayCents < 0 ? '−' : '+'}<Money amount={centsToAmount(Math.abs(retiredBudgetCents - retiredHealthcareCents - todayCents))} /></> },
+                    { label: 'The plan’s healthcare (Healthcare tab)', value: <>+<Money amount={centsToAmount(retiredHealthcareCents)} /></> },
+                    { label: `A month in ${retiredYear.year}`, value: <Money amount={centsToAmount(retiredBudgetCents)} />, total: true },
+                  ]}
+                  foot="From the plan’s projection, at steady returns."
+                >
+                  The projection’s spending a month in the first whole year of the household’s retirement, in today’s dollars: each item with its fate, the spending curve, the plan’s healthcare and the expenses on Income &amp; events.
+                </InfoPopover>
+              )}
+            </Labelled>
+          }
+          value={retiredBudgetCents === null ? 'No retirement date' : <><Money amount={centsToAmount(retiredBudgetCents)} wholeUnits /> / mo</>}
+          note={retireYear === null ? 'No one in the plan is working' : `After the changes below, ${retiredYear?.year ?? retireYear}`}
+        />
+        <Stat
+          label={
+            <Labelled text="Essential">
+              <InfoPopover label="About essential spending" title="Essential" rows={[{ label: 'Essential items', value: String(essentialCount) }, { label: 'A month', value: <Money amount={centsToAmount(essentialCents)} />, total: true }]} foot="An item’s priority is set on its budget item.">
+                Items marked high priority on Budget: spending today. In a bad market the plan keeps these and cuts optional spending first.
+              </InfoPopover>
+            </Labelled>
+          }
+          value={<><Money amount={centsToAmount(essentialCents)} wholeUnits /> / mo</>}
+          note="Kept in a bad market"
+        />
+        <Stat
+          label={
+            <Labelled text="Optional">
+              <InfoPopover label="About optional spending" title="Optional" rows={[{ label: 'Optional items', value: String(now.length - essentialCount) }, { label: 'A month', value: <Money amount={centsToAmount(todayCents - essentialCents)} />, total: true }]}>
+                The other items: travel, dining out and the like. The spending the plan supports scales these first.
+              </InfoPopover>
+            </Labelled>
+          }
+          value={<><Money amount={centsToAmount(todayCents - essentialCents)} wholeUnits /> / mo</>}
+          note="Cut first"
         />
       </StatBand>
 
@@ -602,9 +676,19 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
         <EmptyState title="No expense items" description="The plan’s spending comes from the budget’s expense items. Add them on the Budgets page." />
       ) : (
         <TableCard
-          title="Budget expense items"
-          note="Today’s dollars a month"
+          title="Budget items in retirement"
+          description="Each expense item from the budget, and what happens to it. Amounts are the budget’s; change them on Budget."
           minWidth="880px"
+          footer={
+            <Flex align="center" justify="between" gap="3" wrap="wrap" px="4" py="3">
+              <Text size="2" color="gray">
+                {answer.spending.length} {answer.spending.length === 1 ? 'item' : 'items'}
+              </Text>
+              <TextLink asChild size="2" weight="medium">
+                <RouterLink to="/budgets">Open Budget →</RouterLink>
+              </TextLink>
+            </Flex>
+          }
           {...(selectedItems.length > 0
             ? {
                 toolbar: (
@@ -633,11 +717,10 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                   <Checkbox aria-label="Select every item" checked={checkedOf(allUuids)} onCheckedChange={() => toggleItems(allUuids)} />
                 </Flex>
               </Table.ColumnHeaderCell>
-              <Table.ColumnHeaderCell>Item</Table.ColumnHeaderCell>
-              <MoneyHeaderCell>Actual</MoneyHeaderCell>
-              <MoneyHeaderCell>Planned</MoneyHeaderCell>
-              <Table.ColumnHeaderCell>Basis</Table.ColumnHeaderCell>
-              <Table.ColumnHeaderCell>In retirement</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell>Budget item</Table.ColumnHeaderCell>
+              <MoneyHeaderCell>Today / month</MoneyHeaderCell>
+              <Table.ColumnHeaderCell>What happens</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell>Kind</Table.ColumnHeaderCell>
               <ActionsHeaderCell />
             </Table.Row>
           </Table.Header>
@@ -652,7 +735,7 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                         <Checkbox aria-label={`Select every item in ${category}`} checked={checkedOf(uuids)} onCheckedChange={() => toggleItems(uuids)} />
                       </Flex>
                     </Table.Cell>
-                    <Table.Cell colSpan={6}>
+                    <Table.Cell colSpan={5}>
                       <Text weight="bold" size="2">
                         {category}
                       </Text>
@@ -674,12 +757,7 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                         </Table.Cell>
                         <Table.RowHeaderCell>
                           <Flex direction="column" gap="1">
-                            <Flex gap="2" align="center" wrap="wrap">
-                              <Text>{meta.name}</Text>
-                              <Badge color={item?.essential ? 'blue' : 'gray'} variant="soft">
-                                {item?.essential ? 'Essential' : 'Optional'}
-                              </Badge>
-                            </Flex>
+                            <Text weight="medium">{meta.name}</Text>
                             {meta.short_history && meta.actual_source === 'history' && (
                               <Text color="gray" className={SMALL_TEXT}>
                                 Short history: {meta.history_months} {meta.history_months === 1 ? 'month' : 'months'}
@@ -721,31 +799,44 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                           </Flex>
                         </Table.RowHeaderCell>
                         <MoneyCell>
-                          <Money amount={centsToAmount(meta.actual_monthly_cents)} />
+                          <Money amount={centsToAmount(item?.monthly_cents ?? (basis === 'planned' ? meta.planned_monthly_cents : meta.actual_monthly_cents))} />
                           <Text as="div" color="gray" className={SMALL_TEXT}>
-                            {meta.actual_source === 'history' ? `${meta.history_months} months` : meta.actual_source === 'bill' ? 'bill schedule' : 'no history'}
+                            {basis === 'custom'
+                              ? 'Your own figure'
+                              : basis === 'planned'
+                                ? 'Planned'
+                                : meta.actual_source === 'history'
+                                  ? `Actual, ${meta.history_months} months`
+                                  : meta.actual_source === 'bill'
+                                    ? 'Actual, bill schedule'
+                                    : 'Actual: no history, planned'}
                           </Text>
-                        </MoneyCell>
-                        <MoneyCell>
-                          <Money amount={centsToAmount(meta.planned_monthly_cents)} />
-                        </MoneyCell>
-                        <Table.Cell>
-                          {basis === 'custom' && item ? (
-                            <>
-                              Custom, <Money amount={centsToAmount(item.monthly_cents)} />
-                            </>
-                          ) : (
-                            BASIS_LABELS[basis].split(' (')[0]
+                          {(basis === 'planned' ? meta.actual_monthly_cents : meta.planned_monthly_cents) !== (item?.monthly_cents ?? (basis === 'planned' ? meta.planned_monthly_cents : meta.actual_monthly_cents)) && (
+                          <Text as="div" color="gray" className={SMALL_TEXT}>
+                            {basis === 'planned' ? (
+                              <>
+                                Actual <Money amount={centsToAmount(meta.actual_monthly_cents)} />
+                              </>
+                            ) : (
+                              <>
+                                Planned <Money amount={centsToAmount(meta.planned_monthly_cents)} />
+                              </>
+                            )}
+                          </Text>
                           )}
-                        </Table.Cell>
+                        </MoneyCell>
                         <Table.Cell>
-                          {fateText(item, people, meta, liabilities)}
+                          <Flex align="center" gap="2">
+                            <Dot tone={item ? FATE_TONE[item.fate] : 'gray'} size="2" />
+                            <Text>{fateText(item, people, meta, liabilities)}</Text>
+                          </Flex>
                           {item && item.inflation_class !== 'general' && (
                             <Text as="div" color="gray" className={SMALL_TEXT}>
                               {INFLATION_LABELS[item.inflation_class]}
                             </Text>
                           )}
                         </Table.Cell>
+                        <Table.Cell>{item?.essential ? 'Essential' : 'Optional'}</Table.Cell>
                         <ActionsCell>
                           <Button size="1" variant="ghost" onClick={() => setEditing(meta.budget_item_uuid)} aria-label={`Edit ${meta.name}`}>
                             Edit
@@ -761,6 +852,7 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
         </TableCard>
       )}
 
+      <SpendingCurveCard settings={answer.model.settings} plan={plan} base={base} isScenario={isScenario} />
       <SpendingBasisNote basis={answer.spending_basis} />
       <LoansCard liabilities={liabilities} />
 

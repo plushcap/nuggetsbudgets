@@ -266,6 +266,8 @@ export const retirementPlanPersonBodySchema = z
     ss_benefit_as_of: calendarDay.nullable(),
     /** The age a married survivor takes the survivor benefit at, in months (720, 60, to 840, 70); null: their own claim age. */
     ss_survivor_claim_age_months: wholeNumberInput(720, 840, 'ss_survivor_claim_age_months must be from 720 (60) to 840 (70)').nullable(),
+    /** A child's or dependent's: the age in years the plan covers their healthcare until (0 to 30); null: 26, the ACA's limit. */
+    healthcare_cover_until_age: wholeNumberInput(0, 30, 'healthcare_cover_until_age must be a whole number of years from 0 to 30').nullable(),
     /** The plan's own row's `updated_at` as read: a change saved since (or the row gone) is 409 STALE_WRITE. */
     if_updated_at: ifUpdatedAt,
   })
@@ -290,6 +292,7 @@ export const retirementPlanPersonSchema = z.object({
   salary_as_of: dayText.nullable(),
   ss_benefit_as_of: dayText.nullable(),
   ss_survivor_claim_age_months: z.number().int().nullable(),
+  healthcare_cover_until_age: z.number().int().nullable(),
   /** A scenario's row: the fields it overrides (the rest are the base's); empty in a base plan's row. */
   overridden_fields: z.array(z.string()),
   created_at: instant.nullable(),
@@ -1299,11 +1302,13 @@ export interface RetirementProjectionPerson {
   /** A benefit already in payment, a month, paid as typed from the plan's start (no claim factor); null: none. It replaces the others. */
   ss_benefit_in_payment: string | null;
   /**
-   * The plan's own healthcare for them after work (an adult; null when left out): each premium a
-   * month in today's dollars as the plan uses it now, and whether it is the default (the national
-   * averages) or their own figure. The Marketplace premium is their age's today.
+   * The plan's own healthcare for them (null when left out): each premium a month in today's
+   * dollars as the plan uses it now, and whether it is the default (the national averages) or their
+   * own figure. The Marketplace premium is their age's today. An adult's runs from the end of work
+   * to 65, then Medicare; a child's or dependent's (`cover_until_age`, the age it runs to; null for
+   * an adult) from when no adult works, with no Medicare.
    */
-  healthcare: { pre65_monthly: string; pre65_default: boolean; medicare_monthly: string; medicare_default: boolean } | null;
+  healthcare: { pre65_monthly: string; pre65_default: boolean; medicare_monthly: string; medicare_default: boolean; cover_until_age: number | null } | null;
   /**
    * With a statement: its date; SSA's estimate at full retirement age (which assumes work goes on
    * at the latest earnings until then); our computation of that same assumption (to compare); the

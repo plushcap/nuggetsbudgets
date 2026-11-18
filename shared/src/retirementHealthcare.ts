@@ -14,7 +14,14 @@
  *   (CMS), Part D's base beneficiary premium for 2026, $38.99 (CMS), and the average Medigap Plan G
  *   premium, $194 (KFF, 2025): $435.89 a month. IRMAA surcharges aren't modelled.
  *
- * Both follow the plan's healthcare inflation. Either amount can be set per person in its place,
+ * - **A child or dependent in the plan**, from the month the household's employer cover ends (the
+ *   last working adult's retirement; the plan's start when no adult works) to the month before
+ *   their cover-until age (26 unless set: the age the ACA lets a child stay on a parent's plan to):
+ *   a Marketplace premium at their age, by the same curve (its child factors under 21). While an
+ *   adult still works, the family is on the employer's plan and the child costs the plan nothing.
+ *   A child never gets Medicare from the plan.
+ *
+ * All follow the plan's healthcare inflation. Either amount can be set per person in its place,
  * and a person left out (covered by a retiree plan, say, already in the budget) has neither.
  */
 
@@ -22,10 +29,13 @@
 export const ACA_BENCHMARK_AGE_40_CENTS = 62_500;
 
 /**
- * The federal default standard age curve, ages 21 to 64 (CMS, from plan year 2018): a premium at
- * an age is the age-40 premium × (its factor ÷ 1.278). Under 21 is 21's (the child factor, 0.765
- * for 0–14, isn't needed: the plan buys cover for adults only); 64 and over is 3.000.
+ * The federal default standard age curve (CMS, from plan year 2018): a premium at an age is the
+ * age-40 premium × (its factor ÷ 1.278). Under 21 the child factors: 0.765 for 0 to 14, then
+ * 0.833 at 15 rising to 0.970 at 20; from 21 a factor a year of age; 64 and over is 3.000.
  */
+const CHILD_CURVE: readonly number[] = [0.833, 0.859, 0.885, 0.913, 0.941, 0.97]; // 15–20
+const CHILD_FACTOR_TO_14 = 0.765;
+
 const AGE_CURVE: readonly number[] = [
   1.0, 1.0, 1.0, 1.0, 1.004, 1.024, 1.048, 1.087, 1.119, 1.135, // 21–30
   1.159, 1.183, 1.198, 1.214, 1.222, 1.23, 1.238, 1.246, 1.262, 1.278, // 31–40
@@ -34,10 +44,12 @@ const AGE_CURVE: readonly number[] = [
   2.81, 2.873, 2.952, 3.0, // 61–64
 ];
 
-/** The age curve's factor at an age in years. */
+/** The age curve's factor at an age in years: the child factors under 21. */
 export function acaAgeFactor(ageYears: number): number {
-  const at = Math.min(64, Math.max(21, Math.floor(ageYears))) - 21;
-  return AGE_CURVE[at] ?? 3;
+  const age = Math.floor(ageYears);
+  if (age < 15) return CHILD_FACTOR_TO_14;
+  if (age < 21) return CHILD_CURVE[age - 15] ?? 1;
+  return AGE_CURVE[Math.min(64, age) - 21] ?? 3;
 }
 
 /** The default Marketplace premium a month at an age, in cents (today's dollars). */
@@ -62,6 +74,16 @@ export const HSA_QUALIFIED_MEDICARE_SHARE = (MEDICARE_PART_B_2026_CENTS + MEDICA
 
 /** Medicare starts at 65: the month a person turns 65 (in months of age). */
 export const MEDICARE_AGE_MONTHS = 65 * 12;
+
+/** The relationships whose cover the plan buys as a child's: to their cover-until age, while no adult works. */
+export const CHILD_HEALTHCARE_RELATIONSHIPS: ReadonlySet<string> = new Set(['child', 'dependent']);
+
+/** The age a child's cover runs to when the plan sets none: 26, the age the ACA lets a child stay on a parent's plan to. */
+export const DEFAULT_CHILD_COVER_UNTIL_AGE = 26;
+
+/** The most and least a plan may set it to, in years. */
+export const CHILD_COVER_UNTIL_AGE_MIN = 0;
+export const CHILD_COVER_UNTIL_AGE_MAX = 30;
 
 /** The figures' date and their sources, as the page and the projection route cite them. */
 export const RETIREMENT_HEALTHCARE_AS_OF = '2026-11-17';

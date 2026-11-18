@@ -55,7 +55,7 @@ describe('scenarioChanges', () => {
       plan({ inflation_percent: 3.5, simulation: { seed: 7 } }),
     );
     expect(changes).toEqual([
-      { what: 'Sam', changes: ['Retirement age', 'Salary'] },
+      { what: 'Sam', changes: ['Retirement age', 'Salary'], personUuid: expect.any(String) },
       { what: '401(k)', changes: ['Left out'] },
       { what: 'Travel', changes: ['Fate in retirement'] },
       { what: 'Pension', changes: ['Amount'] },

@@ -33,6 +33,7 @@ import type {
   MilestoneKind,
   SpendingMilestoneKind,
   ModelTaxTreatment,
+  TaxTreatment,
   RetirementPlanSettings,
   RetirementReturnSetId,
   RetirementSpendingCurve,
@@ -40,7 +41,6 @@ import type {
   RetirementTaxMode,
   SpendingAmountBasis,
   SpendingFate,
-  TaxTreatment,
 } from '@nuggets/shared';
 import { todayLocal } from '../utils/dateUtils';
 
@@ -661,6 +661,8 @@ export interface PlanPersonFormData {
   /** Each a month in today's dollars; null is the default (the national figures). */
   healthcare_pre65_monthly: number | null;
   healthcare_medicare_monthly: number | null;
+  /** A child's or dependent's: the age in years the plan covers them until; '' is 26, the ACA's limit. */
+  healthcare_cover_until_age: string;
   /** The survivor benefit's claim age in months (720 to 840), or 'own' for their own claim age. */
   ss_survivor_claim_age: string;
   /** The days the salary and the typed benefit were last set ('YYYY-MM-DD'), '' for none. */
@@ -682,6 +684,7 @@ export const createDefaultPlanPersonForm = (): PlanPersonFormData => ({
   healthcare_included: true,
   healthcare_pre65_monthly: null,
   healthcare_medicare_monthly: null,
+  healthcare_cover_until_age: '',
   ss_survivor_claim_age: 'own',
   salary_as_of: '',
   ss_benefit_as_of: '',
@@ -869,10 +872,9 @@ export interface AssetMixFormData {
 
 export const createDefaultAssetMixForm = (): AssetMixFormData => ({ stock: '', bond: '', cash: '' });
 
-/** An account in a plan (Accounts tab): its own facts, and the plan's settings for it. */
 /**
  * An account's own tax and retirement facts (PUT /api/accounts/:uuid/retirement), which every plan
- * reads: the edit account page's "Taxes & retirement" tab, and the Retirement page's account dialog.
+ * reads: the edit account page's "Taxes & retirement" and Investments tabs.
  */
 export interface AccountFactsFormData {
   /** 'unset' leaves the suggestion (suggestedTaxTreatment). */
@@ -898,9 +900,11 @@ export const createDefaultAccountFactsForm = (): AccountFactsFormData => ({
   use_look_through: false,
 });
 
-/** The Retirement page's account dialog: the account's facts, and the plan's choices for it. */
-export interface RetirementAccountFormData extends AccountFactsFormData {
-  /** The plan's. */
+/**
+ * An account in a plan (Accounts tab): the plan's settings for it (retirement_account_settings).
+ * The account's own facts (tax treatment, owner, split, mix) are edited on the account.
+ */
+export interface RetirementAccountFormData {
   included: boolean;
   /** The member's own contribution: a fixed amount a year, or a percent of the owner's salary. */
   contribution_kind: 'amount' | 'percent';
@@ -920,7 +924,6 @@ export interface RetirementAccountFormData extends AccountFactsFormData {
 }
 
 export const createDefaultRetirementAccountForm = (): RetirementAccountFormData => ({
-  ...createDefaultAccountFactsForm(),
   included: true,
   contribution_kind: 'amount',
   annual_contribution: null,

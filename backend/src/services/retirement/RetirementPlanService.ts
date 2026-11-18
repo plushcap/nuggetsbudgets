@@ -459,6 +459,7 @@ interface PlanPersonValues {
   salary_as_of: string | null;
   ss_benefit_as_of: string | null;
   ss_survivor_claim_age_months: number | null;
+  healthcare_cover_until_age: number | null;
 }
 
 interface AccountSettingsValues {
@@ -505,6 +506,7 @@ const PLAN_PERSON_FIELDS = [
   'salary_as_of',
   'ss_benefit_as_of',
   'ss_survivor_claim_age_months',
+  'healthcare_cover_until_age',
 ] as const;
 
 /**
@@ -528,6 +530,7 @@ export function defaultPlanPerson(): PlanPersonValues {
     salary_as_of: null,
     ss_benefit_as_of: null,
     ss_survivor_claim_age_months: null,
+    healthcare_cover_until_age: null,
   };
 }
 

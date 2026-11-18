@@ -359,7 +359,7 @@ describe('FlexLayout (the app shell)', () => {
         expect(group('You')).toEqual(['Profile', 'MCP access']);
         expect(group('This ledger')).toEqual([
           'Ledger & members', 'General', 'Notifications', 'Bank connection', 'Merchants', 'Budget categories',
-          'Institutions', 'Budget matching', 'Budget periods', 'Export', 'Data management',
+          'Institutions', 'Household people', 'Budget matching', 'Budget periods', 'Export', 'Data management',
         ]);
         // A ledger admin who administers neither the organization nor the deployment.
         expect(within(menu).queryByRole('list', { name: 'Organization' })).not.toBeInTheDocument();

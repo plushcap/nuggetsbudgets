@@ -16,6 +16,7 @@ import {
   type RetirementSpendingItemBody,
 } from '@nuggets/shared';
 import FormActions from '../FormActions';
+import { FORM_GRID } from '../FormSection';
 import { useFormReset } from '../../hooks/useFormReset';
 import { useReturnFocus } from '../../hooks/useReturnFocus';
 import { usePutRetirementSpendingItemsMutation } from '../../hooks/queries/retirement';
@@ -175,18 +176,18 @@ const SpendingBulkDialog: React.FC<SpendingBulkDialogProps> = ({ open, onOpenCha
         </Dialog.Description>
         <form onSubmit={handleSubmit(onSubmit)} noValidate>
           <Flex direction="column" gap="4">
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
+            <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
               <SelectField control={control} name="fate" id={id('fate')} label="In retirement it" choices={[KEEP, ...choicesOf(FATE_LABELS)]} error={errors.fate} />
               <SelectField control={control} name="amount_basis" id={id('basis')} label="Amount" choices={[KEEP, ...choicesOf(BASIS_LABELS)]} />
             </Grid>
             {basis === 'custom' && (
-              <AmountField control={control} name="custom_monthly_amount" id={id('custom')} label="Custom amount, a month, for each, in today’s dollars" error={errors.custom_monthly_amount} />
+              <AmountField control={control} name="custom_monthly_amount" id={id('custom')} label="Custom amount" unit="/ month" hint="For each item, in today’s dollars" error={errors.custom_monthly_amount} />
             )}
             {fate === 'changes' && (
-              <TextNumberField control={control} name="change_percent" id={id('change')} label="Changes by" unit="%" hint="−30 for 30% less, 20 for 20% more." error={errors.change_percent} />
+              <TextNumberField control={control} name="change_percent" id={id('change')} label="Changes by" unit="% change" hint="−30 for 30% less, 20 for 20% more." error={errors.change_percent} />
             )}
             {needsMilestone(fate) && (
-              <Grid columns={{ initial: '1', sm: '2' }} gap="4">
+              <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
                 <SelectField control={control} name="milestone_kind" id={id('when')} label="When" choices={choicesOf(MILESTONE_LABELS)} error={errors.milestone_kind} />
                 {kind === 'retirement' && (
                   <SelectField control={control} name="milestone_person" id={id('whose')} label="Whose retirement" choices={personChoices(people, { household: true, inPlanOnly: true })} />
@@ -200,7 +201,7 @@ const SpendingBulkDialog: React.FC<SpendingBulkDialogProps> = ({ open, onOpenCha
                 {kind === 'date' && <DateField control={control} name="milestone_date" id={id('date')} label="Date" error={errors.milestone_date} />}
               </Grid>
             )}
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
+            <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
               <SelectField control={control} name="inflation_class" id={id('inflation')} label="Grows with" choices={[KEEP, ...choicesOf(INFLATION_LABELS)]} />
               <SelectField
                 control={control}

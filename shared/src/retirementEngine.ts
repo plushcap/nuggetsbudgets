@@ -3,6 +3,7 @@ import type {
   EarliestRetirement,
   ModelTaxTreatment,
   PersonSocialSecurityYear,
+  PersonHealthcareYear,
   ProjectionYear,
   ProjectionYearRothLayers,
   ProjectionYearTax,
@@ -23,7 +24,7 @@ import { deathMonthIndex, marriedCouple, socialSecurityPlans, type PersonSocialS
 import { additionalMedicareTax, payrollTax, requiredDistributionCents, returnTax, taxYearParams, type ReturnTax, type TaxYearParams } from './retirementTax.js';
 import { SEP_WAGE_SHARE, contributionLimitsFor } from './retirementContributionLimits.js';
 import { personWorks } from './retirementWork.js';
-import { DEFAULT_MEDICARE_MONTHLY_CENTS, HSA_QUALIFIED_MEDICARE_SHARE, MEDICARE_AGE_MONTHS, defaultPre65MonthlyCents } from './retirementHealthcare.js';
+import { CHILD_HEALTHCARE_RELATIONSHIPS, DEFAULT_CHILD_COVER_UNTIL_AGE, DEFAULT_MEDICARE_MONTHLY_CENTS, HSA_QUALIFIED_MEDICARE_SHARE, MEDICARE_AGE_MONTHS, defaultPre65MonthlyCents } from './retirementHealthcare.js';
 import { flowRealRate, flowSpan, flowYearCents, milestoneMonthIndex, modelTiming, realRate } from './retirementTiming.js';
 
 /**
@@ -523,6 +524,11 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
   const firstPlan = planStates[0];
   const adultStates = planStates.filter((state) => ADULT_RELATIONSHIPS.has(state.person.relationship));
   const householdRetireIndex = timing.householdRetireIndex;
+  // The household's employer cover, which keeps its children covered: it ends when the last working
+  // adult of the plan retires; at the plan's start when no adult works (retirementHealthcare.ts).
+  const workingAdults = adultStates.filter((state) => state.works);
+  const familyCoverEnd = workingAdults.length ? Math.max(startIndex, ...workingAdults.map((state) => state.retireIndex)) : startIndex;
+  const childStates = planStates.filter((state) => CHILD_HEALTHCARE_RELATIONSHIPS.has(state.person.relationship));
   const householdRetireYear = Math.floor(Math.max(householdRetireIndex, startIndex) / 12);
   // The household is its adults: the plan runs to the last adult's death (a child left alone spends
   // nothing of the plan's); with no adult in the plan, to the last in-plan person's.
@@ -766,6 +772,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         total_balance_cents: MODEL_TAX_TREATMENTS.reduce((sum, treatment) => sum + balances[treatment], 0),
         income: { salary_cents: 0, social_security_cents: 0, pension_annuity_cents: 0, other_cents: 0, total_cents: 0 },
         spending: { essential_cents: 0, optional_cents: 0, total_cents: 0, healthcare_cents: 0, medical_cents: 0 },
+        healthcare_by_person: [],
         contributions_cents: 0,
         withdrawals: zeroTreatments(),
         withdrawals_total_cents: 0,
@@ -824,6 +831,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     /** The plan's own healthcare premiums (part of essential), and all of the year's spending of the healthcare class: what an HSA pays first. */
     let healthcare = 0;
     let medical = 0;
+    const healthcareByPerson: PersonHealthcareYear[] = [];
 
     // 2. Spending: budget lines by fate, with the curve after retirement (phases by the age of the first adult alive).
     const curve = curveFactor(year, adultStates.find(aliveOf) ?? adultStates[0] ?? firstPlan);
@@ -860,7 +868,8 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     for (const state of adultStates) {
       const cover = state.person.healthcare;
       if (!cover) continue;
-      const coverEnd = state.works ? state.retireIndex : planStates.some((other) => other.works) ? householdRetireIndex : startIndex;
+      // One who doesn't work is on the family's employer cover until the last working adult retires.
+      const coverEnd = state.works ? state.retireIndex : familyCoverEnd;
       const medicareAt = state.birthIndex + MEDICARE_AGE_MONTHS;
       const pre65 = overlap(yearStart, yearEnd, coverEnd, Math.min(medicareAt, state.endIndex));
       const medicare = overlap(yearStart, yearEnd, Math.max(medicareAt, coverEnd), state.endIndex);
@@ -871,9 +880,27 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       const cents = Math.round((pre65Monthly * pre65 + medicareMonthly * medicare) * growth);
       essential += cents;
       healthcare += cents;
+      const pre65Cents = Math.round(pre65Monthly * pre65 * growth);
+      healthcareByPerson.push({ person_uuid: state.person.uuid, pre65_months: pre65, pre65_cents: pre65Cents, medicare_months: medicare, medicare_cents: cents - pre65Cents });
       // What an HSA may pay tax-free (IRS Pub 969): Medicare's premiums from 65, not a Medigap
       // plan's, nor a Marketplace plan's before 65. Of the Medicare figure, Parts B and D's share.
       medical += Math.round(medicareMonthly * medicare * HSA_QUALIFIED_MEDICARE_SHARE * growth);
+    }
+    // Each child or dependent with cover: a Marketplace premium at their age from the end of the
+    // family's employer cover to the month before their cover-until age (never Medicare), at
+    // healthcare's inflation. Not a medical cost an HSA pays tax-free (a premium; IRS Pub 969).
+    for (const state of childStates) {
+      const cover = state.person.healthcare;
+      if (!cover) continue;
+      const untilAge = state.person.healthcare_cover_until_age ?? DEFAULT_CHILD_COVER_UNTIL_AGE;
+      const coverStop = Math.min(state.birthIndex + untilAge * 12, state.birthIndex + MEDICARE_AGE_MONTHS, state.endIndex);
+      const months = overlap(yearStart, yearEnd, familyCoverEnd, coverStop);
+      if (months === 0) continue;
+      const monthly = cover.pre65_monthly_cents ?? defaultPre65MonthlyCents(year - state.birthYear);
+      const cents = Math.round(monthly * months * (1 + healthcareRate) ** elapsed * essentialScale);
+      essential += cents;
+      healthcare += cents;
+      healthcareByPerson.push({ person_uuid: state.person.uuid, pre65_months: months, pre65_cents: cents, medicare_months: 0, medicare_cents: 0 });
     }
 
     model.cash_flows.forEach((flow, f) => {
@@ -1608,6 +1635,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         total_cents: income,
       },
       spending: { essential_cents: essential, optional_cents: optional, total_cents: spending, healthcare_cents: healthcare, medical_cents: medical },
+      healthcare_by_person: healthcareByPerson,
       contributions_cents: contributions,
       withdrawals,
       withdrawals_total_cents: MODEL_TAX_TREATMENTS.reduce((sum, treatment) => sum + withdrawals[treatment], 0),

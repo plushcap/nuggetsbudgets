@@ -5,6 +5,8 @@ import { fieldLabel } from './retirementFieldLabel';
 export interface ScenarioChangeLine {
   what: string;
   changes: string[];
+  /** A person's line: whose. */
+  personUuid?: string;
 }
 
 /** The fields' groups a row changes, named: one name a group, in the groups' order. */
@@ -39,7 +41,7 @@ export function scenarioChanges(answer: RetirementModelAnswer, plan: RetirementP
   const personName = (uuid: string) => answer.model.people.find((p) => p.uuid === uuid)?.name ?? 'Someone';
   for (const person of answer.people) {
     if (person.source !== 'scenario') continue;
-    lines.push({ what: personName(person.person_uuid), changes: groupsText('people', person.overridden_fields) });
+    lines.push({ what: personName(person.person_uuid), changes: groupsText('people', person.overridden_fields), personUuid: person.person_uuid });
   }
   for (const account of answer.accounts) {
     if (account.source !== 'scenario' || !account.settings) continue;

@@ -103,7 +103,7 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
       code: 'SS_BENEFIT_ASSUMES_WORK',
       account_uuid: null,
       person_uuid: person.uuid,
-      message: `${person.name}’s Social Security benefit is the figure typed, and SSA’s Statement works it out as if they keep earning until they claim. They stop work about ${years} ${years === 1 ? 'year' : 'years'} before claiming, so the benefit is likely smaller. Add their Social Security statement on the People tab and the plan works it out from their earnings record.`,
+      message: `${person.name}’s Social Security benefit is the figure typed, and SSA’s Statement works it out as if they keep earning until they claim. They stop work about ${years} ${years === 1 ? 'year' : 'years'} before claiming, so the benefit is likely smaller. Add their Social Security statement on the Social Security tab and the plan works it out from their earnings record.`,
     });
   }
   const couple = marriedCouple(model);
@@ -148,7 +148,7 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
       code: 'SS_BENEFIT_MISSING',
       account_uuid: null,
       person_uuid: person.uuid,
-      message: `${person.name} has no Social Security benefit, statement or payment entered, so the plan pays them none. Add their SSA statement, or the benefit at full retirement age from it, on the People tab (or set it to $0 if they have none).`,
+      message: `${person.name} has no Social Security benefit, statement or payment entered, so the plan pays them none. Add their SSA statement, or the benefit at full retirement age from it, on the Social Security tab (or set it to $0 if they have none).`,
     });
   }
   for (const person of model.people) {
@@ -186,7 +186,7 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
           code: 'INPUT_STALE',
           account_uuid: null,
           person_uuid: person.uuid,
-          message: `${person.name}’s Social Security statement is from ${person.ss_earnings.statement_date}, more than a year ago. Download a new one from my Social Security and add it on the People tab: it has the latest year’s earnings.`,
+          message: `${person.name}’s Social Security statement is from ${person.ss_earnings.statement_date}, more than a year ago. Download a new one from my Social Security and add it on the Social Security tab: it has the latest year’s earnings.`,
         });
       }
     } else if ((person.ss_benefit_at_fra_cents !== null || (person.ss_benefit_in_payment_cents ?? null) !== null) && inputStale(person.ss_benefit_as_of, today)) {
@@ -194,7 +194,7 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
         code: 'INPUT_STALE',
         account_uuid: null,
         person_uuid: person.uuid,
-        message: `${person.name}’s Social Security benefit was last set on ${person.ss_benefit_as_of}, more than a year ago. Check it against their latest SSA statement or payment notice on the People tab.`,
+        message: `${person.name}’s Social Security benefit was last set on ${person.ss_benefit_as_of}, more than a year ago. Check it against their latest SSA statement or payment notice on the Social Security tab.`,
       });
     }
   }
@@ -230,7 +230,7 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
         code: 'SS_EARNINGS_TEST',
         account_uuid: null,
         person_uuid: plan.person_uuid,
-        message: `${nameOfPlan.get(plan.person_uuid) ?? 'Someone'} claims Social Security before full retirement age while still earning, so the earnings test withholds ${dollars(test.total_cents)}${first === undefined ? '' : first === last ? ` in ${first}` : ` from ${first} to ${last}`} (about ${test.months} ${test.months === 1 ? 'month' : 'months'} of benefits).${paidBack}${noClaimAge ? ' SSA raises the benefit at full retirement age for the months withheld; enter the age they claimed at on the People tab and the plan does too.' : ''} Claiming after they stop work avoids it.`,
+        message: `${nameOfPlan.get(plan.person_uuid) ?? 'Someone'} claims Social Security before full retirement age while still earning, so the earnings test withholds ${dollars(test.total_cents)}${first === undefined ? '' : first === last ? ` in ${first}` : ` from ${first} to ${last}`} (about ${test.months} ${test.months === 1 ? 'month' : 'months'} of benefits).${paidBack}${noClaimAge ? ' SSA raises the benefit at full retirement age for the months withheld; enter the age they claimed at on the Social Security tab and the plan does too.' : ''} Claiming after they stop work avoids it.`,
       });
     }
   }

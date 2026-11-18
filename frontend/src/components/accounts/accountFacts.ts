@@ -7,10 +7,9 @@ import { splitForm, splitFormProblem, splitOf } from '../retirement/TaxSplitEdit
 import { SPLIT_STALE_DAYS, ageOfDay } from '../retirement/retirementText';
 
 /**
- * An account's own tax and retirement facts as a form: the one definition the edit account page's
- * "Taxes & retirement" tab (the treatment, owner and split) and the Retirement page's account dialog
- * both use (AccountFactsFields
- * draws it). They are saved through PUT /api/accounts/:uuid/retirement.
+ * An account's own tax and retirement facts as a form: the edit account page's "Taxes & retirement"
+ * tab (the treatment, owner and split) and its Investments tab (the mix and look-through). They are
+ * saved through PUT /api/accounts/:uuid/retirement, and only there: Retirement shows them read-only.
  */
 
 const splitShape = z.record(z.string(), z.string());

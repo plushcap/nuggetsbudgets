@@ -147,12 +147,72 @@ export function steadyJointRetirement(model: RetirementModel): JointRetirement |
   return jointAnswer(working, scan(from, to, holds));
 }
 
+/** The target share, in percent, a plan is judged at: the one asked for, else the plan's own, within the settings' bounds. */
+export function confidenceTarget(model: RetirementModel, wanted?: number): number {
+  const own = model.settings.simulation.target_success_percent;
+  const asked = wanted ?? own;
+  return Number.isFinite(asked) ? Math.min(SIMULATION_TARGET_MAX, Math.max(SIMULATION_TARGET_MIN, asked)) : own;
+}
+
+/** The paths of `paths` that must succeed for a plan to hold at `target` percent (at least one). */
+export const pathsNeeded = (target: number, paths: number): number => Math.max(1, Math.ceil((target / 100) * paths - 1e-9));
+
+/** A model's market paths, drawn once: each variant of it is judged on the same paths (common random numbers). */
+export interface PathJudge {
+  paths: number;
+  /** How many of the paths a variant succeeds on (each run stopping at its first shortfall). */
+  succeeded: (variant: RetirementModel) => number;
+  /** Whether at least `needed` paths succeed: stops counting once it's certain. */
+  holds: (variant: RetirementModel, needed: number) => boolean;
+}
+
+/**
+ * The paths a model's variants are judged on: the plan's seed, its return set's real returns and
+ * `risk`, `paths` of them (the seed's first ones: the same markets as its simulation's). The
+ * variants must keep the model's horizon (its people's planning and death ages).
+ */
+export function pathJudge(model: RetirementModel, paths: number, seed: number, risk: RetirementReturnRisk): PathJudge {
+  const base = projectRetirement(model);
+  const years = base.years.length;
+  const returnsOf = settingsReturns(model.settings);
+  const real = (nominal: number) => (1 + nominal / 100) / (1 + model.settings.inflation_percent / 100) - 1;
+  const returns = simulateReturns(
+    { stock: real(returnsOf.stock_percent), bond: real(returnsOf.bond_percent), cash: real(returnsOf.cash_percent) },
+    risk,
+    { paths, years, seed, firstYearMonths: base.years[0]?.months ?? 12 },
+  );
+  const pathOf = (p: number): NonNullable<ProjectionOptions['returns_path']> => ({
+    stock: returns.stock.subarray(p * years, (p + 1) * years),
+    bond: returns.bond.subarray(p * years, (p + 1) * years),
+    cash: returns.cash.subarray(p * years, (p + 1) * years),
+  });
+  const succeedsOn = (variant: RetirementModel, p: number): boolean => projectRetirement(variant, { stop_at_shortfall: true, returns_path: pathOf(p) }).summary.success;
+  return {
+    paths,
+    succeeded: (variant) => {
+      let count = 0;
+      for (let p = 0; p < paths; p += 1) if (succeedsOn(variant, p)) count += 1;
+      return count;
+    },
+    holds: (variant, needed) => {
+      let succeeded = 0;
+      let failed = 0;
+      for (let p = 0; p < paths; p += 1) {
+        if (succeedsOn(variant, p)) succeeded += 1;
+        else failed += 1;
+        if (succeeded >= needed) return true;
+        if (failed > paths - needed) return false;
+      }
+      return succeeded >= needed;
+    },
+  };
+}
+
 /** The earliest retirement at the plan's target confidence, per working person and together; see the header. */
 export function retirementConfidence(input: RetirementModel, options: ConfidenceOptions = {}): RetirementConfidence {
   const model = collapseSpending(input);
   const settings = model.settings.simulation;
-  const wantedTarget = options.target_success_percent ?? settings.target_success_percent;
-  const target = Number.isFinite(wantedTarget) ? Math.min(SIMULATION_TARGET_MAX, Math.max(SIMULATION_TARGET_MIN, wantedTarget)) : settings.target_success_percent;
+  const target = confidenceTarget(model, options.target_success_percent);
   const seed = options.seed ?? settings.seed;
   const steady = { earliest: earliestRetirement(input), joint: steadyJointRetirement(input) };
   const startIndex = monthIndexOf(model.start_date);
@@ -180,37 +240,11 @@ export function retirementConfidence(input: RetirementModel, options: Confidence
     };
   }
 
-  const base = projectRetirement(model);
-  const years = base.years.length;
-  const returns = simulateReturns(
-    {
-      stock: (1 + settingsReturns(model.settings).stock_percent / 100) / (1 + model.settings.inflation_percent / 100) - 1,
-      bond: (1 + settingsReturns(model.settings).bond_percent / 100) / (1 + model.settings.inflation_percent / 100) - 1,
-      cash: (1 + settingsReturns(model.settings).cash_percent / 100) / (1 + model.settings.inflation_percent / 100) - 1,
-    },
-    options.risk ?? RETIREMENT_RETURN_RISK,
-    { paths, years, seed, firstYearMonths: base.years[0]?.months ?? 12 },
-  );
-  const pathOf = (p: number): NonNullable<ProjectionOptions['returns_path']> => ({
-    stock: returns.stock.subarray(p * years, (p + 1) * years),
-    bond: returns.bond.subarray(p * years, (p + 1) * years),
-    cash: returns.cash.subarray(p * years, (p + 1) * years),
-  });
-  const needed = Math.max(1, Math.ceil((target / 100) * paths - 1e-9));
+  const judge = pathJudge(model, paths, seed, options.risk ?? RETIREMENT_RETURN_RISK);
+  const needed = pathsNeeded(target, paths);
   /** Whether at least the target share of paths succeeds for a model: stops counting once it's certain. */
-  const holds = (variant: RetirementModel): boolean => {
-    let succeeded = 0;
-    let failed = 0;
-    for (let p = 0; p < paths; p += 1) {
-      if (projectRetirement(variant, { stop_at_shortfall: true, returns_path: pathOf(p) }).summary.success) succeeded += 1;
-      else failed += 1;
-      if (succeeded >= needed) return true;
-      if (failed > paths - needed) return false;
-    }
-    return succeeded >= needed;
-  };
-  let planSucceeded = 0;
-  for (let p = 0; p < paths; p += 1) if (projectRetirement(model, { stop_at_shortfall: true, returns_path: pathOf(p) }).summary.success) planSucceeded += 1;
+  const holds = (variant: RetirementModel): boolean => judge.holds(variant, needed);
+  const planSucceeded = judge.succeeded(model);
 
   /** The least month from..to that holds, starting from the steady answer when there is one. */
   const search = (from: number, to: number, steadyAt: number | null, at: (x: number) => boolean): number | null => {
