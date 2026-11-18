@@ -636,6 +636,9 @@ export const createDefaultHouseholdPersonForm = (relationship: HouseholdRelation
   former_spouse_death_date: '',
 });
 
+/** The retirement age a person's form starts at when the plan has none for them (not working): Social Security's full retirement age for anyone born in 1960 or later. */
+export const DEFAULT_RETIREMENT_AGE_YEARS = 67;
+
 /** A person's figures in a plan (People tab). */
 export interface PlanPersonFormData {
   /** Still working: the plan retires them at the age below. */
@@ -667,7 +670,7 @@ export interface PlanPersonFormData {
 
 export const createDefaultPlanPersonForm = (): PlanPersonFormData => ({
   working: true,
-  retirement_age_years: '65',
+  retirement_age_years: String(DEFAULT_RETIREMENT_AGE_YEARS),
   retirement_age_months: '0',
   annual_salary: null,
   salary_growth_percent: '0',
@@ -798,6 +801,50 @@ export const createDefaultCashFlowForm = (): CashFlowFormData => ({
   taxable: true,
   owner_person: 'none',
   survivor_percent: '',
+});
+
+/** The same settings for the accounts selected on the Accounts tab: only the fields not `keep` are sent. */
+export interface BulkRetirementAccountsFormData {
+  included: 'include' | 'leave_out' | KeepChoice;
+  /** The member's own contribution: an amount a year, or a percent of the owner's salary. */
+  contribution_kind: 'amount' | 'percent' | KeepChoice;
+  annual_contribution: number | null;
+  contribution_percent: string;
+  /** The employer's fixed amount a year. */
+  employer_kind: 'amount' | KeepChoice;
+  annual_employer_contribution: number | null;
+}
+
+export const createDefaultBulkRetirementAccountsForm = (): BulkRetirementAccountsFormData => ({
+  included: 'keep',
+  contribution_kind: 'keep',
+  annual_contribution: null,
+  contribution_percent: '',
+  employer_kind: 'keep',
+  annual_employer_contribution: null,
+});
+
+/** A new start or end for the incomes and events selected on the Income & events tab: a group left `keep` is not sent. */
+export interface BulkCashFlowDatesFormData {
+  start_kind: CashFlowStartKind | KeepChoice;
+  start_person: string;
+  start_age_years: string;
+  start_date: string;
+  end_kind: CashFlowEndKind | KeepChoice;
+  end_person: string;
+  end_age_years: string;
+  end_date: string;
+}
+
+export const createDefaultBulkCashFlowDatesForm = (): BulkCashFlowDatesFormData => ({
+  start_kind: 'keep',
+  start_person: 'household',
+  start_age_years: '',
+  start_date: '',
+  end_kind: 'keep',
+  end_person: 'household',
+  end_age_years: '',
+  end_date: '',
 });
 
 /** A split of a mixed account's money by treatment, each part's percent as text ('' for none). */

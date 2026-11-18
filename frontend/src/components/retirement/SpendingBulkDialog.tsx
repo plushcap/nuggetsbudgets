@@ -16,12 +16,14 @@ import {
 } from '@nuggets/shared';
 import FormActions from '../FormActions';
 import { useFormReset } from '../../hooks/useFormReset';
+import { useReturnFocus } from '../../hooks/useReturnFocus';
 import { usePutRetirementSpendingItemsMutation } from '../../hooks/queries/retirement';
 import { createDefaultBulkSpendingFateForm, type BulkSpendingFateFormData } from '../../types/forms';
-import { apiErrorMessage, errorResponseData } from '../../utils/errors';
+import { errorResponseData } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberOf, numberText, personChoices, type Choice } from './formParts';
 import { BASIS_LABELS, FATE_LABELS, INFLATION_LABELS, MILESTONE_LABELS } from './retirementText';
+import { retirementErrorText } from './retirementErrors';
 
 /** The fates that happen at a milestone, and so need one. */
 export const needsMilestone = (fate: string): boolean => fate === 'changes' || fate === 'ends' || fate === 'starts';
@@ -113,6 +115,7 @@ interface SpendingBulkDialogProps {
  */
 const SpendingBulkDialog: React.FC<SpendingBulkDialogProps> = ({ open, onOpenChange, items, planUuid, people, personId, isScenario, onDone }) => {
   const put = usePutRetirementSpendingItemsMutation();
+  const focus = useReturnFocus();
   const initial = createDefaultBulkSpendingFateForm();
   const { control, handleSubmit, reset, formState, setError } = useForm<BulkSpendingFateFormData>({
     defaultValues: initial,
@@ -156,14 +159,14 @@ const SpendingBulkDialog: React.FC<SpendingBulkDialogProps> = ({ open, onOpenCha
       // A refusal of one item names it: say which, as nothing was saved.
       const refused = errorResponseData(err)?.budget_item_uuid;
       const name = items.find((item) => item.budget_item_uuid === refused)?.name;
-      const message = apiErrorMessage(err, 'Couldn’t save them');
+      const { message } = retirementErrorText(err, 'Couldn’t save them');
       toast.error(name ? `${name}: ${message} Nothing was saved.` : message);
     }
   };
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Content maxWidth="600px">
+      <Dialog.Content maxWidth="600px" {...focus.contentProps}>
         <Dialog.Title>Set the fate of {count}</Dialog.Title>
         <Dialog.Description size="2" color="gray" mb="4">
           {namesText(items)}. Only what you change here is set

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -13,6 +13,7 @@ import FormActions from '../FormActions';
 import ConfirmationDialog from '../ConfirmationDialog';
 import { useConfirmation } from '../../hooks/useConfirmation';
 import { useFormReset } from '../../hooks/useFormReset';
+import { useReturnFocus } from '../../hooks/useReturnFocus';
 import {
   useCreateRetirementPlanMutation,
   useDeleteRetirementPlanMutation,
@@ -36,10 +37,12 @@ interface NameDialogProps {
   initial: string;
   submitText: string;
   onSubmit: (name: string) => Promise<void>;
+  /** The focus back on the control that opened it (useReturnFocus). */
+  contentProps: ReturnType<typeof useReturnFocus>['contentProps'];
 }
 
 /** A plan's name: a new scenario's, or a rename. */
-const NameDialog: React.FC<NameDialogProps> = ({ open, onOpenChange, title, description, initial, submitText, onSubmit }) => {
+const NameDialog: React.FC<NameDialogProps> = ({ open, onOpenChange, title, description, initial, submitText, onSubmit, contentProps }) => {
   const { register, handleSubmit, reset, formState } = useForm<RetirementPlanNameFormData>({
     defaultValues: createDefaultRetirementPlanNameForm(initial),
     resolver: zodResolver(nameSchema),
@@ -48,7 +51,7 @@ const NameDialog: React.FC<NameDialogProps> = ({ open, onOpenChange, title, desc
   const id = 'retirement-plan-name';
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Content maxWidth="440px">
+      <Dialog.Content maxWidth="440px" {...contentProps}>
         <Dialog.Title>{title}</Dialog.Title>
         <Dialog.Description size="2" color="gray" mb="4">
           {description}
@@ -83,14 +86,36 @@ interface ScenarioPickerProps {
   onChoose: (uuid: string) => void;
 }
 
+/** A duplicate's name: "<name> (copy)", within a plan name's 100 characters. */
+const copyName = (name: string): string => `${name.slice(0, 100 - ' (copy)'.length)} (copy)`;
+
 /**
- * The plan shown: the base plan or one of its scenarios, with New scenario, Rename and Delete.
+ * The plan shown: the base plan or one of its scenarios, with New scenario, Rename, Duplicate
+ * (a scenario) and Delete.
  * A scenario starts empty, so it is the base plan until something in it is changed. Any member
  * deletes a scenario; deleting the base plan, with every scenario, is a ledger admin's (the
  * server's rule too), and its confirmation names what goes.
  */
 const ScenarioPicker: React.FC<ScenarioPickerProps> = ({ base, scenarios, current, onChoose }) => {
-  const [dialog, setDialog] = useState<'new' | 'rename' | null>(null);
+  const [dialog, setDialog] = useState<'new' | 'rename' | 'duplicate' | null>(null);
+  // The menu's button: a dialog opened from its items gives the focus back to it.
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const focus = useReturnFocus();
+  const fromMenu = (next: 'rename' | 'duplicate') => {
+    focus.from(menuButton.current);
+    setDialog(next);
+  };
+  // Delete asks in a confirmation of its own, opened once the menu has given the focus back to its
+  // button, so the confirmation gives it back there too.
+  const afterMenu = useRef<(() => void) | null>(null);
+  const menuClosed = (event: Event) => {
+    const next = afterMenu.current;
+    afterMenu.current = null;
+    if (!next) return;
+    event.preventDefault();
+    menuButton.current?.focus();
+    next();
+  };
   const create = useCreateRetirementPlanMutation();
   const update = useUpdateRetirementPlanMutation();
   const removePlan = useDeleteRetirementPlanMutation();
@@ -111,6 +136,19 @@ const ScenarioPicker: React.FC<ScenarioPickerProps> = ({ base, scenarios, curren
     } catch (err) {
       logger.error({ err }, 'Failed to create a retirement scenario');
       toast.error(apiErrorMessage(err, 'Couldn’t make the scenario'));
+    }
+  };
+
+  /** A copy of the scenario shown, as a new scenario of the base, then shown. */
+  const duplicate = async (name: string) => {
+    try {
+      const plan = await create.mutateAsync({ name, parent_plan_uuid: base.uuid, copy_from_plan_uuid: current.uuid });
+      toast.success(`Scenario “${plan.name}” made`);
+      setDialog(null);
+      onChoose(plan.uuid);
+    } catch (err) {
+      logger.error({ err }, 'Failed to duplicate a retirement scenario');
+      toast.error(apiErrorMessage(err, 'Couldn’t duplicate the scenario'));
     }
   };
 
@@ -149,20 +187,24 @@ const ScenarioPicker: React.FC<ScenarioPickerProps> = ({ base, scenarios, curren
           },
     );
     if (!confirmed) return;
+    // A scenario: the base is shown first, so the page stops reading the scenario before it goes
+    // (else its model is fetched once more, a 404); shown again if it couldn't be deleted.
+    if (!isBase) onChoose(base.uuid);
     try {
       await (isBase ? removePlan : removeScenario).mutateAsync(current.uuid);
       toast.success(isBase ? 'Plan deleted' : 'Scenario deleted');
-      if (!isBase) onChoose(base.uuid);
     } catch (err) {
       logger.error({ err }, 'Failed to delete a retirement plan');
       toast.error(apiErrorMessage(err, 'Couldn’t delete it'));
+      if (!isBase) onChoose(current.uuid);
     }
   };
 
   return (
-    <Flex gap="2" align="center" wrap="wrap">
+    // A long name is cut short with an ellipsis (its whole in the title), never wider than the page.
+    <Flex gap="2" align="center" wrap="wrap" minWidth="0px" maxWidth="100%" data-scenario-picker="">
       <FormSelectRoot size="3" value={current.uuid} onValueChange={onChoose}>
-        <Select.Trigger aria-label="Plan shown" />
+        <Select.Trigger aria-label="Plan shown" title={isBase ? `Base: ${base.name}` : current.name} className="min-w-0 shrink max-w-[min(100%,15rem)] sm:max-w-[min(100%,24rem)]" />
         <Select.Content>
           <Select.Item value={base.uuid}>Base: {base.name}</Select.Item>
           {scenarios.length > 0 && <Select.Separator />}
@@ -178,16 +220,22 @@ const ScenarioPicker: React.FC<ScenarioPickerProps> = ({ base, scenarios, curren
       </Button>
       <DropdownMenu.Root>
         <DropdownMenu.Trigger>
-          <Button size="3" variant="soft" color="gray">
+          <Button ref={menuButton} size="3" variant="soft" color="gray">
             {isBase ? 'Plan' : 'Scenario'}
             <ChevronDown size={15} aria-hidden="true" />
           </Button>
         </DropdownMenu.Trigger>
-        <DropdownMenu.Content align="end">
-          <DropdownMenu.Item onSelect={() => setDialog('rename')}>Rename</DropdownMenu.Item>
+        <DropdownMenu.Content align="end" onCloseAutoFocus={menuClosed}>
+          <DropdownMenu.Item onSelect={() => fromMenu('rename')}>Rename</DropdownMenu.Item>
+          {!isBase && <DropdownMenu.Item onSelect={() => fromMenu('duplicate')}>Duplicate scenario</DropdownMenu.Item>}
           <DropdownMenu.Separator />
           {mayDelete ? (
-            <DropdownMenu.Item color="red" onSelect={() => void deletePlan()}>
+            <DropdownMenu.Item
+              color="red"
+              onSelect={() => {
+                afterMenu.current = () => void deletePlan();
+              }}
+            >
               {isBase ? 'Delete plan' : 'Delete scenario'}
             </DropdownMenu.Item>
           ) : (
@@ -204,6 +252,7 @@ const ScenarioPicker: React.FC<ScenarioPickerProps> = ({ base, scenarios, curren
         initial=""
         submitText="Make scenario"
         onSubmit={newScenario}
+        contentProps={focus.contentProps}
       />
       <NameDialog
         open={dialog === 'rename'}
@@ -213,6 +262,17 @@ const ScenarioPicker: React.FC<ScenarioPickerProps> = ({ base, scenarios, curren
         initial={current.name}
         submitText="Rename"
         onSubmit={rename}
+        contentProps={focus.contentProps}
+      />
+      <NameDialog
+        open={dialog === 'duplicate'}
+        onOpenChange={(open) => setDialog(open ? 'duplicate' : null)}
+        title="Duplicate the scenario"
+        description="A new scenario of the base plan with this one’s changes, to try something more without changing this one."
+        initial={copyName(current.name)}
+        submitText="Duplicate"
+        onSubmit={duplicate}
+        contentProps={focus.contentProps}
       />
       <ConfirmationDialog {...dialogProps} isLoading={deleting} />
     </Flex>

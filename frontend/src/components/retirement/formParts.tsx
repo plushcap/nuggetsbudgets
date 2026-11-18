@@ -8,7 +8,7 @@ import RadixDatePicker from '../RadixDatePicker';
 import { fieldErrorDescribedBy, fieldErrorProps } from '../forms/FieldError';
 import { nullableAmountInput } from '../forms/optionalAmount';
 import { FormField } from '../FormSection';
-import type { RetirementModelPerson } from '@nuggets/shared';
+import { retirementAmountProblem, type RetirementModelPerson } from '@nuggets/shared';
 
 /** The retirement dialogs' fields: numbers typed as text, choices, amounts. */
 
@@ -41,7 +41,11 @@ export function amountValue(label: string, { optional = false }: { optional?: bo
     .number({ error: `${label}: enter an amount like 1,234.56` })
     .nullable()
     .refine((value) => optional || value !== null, `${label} is required`)
-    .refine((value) => value === null || (value >= 0 && value < 10_000_000_000), `${label} must be zero or more`);
+    .superRefine((value, context) => {
+      // As the server says it: below zero, or more than a plan's money column holds.
+      const problem = retirementAmountProblem(label, value === null || Number.isNaN(value) ? null : value);
+      if (problem) context.addIssue({ code: 'custom', message: problem });
+    });
 }
 
 /** An amount as the API takes it: text with 2 decimals, never a float's tail. */

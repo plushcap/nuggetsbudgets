@@ -1,9 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
-import { Badge, Button, Dialog, DropdownMenu, Flex, Grid, Table, Text, TextField } from '@radix-ui/themes';
+import { Badge, Button, Checkbox, Dialog, DropdownMenu, Flex, Grid, Table, Text, TextField } from '@radix-ui/themes';
 import { ChevronDown } from 'lucide-react';
 import {
   CASH_FLOW_DIRECTIONS,
@@ -12,6 +12,7 @@ import {
   CASH_FLOW_KINDS,
   CASH_FLOW_START_KINDS,
   INFLATION_CLASSES,
+  cashFlowAmountProblem,
   cashFlowProblem,
   problemTouches,
   type RetirementCashFlow,
@@ -30,71 +31,71 @@ import { SMALL_TEXT } from '../templateStyles';
 import { fieldErrorProps } from '../forms/FieldError';
 import { useConfirmation } from '../../hooks/useConfirmation';
 import { useFormReset } from '../../hooks/useFormReset';
+import { useReturnFocus } from '../../hooks/useReturnFocus';
 import {
+  useBulkRetirementCashFlowsMutation,
   useCreateRetirementCashFlowMutation,
   useDeleteRetirementCashFlowMutation,
+  useResetRetirementRowFieldsMutation,
   useRetirementCashFlowsQuery,
   useUpdateRetirementCashFlowMutation,
 } from '../../hooks/queries/retirement';
 import { createDefaultCashFlowForm, type CashFlowFormData } from '../../types/forms';
 import { centsToAmount } from '../../utils/currency';
 import { EMPTY_LIST } from '../../utils/emptyList';
-import { apiErrorMessage } from '../../utils/errors';
+import { errorResponseData } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import ScenarioChange from './ScenarioChange';
-import { cashFlowBody, cashFlowForm, cashFlowTemplates, hasSurvivorShare, type PersonIds } from './cashFlowForm';
+import CashFlowsBulkDialog, { itemsText } from './CashFlowsBulkDialog';
+import { CashFlowTimingFields } from './CashFlowTimingFields';
+import { MISSING_TEXT, PROBLEM_FORM_FIELD, cashFlowBody, cashFlowForm, cashFlowTemplates, hasSurvivorShare, type PersonIds } from './cashFlowForm';
 import { bodyToSend } from './scenarioBody';
-import { AmountField, DateField, SelectField, TextNumberField, amountValue, choicesOf, numberText, personChoices } from './formParts';
+import { fieldLabel } from './retirementFieldLabel';
+import { retirementErrorText } from './retirementErrors';
+import { AmountField, SelectField, TextNumberField, amountValue, choicesOf, numberText, personChoices } from './formParts';
 import { CASH_FLOW_KIND_LABELS, END_LABELS, FREQUENCY_LABELS, INFLATION_LABELS, START_LABELS, cashFlowTiming } from './retirementText';
 import type { RetirementTabProps } from './types';
 
-const flowSchema = z.object({
-  name: z.string().trim().min(1, 'Give it a name').max(100, 'At most 100 characters'),
-  direction: z.enum(CASH_FLOW_DIRECTIONS),
-  kind: z.enum(CASH_FLOW_KINDS),
-  amount: amountValue('Amount'),
-  frequency: z.enum(CASH_FLOW_FREQUENCIES),
-  repeats: z.boolean(),
-  every_n_years: z.string(),
-  start_kind: z.enum(CASH_FLOW_START_KINDS),
-  start_person: z.string(),
-  start_age_years: numberText('Age', 0, 120, { decimals: 0, optional: true }),
-  start_date: z.string(),
-  end_kind: z.enum(CASH_FLOW_END_KINDS),
-  end_person: z.string(),
-  end_age_years: numberText('Age', 0, 120, { decimals: 0, optional: true }),
-  end_date: z.string(),
-  inflation_class: z.enum(INFLATION_CLASSES),
-  cola_percent: numberText('Yearly increase', -20, 20, { decimals: 3, optional: true }),
-  essential: z.boolean(),
-  taxable: z.boolean(),
-  owner_person: z.string(),
-  survivor_percent: numberText('Survivor share', 0, 100, { decimals: 2, optional: true }),
-});
+/** The most years a flow may come back after (the server's every_n_years: a whole number from 1). */
+const EVERY_N_YEARS_MAX = 100;
+
+const flowSchema = z
+  .object({
+    name: z.string().trim().min(1, 'Give it a name').max(100, 'At most 100 characters'),
+    direction: z.enum(CASH_FLOW_DIRECTIONS),
+    kind: z.enum(CASH_FLOW_KINDS),
+    amount: amountValue('Amount'),
+    frequency: z.enum(CASH_FLOW_FREQUENCIES),
+    repeats: z.boolean(),
+    every_n_years: z.string(),
+    start_kind: z.enum(CASH_FLOW_START_KINDS),
+    start_person: z.string(),
+    start_age_years: numberText('Age', 0, 120, { decimals: 0, optional: true }),
+    start_date: z.string(),
+    end_kind: z.enum(CASH_FLOW_END_KINDS),
+    end_person: z.string(),
+    end_age_years: numberText('Age', 0, 120, { decimals: 0, optional: true }),
+    end_date: z.string(),
+    inflation_class: z.enum(INFLATION_CLASSES),
+    cola_percent: numberText('Yearly increase', -20, 20, { decimals: 3, optional: true }),
+    essential: z.boolean(),
+    taxable: z.boolean(),
+    owner_person: z.string(),
+    survivor_percent: numberText('Survivor share', 0, 100, { decimals: 2, optional: true }),
+  })
+  // A flow that comes back does so every 1 to 100 years, as the server takes it: said on the field.
+  .superRefine((values, ctx) => {
+    if (values.frequency === 'monthly' || !values.repeats) return;
+    const text = values.every_n_years.trim();
+    const n = Number(text);
+    if (!/^\d+$/.test(text) || n < 1 || n > EVERY_N_YEARS_MAX) {
+      ctx.addIssue({ code: 'custom', path: ['every_n_years'], message: `Give the number of years, 1 to ${EVERY_N_YEARS_MAX}.` });
+    }
+  });
 
 const DIRECTION_LABELS = { income: 'Income', expense: 'Expense' } as const;
 
-/** Where a problem the shared check names is shown in the form; PROBLEM_TEXT says a missing one for people (any other problem says its own message). */
-const FORM_FIELD: Record<string, keyof CashFlowFormData> = {
-  every_n_years: 'every_n_years',
-  start_kind: 'start_kind',
-  start_person_id: 'start_person',
-  start_age_years: 'start_age_years',
-  start_date: 'start_date',
-  end_kind: 'end_kind',
-  end_person_id: 'end_person',
-  end_age_years: 'end_age_years',
-  end_date: 'end_date',
-};
-
-const PROBLEM_TEXT: Partial<Record<keyof CashFlowFormData, string>> = {
-  start_person: 'Choose whose age.',
-  start_age_years: 'Give the age.',
-  start_date: 'Give the date.',
-  end_person: 'Choose whose age.',
-  end_age_years: 'Give the age.',
-  end_date: 'Give the date.',
-};
+type ReturnFocus = ReturnType<typeof useReturnFocus>;
 
 interface FlowDialogProps {
   open: boolean;
@@ -110,11 +111,13 @@ interface FlowDialogProps {
    * reads that the change doesn't touch (the base moved under it) refuses nothing.
    */
   partial: boolean;
+  /** Focus back on the control that opened it. */
+  focus: ReturnFocus;
   /** The form's body, and the body it opened with (a scenario's change sends only what differs). */
   onSave: (body: ReturnType<typeof cashFlowBody>, opened: ReturnType<typeof cashFlowBody>) => Promise<void>;
 }
 
-const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, description, initial, resetKey, ids, people, partial, onSave }) => {
+const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, description, initial, resetKey, ids, people, partial, focus, onSave }) => {
   const { register, control, handleSubmit, reset, formState, setValue, setError } = useForm<CashFlowFormData>({
     defaultValues: initial,
     resolver: zodResolver(flowSchema) as never,
@@ -131,16 +134,18 @@ const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, desc
   const hasEnd = !once || repeats;
 
   const onSubmit = async (values: CashFlowFormData) => {
-    if (values.frequency !== 'monthly' && values.repeats && !/^\d+$/.test(values.every_n_years.trim())) {
-      setError('every_n_years', { message: 'Give the number of years, 1 to 100.' });
-      return;
-    }
     const body = cashFlowBody(values, ids);
     const opened = cashFlowBody(initial, ids);
     const changed = Object.keys(bodyToSend(body, opened, true));
     // A scenario's change with nothing changed: nothing to store.
     if (partial && changed.length === 0) {
       onOpenChange(false);
+      return;
+    }
+    // A pension or annuity pays more than zero: the server's rule, checked when the kind or the amount is sent.
+    const amountProblem = cashFlowAmountProblem({ kind: body.kind, amount: body.amount });
+    if (amountProblem && (!partial || changed.includes('kind') || changed.includes('amount'))) {
+      setError('amount', { message: amountProblem.message });
       return;
     }
     const problem = cashFlowProblem({
@@ -156,35 +161,16 @@ const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, desc
       end_date: body.end_date,
     });
     if (problem && (!partial || problemTouches('cash_flows', problem, changed))) {
-      const field = FORM_FIELD[problem.field] ?? 'start_kind';
-      setError(field, { message: (problem.missing && PROBLEM_TEXT[field]) || problem.message });
+      const field = PROBLEM_FORM_FIELD[problem.field] ?? 'start_kind';
+      setError(field, { message: (problem.missing && field !== 'every_n_years' && MISSING_TEXT[field]) || problem.message });
       return;
     }
     await onSave(body, opened);
   };
 
-  const timing = (which: 'start' | 'end', kind: string) => (
-    <>
-      {(kind === 'retirement' || kind === 'person_age') && (
-        <SelectField
-          control={control}
-          name={`${which}_person`}
-          id={id(`${which}-person`)}
-          label={kind === 'retirement' ? 'Whose retirement' : 'Whose age'}
-          choices={personChoices(people, { household: kind === 'retirement', inPlanOnly: kind === 'retirement' })}
-          error={errors[`${which}_person`]}
-        />
-      )}
-      {kind === 'person_age' && (
-        <TextNumberField control={control} name={`${which}_age_years`} id={id(`${which}-age`)} label="Age" unit="years" error={errors[`${which}_age_years`]} />
-      )}
-      {kind === 'date' && <DateField control={control} name={`${which}_date`} id={id(`${which}-date`)} label="Date" error={errors[`${which}_date`]} />}
-    </>
-  );
-
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Content maxWidth="640px">
+      <Dialog.Content maxWidth="640px" {...focus.contentProps}>
         <Dialog.Title>{title}</Dialog.Title>
         <Dialog.Description size="2" color="gray" mb="4">
           {description}
@@ -220,12 +206,12 @@ const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, desc
             )}
             <Grid columns={{ initial: '1', sm: '2' }} gap="4">
               <SelectField control={control} name="start_kind" id={id('start')} label={once && !repeats ? 'When' : 'Starts'} choices={choicesOf(START_LABELS)} error={errors.start_kind} />
-              {timing('start', startKind)}
+              <CashFlowTimingFields control={control} errors={errors} which="start" kind={startKind} people={people} idPrefix="cash-flow" />
             </Grid>
             {hasEnd && (
               <Grid columns={{ initial: '1', sm: '2' }} gap="4">
                 <SelectField control={control} name="end_kind" id={id('end')} label="Ends" choices={choicesOf(END_LABELS)} error={errors.end_kind} />
-                {timing('end', endKind)}
+                <CashFlowTimingFields control={control} errors={errors} which="end" kind={endKind} people={people} idPrefix="cash-flow" />
               </Grid>
             )}
             <Grid columns={{ initial: '1', sm: '2' }} gap="4">
@@ -291,15 +277,22 @@ type DialogState =
   | { mode: 'edit'; row: RetirementCashFlow }
   | { mode: 'override'; base: RetirementCashFlow };
 
-/** Income & events: the plan's cash flows, the things that aren't budget items. */
+/** Income & events: the plan's incomes and events (its cash flows), the things that aren't budget items. */
 const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base, isScenario, today }) => {
   const own = useRetirementCashFlowsQuery(plan.uuid);
   const baseFlows = useRetirementCashFlowsQuery(isScenario ? base.uuid : undefined);
   const create = useCreateRetirementCashFlowMutation();
   const update = useUpdateRetirementCashFlowMutation();
   const remove = useDeleteRetirementCashFlowMutation();
+  const bulk = useBulkRetirementCashFlowsMutation();
+  const resetFields = useResetRetirementRowFieldsMutation();
   const { confirmAsync, dialogProps } = useConfirmation();
   const [dialog, setDialog] = useState<DialogState | null>(null);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+  const [datesOpen, setDatesOpen] = useState(false);
+  const [busyField, setBusyField] = useState<string | null>(null);
+  const flowFocus = useReturnFocus();
+  const addTrigger = useRef<HTMLButtonElement>(null);
   const people = answer.model.people;
 
   const ids: PersonIds = useMemo(
@@ -319,7 +312,7 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
 
   const fail = (err: unknown, fallback: string) => {
     logger.error({ err }, fallback);
-    toast.error(apiErrorMessage(err, fallback));
+    toast.error(retirementErrorText(err, fallback).message);
   };
 
   const save = async (body: ReturnType<typeof cashFlowBody>, opened: ReturnType<typeof cashFlowBody>) => {
@@ -333,7 +326,7 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
       toast.success(`${body.name} saved`);
       setDialog(null);
     } catch (err) {
-      fail(err, 'Couldn’t save the cash flow');
+      fail(err, 'Couldn’t save it');
     }
   };
 
@@ -369,26 +362,45 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
     }
   };
 
+  /** One group of a scenario's change back to the base flow's (the group's lead names it); the rest of the change stays. */
+  const takeBaseField = async (scenarioRowUuid: string, name: string, field: string) => {
+    setBusyField(`${scenarioRowUuid}:${field}`);
+    try {
+      await resetFields.mutateAsync({ planUuid: plan.uuid, kind: 'cash_flows', rowUuid: scenarioRowUuid, fields: [field] });
+      toast.success(`${name}: ${fieldLabel(field)} back to the base plan’s`);
+    } catch (err) {
+      fail(err, 'Couldn’t change it');
+    } finally {
+      setBusyField(null);
+    }
+  };
+
   const flowDialog = (() => {
     if (!dialog) return null;
-    if (dialog.mode === 'add') return { title: 'Add a cash flow', description: 'Income or spending that isn’t a budget item: a pension, a college bill, an inheritance.', initial: dialog.form, key: dialog.key };
+    if (dialog.mode === 'add') return { title: 'Add an income or event', description: 'Income or spending that isn’t a budget item: a pension, a college bill, an inheritance.', initial: dialog.form, key: dialog.key };
     if (dialog.mode === 'edit') return { title: `Edit ${dialog.row.name}`, description: isScenario ? 'This scenario’s own row.' : 'Every scenario that hasn’t changed it reads it too.', initial: cashFlowForm(dialog.row, ids), key: dialog.row.uuid };
     return { title: `Change ${dialog.base.name} in this scenario`, description: 'The base plan keeps it as it is.', initial: cashFlowForm(dialog.base, ids), key: `override-${dialog.base.uuid}` };
   })();
 
+  /** An Add menu's item: the dialog's focus comes back to the menu's button (the item is gone by then). */
+  const addFrom = (form: CashFlowFormData, key: string) => {
+    flowFocus.from(addTrigger.current);
+    setDialog({ mode: 'add', form, key });
+  };
+
   const addMenu = (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
-        <Button size="2" variant="soft">
+        <Button ref={addTrigger} size="2" variant="soft">
           Add
           <ChevronDown size={15} aria-hidden="true" />
         </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content align="end">
-        <DropdownMenu.Item onSelect={() => setDialog({ mode: 'add', form: createDefaultCashFlowForm(), key: 'blank' })}>A blank cash flow</DropdownMenu.Item>
+        <DropdownMenu.Item onSelect={() => addFrom(createDefaultCashFlowForm(), 'blank')}>A blank income or event</DropdownMenu.Item>
         <DropdownMenu.Separator />
         {templates.map((template) => (
-          <DropdownMenu.Item key={template.key} onSelect={() => setDialog({ mode: 'add', form: template.form, key: template.key })}>
+          <DropdownMenu.Item key={template.key} onSelect={() => addFrom(template.form, template.key)}>
             {template.label}
           </DropdownMenu.Item>
         ))}
@@ -404,19 +416,101 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
   });
   // A pension or annuity of one of a married couple with no survivor percent: it stops at its owner's death.
   const survivorUnset = new Map(answer.warnings.filter((w) => w.code === 'PENSION_SURVIVOR_UNSET' && w.cash_flow_uuid !== undefined).map((w) => [w.cash_flow_uuid, w.message]));
+
+  // Another plan starts with nothing selected (the tab stays mounted while its model loads).
+  const [selectionPlan, setSelectionPlan] = useState(plan.uuid);
+  if (selectionPlan !== plan.uuid) {
+    setSelectionPlan(plan.uuid);
+    setSelected(new Set());
+    setDatesOpen(false);
+  }
+  // The selection in the table's order: only flows the plan still lists.
+  const selectedFlows = flows.map(({ flow }) => flow).filter((flow) => selected.has(flow.uuid));
+  if (datesOpen && selectedFlows.length === 0) setDatesOpen(false);
+  const clearSelection = () => setSelected(new Set());
+  const allUuids = flows.map(({ flow }) => flow.uuid);
+  const toggle = (uuids: readonly string[]) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      const all = uuids.every((uuid) => current.has(uuid));
+      for (const uuid of uuids) {
+        if (all) next.delete(uuid);
+        else next.add(uuid);
+      }
+      return next;
+    });
+  const allChecked = (() => {
+    const count = allUuids.filter((uuid) => selected.has(uuid)).length;
+    return count === 0 ? false : count === allUuids.length ? true : 'indeterminate';
+  })();
+
+  const removeSelected = async () => {
+    const count = itemsText(selectedFlows.length);
+    // In a scenario a base flow (or the scenario's change of one) is left out of it; its own additions are deleted.
+    const baseOnes = selectedFlows.filter((flow) => {
+      const meta = metaOf.get(flow.uuid);
+      return meta?.source === 'base' || meta?.overrides_cash_flow_uuid != null;
+    }).length;
+    const confirmed = await confirmAsync({
+      title: `Remove ${count}?`,
+      message: !isScenario
+        ? 'They are deleted from the plan.'
+        : baseOnes === 0
+          ? 'They were added in this scenario and are deleted.'
+          : `The base plan’s ${baseOnes === selectedFlows.length ? 'items are' : 'items among them are'} removed from this scenario only; the base plan keeps them.${baseOnes < selectedFlows.length ? ' Those added in this scenario are deleted.' : ''}`,
+      confirmText: 'Remove',
+    });
+    if (!confirmed) return;
+    try {
+      const result = await bulk.mutateAsync({ planUuid: plan.uuid, data: { action: 'delete', flow_uuids: selectedFlows.map((flow) => flow.uuid) } });
+      toast.success(`${itemsText(result.changed)} removed`);
+      clearSelection();
+    } catch (err) {
+      const refused = selectedFlows.find((flow) => flow.uuid === errorResponseData(err)?.cash_flow_uuid)?.name;
+      logger.error({ err }, 'Failed to remove incomes and events in bulk');
+      const message = retirementErrorText(err, 'Couldn’t remove them').message;
+      toast.error(refused ? `${refused}: ${message} Nothing was removed.` : message);
+    }
+  };
+
   return (
     <PageStack roomy>
       <TableCard
         title="Income & events"
         note="Today’s dollars"
         actions={addMenu}
-        minWidth="820px"
+        minWidth="860px"
         {...(flows.length === 0
-          ? { empty: <EmptyState bare compact level="none" title="No cash flows yet" description="Add a pension, part-time work, college costs, a car every few years, a home sale or an inheritance." /> }
+          ? { empty: <EmptyState bare compact level="none" title="No income or events yet" description="Add a pension, part-time work, college costs, a car every few years, a home sale or an inheritance." /> }
+          : {})}
+        {...(selectedFlows.length > 0
+          ? {
+              toolbar: (
+                <Flex align="center" gap="2" wrap="wrap" px="4" py="2" role="group" aria-label="Selected items">
+                  <Text weight="medium" className={SMALL_TEXT} aria-live="polite">
+                    {selectedFlows.length} selected
+                  </Text>
+                  <Button type="button" size="2" variant="soft" onClick={() => setDatesOpen(true)}>
+                    Change dates…
+                  </Button>
+                  <Button type="button" size="2" variant="soft" color="red" disabled={bulk.isPending} onClick={() => void removeSelected()}>
+                    Remove…
+                  </Button>
+                  <Button type="button" size="2" variant="ghost" onClick={clearSelection}>
+                    Clear selection
+                  </Button>
+                </Flex>
+              ),
+            }
           : {})}
       >
         <Table.Header>
           <Table.Row>
+            <Table.ColumnHeaderCell width="1%">
+              <Flex align="center">
+                <Checkbox aria-label="Select every item" checked={allChecked} onCheckedChange={() => toggle(allUuids)} />
+              </Flex>
+            </Table.ColumnHeaderCell>
             <Table.ColumnHeaderCell>Name</Table.ColumnHeaderCell>
             <Table.ColumnHeaderCell>Kind</Table.ColumnHeaderCell>
             <MoneyHeaderCell>Amount</MoneyHeaderCell>
@@ -432,6 +526,11 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
             const isOverride = source === 'scenario' && meta?.overrides_cash_flow_uuid != null;
             return (
               <TableRow key={flow.uuid}>
+                <Table.Cell>
+                  <Flex align="center">
+                    <Checkbox aria-label={`Select ${flow.name}`} checked={selected.has(flow.uuid)} onCheckedChange={() => toggle([flow.uuid])} />
+                  </Flex>
+                </Table.Cell>
                 <Table.RowHeaderCell>
                   <Flex direction="column" gap="1">
                     <Text>{flow.name}</Text>
@@ -441,7 +540,7 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
                           Left out of the projection
                         </Badge>
                         <Text color="red" className={SMALL_TEXT}>
-                          The base plan’s flow changed and this scenario’s change no longer fits it: {problem} Edit it, or use the base.
+                          The base plan’s item changed and this scenario’s change no longer fits it: {problem} Edit it, or use the base.
                         </Text>
                       </>
                     )}
@@ -468,6 +567,8 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
                         kind="cash_flows"
                         fields={meta?.overridden_fields}
                         onUseBase={() => void restoreBase(flow.uuid, flow.name)}
+                        onUseBaseField={(field) => void takeBaseField(flow.uuid, flow.name, field)}
+                        busyField={busyField?.startsWith(`${flow.uuid}:`) ? busyField.slice(flow.uuid.length + 1) : null}
                         busy={remove.isPending}
                       />
                     )}
@@ -520,7 +621,7 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
           {/* Inside the notice's own paragraph: spans laid out as flex, not divs. */}
           <Flex as="span" direction="column" gap="2" mt="1">
             {answer.removed_cash_flows.map((removed) => {
-              const name = rowOf.get(removed.base_cash_flow_uuid)?.name ?? 'A base cash flow';
+              const name = rowOf.get(removed.base_cash_flow_uuid)?.name ?? 'An item of the base plan';
               return (
                 <Flex as="span" key={removed.exclusion_uuid} align="center" justify="between" gap="3">
                   <Text as="span">{name}</Text>
@@ -545,10 +646,14 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
           ids={ids}
           people={people}
           partial={dialog.mode === 'override' || (dialog.mode === 'edit' && dialog.row.overrides_cash_flow_id !== null)}
+          focus={flowFocus}
           onSave={save}
         />
       )}
-      <ConfirmationDialog {...dialogProps} isLoading={remove.isPending} />
+      {datesOpen && selectedFlows.length > 0 && (
+        <CashFlowsBulkDialog open onOpenChange={setDatesOpen} flows={selectedFlows} planUuid={plan.uuid} people={people} ids={ids} isScenario={isScenario} onDone={clearSelection} />
+      )}
+      <ConfirmationDialog {...dialogProps} isLoading={remove.isPending || bulk.isPending} />
     </PageStack>
   );
 };

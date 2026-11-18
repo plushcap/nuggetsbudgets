@@ -140,6 +140,17 @@ describe('ClaimingSuggestions', () => {
     expect(first?.params).toEqual({ uuid: PLAN, personUuid: A });
   });
 
+  it('keeps the focus in the suggestions once applied, as the Apply button goes', async () => {
+    mockApi({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => planRow(req.body as object, req.params.personUuid ?? A) });
+    renderWithProviders(
+      <Theme>
+        <ClaimingSuggestions model={model([person({})])} planUuid={PLAN} basePlanUuid={PLAN} isScenario={false} answer={claiming} />
+      </Theme>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Apply the best claim ages to this plan' }));
+    await waitFor(() => expect(screen.getByRole('group', { name: 'Claim age suggestions' })).toHaveFocus());
+  });
+
   it('applies them in a new scenario of the base plan', async () => {
     const SCENARIO = uuidFor(40, 9);
     const server = mockApi({

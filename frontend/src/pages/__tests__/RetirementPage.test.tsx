@@ -629,7 +629,7 @@ describe('RetirementPage', () => {
     renderPage(`/retirement?plan=${SCENARIO_UUID}&tab=people`);
     expect(await screen.findByText('Changed in this scenario')).toBeInTheDocument();
     // What it changed: the rest follows the base plan.
-    expect(screen.getByText('retirement age, planning age')).toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Changed for Sam' })).getAllByRole('listitem').map((item) => item.firstChild?.textContent)).toEqual(['Retirement age', 'Plan to age']);
     await userEvent.click(screen.getByRole('button', { name: 'Use base for Sam' }));
     await waitFor(() => expect(server.calls('DELETE /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
     expect(server.calls('DELETE /retirement/plans/:uuid/people/:personUuid')[0]?.params).toEqual({ uuid: SCENARIO_UUID, personUuid: SAM });
@@ -1652,5 +1652,63 @@ describe('RetirementPage: the Overview’s views, failures, scenarios and first 
     expect(screen.getByText(/at least 85 of every 100 market paths/)).toBeInTheDocument();
     // The focus moves to the glossary, so the keyboard is where the words are.
     expect(document.activeElement?.textContent).toMatch(/^What these mean/);
+  });
+});
+
+describe('RetirementPage: the scenario picker and its menu', () => {
+  it('shows the base before deleting a scenario, so the scenario’s model is never fetched again', async () => {
+    let scenarios = [scenario];
+    const server = serve({
+      'GET /retirement/plans': () => ({ base: basePlan, scenarios }),
+      'DELETE /retirement/scenarios/:uuid': () => {
+        scenarios = [];
+        return ok;
+      },
+    });
+    renderPage(`/retirement?plan=${SCENARIO_UUID}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Scenario' }));
+    const scenarioModels = () => server.calls('GET /retirement/plans/:uuid/model').filter((req) => req.params.uuid === SCENARIO_UUID).length;
+    const before = scenarioModels();
+    expect(before).toBeGreaterThan(0);
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete scenario' }));
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete scenario' }));
+    await waitFor(() => expect(server.calls('DELETE /retirement/scenarios/:uuid')).toHaveLength(1));
+    // The base is shown, and the deleted scenario's model wasn't asked for again (a 404).
+    expect(await screen.findByRole('button', { name: 'Plan' })).toBeInTheDocument();
+    await waitFor(() => expect(server.calls('GET /retirement/plans').length).toBeGreaterThan(1));
+    expect(scenarioModels()).toBe(before);
+    expect(server.unhandled).toEqual([]);
+  });
+
+  it('duplicates a scenario and shows the copy', async () => {
+    const copy = plan({ uuid: uuidFor(40, 3), name: 'Retire early (copy)', parent_plan_uuid: BASE_UUID, settings: {} });
+    let scenarios = [scenario];
+    const server = serve({
+      'GET /retirement/plans': () => ({ base: basePlan, scenarios }),
+      'POST /retirement/plans': () => {
+        scenarios = [scenario, copy];
+        return { status: 201, body: copy };
+      },
+    });
+    renderPage(`/retirement?plan=${SCENARIO_UUID}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Scenario' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Duplicate scenario' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('Retire early (copy)');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Duplicate' }));
+    await waitFor(() => expect(server.calls('POST /retirement/plans')).toHaveLength(1));
+    expect(server.calls('POST /retirement/plans')[0]?.body).toEqual({ name: 'Retire early (copy)', parent_plan_uuid: BASE_UUID, copy_from_plan_uuid: SCENARIO_UUID });
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Plan shown' })).toHaveAttribute('title', 'Retire early (copy)'));
+  });
+
+  it('cuts a long scenario name short in the header, with the whole name in its title', async () => {
+    const long = 'Retire early and move to the coast and travel every winter for ten years or more';
+    serve({}, { plans: { base: basePlan, scenarios: [{ ...scenario, name: long }] } });
+    renderPage(`/retirement?plan=${SCENARIO_UUID}`);
+    const trigger = await screen.findByRole('combobox', { name: 'Plan shown' });
+    expect(trigger).toHaveAttribute('title', long);
+    expect(trigger.className).toMatch(/max-w-\[/);
+    // The subtitle names it too, and breaks inside a long word rather than widen the page.
+    expect(screen.getByText(new RegExp(`Scenario “${long}”`)).className).toMatch(/break-words/);
   });
 });

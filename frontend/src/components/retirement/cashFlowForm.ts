@@ -1,4 +1,4 @@
-import { type RetirementCashFlow, type RetirementCashFlowUpdateInput, type RetirementModelPerson } from '@nuggets/shared';
+import { type CashFlowEndKind, type CashFlowStartKind, type RetirementCashFlow, type RetirementCashFlowUpdateInput, type RetirementModelPerson } from '@nuggets/shared';
 import { createDefaultCashFlowForm, type CashFlowFormData } from '../../types/forms';
 import { amountText, numberOf } from './formParts';
 import { addMonthsToDay } from './retirementText';
@@ -48,12 +48,74 @@ export function cashFlowForm(row: RetirementCashFlow, ids: PersonIds): CashFlowF
 export const hasSurvivorShare = (form: Pick<CashFlowFormData, 'direction' | 'kind'>): boolean =>
   form.direction === 'income' && (form.kind === 'pension' || form.kind === 'annuity');
 
+/** A form's person as the API takes it: 'household' (the household's retirement) and 'none' are no one. */
+const personOf = (uuid: string, ids: PersonIds): number | null => (uuid === 'household' || uuid === 'none' ? null : ids.idOf(uuid));
+
+/** A form's start or end fields (a person's uuid, an age and a date as text). */
+export interface TimingForm {
+  person: string;
+  age_years: string;
+  date: string;
+}
+
+/** A start's or an end's person, age and date as the API takes them: each only where its kind reads it. */
+function timingOf(kind: string, form: TimingForm, ids: PersonIds) {
+  return {
+    person_id: kind === 'retirement' || kind === 'person_age' ? personOf(form.person, ids) : null,
+    age_years: kind === 'person_age' ? numberOf(form.age_years) : null,
+    date: kind === 'date' ? form.date || null : null,
+  };
+}
+
+/** A start's whole group (what a single dialog and the bulk change both send). */
+export function startGroup(kind: CashFlowStartKind, form: TimingForm, ids: PersonIds) {
+  const t = timingOf(kind, form, ids);
+  return { start_kind: kind, start_person_id: t.person_id, start_age_years: t.age_years, start_date: t.date };
+}
+
+/** An end's whole group. */
+export function endGroup(kind: CashFlowEndKind, form: TimingForm, ids: PersonIds) {
+  const t = timingOf(kind, form, ids);
+  return { end_kind: kind, end_person_id: t.person_id, end_age_years: t.age_years, end_date: t.date };
+}
+
+/** A form's start or end fields, by which. */
+export const timingForm = (form: Pick<CashFlowFormData, 'start_person' | 'start_age_years' | 'start_date' | 'end_person' | 'end_age_years' | 'end_date'>, which: 'start' | 'end'): TimingForm =>
+  which === 'start'
+    ? { person: form.start_person, age_years: form.start_age_years, date: form.start_date }
+    : { person: form.end_person, age_years: form.end_age_years, date: form.end_date };
+
+/** The timing fields' names in a form (the single dialog's and the bulk change's are the same). */
+export type TimingFormField = 'start_kind' | 'start_person' | 'start_age_years' | 'start_date' | 'end_kind' | 'end_person' | 'end_age_years' | 'end_date';
+
+/** Where a problem the shared check (cashFlowProblem) names is shown in a form. */
+export const PROBLEM_FORM_FIELD: Readonly<Record<string, TimingFormField | 'every_n_years'>> = {
+  every_n_years: 'every_n_years',
+  start_kind: 'start_kind',
+  start_person_id: 'start_person',
+  start_age_years: 'start_age_years',
+  start_date: 'start_date',
+  end_kind: 'end_kind',
+  end_person_id: 'end_person',
+  end_age_years: 'end_age_years',
+  end_date: 'end_date',
+};
+
+/** What a form says for a missing timing field (any other problem says its own message). */
+export const MISSING_TEXT: Readonly<Partial<Record<TimingFormField, string>>> = {
+  start_person: 'Choose whose age.',
+  start_age_years: 'Give the age.',
+  start_date: 'Give the date.',
+  end_person: 'Choose whose age.',
+  end_age_years: 'Give the age.',
+  end_date: 'Give the date.',
+};
+
 /** The whole row the form says, as a body (every field). */
 export function cashFlowBody(form: CashFlowFormData, ids: PersonIds): CashFlowBody {
-  const person = (uuid: string) => (uuid === 'household' || uuid === 'none' ? null : ids.idOf(uuid));
+  const person = (uuid: string) => personOf(uuid, ids);
   const once = form.frequency === 'once';
   const repeats = form.frequency !== 'monthly' && form.repeats;
-  const startKind = form.start_kind;
   const endKind = once && !repeats ? 'never' : form.end_kind;
   return {
     name: form.name.trim(),
@@ -62,14 +124,8 @@ export function cashFlowBody(form: CashFlowFormData, ids: PersonIds): CashFlowBo
     amount: amountText(form.amount) ?? '0.00',
     frequency: form.frequency,
     every_n_years: repeats ? numberOf(form.every_n_years) : null,
-    start_kind: startKind,
-    start_person_id: startKind === 'retirement' || startKind === 'person_age' ? person(form.start_person) : null,
-    start_age_years: startKind === 'person_age' ? numberOf(form.start_age_years) : null,
-    start_date: startKind === 'date' ? form.start_date || null : null,
-    end_kind: endKind,
-    end_person_id: endKind === 'retirement' || endKind === 'person_age' ? person(form.end_person) : null,
-    end_age_years: endKind === 'person_age' ? numberOf(form.end_age_years) : null,
-    end_date: endKind === 'date' ? form.end_date || null : null,
+    ...startGroup(form.start_kind, timingForm(form, 'start'), ids),
+    ...endGroup(endKind, timingForm(form, 'end'), ids),
     inflation_class: form.inflation_class,
     cola_percent: form.direction === 'income' && form.cola_percent.trim() !== '' ? form.cola_percent.trim() : null,
     essential: form.direction === 'expense' ? form.essential : true,

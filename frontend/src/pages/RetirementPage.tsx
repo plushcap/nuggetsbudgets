@@ -202,7 +202,14 @@ const RetirementPage: React.FC = () => {
       <PageHeader
         eyebrow={eyebrowText('Planning', isScenario ? `Scenario of ${base.name}` : base.name)}
         title="Retirement"
-        subtitle={isScenario ? `Scenario “${plan.name}”: the base plan, with this scenario’s changes marked on each tab.` : SUBTITLE}
+        subtitle={
+          isScenario ? (
+            // A long name breaks inside a word rather than widen the page on a phone.
+            <span className="break-words">{`Scenario “${plan.name}”: the base plan, with this scenario’s changes marked on each tab.`}</span>
+          ) : (
+            SUBTITLE
+          )
+        }
         actions={<ScenarioPicker base={base} scenarios={scenarios} current={plan} onChoose={choosePlan} />}
       />
       {body}

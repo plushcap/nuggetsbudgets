@@ -3,7 +3,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
-import { Badge, Button, Dialog, Flex, Grid, Link as TextLink, Table, Text } from '@radix-ui/themes';
+import { Badge, Button, Checkbox, Dialog, Flex, Grid, Link as TextLink, Table, Text } from '@radix-ui/themes';
 import { Link as RouterLink } from 'react-router-dom';
 import {
   RETIREMENT_LIMITS,
@@ -26,20 +26,24 @@ import { Money } from '../LedgerMoneyFormat';
 import { PageStack } from '../PageContainer';
 import { SMALL_TEXT } from '../templateStyles';
 import { useFormReset } from '../../hooks/useFormReset';
+import { useReturnFocus } from '../../hooks/useReturnFocus';
 import { useAccountsQuery } from '../../hooks/queries/accounts';
 import {
   useDeleteRetirementAccountSettingsMutation,
   usePutRetirementAccountSettingsMutation,
+  useResetRetirementRowFieldsMutation,
   useUpdateAccountRetirementFactsMutation,
   type AccountRetirementFacts,
 } from '../../hooks/queries/retirement';
 import { createDefaultRetirementAccountForm, type RetirementAccountFormData } from '../../types/forms';
 import { centsToAmount } from '../../utils/currency';
 import { EMPTY_LIST } from '../../utils/emptyList';
-import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { listed } from '../investments/reportFigures';
 import ScenarioChange from './ScenarioChange';
+import AccountsBulkDialog, { accountsText } from './AccountsBulkDialog';
+import { fieldLabel } from './retirementFieldLabel';
+import { retirementErrorText } from './retirementErrors';
 import { bodyToSend } from './scenarioBody';
 import { AssetMixEditor, mixForm, mixFormEmpty, mixFormProblem, mixOf } from './AssetMixEditor';
 import { TaxSplitEditor, splitForm, splitFormFromFractions, splitFormProblem, splitOf } from './TaxSplitEditor';
@@ -200,6 +204,7 @@ interface AccountDialogProps {
 const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta, account, model, planUuid, isScenario, people, personId, today }) => {
   const facts = useUpdateAccountRetirementFactsMutation();
   const put = usePutRetirementAccountSettingsMutation();
+  const focus = useReturnFocus();
   const initial = formOf(meta, account, model, meta.owner_person_uuid);
   const { control, handleSubmit, reset, formState, setValue, setError, clearErrors } = useForm<RetirementAccountFormData>({
     defaultValues: initial,
@@ -213,6 +218,8 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
   // The salary a percent is of: the owner's, else the first in-plan person's (as the engine reads it).
   const salaryPerson = people.find((p) => p.uuid === ownerUuid) ?? people.find((p) => p.in_plan);
   const hasHoldings = meta.has_holdings;
+  // The limit's note and its button say what the switch says: only while it is on.
+  const leftOutByLimit = meta.left_out_for_limit && included;
   const { errors } = formState;
   const effective: TaxTreatment = treatment === 'unset' ? meta.suggested_tax_treatment : treatment;
   const mixed = effective === 'mixed';
@@ -224,7 +231,8 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
 
   const mixedOf = (values: RetirementAccountFormData) => (values.tax_treatment === 'unset' ? meta.suggested_tax_treatment : values.tax_treatment) === 'mixed';
 
-  const onSubmit = async (values: RetirementAccountFormData) => {
+  /** Saves the whole form; `leaving` says a left-out account is being left out on purpose (its toast says so). */
+  const save = async (values: RetirementAccountFormData, leaving: boolean) => {
     clearErrors();
     const isMixed = mixedOf(values);
     if (isMixed) {
@@ -271,8 +279,11 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
       // A split stored from when the account was mixed is the server's to drop (it does on any write).
       if (changed(values, initial, PLAN_FIELDS)) {
         const opened = settingsBody(initial, mixedOf(initial));
+        const body = settingsBody(values, isMixed);
         // A scenario stores only what changed here; the rest keeps following the base plan (nothing changed: nothing sent).
-        const data = bodyToSend(settingsBody(values, isMixed), opened, isScenario);
+        // Only the switch changed: only the switch is sent, the rest of the row left as it is.
+        const onlyIncluded = !changed(values, initial, PLAN_FIELDS.filter((key) => key !== 'included'));
+        const data: RetirementAccountSettingsBody = onlyIncluded ? { included: body.included } : bodyToSend(body, opened, isScenario);
         // Including it is sent only when it changed: the server checks an include against the limit of accounts.
         if (values.included === initial.included) delete data.included;
         // The contributions' date only when changed here: unsent, the server sets it to today as they change.
@@ -282,30 +293,33 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
           savedAny = true;
         }
       }
-      // Nothing changed: nothing was saved, so nothing is said.
-      if (savedAny) toast.success(`${meta.name} saved`);
+      // Nothing changed: nothing was saved, so nothing is said. One toast for everything saved.
+      if (savedAny) toast.success(leaving ? `${meta.name} ${onlyLeftOut(values) ? 'left out of the plan' : 'saved and left out of the plan'}` : `${meta.name} saved`);
       onOpenChange(false);
     } catch (err) {
       logger.error({ err }, 'Failed to save a retirement account');
-      toast.error(apiErrorMessage(err, 'Couldn’t save the account'));
+      toast.error(retirementErrorText(err, 'Couldn’t save the account').message);
     }
   };
 
-  /** One left out by the limit of accounts, left out on purpose: stored, so the limit's warning goes once it is under it. */
-  const leaveOut = async () => {
-    try {
-      await put.mutateAsync({ planUuid, accountUuid: meta.account_uuid, data: { included: false } });
-      toast.success(`${meta.name} left out of the plan`);
-      onOpenChange(false);
-    } catch (err) {
-      logger.error({ err }, 'Failed to leave a retirement account out');
-      toast.error(apiErrorMessage(err, 'Couldn’t leave it out'));
-    }
+  /** Whether leaving it out is the only edit: nothing else in the form differs from what it opened with. */
+  const onlyLeftOut = (values: RetirementAccountFormData) =>
+    !changed(values, initial, [...TAX_FACT_FIELDS, ...MIX_FACT_FIELDS, ...PLAN_FIELDS.filter((key) => key !== 'included')]);
+
+  const onSubmit = (values: RetirementAccountFormData) => save(values, false);
+
+  /**
+   * One left out by the limit of accounts, left out on purpose: stored, so the limit's warning goes
+   * once it is under it. The switch goes off and the whole form is saved, the other edits with it.
+   */
+  const leaveOut = () => {
+    setValue('included', false, { shouldDirty: true });
+    void handleSubmit((values) => save(values, true))();
   };
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Content maxWidth="720px">
+      <Dialog.Content maxWidth="720px" {...focus.contentProps}>
         <Dialog.Title>{meta.name}</Dialog.Title>
         <Dialog.Description size="2" color="gray" mb="4">
           Balance: {meta.balance_cents === null ? 'Unavailable' : <Money amount={centsToAmount(meta.balance_cents)} />}
@@ -373,15 +387,15 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
             <FormSection title={isScenario ? 'In this scenario' : 'In this plan'}>
               <ToggleField
                 label="Included in the plan"
-                {...(meta.left_out_for_limit && {
+                {...(leftOutByLimit && {
                   hint: `Included, but left out by the limit: the plan includes at most ${RETIREMENT_LIMITS.plan_accounts} accounts, those it chose first, then the largest balances. Leave out another to make room for this one, or leave this one out.`,
                 })}
                 checked={included}
                 onCheckedChange={(checked) => setValue('included', checked, { shouldDirty: true })}
               />
-              {meta.left_out_for_limit && (
+              {leftOutByLimit && (
                 <Flex>
-                  <Button type="button" size="2" variant="soft" color="gray" loading={put.isPending} onClick={() => void leaveOut()}>
+                  <Button type="button" size="2" variant="soft" color="gray" loading={formState.isSubmitting} onClick={leaveOut}>
                     Leave out of the plan
                   </Button>
                 </Flex>
@@ -564,7 +578,11 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
   const { data: accounts = EMPTY_LIST } = useAccountsQuery(true, { closed: true });
   const facts = useUpdateAccountRetirementFactsMutation();
   const remove = useDeleteRetirementAccountSettingsMutation();
+  const resetFields = useResetRetirementRowFieldsMutation();
   const [editing, setEditing] = useState<string | null>(null);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [busyField, setBusyField] = useState<{ account: string; field: string } | null>(null);
   const accountOf = useMemo(() => new Map(accounts.map((a) => [a.uuid, a])), [accounts]);
   const modelOf = useMemo(() => new Map(answer.model.accounts.map((a) => [a.uuid, a])), [answer.model.accounts]);
   const people = answer.model.people;
@@ -577,7 +595,7 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
       toast.success(`${meta.name}: ${TREATMENT_LABELS[meta.suggested_tax_treatment]}`);
     } catch (err) {
       logger.error({ err }, 'Failed to confirm a tax treatment');
-      toast.error(apiErrorMessage(err, 'Couldn’t save it'));
+      toast.error(retirementErrorText(err, 'Couldn’t save it').message);
     }
   };
 
@@ -587,9 +605,55 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
       toast.success(`${meta.name}: the base plan’s settings again`);
     } catch (err) {
       logger.error({ err }, 'Failed to remove a scenario account row');
-      toast.error(apiErrorMessage(err, 'Couldn’t change it'));
+      toast.error(retirementErrorText(err, 'Couldn’t change it').message);
     }
   };
+
+  /** One group of a scenario's change of an account back to the base's (the group's lead names it); its other changes stay. */
+  const takeBaseField = async (meta: RetirementModelAccountMeta, field: string) => {
+    setBusyField({ account: meta.account_uuid, field });
+    try {
+      await resetFields.mutateAsync({ planUuid: plan.uuid, kind: 'accounts', rowUuid: meta.account_uuid, fields: [field] });
+      toast.success(`${meta.name}: ${fieldLabel(field)} back to the base plan’s`);
+    } catch (err) {
+      logger.error({ err }, 'Failed to reset a scenario account field');
+      toast.error(retirementErrorText(err, 'Couldn’t change it').message);
+    } finally {
+      setBusyField(null);
+    }
+  };
+
+  // Another plan starts with nothing selected (the tab stays mounted while its model loads).
+  const [selectionPlan, setSelectionPlan] = useState(plan.uuid);
+  if (selectionPlan !== plan.uuid) {
+    setSelectionPlan(plan.uuid);
+    setSelected(new Set());
+    setBulkOpen(false);
+  }
+  // The selection in the table's order: only accounts the plan still lists.
+  const selectedAccounts = answer.accounts.filter((meta) => selected.has(meta.account_uuid));
+  if (bulkOpen && selectedAccounts.length === 0) setBulkOpen(false);
+  const clearSelection = () => setSelected(new Set());
+  const nameId = (uuid: string) => `retirement-account-name-${uuid}`;
+  const allUuids = answer.accounts.map((meta) => meta.account_uuid);
+  const toggle = (uuids: readonly string[]) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      const all = uuids.every((uuid) => current.has(uuid));
+      for (const uuid of uuids) {
+        if (all) next.delete(uuid);
+        else next.add(uuid);
+      }
+      return next;
+    });
+  const allChecked = (() => {
+    const count = allUuids.filter((uuid) => selected.has(uuid)).length;
+    return count === 0 ? false : count === allUuids.length ? true : 'indeterminate';
+  })();
+
+  // What the plan starts from: the balances of the accounts it includes and keeps (the "Yes" rows).
+  const inPlan = answer.accounts.filter((meta) => meta.in_model && modelOf.get(meta.account_uuid)?.included && meta.balance_cents !== null);
+  const inPlanCents = inPlan.reduce((sum, meta) => sum + (meta.balance_cents ?? 0), 0);
 
   // Asked only once the account's own row has come (its split's date is on it).
   const stale = answer.accounts.filter((meta) => {
@@ -654,11 +718,45 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
       <TableCard
         title="Accounts"
         note="Asset accounts; liabilities aren’t in a plan yet"
-        minWidth="960px"
+        minWidth="1000px"
         {...(answer.accounts.length === 0 ? { empty: <EmptyState bare compact level="none" title="No accounts" description="Add the household’s accounts on the Accounts page." /> } : {})}
+        {...(selectedAccounts.length > 0
+          ? {
+              toolbar: (
+                <Flex align="center" gap="2" wrap="wrap" px="4" py="2" role="group" aria-label="Selected accounts">
+                  <Text weight="medium" className={SMALL_TEXT} aria-live="polite">
+                    {selectedAccounts.length} selected
+                  </Text>
+                  <Button type="button" size="2" variant="soft" onClick={() => setBulkOpen(true)}>
+                    Change settings…
+                  </Button>
+                  <Button type="button" size="2" variant="ghost" onClick={clearSelection}>
+                    Clear selection
+                  </Button>
+                </Flex>
+              ),
+            }
+          : {})}
+        {...(answer.accounts.length > 0
+          ? {
+              footer: (
+                <Flex align="center" justify="between" gap="3" wrap="wrap" px="4" py="3">
+                  <Text weight="medium">{accountsText(inPlan.length)} in the plan</Text>
+                  <Text weight="medium">
+                    <Money amount={centsToAmount(inPlanCents)} wholeUnits />
+                  </Text>
+                </Flex>
+              ),
+            }
+          : {})}
       >
         <Table.Header>
           <Table.Row>
+            <Table.ColumnHeaderCell width="1%">
+              <Flex align="center">
+                <Checkbox aria-label="Select every account" checked={allChecked} onCheckedChange={() => toggle(allUuids)} />
+              </Flex>
+            </Table.ColumnHeaderCell>
             <Table.ColumnHeaderCell>Account</Table.ColumnHeaderCell>
             <MoneyHeaderCell>Balance</MoneyHeaderCell>
             <Table.ColumnHeaderCell>Taxed as</Table.ColumnHeaderCell>
@@ -679,9 +777,15 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
             const source = allocationSourceText(meta, today);
             return (
               <TableRow key={meta.account_uuid}>
+                <Table.Cell>
+                  <Flex align="center">
+                    {/* Named by the account itself (under "Select every account"), so the row still reads as the account first. */}
+                    <Checkbox aria-labelledby={nameId(meta.account_uuid)} checked={selected.has(meta.account_uuid)} onCheckedChange={() => toggle([meta.account_uuid])} />
+                  </Flex>
+                </Table.Cell>
                 <Table.RowHeaderCell>
                   <Flex direction="column" gap="1">
-                    <Text>{meta.name}</Text>
+                    <Text id={nameId(meta.account_uuid)}>{meta.name}</Text>
                     <ScenarioChange
                       source={meta.source}
                       isScenario={isScenario}
@@ -689,6 +793,8 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                       kind="accounts"
                       fields={meta.settings?.overridden_fields}
                       onUseBase={() => void restoreBase(meta)}
+                      onUseBaseField={(field) => void takeBaseField(meta, field)}
+                      busyField={busyField?.account === meta.account_uuid ? busyField.field : null}
                       busy={remove.isPending}
                     />
                   </Flex>
@@ -779,6 +885,9 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
           personId={personId}
           today={today}
         />
+      )}
+      {bulkOpen && selectedAccounts.length > 0 && (
+        <AccountsBulkDialog open onOpenChange={setBulkOpen} accounts={selectedAccounts} allAccounts={answer.accounts} planUuid={plan.uuid} isScenario={isScenario} onDone={clearSelection} />
       )}
     </PageStack>
   );

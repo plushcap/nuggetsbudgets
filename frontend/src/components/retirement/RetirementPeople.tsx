@@ -12,7 +12,10 @@ import {
   SS_MAX_CLAIM_AGE_MONTHS,
   SS_MIN_CLAIM_AGE_MONTHS,
   SS_SURVIVOR_MIN_AGE_MONTHS,
+  RETIREMENT_SALARY_GROWTH_MAX_PERCENT,
+  RETIREMENT_SALARY_GROWTH_MIN_PERCENT,
   claimFactor,
+  planPersonAgeProblem,
   defaultPre65MonthlyCents,
   planBenefitAtFraCents,
   fullRetirementAgeMonths,
@@ -33,8 +36,14 @@ import { Money } from '../LedgerMoneyFormat';
 import { PageStack } from '../PageContainer';
 import { SMALL_TEXT } from '../templateStyles';
 import { useFormReset } from '../../hooks/useFormReset';
-import { useDeleteRetirementPlanPersonMutation, useHouseholdPeopleQuery, usePutRetirementPlanPersonMutation } from '../../hooks/queries/retirement';
-import { createDefaultPlanPersonForm, type PlanPersonFormData } from '../../types/forms';
+import { useReturnFocus } from '../../hooks/useReturnFocus';
+import {
+  useDeleteRetirementPlanPersonMutation,
+  useHouseholdPeopleQuery,
+  usePutRetirementPlanPersonMutation,
+  useResetRetirementRowFieldsMutation,
+} from '../../hooks/queries/retirement';
+import { DEFAULT_RETIREMENT_AGE_YEARS, createDefaultPlanPersonForm, type PlanPersonFormData } from '../../types/forms';
 import { centsToAmount } from '../../utils/currency';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
@@ -43,6 +52,9 @@ import { websiteHref } from '../../utils/safeUrls';
 import HouseholdPeopleCard from './HouseholdPeopleCard';
 import SocialSecurityStatementPanel from './SocialSecurityStatementPanel';
 import ScenarioChange from './ScenarioChange';
+import TakeOutOfPlanDialog from './TakeOutOfPlanDialog';
+import { retirementErrorText } from './retirementErrors';
+import { fieldLabel } from './retirementFieldLabel';
 import { bodyToSend } from './scenarioBody';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, numberText, type Choice } from './formParts';
 import { ClaimingSuggestions, CoverageNotes } from './SocialSecurityClaiming';
@@ -51,15 +63,15 @@ import type { RetirementTabProps } from './types';
 
 const FRA = 'fra';
 
-const planPersonSchema = z.object({
+const planPersonFields = z.object({
   working: z.boolean(),
   retirement_age_years: numberText('Retirement age', 0, 120, { decimals: 0 }),
   retirement_age_months: z.string(),
   annual_salary: amountValue('Salary', { optional: true }),
-  salary_growth_percent: numberText('Salary growth', -50, 50, { decimals: 3 }),
+  salary_growth_percent: numberText('Raises above inflation', RETIREMENT_SALARY_GROWTH_MIN_PERCENT, RETIREMENT_SALARY_GROWTH_MAX_PERCENT, { decimals: 3 }),
   ss_benefit_at_fra: amountValue('Benefit at full retirement age', { optional: true }),
   ss_claim_age: z.string(),
-  planning_age_years: numberText('Planning age', 50, 120, { decimals: 0 }),
+  planning_age_years: numberText('Plan to age', 50, 120, { decimals: 0 }),
   death_age_years: numberText('Dies at age', 0, 120, { decimals: 0, optional: true }),
   ss_benefit_in_payment: amountValue('Social Security already received', { optional: true }),
   healthcare_included: z.boolean(),
@@ -69,6 +81,53 @@ const planPersonSchema = z.object({
   salary_as_of: z.string(),
   ss_benefit_as_of: z.string(),
 });
+
+/** The form's retirement age in months; null when not working. */
+const retirementMonthsOf = (values: Pick<PlanPersonFormData, 'working' | 'retirement_age_years' | 'retirement_age_months'>): number | null =>
+  values.working ? Number(values.retirement_age_years) * 12 + Number(values.retirement_age_months) : null;
+
+/** The form's field a server refusal of a plan person's field is shown on (the rest go in a toast). */
+const FORM_FIELD_OF: Readonly<Record<string, keyof PlanPersonFormData>> = {
+  retirement_age_months: 'retirement_age_years',
+  annual_salary: 'annual_salary',
+  salary_growth_percent: 'salary_growth_percent',
+  ss_benefit_at_fra: 'ss_benefit_at_fra',
+  ss_claim_age_months: 'ss_claim_age',
+  planning_age_years: 'planning_age_years',
+  death_age_years: 'death_age_years',
+  ss_benefit_in_payment: 'ss_benefit_in_payment',
+  healthcare_pre65_monthly: 'healthcare_pre65_monthly',
+  healthcare_medicare_monthly: 'healthcare_medicare_monthly',
+  ss_survivor_claim_age_months: 'ss_survivor_claim_age',
+  salary_as_of: 'salary_as_of',
+  ss_benefit_as_of: 'ss_benefit_as_of',
+};
+
+/** The form's fields shown only while "Still working" is on. */
+const WORK_FIELDS: readonly (keyof PlanPersonFormData)[] = ['retirement_age_years', 'annual_salary', 'salary_growth_percent', 'salary_as_of'];
+
+/**
+ * The form's checks, with the server's of the ages (planPersonAgeProblem): a retirement age from
+ * their age today to their plan-to age, a plan-to age above their age today. In a scenario only the
+ * ages changed here are checked, as the server checks only the ages a write sends (`opened`: the
+ * ages the dialog opened with); the base plan's row is sent whole, so all of them.
+ */
+const planPersonSchema = (birthDate: string, today: string, opened: { retirement_age_months: number | null; planning_age_years: number } | null) =>
+  planPersonFields.superRefine((values, context) => {
+    const years = values.retirement_age_years.trim();
+    const planTo = values.planning_age_years.trim();
+    // An unreadable number is its own field's error already.
+    if (!/^\d+$/.test(planTo) || (values.working && !/^\d+$/.test(years))) return;
+    const ages = { birth_date: birthDate, retirement_age_months: retirementMonthsOf(values), planning_age_years: Number(planTo) };
+    const sent = opened
+      ? [
+          ...(ages.retirement_age_months !== opened.retirement_age_months ? ['retirement_age_months'] : []),
+          ...(ages.planning_age_years !== opened.planning_age_years ? ['planning_age_years'] : []),
+        ]
+      : undefined;
+    const problem = planPersonAgeProblem(ages, today, sent);
+    if (problem) context.addIssue({ code: 'custom', path: [problem.field === 'retirement_age_months' ? 'retirement_age_years' : 'planning_age_years'], message: problem.message });
+  });
 
 const OWN = 'own';
 
@@ -99,7 +158,7 @@ const formOf = (person: RetirementModelPerson): PlanPersonFormData => {
   const healthcare = person.healthcare ?? null;
   return {
     working: age !== null,
-    retirement_age_years: String(Math.floor((age ?? 65 * 12) / 12)),
+    retirement_age_years: String(Math.floor((age ?? DEFAULT_RETIREMENT_AGE_YEARS * 12) / 12)),
     retirement_age_months: String((age ?? 0) % 12),
     annual_salary: person.annual_salary_cents ? centsToAmount(person.annual_salary_cents) : null,
     salary_growth_percent: String(person.salary_growth_percent),
@@ -331,7 +390,7 @@ interface PlanPersonDialogProps {
 
 /** The body the form says. */
 const personBody = (values: PlanPersonFormData): RetirementPlanPersonBody => ({
-  retirement_age_months: values.working ? Number(values.retirement_age_years) * 12 + Number(values.retirement_age_months) : null,
+  retirement_age_months: retirementMonthsOf(values),
   // Not working is no salary: the server refuses a salary without a retirement age.
   annual_salary: values.working ? (amountText(values.annual_salary) ?? '0.00') : '0.00',
   salary_growth_percent: values.salary_growth_percent.trim(),
@@ -353,10 +412,12 @@ const AS_OF_FIELDS = ['salary_as_of', 'ss_benefit_as_of'] as const;
 
 const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange, person, planUuid, isScenario, startDate, cashFlows, people, settings, today, married = false }) => {
   const put = usePutRetirementPlanPersonMutation();
+  const focus = useReturnFocus();
   const initial = formOf(person);
-  const { control, handleSubmit, reset, formState, setValue } = useForm<PlanPersonFormData>({
+  const openedAges = isScenario ? { retirement_age_months: retirementMonthsOf(initial), planning_age_years: Number(initial.planning_age_years) } : null;
+  const { control, handleSubmit, reset, formState, setValue, setError } = useForm<PlanPersonFormData>({
     defaultValues: initial,
-    resolver: zodResolver(planPersonSchema) as never,
+    resolver: zodResolver(planPersonSchema(person.birth_date, today, openedAges)) as never,
   });
   useFormReset(reset, initial, [open, person.uuid]);
   const working = useWatch({ control, name: 'working' });
@@ -399,13 +460,17 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
       onOpenChange(false);
     } catch (err) {
       logger.error({ err }, 'Failed to save a plan person');
-      toast.error(apiErrorMessage(err, 'Couldn’t save it'));
+      // A refusal of one field the form shows is said on it, in the page's words; the rest in a toast.
+      const { field, message } = retirementErrorText(err, 'Couldn’t save it');
+      const formField = field === null ? undefined : FORM_FIELD_OF[field];
+      if (formField !== undefined && (values.working || !WORK_FIELDS.includes(formField))) setError(formField, { message }, { shouldFocus: true });
+      else toast.error(message);
     }
   };
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Content maxWidth="600px">
+      <Dialog.Content maxWidth="600px" {...focus.contentProps}>
         <Dialog.Title>{person.name} in the plan</Dialog.Title>
         <Dialog.Description size="2" color="gray" mb="4">
           Amounts are in today’s dollars; the plan adjusts them for inflation.
@@ -592,29 +657,80 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
   const household = data?.people ?? EMPTY_LIST;
   const put = usePutRetirementPlanPersonMutation();
   const remove = useDeleteRetirementPlanPersonMutation();
+  const resetFields = useResetRetirementRowFieldsMutation();
   const [editing, setEditing] = useState<RetirementModelPerson | null>(null);
+  // The person "Take out of the plan" asks about.
+  const [takingOut, setTakingOut] = useState<RetirementModelPerson | null>(null);
+  const [busyField, setBusyField] = useState<string | null>(null);
   const people = answer.model.people;
-  const sourceOf = (uuid: string) => answer.people.find((p) => p.person_uuid === uuid)?.source ?? 'default';
+  const metaOf = (uuid: string) => answer.people.find((p) => p.person_uuid === uuid);
+  const sourceOf = (uuid: string) => metaOf(uuid)?.source ?? 'default';
 
+  /**
+   * Into the plan: one whose figures were kept (a row out of the plan) comes back as they were
+   * (in_plan: true); one with no row starts from the defaults.
+   */
   const addToPlan = async (person: RetirementModelPerson) => {
     try {
-      await put.mutateAsync({ planUuid: plan.uuid, personUuid: person.uuid, data: {} });
+      await put.mutateAsync({ planUuid: plan.uuid, personUuid: person.uuid, data: sourceOf(person.uuid) === 'default' ? {} : { in_plan: true } });
       toast.success(`${person.name} added to the plan`);
     } catch (err) {
       logger.error({ err }, 'Failed to add a person to a plan');
-      toast.error(apiErrorMessage(err, 'Couldn’t add them'));
+      toast.error(retirementErrorText(err, 'Couldn’t add them').message);
+    }
+  };
+
+  /** Out of the plan (or, in a scenario, of this scenario) with their figures kept, for adding them back. */
+  const keepOut = async (person: RetirementModelPerson) => {
+    try {
+      await put.mutateAsync({ planUuid: plan.uuid, personUuid: person.uuid, data: { in_plan: false } });
+      toast.success(isScenario ? `${person.name} taken out of this scenario: Use base puts them back` : `${person.name} taken out of the plan, their figures kept`);
+      setTakingOut(null);
+    } catch (err) {
+      logger.error({ err }, 'Failed to take a person out of a plan');
+      toast.error(retirementErrorText(err, 'Couldn’t take them out').message);
     }
   };
 
   const removeRow = async (person: RetirementModelPerson, useBase: boolean) => {
     try {
       await remove.mutateAsync({ planUuid: plan.uuid, personUuid: person.uuid });
-      toast.success(useBase ? `${person.name}: the base plan’s figures again` : `${person.name} taken out of the plan`);
+      toast.success(useBase ? `${person.name}: the base plan’s figures again` : `${person.name} taken out of the plan, their figures deleted`);
+      setTakingOut(null);
     } catch (err) {
       logger.error({ err }, 'Failed to remove a plan person');
       toast.error(apiErrorMessage(err, 'Couldn’t change it'));
     }
   };
+
+  /** One field of a scenario's row back to the base plan's (with the fields it goes with). */
+  const restoreBaseField = async (person: RetirementModelPerson, field: string) => {
+    setBusyField(field);
+    try {
+      await resetFields.mutateAsync({ planUuid: plan.uuid, kind: 'people', rowUuid: person.uuid, fields: [field] });
+      toast.success(`${person.name}: the base plan’s ${fieldLabel(field)} again`);
+    } catch (err) {
+      logger.error({ err }, 'Failed to put a plan person’s field back to the base');
+      toast.error(retirementErrorText(err, 'Couldn’t change it').message);
+    } finally {
+      setBusyField(null);
+    }
+  };
+
+  /** "Changed in this scenario", with Use base for the row and for each field it changes. */
+  const scenarioChange = (person: RetirementModelPerson) => (
+    <ScenarioChange
+      source={sourceOf(person.uuid)}
+      isScenario={isScenario}
+      what={person.name}
+      kind="people"
+      fields={metaOf(person.uuid)?.overridden_fields}
+      onUseBase={() => void removeRow(person, true)}
+      busy={remove.isPending}
+      onUseBaseField={(field) => void restoreBaseField(person, field)}
+      busyField={busyField}
+    />
+  );
 
   const inPlan = people.filter((p) => p.in_plan);
   const outOfPlan = people.filter((p) => !p.in_plan);
@@ -634,7 +750,6 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
       )}
       <Grid columns={{ initial: '1', md: '2' }} gap="4">
         {inPlan.map((person) => {
-          const source = sourceOf(person.uuid);
           const claimMonths = person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date);
           const benefit = planBenefitAtFraCents(answer.model, person);
           const inPaymentCents = person.ss_benefit_in_payment_cents ?? null;
@@ -647,15 +762,7 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
               padded
               aside={
                 <Flex gap="2" align="center" wrap="wrap">
-                  <ScenarioChange
-                    source={source}
-                    isScenario={isScenario}
-                    what={person.name}
-                    kind="people"
-                    fields={answer.people.find((p) => p.person_uuid === person.uuid)?.overridden_fields}
-                    onUseBase={() => void removeRow(person, true)}
-                    busy={remove.isPending}
-                  />
+                  {scenarioChange(person)}
                   <Button size="2" variant="soft" onClick={() => setEditing(person)} aria-label={`Edit ${person.name}’s plan`}>
                     Edit
                   </Button>
@@ -663,13 +770,20 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
               }
             >
               <KeyValueList density="compact">
-                <KeyValueRow label="Retires at" value={person.retirement_age_months === null ? 'Not working' : ageText(person.retirement_age_months)} />
-                <KeyValueRow
-                  label="Salary, a year"
-                  value={<Money amount={centsToAmount(person.annual_salary_cents)} />}
-                  {...(person.annual_salary_cents > 0 && person.salary_as_of ? { note: `As of ${mediumDate(person.salary_as_of)}` } : {})}
-                />
-                <KeyValueRow label="Raises above inflation" value={`${percentText(person.salary_growth_percent)} a year`} />
+                {person.retirement_age_months === null ? (
+                  // Not working: no salary, raises or salary date to show.
+                  <KeyValueRow label="Retires at" value="Not working" note="Already retired, or not working: no salary in the plan" />
+                ) : (
+                  <>
+                    <KeyValueRow label="Retires at" value={ageText(person.retirement_age_months)} />
+                    <KeyValueRow
+                      label="Salary, a year"
+                      value={<Money amount={centsToAmount(person.annual_salary_cents)} />}
+                      {...(person.annual_salary_cents > 0 && person.salary_as_of ? { note: `As of ${mediumDate(person.salary_as_of)}` } : {})}
+                    />
+                    <KeyValueRow label="Raises above inflation" value={`${percentText(person.salary_growth_percent)} a year`} />
+                  </>
+                )}
                 {inPaymentCents !== null ? (
                   <KeyValueRow
                     label="Already receiving Social Security"
@@ -730,13 +844,18 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
                 )}
               </KeyValueList>
               <SocialSecurityStatementPanel person={person} people={people} startDate={answer.model.start_date} today={today} cashFlows={answer.model.cash_flows} settings={answer.model.settings} />
-              {!isScenario && (
-                <Flex mt="3">
-                  <Button size="1" variant="ghost" color="gray" onClick={() => void removeRow(person, false)} aria-label={`Take ${person.name} out of the plan`}>
+              <Flex mt="3">
+                {isScenario ? (
+                  // In a scenario nothing is lost: the base plan keeps their figures, and Use base puts them back.
+                  <Button size="1" variant="ghost" color="gray" onClick={() => void keepOut(person)} disabled={put.isPending} aria-label={`Take ${person.name} out of this scenario`}>
+                    Take out of this scenario
+                  </Button>
+                ) : (
+                  <Button size="1" variant="ghost" color="gray" onClick={() => setTakingOut(person)} aria-label={`Take ${person.name} out of the plan`}>
                     Take out of the plan
                   </Button>
-                </Flex>
-              )}
+                )}
+              </Flex>
             </SectionCard>
           );
         })}
@@ -747,12 +866,21 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
           description="Children and others count for milestones (a college cost at 18) and a child’s Social Security benefit on a parent’s record, not for salaries of their own."
           padded
         >
-          <Flex direction="column" gap="2">
+          <Flex direction="column" gap="3">
             {outOfPlan.map((person) => (
-              <Flex key={person.uuid} justify="between" align="center" gap="3">
-                <Text>
-                  {person.name} <Badge color="gray">{RELATIONSHIP_LABELS[person.relationship]}</Badge>
-                </Text>
+              <Flex key={person.uuid} justify="between" align="center" gap="3" wrap="wrap">
+                <Flex direction="column" gap="1" minWidth="0">
+                  <Text>
+                    {person.name} <Badge color="gray">{RELATIONSHIP_LABELS[person.relationship]}</Badge>
+                  </Text>
+                  {/* A row out of the plan keeps their figures: adding them back restores them. */}
+                  {sourceOf(person.uuid) !== 'default' && (
+                    <Text color="gray" className={SMALL_TEXT}>
+                      {person.name}’s figures are kept: adding them back to the plan restores them.
+                    </Text>
+                  )}
+                  {scenarioChange(person)}
+                </Flex>
                 <Button size="1" variant="soft" onClick={() => void addToPlan(person)} disabled={put.isPending} aria-label={`Add ${person.name} to the plan`}>
                   Add to the plan
                 </Button>
@@ -764,6 +892,13 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
       {!ssOff && inPlan.length > 0 && <ClaimingSuggestions model={answer.model} planUuid={plan.uuid} basePlanUuid={answer.plan.base_plan_uuid} isScenario={isScenario} />}
       {!ssOff && <CoverageNotes model={answer.model} />}
       <HouseholdPeopleCard people={household} loading={isLoading} />
+      <TakeOutOfPlanDialog
+        name={takingOut?.name ?? null}
+        onKeep={() => takingOut && void keepOut(takingOut)}
+        onDelete={() => takingOut && void removeRow(takingOut, false)}
+        onCancel={() => setTakingOut(null)}
+        busy={put.isPending || remove.isPending}
+      />
       {editing && <PlanPersonDialog married={ssPlans.get(editing.uuid)?.eligibility === 'spouse' || Boolean(editing.former_spouse?.death_date)} open={editing !== null} onOpenChange={(open) => !open && setEditing(null)} person={editing} planUuid={plan.uuid} isScenario={isScenario} startDate={answer.model.start_date} cashFlows={answer.model.cash_flows} settings={answer.model.settings} people={people} today={today} />}
     </PageStack>
   );
