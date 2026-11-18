@@ -107,6 +107,56 @@ describe('AnswerCards: the headline at the plan’s confidence', () => {
     expect(lasts).toHaveTextContent('At steady returns:');
   });
 
+  it('says the age each person planned and how often the plan as set lasts, in red below the target', () => {
+    // Planned at 55, earliest at 58: the plan as set lasts in 62% of the paths, under 85%.
+    const single = model([person({ retirement_age_months: 55 * 12 })]);
+    renderCards({ model: single, confidence: confidence({ success_rate: 0.62, earliest: [{ person_uuid: 'a', age_months: 58 * 12, date: '2028-03-01' }], joint: null }) });
+    const band = screen.getByRole('group', { name: 'Plan' });
+    const card = within(band).getByText('Morgan retires · 85% confidence').parentElement as HTMLElement;
+    expect(card).toHaveTextContent('at 58');
+    const planned = within(card).getByText('As planned, at 55: the plan as set lasts in 62% of market paths, short of 85%');
+    expect(planned).toHaveClass('text-[var(--red-11)]');
+  });
+
+  it('says the planned age in green when the plan as set reaches the target', () => {
+    renderCards({ model: couple, confidence: confidence({ success_rate: 0.9 }) });
+    const band = screen.getByRole('group', { name: 'Plan' });
+    const card = within(band).getByText('Morgan retires · 85% confidence').parentElement as HTMLElement;
+    expect(within(card).getByText('As planned, at 65: the plan as set lasts in 90% of market paths')).toHaveClass('text-[var(--green-11)]');
+  });
+
+  it('says the planned age at steady returns when the plan was too large to simulate', () => {
+    const single = model([person({ retirement_age_months: 55 * 12 })]);
+    const projection = { ...projectRetirement(single), summary: { ...projectRetirement(single).summary, success: false } };
+    renderCards({ model: single, projection, confidence: confidence({ basis: 'steady_returns', success_rate: null, paths: 0, earliest: [{ person_uuid: 'a', age_months: 58 * 12, date: '2028-03-01' }], joint: null }) });
+    const card = within(screen.getByRole('group', { name: 'Plan' })).getByText('Morgan retires · steady returns').parentElement as HTMLElement;
+    expect(within(card).getByText('As planned, at 55: the plan as set runs short at steady returns')).toHaveClass('text-[var(--red-11)]');
+  });
+
+  it('says the planned age under a card that found no date', () => {
+    const single = model([person({ retirement_age_months: 55 * 12 })]);
+    renderCards({ model: single, confidence: confidence({ success_rate: 0.1, earliest: [{ person_uuid: 'a', age_months: null, date: null }], joint: null }) });
+    expect(within(screen.getByRole('group', { name: 'Plan' })).getByText('As planned, at 55: the plan as set lasts in 10% of market paths, short of 85%')).toBeInTheDocument();
+  });
+
+  it('counts the target as the solver does: 57 of 100 paths meets 57%, in green on both cards', () => {
+    const single = model([person({ retirement_age_months: 55 * 12 })]);
+    const settings = { ...single.settings, simulation: { ...single.settings.simulation, target_success_percent: 57 } };
+    renderCards({ model: { ...single, settings }, confidence: confidence({ target_success_percent: 57, paths: 100, success_rate: 0.57, earliest: [{ person_uuid: 'a', age_months: 55 * 12, date: '2025-03-01' }], joint: null }) });
+    const band = screen.getByRole('group', { name: 'Plan' });
+    expect(within(band).getByText('As planned, at 55: the plan as set lasts in 57% of market paths')).toHaveClass('text-[var(--green-11)]');
+    expect(within(band).getByText('57% of market paths')).toHaveClass('text-[var(--green-11)]');
+  });
+
+  it('never says a share short of the target rounds up to it', () => {
+    // 254 of 300 paths is 84.67%: shown 84.6%, not "85%, short of 85%".
+    const single = model([person({ retirement_age_months: 55 * 12 })]);
+    renderCards({ model: single, confidence: confidence({ paths: 300, success_rate: 254 / 300, earliest: [{ person_uuid: 'a', age_months: 58 * 12, date: '2028-03-01' }], joint: null }) });
+    const band = screen.getByRole('group', { name: 'Plan' });
+    expect(within(band).getByText('As planned, at 55: the plan as set lasts in 84.6% of market paths, short of 85%')).toHaveClass('text-[var(--red-11)]');
+    expect(within(band).getByText('84.6% of market paths')).toHaveClass('text-[var(--red-11)]');
+  });
+
   it('says plainly when the plan was too large to simulate', () => {
     const single = model([person({})]);
     renderCards({ model: single, confidence: confidence({ basis: 'steady_returns', success_rate: null, paths: 0, earliest: [{ person_uuid: 'a', age_months: 60 * 12, date: '2030-03-15' }], joint: null }) });

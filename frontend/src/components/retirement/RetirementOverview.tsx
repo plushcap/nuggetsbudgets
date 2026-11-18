@@ -21,6 +21,7 @@ import {
   type SustainableSpending,
 } from '@nuggets/shared';
 import StatBand, { Stat } from '../StatBand';
+import { TONE_TEXT } from '../displayTones';
 import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../TableCard';
 import Notice from '../Notice';
 import PageLoader from '../PageLoader';
@@ -142,18 +143,51 @@ const spendingValue = (spending: SustainableSpending): React.ReactNode =>
     <Whole cents={spending.monthly_spending_cents} />
   );
 
+/** A line of a note in a colour of its own: the plan as set, red when it falls short. */
+interface ToneLine {
+  text: string;
+  tone: 'green' | 'red';
+}
+
 /** A note of a few lines, each under the last (the age, the condition, the steady-returns answer); empty ones left out. */
-const Lines: React.FC<{ lines: readonly (string | null | undefined)[] }> = ({ lines }) => (
+const Lines: React.FC<{ lines: readonly (string | ToneLine | null | undefined)[] }> = ({ lines }) => (
   <>
     {lines
-      .filter((line): line is string => Boolean(line))
-      .map((line) => (
-        <Box as="span" display="block" key={line}>
-          {line}
-        </Box>
-      ))}
+      .filter((line): line is string | ToneLine => Boolean(line))
+      .map((line) =>
+        typeof line === 'string' ? (
+          <Box as="span" display="block" key={line}>
+            {line}
+          </Box>
+        ) : (
+          <Box as="span" display="block" key={line.text} className={TONE_TEXT[line.tone]}>
+            {line.text}
+          </Box>
+        ),
+      )}
   </>
 );
+
+/**
+ * Whether the plan as set meets the target confidence: the paths it lasts in against the paths
+ * needed, counted as the solver counts them (a share times 100 isn't exact: 0.57 * 100 is
+ * 56.99…, which would call a plan that meets 57% short of it).
+ */
+export function meetsTarget(successRate: number, paths: number, target: number): boolean {
+  if (paths <= 0) return successRate * 100 >= target - 1e-9;
+  const needed = Math.max(1, Math.ceil((target / 100) * paths - 1e-9));
+  return Math.round(successRate * paths) >= needed;
+}
+
+/**
+ * The share of the paths a plan lasts in, said so it agrees with the target: a share short of it
+ * that would round up to it ("85%, short of 85%") gets a decimal, never more than it has.
+ */
+export function shareText(successRate: number, holds: boolean, target: number): string {
+  const percent = successRate * 100;
+  if (!holds && Math.round(percent) >= target) return `${(Math.floor(percent * 10) / 10).toFixed(1)}%`;
+  return chanceText(successRate);
+}
 
 interface AnswerCardsProps {
   model: RetirementModel;
@@ -217,6 +251,22 @@ export const AnswerCards: React.FC<AnswerCardsProps> = ({ model, projection, sol
     </Stat>
   );
   const working = confidence?.earliest.map((e) => e.person_uuid) ?? [];
+  /**
+   * A person's planned age and how the plan as set does with it (everyone at their planned ages):
+   * the share of the market paths that last against the target, or at steady returns when it
+   * wasn't simulated. Beside the earliest age, it says whether the age they set holds.
+   */
+  const plannedLine = (personUuid: string): ToneLine | null => {
+    const planned = model.people.find((p) => p.uuid === personUuid)?.retirement_age_months ?? null;
+    if (planned === null || confidence === null) return null;
+    const asPlanned = `As planned, at ${ageText(planned)}`;
+    if (simulated && confidence.success_rate !== null) {
+      const holds = meetsTarget(confidence.success_rate, confidence.paths, target);
+      const share = `${asPlanned}: the plan as set lasts in ${shareText(confidence.success_rate, holds, target)} of market paths`;
+      return { text: holds ? share : `${share}, short of ${target}%`, tone: holds ? 'green' : 'red' };
+    }
+    return summary.success ? { text: `${asPlanned}: the plan as set lasts at steady returns`, tone: 'green' } : { text: `${asPlanned}: the plan as set runs short at steady returns`, tone: 'red' };
+  };
 
   /** With two or more working people: all of them retiring in one month. */
   const jointCard = (): React.ReactNode => {
@@ -249,14 +299,14 @@ export const AnswerCards: React.FC<AnswerCardsProps> = ({ model, projection, sol
             const condition = earliestFor(working.filter((u) => u !== answer.person_uuid).map(nameOf));
             const steady = confidence.steady.earliest.find((e) => e.person_uuid === answer.person_uuid);
             if (answer.date === null || answer.age_months === null) {
-              return noDate(cardLabel, <Lines lines={[condition, fallback, steadyLine(steady?.date) ?? 'the plan doesn’t hold even at 75']} />);
+              return noDate(cardLabel, <Lines lines={[plannedLine(answer.person_uuid), condition, fallback, steadyLine(steady?.date) ?? 'the plan doesn’t hold even at 75']} />);
             }
             return (
               <Stat
                 key={answer.person_uuid}
                 label={cardLabel}
                 value={monthYear(answer.date)}
-                note={<Lines lines={[`at ${ageText(answer.age_months)}`, condition, fallback, steadyLine(steady?.date)]} />}
+                note={<Lines lines={[`at ${ageText(answer.age_months)}`, plannedLine(answer.person_uuid), condition, fallback, steadyLine(steady?.date)]} />}
               />
             );
           })}
@@ -269,8 +319,8 @@ export const AnswerCards: React.FC<AnswerCardsProps> = ({ model, projection, sol
           ? { value: '…', note: `At steady returns: ${summary.success ? 'yes, ' : ''}${steadySummary}` }
           : confidence !== null && confidence.basis === 'simulation' && confidence.success_rate !== null
             ? {
-                value: `${chanceText(confidence.success_rate)} of market paths`,
-                tone: confidence.success_rate * 100 >= target ? ('green' as const) : ('red' as const),
+                value: `${shareText(confidence.success_rate, meetsTarget(confidence.success_rate, confidence.paths, target), target)} of market paths`,
+                tone: meetsTarget(confidence.success_rate, confidence.paths, target) ? ('green' as const) : ('red' as const),
                 note: `At steady returns: ${summary.success ? 'yes, ' : ''}${steadySummary}`,
               }
             : { value: summary.success ? 'Yes' : 'No', tone: summary.success ? ('green' as const) : ('red' as const), note: `at steady returns: ${steadySummary}` })}
