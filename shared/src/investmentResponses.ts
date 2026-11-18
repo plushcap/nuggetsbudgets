@@ -200,6 +200,31 @@ export type FeeResult = z.infer<typeof feeResponseSchema>;
 export const costBasisMethodResponseSchema = z.object({ uuid: z.uuid() });
 export type CostBasisMethodResult = z.infer<typeof costBasisMethodResponseSchema>;
 
+/**
+ * GET /cost-basis-method?account=: the account's own method (`method_set` false: none is set, and a
+ * sale uses FIFO) and each security in it with a method of its own, which wins over the account's.
+ */
+export const costBasisMethodsResponseSchema = z.object({
+  account_uuid: z.uuid(),
+  method: costBasisMethod,
+  method_set: z.boolean(),
+  /** Whether a dividend of a security with no setting of its own buys more of it (DRIP). */
+  drip_enabled: z.boolean(),
+  securities: z.array(
+    z.object({
+      security_uuid: z.uuid(),
+      ticker: z.string(),
+      name: z.string(),
+      method: costBasisMethod,
+      drip_enabled: z.boolean(),
+    }),
+  ),
+});
+export type CostBasisMethods = z.infer<typeof costBasisMethodsResponseSchema>;
+
+/** DELETE /cost-basis-method: the security's own method was removed. */
+export const costBasisOverrideDeletedSchema = z.object({ deleted: z.literal(true) });
+
 // --- corporate actions --------------------------------------------------------
 // Each answers what it changed, or with `dry_run` what it would change, writing nothing.
 
@@ -473,13 +498,19 @@ export const sellTaxEstimateSchema = z.object({
   netProceedsAfterTax: responseAmount,
 });
 
-/** GET /reports/sell-tax-impact: what selling the shares would consume and realize, and the estimated tax. */
+/**
+ * GET /reports/sell-tax-impact: what selling the shares would consume and realize, and the
+ * estimated tax. In a tax-advantaged account (isTaxAdvantaged) a sale owes no capital-gains tax:
+ * `tax_advantaged` is true, `tax` null and `note` says why.
+ */
 export const sellTaxImpactResponseSchema = z.object({
   price_per_share: responseDecimal,
   method: costBasisMethod,
   plan: sellPlanSchema,
-  tax: sellTaxEstimateSchema,
+  tax: sellTaxEstimateSchema.nullable(),
   estimated: z.literal(true),
+  tax_advantaged: z.boolean(),
+  note: z.string().nullable(),
 });
 export type SellTaxImpact = z.infer<typeof sellTaxImpactResponseSchema>;
 
@@ -505,6 +536,15 @@ export const taxLossHarvestResponseSchema = z.object({
     })
   ),
   note: z.string(),
+  /**
+   * The loss lots left out because their accounts are tax-advantaged (isTaxAdvantaged: a loss
+   * there saves no tax), how many accounts they are in, and why.
+   */
+  excluded_tax_advantaged: z.object({
+    accounts: z.number().int().nonnegative(),
+    lots: z.number().int().nonnegative(),
+    reason: z.string(),
+  }),
 });
 export type TlhResult = z.infer<typeof taxLossHarvestResponseSchema>;
 

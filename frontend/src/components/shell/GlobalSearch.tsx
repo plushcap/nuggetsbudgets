@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { TextField } from '@radix-ui/themes';
 import { Search } from 'lucide-react';
 import { SEARCH_PARAM, SEARCH_ROUTE } from '../navigation';
+import { confirmLeave } from '../../hooks/useLeaveGuard';
 
 /**
  * The header's "Search the ledger": Enter opens the Transactions page with the words as its
@@ -17,7 +18,8 @@ const GlobalSearch: React.FC = () => {
     event.preventDefault();
     const words = query.trim();
     if (!words) return;
-    navigate(`${SEARCH_ROUTE}?${new URLSearchParams({ [SEARCH_PARAM]: words }).toString()}`);
+    // Through the page's unsaved-changes guard, when it has one (useLeaveGuard).
+    confirmLeave(`${SEARCH_ROUTE}?${new URLSearchParams({ [SEARCH_PARAM]: words }).toString()}`, navigate);
     setQuery('');
   };
 

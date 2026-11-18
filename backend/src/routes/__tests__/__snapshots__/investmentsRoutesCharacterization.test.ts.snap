@@ -318,6 +318,7 @@ exports[`Investments routes: whole answers > answers the reports their queries a
   "body": {
     "estimated": true,
     "method": "fifo",
+    "note": null,
     "plan": {
       "consumptions": [
         {
@@ -345,6 +346,7 @@ exports[`Investments routes: whole answers > answers the reports their queries a
       "netProceedsAfterTax": 19.29,
       "shortTermGain": -1.2,
     },
+    "tax_advantaged": false,
   },
   "status": 200,
 }
@@ -355,6 +357,7 @@ exports[`Investments routes: whole answers > answers the reports their queries a
   "body": {
     "estimated": true,
     "method": "fifo",
+    "note": null,
     "plan": {
       "consumptions": [
         {
@@ -382,6 +385,7 @@ exports[`Investments routes: whole answers > answers the reports their queries a
       "netProceedsAfterTax": 13.33,
       "shortTermGain": -2.4,
     },
+    "tax_advantaged": false,
   },
   "status": 200,
 }
@@ -412,6 +416,11 @@ exports[`Investments routes: whole answers > answers the reports their queries a
         "wash_sale": null,
       },
     ],
+    "excluded_tax_advantaged": {
+      "accounts": 0,
+      "lots": 0,
+      "reason": "Lots in tax-advantaged accounts (traditional, Roth, HSA, 529, pension) are left out: a loss there saves no tax. An account counts by its tax treatment, or the suggestion for its kind while none is set.",
+    },
     "note": "Check wash-sale risk before harvesting (a buy of the same security within 30 days disallows the loss).",
   },
   "status": 200,

@@ -22,6 +22,9 @@ const state = vi.hoisted(() => ({
   composition: [] as unknown[],
   underlying: [] as unknown[],
   fundQueries: [] as (string | undefined)[],
+  methods: {} as Record<string, unknown>,
+  setMethod: vi.fn(),
+  removeOverride: vi.fn(),
 }));
 
 vi.mock('../../hooks/queries/investments', () => ({
@@ -33,6 +36,9 @@ vi.mock('../../hooks/queries/investments', () => ({
     return { data: id ? state.composition : undefined };
   },
   useUnderlyingHoldingsQuery: (id: string | undefined) => ({ data: id ? state.underlying : undefined }),
+  useCostBasisMethodsQuery: (account: string) => ({ data: state.methods[account] ?? { account_uuid: account, method: 'fifo', method_set: false, drip_enabled: false, securities: [] }, isError: false }),
+  useSetCostBasisMethodMutation: () => ({ mutateAsync: state.setMethod, isPending: false }),
+  useRemoveCostBasisOverrideMutation: () => ({ mutateAsync: state.removeOverride, isPending: false }),
   useHoldingEventsQuery: (filters: Record<string, unknown>) => {
     state.eventFilters.push(filters);
     return { data: { data: state.events, pagination: { page: 1, limit: 100, total: state.eventTotal ?? state.events.length, totalPages: 1 } } };
@@ -87,7 +93,13 @@ beforeEach(() => {
   state.composition = [];
   state.underlying = [];
   state.fundQueries = [];
+  state.methods = {};
+  state.setMethod.mockReset().mockResolvedValue({ uuid: uuid(9) });
+  state.removeOverride.mockReset().mockResolvedValue({ deleted: true });
 });
+
+/** An account's lots table, by its name. */
+const lotsOf = (accountName: string) => screen.getByRole('table', { name: `Lots of AAA in ${accountName}` });
 
 describe('PositionDetailPage', () => {
   it('names the position and where it is held', () => {
@@ -136,10 +148,10 @@ describe('PositionDetailPage', () => {
     renderPage();
     expect(screen.queryByRole('group', { name: 'Position' })).toBeNull();
     expect(screen.getByText('Not held in any account right now.')).toBeInTheDocument();
-    expect(card('Open lots').getByText('No open lots')).toBeInTheDocument();
+    expect(screen.getByText('No open lots')).toBeInTheDocument();
   });
 
-  it('lists only the open lots, each with its term', () => {
+  it('lists only the open lots, each with its term, value and gain at the latest price', () => {
     state.holdings = [holding(1)];
     state.lots = [
       lot(1),
@@ -147,30 +159,60 @@ describe('PositionDetailPage', () => {
       lot(3, { is_open: false, acquisition_date: '2019-03-03' }),
     ];
     renderPage();
-    const rows = card('Open lots').getAllByRole('row').slice(1);
+    const rows = within(lotsOf('Roth')).getAllByRole('row').slice(1);
     expect(rows).toHaveLength(2);
-    expect(within(rows[0]).getByText('Jan 15, 2020')).toBeInTheDocument();
-    expect(within(rows[0]).getByRole('cell', { name: 'Long' })).toBeInTheDocument();
-    expect(within(rows[1]).getByRole('cell', { name: 'Short' })).toBeInTheDocument();
-    expect(within(rows[1]).getByRole('cell', { name: '2.5' })).toBeInTheDocument();
-    expect(card('Open lots').getByText('2 lots')).toBeInTheDocument();
+    // Newest first.
+    expect(within(rows[0]).getByRole('cell', { name: 'Short' })).toBeInTheDocument();
+    expect(within(rows[0]).getByRole('cell', { name: '2.5' })).toBeInTheDocument();
+    expect(within(rows[1]).getByText('Jan 15, 2020')).toBeInTheDocument();
+    expect(within(rows[1]).getByRole('cell', { name: 'Long' })).toBeInTheDocument();
+    // 10 shares at $110: worth $1,100.00, $100.00 over their $1,000.00.
+    expect(within(rows[1]).getByRole('cell', { name: '$1,100.00' })).toBeInTheDocument();
+    expect(within(rows[1]).getByRole('cell', { name: '+$100.00' })).toBeInTheDocument();
+    expect(screen.getByText(/10 shares · \$1,100\.00 · 1 lot · \+\$100\.00|12\.5 shares · \$1,100\.00 · 2 lots · \+\$100\.00/)).toBeInTheDocument();
   });
 
-  it("explains a lot's quality warning in its row, and says nothing for a complete lot", () => {
+  it("says a lot's data quality in words", () => {
     state.holdings = [holding(1)];
-    state.lots = [lot(1), lot(2, { data_quality: 'imputed_basis' })];
+    state.lots = [lot(1), lot(2, { acquisition_date: '2021-01-01', data_quality: 'imputed_basis' })];
     renderPage();
-    const rows = card('Open lots').getAllByRole('row').slice(1);
-    expect(within(rows[1]).getByText(/Cost basis estimated/)).toBeInTheDocument();
-    expect(within(rows[0]).queryByText(/estimated|recorded/)).toBeNull();
+    const rows = within(lotsOf('Roth')).getAllByRole('row').slice(1);
+    expect(within(rows[0]).getByText('Basis estimated')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('Complete')).toBeInTheDocument();
   });
 
-  it('names each lot\'s account once the position is in more than one', () => {
+  it('groups the lots by account, each with the cost-basis method in effect there', () => {
     state.holdings = [holding(1), holding(2)];
     state.lots = [lot(1), lot(2, { account_id: 2 })];
+    state.methods = {
+      [uuid(2)]: { account_uuid: uuid(2), method: 'fifo', method_set: true, drip_enabled: false, securities: [{ security_uuid: SECURITY, ticker: 'AAA', name: 'Triple A Fund', method: 'hifo', drip_enabled: false }] },
+    };
     renderPage();
-    expect(card('Open lots').getByRole('columnheader', { name: 'Account' })).toBeInTheDocument();
-    expect(within(card('Open lots').getAllByRole('row')[2]).getByRole('cell', { name: 'Taxable' })).toBeInTheDocument();
+    expect(lotsOf('Roth')).toBeInTheDocument();
+    expect(lotsOf('Taxable')).toBeInTheDocument();
+    expect(screen.getByText('The account’s default. Applies to future sales.')).toBeInTheDocument();
+    expect(screen.getByText('This security’s override. The account’s default is First in, first out (FIFO).')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Set an override' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Clear override' })).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Position' })).getByText('Accounts')).toBeInTheDocument();
+  });
+
+  it('sets an override from the account group through the override dialog, and clears one', async () => {
+    state.holdings = [holding(1), holding(2)];
+    state.lots = [lot(1), lot(2, { account_id: 2 })];
+    state.methods = {
+      [uuid(2)]: { account_uuid: uuid(2), method: 'fifo', method_set: true, drip_enabled: false, securities: [{ security_uuid: SECURITY, ticker: 'AAA', name: 'Triple A Fund', method: 'hifo', drip_enabled: true }] },
+    };
+    renderPage();
+    await userEvent.click(screen.getByRole('button', { name: 'Set an override' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Cost-basis method for AAA in Roth' });
+    expect(within(dialog).getByText('Applies to future sales only. Sales already recorded keep the lots they used.')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('radio', { name: /Highest cost first/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save override' }));
+    expect(state.setMethod).toHaveBeenCalledWith({ account_uuid: uuid(1), security_uuid: SECURITY, method: 'hifo', drip_enabled: false });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Clear override' }));
+    expect(state.removeOverride).toHaveBeenCalledWith({ account: uuid(2), security: SECURITY });
   });
 
   it("asks for this security's events and signs each by its money", () => {

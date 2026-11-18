@@ -24,6 +24,7 @@ export * from './organizations.js';
 export * from './simplefin.js';
 export * from './investments.js';
 export * from './investmentResponses.js';
+export * from './accountAllocation.js';
 export * from './lookThrough.js';
 export * from './annotations.js';
 export * from './notifications.js';

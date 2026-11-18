@@ -70,6 +70,8 @@ import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
 import type { TransactionFilters } from '../components/SharedTransactionFilter';
 import { eyebrowText } from '../components/Eyebrow';
 import { useHideGlobalSearch } from '../components/shell/pageChrome';
+import InvestmentAccountView from '../components/accounts/InvestmentAccountView';
+import { holdsInvestments } from '../utils/accountKinds';
 import { SMALL_TEXT, scaled } from '../components/templateStyles';
 
 const HISTORY_POINTS = 12;
@@ -417,6 +419,8 @@ const AccountDetailPage: React.FC = () => {
       if (narrows(value)) params.set(key, String(value));
     });
     if (currentPage > 1) params.set('page', currentPage.toString());
+    // An investment account's tab (InvestmentAccountView) stays in the address too.
+    if (searchParams.get('tab')) params.set('tab', searchParams.get('tab') ?? '');
     if (searchParams.toString() !== params.toString()) {
       // The entry keeps its state (the mark Add account leaves) as its address follows the filters.
       setSearchParams(params, { replace: true, state: location.state });
@@ -584,6 +588,7 @@ const AccountDetailPage: React.FC = () => {
 
   const connected = !!account.import_account_id;
   const health = accountConnectionHealth(account);
+  const investments = holdsInvestments(account);
   const typeLabel = ACCOUNT_TYPE_LABELS[account.account_type as AccountType] ?? account.account_type.replace(/_/g, ' ');
   const lastSync = dayAndTime(account.import_last_sync);
   const subtitle = eyebrowText(
@@ -679,6 +684,9 @@ const AccountDetailPage: React.FC = () => {
         }
       />
       <PageStack>
+        {/* An investment account's page: its band, then Holdings · Transactions (this view) · Roth basis. */}
+        <InvestmentAccountView account={account} enabled={investments}>
+        {!investments && (
         <StatBand label={`${account.name} against the bank`}>
           <Stat
             lead
@@ -719,6 +727,7 @@ const AccountDetailPage: React.FC = () => {
             }
           />
         </StatBand>
+        )}
 
         {justCreated && <ConnectBankOffer account={account} onDismiss={dismissCreated} />}
 
@@ -883,6 +892,7 @@ const AccountDetailPage: React.FC = () => {
             ) : undefined
           }
         />
+        </InvestmentAccountView>
       </PageStack>
 
       <AdjustBalanceModal

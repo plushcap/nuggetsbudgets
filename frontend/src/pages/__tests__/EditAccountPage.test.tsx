@@ -73,7 +73,17 @@ vi.mock('react-router-dom', async (importOriginal) => {
 });
 vi.mock('react-hot-toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
-const renderPage = () => renderWithProviders(<Theme><EditAccountPage /></Theme>);
+// Radix Select uses pointer capture and scrollIntoView, which jsdom doesn't implement.
+Object.assign(Element.prototype, {
+  hasPointerCapture: () => false,
+  setPointerCapture: () => {},
+  releasePointerCapture: () => {},
+  scrollIntoView: () => {},
+});
+
+const renderPage = (route = '/accounts/edit/account-1') => renderWithProviders(<Theme><EditAccountPage /></Theme>, { route });
+/** The page on its Bank connection tab. */
+const BANK_TAB = '/accounts/edit/account-1?tab=bank';
 
 /**
  * The Name field, once the account (named "Checking") has loaded into it. By its label: the Type
@@ -97,27 +107,37 @@ describe('EditAccountPage (react-hook-form)', () => {
     const nameInput = await nameField();
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, 'Primary Checking');
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save details' }));
     await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(1));
     const arg = updateAccount.mock.calls[0][0];
     expect(arg.uuid).toBe('account-1');
     expect(arg.formData).toBeInstanceOf(FormData);
     expect(arg.formData.get('name')).toBe('Primary Checking');
     expect(arg.formData.get('account_type')).toBe('checking');
-    expect(navigate).toHaveBeenCalledWith('/accounts');
+    // The page stays open: the other tabs' edits, if any, are still to be saved.
+    expect(toast.success).toHaveBeenCalledWith('Account updated');
+    expect(navigate).not.toHaveBeenCalled();
   });
 
-  it('offers bank discovery to an org admin only', async () => {
-    renderPage();
-    expect(await screen.findByRole('button', { name: /discover bank accounts/i })).toBeInTheDocument();
+  // Not connected: an org admin finds the organization's bank accounts (a live SimpleFin call, so only
+  // when asked) and picks one.
+  it('offers an org admin the bank accounts to connect, found only when asked, with the hint that statements work instead', async () => {
+    discoverBankAccounts.mockReset().mockResolvedValue({ success: true, errors: [], connections: [], accounts: [] });
+    renderPage(BANK_TAB);
+    await userEvent.click(await screen.findByRole('button', { name: 'Find bank accounts' }));
+    expect(await screen.findByRole('combobox', { name: 'SimpleFin account' })).toBeInTheDocument();
+    expect(screen.getByText('Not connected. The balance comes from statements you enter.')).toBeInTheDocument();
+    expect(screen.getByText(/typing the balance from statements works/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled();
+    await waitFor(() => expect(discoverBankAccounts).toHaveBeenCalled());
   });
 
   it('tells a ledger member that an org admin connects the bank', async () => {
     auth.orgRole = 'member';
     try {
-      renderPage();
+      renderPage(BANK_TAB);
       expect(await screen.findByText(/an organization admin can connect this account/i)).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /discover bank accounts/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Find bank accounts' })).not.toBeInTheDocument();
     } finally {
       auth.orgRole = 'admin';
     }
@@ -130,11 +150,11 @@ describe('EditAccountPage (react-hook-form)', () => {
     connected.import_account_id = 'ACT-1';
     disconnectBank.mockReset().mockResolvedValue(undefined);
     try {
-      renderPage();
+      renderPage(BANK_TAB);
       const section = (await screen.findByRole('heading', { name: 'Bank connection' })).closest('section') as HTMLElement;
       expect(within(section).getByLabelText('SimpleFin account')).toHaveValue('ACT-1');
       expect(within(section).getByRole('switch', { name: /Import automatically/ })).not.toBeChecked();
-      expect(screen.queryByRole('button', { name: /discover bank accounts/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('combobox', { name: 'SimpleFin account' })).not.toBeInTheDocument();
 
       await userEvent.click(screen.getByRole('button', { name: 'Disconnect bank' }));
       const dialog = await screen.findByRole('alertdialog');
@@ -147,7 +167,7 @@ describe('EditAccountPage (react-hook-form)', () => {
       await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Disconnect bank' }));
       await waitFor(() => expect(disconnectBank).toHaveBeenCalledWith('account-1'));
       // Unlinked: the section offers the connection again, and the button is gone.
-      expect(await screen.findByRole('button', { name: /discover bank accounts/i })).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'Find bank accounts' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Disconnect bank' })).not.toBeInTheDocument();
     } finally {
       connected.import_account_id = null;
@@ -162,7 +182,7 @@ describe('EditAccountPage (react-hook-form)', () => {
     connected.import_default_assigned_to = 7;
     updateImportSettings.mockClear();
     try {
-      renderPage();
+      renderPage(BANK_TAB);
       await userEvent.click(await screen.findByRole('switch', { name: /Import automatically/ }));
       await waitFor(() => expect(updateImportSettings).toHaveBeenCalledWith({ uuid: 'account-1', settings: { import_enabled: true } }));
       await waitFor(() => expect(screen.getByRole('switch', { name: /Import automatically/ })).toBeChecked());
@@ -189,22 +209,32 @@ describe('EditAccountPage (react-hook-form)', () => {
       ],
     });
     connectBank.mockReset().mockResolvedValue(undefined);
-    renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: /discover bank accounts/i }));
-
-    const choices = await screen.findByRole('radiogroup', { name: 'Choose the bank account to connect' });
-    expect(within(choices).getByText('Already linked to Old checking in Other ledger')).toBeInTheDocument();
-    const [first, second] = within(choices).getAllByRole('radio');
-    expect(second).toBeDisabled();
-    const connect = screen.getByRole('button', { name: 'Connect selected account' });
+    renderPage(BANK_TAB);
+    // Nothing is asked of SimpleFin until the admin asks.
+    await screen.findByRole('button', { name: 'Find bank accounts' });
+    expect(discoverBankAccounts).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Find bank accounts' }));
+    const picker = await screen.findByRole('combobox', { name: 'SimpleFin account' });
+    await waitFor(() => expect(picker).toBeEnabled());
+    const connect = screen.getByRole('button', { name: 'Connect' });
     expect(connect).toBeDisabled();
-
-    await userEvent.click(first);
+    await userEvent.click(picker);
+    // One already linked to another Nuggets account says where, and can't be chosen.
+    expect(await screen.findByRole('option', { name: /Linked elsewhere .*already linked to Old checking in Other ledger/ })).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.click(screen.getByRole('option', { name: /Joint checking/ }));
     await userEvent.click(connect);
     await waitFor(() => expect(connectBank).toHaveBeenCalledWith('account-1', 'BANK-1'));
     // Linked: the section names the SimpleFin account, with automatic import on.
     expect(await screen.findByLabelText('SimpleFin account')).toHaveValue('BANK-1');
     expect(screen.getByRole('switch', { name: /Import automatically/ })).toBeChecked();
+  });
+
+  it('says why when the organization has no bank connection, without a toast', async () => {
+    discoverBankAccounts.mockReset().mockRejectedValue(new Error('No SimpleFin connection for this organization.'));
+    renderPage(BANK_TAB);
+    await userEvent.click(await screen.findByRole('button', { name: 'Find bank accounts' }));
+    expect(await screen.findByText(/No SimpleFin connection for this organization|bank connection didn’t answer/)).toBeInTheDocument();
+    expect(discoverBankAccounts).toHaveBeenCalledTimes(1);
   });
 
   it('offers no Disconnect bank on an account with no bank connection', async () => {
@@ -264,7 +294,7 @@ describe('EditAccountPage (react-hook-form)', () => {
     renderPage();
     const nameInput = await nameField();
     await userEvent.clear(nameInput);
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save details' }));
     expect(await screen.findByText(/name is required/i)).toBeInTheDocument();
     expect(updateAccount).not.toHaveBeenCalled();
     // The blocked submit must surface feedback — the bug was a silent no-op (no toast).
@@ -279,7 +309,7 @@ describe('EditAccountPage (react-hook-form)', () => {
     try {
       renderPage();
       await nameField();
-      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Save details' }));
       await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(1));
       expect(updateAccount.mock.calls[0][0].formData.get('type')).toBe('Asset');
       expect(toast.error).not.toHaveBeenCalled();
@@ -301,7 +331,7 @@ describe('EditAccountPage (react-hook-form)', () => {
     );
     renderPage();
     await nameField();
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save details' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(reason));
     expect(navigate).not.toHaveBeenCalled();
   });

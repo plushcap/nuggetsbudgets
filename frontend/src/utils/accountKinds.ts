@@ -145,3 +145,11 @@ const ownLabel = (labels: Readonly<Record<string, string>>, value: string): stri
  */
 export const storedKindLabel = (type: string, accountTypeValue: string): string =>
   `${ownLabel(ACCOUNT_TYPE_LABELS, accountTypeValue) ?? `${accountTypeValue} (legacy value)`} · ${ownLabel(ASSET_TYPE_LABELS, type) ?? `${type} (legacy value)`}`;
+
+/**
+ * Whether an account holds investments (lots, a cost-basis method): an investment account, or one
+ * kept in the Investments group. The investment pages' account pickers and the edit account page's
+ * Investments tab read it.
+ */
+export const holdsInvestments = (account: { account_type?: string | null; account_group?: string | null }): boolean =>
+  account.account_type === accountType.enum.investment || account.account_group === accountGroup.enum.investments;

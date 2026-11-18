@@ -748,6 +748,18 @@ describe('RetirementPage', () => {
     expect(server.calls('GET /accounts/:uuid')).toHaveLength(0);
   });
 
+  // The account's facts are one form, shown here and on the edit account page's tab, which the dialog links to.
+  it('links the account dialog to the account’s own Taxes & retirement tab', async () => {
+    serve();
+    renderPage('/retirement?tab=accounts');
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Work 401(k)' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('link', { name: 'Edit account' })).toHaveAttribute('href', `/accounts/edit/${K401}?tab=taxes`);
+    // The facts' fields and the plan's choices, in one dialog.
+    expect(within(dialog).getByRole('combobox', { name: 'How withdrawals are taxed' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('switch', { name: 'Included in the plan' })).toBeInTheDocument();
+  });
+
   it('says why a flow can’t be saved when its end is before its start, not that a value is missing', async () => {
     const server = serve({ 'POST /retirement/plans/:uuid/cash-flows': { status: 500, body: { error: 'x', code: 'INTERNAL_ERROR', requestId: 'r' } } });
     renderPage('/retirement?tab=events');

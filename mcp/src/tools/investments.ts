@@ -617,7 +617,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     name: 'preview_sell_tax_impact',
     title: 'Preview sell tax impact',
     description:
-      'What-if: if I sell N shares of a security in an account on a date using method M, what lots are consumed and what is the estimated realized gain (LT/ST) and tax at the given marginal rates? Without method, the method the sale would use (the security\'s or account\'s setting, else FIFO); a holding set to specific lots needs one given. Only lots acquired on or before the date count. Read-only; persists nothing. Estimates only — not tax advice.',
+      'What-if: if I sell N shares of a security in an account on a date using method M, what lots are consumed and what is the estimated realized gain (LT/ST) and tax at the given marginal rates? Without method, the method the sale would use (the security\'s or account\'s setting, else FIFO); a holding set to specific lots needs one given. Only lots acquired on or before the date count. In a tax-advantaged account (its tax treatment, or the suggestion for its kind: traditional, Roth, HSA, 529, pension) a sale owes no capital-gains tax: the answer has tax_advantaged: true, tax: null and a note instead of an estimate. Read-only; persists nothing. Estimates only — not tax advice.',
     inputSchema: {
       accountUuid: z.string().uuid(),
       securityUuid: z.string().uuid(),
@@ -639,7 +639,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
   registerTool(server, ctx, {
     name: 'find_tax_loss_harvest_candidates',
     title: 'Find tax-loss-harvest candidates',
-    description: 'Open lots held today that are at a loss at the latest price (largest loss first), with a wash-sale caution: a lot sold, or acquired after today, is not listed. Optionally scope to one account and a minimum loss.',
+    description: 'Open lots held today that are at a loss at the latest price (largest loss first), with a wash-sale caution: a lot sold, or acquired after today, is not listed. Lots in tax-advantaged accounts (traditional, Roth, HSA, 529, pension: a loss there saves no tax) are left out too, counted in excluded_tax_advantaged (accounts, lots, reason). Optionally scope to one account and a minimum loss.',
     // An amount, sent as given (decimalArg): the backend reads it exactly, in cents.
     inputSchema: { accountUuid: z.string().uuid().optional(), minLoss: decimalArg().optional().describe("Minimum loss, in the tenant's currency (get_general_settings), e.g. 100 or \"99.95\".") },
     readOnly: true,

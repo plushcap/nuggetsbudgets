@@ -33,6 +33,16 @@ export function registerAccountTools(server: McpServer, ctx: ToolContext): void 
   });
 
   registerTool(server, ctx, {
+    name: 'get_account_allocation',
+    title: 'Get account allocation',
+    description:
+      "An account's mix of stock, bonds and cash, by the one definition the account page, Investments and the retirement plans read. `source`: look_through (use_look_through on and priced holdings: the holdings at their latest price, each fund by its latest asset-class composition; one with no composition counts as unknown; the balance not in a holding is cash), typed (the mix read off a statement, asset_mix, of the balance) or none. `allocation` (amounts) and `percent` include unknown; `plan_percent` is what the retirement plans read (unknown by security type, holdings only). Also `as_of`, the account's cost-basis method, its holdings (value, share, cost basis, gain, class, its own method), their gaps (no_price, no_composition, stale_price) and `reconciliation`: the holdings against the balance (cash beside them, or holdings_exceed_balance with the excess). Read-only.",
+    inputSchema: { uuid },
+    readOnly: true,
+    handler: async ({ uuid }, { client }) => client.get(apiPath`/api/accounts/${uuid}/allocation`),
+  });
+
+  registerTool(server, ctx, {
     name: 'get_account_balance_history',
     title: 'Account balance history',
     description: 'Return month-end balances for an account (newest first, starting with today), computed from its transactions, for trend questions. limit = number of points (max 120).',

@@ -2,6 +2,8 @@ import { useQuery, useMutation, useQueryClient, type QueryKey } from '@tanstack/
 import {
   getAccounts,
   getAccount,
+  getAccountAllocation,
+  getAccountRetirementPlan,
   getAccountBalance,
   getAccountBalanceHistory,
   getAccountTransactions,
@@ -10,7 +12,7 @@ import {
   updateAccountImportSettings,
   adjustAccountBalance,
 } from '../../services/api';
-import { accountKeys, budgetKeys, netWorthKeys } from './keys';
+import { accountKeys, budgetKeys, investmentKeys, netWorthKeys } from './keys';
 import { invalidateRetirementModels, invalidateTransactionData, useKeepPreviousLedgerData } from './invalidation';
 
 type QueryOverrides = {
@@ -154,4 +156,14 @@ export function useUpdateAccountImportSettingsMutation() {
       void queryClient.invalidateQueries({ queryKey: accountKeys.detail(uuid) });
     },
   });
+}
+
+/** An account's allocation (GET /accounts/:uuid/allocation); held while `uuid` is undefined. */
+export function useAccountAllocationQuery(uuid: string | undefined) {
+  return useQuery({ queryKey: investmentKeys.accountAllocation(uuid ?? ''), queryFn: () => getAccountAllocation(uuid as string), enabled: !!uuid });
+}
+
+/** The base retirement plan's choices for an account ("In the retirement plan"); held while `uuid` is undefined. */
+export function useAccountRetirementPlanQuery(uuid: string | undefined) {
+  return useQuery({ queryKey: accountKeys.retirementPlan(uuid ?? ''), queryFn: () => getAccountRetirementPlan(uuid as string), enabled: !!uuid });
 }

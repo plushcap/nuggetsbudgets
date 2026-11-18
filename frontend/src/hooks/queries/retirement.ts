@@ -48,7 +48,7 @@ import {
   updateRetirementCashFlow,
   updateRetirementPlan,
 } from '../../services/api';
-import { accountKeys, netWorthKeys, retirementKeys } from './keys';
+import { accountKeys, investmentKeys, netWorthKeys, retirementKeys } from './keys';
 import { errorCode } from '../../utils/errors';
 
 /**
@@ -56,8 +56,9 @@ import { errorCode } from '../../utils/errors';
  * page's projection runs in the browser over the plan's model, so the next model is the edit's.
  */
 
-export function useHouseholdPeopleQuery() {
-  return useQuery({ queryKey: retirementKeys.people(), queryFn: getHouseholdPeople });
+/** The household's people. `options.enabled: false` holds the request until it is wanted. */
+export function useHouseholdPeopleQuery(options?: { enabled?: boolean }) {
+  return useQuery({ queryKey: retirementKeys.people(), queryFn: getHouseholdPeople, ...options });
 }
 
 export function useRetirementPlansQuery() {
@@ -328,6 +329,8 @@ export function useUpdateAccountRetirementFactsMutation() {
       void qc.invalidateQueries({ queryKey: accountKeys.detail(uuid) });
       void qc.invalidateQueries({ queryKey: netWorthKeys.all });
       void qc.invalidateQueries({ queryKey: retirementKeys.all });
+      // The account's allocation reads its typed mix and look-through choice.
+      void qc.invalidateQueries({ queryKey: investmentKeys.all });
     },
   });
 }

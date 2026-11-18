@@ -97,6 +97,8 @@ describe('InvestmentPlanningPage', () => {
       plan: { consumptions: [], totalProceeds: 1100, totalBasis: 900.5, totalRealized: 199.5, longTermRealized: 150, shortTermRealized: 49.5 },
       tax: { shortTermGain: 49.5, longTermGain: 150, estimatedShortTermTax: 14.85, estimatedLongTermTax: 30, estimatedTotalTax: 44.85, netProceedsAfterTax: 1055.15 },
       estimated: true,
+      tax_advantaged: false,
+      note: null,
     });
     const result = within(await screen.findByRole('region', { name: 'Estimated result' }));
     expect(resultLine(await result.findByText('Proceeds'))).toBe('Proceeds10 shares at $110.00$1,100.00');
@@ -115,10 +117,29 @@ describe('InvestmentPlanningPage', () => {
       plan: { consumptions: [], totalProceeds: 800, totalBasis: 1000, totalRealized: -200, longTermRealized: -200, shortTermRealized: 0 },
       tax: { shortTermGain: 0, longTermGain: -200, estimatedShortTermTax: 0, estimatedLongTermTax: -40, estimatedTotalTax: -40, netProceedsAfterTax: 840 },
       estimated: true,
+      tax_advantaged: false,
+      note: null,
     });
     const result = within(await screen.findByRole('region', { name: 'Estimated result' }));
     expect(resultLine(await result.findByText('Loss'))).toBe('LossLong-term ($200.00) · short-term $0.00($200.00)');
     expect(resultLine(result.getByText('Estimated tax'))).toContain('($40.00)');
+  });
+
+  it('says a sale in a tax-advantaged account owes no capital-gains tax, with no estimate', async () => {
+    await calculate({
+      price_per_share: 110,
+      method: 'fifo',
+      plan: { consumptions: [], totalProceeds: 1100, totalBasis: 900.5, totalRealized: 199.5, longTermRealized: 150, shortTermRealized: 49.5 },
+      tax: null,
+      estimated: true,
+      tax_advantaged: true,
+      note: 'A tax-advantaged account: a sale inside it owes no capital-gains tax.',
+    });
+    const result = within(await screen.findByRole('region', { name: 'Estimated result' }));
+    expect(resultLine(await result.findByText('Capital-gains tax'))).toBe('Capital-gains taxA tax-advantaged accountNone');
+    expect(result.queryByText('Estimated tax')).toBeNull();
+    expect(result.queryByText('Net after tax')).toBeNull();
+    expect(result.getByText('A tax-advantaged account: a sale inside it owes no capital-gains tax.')).toBeInTheDocument();
   });
 
   it('says what the chosen method does', async () => {
@@ -165,6 +186,7 @@ describe('the loss-harvest candidates and concentration', () => {
           candidate(security({ id: 9, ticker: 'GONE', name: 'Gone' }), 5, '2024-01-01', { market_value: 50, unrealized_loss: 1 }),
         ],
         note: 'Check wash-sale risk before harvesting.',
+        excluded_tax_advantaged: { accounts: 0, lots: 0, reason: 'r' },
       },
       'GET /investments/reports/concentration': {
         threshold_pct: 10,
@@ -217,6 +239,22 @@ describe('the loss-harvest candidates and concentration', () => {
     await within(card).findByText('STKIDX');
     expect(within(card).getByText('More than 10% of the portfolio in one security is flagged.')).toBeInTheDocument();
     expect(within(card).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['STKIDXConcentrated75.0%$1,500.00', 'BNDIDX25.0%$500.00']);
+  });
+
+  it('says how many loss lots in tax-advantaged accounts it left out', async () => {
+    mockApi({
+      'GET /accounts': accountsResponse([brokerage]),
+      'GET /investments/securities': [stockFund],
+      'GET /investments/reports/tax-loss-harvest': {
+        ...noTaxLossHarvest,
+        excluded_tax_advantaged: { accounts: 2, lots: 3, reason: 'r' },
+      },
+      'GET /investments/reports/concentration': noConcentration,
+    });
+    renderWithProviders(<Theme><InvestmentPlanningPage /></Theme>);
+    const table = await screen.findByRole('region', { name: 'Loss-harvest candidates' });
+    expect(await within(table).findByText('3 lots at a loss in 2 tax-advantaged accounts are not listed: a loss there saves no tax.')).toBeInTheDocument();
+    expect(within(table).getByText('No lots in taxable accounts are at a loss.')).toBeInTheDocument();
   });
 
   it('says so when no lot is at a loss and nothing is held', async () => {

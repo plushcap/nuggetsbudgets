@@ -26,6 +26,7 @@ export const accountKeys = {
   details: () => [...accountKeys.all, 'detail'] as const,
   detail: (uuid: string) => [...accountKeys.details(), uuid] as const,
   balance: (uuid: string) => [...accountKeys.detail(uuid), 'balance'] as const,
+  retirementPlan: (uuid: string) => [...accountKeys.detail(uuid), 'retirementPlan'] as const,
 };
 
 export const transactionKeys = {
@@ -73,6 +74,8 @@ export const importKeys = {
   list: () => [...importKeys.all, 'list'] as const,
   detail: (id: string | number) => [...importKeys.all, 'detail', id] as const,
   templates: () => [...importKeys.all, 'templates'] as const,
+  /** The organization's bank accounts through SimpleFin (a live call): asked for on demand. */
+  bankAccounts: () => [...importKeys.all, 'bankAccounts'] as const,
 };
 
 export const dashboardKeys = {
@@ -110,6 +113,10 @@ export const investmentKeys = {
   securitiesPaginated: (params: Record<string, unknown>) => [...investmentKeys.all, 'securitiesPaginated', params] as const,
   unusedPassThrough: () => [...investmentKeys.all, 'unusedPassThrough'] as const,
   holdings: (account: string | undefined) => [...investmentKeys.all, 'holdings', account ?? null] as const,
+  costBasisMethods: (account: string) => [...investmentKeys.all, 'costBasisMethods', account] as const,
+  /** An account's allocation: under investments, so a buy, a sale or a price refreshes it. */
+  accountAllocation: (account: string) => [...investmentKeys.all, 'accountAllocation', account] as const,
+  overview: () => [...investmentKeys.all, 'overview'] as const,
   lots: (securityUuid: string, account: string | undefined) =>
     [...investmentKeys.all, 'lots', securityUuid, account ?? null] as const,
   realized: (account: string | undefined) => [...investmentKeys.all, 'realized', account ?? null] as const,

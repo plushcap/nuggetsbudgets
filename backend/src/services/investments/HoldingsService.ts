@@ -287,6 +287,9 @@ export class HoldingsService {
       .select(['security_id', 'method'])
       .where('account_id', '=', accountId)
       .where((eb) => eb.or([eb('security_id', '=', securityId), eb('security_id', 'is', null)]))
+      // The newest account-level row first: before the account's row was updated in place, each
+      // save of it added one (its unique key doesn't match a NULL security), the latest the one meant.
+      .orderBy('id', 'desc')
       .execute();
     const specific = rows.find((r) => r.security_id === securityId);
     const accountDefault = rows.find((r) => r.security_id === null);
@@ -590,16 +593,19 @@ export class HoldingsService {
       ? await this.securityIdByUuid(input.reinvestIntoSecurityUuid)
       : securityId;
 
-    // DRIP is enabled either explicitly or by the (account, security) setting.
+    // DRIP is enabled either explicitly or by the setting: the security's own in the account, else
+    // the account's (Edit account → Investments), the newest account row first.
     let reinvest = input.reinvest ?? false;
     if (!reinvest) {
-      const setting = await getDb()
+      const settings = await getDb()
         .selectFrom('cost_basis_method_settings')
-        .select('drip_enabled')
+        .select(['security_id', 'drip_enabled'])
         .where('account_id', '=', accountId)
-        .where('security_id', '=', securityId)
-        .executeTakeFirst();
-      reinvest = setting?.drip_enabled ?? false;
+        .where((eb) => eb.or([eb('security_id', '=', securityId), eb('security_id', 'is', null)]))
+        .orderBy('id', 'desc')
+        .execute();
+      const own = settings.find((s) => s.security_id === securityId);
+      reinvest = (own ?? settings.find((s) => s.security_id === null))?.drip_enabled ?? false;
     }
 
     // The reinvested lot, worked out and checked against its columns before anything is
@@ -706,6 +712,50 @@ export class HoldingsService {
     return { event_uuid: event.uuid, reinvest, lot_uuid: lotUuid, reinvested_into_security_uuid: input.reinvestIntoSecurityUuid ?? null, wash_sale: washSale };
   }
 
+  /**
+   * The account's cost-basis methods: its own (FIFO while none is set, as resolveMethod reads it)
+   * and the securities in it with one of their own, by ticker.
+   */
+  async getCostBasisMethods(accountUuid: string) {
+    const accountId = await this.accountIdByUuid(accountUuid);
+    const rows = await getDb()
+      .selectFrom('cost_basis_method_settings as c')
+      .leftJoin('securities as s', 's.id', 'c.security_id')
+      .select(['c.security_id', 'c.method', 'c.drip_enabled', 's.uuid as security_uuid', 's.ticker', 's.name'])
+      .where('c.account_id', '=', accountId)
+      .orderBy('s.ticker')
+      // The newest account-level row first, as resolveMethod reads it.
+      .orderBy('c.id', 'desc')
+      .execute();
+    const own = rows.find((r) => r.security_id === null);
+    return {
+      account_uuid: accountUuid,
+      method: (own?.method ?? 'fifo') as CostBasisMethod,
+      method_set: own !== undefined,
+      // Reinvestment for a security with no row of its own (a dividend reads its own row first).
+      drip_enabled: own?.drip_enabled ?? false,
+      securities: rows.flatMap((r) =>
+        r.security_id !== null && r.security_uuid && r.ticker !== null
+          ? [{ security_uuid: r.security_uuid, ticker: r.ticker, name: r.name ?? r.ticker, method: r.method as CostBasisMethod, drip_enabled: r.drip_enabled }]
+          : [],
+      ),
+    };
+  }
+
+  /** Removes a security's own method in the account: its sales then use the account's. 404 when it has none. */
+  async removeCostBasisOverride(accountUuid: string, securityUuid: string) {
+    const accountId = await this.accountIdByUuid(accountUuid);
+    const securityId = await this.securityIdByUuid(securityUuid);
+    const removed = await getDb()
+      .deleteFrom('cost_basis_method_settings')
+      .where('account_id', '=', accountId)
+      .where('security_id', '=', securityId)
+      .returning('id')
+      .executeTakeFirst();
+    if (!removed) throw new ControlPlaneError(404, 'COST_BASIS_OVERRIDE_NOT_FOUND', 'This security has no method of its own in the account');
+    return { deleted: true as const };
+  }
+
   async setCostBasisMethod(input: {
     accountUuid: string;
     securityUuid?: string | null;
@@ -714,18 +764,48 @@ export class HoldingsService {
   }) {
     const accountId = await this.accountIdByUuid(input.accountUuid);
     const securityId = input.securityUuid ? await this.securityIdByUuid(input.securityUuid) : null;
+    if (securityId === null) {
+      // The account's own method: UNIQUE (account_id, security_id) never matches a NULL security,
+      // so ON CONFLICT added a row at each save. Updated in place instead, under the account's row
+      // (FOR NO KEY UPDATE), so two saves at once don't both insert.
+      await getDb().selectFrom('accounts').select('id').where('id', '=', accountId).forNoKeyUpdate().executeTakeFirst();
+      const updated = await getDb()
+        .updateTable('cost_basis_method_settings')
+        // DRIP only when sent: a save without it (the MCP tool's) leaves the account's as it is.
+        .set({ method: input.method, ...(input.dripEnabled !== undefined ? { drip_enabled: input.dripEnabled } : {}) })
+        .where('account_id', '=', accountId)
+        .where('security_id', 'is', null)
+        .returning(['id', 'uuid'])
+        .execute();
+      const newest = updated.sort((a, b) => b.id - a.id)[0];
+      if (newest) return { uuid: newest.uuid };
+    }
+    // A new row's DRIP, when none is sent: a security's starts from the account's (its own row
+    // outranks the account's, so starting it off would turn reinvestment off), the account's off.
+    let dripForNew = input.dripEnabled;
+    if (dripForNew === undefined && securityId !== null) {
+      const own = await getDb()
+        .selectFrom('cost_basis_method_settings')
+        .select('drip_enabled')
+        .where('account_id', '=', accountId)
+        .where('security_id', 'is', null)
+        .orderBy('id', 'desc')
+        .executeTakeFirst();
+      dripForNew = own?.drip_enabled ?? false;
+    }
     const row = await getDb()
       .insertInto('cost_basis_method_settings')
       .values({
         account_id: accountId,
         security_id: securityId,
         method: input.method,
-        drip_enabled: input.dripEnabled ?? false,
+        drip_enabled: dripForNew ?? false,
       })
       .onConflict((oc) =>
         oc.columns(['account_id', 'security_id']).doUpdateSet({
           method: input.method,
-          drip_enabled: input.dripEnabled ?? false,
+          // An existing row keeps its DRIP unless one is sent.
+          ...(input.dripEnabled !== undefined ? { drip_enabled: input.dripEnabled } : {}),
         })
       )
       .returning('uuid')

@@ -14,7 +14,7 @@ export type StatusTone = 'green' | 'amber' | 'red' | 'gray' | 'gold' | 'blue';
 export type TextTone = StatusTone | 'ink';
 
 /** A bar's or a segment's fill. `ink` is navy on paper and white on navy; `muted` is "the rest". */
-export type BarTone = 'ink' | 'gold' | 'blue' | 'muted' | 'plum' | 'green' | 'amber' | 'red';
+export type BarTone = 'ink' | 'gold' | 'blue' | 'muted' | 'plum' | 'green' | 'amber' | 'red' | 'pale';
 
 /** Text in a tone: step 11 of its scale (on navy: the design's mint, peach and coral). */
 export const TONE_TEXT: Record<TextTone, string> = {
@@ -47,7 +47,12 @@ export const BAR_FILL: Record<BarTone, string> = {
   green: 'bg-[var(--green-9)]',
   amber: 'bg-[var(--amber-9)]',
   red: 'bg-[var(--red-9)]',
+  // What isn't known (a fund with no composition): the lightest fill, its swatch edged.
+  pale: 'bg-[var(--bar-pale)]',
 };
+
+/** The pale swatch's edge, so it shows on the card. */
+export const PALE_EDGE = 'shadow-[inset_0_0_0_1px_var(--bar-pale-edge)]';
 
 /** A legend swatch's edge: only the muted one has any, and only where display.css gives it one (on navy). */
 export const SWATCH_EDGE = 'shadow-[inset_0_0_0_1px_var(--bar-muted-edge)]';

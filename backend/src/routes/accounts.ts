@@ -40,6 +40,7 @@ import {
   updateAccountImportSettings,
 } from '../services/accounts/AccountBankSettings.js';
 import { refuseNulFields } from '../middleware/nulText.js';
+import { getAccountAllocation, getAccountRetirementPlan } from '../services/investments/AccountAllocationService.js';
 
 const logger = createLogger({ service: 'AccountsRoute' });
 
@@ -139,6 +140,16 @@ export function createAccountsRoutes(): Router {
       message: 'Account deleted successfully',
       details: `Account "${name}" and all associated records have been permanently deleted.`
     });
+  }));
+
+  // The account's mix of stock, bonds and cash (the plans' own definition), its holdings and their gaps.
+  router.get('/:uuid/allocation', tenantHandler(async (req, res) => {
+    res.json(await getAccountAllocation(String(req.params.uuid)));
+  }));
+
+  // The base retirement plan's choices for the account: the account page's "In the retirement plan".
+  router.get('/:uuid/retirement-plan', tenantHandler(async (req, res) => {
+    res.json(await getAccountRetirementPlan(String(req.params.uuid)));
   }));
 
   // Get account balance history (month-end balances from the transactions): `limit`

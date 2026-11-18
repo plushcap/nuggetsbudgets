@@ -852,6 +852,16 @@ describe('MCP investment tools', () => {
     expect(description).toMatch(/below_a_cent\.amount and unknown_value add up to total_value/);
   });
 
+  // A loss in an IRA saves no tax, and a sale there owes none: the tools say what the answers carry.
+  it('the tax tools say how tax-advantaged accounts are answered', () => {
+    const tools = registeredTools(fetchStub.fetchImpl);
+    const harvest = tools.get('find_tax_loss_harvest_candidates')?.config.description ?? '';
+    expect(harvest).toMatch(/tax-advantaged accounts/);
+    expect(harvest).toMatch(/excluded_tax_advantaged/);
+    const sell = tools.get('preview_sell_tax_impact')?.config.description ?? '';
+    expect(sell).toMatch(/tax_advantaged: true, tax: null/);
+  });
+
   it('get_portfolio_value_series GETs the value-series report with optional bounds', async () => {
     await callTool(fetchStub.fetchImpl, 'get_portfolio_value_series', { startDate: '2026-01-01', limit: 90 });
     const call = fetchStub.calls[0];

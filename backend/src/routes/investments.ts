@@ -30,6 +30,8 @@ import {
   securityPageQuery,
   unusedSecuritiesQuery,
   holdingsQuery,
+  costBasisMethodQuery,
+  costBasisOverrideQuery,
   holdingEventsQuery,
   investmentRangeQuery,
   sellTaxImpactQuery,
@@ -52,6 +54,7 @@ import { WashSaleService } from '../services/investments/WashSaleService.js';
 import { FeeService } from '../services/investments/FeeService.js';
 import { FreshnessService } from '../services/investments/FreshnessService.js';
 import { TaxPlanningService } from '../services/investments/TaxPlanningService.js';
+import { getInvestmentsOverview } from '../services/investments/AccountAllocationService.js';
 import { PerformanceService } from '../services/investments/PerformanceService.js';
 import { ReconciliationService } from '../services/investments/ReconciliationService.js';
 import { PortfolioValuationService } from '../services/investments/PortfolioValuationService.js';
@@ -190,6 +193,11 @@ export function createInvestmentsRoutes(): Router {
       userId: req.user?.userId, dryRun: b.dry_run,
     });
     res.status(b.dry_run ? 200 : 201).json(out);
+  }));
+
+  // The investment accounts together: Investments' Overview (one allocation definition: AccountAllocationService).
+  router.get('/overview', tenantHandler(async (_req: AuthenticatedRequest, res: Response) => {
+    res.json(await getInvestmentsOverview());
   }));
 
   router.get('/holdings', validateQuery(holdingsQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
@@ -405,6 +413,15 @@ export function createInvestmentsRoutes(): Router {
 
   router.get('/reports/dividend-history', validateQuery(investmentRangeQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     res.json(await holdings.getDividendHistory(rangeOf(parsedQuery(req, investmentRangeQuery))));
+  }));
+
+  router.get('/cost-basis-method', validateQuery(costBasisMethodQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await holdings.getCostBasisMethods(parsedQuery(req, costBasisMethodQuery).account));
+  }));
+
+  router.delete('/cost-basis-method', validateQuery(costBasisOverrideQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const q = parsedQuery(req, costBasisOverrideQuery);
+    res.json(await holdings.removeCostBasisOverride(q.account, q.security));
   }));
 
   router.post('/cost-basis-method', validateBody(costBasisMethodSettingSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {

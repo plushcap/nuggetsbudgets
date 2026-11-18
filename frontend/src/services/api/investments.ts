@@ -7,7 +7,12 @@ import {
   compositionUpsertResponseSchema,
   concentrationQuery,
   concentrationResponseSchema,
+  costBasisMethodQuery,
   costBasisMethodResponseSchema,
+  costBasisMethodsResponseSchema,
+  costBasisOverrideDeletedSchema,
+  costBasisOverrideQuery,
+  investmentsOverviewResponseSchema,
   costOfOwnershipResponseSchema,
   dataFreshnessResponseSchema,
   dividendHistoryResponseSchema,
@@ -132,6 +137,22 @@ export const recordFee = async (data: FeeEventInput) => parseAnswer(feeResponseS
 export const applySplit = async (data: SplitActionInput) => parseAnswer(splitResponseSchema, await apiPost<unknown>('/investments/corporate-actions/split', data), 'split');
 export const applyReturnOfCapital = async (data: ReturnOfCapitalInput) =>
   parseAnswer(returnOfCapitalResponseSchema, await apiPost<unknown>('/investments/corporate-actions/return-of-capital', data), 'return of capital');
+/** GET /investments/cost-basis-method: the account's own method and its securities' own. */
+export const getCostBasisMethods = async (account: string) =>
+  parseAnswer(
+    costBasisMethodsResponseSchema,
+    await apiGet<unknown>(`/investments/cost-basis-method${queryString(costBasisMethodQuery, { account })}`),
+    'cost basis methods',
+  );
+/** DELETE /investments/cost-basis-method: a security's own method in the account goes; it follows the account's. */
+export const removeCostBasisOverride = async (account: string, security: string) =>
+  parseAnswer(
+    costBasisOverrideDeletedSchema,
+    await apiDelete<unknown>(`/investments/cost-basis-method${queryString(costBasisOverrideQuery, { account, security })}`),
+    'cost basis override removed',
+  );
+/** GET /investments/overview: the investment accounts together. */
+export const getInvestmentsOverview = async () => parseAnswer(investmentsOverviewResponseSchema, await apiGet<unknown>('/investments/overview'), 'investments overview');
 export const setCostBasisMethod = async (data: CostBasisMethodSettingInput) =>
   parseAnswer(costBasisMethodResponseSchema, await apiPost<unknown>('/investments/cost-basis-method', data), 'cost basis method');
 // A ratio or a fraction goes as decimal text or a number, which the API reads exactly.

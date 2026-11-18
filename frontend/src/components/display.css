@@ -18,6 +18,8 @@
   --bar-muted-edge: transparent;
   --bar-plum: var(--plum-9);
   --bar-track: var(--gray-a4);
+  --bar-pale: var(--gray-4);
+  --bar-pale-edge: var(--gray-7);
 }
 
 /* Paper: navy ink, the brand gold, slate blue, warm gray, plum. */
@@ -30,6 +32,8 @@
   --bar-muted-edge: transparent;
   --bar-plum: #6e2a47;
   --bar-track: #eeebe4;
+  --bar-pale: #e4e0d7;
+  --bar-pale-edge: #b9b3a6;
 }
 
 /* Navy: white where paper has ink, and a muted segment that needs an edge to show on navy. */
@@ -42,6 +46,8 @@
   --bar-muted-edge: #5a7099;
   --bar-plum: #d7a6c4;
   --bar-track: #253a5c;
+  --bar-pale: #2b4064;
+  --bar-pale-edge: #5a7099;
 }
 
 /* ---- Type the Radix scale has no step for. Each follows the theme's scaling. ---------------- */

@@ -1,26 +1,25 @@
 import React, { useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { type UseFormReturn, useWatch } from 'react-hook-form';
-import { useQueryClient } from '@tanstack/react-query';
-import { Box, Button, Flex, Link, RadioGroup, Select, Text, TextField } from '@radix-ui/themes';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Button, Flex, Link, Select, Text, TextField } from '@radix-ui/themes';
 import { toast } from 'react-hot-toast';
 import { connectAccountToBank, getImportAccounts, type Account, type DiscoveredBankAccount, type User } from '../../services/api';
 import { useUpdateAccountImportSettingsMutation } from '../../hooks/queries';
-import { accountKeys } from '../../hooks/queries/keys';
+import { accountKeys, importKeys } from '../../hooks/queries/keys';
 import { formatInstantDate } from '../../utils/dateUtils';
 import { logger } from '../../utils/logger';
 import { BANK_CONNECTION_PATH, CONNECTION_LABEL, CONNECTION_TONE, accountConnectionHealth } from '../AccountConnectionPill';
-import FormActions from '../FormActions';
 import FormSection, { FormField, ToggleField, fieldHintId } from '../FormSection';
 import FormSelectRoot from '../forms/FormSelectRoot';
 import { fieldErrorProps } from '../forms/FieldError';
 import type { AccountFormData } from '../forms/AccountFormFields';
-import { Money, ledgerMoney } from '../LedgerMoneyFormat';
+import { ledgerMoney } from '../LedgerMoneyFormat';
 import Notice from '../Notice';
 import SettingsSection from '../SettingsSection';
 import StatusDot from '../StatusDot';
-import { SMALL_TEXT, cx } from '../templateStyles';
 import { apiErrorMessage } from '../../utils/errors';
+import { EMPTY_LIST } from '../../utils/emptyList';
 
 /** The import settings a member turns on or off here; each saves as it changes. */
 type ImportSwitch =
@@ -54,15 +53,18 @@ interface AccountBankConnectionSectionProps {
    * admins (and deployment admins) do.
    */
   canConnect: boolean;
+  /** Unlinks the account (after the page's confirmation): the red Disconnect section under a linked account. */
+  onDisconnect?: (() => void) | undefined;
+  disconnecting?: boolean;
 }
 
 /**
- * The edit account page's "Bank connection" section. Linked: the SimpleFin account, the bank's
- * balance, and the import switches, each saved as it changes. Not linked: an organization
- * admin finds the organization's bank accounts and links one. Unlinking is in the page's
- * "Hide or close" section.
+ * The edit account page's "Bank connection" tab. Linked: the SimpleFin account, the bank's
+ * balance, and the import switches, each saved as it changes, then Disconnect in red. Not linked:
+ * an organization admin picks one of the organization's bank accounts and connects it; the hint
+ * says statements work instead.
  */
-const AccountBankConnectionSection: React.FC<AccountBankConnectionSectionProps> = ({ account, form, users, canConnect }) => {
+const AccountBankConnectionSection: React.FC<AccountBankConnectionSectionProps> = ({ account, form, users, canConnect, onDisconnect, disconnecting = false }) => {
   const uuid = account.uuid;
   const queryClient = useQueryClient();
   const updateImportSettingsMutation = useUpdateAccountImportSettingsMutation();
@@ -89,33 +91,22 @@ const AccountBankConnectionSection: React.FC<AccountBankConnectionSectionProps> 
     import_auto_review: autoReview === true,
   };
 
-  // Finding and linking a bank account.
-  const [choosing, setChoosing] = useState(false);
-  const [discovered, setDiscovered] = useState<DiscoveredBankAccount[]>([]);
+  // Finding and linking a bank account: the organization's bank accounts, a live SimpleFin call,
+  // asked for when an admin chooses to find them; once, and a failure is said here, not toasted.
+  const [finding, setFinding] = useState(false);
+  const discovery = useQuery({
+    queryKey: importKeys.bankAccounts(),
+    queryFn: getImportAccounts,
+    enabled: canConnect && !importAccountId && finding,
+    staleTime: 60_000,
+    retry: false,
+    meta: { suppressErrorToast: true },
+  });
+  const discovered: DiscoveredBankAccount[] = discovery.data?.accounts ?? EMPTY_LIST;
+  const discovering = discovery.isLoading;
+  const discoveryFailed = discovery.isError;
   const [selected, setSelected] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
-
-  const stopChoosing = () => {
-    setChoosing(false);
-    setDiscovered([]);
-    setSelected(null);
-  };
-
-  const discover = async () => {
-    setConnecting(true);
-    try {
-      // The organization's SimpleFin connection lists its accounts.
-      const { accounts } = await getImportAccounts();
-      setDiscovered(accounts);
-      setChoosing(true);
-      toast.success(`Found ${accounts.length} bank accounts`);
-    } catch (error) {
-      logger.error({ err: error }, 'Failed to discover bank accounts');
-      toast.error('Failed to discover bank accounts. Check the SimpleFin connection under Settings, Bank connection.');
-    } finally {
-      setConnecting(false);
-    }
-  };
 
   const connect = async () => {
     if (!selected) {
@@ -127,7 +118,7 @@ const AccountBankConnectionSection: React.FC<AccountBankConnectionSectionProps> 
       await connectAccountToBank(uuid, selected);
       setValue('import_account_id', selected);
       setValue('import_enabled', true);
-      stopChoosing();
+      setSelected(null);
       // The account's import fields (provider, last import) are the server's to say.
       void queryClient.invalidateQueries({ queryKey: accountKeys.all });
       toast.success('Bank account connected successfully!');
@@ -154,94 +145,72 @@ const AccountBankConnectionSection: React.FC<AccountBankConnectionSectionProps> 
   };
 
   if (!importAccountId) {
+    const choosable = discovered.filter((bankAccount) => !bankAccount.mappings?.some((m) => m.accountUuid !== uuid));
     return (
       <SettingsSection
         title="Bank connection"
-        description={
-          canConnect
-            ? 'Connect this account to your bank for automatic balance updates and transaction sync.'
-            : // The bank accounts come from the organization's SimpleFin connection.
-              'An organization admin can connect this account to the bank.'
-        }
+        description="Not connected. The balance comes from statements you enter."
         headerAction={<StatusDot tone="gray">Not connected</StatusDot>}
+        {...(canConnect && finding
+          ? {
+              actions: (
+                <Button size="3" type="button" onClick={() => void connect()} disabled={connecting || !selected} loading={connecting}>
+                  Connect
+                </Button>
+              ),
+            }
+          : {})}
       >
-        {canConnect && !choosing && (
-          <FormActions divider={false} align="start">
-            <Button size="3" type="button" variant="soft" color="gray" onClick={discover} disabled={connecting} loading={connecting}>
-              Discover bank accounts
+        {canConnect && !finding ? (
+          <Flex direction="column" gap="2" align="start">
+            <Button size="3" type="button" variant="soft" color="gray" onClick={() => setFinding(true)}>
+              Find bank accounts
             </Button>
-          </FormActions>
+            <Text as="p" size="2" color="gray">
+              Lists the organization’s bank accounts through SimpleFin. Workplace plans often aren’t offered by SimpleFin; typing the balance from
+              statements works.
+            </Text>
+          </Flex>
+        ) : canConnect ? (
+          <FormSection>
+            <FormField
+              label="SimpleFin account"
+              htmlFor="bank-account-choice"
+              hint={
+                discoveryFailed
+                  ? apiErrorMessage(discovery.error, 'The organization’s bank connection didn’t answer. Check it under Settings, Bank connection.')
+                  : 'Workplace plans often aren’t offered by SimpleFin; typing the balance from statements works.'
+              }
+            >
+              <FormSelectRoot value={selected ?? ''} onValueChange={setSelected} size="3" disabled={discovering || discovered.length === 0}>
+                <Select.Trigger id="bank-account-choice" placeholder={discovering ? 'Finding the bank accounts…' : discovered.length === 0 ? 'No bank accounts found' : 'Choose an account…'} />
+                <Select.Content>
+                  {discovered.map((bankAccount) => {
+                    // Already mapped to a DIFFERENT Nuggets account (in any of the org's ledgers)?
+                    // Mapping it again would import the same bank transactions twice, so it can't
+                    // be chosen, and says where it's linked. The connect-bank route rejects it too.
+                    const existingMapping = bankAccount.mappings?.find((m) => m.accountUuid !== uuid);
+                    return (
+                      <Select.Item key={bankAccount.id} value={bankAccount.id} disabled={!!existingMapping}>
+                        {[bankAccount.org?.name, bankAccount.name].filter(Boolean).join(' · ')} · {ledgerMoney(bankAccount.balance)}
+                        {existingMapping ? ` (already linked to ${existingMapping.accountName} in ${existingMapping.tenantName})` : ''}
+                      </Select.Item>
+                    );
+                  })}
+                </Select.Content>
+              </FormSelectRoot>
+            </FormField>
+          </FormSection>
+        ) : (
+          // The bank accounts come from the organization's SimpleFin connection.
+          <Text as="p" size="2" color="gray">
+            An organization admin can connect this account to the bank.
+          </Text>
         )}
-
-        {canConnect && choosing && (
-          <>
-            <Flex direction="column" gap="2">
-              <Text as="div" id="bank-account-choice" weight="medium" className={SMALL_TEXT}>
-                Choose the bank account to connect
-              </Text>
-              {discovered.length === 0 ? (
-                <Text as="p" size="2" color="gray">
-                  The bank connection lists no accounts.
-                </Text>
-              ) : (
-                <Box maxHeight="264px" overflowY="auto" className="border border-[var(--hairline)] rounded-[var(--radius-2)]">
-                  <RadioGroup.Root value={selected ?? ''} onValueChange={setSelected} aria-labelledby="bank-account-choice">
-                    {discovered.map((bankAccount) => {
-                      // Already mapped to a DIFFERENT Nuggets account (in any of the
-                      // org's ledgers)? Mapping it again would import the same bank
-                      // transactions twice, so it can't be chosen, and says where it's
-                      // linked. The connect-bank route rejects it too.
-                      const existingMapping = bankAccount.mappings?.find((m) => m.accountUuid !== uuid);
-                      return (
-                        <Flex
-                          key={bankAccount.id}
-                          asChild
-                          align="center"
-                          gap="3"
-                          px="3"
-                          py="2"
-                          className={cx(
-                            'border-b border-[var(--hairline-soft)] last:border-b-0',
-                            existingMapping ? 'cursor-not-allowed' : 'cursor-pointer hover:bg-[var(--surface-subtle)]',
-                          )}
-                        >
-                          <label>
-                            <RadioGroup.Item value={bankAccount.id} disabled={!!existingMapping} />
-                            <Flex direction="column" flexGrow="1" minWidth="0">
-                              <Text size="2" weight="medium" {...(existingMapping ? { color: 'gray' as const } : {})}>
-                                {bankAccount.name}
-                              </Text>
-                              {bankAccount.org?.name && (
-                                <Text size="1" color="gray">
-                                  {bankAccount.org.name}
-                                </Text>
-                              )}
-                              {existingMapping && (
-                                <Text size="1" color="amber">
-                                  Already linked to {existingMapping.accountName} in {existingMapping.tenantName}
-                                </Text>
-                              )}
-                            </Flex>
-                            <Text size="2" weight="medium" {...(existingMapping ? { color: 'gray' as const } : {})}>
-                              <Money amount={bankAccount.balance} />
-                            </Text>
-                          </label>
-                        </Flex>
-                      );
-                    })}
-                  </RadioGroup.Root>
-                </Box>
-              )}
-            </Flex>
-            <FormActions>
-              <Button size="3" type="button" variant="soft" color="gray" onClick={stopChoosing}>
-                Cancel
-              </Button>
-              <Button size="3" type="button" onClick={connect} disabled={connecting || !selected} loading={connecting}>
-                Connect selected account
-              </Button>
-            </FormActions>
-          </>
+        {canConnect && discovered.length > 0 && choosable.length === 0 && (
+          <Text as="p" size="2" color="gray">
+            Every bank account the connection lists is already linked to another account.
+          </Text>
         )}
       </SettingsSection>
     );
@@ -259,6 +228,7 @@ const AccountBankConnectionSection: React.FC<AccountBankConnectionSectionProps> 
     .join(' · ');
 
   return (
+    <>
     <SettingsSection
       title="Bank connection"
       description={lastImport ? `Linked through SimpleFin · last import ${lastImport}` : 'Linked through SimpleFin · nothing imported yet'}
@@ -349,6 +319,19 @@ const AccountBankConnectionSection: React.FC<AccountBankConnectionSectionProps> 
         </FormField>
       </FormSection>
     </SettingsSection>
+    {onDisconnect && (
+      <SettingsSection
+        danger
+        title="Disconnect"
+        description="Imports stop. The account and its transactions stay."
+        actions={
+          <Button size="3" type="button" color="red" onClick={onDisconnect} disabled={disconnecting} loading={disconnecting}>
+            Disconnect bank
+          </Button>
+        }
+      />
+    )}
+    </>
   );
 };
 

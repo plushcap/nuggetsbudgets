@@ -13,6 +13,7 @@ import {
 } from './lookThrough.js';
 import { invalidRequestError, notFoundError } from '../controlPlaneErrors.js';
 import { lockSecuritiesForWrite } from './securityLocks.js';
+import { accountHoldings } from './AccountAllocationService.js';
 import { SECURITY_TICKER_KEY, securitiesBusy } from './investmentErrors.js';
 import { isLockConflict } from '../transactions/locks.js';
 import {
@@ -209,24 +210,21 @@ export class LookThroughService {
     // securities column): a plain security has one row per dimension, a
     // pass-through fund has weighted rows. A security with no rows for this
     // dimension contributes to the "unknown" bucket.
-    const holdingsRows = await sql<{ security_id: number; ticker: string; market_value: string | null }>`
-      SELECT tl.security_id,
-             s.ticker,
-             SUM(tl.shares_remaining) * lp.close AS market_value
-      FROM tax_lots tl
-      JOIN securities s ON s.id = tl.security_id
-      LEFT JOIN LATERAL (
-        SELECT close FROM security_prices sp WHERE sp.security_id = tl.security_id ORDER BY sp.price_date DESC LIMIT 1
-      ) lp ON true
-      WHERE tl.is_open = true
-        ${accountId != null ? sql`AND tl.account_id = ${accountId}` : sql``}
-      GROUP BY tl.security_id, s.ticker, lp.close
-    `.execute(getDb());
-
-    // The market value as SQL gives it, exact: computeLookThrough sums it in units.
-    const held = holdingsRows.rows
-      .map((h) => ({ ...h, marketValue: h.market_value ?? '0' }))
-      .filter((h) => numericUnits(h.marketValue, SHARE_VALUE_SCALE) > 0n);
+    // The holdings as the one allocation definition reads them (AccountAllocationService: open lots
+    // at the security's latest price), at their exact value: computeLookThrough sums them in units
+    // and rounds the buckets together. An account asked for that isn't there has none.
+    if (accountUuid && accountId === null) return { dimension, ...computeLookThrough([]) };
+    const { securities } = await accountHoldings(accountId === null ? null : [accountId]);
+    const bySecurity = new Map<number, { security_id: number; ticker: string; units: bigint }>();
+    for (const list of securities.values()) {
+      for (const s of list) {
+        if (s.exactValue === null) continue;
+        const entry = bySecurity.get(s.securityId) ?? { security_id: s.securityId, ticker: s.ticker, units: 0n };
+        entry.units += numericUnits(s.exactValue, SHARE_VALUE_SCALE);
+        bySecurity.set(s.securityId, entry);
+      }
+    }
+    const held = [...bySecurity.values()].filter((h) => h.units > 0n).map((h) => ({ ...h, marketValue: unitsToText(h.units, SHARE_VALUE_SCALE) }));
 
     // Every holding's latest composition along the dimension, in one query (before, one per holding).
     const comp = held.length === 0

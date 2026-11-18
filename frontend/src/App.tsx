@@ -37,7 +37,7 @@ const RecordFeePage = lazy(() => import('./pages/RecordFeePage'));
 const CorporateActionPage = lazy(() => import('./pages/CorporateActionPage'));
 const AddPricePage = lazy(() => import('./pages/AddPricePage'));
 const EditSecurityPage = lazy(() => import('./pages/EditSecurityPage'));
-const CostBasisSettingsPage = lazy(() => import('./pages/CostBasisSettingsPage'));
+const CostBasisSettingsRedirect = lazy(() => import('./pages/CostBasisSettingsRedirect'));
 const DataFreshnessPage = lazy(() => import('./pages/DataFreshnessPage'));
 const InvestmentPlanningPage = lazy(() => import('./pages/InvestmentPlanningPage'));
 const InvestmentPerformancePage = lazy(() => import('./pages/InvestmentPerformancePage'));
@@ -126,7 +126,7 @@ function App() {
                 <Route path="/investments/prices/add" element={<AddPricePage />} />
                 <Route path="/investments/fee" element={<RecordFeePage />} />
                 <Route path="/investments/corporate-action" element={<CorporateActionPage />} />
-                <Route path="/investments/settings" element={<CostBasisSettingsPage />} />
+                <Route path="/investments/settings" element={<CostBasisSettingsRedirect />} />
                 <Route path="/investments/freshness" element={<DataFreshnessPage />} />
                 <Route path="/investments/planning" element={<InvestmentPlanningPage />} />
                 <Route path="/investments/performance" element={<InvestmentPerformancePage />} />

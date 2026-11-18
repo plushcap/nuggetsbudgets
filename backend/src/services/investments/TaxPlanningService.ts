@@ -1,6 +1,6 @@
 import { sql } from 'kysely';
 import { getDb } from '../../db/withTenant.js';
-import { readDecimal, costBasisMethod } from '@nuggets/shared';
+import { readDecimal, costBasisMethod, isTaxAdvantaged } from '@nuggets/shared';
 import { lotsHeldOn, planSell, sellPlanAmounts, type OpenLot, type CostBasisMethod } from './costBasis.js';
 import {
   estimateSellTax,
@@ -27,6 +27,14 @@ function whatIfUnits(value: number, scale: number, field: string): bigint {
   return read.units;
 }
 
+/** Why harvesting leaves tax-advantaged accounts out (the answer's `excluded_tax_advantaged.reason`). */
+const HARVEST_EXCLUSION_REASON =
+  'Lots in tax-advantaged accounts (traditional, Roth, HSA, 529, pension) are left out: a loss there saves no tax. An account counts by its tax treatment, or the suggestion for its kind while none is set.';
+
+/** What the sell estimate says for a sale in a tax-advantaged account. */
+const TAX_ADVANTAGED_SALE_NOTE =
+  'A tax-advantaged account (traditional, Roth, HSA, 529 or pension): a sale inside it realizes no gain or loss for your taxes, so it owes no capital-gains tax. Withdrawals are taxed by the account\'s own rules.';
+
 /**
  * Read-only tax-planning & advisory reports. Fetches lots/prices
  * via getDb() and delegates the math to the pure taxPlanning module. All tax
@@ -39,9 +47,17 @@ export class TaxPlanningService {
     return r.id;
   }
   private async accountIdByUuid(uuid: string): Promise<number> {
-    const r = await getDb().selectFrom('accounts').select('id').where('uuid', '=', uuid).executeTakeFirst();
+    return (await this.accountByUuid(uuid)).id;
+  }
+  /** The account, with what isTaxAdvantaged reads. */
+  private async accountByUuid(uuid: string) {
+    const r = await getDb()
+      .selectFrom('accounts')
+      .select(['id', 'type', 'account_type', 'subtype', 'tax_treatment'])
+      .where('uuid', '=', uuid)
+      .executeTakeFirst();
     if (!r) throw notFoundError('account');
-    return r.id;
+    return r;
   }
   /** The latest close, in ten-thousandths of a dollar. */
   private async latestPrice(securityId: number): Promise<bigint | null> {
@@ -76,13 +92,15 @@ export class TaxPlanningService {
   /**
    * What a sale would realize and its estimated tax. Its method is the one given, else the one
    * the sale itself would use (the security's, the account's, FIFO: HoldingsService.resolveMethod),
-   * where FIFO alone was assumed.
+   * where FIFO alone was assumed. In a tax-advantaged account (isTaxAdvantaged) a sale owes no
+   * capital-gains tax: the answer says so (`tax_advantaged`, `note`) and estimates none (`tax: null`).
    */
   async previewSellTaxImpact(input: {
     accountUuid: string; securityUuid: string; shares: number; sellDate: string;
     method?: CostBasisMethod; pricePerShare?: number; shortTermRate?: number; longTermRate?: number;
   }) {
-    const accountId = await this.accountIdByUuid(input.accountUuid);
+    const account = await this.accountByUuid(input.accountUuid);
+    const accountId = account.id;
     const securityId = await this.securityIdByUuid(input.securityUuid);
     const method = input.method ?? (await new HoldingsService().resolveMethod(accountId, securityId));
     // An estimate picks no lots: a holding sold by specific lots needs a method named for it.
@@ -95,8 +113,9 @@ export class TaxPlanningService {
     if (price == null) throw invalidRequestError('error: no price available; supply pricePerShare');
     const plan = planSell({ lots, sharesToSell, pricePerShare: price, sellDate: input.sellDate, method });
     // The tax at each rate is figured on the plan's exact cents.
-    const tax = estimateSellTax(plan, input.shortTermRate, input.longTermRate);
-    return { price_per_share: unitsToNumber(price, PER_SHARE.scale), method, plan: sellPlanAmounts(plan), tax, estimated: true };
+    const answer = { price_per_share: unitsToNumber(price, PER_SHARE.scale), method, plan: sellPlanAmounts(plan), estimated: true as const };
+    if (isTaxAdvantaged(account)) return { ...answer, tax: null, tax_advantaged: true, note: TAX_ADVANTAGED_SALE_NOTE };
+    return { ...answer, tax: estimateSellTax(plan, input.shortTermRate, input.longTermRate), tax_advantaged: false, note: null };
   }
 
   /** The open lots a sale on `date` could sell, ranked for `objective`. */
@@ -113,31 +132,45 @@ export class TaxPlanningService {
   /**
    * Loss lots across all (or one) accounts, with wash-sale risk window noted: the open lots a
    * sale today could sell, as the sell estimate and the lot suggestions read a day's lots. A
-   * lot dated after the household's today (app_today) isn't held yet.
+   * lot dated after the household's today (app_today) isn't held yet. Lots in tax-advantaged
+   * accounts (isTaxAdvantaged) are left out, a loss there saving no tax; the answer counts the
+   * loss lots it left out and their accounts (`excluded_tax_advantaged`).
    */
   async findTaxLossHarvest(input: { accountUuid?: string; minLossCents?: number } = {}) {
     const accountId = input.accountUuid ? await this.accountIdByUuid(input.accountUuid) : null;
     // Open lots with shares (one with none has nothing to harvest, and its basis would read as a loss).
-    const rows = await sql<{ id: number; security_id: number; security_uuid: string; today: string; ticker: string; uuid: string; data_quality: string; acquisition_date: string; holding_period_start: string; shares_remaining: string; cost_basis_per_share: string; total_cost_basis: string; close: string | null }>`
-      SELECT tl.id, tl.security_id, s.uuid AS security_uuid, app_today() AS today, s.ticker, tl.uuid, tl.data_quality, tl.acquisition_date, tl.holding_period_start,
+    const rows = await sql<{ id: number; account_id: number; type: string | null; account_type: string | null; subtype: string | null; tax_treatment: string | null; security_id: number; security_uuid: string; today: string; ticker: string; uuid: string; data_quality: string; acquisition_date: string; holding_period_start: string; shares_remaining: string; cost_basis_per_share: string; total_cost_basis: string; close: string | null }>`
+      SELECT tl.id, tl.account_id, a.type, a.account_type, a.subtype, a.tax_treatment, tl.security_id, s.uuid AS security_uuid, app_today() AS today, s.ticker, tl.uuid, tl.data_quality, tl.acquisition_date, tl.holding_period_start,
              tl.shares_remaining, tl.cost_basis_per_share, tl.total_cost_basis,
              (SELECT close FROM security_prices sp WHERE sp.security_id = tl.security_id ORDER BY sp.price_date DESC LIMIT 1) AS close
-      FROM tax_lots tl JOIN securities s ON s.id = tl.security_id
+      FROM tax_lots tl JOIN securities s ON s.id = tl.security_id JOIN accounts a ON a.id = tl.account_id
       WHERE tl.is_open = true AND tl.shares_remaining > 0 AND tl.acquisition_date <= app_today()
         ${accountId != null ? sql`AND tl.account_id = ${accountId}` : sql``}
     `.execute(getDb());
 
     // Exact units: the market value and the loss are figured in cents.
-    const bySecurity = new Map<number, { ticker: string; securityUuid: string; price: bigint; lots: (AdvisoryLot & { uuid: string })[] }>();
+    type SecurityLots = { ticker: string; securityUuid: string; price: bigint; lots: (AdvisoryLot & { uuid: string; accountId: number })[] };
+    const bySecurity = new Map<number, SecurityLots>();
+    // Lots in tax-advantaged accounts, kept apart only to count the losses left out.
+    const advantagedBySecurity = new Map<number, SecurityLots>();
     for (const r of rows.rows) {
       if (r.close == null) continue;
-      const e = bySecurity.get(r.security_id) ?? { ticker: r.ticker, securityUuid: r.security_uuid, price: numericUnits(r.close, PER_SHARE.scale), lots: [] };
+      const into = isTaxAdvantaged(r) ? advantagedBySecurity : bySecurity;
+      const e = into.get(r.security_id) ?? { ticker: r.ticker, securityUuid: r.security_uuid, price: numericUnits(r.close, PER_SHARE.scale), lots: [] };
       e.lots.push({
-        id: r.id, uuid: r.uuid, acquisitionDate: r.acquisition_date, holdingPeriodStart: r.holding_period_start,
+        id: r.id, uuid: r.uuid, accountId: r.account_id, acquisitionDate: r.acquisition_date, holdingPeriodStart: r.holding_period_start,
         sharesRemaining: numericUnits(r.shares_remaining, SHARES.scale), costBasisPerShare: numericUnits(r.cost_basis_per_share, PER_SHARE.scale),
         totalCostBasis: numericUnits(r.total_cost_basis, CENTS.scale),
       });
-      bySecurity.set(r.security_id, e);
+      into.set(r.security_id, e);
+    }
+    const excludedAccounts = new Set<number>();
+    let excludedLots = 0;
+    for (const e of advantagedBySecurity.values()) {
+      for (const c of tlhCandidates(e.lots, e.price, input.minLossCents ?? 0)) {
+        excludedLots += 1;
+        excludedAccounts.add(c.lot.accountId);
+      }
     }
     type Candidate = {
       security_id: number; security_uuid: string; ticker: string; lot_uuid: string; acquisition_date: string;
@@ -178,7 +211,11 @@ export class TaxPlanningService {
     // The largest loss first, compared in cents (a figure may be text); a stable sort.
     found.sort((a, b) => (a.lossCents < b.lossCents ? 1 : a.lossCents > b.lossCents ? -1 : 0));
     const out = found.map((f) => f.candidate);
-    return { candidates: out, note: 'Check wash-sale risk before harvesting (a buy of the same security within 30 days disallows the loss).' };
+    return {
+      candidates: out,
+      note: 'Check wash-sale risk before harvesting (a buy of the same security within 30 days disallows the loss).',
+      excluded_tax_advantaged: { accounts: excludedAccounts.size, lots: excludedLots, reason: HARVEST_EXCLUSION_REASON },
+    };
   }
 
   async getConcentration(input: { thresholdPct?: number } = {}) {

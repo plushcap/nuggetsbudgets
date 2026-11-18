@@ -53,11 +53,11 @@ const PriceSyncSettingsPage: React.FC = () => {
         )}
         <SecuritiesCleanupCard />
         <Text as="p" color="gray" className={SMALL_TEXT}>
-          Which lots a sale uses is set per account, not here:{' '}
+          Which lots a sale uses is set per account, not here: choose an account in{' '}
           <Link asChild>
-            <RouterLink to="/investments/settings">Cost-basis settings</RouterLink>
+            <RouterLink to="/accounts">Accounts</RouterLink>
           </Link>
-          .
+          , then Edit account → Investments.
         </Text>
       </PageStack>
     </PageContainer>

@@ -1,5 +1,5 @@
-import { accountGroup, accountType } from '@nuggets/shared';
 import type { Account } from '../services/api';
+import { holdsInvestments } from './accountKinds';
 
 /** Where an investment account's balance is compared with the broker's: holdings at their latest prices plus cash. */
 export const INVESTMENT_RECONCILIATION_PATH = '/investments/reconciliation';
@@ -14,4 +14,4 @@ export const INVESTMENT_RECONCILIATION_PATH = '/investments/reconciliation';
  * broker's total by construction, so there the two do compare.)
  */
 export const bankTotalIncludesHoldings = (account: Pick<Account, 'account_type' | 'account_group' | 'import_account_rebalance'>): boolean =>
-  (account.account_type === accountType.enum.investment || account.account_group === accountGroup.enum.investments) && !account.import_account_rebalance;
+  holdsInvestments(account) && !account.import_account_rebalance;

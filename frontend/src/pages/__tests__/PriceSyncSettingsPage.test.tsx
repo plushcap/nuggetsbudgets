@@ -191,12 +191,12 @@ describe('PriceSyncSettingsPage', () => {
     expect(api.calls('DELETE /investments/securities/cleanup/pass-through-unused')).toHaveLength(1);
   });
 
-  it('has nothing to remove when no fund is unused, and links to the cost-basis settings', async () => {
+  it('has nothing to remove when no fund is unused, and says the cost-basis method is each account’s', async () => {
     mockApi(routes());
     renderPage();
     const cleanup = await screen.findByRole('region', { name: 'Clean up imported funds' });
     expect(await within(cleanup).findByText('0 unused')).toBeInTheDocument();
     expect(within(cleanup).getByRole('button', { name: 'Remove unused funds' })).toBeDisabled();
-    expect(screen.getByRole('link', { name: 'Cost-basis settings' })).toHaveAttribute('href', '/investments/settings');
+    expect(screen.getByRole('link', { name: 'Accounts' })).toHaveAttribute('href', '/accounts');
   });
 });
