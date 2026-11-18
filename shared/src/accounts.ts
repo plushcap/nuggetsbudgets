@@ -269,6 +269,8 @@ export const accountResponseSchema = z.object({
   /** Who last changed the retirement facts above (a user id; null before any change, or once that user is deleted), and when. */
   retirement_facts_updated_by_user_id: z.number().int().nullable().optional(),
   retirement_facts_updated_at: nullableInstant.optional(),
+  /** The first Roth contribution's tax year, the five-year clock of its earnings (the retirement basis sets it); null: not set. */
+  roth_first_tax_year: z.number().int().nullable().optional(),
   // GET /api/accounts/:uuid only: the rest of the row.
   tenant_id: z.number().int().optional(),
   subtype: z.string().nullable().optional(),

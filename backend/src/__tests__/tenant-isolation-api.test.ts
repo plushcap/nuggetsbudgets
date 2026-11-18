@@ -142,7 +142,9 @@ describeDb('Tenant isolation through the API', () => {
     | 'notification'
     | 'person'
     | 'plan'
-    | 'cashFlow',
+    | 'cashFlow'
+    | 'basisEntry'
+    | 'basisRule',
     Ref
   >;
   // A's identities outside its ledger's own tables.
@@ -378,6 +380,16 @@ describeDb('Tenant isolation through the API', () => {
       [seed.plan.id, m('cash-flow')]
     );
 
+    // A's tax basis: an entry of its transaction, and a rule of its account.
+    seed.basisEntry = await one(
+      `INSERT INTO retirement_basis_entries (account_id, transaction_id, entry_date, kind, source, tax_year, amount, origin) VALUES ($1, $2, app_today(), 'contribution', 'roth', 2024, 1, 'member')`,
+      [seed.account.id, seed.transaction.id]
+    );
+    seed.basisRule = await one(
+      `INSERT INTO retirement_basis_rules (account_id, name, direction, result_kind, result_source) VALUES ($1, $2, 'in', 'contribution', 'roth')`,
+      [seed.account.id, m('basis-rule')]
+    );
+
     // B's own transaction.
     const bAccount = await b.pool.query<Ref>(
       `INSERT INTO accounts (name, account_type, account_group, type) VALUES ('B checking', 'checking', 'cash', 'Asset')
@@ -469,6 +481,7 @@ describeDb('Tenant isolation through the API', () => {
       sessions: sessions.a.uuid,
       tags: seed.tag.uuid,
       transactions: seed.transaction.uuid,
+      entries: seed.basisEntry.uuid,
     };
     const segments = routePath.split('/');
     const unmapped: string[] = [];
@@ -722,6 +735,14 @@ describeDb('Tenant isolation through the API', () => {
     });
     await refused('PUT /api/budgets/items/:uuid/matching-rule-order', 'PUT', `/api/budgets/items/${seed.budgetItem.uuid}/matching-rule-order`, {
       rule_uuids: [seed.budgetItemRule.uuid],
+    });
+    // A's tax basis, with bodies the routes accept.
+    await refused('PATCH /api/retirement-basis/rules/:uuid', 'PATCH', `/api/retirement-basis/rules/${seed.basisRule.uuid}`, { name: HIJACK });
+    await refused('DELETE /api/retirement-basis/rules/:uuid', 'DELETE', `/api/retirement-basis/rules/${seed.basisRule.uuid}`);
+    await refused('PATCH /api/retirement-basis/entries/:uuid', 'PATCH', `/api/retirement-basis/entries/${seed.basisEntry.uuid}`, { notes: HIJACK });
+    await refused('PUT /api/retirement-basis/transactions/:transactionUuid', 'PUT', `/api/retirement-basis/transactions/${seed.transaction.uuid}`, { entries: [] });
+    await refused('POST /api/retirement-basis/accounts/:accountUuid/entries', 'POST', `/api/retirement-basis/accounts/${seed.account.uuid}/entries`, {
+      kind: 'correction', source: 'roth', tax_year: 2024, amount: '1.00', entry_date: '2024-01-01',
     });
     // A's retirement plan, with bodies the routes accept.
     const plan = `/api/retirement/plans/${seed.plan.uuid}`;

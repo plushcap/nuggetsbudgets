@@ -7,6 +7,7 @@ import PageLoader from '../PageLoader';
 import StatBand, { Stat } from '../StatBand';
 import { ParamTabPanel, ParamTabs, type ParamTab } from '../TabNav';
 import { useAccountAllocationQuery } from '../../hooks/queries/accounts';
+import { useRetirementBasisQuery } from '../../hooks/queries/retirementBasis';
 import { useHouseholdToday } from '../../hooks/useHouseholdToday';
 import type { Account } from '../../services/api';
 import { centsOf } from '../../utils/currency';
@@ -90,11 +91,15 @@ interface InvestmentAccountViewProps {
 const InvestmentAccountView: React.FC<InvestmentAccountViewProps> = ({ account, enabled, children }) => {
   const allocation = useAccountAllocationQuery(enabled ? account.uuid : undefined);
   const { today } = useHouseholdToday({ enabled });
+  const roth = enabled && holdsRoth(treatmentOf(account));
+  // The Roth basis tab says how many deposits wait to be tagged.
+  const basis = useRetirementBasisQuery(account.uuid, roth);
   if (!enabled) return <>{children}</>;
+  const untagged = basis.data?.layers.untagged.count ?? 0;
   const tabs: ParamTab<AccountTab>[] = [
     { value: 'holdings', label: 'Holdings' },
     { value: 'transactions', label: 'Transactions' },
-    ...(holdsRoth(treatmentOf(account)) ? [{ value: 'roth' as const, label: 'Roth basis' }] : []),
+    ...(roth ? [{ value: 'roth' as const, label: 'Roth basis', ...(untagged > 0 ? { badge: `${untagged} untagged` } : {}) }] : []),
   ];
   return (
     <Flex direction="column" gap="5">
@@ -120,9 +125,9 @@ const InvestmentAccountView: React.FC<InvestmentAccountViewProps> = ({ account, 
             {children}
           </Flex>
         </ParamTabPanel>
-        {holdsRoth(treatmentOf(account)) && (
+        {roth && (
           <ParamTabPanel value="roth">
-            <AccountRothBasisTab account={account} />
+            <AccountRothBasisTab account={account} accountBalance={allocation.data?.reconciliation.balance ?? null} />
           </ParamTabPanel>
         )}
       </ParamTabs>

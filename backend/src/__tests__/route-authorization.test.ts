@@ -212,6 +212,7 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['* /api/goals/*', 'member'],
   ['* /api/household-people/*', 'member'], // retirement planning: shared household data
   ['* /api/retirement/*', 'member'],
+  ['* /api/retirement-basis/*', 'member'], // a retirement account's tax basis: shared household data
   ['* /api/notifications/*', 'member'],
   ['* /api/export/*', 'member'],
 ];

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 import { Box, Button, Flex, Kbd, Text } from '@radix-ui/themes';
 import { PartyPopper } from 'lucide-react';
 import { transactionReviewStatus } from '@nuggets/shared';
@@ -23,6 +24,8 @@ import { EMPTY_LIST } from '../utils/emptyList';
 /** A task is a transaction that needs review: the one filter this page always has. */
 const TASK_FILTERS: TransactionFilters = { reviewStatus: transactionReviewStatus.enum['needs review'] };
 const TASK_PARAMS = { review_status: transactionReviewStatus.enum['needs review'] };
+/** Retirement deposits to tag (their tax source): reviewed or not. */
+const BASIS_TO_TAG_PARAMS = { basis_to_tag: 'true' };
 
 /** Whose tasks the page opens on: the person's own, and the ones nobody has taken. */
 const START: TransactionFilters = { assignee: 'mine-or-unassigned' };
@@ -98,6 +101,9 @@ const TasksPage: React.FC = () => {
   // How many transactions wait for a review, whoever has them (Home counts the same).
   const openQuery = usePaginatedTransactionsQuery(1, 1, TASK_PARAMS, { meta: { suppressErrorToast: true } });
   const open = openQuery.data?.pagination.total;
+  // Retirement deposits with no tax source said, or a tax year to confirm: listed on Transactions.
+  const basisQuery = usePaginatedTransactionsQuery(1, 1, BASIS_TO_TAG_PARAMS, { meta: { suppressErrorToast: true } });
+  const toTag = basisQuery.data?.pagination.total ?? 0;
 
   const views: TransactionFilterViews = {
     label: 'Tasks',
@@ -142,6 +148,20 @@ const TasksPage: React.FC = () => {
           >
             These transactions are dated in a budget period that is closed, or filed under one. A closed period takes no transaction: file each
             under an open period and review it, or have an admin of this ledger reopen the month from Close-out.
+          </Notice>
+        )}
+        {toTag > 0 && (
+          <Notice
+            tone="info"
+            title="Retirement deposits to tag"
+            actions={
+              <Button variant="soft" color="gray" asChild>
+                <RouterLink to="/transactions?basisToTag=true">Show them</RouterLink>
+              </Button>
+            }
+          >
+            {toTag.toLocaleString()} {toTag === 1 ? 'deposit into a retirement account has' : 'deposits into retirement accounts have'} no tax source said
+            (pre-tax, Roth, the employer’s), or a tax year to confirm. The retirement plan needs it to tax Roth withdrawals.
           </Notice>
         )}
         {/* Takes the focus when the keyboard's last task is reviewed and no row is left to hold it. */}

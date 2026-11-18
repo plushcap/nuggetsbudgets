@@ -52,6 +52,11 @@ export const inputStale = (asOf: string | null | undefined, today: string): asOf
  *   over the earnings test's exempt amount, so some benefits are withheld (and paid back as a larger
  *   benefit from full retirement age): the total, the years and the rise said.
  *
+ * - **ROTH_UNTAGGED:** an included account has deposits or withdrawals no tax entry describes (the
+ *   model's `untagged_transactions`), so its Roth layers leave them out.
+ * - **ROTH_BASIS_MISSING:** the projection takes an account's Roth money while its holder is under
+ *   59½ and the account has no layers recorded, so the engine counts it all as contributions.
+ *
  * The last two run the projection once, to see what it does.
  */
 export function retirementModelWarnings(model: RetirementModel): RetirementModelWarning[] {
@@ -230,6 +235,16 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
     }
   }
 
+  // A retirement account's deposits and withdrawals nothing says the source of: the Roth layers leave them out.
+  for (const account of model.accounts) {
+    const untagged = account.untagged_transactions;
+    if (!account.included || !untagged || untagged.count <= 0) continue;
+    warnings.push({
+      code: 'ROTH_UNTAGGED',
+      account_uuid: account.uuid,
+      message: `${account.name} has ${untagged.count} ${untagged.count === 1 ? 'deposit or withdrawal' : 'deposits and withdrawals'} (${dollars(untagged.cents)}) with no tax source said (pre-tax, Roth, the employer’s), so its Roth basis leaves ${untagged.count === 1 ? 'it' : 'them'} out. Tag ${untagged.count === 1 ? 'it' : 'them'} on the account’s page, or from Tasks.`,
+    });
+  }
   const report: ProjectionReport = { unallocated_saved_cents: 0, capped: [] };
   projectRetirement(model, { report });
   if ((report.early_withdrawal_penalty_cents ?? 0) > 0) {
@@ -239,7 +254,15 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
     warnings.push({
       code: 'EARLY_WITHDRAWAL_PENALTY',
       account_uuid: null,
-      message: `The plan pays ${dollars(report.early_withdrawal_penalty_cents ?? 0)} of the additional tax on early withdrawals${first === undefined ? '' : first === last ? ` in ${first}` : ` from ${first} to ${last}`}: 10% of traditional money taken before 59½ (20% of an HSA’s spent on other than medical costs before 65). It already takes penalty-free money first; working longer, saving more in a taxable account, or a 401(k) left at 55 or later (the rule of 55) would avoid it. 72(t) payments and Roth conversion ladders aren’t modelled.`,
+      message: `The plan pays ${dollars(report.early_withdrawal_penalty_cents ?? 0)} of the additional tax on early withdrawals${first === undefined ? '' : first === last ? ` in ${first}` : ` from ${first} to ${last}`}: 10% of traditional money taken before 59½ and of Roth money that owes it (a conversion within its five years, earnings), 20% of an HSA’s spent on other than medical costs before 65. It already takes penalty-free money first; working longer, saving more in a taxable account, or a 401(k) left at 55 or later (the rule of 55) would avoid it. 72(t) payments and Roth conversion ladders aren’t modelled.`,
+    });
+  }
+  for (const uuid of report.roth_basis_missing_account_uuids ?? []) {
+    const name = accountName.get(uuid) ?? 'An account';
+    warnings.push({
+      code: 'ROTH_BASIS_MISSING',
+      account_uuid: uuid,
+      message: `The plan takes Roth money from ${name} before 59½, and the account has no record of what its Roth money is made of, so the plan counts all of it as contributions: free of tax and the 10%. Conversions taken within five years and earnings owe them. Record its Roth basis (its contributions and conversions) on the account’s page.`,
     });
   }
   if (report.unallocated_saved_cents > 0) {

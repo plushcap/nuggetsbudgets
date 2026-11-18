@@ -1034,7 +1034,10 @@ export interface RetirementModelWarning {
    * INPUT_STALE: a figure typed by hand (a salary, a typed Social Security benefit or a statement,
    * an account's contributions) was last set over a year ago (`person_uuid` or `account_uuid`).
    * SS_EARNINGS_TEST: the earnings test withholds benefits of someone who claims before full
-   * retirement age while earning (`person_uuid`). See retirementModelWarnings.
+   * retirement age while earning (`person_uuid`). ROTH_BASIS_MISSING: the plan takes an account's
+   * Roth money before 59½ with no Roth layers recorded for it, so it counts all of it as
+   * contributions (`account_uuid`). ROTH_UNTAGGED: an account has deposits or withdrawals with no tax
+   * source recorded (`account_uuid`). See retirementModelWarnings.
    */
   code:
     | 'BALANCE_UNAVAILABLE'
@@ -1060,7 +1063,9 @@ export interface RetirementModelWarning {
     | 'LOAN_END_UNSET'
     | 'NOT_US_CURRENCY'
     | 'INPUT_STALE'
-    | 'SS_EARNINGS_TEST';
+    | 'SS_EARNINGS_TEST'
+    | 'ROTH_BASIS_MISSING'
+    | 'ROTH_UNTAGGED';
   /** The account it is about; null for the codes about no account. */
   account_uuid: string | null;
   /** For CASH_FLOW_INVALID and PENSION_SURVIVOR_UNSET: the flow (the model's) it is about. */
@@ -1239,6 +1244,8 @@ export interface RetirementProjectionYearDetail extends RetirementProjectionYear
    * applied); `total` is the four less the withheld.
    */
   social_security_by_person: { person_uuid: string; own: string; spousal: string; survivor: string; children: string; withheld: string; total: string }[];
+  /** The Roth withdrawals of accounts with recorded Roth layers, by layer; absent when no account has them. */
+  roth_layers?: { contributions: string; conversions: string; earnings: string; taxable_earnings: string; penalty: string };
   /**
    * The year's taxes by kind (federal mode; in flat mode only `total` is filled): the federal tax on
    * ordinary income, on long-term gains, the net investment income tax, the flat state tax and payroll

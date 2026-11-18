@@ -92,6 +92,17 @@ function yearDetail(y: ProjectionYear): RetirementProjectionYearDetail {
       marginal_rate_percent: y.tax.marginal_rate_percent,
       returns: y.tax.returns,
     },
+    ...(y.roth_layers
+      ? {
+          roth_layers: {
+            contributions: centsText(y.roth_layers.contributions_cents),
+            conversions: centsText(y.roth_layers.conversions_cents),
+            earnings: centsText(y.roth_layers.earnings_cents),
+            taxable_earnings: centsText(y.roth_layers.taxable_earnings_cents),
+            penalty: centsText(y.roth_layers.penalty_cents),
+          },
+        }
+      : {}),
   };
 }
 

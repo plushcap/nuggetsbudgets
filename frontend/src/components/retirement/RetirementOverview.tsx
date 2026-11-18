@@ -1,5 +1,5 @@
 import React, { useCallback, useId, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { Box, Button, Card, DropdownMenu, Flex, IconButton, SegmentedControl, Select, Table, Text, VisuallyHidden } from '@radix-ui/themes';
 import { Collapsible } from 'radix-ui';
 import { ChevronDown, Columns3 } from 'lucide-react';
@@ -827,7 +827,12 @@ export const WARNING_TITLES: Record<RetirementModelWarning['code'], string> = {
   NOT_US_CURRENCY: 'The plan’s rules are US federal',
   INPUT_STALE: 'A figure is out of date',
   SS_EARNINGS_TEST: 'Benefits withheld while working',
+  ROTH_BASIS_MISSING: 'Roth money taken with no basis recorded',
+  ROTH_UNTAGGED: 'Transactions with no tax source',
 };
+
+/** The warnings an account's own page fixes (its Roth basis): their notices link to it. */
+const ACCOUNT_PAGE_WARNINGS: ReadonlySet<RetirementModelWarning['code']> = new Set(['ROTH_BASIS_MISSING', 'ROTH_UNTAGGED']);
 
 /** The tab that fixes each warning, where one does. */
 export const WARNING_TABS: Partial<Record<RetirementModelWarning['code'], RetirementTab>> = {
@@ -1038,12 +1043,18 @@ const RetirementOverview: React.FC<RetirementTabProps> = (props) => {
   // The things to check, after the answers: each warning with the tab that fixes it.
   const checks: React.ReactNode[] = answer.warnings.map((warning) => {
     const tab = warningTab(warning);
+    const accountPage =
+      ACCOUNT_PAGE_WARNINGS.has(warning.code) && warning.account_uuid ? (
+        <Button size="2" variant="soft" asChild>
+          <RouterLink to={`/accounts/${warning.account_uuid}`}>Open the account</RouterLink>
+        </Button>
+      ) : null;
     return (
       <Notice
         key={`${warning.code}-${warning.account_uuid ?? ''}-${warning.cash_flow_uuid ?? ''}-${warning.person_uuid ?? ''}`}
         tone="warn"
         title={WARNING_TITLES[warning.code]}
-        {...(tab ? { actions: tabButton(tab) } : {})}
+        {...(accountPage ? { actions: accountPage } : tab ? { actions: tabButton(tab) } : {})}
       >
         {warning.message}
       </Notice>

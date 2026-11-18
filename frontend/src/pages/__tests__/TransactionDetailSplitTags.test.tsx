@@ -82,6 +82,8 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useDeleteTransactionMutation: noop,
     useSplitTransactionMutation: () => ({ mutateAsync: splitTransaction, isPending: false }),
     useUnsplitTransactionMutation: noop,
+    // An account that isn't a retirement one: no Tax source panel.
+    useTransactionBasisQuery: () => ({ data: undefined, isLoading: false }),
     useCreateMerchantMutation: noop,
   };
 });

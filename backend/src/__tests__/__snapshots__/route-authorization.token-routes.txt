@@ -107,6 +107,10 @@ read   GET    /api/notifications/preferences
 write  PUT    /api/notifications/preferences
 read   GET    /api/notifications/rules
 write  PUT    /api/notifications/rules
+read   GET    /api/retirement-basis/accounts/:accountUuid
+write  POST   /api/retirement-basis/accounts/:accountUuid/conversions
+write  POST   /api/retirement-basis/accounts/:accountUuid/entries
+write  PUT    /api/retirement-basis/transactions/:transactionUuid
 read   GET    /api/retirement/plans
 write  POST   /api/retirement/plans
 write  PUT    /api/retirement/plans/:uuid

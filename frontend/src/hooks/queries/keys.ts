@@ -182,3 +182,10 @@ export const retirementKeys = {
   cashFlows: (planUuid: string) => [...retirementKeys.all, 'cashFlows', planUuid] as const,
   statement: (personUuid: string) => [...retirementKeys.all, 'statement', personUuid] as const,
 };
+
+/** A retirement account's tax basis, and a transaction's entries. */
+export const retirementBasisKeys = {
+  all: ['retirementBasis'] as const,
+  account: (accountUuid: string) => [...retirementBasisKeys.all, 'account', accountUuid] as const,
+  transaction: (transactionUuid: string) => [...retirementBasisKeys.all, 'transaction', transactionUuid] as const,
+};

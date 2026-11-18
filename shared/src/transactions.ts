@@ -361,6 +361,11 @@ const transactionFilters = {
    */
   closed_period: querySentOnce('closed_period'),
   /**
+   * `true`: only the retirement deposits to tag: of an account that may hold Roth money, a deposit
+   * with no tax source recorded (that can be basis), or one whose tax year a rule asks to confirm.
+   */
+  basis_to_tag: querySentOnce('basis_to_tag'),
+  /**
    * `true`: only the transactions the lists show as "Uncategorized": no budget item, and not
    * a split's parent (whose budget items are on its splits).
    */

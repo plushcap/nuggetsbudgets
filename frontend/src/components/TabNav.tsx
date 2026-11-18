@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Link, matchPath, useLocation, useSearchParams } from 'react-router-dom';
-import { Box, Button, Flex, TabNav as RadixTabNav, Tabs, VisuallyHidden } from '@radix-ui/themes';
+import { Badge, Box, Button, Flex, TabNav as RadixTabNav, Tabs, VisuallyHidden } from '@radix-ui/themes';
 import { pillProps } from './templateStyles';
 
 /** A page a pill leads to. */
@@ -154,6 +154,8 @@ export interface ParamTab<Value extends string = string> {
   dot?: boolean;
   /** What the dot says to a screen reader. Default: "unsaved changes". */
   dotLabel?: string;
+  /** A small grey badge after the label: a count that waits there ("2 untagged"). */
+  badge?: string;
 }
 
 /**
@@ -210,6 +212,11 @@ export function ParamTabs<Value extends string>({ label, tabs, param = 'tab', ch
         {tabs.map((tab) => (
           <Tabs.Trigger key={tab.value} value={tab.value}>
             {tab.label}
+            {tab.badge && (
+              <Badge ml="2" size="1" color="gray" variant="soft" radius="full">
+                {tab.badge}
+              </Badge>
+            )}
             {tab.dot && (
               <>
                 <Box as="span" aria-hidden="true" display="inline-block" ml="2" width="7px" height="7px" className="rounded-full bg-[var(--amber-9)] align-middle" />

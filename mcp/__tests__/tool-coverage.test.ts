@@ -118,6 +118,11 @@ const CASES: Record<string, ToolCase[]> = {
         { merchantId: 0 }, { budgetItemId: -1 }, { budgetPeriodId: 0 }, { assignedTo: -2 }, { merchantId: 1.5 },
       ],
     },
+    {
+      label: 'the retirement transactions to tag',
+      args: { accountUuid: ACCOUNT, basisToTag: true },
+      calls: [get('/api/transactions/paginated', { account_uuid: ACCOUNT, basis_to_tag: 'true', page: '1', limit: '25' })],
+    },
   ],
   get_transaction: [{ args: { uuid: TXN }, calls: [get(`/api/transactions/${TXN}`)] }],
   classify_transaction: [
@@ -1065,6 +1070,34 @@ const CASES: Record<string, ToolCase[]> = {
   ],
   get_social_security_statement: [{ args: { uuid: PERSON }, calls: [get(`/api/household-people/${PERSON}/social-security-statement`)] }],
   delete_social_security_statement: [{ args: { uuid: PERSON }, calls: [send('DELETE', `/api/household-people/${PERSON}/social-security-statement`)] }],
+  list_retirement_basis: [{ args: { accountUuid: ACCOUNT }, calls: [get(`/api/retirement-basis/accounts/${ACCOUNT}`)] }],
+  tag_transaction_basis: [
+    {
+      args: { transactionUuid: TXN, entries: [{ kind: 'contribution', source: 'pre_tax', tax_year: 2026, amount: '300.00' }, { kind: 'contribution', source: 'roth', tax_year: 2026, amount: 100 }] },
+      calls: [
+        send('PUT', `/api/retirement-basis/transactions/${TXN}`, {
+          entries: [{ kind: 'contribution', source: 'pre_tax', tax_year: 2026, amount: '300.00' }, { kind: 'contribution', source: 'roth', tax_year: 2026, amount: 100 }],
+        }),
+      ],
+    },
+  ],
+  add_retirement_basis_entry: [
+    {
+      label: 'an opening basis',
+      args: { accountUuid: ACCOUNT, kind: 'opening', source: 'roth', tax_year: 2025, amount: '12000.00', entry_date: DATE },
+      calls: [send('POST', `/api/retirement-basis/accounts/${ACCOUNT}/entries`, { kind: 'opening', source: 'roth', tax_year: 2025, amount: '12000.00', entry_date: DATE })],
+    },
+    {
+      label: 'a conversion inside the account',
+      args: { accountUuid: ACCOUNT, kind: 'conversion', tax_year: 2026, amount: '5000.00', entry_date: DATE, from_source: 'employer' },
+      calls: [send('POST', `/api/retirement-basis/accounts/${ACCOUNT}/conversions`, { tax_year: 2026, amount: '5000.00', entry_date: DATE, from_source: 'employer' })],
+    },
+    {
+      label: 'a conversion with its taxable part said',
+      args: { accountUuid: ACCOUNT, kind: 'conversion', tax_year: 2026, amount: '7000.00', taxable_amount: '500.00', entry_date: DATE, from_source: 'pre_tax' },
+      calls: [send('POST', `/api/retirement-basis/accounts/${ACCOUNT}/conversions`, { tax_year: 2026, amount: '7000.00', taxable_amount: '500.00', entry_date: DATE, from_source: 'pre_tax' })],
+    },
+  ],
   list_retirement_plans: [{ args: {}, calls: [get('/api/retirement/plans')] }],
   create_retirement_plan: [
     { label: 'the base plan', args: { name: 'Our plan', notes: 'n' }, calls: [send('POST', '/api/retirement/plans', { name: 'Our plan', notes: 'n' })] },
