@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { withTypedDates } from '../forms/typedDates';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
 import { Badge, Button, Checkbox, Dialog, DropdownMenu, Flex, Grid, Table, Text, TextField } from '@radix-ui/themes';
@@ -120,7 +121,7 @@ interface FlowDialogProps {
 const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, description, initial, resetKey, ids, people, partial, focus, onSave }) => {
   const { register, control, handleSubmit, reset, formState, setValue, setError } = useForm<CashFlowFormData>({
     defaultValues: initial,
-    resolver: zodResolver(flowSchema) as never,
+    resolver: withTypedDates(zodResolver(flowSchema)) as never,
   });
   useFormReset(reset, initial, [open, resetKey]);
   const [direction, kind, frequency, repeats, startKind, endKind, essential, taxable, owner] = useWatch({

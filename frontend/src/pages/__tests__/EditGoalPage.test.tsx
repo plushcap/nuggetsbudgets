@@ -67,6 +67,23 @@ describe('EditGoalPage (react-hook-form)', () => {
     expect(navigate).toHaveBeenCalledWith('/goals');
   });
 
+  it.each([['an impossible date', '13/45/2026'], ['a year before 1000', '12/31/0099']])(
+    'never saves the date it held when %s is typed over it and Save is clicked',
+    async (_which, typed) => {
+      renderPage();
+      await screen.findByDisplayValue('Vacation');
+      const date = screen.getByRole('textbox', { name: /^by/i });
+      expect(date).toHaveValue('Jan 1, 2027');
+      await userEvent.clear(date);
+      await userEvent.type(date, typed);
+      await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+      expect(date).toHaveAttribute('aria-invalid', 'true');
+      expect(date).toHaveValue(typed);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(updateGoal).not.toHaveBeenCalled();
+    },
+  );
+
   it('refuses a monthly contribution it can\'t read, beside the field, and sends nothing', async () => {
     renderPage();
     await screen.findByDisplayValue('Vacation');

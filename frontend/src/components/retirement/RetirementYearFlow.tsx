@@ -31,6 +31,14 @@ const HOUSEHOLD = 'household';
  * the spending (essential, of it the healthcare premiums, and optional), the taxes and what is
  * saved (contributions and the surplus). Only flows of money: a source or use of nothing has no
  * band, and a year of none has no blocks at all.
+ *
+ * What comes in is always what goes out. `contributions_cents` counts the employers' money as
+ * well as the members', and an employer's money is no income of the household's, so the year
+ * doesn't say it apart; it is what the uses come to beyond the sources (the engine's year: income
+ * + withdrawals + shortfall = spending + taxes + the members' contributions + any debt paid + the
+ * surplus), drawn as its own source, "Employer contributions". The rest of the difference, when
+ * the sources come to more (a debt an account owed paid off, or a proportional withdrawal's few
+ * cents of rounding saved), is a use of its own, "Debts paid".
  */
 export function yearFlows(y: ProjectionYear): { nodes: YearFlowNode[]; links: YearFlowLink[] } {
   const sources: { id: string; name: string; cents: number }[] = [
@@ -48,6 +56,9 @@ export function yearFlows(y: ProjectionYear): { nodes: YearFlowNode[]; links: Ye
     { id: 'taxes', name: 'Taxes', cents: y.taxes_cents },
     { id: 'saved', name: 'Saved', cents: y.contributions_cents + y.surplus_cents },
   ];
+  const gap = uses.reduce((sum, u) => sum + u.cents, 0) - sources.reduce((sum, s) => sum + s.cents, 0);
+  if (gap > 0) sources.push({ id: 'employer', name: 'Employer contributions', cents: gap });
+  else if (gap < 0) uses.push({ id: 'debts', name: 'Debts paid', cents: -gap });
   const into = sources.filter((s) => s.cents > 0);
   const out = uses.filter((u) => u.cents > 0);
   if (into.length === 0 && out.length === 0) return { nodes: [], links: [] };
@@ -117,7 +128,7 @@ const RetirementYearFlow: React.FC<{ years: readonly ProjectionYear[]; note: str
     <ChartFigure
       card
       title={title}
-      summary={`In ${year}, ${projectedMoney(into)} comes in from income and savings${biggestUse ? `; the most goes to ${nameOf(biggestUse.target).toLowerCase()}, ${projectedMoney(biggestUse.cents)}` : ''}. ${note}.`}
+      summary={`In ${year}, ${projectedMoney(into)} comes in from income${links.some((l) => l.source === 'employer') ? ', employers' : ''} and savings${biggestUse ? `; the most goes to ${nameOf(biggestUse.target).toLowerCase()}, ${projectedMoney(biggestUse.cents)}` : ''}. ${note}.`}
       note={picker}
       columns={['From', 'To', 'Amount']}
       rows={links.map((l) => [nameOf(l.source), nameOf(l.target), <Money key="amount" amount={centsToAmount(l.cents)} wholeUnits />])}

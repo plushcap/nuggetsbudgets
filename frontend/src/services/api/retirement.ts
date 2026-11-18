@@ -144,6 +144,8 @@ export const deleteRetirementPlanPerson = async (planUuid: string, personUuid: s
  * account's inclusion going back would leave out one the plan keeps.
  */
 export const resetRetirementRowFields = async (planUuid: string, kind: ScenarioRowKind, rowUuid: string, fields: readonly string[]): Promise<void> => {
+  // No field would be no query at all, which the server reads as the whole row: never sent.
+  if (fields.length === 0) throw new Error('resetRetirementRowFields needs at least one field');
   const list = fields.join(',');
   switch (kind) {
     case 'people':

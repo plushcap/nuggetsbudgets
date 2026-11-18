@@ -226,10 +226,10 @@ const RegisterFilters: React.FC<RegisterFiltersProps> = ({ filters, onChange, bu
         </Select.Root>
       </FilterField>
       <FilterField label="From" htmlFor={`${id}-from`}>
-        <RadixDatePicker id={`${id}-from`} aria-label="From" size="2" placeholder="Any day" value={filters.dateFrom ?? ''} onChange={(day) => set('dateFrom', day)} />
+        <RadixDatePicker id={`${id}-from`} aria-label="From" size="2" placeholder="Any day" whileInvalid="keep" value={filters.dateFrom ?? ''} onChange={(day) => set('dateFrom', day)} />
       </FilterField>
       <FilterField label="To" htmlFor={`${id}-to`}>
-        <RadixDatePicker id={`${id}-to`} aria-label="To" size="2" placeholder="Any day" value={filters.dateTo ?? ''} onChange={(day) => set('dateTo', day)} />
+        <RadixDatePicker id={`${id}-to`} aria-label="To" size="2" placeholder="Any day" whileInvalid="keep" value={filters.dateTo ?? ''} onChange={(day) => set('dateTo', day)} />
       </FilterField>
       <Button size="2" variant="soft" color="gray" aria-expanded={showMore} onClick={() => setShowMore((shown) => !shown)}>
         {showMore ? 'Fewer filters' : 'More filters'}

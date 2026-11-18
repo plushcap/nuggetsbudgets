@@ -42,7 +42,7 @@ import { SEGMENTS } from '../components/forms/entryFormStyles';
 import { scaled } from '../components/templateStyles';
 import { useBreadcrumb } from '../components/shell/pageChrome';
 import RadixMerchantSelector from '../components/RadixMerchantSelector';
-import RadixDatePicker from '../components/RadixDatePicker';
+import RadixDatePicker, { INVALID_TYPED_DATE_MESSAGE, isTypedDateValid } from '../components/RadixDatePicker';
 import CurrencyInput from '../components/CurrencyInput';
 import { nullableAmountInput, refuseAmountPastColumn } from '../components/forms/optionalAmount';
 import { assignablePeriods, periodOptionLabel } from '../utils/budgetPeriods';
@@ -66,7 +66,7 @@ export const addTransactionFormSchema = z.object({
     .refine((value) => value !== null, 'Enter the amount.')
     .refine((value) => value !== 0, 'Enter an amount other than zero.')
     .superRefine(refuseAmountPastColumn),
-  transaction_date: z.string().min(1, 'Pick the date.'),
+  transaction_date: z.string().min(1, 'Pick the date.').refine(isTypedDateValid, INVALID_TYPED_DATE_MESSAGE),
   type: transactionType,
   status: transactionStatus,
   review_status: transactionReviewStatus,

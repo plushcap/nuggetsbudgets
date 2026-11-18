@@ -4,6 +4,15 @@ import type { ProjectionYear, RetirementModel } from '@nuggets/shared';
  * Today's or future dollars. The engine works in today's dollars (real, after inflation); the
  * future-dollars view says each year's figures as the amounts of that year (nominal), at the
  * plan's inflation from its start: year y's figure × (1 + inflation)^(y − the start year).
+ *
+ * Whole calendar years, even when the plan starts late in its first year (a November start's next
+ * year counts a whole year's inflation, not two months'), because that is how the engine places
+ * a year's real figures: it steps by calendar year with `elapsed = year − startYear`, and turns
+ * the nominal into the real at (1 + inflation)^elapsed (a fixed nominal amount, inflation class
+ * `none`, shrinks by 1 / (1 + i) a year, from the start year's figure; real raises and the extra
+ * inflation of healthcare and education compound by the same count). Inflating by the same count
+ * gives each year's nominal back exactly: a fixed $1,000 a month is $12,000 in every full year in
+ * future dollars. Counting months to the year's middle or end instead would show it drift.
  */
 export type DollarBasis = 'today' | 'future';
 

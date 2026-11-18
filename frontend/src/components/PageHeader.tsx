@@ -75,7 +75,7 @@ const PageHeader: React.FC<PageHeaderProps> = ({
 
   return (
     <Flex direction="column" gap="4" mb="5">
-      <Flex wrap="wrap" align="end" justify="between" gap="4">
+      <Flex wrap="wrap" align="end" justify="between" gap="4" data-page-header-row="">
         <Flex align="start" gap="3" minWidth="0">
           {showBack && <HeaderBackButton onClick={handleBack} label={backLabel} lowered={!!eyebrow} />}
           <Flex direction="column" gap="6px" minWidth="0">
@@ -95,7 +95,9 @@ const PageHeader: React.FC<PageHeaderProps> = ({
         </Flex>
 
         {actions && (
-          <Flex gap="2" align="center" wrap="wrap">
+          // May shrink below its content, to the row's width: an action that cuts itself short (a
+          // long scenario name's picker) does so inside the page, never wider than a phone.
+          <Flex gap="2" align="center" wrap="wrap" minWidth="0" maxWidth="100%">
             {actions}
           </Flex>
         )}

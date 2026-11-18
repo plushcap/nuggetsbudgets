@@ -2,6 +2,7 @@ import Notice from '../Notice';
 import React, { useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { withTypedDates } from '../forms/typedDates';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
 import { Badge, Button, Dialog, Flex, Grid, Link as TextLink, Text } from '@radix-ui/themes';
@@ -417,7 +418,7 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
   const openedAges = isScenario ? { retirement_age_months: retirementMonthsOf(initial), planning_age_years: Number(initial.planning_age_years) } : null;
   const { control, handleSubmit, reset, formState, setValue, setError } = useForm<PlanPersonFormData>({
     defaultValues: initial,
-    resolver: zodResolver(planPersonSchema(person.birth_date, today, openedAges)) as never,
+    resolver: withTypedDates(zodResolver(planPersonSchema(person.birth_date, today, openedAges))) as never,
   });
   useFormReset(reset, initial, [open, person.uuid]);
   const working = useWatch({ control, name: 'working' });
@@ -500,6 +501,7 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
                   control={control}
                   name="salary_as_of"
                   id={id('salary-as-of')}
+                  error={errors.salary_as_of}
                   label="Salary as of"
                   hint="Set to today when the salary changes. The plan asks you to check it after a year."
                   latest={today}
@@ -538,6 +540,7 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
                 control={control}
                 name="ss_benefit_as_of"
                 id={id('ss-as-of')}
+                error={errors.ss_benefit_as_of}
                 label="Benefit as of"
                 hint="The date of the statement or payment notice the figure is from: set to today when it changes. The plan asks you to check it after a year."
                 latest={today}

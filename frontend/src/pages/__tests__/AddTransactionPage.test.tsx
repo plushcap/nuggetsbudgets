@@ -133,6 +133,26 @@ describe('AddTransactionPage (react-hook-form)', () => {
     }
   });
 
+  it.each([['an impossible date', '13/45/2026'], ['a year before 1000', '0001-01-01']])(
+    'never saves the date the form started with when %s is typed over it',
+    async (_which, typed) => {
+      renderPage();
+      await userEvent.type(screen.getByRole('textbox', { name: 'Amount' }), '-12.50');
+      await userEvent.click(screen.getByRole('button', { name: /^Merchant / }));
+      await userEvent.click(within(screen.getByRole('listbox', { name: 'Merchants' })).getByRole('option', { name: /Corner Store/ }));
+      const date = screen.getByRole('textbox', { name: /^Date/ });
+      await userEvent.clear(date);
+      await userEvent.type(date, typed);
+      await userEvent.click(screen.getByRole('button', { name: 'Add transaction' }));
+
+      await waitFor(() => expect(date).toHaveFocus());
+      expect(date).toHaveValue(typed);
+      expect(date).toHaveAttribute('aria-invalid', 'true');
+      expect(date).toHaveAccessibleDescription(/^Correct the date/);
+      expect(createTransaction).not.toHaveBeenCalled();
+    },
+  );
+
   // Text the box can't read is NaN in the form (nullableAmountInput), so a reset
   // empties the box; it is refused as no amount is.
   it('refuses an amount it cannot read as no amount', async () => {

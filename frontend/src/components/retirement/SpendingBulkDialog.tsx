@@ -1,6 +1,7 @@
 import React from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { withTypedDates } from '../forms/typedDates';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
 import { Button, Dialog, Flex, Grid } from '@radix-ui/themes';
@@ -119,7 +120,7 @@ const SpendingBulkDialog: React.FC<SpendingBulkDialogProps> = ({ open, onOpenCha
   const initial = createDefaultBulkSpendingFateForm();
   const { control, handleSubmit, reset, formState, setError } = useForm<BulkSpendingFateFormData>({
     defaultValues: initial,
-    resolver: zodResolver(bulkSchema) as never,
+    resolver: withTypedDates(zodResolver(bulkSchema)) as never,
   });
   useFormReset(reset, initial, [open]);
   const [fate, basis, kind] = useWatch({ control, name: ['fate', 'amount_basis', 'milestone_kind'] });

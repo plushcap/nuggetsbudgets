@@ -7,7 +7,7 @@ import { useBudgetItemUsageQuery, useUpdateBudgetItemMutation } from '../../hook
 import { formatCurrency } from '../../utils/currency';
 import CurrencyInput from '../CurrencyInput';
 import { amountRangeProblem, nullableAmountInput } from '../forms/optionalAmount';
-import RadixDatePicker from '../RadixDatePicker';
+import RadixDatePicker, { INVALID_TYPED_DATE_MESSAGE, isTypedDateValid } from '../RadixDatePicker';
 import { fieldErrorProps, fieldErrorDescribedBy } from '../forms/FieldError';
 import FormSection, { FormField } from '../FormSection';
 import FormActions from '../FormActions';
@@ -132,7 +132,7 @@ const ConvertToBillDialog: React.FC<ConvertToBillDialogProps> = ({ open, onClose
                 <Controller
                   control={control}
                   name="dueDate"
-                  rules={{ required: 'Give its next due date.' }}
+                  rules={{ required: 'Give its next due date.', validate: (value) => isTypedDateValid(value) || INVALID_TYPED_DATE_MESSAGE }}
                   render={({ field }) => (
                     <RadixDatePicker
                       size="3"

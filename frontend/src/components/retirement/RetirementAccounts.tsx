@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { withTypedDates } from '../forms/typedDates';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
 import { Badge, Button, Checkbox, Dialog, Flex, Grid, Link as TextLink, Table, Text } from '@radix-ui/themes';
@@ -208,7 +209,7 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
   const initial = formOf(meta, account, model, meta.owner_person_uuid);
   const { control, handleSubmit, reset, formState, setValue, setError, clearErrors } = useForm<RetirementAccountFormData>({
     defaultValues: initial,
-    resolver: zodResolver(accountSchema) as never,
+    resolver: withTypedDates(zodResolver(accountSchema)) as never,
   });
   useFormReset(reset, initial, [open, meta.account_uuid]);
   const [treatment, included, sameAsBalance, asOf, mixAsOf, useLookThrough, contributionKind, ownerUuid] = useWatch({
@@ -438,6 +439,7 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
                     control={control}
                     name="contributions_as_of"
                     id={id('contributions-as-of')}
+                    error={errors.contributions_as_of}
                     label="Contributions as of"
                     hint="Set to today when they change. The plan asks you to check them after a year: pay and the IRS limits change each year."
                     latest={today}

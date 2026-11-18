@@ -21,6 +21,7 @@ import RetirementPeople from '../RetirementPeople';
 import RetirementSpending from '../RetirementSpending';
 import RetirementAssumptions from '../RetirementAssumptions';
 import ScenarioPicker from '../ScenarioPicker';
+import PageHeader from '../../PageHeader';
 import ScenarioChange from '../ScenarioChange';
 import HouseholdPeopleCard from '../HouseholdPeopleCard';
 import { amountValue } from '../formParts';
@@ -196,6 +197,27 @@ describe('a long scenario name on a phone', () => {
     const picker = trigger.closest<HTMLElement>('[data-scenario-picker]');
     expect(picker?.style.getPropertyValue('--min-width')).toBe('0px');
     expect(picker?.style.getPropertyValue('--max-width')).toBe('100%');
+  });
+
+  it('may shrink below its content in the page header: every box from the picker up to the header’s row', () => {
+    const long = 'x'.repeat(100);
+    renderTab(
+      <PageHeader title="Retirement" actions={<ScenarioPicker base={basePlan} scenarios={[{ ...scenarioPlan, name: long }]} current={{ ...scenarioPlan, name: long }} onChoose={() => {}} />} />,
+    );
+    const row = screen.getByRole('heading', { level: 1 }).closest<HTMLElement>('[data-page-header-row]');
+    expect(row).not.toBeNull();
+    let box = screen.getByRole('combobox', { name: 'Plan shown' }).closest<HTMLElement>('[data-scenario-picker]');
+    const boxes: HTMLElement[] = [];
+    while (box && box !== row) {
+      boxes.push(box);
+      box = box.parentElement;
+    }
+    expect(box).toBe(row);
+    expect(boxes.length).toBeGreaterThanOrEqual(2);
+    for (const each of boxes) {
+      expect(each.style.getPropertyValue('--min-width'), each.outerHTML.slice(0, 80)).toMatch(/^0(px)?$/);
+      expect(each.style.getPropertyValue('--max-width'), each.outerHTML.slice(0, 80)).toBe('100%');
+    }
   });
 });
 
@@ -475,6 +497,26 @@ describe('the person forms check what the server checks', () => {
     await user.type(raises, '50');
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByText(/Raises above inflation: a number from -50 to 10/)).toBeInTheDocument();
+    expect(server.calls(PUT_PERSON)).toHaveLength(0);
+  });
+
+  it.each([
+    ['an impossible date', '13/45/2026'],
+    ['a date after today, its latest', '12/1/2027'],
+    ['a year before 1000', '0099-12-31'],
+  ])('never saves the date a DateField held when %s is typed over it', async (_which, typed) => {
+    const server = serve({ [PUT_PERSON]: personRow });
+    const user = userEvent.setup();
+    const dialog = await openSam(user);
+    const asOf = within(dialog).getByRole('textbox', { name: 'Salary as of' });
+    await user.type(asOf, '3/1/2026');
+    await user.tab();
+    await user.clear(asOf);
+    await user.type(asOf, typed);
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(asOf).toHaveAttribute('aria-invalid', 'true');
+    expect(await within(dialog).findByText('Correct the date')).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(server.calls(PUT_PERSON)).toHaveLength(0);
   });
 

@@ -1,9 +1,9 @@
-import type React from 'react';
+import React, { useState } from 'react';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
-import RadixDatePicker from '../RadixDatePicker';
+import RadixDatePicker, { INVALID_TYPED_DATE } from '../RadixDatePicker';
 import { pinTimeZone } from '../../test/timeZone';
 import { calendarList, jumpCalendar, pickDate } from '../../test/datePicker';
 
@@ -251,13 +251,15 @@ describe('RadixDatePicker: a typed date', () => {
     const { onChange, input } = renderTyped();
     await user.type(input, typed);
     await user.click(screen.getByRole('button', { name: 'Elsewhere' }));
-    expect(onChange).not.toHaveBeenCalled();
+    // The form is told the field holds no date it can save.
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(INVALID_TYPED_DATE);
     expect(input).toHaveAttribute('aria-invalid', 'true');
     expect(input).toHaveValue(typed);
     // The field's own hint first, then the problem.
     expect(input).toHaveAccessibleDescription(`The day they were born ${message}`);
 
     // Corrected, the problem goes.
+    onChange.mockClear();
     await user.clear(input);
     await user.type(input, '2/13/1975{Enter}');
     expect(onChange).toHaveBeenCalledExactlyOnceWith('1975-02-13');
@@ -281,10 +283,97 @@ describe('RadixDatePicker: a typed date', () => {
     const user = userEvent.setup();
     const { onChange, input } = renderTyped({ earliest: '1906-01-01', latest: '2026-11-17' });
     await user.type(input, `${typed}{Enter}`);
-    expect(onChange).not.toHaveBeenCalled();
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(INVALID_TYPED_DATE);
     expect(input).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByText(message)).toBeInTheDocument();
     expect(input).toHaveValue(typed);
+  });
+
+  it.each([
+    ['ISO', '0001-01-01'],
+    ['the locale’s order', '12/31/0099'],
+    ['the shown form', 'Dec 31, 0999'],
+  ])('refuses a year before 1000 in %s, with no limits set', async (_which, typed) => {
+    useLocale('en-US');
+    const user = userEvent.setup();
+    const { onChange, input } = renderTyped();
+    await user.type(input, `${typed}{Enter}`);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(INVALID_TYPED_DATE);
+    expect(screen.getByText('Type the year in full, like 2/13/1975')).toBeInTheDocument();
+  });
+
+  /** A picker whose value is kept, as a form's is, and shown under it. */
+  const Held: React.FC<{ initial: string; clearable?: boolean; latest?: string; onValue: (value: string) => void }> = ({ initial, clearable = false, latest, onValue }) => {
+    const [value, setValue] = useState(initial);
+    return (
+      <Theme>
+        <span id="held-label">Due</span>
+        <RadixDatePicker
+          id="held"
+          aria-labelledby="held-label"
+          value={value}
+          clearable={clearable}
+          {...(latest ? { latest } : {})}
+          onChange={(next) => {
+            setValue(next);
+            onValue(next);
+          }}
+        />
+        <output data-testid="held-value">{value}</output>
+        <button type="button">Save</button>
+      </Theme>
+    );
+  };
+
+  it.each([
+    ['an impossible date', '13/45/2026', {}],
+    ['a date after its latest', '12/1/2027', { latest: '2026-12-31' }],
+  ])('never leaves the date it held for the form when %s is typed over it', async (_which, typed, limits) => {
+    useLocale('en-US');
+    const user = userEvent.setup();
+    const onValue = vi.fn();
+    render(<Held initial="2026-03-01" clearable onValue={onValue} {...limits} />);
+    const input = screen.getByRole('textbox', { name: 'Due' });
+    await user.clear(input);
+    await user.type(input, typed);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByTestId('held-value')).toHaveTextContent(INVALID_TYPED_DATE);
+    expect(onValue).toHaveBeenLastCalledWith(INVALID_TYPED_DATE);
+    // The text stays to correct, with its problem.
+    expect(input).toHaveValue(typed);
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+
+    // Corrected, the form has the day.
+    await user.clear(input);
+    await user.type(input, '4/2/2026{Enter}');
+    expect(screen.getByTestId('held-value')).toHaveTextContent('2026-04-02');
+    expect(input).toHaveValue('Apr 2, 2026');
+    expect(input).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('puts back the date it held when a picker without clearing is emptied after a bad date', async () => {
+    useLocale('en-US');
+    const user = userEvent.setup();
+    render(<Held initial="2026-03-01" onValue={vi.fn()} />);
+    const input = screen.getByRole('textbox', { name: 'Due' });
+    await user.clear(input);
+    await user.type(input, 'soon{Enter}');
+    expect(screen.getByTestId('held-value')).toHaveTextContent(INVALID_TYPED_DATE);
+    await user.clear(input);
+    await user.tab();
+    expect(screen.getByTestId('held-value')).toHaveTextContent('2026-03-01');
+    expect(input).toHaveValue('Mar 1, 2026');
+    expect(input).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('keeps the date it holds while a bad one is typed when asked to (a filter, saving nothing)', async () => {
+    useLocale('en-US');
+    const user = userEvent.setup();
+    const { onChange, input } = renderTyped({ value: '2026-03-01', whileInvalid: 'keep' });
+    await user.clear(input);
+    await user.type(input, 'soon{Enter}');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(input).toHaveAttribute('aria-invalid', 'true');
   });
 
   it('gives back no date when an optional one is cleared', async () => {

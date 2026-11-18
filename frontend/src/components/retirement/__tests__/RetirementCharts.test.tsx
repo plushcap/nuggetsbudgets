@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { MODEL_TAX_TREATMENTS, type ProjectionYear } from '@nuggets/shared';
-import { BurnDownChart, badgeRows, badgeRowsNeeded } from '../RetirementCharts';
+import { BurnDownChart, IncomeSpendingChart, badgeRows, badgeRowsNeeded } from '../RetirementCharts';
 
 // ResponsiveLine measures its container, which jsdom lays out at 0×0: draw the real chart at a
 // phone's width instead (390px less the page's gutters and the card's padding).
@@ -14,7 +14,14 @@ vi.mock('@nivo/line', async (importOriginal) => {
     ResponsiveLine: (props: Omit<LineProps, 'width' | 'height'>) => <Line {...(props as LineProps)} width={WIDTH} height={300} animate={false} />,
   };
 });
-vi.mock('../../../contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light' }) }));
+vi.mock('@nivo/bar', async (importOriginal) => {
+  const { Bar } = await importOriginal<typeof import('@nivo/bar')>();
+  type BarProps = ComponentProps<typeof Bar>;
+  return {
+    ResponsiveBar: (props: Omit<BarProps, 'width' | 'height'>) => <Bar {...(props as BarProps)} width={WIDTH} height={300} animate={false} />,
+  };
+});
+vi.mock('../../../contexts/ThemeContext', () =>({ useTheme: () => ({ theme: 'light' }) }));
 // A phone: the chart's narrow margins.
 vi.mock('../../../hooks/useMediaQuery', () => ({ useMediaQuery: () => true }));
 
@@ -124,5 +131,40 @@ describe('BurnDownChart markers', () => {
   it('draws no key without markers', () => {
     render(<BurnDownChart years={years} markers={[]} />);
     expect(screen.queryByRole('list', { name: 'Marked years' })).toBeNull();
+  });
+});
+
+describe('IncomeSpendingChart’s lines', () => {
+  /** A year of income and spending: salary, spending, taxes and savings while `working`; withdrawals alone after. */
+  const flowYear = (year: number, working: boolean): ProjectionYear => {
+    const zero = Object.fromEntries(MODEL_TAX_TREATMENTS.map((t) => [t, 0])) as ProjectionYear['withdrawals'];
+    return {
+      year,
+      months: 12,
+      balances: zero,
+      total_balance_cents: 0,
+      social_security_by_person: [],
+      income: { salary_cents: working ? 8_000_000 : 0, social_security_cents: 0, pension_annuity_cents: 0, other_cents: 0, total_cents: working ? 8_000_000 : 0 },
+      spending: { essential_cents: working ? 4_000_000 : 0, optional_cents: working ? 1_000_000 : 0, total_cents: working ? 5_000_000 : 0, healthcare_cents: 0, medical_cents: 0 },
+      withdrawals: { ...zero, traditional: working ? 0 : 3_000_000 },
+      withdrawals_total_cents: working ? 0 : 3_000_000,
+      contributions_cents: working ? 1_000_000 : 0,
+      surplus_cents: 0,
+      taxes_cents: working ? 2_000_000 : 0,
+      shortfall_cents: 0,
+    } as unknown as ProjectionYear;
+  };
+
+  it('draws every year of each line, a year of nothing at 0, never a NaN', () => {
+    const flowYears = [2027, 2028, 2029, 2030, 2031, 2032].map((year, at) => flowYear(year, at % 2 === 0));
+    // A year of no money at all has no bar.
+    flowYears.push({ ...flowYear(2033, false), withdrawals_total_cents: 0 });
+    const { container } = render(<IncomeSpendingChart years={flowYears} />);
+    const paths = [...container.querySelectorAll('path[fill="none"][stroke-width="2"]')].map((p) => p.getAttribute('d') ?? '');
+    expect(paths).toHaveLength(4);
+    for (const d of paths) {
+      expect(d).not.toMatch(/NaN/);
+      expect(d.match(/[ML]/g)).toHaveLength(flowYears.length);
+    }
   });
 });

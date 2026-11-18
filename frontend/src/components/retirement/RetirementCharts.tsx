@@ -285,15 +285,32 @@ interface OverLine {
 /** What a line is called, in the legend and the data table. */
 const LINE_LABELS: Record<OverLineKey, string> = { allSpending: 'All spending', essentialSpending: 'Essential spending', taxes: 'Taxes', saved: 'Saved' };
 
-/** Lines over the bars: total and essential spending, the taxes and what is saved, a point at each year's middle. */
-const overLines = (lines: readonly OverLine[]) =>
-  function OverLines({ bars, xScale, yScale }: BarCustomLayerProps<IncomeBar>) {
-    const byYear = new Map<string, IncomeBar>();
-    for (const bar of bars) byYear.set(String(bar.data.indexValue), bar.data.data);
+/**
+ * Lines over the bars: total and essential spending, the taxes and what is saved, a point at each
+ * year's middle. They follow the chart's own rows, every year of them: not the bars nivo drew,
+ * which leave out a bar of 0 (a year of no income has none) and carry their own value, not the
+ * row's lines. A year of nothing is a point at 0; only a value that isn't a number is a gap.
+ */
+const overLines = (lines: readonly OverLine[], rows: readonly IncomeBar[]) =>
+  function OverLines({ xScale, yScale }: BarCustomLayerProps<IncomeBar>) {
     const step = (xScale as unknown as { bandwidth: () => number }).bandwidth?.() ?? 0;
     const x = (year: string) => Number((xScale as unknown as (v: string) => number)(year)) + step / 2;
     const y = (v: number) => Number((yScale as unknown as (v: number) => number)(v));
-    const path = (key: OverLineKey) => [...byYear.entries()].map(([year, d], at) => `${at === 0 ? 'M' : 'L'}${x(year)},${y(d[key])}`).join(' ');
+    const path = (key: OverLineKey) => {
+      let pen = 'M';
+      const parts: string[] = [];
+      for (const row of rows) {
+        const px = x(row.year);
+        const py = y(row[key]);
+        if (!Number.isFinite(px) || !Number.isFinite(py)) {
+          pen = 'M';
+          continue;
+        }
+        parts.push(`${pen}${px},${py}`);
+        pen = 'L';
+      }
+      return parts.join(' ');
+    };
     return (
       <g>
         {lines.map((line) => (
@@ -367,7 +384,7 @@ export const IncomeSpendingChart: React.FC<{ years: readonly ProjectionYear[]; d
           axisBottom={{ tickSize: 0, tickPadding: 8, format: (value) => (ticks.has(String(value)) ? String(value) : '') }}
           axisLeft={{ tickSize: 0, tickPadding: 10, tickValues: axis.tickValues, format: (value) => axis.format(Number(value)) }}
           enableLabel={false}
-          layers={['grid', 'axes', 'bars', overLines(lines), 'markers', 'legends']}
+          layers={['grid', 'axes', 'bars', overLines(lines, data), 'markers', 'legends']}
           theme={chart.nivo}
           tooltip={({ id, value, indexValue, data: d }) => (
             <ChartTooltipBox>

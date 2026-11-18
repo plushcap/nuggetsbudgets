@@ -495,6 +495,7 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
                     aria-label="From"
                     placeholder="From"
                     value={localFilters.dateFrom || ''}
+                    whileInvalid="keep"
                     onChange={(value) => handleFilterChange('dateFrom', value)}
                     size="2"
                   />
@@ -504,6 +505,7 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
                     aria-label="To"
                     placeholder="To"
                     value={localFilters.dateTo || ''}
+                    whileInvalid="keep"
                     onChange={(value) => handleFilterChange('dateTo', value)}
                     size="2"
                   />

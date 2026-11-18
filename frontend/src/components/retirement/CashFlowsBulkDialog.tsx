@@ -1,6 +1,7 @@
 import React from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { withTypedDates } from '../forms/typedDates';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
 import { Button, Dialog, Flex, Grid } from '@radix-ui/themes';
@@ -69,7 +70,7 @@ const CashFlowsBulkDialog: React.FC<CashFlowsBulkDialogProps> = ({ open, onOpenC
   const initial = createDefaultBulkCashFlowDatesForm();
   const { control, handleSubmit, reset, formState, setError } = useForm<BulkCashFlowDatesFormData>({
     defaultValues: initial,
-    resolver: zodResolver(datesSchema) as never,
+    resolver: withTypedDates(zodResolver(datesSchema)) as never,
   });
   useFormReset(reset, initial, [open]);
   const [startKind, endKind] = useWatch({ control, name: ['start_kind', 'end_kind'] });

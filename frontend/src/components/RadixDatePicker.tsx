@@ -12,9 +12,19 @@ import { calendarDatePart, parseCalendarDate, toCalendarDateString, todayLocal }
  * The text field reads, when it loses the focus or on Enter: ISO 'YYYY-MM-DD'; the three numbers
  * in the order the person's locale writes a date (month/day/year in en-US, day/month/year in
  * en-GB, read from `Intl.DateTimeFormat().formatToParts`), separated by / - . or a space; or the
- * form the field shows a date in ("Feb 13, 1975"). The year is written in full. A real day in the
- * field's limits is given to `onChange` as 'YYYY-MM-DD'; anything else is kept to be corrected,
- * with the problem said under the field (and read with it).
+ * form the field shows a date in ("Feb 13, 1975"). The year is written in full (from 1000 on). A
+ * real day in the field's limits is given to `onChange` as 'YYYY-MM-DD'; anything else is kept to
+ * be corrected, with the problem said under the field (and read with it).
+ *
+ * **While the typed text isn't a date it can give, the form doesn't keep the old one.** Text that
+ * can't be read, or a day outside the limits, is given to `onChange` as `INVALID_TYPED_DATE`
+ * (once, until the text changes to a date), so a form that is saved with the field still wrong
+ * never saves the date it held before: its schema refuses that value (it isn't a 'YYYY-MM-DD',
+ * so `calendarDay`, a `^\d{4}-\d{2}-\d{2}$` check and `isTypedDateValid` all do), and the
+ * server's `calendarDay` refuses it if one doesn't. The field keeps showing the text and its
+ * problem while it holds that value. Emptied, a clearable field gives back '' and one without
+ * clearing puts back the last date it held. A picker that saves nothing as it changes (a list's
+ * filter, a report's range) passes `whileInvalid="keep"`: its value stays the last date.
  */
 export interface RadixDatePickerProps {
   value?: string; // ISO date string (YYYY-MM-DD)
@@ -47,11 +57,29 @@ export interface RadixDatePickerProps {
   /** Ids of the field's hint and error messages (fieldErrorProps): read after its name, before a typing problem. */
   'aria-describedby'?: string | undefined;
   /**
+   * What `onChange` is given while the typed text isn't a date it can give: `'refuse'` (the
+   * default, for a form) `INVALID_TYPED_DATE`; `'keep'` nothing, so the value stays the last date
+   * (a filter that applies as it changes and saves nothing).
+   */
+  whileInvalid?: 'refuse' | 'keep';
+  /**
    * The text field's id, for a `focusFirstError` selector or a `fieldErrorProps` field id, so a
    * refused date is focused where it is typed. Without one it makes its own.
    */
   id?: string | undefined;
 }
+
+/**
+ * What a picker gives `onChange` while its text isn't a date it can give (whileInvalid
+ * 'refuse'): no 'YYYY-MM-DD', so every date schema refuses it, and never shown as a date.
+ */
+export const INVALID_TYPED_DATE = 'invalid-date';
+
+/** Whether a picker's value is a date a form may save: not the picker's INVALID_TYPED_DATE. For a schema's refine. */
+export const isTypedDateValid = (value: string | null | undefined): boolean => value !== INVALID_TYPED_DATE;
+
+/** What a form's schema says for INVALID_TYPED_DATE: the picker says what is wrong with the text. */
+export const INVALID_TYPED_DATE_MESSAGE = 'Correct the date';
 
 const MONTH_NAMES = Array.from({ length: 12 }, (_, month) => format(new Date(2021, month, 1), 'MMMM'));
 
@@ -94,7 +122,8 @@ function monthOfName(name: string): number | null {
 
 /** The 'YYYY-MM-DD' of the year, month and day typed, or what is wrong with them. */
 function dayOf(year: string, month: string | number, day: string): TypedDate {
-  if (!/^\d{4}$/.test(year)) return { problem: 'year' };
+  // In full: four digits, from 1000 on ('0099' is a two-digit year with zeros in front).
+  if (!/^[1-9]\d{3}$/.test(year)) return { problem: 'year' };
   const monthText = String(month);
   if (monthText.length > 2 || day.length > 2) return { problem: 'format' };
   const iso = `${year}-${monthText.padStart(2, '0')}-${day.padStart(2, '0')}`;
@@ -199,6 +228,7 @@ const RadixDatePicker: React.FC<RadixDatePickerProps> = ({
   earliest = null,
   latest = null,
   openTo = null,
+  whileInvalid = 'refuse',
   size = '3',
   className = '',
   'aria-labelledby': labelledBy,
@@ -219,43 +249,54 @@ const RadixDatePicker: React.FC<RadixDatePickerProps> = ({
   const openMonth = selectedDate ?? (calendarDatePart(openTo) ? parseCalendarDate(openTo) : undefined);
 
   // What the field shows: the date it holds, formatted, until something else is typed. A new
-  // value from outside replaces whatever was typed.
+  // value from outside replaces whatever was typed; INVALID_TYPED_DATE, the picker's own answer
+  // to text it couldn't read, keeps the text and its problem.
+  const holdsInvalid = value === INVALID_TYPED_DATE;
+  /** The value `onChange` last gave the form, as the picker compares it. */
+  const current = holdsInvalid ? INVALID_TYPED_DATE : (day ?? '');
   const [text, setText] = useState(() => shownDate(day));
-  const [problem, setProblem] = useState<string | null>(null);
-  const [shownFor, setShownFor] = useState(day);
-  if (shownFor !== day) {
-    setShownFor(day);
-    setText(shownDate(day));
-    setProblem(null);
+  const [problem, setProblem] = useState<string | null>(() => (holdsInvalid ? `Type a date like ${localeDateOrder().example}` : null));
+  const [shownFor, setShownFor] = useState(value);
+  // The last day the field held: what a picker without clearing puts back when it is emptied.
+  const [heldDay, setHeldDay] = useState(day);
+  if (shownFor !== value) {
+    setShownFor(value);
+    if (!holdsInvalid) {
+      setText(shownDate(day));
+      setProblem(null);
+      setHeldDay(day);
+    }
   }
 
-  /** Give `onChange` the day chosen or typed, and show it. */
+  /** Give `onChange` the day chosen or typed (or '' for none), and show it. */
   const choose = (chosen: string) => {
     setText(shownDate(chosen));
     setProblem(null);
-    if (chosen !== (day ?? '')) onChange(chosen);
+    if (chosen !== current) onChange(chosen);
+  };
+
+  /** Say what is wrong with the text, and tell the form the field holds no date it can save. */
+  const refuse = (message: string) => {
+    setProblem(message);
+    if (whileInvalid === 'refuse' && current !== INVALID_TYPED_DATE) onChange(INVALID_TYPED_DATE);
   };
 
   /** Read what was typed. True when it differed from the date shown (so Enter was the field's). */
   const commit = (): boolean => {
     const typed = text.trim();
-    if (typed === shownDate(day)) {
+    if (!holdsInvalid && typed === shownDate(day)) {
       setProblem(null);
       return false;
     }
     if (typed === '') {
-      // An optional date is cleared; a picker without clearing puts back the date it holds.
-      if (clearable) choose('');
-      else {
-        setText(shownDate(day));
-        setProblem(null);
-      }
+      // An optional date is cleared; a picker without clearing puts back the date it held.
+      choose(clearable ? '' : (heldDay ?? ''));
       return true;
     }
     const { order, example } = localeDateOrder();
     const read = readTypedDate(typed, order);
     if ('problem' in read) {
-      setProblem(
+      refuse(
         read.problem === 'year'
           ? `Type the year in full, like ${example}`
           : read.problem === 'day'
@@ -263,9 +304,9 @@ const RadixDatePicker: React.FC<RadixDatePickerProps> = ({
             : `Type a date like ${example}`,
       );
     } else if (firstDay && read.day < firstDay) {
-      setProblem(`Pick a date on or after ${shownDate(firstDay)}`);
+      refuse(`Pick a date on or after ${shownDate(firstDay)}`);
     } else if (lastDay && read.day > lastDay) {
-      setProblem(`Pick a date on or before ${shownDate(lastDay)}`);
+      refuse(`Pick a date on or before ${shownDate(lastDay)}`);
     } else {
       choose(read.day);
     }

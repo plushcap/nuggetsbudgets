@@ -70,6 +70,23 @@ describe('yearsInDollars', () => {
     expect(laterFuture?.year).toBe(2047);
   });
 
+  it('counts inflation by year as the engine does, so a fixed nominal amount is the same in future dollars every year, a part first year too', () => {
+    // From November: 2027 is a year after the start in the engine (its real figures shrink a fixed
+    // amount by a whole year's inflation), and so a whole year's in future dollars.
+    const fixed: RetirementModel = {
+      ...model,
+      start_date: '2026-11-01',
+      spending: [{ budget_item_uuid: 'rent', name: 'Rent', monthly_cents: 100_000, essential: true, fate: 'continues', change_percent: null, milestone: null, inflation_class: 'none', follows_curve: false }],
+    };
+    const real = projectRetirement(fixed).years;
+    const future = yearsInDollars(real, fixed, 'future');
+    expect(real[0]?.year).toBe(2026);
+    expect(future[0]?.spending.total_cents).toBe(2 * 100_000);
+    for (const y of future.slice(1, 30)) expect(Math.abs(y.spending.total_cents - 12 * 100_000), String(y.year)).toBeLessThanOrEqual(1);
+    // In today's dollars it shrinks: 2027 by a whole year's inflation.
+    expect(real[1]?.spending.total_cents).toBe(Math.round((12 * 100_000) / 1.03));
+  });
+
   it('names the basis in words and in a file name', () => {
     expect(dollarsText('today')).toBe('today’s dollars');
     expect(dollarsText('future')).toBe('future dollars');

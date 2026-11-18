@@ -9,6 +9,7 @@ import { IncomeSpendingChart } from '../RetirementCharts';
 import { needsSetup, setupSteps } from '../RetirementSetupGuide';
 import { AnswerCards, STICKY_YEAR_CELL, yearCsvFileName, yearCsvText, yearExtraColumns } from '../RetirementOverview';
 import { answerRequests } from '../workerReply';
+import { projectedMoney } from '../retirementText';
 
 describe('the year-by-year CSV in future dollars', () => {
   it('says which dollars in its file name and its header line, and inflates each year’s figures from the start', () => {
@@ -105,6 +106,50 @@ describe('yearFlows', () => {
     const retired = years.find((y) => y.months === 12 && y.income.salary_cents === 0 && y.withdrawals_total_cents > 0) as ProjectionYear;
     expect(yearFlows(retired).links).toContainEqual({ source: 'from_traditional', target: 'household', cents: retired.withdrawals.traditional });
     expect(defaultFlowYear(years)).toBe(retired.year);
+  });
+
+  it('balances every year of several plans: what comes in is what goes out, an employer’s money included', () => {
+    const account = model.accounts[0] as RetirementModel['accounts'][number];
+    const withEmployer: RetirementModel = {
+      ...model,
+      accounts: [{ ...account, annual_employer_contribution_cents: 600_000, employer_match: { percent: 50, up_to_percent: 6 } }],
+    };
+    const roth = { ...account, uuid: 'r', name: 'Roth IRA', tax_treatment: 'roth' as const, balance_cents: 5_000_000, annual_contribution_cents: 0 };
+    const plans: RetirementModel[] = [
+      withEmployer,
+      { ...withEmployer, settings: { ...DEFAULT_RETIREMENT_SETTINGS, tax_mode: 'flat' } },
+      { ...withEmployer, start_date: '2026-11-01', accounts: [...withEmployer.accounts, roth], settings: { ...DEFAULT_RETIREMENT_SETTINGS, withdrawal_order: 'proportional' } },
+      { ...withEmployer, start_date: '2026-11-01', accounts: [...withEmployer.accounts, roth], settings: { ...DEFAULT_RETIREMENT_SETTINGS, withdrawal_order: 'proportional', tax_mode: 'flat' } },
+      // Runs short: spending no account can pay for in the end.
+      { ...withEmployer, spending: [{ ...(model.spending[0] as RetirementModel['spending'][number]), monthly_cents: 1_200_000 }] },
+    ];
+    let employerYears = 0;
+    for (const plan of plans) {
+      for (const y of projectRetirement(plan).years) {
+        const { links } = yearFlows(y);
+        const into = links.filter((l) => l.target === 'household').reduce((sum, l) => sum + l.cents, 0);
+        const out = links.filter((l) => l.source === 'household').reduce((sum, l) => sum + l.cents, 0);
+        expect({ year: y.year, into }).toEqual({ year: y.year, into: out });
+        if (links.some((l) => l.source === 'employer')) employerYears += 1;
+      }
+    }
+    expect(employerYears).toBeGreaterThan(0);
+  });
+
+  it('says in its summary the same money coming in as its bands carry', () => {
+    const plan = projectRetirement({ ...model, accounts: [{ ...(model.accounts[0] as RetirementModel['accounts'][number]), annual_employer_contribution_cents: 600_000 }] });
+    const working = plan.years.find((y) => y.months === 12 && y.income.salary_cents > 0) as ProjectionYear;
+    const { links } = yearFlows(working);
+    const out = links.filter((l) => l.source === 'household').reduce((sum, l) => sum + l.cents, 0);
+    expect(links).toContainEqual({ source: 'employer', target: 'household', cents: 600_000 });
+    render(
+      <Theme>
+        <RetirementYearFlow years={[working]} note="In today’s dollars" />
+      </Theme>,
+    );
+    const figure = screen.getByRole('img', { name: `Where the money goes in ${working.year}` });
+    const summary = document.getElementById(figure.getAttribute('aria-describedby') ?? '')?.textContent ?? '';
+    expect(summary).toContain(`${projectedMoney(out)} comes in`);
   });
 
   it('has no blocks for a year in which nothing moves', () => {

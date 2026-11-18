@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { withTypedDates } from '../forms/typedDates';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
 import { Button, Dialog, Flex, Grid, Table, Text, TextField } from '@radix-ui/themes';
@@ -136,7 +137,7 @@ const PersonDialog: React.FC<PersonDialogProps> = ({ open, onOpenChange, person,
   const initial = person ? formOf(person) : { ...createDefaultHouseholdPersonForm(relationship) };
   const { register, control, handleSubmit, reset, formState, setValue, setError } = useForm<HouseholdPersonFormData>({
     defaultValues: initial,
-    resolver: zodResolver(personSchema(today)) as never,
+    resolver: withTypedDates(zodResolver(personSchema(today))) as never,
   });
   useFormReset(reset, initial, [open, person?.uuid]);
   const { errors } = formState;

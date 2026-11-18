@@ -22,7 +22,7 @@ import { chosenColourProps } from '../../utils/textColor';
 import { TRANSACTION_TYPE_OPTIONS } from '../../utils/vocabularyOptions';
 import FormActions from '../FormActions';
 import KeyValueList, { KeyValueRow } from '../KeyValueList';
-import RadixDatePicker from '../RadixDatePicker';
+import RadixDatePicker, { isTypedDateValid } from '../RadixDatePicker';
 import SectionCard from '../SectionCard';
 import StatusDot, { statusTone, type StatusTone } from '../StatusDot';
 import type { Tag } from '../TagSelector';
@@ -34,7 +34,7 @@ import { MerchantField } from './MerchantField';
 import { FieldCaption, FieldStatus } from './TransactionFieldParts';
 import { TransactionSelectField } from './TransactionSelectField';
 import { TransactionTagsField } from './TransactionTagsField';
-import type { TransactionEditor } from './useTransactionEditor';
+import { DATE_FIELD_ID, type TransactionEditor } from './useTransactionEditor';
 
 /** A picker's "none" choice: Radix Select takes no empty value. */
 const NONE = 'null';
@@ -294,9 +294,11 @@ export const TransactionInfoCard: React.FC<TransactionInfoCardProps> = ({
               <FieldStatus {...fieldStatus('transaction_date')} />
             </FieldCaption>
             <RadixDatePicker
+              id={DATE_FIELD_ID}
               aria-labelledby="transaction-date"
               value={values.transaction_date ?? ''}
-              onChange={(date) => changeField('transaction_date', date, true)}
+              // Text that isn't a date is held in the form, unsaved, so Save Changes stops on it.
+              onChange={(date) => (isTypedDateValid(date) ? changeField('transaction_date', date, true) : editor.setValue('transaction_date', date))}
               size="3"
             />
           </Box>
