@@ -6,7 +6,7 @@ import { Box, Flex, Text, TextField, Select, Button, IconButton, Table } from '@
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { compositionUpsertSchema, type CompositionUpsertInput, securityType as securityTypes } from '@nuggets/shared';
-import RadixDatePicker from './RadixDatePicker';
+import RadixDatePicker, { INVALID_TYPED_DATE_MESSAGE, isTypedDateValid } from './RadixDatePicker';
 import TableCard, { ActionsCell, ActionsHeaderCell, MoneyCell, MoneyHeaderCell, TableRow } from './TableCard';
 import SettingsSection from './SettingsSection';
 import FormSection, { FormField } from './FormSection';
@@ -189,7 +189,7 @@ const totalMessage = (dimension: string) => {
  */
 export const fundCompositionSchema = (securityUuid: string, dimension: string, singleMode: boolean) =>
   z
-    .object({ snapshot_date: z.string(), rows: z.array(z.object({ value: z.string(), weight: z.string() })) })
+    .object({ snapshot_date: z.string().refine(isTypedDateValid, INVALID_TYPED_DATE_MESSAGE), rows: z.array(z.object({ value: z.string(), weight: z.string() })) })
     .superRefine((form, ctx) => {
       let refused = false;
       const refuse = (path: (string | number)[], message: string) => {
@@ -309,7 +309,9 @@ const FundCompositionEditor: React.FC<{ securityUuid: string; isPassThrough: boo
   const weightId = (i: number) => `${idBase}-weight-${i}`;
   const totalId = `${idBase}-total`;
   /** The control a check's path is about. */
+  const asOfId = `${idBase}-as-of`;
   const idFor = (path: readonly PropertyKey[]): string => {
+    if (path[0] === 'snapshot_date') return asOfId;
     if (path.length < 2) return totalId;
     if (singleMode) return categoryId;
     const i = Number(path[1]);
@@ -486,7 +488,7 @@ const FundCompositionEditor: React.FC<{ securityUuid: string; isPassThrough: boo
                   </Select.Content>
                 </Select.Root>
               </FormField>
-              <FormField label="As-of date" htmlFor={`${idBase}-as-of`} labelId={`${idBase}-as-of-label`}>
+              <FormField label="As-of date" htmlFor={asOfId} labelId={`${idBase}-as-of-label`} error={shown(asOfId) ?? undefined}>
                 <Controller
                   control={control}
                   name="snapshot_date"

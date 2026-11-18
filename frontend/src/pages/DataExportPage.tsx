@@ -22,7 +22,7 @@ import SettingsPageHeader from '../components/SettingsPageHeader';
 import SettingsSection from '../components/SettingsSection';
 import FormSection, { FormField, fieldHintId } from '../components/FormSection';
 import { fieldErrorDescribedBy } from '../components/forms/FieldError';
-import RadixDatePicker from '../components/RadixDatePicker';
+import RadixDatePicker, { INVALID_TYPED_DATE_MESSAGE, isTypedDateValid } from '../components/RadixDatePicker';
 import KeyValueList, { KeyValueRow } from '../components/KeyValueList';
 import Notice from '../components/Notice';
 import { useAuth } from '../contexts/AuthContext';
@@ -186,9 +186,11 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
 
   const chosen = KINDS.find((each) => each.value === kind) ?? KINDS[0]!;
   const dated = kind === 'transactions' || kind === 'one-account';
-  const rangeBackwards = !!startDate && !!endDate && startDate > endDate;
+  // A date the picker couldn't read (its placeholder value): refused here, never sent or shown.
+  const typedProblem = !isTypedDateValid(startDate) || !isTypedDateValid(endDate);
+  const rangeBackwards = isCalendarDay(startDate) && isCalendarDay(endDate) && startDate > endDate;
   // A day the server takes.
-  const rangeUsable = (!startDate || isCalendarDay(startDate)) && (!endDate || isCalendarDay(endDate)) && !rangeBackwards;
+  const rangeUsable = !typedProblem && (!startDate || isCalendarDay(startDate)) && (!endDate || isCalendarDay(endDate)) && !rangeBackwards;
 
   // How much the export holds, from what the app already answers. None of it is needed to download.
   const quiet = { meta: { suppressErrorToast: true } };
@@ -296,6 +298,10 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
   const cancelDownload = () => running.current?.abort();
 
   const handleExportTransactions = async () => {
+    if (typedProblem) {
+      toast.error(INVALID_TYPED_DATE_MESSAGE);
+      return;
+    }
     if (rangeBackwards) {
       toast.error('Start date must be before or equal to end date');
       return;
@@ -319,6 +325,10 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
       return;
     }
 
+    if (typedProblem) {
+      toast.error(INVALID_TYPED_DATE_MESSAGE);
+      return;
+    }
     if (rangeBackwards) {
       toast.error('Start date must be before or equal to end date');
       return;
@@ -449,6 +459,7 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
     switch (kind) {
       case 'transactions':
       case 'one-account':
+        if (typedProblem) return INVALID_TYPED_DATE_MESSAGE;
         if (rangeBackwards) return 'The range ends before it starts';
         if (!countable) return '—';
         return counted(transactionCount, transactionCount.data?.pagination.total, 'transaction');
@@ -461,13 +472,13 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
     }
   };
   const rowsNote =
-    dated && !missing && !rangeBackwards
+    dated && !missing && !rangeBackwards && !typedProblem
       ? 'A split transaction’s parts are rows of their own, so the file can hold more.'
       : kind === 'accounts'
         ? 'Hidden and closed accounts too.'
         : undefined;
 
-  const rangeText = shownRange(startDate || null, endDate || null);
+  const rangeText = typedProblem ? INVALID_TYPED_DATE_MESSAGE : shownRange(startDate || null, endDate || null);
 
   /** The last export, in words: what, when and by whom. */
   const lastText = (() => {

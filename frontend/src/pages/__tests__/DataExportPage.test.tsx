@@ -172,6 +172,22 @@ describe('DataExportPage', () => {
     expect(api.exportTransactions).not.toHaveBeenCalled();
   });
 
+  it('refuses a date it couldn’t read, and never shows or sends the picker’s placeholder', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await setRange('', '2026-01-01');
+    await user.type(fromField(), 'garbage');
+    await user.tab();
+    expect(document.body).not.toHaveTextContent('invalid-date');
+    expect(screen.queryByText('The end date is before the start date.')).not.toBeInTheDocument();
+    expect(included('Rows')).toBe('Correct the date');
+
+    fireEvent.click(download());
+    expect(toast.error).toHaveBeenCalledWith('Correct the date');
+    expect(api.exportTransactions).not.toHaveBeenCalled();
+    expect(included('Range')).toBe('Correct the date');
+  });
+
   it("exports one account's transactions once an account is chosen", async () => {
     const user = userEvent.setup();
     renderPage();

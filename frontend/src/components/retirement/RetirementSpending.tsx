@@ -54,6 +54,7 @@ import { bodyToSend } from './scenarioBody';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberOf, numberText, personChoices } from './formParts';
 import { BASIS_LABELS, FATE_LABELS, INFLATION_LABELS, MILESTONE_LABELS, mediumDate, milestoneText, monthYear, percentText } from './retirementText';
 import type { RetirementTabProps } from './types';
+import { INVALID_TYPED_DATE_MESSAGE, isTypedDateValid } from '../RadixDatePicker';
 
 const fateSchema = z.object({
   fate: z.enum(SPENDING_FATES),
@@ -63,7 +64,7 @@ const fateSchema = z.object({
   milestone_kind: z.enum(SPENDING_MILESTONE_KINDS),
   milestone_person: z.string(),
   milestone_age_years: numberText('Age', 0, 120, { decimals: 0, optional: true }),
-  milestone_date: z.string(),
+  milestone_date: z.string().refine(isTypedDateValid, INVALID_TYPED_DATE_MESSAGE),
   milestone_account: z.string(),
   inflation_class: z.enum(INFLATION_CLASSES),
   follows_curve: z.boolean(),
