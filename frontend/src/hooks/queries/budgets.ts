@@ -10,7 +10,7 @@ import {
   getBudgetPeriodsManagement, createManagedBudgetPeriod, getEnvelopeTransfers, getEnvelopeBalance, archiveBudgetPeriod, restoreBudgetPeriod,
 } from '../../services/api';
 import { budgetKeys } from './keys';
-import { invalidateKeys, invalidateTransactionData } from './invalidation';
+import { invalidateKeys, invalidateRetirementModels, invalidateTransactionData } from './invalidation';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
 
@@ -73,7 +73,11 @@ export function useBudgetItemTransactionsQuery(budgetPeriodItemUuid: string | un
 
 function useInvalidateBudgets() {
   const qc = useQueryClient();
-  return () => void qc.invalidateQueries({ queryKey: budgetKeys.all });
+  return () => {
+    void qc.invalidateQueries({ queryKey: budgetKeys.all });
+    // A retirement plan's spending lines are the budget items.
+    invalidateRetirementModels(qc);
+  };
 }
 // Merges move transactions, and matching rules re-assign them: everything derived
 // from transactions refreshes (budgets included).
@@ -93,7 +97,13 @@ export function useUpdateBudgetItemMutation() {
 // The deleted item's own queries aren't refetched: its edit page is still on screen, and they'd answer 404.
 export function useDeleteBudgetItemMutation() {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (uuid: string) => deleteBudgetItem(uuid), onSuccess: (_answer, uuid) => invalidateKeys(qc, [budgetKeys.all], uuid) });
+  return useMutation({
+    mutationFn: (uuid: string) => deleteBudgetItem(uuid),
+    onSuccess: (_answer, uuid) => {
+      invalidateKeys(qc, [budgetKeys.all], uuid);
+      invalidateRetirementModels(qc);
+    },
+  });
 }
 
 /** What archiving, deleting or merging an item touches (its transactions, rules, balance). */

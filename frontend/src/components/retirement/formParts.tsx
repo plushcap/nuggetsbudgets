@@ -8,7 +8,7 @@ import RadixDatePicker from '../RadixDatePicker';
 import { fieldErrorDescribedBy, fieldErrorProps } from '../forms/FieldError';
 import { nullableAmountInput } from '../forms/optionalAmount';
 import { FormField } from '../FormSection';
-import type { RetirementModelPerson } from '@nuggets/shared';
+import { retirementAmountProblem, type RetirementModelPerson } from '@nuggets/shared';
 
 /** The retirement dialogs' fields: numbers typed as text, choices, amounts. */
 
@@ -41,7 +41,11 @@ export function amountValue(label: string, { optional = false }: { optional?: bo
     .number({ error: `${label}: enter an amount like 1,234.56` })
     .nullable()
     .refine((value) => optional || value !== null, `${label} is required`)
-    .refine((value) => value === null || (value >= 0 && value < 10_000_000_000), `${label} must be zero or more`);
+    .superRefine((value, context) => {
+      // As the server says it: below zero, or more than a plan's money column holds.
+      const problem = retirementAmountProblem(label, value === null || Number.isNaN(value) ? null : value);
+      if (problem) context.addIssue({ code: 'custom', message: problem });
+    });
 }
 
 /** An amount as the API takes it: text with 2 decimals, never a float's tail. */
@@ -187,10 +191,12 @@ interface DateFieldProps<T extends FieldValues> {
   hint?: React.ReactNode;
   earliest?: string;
   latest?: string;
+  /** The month the calendar opens on while the field is empty ('YYYY-MM-DD'). */
+  openTo?: string;
 }
 
 /** A calendar day ('YYYY-MM-DD'), in the app's date picker. */
-export function DateField<T extends FieldValues>({ control, name, id, label, error, hint, earliest, latest }: DateFieldProps<T>) {
+export function DateField<T extends FieldValues>({ control, name, id, label, error, hint, earliest, latest, openTo }: DateFieldProps<T>) {
   return (
     <FormField label={label} htmlFor={id} labelId={`${id}-label`} hint={hint} error={error?.message}>
       <Controller
@@ -205,6 +211,7 @@ export function DateField<T extends FieldValues>({ control, name, id, label, err
             aria-describedby={fieldErrorDescribedBy(id, error)}
             {...(earliest ? { earliest } : {})}
             {...(latest ? { latest } : {})}
+            {...(openTo ? { openTo } : {})}
           />
         )}
       />

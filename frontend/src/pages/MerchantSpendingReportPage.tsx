@@ -172,13 +172,13 @@ const MerchantSpendingReportPage: React.FC = () => {
         <Text as="span" id="merchant-start" color="gray" className={SMALL_TEXT}>
           From
         </Text>
-        <RadixDatePicker size="2" aria-labelledby="merchant-start" value={startDate} onChange={(value) => setParams({ start_date: value, end_date: endDate, page: null })} />
+        <RadixDatePicker size="2" whileInvalid="keep" aria-labelledby="merchant-start" value={startDate} onChange={(value) => setParams({ start_date: value, end_date: endDate, page: null })} />
       </Flex>
       <Flex align="center" gap="2">
         <Text as="span" id="merchant-end" color="gray" className={SMALL_TEXT}>
           To
         </Text>
-        <RadixDatePicker size="2" aria-labelledby="merchant-end" value={endDate} onChange={(value) => setParams({ start_date: startDate, end_date: value, page: null })} />
+        <RadixDatePicker size="2" whileInvalid="keep" aria-labelledby="merchant-end" value={endDate} onChange={(value) => setParams({ start_date: startDate, end_date: value, page: null })} />
       </Flex>
       {currentPeriod && (
         <FilterChip pressed={!custom} onPressedChange={(pressed) => (pressed ? setParams({ start_date: null, end_date: null, page: null }) : setParams({ start_date: startDate, end_date: endDate }))}>

@@ -693,13 +693,13 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
         <Text as="span" id="sankey-start" color="gray" className={SMALL_TEXT}>
           From
         </Text>
-        <RadixDatePicker size="2" aria-labelledby="sankey-start" value={shownStart} onChange={(d) => updateDay('start_date', d)} />
+        <RadixDatePicker size="2" whileInvalid="keep" aria-labelledby="sankey-start" value={shownStart} onChange={(d) => updateDay('start_date', d)} />
       </Flex>
       <Flex align="center" gap="2">
         <Text as="span" id="sankey-end" color="gray" className={SMALL_TEXT}>
           To
         </Text>
-        <RadixDatePicker size="2" aria-labelledby="sankey-end" value={shownEnd} onChange={(d) => updateDay('end_date', d)} />
+        <RadixDatePicker size="2" whileInvalid="keep" aria-labelledby="sankey-end" value={shownEnd} onChange={(d) => updateDay('end_date', d)} />
       </Flex>
       <FilterField label="Measure" htmlFor="sankey-measure">
         <Select.Root size="2" value={measureOverride ?? 'default'} onValueChange={(value) => updateParam('flow_measure', value === 'default' ? null : value)}>

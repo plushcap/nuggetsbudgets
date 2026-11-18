@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   earliestRetirement,
   maxSustainableSpending,
@@ -44,11 +44,34 @@ export interface RetirementWorkerRequest {
   model: RetirementModel;
 }
 
+/** A worker's message: the answer to a request, or that the engine threw on it (the worker caught it). */
+export type RetirementWorkerReply<A> = { id: number; answer: A; failed?: undefined } | { id: number; failed: true; answer?: undefined };
+
+/** Where a worker's answer stands: being worked out, come, or failed (the worker didn't load, or the engine threw). */
+export type WorkerStatus = 'working' | 'done' | 'failed';
+
+/**
+ * A worker's answer as a hook gives it: its status, the answer (null until it is `done`), and
+ * `retry`, which asks again: in a fresh worker when the worker itself failed.
+ */
+export interface WorkerAnswer<A> {
+  status: WorkerStatus;
+  value: A | null;
+  retry: () => void;
+}
+
+/** A worker's answer that has come (or nothing, no retry), for a component given a value of its own (the tests'). */
+export const settledAnswer = <A,>(value: A | null): WorkerAnswer<A> => ({ status: value === null ? 'working' : 'done', value, retry: () => {} });
+
+let nextRequest = 0;
+
 /**
  * A hook that works an answer out in a worker, off the page's thread, matched by request: one
- * worker a kind for the page. Where there is no worker (the tests' DOM) or it fails, the answer
- * is worked out on the page instead (null, logged, should that throw). The hook answers null until
- * there is a model and until its answer comes: never another model's.
+ * worker a kind for the page. A worker that fails (doesn't load, or the engine throws on the
+ * request) is a failure the hook says (`failed`, with `retry`): the work never moves onto the
+ * page's thread, where a run of seconds would freeze it. Only where there are no workers at all
+ * (the tests' DOM) is it worked out on the page. The hook is `working` until there is a model
+ * and until its own answer comes: never another model's.
  */
 function workerAnswer<A>(
   kind: RetirementWorkerRequest['kind'],
@@ -63,56 +86,73 @@ function workerAnswer<A>(
    */
   cancelStale = false,
 ) {
-  let worker: Worker | null | undefined;
+  /** The page's worker of this kind; undefined until the next request starts one. */
+  let worker: Worker | undefined;
   /** The requests the current worker hasn't answered yet. */
   const waiting = new Set<number>();
   const current = (): Worker | null => {
     if (worker === undefined) {
       try {
-        worker = typeof Worker === 'undefined' ? null : start();
-      } catch {
-        worker = null;
+        worker = start();
+      } catch (err) {
+        // A worker that can't start is a failure to say, not a reason to work on the page: a retry tries again.
+        logger.error({ err, kind }, failure);
+        return null;
       }
     }
     return worker;
   };
-  const workHere = (model: RetirementModel): A | null => {
+  const workHere = (model: RetirementModel): { status: 'done' | 'failed'; value: A | null } => {
     try {
-      return here(model);
+      return { status: 'done', value: here(model) };
     } catch (err) {
       logger.error({ err }, failure);
-      return null;
+      return { status: 'failed', value: null };
     }
   };
-  return function useWorkerAnswer(model: RetirementModel | undefined): A | null {
-    const [answer, setAnswer] = useState<{ model: RetirementModel; value: A | null } | null>(null);
-    // Whether there is a worker at all: not which one (a cancelled run's is replaced by a new one).
-    const inWorker = current() !== null;
-    // Without a worker: worked out here, as the model changes.
-    const onPage = useMemo(() => (!inWorker && model ? workHere(model) : null), [inWorker, model]);
+  return function useWorkerAnswer(model: RetirementModel | undefined): WorkerAnswer<A> {
+    const [answer, setAnswer] = useState<{ model: RetirementModel; attempt: number; status: 'done' | 'failed'; value: A | null } | null>(null);
+    // Each retry is a new attempt: a new request (and, after the worker failed, a new worker).
+    const [attempt, setAttempt] = useState(0);
+    const retry = useCallback(() => setAttempt((at) => at + 1), []);
+    // Whether the page has workers at all (the tests' DOM has none): not whether one runs now.
+    const inWorker = typeof Worker !== 'undefined';
+    // Without workers: worked out here, as the model changes (or on a retry).
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a retry is a new attempt of the same model
+    const onPage = useMemo(() => (!inWorker && model ? workHere(model) : null), [inWorker, model, attempt]);
     useEffect(() => {
       if (!inWorker || !model) return undefined;
-      // Fresh: a stale run's cleanup may have ended the worker this render saw.
+      // Fresh: a stale run's cleanup, or a failure, may have ended the worker this render saw.
       const target = current();
-      if (target === null) return undefined;
+      if (target === null) {
+        setAnswer({ model, attempt, status: 'failed', value: null });
+        return undefined;
+      }
       const id = (nextRequest += 1);
       let done = false;
-      const onMessage = (event: MessageEvent<{ id: number; answer: A }>) => {
+      const onMessage = (event: MessageEvent<RetirementWorkerReply<A>>) => {
         if (done || event.data.id !== id) return;
         done = true;
         waiting.delete(id);
-        setAnswer({ model, value: event.data.answer });
+        if (event.data.failed) {
+          // The engine threw on this model; the worker is well, and stays for the others.
+          logger.error({ kind }, failure);
+          setAnswer({ model, attempt, status: 'failed', value: null });
+        } else {
+          setAnswer({ model, attempt, status: 'done', value: event.data.answer as A });
+        }
       };
       const onFailure = () => {
         if (done) return;
         done = true;
         waiting.delete(id);
-        // The worker didn't load or failed: from here on this answer is worked out on the page.
+        // The worker didn't load or failed: ended, so the next request (a retry) starts a new one.
         if (worker === target) {
+          logger.error({ kind }, failure);
           target.terminate();
-          worker = null;
+          worker = undefined;
         }
-        setAnswer({ model, value: workHere(model) });
+        setAnswer({ model, attempt, status: 'failed', value: null });
       };
       target.addEventListener('message', onMessage);
       target.addEventListener('error', onFailure);
@@ -133,14 +173,14 @@ function workerAnswer<A>(
           worker = undefined;
         }
       };
-    }, [inWorker, model]);
-    if (!inWorker) return onPage;
-    // Only this model's answer: a plan switched to shows "working it out" until its own comes.
-    return model && answer?.model === model ? answer.value : null;
+    }, [inWorker, model, attempt]);
+    // Only this model's answer, to this attempt: a plan switched to is `working` until its own comes.
+    const settled = inWorker ? (model && answer?.model === model && answer.attempt === attempt ? answer : null) : onPage;
+    const status: WorkerStatus = settled?.status ?? 'working';
+    const value = settled?.value ?? null;
+    return useMemo(() => ({ status, value, retry }), [status, value, retry]);
   };
 }
-
-let nextRequest = 0;
 
 /**
  * The solvers' answers for the model, from their worker (retirementSolver.worker.ts): a few dozen

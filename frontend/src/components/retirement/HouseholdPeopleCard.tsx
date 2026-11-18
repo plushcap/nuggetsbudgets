@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { withTypedDates } from '../forms/typedDates';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
 import { Button, Dialog, Flex, Grid, Table, Text, TextField } from '@radix-ui/themes';
-import { HOUSEHOLD_RELATIONSHIPS, HOUSEHOLD_SEXES, type HouseholdPerson } from '@nuggets/shared';
+import { HOUSEHOLD_RELATIONSHIPS, HOUSEHOLD_SEXES, adultAgeProblem, type HouseholdPerson } from '@nuggets/shared';
 import TableCard, { ActionsCell, ActionsHeaderCell, TableRow } from '../TableCard';
 import EmptyState from '../EmptyState';
 import PageLoader from '../PageLoader';
@@ -14,6 +15,7 @@ import ConfirmationDialog from '../ConfirmationDialog';
 import { fieldErrorProps } from '../forms/FieldError';
 import { useConfirmation } from '../../hooks/useConfirmation';
 import { useFormReset } from '../../hooks/useFormReset';
+import { useReturnFocus } from '../../hooks/useReturnFocus';
 import { useHouseholdToday } from '../../hooks/useHouseholdToday';
 import {
   useCreateHouseholdPersonMutation,
@@ -23,13 +25,18 @@ import {
 import { createDefaultHouseholdPersonForm, type HouseholdPersonFormData } from '../../types/forms';
 import { apiErrorMessage, errorCode } from '../../utils/errors';
 import { logger } from '../../utils/logger';
+import { parseCalendarDate, toCalendarDateString } from '../../utils/dateUtils';
+import { subYears } from 'date-fns';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberText } from './formParts';
 import { RELATIONSHIP_LABELS, ageOn, mediumDate } from './retirementText';
+import { retirementErrorText } from './retirementErrors';
 
 const SEX_LABELS = { none: 'Not given', female: 'Female', male: 'Male' } as const;
 
 /** The earliest birth date the picker offers: 120 years before today, so its year list reaches any adult's. */
 const earliestBirthDate = (today: string): string => `${String(Number(today.slice(0, 4)) - 120).padStart(4, '0')}-01-01`;
+/** The month a new birth date's calendar opens on: forty years back, an adult's, rather than this month. */
+const birthDateOpenTo = (today: string): string => toCalendarDateString(subYears(parseCalendarDate(today), 40));
 
 const personSchema = (today: string) =>
   z.object({
@@ -49,6 +56,11 @@ const personSchema = (today: string) =>
     former_spouse_death_date: z.string(),
   })
   .superRefine((values, context) => {
+    // As the server checks it: a self, spouse or partner is an adult of the plan, at least 16.
+    if (/^\d{4}-\d{2}-\d{2}$/.test(values.birth_date) && values.birth_date <= today) {
+      const adult = adultAgeProblem(values.birth_date, values.relationship, today);
+      if (adult) context.addIssue({ code: 'custom', path: ['birth_date'], message: adult.message });
+    }
     if (!values.has_former_spouse || !ADULT_RELATIONSHIPS.includes(values.relationship)) return;
     if (values.former_spouse_benefit === null || Number.isNaN(values.former_spouse_benefit)) context.addIssue({ code: 'custom', path: ['former_spouse_benefit'], message: 'Give their benefit at full retirement age' });
     if (!/^\d{4}-\d{2}-\d{2}$/.test(values.former_spouse_birth_date)) context.addIssue({ code: 'custom', path: ['former_spouse_birth_date'], message: 'Give their birth date' });
@@ -107,16 +119,25 @@ interface PersonDialogProps {
   person: HouseholdPerson | null;
   /** The relationship a new person starts with. */
   relationship: HouseholdPersonFormData['relationship'];
+  /** The household's people: there is one Self, so Self isn't offered while someone else is. */
+  people: readonly HouseholdPerson[];
 }
 
-const PersonDialog: React.FC<PersonDialogProps> = ({ open, onOpenChange, person, relationship }) => {
+/** The form's fields a server refusal can name, shown on the field. */
+const FORM_FIELDS: readonly string[] = ['name', 'birth_date', 'relationship', 'sex'];
+
+const PersonDialog: React.FC<PersonDialogProps> = ({ open, onOpenChange, person, relationship, people }) => {
   const { today } = useHouseholdToday();
   const create = useCreateHouseholdPersonMutation();
   const update = useUpdateHouseholdPersonMutation();
+  const focus = useReturnFocus();
+  const otherSelf = people.some((p) => p.relationship === 'self' && p.uuid !== person?.uuid);
+  // (Self stays for one who is Self already, so their own choice still shows.)
+  const relationships = choicesOf(RELATIONSHIP_LABELS).filter((choice) => !(otherSelf && choice.value === 'self' && person?.relationship !== 'self'));
   const initial = person ? formOf(person) : { ...createDefaultHouseholdPersonForm(relationship) };
-  const { register, control, handleSubmit, reset, formState, setValue } = useForm<HouseholdPersonFormData>({
+  const { register, control, handleSubmit, reset, formState, setValue, setError } = useForm<HouseholdPersonFormData>({
     defaultValues: initial,
-    resolver: zodResolver(personSchema(today)) as never,
+    resolver: withTypedDates(zodResolver(personSchema(today))) as never,
   });
   useFormReset(reset, initial, [open, person?.uuid]);
   const { errors } = formState;
@@ -133,13 +154,16 @@ const PersonDialog: React.FC<PersonDialogProps> = ({ open, onOpenChange, person,
       onOpenChange(false);
     } catch (err) {
       logger.error({ err }, 'Failed to save a household person');
-      toast.error(apiErrorMessage(err, 'Couldn’t save the person'));
+      // A refusal of one of the form's fields (a second Self, a Self too young) is said on it.
+      const { field, message } = retirementErrorText(err, 'Couldn’t save the person');
+      if (field !== null && FORM_FIELDS.includes(field)) setError(field as keyof HouseholdPersonFormData, { message }, { shouldFocus: true });
+      else toast.error(message);
     }
   };
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Content maxWidth="480px">
+      <Dialog.Content maxWidth="480px" {...focus.contentProps}>
         <Dialog.Title>{person ? `Edit ${person.name}` : 'Add a person'}</Dialog.Title>
         <Dialog.Description size="2" color="gray" mb="4">
           The household’s people: the adults a plan retires, and the children a milestone or a college cost counts age by.
@@ -149,8 +173,16 @@ const PersonDialog: React.FC<PersonDialogProps> = ({ open, onOpenChange, person,
             <FormField label="Name" htmlFor="household-person-name" error={errors.name?.message}>
               <TextField.Root id="household-person-name" size="3" {...register('name')} {...fieldErrorProps('household-person-name', errors.name)} />
             </FormField>
-            <DateField control={control} name="birth_date" id="household-person-birth" label="Birth date" error={errors.birth_date} earliest={earliestBirthDate(today)} latest={today} />
-            <SelectField control={control} name="relationship" id="household-person-relationship" label="Relationship" choices={choicesOf(RELATIONSHIP_LABELS)} />
+            <DateField control={control} name="birth_date" id="household-person-birth" label="Birth date" error={errors.birth_date} earliest={earliestBirthDate(today)} latest={today} openTo={birthDateOpenTo(today)} />
+            <SelectField
+              control={control}
+              name="relationship"
+              id="household-person-relationship"
+              label="Relationship"
+              choices={relationships}
+              error={errors.relationship}
+              {...(otherSelf ? { hint: 'The household has its Self already: one person is Self.' } : {})}
+            />
             <SelectField
               control={control}
               name="sex"
@@ -329,7 +361,7 @@ const HouseholdPeopleCard: React.FC<HouseholdPeopleCardProps> = ({ people, loadi
           ))}
         </Table.Body>
       </TableCard>
-      <PersonDialog open={open} onOpenChange={setOpen} person={editing} relationship={adults ? 'spouse' : 'self'} />
+      <PersonDialog open={open} onOpenChange={setOpen} person={editing} relationship={adults ? 'spouse' : 'self'} people={people} />
       <ConfirmationDialog {...dialogProps} isLoading={remove.isPending} />
     </>
   );

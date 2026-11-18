@@ -10,6 +10,10 @@ import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import type { EditTransactionFormData } from '../../types/forms';
 import type { Tag } from '../TagSelector';
+import { isTypedDateValid } from '../RadixDatePicker';
+
+/** The id of the transaction's date field, which Save Changes focuses when its text isn't a date. */
+export const DATE_FIELD_ID = 'transaction-date-field';
 import { AMOUNT_FIELD_ID } from './AmountField';
 import { LINK_FIELD_ID, checkedLink } from './ExternalReferenceFields';
 import type { FieldSaveStatus } from './TransactionFieldParts';
@@ -217,6 +221,11 @@ export function useTransactionEditor({ uuid, transaction, transactionTags, retur
       return;
     }
     const { external_link: linkText = '', ...fields } = getValues();
+    // A date typed that the picker couldn't read: it says why under the field, which takes the focus.
+    if (!isTypedDateValid(fields.transaction_date)) {
+      document.getElementById(DATE_FIELD_ID)?.focus();
+      return;
+    }
     const { link } = checkedLink(linkText);
     // A stored link the box would refuse (saved before links were checked) that nobody changed
     // is left as it is, so the rest still saves.

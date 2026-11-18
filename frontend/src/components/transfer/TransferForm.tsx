@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useId } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { withTypedDates } from '../forms/typedDates';
 import { z } from 'zod';
 import { TRANSACTION_TYPE_LABELS, transferCreateSchema, type TransferCreateInput } from '@nuggets/shared';
 import { Box, Button, Flex, IconButton, SegmentedControl, Select, TextField } from '@radix-ui/themes';
@@ -158,7 +159,7 @@ const TransferForm: React.FC<TransferFormProps> = ({
       budget_period_id: currentPeriodId(budgetPeriods),
       ...initialValues,
     },
-    resolver: zodResolver(transferFormSchema) as never,
+    resolver: withTypedDates(zodResolver(transferFormSchema)) as never,
     shouldFocusError: false,
   });
   const [sourceAccountId, destinationAccountId, kind] = useWatch({ control, name: ['source_account_id', 'destination_account_id', 'type'] });

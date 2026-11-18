@@ -4,6 +4,9 @@ import type {
   HouseholdPersonCreateInput,
   HouseholdPersonUpdateInput,
   RetirementAccountSettingsBody,
+  RetirementAccountsBulkBody,
+  RetirementCashFlowsBulkBody,
+  ScenarioRowKind,
   RetirementCashFlowCreateInput,
   RetirementCashFlowUpdateInput,
   RetirementPlanCreateInput,
@@ -15,6 +18,9 @@ import type {
   TaxTreatment,
 } from '@nuggets/shared';
 import {
+  bulkRetirementCashFlows,
+  putRetirementAccountsSettings,
+  resetRetirementRowFields,
   createHouseholdPerson,
   createRetirementCashFlow,
   createRetirementPlan,
@@ -125,6 +131,7 @@ export function useDeleteHouseholdPersonMutation() {
   });
 }
 
+/** The base plan, a scenario of it, or (with `copy_from_plan_uuid`) a duplicate of a scenario. */
 export function useCreateRetirementPlanMutation() {
   const invalidate = useInvalidateRetirement();
   return useMutation({ mutationFn: (data: RetirementPlanCreateInput) => createRetirementPlan(data), onSuccess: invalidate });
@@ -151,10 +158,22 @@ export function useDeleteRetirementPlanMutation() {
   return useMutation({ mutationFn: (uuid: string) => deleteRetirementPlan(uuid), onSuccess: invalidate });
 }
 
-/** Delete a scenario: any member's. */
+/**
+ * Delete a scenario: any member's. Its own queries (its model and cash flows) are cancelled and
+ * dropped first, so the page doesn't fetch the scenario once more (a 404); the rest are invalidated.
+ */
 export function useDeleteRetirementScenarioMutation() {
-  const invalidate = useInvalidateRetirement();
-  return useMutation({ mutationFn: (uuid: string) => deleteRetirementScenario(uuid), onSuccess: invalidate });
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (uuid: string) => deleteRetirementScenario(uuid),
+    onSuccess: async (_answer, uuid) => {
+      for (const queryKey of [retirementKeys.model(uuid), retirementKeys.cashFlows(uuid)]) {
+        await qc.cancelQueries({ queryKey });
+        qc.removeQueries({ queryKey });
+      }
+      await qc.invalidateQueries({ queryKey: retirementKeys.all });
+    },
+  });
 }
 
 export function usePutRetirementPlanPersonMutation() {
@@ -162,6 +181,37 @@ export function usePutRetirementPlanPersonMutation() {
   return useMutation({
     mutationFn: ({ planUuid, personUuid, data }: { planUuid: string; personUuid: string; data: RetirementPlanPersonBody }) =>
       putRetirementPlanPerson(planUuid, personUuid, data),
+    onSuccess: invalidate,
+  });
+}
+
+/**
+ * Some fields of a scenario's row back to the base plan's ("use base" for those only): `rowUuid` is
+ * the person's, account's or budget item's uuid, or the scenario's cash flow row's.
+ */
+export function useResetRetirementRowFieldsMutation() {
+  const invalidate = useInvalidateRetirement();
+  return useMutation({
+    mutationFn: ({ planUuid, kind, rowUuid, fields }: { planUuid: string; kind: ScenarioRowKind; rowUuid: string; fields: readonly string[] }) =>
+      resetRetirementRowFields(planUuid, kind, rowUuid, fields),
+    onSuccess: invalidate,
+  });
+}
+
+/** The same settings for several accounts of a plan, all or none. */
+export function useBulkRetirementAccountsMutation() {
+  const invalidate = useInvalidateRetirement();
+  return useMutation({
+    mutationFn: ({ planUuid, data }: { planUuid: string; data: RetirementAccountsBulkBody }) => putRetirementAccountsSettings(planUuid, data),
+    onSuccess: invalidate,
+  });
+}
+
+/** Several cash flows at once, all or none: taken out of the plan, or their start or end set. */
+export function useBulkRetirementCashFlowsMutation() {
+  const invalidate = useInvalidateRetirement();
+  return useMutation({
+    mutationFn: ({ planUuid, data }: { planUuid: string; data: RetirementCashFlowsBulkBody }) => bulkRetirementCashFlows(planUuid, data),
     onSuccess: invalidate,
   });
 }

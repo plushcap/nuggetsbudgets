@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useLayoutEffect } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -38,11 +38,11 @@ import SectionCard from '../SectionCard';
 import Notice from '../Notice';
 import { PageStack } from '../PageContainer';
 import { SMALL_TEXT } from '../templateStyles';
-import { useFormReset } from '../../hooks/useFormReset';
 import { useUpdateRetirementPlanMutation } from '../../hooks/queries/retirement';
 import { createRetirementAssumptionsForm, type RetirementAssumptionsFormData } from '../../types/forms';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
+import { readStoredJson, writeStored } from '../../utils/storage';
 import { AmountField, SelectField, TextNumberField, amountValue, choicesOf, numberText } from './formParts';
 import { SPENDING_CURVE_LABELS, TAX_MODE_LABELS, WITHDRAWAL_ORDER_LABELS, mediumDate, percentText, returnSetLabel } from './retirementText';
 import type { RetirementTabProps } from './types';
@@ -245,16 +245,41 @@ export const TaxTablesCard: React.FC = () => {
   );
 };
 
-/** Assumptions: the plan's settings, the return sets with their sources, the method and the disclosure. */
+/** Where a plan's unsaved Assumptions edits are kept for the tab's session (session storage): one draft a plan. */
+const draftKey = (planUuid: string): string => `retirement.assumptionsDraft.${planUuid}`;
+
+/**
+ * Assumptions: the plan's settings, the return sets with their sources, the method and the
+ * disclosure. Edits not saved yet are kept as the plan's draft while the page moves to another tab
+ * or plan (the tab's form unmounts), and are there again on coming back, until saved or discarded.
+ */
 const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, base, isScenario }) => {
   const update = useUpdateRetirementPlanMutation();
   const effective = answer.model.settings;
   const initial = createRetirementAssumptionsForm(effective);
+  const initialJson = JSON.stringify(initial);
+  const key = draftKey(plan.uuid);
   const { control, handleSubmit, reset, formState, setValue } = useForm<RetirementAssumptionsFormData>({
     defaultValues: initial,
     resolver: zodResolver(assumptionsSchema) as never,
   });
-  useFormReset(reset, initial, [plan.uuid, JSON.stringify(effective)]);
+  // The plan's figures, and over them its draft if it has one (still dirty against the figures).
+  useLayoutEffect(() => {
+    const draft = readStoredJson<RetirementAssumptionsFormData | null>('session', key, null);
+    const figures = JSON.parse(initialJson) as RetirementAssumptionsFormData;
+    reset(figures);
+    if (draft) reset(draft, { keepDefaultValues: true });
+  }, [key, initialJson, reset]);
+  // What the form holds is the plan's draft; back at its figures, there is none. (A render between
+  // a plan's change and its restore above may write a value the next render puts right.)
+  const valuesJson = JSON.stringify(useWatch({ control }));
+  useEffect(() => {
+    writeStored('session', key, valuesJson === initialJson ? null : valuesJson);
+  }, [key, valuesJson, initialJson]);
+  const discard = () => {
+    writeStored('session', key, null);
+    reset(initial);
+  };
   const [returnSet, curve, cutEnabled, taxMode, ssEnabled] = useWatch({ control, name: ['return_set', 'spending_curve', 'ss_cut.enabled', 'tax_mode', 'social_security_enabled'] });
   const { errors } = formState;
   const scenarioChanges = isScenario ? Object.keys(plan.settings).length : 0;
@@ -265,6 +290,7 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
     try {
       // As of the plan read: a save of someone else's since is refused (STALE_WRITE), not overwritten.
       await update.mutateAsync({ uuid: plan.uuid, data: { settings, if_updated_at: plan.updated_at } });
+      writeStored('session', key, null);
       toast.success('Assumptions saved');
     } catch (err) {
       logger.error({ err }, 'Failed to save retirement assumptions');
@@ -435,9 +461,14 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
             <TextNumberField control={control} name="simulation.target_success_percent" id={id('confidence')} label="Confidence" unit="% of markets" error={errors.simulation?.target_success_percent} />
             <TextNumberField control={control} name="simulation.seed" id={id('seed')} label="Seed" error={errors.simulation?.seed} />
           </FormSection>
+          {formState.isDirty && (
+            <Text as="p" color="gray" className={SMALL_TEXT} role="status">
+              Unsaved changes kept: they stay here while you look at other tabs or plans, until you save or discard them.
+            </Text>
+          )}
           <FormActions>
-            <Button type="button" size="3" variant="soft" color="gray" onClick={() => reset(initial)} disabled={!formState.isDirty}>
-              Undo changes
+            <Button type="button" size="3" variant="soft" color="gray" onClick={discard} disabled={!formState.isDirty}>
+              Discard changes
             </Button>
             <Button type="submit" size="3" loading={formState.isSubmitting}>
               Save assumptions

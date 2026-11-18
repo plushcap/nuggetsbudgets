@@ -98,14 +98,14 @@ describe('useRetirementSimulation, in a worker', () => {
     const { result, rerender } = renderHook(({ m }) => useRetirementSimulation(m), { initialProps: { m: a } });
     const worker = FakeWorker.all[0] as FakeWorker;
     expect(worker.posted[0]).toMatchObject({ kind: 'simulate', model: a });
-    expect(result.current).toBeNull();
+    expect(result.current.value).toBeNull();
     act(() => worker.answer(0, { seed: 1 }));
-    expect(result.current).toEqual({ seed: 1 });
+    expect(result.current.value).toEqual({ seed: 1 });
     // A new seed is a new model: nothing until its run answers, never the old run.
     rerender({ m: b });
-    expect(result.current).toBeNull();
+    expect(result.current.value).toBeNull();
     act(() => worker.answer(1, { seed: 2 }));
-    expect(result.current).toEqual({ seed: 2 });
+    expect(result.current.value).toEqual({ seed: 2 });
   });
 
   it('ends a run no longer wanted, and asks a new worker for the next', async () => {
@@ -119,7 +119,7 @@ describe('useRetirementSimulation, in a worker', () => {
     const second = FakeWorker.all[1] as FakeWorker;
     expect(second.posted).toHaveLength(1);
     act(() => second.answer(0, { seed: 2 }));
-    expect(result.current).toEqual({ seed: 2 });
+    expect(result.current.value).toEqual({ seed: 2 });
   });
 
   it('keeps a worker another component still waits on when one drops its run', async () => {
@@ -137,7 +137,7 @@ describe('useRetirementSimulation, in a worker', () => {
     compared.unmount();
     expect(worker.terminated).toBe(false);
     act(() => worker.answer(0, { seed: 1 }));
-    expect(shown.result.current).toEqual({ seed: 1 });
+    expect(shown.result.current.value).toEqual({ seed: 1 });
   });
 });
 
@@ -159,7 +159,7 @@ describe('useRetirementConfidence, in a worker', () => {
     expect(simWorker.terminated).toBe(false);
     const second = FakeWorker.all[2] as FakeWorker;
     act(() => second.answer(0, { basis: 'simulation' }));
-    expect(result.current).toEqual({ basis: 'simulation' });
+    expect(result.current.value).toEqual({ basis: 'simulation' });
     sim.unmount();
   });
 });

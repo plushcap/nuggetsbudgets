@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Button, Flex, Link as TextLink, Text } from '@radix-ui/themes';
 import {
@@ -21,6 +21,7 @@ import { centsToAmount } from '../../utils/currency';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { useRetirementClaiming } from './useRetirementProjection';
+import { RetryButton } from './WorkerFailure';
 
 /** The body that applies one person's ages of a strategy. */
 const agesBody = (ages: ClaimingStrategy['ages'][number], survivorSearched: boolean) => ({
@@ -44,10 +45,21 @@ interface ClaimingProps {
  */
 export const ClaimingSuggestions: React.FC<ClaimingProps> = ({ model, planUuid, basePlanUuid, isScenario, answer: given }) => {
   const fromWorker = useRetirementClaiming(given === undefined ? model : undefined);
-  const answer = given === undefined ? fromWorker : given;
+  const answer = given === undefined ? fromWorker.value : given;
   const put = usePutRetirementPlanPersonMutation();
   const create = useCreateRetirementPlanMutation();
   const [busy, setBusy] = useState(false);
+  // The suggestions: the focus goes here once ages are applied, as the Apply button they came from goes.
+  const suggestions = useRef<HTMLDivElement>(null);
+  if (given === undefined && fromWorker.status === 'failed') {
+    return (
+      <SectionCard title="When to claim Social Security" padded>
+        <Notice tone="danger" title="Couldn’t work out the best claim ages" actions={<RetryButton onRetry={fromWorker.retry} what="the best claim ages" size="2" />}>
+          The optimizer stopped before it answered. Retry runs it again.
+        </Notice>
+      </SectionCard>
+    );
+  }
   if (answer === null) {
     return (
       <SectionCard title="When to claim Social Security" padded>
@@ -77,6 +89,7 @@ export const ClaimingSuggestions: React.FC<ClaimingProps> = ({ model, planUuid, 
       }
       for (const ages of strategy.ages) await put.mutateAsync({ planUuid: into, personUuid: ages.person_uuid, data: agesBody(ages, survivorSearched.has(ages.person_uuid)) });
       toast.success(target === 'scenario' ? 'Saved as a new scenario: choose it above to see it' : 'Claim ages saved');
+      suggestions.current?.focus();
     } catch (err) {
       logger.error({ err }, 'Failed to apply claim ages');
       toast.error(apiErrorMessage(err, 'Couldn’t save the claim ages'));
@@ -96,7 +109,7 @@ export const ClaimingSuggestions: React.FC<ClaimingProps> = ({ model, planUuid, 
       description="The claim ages that let the plan spend the most for life at steady returns. A suggestion: nothing changes until you apply it."
       padded
     >
-      <Flex direction="column" gap="3">
+      <Flex ref={suggestions} direction="column" gap="3" role="group" aria-label="Claim age suggestions" tabIndex={-1}>
         {already ? (
           <Notice tone="success" title="The plan’s claim ages are already the best found">
             {claimingSummary(best, answer.people, base)}.

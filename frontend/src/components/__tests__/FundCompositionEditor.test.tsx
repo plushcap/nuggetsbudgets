@@ -67,6 +67,23 @@ describe('FundCompositionEditor', () => {
     expect(compositionUpsertSchema.safeParse(body).success).toBe(true);
   });
 
+  it('refuses an as-of date it couldn’t read, and sends nothing', async () => {
+    const api = mockApi({
+      [`GET /investments/securities/:uuid/composition`]: [],
+      'POST /investments/compositions': created(investmentAnswers.composition),
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<Theme><FundCompositionEditor securityUuid={SECURITY} isPassThrough={false} securityType="stock" /></Theme>);
+    await user.type(await screen.findByRole('textbox', { name: 'Category' }), 'Equity');
+    const asOf = screen.getByRole('textbox', { name: /^As-of date/ });
+    await user.clear(asOf);
+    await user.type(asOf, '13/45/2026');
+    await user.tab();
+    await user.click(screen.getByRole('button', { name: /Save classification/ }));
+    expect(await screen.findByText('Correct the date')).toBeInTheDocument();
+    expect(api.calls('POST /investments/compositions')).toHaveLength(0);
+  });
+
   // A row added and left without a weight went out as "" (the API's refusal named no row).
   it('refuses a blank weight beside its row, sends nothing, and focuses it', async () => {
     const api = mockApi({

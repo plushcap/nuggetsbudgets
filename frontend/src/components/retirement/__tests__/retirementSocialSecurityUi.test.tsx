@@ -16,6 +16,7 @@ import { renderWithProviders } from '../../../test/renderWithProviders';
 import { mockApi, type ApiRequest } from '../../../test/apiServer';
 import { uuidFor } from '../../../test/fixtures';
 import '../../../test/datePicker';
+import { todayLocal } from '../../../utils/dateUtils';
 import { ClaimingSuggestions, CoverageNotes } from '../SocialSecurityClaiming';
 import { FamilyBenefitRows } from '../RetirementPeople';
 import { GainsShareNote, RECORD_BUY_PATH } from '../RetirementAccounts';
@@ -93,6 +94,7 @@ beforeEach(() => vi.clearAllMocks());
 const planRow = (body: object, personUuid: string) => ({
   uuid: uuidFor(43, 1),
   person_uuid: personUuid,
+  in_plan: true,
   retirement_age_months: null,
   annual_salary: '0.00',
   salary_growth_percent: '0.000',
@@ -136,6 +138,17 @@ describe('ClaimingSuggestions', () => {
     expect(first?.body).toEqual({ ss_claim_age_months: 840 });
     expect(second?.body).toEqual({ ss_claim_age_months: 840, ss_survivor_claim_age_months: 744 });
     expect(first?.params).toEqual({ uuid: PLAN, personUuid: A });
+  });
+
+  it('keeps the focus in the suggestions once applied, as the Apply button goes', async () => {
+    mockApi({ 'PUT /retirement/plans/:uuid/people/:personUuid': (req: ApiRequest) => planRow(req.body as object, req.params.personUuid ?? A) });
+    renderWithProviders(
+      <Theme>
+        <ClaimingSuggestions model={model([person({})])} planUuid={PLAN} basePlanUuid={PLAN} isScenario={false} answer={claiming} />
+      </Theme>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Apply the best claim ages to this plan' }));
+    await waitFor(() => expect(screen.getByRole('group', { name: 'Claim age suggestions' })).toHaveFocus());
   });
 
   it('applies them in a new scenario of the base plan', async () => {
@@ -386,5 +399,22 @@ describe('the household dialog’s family facts', () => {
     const body = server.calls('PUT /household-people/:uuid')[0]?.body as Record<string, unknown>;
     expect(body['in_high_school']).toBe(true);
     expect('former_spouse' in body).toBe(false);
+  });
+
+  it('opens a new person’s birth-date calendar about forty years back, not on today', async () => {
+    mockApi({});
+    renderWithProviders(
+      <Theme>
+        <HouseholdPeopleCard people={[]} />
+      </Theme>,
+    );
+    await userEvent.click(screen.getAllByRole('button', { name: 'Add person' })[0]!);
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: /^Birth date/ }));
+    const dialogs = screen.getAllByRole('dialog');
+    const calendar = dialogs[dialogs.length - 1]!;
+    const [year = '', month = ''] = todayLocal().split('-');
+    const shown = calendar.querySelector('[data-day]:not([data-outside])')?.getAttribute('data-day')?.slice(0, 7);
+    expect(shown).toBe(`${Number(year) - 40}-${month}`);
   });
 });

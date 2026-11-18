@@ -131,7 +131,8 @@ describe('Retirement planning guards', () => {
     });
 
     it('includes at most 40 accounts in a plan: refused on include, and the rest left out with a warning', async () => {
-      const extra = await one(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Zz extra', 'checking', 'cash', 'Asset') RETURNING id, uuid`);
+      // Hidden: the default leaves it out, so including it is a choice of the plan's.
+      const extra = await one(`INSERT INTO accounts (name, account_type, account_group, type, hide_account) VALUES ('Zz extra', 'checking', 'cash', 'Asset', true) RETURNING id, uuid`);
       await put(`/api/retirement/plans/${base.uuid}/accounts/${extra.uuid}`, { included: false }).expect(200);
       // Checking and 39 more: 40, every one included by default.
       await tenant.pool.query(
@@ -153,7 +154,7 @@ describe('Retirement planning guards', () => {
         // newest of the empty ones, not the last by name.
         const over = await one(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Aa over', 'investment', 'investments', 'Asset') RETURNING id, uuid`);
         const explicit = await one(`INSERT INTO accounts (name, account_type, account_group, type, hide_account) VALUES ('Zz explicit', 'investment', 'investments', 'Asset', true) RETURNING id, uuid`);
-        await tenant.pool.query('INSERT INTO retirement_account_settings (plan_id, account_id, included) VALUES ($1, $2, true)', [base.id, explicit.id]);
+        await tenant.pool.query('INSERT INTO retirement_account_settings (plan_id, account_id, included, included_chosen) VALUES ($1, $2, true, true)', [base.id, explicit.id]);
         const model = (await get(`/api/retirement/plans/${base.uuid}/model`).expect(200)).body as RetirementModelAnswer;
         const includedNames = model.model.accounts.filter((a) => a.included).map((a) => a.name);
         expect(includedNames).toHaveLength(RETIREMENT_LIMITS.plan_accounts);

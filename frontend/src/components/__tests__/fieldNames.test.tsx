@@ -82,7 +82,7 @@ describe('custom field names', () => {
     expect(screen.queryByText('Icon')).not.toBeInTheDocument();
   });
 
-  it('a date picker is named by its label or its aria-label, then its date', () => {
+  it('a date picker is named by its label or its aria-label, and shows its date', () => {
     render(
       <Theme>
         {caption('Start date')}
@@ -91,9 +91,12 @@ describe('custom field names', () => {
         <RadixDatePicker aria-label="To" placeholder="To" value="2026-10-31" onChange={vi.fn()} />
       </Theme>,
     );
-    expect(screen.getByRole('button', { name: 'Start date Oct 1, 2026' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'From' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'To: Oct 31, 2026' })).toBeInTheDocument();
+    // The date is typed in a text field named by the label; its calendar button is named after it.
+    expect(screen.getByRole('textbox', { name: 'Start date' })).toHaveValue('Oct 1, 2026');
+    expect(screen.getByRole('button', { name: 'Start date calendar' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'From' })).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'From calendar' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'To' })).toHaveValue('Oct 31, 2026');
   });
 
   it('a currency input takes an aria-label', () => {

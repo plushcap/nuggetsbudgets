@@ -32,7 +32,13 @@ import { Money } from '../LedgerMoneyFormat';
 import { PageStack } from '../PageContainer';
 import { SMALL_TEXT } from '../templateStyles';
 import { useFormReset } from '../../hooks/useFormReset';
-import { useDeleteRetirementSpendingItemMutation, usePutRetirementSpendingItemMutation, useResetRetirementSpendingItemsMutation } from '../../hooks/queries/retirement';
+import { useReturnFocus } from '../../hooks/useReturnFocus';
+import {
+  useDeleteRetirementSpendingItemMutation,
+  usePutRetirementSpendingItemMutation,
+  useResetRetirementRowFieldsMutation,
+  useResetRetirementSpendingItemsMutation,
+} from '../../hooks/queries/retirement';
 import { useConfirmation } from '../../hooks/useConfirmation';
 import ConfirmationDialog from '../ConfirmationDialog';
 import { createDefaultSpendingFateForm, type SpendingFateFormData } from '../../types/forms';
@@ -41,11 +47,14 @@ import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import ScenarioChange from './ScenarioChange';
+import { retirementErrorText } from './retirementErrors';
+import { fieldLabel } from './retirementFieldLabel';
 import SpendingBulkDialog, { needsMilestone } from './SpendingBulkDialog';
 import { bodyToSend } from './scenarioBody';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberOf, numberText, personChoices } from './formParts';
 import { BASIS_LABELS, FATE_LABELS, INFLATION_LABELS, MILESTONE_LABELS, mediumDate, milestoneText, monthYear, percentText } from './retirementText';
 import type { RetirementTabProps } from './types';
+import { INVALID_TYPED_DATE_MESSAGE, isTypedDateValid } from '../RadixDatePicker';
 
 const fateSchema = z.object({
   fate: z.enum(SPENDING_FATES),
@@ -55,7 +64,7 @@ const fateSchema = z.object({
   milestone_kind: z.enum(SPENDING_MILESTONE_KINDS),
   milestone_person: z.string(),
   milestone_age_years: numberText('Age', 0, 120, { decimals: 0, optional: true }),
-  milestone_date: z.string(),
+  milestone_date: z.string().refine(isTypedDateValid, INVALID_TYPED_DATE_MESSAGE),
   milestone_account: z.string(),
   inflation_class: z.enum(INFLATION_CLASSES),
   follows_curve: z.boolean(),
@@ -114,6 +123,18 @@ const formOf = (meta: RetirementModelSpendingMeta, item: RetirementModelSpending
   };
 };
 
+/** The fate form's field a server refusal of a spending row's field is shown on (the rest go in a toast). */
+const FORM_FIELD_OF: Readonly<Record<string, keyof SpendingFateFormData>> = {
+  custom_monthly_amount: 'custom_monthly_amount',
+  change_percent: 'change_percent',
+  milestone_person_id: 'milestone_person',
+  milestone_age_years: 'milestone_age_years',
+  milestone_date: 'milestone_date',
+  milestone_account_uuid: 'milestone_account',
+  milestone_account_id: 'milestone_account',
+  milestone_kind: 'milestone_kind',
+};
+
 interface FateDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -129,6 +150,7 @@ interface FateDialogProps {
 
 const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item, planUuid, people, personId, isScenario, liabilities }) => {
   const put = usePutRetirementSpendingItemMutation();
+  const focus = useReturnFocus();
   const initial = formOf(meta, item);
   const { control, handleSubmit, reset, formState, setValue, setError } = useForm<SpendingFateFormData>({
     defaultValues: initial,
@@ -212,13 +234,17 @@ const FateDialog: React.FC<FateDialogProps> = ({ open, onOpenChange, meta, item,
       onOpenChange(false);
     } catch (err) {
       logger.error({ err }, 'Failed to save a spending fate');
-      toast.error(apiErrorMessage(err, 'Couldn’t save it'));
+      // A refusal of one field the form shows is said on it, in the page's words.
+      const { field, message } = retirementErrorText(err, 'Couldn’t save it');
+      const formField = field === null ? undefined : FORM_FIELD_OF[field];
+      if (formField !== undefined) setError(formField, { message }, { shouldFocus: true });
+      else toast.error(message);
     }
   };
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Content maxWidth="600px">
+      <Dialog.Content maxWidth="600px" {...focus.contentProps}>
         <Dialog.Title>{meta.name} in retirement</Dialog.Title>
         <Dialog.Description size="2" color="gray" mb="4">
           Actual: <Money amount={centsToAmount(meta.actual_monthly_cents)} /> a month
@@ -452,6 +478,8 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
   const [bulkOpen, setBulkOpen] = useState(false);
   const remove = useDeleteRetirementSpendingItemMutation();
   const resetMany = useResetRetirementSpendingItemsMutation();
+  const resetFields = useResetRetirementRowFieldsMutation();
+  const [busyField, setBusyField] = useState<string | null>(null);
   const { confirmAsync, dialogProps } = useConfirmation();
   const people = answer.model.people;
   const itemOf = useMemo(() => new Map(answer.model.spending.map((item) => [item.budget_item_uuid, item])), [answer.model.spending]);
@@ -485,6 +513,20 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
     } catch (err) {
       logger.error({ err }, 'Failed to remove a scenario spending row');
       toast.error(apiErrorMessage(err, 'Couldn’t change it'));
+    }
+  };
+
+  /** One field of a scenario's row back to the base plan's (with the fields it goes with: a fate with its milestone). */
+  const restoreBaseField = async (meta: RetirementModelSpendingMeta, field: string) => {
+    setBusyField(field);
+    try {
+      await resetFields.mutateAsync({ planUuid: plan.uuid, kind: 'spending', rowUuid: meta.budget_item_uuid, fields: [field] });
+      toast.success(`${meta.name}: the base plan’s ${fieldLabel(field)} again`);
+    } catch (err) {
+      logger.error({ err }, 'Failed to put a spending row’s field back to the base');
+      toast.error(retirementErrorText(err, 'Couldn’t change it').message);
+    } finally {
+      setBusyField(null);
     }
   };
 
@@ -552,7 +594,7 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
         <Stat
           label="At retirement"
           value={retiredBudgetCents === null ? 'No retirement date' : <Money amount={centsToAmount(retiredBudgetCents)} />}
-          note={retireYear === null ? 'No one in the plan is working' : `a month in ${retiredYear?.year ?? retireYear}, with fates and cash flows`}
+          note={retireYear === null ? 'No one in the plan is working' : `a month in ${retiredYear?.year ?? retireYear}, with fates and income & events`}
         />
       </StatBand>
 
@@ -673,6 +715,8 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                               fields={meta.row?.overridden_fields}
                               onUseBase={() => void restoreBase(meta)}
                               busy={remove.isPending}
+                              onUseBaseField={(field) => void restoreBaseField(meta, field)}
+                              busyField={busyField}
                             />
                           </Flex>
                         </Table.RowHeaderCell>

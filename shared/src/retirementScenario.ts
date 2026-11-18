@@ -42,6 +42,8 @@ export const SCENARIO_FIELD_GROUPS = {
     ['salary_as_of'],
     ['ss_benefit_as_of'],
     ['ss_survivor_claim_age_months'],
+    // Whether the plan models them: a person taken out keeps their figures, for putting back.
+    ['in_plan'],
   ],
   accounts: [
     ['included'],
@@ -130,6 +132,49 @@ export function overriddenFieldsAfter(kind: ScenarioRowKind, existing: readonly 
   }
   const order = scenarioFields(kind);
   return order.filter((field) => out.has(field));
+}
+
+/**
+ * Each kind's as-of dates, with the figures they date: a write of a figure stamps its date (the
+ * out-of-date warnings read it), so a date overridden with its figures belongs with them, and goes
+ * back to the base's when none of them stays overridden ({@link overriddenFieldsWithout}).
+ */
+export const SCENARIO_AS_OF_FOLLOWS = {
+  people: {
+    salary_as_of: ['annual_salary'],
+    ss_benefit_as_of: ['ss_benefit_at_fra', 'ss_benefit_in_payment'],
+  },
+  accounts: {
+    contributions_as_of: ['annual_contribution', 'contribution_percent', 'annual_employer_contribution', 'employer_match_percent', 'employer_match_limit_percent'],
+  },
+} as const satisfies Partial<Record<ScenarioRowKind, Record<string, readonly string[]>>>;
+
+/**
+ * The fields a scenario row overrides after "use the base's" for `reset` (field names): those it
+ * overrode less each reset field's whole group, in the kind's order, and less an as-of date whose
+ * figures the reset takes back when none of them stays overridden ({@link SCENARIO_AS_OF_FOLLOWS}:
+ * resetting the salary takes its date back too). A name that isn't one of the kind's fields
+ * resets nothing (the caller refuses it first: {@link unknownScenarioFields}).
+ */
+export function overriddenFieldsWithout(kind: ScenarioRowKind, existing: readonly string[], reset: readonly string[]): string[] {
+  const resetSet = new Set(reset);
+  const dropped = new Set<string>();
+  for (const group of SCENARIO_FIELD_GROUPS[kind] as readonly (readonly string[])[]) {
+    if (group.some((field) => resetSet.has(field))) for (const field of group) dropped.add(field);
+  }
+  const kept = (field: string) => existing.includes(field) && !dropped.has(field);
+  const follows: Partial<Record<ScenarioRowKind, Record<string, readonly string[]>>> = SCENARIO_AS_OF_FOLLOWS;
+  for (const [asOf, figures] of Object.entries(follows[kind] ?? {})) {
+    const takenBack = figures.some((field) => existing.includes(field) && dropped.has(field));
+    if (takenBack && !figures.some(kept)) dropped.add(asOf);
+  }
+  return scenarioFields(kind).filter(kept);
+}
+
+/** The names in `fields` that aren't fields of the kind a scenario can override. */
+export function unknownScenarioFields(kind: ScenarioRowKind, fields: readonly string[]): string[] {
+  const known = new Set(scenarioFields(kind));
+  return fields.filter((field) => !known.has(field));
 }
 
 /**

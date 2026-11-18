@@ -1073,6 +1073,12 @@ const CASES: Record<string, ToolCase[]> = {
       calls: [send('POST', '/api/retirement/plans', { name: 'Retire early', parent_plan_uuid: PLAN })],
       rejects: [{ name: '' }],
     },
+    {
+      label: 'a duplicate of a scenario',
+      args: { name: 'Copy', parent_plan_uuid: PLAN, copy_from_plan_uuid: SCENARIO },
+      calls: [send('POST', '/api/retirement/plans', { name: 'Copy', parent_plan_uuid: PLAN, copy_from_plan_uuid: SCENARIO })],
+      rejects: [{ copy_from_plan_uuid: 'not-a-uuid' }],
+    },
   ],
   update_retirement_plan: [
     {
@@ -1134,10 +1140,10 @@ const CASES: Record<string, ToolCase[]> = {
     {
       args: {
         plan_uuid: PLAN, person_uuid: PERSON, retirement_age_months: 798, annual_salary: 95000.5, salary_growth_percent: 1.25,
-        ss_benefit_at_fra: 2400, ss_claim_age_months: 804, planning_age_years: 95,
+        ss_benefit_at_fra: 2400, ss_claim_age_months: 804, planning_age_years: 95, in_plan: false,
       },
       calls: [send('PUT', `/api/retirement/plans/${PLAN}/people/${PERSON}`, {
-        retirement_age_months: 798, annual_salary: 95000.5, salary_growth_percent: 1.25, ss_benefit_at_fra: 2400, ss_claim_age_months: 804, planning_age_years: 95,
+        in_plan: false, retirement_age_months: 798, annual_salary: 95000.5, salary_growth_percent: 1.25, ss_benefit_at_fra: 2400, ss_claim_age_months: 804, planning_age_years: 95,
       })],
       rejects: [{ ss_claim_age_months: 700 }, { ss_claim_age_months: 841 }, { planning_age_years: 49 }, { retirement_age_months: 66.5 }],
     },
@@ -1172,6 +1178,19 @@ const CASES: Record<string, ToolCase[]> = {
   ],
   reset_retirement_plan_person: [
     { args: { plan_uuid: SCENARIO, person_uuid: PERSON }, calls: [send('DELETE', `/api/retirement/plans/${SCENARIO}/people/${PERSON}`)] },
+    {
+      label: 'some fields back to the base',
+      args: { plan_uuid: SCENARIO, person_uuid: PERSON, fields: ['in_plan', 'annual_salary'] },
+      calls: [{ method: 'DELETE', path: `/api/retirement/plans/${SCENARIO}/people/${PERSON}`, query: { fields: 'in_plan,annual_salary' } }],
+      // Fields that name nothing never become a reset of the whole row (no fields sent).
+      rejects: [{ fields: [] }, { fields: ['  '] }, { fields: ' , ' }, { fields: '' }],
+    },
+    {
+      label: 'fields as one text',
+      args: { plan_uuid: SCENARIO, person_uuid: PERSON, fields: 'retirement_age_months, planning_age_years' },
+      calls: [{ method: 'DELETE', path: `/api/retirement/plans/${SCENARIO}/people/${PERSON}`, query: { fields: 'retirement_age_months,planning_age_years' } }],
+    },
+    { label: 'a field the row doesn’t have', args: { plan_uuid: SCENARIO, person_uuid: PERSON, fields: ['salary'] }, calls: [], error: /not a field of this row/ },
   ],
   set_retirement_account_settings: [
     {
@@ -1215,6 +1234,11 @@ const CASES: Record<string, ToolCase[]> = {
   ],
   reset_retirement_account_settings: [
     { args: { plan_uuid: SCENARIO, account_uuid: ACCOUNT }, calls: [send('DELETE', `/api/retirement/plans/${SCENARIO}/accounts/${ACCOUNT}`)] },
+    {
+      label: 'some fields back to the base',
+      args: { plan_uuid: SCENARIO, account_uuid: ACCOUNT, fields: ['included'] },
+      calls: [{ method: 'DELETE', path: `/api/retirement/plans/${SCENARIO}/accounts/${ACCOUNT}`, query: { fields: 'included' } }],
+    },
   ],
   set_account_retirement_facts: [
     {
@@ -1285,6 +1309,11 @@ const CASES: Record<string, ToolCase[]> = {
   ],
   reset_retirement_spending_fate: [
     { args: { plan_uuid: SCENARIO, budget_item_uuid: ITEM }, calls: [send('DELETE', `/api/retirement/plans/${SCENARIO}/spending/${ITEM}`)] },
+    {
+      label: 'some fields back to the base, the loan by its API name',
+      args: { plan_uuid: SCENARIO, budget_item_uuid: ITEM, fields: ['milestone_account_uuid', 'inflation_class'] },
+      calls: [{ method: 'DELETE', path: `/api/retirement/plans/${SCENARIO}/spending/${ITEM}`, query: { fields: 'milestone_account_uuid,inflation_class' } }],
+    },
   ],
   set_retirement_spending_fates: [
     {
@@ -1375,6 +1404,11 @@ const CASES: Record<string, ToolCase[]> = {
   ],
   delete_retirement_cash_flow: [
     { args: { plan_uuid: SCENARIO, cash_flow_uuid: FLOW }, calls: [send('DELETE', `/api/retirement/plans/${SCENARIO}/cash-flows/${FLOW}`)] },
+    {
+      label: 'some fields of a change back to the base flow',
+      args: { plan_uuid: SCENARIO, cash_flow_uuid: FLOW, fields: ['amount', 'start_kind'] },
+      calls: [{ method: 'DELETE', path: `/api/retirement/plans/${SCENARIO}/cash-flows/${FLOW}`, query: { fields: 'amount,start_kind' } }],
+    },
   ],
   estimate_social_security_benefit: [
     { label: 'every claim age', args: { birth_date: '1960-06-15', benefit_at_fra: 2400 }, calls: [] },

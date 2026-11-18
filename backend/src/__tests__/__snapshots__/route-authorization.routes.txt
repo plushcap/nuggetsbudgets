@@ -357,12 +357,14 @@ member          GET    /api/retirement/plans
 member          POST   /api/retirement/plans
 tenantAdmin     DELETE /api/retirement/plans/:uuid
 member          PUT    /api/retirement/plans/:uuid
+member          PUT    /api/retirement/plans/:uuid/accounts
 member          DELETE /api/retirement/plans/:uuid/accounts/:accountUuid
 member          PUT    /api/retirement/plans/:uuid/accounts/:accountUuid
 member          GET    /api/retirement/plans/:uuid/cash-flows
 member          POST   /api/retirement/plans/:uuid/cash-flows
 member          DELETE /api/retirement/plans/:uuid/cash-flows/:flowUuid
 member          PUT    /api/retirement/plans/:uuid/cash-flows/:flowUuid
+member          POST   /api/retirement/plans/:uuid/cash-flows/bulk
 member          GET    /api/retirement/plans/:uuid/claiming
 member          GET    /api/retirement/plans/:uuid/model
 member          DELETE /api/retirement/plans/:uuid/people/:personUuid

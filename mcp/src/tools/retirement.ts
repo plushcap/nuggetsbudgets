@@ -28,7 +28,11 @@ import {
   fullRetirementAgeMonths,
   monthlyBenefitCents,
   queryString,
+  retirementAccountFieldsQuery,
+  retirementCashFlowFieldsQuery,
+  retirementPersonFieldsQuery,
   retirementProjectionQuery,
+  retirementSpendingFieldsQuery,
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { booleanInput } from '../schemas.js';
@@ -55,6 +59,21 @@ const AGES_IN_MONTHS =
 const TODAYS_DOLLARS = 'Amounts are in today’s money, in the ledger’s currency (get_general_settings): the projection is in real terms, and inflation is a setting.';
 const SCENARIO_ROWS =
   'In a scenario, a scenario stores only the fields you send: they (with the fields they go with: a fate with its percent and milestone, a basis with its custom amount) are the row’s overridden_fields, and every other field follows the base plan’s row (or the defaults) as it is now and later. So send only what the scenario changes. Resetting (deleting) a scenario’s row means "use the base plan’s" again; in the base plan it goes back to the defaults.';
+
+/**
+ * The fields of a scenario's row to take back to the base plan's ("use base" for those fields only):
+ * a list of names, or one text of names separated by commas, as models send either. At least one
+ * name: fields that name nothing would send none, and the route would take the whole row back.
+ */
+const resetFieldsArg = () =>
+  z
+    .preprocess((v) => (typeof v === 'string' ? v.split(',').map((f) => f.trim()).filter((f) => f.length > 0) : v), z.array(z.string().trim().min(1).max(64)).min(1).max(40))
+    .optional()
+    .describe(
+      'Only in a scenario: the fields to take back to the base plan’s, leaving the scenario’s other changes (each takes the fields it goes with: a fate with its milestone, a start with its person, age and date). Without it the whole row goes back. A row that then changes nothing is removed.',
+    );
+const fieldsText = (fields: readonly string[] | string | undefined): string | undefined =>
+  fields === undefined ? undefined : (typeof fields === 'string' ? fields.split(',') : fields).map((f) => f.trim()).filter((f) => f.length > 0).join(',');
 
 const SPLIT_DESCRIPTION =
   'A split by treatment, in percent: an object of taxable, traditional, roth, hsa, 529, cash and pension, each 0 to 100 with at most 2 decimals, summing to exactly 100, with at least two parts above zero (e.g. { "traditional": 70, "roth": 30 }).';
@@ -264,7 +283,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     name: 'delete_household_person',
     title: 'Delete household person',
     description:
-      'Delete a household person by uuid. Refused (409 PERSON_IN_USE) while any plan models them or a spending milestone or cash flow names them: take them out of those first. An account they own is left with no owner.',
+      'Delete a household person by uuid. Refused (409 PERSON_IN_USE) while any plan models them (in_plan true) or a spending milestone or cash flow names them: take them out of those first. A plan’s row that keeps them out of the plan (in_plan false) goes with them. An account they own is left with no owner.',
     inputSchema: { uuid },
     destructive: true,
     handler: async ({ uuid }, { client }) => client.request('DELETE', apiPath`/api/household-people/${uuid}`),
@@ -325,11 +344,13 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     title: 'Create retirement plan or scenario',
     description:
       'Start the base plan (one per household; 409 BASE_PLAN_EXISTS when there is one), with the household’s self, spouse and partner in it; or, with parent_plan_uuid (the base plan’s uuid), a scenario of it: a what-if that starts as the base plan and changes only what you set on it (a scenario of a scenario is refused). ' +
+      'With copy_from_plan_uuid (another scenario of that base) as well, the new scenario starts as a duplicate of it: its settings and every change it makes (code CANNOT_COPY_BASE for the base plan itself: leave it out for a scenario that starts as the base). ' +
       'Then set its people, accounts, spending and cash flows with the set_* tools, and read the answers with get_retirement_projection.',
     inputSchema: {
       name: z.string().min(1).max(100),
       parent_plan_uuid: uuid.nullable().optional(),
       notes: z.string().max(10_000).nullable().optional(),
+      copy_from_plan_uuid: uuid.optional().describe('A scenario of the same base plan to duplicate (with parent_plan_uuid).'),
     },
     destructive: false,
     handler: async (args, { client }) => client.post('/api/retirement/plans', args),
@@ -449,7 +470,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     name: 'set_retirement_plan_person',
     title: 'Set a plan person',
     description:
-      'Put a household person in a plan, or change how the plan models them: retirement_age_months (null: already retired or not working), annual_salary (gross, a year), salary_growth_percent (real, above inflation, a year), ' +
+      'Put a household person in a plan, or change how the plan models them: in_plan (false takes them out of the plan and keeps their figures, true puts them back as they were; a person a scenario takes out stays in the base), retirement_age_months (null: already retired or not working; otherwise at least their age today and at most planning_age_years), annual_salary (gross, a year), salary_growth_percent (real, above inflation, a year, at most 10), ' +
       'ss_benefit_at_fra (Social Security a month at full retirement age, from their SSA Statement; null for none; not used while they have a statement uploaded with upload_social_security_statement, whose earnings record the plan computes it from), ss_claim_age_months (744 to 840, 62 to 70; null claims at full retirement age), planning_age_years (50 to 120: how long the plan runs for them, and the age they die at, at the end of that year, unless death_age_years says otherwise), death_age_years (0 to 120: the age they die at, at the end of that year, for a scenario of an early death; null is their planning age; the plan runs on to the last survivor’s). ' +
       'A married self and spouse get the spousal top-up (up to half the other’s benefit at full retirement age, less their own, reduced if started early, from the later of the two claims) and, after a death, the survivor benefit; an unmarried partner gets neither. ' +
       'ss_benefit_in_payment (a benefit already being paid, a month, for someone past their claim: paid as typed from the plan’s start with no claim factor, in place of the others; null for none). ' +
@@ -460,6 +481,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     inputSchema: {
       plan_uuid: uuid,
       person_uuid: uuid,
+      in_plan: booleanInput.optional(),
       retirement_age_months: wholeNumber(0, 1440).nullable().optional(),
       annual_salary: decimalArg().optional(),
       salary_growth_percent: decimalArg().optional(),
@@ -485,11 +507,11 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     name: 'reset_retirement_plan_person',
     title: 'Reset a plan person',
     description:
-      'Delete a plan’s row for a person. In the base plan the person is no longer modelled (they stay in the household); in a scenario the base plan’s row applies again ("use base").',
-    inputSchema: { plan_uuid: uuid, person_uuid: uuid },
+      'Delete a plan’s row for a person. In the base plan the person is no longer modelled and their figures there are gone (they stay in the household; to take them out of the plan but keep their figures, set in_plan false with set_retirement_plan_person); in a scenario the base plan’s row applies again ("use base"), or with fields only those fields.',
+    inputSchema: { plan_uuid: uuid, person_uuid: uuid, fields: resetFieldsArg() },
     destructive: true,
-    handler: async ({ plan_uuid, person_uuid }, { client }) =>
-      client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/people/${person_uuid}`),
+    handler: async ({ plan_uuid, person_uuid, fields }, { client }) =>
+      client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/people/${person_uuid}`, { query: queryString(retirementPersonFieldsQuery, { fields: fieldsText(fields) }) }),
   });
 
   // ------------------------------------------------------------ a plan's accounts
@@ -528,11 +550,12 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'reset_retirement_account_settings',
     title: 'Reset a plan’s account settings',
-    description: 'Delete a plan’s settings for an account: in the base plan the defaults apply again; in a scenario the base plan’s settings ("use base").',
-    inputSchema: { plan_uuid: uuid, account_uuid: uuid },
+    description:
+      'Delete a plan’s settings for an account: in the base plan the defaults apply again; in a scenario the base plan’s settings ("use base"), or with fields only those fields. Refused (409 PLAN_ACCOUNT_LIMIT) when it would leave out an account the plan keeps at its 40-account limit.',
+    inputSchema: { plan_uuid: uuid, account_uuid: uuid, fields: resetFieldsArg() },
     destructive: true,
-    handler: async ({ plan_uuid, account_uuid }, { client }) =>
-      client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/accounts/${account_uuid}`),
+    handler: async ({ plan_uuid, account_uuid, fields }, { client }) =>
+      client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/accounts/${account_uuid}`, { query: queryString(retirementAccountFieldsQuery, { fields: fieldsText(fields) }) }),
   });
 
   registerTool(server, ctx, {
@@ -591,11 +614,11 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
     name: 'reset_retirement_spending_fate',
     title: 'Reset a budget item’s fate in a plan',
-    description: 'Delete a plan’s fate for a budget item: in the base plan the default fate applies again; in a scenario the base plan’s ("use base").',
-    inputSchema: { plan_uuid: uuid, budget_item_uuid: uuid },
+    description: 'Delete a plan’s fate for a budget item: in the base plan the default fate applies again; in a scenario the base plan’s ("use base"), or with fields only those fields.',
+    inputSchema: { plan_uuid: uuid, budget_item_uuid: uuid, fields: resetFieldsArg() },
     destructive: true,
-    handler: async ({ plan_uuid, budget_item_uuid }, { client }) =>
-      client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/spending/${budget_item_uuid}`),
+    handler: async ({ plan_uuid, budget_item_uuid, fields }, { client }) =>
+      client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/spending/${budget_item_uuid}`, { query: queryString(retirementSpendingFieldsQuery, { fields: fieldsText(fields) }) }),
   });
 
   registerTool(server, ctx, {
@@ -681,11 +704,11 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     name: 'delete_retirement_cash_flow',
     title: 'Delete a plan cash flow',
     description:
-      'Delete a plan’s cash flow. In a scenario, deleting its change to a base flow (a replacement or an exclusion) brings the base flow back ("use base"). Deleting a base flow deletes the scenarios’ changes to it with it.',
-    inputSchema: { plan_uuid: uuid, cash_flow_uuid: uuid },
+      'Delete a plan’s cash flow. In a scenario, deleting its change to a base flow (a replacement or an exclusion) brings the base flow back ("use base"); with fields, only those fields of its change go back to the base flow’s (code NO_BASE_ROW for a scenario’s own flow, which changes no base flow). Deleting a base flow deletes the scenarios’ changes to it with it.',
+    inputSchema: { plan_uuid: uuid, cash_flow_uuid: uuid, fields: resetFieldsArg() },
     destructive: true,
-    handler: async ({ plan_uuid, cash_flow_uuid }, { client }) =>
-      client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/cash-flows/${cash_flow_uuid}`),
+    handler: async ({ plan_uuid, cash_flow_uuid, fields }, { client }) =>
+      client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/cash-flows/${cash_flow_uuid}`, { query: queryString(retirementCashFlowFieldsQuery, { fields: fieldsText(fields) }) }),
   });
 
   // ------------------------------------------------------------ Social Security

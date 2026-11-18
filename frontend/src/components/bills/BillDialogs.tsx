@@ -17,7 +17,7 @@ import FormActions from '../FormActions';
 import FormSection, { FormField } from '../FormSection';
 import { Money, ledgerMoney } from '../LedgerMoneyFormat';
 import Notice from '../Notice';
-import RadixDatePicker from '../RadixDatePicker';
+import RadixDatePicker, { INVALID_TYPED_DATE_MESSAGE, isTypedDateValid } from '../RadixDatePicker';
 import StatusDot, { type StatusTone } from '../StatusDot';
 import { MoneyCell, MoneyHeaderCell } from '../TableCard';
 import { DateUtils } from '../../utils/dateUtils';
@@ -217,7 +217,7 @@ export const MarkPaidDialog: React.FC<OccurrenceDialogProps & { today: string }>
                 <Controller
                   control={control}
                   name="paid_date"
-                  rules={{ required: 'Give the date it was paid.' }}
+                  rules={{ required: 'Give the date it was paid.', validate: (value) => isTypedDateValid(value) || INVALID_TYPED_DATE_MESSAGE }}
                   render={({ field }) => (
                     <RadixDatePicker
                       id="bill-paid-date"

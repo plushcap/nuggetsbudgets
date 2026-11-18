@@ -477,6 +477,26 @@ describe('Spending: the basis, loans and one-offs', () => {
     });
   });
 
+  it('refuses a milestone date it couldn’t read, and sends nothing', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid/spending/:budgetItemUuid': fail });
+    renderWithProviders(
+      <Theme>
+        <RetirementSpending {...propsOf(answerOf())} />
+      </Theme>,
+    );
+    const table = await screen.findByRole('region', { name: 'Budget expense items' });
+    await userEvent.click(within(table).getByRole('button', { name: 'Edit Mortgage payment' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'When' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'On a date' }));
+    const date = within(dialog).getByRole('textbox', { name: /^Date/ });
+    await userEvent.type(date, '13/45/2030');
+    await userEvent.tab();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByText('Correct the date')).toBeInTheDocument();
+    expect(server.calls('PUT /retirement/plans/:uuid/spending/:budgetItemUuid')).toHaveLength(0);
+  });
+
   it('says a custom amount is in today’s dollars', async () => {
     serve();
     renderWithProviders(

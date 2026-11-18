@@ -10,21 +10,22 @@ import { focusFirstError } from '../../utils/focusFirstError';
 // The date picker took no id, so a form focused a refused date through a Box around it;
 // the icon and colour pickers took no aria-describedby, so their messages weren't read with them.
 describe('the custom pickers, tied to their field', () => {
-  it('gives the date picker’s button the id it is given, which a refused submit focuses', () => {
+  it('gives the date picker’s text field the id it is given, which a refused submit focuses', () => {
     render(
       <Theme>
         <span id="due-label">Due date</span>
         <RadixDatePicker id="bill-due" aria-labelledby="due-label" value="2026-10-15" onChange={vi.fn()} />
       </Theme>,
     );
-    const button = screen.getByRole('button', { name: /^Due date/ });
-    expect(button).toHaveAttribute('id', 'bill-due');
-    // Named by its label, then by the date it shows (its own id).
-    expect(button).toHaveAttribute('aria-labelledby', 'due-label bill-due');
-    expect(button).toHaveAccessibleName('Due date Oct 15, 2026');
+    const input = screen.getByRole('textbox', { name: 'Due date' });
+    expect(input).toHaveAttribute('id', 'bill-due');
+    // Named by its label; it shows the date. Its calendar button is named by the label too.
+    expect(input).toHaveAttribute('aria-labelledby', 'due-label');
+    expect(input).toHaveValue('Oct 15, 2026');
+    expect(screen.getByRole('button', { name: 'Due date calendar' })).toBeInTheDocument();
 
     focusFirstError({ due: { type: 'required', message: 'Choose a date.' } }, [['due', '#bill-due']]);
-    expect(button).toHaveFocus();
+    expect(input).toHaveFocus();
   });
 
   it('makes its own id without one', () => {
@@ -34,8 +35,10 @@ describe('the custom pickers, tied to their field', () => {
         <RadixDatePicker aria-labelledby="from-label" onChange={vi.fn()} />
       </Theme>,
     );
-    const button = screen.getByRole('button', { name: /^From/ });
-    expect(button.id).not.toBe('');
+    const input = screen.getByRole('textbox', { name: 'From' });
+    expect(input.id).not.toBe('');
+    const button = screen.getByRole('button', { name: 'From calendar' });
+    expect(button.id).not.toBe(input.id);
     expect(button).toHaveAttribute('aria-labelledby', `from-label ${button.id}`);
   });
 

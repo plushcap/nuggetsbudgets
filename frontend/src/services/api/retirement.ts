@@ -8,6 +8,18 @@
  * "use the base's" again.
  */
 import {
+  queryString,
+  retirementAccountFieldsQuery,
+  retirementAccountsBulkResponseSchema,
+  retirementCashFlowFieldsQuery,
+  retirementCashFlowsBulkResponseSchema,
+  retirementPersonFieldsQuery,
+  retirementSpendingFieldsQuery,
+  type RetirementAccountsBulkBody,
+  type RetirementAccountsBulkResult,
+  type RetirementCashFlowsBulkBody,
+  type RetirementCashFlowsBulkResult,
+  type ScenarioRowKind,
   householdPeopleListSchema,
   householdPersonSchema,
   retirementAccountSettingsSchema,
@@ -83,7 +95,10 @@ export const deleteSocialSecurityStatement = async (personUuid: string): Promise
 export const getRetirementPlans = async (): Promise<RetirementPlansAnswer> =>
   parseAnswer(retirementPlansAnswerSchema, await apiGet<unknown>('/retirement/plans'), 'retirement plans');
 
-/** The base plan (no parent; 409 BASE_PLAN_EXISTS if there is one), or a scenario of it. */
+/**
+ * The base plan (no parent; 409 BASE_PLAN_EXISTS if there is one), or a scenario of it; with
+ * `copy_from_plan_uuid` (another scenario of the base) a duplicate of that scenario.
+ */
 export const createRetirementPlan = async (data: RetirementPlanCreateInput): Promise<RetirementPlan> =>
   parseAnswer(retirementPlanSchema, await apiPost<unknown>('/retirement/plans', data), 'retirement plan');
 
@@ -113,9 +128,39 @@ export const getRetirementModel = async (planUuid: string): Promise<RetirementMo
 export const putRetirementPlanPerson = async (planUuid: string, personUuid: string, data: RetirementPlanPersonBody): Promise<RetirementPlanPerson> =>
   parseAnswer(retirementPlanPersonSchema, await apiPut<unknown>(`/retirement/plans/${planUuid}/people/${personUuid}`, data), 'plan person');
 
-/** Takes the person out of the plan; in a scenario, back to the base plan's row. */
+/**
+ * Removes the plan's row for the person, their figures with it; in a scenario, back to the base
+ * plan's row. To take someone out of the plan and keep their figures, PUT `in_plan: false`.
+ */
 export const deleteRetirementPlanPerson = async (planUuid: string, personUuid: string): Promise<void> => {
   await apiDelete<unknown>(`/retirement/plans/${planUuid}/people/${personUuid}`);
+};
+
+/**
+ * Some fields of a scenario's row back to the base plan's ("use base" for those only; each takes
+ * the fields it goes with): `rowUuid` is the person's, account's or budget item's uuid, or the
+ * scenario's cash flow row's. A row that then changes nothing is removed. 400 NOT_A_SCENARIO on a
+ * base plan's row, NO_BASE_ROW on a scenario's own cash flow; 409 PLAN_ACCOUNT_LIMIT when an
+ * account's inclusion going back would leave out one the plan keeps.
+ */
+export const resetRetirementRowFields = async (planUuid: string, kind: ScenarioRowKind, rowUuid: string, fields: readonly string[]): Promise<void> => {
+  // No field would be no query at all, which the server reads as the whole row: never sent.
+  if (fields.length === 0) throw new Error('resetRetirementRowFields needs at least one field');
+  const list = fields.join(',');
+  switch (kind) {
+    case 'people':
+      await apiDelete<unknown>(`/retirement/plans/${planUuid}/people/${rowUuid}${queryString(retirementPersonFieldsQuery, { fields: list })}`);
+      return;
+    case 'accounts':
+      await apiDelete<unknown>(`/retirement/plans/${planUuid}/accounts/${rowUuid}${queryString(retirementAccountFieldsQuery, { fields: list })}`);
+      return;
+    case 'spending':
+      await apiDelete<unknown>(`/retirement/plans/${planUuid}/spending/${rowUuid}${queryString(retirementSpendingFieldsQuery, { fields: list })}`);
+      return;
+    case 'cash_flows':
+      await apiDelete<unknown>(`/retirement/plans/${planUuid}/cash-flows/${rowUuid}${queryString(retirementCashFlowFieldsQuery, { fields: list })}`);
+      return;
+  }
 };
 
 export const putRetirementAccountSettings = async (planUuid: string, accountUuid: string, data: RetirementAccountSettingsBody): Promise<RetirementAccountSettings> =>
@@ -129,6 +174,13 @@ export const putAccountRetirementFacts = async (accountUuid: string, facts: Acco
 export const deleteRetirementAccountSettings = async (planUuid: string, accountUuid: string): Promise<void> => {
   await apiDelete<unknown>(`/retirement/plans/${planUuid}/accounts/${accountUuid}`);
 };
+
+/**
+ * The same settings for several accounts, all or none (each checked as a single PUT; the first
+ * refused names its `account_uuid`, 409 PLAN_ACCOUNT_LIMIT at the account limit).
+ */
+export const putRetirementAccountsSettings = async (planUuid: string, data: RetirementAccountsBulkBody): Promise<RetirementAccountsBulkResult> =>
+  parseAnswer(retirementAccountsBulkResponseSchema, await apiPut<unknown>(`/retirement/plans/${planUuid}/accounts`, data), 'plan accounts settings');
 
 export const putRetirementSpendingItem = async (planUuid: string, budgetItemUuid: string, data: RetirementSpendingItemBody): Promise<RetirementSpendingItem> =>
   parseAnswer(retirementSpendingItemSchema, await apiPut<unknown>(`/retirement/plans/${planUuid}/spending/${budgetItemUuid}`, data), 'plan spending item');
@@ -162,3 +214,11 @@ export const updateRetirementCashFlow = async (planUuid: string, flowUuid: strin
 export const deleteRetirementCashFlow = async (planUuid: string, flowUuid: string): Promise<void> => {
   await apiDelete<unknown>(`/retirement/plans/${planUuid}/cash-flows/${flowUuid}`);
 };
+
+/**
+ * Several flows at once, all or none: `delete` takes them out of the plan (in a scenario, a base
+ * flow is left out of it, not deleted), `update` sets their start or end. The first refused names
+ * its `cash_flow_uuid`.
+ */
+export const bulkRetirementCashFlows = async (planUuid: string, data: RetirementCashFlowsBulkBody): Promise<RetirementCashFlowsBulkResult> =>
+  parseAnswer(retirementCashFlowsBulkResponseSchema, await apiPost<unknown>(`/retirement/plans/${planUuid}/cash-flows/bulk`, data), 'cash flows changed');
