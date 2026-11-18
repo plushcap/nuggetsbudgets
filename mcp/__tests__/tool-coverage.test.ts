@@ -1182,7 +1182,8 @@ const CASES: Record<string, ToolCase[]> = {
       label: 'some fields back to the base',
       args: { plan_uuid: SCENARIO, person_uuid: PERSON, fields: ['in_plan', 'annual_salary'] },
       calls: [{ method: 'DELETE', path: `/api/retirement/plans/${SCENARIO}/people/${PERSON}`, query: { fields: 'in_plan,annual_salary' } }],
-      rejects: [{ fields: [] }],
+      // Fields that name nothing never become a reset of the whole row (no fields sent).
+      rejects: [{ fields: [] }, { fields: ['  '] }, { fields: ' , ' }, { fields: '' }],
     },
     {
       label: 'fields as one text',

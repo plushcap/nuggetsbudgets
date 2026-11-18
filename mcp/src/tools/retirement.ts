@@ -62,11 +62,12 @@ const SCENARIO_ROWS =
 
 /**
  * The fields of a scenario's row to take back to the base plan's ("use base" for those fields only):
- * a list of names, or one text of names separated by commas, as models send either.
+ * a list of names, or one text of names separated by commas, as models send either. At least one
+ * name: fields that name nothing would send none, and the route would take the whole row back.
  */
 const resetFieldsArg = () =>
   z
-    .preprocess((v) => (typeof v === 'string' ? v.split(',').map((f) => f.trim()).filter((f) => f.length > 0) : v), z.array(z.string().min(1).max(64)).min(1).max(40))
+    .preprocess((v) => (typeof v === 'string' ? v.split(',').map((f) => f.trim()).filter((f) => f.length > 0) : v), z.array(z.string().trim().min(1).max(64)).min(1).max(40))
     .optional()
     .describe(
       'Only in a scenario: the fields to take back to the base plan’s, leaving the scenario’s other changes (each takes the fields it goes with: a fate with its milestone, a start with its person, age and date). Without it the whole row goes back. A row that then changes nothing is removed.',

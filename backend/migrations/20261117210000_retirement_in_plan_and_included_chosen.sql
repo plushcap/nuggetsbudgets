@@ -15,11 +15,13 @@
 --    account's default, as no row would.
 --
 -- The backfill of included_chosen for the rows already stored: a base plan's row is a choice where
--- its `included` differs from the default the database can work out (not closed, not hidden, and
--- a tax treatment set other than 'none'). Where the account has no tax treatment set, the default
--- rests on the account's type (the app's suggested treatment), which SQL doesn't work out: those
--- rows are marked chosen, so they keep reading their stored value, as they do today. A scenario's
--- row says its choice in overridden_fields, so it stays false.
+-- its `included` differs from the account's default inclusion (defaultAccountIncluded in
+-- @nuggets/shared: not closed, not hidden, and a tax treatment other than 'none', the account's
+-- own or, where it has none set, the one suggested from its type). The suggestion is worked out
+-- here as suggestedTaxTreatment (shared/src/retirementDefaults.ts) does as of this migration: a
+-- liability is 'none'; else the subtype, trimmed and compared without case, as ACCOUNT_SUBTYPES
+-- lists it; else the account type (checking, savings and cash: 'cash'; investment: 'taxable');
+-- else 'none'. A scenario's row says its choice in overridden_fields, so it stays false.
 
 ALTER TABLE public.retirement_plan_people
     ADD COLUMN in_plan boolean DEFAULT true NOT NULL;
@@ -37,8 +39,39 @@ UPDATE public.retirement_account_settings s
  WHERE a.id = s.account_id
    AND p.id = s.plan_id
    AND p.parent_plan_id IS NULL
-   AND (a.tax_treatment IS NULL
-        OR s.included IS DISTINCT FROM (NOT a.close_account AND NOT a.hide_account AND a.tax_treatment <> 'none'));
+   AND s.included IS DISTINCT FROM (
+         NOT a.close_account
+     AND NOT a.hide_account
+     AND COALESCE(
+           a.tax_treatment::text,
+           CASE
+             WHEN a.type::text = 'Liability'
+               OR lower(COALESCE(a.account_type::text, '')) IN ('credit_card', 'loan', 'mortgage', 'line_of_credit') THEN 'none'
+             ELSE COALESCE(
+               CASE lower(btrim(COALESCE(a.subtype::text, ''), E' \t\n\r\f\v'))
+                 WHEN '401k' THEN 'traditional'
+                 WHEN 'roth 401k' THEN 'roth'
+                 WHEN '403b' THEN 'traditional'
+                 WHEN '457b' THEN 'traditional'
+                 WHEN 'ira' THEN 'traditional'
+                 WHEN 'roth ira' THEN 'roth'
+                 WHEN 'sep ira' THEN 'traditional'
+                 WHEN 'simple ira' THEN 'traditional'
+                 WHEN 'hsa' THEN 'hsa'
+                 WHEN '529' THEN '529'
+                 WHEN 'stocks' THEN 'taxable'
+                 WHEN 'pension' THEN 'pension'
+                 WHEN 'annuity' THEN 'pension'
+                 WHEN 'cash' THEN 'cash'
+               END,
+               CASE lower(COALESCE(a.account_type::text, ''))
+                 WHEN 'checking' THEN 'cash'
+                 WHEN 'savings' THEN 'cash'
+                 WHEN 'cash' THEN 'cash'
+                 WHEN 'investment' THEN 'taxable'
+                 ELSE 'none'
+               END)
+           END) <> 'none');
 
 -- === DOWN ===
 

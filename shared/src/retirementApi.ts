@@ -4,7 +4,6 @@ import { z } from 'zod';
 import {
   calendarDay,
   decimalInput,
-  emptyAsUndefined,
   isNonNegativeDecimal,
   queryBoolean,
   queryEnum,
@@ -709,7 +708,7 @@ const FIELD_ALIASES: Partial<Record<ScenarioRowKind, Record<string, string>>> = 
 /**
  * `fields`: a comma-separated list of the kind's fields a scenario can override. Each takes the
  * fields it goes with (SCENARIO_FIELD_GROUPS: a fate with its milestone). Absent, the route
- * removes the whole row, as without the parameter. A name the kind doesn't have is 400.
+ * removes the whole row. Empty, or a name the kind doesn't have, is 400.
  */
 function rowFieldsQuery(kind: ScenarioRowKind) {
   const aliases = FIELD_ALIASES[kind] ?? {};
@@ -726,7 +725,8 @@ function rowFieldsQuery(kind: ScenarioRowKind) {
         context.addIssue({ code: 'custom', message: unknown.length > 0 ? `${unknown.slice(0, 5).join(', ')}: not a field of this row. ${message}` : message });
       }
     });
-  return z.object({ fields: emptyAsUndefined(list) });
+  // Only an absent parameter means the whole row: an empty one (`?fields=`) names no field, and is refused.
+  return z.object({ fields: list.optional() });
 }
 
 export const retirementPersonFieldsQuery = rowFieldsQuery('people');

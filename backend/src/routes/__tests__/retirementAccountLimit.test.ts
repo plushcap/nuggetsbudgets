@@ -28,7 +28,7 @@ describe('Retirement plan account limit', () => {
   const account = async (name: string, dollars: number, extra: { hidden?: boolean; treatment?: string | null; split?: string | null } = {}) => {
     const made = await one(
       `INSERT INTO accounts (name, account_type, account_group, type, hide_account, tax_treatment, tax_split) VALUES ($1, 'investment', 'investments', 'Asset', $2, $3, $4) RETURNING id, uuid`,
-      [name, extra.hidden ?? false, extra.treatment ?? 'taxable', extra.split ?? null],
+      [name, extra.hidden ?? false, extra.treatment === undefined ? 'taxable' : extra.treatment, extra.split ?? null],
     );
     if (dollars !== 0) await tenant.pool.query(`INSERT INTO transactions (account_id, amount, transaction_date, type, description) VALUES ($1, $2, app_today() - 30, 'starting balance', 'Start')`, [made.id, dollars]);
     return made;
@@ -108,6 +108,96 @@ describe('Retirement plan account limit', () => {
     expect(refused.status, JSON.stringify(refused.body)).toBe(409);
     expect(refused.body.code).toBe('PLAN_ACCOUNT_LIMIT');
     expect((await one<{ t: string }>('SELECT tax_treatment AS t FROM accounts WHERE id = $1', [later.id])).t).toBe('none');
+  });
+
+  it('serializes guarded writes: an account’s facts and a plan’s row at once can’t both pass, together pushing a kept account out', async () => {
+    // Room for one: the base leaves F01 out, so 39 are included.
+    await put(`/api/retirement/plans/${base.uuid}/accounts/${fillers[0]!.uuid}`, { included: false }).expect(200);
+    const big = await account('Becomes taxable', 2_000_000, { treatment: 'none' });
+    const hidden = await account('Hidden chosen', 3_000_000, { hidden: true });
+    for (let round = 0; round < 6; round += 1) {
+      await tenant.pool.query(`UPDATE accounts SET tax_treatment = 'none' WHERE id = $1`, [big.id]);
+      await tenant.pool.query('DELETE FROM retirement_account_settings WHERE account_id = $1', [hidden.id]);
+      // Each alone fits (a fortieth account); the two together would push F02 out.
+      const [facts, row] = await Promise.all([
+        put(`/api/accounts/${big.uuid}/retirement`, { tax_treatment: 'taxable' }),
+        put(`/api/retirement/plans/${base.uuid}/accounts/${hidden.uuid}`, { included: true }),
+      ]);
+      expect([facts.status, row.status].sort(), `round ${round}: ${JSON.stringify([facts.body, row.body])}`).toEqual([200, 409]);
+      const refused = facts.status === 409 ? facts : row;
+      expect(refused.body.code).toBe('PLAN_ACCOUNT_LIMIT');
+      expect((await model()).model.accounts.filter((a) => a.included)).toHaveLength(limit);
+      expect(await leftOut(fillers[1]!.uuid)).toBe(false);
+    }
+    // The same account from both sides at once: one after the other, neither deadlocks.
+    await tenant.pool.query(`UPDATE accounts SET tax_treatment = 'none', hide_account = true WHERE id = $1`, [big.id]);
+    await tenant.pool.query('DELETE FROM retirement_account_settings WHERE account_id IN ($1, $2)', [big.id, hidden.id]);
+    const [facts, row] = await Promise.all([
+      put(`/api/accounts/${big.uuid}/retirement`, { tax_treatment: 'taxable' }),
+      put(`/api/retirement/plans/${base.uuid}/accounts/${big.uuid}`, { included: true }),
+    ]);
+    expect(facts.status, JSON.stringify(facts.body)).toBe(200);
+    expect(row.status, JSON.stringify(row.body)).toBe(200);
+  });
+
+  describe('a whole-account PUT that changes what the default includes', () => {
+    const whole = (fields: Record<string, unknown> = {}) => ({ name: 'Edited', account_type: 'investment', account_group: 'investments', type: 'Asset', is_active: true, hide_account: false, ...fields });
+    const facts = async (id: number) =>
+      one<{ name: string; hide_account: boolean; close_account: boolean; account_type: string; type: string }>('SELECT name, hide_account, close_account, account_type, type FROM accounts WHERE id = $1', [id]);
+
+    it('refuses showing a hidden account that would push a kept one out, and writes nothing', async () => {
+      const hidden = await account('Hidden big', 1_000_000, { hidden: true });
+      const refused = await put(`/api/accounts/${hidden.uuid}`, whole());
+      expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+      expect(refused.body).toMatchObject({ code: 'PLAN_ACCOUNT_LIMIT', pushed_account_uuids: [fillers[0]!.uuid] });
+      expect(await facts(hidden.id)).toMatchObject({ name: 'Hidden big', hide_account: true });
+      // An ordinary edit that sends it hidden still, as it is, saves.
+      await put(`/api/accounts/${hidden.uuid}`, whole({ hide_account: true })).expect(200);
+      expect(await facts(hidden.id)).toMatchObject({ name: 'Edited', hide_account: true });
+    });
+
+    it('refuses reopening a closed account that would push a kept one out', async () => {
+      const closed = await account('Closed big', 1_000_000);
+      await tenant.pool.query('UPDATE accounts SET close_account = true WHERE id = $1', [closed.id]);
+      const refused = await put(`/api/accounts/${closed.uuid}`, whole());
+      expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+      expect(refused.body.code).toBe('PLAN_ACCOUNT_LIMIT');
+      expect(await facts(closed.id)).toMatchObject({ name: 'Closed big', close_account: true });
+      await put(`/api/accounts/${closed.uuid}`, whole({ is_active: false })).expect(200);
+    });
+
+    it('refuses a change of type that makes the suggested treatment one the plan includes', async () => {
+      // No treatment set, and a type that suggests none: the plans leave it out.
+      const other = await account('Other big', 1_000_000, { treatment: null });
+      await tenant.pool.query(`UPDATE accounts SET account_type = 'other', account_group = 'credit_cards' WHERE id = $1`, [other.id]);
+      expect(await keptNames()).toEqual(fillerNames());
+      const refused = await put(`/api/accounts/${other.uuid}`, whole());
+      expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+      expect(refused.body.code).toBe('PLAN_ACCOUNT_LIMIT');
+      expect(await facts(other.id)).toMatchObject({ name: 'Other big', account_type: 'other' });
+      // A subtype that suggests a treatment likewise.
+      const subtype = await put(`/api/accounts/${other.uuid}`, whole({ account_type: 'other', account_group: 'credit_cards', subtype: 'Roth IRA' }));
+      expect(subtype.status, JSON.stringify(subtype.body)).toBe(409);
+      // Resending its type as it is saves.
+      await put(`/api/accounts/${other.uuid}`, whole({ account_type: 'other', account_group: 'credit_cards' })).expect(200);
+      expect(await facts(other.id)).toMatchObject({ name: 'Edited', account_type: 'other' });
+    });
+
+    it('saves an edit of a kept account that resends its facts unchanged', async () => {
+      const saved = await put(`/api/accounts/${fillers[0]!.uuid}`, whole({ tax_treatment: 'taxable' }));
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      expect(await keptNames()).toContain('Edited');
+    });
+  });
+
+  it('creates an account past the limit (never refused): the plan’s model leaves the smallest out and warns, naming it', async () => {
+    const created = await post('/api/accounts', { name: 'New big', account_type: 'investment', account_group: 'investments', type: 'Asset', initial_balance: 5_000_000 });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const answer = await model();
+    expect(answer.model.accounts.filter((a) => a.included).map((a) => a.name)).toContain('New big');
+    const warning = answer.warnings.find((w) => w.code === 'PLAN_ACCOUNT_LIMIT');
+    expect(warning?.message).toContain('F01');
+    expect(await leftOut(fillers[0]!.uuid)).toBe(true);
   });
 
   it('keeps a row saved only for its contributions no choice when the account is hidden and shown again', async () => {

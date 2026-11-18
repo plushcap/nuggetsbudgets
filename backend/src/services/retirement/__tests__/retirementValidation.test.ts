@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   RETIREMENT_FIELD_LABELS,
+  SCENARIO_AS_OF_FOLLOWS,
   SCENARIO_FIELD_GROUPS,
   adultAgeProblem,
   ageInMonths,
@@ -11,6 +12,7 @@ import {
   retirementAmountProblem,
   retirementCashFlowsBulkBodySchema,
   retirementFieldLabel,
+  retirementPersonFieldsQuery,
   retirementPlanPersonBodySchema,
   retirementResettableFields,
   retirementSpendingFieldsQuery,
@@ -72,7 +74,26 @@ describe('the planner’s shared checks and labels', () => {
     expect(retirementAccountFieldsQuery.parse({})).toEqual({ fields: undefined });
     expect(retirementAccountFieldsQuery.safeParse({ fields: 'included,stock_percent' }).success).toBe(false);
     expect(retirementAccountFieldsQuery.safeParse({ fields: ',' }).success).toBe(false);
+    // Only an absent parameter is the whole row: an empty one names no field, and is refused.
+    expect(retirementAccountFieldsQuery.safeParse({ fields: '' }).success).toBe(false);
+    expect(retirementPersonFieldsQuery.safeParse({ fields: '' }).success).toBe(false);
     expect(retirementSpendingFieldsQuery.parse({ fields: 'milestone_account_uuid' })).toEqual({ fields: ['milestone_account_id'] });
+  });
+
+  it('takes an as-of date back with the figures it dates, once none of them stays overridden', () => {
+    expect(overriddenFieldsWithout('people', ['annual_salary', 'salary_as_of', 'retirement_age_months'], ['annual_salary'])).toEqual(['retirement_age_months']);
+    // The benefit's date dates both its figures: it stays while one of them does.
+    expect(overriddenFieldsWithout('people', ['ss_benefit_at_fra', 'ss_benefit_in_payment', 'ss_benefit_as_of'], ['ss_benefit_at_fra'])).toEqual(['ss_benefit_in_payment', 'ss_benefit_as_of']);
+    expect(overriddenFieldsWithout('people', ['ss_benefit_at_fra', 'ss_benefit_in_payment', 'ss_benefit_as_of'], ['ss_benefit_at_fra', 'ss_benefit_in_payment'])).toEqual([]);
+    // A date overridden without its figures, and a reset of something else, leaves it.
+    expect(overriddenFieldsWithout('people', ['salary_as_of', 'planning_age_years'], ['planning_age_years'])).toEqual(['salary_as_of']);
+    expect(overriddenFieldsWithout('accounts', ['annual_contribution', 'contribution_percent', 'employer_match_percent', 'employer_match_limit_percent', 'contributions_as_of'], ['annual_contribution'])).toEqual([
+      'employer_match_percent',
+      'employer_match_limit_percent',
+      'contributions_as_of',
+    ]);
+    expect(overriddenFieldsWithout('accounts', ['included', 'annual_employer_contribution', 'contributions_as_of'], ['annual_employer_contribution'])).toEqual(['included']);
+    expect(SCENARIO_AS_OF_FOLLOWS.people.salary_as_of).toEqual(['annual_salary']);
   });
 
   it('reads a bulk cash-flow body', () => {

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { sql } from 'kysely';
 import type { UpdateObject } from 'kysely';
 import type { DB } from '../../db/schema.generated.js';
@@ -16,7 +17,7 @@ import { accountIdByUuid } from './AccountQueries.js';
 import { firstMissingReference, missingReferenceError } from '../tenantReferences.js';
 import { holdDayRangesShared } from '../goalDayRanges.js';
 import { tenantMoneyText } from '../tenantMoneyFormat.js';
-import { allPlans, guardAccountLimit } from '../retirement/accountLimit.js';
+import { allPlans, guardAccountLimit, lockAccountLimit } from '../retirement/accountLimit.js';
 
 const logger = createLogger({ service: 'AccountService' });
 
@@ -267,12 +268,17 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
   // a zone change, holding the lock alone, locks every account in id order: with this account's
   // id the lower, each waited for the other. Hiding or showing it writes a day range too.
   await holdDayRangesShared();
+  // The retirement plans' account limit's lock before this account's row (lockAccountLimit): a
+  // change of what the plans' default includes is guarded below, and the stored row it is
+  // compared with is read under the lock.
+  const plans = await allPlans();
+  if (plans.length > 0) await lockAccountLimit();
   // The row comes first: the body is validated against its classification, so an account
   // that holds a value outside today's enums (a legacy account_group, say) saves with that
   // value unchanged, while any other new value is refused.
   const stored = await getDb()
     .selectFrom('accounts')
-    .select(['id', 'type', 'account_type', 'account_group', 'account_image', 'tax_treatment', 'tax_split', 'tax_split_as_of', 'asset_mix', 'asset_mix_as_of'])
+    .select(['id', 'type', 'account_type', 'account_group', 'account_image', 'subtype', 'close_account', 'hide_account', 'tax_treatment', 'tax_split', 'tax_split_as_of', 'asset_mix', 'asset_mix_as_of'])
     .where('uuid', '=', uuid)
     .executeTakeFirst();
   if (!stored) {
@@ -393,9 +399,13 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
     await dropContributionSplitsOffMixed(accountId, tax_treatment);
     return row;
   };
-  // A change of the account's treatment or split can make it one the retirement plans count:
-  // refused when it would push an account they keep out at their 40-account limit.
-  const updated = tax_treatment !== undefined || tax_split !== undefined ? await guardAccountLimit(await allPlans(), null, write) : await write();
+  // A change of what the retirement plans' default inclusion and reading of the account rest on
+  // (shown or hidden, open or closed, its type, subtype, treatment or split) can make it one they
+  // count: refused when it would push an account they keep out at their 40-account limit. An
+  // ordinary edit resends those as they are: no change, no check.
+  const updated = inclusionFactsChange(stored, { type, account_type, subtype, close_account: !is_active, hide_account, tax_treatment, tax_split })
+    ? await guardAccountLimit(plans, null, write)
+    : await write();
   if (accountImagePath) {
     // The image it replaced goes, in the same transaction, so it doesn't stay behind in
     // the database and every backup: unless a merchant or a goal of the ledger
@@ -404,6 +414,22 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
     await deleteImageByUrl(getDb(), stored.account_image);
   }
   return updated;
+}
+
+/** The facts a plan's inclusion of an account rests on (defaultAccountIncluded, accountReading). */
+interface InclusionFacts {
+  type: string | null;
+  account_type: string;
+  subtype: string | null;
+  close_account: boolean;
+  hide_account: boolean;
+  tax_treatment: string | null;
+  tax_split: unknown;
+}
+
+/** Whether a write (undefined: a field it leaves as it is) changes any of the facts a plan's inclusion of the account rests on. */
+function inclusionFactsChange(stored: InclusionFacts, sent: { [K in keyof InclusionFacts]: InclusionFacts[K] | undefined }): boolean {
+  return (Object.keys(stored) as (keyof InclusionFacts)[]).some((key) => sent[key] !== undefined && !isDeepStrictEqual(sent[key], stored[key]));
 }
 
 /**
@@ -429,6 +455,10 @@ async function dropContributionSplitsOffMixed(accountId: number, treatmentAfter:
  * the treatment and the split can't each pass the check against the other's old value.
  */
 export async function setAccountRetirementFacts(uuid: string, facts: AccountRetirementFactsInput, userId: number) {
+  // A change of the treatment or split is guarded (below): the limit's lock before the row's.
+  const guarded = facts.tax_treatment !== undefined || facts.tax_split !== undefined;
+  const plans = guarded ? await allPlans() : [];
+  if (plans.length > 0) await lockAccountLimit();
   const stored = await getDb()
     .selectFrom('accounts')
     .select(['id', 'tax_treatment', 'tax_split', 'tax_split_as_of', 'asset_mix', 'asset_mix_as_of'])
@@ -460,7 +490,7 @@ export async function setAccountRetirementFacts(uuid: string, facts: AccountReti
     await dropContributionSplitsOffMixed(stored.id, tax_treatment);
     return row;
   };
-  const updated = tax_treatment !== undefined || tax_split !== undefined ? await guardAccountLimit(await allPlans(), null, write) : await write();
+  const updated = guarded ? await guardAccountLimit(plans, null, write) : await write();
   logger.info({ accountId: stored.id, fields: Object.keys(facts).filter((k) => facts[k as keyof AccountRetirementFactsInput] !== undefined) }, 'Account retirement facts changed');
   return updated;
 }

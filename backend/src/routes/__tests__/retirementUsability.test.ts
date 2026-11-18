@@ -137,10 +137,10 @@ describe('Retirement planning usability', () => {
       const row = await put(`/api/retirement/plans/${scenario.uuid}/accounts/${acct.uuid}`, { contribution_percent: 6, expected_return_percent: 5 });
       // The contributions' date follows them, so it is the scenario's too.
       expect(row.body.overridden_fields).toEqual(['annual_contribution', 'contribution_percent', 'expected_return_percent', 'contributions_as_of']);
-      // contribution_percent's group is the amount's too.
+      // contribution_percent's group is the amount's too, and the contributions' date goes with them.
       await del(`/api/retirement/plans/${scenario.uuid}/accounts/${acct.uuid}?fields=contribution_percent`).expect(200);
       const answer = await model(scenario.uuid);
-      expect(answer.accounts.find((a) => a.account_uuid === acct.uuid)?.settings?.overridden_fields).toEqual(['expected_return_percent', 'contributions_as_of']);
+      expect(answer.accounts.find((a) => a.account_uuid === acct.uuid)?.settings?.overridden_fields).toEqual(['expected_return_percent']);
       expect(answer.model.accounts.find((a) => a.uuid === acct.uuid)?.contribution_percent).toBeNull();
       await del(`/api/retirement/plans/${scenario.uuid}/accounts/${acct.uuid}?fields=expected_return_percent,contributions_as_of`).expect(200);
       expect((await model(scenario.uuid)).accounts.find((a) => a.account_uuid === acct.uuid)?.source).toBe('default');
@@ -185,8 +185,33 @@ describe('Retirement planning usability', () => {
       expect(addition.body.code).toBe('NO_BASE_ROW');
       // A scenario's row that isn't there: 404, as without fields.
       expect((await del(`/api/retirement/plans/${scenario.uuid}/people/${child.uuid}?fields=annual_salary`)).status).toBe(404);
-      // An empty fields is no fields: the whole row.
-      await del(`/api/retirement/plans/${scenario.uuid}/cash-flows/${own.uuid}?fields=`).expect(200);
+      // Only an absent fields means the whole row: an empty one names nothing, and is refused, the row kept.
+      const empty = await del(`/api/retirement/plans/${scenario.uuid}/cash-flows/${own.uuid}?fields=`);
+      expect(empty.status).toBe(400);
+      expect(empty.body.code).toBe('VALIDATION_ERROR');
+      expect((await one<{ n: number }>('SELECT count(*)::int AS n FROM retirement_cash_flows WHERE uuid = $1', [own.uuid])).n).toBe(1);
+      await put(`/api/retirement/plans/${scenario.uuid}/people/${self.uuid}`, { planning_age_years: 92 }).expect(200);
+      const emptyPerson = await del(`/api/retirement/plans/${scenario.uuid}/people/${self.uuid}?fields=`);
+      expect(emptyPerson.status).toBe(400);
+      expect(emptyPerson.body.code).toBe('VALIDATION_ERROR');
+      expect((await model(scenario.uuid)).people.find((p) => p.person_uuid === self.uuid)?.overridden_fields).toEqual(['planning_age_years']);
+      await del(`/api/retirement/plans/${scenario.uuid}/cash-flows/${own.uuid}`).expect(200);
+      await del(`/api/retirement/plans/${scenario.uuid}/people/${self.uuid}`).expect(200);
+    });
+
+    it('takes the as-of date back with the figures it dates', async () => {
+      const row = await put(`/api/retirement/plans/${scenario.uuid}/people/${self.uuid}`, { annual_salary: 120000, ss_benefit_at_fra: 3000, ss_benefit_in_payment: null, planning_age_years: 92 });
+      expect(row.status, JSON.stringify(row.body)).toBe(200);
+      expect(row.body.overridden_fields).toEqual(['annual_salary', 'ss_benefit_at_fra', 'planning_age_years', 'ss_benefit_in_payment', 'salary_as_of', 'ss_benefit_as_of']);
+      await del(`/api/retirement/plans/${scenario.uuid}/people/${self.uuid}?fields=annual_salary`).expect(200);
+      const overridden = async () => (await model(scenario.uuid)).people.find((p) => p.person_uuid === self.uuid)?.overridden_fields;
+      expect(await overridden()).toEqual(['ss_benefit_at_fra', 'planning_age_years', 'ss_benefit_in_payment', 'ss_benefit_as_of']);
+      // The benefit's date stays while one of its figures does.
+      await del(`/api/retirement/plans/${scenario.uuid}/people/${self.uuid}?fields=ss_benefit_at_fra`).expect(200);
+      expect(await overridden()).toEqual(['planning_age_years', 'ss_benefit_in_payment', 'ss_benefit_as_of']);
+      await del(`/api/retirement/plans/${scenario.uuid}/people/${self.uuid}?fields=ss_benefit_in_payment`).expect(200);
+      expect(await overridden()).toEqual(['planning_age_years']);
+      await del(`/api/retirement/plans/${scenario.uuid}/people/${self.uuid}`).expect(200);
     });
 
     it('keeps a scenario’s row for someone the base doesn’t model when its last field goes back', async () => {

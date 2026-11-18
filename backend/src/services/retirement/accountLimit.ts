@@ -1,4 +1,5 @@
 import { RETIREMENT_LIMITS, assetType } from '@nuggets/shared';
+import { sql } from 'kysely';
 import { getDb } from '../../db/withTenant.js';
 import { accountBalanceService } from '../AccountBalanceService.js';
 import { planAccountInclusion, type InclusionAccount, type InclusionRow, type PlanAccountInclusion } from './accountReading.js';
@@ -25,7 +26,29 @@ import { accountsPushedOut } from './RetirementError.js';
  * is protected while it was kept before (a reset that would leave it out is refused), and a write
  * that asks to include it (`including`) is refused when the limit would still leave it out, rather
  * than answer a "yes" the model doesn't keep.
+ *
+ * Two guarded writes at once (an account's facts and a plan's row, say) would each read the plans
+ * before the other's write and both pass, together pushing a kept account out: every guarded write
+ * takes {@link lockAccountLimit} first, so the second reads the first's write.
+ *
+ * Creating an account is not guarded: refusing to add an account over a retirement plan would be
+ * hostile. A new account the default includes can take a plan past the limit; the model then
+ * trims it as ever and says so (the PLAN_ACCOUNT_LIMIT warning, naming what it leaves out).
  */
+
+/** pg_advisory_xact_lock's class for a ledger's retirement plans' account limit ('RPAL'). */
+const ACCOUNT_LIMIT_LOCK_CLASS = 0x5250414c;
+
+/**
+ * The ledger's lock on its plans' account limit, held to the end of the transaction. Every write
+ * the limit guards takes it before it reads what the limit counts, and before it locks an account's
+ * row (a plan's row takes the account's FOR KEY SHARE, an account's facts FOR UPDATE: the lock
+ * always comes first, so neither waits on the other in a cycle). Taking it again is a no-op. A wait
+ * past the lock timeout is the 409 RECORD_BUSY every lock conflict answers.
+ */
+export async function lockAccountLimit(): Promise<void> {
+  await sql`SELECT pg_advisory_xact_lock(${ACCOUNT_LIMIT_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb());
+}
 
 /** A plan the guard checks: a base plan (parent null) or a scenario. */
 export interface LimitPlan {
@@ -90,6 +113,7 @@ export async function allPlans(): Promise<LimitPlan[]> {
  */
 export async function guardAccountLimit<T>(plans: readonly LimitPlan[], written: WrittenRow | null, write: () => Promise<T>): Promise<T> {
   if (plans.length === 0) return write();
+  await lockAccountLimit();
   const before = await snapshot(plans);
   // Balances don't move by a plan's write or an account's facts: read once.
   const balances = await accountBalanceService.tryGetBalances(before.accounts.map((a) => a.id));

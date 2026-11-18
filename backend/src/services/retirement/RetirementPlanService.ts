@@ -83,7 +83,7 @@ import {
 import { personByUuid } from './HouseholdPeopleService.js';
 import { LOAN_ACCOUNT_TYPES, loanAccountsOfItems } from './loans.js';
 import { accountIncludedByDefault, effectiveIncluded } from './accountReading.js';
-import { guardAccountLimit } from './accountLimit.js';
+import { guardAccountLimit, lockAccountLimit } from './accountLimit.js';
 
 const logger = createLogger({ service: 'RetirementPlanService' });
 
@@ -794,6 +794,8 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
   if (sent.annual_contribution !== undefined && sent.contribution_percent === undefined) body.contribution_percent = null;
   if (sent.contribution_percent !== undefined && sent.contribution_percent !== null && sent.annual_contribution === undefined) body.annual_contribution = '0.00';
   const plan = await lockedPlan(planUuid);
+  // Including is guarded: the limit's lock comes before the account's row (lockAccountLimit).
+  if (body.included === true) await lockAccountLimit();
   const account = await getDb()
     .selectFrom('accounts')
     .select(['id', 'type', 'account_type', 'subtype', 'tax_treatment', 'close_account', 'hide_account'])
