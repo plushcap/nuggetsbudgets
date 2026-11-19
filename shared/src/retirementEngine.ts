@@ -1128,7 +1128,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       rothOrdinary = 0;
       rothPenalty = 0;
       if (take <= 0) return;
-      let fromContributions = 0;
+      let fromContributions: number;
       let fromConversions = 0;
       let penaltyFloat = 0;
       let earnings: number;
