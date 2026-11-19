@@ -526,10 +526,7 @@ describe('a merchant rule taking transactions from auto-created merchants', () =
     expect(await flagOf(adjust.id)).toBe(false);
   });
 
-  // Skipped for now: on a brand-new database the take can get a slow plan before Postgres has
-  // statistics for the ledger, and this then runs past its time limit in CI and blocks the next
-  // tests' cleanup. It is being fixed in the query itself; turn it back on with that fix.
-  it.skip('counts and takes thousands of matches in a large ledger quickly, before the statistics know it', async () => {
+  it('counts and takes thousands of matches in a large ledger quickly, before the statistics know it', async () => {
     // Inserted in one statement and never analyzed, as a ledger's first big import: the planner
     // may take the ledger for a row or two, or (once autovacuum has analyzed transactions while
     // other files' rows were deleted) the table for empty, so neither the closed-period checks
