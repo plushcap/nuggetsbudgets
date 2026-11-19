@@ -201,6 +201,10 @@ describe('BackupService', () => {
       await writeFile(path.join(backupDir, 'nuggets_backup_20261119_012958_362.enc'), Buffer.from([0x03, 1, 2, 3]));
       await writeFile(path.join(backupDir, 'nuggets_backup_20261121_012958_362.tar.age.partial'), 'age-encryption.org/v1\n');
       await writeFile(path.join(backupDir, 'renamed.age'), 'not age at all');
+      // A name with no time in it is dated by the file's own time: set an old one, so it sorts
+      // last whatever today is (left at now, it passed the named backups' dates and moved up).
+      const old = new Date('2020-01-01T00:00:00Z');
+      await utimes(path.join(backupDir, 'renamed.age'), old, old);
       const backups = await new BackupService({} as Pool).listBackups();
       expect(backups.map((b) => [b.fileName, b.format])).toEqual([
         ['nuggets_backup_20261120_012958_362.tar.age', 'age'],
