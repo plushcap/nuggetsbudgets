@@ -89,7 +89,10 @@ function answerOf({ people = [person({})], meta, spendingRow = null, spendingSou
       {
         budget_item_uuid: GROCERIES,
         name: 'Groceries',
+        category_uuid: null,
         category_name: 'Food',
+        parent_category_uuid: null,
+        parent_category_name: null,
         priority: 'high',
         source: spendingSource,
         actual_monthly_cents: 90_000,

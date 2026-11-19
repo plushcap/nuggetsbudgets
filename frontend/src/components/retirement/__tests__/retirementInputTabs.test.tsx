@@ -74,7 +74,10 @@ const person = (over: Partial<RetirementModelPerson>): RetirementModelPerson => 
 const spendingMeta = (over: Partial<RetirementModelAnswer['spending'][number]>): RetirementModelAnswer['spending'][number] => ({
   budget_item_uuid: GROCERIES,
   name: 'Groceries',
+  category_uuid: uuidFor(36, 1),
   category_name: 'Food',
+  parent_category_uuid: null,
+  parent_category_name: null,
   priority: 'high',
   source: 'default',
   actual_monthly_cents: 90_000,
@@ -171,8 +174,8 @@ function answerOf(over: Partial<RetirementModelAnswer> = {}, people: RetirementM
     ],
     spending: [
       spendingMeta({ one_offs: [{ month: '2026-03', cents: 240_000 }], actual_with_one_offs_monthly_cents: 105_000, short_history: false }),
-      spendingMeta({ budget_item_uuid: MORTGAGE_PAYMENT, name: 'Mortgage payment', category_name: 'Housing', actual_monthly_cents: 210_000, loan_account_uuid: MORTGAGE, loan_payoff_date: '2031-03-01' }),
-      spendingMeta({ budget_item_uuid: CAR_PAYMENT, name: 'Car payment', category_name: 'Transport', actual_monthly_cents: 45_000, history_months: 5, short_history: true, loan_account_uuid: CAR_LOAN }),
+      spendingMeta({ budget_item_uuid: MORTGAGE_PAYMENT, name: 'Mortgage payment', category_uuid: uuidFor(36, 2), category_name: 'Housing', actual_monthly_cents: 210_000, loan_account_uuid: MORTGAGE, loan_payoff_date: '2031-03-01' }),
+      spendingMeta({ budget_item_uuid: CAR_PAYMENT, name: 'Car payment', category_uuid: uuidFor(36, 3), category_name: 'Transport', actual_monthly_cents: 45_000, history_months: 5, short_history: true, loan_account_uuid: CAR_LOAN }),
     ],
     income_items: [],
     cash_flows: [],
@@ -679,6 +682,120 @@ describe('Spending: the basis, loans and one-offs', () => {
     };
     expect(loanEndUnset(dated, liabilities)).toBe(false);
     expect(fateText(undefined, [], { row: null, loan_account_uuid: null }, liabilities)).toBe('Continues');
+  });
+});
+
+describe('Spending: by category › subcategory, essential and optional', () => {
+  const FOOD = uuidFor(36, 10);
+  const GROCERIES_CATEGORY = uuidFor(36, 11);
+  const HOUSING = uuidFor(36, 12);
+  const DINING = uuidFor(42, 4);
+
+  /**
+   * Groceries in Food › Groceries (essential, goes on), Dining in Food itself (optional, halved at
+   * retirement), the mortgage in Housing (essential, paid off in 2031, before Sam retires in May
+   * 2032) and the car payment in no category (optional, goes on).
+   */
+  const grouped = (): RetirementModelAnswer => {
+    const base = answerOf();
+    return {
+      ...base,
+      model: {
+        ...base.model,
+        spending: [
+          { budget_item_uuid: GROCERIES, name: 'Groceries', monthly_cents: 90_000, essential: true, fate: 'continues', change_percent: null, milestone: null, inflation_class: 'general', follows_curve: false },
+          { budget_item_uuid: DINING, name: 'Dining out', monthly_cents: 30_000, essential: false, fate: 'changes', change_percent: -50, milestone: null, inflation_class: 'general', follows_curve: false },
+          { budget_item_uuid: MORTGAGE_PAYMENT, name: 'Mortgage payment', monthly_cents: 210_000, essential: true, fate: 'ends', change_percent: null, milestone: { kind: 'date', date: '2031-03-01' }, inflation_class: 'none', follows_curve: false },
+          { budget_item_uuid: CAR_PAYMENT, name: 'Car payment', monthly_cents: 45_000, essential: false, fate: 'continues', change_percent: null, milestone: null, inflation_class: 'general', follows_curve: false },
+        ],
+      },
+      // In the server's order, which the tab doesn't rely on: Uncategorized first here.
+      spending: [
+        spendingMeta({ budget_item_uuid: CAR_PAYMENT, name: 'Car payment', category_uuid: null, category_name: null, actual_monthly_cents: 45_000 }),
+        spendingMeta({ budget_item_uuid: MORTGAGE_PAYMENT, name: 'Mortgage payment', category_uuid: HOUSING, category_name: 'Housing', actual_monthly_cents: 210_000 }),
+        spendingMeta({ budget_item_uuid: GROCERIES, name: 'Groceries', category_uuid: GROCERIES_CATEGORY, category_name: 'Groceries', parent_category_uuid: FOOD, parent_category_name: 'Food' }),
+        spendingMeta({ budget_item_uuid: DINING, name: 'Dining out', category_uuid: FOOD, category_name: 'Food', actual_monthly_cents: 30_000 }),
+      ],
+      liabilities: [],
+    };
+  };
+
+  /** The table's row whose heading cell starts with `start`. */
+  const rowOf = (table: HTMLElement, start: string): HTMLElement => {
+    const head = within(table).getAllByRole('rowheader').find((cell) => (cell.textContent ?? '').startsWith(start));
+    if (!head) throw new Error(`no row starts with ${start}`);
+    return head.closest('tr') as HTMLElement;
+  };
+
+  const renderGrouped = async () => {
+    serve();
+    renderWithProviders(
+      <Theme>
+        <RetirementSpending {...propsOf(grouped())} />
+      </Theme>,
+    );
+    return screen.findByRole('region', { name: 'Budget items in retirement' });
+  };
+
+  it('groups the items by category, then subcategory, Uncategorized last, with subtotals today and at retirement', async () => {
+    const table = await renderGrouped();
+    const heads = within(table).getAllByRole('rowheader').map((cell) => cell.textContent ?? '');
+    const at = (start: string) => heads.findIndex((text) => text.startsWith(start));
+    // Food (Dining in it directly, then Food › Groceries and its item), Housing, Uncategorized, the total.
+    expect([at('Food 2 items'), at('Dining out'), at('Food › Groceries'), at('Groceries'), at('Housing'), at('Mortgage payment'), at('Uncategorized'), at('Car payment'), at('All items')]).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8,
+    ]);
+
+    const food = rowOf(table, 'Food 2 items');
+    // Today 900 + 300; at retirement 900 + 150 (Dining halved).
+    expect(food).toHaveTextContent(money(120_000));
+    expect(food).toHaveTextContent(money(105_000));
+    expect(food).toHaveTextContent(`Essential ${money(90_000)} → ${money(90_000)}`);
+    expect(food).toHaveTextContent(`Optional ${money(30_000)} → ${money(15_000)}`);
+    expect(rowOf(table, 'Food › Groceries')).toHaveTextContent(`Essential ${money(90_000)} → ${money(90_000)}`);
+    // The mortgage is paid off before the household retires: nothing then.
+    const housing = rowOf(table, 'Housing 1 item');
+    expect(housing).toHaveTextContent(`Essential ${money(210_000)} → ${money(0)}`);
+    expect(rowOf(table, 'Mortgage payment')).toHaveTextContent('Not spent then');
+    expect(rowOf(table, 'Dining out')).toHaveTextContent('Less than today');
+    expect(rowOf(table, 'Uncategorized 1 item')).toHaveTextContent(`Optional ${money(45_000)} → ${money(45_000)}`);
+
+    const total = rowOf(table, 'All items');
+    expect(total).toHaveTextContent(money(375_000));
+    expect(total).toHaveTextContent(money(150_000));
+    expect(total).toHaveTextContent(`Essential ${money(300_000)} → ${money(90_000)}`);
+    expect(total).toHaveTextContent(`Optional ${money(75_000)} → ${money(60_000)}`);
+  });
+
+  it('marks each item essential or optional', async () => {
+    const table = await renderGrouped();
+    expect(within(rowOf(table, 'Groceries')).getByText('Essential')).toBeInTheDocument();
+    expect(within(rowOf(table, 'Car payment')).getByText('Optional')).toBeInTheDocument();
+  });
+
+  it('selects a category’s items, or a subcategory’s, for the bulk fate', async () => {
+    const table = await renderGrouped();
+    await userEvent.click(within(table).getByRole('checkbox', { name: 'Select every item in Food' }));
+    expect(within(table).getByText('2 selected')).toBeInTheDocument();
+    await userEvent.click(within(table).getByRole('checkbox', { name: 'Select every item in Food' }));
+    await userEvent.click(within(table).getByRole('checkbox', { name: 'Select every item in Food › Groceries' }));
+    expect(within(table).getByText('1 selected')).toBeInTheDocument();
+    await userEvent.click(within(table).getByRole('button', { name: 'Set fate…' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Groceries');
+  });
+
+  it('leaves out the At retirement column when no one in the plan works', async () => {
+    serve();
+    const answer = grouped();
+    const idle = { ...answer, model: { ...answer.model, people: answer.model.people.map((p) => ({ ...p, retirement_age_months: null })) } };
+    renderWithProviders(
+      <Theme>
+        <RetirementSpending {...propsOf(idle)} />
+      </Theme>,
+    );
+    const table = await screen.findByRole('region', { name: 'Budget items in retirement' });
+    expect(within(table).queryByRole('columnheader', { name: 'At retirement' })).toBeNull();
+    expect(rowOf(table, 'Food 2 items')).toHaveTextContent(`Optional ${money(30_000)}`);
   });
 });
 

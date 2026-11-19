@@ -80,10 +80,6 @@ const SENTINELS = new Set(['all', 'none', 'null', 'default']);
  * on an entry nothing matches any more.
  */
 const NOT_VOCABULARY: Record<string, { values: string[]; why: string }> = {
-  [join('components', 'forms', 'CategoryFormFields.tsx')]: {
-    values: ['Essential', 'Optional'],
-    why: "categories.priority, which has no list (it also takes 'Undefined')",
-  },
   [join('pages', 'AddBudgetItemPage.tsx')]: {
     values: ['income', 'expense'],
     why: 'which add form the page shows (?kind=), not a value it sends',

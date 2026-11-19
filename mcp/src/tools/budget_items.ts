@@ -5,7 +5,7 @@ import { apiPath } from '../client.js';
 import { registerTool, type ToolContext } from './helpers.js';
 
 /**
- * Nuggets separates "categories" (a top-level taxonomy with icons) from
+ * Nuggets separates "categories" (a two-level taxonomy with icons) from
  * "budget items" (the envelope rows you spend against). Both are exposed so
  * An agent can curate either level without recreating functionality.
  *
@@ -131,7 +131,7 @@ const budgetItemFields = {
     .number()
     .int()
     .optional()
-    .describe('Numeric id of the parent category (use `list_categories` to resolve names → ids).'),
+    .describe('Numeric id of its category, a top-level category or a subcategory (use `list_categories` to resolve names → ids).'),
   merchant_id: z
     .coerce
     .number()
@@ -222,48 +222,70 @@ export function registerBudgetItemTools(server: McpServer, ctx: ToolContext): vo
     },
   });
 
-  // --- Categories (higher-level taxonomy) ---
+  // --- Categories (higher-level taxonomy, two levels deep) ---
 
   registerTool(server, ctx, {
     name: 'list_categories',
     title: 'List budget categories',
-    description: 'Return the top-level category taxonomy used to group budget items.',
+    description:
+      'Return the categories budget items are grouped in, two levels deep: top-level categories and their ' +
+      'subcategories. Each has `parent_uuid` (null for a top-level category, else the top-level category it is ' +
+      'under) and `budget_item_count` (the budget items in that category itself). They come in tree order: each ' +
+      'top-level category, then its subcategories. A budget item’s `category_id` may be either kind; its path ' +
+      'reads "Parent › Subcategory".',
     inputSchema: {},
     readOnly: true,
     handler: async (_args, { client }) => client.get('/api/categories'),
   });
 
+  /** Said on create and update: where a category may go. */
+  const PARENT_NOTE =
+    'Categories go two levels deep: a subcategory’s parent must be a top-level category (409 ' +
+    'CATEGORY_PARENT_IS_SUBCATEGORY otherwise), and a category with subcategories can’t become one (409 ' +
+    'CATEGORY_HAS_SUBCATEGORIES). A name must be unique among its siblings (the same parent, or the top level).';
+
   registerTool(server, ctx, {
     name: 'create_category',
     title: 'Create budget category',
-    description: 'Create a new top-level category. `name` and `icon` are both required by the backend.',
+    description: `Create a category: top-level, or a subcategory with \`parentUuid\`. \`name\` and \`icon\` are both required by the backend. ${PARENT_NOTE}`,
     inputSchema: {
       name: z.string().min(1).max(100),
       icon: z.string().min(1),
       description: z.string().optional(),
-      priority: z.string().optional(),
       notes: z.string().optional(),
+      parentUuid: z.string().uuid().optional().describe('The top-level category to put it under (from `list_categories`); left out, it is top-level.'),
     },
     destructive: false,
-    handler: async (args, { client }) => client.post('/api/categories', args),
+    handler: async (args, { client }) => {
+      const { parentUuid, ...body } = args;
+      return client.post('/api/categories', parentUuid === undefined ? body : { ...body, parent_uuid: parentUuid });
+    },
   });
 
   registerTool(server, ctx, {
     name: 'update_category',
     title: 'Update budget category',
-    description: 'Update an existing category. `name` and `icon` are required by the backend even on partial updates.',
+    description:
+      'Update an existing category, or move it. `name` and `icon` are required by the backend even on partial updates; ' +
+      'a description or notes not sent are cleared. `parentUuid` moves it: a top-level category’s uuid to make it a ' +
+      `subcategory of that one, or \`null\` to make it top-level; left out, it stays where it is. ${PARENT_NOTE}`,
     inputSchema: {
       uuid: z.string().uuid(),
       name: z.string().min(1).max(100),
       icon: z.string().min(1),
       description: z.string().optional(),
-      priority: z.string().optional(),
       notes: z.string().optional(),
+      parentUuid: z
+        .string()
+        .uuid()
+        .nullable()
+        .optional()
+        .describe('Move it under this top-level category, or with null to the top level; left out, it stays where it is.'),
     },
     destructive: true,
     handler: async (args, { client }) => {
-      const { uuid, ...body } = args;
-      return client.put(apiPath`/api/categories/${uuid}`, body);
+      const { uuid, parentUuid, ...body } = args;
+      return client.put(apiPath`/api/categories/${uuid}`, parentUuid === undefined ? body : { ...body, parent_uuid: parentUuid });
     },
   });
 }

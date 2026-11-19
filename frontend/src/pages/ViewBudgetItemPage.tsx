@@ -36,6 +36,7 @@ import ChartFigure from '../components/ChartFigure';
 import AllocationBar from '../components/AllocationBar';
 import ProgressBar from '../components/ProgressBar';
 import KeyValueList, { KeyValueRow } from '../components/KeyValueList';
+import { categoryPathOfId } from '../utils/categoryTree';
 import Notice from '../components/Notice';
 import StatusDot from '../components/StatusDot';
 import FilterBar, { FilterChoice } from '../components/FilterBar';
@@ -363,8 +364,8 @@ const ViewBudgetItemPage: React.FC = () => {
   const editHref = `/budget-items/${budgetItem.uuid}/edit`;
   const rulesHref = `/budget-items/${budgetItem.uuid}/rules`;
 
-  const categoryName =
-    budgetItem.category_name ?? (budgetItem.category_id ? categories.find((c) => c.id === budgetItem.category_id)?.name : null) ?? null;
+  // The category's path ("Home › Utilities"), from the ledger's categories; its name alone until they load.
+  const categoryName = categoryPathOfId(budgetItem.category_id, categories) ?? budgetItem.category_name ?? null;
   const merchantName = budgetItem.merchant_id ? (merchants.find((m) => m.id === budgetItem.merchant_id)?.name ?? null) : null;
   const kindWords = [budgetItem.expense_type, budgetItem.type?.toLowerCase(), budgetItem.subtype?.toLowerCase()].filter(Boolean).join(' · ');
   const icon = getIconByName(budgetItem.icon);
@@ -598,7 +599,7 @@ const ViewBudgetItemPage: React.FC = () => {
       <KeyValueList title="Item">
         <KeyValueRow label="Kind" value={kindWords || '—'} />
         <KeyValueRow label="Category" value={categoryName ?? '—'} />
-        <KeyValueRow label="Priority" value={vocabularyLabel(BUDGET_PRIORITY_LABELS, budgetItem.priority)} />
+        <KeyValueRow label="Essential or optional" value={vocabularyLabel(BUDGET_PRIORITY_LABELS, budgetItem.priority) || '—'} />
         {merchantName && <KeyValueRow label="Merchant" value={merchantName} />}
         {budgetItem.default_budget_amount ? <KeyValueRow label="Monthly" value={<Money amount={budgetItem.default_budget_amount} />} /> : null}
         {budgetItem.recurring_payment_amount ? (

@@ -54,9 +54,9 @@ describe('Category, institution and attachment answers', () => {
     fits(categoryListResponseSchema, (await request(app).get('/api/categories').expect(200)).body);
     const updated = await request(app)
       .put(`/api/categories/${created.body.uuid}`)
-      .send({ name: 'Food', icon: 'Utensils', description: null, priority: null, notes: null })
+      .send({ name: 'Food', icon: 'Utensils', description: null, notes: null })
       .expect(200);
-    expect(updated.body).toMatchObject({ notes: null, description: null, priority: 'Undefined' });
+    expect(updated.body).toMatchObject({ notes: null, description: null, parent_uuid: null });
     fits(categoryResponseSchema, updated.body);
   });
 

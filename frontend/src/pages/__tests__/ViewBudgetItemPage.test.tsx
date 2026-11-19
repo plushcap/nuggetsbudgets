@@ -12,7 +12,7 @@ import ViewBudgetItemPage from '../ViewBudgetItemPage';
  * newest first, without split parents (their splits carry the spending), in one stream with
  * its budget events; and goes back to the first page of the list when the window changes.
  */
-const item = vi.hoisted(() => ({
+const item = vi.hoisted((): Record<string, unknown> => ({
   id: 9,
   uuid: 'bi-9',
   name: 'Groceries',
@@ -44,6 +44,7 @@ const empty = vi.hoisted(() => [] as never[]);
 const items = vi.hoisted(() => [item] as Record<string, unknown>[]);
 const history = vi.hoisted(() => ({ data: undefined as unknown }));
 const log = vi.hoisted(() => ({ events: [] as unknown[], rules: [] as unknown[] }));
+const cats = vi.hoisted(() => ({ data: [] as unknown[] }));
 
 vi.mock('../../hooks/queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/queries')>()),
@@ -53,7 +54,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => ({
   useBudgetItemMatchingRulesByItemQuery: () => ({ data: log.rules, isLoading: false, isError: false }),
   useBudgetPeriodsQuery: () => ({ data: empty }),
   useBudgetPeriodItemsQuery: () => ({ data: undefined, isLoading: false }),
-  useCategoriesQuery: () => ({ data: empty }),
+  useCategoriesQuery: () => ({ data: cats.data }),
   useMerchantsQuery: () => ({ data: empty }),
   useUsersQuery: () => ({ data: empty }),
   useTagsQuery: () => ({ data: empty }),
@@ -98,6 +99,28 @@ describe('ViewBudgetItemPage header', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Groceries' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Rules' })).toHaveAttribute('href', '/budget-items/bi-9/rules');
     expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/budget-items/bi-9/edit');
+  });
+});
+
+describe('ViewBudgetItemPage item facts', () => {
+  afterEach(() => {
+    cats.data = [];
+    delete item.category_id;
+  });
+
+  it('shows its category by its path, and whether it is essential or optional', async () => {
+    scoped.data = [];
+    cats.data = [
+      { id: 3, uuid: 'c-3', name: 'Home', parent_uuid: null },
+      { id: 4, uuid: 'c-4', name: 'Utilities', parent_uuid: 'c-3' },
+    ];
+    Object.assign(item, { category_id: 4 });
+    renderPage();
+    const facts = await screen.findByRole('region', { name: 'Item' });
+    // Each fact is a row: its label (dt), then its value (dd).
+    const valueOf = (label: string) => within(facts).getByText(label).closest('.kv-row');
+    expect(valueOf('Category')).toHaveTextContent('CategoryHome › Utilities');
+    expect(valueOf('Essential or optional')).toHaveTextContent('Essential or optionalOptional');
   });
 });
 

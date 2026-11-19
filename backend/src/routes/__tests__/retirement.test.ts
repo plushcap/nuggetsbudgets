@@ -730,6 +730,40 @@ describe('Retirement planning routes', () => {
       expect(meta(newItem.uuid)).toMatchObject({ actual_monthly_cents: 5_000, actual_source: 'planned' });
     });
 
+    it("carries each spending item's category and its parent, and reads a subcategory's path for the healthcare default", async () => {
+      const answer = await model(basePlan.uuid);
+      const meta = (uuid: string) => answer.spending.find((s) => s.budget_item_uuid === uuid);
+      // A top-level category: no parent.
+      expect(meta(groceries.uuid)).toMatchObject({ category_name: 'Food', parent_category_uuid: null, parent_category_name: null });
+      expect(meta(groceries.uuid)?.category_uuid).toEqual(expect.any(String));
+      // No category at all.
+      expect(meta(hobby.uuid)).toMatchObject({ category_uuid: null, category_name: null, parent_category_uuid: null, parent_category_name: null });
+
+      // A subcategory: its own name, and its parent's. "Premiums" alone says nothing of health; under
+      // "Medical" its default fate grows with healthcare's inflation.
+      const medical = await one(`INSERT INTO categories (name) VALUES ('Medical') RETURNING id, uuid`);
+      const premiums = await one(`INSERT INTO categories (name, parent_id) VALUES ('Premiums', $1) RETURNING id, uuid`, [medical.id]);
+      const dental = await one(`INSERT INTO budget_items (name, expense_type, priority, category_id, default_budget_amount) VALUES ('Dental plan', 'Expense', 'Essential', $1, 20) RETURNING id, uuid`, [premiums.id]);
+      try {
+        const after = await model(basePlan.uuid);
+        expect(after.spending.find((s) => s.budget_item_uuid === dental.uuid)).toMatchObject({
+          category_uuid: premiums.uuid,
+          category_name: 'Premiums',
+          parent_category_uuid: medical.uuid,
+          parent_category_name: 'Medical',
+          source: 'default',
+        });
+        expect(after.model.spending.find((s) => s.budget_item_uuid === dental.uuid)).toMatchObject({ inflation_class: 'healthcare', essential: true });
+        // The items come grouped by category: the top-level category's name, then its subcategories'.
+        const names = after.spending.map((s) => [s.parent_category_name ?? s.category_name, s.parent_category_name ? s.category_name : null]);
+        const medicalAt = names.findIndex(([top]) => top === 'Medical');
+        expect(medicalAt).toBeGreaterThan(names.findIndex(([top]) => top === 'Health Insurance'));
+      } finally {
+        await tenant.pool.query('DELETE FROM budget_items WHERE id = $1', [dental.id]);
+        await tenant.pool.query('DELETE FROM categories WHERE id = ANY($1)', [[premiums.id, medical.id]]);
+      }
+    });
+
     it('divides by calendar months, counting a month the ledger has no budget period for', async () => {
       // An item begun on the 20th three months back (a part month, counted whole), spent in that
       // month and last month; the month between has no budget period at all.

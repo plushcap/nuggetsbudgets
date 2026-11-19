@@ -1,8 +1,9 @@
 import React from 'react';
 import { Controller, type UseFormReturn } from 'react-hook-form';
 import { X } from 'lucide-react';
-import { Flex, IconButton, TextArea } from '@radix-ui/themes';
-import type { Tag } from '../../services/api';
+import { Flex, IconButton, SegmentedControl, TextArea } from '@radix-ui/themes';
+import { BUDGET_PRIORITIES, BUDGET_PRIORITY_LABELS, budgetPriority } from '@nuggets/shared';
+import type { Category, Tag } from '../../services/api';
 import type { BudgetItemFormData } from '../../types/forms';
 import { FormField, fieldHintId } from '../FormSection';
 import RadixIconPicker from '../RadixIconPicker';
@@ -11,6 +12,7 @@ import RadixDatePicker from '../RadixDatePicker';
 import TagSelector from '../TagSelector';
 import SingleTagSelector from '../SingleTagSelector';
 import BudgetItemNamespaceTags from '../BudgetItemNamespaceTags';
+import CategoryPicker from '../CategoryPicker';
 import { fieldErrorProps } from './FieldError';
 
 /**
@@ -25,6 +27,68 @@ export type AnyBudgetItemForm = UseFormReturn<BudgetItemFormData>;
 /** An income, expense or bill form, read as the budget item form it extends. */
 export const asBudgetItemForm = <T extends BudgetItemFormData>(form: UseFormReturn<T>): AnyBudgetItemForm =>
   form as unknown as AnyBudgetItemForm;
+
+/** The item's category: one searchable list of every category by its path ("Home › Utilities"), or none. */
+export const CategoryField: React.FC<{ form: AnyBudgetItemForm; idPrefix: string; categories: readonly Category[]; disabled?: boolean | undefined }> = ({
+  form,
+  idPrefix,
+  categories,
+  disabled,
+}) => (
+  <FormField
+    label="Category"
+    htmlFor={`${idPrefix}-category`}
+    labelId={`${idPrefix}-category-label`}
+    hint="A category, or one of its subcategories."
+  >
+    <Controller
+      control={form.control}
+      name="category_id"
+      render={({ field }) => (
+        <CategoryPicker
+          id={`${idPrefix}-category`}
+          aria-labelledby={`${idPrefix}-category-label`}
+          aria-describedby={fieldHintId(`${idPrefix}-category`)}
+          value={typeof field.value === 'number' ? field.value : null}
+          onChange={field.onChange}
+          categories={categories}
+          disabled={disabled}
+        />
+      )}
+    />
+  </FormField>
+);
+
+/** What Essential and Optional mean, where an item's priority is chosen and shown. */
+export const PRIORITY_HINT =
+  'Essential: must be paid (rent, utilities, insurance). Optional: can be cut back (dining out, travel). The retirement plan keeps essential spending in a bad market and cuts optional spending first.';
+
+/** Essential or optional: a two-way switch, Essential first. */
+export const PriorityField: React.FC<{ form: AnyBudgetItemForm; idPrefix: string }> = ({ form, idPrefix }) => (
+  <FormField label="Essential or optional" htmlFor={`${idPrefix}-priority`} labelId={`${idPrefix}-priority-label`} hint={PRIORITY_HINT}>
+    <Controller
+      control={form.control}
+      name="priority"
+      render={({ field }) => (
+        <SegmentedControl.Root
+          id={`${idPrefix}-priority`}
+          size="3"
+          value={field.value ?? ''}
+          onValueChange={(value) => field.onChange(budgetPriority.parse(value))}
+          aria-labelledby={`${idPrefix}-priority-label`}
+          aria-describedby={fieldHintId(`${idPrefix}-priority`)}
+          className="w-full"
+        >
+          {BUDGET_PRIORITIES.map((priority) => (
+            <SegmentedControl.Item key={priority} value={priority}>
+              {BUDGET_PRIORITY_LABELS[priority]}
+            </SegmentedControl.Item>
+          ))}
+        </SegmentedControl.Root>
+      )}
+    />
+  </FormField>
+);
 
 interface AppearanceFieldsProps {
   form: AnyBudgetItemForm;

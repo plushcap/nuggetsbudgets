@@ -101,7 +101,7 @@ describeDb('Ledger record routes: whole answers', () => {
 
   describe('categories', () => {
     it('lists, creates, renames and deletes, with each refusal', async () => {
-      const created = await call('post', '/api/categories', { name: '  Housing ', icon: 'Home', priority: 'Need', description: ' rent ', notes: '' });
+      const created = await call('post', '/api/categories', { name: '  Housing ', icon: 'Home', description: ' rent ', notes: '' });
       const answers: Record<string, unknown> = { created: answer(created) };
       answers.duplicate = answer(await call('post', '/api/categories', { name: 'HOUSING', icon: 'Home' }));
       answers.noIcon = answer(await call('post', '/api/categories', { name: 'No icon' }));

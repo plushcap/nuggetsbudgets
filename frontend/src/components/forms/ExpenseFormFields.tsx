@@ -2,7 +2,6 @@ import React, { useId } from 'react';
 import { type UseFormReturn, Controller } from 'react-hook-form';
 import { toast } from 'react-hot-toast';
 import { Box, Button, Flex, Select, Text, TextField, TextArea } from '@radix-ui/themes';
-import { BUDGET_PRIORITIES, BUDGET_PRIORITY_LABELS } from '@nuggets/shared';
 import FormSelectRoot from './FormSelectRoot';
 import type { Category, Tag } from '../../services/api';
 import type { BudgetItemFormData } from '../../types/forms';
@@ -16,7 +15,7 @@ import { useHouseholdToday } from '../../hooks/useHouseholdToday';
 import { monthlyToTarget, requiredMonthlySavings } from '../../utils/envelopeSavings';
 import { fieldErrorProps, fieldErrorDescribedBy } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
-import { AppearanceFields, AutoTagField, InstructionsField, NotesField, OptionalDate, TagFields, asBudgetItemForm } from './budgetItemFormParts';
+import { AppearanceFields, AutoTagField, CategoryField, InstructionsField, NotesField, OptionalDate, PriorityField, TagFields, asBudgetItemForm } from './budgetItemFormParts';
 
 /**
  * Expense form shape + defaults, co-located with the shared fields component.
@@ -157,46 +156,9 @@ const ExpenseFormFields: React.FC<ExpenseFormFieldsProps> = ({
           />
         </FormField>
 
-        <FormField label="Category" htmlFor={id('category')}>
-          <Controller
-            control={control}
-            name="category_id"
-            render={({ field }) => (
-              <FormSelectRoot
-                value={field.value?.toString() || 'null'}
-                onValueChange={(value) => field.onChange(value && value !== 'null' ? parseInt(value) : null)}
-                size="3"
-              >
-                <Select.Trigger id={id('category')} />
-                <Select.Content>
-                  <Select.Item value="null">None</Select.Item>
-                  {categories.map((category) => (
-                    <Select.Item key={category.id} value={category.id.toString()}>
-                      {category.name}
-                    </Select.Item>
-                  ))}
-                </Select.Content>
-              </FormSelectRoot>
-            )}
-          />
-        </FormField>
+        <CategoryField form={shared} idPrefix={fieldId} categories={categories} disabled={loading} />
 
-        <FormField label="Priority" htmlFor={id('priority')}>
-          <Controller
-            control={control}
-            name="priority"
-            render={({ field }) => (
-              <FormSelectRoot value={field.value ?? undefined} onValueChange={field.onChange} size="3">
-                <Select.Trigger id={id('priority')} />
-                <Select.Content>
-                  {BUDGET_PRIORITIES.map((priority) => (
-                    <Select.Item key={priority} value={priority}>{BUDGET_PRIORITY_LABELS[priority]}</Select.Item>
-                  ))}
-                </Select.Content>
-              </FormSelectRoot>
-            )}
-          />
-        </FormField>
+        <PriorityField form={shared} idPrefix={fieldId} />
 
         <FormField label="Monthly amount" htmlFor={id('amount')} error={errors.default_budget_amount?.message}>
           <Controller

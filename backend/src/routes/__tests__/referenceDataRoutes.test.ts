@@ -51,9 +51,9 @@ describeDb('Categories, institutions and settings lists', () => {
     let housing: Ref;
 
     it('creates a category with a name another ledger also uses, but not one this ledger has in any case', async () => {
-      const created = await h.call(session, 'post', '/api/categories', { name: '  Housing ', icon: 'Home', priority: 'Need' });
+      const created = await h.call(session, 'post', '/api/categories', { name: '  Housing ', icon: 'Home' });
       expect(created.status, created.text).toBe(201);
-      expect(created.body).toMatchObject({ name: 'Housing', icon: 'Home', priority: 'Need' });
+      expect(created.body).toMatchObject({ name: 'Housing', icon: 'Home', parent_uuid: null, budget_item_count: 0 });
       housing = created.body;
 
       const dup = await h.call(session, 'post', '/api/categories', { name: 'HOUSING', icon: 'Home' });
@@ -73,7 +73,7 @@ describeDb('Categories, institutions and settings lists', () => {
       // Changing only its case is no clash with itself.
       const recased = await h.call(session, 'put', `/api/categories/${food.body.uuid}`, { name: 'FOOD', icon: 'Utensils', notes: ' groceries ' });
       expect(recased.status, recased.text).toBe(200);
-      expect(recased.body).toMatchObject({ name: 'FOOD', notes: 'groceries', priority: 'Undefined' });
+      expect(recased.body).toMatchObject({ name: 'FOOD', notes: 'groceries', parent_uuid: null });
     });
 
     it('deletes a category no budget item uses, and keeps one in use', async () => {

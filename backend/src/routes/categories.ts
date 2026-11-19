@@ -8,11 +8,13 @@ import { CategoryService } from '../services/categories/CategoryService.js';
 const logger = createLogger({ service: 'CategoriesRoute' });
 
 /**
- * A ledger's categories (/api/categories): list, create, rename, delete (moving its budget
- * items to another category, or to none, when `?move_to=` says where). The handlers
- * check the body (categoryCreateSchema / categoryUpdateSchema) and call CategoryService;
- * its refusals (CategoryError: not found, a name taken, a category in use) are answered by
- * the route wrapper. Log lines carry ids, never a category's name.
+ * A ledger's categories (/api/categories), two levels deep: list (as a tree shows them, each
+ * with its parent's uuid), create (top-level, or under a top-level category with `parent_uuid`),
+ * rename or move (PUT, `parent_uuid`), delete (moving its budget items to another category, or
+ * to none, when `?move_to=` says where). The handlers check the body (categoryCreateSchema /
+ * categoryUpdateSchema) and call CategoryService; its refusals (CategoryError: not found, a name
+ * taken among the siblings, a category in use or with subcategories, a parent past two levels)
+ * are answered by the route wrapper. Log lines carry ids, never a category's name.
  */
 export function createCategoriesRoutes(): Router {
   const router = Router();

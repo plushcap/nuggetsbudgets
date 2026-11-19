@@ -26,21 +26,18 @@ export function createTestDataRoutes(): Router {
       {
         name: 'Insurance',
         description: 'All Insurance',
-        priority: 'Essential',
         notes: 'Must-pay expenses',
         icon: 'Home'
       },
       {
         name: 'Streaming',
         description: 'Entertainment and lifestyle services',
-        priority: 'Optional',
         notes: 'Can be reduced if needed',
         icon: 'Smile'
       },
       {
         name: 'Essential Home',
         description: 'Housing-related expenses',
-        priority: 'Essential',
         notes: 'Must-pay expenses',
         icon: 'Smile'
       }
@@ -53,12 +50,11 @@ export function createTestDataRoutes(): Router {
         .values({
           name: category.name,
           description: category.description,
-          priority: category.priority,
           notes: category.notes,
           icon: category.icon
         })
         .onConflict((oc) => oc.doNothing())
-        .returning(['id', 'name', 'description', 'priority'])
+        .returning(['id', 'name', 'description'])
         .executeTakeFirst();
 
       if (row) {
@@ -457,7 +453,7 @@ export function createTestDataRoutes(): Router {
   // Generate all test data at once
   router.post('/generate-all', tenantHandler(async (req: AuthenticatedRequest, res) => {
     const results: {
-      categories: Array<Pick<Selectable<DB['categories']>, 'id' | 'name' | 'description' | 'priority'>>,
+      categories: Array<Pick<Selectable<DB['categories']>, 'id' | 'name' | 'description'>>,
       institutions: Array<Pick<Selectable<DB['account_institutions']>, 'id' | 'name' | 'notes'>>,
       accounts: Array<Pick<Selectable<DB['accounts']>, 'id' | 'uuid' | 'name' | 'account_group' | 'account_type'>>,
       periods: Array<{year: number, monthNumber: number, periodId: number}>,
@@ -477,21 +473,18 @@ export function createTestDataRoutes(): Router {
       {
         name: 'Insurance',
         description: 'All Insurance',
-        priority: 'Essential',
         notes: 'Must-pay expenses',
         icon: 'Home'
       },
       {
         name: 'Streaming',
         description: 'Entertainment and lifestyle services',
-        priority: 'Optional',
         notes: 'Can be reduced if needed',
         icon: 'Smile'
       },
       {
         name: 'Essential Home',
         description: 'Housing-related expenses',
-        priority: 'Essential',
         notes: 'Must-pay expenses',
         icon: 'Smile'
       }
@@ -503,12 +496,11 @@ export function createTestDataRoutes(): Router {
         .values({
           name: category.name,
           description: category.description,
-          priority: category.priority,
           notes: category.notes,
           icon: category.icon
         })
         .onConflict((oc) => oc.doNothing())
-        .returning(['id', 'name', 'description', 'priority'])
+        .returning(['id', 'name', 'description'])
         .executeTakeFirst();
 
       if (row) {

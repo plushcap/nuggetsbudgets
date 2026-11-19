@@ -18,6 +18,7 @@ import {
   cashFlowStartKind,
   defaultAccountIncluded,
   ONE_OFF_MIN_CENTS,
+  categoryPathText,
   CHILD_HEALTHCARE_RELATIONSHIPS,
   ONE_OFF_MULTIPLE,
   employerContributionTreatment,
@@ -249,7 +250,7 @@ async function baselinesOf(
 /** The adults: those whose healthcare the plan buys after work (to 65, then Medicare), and who may have a former spouse. */
 const ADULT_RELATIONSHIPS: ReadonlySet<string> = new Set(['self', 'spouse', 'partner']);
 
-/** A category of health insurance premiums: its name says health (or medical) and insurance (or premium). */
+/** A category of health insurance premiums: its path ("Health › Insurance", or its own name alone) says health (or medical) and insurance (or premium). */
 const HEALTH_INSURANCE = /^(?=.*\b(health|medical)\b)(?=.*\b(insurance|premiums?)\b)/i;
 
 /**
@@ -359,9 +360,27 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
   const allBudgetItems = await getDb()
       .selectFrom('budget_items as bi')
       .leftJoin('categories as c', 'c.id', 'bi.category_id')
-      .select(['bi.id', 'bi.uuid', 'bi.name', 'bi.expense_type', 'bi.priority', 'bi.isbill', 'bi.default_budget_amount', 'bi.recurring_payment_amount', 'bi.recurring_payment_frequency', 'c.name as category_name'])
+      .leftJoin('categories as pc', 'pc.id', 'c.parent_id')
+      .select([
+        'bi.id',
+        'bi.uuid',
+        'bi.name',
+        'bi.expense_type',
+        'bi.priority',
+        'bi.isbill',
+        'bi.default_budget_amount',
+        'bi.recurring_payment_amount',
+        'bi.recurring_payment_frequency',
+        'c.uuid as category_uuid',
+        'c.name as category_name',
+        'pc.uuid as parent_category_uuid',
+        'pc.name as parent_category_name',
+      ])
       .where('bi.expense_type', 'in', [budgetExpenseType.enum.Expense, budgetExpenseType.enum.Income, budgetExpenseType.enum['Transfer: Payment']])
       .where((eb) => eb.or([eb('bi.status', 'is', null), eb('bi.status', '!=', budgetItemStatus.enum.archived)]))
+      // By category as the Spending tab groups them: the top-level category, then the subcategory (none first).
+      .orderBy(sql`coalesce(${sql.ref('pc.name')}, ${sql.ref('c.name')})`)
+      .orderBy(sql`${sql.ref('pc.name')} IS NOT NULL`)
       .orderBy('c.name')
       .orderBy('bi.name')
       .orderBy('bi.id')
@@ -388,7 +407,7 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
 
   const rowsOf = <T extends { plan_id: number }>(rows: T[], planId: number) => rows.filter((r) => r.plan_id === planId);
   const accountByUuid = new Map(accounts.map((a) => [a.uuid, a]));
-  const categoryOfItem = new Map(budgetItems.map((i) => [i.uuid, i.category_name]));
+  const categoryOfItem = new Map(budgetItems.map((i) => [i.uuid, i]));
   const loanIdOfItem = new Map(budgetItems.flatMap((i) => { const loan = loans.loanOfItem.get(i.id); return loan ? [[i.uuid, loan.id] as const] : []; }));
   const merged = mergeScenario(
     {
@@ -615,7 +634,7 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
     }
     // The row as merged, else the defaults (an item that pays a loan ends at its payoff).
     const row = spendingRowOf.get(item.uuid) ?? null;
-    const values = row ?? defaultSpendingValues(item.category_name, loanIdOfItem.get(item.uuid) ?? null);
+    const values = row ?? defaultSpendingValues(item, loanIdOfItem.get(item.uuid) ?? null);
     const basis = values.amount_basis as SpendingAmountBasis;
     const actual = values.include_one_offs ? baseline.withOneOffsCents : baseline.actualCents;
     const monthly =
@@ -651,11 +670,14 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
       inflation_class: values.inflation_class as InflationClass,
       follows_curve: values.follows_curve,
     });
-    if (fate !== spendingFate.enum.ends && fate !== spendingFate.enum.excluded && HEALTH_INSURANCE.test(item.category_name ?? '')) healthInsuranceItems.push(item.name);
+    if (fate !== spendingFate.enum.ends && fate !== spendingFate.enum.excluded && HEALTH_INSURANCE.test(categoryPathText(item.category_name ?? '', item.parent_category_name))) healthInsuranceItems.push(item.name);
     spendingMeta.push({
       budget_item_uuid: item.uuid,
       name: item.name,
+      category_uuid: item.category_uuid,
       category_name: item.category_name,
+      parent_category_uuid: item.parent_category_uuid,
+      parent_category_name: item.parent_category_name,
       priority: item.priority,
       source: row?.source ?? 'default',
       actual_monthly_cents: baseline.actualCents,

@@ -4,10 +4,12 @@ import { queryTextFilter } from './primitives.js';
 
 /**
  * POST /api/categories and PUT /api/categories/:uuid body: name (trimmed, 1 to 100
- * characters) and icon are required; description, priority and notes are optional text.
- * Other fields pass through (looseObject). A field the columns can't hold (a priority or
- * an icon longer than its column, a description that isn't text) is a 400 here, where it
- * was a 500 from the database or from `.trim()` on a non-string.
+ * characters) and icon are required; description and notes are optional text. `parent_uuid`
+ * puts the category under a top-level category (a subcategory), null at the top level; on a PUT
+ * one not sent keeps the parent it has (a PUT of the other fields doesn't move it), on a POST
+ * one not sent is the top level. Other fields pass through (looseObject). A field the columns
+ * can't hold (an icon longer than its column, a description that isn't text) is a 400 here,
+ * where it was a 500 from the database or from `.trim()` on a non-string.
  */
 export const categoryWriteSchema = z.looseObject({
   name: z
@@ -20,8 +22,8 @@ export const categoryWriteSchema = z.looseObject({
     .min(1, 'Name and icon are required')
     .max(100, 'Category icon must be 100 characters or less'),
   description: z.string({ error: 'description must be text' }).nullish(),
-  priority: z.string({ error: 'priority must be text' }).max(50, 'Category priority must be 50 characters or less').nullish(),
   notes: z.string({ error: 'notes must be text' }).nullish(),
+  parent_uuid: z.uuid({ error: 'parent_uuid must be a category uuid, or null for the top level' }).nullish(),
 });
 export type CategoryWriteInput = z.infer<typeof categoryWriteSchema>;
 
@@ -34,24 +36,38 @@ export const categoryUpdateSchema = categoryWriteSchema;
 export type CategoryUpdateInput = CategoryWriteInput;
 
 /**
- * A category as the API answers it: GET /api/categories lists them, and a
- * create or an update answers the one written. priority is free text ('Undefined' when none
- * was chosen); icon may be null on an older row.
+ * A category as the API answers it: GET /api/categories lists them, and a create or an update
+ * answers the one written. `parent_uuid` is the top-level category a subcategory is under (null:
+ * it is top-level); categories go two levels deep. `budget_item_count` is how many budget items
+ * are in the category itself (archived ones too), not in its subcategories. icon may be null on
+ * an older row.
  */
 export const categoryResponseSchema = z.object({
   id: z.number().int(),
   uuid: z.uuid(),
   name: z.string(),
   description: z.string().nullable(),
-  priority: z.string().nullable(),
   notes: z.string().nullable(),
   icon: z.string().nullable(),
+  parent_uuid: z.uuid().nullable(),
+  budget_item_count: z.number().int(),
   created_at: instant,
 });
 export type CategoryResponse = z.infer<typeof categoryResponseSchema>;
 
-/** GET /api/categories. */
+/**
+ * GET /api/categories: every category, in the order a tree shows them: each top-level category
+ * by name, followed by its subcategories by name.
+ */
 export const categoryListResponseSchema = z.array(categoryResponseSchema);
+
+/** What separates a subcategory's name from its parent's in a category's path: "Home › Utilities". */
+export const CATEGORY_PATH_SEPARATOR = ' › ';
+
+/** A category's path as words: its parent's name, the separator and its own; its own name alone at the top level. */
+export function categoryPathText(name: string, parentName: string | null | undefined): string {
+  return parentName ? `${parentName}${CATEGORY_PATH_SEPARATOR}${name}` : name;
+}
 
 /** What `move_to` must be: another category's uuid, or `none`. */
 const MOVE_TO_MESSAGE = "move_to must be another category's uuid, or none";
