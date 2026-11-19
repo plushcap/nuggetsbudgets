@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { withUnreadableAmounts } from '../components/forms/optionalAmount';
-import { budgetItemCreateSchema, billStatuses } from '@nuggets/shared';
+import { budgetItemCreateSchema, billStatuses, budgetPriority } from '@nuggets/shared';
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import { currentPeriodFigures, type BudgetItem } from '../services/api';
@@ -183,6 +183,9 @@ const EditBillsPage: React.FC = () => {
       recurring_amount_varies: billItem.recurring_amount_varies === true,
       recurring_payment_frequency: formFrequency(billItem.recurring_payment_frequency),
       category_id: billItem.category_id || null,
+      // Essential or Optional as stored. A bill without one (or with an older value) shows neither
+      // and is saved without one until one is chosen, rather than as the add form's Essential.
+      priority: budgetPriority.safeParse(billItem.priority).success ? budgetPriority.parse(billItem.priority) : null,
       ...(nextPaymentDate ? { recurring_next_payment_date: dayPart(nextPaymentDate) } : {}),
       icon: billItem.icon,
       color: billItem.color || '#F59E0B',

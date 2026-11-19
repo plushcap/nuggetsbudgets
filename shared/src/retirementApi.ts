@@ -896,7 +896,12 @@ export interface RetirementModelAccountMeta {
 export interface RetirementModelSpendingMeta {
   budget_item_uuid: string;
   name: string;
+  /** The item's category (null: none): a top-level category or a subcategory. */
+  category_uuid: string | null;
   category_name: string | null;
+  /** The top-level category the item's category is under, when that is a subcategory (null otherwise). */
+  parent_category_uuid: string | null;
+  parent_category_name: string | null;
   priority: string | null;
   source: RetirementRowOrigin;
   /** The `actual` basis's figure, today's dollars a month. */

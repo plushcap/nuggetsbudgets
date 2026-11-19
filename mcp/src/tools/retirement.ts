@@ -199,7 +199,7 @@ const cashFlowArgs = {
  * text), a category's, the warnings' messages (which repeat those names) and the people named in a
  * simulation's depletion. Marked untrusted, with UNTRUSTED_FIELDS (notes among them).
  */
-const RETIREMENT_UNTRUSTED_FIELDS: readonly string[] = ['name', 'plan_name', 'category_name', 'message', 'median_name', 'p10_name', 'median_first_name', 'text', 'names'];
+const RETIREMENT_UNTRUSTED_FIELDS: readonly string[] = ['name', 'plan_name', 'category_name', 'parent_category_name', 'message', 'median_name', 'p10_name', 'median_first_name', 'text', 'names'];
 
 /** What the planner is and isn't, said with every retirement answer (SCOPE_TEXT in @nuggets/shared). */
 const NOT_ADVICE =

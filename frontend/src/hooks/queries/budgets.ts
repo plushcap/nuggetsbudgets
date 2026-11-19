@@ -9,7 +9,7 @@ import {
   getBudgetItemActivity, getBudgetItemTransactions,
   getBudgetPeriodsManagement, createManagedBudgetPeriod, getEnvelopeTransfers, getEnvelopeBalance, archiveBudgetPeriod, restoreBudgetPeriod,
 } from '../../services/api';
-import { budgetKeys } from './keys';
+import { budgetKeys, categoryKeys } from './keys';
 import { invalidateKeys, invalidateRetirementModels, invalidateTransactionData } from './invalidation';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
@@ -75,15 +75,20 @@ function useInvalidateBudgets() {
   const qc = useQueryClient();
   return () => {
     void qc.invalidateQueries({ queryKey: budgetKeys.all });
+    // Each category's answer counts its budget items.
+    void qc.invalidateQueries({ queryKey: categoryKeys.all });
     // A retirement plan's spending lines are the budget items.
     invalidateRetirementModels(qc);
   };
 }
 // Merges move transactions, and matching rules re-assign them: everything derived
-// from transactions refreshes (budgets included).
+// from transactions refreshes (budgets included), and the categories' counts of budget items.
 function useInvalidateBudgetsAndTransactions() {
   const qc = useQueryClient();
-  return () => invalidateTransactionData(qc);
+  return () => {
+    invalidateTransactionData(qc);
+    void qc.invalidateQueries({ queryKey: categoryKeys.all });
+  };
 }
 
 export function useCreateBudgetItemMutation() {
@@ -100,7 +105,7 @@ export function useDeleteBudgetItemMutation() {
   return useMutation({
     mutationFn: (uuid: string) => deleteBudgetItem(uuid),
     onSuccess: (_answer, uuid) => {
-      invalidateKeys(qc, [budgetKeys.all], uuid);
+      invalidateKeys(qc, [budgetKeys.all, categoryKeys.all], uuid);
       invalidateRetirementModels(qc);
     },
   });

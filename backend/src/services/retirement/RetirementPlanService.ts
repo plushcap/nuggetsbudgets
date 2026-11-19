@@ -945,14 +945,21 @@ const SPENDING_FIELDS = [
   'include_one_offs',
 ] as const;
 
+/** A budget item's category's name, and its parent's when it is a subcategory: what its default fate reads. */
+export interface ItemCategoryNames {
+  category_name: string | null;
+  parent_category_name: string | null;
+}
+
 /**
  * A budget item's plan fate when no row says otherwise (defaultSpendingFate, by its category's
- * name): for an item that pays a loan (`loanAccountId`, loans.ts), it ends when that loan is paid off.
+ * name and its parent's): for an item that pays a loan (`loanAccountId`, loans.ts), it ends when
+ * that loan is paid off.
  */
-export function defaultSpendingValues(categoryName: string | null, loanAccountId: number | null = null): SpendingValues {
-  const fallback = defaultSpendingFate({ category_name: categoryName });
+export function defaultSpendingValues(category: ItemCategoryNames | null, loanAccountId: number | null = null): SpendingValues {
+  const fallback = defaultSpendingFate(category ?? {});
   if (loanAccountId !== null) {
-    return { ...defaultSpendingValues(categoryName), fate: spendingFate.enum.ends, milestone_kind: 'loan_payoff', milestone_account_id: loanAccountId };
+    return { ...defaultSpendingValues(category), fate: spendingFate.enum.ends, milestone_kind: 'loan_payoff', milestone_account_id: loanAccountId };
   }
   return {
     fate: fallback.fate,
@@ -1058,7 +1065,8 @@ export async function putSpendingItem(planUuid: string, budgetItemUuid: string, 
   const item = await getDb()
     .selectFrom('budget_items as bi')
     .leftJoin('categories as c', 'c.id', 'bi.category_id')
-    .select(['bi.id', 'bi.expense_type', 'bi.status', 'c.name as category_name'])
+    .leftJoin('categories as pc', 'pc.id', 'c.parent_id')
+    .select(['bi.id', 'bi.expense_type', 'bi.status', 'c.name as category_name', 'pc.name as parent_category_name'])
     .where('bi.uuid', '=', budgetItemUuid)
     .forKeyShare('bi')
     .executeTakeFirst();
@@ -1066,7 +1074,7 @@ export async function putSpendingItem(planUuid: string, budgetItemUuid: string, 
   if (!(SPENDING_ITEM_TYPES as readonly (string | null)[]).includes(item.expense_type) || item.status === budgetItemStatus.enum.archived) throw notAnExpenseItem();
   const rowOf = (planId: number) => spendingQuery().where('r.plan_id', '=', planId).where('r.budget_item_id', '=', item.id).executeTakeFirst();
   const loans = await loanAccountsOfItems([item.id], await appToday());
-  const defaults = defaultSpendingValues(item.category_name, loans.get(item.id) ?? null);
+  const defaults = defaultSpendingValues(item, loans.get(item.id) ?? null);
   const { basis, overridden, own } = await rowBasis('spending', plan, rowOf, defaults);
   refuseStale('spending fate', own, ifUpdatedAt);
   if (nothingToStore('spending', plan, own, basis, body)) return readsAs(basis, { budget_item_uuid: budgetItemUuid });
@@ -1129,7 +1137,8 @@ async function bulkExpenseItems(uuids: readonly string[]) {
   const items = await getDb()
     .selectFrom('budget_items as bi')
     .leftJoin('categories as c', 'c.id', 'bi.category_id')
-    .select(['bi.id', 'bi.uuid', 'c.name as category_name'])
+    .leftJoin('categories as pc', 'pc.id', 'c.parent_id')
+    .select(['bi.id', 'bi.uuid', 'c.name as category_name', 'pc.name as parent_category_name'])
     .where('bi.uuid', 'in', wanted)
     .where('bi.expense_type', 'in', [...SPENDING_ITEM_TYPES])
     .where((eb) => eb.or([eb('bi.status', 'is', null), eb('bi.status', '!=', budgetItemStatus.enum.archived)]))
@@ -1164,7 +1173,7 @@ export async function putSpendingItems(planUuid: string, input: RetirementSpendi
   const rows = [];
   const loans = await loanAccountsOfItems(items.map((item) => item.id), await appToday());
   for (const item of items) {
-    const defaults = defaultSpendingValues(item.category_name, loans.get(item.id) ?? null);
+    const defaults = defaultSpendingValues(item, loans.get(item.id) ?? null);
     const { basis, overridden } = await rowBasis('spending', plan, async (planId) => rowAt.get(`${planId}:${item.id}`), defaults);
     const values = overlay<SpendingValues>(pick(defaults, basis), cleared);
     const problem = spendingItemProblem(values);

@@ -570,7 +570,10 @@ export interface Categories {
    */
   name_key: Generated<string | null>;
   notes: string | null;
-  priority: Generated<string | null>;
+  /**
+   * The top-level category this subcategory is under; NULL for a top-level category. Two levels only (trg_categories_two_levels).
+   */
+  parent_id: number | null;
   tenant_id: Generated<number>;
   uuid: Generated<string>;
 }

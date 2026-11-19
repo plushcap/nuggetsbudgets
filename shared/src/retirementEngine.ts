@@ -407,6 +407,43 @@ export function householdRetirementMonthIndex(model: RetirementModel, options: P
   return modelTiming(model, options.retirement_override).householdRetireIndex;
 }
 
+/**
+ * Each spending line's amount a month as the household retires (householdRetirementMonthIndex),
+ * by its fate alone, keyed by budget item uuid: the line's `monthly_cents` while it goes on then
+ * (continues; ends at a later milestone; starts at that month or before), the changed amount once
+ * a change has come (changes, at that month or before), and 0 when it is excluded, has ended or
+ * hasn't started. Today's dollars, as `monthly_cents` is: before the line's inflation class, the
+ * spending curve and any scaling the projection does, which its years add.
+ */
+export function spendingAtRetirementCents(model: RetirementModel, options: ProjectionOptions = {}): Map<string, number> {
+  const timing = modelTiming(model, options.retirement_override);
+  const retire = timing.householdRetireIndex;
+  const out = new Map<string, number>();
+  for (const item of model.spending) {
+    const milestone = milestoneMonthIndex(timing, item.milestone);
+    const reached = milestone <= retire;
+    let cents: number;
+    switch (item.fate) {
+      case 'excluded':
+        cents = 0;
+        break;
+      case 'ends':
+        cents = reached ? 0 : item.monthly_cents;
+        break;
+      case 'starts':
+        cents = reached ? item.monthly_cents : 0;
+        break;
+      case 'changes':
+        cents = reached ? Math.round(item.monthly_cents * Math.max(0, 1 + (item.change_percent ?? 0) / 100)) : item.monthly_cents;
+        break;
+      default:
+        cents = item.monthly_cents;
+    }
+    out.set(item.budget_item_uuid, cents);
+  }
+  return out;
+}
+
 /** The least gross whose net is at least `need`. */
 function grossFor(need: number, tax: number): number {
   let gross = Math.ceil(need / (1 - tax));

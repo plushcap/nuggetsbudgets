@@ -6,14 +6,13 @@ import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import globalPool from '../../db.js';
 
 /**
- * A ledger's category names are unique ignoring case and surrounding spaces.
- * The service looks the name up before it writes, so two requests at once both pass that
- * check; the unique index uq_categories_tenant_name_key is what refuses the second,
- * and the service answers it with the same 409 its check gives.
+ * A ledger's top-level category names are unique ignoring case and surrounding spaces (and a
+ * subcategory's among its parent's). Two writes at once are taken one after the other: each takes
+ * the ledger's category tree lock first, and the unique index uq_categories_tenant_parent_name_key
+ * stands behind the check. Either way the second is answered with the same 409.
  *
- * Driven deterministically: the first write holds its transaction open; the second runs
- * its check (it can't see the uncommitted row), writes, and waits on the first's index
- * entry (seen in pg_blocking_pids); then the first commits.
+ * Driven deterministically: the first write holds its transaction open; the second waits on it
+ * (seen in pg_blocking_pids); then the first commits.
  */
 describe('CategoryService: two writes of one name at once', () => {
   let tenant: TestTenant;

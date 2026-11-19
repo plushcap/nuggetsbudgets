@@ -50,6 +50,7 @@ const PICKERS = new Set([
   'SingleTagSelector',
   'RadixMerchantSelector',
   'RadixBudgetItemSelector',
+  'CategoryPicker',
   'RadixIconPicker',
   'RadixColorPicker',
 ]);

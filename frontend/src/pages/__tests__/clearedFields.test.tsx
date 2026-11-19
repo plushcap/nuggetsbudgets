@@ -56,27 +56,23 @@ describe('Edit Institution', () => {
 
 describe('Edit Category', () => {
   const category = categoryFixture({
-    id: 1, uuid: CATEGORY, name: 'Food', description: 'groceries', priority: 'Essential', notes: 'weekly', icon: 'Tag',
+    id: 1, uuid: CATEGORY, name: 'Food', description: 'groceries', notes: 'weekly', icon: 'Tag',
   });
 
-  it('sends a cleared description and notes, and the Undefined priority, as null', async () => {
+  it('sends a cleared description and notes as null, and its parent as it is', async () => {
     const api = mockApi({
       'GET /categories': [category],
-      // The list behind the edit dialog counts each category's budget items.
-      'GET /budgets/items': [],
       'PUT /categories/:uuid': (req: ApiRequest) => ({ ...category, ...(req.body as object) }),
     });
     renderWithProviders(<Theme><CategoriesPage /></Theme>, { route: `/${CATEGORY}/edit` });
     const user = userEvent.setup();
     await user.clear(await screen.findByDisplayValue('groceries'));
     await user.clear(screen.getByDisplayValue('weekly'));
-    await user.click(screen.getByRole('combobox', { name: /priority/i }));
-    await user.click(await screen.findByRole('option', { name: /undefined/i }));
     await user.click(screen.getAllByRole('button', { name: /save changes/i })[0]);
 
     await waitFor(() => expect(api.calls('PUT /categories/:uuid')).toHaveLength(1));
     expect(api.calls('PUT /categories/:uuid')[0].body).toEqual({
-      name: 'Food', icon: 'Tag', description: null, priority: null, notes: null,
+      name: 'Food', icon: 'Tag', description: null, notes: null, parent_uuid: null,
     });
   });
 });

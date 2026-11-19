@@ -12,7 +12,6 @@ const testCategory = z.object({
   id: z.number().int(),
   name: z.string(),
   description: z.string().nullable(),
-  priority: z.string().nullable(),
 });
 const testInstitution = z.object({ id: z.number().int(), name: z.string(), notes: z.string().nullable() });
 const testAccount = z.object({

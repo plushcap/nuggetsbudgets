@@ -63,6 +63,23 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Added
 
+- **Subcategories.** A budget category can have subcategories, one level deep (Home ›
+  Utilities). Settings → Categories shows the tree, with each category's count of budget
+  items: add a subcategory from a category's menu, put a category under another (or back at
+  the top level) with Edit or **Move to…**. A subcategory goes under a top-level category only,
+  and a category with subcategories stays top-level and can't be deleted until they are moved
+  out or deleted. Names are unique among a category's subcategories, so "Other" can be under
+  two of them. A budget item is in a category or a subcategory: the expense and bill pages pick
+  one from a single searchable list of paths, and the item's page shows the path. The MCP
+  category tools take `parentUuid`.
+- **Essential or optional on bills.** The bill pages now say whether a bill is essential or
+  optional, as the expense pages do, with a two-way switch that says what the retirement plan
+  does with each.
+- **Retirement → Spending by category.** The items are grouped by category and subcategory,
+  "Uncategorized" last, each with its total a month today and at retirement (by each item's
+  fate), essential and optional apart, and a total of all items. A whole category or
+  subcategory can be selected for **Set fate…**.
+
 - **Closing a month.** Monthly close-out ends with **Close** for the period: enabled once
   every step is done (nothing overspent and no transaction of the month waiting for review,
   every zero-balance account balanced, the envelope account reconciled) and the month's last
@@ -132,6 +149,9 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Changed
 
+- **A category's priority is gone** (free text that nothing read): from Settings → Categories,
+  the API and the MCP tools. A budget item's own Essential or Optional is the one the retirement
+  plan reads.
 - **A budget item's kind can't change once it has been used.** Whether an item is income or
   an expense, its type (monthly, envelope, goal) and whether it rolls over decide how every
   month's figures are worked out, so changing one restated past months. The change is now

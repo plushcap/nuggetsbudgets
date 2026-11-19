@@ -45,6 +45,7 @@ const TAG2 = U(13);
 const GOAL = U(14);
 const THREAD = U(15);
 const CATEGORY = U(16);
+const PARENT_CATEGORY = U(22);
 const PERSON = U(17);
 const PLAN = U(18);
 const SCENARIO = U(19);
@@ -320,15 +321,28 @@ const CASES: Record<string, ToolCase[]> = {
   list_categories: [{ args: {}, calls: [get('/api/categories')] }],
   create_category: [
     {
-      args: { name: 'Food', icon: 'Utensils', description: 'd', priority: 'High', notes: 'n' },
-      calls: [send('POST', '/api/categories', { name: 'Food', icon: 'Utensils', description: 'd', priority: 'High', notes: 'n' })],
+      args: { name: 'Food', icon: 'Utensils', description: 'd', notes: 'n' },
+      calls: [send('POST', '/api/categories', { name: 'Food', icon: 'Utensils', description: 'd', notes: 'n' })],
       rejects: [{ icon: undefined }],
+    },
+    {
+      args: { name: 'Groceries', icon: 'Utensils', parentUuid: CATEGORY },
+      calls: [send('POST', '/api/categories', { name: 'Groceries', icon: 'Utensils', parent_uuid: CATEGORY })],
+      rejects: [{ parentUuid: 'not-a-uuid' }],
     },
   ],
   update_category: [
     {
       args: { uuid: CATEGORY, name: 'Food', icon: 'Utensils', notes: 'n' },
       calls: [send('PUT', `/api/categories/${CATEGORY}`, { name: 'Food', icon: 'Utensils', notes: 'n' })],
+    },
+    {
+      args: { uuid: CATEGORY, name: 'Groceries', icon: 'Utensils', parentUuid: PARENT_CATEGORY },
+      calls: [send('PUT', `/api/categories/${CATEGORY}`, { name: 'Groceries', icon: 'Utensils', parent_uuid: PARENT_CATEGORY })],
+    },
+    {
+      args: { uuid: CATEGORY, name: 'Groceries', icon: 'Utensils', parentUuid: null },
+      calls: [send('PUT', `/api/categories/${CATEGORY}`, { name: 'Groceries', icon: 'Utensils', parent_uuid: null })],
     },
   ],
 

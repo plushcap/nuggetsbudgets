@@ -1,6 +1,7 @@
 import React, { useId } from 'react';
 import { type UseFormReturn, Controller } from 'react-hook-form';
 import { TextField, TextArea, Select } from '@radix-ui/themes';
+import type { Category } from '../../services/api';
 import FormSelectRoot from './FormSelectRoot';
 import RadixIconPicker from '../RadixIconPicker';
 import { fieldErrorProps } from './FieldError';
@@ -17,34 +18,42 @@ export interface CategoryFormData {
   icon: string;
   /** Text; '' for none, which the page sends as null (categoryBody). */
   description: string;
-  /** 'Undefined' for none. */
-  priority: string;
   notes: string;
+  /** The top-level category it is under (its uuid), or {@link TOP_LEVEL} for none. */
+  parent: string;
 }
 
-export const createDefaultCategoryForm = (): CategoryFormData => ({
+/** The parent field's value for a top-level category (a Select item can't be ''). */
+export const TOP_LEVEL = 'top';
+
+export const createDefaultCategoryForm = (parentUuid: string | null = null): CategoryFormData => ({
   name: '',
   description: '',
-  priority: 'Undefined',
   notes: '',
   icon: 'Tag',
+  parent: parentUuid ?? TOP_LEVEL,
 });
 
 interface CategoryFormFieldsProps {
   form: UseFormReturn<CategoryFormData>;
+  /** The top-level categories it may go under (categoryParentChoices): none while it has subcategories. */
+  parents: readonly Pick<Category, 'uuid' | 'name'>[];
+  /** Why it can only be top-level (it has subcategories), said under the field, which is then off. */
+  topLevelOnly?: string | undefined;
 }
 
 /**
  * The shared field block for the add and edit category forms. The parent owns
  * `useForm` (with the shared `categoryCreateSchema` resolver), the submit
- * mutation, and the dialog around it; this renders the inputs + the icon picker.
+ * mutation, and the dialog around it; this renders the inputs, the parent (the top level or a
+ * top-level category: categories go two levels deep) and the icon picker.
  */
-const CategoryFormFields: React.FC<CategoryFormFieldsProps> = ({ form }) => {
+const CategoryFormFields: React.FC<CategoryFormFieldsProps> = ({ form, parents, topLevelOnly }) => {
   const fieldId = useId();
   const { register, control, formState: { errors } } = form;
   const nameId = `${fieldId}-name`;
   const descriptionId = `${fieldId}-description`;
-  const priorityId = `${fieldId}-priority`;
+  const parentId = `${fieldId}-parent`;
   const iconId = `${fieldId}-icon`;
   const notesId = `${fieldId}-notes`;
 
@@ -71,20 +80,23 @@ const CategoryFormFields: React.FC<CategoryFormFieldsProps> = ({ form }) => {
       </FormField>
 
       <FormField
-        label="Priority"
-        htmlFor={priorityId}
-        hint="Essential: must-pay expenses (rent, utilities, insurance). Optional: can be reduced or dropped (dining out, entertainment)."
+        label="Under"
+        htmlFor={parentId}
+        hint={topLevelOnly ?? 'The top level, or a top-level category to make it a subcategory of. Categories go two levels deep.'}
       >
         <Controller
           control={control}
-          name="priority"
+          name="parent"
           render={({ field }) => (
-            <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
-              <Select.Trigger id={priorityId} placeholder="Select priority" aria-describedby={fieldHintId(priorityId)} />
+            <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3" disabled={topLevelOnly !== undefined}>
+              <Select.Trigger id={parentId} aria-describedby={fieldHintId(parentId)} />
               <Select.Content>
-                <Select.Item value="Undefined">Undefined</Select.Item>
-                <Select.Item value="Essential">Essential</Select.Item>
-                <Select.Item value="Optional">Optional</Select.Item>
+                <Select.Item value={TOP_LEVEL}>Top level (no parent)</Select.Item>
+                {parents.map((parent) => (
+                  <Select.Item key={parent.uuid} value={parent.uuid}>
+                    {parent.name}
+                  </Select.Item>
+                ))}
               </Select.Content>
             </FormSelectRoot>
           )}

@@ -22,7 +22,7 @@ import Notice from '../Notice';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 import { fieldErrorProps, fieldErrorDescribedBy } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
-import { AppearanceFields, AutoTagField, InstructionsField, NotesField, OptionalDate, TagFields, asBudgetItemForm } from './budgetItemFormParts';
+import { AppearanceFields, AutoTagField, CategoryField, InstructionsField, NotesField, OptionalDate, PriorityField, TagFields, asBudgetItemForm } from './budgetItemFormParts';
 import type { StartingBalanceDateControl } from '../budget/DefinitionLock';
 
 /**
@@ -257,29 +257,9 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
           />
         </FormField>
 
-        <FormField label="Category" htmlFor={id('category')}>
-          <Controller
-            control={control}
-            name="category_id"
-            render={({ field }) => (
-              <FormSelectRoot
-                value={field.value?.toString() || 'null'}
-                onValueChange={(value) => field.onChange(value && value !== 'null' ? parseInt(value) : null)}
-                size="3"
-              >
-                <Select.Trigger id={id('category')} />
-                <Select.Content>
-                  <Select.Item value="null">None</Select.Item>
-                  {categories.map((category) => (
-                    <Select.Item key={category.id} value={category.id.toString()}>
-                      {category.name}
-                    </Select.Item>
-                  ))}
-                </Select.Content>
-              </FormSelectRoot>
-            )}
-          />
-        </FormField>
+        <CategoryField form={shared} idPrefix={fieldId} categories={categories} />
+
+        <PriorityField form={shared} idPrefix={fieldId} />
 
         <Controller
           control={control}

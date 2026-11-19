@@ -14,8 +14,9 @@ import { logger } from '../../utils/logger';
 
 /**
  * POST /api/categories and PUT /api/categories/:uuid body (`categoryWriteSchema`): name and
- * icon, and a description, priority or notes as text, or null for none. A PUT
- * replaces the category, so the edit sends every field, a cleared one as null.
+ * icon, a description or notes as text, or null for none, and `parent_uuid`, the top-level
+ * category it goes under (null: the top level). A PUT replaces the category, so the edit sends
+ * every field, a cleared one as null; a PUT without `parent_uuid` leaves it where it is.
  */
 export type CategoryWriteBody = RequestBody<typeof categoryWriteSchema>;
 

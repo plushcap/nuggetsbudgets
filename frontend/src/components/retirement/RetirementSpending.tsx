@@ -5,6 +5,7 @@ import { z } from 'zod';
 import toast from 'react-hot-toast';
 import { Button, Checkbox, Dialog, Flex, Grid, Link as TextLink, Table, Text } from '@radix-ui/themes';
 import { Link as RouterLink } from 'react-router-dom';
+import { CornerDownRight } from 'lucide-react';
 import {
   INFLATION_CLASSES,
   SPENDING_AMOUNT_BASES,
@@ -13,6 +14,7 @@ import {
   defaultSpendingFate,
   householdRetirementMonthIndex,
   personWorks,
+  spendingAtRetirementCents,
   spendingItemProblem,
   type RetirementLiabilityMeta,
   type RetirementModel,
@@ -60,6 +62,7 @@ import { AmountField, DateField, SelectField, TextNumberField, amountText, amoun
 import { BASIS_LABELS, FATE_LABELS, INFLATION_LABELS, MILESTONE_LABELS, mediumDate, milestoneText, monthYear, percentText } from './retirementText';
 import type { RetirementTabProps } from './types';
 import { INVALID_TYPED_DATE_MESSAGE, isTypedDateValid } from '../RadixDatePicker';
+import { spendingGroups, spendingTotals, todayCents, type SpendingTotals } from './spendingGroups';
 
 const fateSchema = z.object({
   fate: z.enum(SPENDING_FATES),
@@ -107,7 +110,10 @@ const formOf = (meta: RetirementModelSpendingMeta, item: RetirementModelSpending
   const form = createDefaultSpendingFateForm();
   const row = meta.row;
   if (!row) {
-    const defaults = { ...form, inflation_class: defaultSpendingFate({ category_name: meta.category_name }).inflation_class };
+    const defaults = {
+      ...form,
+      inflation_class: defaultSpendingFate({ category_name: meta.category_name, parent_category_name: meta.parent_category_name }).inflation_class,
+    };
     // An item that pays a loan ends, by default, when the loan is paid off.
     return meta.loan_account_uuid ? { ...defaults, fate: 'ends', milestone_kind: 'loan_payoff', milestone_account: meta.loan_account_uuid } : defaults;
   }
@@ -480,6 +486,30 @@ export function firstRetiredYear(model: RetirementModel): number | null {
 /** A fate's dot: green where the spending stops, amber where it changes or starts, gray where it goes on. */
 const FATE_TONE: Record<RetirementModelSpendingItem['fate'], 'green' | 'amber' | 'gray'> = { continues: 'gray', changes: 'amber', starts: 'amber', ends: 'green', excluded: 'green' };
 
+/** A subtotal's essential and optional parts a month: today, and at retirement when the plan has a retirement. */
+const EssentialSplit: React.FC<{ totals: SpendingTotals; showRetired: boolean }> = ({ totals, showRetired }) => (
+  <Flex direction="column" gap="1">
+    <Text className={SMALL_TEXT} color="gray">
+      Essential <Money amount={centsToAmount(totals.essentialToday)} />
+      {showRetired && (
+        <>
+          {' → '}
+          <Money amount={centsToAmount(totals.essentialRetired)} />
+        </>
+      )}
+    </Text>
+    <Text className={SMALL_TEXT} color="gray">
+      Optional <Money amount={centsToAmount(totals.optionalToday)} />
+      {showRetired && (
+        <>
+          {' → '}
+          <Money amount={centsToAmount(totals.optionalRetired)} />
+        </>
+      )}
+    </Text>
+  </Flex>
+);
+
 /**
  * Spending: the band (today, in retirement, essential, optional), the budget's expense items with
  * what happens to each in retirement (amounts are the budget's: a link goes there), and the
@@ -500,18 +530,14 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
   const liabilities = answer.liabilities ?? EMPTY_LIST;
   const loanName = (uuid: string | null) => liabilities.find((l) => l.account_uuid === uuid)?.name ?? null;
 
-  const groups = useMemo(() => {
-    const byCategory = new Map<string, RetirementModelSpendingMeta[]>();
-    for (const meta of answer.spending) {
-      const key = meta.category_name ?? 'No category';
-      byCategory.set(key, [...(byCategory.get(key) ?? []), meta]);
-    }
-    return [...byCategory.entries()];
-  }, [answer.spending]);
+  // By category › subcategory, Uncategorized last.
+  const groups = useMemo(() => spendingGroups(answer.spending), [answer.spending]);
+  // Each line's figure a month as the household retires, by its fate (today's dollars).
+  const atRetirement = useMemo(() => spendingAtRetirementCents(answer.model), [answer.model]);
 
   // Today: each item's monthly figure, as it is now (an item that starts later isn't spent yet).
   const now = answer.model.spending.filter((item) => item.fate !== 'excluded' && item.fate !== 'starts');
-  const todayCents = now.reduce((sum, item) => sum + item.monthly_cents, 0);
+  const todayTotalCents = now.reduce((sum, item) => sum + item.monthly_cents, 0);
   const essentialCents = now.filter((item) => item.essential).reduce((sum, item) => sum + item.monthly_cents, 0);
   const essentialCount = now.filter((item) => item.essential).length;
   // At retirement: the projection's first whole year after the household retires, a month.
@@ -554,7 +580,7 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
     setBulkOpen(false);
   }
   // The selection, in the table's order (by category): only items the plan still lists.
-  const selectedItems = groups.flatMap(([, items]) => items).filter((meta) => selected.has(meta.budget_item_uuid));
+  const selectedItems = groups.flatMap((group) => group.items).filter((meta) => selected.has(meta.budget_item_uuid));
   // The dialog closes when its items are gone (a refetch without them), rather than open again on the next selection.
   if (bulkOpen && selectedItems.length === 0) setBulkOpen(false);
   const clearSelection = () => setSelected(new Set());
@@ -599,6 +625,10 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
   };
 
   const editingMeta = answer.spending.find((meta) => meta.budget_item_uuid === editing);
+  // The At retirement column, while someone in the plan works (else there is no retirement to look at).
+  const showRetired = retireYear !== null;
+  const totalsOf = (items: readonly RetirementModelSpendingMeta[]) => spendingTotals(items.map((meta) => meta.budget_item_uuid), itemOf, atRetirement);
+  const allTotals = totalsOf(answer.spending);
   const incomeMonthly = answer.income_items.reduce((sum, item) => sum + item.actual_monthly_cents, 0);
 
   return (
@@ -612,8 +642,8 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
                 title="Spending today"
                 rows={[
                   { label: `Essential items (${essentialCount})`, value: <Money amount={centsToAmount(essentialCents)} /> },
-                  { label: `Optional items (${now.length - essentialCount})`, value: <Money amount={centsToAmount(todayCents - essentialCents)} /> },
-                  { label: 'Spending today', value: <Money amount={centsToAmount(todayCents)} />, total: true },
+                  { label: `Optional items (${now.length - essentialCount})`, value: <Money amount={centsToAmount(todayTotalCents - essentialCents)} /> },
+                  { label: 'Spending today', value: <Money amount={centsToAmount(todayTotalCents)} />, total: true },
                 ]}
                 foot="Change the amounts on Budget, and the basis (actual, planned or your own) for each item below."
               >
@@ -621,7 +651,7 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
               </InfoPopover>
             </Labelled>
           }
-          value={<><Money amount={centsToAmount(todayCents)} wholeUnits /> / mo</>}
+          value={<><Money amount={centsToAmount(todayTotalCents)} wholeUnits /> / mo</>}
           labelTone="gold"
           note="From the budget’s expense items"
         />
@@ -633,8 +663,8 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
                   label="About spending in retirement"
                   title="Spending in retirement"
                   rows={[
-                    { label: 'Spending today', value: <Money amount={centsToAmount(todayCents)} /> },
-                    { label: 'Fates, the curve, income & events', value: <>{retiredBudgetCents - retiredHealthcareCents - todayCents < 0 ? '−' : '+'}<Money amount={centsToAmount(Math.abs(retiredBudgetCents - retiredHealthcareCents - todayCents))} /></> },
+                    { label: 'Spending today', value: <Money amount={centsToAmount(todayTotalCents)} /> },
+                    { label: 'Fates, the curve, income & events', value: <>{retiredBudgetCents - retiredHealthcareCents - todayTotalCents < 0 ? '−' : '+'}<Money amount={centsToAmount(Math.abs(retiredBudgetCents - retiredHealthcareCents - todayTotalCents))} /></> },
                     { label: 'The plan’s healthcare (Healthcare tab)', value: <>+<Money amount={centsToAmount(retiredHealthcareCents)} /></> },
                     { label: `A month in ${retiredYear.year}`, value: <Money amount={centsToAmount(retiredBudgetCents)} />, total: true },
                   ]}
@@ -651,8 +681,17 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
         <Stat
           label={
             <Labelled text="Essential">
-              <InfoPopover label="About essential spending" title="Essential" rows={[{ label: 'Essential items', value: String(essentialCount) }, { label: 'A month', value: <Money amount={centsToAmount(essentialCents)} />, total: true }]} foot="An item’s priority is set on its budget item.">
-                Items marked high priority on Budget: spending today. In a bad market the plan keeps these and cuts optional spending first.
+              <InfoPopover
+                label="About essential spending"
+                title="Essential"
+                rows={[
+                  { label: 'Essential items', value: String(essentialCount) },
+                  ...(showRetired ? [{ label: 'At retirement', value: <Money amount={centsToAmount(allTotals.essentialRetired)} /> }] : []),
+                  { label: 'A month today', value: <Money amount={centsToAmount(essentialCents)} />, total: true },
+                ]}
+                foot="Whether an item is essential or optional is set on its budget item."
+              >
+                Items marked Essential on their budget item: spending today. In a bad market the plan keeps these and cuts optional spending first.
               </InfoPopover>
             </Labelled>
           }
@@ -662,12 +701,20 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
         <Stat
           label={
             <Labelled text="Optional">
-              <InfoPopover label="About optional spending" title="Optional" rows={[{ label: 'Optional items', value: String(now.length - essentialCount) }, { label: 'A month', value: <Money amount={centsToAmount(todayCents - essentialCents)} />, total: true }]}>
+              <InfoPopover
+                label="About optional spending"
+                title="Optional"
+                rows={[
+                  { label: 'Optional items', value: String(now.length - essentialCount) },
+                  ...(showRetired ? [{ label: 'At retirement', value: <Money amount={centsToAmount(allTotals.optionalRetired)} /> }] : []),
+                  { label: 'A month today', value: <Money amount={centsToAmount(todayTotalCents - essentialCents)} />, total: true },
+                ]}
+              >
                 The other items: travel, dining out and the like. The spending the plan supports scales these first.
               </InfoPopover>
             </Labelled>
           }
-          value={<><Money amount={centsToAmount(todayCents - essentialCents)} wholeUnits /> / mo</>}
+          value={<><Money amount={centsToAmount(todayTotalCents - essentialCents)} wholeUnits /> / mo</>}
           note="Cut first"
         />
       </StatBand>
@@ -677,8 +724,8 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
       ) : (
         <TableCard
           title="Budget items in retirement"
-          description="Each expense item from the budget, and what happens to it. Amounts are the budget’s; change them on Budget."
-          minWidth="880px"
+          description={`Each expense item from the budget by category › subcategory, and what happens to it. Amounts are the budget’s; change them on Budget.${showRetired ? ' At retirement is a month as the household retires, by each item’s fate, in today’s dollars, before inflation and the spending curve.' : ''}`}
+          minWidth={showRetired ? '1000px' : '880px'}
           footer={
             <Flex align="center" justify="between" gap="3" wrap="wrap" px="4" py="3">
               <Text size="2" color="gray">
@@ -719,31 +766,85 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
               </Table.ColumnHeaderCell>
               <Table.ColumnHeaderCell>Budget item</Table.ColumnHeaderCell>
               <MoneyHeaderCell>Today / month</MoneyHeaderCell>
+              {showRetired && <MoneyHeaderCell>At retirement</MoneyHeaderCell>}
               <Table.ColumnHeaderCell>What happens</Table.ColumnHeaderCell>
-              <Table.ColumnHeaderCell>Kind</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell>Essential?</Table.ColumnHeaderCell>
               <ActionsHeaderCell />
             </Table.Row>
           </Table.Header>
           <Table.Body>
-            {groups.map(([category, items]) => {
-              const uuids = items.map((meta) => meta.budget_item_uuid);
+            {groups.map((group) => {
+              const uuids = group.items.map((meta) => meta.budget_item_uuid);
+              const totals = totalsOf(group.items);
               return (
-                <React.Fragment key={category}>
-                  <Table.Row>
+                <React.Fragment key={group.key}>
+                  <Table.Row className="bg-[var(--gray-a2)]">
                     <Table.Cell>
                       <Flex align="center">
-                        <Checkbox aria-label={`Select every item in ${category}`} checked={checkedOf(uuids)} onCheckedChange={() => toggleItems(uuids)} />
+                        <Checkbox aria-label={`Select every item in ${group.name}`} checked={checkedOf(uuids)} onCheckedChange={() => toggleItems(uuids)} />
                       </Flex>
                     </Table.Cell>
-                    <Table.Cell colSpan={5}>
-                      <Text weight="bold" size="2">
-                        {category}
+                    <Table.RowHeaderCell>
+                      <Text weight="bold" size="2" color={group.uncategorized ? 'gray' : undefined}>
+                        {group.name}
+                      </Text>{' '}
+                      <Text color="gray" className={SMALL_TEXT}>
+                        {group.items.length} {group.items.length === 1 ? 'item' : 'items'}
                       </Text>
+                    </Table.RowHeaderCell>
+                    <MoneyCell>
+                      <Money amount={centsToAmount(totals.today)} />
+                    </MoneyCell>
+                    {showRetired && (
+                      <MoneyCell>
+                        <Money amount={centsToAmount(totals.retired)} />
+                      </MoneyCell>
+                    )}
+                    <Table.Cell colSpan={2}>
+                      <EssentialSplit totals={totals} showRetired={showRetired} />
                     </Table.Cell>
+                    <Table.Cell />
                   </Table.Row>
-                  {items.map((meta) => {
+                  {group.subgroups.map((subgroup) => (
+                  <React.Fragment key={subgroup.key}>
+                  {subgroup.name !== null && (() => {
+                    const subUuids = subgroup.items.map((meta) => meta.budget_item_uuid);
+                    const subTotals = totalsOf(subgroup.items);
+                    return (
+                      <Table.Row>
+                        <Table.Cell>
+                          <Flex align="center">
+                            <Checkbox aria-label={`Select every item in ${group.name} › ${subgroup.name}`} checked={checkedOf(subUuids)} onCheckedChange={() => toggleItems(subUuids)} />
+                          </Flex>
+                        </Table.Cell>
+                        <Table.RowHeaderCell>
+                          <Flex align="center" gap="2" pl="3">
+                            <CornerDownRight aria-hidden size={14} className="shrink-0 text-[var(--gray-9)]" />
+                            <Text weight="medium" size="2">
+                              <Text color="gray">{group.name} › </Text>
+                              {subgroup.name}
+                            </Text>
+                          </Flex>
+                        </Table.RowHeaderCell>
+                        <MoneyCell>
+                          <Money amount={centsToAmount(subTotals.today)} />
+                        </MoneyCell>
+                        {showRetired && (
+                          <MoneyCell>
+                            <Money amount={centsToAmount(subTotals.retired)} />
+                          </MoneyCell>
+                        )}
+                        <Table.Cell colSpan={2}>
+                          <EssentialSplit totals={subTotals} showRetired={showRetired} />
+                        </Table.Cell>
+                        <Table.Cell />
+                      </Table.Row>
+                    );
+                  })()}
+                  {subgroup.items.map((meta) => {
                     const item = itemOf.get(meta.budget_item_uuid);
                     const basis = meta.row?.amount_basis ?? 'actual';
+                    const retired = atRetirement.get(meta.budget_item_uuid) ?? 0;
                     return (
                       <TableRow key={meta.budget_item_uuid}>
                         <Table.Cell>
@@ -756,7 +857,7 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
                           </Flex>
                         </Table.Cell>
                         <Table.RowHeaderCell>
-                          <Flex direction="column" gap="1">
+                          <Flex direction="column" gap="1" pl={subgroup.name !== null ? '6' : '3'}>
                             <Text weight="medium">{meta.name}</Text>
                             {meta.short_history && meta.actual_source === 'history' && (
                               <Text color="gray" className={SMALL_TEXT}>
@@ -825,6 +926,18 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
                           </Text>
                           )}
                         </MoneyCell>
+                        {showRetired && (
+                          <MoneyCell>
+                            <Text {...(retired === 0 ? { color: 'gray' as const } : {})}>
+                              <Money amount={centsToAmount(retired)} />
+                            </Text>
+                            {item && todayCents(item) !== retired && (
+                              <Text as="div" color="gray" className={SMALL_TEXT}>
+                                {retired === 0 ? 'Not spent then' : retired > todayCents(item) ? 'More than today' : 'Less than today'}
+                              </Text>
+                            )}
+                          </MoneyCell>
+                        )}
                         <Table.Cell>
                           <Flex align="center" gap="2">
                             <Dot tone={item ? FATE_TONE[item.fate] : 'gray'} size="2" />
@@ -836,7 +949,9 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
                             </Text>
                           )}
                         </Table.Cell>
-                        <Table.Cell>{item?.essential ? 'Essential' : 'Optional'}</Table.Cell>
+                        <Table.Cell>
+                          <Text {...(item?.essential ? {} : { color: 'gray' as const })}>{item?.essential ? 'Essential' : 'Optional'}</Text>
+                        </Table.Cell>
                         <ActionsCell>
                           <Button size="1" variant="ghost" onClick={() => setEditing(meta.budget_item_uuid)} aria-label={`Edit ${meta.name}`}>
                             Edit
@@ -845,9 +960,32 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
                       </TableRow>
                     );
                   })}
+                  </React.Fragment>
+                  ))}
                 </React.Fragment>
               );
             })}
+            {/* Every item: today, at retirement, essential and optional apart. */}
+            <Table.Row className="bg-[var(--gray-a2)]">
+              <Table.Cell />
+              <Table.RowHeaderCell>
+                <Text weight="bold" size="2">
+                  All items
+                </Text>
+              </Table.RowHeaderCell>
+              <MoneyCell>
+                <Money amount={centsToAmount(allTotals.today)} />
+              </MoneyCell>
+              {showRetired && (
+                <MoneyCell>
+                  <Money amount={centsToAmount(allTotals.retired)} />
+                </MoneyCell>
+              )}
+              <Table.Cell colSpan={2}>
+                <EssentialSplit totals={allTotals} showRetired={showRetired} />
+              </Table.Cell>
+              <Table.Cell />
+            </Table.Row>
           </Table.Body>
         </TableCard>
       )}

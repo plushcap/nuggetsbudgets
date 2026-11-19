@@ -110,12 +110,16 @@ export interface DefaultSpendingFate {
 // "Insurance" alone isn't enough: car and home insurance follow general inflation.
 const HEALTHCARE_WORDS = /health|medical|dental|vision|pharmacy|prescription/i;
 
-/** The fate of a budget item a plan has no row for: it continues at its actual figure, healthcare's inflation by its category's name. */
-export function defaultSpendingFate(item: { category_name?: string | null | undefined }): DefaultSpendingFate {
+/**
+ * The fate of a budget item a plan has no row for: it continues at its actual figure, healthcare's
+ * inflation by its category's name, or the name of the top-level category its subcategory is under
+ * ("Health › Premiums", "Medical › Other").
+ */
+export function defaultSpendingFate(item: { category_name?: string | null | undefined; parent_category_name?: string | null | undefined }): DefaultSpendingFate {
   return {
     fate: 'continues',
     amount_basis: 'actual',
-    inflation_class: HEALTHCARE_WORDS.test(item.category_name ?? '') ? 'healthcare' : 'general',
+    inflation_class: HEALTHCARE_WORDS.test(item.category_name ?? '') || HEALTHCARE_WORDS.test(item.parent_category_name ?? '') ? 'healthcare' : 'general',
     follows_curve: false,
     change_percent: null,
     milestone: null,

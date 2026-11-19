@@ -805,9 +805,10 @@ export function category(overrides: Partial<CategoryWire> & { id: number; name: 
   return checked(categoryResponseSchema, `category ${overrides.name}`, {
     uuid: uuidFor(35, overrides.id),
     description: null,
-    priority: 'Undefined',
     notes: null,
     icon: 'Tag',
+    parent_uuid: null,
+    budget_item_count: 0,
     created_at: STAMP,
     ...overrides,
   });
