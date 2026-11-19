@@ -7,7 +7,7 @@ import { MODEL_TAX_TREATMENTS, type ProjectionYear, type SustainableSpending, ty
 import { DISCLOSURE_TEXT, RETIREMENT_RETURN_SETS, SCOPE_TEXT, settingsReturns } from './retirementSettings.js';
 import { assumedForYou } from './retirementAssumed.js';
 import { CONFIDENCE_WORK_BUDGET, retirementConfidence, type RetirementConfidence } from './retirementConfidence.js';
-import { DEFAULT_MEDICARE_MONTHLY_CENTS, ACA_BENCHMARK_AGE_40_CENTS, RETIREMENT_HEALTHCARE_AS_OF, RETIREMENT_HEALTHCARE_SOURCES, defaultPre65MonthlyCents } from './retirementHealthcare.js';
+import { CHILD_HEALTHCARE_RELATIONSHIPS, DEFAULT_CHILD_COVER_UNTIL_AGE, DEFAULT_MEDICARE_MONTHLY_CENTS, ACA_BENCHMARK_AGE_40_CENTS, RETIREMENT_HEALTHCARE_AS_OF, RETIREMENT_HEALTHCARE_SOURCES, defaultPre65MonthlyCents } from './retirementHealthcare.js';
 import { RETIREMENT_RETURN_RISK, SIMULATION_METHOD_TEXT, SIMULATION_NOISE_POINTS, simulateRetirement, type RetirementSimulation, type SimulationOptions, type SimulationPercentiles } from './retirementSimulation.js';
 import { claimFactor, fullRetirementAgeMonths, monthlyBenefitCents } from './socialSecurity.js';
 import { planBenefitSummary, socialSecurityPlans } from './retirementSocialSecurity.js';
@@ -92,6 +92,17 @@ function yearDetail(y: ProjectionYear): RetirementProjectionYearDetail {
       marginal_rate_percent: y.tax.marginal_rate_percent,
       returns: y.tax.returns,
     },
+    ...(y.roth_layers
+      ? {
+          roth_layers: {
+            contributions: centsText(y.roth_layers.contributions_cents),
+            conversions: centsText(y.roth_layers.conversions_cents),
+            earnings: centsText(y.roth_layers.earnings_cents),
+            taxable_earnings: centsText(y.roth_layers.taxable_earnings_cents),
+            penalty: centsText(y.roth_layers.penalty_cents),
+          },
+        }
+      : {}),
   };
 }
 
@@ -217,6 +228,7 @@ export function projectionAnswer(
               pre65_default: p.healthcare.pre65_monthly_cents === null,
               medicare_monthly: centsText(p.healthcare.medicare_monthly_cents ?? DEFAULT_MEDICARE_MONTHLY_CENTS),
               medicare_default: p.healthcare.medicare_monthly_cents === null,
+              cover_until_age: CHILD_HEALTHCARE_RELATIONSHIPS.has(p.relationship) ? (p.healthcare_cover_until_age ?? DEFAULT_CHILD_COVER_UNTIL_AGE) : null,
             }
           : null,
         ss_statement:

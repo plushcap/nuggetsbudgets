@@ -1,9 +1,14 @@
 import React, { useState } from 'react';
 import toast from 'react-hot-toast';
-import { Badge, Box, Button, Flex, Link as TextLink, Table, Text } from '@radix-ui/themes';
+import { Badge, Box, Flex, Link, Link as TextLink, Table, Text } from '@radix-ui/themes';
+import SectionCard from '../SectionCard';
+import InfoPopover from '../InfoPopover';
+import { TONE_TEXT } from '../displayTones';
 import {
   SS_CREDITS_NEEDED,
   SS_STATEMENT_MAX_BYTES,
+  SS_STATEMENT_STALE_DAYS,
+  fullRetirementAgeMonths,
   hasWages,
   planBenefitSummary,
   takesSocialSecurityStatement,
@@ -15,7 +20,8 @@ import {
   type SsEarningsRecord,
 } from '@nuggets/shared';
 import KeyValueList, { KeyValueRow } from '../KeyValueList';
-import Notice from '../Notice';
+import Notice, { NoticeLink } from '../Notice';
+import PersonAvatar from './PersonAvatar';
 import ConfirmationDialog from '../ConfirmationDialog';
 import FilePickerButton from '../forms/FilePickerButton';
 import { Money } from '../LedgerMoneyFormat';
@@ -23,6 +29,7 @@ import { SMALL_TEXT } from '../templateStyles';
 import { useConfirmation } from '../../hooks/useConfirmation';
 import {
   useDeleteSocialSecurityStatementMutation,
+  useHouseholdName,
   useSocialSecurityStatementQuery,
   useUploadSocialSecurityStatementMutation,
 } from '../../hooks/queries/retirement';
@@ -34,16 +41,27 @@ import { ageOfDay, ageText, mediumDate, percentText } from './retirementText';
 const SSA_ACCOUNT_URL = 'https://www.ssa.gov/myaccount/';
 const ACCEPT = '.xml,text/xml,application/xml';
 
-/** Where the file comes from, in a sentence or two. */
+/** Where the file comes from: three steps. */
 export const StatementInstructions: React.FC = () => (
-  <Text as="p" color="gray" className={SMALL_TEXT}>
-    Sign in to my Social Security at{' '}
-    <TextLink href={SSA_ACCOUNT_URL} target="_blank" rel="noopener noreferrer">
-      ssa.gov/myaccount
-    </TextLink>
-    , open Your Social Security Statement and choose “Download Statement Data as an XML file”. Upload that file here (not the PDF). The plan keeps the
-    statement’s date, estimates and earnings by year; not the name on it, and not the file.
-  </Text>
+  <Box asChild pl="5" m="0">
+    <ol className="list-decimal">
+      <li>
+        <Text size="2">
+          Sign in to <strong>my Social Security</strong> at{' '}
+          <TextLink href={SSA_ACCOUNT_URL} target="_blank" rel="noopener noreferrer">
+            ssa.gov/myaccount
+          </TextLink>
+          .
+        </Text>
+      </li>
+      <li>
+        <Text size="2">Open Your Social Security Statement and download it as a data file (.xml, not the PDF).</Text>
+      </li>
+      <li>
+        <Text size="2">Upload it here. Nuggets reads the earnings record and checks SSA’s estimate; it keeps the date, the estimates and the earnings, not the name on it or the file.</Text>
+      </li>
+    </ol>
+  </Box>
 );
 
 interface PanelProps {
@@ -122,12 +140,13 @@ const EarningsTable: React.FC<{ statement: SocialSecurityStatementAnswer; person
 };
 
 /**
- * An adult's SSA Statement on the People tab: add it (with where to download it), then what it
- * says and what the plan makes of it: the statement's estimate at full retirement age, our
- * computation of that estimate (so the method can be checked), and the benefit this plan uses at its
- * retirement age; the earnings by year; replace and remove.
+ * An adult's Social Security card on the Social Security tab: their SSA Statement (date and age,
+ * amber when it is over a year old), SSA's estimate against our calculation of it, the earnings
+ * posted and the credits, and the benefit this plan uses; Upload new, Remove and the earnings by
+ * year. With no statement: what the plan uses instead, and the three steps to get one.
  */
-const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, startDate, today, cashFlows, settings }) => {
+const SocialSecurityStatementPanel: React.FC<PanelProps & { actions?: React.ReactNode; index?: number }> = ({ person, people, startDate, today, cashFlows, settings, actions, index = 0 }) => {
+  const fullName = useHouseholdName()(person.uuid, person.name);
   const eligible = takesSocialSecurityStatement(person.relationship);
   const query = useSocialSecurityStatementQuery(person.uuid, eligible);
   const upload = useUploadSocialSecurityStatementMutation();
@@ -169,68 +188,88 @@ const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, st
     }
   };
 
-  const picker = (label: string, variant: 'soft' | 'ghost' = 'soft') => (
-    <FilePickerButton accept={ACCEPT} onFiles={(files) => void onFiles(files)} loading={upload.isPending} size="1" variant={variant}>
+  const picker = (label: string, variant: 'solid' | 'outline' = 'outline') => (
+    <FilePickerButton accept={ACCEPT} onFiles={(files) => void onFiles(files)} loading={upload.isPending} size="2" variant={variant}>
       {label}
     </FilePickerButton>
   );
 
   const removeButton = (
-    <Button size="1" variant="ghost" color="red" onClick={() => void removeStatement()} aria-label={`Remove ${person.name}’s Social Security statement`}>
-      Remove
-    </Button>
+    <Link asChild size="2" weight="bold" underline="always" color="red">
+      <button type="button" className="cursor-pointer" onClick={() => void removeStatement()} aria-label={`Remove ${person.name}’s Social Security statement`}>
+        Remove
+      </button>
+    </Link>
   );
 
   const record = statement ? recordOfStatement(statement) : null;
+  const age = statement ? ageOfDay(statement.statement_date, today) : null;
+  const old = statement !== null && statement.age_days > SS_STATEMENT_STALE_DAYS;
+  const card = (description: React.ReactNode, aside: React.ReactNode, children: React.ReactNode) => (
+    <SectionCard
+      leading={<PersonAvatar name={fullName} index={index} />}
+      title={fullName}
+      description={description}
+      aside={aside}
+      padded
+      {...(actions ? { footer: <Flex gap="4" align="center" wrap="wrap">{actions}</Flex> } : {})}
+    >
+      {children}
+      <ConfirmationDialog {...dialogProps} isLoading={remove.isPending} />
+    </SectionCard>
+  );
+
+  if (query.isLoading) return card('Loading the statement…', null, null);
 
   // A statement with no posted earnings (estimates only, or nothing posted yet): nothing to compute from.
   if (statement && !record) {
-    return (
-      <Box mt="4">
-        <Text as="p" weight="bold" size="2">
-          Social Security statement
-        </Text>
-        <Notice tone="warn" title="No earnings on this statement">
-          The statement from {mediumDate(statement.statement_date)} has no posted earnings, so the plan can’t work out a benefit from it
-          {person.ss_benefit_at_fra_cents === null
-            ? `, and none is typed in ${person.name}’s plan settings: the plan pays them no benefit on their own record.`
-            : ` and uses the benefit typed in ${person.name}’s plan settings.`}
-          {statement.full_retirement_estimate !== null && (
-            <>
-              {' '}
-              SSA’s estimate at full retirement age on it is <Money amount={statement.full_retirement_estimate} />.
-            </>
-          )}
-        </Notice>
-        <Flex gap="3" mt="2" align="center">
-          {picker('Replace', 'ghost')}
-          {removeButton}
-        </Flex>
-        <ConfirmationDialog {...dialogProps} isLoading={remove.isPending} />
-      </Box>
+    return card(
+      <span className={old ? TONE_TEXT.amber : undefined}>Statement of {mediumDate(statement.statement_date)} · {age?.text}</span>,
+      <Flex gap="3" align="center">
+        {removeButton}
+        {picker('Upload new')}
+      </Flex>,
+      <Notice tone="warn" title="No earnings on this statement">
+        The statement has no posted earnings, so the plan can’t work out a benefit from it
+        {person.ss_benefit_at_fra_cents === null
+          ? `, and none is typed in ${person.name}’s Social Security choices: the plan pays them no benefit on their own record.`
+          : ` and uses the benefit typed in ${person.name}’s Social Security choices.`}
+        {statement.full_retirement_estimate !== null && (
+          <>
+            {' '}
+            SSA’s estimate at full retirement age on it is <Money amount={statement.full_retirement_estimate} />.
+          </>
+        )}
+      </Notice>,
     );
   }
 
   if (!statement || !record) {
     const spouse = person.relationship === 'spouse' ? people.find((p) => p.in_plan && p.relationship === 'self') : person.relationship === 'self' ? people.find((p) => p.in_plan && p.relationship === 'spouse') : undefined;
     const spouseHasRecord = spouse !== undefined && (spouse.ss_earnings != null || (spouse.ss_benefit_at_fra_cents ?? 0) > 0);
-    return (
-      <Box mt="4">
-        <Text as="p" weight="bold" size="2">
-          Social Security statement
-        </Text>
-        <Text as="p" size="2" mb="1">
-          Add {person.name}’s statement and the plan works the benefit out from their earnings record, so a plan that stops work early pays the smaller
-          benefit it would.
+    const typed = person.ss_benefit_at_fra_cents;
+    return card(
+      <span className={TONE_TEXT.amber}>No statement</span>,
+      picker('Upload a statement', 'solid'),
+      <Flex direction="column" gap="3">
+        <Text as="p" size="2">
+          No statement yet. Until there is one, the plan uses{' '}
+          {typed !== null ? (
+            <>
+              <strong>
+                the benefit typed for {person.name} (<Money amount={centsToAmount(typed)} /> a month at full retirement age)
+              </strong>
+              , which doesn’t change when a plan stops work early
+            </>
+          ) : spouse && spouseHasRecord ? (
+            <strong>the spousal benefit on {spouse.name}’s record</strong>
+          ) : (
+            <strong>no benefit of {person.name}’s own</strong>
+          )}
+          . A statement makes it the plan’s own calculation from the earnings record.
         </Text>
         <StatementInstructions />
-        {spouse && spouseHasRecord && person.ss_benefit_at_fra_cents === null && (
-          <Text as="p" color="gray" className={SMALL_TEXT} mt="1">
-            Without a statement or a benefit of their own, the plan gives {person.name} the spousal benefit on {spouse.name}’s record.
-          </Text>
-        )}
-        <Flex mt="2">{query.isLoading ? null : picker('Add your Social Security statement')}</Flex>
-      </Box>
+      </Flex>,
     );
   }
 
@@ -240,7 +279,6 @@ const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, st
   const planOf: PlanOfPerson = { people: people.map((p) => (p.uuid === person.uuid ? withRecord : p)), start_date: startDate, cash_flows: cashFlows ? [...cashFlows] : [], ...(settings && { settings }) };
   const summary = planBenefitSummary(planOf, withRecord);
   const computation = summary.computation;
-  const age = ageOfDay(statement.statement_date, today);
   const ssa = statement.full_retirement_estimate;
   const ours = statement.computed.statement_assumption_benefit;
   const planned = summary.benefit_at_fra_cents ?? 0;
@@ -249,90 +287,116 @@ const SocialSecurityStatementPanel: React.FC<PanelProps> = ({ person, people, st
   // Credits with the work in this plan, and those already posted.
   const credits = computation?.credits ?? statement.computed.credits;
   const posted = statement.computed.credits;
-  return (
-    <Box mt="4">
-      <Flex justify="between" align="center" gap="2" wrap="wrap">
-        <Text as="p" weight="bold" size="2">
-          Social Security statement
-        </Text>
-        <Flex gap="3" align="center">
-          {picker('Replace', 'ghost')}
-          {removeButton}
-        </Flex>
-      </Flex>
-      <Flex direction="column" gap="2" mt="2">
-        {statement.stale && (
-          <Notice tone="warn" title="Time for a new statement">
-            This statement is {age.text}: SSA has posted more earnings since. Download a new one and replace it.
-          </Notice>
-        )}
+  const fra = statement.full_retirement_age_months ?? fullRetirementAgeMonths(person.birth_date);
+  const postedYears = statement.earnings.filter((e) => e.fica !== null).map((e) => e.year);
+  const firstYear = postedYears.length > 0 ? Math.min(...postedYears) : null;
+  const lastYear = postedYears.length > 0 ? Math.max(...postedYears) : null;
+  const notYet = (record.unposted_years ?? []).filter((y) => lastYear === null || y > lastYear);
+  const diff = statement.computed.difference_percent;
+  return card(
+    <span className={old ? TONE_TEXT.amber : undefined}>
+      Statement of {mediumDate(statement.statement_date)}
+      {old ? ` · ${age?.text}` : ''}
+    </span>,
+    picker('Upload new', old ? 'solid' : 'outline'),
+    <>
+      <Flex direction="column" gap="2" mb={statement.birth_date_matches === false || statement.computed.differs || (computation && !computation.insured) ? '3' : '0'}>
         {statement.birth_date_matches === false && (
           <Notice tone="warn" title="The birth dates differ">
-            The statement’s date of birth ({statement.birth_date ? mediumDate(statement.birth_date) : 'none'}) isn’t {person.name}’s here (
-            {mediumDate(person.birth_date)}). The plan uses the one here: check which is right.
+            The statement’s date of birth ({statement.birth_date ? mediumDate(statement.birth_date) : 'none'}) isn’t {person.name}’s here ({mediumDate(person.birth_date)}). The plan uses the one here: check which is right.
           </Notice>
         )}
         {statement.computed.differs && (
           <Notice tone="warn" title="Our calculation differs from SSA’s">
-            Worked out the statement’s way, the earnings give <Money amount={ours} />, {percentText(Math.abs(statement.computed.difference_percent ?? 0))}{' '}
-            from SSA’s <Money amount={ssa ?? '0'} />. Rules this plan doesn’t model may apply (a pension from work without Social Security, a
-            disability); the plan uses our calculation.
+            Rules this plan doesn’t model may apply (a pension from work without Social Security, a disability); the plan uses our calculation.
           </Notice>
         )}
         {computation && !computation.insured && (
           <Notice tone="warn" title={`Fewer than ${SS_CREDITS_NEEDED} credits`}>
-            With the work in this plan {person.name} has {computation.credits} of the {SS_CREDITS_NEEDED} credits a benefit of their own needs, so the plan pays
-            them none on their own record.
+            With the work in this plan {person.name} has {computation.credits} of the {SS_CREDITS_NEEDED} credits a benefit of their own needs, so the plan pays them none on their own record.
           </Notice>
         )}
       </Flex>
-      <KeyValueList density="compact">
-        <KeyValueRow label="Statement" value={mediumDate(statement.statement_date)} note={age.text} />
+      <KeyValueList strong>
         <KeyValueRow
-          label="SSA’s estimate at full retirement age"
-          value={ssa === null ? 'None' : <Money amount={ssa} />}
-          note="It assumes they keep earning about their latest year’s pay until then."
-        />
-        <KeyValueRow
-          label="Our calculation of the statement"
-          value={<Money amount={ours} />}
-          note={ssa === null ? 'The same assumption, by the benefit formula.' : `The same assumption, by the benefit formula: ${statement.computed.differs ? 'it differs' : 'it agrees'} with SSA’s.`}
-        />
-        <KeyValueRow
-          label="Credits"
-          value={credits >= SS_CREDITS_NEEDED ? String(credits) : `${credits} of ${SS_CREDITS_NEEDED} needed`}
-          note={
-            credits >= SS_CREDITS_NEEDED
-              ? `${SS_CREDITS_NEEDED} needed; ${posted} posted${credits > posted ? ', the rest from the work in this plan' : ''}.`
-              : `${posted} posted${credits > posted ? `, ${credits - posted} more from the work in this plan` : ''}.`
+          label={
+            <Flex as="span" align="center" gap="1">
+              Full retirement age
+              <InfoPopover
+                label={`About ${person.name}’s full retirement age`}
+                title="Full retirement age"
+                rows={[
+                  { label: 'Born', value: person.birth_date.slice(0, 4) },
+                  { label: 'Full retirement age', value: ageText(fra), total: true },
+                ]}
+              >
+                The age the full benefit is paid. Claiming earlier cuts it (to 70% at 62 for anyone born 1960 or later); waiting raises it 8% a year to 70.
+              </InfoPopover>
+            </Flex>
           }
+          value={ageText(fra)}
+        />
+        <KeyValueRow label={`SSA’s estimate at ${ageText(fra)}`} value={ssa === null ? 'None' : <><Money amount={ssa} /> / month</>} />
+        <KeyValueRow
+          label={
+            <Flex as="span" align="center" gap="1">
+              Our calculation
+              <InfoPopover
+                label={`About our calculation of ${person.name}’s statement`}
+                title="Our calculation"
+                rows={[
+                  ...(ssa !== null ? [{ label: 'SSA’s estimate', value: <Money amount={ssa} /> }] : []),
+                  ...(diff !== null ? [{ label: 'Difference', value: `${diff > 0 ? '+' : ''}${percentText(Math.round(diff * 10) / 10)}` }] : []),
+                  { label: 'Ours, the same assumption', value: <Money amount={ours} />, total: true },
+                ]}
+                foot="The plan uses our calculation, at its own retirement age and salary."
+              >
+                Nuggets works the benefit out from the statement’s earnings the way SSA does (the highest 35 years, indexed, through the benefit formula), so it can work it out again when a plan stops work early. When ours and SSA’s differ by more than 2%, the card says so.
+              </InfoPopover>
+            </Flex>
+          }
+          value={<><Money amount={ours} /> / month</>}
+          {...(diff !== null ? { valueNote: `${percentText(Math.abs(Math.round(diff * 10) / 10))} ${diff < 0 ? 'below' : 'above'} SSA’s: ${statement.computed.differs ? 'they differ' : 'in step'}` } : {})}
         />
         <KeyValueRow
-          label="This plan’s benefit at full retirement age"
-          value={<Money amount={centsToAmount(planned)} />}
-          total
-          note={
-            <>
-              {retires === null ? `If ${person.name} doesn’t work again: ` : `If ${person.name} stops work at ${ageText(retires)}: `}
-              <Money amount={centsToAmount(planned)} /> a month at full retirement age
-              {ssa !== null && (
-                <>
-                  , instead of <Money amount={ssa} /> on the statement
-                </>
-              )}
-              . Scenarios that change the retirement age or the salary change it too.
-            </>
+          label="Earnings posted"
+          value={firstYear === null || lastYear === null ? 'None' : `${postedYears.length} ${postedYears.length === 1 ? 'year' : 'years'}, ${firstYear}–${lastYear}`}
+          {...(notYet.length > 0 ? { valueNote: `${notYet.join(', ')} not on it yet` } : {})}
+        />
+        <KeyValueRow
+          label={
+            <Flex as="span" align="center" gap="1">
+              Credits
+              <InfoPopover
+                label={`About ${person.name}’s credits`}
+                title="Credits"
+                rows={[
+                  { label: 'Posted on the statement', value: String(posted) },
+                  { label: 'From the work in this plan', value: String(Math.max(0, credits - posted)) },
+                  { label: 'Credits', value: `${credits} (${SS_CREDITS_NEEDED} needed)`, total: true },
+                ]}
+              >
+                Work credits: up to four a year, for earnings over a set amount each. {SS_CREDITS_NEEDED} make a person eligible for a benefit of their own.
+              </InfoPopover>
+            </Flex>
           }
+          value={`${Math.min(credits, SS_CREDITS_NEEDED)} of ${SS_CREDITS_NEEDED}`}
+          valueNote={credits >= SS_CREDITS_NEEDED ? 'Insured' : 'Not insured yet'}
+        />
+        <KeyValueRow
+          label="This plan’s at full age"
+          value={<><Money amount={centsToAmount(planned)} /> / month</>}
+          valueNote={retires === null ? `If ${person.name} doesn’t work again` : `If ${person.name} stops work at ${ageText(retires)}`}
         />
       </KeyValueList>
-      <Flex mt="2">
-        <Button size="1" variant="ghost" onClick={() => setShowEarnings((shown) => !shown)} aria-expanded={showEarnings}>
-          {showEarnings ? 'Hide earnings' : 'Show earnings'}
-        </Button>
+      <Flex mt="3" gap="4" align="center" wrap="wrap">
+        <NoticeLink size="1" onClick={() => setShowEarnings((shown) => !shown)} aria-expanded={showEarnings}>
+          {showEarnings ? 'Hide earnings by year' : 'Show earnings by year'}
+        </NoticeLink>
+        {removeButton}
       </Flex>
       {showEarnings && <EarningsTable statement={statement} person={withRecord} planOf={planOf} />}
-      <ConfirmationDialog {...dialogProps} isLoading={remove.isPending} />
-    </Box>
+    </>,
   );
 };
 

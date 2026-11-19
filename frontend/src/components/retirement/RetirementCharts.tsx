@@ -36,7 +36,7 @@ const yearTicks = (years: readonly number[], room: number): string[] => {
 const heldTreatments = (years: readonly ProjectionYear[]): ModelTaxTreatment[] =>
   MODEL_TAX_TREATMENTS.filter((t) => years.some((y) => y.balances[t] > 0));
 
-const Legend: React.FC<{ items: { label: string; color: string; dashed?: boolean; swatch?: boolean }[] }> = ({ items }) => (
+export const Legend: React.FC<{ items: { label: string; color: string; dashed?: boolean; swatch?: boolean }[] }> = ({ items }) => (
   <Flex gap="4" wrap="wrap" mt="2" aria-hidden="true">
     {items.map((item) => (
       <Flex key={item.label} align="center" gap="2">
@@ -210,7 +210,7 @@ export const BurnDownChart: React.FC<BurnDownProps> = ({ years, markers, dollars
             )
           : 'No years to show.'
       }
-      note={`${dollars}, at each year’s end`}
+      description={`The savings in each tax treatment at each year’s end, ${dollars.charAt(0).toLowerCase()}${dollars.slice(1)}`}
       columns={['Year', ...treatments.map((t) => TREATMENT_SHORT[t]), 'Total']}
       rows={years.map((y) => [String(y.year), ...treatments.map((t) => <Money key={t} amount={centsToAmount(y.balances[t])} wholeUnits />), <Money key="total" amount={centsToAmount(y.total_balance_cents)} wholeUnits />])}
     >
@@ -358,13 +358,13 @@ export const IncomeSpendingChart: React.FC<{ years: readonly ProjectionYear[]; d
   return (
     <ChartFigure
       card
-      title="Income and spending by year"
+      title="Income and spending"
       summary={`${
         retired
           ? `From ${retired.year} the savings make up what income doesn’t cover: ${ledgerMoney(centsToAmount(retired.withdrawals_total_cents), WHOLE)} that year.`
           : 'Income covers spending in every year, without drawing on savings.'
       } Over the plan, ${ledgerMoney(centsToAmount(taxCents), WHOLE)} goes in taxes and ${ledgerMoney(centsToAmount(savedCents), WHOLE)} is saved.`}
-      note={`${dollars} · bars: income and withdrawals · lines: spending, taxes and savings`}
+      description={`A year, ${dollars.charAt(0).toLowerCase()}${dollars.slice(1)}`}
       columns={['Year', ...keys, ...lines.map((line) => LINE_LABELS[line.key])]}
       rows={data.map((d) => [d.year, ...keys.map((k) => <Money key={k} amount={d[k]} wholeUnits />), ...lines.map((line) => <Money key={line.key} amount={d[line.key]} wholeUnits />)])}
     >

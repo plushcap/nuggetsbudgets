@@ -42,6 +42,7 @@ export const SCENARIO_FIELD_GROUPS = {
     ['salary_as_of'],
     ['ss_benefit_as_of'],
     ['ss_survivor_claim_age_months'],
+    ['healthcare_cover_until_age'],
     // Whether the plan models them: a person taken out keeps their figures, for putting back.
     ['in_plan'],
   ],

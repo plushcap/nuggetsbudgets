@@ -4,6 +4,13 @@ import { ChevronDown } from 'lucide-react';
 import FieldError from './forms/FieldError';
 import { LABEL_INK, SMALL_TEXT, cx } from './templateStyles';
 
+/**
+ * The class a grid of `FormField`s carries so each field sits on a subgrid of it (label, control,
+ * hint and error: three rows a field), and a label that wraps can't push its box below the box
+ * beside it. FormSection's grid has it; another grid of fields (a dialog's two columns) adds it.
+ */
+export const FORM_GRID = 'form-grid';
+
 /** The id of a field's hint, for the control's `aria-describedby` (pass it to `fieldErrorProps`). */
 export const fieldHintId = (fieldId: string): string => `${fieldId}-hint`;
 
@@ -22,6 +29,11 @@ interface FormSectionProps {
   forceOpen?: boolean;
   /** `FormField`s and `ToggleField`s. */
   children: React.ReactNode;
+  /**
+   * `caps` (the default): the small gold caps heading. `title`: the heading as a card's title
+   * ("Inflation"), bold ink in sentence case, with the description under it: the retirement plan's forms.
+   */
+  heading?: 'caps' | 'title';
 }
 
 /**
@@ -32,7 +44,7 @@ interface FormSectionProps {
  * `collapsible` makes the heading a button that folds the group ("More"): its fields stay
  * mounted while folded, so a form keeps their values and its validation still sees them.
  */
-const FormSection: React.FC<FormSectionProps> = ({ title, description, columns = 2, collapsible = false, defaultOpen = false, forceOpen = false, children }) => {
+const FormSection: React.FC<FormSectionProps> = ({ title, description, columns = 2, collapsible = false, defaultOpen = false, forceOpen = false, children, heading = 'caps' }) => {
   const [open, setOpen] = useState(defaultOpen);
   const baseId = useId();
   const bodyId = `${baseId}-fields`;
@@ -41,7 +53,7 @@ const FormSection: React.FC<FormSectionProps> = ({ title, description, columns =
     <Flex direction="column" gap="3" minWidth="0">
       {title && (
         <Flex direction="column" gap="1">
-          <Heading as="h3" className="caps-label text-[var(--gold-label)]">
+          <Heading as="h3" {...(heading === 'title' ? { size: '3' as const, weight: 'bold' as const } : { className: 'caps-label text-[var(--gold-label)]' })}>
             {collapsible ? (
               <Button
                 type="button"
@@ -67,7 +79,7 @@ const FormSection: React.FC<FormSectionProps> = ({ title, description, columns =
         </Flex>
       )}
       <Box id={bodyId} hidden={!shown}>
-        <Grid columns={{ initial: '1', sm: columns === 2 ? '2' : '1' }} gapX="4" gapY="3">
+        <Grid columns={{ initial: '1', sm: columns === 2 ? '2' : '1' }} gapX="4" gapY="3" className={FORM_GRID}>
           {children}
         </Grid>
       </Box>
@@ -99,7 +111,13 @@ interface FormFieldProps {
   children: React.ReactNode;
 }
 
-/** One field of a form: its label, the control, then its error and its hint. */
+/**
+ * One field of a form: its label, the control, then its error and its hint. In a grid of fields
+ * (FORM_GRID: FormSection's) it takes three of the grid's rows on a subgrid, so the labels, the
+ * boxes and the hints of a row line up across its columns, and the row under it starts level
+ * however long a label or a hint beside it is (display.css, `.form-field`). Anywhere else it is a
+ * plain column.
+ */
 export const FormField: React.FC<FormFieldProps> = ({ label, htmlFor, labelId, required = false, hint, error, span, children }) => {
   const mark = required && (
     // The label's own line height: left to Text's default the mark makes a required label taller
@@ -109,7 +127,7 @@ export const FormField: React.FC<FormFieldProps> = ({ label, htmlFor, labelId, r
     </Text>
   );
   return (
-    <Flex direction="column" gap="6px" minWidth="0" {...(span === 'full' ? { gridColumn: '1 / -1' } : {})}>
+    <Box className="form-field" minWidth="0" {...(span === 'full' ? { gridColumn: '1 / -1' } : {})}>
       {labelId ? (
         <Text as="div" id={labelId} weight="medium" className={cx(SMALL_TEXT, LABEL_INK)}>
           {label}
@@ -121,14 +139,20 @@ export const FormField: React.FC<FormFieldProps> = ({ label, htmlFor, labelId, r
           {mark}
         </Text>
       )}
-      {children}
-      <FieldError fieldId={htmlFor} message={error} />
-      {hint && (
-        <Text as="p" id={fieldHintId(htmlFor)} size="1" color="gray">
-          {hint}
-        </Text>
-      )}
-    </Flex>
+      {/* One row for the control, whatever it renders (CurrencyInput adds a hint of its own under its box). */}
+      <Box className="form-field-control" minWidth="0">
+        {children}
+      </Box>
+      {/* The error and the hint share the third row: it is there, empty, when there are neither. */}
+      <Box className="form-field-foot" minWidth="0">
+        <FieldError fieldId={htmlFor} message={error} />
+        {hint && (
+          <Text as="p" id={fieldHintId(htmlFor)} size="1" color="gray">
+            {hint}
+          </Text>
+        )}
+      </Box>
+    </Box>
   );
 };
 

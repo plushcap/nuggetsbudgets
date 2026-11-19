@@ -22,6 +22,8 @@ import { ledgerMoney } from '../../LedgerMoneyFormat';
 import RetirementAccounts from '../RetirementAccounts';
 import RetirementCashFlows from '../RetirementCashFlows';
 import type { RetirementTabProps } from '../types';
+import { settledAnswer } from '../useRetirementProjection';
+import type { RetirementSimulation, RetirementWays } from '@nuggets/shared';
 
 /**
  * Accounts and Income & events: selecting rows and changing them in one request, the in-plan
@@ -238,6 +240,10 @@ const propsOf = (answer: RetirementModelAnswer, isScenario = false): RetirementT
   projection: projectRetirement(answer.model),
   today: TODAY,
   openTab: () => {},
+  run: settledAnswer<RetirementSimulation>(null),
+  ways: settledAnswer<RetirementWays>(null),
+  choosePlan: () => {},
+  tabHref: (tab) => `/retirement?tab=${tab}`,
 });
 
 function serve(extra: Record<string, ApiRoute> = {}) {
@@ -267,7 +273,7 @@ describe('Accounts: bulk settings', () => {
   it('selects accounts and sets their inclusion and contributions in one request', async () => {
     const server = serve({ 'PUT /retirement/plans/:uuid/accounts': { saved: 2 } });
     renderTab(RetirementAccounts, answerOf());
-    const table = await screen.findByRole('region', { name: 'Accounts' });
+    const table = await screen.findByRole('region', { name: /^Accounts in / });
     expect(within(table).queryByRole('group', { name: 'Selected accounts' })).toBeNull();
     await userEvent.click(within(table).getByRole('checkbox', { name: 'Work 401(k)' }));
     await userEvent.click(within(table).getByRole('checkbox', { name: 'Brokerage' }));
@@ -281,10 +287,10 @@ describe('Accounts: bulk settings', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Apply to 2 accounts' }));
     expect(await within(dialog).findByText('Choose at least one thing to change.')).toBeInTheDocument();
     await choose(dialog, 'In the plan', 'Include');
-    await choose(dialog, 'Your contributions', 'An amount a year');
-    await userEvent.type(within(dialog).getByLabelText('Your contributions, a year, in today’s dollars'), '6000');
-    await choose(dialog, 'Employer contributions', 'A fixed amount a year');
-    await userEvent.type(within(dialog).getByLabelText('Employer contributions, a year, in today’s dollars'), '3000');
+    await choose(dialog, 'How you add', 'An amount a year');
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Your contributions' }), '6000');
+    await choose(dialog, 'Employer adds', 'A fixed amount a year');
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Employer contributions' }), '3000');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Apply to 2 accounts' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/accounts')).toHaveLength(1));
     const call = server.calls('PUT /retirement/plans/:uuid/accounts')[0];
@@ -301,17 +307,17 @@ describe('Accounts: bulk settings', () => {
   it('sends a percent of salary with no amount, and only what is set', async () => {
     const server = serve({ 'PUT /retirement/plans/:uuid/accounts': { saved: 3 } });
     renderTab(RetirementAccounts, answerOf(), true);
-    const table = await screen.findByRole('region', { name: 'Accounts' });
+    const table = await screen.findByRole('region', { name: /^Accounts in / });
     await userEvent.click(within(table).getByRole('checkbox', { name: 'Select every account' }));
     await userEvent.click(within(within(table).getByRole('group', { name: 'Selected accounts' })).getByRole('button', { name: 'Change settings…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Change 3 accounts' });
     expect(dialog).toHaveTextContent(/in this scenario/);
-    await choose(dialog, 'Your contributions', 'A percent of salary');
-    await userEvent.type(within(dialog).getByLabelText('Your contributions, of salary'), '101');
+    await choose(dialog, 'How you add', 'A percent of salary');
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Your contributions' }), '101');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Apply to 3 accounts' }));
     expect(await within(dialog).findByText(/Your contributions: a number from 0 to 100/)).toBeInTheDocument();
-    await userEvent.clear(within(dialog).getByLabelText('Your contributions, of salary'));
-    await userEvent.type(within(dialog).getByLabelText('Your contributions, of salary'), '8');
+    await userEvent.clear(within(dialog).getByRole('textbox', { name: 'Your contributions' }));
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Your contributions' }), '8');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Apply to 3 accounts' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/accounts')).toHaveLength(1));
     expect(server.calls('PUT /retirement/plans/:uuid/accounts')[0]?.params).toEqual({ uuid: SCENARIO });
@@ -337,7 +343,7 @@ describe('Accounts: bulk settings', () => {
       },
     });
     renderTab(RetirementAccounts, answerOf());
-    const table = await screen.findByRole('region', { name: 'Accounts' });
+    const table = await screen.findByRole('region', { name: /^Accounts in / });
     await userEvent.click(within(table).getByRole('checkbox', { name: 'Old savings' }));
     await userEvent.click(within(within(table).getByRole('group', { name: 'Selected accounts' })).getByRole('button', { name: 'Change settings…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Change 1 account' });
@@ -351,13 +357,13 @@ describe('Accounts: bulk settings', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
-  it('totals the accounts the plan includes, in whole units', async () => {
+  it('totals the accounts the plan includes and their balances', async () => {
     serve();
     renderTab(RetirementAccounts, answerOf());
-    const table = await screen.findByRole('region', { name: 'Accounts' });
+    const table = await screen.findByRole('region', { name: /^Accounts in / });
     const total = within(table).getByText(/accounts in the plan/).closest('div') as HTMLElement;
-    expect(total).toHaveTextContent('2 accounts in the plan');
-    expect(total).toHaveTextContent(ledgerMoney('550000.55', { wholeUnits: true }));
+    expect(total).toHaveTextContent('2 of 3 accounts in the plan');
+    expect(total).toHaveTextContent(ledgerMoney('550000.55'));
   });
 });
 
@@ -366,8 +372,8 @@ describe('Accounts: the dialog', () => {
     const server = serve({ 'PUT /retirement/plans/:uuid/accounts/:accountUuid': (req: ApiRequest) => ({ ...settingsRow(OLD), ...(req.body as object) }) });
     renderTab(RetirementAccounts, answerOf());
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Old savings' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Old savings' });
-    await userEvent.type(within(dialog).getByLabelText('Expected return (optional)'), '5');
+    const dialog = await screen.findByRole('dialog', { name: 'Old savings in Our plan' });
+    await userEvent.type(within(dialog).getByLabelText('Expected return'), '5');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Leave out of the plan' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(1));
     expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')[0]?.body).toMatchObject({ included: false, expected_return_percent: '5' });
@@ -380,8 +386,8 @@ describe('Accounts: the dialog', () => {
     serve();
     renderTab(RetirementAccounts, answerOf());
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Old savings' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Old savings' });
-    const included = within(dialog).getByRole('switch', { name: /Included in the plan/ });
+    const dialog = await screen.findByRole('dialog', { name: 'Old savings in Our plan' });
+    const included = within(dialog).getByRole('switch', { name: /In this plan/ });
     expect(within(dialog).getByText(/Included, but left out by the limit/)).toBeInTheDocument();
     await userEvent.click(included);
     expect(within(dialog).queryByText(/left out by the limit/)).toBeNull();
@@ -390,24 +396,15 @@ describe('Accounts: the dialog', () => {
     expect(within(dialog).getByText(/Included, but left out by the limit/)).toBeInTheDocument();
   });
 
-  it('puts the focus back on the Edit button, and on a notice’s button, when the dialog closes', async () => {
+  it('puts the focus back on the Edit button when the dialog closes', async () => {
     serve();
-    renderTab(
-      RetirementAccounts,
-      answerOf({ warnings: [{ code: 'ASSET_MIX_MISSING', account_uuid: BROKERAGE, message: 'Brokerage has no mix.' }] }),
-    );
+    renderTab(RetirementAccounts, answerOf());
     const edit = await screen.findByRole('button', { name: 'Edit Work 401(k)' });
     await userEvent.click(edit);
     await screen.findByRole('dialog');
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(edit).toHaveFocus());
-
-    const setMix = screen.getByRole('button', { name: 'Set the mix of Brokerage' });
-    await userEvent.click(setMix);
-    await screen.findByRole('dialog', { name: 'Brokerage' });
-    await userEvent.keyboard('{Escape}');
-    await waitFor(() => expect(setMix).toHaveFocus());
   });
 });
 
@@ -415,7 +412,7 @@ describe('Income & events: bulk changes', () => {
   it('removes the selected items in one request after saying how many', async () => {
     const server = serve({ 'POST /retirement/plans/:uuid/cash-flows/bulk': { changed: 2 } });
     renderTab(RetirementCashFlows, answerOf());
-    const table = await screen.findByRole('region', { name: 'Income & events' });
+    const table = await screen.findByRole('region', { name: 'Income and events' });
     await userEvent.click(within(table).getByRole('checkbox', { name: 'Select every item' }));
     const bar = within(table).getByRole('group', { name: 'Selected items' });
     expect(bar).toHaveTextContent('2 selected');
@@ -432,7 +429,7 @@ describe('Income & events: bulk changes', () => {
   it('says a scenario’s removal of base items is of this scenario only', async () => {
     const server = serve({ 'POST /retirement/plans/:uuid/cash-flows/bulk': { changed: 1 } });
     renderTab(RetirementCashFlows, answerOf({}, true), true);
-    const table = await screen.findByRole('region', { name: 'Income & events' });
+    const table = await screen.findByRole('region', { name: 'Income and events' });
     await userEvent.click(within(table).getByRole('checkbox', { name: 'Select Car' }));
     await userEvent.click(within(within(table).getByRole('group', { name: 'Selected items' })).getByRole('button', { name: 'Remove…' }));
     const confirm = await screen.findByRole('alertdialog');
@@ -446,7 +443,7 @@ describe('Income & events: bulk changes', () => {
   it('changes the selected items’ start with its whole group, asking for what is missing first', async () => {
     const server = serve({ 'POST /retirement/plans/:uuid/cash-flows/bulk': { changed: 2 } });
     renderTab(RetirementCashFlows, answerOf());
-    const table = await screen.findByRole('region', { name: 'Income & events' });
+    const table = await screen.findByRole('region', { name: 'Income and events' });
     await userEvent.click(within(table).getByRole('checkbox', { name: 'Select every item' }));
     await userEvent.click(within(within(table).getByRole('group', { name: 'Selected items' })).getByRole('button', { name: 'Change dates…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Change the dates of 2 items' });
@@ -477,7 +474,7 @@ describe('Income & events: bulk changes', () => {
       },
     });
     renderTab(RetirementCashFlows, answerOf());
-    const table = await screen.findByRole('region', { name: 'Income & events' });
+    const table = await screen.findByRole('region', { name: 'Income and events' });
     await userEvent.click(within(table).getByRole('checkbox', { name: 'Select every item' }));
     await userEvent.click(within(within(table).getByRole('group', { name: 'Selected items' })).getByRole('button', { name: 'Change dates…' }));
     const dialog = await screen.findByRole('dialog');
@@ -509,7 +506,7 @@ describe('Income & events: the form and its words', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     dialog = await openEdit('Pension');
-    const amount = within(dialog).getByLabelText('Amount, in today’s dollars');
+    const amount = within(dialog).getByLabelText('Amount');
     await userEvent.clear(amount);
     await userEvent.type(amount, '0');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
@@ -564,7 +561,7 @@ describe('Income & events: the form and its words', () => {
   it('puts the focus back on the bar’s button when a bulk dialog closes', async () => {
     serve();
     renderTab(RetirementCashFlows, answerOf());
-    const table = await screen.findByRole('region', { name: 'Income & events' });
+    const table = await screen.findByRole('region', { name: 'Income and events' });
     await userEvent.click(within(table).getByRole('checkbox', { name: 'Select Car' }));
     const change = within(within(table).getByRole('group', { name: 'Selected items' })).getByRole('button', { name: 'Change dates…' });
     await userEvent.click(change);
@@ -640,7 +637,7 @@ describe('Accounts: focus after the bulk dialog', () => {
   it('puts the focus back on the bar’s button', async () => {
     serve();
     renderTab(RetirementAccounts, answerOf());
-    const table = await screen.findByRole('region', { name: 'Accounts' });
+    const table = await screen.findByRole('region', { name: /^Accounts in / });
     await userEvent.click(within(table).getByRole('checkbox', { name: 'Brokerage' }));
     const change = within(within(table).getByRole('group', { name: 'Selected accounts' })).getByRole('button', { name: 'Change settings…' });
     await userEvent.click(change);

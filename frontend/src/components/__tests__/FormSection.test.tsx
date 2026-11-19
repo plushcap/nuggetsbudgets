@@ -106,6 +106,30 @@ describe('FormSection', () => {
 });
 
 describe('FormField', () => {
+  it('in a FormSection sits on a subgrid of its grid: three parts, label, control, then error and hint', () => {
+    show(
+      <FormSection title="Plan">
+        <FormField label="Marketplace premium before 65" htmlFor="premium" hint="Today’s dollars">
+          <input id="premium" />
+        </FormField>
+        <FormField label="Medicare from 65" htmlFor="medicare">
+          <input id="medicare" />
+        </FormField>
+      </FormSection>,
+    );
+    const grid = screen.getByRole('textbox', { name: 'Medicare from 65' }).closest('.form-grid') as HTMLElement;
+    expect(grid).not.toBeNull();
+    const fields = [...grid.children];
+    expect(fields).toHaveLength(2);
+    for (const field of fields) {
+      expect(field).toHaveClass('form-field');
+      // Always three: the third is there even with no hint or error, so a row's boxes stay level.
+      expect([...field.children].map((child) => child.className.split(' ').find((c) => c.startsWith('form-field') || c === 'rt-Text') ?? child.tagName)).toEqual(['rt-Text', 'form-field-control', 'form-field-foot']);
+    }
+    expect(fields[1]?.querySelector('.form-field-foot')).toBeEmptyDOMElement();
+  });
+
+
   it('labels its control, and marks a required one with an asterisk a screen reader skips', () => {
     show(
       <FormField label="Name" htmlFor="name" required>
@@ -156,7 +180,7 @@ describe('FormField', () => {
         <textarea id="notes" />
       </FormField>,
     );
-    const field = screen.getByRole('textbox', { name: 'Notes' }).parentElement as HTMLElement;
+    const field = screen.getByRole('textbox', { name: 'Notes' }).closest('.form-field') as HTMLElement;
     expect(field.style.getPropertyValue('--grid-column')).toBe('1 / -1');
   });
 });

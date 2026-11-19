@@ -21,7 +21,7 @@ export interface StatProps {
   /** The note's colour. Default: muted. */
   noteTone?: TextTone;
   /** The label in gold instead of muted: the figure the band is there to make (the plan check; net worth on a card strip's navy cell). */
-  labelTone?: 'gray' | 'gold';
+  labelTone?: 'gray' | 'gold' | 'green' | 'amber';
   /** The band's lead figure: larger, and twice as wide. One per band, first. */
   lead?: boolean;
   /** On a card strip: this cell is navy from edge to edge (Accounts' net worth). Ignored on the navy band. */
@@ -41,7 +41,10 @@ export const Stat: React.FC<StatProps> = ({ label, value, note, tone = 'ink', no
   const surface = useContext(SurfaceContext);
   const id = useId();
   const navyCell = surface === 'card' && emphasis;
-  const labelClass = classes('caps-label', labelTone === 'gold' || navyCell ? 'text-[var(--gold-label)]' : TONE_TEXT.gray);
+  const labelClass = classes(
+    'caps-label',
+    labelTone === 'gold' || navyCell ? 'text-[var(--gold-label)]' : labelTone === 'green' ? TONE_TEXT.green : labelTone === 'amber' ? TONE_TEXT.amber : TONE_TEXT.gray,
+  );
   const body = (
     <>
       {to ? (

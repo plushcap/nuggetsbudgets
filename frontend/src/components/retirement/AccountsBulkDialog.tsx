@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import { Button, Dialog, Flex, Grid } from '@radix-ui/themes';
 import type { RetirementAccountsBulkBody, RetirementModelAccountMeta } from '@nuggets/shared';
 import FormActions from '../FormActions';
+import { FORM_GRID } from '../FormSection';
 import { useFormReset } from '../../hooks/useFormReset';
 import { useReturnFocus } from '../../hooks/useReturnFocus';
 import { useBulkRetirementAccountsMutation } from '../../hooks/queries/retirement';
@@ -130,12 +131,12 @@ const AccountsBulkDialog: React.FC<AccountsBulkDialogProps> = ({ open, onOpenCha
               choices={[KEEP, { value: 'include', label: 'Include' }, { value: 'leave_out', label: 'Leave out' }]}
               error={errors.included}
             />
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
+            <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
               <SelectField
                 control={control}
                 name="contribution_kind"
                 id={id('contribution-kind')}
-                label="Your contributions"
+                label="How you add"
                 choices={[KEEP, { value: 'amount', label: 'An amount a year' }, { value: 'percent', label: 'A percent of salary' }]}
               />
               {contributionKind === 'amount' && (
@@ -143,8 +144,9 @@ const AccountsBulkDialog: React.FC<AccountsBulkDialogProps> = ({ open, onOpenCha
                   control={control}
                   name="annual_contribution"
                   id={id('contribution')}
-                  label="Your contributions, a year, in today’s dollars"
-                  hint="For each account; within the IRS limits and the owner’s wages."
+                  label="Your contributions"
+                  unit="/ year"
+                  hint="For each account, in today’s dollars, within the IRS limits."
                   error={errors.annual_contribution}
                 />
               )}
@@ -153,22 +155,23 @@ const AccountsBulkDialog: React.FC<AccountsBulkDialogProps> = ({ open, onOpenCha
                   control={control}
                   name="contribution_percent"
                   id={id('contribution-percent')}
-                  label="Your contributions, of salary"
-                  unit="%"
+                  label="Your contributions"
+                  unit="% of salary"
                   hint="Of each account’s owner’s salary each year."
                   error={errors.contribution_percent}
                 />
               )}
             </Grid>
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-              <SelectField control={control} name="employer_kind" id={id('employer-kind')} label="Employer contributions" choices={[KEEP, { value: 'amount', label: 'A fixed amount a year' }]} />
+            <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
+              <SelectField control={control} name="employer_kind" id={id('employer-kind')} label="Employer adds" choices={[KEEP, { value: 'amount', label: 'A fixed amount a year' }]} />
               {employerKind === 'amount' && (
                 <AmountField
                   control={control}
                   name="annual_employer_contribution"
                   id={id('employer')}
-                  label="Employer contributions, a year, in today’s dollars"
-                  hint="For each account. A match is set on each account."
+                  label="Employer contributions"
+                  unit="/ year"
+                  hint="For each account, in today’s dollars. A match is set on each."
                   error={errors.annual_employer_contribution}
                 />
               )}

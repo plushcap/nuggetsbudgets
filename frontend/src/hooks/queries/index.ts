@@ -7,6 +7,7 @@ export * from './referenceData';
 export * from './merchantRuleSuggestions';
 export * from './goals';
 export * from './retirement';
+export * from './retirementBasis';
 export * from './budgets';
 export * from './budgetRuleConflicts';
 export * from './transactions';

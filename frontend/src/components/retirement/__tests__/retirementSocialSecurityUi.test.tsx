@@ -21,8 +21,8 @@ import { ClaimingSuggestions, CoverageNotes } from '../SocialSecurityClaiming';
 import { FamilyBenefitRows } from '../RetirementPeople';
 import { GainsShareNote, RECORD_BUY_PATH } from '../RetirementAccounts';
 import { FiguresCard } from '../RetirementAssumptions';
-import { warningTab } from '../RetirementOverview';
-import HouseholdPeopleCard, { familyBody } from '../HouseholdPeopleCard';
+import { warningFix } from '../overviewFigures';
+import HouseholdPeopleCard, { familyBody } from '../../householdPeople/HouseholdPeopleCard';
 import { createDefaultHouseholdPersonForm } from '../../../types/forms';
 import KeyValueList from '../../KeyValueList';
 
@@ -109,6 +109,7 @@ const planRow = (body: object, personUuid: string) => ({
   salary_as_of: null,
   ss_benefit_as_of: null,
   ss_survivor_claim_age_months: null,
+  healthcare_cover_until_age: null,
   overridden_fields: [],
   created_at: STAMP,
   updated_at: STAMP,
@@ -328,11 +329,17 @@ describe('FiguresCard', () => {
   });
 });
 
-describe('warningTab', () => {
-  it('sends an out-of-date figure to its own tab', () => {
-    expect(warningTab({ code: 'INPUT_STALE', account_uuid: uuidFor(1, 1), message: '' })).toBe('accounts');
-    expect(warningTab({ code: 'INPUT_STALE', account_uuid: null, person_uuid: A, message: '' })).toBe('people');
-    expect(warningTab({ code: 'SS_EARNINGS_TEST', account_uuid: null, person_uuid: A, message: '' })).toBe('people');
+describe('warningFix', () => {
+  it('sends a Roth basis warning to the account page’s Roth basis tab', () => {
+    const account = uuidFor(1, 1);
+    expect(warningFix({ code: 'ROTH_BASIS_MISSING', account_uuid: account, message: '' })).toEqual({ accountPage: account, accountTab: 'roth' });
+    expect(warningFix({ code: 'ROTH_UNTAGGED', account_uuid: account, message: '' })).toEqual({ accountPage: account, accountTab: 'roth' });
+  });
+
+  it('sends an out-of-date figure to its own tab, and the earnings test to Social Security', () => {
+    expect(warningFix({ code: 'INPUT_STALE', account_uuid: uuidFor(1, 1), message: '' })).toEqual({ tab: 'accounts' });
+    expect(warningFix({ code: 'INPUT_STALE', account_uuid: null, person_uuid: A, message: '' })).toEqual({ tab: 'people' });
+    expect(warningFix({ code: 'SS_EARNINGS_TEST', account_uuid: null, person_uuid: A, message: '' })).toEqual({ tab: 'social-security' });
   });
 });
 

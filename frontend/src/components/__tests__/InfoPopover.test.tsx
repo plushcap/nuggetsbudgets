@@ -45,3 +45,33 @@ describe('InfoPopover', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
+
+describe('InfoPopover with a calculation', () => {
+  it('shows the definition, the plan’s numbers adding up to the figure, and where to change it', async () => {
+    render(
+      <Theme>
+        <InfoPopover
+          label="About plan holds"
+          title="Plan holds"
+          rows={[
+            { label: 'Markets simulated', value: '1,000' },
+            { label: 'Held every year', value: '870' },
+            { label: 'Plan holds', value: '87%', total: true },
+          ]}
+          foot="Change the target on Assumptions."
+        >
+          The share of markets in which no year runs short.
+        </InfoPopover>
+      </Theme>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'About plan holds' }));
+    const popover = screen.getByRole('dialog', { name: 'About plan holds' });
+    expect(popover).toHaveAccessibleDescription('The share of markets in which no year runs short.');
+    expect(screen.getByText('This plan’s numbers')).toBeInTheDocument();
+    const terms = [...popover.querySelectorAll('dt')].map((el) => el.textContent);
+    const values = [...popover.querySelectorAll('dd')].map((el) => el.textContent);
+    expect(terms).toEqual(['Markets simulated', 'Held every year', 'Plan holds']);
+    expect(values).toEqual(['1,000', '870', '87%']);
+    expect(screen.getByText('Change the target on Assumptions.')).toBeInTheDocument();
+  });
+});

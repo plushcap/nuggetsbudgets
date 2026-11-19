@@ -115,6 +115,7 @@ export const RETIREMENT_FIELD_LABELS: Readonly<Record<string, string>> = {
   salary_as_of: 'Salary as of',
   ss_benefit_as_of: 'Benefit as of',
   ss_survivor_claim_age_months: 'Survivor benefit from',
+  healthcare_cover_until_age: 'Covered until age',
   // A plan's accounts.
   included: 'Included in the plan',
   annual_contribution: 'Contributions',

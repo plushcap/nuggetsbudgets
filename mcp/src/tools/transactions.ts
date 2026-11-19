@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { REVIEW_STATUSES, TRANSACTION_STATUSES, TRANSACTION_TYPES, calendarDay, queryString, transactionPageQuerySchema } from '@nuggets/shared';
 import { apiPath } from '../client.js';
+import { booleanInput } from '../schemas.js';
 import { registerTool, type ToolArgs, type ToolContext } from './helpers.js';
 
 // The list routes take a calendar day, YYYY-MM-DD, and answer anything else (a timestamp
@@ -25,6 +26,11 @@ const transactionFilters = {
   reviewStatus: z.enum(REVIEW_STATUSES).optional(),
   type: z.enum(TRANSACTION_TYPES).optional(),
   assignedTo: positiveId.optional(),
+  basisToTag: booleanInput
+    .optional()
+    .describe(
+      'true: only the retirement transactions to tag with their tax source (tag_transaction_basis): of a Roth or mixed account, a deposit or withdrawal no entry says all of, one whose tax year a rule asks to confirm, or one whose entries no longer fit it.',
+    ),
   page: z.coerce.number().int().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
 };
@@ -44,6 +50,7 @@ function buildTxQuery(args: Partial<ToolArgs<typeof transactionFilters>>): strin
     review_status: args.reviewStatus,
     type: args.type,
     assigned_to: args.assignedTo,
+    basis_to_tag: args.basisToTag ? 'true' : undefined,
     page: args.page ?? 1,
     limit: args.limit ?? 25,
   });

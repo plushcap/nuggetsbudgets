@@ -232,6 +232,12 @@ export interface RetirementModelPerson {
    */
   healthcare?: PersonHealthcare | null | undefined;
   /**
+   * A child's or dependent's: the age in years the plan covers their healthcare until (a Marketplace
+   * premium from the end of the household's employer cover to the month before it). Null or absent:
+   * 26, the ACA's limit (DEFAULT_CHILD_COVER_UNTIL_AGE). Not read for an adult.
+   */
+  healthcare_cover_until_age?: number | null | undefined;
+  /**
    * The age a married survivor takes the survivor benefit at, in months (720, 60, to 840, 70),
    * after their spouse's death: a survivor can take it before their own claim (reduced, to 71.5% at
    * 60) and switch to their own later, or the reverse. Null or absent: at their own claim age.
@@ -345,6 +351,37 @@ export interface RetirementModelAccount {
    * IRA. Absent: a mixed account or one the limits read as a workplace plan's.
    */
   rule_of_55?: boolean | undefined;
+  /**
+   * What the account's Roth money is made of, as its tax entries say (retirement_basis_entries):
+   * contributions, conversions by tax year, and the rest earnings. The engine withdraws them in the
+   * IRS's order (an IRA's: contributions, then conversions oldest first, then earnings; a workplace
+   * plan's designated Roth money pro rata) and taxes each piece by its rules. Null or absent: none
+   * recorded, and the Roth money is taken as it always was, free of tax and the 10% at any age
+   * (ROTH_BASIS_MISSING says so when the plan takes it before 59½). A fact of the account's, the
+   * same in every plan and scenario.
+   */
+  roth_layers?: RetirementModelRothLayers | null | undefined;
+  /** The account's deposits and withdrawals no tax entry says all of yet (ROTH_UNTAGGED), and what of them is unsaid; null or absent: none. */
+  untagged_transactions?: { count: number; cents: number } | null | undefined;
+}
+
+/** How a Roth withdrawal takes the layers: an IRA's ordering rules, or a workplace plan's pro rata share of basis and earnings. */
+export const ROTH_ORDERINGS = ['ira', 'pro_rata'] as const;
+export type RothOrdering = (typeof ROTH_ORDERINGS)[number];
+
+/** An account's Roth basis as the engine reads it: what is left of each layer, in cents, as of the plan's start. */
+export interface RetirementModelRothLayers {
+  ordering: RothOrdering;
+  /** The tax year of the first Roth contribution, which starts the five-year clock of the earnings; null: unknown (the plan's start year counts). */
+  first_tax_year: number | null;
+  /** Contributions (and rolled-in basis) not yet withdrawn. */
+  contributions_cents: number;
+  /**
+   * Conversions not yet withdrawn, oldest first, by the tax year each counts for; `taxable_cents`:
+   * of each, the part that was taxable when converted (absent: all of it), which alone owes the
+   * 10% within its five years and comes out first.
+   */
+  conversions: { tax_year: number; cents: number; taxable_cents?: number | undefined }[];
 }
 
 export interface RetirementModelSpendingItem {
@@ -461,6 +498,17 @@ export interface ProjectionYearTax {
   early_withdrawal_penalty_cents: number;
 }
 
+/** A person's healthcare premiums in a projection year (ProjectionYear.healthcare_by_person). */
+export interface PersonHealthcareYear {
+  person_uuid: string;
+  /** Months of a Marketplace premium (before 65, or a child's), and their cents. */
+  pre65_months: number;
+  pre65_cents: number;
+  /** Months of Medicare (from 65), and their cents. */
+  medicare_months: number;
+  medicare_cents: number;
+}
+
 export interface ProjectionYear {
   year: number;
   /** 12, or the months left of the start year. */
@@ -491,6 +539,12 @@ export interface ProjectionYear {
    * (not a Medigap or a Marketplace premium: IRS Publication 969).
    */
   spending: { essential_cents: number; optional_cents: number; total_cents: number; healthcare_cents: number; medical_cents: number };
+  /**
+   * The plan's own healthcare premiums by person, for each in-plan person it buys cover for this
+   * year (an adult's Marketplace months and Medicare's, a child's Marketplace months): the months
+   * of each and their cents, which sum to `spending.healthcare_cents`.
+   */
+  healthcare_by_person: PersonHealthcareYear[];
   /** Members' and employers' contributions into the accounts. */
   contributions_cents: number;
   withdrawals: TreatmentCents;
@@ -503,6 +557,22 @@ export interface ProjectionYear {
   surplus_cents: number;
   /** Spending no account could pay for. */
   shortfall_cents: number;
+  /**
+   * The Roth withdrawals of accounts with recorded layers, by layer (part of `withdrawals.roth`);
+   * absent when no account of the model has layers.
+   */
+  roth_layers?: ProjectionYearRothLayers;
+}
+
+/** A year's withdrawals from Roth money with recorded layers, by layer, in cents. */
+export interface ProjectionYearRothLayers {
+  contributions_cents: number;
+  conversions_cents: number;
+  earnings_cents: number;
+  /** Of the earnings, the part taxed as income (not yet a qualified distribution). */
+  taxable_earnings_cents: number;
+  /** The 10% additional tax on the conversions and earnings taken early (part of the year's early-withdrawal tax). */
+  penalty_cents: number;
 }
 
 export interface ProjectionSummary {

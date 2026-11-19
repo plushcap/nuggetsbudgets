@@ -177,6 +177,10 @@ export interface Accounts {
    * Who last changed the account's retirement facts (tax treatment, owner, tax split, asset mix, look-through); NULL before any change.
    */
   retirement_facts_updated_by_user_id: number | null;
+  /**
+   * The tax year of the first Roth contribution to the account, which starts the five-year clock for its earnings; NULL: the earliest Roth entry's year.
+   */
+  roth_first_tax_year: number | null;
   routing_number: string | null;
   simplefin_connection_id: number | null;
   subtype: string | null;
@@ -1215,6 +1219,89 @@ export interface RetirementAccountSettings {
   uuid: Generated<string>;
 }
 
+export interface RetirementBasisEntries {
+  account_id: number;
+  /**
+   * Pre-signed: into the account (or this source) positive, out negative.
+   */
+  amount: Numeric;
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  /**
+   * The transaction's date, or the day an entry without one is as of.
+   */
+  entry_date: string;
+  id: Generated<number>;
+  kind: string;
+  /**
+   * A deposit dated January 1 to April 15 tagged with its date's year by a rule that asks: it may be for the year before.
+   */
+  needs_confirmation: Generated<boolean>;
+  notes: string | null;
+  /**
+   * Part of the account's opening basis, its Roth contributions and conversions before the account's recorded history (setting the opening basis replaces these).
+   */
+  opening: Generated<boolean>;
+  /**
+   * Who said it: a rule, the plan's contribution split, a member or an agent. A rule never replaces a member's.
+   */
+  origin: string;
+  rule_id: number | null;
+  source: string;
+  /**
+   * The tax year it counts for: a contribution's, which may be the year before its date, or a conversion's, which starts its five-year clock.
+   */
+  tax_year: number;
+  /**
+   * For a conversion's Roth side: the part that was taxable when converted, which alone owes the 10% within its five years (after-tax money converted, a backdoor Roth, wasn't); NULL: all of it.
+   */
+  taxable_amount: Numeric | null;
+  tenant_id: Generated<number>;
+  /**
+   * The account's transaction this describes (deleted with it); NULL for an opening basis, a correction, or a conversion or rollover inside the account.
+   */
+  transaction_id: number | null;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
+  uuid: Generated<string>;
+}
+
+export interface RetirementBasisRules {
+  account_id: number;
+  /**
+   * Matches only a transfer with this account on its other side; NULL: any transaction.
+   */
+  counterpart_account_id: number | null;
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  /**
+   * in: a deposit (amount above 0); out: a withdrawal.
+   */
+  direction: string;
+  id: Generated<number>;
+  is_active: Generated<boolean>;
+  match_method: string | null;
+  /**
+   * Matches only a description that contains it (contains, ignoring case) or matches it (regex, run with a time limit); NULL: any description.
+   */
+  match_text: string | null;
+  name: string;
+  priority: Generated<number>;
+  result_kind: string;
+  /**
+   * What the money is: a source, or plan_split for the base plan's contribution split of the account (else its tax split, else all pre-tax).
+   */
+  result_source: string;
+  /**
+   * date_year: the transaction's year; ask_if_before_april_15: that year, flagged for a member to confirm when dated January 1 to April 15.
+   */
+  tax_year_rule: Generated<string>;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
+  uuid: Generated<string>;
+}
+
 export interface RetirementCashFlows {
   amount: Numeric;
   /**
@@ -1270,7 +1357,11 @@ export interface RetirementPlanPeople {
    */
   death_age_years: number | null;
   /**
-   * Whether the plan buys the person healthcare after work (a Marketplace premium before 65, then Medicare).
+   * The age, in years (0 to 30), the plan covers a child or dependent until (a Marketplace premium from the end of the household's employer cover); NULL: 26.
+   */
+  healthcare_cover_until_age: number | null;
+  /**
+   * Whether the plan buys the person healthcare: an adult after work (a Marketplace premium before 65, then Medicare); a child or dependent a Marketplace premium once no adult works, to healthcare_cover_until_age.
    */
   healthcare_included: Generated<boolean>;
   /**
@@ -1913,6 +2004,8 @@ export interface DB {
   push_subscriptions: PushSubscriptions;
   recurring: Recurring;
   retirement_account_settings: RetirementAccountSettings;
+  retirement_basis_entries: RetirementBasisEntries;
+  retirement_basis_rules: RetirementBasisRules;
   retirement_cash_flows: RetirementCashFlows;
   retirement_plan_people: RetirementPlanPeople;
   retirement_plans: RetirementPlans;

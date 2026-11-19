@@ -29,6 +29,28 @@ function Harness({ start, onChange, decimals }: { start: number | null; onChange
 const box = () => screen.getByRole('textbox');
 
 describe('CurrencyInput', () => {
+  it('shows a unit after the amount, in the box, without putting it in the field’s name', () => {
+    render(
+      <Theme>
+        <label htmlFor="rent">Rent</label>
+        <CurrencyInput id="rent" value={1200} onChange={() => {}} unit="/ month" />
+      </Theme>,
+    );
+    expect(screen.getByText('/ month')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Rent' })).toHaveValue('1,200.00');
+    // Out of its name, but a screen reader hears it with the box.
+    expect(screen.getByRole('textbox', { name: 'Rent' })).toHaveAccessibleDescription('/ month');
+  });
+
+  it('has no unit slot when none is given', () => {
+    render(
+      <Theme>
+        <CurrencyInput id="plain" value={5} onChange={() => {}} />
+      </Theme>,
+    );
+    expect(screen.queryByText('/ month')).not.toBeInTheDocument();
+  });
+
   it('drops kept unreadable text once a value comes in from outside, even when that value is later cleared', async () => {
     const view = (value: number | null) => (
       <Theme>

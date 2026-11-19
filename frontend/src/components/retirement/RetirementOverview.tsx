@@ -1,6 +1,6 @@
 import React, { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Box, Button, Card, DropdownMenu, Flex, IconButton, SegmentedControl, Select, Table, Text, VisuallyHidden } from '@radix-ui/themes';
+import { Button, Card, DropdownMenu, Flex, Grid, IconButton, SegmentedControl, Select, Table, Text, VisuallyHidden } from '@radix-ui/themes';
 import { Collapsible } from 'radix-ui';
 import { ChevronDown, Columns3 } from 'lucide-react';
 import {
@@ -13,19 +13,12 @@ import {
   personWorks,
   type ProjectionYear,
   type RetirementAssumedItem,
-  type RetirementConfidence,
   type RetirementModel,
-  type RetirementModelWarning,
   type RetirementProjection,
-  type RetirementSimulation,
-  type SustainableSpending,
 } from '@nuggets/shared';
-import StatBand, { Stat } from '../StatBand';
-import { TONE_TEXT } from '../displayTones';
 import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../TableCard';
-import Notice from '../Notice';
+import Notice, { NoticeLink } from '../Notice';
 import PageLoader from '../PageLoader';
-import SectionCard from '../SectionCard';
 import KeyValueList from '../KeyValueList';
 import { Money } from '../LedgerMoneyFormat';
 import { PageStack } from '../PageContainer';
@@ -33,31 +26,25 @@ import { SMALL_TEXT } from '../templateStyles';
 import TrendChart from '../reports/TrendChart';
 import ChartFigure from '../ChartFigure';
 import ExportCsvButton from '../reports/ExportCsvButton';
-import { useRetirementModelQuery } from '../../hooks/queries/retirement';
+import { useHouseholdName, useRetirementModelQuery } from '../../hooks/queries/retirement';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { centsToAmount } from '../../utils/currency';
 import { csvOf, fileNamePart, type CsvColumn } from '../../utils/reportCsv';
 import { readStoredJson, writeStoredJson } from '../../utils/storage';
 import { BurnDownChart, IncomeSpendingChart, balanceSeries, type YearMarker } from './RetirementCharts';
-import { useRetirementConfidence, useRetirementProjection, useRetirementSimulation, useRetirementSolved, type RetirementSolved, type WorkerAnswer } from './useRetirementProjection';
-import RetirementSimulationSection, { chanceText } from './RetirementSimulation';
-import RetirementYearFlow from './RetirementYearFlow';
-import RetirementSetupGuide from './RetirementSetupGuide';
+import { useRetirementProjection, useRetirementSimulation, useRetirementSolved, useRetirementConfidence, useRetirementWays } from './useRetirementProjection';
+import { SimulationFanChart, SimulationMethod } from './RetirementSimulation';
 import RetirementGlossary from './RetirementGlossary';
 import ScenarioComparisonTable from './ScenarioComparisonTable';
-import { RetryButton, WORKER_FAILED_TEXT } from './WorkerFailure';
-import { scenarioChanges } from './scenarioChanges';
+import { RetryButton } from './WorkerFailure';
 import { DOLLAR_BASES, byYearInDollars, dollarsFileTag, dollarsNote, dollarsText, planStartYear, yearsInDollars, type DollarBasis } from './retirementDollars';
-import { TREATMENT_SHORT, addMonthsToDay, ageText, csvWholeAmount, lastSurvivor, monthYear, namesText, percentText, projectedMoney, returnSetLabel } from './retirementText';
+import { TREATMENT_SHORT, addMonthsToDay, csvWholeAmount, namesText, percentText, projectedMoney } from './retirementText';
+import { keyYears, planHolds, tabWords, thingsToCheck } from './overviewFigures';
+import { OverviewBand, PlanGapSection, ThingsToCheck, type Way } from './OverviewParts';
+import { usePlanChanges } from './planChanges';
 import type { RetirementTab, RetirementTabProps } from './types';
 
 const NONE = 'none';
-
-/** What the spending supported scales: optional spending (essentials as planned), or all of it. */
-const SPENDING_SCOPE_TEXT: Record<SustainableSpending['scope'], string> = { optional: 'essentials as planned', all: 'all spending scaled' };
-
-/** The answer when no month to 75 holds: what was searched, never a verdict on the household. */
-export const NO_DATE_TEXT = 'No date found by 75 with these inputs';
 
 /** Projected money on a page: whole units of the ledger's currency. */
 const Whole: React.FC<{ cents: number; tone?: 'none' | 'negative' }> = ({ cents, tone = 'none' }) => <Money amount={centsToAmount(cents)} wholeUnits tone={tone} />;
@@ -107,262 +94,6 @@ export function yearMarkers(model: RetirementModel): YearMarker[] {
         .join(' · '),
     }));
 }
-
-/** The age in a year of the first in-plan person alive then (a survivor's, once the first has died): what a depletion year is said as. */
-const ageInYear = (model: RetirementModel, years: readonly ProjectionYear[], year: number): { name: string; age: number } | null => {
-  const row = years.find((y) => y.year === year);
-  const living = row?.alive.find((a) => a.alive)?.person_uuid ?? model.people.find((p) => p.in_plan)?.uuid;
-  const person = model.people.find((p) => p.uuid === living);
-  const age = row?.ages.find((a) => a.person_uuid === living)?.age_years;
-  return person && age !== undefined ? { name: person.name, age } : null;
-};
-
-/**
- * The condition one working person's earliest retirement is solved under, for the card's note:
- * the others held to their plans (the question the solver asks). "with Sasha’s plan as set";
- * nothing with no one else working. Names only, never a pronoun.
- */
-export function earliestFor(others: readonly string[]): string | null {
-  if (others.length === 0) return null;
-  if (others.length === 1) return `with ${others[0]}’s plan as set`;
-  return `with ${namesText(others.map((name) => `${name}’s`))} plans as set`;
-}
-
-/** A card's label: short, "Morgan retires · 85% confidence" (the condition goes in the note). */
-export const retiresLabel = (who: string, plural: boolean, basis: string): string => `${who} ${plural ? 'retire' : 'retires'} · ${basis}`;
-
-/** A spending-supported figure: the amount, "More than" one at the search's bound, or "None". */
-const spendingValue = (spending: SustainableSpending): React.ReactNode =>
-  !spending.achievable ? (
-    'None'
-  ) : spending.capped ? (
-    <>
-      More than <Whole cents={spending.monthly_spending_cents} />
-    </>
-  ) : (
-    <Whole cents={spending.monthly_spending_cents} />
-  );
-
-/** A line of a note in a colour of its own: the plan as set, red when it falls short. */
-interface ToneLine {
-  text: string;
-  tone: 'green' | 'red';
-}
-
-/** A note of a few lines, each under the last (the age, the condition, the steady-returns answer); empty ones left out. */
-const Lines: React.FC<{ lines: readonly (string | ToneLine | null | undefined)[] }> = ({ lines }) => (
-  <>
-    {lines
-      .filter((line): line is string | ToneLine => Boolean(line))
-      .map((line) =>
-        typeof line === 'string' ? (
-          <Box as="span" display="block" key={line}>
-            {line}
-          </Box>
-        ) : (
-          <Box as="span" display="block" key={line.text} className={TONE_TEXT[line.tone]}>
-            {line.text}
-          </Box>
-        ),
-      )}
-  </>
-);
-
-/**
- * Whether the plan as set meets the target confidence: the paths it lasts in against the paths
- * needed, counted as the solver counts them (a share times 100 isn't exact: 0.57 * 100 is
- * 56.99…, which would call a plan that meets 57% short of it).
- */
-export function meetsTarget(successRate: number, paths: number, target: number): boolean {
-  if (paths <= 0) return successRate * 100 >= target - 1e-9;
-  const needed = Math.max(1, Math.ceil((target / 100) * paths - 1e-9));
-  return Math.round(successRate * paths) >= needed;
-}
-
-/**
- * The share of the paths a plan lasts in, said so it agrees with the target: a share short of it
- * that would round up to it ("85%, short of 85%") gets a decimal, never more than it has.
- */
-export function shareText(successRate: number, holds: boolean, target: number): string {
-  const percent = successRate * 100;
-  if (!holds && Math.round(percent) >= target) return `${(Math.floor(percent * 10) / 10).toFixed(1)}%`;
-  return chanceText(successRate);
-}
-
-interface AnswerCardsProps {
-  model: RetirementModel;
-  projection: RetirementProjection;
-  solved: RetirementSolved | null;
-  /** The earliest retirement at the plan's target confidence; null while it is worked out. */
-  confidence: RetirementConfidence | null;
-  /** The market simulation, for the spending supported at the target confidence; null while it runs. */
-  run: RetirementSimulation | null;
-  /** Card surface, for a plan compared beside the one shown. */
-  surface?: 'navy' | 'card';
-  label: string;
-  /** Opens the "Assumed for you" list: offered beside an answer that found no date. */
-  onShowAssumed?: () => void;
-  /**
-   * The answers whose worker failed, each with its retry: the card says so and offers it, rather
-   * than "Working it out…" for ever.
-   */
-  failures?: AnswerFailures | undefined;
-}
-
-/** The answers a card band shows that can fail, each with its retry (a fresh worker). */
-export interface AnswerFailures {
-  solve?: () => void;
-  confidence?: () => void;
-  simulate?: () => void;
-}
-
-/** The retries of the answers whose worker failed. */
-type Retryable = Pick<WorkerAnswer<unknown>, 'status' | 'retry'>;
-export const failuresOf = (states: { solve: Retryable; confidence: Retryable; simulate: Retryable }): AnswerFailures => ({
-  ...(states.solve.status === 'failed' ? { solve: states.solve.retry } : {}),
-  ...(states.confidence.status === 'failed' ? { confidence: states.confidence.retry } : {}),
-  ...(states.simulate.status === 'failed' ? { simulate: states.simulate.retry } : {}),
-});
-
-/**
- * The plan's answers. The earliest retirement leads at the plan's target confidence (the market
- * paths), with the steady-returns date under it; never the steady date alone while the confidence
- * answer is worked out. Then whether it lasts (the share of the paths, the steady answer under
- * it), what it supports at the confidence and at steady returns, and what is left.
- */
-export const AnswerCards: React.FC<AnswerCardsProps> = ({ model, projection, solved, confidence, run, surface = 'navy', label, onShowAssumed, failures = {} }) => {
-  const { summary, years } = projection;
-  const target = model.settings.simulation.target_success_percent;
-  const depleted = summary.depletion_year === null ? null : ageInYear(model, years, summary.depletion_year);
-  const survivor = lastSurvivor(model);
-  const nameOf = (uuid: string): string => model.people.find((p) => p.uuid === uuid)?.name ?? 'someone';
-  const simulated = confidence?.basis === 'simulation';
-  const basisText = simulated ? `${target}% confidence` : 'steady returns';
-  /** Said once under a card when the confidence answer fell back to steady returns. */
-  const fallback = simulated ? null : 'too large to simulate: at steady returns';
-  const steadyLine = (date: string | null | undefined): string | null => (simulated ? `At steady returns: ${date ? monthYear(date) : 'no date by 75'}` : null);
-  const noDate = (key: string, note: React.ReactNode) => (
-    <Stat key={key} label={key} value={NO_DATE_TEXT} note={note} noteTone="red">
-      {onShowAssumed && (
-        <Button size="1" variant="ghost" color="gold" className="self-start" onClick={onShowAssumed}>
-          See what was assumed
-        </Button>
-      )}
-    </Stat>
-  );
-  const working = confidence?.earliest.map((e) => e.person_uuid) ?? [];
-  /**
-   * A person's planned age and how the plan as set does with it (everyone at their planned ages):
-   * the share of the market paths that last against the target, or at steady returns when it
-   * wasn't simulated. Beside the earliest age, it says whether the age they set holds.
-   */
-  const plannedLine = (personUuid: string): ToneLine | null => {
-    const planned = model.people.find((p) => p.uuid === personUuid)?.retirement_age_months ?? null;
-    if (planned === null || confidence === null) return null;
-    const asPlanned = `As planned, at ${ageText(planned)}`;
-    if (simulated && confidence.success_rate !== null) {
-      const holds = meetsTarget(confidence.success_rate, confidence.paths, target);
-      const share = `${asPlanned}: the plan as set lasts in ${shareText(confidence.success_rate, holds, target)} of market paths`;
-      return { text: holds ? share : `${share}, short of ${target}%`, tone: holds ? 'green' : 'red' };
-    }
-    return summary.success ? { text: `${asPlanned}: the plan as set lasts at steady returns`, tone: 'green' } : { text: `${asPlanned}: the plan as set runs short at steady returns`, tone: 'red' };
-  };
-
-  /** With two or more working people: all of them retiring in one month. */
-  const jointCard = (): React.ReactNode => {
-    const joint = confidence?.joint;
-    if (!confidence || !joint) return null;
-    const together = retiresLabel(joint.people.length === 2 ? 'Both' : 'All', true, basisText);
-    if (joint.date === null) return noDate(together, <Lines lines={['together, the same month', fallback, steadyLine(confidence.steady.joint?.date) ?? 'no month to 75 holds for everyone at once']} />);
-    const ages = joint.people.map((p) => `${nameOf(p.person_uuid)} at ${p.age_months === null ? '—' : ageText(p.age_months)}`).join(', ');
-    return <Stat key="joint" label={together} value={monthYear(joint.date)} note={<Lines lines={[ages, fallback, steadyLine(confidence.steady.joint?.date)]} />} />;
-  };
-
-  const steadySummary = depleted
-    ? `runs out in ${summary.depletion_year} (${depleted.name} ${depleted.age})`
-    : summary.success
-      ? 'no year is short'
-      : 'ends below the target you set';
-
-  return (
-    <StatBand surface={surface} label={label}>
-      {confidence === null && failures.confidence ? (
-        <Stat label="Earliest retirement" value={WORKER_FAILED_TEXT} note={`at ${target}% confidence: the solve stopped before it answered`} noteTone="red">
-          <RetryButton onRetry={failures.confidence} what="the earliest retirement" />
-        </Stat>
-      ) : confidence === null ? (
-        <Stat label="Earliest retirement" value="Working it out…" note={`at ${target}% confidence, over the market paths`} />
-      ) : (
-        <>
-          {confidence.earliest.map((answer) => {
-            const cardLabel = retiresLabel(nameOf(answer.person_uuid), false, basisText);
-            const condition = earliestFor(working.filter((u) => u !== answer.person_uuid).map(nameOf));
-            const steady = confidence.steady.earliest.find((e) => e.person_uuid === answer.person_uuid);
-            if (answer.date === null || answer.age_months === null) {
-              return noDate(cardLabel, <Lines lines={[plannedLine(answer.person_uuid), condition, fallback, steadyLine(steady?.date) ?? 'the plan doesn’t hold even at 75']} />);
-            }
-            return (
-              <Stat
-                key={answer.person_uuid}
-                label={cardLabel}
-                value={monthYear(answer.date)}
-                note={<Lines lines={[`at ${ageText(answer.age_months)}`, plannedLine(answer.person_uuid), condition, fallback, steadyLine(steady?.date)]} />}
-              />
-            );
-          })}
-          {jointCard()}
-        </>
-      )}
-      <Stat
-        label={survivor ? `Lasts to ${survivor.name}’s ${survivor.age}` : 'Lasts the plan'}
-        {...(confidence === null && !failures.confidence
-          ? { value: '…', note: `At steady returns: ${summary.success ? 'yes, ' : ''}${steadySummary}` }
-          : confidence !== null && confidence.basis === 'simulation' && confidence.success_rate !== null
-            ? {
-                value: `${shareText(confidence.success_rate, meetsTarget(confidence.success_rate, confidence.paths, target), target)} of market paths`,
-                tone: meetsTarget(confidence.success_rate, confidence.paths, target) ? ('green' as const) : ('red' as const),
-                note: `At steady returns: ${summary.success ? 'yes, ' : ''}${steadySummary}`,
-              }
-            : { value: summary.success ? 'Yes' : 'No', tone: summary.success ? ('green' as const) : ('red' as const), note: `at steady returns: ${steadySummary}` })}
-      />
-      <Stat
-        label={`Spending supported at ${target}% confidence`}
-        value={run === null ? (failures.simulate ? '—' : '…') : run.confidence_spending === null ? '—' : spendingValue(run.confidence_spending)}
-        {...(run === null && failures.simulate ? { noteTone: 'red' as const } : {})}
-        note={
-          run === null
-            ? failures.simulate
-              ? 'the market simulation stopped before it answered'
-              : 'running the market paths'
-            : run.confidence_spending === null
-              ? 'not worked out for this plan'
-              : !run.confidence_spending.achievable
-                ? `not even no spending holds in ${target}% of markets`
-                : `a month${run.confidence_spending.year === null ? '' : ` in ${run.confidence_spending.year}`}, ${SPENDING_SCOPE_TEXT[run.confidence_spending.scope]}`
-        }
-      >
-        {run === null && failures.simulate && <RetryButton onRetry={failures.simulate} what="the market simulation" />}
-      </Stat>
-      <Stat
-        label="Spending supported at steady returns"
-        value={solved === null ? (failures.solve ? '—' : '…') : spendingValue(solved.sustainable)}
-        {...(solved === null && failures.solve ? { noteTone: 'red' as const } : {})}
-        note={
-          solved === null
-            ? failures.solve
-              ? 'the solve stopped before it answered'
-              : ''
-            : !solved.sustainable.achievable
-              ? 'not even with no spending'
-              : `a month${solved.sustainable.year === null ? '' : ` in ${solved.sustainable.year}`}, ${SPENDING_SCOPE_TEXT[solved.sustainable.scope]}`
-        }
-      >
-        {solved === null && failures.solve && <RetryButton onRetry={failures.solve} what="the spending supported" />}
-      </Stat>
-      <Stat label="Ending balance" value={<Whole cents={summary.ending_balance_cents} />} note={`in ${years[years.length - 1]?.year ?? ''}, at steady returns`} />
-    </StatBand>
-  );
-};
 
 /** The year-by-year table's columns, and the CSV's: projected money in whole units of the ledger's currency. */
 const money = (cents: (y: ProjectionYear) => number) => (y: ProjectionYear) => csvWholeAmount(cents(y));
@@ -423,10 +154,18 @@ const agedPeople = (model: RetirementModel, years: readonly ProjectionYear[]) =>
  * people's ages after the year (empty once a person has died). Every treatment's balance and
  * withdrawals are columns of it, whichever the page's table shows.
  */
-export function yearCsvText(model: RetirementModel, planName: string, today: string, projection: RetirementProjection, basis: DollarBasis = 'today'): string {
+export function yearCsvText(
+  model: RetirementModel,
+  planName: string,
+  today: string,
+  projection: RetirementProjection,
+  basis: DollarBasis = 'today',
+  /** A person's whole name (the page's model calls them by first name): the age columns are named by it. */
+  nameOf: (uuid: string, fallback: string) => string = (_uuid, fallback) => fallback,
+): string {
   const csvColumns: CsvColumn<ProjectionYear>[] = [
     CSV_COLUMNS[0] as CsvColumn<ProjectionYear>,
-    ...agedPeople(model, projection.years).map((p) => ({ name: `age_${fileNamePart(p.name).replace(/-/g, '_')}`, value: (y: ProjectionYear) => livingAge(y, p.uuid) })),
+    ...agedPeople(model, projection.years).map((p) => ({ name: `age_${fileNamePart(nameOf(p.uuid, p.name)).replace(/-/g, '_')}`, value: (y: ProjectionYear) => livingAge(y, p.uuid) })),
     ...CSV_COLUMNS.slice(1),
   ];
   const dollars =
@@ -452,17 +191,19 @@ interface TableProps {
   today: string;
   view: YearView;
   onView: (view: YearView) => void;
+  /** A person's whole name, for the CSV's age columns. */
+  nameOf?: (uuid: string, fallback: string) => string;
 }
 
-const yearCsv = ({ model, planName, today, projection, basis }: Pick<TableProps, 'model' | 'planName' | 'today' | 'projection' | 'basis'>) => (
-  <ExportCsvButton files={[{ label: 'Year by year', fileName: yearCsvFileName(planName, today, basis), build: () => yearCsvText(model, planName, today, projection, basis) }]} />
+const yearCsv = ({ model, planName, today, projection, basis, nameOf }: Pick<TableProps, 'model' | 'planName' | 'today' | 'projection' | 'basis' | 'nameOf'>) => (
+  <ExportCsvButton files={[{ label: 'Year by year', fileName: yearCsvFileName(planName, today, basis), build: () => yearCsvText(model, planName, today, projection, basis, nameOf) }]} />
 );
 
 /**
  * The Year column stays put while the rest of a wide table scrolls sideways under it (a phone
  * shows Balance without losing which year it is): opaque, the card's own colour, above the cells.
  */
-export const STICKY_YEAR_HEAD = 'sticky left-0 z-[1] bg-[var(--color-panel-solid)] [background-image:linear-gradient(var(--surface-subtle),var(--surface-subtle))]';
+export const STICKY_YEAR_HEAD = 'sticky left-0 z-[1] bg-[var(--color-panel-solid)]';
 export const STICKY_YEAR_CELL = 'sticky left-0 z-[1] bg-[var(--color-panel-solid)]';
 
 /** A column the year table can add: one tax treatment's balance or withdrawals (the projection's figures are by treatment, not by account). */
@@ -527,7 +268,7 @@ const TaxTable: React.FC<TableProps> = (props) => {
   return (
     <TableCard
       title="Taxes by year"
-      note={
+      description={
         flat
           ? `${dollars}. The plan uses flat effective rates, so only the totals are known: choose the federal brackets on the Assumptions tab for the parts.`
           : `${dollars}: federal and state income tax and payroll tax. Early withdrawal is the 10% additional tax on traditional money taken before 59½ (20% on an HSA’s before 65 for other than medical costs), part of the total. The bracket is the federal ordinary-income bracket of the next dollar, not the rate on gains.`
@@ -586,10 +327,10 @@ const YEAR_FIGURES: readonly { label: string; cell: (y: ProjectionYear) => React
   { label: 'Income', cell: (y) => <Whole cents={y.income.total_cents} /> },
   { label: 'Spending', cell: (y) => <Whole cents={y.spending.total_cents} /> },
   { label: 'Taxes', cell: (y) => <Whole cents={y.taxes_cents} /> },
-  { label: 'Saved', cell: (y) => <Whole cents={y.contributions_cents + y.surplus_cents} /> },
-  { label: 'Withdrawn', cell: (y) => <Whole cents={y.withdrawals_total_cents} /> },
-  { label: 'Short', cell: (y) => (y.shortfall_cents > 0 ? <Whole cents={y.shortfall_cents} tone="negative" /> : '—') },
+  { label: 'Withdrawals', cell: (y) => (y.withdrawals_total_cents > 0 ? <Whole cents={y.withdrawals_total_cents} /> : '—') },
 ];
+/** The Short column, shown only when a year runs short. */
+const SHORT_FIGURE = { label: 'Short', cell: (y: ProjectionYear) => (y.shortfall_cents > 0 ? <Whole cents={y.shortfall_cents} tone="negative" /> : '—') };
 
 /** The year, with "N months" under a part year. */
 const YearHeading: React.FC<{ y: ProjectionYear }> = ({ y }) => (
@@ -613,13 +354,16 @@ interface YearTableProps extends TableProps {
 const NARROW_TABLE = '(max-width: 519px)';
 
 const YearTable: React.FC<YearTableProps> = (props) => {
-  const { model, years, basis, view, onView, chosen, onChosen } = props;
+  const { model, years: allYears, basis, view, onView, chosen, onChosen } = props;
   const narrow = useMediaQuery(NARROW_TABLE);
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set());
   const baseId = useId();
-  const aged = agedPeople(model, years);
-  const agesLabel = aged.length > 0 ? aged.map((p) => p.name).join(' / ') : 'Ages';
-  const options = yearExtraColumns(years);
+  const aged = agedPeople(model, allYears);
+  const agesLabel = 'Ages';
+  const figures = allYears.some((y) => y.shortfall_cents > 0) ? [...YEAR_FIGURES, SHORT_FIGURE] : YEAR_FIGURES;
+  // The first year of retirement, tinted: where the table turns from saving to drawing.
+  const firstRetired = allYears.find((y) => y.income.salary_cents === 0 && y.withdrawals_total_cents > 0)?.year;
+  const options = yearExtraColumns(allYears);
   const extra = options.filter((o) => chosen.includes(o.key));
   const actions = (
     <Flex gap="3" align="center" wrap="wrap">
@@ -629,6 +373,24 @@ const YearTable: React.FC<YearTableProps> = (props) => {
     </Flex>
   );
   const note = `${dollarsNote(basis, model.settings.inflation_percent)}, at steady returns`;
+  // Whose ages the Ages column gives, in its order.
+  const description = `${note}.${aged.length > 1 ? ` Ages: ${aged.map((p) => p.name).join(' · ')}.` : ''}`;
+  // Five key years first (the start, the last year of work, the first of retirement, the first of
+  // Social Security, the first short), then every year on asking.
+  const [every, setEvery] = useState(false);
+  const key = new Set(keyYears(model, allYears));
+  const years = every ? allYears : allYears.filter((y) => key.has(y.year));
+  const footer =
+    allYears.length > key.size ? (
+      <Flex align="center" justify="between" gap="3" wrap="wrap" px="4" py="3">
+        <Text size="2" color="gray">
+          {every ? `Showing every year, ${allYears.length}` : `Showing ${years.length} of ${allYears.length} years`}
+        </Text>
+        <Button size="2" variant="ghost" onClick={() => setEvery((was) => !was)} aria-expanded={every}>
+          {every ? 'Show the key years' : 'Show every year'}
+        </Button>
+      </Flex>
+    ) : undefined;
   if (narrow) {
     const toggle = (year: number) =>
       setOpen((was) => {
@@ -638,11 +400,11 @@ const YearTable: React.FC<YearTableProps> = (props) => {
         return next;
       });
     return (
-      <TableCard title="Year by year" note={note} minWidth="0px" actions={actions}>
+      <TableCard title="Year by year" description={description} minWidth="0px" actions={actions} {...(footer ? { footer } : {})}>
         <Table.Header>
           <Table.Row>
             <Table.ColumnHeaderCell>Year</Table.ColumnHeaderCell>
-            <MoneyHeaderCell>Balance</MoneyHeaderCell>
+            <MoneyHeaderCell>Savings at year end</MoneyHeaderCell>
             <Table.ColumnHeaderCell width="1%">
               <VisuallyHidden>Details</VisuallyHidden>
             </Table.ColumnHeaderCell>
@@ -673,8 +435,8 @@ const YearTable: React.FC<YearTableProps> = (props) => {
                       <KeyValueList
                         density="compact"
                         items={[
-                          { key: 'ages', label: agesLabel, value: aged.map((p) => livingAge(y, p.uuid) ?? '—').join(' / ') },
-                          ...YEAR_FIGURES.map((f) => ({ key: f.label, label: f.label, value: f.cell(y) })),
+                          { key: 'ages', label: agesLabel, value: aged.map((p) => livingAge(y, p.uuid) ?? '—').join(' · ') },
+                          ...figures.map((f) => ({ key: f.label, label: f.label, value: f.cell(y) })),
                           ...extra.map((c) => ({ key: c.key, label: c.label, value: <Whole cents={c.cents(y)} /> })),
                         ]}
                       />
@@ -689,28 +451,28 @@ const YearTable: React.FC<YearTableProps> = (props) => {
     );
   }
   return (
-    <TableCard title="Year by year" note={note} minWidth={`${900 + extra.length * 120}px`} actions={actions}>
+    <TableCard title="Year by year" description={description} minWidth={`${900 + extra.length * 120}px`} actions={actions} {...(footer ? { footer } : {})}>
       <Table.Header>
         <Table.Row>
           <Table.ColumnHeaderCell className={STICKY_YEAR_HEAD}>Year</Table.ColumnHeaderCell>
           <Table.ColumnHeaderCell>{agesLabel}</Table.ColumnHeaderCell>
-          {YEAR_FIGURES.map((f) => (
+          {figures.map((f) => (
             <MoneyHeaderCell key={f.label}>{f.label}</MoneyHeaderCell>
           ))}
           {extra.map((c) => (
             <MoneyHeaderCell key={c.key}>{c.label}</MoneyHeaderCell>
           ))}
-          <MoneyHeaderCell>Balance</MoneyHeaderCell>
+          <MoneyHeaderCell>Savings at year end</MoneyHeaderCell>
         </Table.Row>
       </Table.Header>
       <Table.Body>
         {years.map((y) => (
-          <TableRow key={y.year}>
-            <Table.RowHeaderCell className={STICKY_YEAR_CELL}>
+          <TableRow key={y.year} {...(y.year === firstRetired ? { className: 'bg-[var(--surface-subtle)]' } : {})}>
+            <Table.RowHeaderCell className={`${STICKY_YEAR_CELL} font-bold`}>
               <YearHeading y={y} />
             </Table.RowHeaderCell>
-            <Table.Cell>{aged.map((p) => livingAge(y, p.uuid) ?? '—').join(' / ')}</Table.Cell>
-            {YEAR_FIGURES.map((f) => (
+            <Table.Cell>{aged.map((p) => livingAge(y, p.uuid) ?? '—').join(' · ')}</Table.Cell>
+            {figures.map((f) => (
               <MoneyCell key={f.label}>{f.cell(y)}</MoneyCell>
             ))}
             {extra.map((c) => (
@@ -718,7 +480,7 @@ const YearTable: React.FC<YearTableProps> = (props) => {
                 <Whole cents={c.cents(y)} />
               </MoneyCell>
             ))}
-            <MoneyCell>
+            <MoneyCell className="font-bold">
               <Whole cents={y.total_balance_cents} />
             </MoneyCell>
           </TableRow>
@@ -739,14 +501,13 @@ export function comparedBalances(mine: readonly ProjectionYear[], theirs: readon
   return [...new Set([...a.keys(), ...b.keys()])].sort((x, y) => x - y).map((year) => ({ year, mine: a.get(year) ?? null, theirs: b.get(year) ?? null }));
 }
 
-/** A second plan beside the one shown: its cards, and its total-balance line on one chart with this one's. */
+/** A second plan beside the one shown: its four answers, and its total-balance line on one chart with this one's. */
 const Comparison: React.FC<{ planUuid: string; planName: string; otherName: string; years: readonly ProjectionYear[]; basis: DollarBasis }> = ({ planUuid, planName, otherName, years, basis }) => {
   const { data, isError, refetch } = useRetirementModelQuery(planUuid);
   const model = data && data.plan.uuid === planUuid ? data.model : undefined;
   const other = useRetirementProjection(model);
-  const solved = useRetirementSolved(model);
-  const confidence = useRetirementConfidence(model);
   const run = useRetirementSimulation(model);
+  const ways = useRetirementWays(model);
   if (isError && !model) {
     return (
       <Notice tone="danger" title={`Couldn’t load ${otherName}`} actions={<RetryButton onRetry={() => void refetch()} what={otherName} size="2" />}>
@@ -766,13 +527,11 @@ const Comparison: React.FC<{ planUuid: string; planName: string; otherName: stri
       <Text as="p" weight="bold">
         Compared with {otherName}
       </Text>
-      <AnswerCards
+      <OverviewBand
         model={model}
-        projection={other}
-        solved={solved.value}
-        confidence={confidence.value}
         run={run.value}
-        failures={failuresOf({ solve: solved, confidence, simulate: run })}
+        ways={ways.value}
+        failures={{ simulate: run.status === 'failed' ? run.retry : undefined, ways: ways.status === 'failed' ? ways.retry : undefined }}
         surface="card"
         label={`${otherName} at a glance`}
       />
@@ -798,105 +557,6 @@ const Comparison: React.FC<{ planUuid: string; planName: string; otherName: stri
         />
       </ChartFigure>
     </PageStack>
-  );
-};
-
-/** Each model warning's title, over its message. */
-export const WARNING_TITLES: Record<RetirementModelWarning['code'], string> = {
-  BALANCE_UNAVAILABLE: 'Left out of the plan',
-  TAX_SPLIT_INVALID: 'Left out of the plan',
-  CASH_FLOW_INVALID: 'Left out of the plan',
-  SETTINGS_INVALID: 'The base plan’s phases are used',
-  ASSET_MIX_MISSING: 'A mix is assumed',
-  DEATH_AGE_PASSED: 'A death age has passed',
-  PENSION_SURVIVOR_UNSET: 'A pension stops at a death',
-  SURPLUS_NO_ACCOUNT: 'No account to save in',
-  NEGATIVE_BALANCE: 'A balance is below zero',
-  CONTRIBUTION_CAPPED: 'Contributions over the limit',
-  PLAN_TOO_LARGE: 'Too large to project',
-  SALARY_WITHOUT_RETIREMENT_AGE: 'A salary is left out',
-  SS_BENEFIT_ASSUMES_WORK: 'Social Security may be overstated',
-  WARNINGS_UNAVAILABLE: 'Some checks are missing',
-  PLAN_ACCOUNT_LIMIT: 'Too many accounts included',
-  EARLY_WITHDRAWAL_PENALTY: 'An early-withdrawal tax is paid',
-  SPENDING_UNDERSTATED: 'Spending may be understated',
-  HEALTHCARE_DOUBLE_COUNTED: 'Healthcare may be counted twice',
-  SS_BENEFIT_MISSING: 'No Social Security entered',
-  NO_CONTRIBUTIONS: 'Nothing saved while working',
-  LOAN_END_UNSET: 'A loan payment never ends',
-  NOT_US_CURRENCY: 'The plan’s rules are US federal',
-  INPUT_STALE: 'A figure is out of date',
-  SS_EARNINGS_TEST: 'Benefits withheld while working',
-};
-
-/** The tab that fixes each warning, where one does. */
-export const WARNING_TABS: Partial<Record<RetirementModelWarning['code'], RetirementTab>> = {
-  ASSET_MIX_MISSING: 'accounts',
-  SURPLUS_NO_ACCOUNT: 'accounts',
-  NEGATIVE_BALANCE: 'accounts',
-  CONTRIBUTION_CAPPED: 'accounts',
-  PLAN_ACCOUNT_LIMIT: 'accounts',
-  NO_CONTRIBUTIONS: 'accounts',
-  EARLY_WITHDRAWAL_PENALTY: 'accounts',
-  DEATH_AGE_PASSED: 'people',
-  SS_BENEFIT_MISSING: 'people',
-  PENSION_SURVIVOR_UNSET: 'events',
-  SPENDING_UNDERSTATED: 'spending',
-  HEALTHCARE_DOUBLE_COUNTED: 'spending',
-  LOAN_END_UNSET: 'spending',
-  NOT_US_CURRENCY: 'assumptions',
-  SS_EARNINGS_TEST: 'people',
-};
-
-/** The tab that fixes a warning: an out-of-date figure's own (an account's on Accounts, a person's on People), else its code's. */
-export function warningTab(warning: RetirementModelWarning): RetirementTab | undefined {
-  if (warning.code === 'INPUT_STALE') return warning.account_uuid ? 'accounts' : 'people';
-  return WARNING_TABS[warning.code];
-}
-
-/** Each tab as a button names it. */
-const TAB_NAMES: Record<RetirementTab, string> = {
-  overview: 'Overview',
-  people: 'People',
-  spending: 'Spending',
-  events: 'Income & events',
-  accounts: 'Accounts',
-  assumptions: 'Assumptions',
-};
-
-/**
- * The model's warnings, after the answers so a phone shows the dates first: one shown as it is;
- * more folded into one "N things to check" (their titles said), opened to each warning with its
- * button to the tab that fixes it.
- */
-export const ThingsToCheck: React.FC<{ checks: readonly React.ReactNode[]; titles: readonly string[] }> = ({ checks, titles }) => {
-  const [open, setOpen] = useState(false);
-  if (checks.length === 0) return null;
-  if (checks.length === 1) return <>{checks[0]}</>;
-  const distinct = [...new Set(titles)];
-  return (
-    <Card size="2">
-      <Collapsible.Root open={open} onOpenChange={setOpen}>
-        <Flex direction="column" gap="2">
-          <Collapsible.Trigger asChild>
-            <Button variant="ghost" color="amber" size="2" className="self-start">
-              {checks.length} things to check
-              <ChevronDown size={15} aria-hidden="true" className={open ? 'rotate-180 transition-transform' : 'transition-transform'} />
-            </Button>
-          </Collapsible.Trigger>
-          {!open && (
-            <Text as="p" size="2" color="gray">
-              {distinct.join(' · ')}
-            </Text>
-          )}
-        </Flex>
-        <Collapsible.Content>
-          <Flex direction="column" gap="3" mt="3">
-            {checks}
-          </Flex>
-        </Collapsible.Content>
-      </Collapsible.Root>
-    </Card>
   );
 };
 
@@ -931,7 +591,7 @@ const AssumedForYou: React.FC<{
                   <li>
                     <Text size="2">{item.text}</Text>
                     <Button size="1" variant="soft" onClick={() => openTab(item.tab)}>
-                      Change on {TAB_NAMES[item.tab]}
+                      Change on {tabWords(item.tab)}
                     </Button>
                   </li>
                 </Flex>
@@ -944,7 +604,6 @@ const AssumedForYou: React.FC<{
   </Card>
 );
 
-/** Overview: the plan's answers, its charts and its year-by-year table. */
 /** The Overview's view choices the address keeps (shareable, a reload keeps them): `?compare=`, `?years=taxes`, `?dollars=future`. */
 const COMPARE_PARAM = 'compare';
 const YEARS_PARAM = 'years';
@@ -973,27 +632,13 @@ function useParamChoice<T extends string>(name: string, fallback: T, allowed: re
 
 const YEAR_VIEWS: readonly YearView[] = ['years', 'taxes'];
 
-/** What a scenario changes from its base, at the top of its Overview: each row of its own and the settings it sets. */
-const ScenarioSummary: React.FC<RetirementTabProps> = ({ answer, plan, base }) => {
-  const lines = scenarioChanges(answer, plan);
-  return (
-    <SectionCard title="What this scenario changes" description={`From the base plan, ${base.name}. Everything else follows the base.`} padded>
-      {lines.length === 0 ? (
-        <Text as="p" size="2" color="gray">
-          Nothing yet: this scenario is the base plan as it is. Change a figure on any tab to try another choice.
-        </Text>
-      ) : (
-        <KeyValueList density="compact" labels="whole" items={lines.map((line, at) => ({ key: `${line.what}-${at}`, label: line.what, value: line.changes.join(', ') }))} />
-      )}
-    </SectionCard>
-  );
-};
-
+/**
+ * Overview: the plan's four answers in the band; when the planned ages don't hold, why and the
+ * ways to get there; Things to check; one toolbar for the charts (compare with, the dollars,
+ * compare all scenarios); the charts; and the years, five key ones first.
+ */
 const RetirementOverview: React.FC<RetirementTabProps> = (props) => {
-  const { answer, plan, base, scenarios, projection, today, openTab, isScenario } = props;
-  const solved = useRetirementSolved(answer.model);
-  const confidence = useRetirementConfidence(answer.model);
-  const run = useRetirementSimulation(answer.model);
+  const { answer, plan, base, scenarios, projection, today, isScenario, tabHref, choosePlan, run, ways } = props;
   const others = [base, ...scenarios].filter((p) => p.uuid !== plan.uuid);
   const [compareWith, setCompareWith] = useParamChoice<string>(COMPARE_PARAM, NONE, [NONE, ...others.map((p) => p.uuid)]);
   const [yearView, setYearView] = useParamChoice<YearView>(YEARS_PARAM, 'years', YEAR_VIEWS);
@@ -1004,172 +649,127 @@ const RetirementOverview: React.FC<RetirementTabProps> = (props) => {
     writeStoredJson('session', COLUMNS_KEY, keys);
   };
   const [allScenarios, setAllScenarios] = useState(false);
+  // The all-scenarios table's row for this plan reads these; worked out only while it is open.
+  const solved = useRetirementSolved(allScenarios ? answer.model : undefined);
+  const confidence = useRetirementConfidence(allScenarios ? answer.model : undefined);
   const [assumedOpen, setAssumedOpen] = useState(false);
   const assumedRef = useRef<HTMLDivElement>(null);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const glossaryRef = useRef<HTMLDivElement>(null);
+  const changes = usePlanChanges({ plan, base, isScenario, choosePlan });
+  const fullName = useHouseholdName();
   const compared = others.find((p) => p.uuid === compareWith);
   const years = useMemo(() => yearsInDollars(projection.years, answer.model, basis), [projection.years, answer.model, basis]);
   const bands = useMemo(() => (run.value ? byYearInDollars(run.value.bands, answer.model, basis) : undefined), [run.value, answer.model, basis]);
   const chartDollars = dollarsNote(basis, answer.model.settings.inflation_percent);
   const dollarsLabelId = useId();
+  const compareLabelId = useId();
+  const gapId = useId().replace(/:/g, '');
   const markers = useMemo(() => yearMarkers(answer.model), [answer.model]);
   const assumed = useMemo(() => assumedForYou(answer), [answer]);
-  const noOne = !answer.model.people.some((p) => p.in_plan);
+  const checks = useMemo(() => thingsToCheck(answer, today), [answer, today]);
   const { settings } = answer.model;
-  const ssCut = settings.social_security_enabled !== false && settings.ss_cut.enabled ? settings.ss_cut : null;
-  const noStateTax = settings.tax_mode === 'federal' && settings.state_tax_percent === 0;
-  const showAssumed = () => {
-    setAssumedOpen(true);
-    assumedRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
-  };
+  const target = settings.simulation.target_success_percent;
+  const holds = run.value ? planHolds(run.value) : null;
+  const noOne = !answer.model.people.some((p) => p.in_plan);
   const showGlossary = () => {
     setGlossaryOpen(true);
     glossaryRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
     glossaryRef.current?.focus({ preventScroll: true });
   };
-  const failures = failuresOf({ solve: solved, confidence, simulate: run });
-  const tabButton = (tab: RetirementTab, words = `Go to ${TAB_NAMES[tab]}`) => (
-    <Button size="2" variant="soft" onClick={() => openTab(tab)}>
-      {words}
-    </Button>
-  );
-
-  // The things to check, after the answers: each warning with the tab that fixes it.
-  const checks: React.ReactNode[] = answer.warnings.map((warning) => {
-    const tab = warningTab(warning);
-    return (
-      <Notice
-        key={`${warning.code}-${warning.account_uuid ?? ''}-${warning.cash_flow_uuid ?? ''}-${warning.person_uuid ?? ''}`}
-        tone="warn"
-        title={WARNING_TITLES[warning.code]}
-        {...(tab ? { actions: tabButton(tab) } : {})}
-      >
-        {warning.message}
-      </Notice>
-    );
-  });
-  if (!answer.money.us && !answer.warnings.some((w) => w.code === 'NOT_US_CURRENCY')) {
-    checks.push(
-      <Notice key="not-us" tone="warn" title={WARNING_TITLES.NOT_US_CURRENCY} actions={tabButton('assumptions')}>
-        This ledger’s currency is {answer.money.currency}, and the plan’s tax and Social Security follow US federal rules. Use flat tax rates and turn Social Security off on the Assumptions tab.
-      </Notice>,
-    );
-  }
-  const checkTitles = [
-    ...answer.warnings.map((w) => WARNING_TITLES[w.code]),
-    ...(checks.length > answer.warnings.length ? [WARNING_TITLES.NOT_US_CURRENCY] : []),
-  ];
 
   return (
     <PageStack roomy>
-      <RetirementSetupGuide key={plan.uuid} answer={answer} planUuid={plan.uuid} openTab={openTab} />
-      {noOne && (
-        <Notice tone="warn" title="No one is in the plan" actions={tabButton('people')}>
-          Add the people who work and retire on the People tab: the plan’s years run to their planning age.
-        </Notice>
-      )}
-      <AnswerCards
-        model={answer.model}
-        projection={projection}
-        solved={solved.value}
-        confidence={confidence.value}
-        run={run.value}
-        failures={failures}
-        label={`${plan.name} at a glance`}
-        onShowAssumed={showAssumed}
-      />
-      <Flex direction="column" gap="2" aria-label="What the answer assumes" role="group">
-        <Flex align="center" gap="3" wrap="wrap">
-          <Text as="p" size="2" color="gray">
-            {basis === 'today' ? 'In today’s dollars, after inflation.' : 'These answers are in today’s dollars, after inflation; the charts and the table below are in future dollars.'}
-          </Text>
-          <Button size="1" variant="ghost" onClick={showGlossary} aria-expanded={glossaryOpen}>
+      <Flex direction="column" gap="2">
+        <OverviewBand
+          model={answer.model}
+          run={run.value}
+          ways={ways.value}
+          failures={{ simulate: run.status === 'failed' ? run.retry : undefined, ways: ways.status === 'failed' ? ways.retry : undefined }}
+          label={`${plan.name} at a glance`}
+          gapId={gapId}
+        />
+        <Text as="p" size="2" color="gray">
+          {basis === 'today' ? 'In today’s dollars, after inflation.' : 'These answers are in today’s dollars, after inflation; the charts and the table are in future dollars.'} Planned is what you set on People; earliest that
+          holds is the soonest the plan holds in {target}% of markets.{' '}
+          <NoticeLink size="2" onClick={showGlossary} aria-expanded={glossaryOpen}>
             What these mean
-          </Button>
-        </Flex>
-        {ssCut && (
-          <Flex align="center" gap="3" wrap="wrap">
-            <Text size="2">
-              Social Security reduced {ssCut.percent}% from {ssCut.from_year}
-            </Text>
-            <Button size="1" variant="ghost" onClick={() => openTab('assumptions')}>
-              Change on Assumptions
-            </Button>
-          </Flex>
-        )}
-        {noStateTax && (
-          <Flex align="center" gap="3" wrap="wrap">
-            <Text size="2">Federal tax only — no state tax set</Text>
-            <Button size="1" variant="ghost" onClick={() => openTab('assumptions')}>
-              Set a state rate
-            </Button>
-          </Flex>
-        )}
+          </NoticeLink>
+        </Text>
       </Flex>
-      {isScenario && <ScenarioSummary {...props} />}
-      <ThingsToCheck checks={checks} titles={checkTitles} />
-      <AssumedForYou items={assumed} open={assumedOpen} onOpenChange={setAssumedOpen} openTab={openTab} anchor={assumedRef} />
-      <RetirementGlossary target={settings.simulation.target_success_percent} open={glossaryOpen} onOpenChange={setGlossaryOpen} anchor={glossaryRef} />
 
-      {others.length > 0 && (
-        <Flex align="center" gap="3" wrap="wrap">
-          <Text size="2" color="gray">
-            Compare with
-          </Text>
-          <Select.Root value={compared ? compared.uuid : NONE} onValueChange={setCompareWith} size="2">
-            <Select.Trigger aria-label="Compare with" />
-            <Select.Content>
-              <Select.Item value={NONE}>Nothing</Select.Item>
-              {others.map((p) => (
-                <Select.Item key={p.uuid} value={p.uuid}>
-                  {p.uuid === base.uuid ? `Base: ${p.name}` : p.name}
-                </Select.Item>
-              ))}
-            </Select.Content>
-          </Select.Root>
+      {holds && run.value && !holds.holds && (
+        <PlanGapSection
+          id={gapId}
+          model={answer.model}
+          run={run.value}
+          holds={holds}
+          ways={ways.value}
+          waysFailed={ways.status === 'failed' ? ways.retry : undefined}
+          busy={changes.busy}
+          onTry={(way: Way) => void changes.tryInScenario(way.title, way.change)}
+          onTryScenario={() => void changes.tryInScenario('Trying ways to hold', {})}
+          onUseEarliest={(way: Way) => void changes.apply(way.change, 'Retirement ages saved to this plan')}
+        />
+      )}
+
+      <ThingsToCheck items={checks} tabHref={tabHref} />
+
+      <Card size="1">
+        <Flex align="center" justify="between" gap="4" wrap="wrap" role="group" aria-label="Chart options">
+          <Flex align="center" gap="4" wrap="wrap">
+            {others.length > 0 && (
+              <Flex align="center" gap="2">
+                <Text size="2" color="gray" id={compareLabelId}>
+                  Compare with
+                </Text>
+                <Select.Root value={compared ? compared.uuid : NONE} onValueChange={setCompareWith} size="2">
+                  <Select.Trigger aria-labelledby={compareLabelId} />
+                  <Select.Content>
+                    <Select.Item value={NONE}>Nothing</Select.Item>
+                    {others.map((p) => (
+                      <Select.Item key={p.uuid} value={p.uuid}>
+                        {p.uuid === base.uuid ? `Base: ${p.name}` : p.name}
+                      </Select.Item>
+                    ))}
+                  </Select.Content>
+                </Select.Root>
+              </Flex>
+            )}
+            <Flex align="center" gap="2">
+              <Text size="2" color="gray" id={dollarsLabelId}>
+                Figures in
+              </Text>
+              <SegmentedControl.Root value={basis} onValueChange={(value) => setBasis(value as DollarBasis)} size="2" aria-labelledby={dollarsLabelId}>
+                <SegmentedControl.Item value="today">Today’s dollars</SegmentedControl.Item>
+                <SegmentedControl.Item value="future">Future dollars</SegmentedControl.Item>
+              </SegmentedControl.Root>
+            </Flex>
+          </Flex>
           {scenarios.length > 0 && (
-            <Button size="2" variant="soft" color="gray" aria-expanded={allScenarios} onClick={() => setAllScenarios((open) => !open)}>
+            <NoticeLink size="2" aria-expanded={allScenarios} onClick={() => setAllScenarios((open) => !open)}>
               {allScenarios ? 'Hide the comparison of all scenarios' : 'Compare all scenarios'}
-            </Button>
+            </NoticeLink>
           )}
         </Flex>
-      )}
-      {allScenarios && (
-        <ScenarioComparisonTable
-          base={base}
-          scenarios={scenarios}
-          shownUuid={plan.uuid}
-          shown={{ answer, projection, solved, confidence, run }}
-          target={settings.simulation.target_success_percent}
-        />
-      )}
+      </Card>
+      {allScenarios && <ScenarioComparisonTable base={base} scenarios={scenarios} shownUuid={plan.uuid} shown={{ answer, projection, solved, confidence, run }} target={target} />}
       {compared && <Comparison planUuid={compared.uuid} planName={plan.name} otherName={compared.name} years={years} basis={basis} />}
 
-      <Flex align="center" gap="3" wrap="wrap">
-        <Text size="2" color="gray" id={dollarsLabelId}>
-          Charts and table in
-        </Text>
-        <SegmentedControl.Root value={basis} onValueChange={(value) => setBasis(value as DollarBasis)} size="1" aria-labelledby={dollarsLabelId}>
-          <SegmentedControl.Item value="today">Today’s dollars</SegmentedControl.Item>
-          <SegmentedControl.Item value="future">Future dollars</SegmentedControl.Item>
-        </SegmentedControl.Root>
-      </Flex>
-      {!noOne && (
-        <RetirementSimulationSection
-          model={answer.model}
-          plan={plan}
-          base={base}
-          years={years}
-          run={run.value}
-          onRetry={run.status === 'failed' ? run.retry : undefined}
-          bands={bands}
-          dollars={dollarsText(basis)}
-        />
-      )}
-      <BurnDownChart years={years} markers={markers} dollars={chartDollars} />
-      <IncomeSpendingChart years={years} dollars={chartDollars} />
-      <RetirementYearFlow years={years} note={chartDollars} />
+      {!noOne &&
+        (run.value ? (
+          <SimulationFanChart run={run.value} years={years} {...(bands ? { bands } : {})} dollars={dollarsText(basis)} title="Total savings" />
+        ) : run.status === 'failed' ? (
+          <Notice tone="danger" title="Couldn’t run the market simulation" actions={<RetryButton onRetry={run.retry} what="the market simulation" size="2" />}>
+            The simulation stopped before it answered. Retry runs it again.
+          </Notice>
+        ) : (
+          <PageLoader label="Running the markets…" />
+        ))}
+      <Grid columns={{ initial: '1', lg: '2' }} gap="5" align="start">
+        <IncomeSpendingChart years={years} dollars={chartDollars} />
+        <BurnDownChart years={years} markers={markers} dollars={chartDollars} />
+      </Grid>
       {yearView === 'years' ? (
         <YearTable
           model={answer.model}
@@ -1180,25 +780,20 @@ const RetirementOverview: React.FC<RetirementTabProps> = (props) => {
           today={today}
           view={yearView}
           onView={setYearView}
+          nameOf={fullName}
           chosen={columns}
           onChosen={setColumns}
         />
       ) : (
-        <TaxTable model={answer.model} projection={projection} years={years} basis={basis} planName={plan.name} today={today} view={yearView} onView={setYearView} />
+        <TaxTable model={answer.model} projection={projection} years={years} basis={basis} planName={plan.name} today={today} view={yearView} onView={setYearView} nameOf={fullName} />
       )}
 
-      <Notice tone="info" title="Assumptions & method" actions={tabButton('assumptions', 'See the assumptions')}>
-        Returns: {returnSetLabel(settings.return_set)}. Inflation {percentText(settings.inflation_percent)} a year,{' '}
-        {settings.tax_mode === 'federal'
-          ? `the federal tax brackets with required distributions${settings.state_tax_percent > 0 ? ` and a ${percentText(settings.state_tax_percent)} state tax` : ''},`
-          : 'flat tax rates,'}{' '}
-        and withdrawals {settings.withdrawal_order === 'conventional' ? 'from cash and taxable accounts first, Roth and HSA last' : 'from every account by its balance'}.{' '}
-        {basis === 'today'
-          ? 'Every figure is in today’s dollars, after inflation, rounded to whole dollars.'
-          : 'The answers are in today’s dollars, after inflation; the charts and the table in future dollars, each year’s own at the plan’s inflation. Rounded to whole dollars.'}
-      </Notice>
+      {assumed.length > 0 && <AssumedForYou items={assumed} open={assumedOpen} onOpenChange={setAssumedOpen} openTab={props.openTab} anchor={assumedRef} />}
+      <RetirementGlossary target={target} open={glossaryOpen} onOpenChange={setGlossaryOpen} anchor={glossaryRef} />
+      {!noOne && <SimulationMethod model={answer.model} plan={plan} base={base} />}
     </PageStack>
   );
 };
 
 export default RetirementOverview;
+

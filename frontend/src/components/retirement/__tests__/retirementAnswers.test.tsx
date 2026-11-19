@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { DEFAULT_RETIREMENT_SETTINGS, projectRetirement, type RetirementModel, type RetirementModelPerson } from '@nuggets/shared';
 import { renderWithProviders } from '../../../test/renderWithProviders';
-import { AnswerCards, yearMarkers } from '../RetirementOverview';
+import { yearMarkers } from '../RetirementOverview';
 import { IncomeSpendingChart } from '../RetirementCharts';
 import { milestoneText } from '../retirementText';
 import { firstRetiredYear } from '../RetirementSpending';
@@ -80,26 +80,6 @@ describe('the household retirement in words and years', () => {
     // A retirement in January is that year's.
     expect(firstRetiredYear(model([person({ birth_date: '1970-01-15' })]))).toBe(2035);
     expect(firstRetiredYear(model([person({ retirement_age_months: null })]))).toBeNull();
-  });
-});
-
-describe('AnswerCards', () => {
-  it('says “More than” when the spending search stopped at its bound', () => {
-    const plan = model([person({ retirement_age_months: null })]);
-    renderWithProviders(
-      <Theme>
-        <AnswerCards
-          model={plan}
-          projection={projectRetirement(plan)}
-          label="Plan"
-          confidence={null}
-          run={null}
-          solved={{ earliest: [], sustainable: { scope: 'optional', multiplier: 2, monthly_spending_cents: 500_000, year: 2027, achievable: true, capped: true } }}
-        />
-      </Theme>,
-    );
-    const band = screen.getByRole('group', { name: 'Plan' });
-    expect(within(band).getByText(/More than/)).toHaveTextContent('More than $5,000');
   });
 });
 

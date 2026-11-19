@@ -3,9 +3,8 @@ import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
-import { Button, Flex, Grid, Link as TextLink, Table, Text } from '@radix-ui/themes';
+import { Button, Flex, Grid, Heading, Link as TextLink, Table, Text } from '@radix-ui/themes';
 import {
-  DEFAULT_RETIREMENT_SETTINGS,
   RETIREMENT_FIGURES,
   RETIREMENT_RETURN_RISK,
   oldestFigureAsOf,
@@ -26,16 +25,13 @@ import {
   SIMULATION_SEED_MAX,
   SIMULATION_TARGET_MAX,
   SIMULATION_TARGET_MIN,
-  mergeRetirementSettings,
-  retirementPlanSettingsPatchSchema,
   type RetirementPlanSettings,
-  type RetirementPlanSettingsPatch,
 } from '@nuggets/shared';
 import FormCard from '../FormCard';
 import FormSection, { ToggleField } from '../FormSection';
 import FormActions from '../FormActions';
 import SectionCard from '../SectionCard';
-import Notice from '../Notice';
+import Notice, { NoticeLink } from '../Notice';
 import { PageStack } from '../PageContainer';
 import { SMALL_TEXT } from '../templateStyles';
 import { useUpdateRetirementPlanMutation } from '../../hooks/queries/retirement';
@@ -44,7 +40,8 @@ import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { readStoredJson, writeStored } from '../../utils/storage';
 import { AmountField, SelectField, TextNumberField, amountValue, choicesOf, numberText } from './formParts';
-import { SPENDING_CURVE_LABELS, TAX_MODE_LABELS, WITHDRAWAL_ORDER_LABELS, mediumDate, percentText, returnSetLabel } from './retirementText';
+import { TAX_MODE_LABELS, WITHDRAWAL_ORDER_LABELS, mediumDate, percentText, returnSetLabel } from './retirementText';
+import { storedSettings } from './planChanges';
 import type { RetirementTabProps } from './types';
 
 const rate = (label: string) => numberText(label, 0, 100, { decimals: 3 });
@@ -117,27 +114,6 @@ function settingsOf(form: RetirementAssumptionsFormData): RetirementPlanSettings
   };
 }
 
-/** What a scenario's settings change from the base's: only the values that differ, one object deep. */
-export function settingsPatch(base: RetirementPlanSettings, next: RetirementPlanSettings): RetirementPlanSettingsPatch {
-  const patch: Record<string, unknown> = {};
-  for (const key of Object.keys(next) as (keyof RetirementPlanSettings)[]) {
-    const a = base[key];
-    const b = next[key];
-    if (typeof b === 'object' && b !== null) {
-      const inner: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(b)) if ((a as Record<string, unknown>)[k] !== v) inner[k] = v;
-      if (Object.keys(inner).length > 0) patch[key] = inner;
-    } else if (a !== b) patch[key] = b;
-  }
-  return patch as RetirementPlanSettingsPatch;
-}
-
-/** The base plan's effective settings, from its stored document. */
-const baseSettingsOf = (stored: Record<string, unknown>): RetirementPlanSettings => {
-  const parsed = retirementPlanSettingsPatchSchema.safeParse(stored);
-  return mergeRetirementSettings(DEFAULT_RETIREMENT_SETTINGS, parsed.success ? parsed.data : {});
-};
-
 const TAX_FIELDS: { key: keyof RetirementAssumptionsFormData['effective_tax_percent']; label: string }[] = [
   { key: 'salary', label: 'Salary' },
   { key: 'social_security', label: 'Social Security' },
@@ -172,7 +148,7 @@ export const MethodNotes: React.FC = () => (
       Market ups and downs are simulated separately, on the Overview: the same plan over many random market paths (Market ups and downs).
     </Text>
     <Text as="p" color="gray" className={SMALL_TEXT}>
-      Healthcare after work is a spending line of its own for each adult (a Marketplace premium before 65, then Medicare; People tab). Traditional money taken before 59½ owes the 10% early-withdrawal tax (not a workplace plan left at 55 or later, nor a 457(b)); Roth withdrawals come out of contributions first. Not modeled yet: 72(t) payments and Roth ladders, Social Security for an unmarried partner, divorced spouses or children, and claiming strategies such as taking a survivor benefit early and one’s own at 70. {RETIREMENT_TAX_NOT_MODELLED}
+      Healthcare is a spending line of its own for each person the plan covers (an adult’s Marketplace premium before 65, then Medicare; a child’s Marketplace premium to an age once no one works; Healthcare tab). Traditional money taken before 59½ owes the 10% early-withdrawal tax (not a workplace plan left at 55 or later, nor a 457(b)); Roth withdrawals follow the account’s recorded Roth basis (its page records it): an IRA’s contributions first, then conversions, then earnings; a 401(k)’s pro rata; with no basis recorded, all of it counts as contributions. Not modeled yet: 72(t) payments and Roth ladders, Social Security for an unmarried partner, divorced spouses or children, and claiming strategies such as taking a survivor benefit early and one’s own at 70. {RETIREMENT_TAX_NOT_MODELLED}
     </Text>
   </Flex>
 );
@@ -245,6 +221,9 @@ export const TaxTablesCard: React.FC = () => {
   );
 };
 
+/** The settings the Social Security, Healthcare and Spending tabs save, not this one. */
+const OTHER_TABS_SETTINGS: readonly string[] = ['ss_cut', 'healthcare_extra_inflation_percent', 'spending_curve', 'phases', 'survivor_spending_percent'];
+
 /** Where a plan's unsaved Assumptions edits are kept for the tab's session (session storage): one draft a plan. */
 const draftKey = (planUuid: string): string => `retirement.assumptionsDraft.${planUuid}`;
 
@@ -253,7 +232,7 @@ const draftKey = (planUuid: string): string => `retirement.assumptionsDraft.${pl
  * disclosure. Edits not saved yet are kept as the plan's draft while the page moves to another tab
  * or plan (the tab's form unmounts), and are there again on coming back, until saved or discarded.
  */
-const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, base, isScenario }) => {
+const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, base, isScenario, tabHref }) => {
   const update = useUpdateRetirementPlanMutation();
   const effective = answer.model.settings;
   const initial = createRetirementAssumptionsForm(effective);
@@ -280,13 +259,22 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
     writeStored('session', key, null);
     reset(initial);
   };
-  const [returnSet, curve, cutEnabled, taxMode, ssEnabled] = useWatch({ control, name: ['return_set', 'spending_curve', 'ss_cut.enabled', 'tax_mode', 'social_security_enabled'] });
+  const [returnSet, taxMode, ssEnabled] = useWatch({ control, name: ['return_set', 'tax_mode', 'social_security_enabled'] });
   const { errors } = formState;
-  const scenarioChanges = isScenario ? Object.keys(plan.settings).length : 0;
+  // The settings other tabs own (the trust-fund cut on Social Security, the curve on Spending):
+  // neither counted here nor dropped by Use base.
+  const otherTabs = (key: string) => OTHER_TABS_SETTINGS.includes(key);
+  const scenarioChanges = isScenario ? Object.keys(plan.settings).filter((k) => !otherTabs(k)).length : 0;
 
   const save = async (values: RetirementAssumptionsFormData) => {
-    const next = settingsOf(values);
-    const settings = isScenario ? settingsPatch(baseSettingsOf(base.settings), next) : next;
+    // The trust-fund allowance (Social Security), healthcare's inflation (Healthcare) and the spending curve (Spending) are saved on
+    // their own tabs: the plan's own, never a draft's older copy.
+    const next = {
+      ...settingsOf(values),
+      ss_cut: effective.ss_cut,
+      healthcare_extra_inflation_percent: effective.healthcare_extra_inflation_percent,
+      spending_curve: effective.spending_curve, phases: effective.phases, survivor_spending_percent: effective.survivor_spending_percent };
+    const settings = storedSettings(next, base, isScenario);
     try {
       // As of the plan read: a save of someone else's since is refused (STALE_WRITE), not overwritten.
       await update.mutateAsync({ uuid: plan.uuid, data: { settings, if_updated_at: plan.updated_at } });
@@ -300,7 +288,8 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
 
   const restoreBase = async () => {
     try {
-      await update.mutateAsync({ uuid: plan.uuid, data: { settings: {}, if_updated_at: plan.updated_at } });
+      const kept = Object.fromEntries(Object.entries(plan.settings).filter(([k]) => otherTabs(k)));
+      await update.mutateAsync({ uuid: plan.uuid, data: { settings: kept, if_updated_at: plan.updated_at } });
       toast.success('The base plan’s assumptions again');
     } catch (err) {
       logger.error({ err }, 'Failed to reset scenario assumptions');
@@ -310,8 +299,9 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
 
   const id = (name: string) => `assumption-${name}`;
   return (
-    <Grid columns={{ initial: '1', lg: '3' }} gap="5" align="start">
-      <Flex direction="column" gap="4" gridColumn={{ lg: 'span 2' }}>
+    <PageStack roomy>
+      {/* The form in the design's form width; the figures it reads and where they come from under it. */}
+      <Flex direction="column" gap="4" maxWidth="880px" width="100%">
         {scenarioChanges > 0 && (
           <Notice
             tone="warn"
@@ -325,13 +315,15 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
             This scenario changes {scenarioChanges} of the base plan’s assumptions. The rest follow the base plan.
           </Notice>
         )}
+        <Notice variant="bar" tone="info" title="Social Security moved to its own tab" actions={<NoticeLink to={tabHref('social-security')}>Social Security →</NoticeLink>}>
+          The trust-fund allowance, claim ages and statements are on Social Security; healthcare’s inflation is on Healthcare; the spending curve is on Spending.
+        </Notice>
         <FormCard onSubmit={handleSubmit(save)} label="Assumptions">
-          <FormSection title="Inflation" columns={2}>
-            <TextNumberField control={control} name="inflation_percent" id={id('inflation')} label="General inflation" unit="% a year" error={errors.inflation_percent} />
-            <TextNumberField control={control} name="healthcare_extra_inflation_percent" id={id('healthcare')} label="Healthcare, above it" unit="% a year" error={errors.healthcare_extra_inflation_percent} />
-            <TextNumberField control={control} name="education_extra_inflation_percent" id={id('education')} label="Education, above it" unit="% a year" error={errors.education_extra_inflation_percent} />
+          <FormSection heading="title" title="Inflation" columns={2}>
+            <TextNumberField control={control} name="inflation_percent" id={id('inflation')} label="General inflation" unit="% / year" error={errors.inflation_percent} />
+            <TextNumberField control={control} name="education_extra_inflation_percent" id={id('education')} label="Education, above it" unit="% / year" error={errors.education_extra_inflation_percent} />
           </FormSection>
-          <FormSection title="Returns" description="Nominal, before fees; the plan takes off inflation and each account’s fund fees.">
+          <FormSection heading="title" title="Returns" description="Nominal, before fees; the plan takes off inflation and each account’s fund fees.">
             <SelectField
               control={control}
               name="return_set"
@@ -350,6 +342,7 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
           </FormSection>
           {/* One column: the order on its own row, then the rates in a grid of their own, so no cell stands empty. */}
           <FormSection
+            heading="title"
             title="Withdrawals and taxes"
             description={
               taxMode === 'federal'
@@ -367,8 +360,8 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
                   name="state_tax_percent"
                   id={id('state-tax')}
                   label="State income tax"
-                  unit="% of federal taxable income"
-                  hint="A flat rate; 0 for a state without an income tax."
+                  unit="%"
+                  hint="Of federal taxable income; 0 for none."
                   error={errors.state_tax_percent}
                 />
                 <TextNumberField
@@ -398,7 +391,7 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
             </Grid>
             )}
           </FormSection>
-          <FormSection title="Social Security">
+          <FormSection heading="title" title="Social Security" description="The trust-fund allowance, claim ages and statements are on the Social Security tab.">
             <ToggleField
               label="Pay Social Security"
               hint={
@@ -409,57 +402,27 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
               checked={ssEnabled}
               onCheckedChange={(checked) => setValue('social_security_enabled', checked, { shouldDirty: true })}
             />
-            {ssEnabled && (
-              <ToggleField
-                label="Allow for the trust fund running short"
-                hint="The trustees project the fund can pay about 78% of benefits from the early 2030s unless the law changes."
-                checked={cutEnabled}
-                onCheckedChange={(checked) => setValue('ss_cut.enabled', checked, { shouldDirty: true })}
-              />
-            )}
-            {ssEnabled && cutEnabled && (
-              <Grid columns="2" gap="3">
-                <TextNumberField control={control} name="ss_cut.from_year" id={id('cut-year')} label="From" unit="year" error={errors.ss_cut?.from_year} />
-                <TextNumberField control={control} name="ss_cut.percent" id={id('cut-percent')} label="Benefits cut by" unit="%" error={errors.ss_cut?.percent} />
-              </Grid>
-            )}
           </FormSection>
-          <FormSection title="Spending in retirement">
-            <SelectField control={control} name="spending_curve" id={id('curve')} label="Spending curve" choices={choicesOf(SPENDING_CURVE_LABELS)} hint="For the budget items marked to follow it." />
-            {curve === 'phases' && (
-              <Grid columns={{ initial: '2', sm: '4' }} gap="3">
-                <TextNumberField control={control} name="phases.slow_go_age" id={id('slow-age')} label="Slow-go from age" error={errors.phases?.slow_go_age} />
-                <TextNumberField control={control} name="phases.slow_go_percent" id={id('slow-percent')} label="Spending" unit="%" error={errors.phases?.slow_go_percent} />
-                <TextNumberField control={control} name="phases.no_go_age" id={id('no-age')} label="No-go from age" error={errors.phases?.no_go_age} />
-                <TextNumberField control={control} name="phases.no_go_percent" id={id('no-percent')} label="Spending" unit="%" error={errors.phases?.no_go_percent} />
-              </Grid>
-            )}
+          <FormSection heading="title" title="Market risk" description="How the chance that the plan holds is worked out." columns={2}>
+            <TextNumberField control={control} name="simulation.paths" id={id('paths')} label="Paths" hint={`${SIMULATION_PATHS_MIN} to ${SIMULATION_PATHS_MAX.toLocaleString('en-US')}`} error={errors.simulation?.paths} />
+            <TextNumberField
+              control={control}
+              name="simulation.target_success_percent"
+              id={id('confidence')}
+              label="Confidence target"
+              unit="% of markets"
+              hint="The plan holds when it lasts in this share of markets."
+              error={errors.simulation?.target_success_percent}
+            />
+            <TextNumberField control={control} name="simulation.seed" id={id('seed')} label="Seed" hint="The same seed gives the same answer" error={errors.simulation?.seed} />
             <AmountField
               control={control}
               name="min_ending_balance"
               id={id('target')}
               label="Leave at least"
-              hint="The plan holds only if this much is left at the end, in today’s dollars: a legacy or a cushion. Empty for nothing."
+              hint="A legacy or a cushion, in today’s dollars. Empty for nothing."
               error={errors.min_ending_balance}
             />
-            <TextNumberField
-              control={control}
-              name="survivor_spending_percent"
-              id={id('survivor-spending')}
-              label="After a death, spending is"
-              unit="% of before"
-              hint="From the year after someone in the plan dies, while someone lives on: the household’s budget items and expense cash flows at this share. 75% is a common rule of thumb."
-              error={errors.survivor_spending_percent}
-            />
-          </FormSection>
-          <FormSection
-            title="Market simulation"
-            description="The Overview’s market ups and downs: how many random market paths, the seed they are drawn from (the same seed gives the same run), and the confidence the spending supported is solved for."
-            columns={2}
-          >
-            <TextNumberField control={control} name="simulation.paths" id={id('paths')} label="Paths" hint={`${SIMULATION_PATHS_MIN} to ${SIMULATION_PATHS_MAX.toLocaleString('en-US')}`} error={errors.simulation?.paths} />
-            <TextNumberField control={control} name="simulation.target_success_percent" id={id('confidence')} label="Confidence" unit="% of markets" error={errors.simulation?.target_success_percent} />
-            <TextNumberField control={control} name="simulation.seed" id={id('seed')} label="Seed" error={errors.simulation?.seed} />
           </FormSection>
           {formState.isDirty && (
             <Text as="p" color="gray" className={SMALL_TEXT} role="status">
@@ -476,7 +439,10 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
           </FormActions>
         </FormCard>
       </Flex>
-      <PageStack>
+      <Heading as="h2" size="4">
+        Where the figures come from
+      </Heading>
+      <Grid columns={{ initial: '1', lg: '2' }} gap="5" align="start">
         {/* The figures under each set's name, so the name and its source note keep the card's width. */}
         <SectionCard title="Return sets" description="Nominal returns a year, before fees" padded>
           <Flex direction="column" gap="4" m="0" p="0" asChild>
@@ -535,8 +501,8 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
         <SectionCard title="Method" padded>
           <MethodNotes />
         </SectionCard>
-      </PageStack>
-    </Grid>
+      </Grid>
+    </PageStack>
   );
 };
 

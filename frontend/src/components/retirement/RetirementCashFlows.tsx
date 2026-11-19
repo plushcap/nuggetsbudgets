@@ -20,10 +20,11 @@ import {
   type RetirementModelCashFlow,
   type RetirementModelCashFlowMeta,
 } from '@nuggets/shared';
+import { Dot } from '../StatusDot';
 import TableCard, { ActionsCell, ActionsHeaderCell, MoneyCell, MoneyHeaderCell, TableRow } from '../TableCard';
 import EmptyState from '../EmptyState';
 import FormActions from '../FormActions';
-import { FormField, ToggleField } from '../FormSection';
+import { FORM_GRID, FormField, ToggleField } from '../FormSection';
 import Notice from '../Notice';
 import ConfirmationDialog from '../ConfirmationDialog';
 import { Money } from '../LedgerMoneyFormat';
@@ -54,7 +55,7 @@ import { bodyToSend } from './scenarioBody';
 import { fieldLabel } from './retirementFieldLabel';
 import { retirementErrorText } from './retirementErrors';
 import { AmountField, SelectField, TextNumberField, amountValue, choicesOf, numberText, personChoices } from './formParts';
-import { CASH_FLOW_KIND_LABELS, END_LABELS, FREQUENCY_LABELS, INFLATION_LABELS, START_LABELS, cashFlowTiming } from './retirementText';
+import { CASH_FLOW_KIND_LABELS, END_LABELS, FREQUENCY_LABELS, INFLATION_LABELS, START_LABELS, cashFlowTiming, percentText } from './retirementText';
 import type { RetirementTabProps } from './types';
 
 /** The most years a flow may come back after (the server's every_n_years: a whole number from 1). */
@@ -181,16 +182,17 @@ const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, desc
             <FormField label="Name" htmlFor={id('name')} error={errors.name?.message}>
               <TextField.Root id={id('name')} size="3" {...register('name')} {...fieldErrorProps(id('name'), errors.name)} />
             </FormField>
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
+            <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
               <SelectField control={control} name="direction" id={id('direction')} label="Money" choices={choicesOf(DIRECTION_LABELS)} />
               <SelectField control={control} name="kind" id={id('kind')} label="Kind" choices={choicesOf(CASH_FLOW_KIND_LABELS)} />
               <AmountField
                 control={control}
                 name="amount"
                 id={id('amount')}
-                label="Amount, in today’s dollars"
+                label="Amount"
+                {...(once ? {} : { unit: frequency === 'monthly' ? '/ month' : '/ year' })}
                 error={errors.amount}
-                hint={once ? 'The whole sum.' : frequency === 'monthly' ? 'A month.' : 'A year.'}
+                hint={once ? 'The whole sum, in today’s dollars.' : 'In today’s dollars.'}
               />
               <SelectField control={control} name="frequency" id={id('frequency')} label="How often" choices={choicesOf(FREQUENCY_LABELS)} />
             </Grid>
@@ -205,17 +207,17 @@ const FlowDialog: React.FC<FlowDialogProps> = ({ open, onOpenChange, title, desc
             {canRepeat && repeats && (
               <TextNumberField control={control} name="every_n_years" id={id('every')} label="Every" unit="years" error={errors.every_n_years} />
             )}
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
+            <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
               <SelectField control={control} name="start_kind" id={id('start')} label={once && !repeats ? 'When' : 'Starts'} choices={choicesOf(START_LABELS)} error={errors.start_kind} />
               <CashFlowTimingFields control={control} errors={errors} which="start" kind={startKind} people={people} idPrefix="cash-flow" />
             </Grid>
             {hasEnd && (
-              <Grid columns={{ initial: '1', sm: '2' }} gap="4">
+              <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
                 <SelectField control={control} name="end_kind" id={id('end')} label="Ends" choices={choicesOf(END_LABELS)} error={errors.end_kind} />
                 <CashFlowTimingFields control={control} errors={errors} which="end" kind={endKind} people={people} idPrefix="cash-flow" />
               </Grid>
             )}
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
+            <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
               <SelectField control={control} name="inflation_class" id={id('inflation')} label="Grows with" choices={choicesOf(INFLATION_LABELS)} />
               <SelectField control={control} name="owner_person" id={id('owner')} label="Whose" choices={personChoices(people, { none: true })} />
             </Grid>
@@ -477,8 +479,8 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
   return (
     <PageStack roomy>
       <TableCard
-        title="Income & events"
-        note="Today’s dollars"
+        title="Income and events"
+        description="Money in or out that isn’t a salary, Social Security or a budget item. Today’s dollars."
         actions={addMenu}
         minWidth="860px"
         {...(flows.length === 0
@@ -514,6 +516,7 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
             </Table.ColumnHeaderCell>
             <Table.ColumnHeaderCell>Name</Table.ColumnHeaderCell>
             <Table.ColumnHeaderCell>Kind</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell>Money</Table.ColumnHeaderCell>
             <MoneyHeaderCell>Amount</MoneyHeaderCell>
             <Table.ColumnHeaderCell>When</Table.ColumnHeaderCell>
             <ActionsHeaderCell />
@@ -534,7 +537,7 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
                 </Table.Cell>
                 <Table.RowHeaderCell>
                   <Flex direction="column" gap="1">
-                    <Text>{flow.name}</Text>
+                    <Text weight="bold">{flow.name}</Text>
                     {problem !== null && (
                       <>
                         <Badge color="red" variant="soft">
@@ -556,9 +559,9 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
                       </>
                     )}
                     {isScenario && source === 'scenario' && !isOverride && (
-                      <Badge color="amber" variant="soft">
-                        Added in this scenario
-                      </Badge>
+                      <Text color="gray" className={SMALL_TEXT}>
+                        Only in the scenario “{plan.name}”
+                      </Text>
                     )}
                     {isOverride && (
                       <ScenarioChange
@@ -575,19 +578,23 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
                     )}
                   </Flex>
                 </Table.RowHeaderCell>
+                <Table.Cell>{CASH_FLOW_KIND_LABELS[flow.kind]}</Table.Cell>
                 <Table.Cell>
-                  <Badge color={flow.direction === 'income' ? 'green' : 'gray'} variant="soft">
-                    {flow.direction === 'income' ? 'Income' : 'Expense'}
-                  </Badge>{' '}
-                  {CASH_FLOW_KIND_LABELS[flow.kind]}
+                  <Flex align="center" gap="2">
+                    <Dot tone={flow.direction === 'income' ? 'green' : 'red'} size="2" />
+                    {flow.direction === 'income' ? 'In' : 'Out'}
+                  </Flex>
                 </Table.Cell>
                 <MoneyCell>
-                  <Money amount={centsToAmount(flow.amount_cents)} />
-                  <Text as="div" color="gray" className={SMALL_TEXT}>
-                    {flow.frequency === 'once' ? 'each time' : FREQUENCY_LABELS[flow.frequency].toLowerCase()}
+                  <Text weight="medium" className="whitespace-nowrap">
+                    <Money amount={centsToAmount(flow.amount_cents)} />
+                    {flow.frequency === 'monthly' ? ' / month' : flow.frequency === 'annual' ? ' / year' : ''}
                   </Text>
                 </MoneyCell>
-                <Table.Cell>{cashFlowTiming(flow, people)}</Table.Cell>
+                <Table.Cell>
+                  {cashFlowTiming(flow, people)}
+                  {(flow.kind === 'pension' || flow.kind === 'annuity') && flow.survivor_percent !== null && flow.survivor_percent > 0 && ` · ${percentText(flow.survivor_percent)} to the survivor after`}
+                </Table.Cell>
                 <ActionsCell>
                   {isScenario && source === 'base' ? (
                     <>
