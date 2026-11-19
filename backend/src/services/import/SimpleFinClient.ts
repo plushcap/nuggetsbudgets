@@ -9,7 +9,7 @@ import { getCurrentTenantId } from '../../context/requestContext.js';
 import { getAccessUrlForTenant } from '../OrganizationSimpleFinService.js';
 import { circuitBreakerService } from '../CircuitBreakerService.js';
 import { createLogger } from '../../utils/logger.js';
-import { simplefinRequest, SimpleFinUrlError } from '../../utils/simplefinHttp.js';
+import { simplefinRequest, SimpleFinResponseTooLargeError, SimpleFinUrlError, type SimpleFinResponse } from '../../utils/simplefinHttp.js';
 import { NoSimpleFinConnectionError, SimpleFinUpstreamError } from './errors.js';
 import { readTenantSetting } from '../tenantSettings.js';
 import type { SimpleFinProtocolError } from '@nuggets/shared';
@@ -23,6 +23,16 @@ import type { ImportSyncOptions, SimplefinAccountSet } from './types.js';
  */
 export function simplefinBreakerName(tenantId: number | null | undefined): string {
   return `simplefin-fetch-accounts:${tenantId ?? 'none'}`;
+}
+
+/** How long the accounts request may take, the answer read included. */
+export const SIMPLEFIN_FETCH_TIMEOUT_MS = 60_000;
+
+/** The socket error's code under undici's TypeError('fetch failed') (ECONNRESET, UND_ERR_SOCKET, …). */
+function networkErrorCode(error: TypeError): string | undefined {
+  const cause: unknown = error.cause;
+  if (typeof cause === 'object' && cause !== null && 'code' in cause && typeof cause.code === 'string') return cause.code;
+  return undefined;
 }
 
 export class SimpleFinClient {
@@ -102,7 +112,7 @@ export class SimpleFinClient {
       {
         // Setup problems on this side aren't SimpleFin failing.
         errorFilter: (err) => err instanceof NoSimpleFinConnectionError || err instanceof SimpleFinUrlError,
-        timeout: 65000, // 65 seconds (slightly more than internal fetch timeout)
+        timeout: SIMPLEFIN_FETCH_TIMEOUT_MS + 5000, // slightly more than the request's own timeout
         errorThresholdPercentage: 50, // Open after 50% failures
         resetTimeout: 30000, // Try to recover after 30 seconds
         volumeThreshold: 3, // Need at least 3 requests before opening circuit
@@ -124,6 +134,12 @@ export class SimpleFinClient {
           'SimpleFin service is currently unavailable due to repeated failures. Please try again in 30 seconds.',
           { cause: error }
         );
+      }
+      // The breaker's own time limit (opossum's ETIMEDOUT): the reading of the access URL and
+      // settings plus the request took longer than the request alone may.
+      if (error instanceof Error && (error as { code?: unknown }).code === 'ETIMEDOUT') {
+        this.logger.error('SimpleFin fetch ran past the circuit breaker\'s time limit');
+        throw new SimpleFinUpstreamError(504, 'SIMPLEFIN_TIMEOUT', 'Connection timeout: SimpleFin API took too long to respond', { cause: error });
       }
       throw error;
     }
@@ -197,14 +213,7 @@ export class SimpleFinClient {
     try {
       // Only to an allowed SimpleFin host, with no redirects, a 60 s timeout and a
       // size cap (simplefinHttp).
-      const response = await simplefinRequest(url, {
-        headers: {
-          'Authorization': authHeader,
-          'Content-Type': 'application/json'
-        },
-        timeoutMs: 60_000,
-        maxBytes: 50 * 1024 * 1024,
-      });
+      const response = await this.request(url, authHeader, startTime);
 
       const responseTime = Date.now() - startTime;
 
@@ -222,11 +231,23 @@ export class SimpleFinClient {
       } catch {
         throw new SimpleFinUpstreamError(502, 'SIMPLEFIN_BAD_RESPONSE', 'SimpleFin answered with something other than JSON');
       }
-
+      // An answer that isn't an AccountSet (a bridge that answers only `errors` while it is
+      // busy, an account or error that isn't an object) would fail further on as a
+      // TypeError, which the sync log could only call an internal error.
+      const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null;
       // Normalize errors to v2 `errlist`: prefer structured errors; fold any
       // legacy v1 strings into the same shape so nothing is lost mid-migration.
-      const errlist: SimpleFinProtocolError[] = data.errlist
-        ?? (data.errors ?? []).map((msg) => ({ code: 'gen.', msg }));
+      const errlist: SimpleFinProtocolError[] = !isObject(data) ? []
+        : Array.isArray(data.errlist) ? data.errlist.filter(isObject)
+        : Array.isArray(data.errors) ? data.errors.map((msg) => ({ code: 'gen.', msg: String(msg) }))
+        : [];
+      if (!isObject(data) || !Array.isArray(data.accounts) || !data.accounts.every(isObject)) {
+        this.logger.error(
+          { responseTimeMs: responseTime, simplefinErrors: simplefinErrorCodes(errlist) },
+          'SimpleFin answered without a readable account list'
+        );
+        throw new SimpleFinUpstreamError(502, 'SIMPLEFIN_BAD_RESPONSE', 'SimpleFin answered without a readable account list; try again later');
+      }
       data.errlist = errlist;
 
       // SimpleFIN errors flow to the ERROR log, with structure: their codes
@@ -253,11 +274,49 @@ export class SimpleFinClient {
       data.requestedStartDate = requestedStartDate;
       return data;
     } catch (error) {
+      if (!(error instanceof SimpleFinUpstreamError)) this.logger.error({ err: error }, 'Error fetching accounts from SimpleFin');
+      throw error;
+    }
+  }
+
+  /**
+   * GET the accounts URL, each way the request itself can fail turned into a
+   * SimpleFinUpstreamError with a message for the member (the sync log keeps it) and the
+   * cause logged: a timeout, a connection SimpleFin reset or closed before answering
+   * (undici's TypeError('fetch failed'), its socket error in `cause`), an oversized answer.
+   * Before, all but the timeout reached the sync log as "an internal error".
+   */
+  private async request(url: string, authHeader: string, startTime: number): Promise<SimpleFinResponse> {
+    try {
+      return await simplefinRequest(url, {
+        headers: {
+          'Authorization': authHeader,
+          'Content-Type': 'application/json'
+        },
+        timeoutMs: SIMPLEFIN_FETCH_TIMEOUT_MS,
+        maxBytes: 50 * 1024 * 1024,
+      });
+    } catch (error) {
+      const elapsedMs = Date.now() - startTime;
       if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-        this.logger.error('SimpleFin API request timed out after 60 seconds');
+        this.logger.error({ elapsedMs }, 'SimpleFin API request timed out after 60 seconds');
         throw new SimpleFinUpstreamError(504, 'SIMPLEFIN_TIMEOUT', 'Connection timeout: SimpleFin API took too long to respond', { cause: error });
       }
-      this.logger.error({ err: error }, 'Error fetching accounts from SimpleFin');
+      if (error instanceof SimpleFinResponseTooLargeError) {
+        this.logger.error({ elapsedMs }, 'SimpleFin answered with more than the size cap');
+        throw new SimpleFinUpstreamError(502, 'SIMPLEFIN_RESPONSE_TOO_LARGE', 'SimpleFin answered with more data than a sync accepts', { cause: error });
+      }
+      // fetch's network failures (and a refused redirect) are TypeErrors; the URL checks
+      // (SimpleFinUrlError) are ours, and stay as they are.
+      if (error instanceof TypeError) {
+        this.logger.error({ elapsedMs, err: error, networkCode: networkErrorCode(error) }, 'SimpleFin connection failed before it answered');
+        throw new SimpleFinUpstreamError(
+          502,
+          'SIMPLEFIN_UNREACHABLE',
+          'Could not reach SimpleFin, or it closed the connection before answering',
+          { cause: error }
+        );
+      }
       throw error;
     }
   }
