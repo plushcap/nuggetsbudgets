@@ -18,6 +18,7 @@ import {
   cashFlowStartKind,
   defaultAccountIncluded,
   ONE_OFF_MIN_CENTS,
+  CHILD_HEALTHCARE_RELATIONSHIPS,
   ONE_OFF_MULTIPLE,
   employerContributionTreatment,
   milestoneKind,
@@ -245,7 +246,7 @@ async function baselinesOf(
   return out;
 }
 
-/** The people whose healthcare the plan buys: its adults. */
+/** The adults: those whose healthcare the plan buys after work (to 65, then Medicare), and who may have a former spouse. */
 const ADULT_RELATIONSHIPS: ReadonlySet<string> = new Set(['self', 'spouse', 'partner']);
 
 /** A category of health insurance premiums: its name says health (or medical) and insurance (or premium). */
@@ -425,7 +426,7 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
     warnings.push({
       code: 'SETTINGS_INVALID',
       account_uuid: null,
-      message: 'This scenario’s spending phases no longer fit the base plan’s (slow-go must start before no-go), so the base plan’s phases are used. Change the phases on the Assumptions tab.',
+      message: 'This scenario’s spending phases no longer fit the base plan’s (slow-go must start before no-go), so the base plan’s phases are used. Change the phases on the Spending tab.',
     });
   }
 
@@ -450,11 +451,13 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
       // An adult's SSA Statement: the plan computes their benefit from its earnings record.
       ss_earnings: statements.get(p.id) ?? null,
       ss_benefit_in_payment_cents: row ? centsOrNull(row.ss_benefit_in_payment) : null,
-      // The plan buys an adult healthcare after work unless they are left out (the defaults when no amount is set).
+      // The plan buys an adult healthcare after work, and a child or dependent cover to their
+      // cover-until age once no adult works, unless they are left out (the defaults when no amount is set).
       healthcare:
-        row && ADULT_RELATIONSHIPS.has(p.relationship) && row.healthcare_included
+        row && (ADULT_RELATIONSHIPS.has(p.relationship) || CHILD_HEALTHCARE_RELATIONSHIPS.has(p.relationship)) && row.healthcare_included
           ? { pre65_monthly_cents: centsOrNull(row.healthcare_pre65_monthly), medicare_monthly_cents: centsOrNull(row.healthcare_medicare_monthly) }
           : null,
+      healthcare_cover_until_age: row ? row.healthcare_cover_until_age : null,
       ss_survivor_claim_age_months: row ? row.ss_survivor_claim_age_months : null,
       salary_as_of: row ? row.salary_as_of : null,
       ss_benefit_as_of: row ? row.ss_benefit_as_of : null,

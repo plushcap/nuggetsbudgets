@@ -21,6 +21,7 @@ import {
   ChartLine,
   FlaskConical,
   Landmark,
+  UsersRound,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { mayUseSettingsPage, settingsPage, settingsPageAt, type SettingsPageKey } from '../settingsAccess';
@@ -82,6 +83,7 @@ const TENANT: SettingsMenuItem[] = [
   page('merchants', Store, 'Merchants and their matching rules'),
   page('categories', FolderOpen, 'The groups budget items are listed under', { also: ['/categories'] }),
   page('institutions', Building2, 'The banks and brokers your accounts belong to'),
+  page('household-people', UsersRound, 'Who is in the household: names, birth dates, relationships'),
   page('budget-matching', Target, 'Rules that file imported transactions under budget items'),
   page('budget-periods', RefreshCw, 'The months of the budget'),
   page('export', Download, 'Transactions and other data as CSV files'),

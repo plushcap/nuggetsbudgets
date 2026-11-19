@@ -23,11 +23,13 @@ import RetirementAssumptions from '../RetirementAssumptions';
 import ScenarioPicker from '../ScenarioPicker';
 import PageHeader from '../../PageHeader';
 import ScenarioChange from '../ScenarioChange';
-import HouseholdPeopleCard from '../HouseholdPeopleCard';
+import HouseholdPeopleCard from '../../householdPeople/HouseholdPeopleCard';
 import { amountValue } from '../formParts';
 import { retirementErrorText } from '../retirementErrors';
 import { fieldLabel } from '../retirementFieldLabel';
 import type { RetirementTabProps } from '../types';
+import { settledAnswer } from '../useRetirementProjection';
+import type { RetirementSimulation, RetirementWays } from '@nuggets/shared';
 
 /**
  * The retirement pages' usability: a long scenario name on a phone, the focus back on the control
@@ -121,6 +123,10 @@ const propsOf = (answer: RetirementModelAnswer, isScenario = false): RetirementT
   projection: projectRetirement(answer.model),
   today: TODAY,
   openTab: () => {},
+  run: settledAnswer<RetirementSimulation>(null),
+  ways: settledAnswer<RetirementWays>(null),
+  choosePlan: () => {},
+  tabHref: (tab) => `/retirement?tab=${tab}`,
 });
 
 const householdPerson = (over: Partial<HouseholdPerson>): HouseholdPerson => ({
@@ -170,6 +176,7 @@ const personRow = (req: ApiRequest) => ({
   salary_as_of: null,
   ss_benefit_as_of: null,
   ss_survivor_claim_age_months: null,
+  healthcare_cover_until_age: null,
   overridden_fields: [],
   created_at: STAMP,
   updated_at: STAMP,
@@ -222,16 +229,35 @@ describe('a long scenario name on a phone', () => {
 });
 
 describe('the focus back on the control that opened a dialog', () => {
-  it('a person’s plan', async () => {
+  it('a person’s plan, edited in a card on the page as a dialog would be', async () => {
     serve();
     const user = userEvent.setup();
     renderTab(<RetirementPeople {...propsOf(answerOf())} />);
     const edit = await screen.findByRole('button', { name: 'Edit Sam’s plan' });
     await user.click(edit);
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    const form = await screen.findByRole('region', { name: /^Sam in / });
+    // The focus moves into the form, Escape closes it, and the focus goes back to Edit.
+    await waitFor(() => expect(form.contains(document.activeElement)).toBe(true));
     await user.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('region', { name: /^Sam in / })).not.toBeInTheDocument());
     await waitFor(() => expect(screen.getByRole('button', { name: 'Edit Sam’s plan' })).toHaveFocus());
+  });
+
+  it('another person’s Edit opens their own form in place of the open one, the focus in it and back on their Edit after', async () => {
+    serve();
+    const user = userEvent.setup();
+    const lee = person({ uuid: uuidFor(41, 9), name: 'Lee', relationship: 'spouse' });
+    renderTab(<RetirementPeople {...propsOf(answerOf({ people: [person({}), lee] }))} />);
+    await user.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
+    const sam = await screen.findByRole('region', { name: /^Sam in / });
+    await user.clear(within(sam).getByLabelText('Retires at'));
+    const editLee = screen.getByRole('button', { name: 'Edit Lee’s plan' });
+    await user.click(editLee);
+    const form = await screen.findByRole('region', { name: /^Lee in / });
+    expect(screen.queryByRole('region', { name: /^Sam in / })).toBeNull();
+    await waitFor(() => expect(form.contains(document.activeElement)).toBe(true));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(editLee).toHaveFocus());
   });
 
   it('a name dialog opened from the scenario menu, and its delete confirmation', async () => {
@@ -454,17 +480,18 @@ describe('the person forms check what the server checks', () => {
   const openSam = async (user: ReturnType<typeof userEvent.setup>, people = [person({})]) => {
     renderTab(<RetirementPeople {...propsOf(answerOf({ people }))} />);
     await user.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
-    return screen.findByRole('dialog');
+    // People edits a person in a card on the page, above the cards: a region named by its title.
+    return screen.findByRole('region', { name: /^Sam in / });
   };
 
   it('refuses a retirement age below their age today, on that field, and focuses it', async () => {
     const server = serve({ [PUT_PERSON]: personRow });
     const user = userEvent.setup();
     const dialog = await openSam(user);
-    const age = within(dialog).getByLabelText('Retires at age');
+    const age = within(dialog).getByLabelText('Retires at');
     await user.clear(age);
     await user.type(age, '10');
-    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
     expect(await within(dialog).findByText(/Retirement age can’t be below their age today \(56 and 6 months\)/)).toBeInTheDocument();
     expect(age).toHaveAttribute('aria-invalid', 'true');
     await waitFor(() => expect(age).toHaveFocus());
@@ -475,10 +502,10 @@ describe('the person forms check what the server checks', () => {
     const server = serve({ [PUT_PERSON]: personRow });
     const user = userEvent.setup();
     const dialog = await openSam(user);
-    const age = within(dialog).getByLabelText('Retires at age');
+    const age = within(dialog).getByLabelText('Retires at');
     await user.clear(age);
     await user.type(age, '99');
-    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
     expect(await within(dialog).findByText(/Retirement age must be at most the Plan to age \(95\)/)).toBeInTheDocument();
 
     await user.clear(age);
@@ -486,7 +513,7 @@ describe('the person forms check what the server checks', () => {
     const planTo = within(dialog).getByLabelText('Plan to age');
     await user.clear(planTo);
     await user.type(planTo, '55');
-    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
     expect(await within(dialog).findByText(/Plan to age must be above their age today/)).toBeInTheDocument();
     expect(planTo).toHaveAttribute('aria-invalid', 'true');
 
@@ -495,7 +522,7 @@ describe('the person forms check what the server checks', () => {
     const raises = within(dialog).getByLabelText('Raises above inflation');
     await user.clear(raises);
     await user.type(raises, '50');
-    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
     expect(await within(dialog).findByText(/Raises above inflation: a number from -50 to 10/)).toBeInTheDocument();
     expect(server.calls(PUT_PERSON)).toHaveLength(0);
   });
@@ -513,7 +540,7 @@ describe('the person forms check what the server checks', () => {
     await user.tab();
     await user.clear(asOf);
     await user.type(asOf, typed);
-    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
     expect(asOf).toHaveAttribute('aria-invalid', 'true');
     expect(await within(dialog).findByText('Correct the date')).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -526,10 +553,10 @@ describe('the person forms check what the server checks', () => {
     });
     const user = userEvent.setup();
     const dialog = await openSam(user);
-    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
     await waitFor(() => expect(server.calls(PUT_PERSON)).toHaveLength(1));
     expect(await within(dialog).findByText('Salary must be at most 9,999,999,999.99')).toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Salary, a year (gross)')).toHaveAttribute('aria-invalid', 'true');
+    expect(within(dialog).getByLabelText('Salary')).toHaveAttribute('aria-invalid', 'true');
   });
 
   it('hides the salary of someone not working, and switching work on starts at 67, or the age it had', async () => {
@@ -537,18 +564,18 @@ describe('the person forms check what the server checks', () => {
     const user = userEvent.setup();
     const dialog = await openSam(user, [person({ retirement_age_months: null, annual_salary_cents: 0 })]);
     // The card says not working, with no salary rows.
-    expect(screen.queryByText('Salary, a year')).not.toBeInTheDocument();
+    expect(screen.queryByText('Salary')).not.toBeInTheDocument();
     expect(screen.queryByText('Raises above inflation')).not.toBeInTheDocument();
     const working = within(dialog).getByRole('switch', { name: /Still working/ });
     await user.click(working);
-    const age = within(dialog).getByLabelText('Retires at age');
+    const age = within(dialog).getByLabelText('Retires at');
     expect(age).toHaveValue('67');
     await user.clear(age);
     await user.type(age, '60');
     await user.click(working);
-    expect(within(dialog).queryByLabelText('Retires at age')).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('Retires at')).not.toBeInTheDocument();
     await user.click(working);
-    expect(within(dialog).getByLabelText('Retires at age')).toHaveValue('60');
+    expect(within(dialog).getByLabelText('Retires at')).toHaveValue('60');
   });
 
   it('offers no second Self', async () => {
@@ -594,6 +621,26 @@ describe('the person forms check what the server checks', () => {
   });
 });
 
+describe('Household people: a child', () => {
+  it('adds a child with their birth date, as a child', async () => {
+    const server = serve({ 'POST /household-people': { status: 201, body: householdPerson({ name: 'Mia', relationship: 'child', birth_date: '2010-03-01' }) } });
+    const user = userEvent.setup();
+    renderTab(<HouseholdPeopleCard people={[householdPerson({})]} />);
+    await user.click(screen.getByRole('button', { name: 'Add person' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Name'), 'Mia');
+    await user.type(within(dialog).getByRole('textbox', { name: 'Birth date' }), '03/01/2010');
+    await user.tab();
+    await user.click(within(dialog).getByRole('combobox', { name: 'Relationship' }));
+    await user.click(await screen.findByRole('option', { name: 'Child' }));
+    // A child's own question: high school at 18 (a child's Social Security benefit).
+    expect(within(dialog).getByRole('switch', { name: /Still in high school at 18/ })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Add person' }));
+    await waitFor(() => expect(server.calls('POST /household-people')).toHaveLength(1));
+    expect(server.calls('POST /household-people')[0]?.body).toMatchObject({ name: 'Mia', birth_date: '2010-03-01', relationship: 'child' });
+  });
+});
+
 describe('messages and wording', () => {
   it('says the most an amount may be, and that it can’t be below zero', () => {
     const schema = amountValue('Salary', { optional: true });
@@ -619,7 +666,10 @@ describe('messages and wording', () => {
   it('says “Income & events”, not cash flows, on the Spending tab', async () => {
     serve();
     renderTab(<RetirementSpending {...propsOf(answerOf())} />);
-    expect(await screen.findByText(/with fates and income & events/)).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', { name: 'About spending in retirement' }));
+    expect(await screen.findByText(/the expenses on Income & events/)).toBeInTheDocument();
+    expect(screen.getByText('Fates, the curve, income & events')).toBeInTheDocument();
+    expect(screen.getByText('The plan’s healthcare (Healthcare tab)')).toBeInTheDocument();
     expect(screen.queryByText(/cash flows/)).not.toBeInTheDocument();
   });
 });

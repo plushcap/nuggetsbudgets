@@ -1,12 +1,17 @@
-import Notice from '../Notice';
-import React, { useState } from 'react';
-import { useForm, useWatch } from 'react-hook-form';
+import Notice, { NoticeLink } from '../Notice';
+import React, { useEffect, useRef, useState } from 'react';
+import { useForm, useWatch, type Control, type FieldErrors } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { withTypedDates } from '../forms/typedDates';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
-import { Badge, Button, Dialog, Flex, Grid, Link as TextLink, Text } from '@radix-ui/themes';
+import { Badge, Box, Button, Dialog, Flex, Grid, Link as TextLink, Text } from '@radix-ui/themes';
+import { Link as RouterLink } from 'react-router-dom';
 import {
+  CHILD_COVER_UNTIL_AGE_MAX,
+  CHILD_COVER_UNTIL_AGE_MIN,
+  CHILD_HEALTHCARE_RELATIONSHIPS,
+  DEFAULT_CHILD_COVER_UNTIL_AGE,
   DEFAULT_MEDICARE_MONTHLY_CENTS,
   RETIREMENT_HEALTHCARE_AS_OF,
   RETIREMENT_HEALTHCARE_SOURCES,
@@ -21,7 +26,7 @@ import {
   planBenefitAtFraCents,
   fullRetirementAgeMonths,
   monthlyBenefitCents,
-  socialSecurityPlans,
+  takesSocialSecurityStatement,
   type PersonSocialSecurityPlan,
   type RetirementModelCashFlow,
   type RetirementModelPerson,
@@ -32,34 +37,33 @@ import SectionCard from '../SectionCard';
 import KeyValueList, { KeyValueRow } from '../KeyValueList';
 import EmptyState from '../EmptyState';
 import FormActions from '../FormActions';
-import { ToggleField } from '../FormSection';
+import { FORM_GRID, ToggleField } from '../FormSection';
 import { Money } from '../LedgerMoneyFormat';
+import { TONE_TEXT } from '../displayTones';
 import { PageStack } from '../PageContainer';
 import { SMALL_TEXT } from '../templateStyles';
 import { useFormReset } from '../../hooks/useFormReset';
 import { useReturnFocus } from '../../hooks/useReturnFocus';
 import {
   useDeleteRetirementPlanPersonMutation,
-  useHouseholdPeopleQuery,
+  useHouseholdName,
   usePutRetirementPlanPersonMutation,
   useResetRetirementRowFieldsMutation,
 } from '../../hooks/queries/retirement';
 import { DEFAULT_RETIREMENT_AGE_YEARS, createDefaultPlanPersonForm, type PlanPersonFormData } from '../../types/forms';
 import { centsToAmount } from '../../utils/currency';
-import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { websiteHref } from '../../utils/safeUrls';
-import HouseholdPeopleCard from './HouseholdPeopleCard';
-import SocialSecurityStatementPanel from './SocialSecurityStatementPanel';
 import ScenarioChange from './ScenarioChange';
+import PersonAvatar from './PersonAvatar';
 import TakeOutOfPlanDialog from './TakeOutOfPlanDialog';
 import { retirementErrorText } from './retirementErrors';
 import { fieldLabel } from './retirementFieldLabel';
 import { bodyToSend } from './scenarioBody';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, numberText, type Choice } from './formParts';
-import { ClaimingSuggestions, CoverageNotes } from './SocialSecurityClaiming';
-import { RELATIONSHIP_LABELS, ageOn, ageText, mediumDate, percentText } from './retirementText';
+import { HOUSEHOLD_PEOPLE_PATH, RELATIONSHIP_LABELS, ageOn, ageText, mediumDate, monthYear, percentText } from './retirementText';
+import { planHolds, workingPeople } from './overviewFigures';
 import type { RetirementTabProps } from './types';
 
 const FRA = 'fra';
@@ -78,6 +82,7 @@ const planPersonFields = z.object({
   healthcare_included: z.boolean(),
   healthcare_pre65_monthly: amountValue('Marketplace premium', { optional: true }),
   healthcare_medicare_monthly: amountValue('Medicare', { optional: true }),
+  healthcare_cover_until_age: numberText('Covered until', CHILD_COVER_UNTIL_AGE_MIN, CHILD_COVER_UNTIL_AGE_MAX, { decimals: 0, optional: true }),
   ss_survivor_claim_age: z.string(),
   salary_as_of: z.string(),
   ss_benefit_as_of: z.string(),
@@ -99,6 +104,7 @@ const FORM_FIELD_OF: Readonly<Record<string, keyof PlanPersonFormData>> = {
   ss_benefit_in_payment: 'ss_benefit_in_payment',
   healthcare_pre65_monthly: 'healthcare_pre65_monthly',
   healthcare_medicare_monthly: 'healthcare_medicare_monthly',
+  healthcare_cover_until_age: 'healthcare_cover_until_age',
   ss_survivor_claim_age_months: 'ss_survivor_claim_age',
   salary_as_of: 'salary_as_of',
   ss_benefit_as_of: 'ss_benefit_as_of',
@@ -171,6 +177,7 @@ const formOf = (person: RetirementModelPerson): PlanPersonFormData => {
     healthcare_included: healthcare !== null,
     healthcare_pre65_monthly: centsOrNull(healthcare?.pre65_monthly_cents),
     healthcare_medicare_monthly: centsOrNull(healthcare?.medicare_monthly_cents),
+    healthcare_cover_until_age: (person.healthcare_cover_until_age ?? null) === null ? '' : String(person.healthcare_cover_until_age),
     ss_survivor_claim_age: (person.ss_survivor_claim_age_months ?? null) === null ? OWN : String(person.ss_survivor_claim_age_months),
     salary_as_of: person.salary_as_of ?? '',
     ss_benefit_as_of: person.ss_benefit_as_of ?? '',
@@ -370,6 +377,15 @@ export const FamilyBenefitRows: React.FC<{ plan: PersonSocialSecurityPlan | unde
 };
 
 interface PlanPersonDialogProps {
+  /**
+   * Which of the person's plan choices the dialog edits: `plan`, their work, raises and ages
+   * (People); `social-security`, their benefit, claim ages and a benefit in payment (Social
+   * Security); `healthcare`, the cover the plan buys them (Healthcare). The other parts' fields are
+   * kept as they are.
+   */
+  part?: 'plan' | 'social-security' | 'healthcare';
+  /** The plan's name, for the title. */
+  planName?: string;
   /** Whether they are married in the plan (self and spouse): then they have a survivor claim age. */
   married?: boolean;
   open: boolean;
@@ -387,6 +403,12 @@ interface PlanPersonDialogProps {
   people?: readonly RetirementModelPerson[];
   /** The household's today: the default Marketplace premium is their age's. */
   today: string;
+  /** Draw the form in a card on the page (People's own editing, above the cards) instead of a dialog. */
+  inline?: boolean;
+  /** With `inline`: the person's whole name, for the card's title. */
+  title?: string;
+  /** With `inline`: the control the focus goes back to when the form closes (else the one focused when it opened). */
+  opener?: HTMLElement | null;
 }
 
 /** The body the form says. */
@@ -403,22 +425,155 @@ const personBody = (values: PlanPersonFormData): RetirementPlanPersonBody => ({
   healthcare_included: values.healthcare_included,
   healthcare_pre65_monthly: amountText(values.healthcare_pre65_monthly),
   healthcare_medicare_monthly: amountText(values.healthcare_medicare_monthly),
+  healthcare_cover_until_age: values.healthcare_cover_until_age.trim() === '' ? null : Number(values.healthcare_cover_until_age),
   ss_survivor_claim_age_months: values.ss_survivor_claim_age === OWN ? null : Number(values.ss_survivor_claim_age),
   salary_as_of: values.salary_as_of === '' ? null : values.salary_as_of,
   ss_benefit_as_of: values.ss_benefit_as_of === '' ? null : values.ss_benefit_as_of,
 });
 
+/** The fields each part edits: a save of one sends only these (the route takes a partial body), so it never writes over a field it doesn't show. */
+const PART_FIELDS: Record<'plan' | 'social-security' | 'healthcare', readonly (keyof RetirementPlanPersonBody)[]> = {
+  plan: ['retirement_age_months', 'annual_salary', 'salary_growth_percent', 'planning_age_years', 'death_age_years', 'salary_as_of'],
+  'social-security': ['ss_benefit_at_fra', 'ss_claim_age_months', 'ss_benefit_in_payment', 'ss_survivor_claim_age_months', 'ss_benefit_as_of'],
+  healthcare: ['healthcare_included', 'healthcare_pre65_monthly', 'healthcare_medicare_monthly', 'healthcare_cover_until_age'],
+};
+
+/** A body cut to a part's own fields. */
+function partBody(body: RetirementPlanPersonBody, part: 'plan' | 'social-security' | 'healthcare'): RetirementPlanPersonBody {
+  const keep = new Set<string>(PART_FIELDS[part]);
+  return Object.fromEntries(Object.entries(body).filter(([key]) => keep.has(key))) as RetirementPlanPersonBody;
+}
+
+/** Whether a form field shows in a part, so a refusal of it can be said on it (else in a toast). */
+const shownIn = (part: 'plan' | 'social-security' | 'healthcare', field: keyof PlanPersonFormData): boolean => {
+  if (part === 'plan') return true;
+  const own = Object.entries(FORM_FIELD_OF).filter(([api]) => (PART_FIELDS[part] as readonly string[]).includes(api)).map(([, form]) => form);
+  return own.includes(field);
+};
+
 /** The dates a save sends only when changed here: unsent, the server sets them to today as their figures change. */
 const AS_OF_FIELDS = ['salary_as_of', 'ss_benefit_as_of'] as const;
 
-const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange, person, planUuid, isScenario, startDate, cashFlows, people, settings, today, married = false }) => {
+/**
+ * The cover the plan buys a person, in the healthcare part of the dialog: whether it buys any, and
+ * the premiums a month (blank for the national figures). An adult's is a Marketplace premium from
+ * when work ends to 65, then Medicare; a child's or dependent's a Marketplace premium once no adult
+ * works, to the age set (26 if blank).
+ */
+const HealthcareFields: React.FC<{
+  control: Control<PlanPersonFormData>;
+  errors: FieldErrors<PlanPersonFormData>;
+  included: boolean;
+  child: boolean;
+  ageToday: number;
+  id: (name: string) => string;
+  onIncluded: (checked: boolean) => void;
+}> = ({ control, errors, included, child, ageToday, id, onIncluded }) => (
+  <>
+    <ToggleField
+      label={child ? 'The plan buys their cover once no one works' : 'The plan buys their healthcare after work'}
+      hint={
+        child
+          ? 'A Marketplace (ACA) premium from when the last working adult retires to the age below, growing at healthcare’s inflation. Off for someone covered another way.'
+          : 'A Marketplace (ACA) premium from when work ends to 65, then Medicare for life, growing at healthcare’s inflation. Off for someone covered another way.'
+      }
+      checked={included}
+      onCheckedChange={onIncluded}
+    />
+    {included && (
+      <>
+        <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
+          <AmountField
+            control={control}
+            name="healthcare_pre65_monthly"
+            id={id('healthcare-pre65')}
+            label={child ? 'Marketplace premium' : 'Marketplace premium before 65'}
+            unit="/ month"
+            error={errors.healthcare_pre65_monthly}
+            hint={
+              <>
+                Empty: the benchmark silver premium for their age, <Money amount={centsToAmount(defaultPre65MonthlyCents(ageToday))} /> at {ageToday}
+              </>
+            }
+          />
+          {child ? (
+            <TextNumberField
+              control={control}
+              name="healthcare_cover_until_age"
+              id={id('healthcare-until')}
+              label="Covered until"
+              unit="age"
+              hint={`${DEFAULT_CHILD_COVER_UNTIL_AGE} if blank, the ACA’s limit`}
+              error={errors.healthcare_cover_until_age}
+            />
+          ) : (
+            <AmountField
+              control={control}
+              name="healthcare_medicare_monthly"
+              id={id('healthcare-medicare')}
+              label="Medicare from 65"
+              unit="/ month"
+              error={errors.healthcare_medicare_monthly}
+              hint={
+                <>
+                  Empty: Part B, Part D and Medigap Plan G, <Money amount={centsToAmount(DEFAULT_MEDICARE_MONTHLY_CENTS)} />
+                </>
+              }
+            />
+          )}
+        </Grid>
+        <Text as="p" color="gray" className={SMALL_TEXT}>
+          The defaults, as of {mediumDate(RETIREMENT_HEALTHCARE_AS_OF)}:
+        </Text>
+        <HealthcareSources />
+      </>
+    )}
+  </>
+);
+
+export const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({
+  part = 'plan',
+  planName,
+  open,
+  onOpenChange,
+  person,
+  planUuid,
+  isScenario,
+  startDate,
+  cashFlows,
+  people,
+  settings,
+  today,
+  married = false,
+  inline = false,
+  title,
+  opener: openedFrom = null,
+}) => {
   const put = usePutRetirementPlanPersonMutation();
   const focus = useReturnFocus();
+  // Inline, as a dialog does: the focus moves into the form when it opens, Escape closes it, and
+  // the focus goes back to the control that opened it.
+  const card = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!inline) return;
+    const active = document.activeElement;
+    opener.current = openedFrom ?? (active instanceof HTMLElement && active !== document.body ? active : null);
+    card.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    card.current?.querySelector<HTMLElement>('input, button[role="switch"], button[role="combobox"]')?.focus({ preventScroll: true });
+    return () => {
+      const element = opener.current;
+      if (element?.isConnected) element.focus();
+    };
+    // The opener is read once, when the form opens: a form opened for another person is a new one (keyed by them).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inline]);
   const initial = formOf(person);
   const openedAges = isScenario ? { retirement_age_months: retirementMonthsOf(initial), planning_age_years: Number(initial.planning_age_years) } : null;
   const { control, handleSubmit, reset, formState, setValue, setError } = useForm<PlanPersonFormData>({
     defaultValues: initial,
-    resolver: withTypedDates(zodResolver(planPersonSchema(person.birth_date, today, openedAges))) as never,
+    // Only the People part edits the ages, so only it checks them: another part's save sends only its own fields.
+    resolver: withTypedDates(zodResolver(part === 'plan' ? planPersonSchema(person.birth_date, today, openedAges) : planPersonFields)) as never,
   });
   useFormReset(reset, initial, [open, person.uuid]);
   const working = useWatch({ control, name: 'working' });
@@ -431,6 +586,7 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
   const healthcareIncluded = useWatch({ control, name: 'healthcare_included' });
   const receiving = typed(inPayment);
   const ageToday = ageOn(person.birth_date, today);
+  const child = CHILD_HEALTHCARE_RELATIONSHIPS.has(person.relationship);
   const { errors } = formState;
   // With a statement the benefit is worked out from its earnings at the retirement age and salary
   // in the form, as the plan will: the typed figure is kept but not used.
@@ -448,7 +604,7 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
   const onSubmit = async (values: PlanPersonFormData) => {
     // A scenario stores only what changed here; the rest keeps following the base plan.
     const opened = personBody(initial);
-    const data = bodyToSend(personBody(values), opened, isScenario);
+    const data = partBody(bodyToSend(personBody(values), opened, isScenario), part);
     for (const field of AS_OF_FIELDS) if (data[field] === opened[field]) delete data[field];
     // Nothing changed in a scenario: nothing to store (an empty row would only mark the person changed).
     if (Object.keys(data).length === 0) {
@@ -464,210 +620,212 @@ const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({ open, onOpenChange,
       // A refusal of one field the form shows is said on it, in the page's words; the rest in a toast.
       const { field, message } = retirementErrorText(err, 'Couldn’t save it');
       const formField = field === null ? undefined : FORM_FIELD_OF[field];
-      if (formField !== undefined && (values.working || !WORK_FIELDS.includes(formField))) setError(formField, { message }, { shouldFocus: true });
+      if (formField !== undefined && shownIn(part, formField) && (values.working || !WORK_FIELDS.includes(formField))) setError(formField, { message }, { shouldFocus: true });
       else toast.error(message);
     }
   };
 
-  return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Content maxWidth="600px" {...focus.contentProps}>
-        <Dialog.Title>{person.name} in the plan</Dialog.Title>
-        <Dialog.Description size="2" color="gray" mb="4">
-          Amounts are in today’s dollars; the plan adjusts them for inflation.
-        </Dialog.Description>
+  const heading =
+    part === 'plan'
+      ? `${title ?? person.name} in ${planName ?? 'the plan'}`
+      : part === 'healthcare'
+        ? `${person.name}’s healthcare in ${planName ?? 'the plan'}`
+        : `${person.name}’s Social Security in ${planName ?? 'the plan'}`;
+  const form = (
         <form onSubmit={handleSubmit(onSubmit)} noValidate>
           <Flex direction="column" gap="4">
-            <ToggleField
-              label="Still working"
-              hint="Off for someone already retired or not working: no salary, no retirement date."
-              checked={working}
-              onCheckedChange={(checked) => setValue('working', checked, { shouldDirty: true })}
-            />
-            {working && (
-              <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-                <TextNumberField control={control} name="retirement_age_years" id={id('age')} label="Retires at age" unit="years" error={errors.retirement_age_years} />
-                <SelectField control={control} name="retirement_age_months" id={id('age-months')} label="And" choices={MONTH_CHOICES} />
-                <AmountField control={control} name="annual_salary" id={id('salary')} label="Salary, a year (gross)" error={errors.annual_salary} />
-                <TextNumberField
-                  control={control}
-                  name="salary_growth_percent"
-                  id={id('growth')}
-                  label="Raises above inflation"
-                  unit="% a year"
-                  error={errors.salary_growth_percent}
-                />
-                <DateField
-                  control={control}
-                  name="salary_as_of"
-                  id={id('salary-as-of')}
-                  error={errors.salary_as_of}
-                  label="Salary as of"
-                  hint="Set to today when the salary changes. The plan asks you to check it after a year."
-                  latest={today}
-                />
-              </Grid>
-            )}
-            <AmountField
-              control={control}
-              name="ss_benefit_at_fra"
-              id={id('ss')}
-              label="Social Security at full retirement age, a month"
-              error={errors.ss_benefit_at_fra}
-              disabled={fromStatement !== null || receiving}
-              hint={
-                receiving ? (
-                  'Not used while a benefit is already being received (below).'
-                ) : fromStatement !== null ? (
-                  <>
-                    In today’s dollars. From {person.name}’s Social Security statement: the plan works it out from the earnings record at this retirement age and salary,{' '}
-                    <Money amount={centsToAmount(fromStatement)} /> a month. Remove the statement (People tab) to type a figure instead.
-                  </>
-                ) : (
-                  <>
-                    In today’s dollars. Where to find it: your Social Security Statement at{' '}
-                    <TextLink href="https://www.ssa.gov/myaccount/" target="_blank" rel="noopener noreferrer">
-                      ssa.gov/myaccount
-                    </TextLink>
-                    , the estimate at full retirement age (it assumes you work until then). Leave it empty for none, or add the statement itself on the
-                    People tab and the plan works it out.
-                  </>
-                )
-              }
-            />
-            {fromStatement === null && (
-              <DateField
-                control={control}
-                name="ss_benefit_as_of"
-                id={id('ss-as-of')}
-                error={errors.ss_benefit_as_of}
-                label="Benefit as of"
-                hint="The date of the statement or payment notice the figure is from: set to today when it changes. The plan asks you to check it after a year."
-                latest={today}
-              />
-            )}
-            {!receiving && (
+            {part === 'plan' ? (
               <>
-                <SelectField control={control} name="ss_claim_age" id={id('claim')} label="Claims Social Security at" choices={claimChoices(person.birth_date)} />
-                <ClaimPreview birthDate={person.birth_date} benefitAtFra={fromStatement !== null ? fromStatement / 100 : benefit} claim={claim} />
-              </>
-            )}
-            {married && (
-              <SelectField
-                control={control}
-                name="ss_survivor_claim_age"
-                id={id('survivor-claim')}
-                label="Takes a survivor benefit at"
-                choices={survivorChoices()}
-                hint="If their spouse dies first: a survivor benefit can start at 60 (reduced, to 71.5%) before their own and switch to their own later, or their own first and the survivor benefit whole at their full retirement age."
-              />
-            )}
-            <AmountField
-              control={control}
-              name="ss_benefit_in_payment"
-              id={id('ss-in-payment')}
-              label="Already receiving Social Security, a month, in today’s dollars"
-              error={errors.ss_benefit_in_payment}
-              hint={
-                receiving
-                  ? 'Paid as typed from the plan’s start, with no claim-age factor: it replaces the benefit at full retirement age, the claim age and the statement. Empty once it isn’t being paid.'
-                  : 'For someone past their claim: the monthly benefit on their latest payment notice. Empty if they haven’t claimed yet.'
-              }
-            />
-            <ToggleField
-              label="The plan buys their healthcare after work"
-              hint="A Marketplace (ACA) premium from when work ends to 65, then Medicare for life: spending lines the plan adds for them, in today’s dollars, growing at healthcare’s inflation. Off for someone covered another way (a retiree plan already in the budget)."
-              checked={healthcareIncluded}
-              onCheckedChange={(checked) => setValue('healthcare_included', checked, { shouldDirty: true })}
-            />
-            {healthcareIncluded && (
-              <>
-                <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-                  <AmountField
+                <ToggleField
+                  label="Still working"
+                  hint="Off for someone already retired or not working: no salary, no retirement date."
+                  checked={working}
+                  onCheckedChange={(checked) => setValue('working', checked, { shouldDirty: true })}
+                />
+                <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
+                  {working && (
+                    <>
+                      <TextNumberField control={control} name="retirement_age_years" id={id('age')} label="Retires at" unit="years" error={errors.retirement_age_years} />
+                      <SelectField control={control} name="retirement_age_months" id={id('age-months')} label="And" choices={MONTH_CHOICES} />
+                    </>
+                  )}
+                  <TextNumberField
                     control={control}
-                    name="healthcare_pre65_monthly"
-                    id={id('healthcare-pre65')}
-                    label="Marketplace premium before 65, a month, in today’s dollars"
-                    error={errors.healthcare_pre65_monthly}
-                    hint={
-                      <>
-                        Empty for the default: the national benchmark silver premium for their age each year, <Money amount={centsToAmount(defaultPre65MonthlyCents(ageToday))} /> a month at {ageToday}, with no
-                        premium tax credit.
-                      </>
-                    }
+                    name="planning_age_years"
+                    id={id('planning-age')}
+                    label="Plan to age"
+                    unit="years"
+                    hint="How long the money should last. 95 is a common choice."
+                    error={errors.planning_age_years}
                   />
+                  <TextNumberField
+                    control={control}
+                    name="death_age_years"
+                    id={id('death-age')}
+                    label="Dies at"
+                    unit="years"
+                    hint={isScenario ? 'A what-if: empty for the planning age.' : 'Empty: the plan to age. Set it in a scenario.'}
+                    error={errors.death_age_years}
+                  />
+                  {working && (
+                    <>
+                      <AmountField control={control} name="annual_salary" id={id('salary')} label="Salary" unit="/ year" hint="Gross, before deferrals" error={errors.annual_salary} />
+                      <DateField
+                        control={control}
+                        name="salary_as_of"
+                        id={id('salary-as-of')}
+                        error={errors.salary_as_of}
+                        label="Salary as of"
+                        hint="The plan asks you to check it after a year."
+                        latest={today}
+                      />
+                      <TextNumberField
+                        control={control}
+                        name="salary_growth_percent"
+                        id={id('growth')}
+                        label="Raises above inflation"
+                        unit="% / year"
+                        error={errors.salary_growth_percent}
+                      />
+                    </>
+                  )}
+                </Grid>
+              </>
+            ) : part === 'healthcare' ? (
+              <HealthcareFields control={control} errors={errors} included={healthcareIncluded} child={child} ageToday={ageToday} id={id} onIncluded={(checked) => setValue('healthcare_included', checked, { shouldDirty: true })} />
+            ) : (
+              <>
+                <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
+                  {!receiving && <SelectField control={control} name="ss_claim_age" id={id('claim')} label="Claims at" choices={claimChoices(person.birth_date)} />}
+                  {married && !receiving && (
+                    <SelectField control={control} name="ss_survivor_claim_age" id={id('survivor-claim')} label="Survivor benefit from" choices={survivorChoices()} />
+                  )}
                   <AmountField
                     control={control}
-                    name="healthcare_medicare_monthly"
-                    id={id('healthcare-medicare')}
-                    label="Medicare from 65, a month, in today’s dollars"
-                    error={errors.healthcare_medicare_monthly}
-                    hint={
-                      <>
-                        Empty for the default: Part B, Part D and an average Medigap Plan G premium, <Money amount={centsToAmount(DEFAULT_MEDICARE_MONTHLY_CENTS)} /> a month.
-                      </>
-                    }
+                    name="ss_benefit_at_fra"
+                    id={id('ss')}
+                    label="Social Security at full age"
+                    unit="/ month"
+                    error={errors.ss_benefit_at_fra}
+                    disabled={fromStatement !== null || receiving}
+                    hint={receiving ? 'Not used while a benefit is being received.' : fromStatement !== null ? 'From the statement: the plan works it out.' : 'From your Social Security statement; empty for none.'}
+                  />
+                  {fromStatement === null && (
+                    <DateField
+                      control={control}
+                      name="ss_benefit_as_of"
+                      id={id('ss-as-of')}
+                      error={errors.ss_benefit_as_of}
+                      label="Benefit as of"
+                      hint="The statement’s or the notice’s date."
+                      latest={today}
+                    />
+                  )}
+                  <AmountField
+                    control={control}
+                    name="ss_benefit_in_payment"
+                    id={id('ss-in-payment')}
+                    label="Already receiving"
+                    unit="/ month"
+                    error={errors.ss_benefit_in_payment}
+                    hint={receiving ? 'Paid as typed from the plan’s start, in place of the rest.' : 'Empty if they haven’t claimed yet.'}
                   />
                 </Grid>
-                <Text as="p" color="gray" className={SMALL_TEXT}>
-                  The defaults, as of {mediumDate(RETIREMENT_HEALTHCARE_AS_OF)}:
-                </Text>
-                <HealthcareSources />
+                {!receiving && <ClaimPreview birthDate={person.birth_date} benefitAtFra={fromStatement !== null ? fromStatement / 100 : benefit} claim={claim} />}
+                {fromStatement !== null && (
+                  <Text as="p" color="gray" className={SMALL_TEXT}>
+                    From {person.name}’s Social Security statement, at this plan’s retirement age and salary: <Money amount={centsToAmount(fromStatement)} /> a month at full retirement age.
+                  </Text>
+                )}
+                {married && (
+                  <Text as="p" color="gray" className={SMALL_TEXT}>
+                    If their spouse dies first, a survivor benefit can start at 60 (reduced, to 71.5%) before their own and switch to their own later, or their own first and the survivor benefit whole at full retirement age.
+                  </Text>
+                )}
               </>
             )}
-            <TextNumberField
-              control={control}
-              name="planning_age_years"
-              id={id('planning-age')}
-              label="Plan to age"
-              unit="years"
-              hint="How long the money should last. 95 is a common choice; longer is safer."
-              error={errors.planning_age_years}
-            />
-            <TextNumberField
-              control={control}
-              name="death_age_years"
-              id={id('death-age')}
-              label="Dies at age"
-              unit="years"
-              hint={
-                isScenario
-                  ? 'A what-if: the plan has them die at the end of the year they reach it, and shows the household after. Empty for the planning age.'
-                  : 'Empty: the plan to age above. Set it in a scenario to see the household after an early death.'
-              }
-              error={errors.death_age_years}
-            />
             <FormActions>
-              <Dialog.Close>
-                <Button type="button" size="3" variant="soft" color="gray">
-                  Cancel
-                </Button>
-              </Dialog.Close>
+              <Button type="button" size="3" variant="soft" color="gray" onClick={() => onOpenChange(false)}>
+                Cancel
+              </Button>
               <Button type="submit" size="3" loading={formState.isSubmitting}>
-                Save
+                Save for this {isScenario ? 'scenario' : 'plan'}
               </Button>
             </FormActions>
           </Flex>
         </form>
+  );
+  if (inline) {
+    return (
+      <Box
+        ref={card}
+        maxWidth="880px"
+        width="100%"
+        className="scroll-mt-4"
+        onKeyDown={(event: React.KeyboardEvent) => {
+          // A popup's own Escape (a Select's list, a date picker) is in a portal, outside the card: it closes only the popup.
+          if (event.key === 'Escape' && !event.defaultPrevented && card.current?.contains(event.target as Node)) {
+            event.preventDefault();
+            onOpenChange(false);
+          }
+        }}
+      >
+        <SectionCard title={heading} description="Amounts are in today’s dollars; the plan adjusts them for inflation." padded>
+          {form}
+        </SectionCard>
+      </Box>
+    );
+  }
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Content maxWidth="640px" {...focus.contentProps}>
+        <Dialog.Title>{heading}</Dialog.Title>
+        <Dialog.Description size="2" color="gray" mb="4">
+          Amounts are in today’s dollars; the plan adjusts them for inflation.
+        </Dialog.Description>
+        {form}
       </Dialog.Content>
     </Dialog.Root>
   );
 };
 
-/** People: the household's people, and each one's figures in the plan. */
-const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenario, today }) => {
-  const { data, isLoading } = useHouseholdPeopleQuery();
-  const household = data?.people ?? EMPTY_LIST;
+/** A person's Social Security in a line, for their People card: the claim and its check, or a benefit in payment. */
+export function socialSecurityLine(model: RetirementTabProps['answer']['model'], person: RetirementModelPerson): string | React.ReactNode {
+  if (model.settings.social_security_enabled === false) return 'Off in this plan';
+  const inPayment = person.ss_benefit_in_payment_cents ?? null;
+  if (inPayment !== null) return <>Receiving · <Money amount={centsToAmount(inPayment)} /> / month</>;
+  const benefit = planBenefitAtFraCents(model, person);
+  const claim = person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date);
+  if (benefit === null) return `Claims at ${ageText(claim)} · no benefit entered`;
+  return (
+    <>
+      Claims at {ageText(claim)} · <Money amount={centsToAmount(monthlyBenefitCents(benefit, person.birth_date, claim))} /> / month
+    </>
+  );
+}
+
+/**
+ * People: each person's choices in this plan (retirement age, salary, raises, planning age), with the earliest age that holds under their planned one; their Social Security in a
+ * line that leads to its tab. Names and birth dates are the household's, in Settings.
+ */
+const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenario, today, run, ways, tabHref }) => {
   const put = usePutRetirementPlanPersonMutation();
   const remove = useDeleteRetirementPlanPersonMutation();
   const resetFields = useResetRetirementRowFieldsMutation();
   const [editing, setEditing] = useState<RetirementModelPerson | null>(null);
+  // The Edit button that opened the person's form: the focus goes back to it when the form closes.
+  const [editOpener, setEditOpener] = useState<HTMLElement | null>(null);
   // The person "Take out of the plan" asks about.
   const [takingOut, setTakingOut] = useState<RetirementModelPerson | null>(null);
   const [busyField, setBusyField] = useState<string | null>(null);
   const people = answer.model.people;
   const metaOf = (uuid: string) => answer.people.find((p) => p.person_uuid === uuid);
   const sourceOf = (uuid: string) => metaOf(uuid)?.source ?? 'default';
+  // Whether the planned ages hold (the market simulation), and the earliest that do (everyone moved together).
+  const holds = run.value ? planHolds(run.value).holds : null;
+  const earliestOf = (uuid: string) => ways.value?.earliest?.people.find((e) => e.person_uuid === uuid)?.age_months ?? null;
+  const working = new Set(workingPeople(answer.model).map((p) => p.uuid));
+  const fullName = useHouseholdName();
 
   /**
    * Into the plan: one whose figures were kept (a row out of the plan) comes back as they were
@@ -737,104 +895,97 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
 
   const inPlan = people.filter((p) => p.in_plan);
   const outOfPlan = people.filter((p) => !p.in_plan);
-  // Social Security off for the plan: no one's benefit, spousal or survivor figure is paid.
-  const ssOff = answer.model.settings.social_security_enabled === false;
-  const ssPlans = new Map(ssOff ? [] : socialSecurityPlans(answer.model).map((ss) => [ss.person_uuid, ss]));
+  const ssTab = tabHref('social-security');
 
   return (
     <PageStack roomy>
-      {ssOff && (
-        <Notice tone="info" title="Social Security is off">
-          This plan pays no Social Security: the benefits below aren’t used. Turn it on in the Assumptions tab.
-        </Notice>
+      <Notice variant="bar" tone="info" title="Names and birth dates belong to the household" actions={<NoticeLink to={HOUSEHOLD_PEOPLE_PATH}>Household people →</NoticeLink>}>
+        They live in Settings → Household people, where Edit account’s Owner reads them too. Here are this {isScenario ? 'scenario’s' : 'plan’s'} choices for each person.
+      </Notice>
+      {editing && (
+        <PlanPersonDialog
+          // Another person's Edit opens a new form (theirs, with the focus in it), not the open one reset.
+          key={editing.uuid}
+          inline
+          opener={editOpener}
+          title={fullName(editing.uuid, editing.name)}
+          planName={plan.name}
+          open
+          onOpenChange={(open) => !open && setEditing(null)}
+          person={editing}
+          planUuid={plan.uuid}
+          isScenario={isScenario}
+          startDate={answer.model.start_date}
+          cashFlows={answer.model.cash_flows}
+          settings={answer.model.settings}
+          people={people}
+          today={today}
+        />
       )}
       {inPlan.length === 0 && (
         <EmptyState title="No one is in the plan" description="Add the people who work and retire: the plan projects their salaries, retirement and Social Security." />
       )}
       <Grid columns={{ initial: '1', md: '2' }} gap="4">
-        {inPlan.map((person) => {
-          const claimMonths = person.ss_claim_age_months ?? fullRetirementAgeMonths(person.birth_date);
-          const benefit = planBenefitAtFraCents(answer.model, person);
-          const inPaymentCents = person.ss_benefit_in_payment_cents ?? null;
-          const healthcare = healthcareLines(person, today);
+        {inPlan.map((person, index) => {
+          const earliest = working.has(person.uuid) ? earliestOf(person.uuid) : null;
+          const retiring = person.retirement_age_months;
           return (
             <SectionCard
               key={person.uuid}
-              title={person.name}
-              description={`${RELATIONSHIP_LABELS[person.relationship]}, ${ageOn(person.birth_date, today)}`}
-              padded
+              leading={<PersonAvatar name={fullName(person.uuid, person.name)} index={index} />}
+              title={fullName(person.uuid, person.name)}
+              description={`Born ${monthYear(person.birth_date)} · ${ageOn(person.birth_date, today)}`}
               aside={
                 <Flex gap="2" align="center" wrap="wrap">
                   {scenarioChange(person)}
-                  <Button size="2" variant="soft" onClick={() => setEditing(person)} aria-label={`Edit ${person.name}’s plan`}>
+                  <Button
+                    size="2"
+                    variant="outline"
+                    color="gray"
+                    onClick={(event) => {
+                      setEditOpener(event.currentTarget);
+                      setEditing(person);
+                    }}
+                    aria-label={`Edit ${person.name}’s plan`}
+                  >
                     Edit
                   </Button>
                 </Flex>
               }
+              padded
             >
-              <KeyValueList density="compact">
-                {person.retirement_age_months === null ? (
+              <KeyValueList strong>
+                {retiring === null ? (
                   // Not working: no salary, raises or salary date to show.
-                  <KeyValueRow label="Retires at" value="Not working" note="Already retired, or not working: no salary in the plan" />
+                  <KeyValueRow label="Retires at" value="Not working" valueNote="Already retired, or not working: no salary in the plan" />
                 ) : (
                   <>
-                    <KeyValueRow label="Retires at" value={ageText(person.retirement_age_months)} />
                     <KeyValueRow
-                      label="Salary, a year"
-                      value={<Money amount={centsToAmount(person.annual_salary_cents)} />}
-                      {...(person.annual_salary_cents > 0 && person.salary_as_of ? { note: `As of ${mediumDate(person.salary_as_of)}` } : {})}
+                      label="Retires at"
+                      value={ageText(retiring)}
+                      {...(earliest !== null
+                        ? {
+                            valueNote:
+                              holds === false ? (
+                                <Text className={TONE_TEXT.amber}>Doesn’t hold: the earliest that does is {ageText(earliest)}</Text>
+                              ) : (
+                                `Earliest that holds: ${ageText(earliest)}`
+                              ),
+                          }
+                        : holds === false
+                          ? { valueNote: <Text className={TONE_TEXT.amber}>Doesn’t hold at these ages</Text> }
+                          : {})}
                     />
-                    <KeyValueRow label="Raises above inflation" value={`${percentText(person.salary_growth_percent)} a year`} />
-                  </>
-                )}
-                {inPaymentCents !== null ? (
-                  <KeyValueRow
-                    label="Already receiving Social Security"
-                    value={<><Money amount={centsToAmount(inPaymentCents)} /> a month</>}
-                    note="Paid as typed from the plan’s start, in today’s dollars, in place of the benefit at full retirement age and the statement"
-                  />
-                ) : (
-                  <>
-                <KeyValueRow
-                  label="Social Security at full retirement age"
-                  value={benefit === null ? 'None' : <Money amount={centsToAmount(benefit)} />}
-                  {...(person.ss_earnings
-                    ? {
-                        note:
-                          person.ss_benefit_at_fra_cents !== null && person.ss_benefit_at_fra_cents !== benefit ? (
-                            <>
-                              From the statement’s earnings at this retirement age, in place of the <Money amount={centsToAmount(person.ss_benefit_at_fra_cents)} />{' '}
-                              typed
-                            </>
-                          ) : (
-                            'From the statement’s earnings at this retirement age'
-                          ),
+                    <KeyValueRow
+                      label="Salary"
+                      value={
+                        <>
+                          <Money amount={centsToAmount(person.annual_salary_cents)} /> / year
+                        </>
                       }
-                    : {})}
-                />
-                <KeyValueRow
-                  label="Claims at"
-                  value={`${ageText(claimMonths)} (${percentText(claimFactor(person.birth_date, claimMonths) * 100)})`}
-                  {...(benefit !== null ? { note: <>Pays <Money amount={centsToAmount(monthlyBenefitCents(benefit, person.birth_date, claimMonths))} /> a month</> } : {})}
-                />
-                  </>
-                )}
-                <SocialSecurityRows person={person} plan={ssPlans.get(person.uuid)} people={people} startDate={answer.model.start_date} cashFlows={answer.model.cash_flows} settings={answer.model.settings} />
-                <FamilyBenefitRows plan={ssPlans.get(person.uuid)} people={people} />
-                {healthcare === null ? (
-                  <KeyValueRow label="Healthcare after work" value="Not in the plan" note="Covered another way: the plan buys them none" />
-                ) : (
-                  <>
-                    <KeyValueRow
-                      label="Healthcare before 65"
-                      value={<><Money amount={centsToAmount(healthcare.pre65Cents)} /> a month</>}
-                      note={healthcare.pre65Default ? `The Marketplace benchmark at ${ageOn(person.birth_date, today)}, rising with age; from when work ends` : 'Their own figure; from when work ends'}
+                      {...(person.annual_salary_cents > 0 && person.salary_as_of ? { valueNote: `As of ${mediumDate(person.salary_as_of)}` } : {})}
                     />
-                    <KeyValueRow
-                      label="Medicare from 65"
-                      value={<><Money amount={centsToAmount(healthcare.medicareCents)} /> a month</>}
-                      note={healthcare.medicareDefault ? 'Part B, Part D and Medigap Plan G, the national figures' : 'Their own figure'}
-                    />
+                    <KeyValueRow label="Raises above inflation" value={`${percentText(person.salary_growth_percent)} / year`} />
                   </>
                 )}
                 <KeyValueRow label="Plan to age" value={String(person.planning_age_years)} />
@@ -842,11 +993,21 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
                   <KeyValueRow
                     label="Dies at"
                     value={`${person.death_age_years}, at the end of ${Number(person.birth_date.slice(0, 4)) + person.death_age_years}`}
-                    note={isScenario ? 'This scenario’s what-if' : 'Instead of the plan-to age'}
+                    valueNote={isScenario ? 'This scenario’s what-if' : 'Instead of the plan-to age'}
+                  />
+                )}
+                {takesSocialSecurityStatement(person.relationship) && (
+                  <KeyValueRow
+                    label="Social Security"
+                    value={socialSecurityLine(answer.model, person)}
+                    valueNote={
+                      <TextLink asChild size="1" color="gray">
+                        <RouterLink to={ssTab}>On the Social Security tab</RouterLink>
+                      </TextLink>
+                    }
                   />
                 )}
               </KeyValueList>
-              <SocialSecurityStatementPanel person={person} people={people} startDate={answer.model.start_date} today={today} cashFlows={answer.model.cash_flows} settings={answer.model.settings} />
               <Flex mt="3">
                 {isScenario ? (
                   // In a scenario nothing is lost: the base plan keeps their figures, and Use base puts them back.
@@ -874,7 +1035,7 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
               <Flex key={person.uuid} justify="between" align="center" gap="3" wrap="wrap">
                 <Flex direction="column" gap="1" minWidth="0">
                   <Text>
-                    {person.name} <Badge color="gray">{RELATIONSHIP_LABELS[person.relationship]}</Badge>
+                    {fullName(person.uuid, person.name)} <Badge color="gray">{RELATIONSHIP_LABELS[person.relationship]}</Badge>
                   </Text>
                   {/* A row out of the plan keeps their figures: adding them back restores them. */}
                   {sourceOf(person.uuid) !== 'default' && (
@@ -892,9 +1053,9 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
           </Flex>
         </SectionCard>
       )}
-      {!ssOff && inPlan.length > 0 && <ClaimingSuggestions model={answer.model} planUuid={plan.uuid} basePlanUuid={answer.plan.base_plan_uuid} isScenario={isScenario} />}
-      {!ssOff && <CoverageNotes model={answer.model} />}
-      <HouseholdPeopleCard people={household} loading={isLoading} />
+      <Notice variant="bar" tone="info" title="Social Security has its own tab" actions={<NoticeLink to={ssTab}>Social Security →</NoticeLink>}>
+        Statements, claim ages and the trust-fund allowance are on Social Security, where they can be tried out quickly.
+      </Notice>
       <TakeOutOfPlanDialog
         name={takingOut?.name ?? null}
         onKeep={() => takingOut && void keepOut(takingOut)}
@@ -902,7 +1063,6 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
         onCancel={() => setTakingOut(null)}
         busy={put.isPending || remove.isPending}
       />
-      {editing && <PlanPersonDialog married={ssPlans.get(editing.uuid)?.eligibility === 'spouse' || Boolean(editing.former_spouse?.death_date)} open={editing !== null} onOpenChange={(open) => !open && setEditing(null)} person={editing} planUuid={plan.uuid} isScenario={isScenario} startDate={answer.model.start_date} cashFlows={answer.model.cash_flows} settings={answer.model.settings} people={people} today={today} />}
     </PageStack>
   );
 };

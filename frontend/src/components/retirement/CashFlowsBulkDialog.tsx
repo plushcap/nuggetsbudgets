@@ -7,6 +7,7 @@ import toast from 'react-hot-toast';
 import { Button, Dialog, Flex, Grid } from '@radix-ui/themes';
 import { CASH_FLOW_END_KINDS, CASH_FLOW_START_KINDS, cashFlowProblem, type RetirementCashFlowsBulkBody, type RetirementModelCashFlow, type RetirementModelPerson } from '@nuggets/shared';
 import FormActions from '../FormActions';
+import { FORM_GRID } from '../FormSection';
 import { useFormReset } from '../../hooks/useFormReset';
 import { useReturnFocus } from '../../hooks/useReturnFocus';
 import { useBulkRetirementCashFlowsMutation } from '../../hooks/queries/retirement';
@@ -119,11 +120,11 @@ const CashFlowsBulkDialog: React.FC<CashFlowsBulkDialogProps> = ({ open, onOpenC
         </Dialog.Description>
         <form onSubmit={handleSubmit(onSubmit)} noValidate>
           <Flex direction="column" gap="4">
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
+            <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
               <SelectField control={control} name="start_kind" id={id('start')} label="Starts" choices={[KEEP, ...choicesOf(START_LABELS)]} error={errors.start_kind} />
               {startKind !== 'keep' && <CashFlowTimingFields control={control} errors={errors} which="start" kind={startKind} people={people} idPrefix="bulk-dates" />}
             </Grid>
-            <Grid columns={{ initial: '1', sm: '2' }} gap="4">
+            <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
               <SelectField control={control} name="end_kind" id={id('end')} label="Ends" choices={[KEEP, ...choicesOf(END_LABELS)]} error={errors.end_kind} />
               {endKind !== 'keep' && <CashFlowTimingFields control={control} errors={errors} which="end" kind={endKind} people={people} idPrefix="bulk-dates" />}
             </Grid>

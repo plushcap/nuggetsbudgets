@@ -8,6 +8,12 @@ interface TableCardProps {
   title?: string;
   /** A short note at the right of the title bar ("Last 12 months"). */
   note?: React.ReactNode;
+  /**
+   * A line under the title. With it the title reads as a title ("Year by year"), not small
+   * capitals, on the card's own white with the column headings in spaced sentence case under it:
+   * the retirement plan's tables.
+   */
+  description?: React.ReactNode;
   /** Controls at the right of the title bar (a ghost Button, a small Select). */
   actions?: React.ReactNode;
   /** Between the title bar and the table: `<FilterBar variant="row">`, a bulk-action bar. */
@@ -49,8 +55,9 @@ interface TableCardProps {
  *     </Table.Body>
  *   </TableCard>
  */
-const TableCard: React.FC<TableCardProps> = ({ title, note, actions, toolbar, label, footer, empty, minWidth = '560px', children }) => {
+const TableCard: React.FC<TableCardProps> = ({ title, note, description, actions, toolbar, label, footer, empty, minWidth = '560px', children }) => {
   const titleId = useId();
+  const titled = description !== undefined;
   const hasBar = Boolean(title || note || actions);
   return (
     <Card asChild className={CARD_FLUSH}>
@@ -63,12 +70,23 @@ const TableCard: React.FC<TableCardProps> = ({ title, note, actions, toolbar, la
             wrap="wrap"
             px={scaled(18)}
             py={scaled(14)}
-            className="bg-[var(--surface-subtle)] border-b border-[var(--hairline)]"
+            className={titled ? 'border-b border-[var(--hairline-soft)]' : 'bg-[var(--surface-subtle)] border-b border-[var(--hairline)]'}
           >
-            {title && (
-              <Heading as="h2" id={titleId} color="gray" className="caps-label">
-                {title}
-              </Heading>
+            {title && titled ? (
+              <Flex direction="column" gap="1" minWidth="0">
+                <Heading as="h2" id={titleId} size="3" weight="bold">
+                  {title}
+                </Heading>
+                <Text as="p" color="gray" className="note-text">
+                  {description}
+                </Text>
+              </Flex>
+            ) : (
+              title && (
+                <Heading as="h2" id={titleId} color="gray" className="caps-label">
+                  {title}
+                </Heading>
+              )
             )}
             {(note || actions) && (
               <Flex align="center" gap="3" ml="auto">
@@ -90,8 +108,9 @@ const TableCard: React.FC<TableCardProps> = ({ title, note, actions, toolbar, la
             className={cx(
               // display.css: on a phone the columns sit 16px apart, not 32px, so the name column keeps the room.
               'table-card',
+              titled && 'table-card-titled',
               '[--table-cell-padding:var(--space-3)_var(--space-4)]',
-              '[&_thead]:[--table-row-background-color:var(--surface-subtle)]',
+              !titled && '[&_thead]:[--table-row-background-color:var(--surface-subtle)]',
               // The heading row is the design's 36px: 10px above and below its small caps.
               '[&_thead]:[--table-cell-min-height:calc(36px*var(--scaling))] [&_thead]:[--table-cell-padding:calc(10px*var(--scaling))_var(--space-4)]',
               !footer && '[&_tbody>tr:last-child]:[--table-row-box-shadow:none]',

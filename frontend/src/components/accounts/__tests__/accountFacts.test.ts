@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { accountFactsBody, accountFactsChanged, accountFactsForm, accountFactsProblem } from '../accountFacts';
 
-// The one definition of an account's tax facts as a form, which the edit account page's tab and
-// the Retirement page's dialog both save with.
+// The one definition of an account's tax facts as a form, which the edit account page's tabs
+// save with.
 describe('accountFacts', () => {
   const SAM = 'sam-uuid';
   const personId = (uuid: string) => (uuid === SAM ? 1 : null);

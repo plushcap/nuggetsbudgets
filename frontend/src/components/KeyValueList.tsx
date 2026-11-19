@@ -7,6 +7,8 @@ type Density = 'regular' | 'compact';
 const DensityContext = createContext<Density>('regular');
 type Labels = 'share' | 'whole';
 const LabelsContext = createContext<Labels>('share');
+/** The values in semibold ink: a card of a person's or a statement's figures. */
+const StrongContext = createContext(false);
 
 export interface KeyValueRowProps {
   /** What the figure is ("Institution", "Less: planned envelopes"). */
@@ -30,13 +32,16 @@ export interface KeyValueRowProps {
   large?: boolean;
   /** A line under the label, muted ("Reduce next month's transfer by this amount."). */
   note?: React.ReactNode;
+  /** A line under the value, right-aligned and muted unless it carries its own colour ("As of Jan 1, 2026"). */
+  valueNote?: React.ReactNode;
 }
 
 const RULE = { soft: 'kv-rule-soft', ink: 'kv-rule-ink', double: 'kv-rule-double', none: undefined } as const;
 
 /** One line of a KeyValueList: a label on the left, its value on the right. */
-export const KeyValueRow: React.FC<KeyValueRowProps> = ({ label, value, tone = 'ink', total = false, plain = false, rule, large = false, note }) => {
+export const KeyValueRow: React.FC<KeyValueRowProps> = ({ label, value, tone = 'ink', total = false, plain = false, rule, large = false, note, valueNote }) => {
   const density = useContext(DensityContext);
+  const strong = useContext(StrongContext);
   // A label with a note under it keeps sharing the line: the note is a sentence, and wraps.
   const whole = useContext(LabelsContext) === 'whole' && !note;
   const drawn = rule ?? (density === 'compact' ? 'none' : 'soft');
@@ -56,8 +61,15 @@ export const KeyValueRow: React.FC<KeyValueRowProps> = ({ label, value, tone = '
           )}
         </dt>
       </Flex>
-      <Text asChild size={size} weight={weight} align="right" className={classes('tabular-nums', TONE_TEXT[tone])}>
-        <dd>{value}</dd>
+      <Text asChild size={size} weight={strong && !total ? 'medium' : weight} align="right" className={classes('tabular-nums', TONE_TEXT[tone])}>
+        <dd>
+          {valueNote ? <span>{value}</span> : value}
+          {valueNote && (
+            <Text as="span" weight="regular" color="gray" className="note-text block">
+              {valueNote}
+            </Text>
+          )}
+        </dd>
       </Text>
     </Flex>
   );
@@ -91,6 +103,8 @@ export interface KeyValueListProps {
    * sentences ("Rolls over" · "Envelope balances from earlier months").
    */
   labels?: 'share' | 'whole';
+  /** The values in semibold ink, a rule under every line: a person's or a statement's figures in a card. */
+  strong?: boolean;
   className?: string;
 }
 
@@ -100,11 +114,12 @@ export interface KeyValueListProps {
  * read with its label. It has no padding of its own: put it in a padded SectionCard, or give it
  * a `title` and it draws that card itself.
  */
-const KeyValueList: React.FC<KeyValueListProps> = ({ children, items, title, density = 'regular', labels = 'share', className }) => {
+const KeyValueList: React.FC<KeyValueListProps> = ({ children, items, title, density = 'regular', labels = 'share', strong = false, className }) => {
   const list = (
+    <StrongContext.Provider value={strong}>
     <LabelsContext.Provider value={labels}>
     <DensityContext.Provider value={density}>
-      <dl data-density={density} className={classes('kv-list', title === undefined && className)}>
+      <dl data-density={density} {...(strong ? { 'data-strong': '' } : {})} className={classes('kv-list', title === undefined && className)}>
         {items?.map(({ key, ...row }, at) => (
           <KeyValueRow key={key ?? at} {...row} />
         ))}
@@ -112,6 +127,7 @@ const KeyValueList: React.FC<KeyValueListProps> = ({ children, items, title, den
       </dl>
     </DensityContext.Provider>
     </LabelsContext.Provider>
+    </StrongContext.Provider>
   );
   if (title === undefined) return list;
   return (

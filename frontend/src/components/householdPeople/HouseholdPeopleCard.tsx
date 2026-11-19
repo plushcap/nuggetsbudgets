@@ -10,7 +10,7 @@ import TableCard, { ActionsCell, ActionsHeaderCell, TableRow } from '../TableCar
 import EmptyState from '../EmptyState';
 import PageLoader from '../PageLoader';
 import FormActions from '../FormActions';
-import { FormField, ToggleField } from '../FormSection';
+import { FORM_GRID, FormField, ToggleField } from '../FormSection';
 import ConfirmationDialog from '../ConfirmationDialog';
 import { fieldErrorProps } from '../forms/FieldError';
 import { useConfirmation } from '../../hooks/useConfirmation';
@@ -27,9 +27,9 @@ import { apiErrorMessage, errorCode } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { parseCalendarDate, toCalendarDateString } from '../../utils/dateUtils';
 import { subYears } from 'date-fns';
-import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberText } from './formParts';
-import { RELATIONSHIP_LABELS, ageOn, mediumDate } from './retirementText';
-import { retirementErrorText } from './retirementErrors';
+import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberText } from '../retirement/formParts';
+import { RELATIONSHIP_LABELS, ageOn, mediumDate } from '../retirement/retirementText';
+import { retirementErrorText } from '../retirement/retirementErrors';
 
 const SEX_LABELS = { none: 'Not given', female: 'Female', male: 'Male' } as const;
 
@@ -209,12 +209,13 @@ const PersonDialog: React.FC<PersonDialogProps> = ({ open, onOpenChange, person,
                 />
                 {hasFormer && (
                   <Flex direction="column" gap="4">
-                    <Grid columns={{ initial: '1', sm: '2' }} gap="4">
+                    <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
                       <AmountField
                         control={control}
                         name="former_spouse_benefit"
                         id="household-person-former-benefit"
-                        label="Their benefit at full retirement age, a month"
+                        label="Their benefit at full age"
+                        unit="/ month"
                         error={errors.former_spouse_benefit}
                         hint="In today’s dollars, from their Statement if you know it, or an estimate."
                       />
@@ -283,7 +284,7 @@ interface HouseholdPeopleCardProps {
   loading?: boolean;
 }
 
-/** The household's people (every plan reads them): add, edit, delete. */
+/** The household's people (every retirement plan and Edit account's Owner picker read them): add, edit, delete. */
 const HouseholdPeopleCard: React.FC<HouseholdPeopleCardProps> = ({ people, loading = false }) => {
   const { today } = useHouseholdToday();
   const [editing, setEditing] = useState<HouseholdPerson | null>(null);

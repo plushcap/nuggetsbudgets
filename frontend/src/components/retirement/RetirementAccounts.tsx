@@ -4,10 +4,12 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { withTypedDates } from '../forms/typedDates';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
-import { Badge, Button, Checkbox, Dialog, Flex, Grid, Link as TextLink, Table, Text } from '@radix-ui/themes';
+import { Box, Button, Checkbox, Dialog, Flex, Grid, Link as TextLink, Table, Text } from '@radix-ui/themes';
 import { Link as RouterLink } from 'react-router-dom';
 import {
+  ACCOUNT_TYPE_LABELS,
   RETIREMENT_LIMITS,
+  vocabularyLabel,
   EMPLOYER_CONTRIBUTION_TREATMENTS,
   type Account,
   type RetirementAccountSettingsBody,
@@ -19,36 +21,31 @@ import {
 import TableCard, { ActionsCell, ActionsHeaderCell, MoneyCell, MoneyHeaderCell, TableRow } from '../TableCard';
 import EmptyState from '../EmptyState';
 import FormActions from '../FormActions';
-import FormSection, { ToggleField } from '../FormSection';
+import { FORM_GRID, ToggleField } from '../FormSection';
 import Notice from '../Notice';
+import { Dot } from '../StatusDot';
 import { Money } from '../LedgerMoneyFormat';
 import { PageStack } from '../PageContainer';
 import { SMALL_TEXT } from '../templateStyles';
 import { useFormReset } from '../../hooks/useFormReset';
 import { useReturnFocus } from '../../hooks/useReturnFocus';
 import { useAccountsQuery } from '../../hooks/queries/accounts';
-import {
-  useDeleteRetirementAccountSettingsMutation,
-  usePutRetirementAccountSettingsMutation,
-  useResetRetirementRowFieldsMutation,
-  useUpdateAccountRetirementFactsMutation,
-} from '../../hooks/queries/retirement';
+import { useDeleteRetirementAccountSettingsMutation, usePutRetirementAccountSettingsMutation, useResetRetirementRowFieldsMutation } from '../../hooks/queries/retirement';
 import { createDefaultRetirementAccountForm, type RetirementAccountFormData } from '../../types/forms';
 import { centsToAmount } from '../../utils/currency';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { logger } from '../../utils/logger';
-import { listed } from '../investments/reportFigures';
 import ScenarioChange from './ScenarioChange';
 import AccountsBulkDialog, { accountsText } from './AccountsBulkDialog';
 import { fieldLabel } from './retirementFieldLabel';
 import { retirementErrorText } from './retirementErrors';
 import { bodyToSend } from './scenarioBody';
 import { TaxSplitEditor, splitForm, splitFormFromFractions, splitFormProblem, splitOf } from './TaxSplitEditor';
-import { AccountFactsFields } from '../accounts/AccountFactsFields';
-import { accountFactsBody, accountFactsChanged, accountFactsForm, accountFactsProblem, accountFactsSchema, effectiveTreatment, splitIsStale } from '../accounts/accountFacts';
-import { accountFactsPath } from '../../utils/accountPaths';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, numberText } from './formParts';
 import { HOLDINGS_STALE_DAYS, TREATMENT_LABELS, TREATMENT_SHORT, ageOfDay, mediumDate, percentText } from './retirementText';
+import { splitIsStale } from '../accounts/accountFacts';
+import { accountEditPath, accountFactsPath } from '../../utils/accountPaths';
+import { holdsInvestments } from '../../utils/accountKinds';
 import type { RetirementTabProps } from './types';
 
 /** Where recording a buy (which makes a tax lot) is. */
@@ -80,20 +77,20 @@ export const GainsShareNote: React.FC<{ model: RetirementModelAccount | undefine
 
 const splitShape = z.record(z.string(), z.string());
 
-const accountSchema = accountFactsSchema
-  .extend({
-  included: z.boolean(),
-  contribution_kind: z.enum(['amount', 'percent']),
-  annual_contribution: amountValue('Your contribution', { optional: true }),
-  contribution_percent: numberText('Your contribution', 0, 100, { decimals: 2, optional: true }),
-  annual_employer_contribution: amountValue('Employer contribution', { optional: true }),
-  employer_match_percent: numberText('Match', 0, 200, { decimals: 2, optional: true }),
-  employer_match_limit_percent: numberText('Up to', 0, 100, { decimals: 2, optional: true }),
-  contribution_same_as_balance: z.boolean(),
-  contribution_split: splitShape,
-  employer_contribution_treatment: z.enum(EMPLOYER_CONTRIBUTION_TREATMENTS),
-  expected_return_percent: numberText('Expected return', -50, 50, { decimals: 3, optional: true }),
-  contributions_as_of: z.string(),
+const accountSchema = z
+  .object({
+    included: z.boolean(),
+    contribution_kind: z.enum(['amount', 'percent']),
+    annual_contribution: amountValue('Your contribution', { optional: true }),
+    contribution_percent: numberText('Your contribution', 0, 100, { decimals: 2, optional: true }),
+    annual_employer_contribution: amountValue('Employer contribution', { optional: true }),
+    employer_match_percent: numberText('Match', 0, 200, { decimals: 2, optional: true }),
+    employer_match_limit_percent: numberText('Up to', 0, 100, { decimals: 2, optional: true }),
+    contribution_same_as_balance: z.boolean(),
+    contribution_split: splitShape,
+    employer_contribution_treatment: z.enum(EMPLOYER_CONTRIBUTION_TREATMENTS),
+    expected_return_percent: numberText('Expected return', -50, 50, { decimals: 3, optional: true }),
+    contributions_as_of: z.string(),
   })
   .refine((v) => v.contribution_kind === 'amount' || v.contribution_percent.trim() !== '', { message: 'Give the percent of salary, or choose an amount a year', path: ['contribution_percent'] })
   // A match is both figures or neither: "50% of contributions up to 6% of salary".
@@ -102,17 +99,12 @@ const accountSchema = accountFactsSchema
     path: ['employer_match_limit_percent'],
   });
 
-const formOf = (meta: RetirementModelAccountMeta, account: Account | undefined, model: RetirementModelAccount | undefined, ownerUuid: string | null): RetirementAccountFormData => {
+const formOf = (meta: RetirementModelAccountMeta, model: RetirementModelAccount | undefined): RetirementAccountFormData => {
   const form = createDefaultRetirementAccountForm();
   const row = meta.settings;
   const percentText = (value: number | string | null | undefined) => (value === null || value === undefined ? '' : String(Number(value)));
   return {
     ...form,
-    // The account's facts: the shared form's (AccountFactsFields), the treatment and mix as the model reads them.
-    ...accountFactsForm(
-      { tax_treatment: meta.tax_treatment, tax_split: account?.tax_split, tax_split_as_of: account?.tax_split_as_of, asset_mix: meta.asset_mix, asset_mix_as_of: meta.asset_mix_as_of, use_look_through: meta.use_look_through },
-      ownerUuid,
-    ),
     // The plan's choice (its row's, else the default); one left out by the limit of accounts says so beside it.
     included: row ? row.included : meta.left_out_for_limit || (model?.included ?? meta.suggested_tax_treatment !== 'none'),
     contribution_kind: row?.contribution_percent !== null && row?.contribution_percent !== undefined ? 'percent' : 'amount',
@@ -150,9 +142,11 @@ export const settingsBody = (values: RetirementAccountFormData, isMixed: boolean
   };
 };
 
-/** The plan-side fields, to tell whether they changed. */
-const PLAN_FIELDS = [
-  'included',
+const changed = (a: RetirementAccountFormData, b: RetirementAccountFormData, keys: readonly (keyof RetirementAccountFormData)[]) =>
+  keys.some((key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]));
+
+/** Every field but the switch, to tell an "include" alone from an edit. */
+const SETTINGS_FIELDS = [
   'contribution_kind',
   'annual_contribution',
   'contribution_percent',
@@ -165,272 +159,15 @@ const PLAN_FIELDS = [
   'expected_return_percent',
   'contributions_as_of',
 ] as const;
-const changed = (a: RetirementAccountFormData, b: RetirementAccountFormData, keys: readonly (keyof RetirementAccountFormData)[]) =>
-  keys.some((key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]));
 
-interface AccountDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  meta: RetirementModelAccountMeta;
-  account: Account | undefined;
-  model: RetirementModelAccount | undefined;
-  planUuid: string;
-  isScenario: boolean;
-  people: RetirementTabProps['answer']['model']['people'];
-  personId: (uuid: string) => number | null;
-  today: string;
-}
-
-const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta, account, model, planUuid, isScenario, people, personId, today }) => {
-  const facts = useUpdateAccountRetirementFactsMutation();
-  const put = usePutRetirementAccountSettingsMutation();
-  const focus = useReturnFocus();
-  const initial = formOf(meta, account, model, meta.owner_person_uuid);
-  const { control, handleSubmit, reset, formState, setValue, setError, clearErrors } = useForm<RetirementAccountFormData>({
-    defaultValues: initial,
-    resolver: withTypedDates(zodResolver(accountSchema)) as never,
-  });
-  useFormReset(reset, initial, [open, meta.account_uuid]);
-  const [treatment, included, sameAsBalance, contributionKind, ownerUuid] = useWatch({
-    control,
-    name: ['tax_treatment', 'included', 'contribution_same_as_balance', 'contribution_kind', 'owner_person'],
-  });
-  // The salary a percent is of: the owner's, else the first in-plan person's (as the engine reads it).
-  const salaryPerson = people.find((p) => p.uuid === ownerUuid) ?? people.find((p) => p.in_plan);
-  // The limit's note and its button say what the switch says: only while it is on.
-  const leftOutByLimit = meta.left_out_for_limit && included;
-  const { errors } = formState;
-  const effective: TaxTreatment = effectiveTreatment({ tax_treatment: treatment }, meta.suggested_tax_treatment);
-  const mixed = effective === 'mixed';
-  const takesEmployerTreatment = mixed || effective === 'traditional' || effective === 'roth';
-  const id = (name: string) => `retirement-account-${name}`;
-  const contributionError = (errors.contribution_split as { message?: string } | undefined)?.message;
-
-  const mixedOf = (values: RetirementAccountFormData) => (values.tax_treatment === 'unset' ? meta.suggested_tax_treatment : values.tax_treatment) === 'mixed';
-
-  /** Saves the whole form; `leaving` says a left-out account is being left out on purpose (its toast says so). */
-  const save = async (values: RetirementAccountFormData, leaving: boolean) => {
-    clearErrors();
-    const isMixed = mixedOf(values);
-    const problem = accountFactsProblem(values, meta.suggested_tax_treatment);
-    if (problem) return setError(problem.field, { message: problem.message });
-    if (isMixed && !values.contribution_same_as_balance) {
-      const contribution = splitFormProblem(values.contribution_split);
-      if (contribution) return setError('contribution_split', { message: contribution });
-    }
-
-    let savedAny = false;
-    try {
-      const body = accountFactsBody(values, initial, meta.suggested_tax_treatment, personId);
-      if (body) {
-        await facts.mutateAsync({ uuid: meta.account_uuid, facts: body });
-        savedAny = true;
-      }
-      // A split stored from when the account was mixed is the server's to drop (it does on any write).
-      if (changed(values, initial, PLAN_FIELDS)) {
-        const opened = settingsBody(initial, mixedOf(initial));
-        const body = settingsBody(values, isMixed);
-        // A scenario stores only what changed here; the rest keeps following the base plan (nothing changed: nothing sent).
-        // Only the switch changed: only the switch is sent, the rest of the row left as it is.
-        const onlyIncluded = !changed(values, initial, PLAN_FIELDS.filter((key) => key !== 'included'));
-        const data: RetirementAccountSettingsBody = onlyIncluded ? { included: body.included } : bodyToSend(body, opened, isScenario);
-        // Including it is sent only when it changed: the server checks an include against the limit of accounts.
-        if (values.included === initial.included) delete data.included;
-        // The contributions' date only when changed here: unsent, the server sets it to today as they change.
-        if (data.contributions_as_of === opened.contributions_as_of) delete data.contributions_as_of;
-        if (Object.keys(data).length > 0) {
-          await put.mutateAsync({ planUuid, accountUuid: meta.account_uuid, data });
-          savedAny = true;
-        }
-      }
-      // Nothing changed: nothing was saved, so nothing is said. One toast for everything saved.
-      if (savedAny) toast.success(leaving ? `${meta.name} ${onlyLeftOut(values) ? 'left out of the plan' : 'saved and left out of the plan'}` : `${meta.name} saved`);
-      onOpenChange(false);
-    } catch (err) {
-      logger.error({ err }, 'Failed to save a retirement account');
-      toast.error(retirementErrorText(err, 'Couldn’t save the account').message);
-    }
-  };
-
-  /** Whether leaving it out is the only edit: nothing else in the form differs from what it opened with. */
-  const onlyLeftOut = (values: RetirementAccountFormData) =>
-    !accountFactsChanged(values, initial) && !changed(values, initial, PLAN_FIELDS.filter((key) => key !== 'included'));
-
-  const onSubmit = (values: RetirementAccountFormData) => save(values, false);
-
-  /**
-   * One left out by the limit of accounts, left out on purpose: stored, so the limit's warning goes
-   * once it is under it. The switch goes off and the whole form is saved, the other edits with it.
-   */
-  const leaveOut = () => {
-    setValue('included', false, { shouldDirty: true });
-    void handleSubmit((values) => save(values, true))();
-  };
-
-  return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Content maxWidth="720px" {...focus.contentProps}>
-        <Dialog.Title>{meta.name}</Dialog.Title>
-        <Dialog.Description size="2" color="gray" mb="4">
-          Balance: {meta.balance_cents === null ? 'Unavailable' : <Money amount={centsToAmount(meta.balance_cents)} />}
-        </Dialog.Description>
-        <form onSubmit={handleSubmit(onSubmit)} noValidate>
-          <Flex direction="column" gap="5">
-            {/* The account's own facts: the one form for them, which the edit account page's tab shows too. */}
-            <AccountFactsFields
-              control={control}
-              idPrefix="retirement-account"
-              suggested={meta.suggested_tax_treatment}
-              people={people}
-              today={today}
-              holdings={{ has: meta.has_holdings, pricesAsOf: meta.prices_as_of }}
-            />
-            <Text as="p" color="gray" className={SMALL_TEXT}>
-              These facts are the account’s own: its tax treatment, owner and split are on its Taxes &amp; retirement tab, its mix and
-              look-through on its Investments tab:{' '}
-              <TextLink asChild>
-                <RouterLink to={accountFactsPath(meta.account_uuid)}>Edit account</RouterLink>
-              </TextLink>
-              .
-            </Text>
-            <FormSection title={isScenario ? 'In this scenario' : 'In this plan'}>
-              <ToggleField
-                label="Included in the plan"
-                {...(leftOutByLimit && {
-                  hint: `Included, but left out by the limit: the plan includes at most ${RETIREMENT_LIMITS.plan_accounts} accounts, those it chose first, then the largest balances. Leave out another to make room for this one, or leave this one out.`,
-                })}
-                checked={included}
-                onCheckedChange={(checked) => setValue('included', checked, { shouldDirty: true })}
-              />
-              {leftOutByLimit && (
-                <Flex>
-                  <Button type="button" size="2" variant="soft" color="gray" loading={formState.isSubmitting} onClick={leaveOut}>
-                    Leave out of the plan
-                  </Button>
-                </Flex>
-              )}
-              {included && (
-                <>
-                  <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-                    <SelectField
-                      control={control}
-                      name="contribution_kind"
-                      id={id('contribution-kind')}
-                      label="Your contributions"
-                      choices={[
-                        { value: 'amount', label: 'An amount a year' },
-                        { value: 'percent', label: 'A percent of salary' },
-                      ]}
-                    />
-                    {contributionKind === 'percent' ? (
-                      <TextNumberField
-                        control={control}
-                        name="contribution_percent"
-                        id={id('contribution-percent')}
-                        label="Your contributions, of salary"
-                        unit="%"
-                        hint={`Of ${salaryPerson ? `${salaryPerson.name}’s` : 'the owner’s'} salary each year, so it grows with the salary; within the IRS limits and their wages.`}
-                        error={errors.contribution_percent}
-                      />
-                    ) : (
-                      <AmountField
-                        control={control}
-                        name="annual_contribution"
-                        id={id('contribution')}
-                        label="Your contributions, a year, in today’s dollars"
-                        hint="Kept level in today’s dollars while the owner works; within the IRS limits and their wages."
-                        error={errors.annual_contribution}
-                      />
-                    )}
-                  </Grid>
-                  <DateField
-                    control={control}
-                    name="contributions_as_of"
-                    id={id('contributions-as-of')}
-                    error={errors.contributions_as_of}
-                    label="Contributions as of"
-                    hint="Set to today when they change. The plan asks you to check them after a year: pay and the IRS limits change each year."
-                    latest={today}
-                  />
-                  <AmountField
-                    control={control}
-                    name="annual_employer_contribution"
-                    id={id('employer')}
-                    label="Employer contributions, a fixed amount a year, in today’s dollars"
-                    hint="A contribution that doesn’t depend on yours (a profit share, say). A match goes below."
-                    error={errors.annual_employer_contribution}
-                  />
-                  <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-                    <TextNumberField
-                      control={control}
-                      name="employer_match_percent"
-                      id={id('match')}
-                      label="Employer match, of your contributions"
-                      unit="%"
-                      hint="50 in “50% of contributions up to 6% of salary”. Empty for no match."
-                      error={errors.employer_match_percent}
-                    />
-                    <TextNumberField
-                      control={control}
-                      name="employer_match_limit_percent"
-                      id={id('match-limit')}
-                      label="On contributions up to"
-                      unit="% of salary"
-                      hint="6 in “50% up to 6%”. On top of the fixed amount; it grows with the salary."
-                      error={errors.employer_match_limit_percent}
-                    />
-                  </Grid>
-                  {takesEmployerTreatment && (
-                    <SelectField
-                      control={control}
-                      name="employer_contribution_treatment"
-                      id={id('employer-treatment')}
-                      label="The employer’s money goes in as"
-                      choices={[
-                        { value: 'traditional', label: 'Pre-tax (traditional), the usual' },
-                        { value: 'roth', label: 'Roth' },
-                      ]}
-                    />
-                  )}
-                  {mixed && (
-                    <>
-                      <ToggleField
-                        label="Your contributions are split as the balance is"
-                        hint="Off to give your own split: say, all new money to Roth."
-                        checked={sameAsBalance}
-                        onCheckedChange={(checked) => setValue('contribution_same_as_balance', checked, { shouldDirty: true })}
-                      />
-                      {!sameAsBalance && <TaxSplitEditor control={control} name="contribution_split" idPrefix={id('contribution-split')} label="your contributions" error={contributionError} />}
-                    </>
-                  )}
-                  <TextNumberField
-                    control={control}
-                    name="expected_return_percent"
-                    id={id('return')}
-                    label="Expected return (optional)"
-                    unit="% a year"
-                    hint={`Before inflation. Empty uses the plan’s return set for the account’s mix${isScenario ? ': the way for this scenario to try another return' : ''}.`}
-                    error={errors.expected_return_percent}
-                  />
-                </>
-              )}
-            </FormSection>
-            <FormActions>
-              <Dialog.Close>
-                <Button type="button" size="3" variant="soft" color="gray">
-                  Cancel
-                </Button>
-              </Dialog.Close>
-              <Button type="submit" size="3" loading={formState.isSubmitting}>
-                Save
-              </Button>
-            </FormActions>
-          </Flex>
-        </form>
-      </Dialog.Content>
-    </Dialog.Root>
-  );
-};
+/** A mixed account's split in words: "Traditional 70%, Roth 30%". */
+const splitText = (split: TaxSplit | null | undefined): string =>
+  split
+    ? Object.entries(split)
+        .filter(([, v]) => v !== undefined && v > 0)
+        .map(([t, v]) => `${TREATMENT_SHORT[t as TaxTreatment]} ${percentText(v as number)}`)
+        .join(', ')
+    : '';
 
 const mixText = (model: RetirementModelAccount | undefined): string =>
   model ? `${percentText(model.allocation.stock * 100)} stock, ${percentText(model.allocation.bond * 100)} bonds, ${percentText(model.allocation.cash * 100)} cash` : '—';
@@ -463,30 +200,260 @@ export function allocationSourceText(
   return { text: `assumed${unavailable}`, stale: null };
 }
 
-/** The buttons of a notice about several accounts' mixes: one, "Set the mix"; several, one per account by its name. */
-const MixButtons: React.FC<{ accounts: RetirementModelAccountMeta[]; verb: 'Set' | 'Update'; onEdit: (uuid: string) => void }> = ({ accounts, verb, onEdit }) => (
-  <Flex gap="2" wrap="wrap">
-    {accounts.map((meta) => (
-      <Button key={meta.account_uuid} size="2" variant="soft" onClick={() => onEdit(meta.account_uuid)} aria-label={`${verb} the mix of ${meta.name}`}>
-        {accounts.length === 1 ? `${verb} the mix` : meta.name}
-      </Button>
-    ))}
-  </Flex>
-);
+/** The account's facts in a line, as the account has them: "Mixed, Traditional 92%, Roth 8% · owner Alex · 74% stock, 24% bonds, 2% cash from a statement of Sep 30, 2026". */
+function factsText(meta: RetirementModelAccountMeta, account: Account | undefined, model: RetirementModelAccount | undefined, ownerName: string | null, today: string): string {
+  const treatment = meta.tax_treatment ? TREATMENT_SHORT[meta.tax_treatment] : `${TREATMENT_SHORT[meta.suggested_tax_treatment]} (suggested)`;
+  const split = meta.tax_treatment === 'mixed' && account?.tax_split ? `, ${splitText(account.tax_split)}` : '';
+  return [`${treatment}${split}`, ownerName ? `owner ${ownerName}` : 'no owner', `${mixText(model)} ${allocationSourceText(meta, today).text}`].join(' · ');
+}
 
-/** A mixed account's split in words: "Traditional 70%, Roth 30%". */
-const splitText = (split: TaxSplit | null | undefined): string =>
-  split
-    ? Object.entries(split)
-        .filter(([, v]) => v !== undefined && v > 0)
-        .map(([t, v]) => `${TREATMENT_SHORT[t as TaxTreatment]} ${percentText(v as number)}`)
-        .join(', ')
-    : '';
+interface AccountDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  meta: RetirementModelAccountMeta;
+  account: Account | undefined;
+  model: RetirementModelAccount | undefined;
+  planUuid: string;
+  planName: string;
+  isScenario: boolean;
+  people: RetirementTabProps['answer']['model']['people'];
+  today: string;
+}
 
-/** Accounts: each asset account's treatment, owner and the plan's settings for it. */
+/**
+ * An account in the plan: the plan's figures for it only (included, contributions, the match, the
+ * expected return), with the account's own facts read-only in a strip and "Edit on the account →".
+ */
+const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta, account, model, planUuid, planName, isScenario, people, today }) => {
+  const put = usePutRetirementAccountSettingsMutation();
+  const focus = useReturnFocus();
+  const initial = formOf(meta, model);
+  const { control, handleSubmit, reset, formState, setValue, setError, clearErrors } = useForm<RetirementAccountFormData>({
+    defaultValues: initial,
+    resolver: withTypedDates(zodResolver(accountSchema)) as never,
+  });
+  useFormReset(reset, initial, [open, meta.account_uuid]);
+  const [included, sameAsBalance, contributionKind] = useWatch({ control, name: ['included', 'contribution_same_as_balance', 'contribution_kind'] });
+  // The salary a percent is of: the owner's, else the first in-plan person's (as the engine reads it).
+  const salaryPerson = people.find((p) => p.uuid === meta.owner_person_uuid) ?? people.find((p) => p.in_plan);
+  // The limit's note and its button say what the switch says: only while it is on.
+  const leftOutByLimit = meta.left_out_for_limit && included;
+  const { errors } = formState;
+  const effective: TaxTreatment = meta.tax_treatment ?? meta.suggested_tax_treatment;
+  const mixed = effective === 'mixed';
+  const takesEmployerTreatment = mixed || effective === 'traditional' || effective === 'roth';
+  const ownerName = meta.owner_person_uuid ? (people.find((p) => p.uuid === meta.owner_person_uuid)?.name ?? null) : null;
+  const id = (name: string) => `retirement-account-${name}`;
+  const contributionError = (errors.contribution_split as { message?: string } | undefined)?.message;
+
+  /** Saves the plan's figures; `leaving` says a left-out account is being left out on purpose (its toast says so). */
+  const save = async (values: RetirementAccountFormData, leaving: boolean) => {
+    clearErrors();
+    if (mixed && !values.contribution_same_as_balance) {
+      const problem = splitFormProblem(values.contribution_split);
+      if (problem) return setError('contribution_split', { message: problem });
+    }
+    try {
+      if (changed(values, initial, ['included', ...SETTINGS_FIELDS])) {
+        const opened = settingsBody(initial, mixed);
+        const body = settingsBody(values, mixed);
+        // Only the switch changed: only the switch is sent, the rest of the row left as it is.
+        // A scenario stores only what changed here; the rest keeps following the base plan.
+        const data: RetirementAccountSettingsBody = !changed(values, initial, SETTINGS_FIELDS) ? { included: body.included } : bodyToSend(body, opened, isScenario);
+        // Including it is sent only when it changed: the server checks an include against the limit of accounts.
+        if (values.included === initial.included) delete data.included;
+        // The contributions' date only when changed here: unsent, the server sets it to today as they change.
+        if (data.contributions_as_of === opened.contributions_as_of) delete data.contributions_as_of;
+        if (Object.keys(data).length > 0) {
+          await put.mutateAsync({ planUuid, accountUuid: meta.account_uuid, data });
+          toast.success(leaving ? `${meta.name} ${changed(values, initial, SETTINGS_FIELDS) ? 'saved and left out of the plan' : 'left out of the plan'}` : `${meta.name} saved`);
+        }
+      }
+      onOpenChange(false);
+    } catch (err) {
+      logger.error({ err }, 'Failed to save a retirement account');
+      toast.error(retirementErrorText(err, 'Couldn’t save the account').message);
+    }
+  };
+
+  /**
+   * One left out by the limit of accounts, left out on purpose: stored, so the limit's warning goes
+   * once it is under it. The switch goes off and the form is saved, its other edits with it.
+   */
+  const leaveOut = () => {
+    setValue('included', false, { shouldDirty: true });
+    void handleSubmit((values) => save(values, true))();
+  };
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Content maxWidth="640px" {...focus.contentProps}>
+        <Dialog.Title>
+          {meta.name} in {planName}
+        </Dialog.Title>
+        <Dialog.Description size="2" color="gray" mb="4">
+          What goes in each year, for this {isScenario ? 'scenario' : 'plan'} only. Today’s dollars.
+        </Dialog.Description>
+        <form onSubmit={handleSubmit((values) => save(values, false))} noValidate>
+          <Flex direction="column" gap="4">
+            <Box p="3" className="rounded-[var(--radius-2)] border border-[var(--hairline)] bg-[var(--gray-a2)]">
+              <Text as="p" size="2">
+                <Text color="gray">On the account: </Text>
+                {factsText(meta, account, model, ownerName, today)}
+              </Text>
+              {/* Edit account has its Taxes & retirement and Investments tabs for an account that holds investments. */}
+              {account && !holdsInvestments(account) ? (
+                <TextLink asChild size="2" weight="medium">
+                  <RouterLink to={accountEditPath(meta.account_uuid)}>Edit on the account →</RouterLink>
+                </TextLink>
+              ) : (
+                <Flex gap="4" wrap="wrap">
+                  <TextLink asChild size="2" weight="medium">
+                    <RouterLink to={accountFactsPath(meta.account_uuid)}>Edit on the account →</RouterLink>
+                  </TextLink>
+                  <TextLink asChild size="2">
+                    <RouterLink to={accountEditPath(meta.account_uuid, 'investments')}>Its mix and look-through →</RouterLink>
+                  </TextLink>
+                </Flex>
+              )}
+            </Box>
+            <ToggleField
+              label={isScenario ? 'In this scenario' : 'In this plan'}
+              {...(leftOutByLimit && {
+                hint: `Included, but left out by the limit: the plan includes at most ${RETIREMENT_LIMITS.plan_accounts} accounts, those it chose first, then the largest balances. Leave out another to make room for this one, or leave this one out.`,
+              })}
+              checked={included}
+              onCheckedChange={(checked) => setValue('included', checked, { shouldDirty: true })}
+            />
+            {leftOutByLimit && (
+              <Flex>
+                <Button type="button" size="2" variant="soft" color="gray" loading={formState.isSubmitting} onClick={leaveOut}>
+                  Leave out of the plan
+                </Button>
+              </Flex>
+            )}
+            {included && (
+              <>
+                <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
+                  <SelectField
+                    control={control}
+                    name="contribution_kind"
+                    id={id('contribution-kind')}
+                    label="You add"
+                    choices={[
+                      { value: 'amount', label: 'An amount a year' },
+                      { value: 'percent', label: 'A percent of salary' },
+                    ]}
+                  />
+                  {contributionKind === 'percent' ? (
+                    <TextNumberField
+                      control={control}
+                      name="contribution_percent"
+                      id={id('contribution-percent')}
+                      label="Your contributions"
+                      unit="% of salary"
+                      hint={`Of ${salaryPerson ? `${salaryPerson.name}’s` : 'the owner’s'} salary, within the IRS limits`}
+                      error={errors.contribution_percent}
+                    />
+                  ) : (
+                    <AmountField control={control} name="annual_contribution" id={id('contribution')} label="Your contributions" unit="/ year" hint="Level while the owner works, within the IRS limits" error={errors.annual_contribution} />
+                  )}
+                  <DateField
+                    control={control}
+                    name="contributions_as_of"
+                    id={id('contributions-as-of')}
+                    error={errors.contributions_as_of}
+                    label="Contributions as of"
+                    hint="The plan asks you to check them after a year."
+                    latest={today}
+                  />
+                  <AmountField
+                    control={control}
+                    name="annual_employer_contribution"
+                    id={id('employer')}
+                    label="Employer contributions"
+                    unit="/ year"
+                    hint="A fixed amount, besides the match"
+                    error={errors.annual_employer_contribution}
+                  />
+                  <TextNumberField
+                    control={control}
+                    name="employer_match_percent"
+                    id={id('match')}
+                    label="Employer match"
+                    unit="% of yours"
+                    hint="Up to the share of salary beside it. Empty for none."
+                    error={errors.employer_match_percent}
+                  />
+                  <TextNumberField
+                    control={control}
+                    name="employer_match_limit_percent"
+                    id={id('match-limit')}
+                    label="Match up to"
+                    unit="% of salary"
+                    hint="It grows with the salary."
+                    error={errors.employer_match_limit_percent}
+                  />
+                  {takesEmployerTreatment && (
+                    <SelectField
+                      control={control}
+                      name="employer_contribution_treatment"
+                      id={id('employer-treatment')}
+                      label="Employer money is"
+                      choices={[
+                        { value: 'traditional', label: 'Traditional (pre-tax)' },
+                        { value: 'roth', label: 'Roth' },
+                      ]}
+                    />
+                  )}
+                  <TextNumberField
+                    control={control}
+                    name="expected_return_percent"
+                    id={id('return')}
+                    label="Expected return"
+                    unit="% / year"
+                    placeholder="From the mix"
+                    hint={`Before inflation. Empty: the plan’s returns for its mix${isScenario ? '; a scenario’s way to try another' : ''}.`}
+                    error={errors.expected_return_percent}
+                  />
+                </Grid>
+                {mixed && (
+                  <>
+                    <ToggleField
+                      label="Your contributions are split like the balance"
+                      hint="Off to give your own split: say, all new money to Roth."
+                      checked={sameAsBalance}
+                      onCheckedChange={(checked) => setValue('contribution_same_as_balance', checked, { shouldDirty: true })}
+                    />
+                    {!sameAsBalance && <TaxSplitEditor control={control} name="contribution_split" idPrefix={id('contribution-split')} label="your contributions" error={contributionError} />}
+                  </>
+                )}
+              </>
+            )}
+            <FormActions>
+              <Dialog.Close>
+                <Button type="button" size="3" variant="soft" color="gray">
+                  Cancel
+                </Button>
+              </Dialog.Close>
+              <Button type="submit" size="3" loading={formState.isSubmitting}>
+                Save for this {isScenario ? 'scenario' : 'plan'}
+              </Button>
+            </FormActions>
+          </Flex>
+        </form>
+      </Dialog.Content>
+    </Dialog.Root>
+  );
+};
+
+/**
+ * Accounts: one table of every account. What an account is (how it's taxed, its owner, its split
+ * and mix) is the account's, read-only here with a link to edit it there; what goes in each year,
+ * and whether it is in this plan, is the plan's, edited in a dialog (or several at once).
+ */
 const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScenario, today }) => {
   const { data: accounts = EMPTY_LIST } = useAccountsQuery(true, { closed: true });
-  const facts = useUpdateAccountRetirementFactsMutation();
   const remove = useDeleteRetirementAccountSettingsMutation();
   const resetFields = useResetRetirementRowFieldsMutation();
   const [editing, setEditing] = useState<string | null>(null);
@@ -496,18 +463,7 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
   const accountOf = useMemo(() => new Map(accounts.map((a) => [a.uuid, a])), [accounts]);
   const modelOf = useMemo(() => new Map(answer.model.accounts.map((a) => [a.uuid, a])), [answer.model.accounts]);
   const people = answer.model.people;
-  const nameOf = (uuid: string | null) => (uuid ? (people.find((p) => p.uuid === uuid)?.name ?? '—') : '—');
-  const personId = (uuid: string) => answer.people.find((p) => p.person_uuid === uuid)?.person_id ?? null;
-
-  const confirmSuggestion = async (meta: RetirementModelAccountMeta) => {
-    try {
-      await facts.mutateAsync({ uuid: meta.account_uuid, facts: { tax_treatment: meta.suggested_tax_treatment, tax_split: null } });
-      toast.success(`${meta.name}: ${TREATMENT_LABELS[meta.suggested_tax_treatment]}`);
-    } catch (err) {
-      logger.error({ err }, 'Failed to confirm a tax treatment');
-      toast.error(retirementErrorText(err, 'Couldn’t save it').message);
-    }
-  };
+  const nameOf = (uuid: string | null) => (uuid ? (people.find((p) => p.uuid === uuid)?.name ?? '—') : 'Joint');
 
   const restoreBase = async (meta: RetirementModelAccountMeta) => {
     try {
@@ -561,74 +517,25 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
     return count === 0 ? false : count === allUuids.length ? true : 'indeterminate';
   })();
 
-  // What the plan starts from: the balances of the accounts it includes and keeps (the "Yes" rows).
+  // What the plan starts from: the balances of the accounts it includes and keeps.
   const inPlan = answer.accounts.filter((meta) => meta.in_model && modelOf.get(meta.account_uuid)?.included && meta.balance_cents !== null);
   const inPlanCents = inPlan.reduce((sum, meta) => sum + (meta.balance_cents ?? 0), 0);
-
-  // Asked only once the account's own row has come (its split's date is on it).
-  const stale = answer.accounts.filter((meta) => {
-    const account = accountOf.get(meta.account_uuid);
-    return meta.tax_treatment === 'mixed' && account !== undefined && splitIsStale(account.tax_split_as_of, today);
-  });
-  // A mix the plan uses that is old, and an included account the plan has no mix for (the model's warning).
-  const staleMixes = answer.accounts.filter((meta) => meta.in_model && modelOf.get(meta.account_uuid)?.included && meta.allocation_source === 'account' && splitIsStale(meta.allocation_as_of, today));
-  const missingMixes = new Set(answer.warnings.filter((w) => w.code === 'ASSET_MIX_MISSING').map((w) => w.account_uuid));
-  const missing = answer.accounts.filter((meta) => missingMixes.has(meta.account_uuid));
   const editingMeta = answer.accounts.find((meta) => meta.account_uuid === editing);
 
   return (
     <PageStack roomy>
-      {stale.map((meta) => {
-        const asOf = accountOf.get(meta.account_uuid)?.tax_split_as_of;
-        return (
-          <Notice
-            key={meta.account_uuid}
-            tone="warn"
-            title={`Update the split of ${meta.name}`}
-            actions={
-              <Button size="2" variant="soft" onClick={() => setEditing(meta.account_uuid)}>
-                Update the split
-              </Button>
-            }
-          >
-            {asOf
-              ? `Its shares by source are from a statement of ${mediumDate(asOf)} (${ageOfDay(asOf, today).text}). Contributions and growth move them: read them off a recent statement.`
-              : 'Its shares by source have no statement date. Read them off a recent statement.'}
-          </Notice>
-        );
-      })}
-      {missing.length > 0 && (
-        <Notice
-          tone="warn"
-          title={`Set the mix of ${listed(missing.map((meta) => meta.name))} from a statement`}
-          actions={<MixButtons accounts={missing} verb="Set" onEdit={setEditing} />}
-        >
-          {missing.length === 1
-            ? 'It has no mix of its own'
-            : 'They have no mix of their own'}
-          {missing.some((meta) => meta.look_through_unavailable) ? ' (nor priced holdings to look through)' : ''}, so the plan assumes 60% stock and 40% bonds. Read the stock, bonds and cash off a recent statement.
-        </Notice>
-      )}
-      {staleMixes.length > 0 && (
-        <Notice
-          tone="warn"
-          title={`Update the mix of ${listed(staleMixes.map((meta) => meta.name))}`}
-          actions={<MixButtons accounts={staleMixes} verb="Update" onEdit={setEditing} />}
-        >
-          {staleMixes
-            .map((meta) =>
-              meta.allocation_as_of
-                ? `${meta.name}: a statement of ${mediumDate(meta.allocation_as_of)} (${ageOfDay(meta.allocation_as_of, today).text})`
-                : `${meta.name}: no statement date`,
-            )
-            .join('; ')}
-          . Markets and rebalancing move a mix: read it off a recent statement.
-        </Notice>
-      )}
+      <Notice variant="bar" tone="info" title="What an account is belongs to the account">
+        How it’s taxed, its owner, its tax split and its mix are set on Edit account → Taxes &amp; retirement, for every plan at once. Here: whether it’s in this {isScenario ? 'scenario' : 'plan'}, and what goes in each year.
+      </Notice>
       <TableCard
-        title="Accounts"
-        note="Asset accounts; liabilities aren’t in a plan yet"
-        minWidth="1000px"
+        title={`Accounts in ${plan.name}`}
+        description="Balances today. Contributions a year, in today’s dollars."
+        minWidth="1040px"
+        actions={
+          <Button size="2" variant="outline" color="gray" disabled={selectedAccounts.length === 0} onClick={() => setBulkOpen(true)}>
+            Edit selected
+          </Button>
+        }
         {...(answer.accounts.length === 0 ? { empty: <EmptyState bare compact level="none" title="No accounts" description="Add the household’s accounts on the Accounts page." /> } : {})}
         {...(selectedAccounts.length > 0
           ? {
@@ -650,10 +557,9 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
         {...(answer.accounts.length > 0
           ? {
               footer: (
-                <Flex align="center" justify="between" gap="3" wrap="wrap" px="4" py="3">
-                  <Text weight="medium">{accountsText(inPlan.length)} in the plan</Text>
-                  <Text weight="medium">
-                    <Money amount={centsToAmount(inPlanCents)} wholeUnits />
+                <Flex align="center" gap="3" wrap="wrap" px="4" py="3">
+                  <Text size="2" color="gray">
+                    {inPlan.length} of {accountsText(answer.accounts.length)} in the plan · <Money amount={centsToAmount(inPlanCents)} />
                   </Text>
                 </Flex>
               ),
@@ -668,12 +574,12 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
               </Flex>
             </Table.ColumnHeaderCell>
             <Table.ColumnHeaderCell>Account</Table.ColumnHeaderCell>
-            <MoneyHeaderCell>Balance</MoneyHeaderCell>
             <Table.ColumnHeaderCell>Taxed as</Table.ColumnHeaderCell>
             <Table.ColumnHeaderCell>Owner</Table.ColumnHeaderCell>
-            <Table.ColumnHeaderCell>In plan</Table.ColumnHeaderCell>
-            <MoneyHeaderCell>Added a year</MoneyHeaderCell>
-            <Table.ColumnHeaderCell>Mix</Table.ColumnHeaderCell>
+            <MoneyHeaderCell>Balance</MoneyHeaderCell>
+            <MoneyHeaderCell>You add / year</MoneyHeaderCell>
+            <MoneyHeaderCell>Employer / year</MoneyHeaderCell>
+            <Table.ColumnHeaderCell>In this plan</Table.ColumnHeaderCell>
             <ActionsHeaderCell />
           </Table.Row>
         </Table.Header>
@@ -681,12 +587,12 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
           {answer.accounts.map((meta) => {
             const model = modelOf.get(meta.account_uuid);
             const account = accountOf.get(meta.account_uuid);
-            const contribution = model ? model.annual_contribution_cents + model.annual_employer_contribution_cents : 0;
             const contributionPercent = model?.contribution_percent ?? null;
             const match = model?.employer_match ?? null;
             const source = allocationSourceText(meta, today);
+            const included = meta.in_model && model?.included === true;
             return (
-              <TableRow key={meta.account_uuid}>
+              <TableRow key={meta.account_uuid} {...(included ? {} : { className: 'opacity-70' })}>
                 <Table.Cell>
                   <Flex align="center">
                     {/* Named by the account itself (under "Select every account"), so the row still reads as the account first. */}
@@ -695,7 +601,19 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                 </Table.Cell>
                 <Table.RowHeaderCell>
                   <Flex direction="column" gap="1">
-                    <Text id={nameId(meta.account_uuid)}>{meta.name}</Text>
+                    <TextLink asChild weight="bold" underline="always" highContrast color="gray">
+                      <RouterLink to={`/accounts/${meta.account_uuid}`} id={nameId(meta.account_uuid)}>
+                        {meta.name}
+                      </RouterLink>
+                    </TextLink>
+                    <Text color="gray" className={SMALL_TEXT}>
+                      {vocabularyLabel(ACCOUNT_TYPE_LABELS, account?.account_type ?? meta.account_type)}
+                    </Text>
+                    {source.stale && (
+                      <Text color="amber" className={SMALL_TEXT}>
+                        {source.stale}
+                      </Text>
+                    )}
                     <ScenarioChange
                       source={meta.source}
                       isScenario={isScenario}
@@ -709,7 +627,6 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                     />
                   </Flex>
                 </Table.RowHeaderCell>
-                <MoneyCell>{meta.balance_cents === null ? <Text color="gray">Unavailable</Text> : <Money amount={centsToAmount(meta.balance_cents)} />}</MoneyCell>
                 <Table.Cell>
                   {meta.tax_treatment ? (
                     <Flex direction="column" gap="1">
@@ -723,54 +640,34 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                       <GainsShareNote model={model} defaultPercent={answer.model.settings.taxable_gains_share_percent} />
                     </Flex>
                   ) : (
-                    <Flex direction="column" gap="1" align="start">
-                      <Text color="gray">Suggested: {TREATMENT_SHORT[meta.suggested_tax_treatment]}</Text>
-                      <Button size="1" variant="ghost" onClick={() => void confirmSuggestion(meta)} disabled={facts.isPending} aria-label={`Confirm ${TREATMENT_SHORT[meta.suggested_tax_treatment]} for ${meta.name}`}>
-                        Confirm
-                      </Button>
-                    </Flex>
+                    <Text color="gray" title={TREATMENT_LABELS[meta.suggested_tax_treatment]}>
+                      {TREATMENT_SHORT[meta.suggested_tax_treatment]} (suggested)
+                    </Text>
                   )}
                 </Table.Cell>
                 <Table.Cell>{nameOf(meta.owner_person_uuid)}</Table.Cell>
-                <Table.Cell>
-                  {meta.in_model && model?.included ? (
-                    <Badge color="green" variant="soft">
-                      Yes
-                    </Badge>
-                  ) : (
-                    <Badge color="gray" variant="soft">
-                      {meta.balance_unavailable ? 'No balance' : meta.left_out_for_limit ? `Left out (limit of ${RETIREMENT_LIMITS.plan_accounts})` : 'No'}
-                    </Badge>
-                  )}
-                </Table.Cell>
+                <MoneyCell>{meta.balance_cents === null ? <Text color="gray">Unavailable</Text> : <Money amount={centsToAmount(meta.balance_cents)} />}</MoneyCell>
                 <MoneyCell>
-                  {contribution > 0 ? <Money amount={centsToAmount(contribution)} /> : contributionPercent === null && match === null ? '—' : null}
+                  {model && model.annual_contribution_cents > 0 ? <Money amount={centsToAmount(model.annual_contribution_cents)} wholeUnits /> : contributionPercent === null ? '—' : null}
                   {contributionPercent !== null && (
                     <Text as="div" color="gray" className={SMALL_TEXT}>
                       {contributionPercent > 0 ? `${percentText(contributionPercent)} of salary` : 'Nothing of salary'}
                     </Text>
                   )}
+                </MoneyCell>
+                <MoneyCell>
+                  {model && model.annual_employer_contribution_cents > 0 ? <Money amount={centsToAmount(model.annual_employer_contribution_cents)} wholeUnits /> : match === null ? '—' : null}
                   {match !== null && (
                     <Text as="div" color="gray" className={SMALL_TEXT}>
                       Match {percentText(match.percent)} up to {percentText(match.up_to_percent)}
                     </Text>
                   )}
-                  {model?.contributions_as_of && (contribution > 0 || contributionPercent !== null || match !== null) && (
-                    <Text as="div" color="gray" className={SMALL_TEXT}>
-                      As of {mediumDate(model.contributions_as_of)}
-                    </Text>
-                  )}
                 </MoneyCell>
                 <Table.Cell>
-                  {mixText(model)}
-                  <Text as="div" color="gray" className={SMALL_TEXT}>
-                    {source.text}
-                  </Text>
-                  {source.stale && (
-                    <Text as="div" color="amber" className={SMALL_TEXT}>
-                      {source.stale}
-                    </Text>
-                  )}
+                  <Flex align="center" gap="2">
+                    <Dot tone={included ? 'green' : 'gray'} size="2" />
+                    <Text size="2" className="whitespace-nowrap">{included ? 'In the plan' : meta.balance_unavailable ? 'No balance' : meta.left_out_for_limit ? `Left out (limit of ${RETIREMENT_LIMITS.plan_accounts})` : 'Not in the plan'}</Text>
+                  </Flex>
                 </Table.Cell>
                 <ActionsCell>
                   <Button size="1" variant="ghost" onClick={() => setEditing(meta.account_uuid)} aria-label={`Edit ${meta.name}`}>
@@ -790,9 +687,9 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
           account={accountOf.get(editingMeta.account_uuid)}
           model={modelOf.get(editingMeta.account_uuid)}
           planUuid={plan.uuid}
+          planName={plan.name}
           isScenario={isScenario}
           people={people}
-          personId={personId}
           today={today}
         />
       )}

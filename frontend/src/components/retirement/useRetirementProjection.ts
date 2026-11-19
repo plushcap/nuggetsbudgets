@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  claimAgeGrid,
   earliestRetirement,
   maxSustainableSpending,
   optimizeClaiming,
   projectRetirement,
   retirementConfidence,
+  retirementWays,
   simulateRetirement,
+  type ClaimGrid,
   type ClaimingAnswer,
   type EarliestRetirement,
   type RetirementConfidence,
   type RetirementModel,
   type RetirementProjection,
   type RetirementSimulation,
+  type RetirementWays,
   type SustainableSpending,
 } from '@nuggets/shared';
 import { logger } from '../../utils/logger';
@@ -40,7 +44,7 @@ export function useRetirementProjection(model: RetirementModel | undefined): Ret
 /** A worker's request: which answer, for which model. */
 export interface RetirementWorkerRequest {
   id: number;
-  kind: 'solve' | 'simulate' | 'confidence' | 'claiming';
+  kind: 'solve' | 'simulate' | 'confidence' | 'claiming' | 'ways' | 'claimGrid';
   model: RetirementModel;
 }
 
@@ -231,5 +235,31 @@ export const useRetirementConfidence = workerAnswer<RetirementConfidence>(
   () => new Worker(new URL('./retirementConfidence.worker.ts', import.meta.url), { type: 'module' }),
   (model) => retirementConfidence(model),
   'The retirement confidence solve failed',
+  true,
+);
+
+/**
+ * The earliest ages that hold with everyone's retirement moved together and, when the plan
+ * doesn't hold, where it runs short and the ways to get there (retirementWays), from a worker of
+ * its own (retirementWays.worker.ts): several seconds for a plan that doesn't hold, so a plan
+ * changed meanwhile ends the run.
+ */
+export const useRetirementWays = workerAnswer<RetirementWays>(
+  'ways',
+  () => new Worker(new URL('./retirementWays.worker.ts', import.meta.url), { type: 'module' }),
+  (model) => retirementWays(model),
+  'The retirement ways solve failed',
+  true,
+);
+
+/**
+ * The plan's answer for each pair of claim ages (claimAgeGrid), from a worker of its own
+ * (retirementClaimGrid.worker.ts); null with Social Security off or no one to claim.
+ */
+export const useRetirementClaimGrid = workerAnswer<ClaimGrid | null>(
+  'claimGrid',
+  () => new Worker(new URL('./retirementClaimGrid.worker.ts', import.meta.url), { type: 'module' }),
+  (model) => claimAgeGrid(model),
+  'The claim-age grid failed',
   true,
 );

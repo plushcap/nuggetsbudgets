@@ -47,6 +47,7 @@ vi.mock('../UtilitiesPage', () => ({ default: () => 'Utilities page' }));
 vi.mock('../NotificationSettingsPage', () => ({ default: () => 'Email notifications page' }));
 vi.mock('../NotificationRulesPage', () => ({ default: () => 'Notification rules page' }));
 vi.mock('../DataExportPage', () => ({ default: () => 'Export page' }));
+vi.mock('../HouseholdPeopleSettingsPage', () => ({ default: () => 'Household people page' }));
 vi.mock('../DataDeletionSettingsPage', () => ({ default: () => 'Data management page' }));
 vi.mock('../McpAccessPage', () => ({ default: () => 'MCP page' }));
 vi.mock('../TenantSettingsPage', () => ({ default: () => 'Ledger page' }));
@@ -141,6 +142,7 @@ const PAGES: Array<[path: string, page: string, refusal: string | null, outcomes
   ['/settings/budget-periods/add', 'Add budget period page', null, 'PPPP LLL'],
   ['/settings/notification-rules', 'Notification rules page', null, 'PPPP LLL'],
   ['/settings/export', 'Export page', null, 'PPPP LLL'],
+  ['/settings/household-people', 'Household people page', null, 'PPPP LLL'],
   // /api/data-management: requireTenantAdmin.
   ['/settings/data-management', 'Data management page', LEDGER_ADMINS, 'RPPP LLL'],
   // The ledger's own time zone: POST /api/settings/general is its admins'.
@@ -183,7 +185,7 @@ const cases = SCENARIO_NAMES.flatMap((scenario) =>
  */
 const LEDGER_MENU = [
   '/settings/ledger', '/settings/general', '/settings/notification-rules', '/settings/import-settings',
-  '/settings/merchants', '/settings/categories', '/settings/institutions', '/settings/budget-matching',
+  '/settings/merchants', '/settings/categories', '/settings/institutions', '/settings/household-people', '/settings/budget-matching',
   '/settings/budget-periods', '/settings/export', '/settings/data-management',
 ];
 const DEPLOYMENT_MENU = [

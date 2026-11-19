@@ -1357,7 +1357,11 @@ export interface RetirementPlanPeople {
    */
   death_age_years: number | null;
   /**
-   * Whether the plan buys the person healthcare after work (a Marketplace premium before 65, then Medicare).
+   * The age, in years (0 to 30), the plan covers a child or dependent until (a Marketplace premium from the end of the household's employer cover); NULL: 26.
+   */
+  healthcare_cover_until_age: number | null;
+  /**
+   * Whether the plan buys the person healthcare: an adult after work (a Marketplace premium before 65, then Medicare); a child or dependent a Marketplace premium once no adult works, to healthcare_cover_until_age.
    */
   healthcare_included: Generated<boolean>;
   /**

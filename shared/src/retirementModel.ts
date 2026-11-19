@@ -232,6 +232,12 @@ export interface RetirementModelPerson {
    */
   healthcare?: PersonHealthcare | null | undefined;
   /**
+   * A child's or dependent's: the age in years the plan covers their healthcare until (a Marketplace
+   * premium from the end of the household's employer cover to the month before it). Null or absent:
+   * 26, the ACA's limit (DEFAULT_CHILD_COVER_UNTIL_AGE). Not read for an adult.
+   */
+  healthcare_cover_until_age?: number | null | undefined;
+  /**
    * The age a married survivor takes the survivor benefit at, in months (720, 60, to 840, 70),
    * after their spouse's death: a survivor can take it before their own claim (reduced, to 71.5% at
    * 60) and switch to their own later, or the reverse. Null or absent: at their own claim age.
@@ -492,6 +498,17 @@ export interface ProjectionYearTax {
   early_withdrawal_penalty_cents: number;
 }
 
+/** A person's healthcare premiums in a projection year (ProjectionYear.healthcare_by_person). */
+export interface PersonHealthcareYear {
+  person_uuid: string;
+  /** Months of a Marketplace premium (before 65, or a child's), and their cents. */
+  pre65_months: number;
+  pre65_cents: number;
+  /** Months of Medicare (from 65), and their cents. */
+  medicare_months: number;
+  medicare_cents: number;
+}
+
 export interface ProjectionYear {
   year: number;
   /** 12, or the months left of the start year. */
@@ -522,6 +539,12 @@ export interface ProjectionYear {
    * (not a Medigap or a Marketplace premium: IRS Publication 969).
    */
   spending: { essential_cents: number; optional_cents: number; total_cents: number; healthcare_cents: number; medical_cents: number };
+  /**
+   * The plan's own healthcare premiums by person, for each in-plan person it buys cover for this
+   * year (an adult's Marketplace months and Medicare's, a child's Marketplace months): the months
+   * of each and their cents, which sum to `spending.healthcare_cents`.
+   */
+  healthcare_by_person: PersonHealthcareYear[];
   /** Members' and employers' contributions into the accounts. */
   contributions_cents: number;
   withdrawals: TreatmentCents;

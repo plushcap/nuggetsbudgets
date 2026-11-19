@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   AssetMix,
@@ -61,14 +62,40 @@ export function useHouseholdPeopleQuery(options?: { enabled?: boolean }) {
   return useQuery({ queryKey: retirementKeys.people(), queryFn: getHouseholdPeople, ...options });
 }
 
+/**
+ * A person's whole name, as the household has it (the plan's model calls them by first name:
+ * withFirstNames), for the head of their card; `fallback` until the household's people load.
+ */
+export function useHouseholdName(): (uuid: string, fallback: string) => string {
+  const { data } = useHouseholdPeopleQuery();
+  return useCallback((uuid: string, fallback: string) => data?.people.find((p) => p.uuid === uuid)?.name ?? fallback, [data]);
+}
+
 export function useRetirementPlansQuery() {
   return useQuery({ queryKey: retirementKeys.plans(), queryFn: getRetirementPlans });
+}
+
+/**
+ * The model with each person called by their first name ("Morgan" for "Morgan Example"), as the plan’s
+ * pages say them in a band, a sentence or a chart ("Morgan 62 · Sasha 60"); the whole name when two
+ * people share a first name. The household's own names (useHouseholdPeopleQuery) head a person's card.
+ */
+export function withFirstNames<T extends { model: { people: readonly { name: string }[] } }>(answer: T): T {
+  const first = (name: string) => name.trim().split(/\s+/)[0] || name;
+  const counts = new Map<string, number>();
+  for (const p of answer.model.people) counts.set(first(p.name), (counts.get(first(p.name)) ?? 0) + 1);
+  if (answer.model.people.every((p) => first(p.name) === p.name)) return answer;
+  return {
+    ...answer,
+    model: { ...answer.model, people: answer.model.people.map((p) => ((counts.get(first(p.name)) ?? 0) > 1 ? p : { ...p, name: first(p.name) })) },
+  };
 }
 
 export function useRetirementModelQuery(planUuid: string | undefined) {
   return useQuery({
     queryKey: retirementKeys.model(planUuid ?? ''),
     queryFn: () => getRetirementModel(planUuid as string),
+    select: withFirstNames,
     enabled: !!planUuid,
     // Keep the last projection on screen while an edit's model loads, so the figures don't blank.
     placeholderData: (previous) => previous,

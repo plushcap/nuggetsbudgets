@@ -63,6 +63,9 @@ export const RELATIONSHIP_LABELS: Record<HouseholdRelationship, string> = {
 };
 
 /** The relationships a new plan models: the adults who work and retire. */
+/** Where the household's people are edited: names, birth dates and relationships, read by every plan and by Edit account's owner. */
+export const HOUSEHOLD_PEOPLE_PATH = '/settings/household-people';
+
 export const PLAN_RELATIONSHIPS: readonly HouseholdRelationship[] = ['self', 'spouse', 'partner'];
 
 export const FATE_LABELS: Record<SpendingFate, string> = {

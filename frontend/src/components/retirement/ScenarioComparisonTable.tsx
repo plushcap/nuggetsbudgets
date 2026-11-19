@@ -162,7 +162,7 @@ const ScenarioComparisonTable: React.FC<ScenarioComparisonTableProps> = ({ base,
   return (
     <TableCard
       title="All scenarios compared"
-      note={more > 0 ? `The base and the first ${COMPARE_MAX_SCENARIOS} scenarios: ${more} more not shown` : 'Today’s dollars'}
+      description={more > 0 ? `The base and the first ${COMPARE_MAX_SCENARIOS} scenarios: ${more} more not shown` : 'Today’s dollars'}
       minWidth="1100px"
     >
       <Table.Header>

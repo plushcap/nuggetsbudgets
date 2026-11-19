@@ -18,13 +18,18 @@ import { mockApi, type ApiRoute } from '../../../test/apiServer';
 import { uuidFor } from '../../../test/fixtures';
 import '../../../test/datePicker';
 import { formatCurrency } from '../../../utils/currency';
+import { ledgerMoney } from '../../LedgerMoneyFormat';
 import RetirementPeople from '../RetirementPeople';
+import RetirementSocialSecurity from '../RetirementSocialSecurity';
+import RetirementHealthcare from '../RetirementHealthcare';
 import RetirementSpending, { fateText, loanEndUnset } from '../RetirementSpending';
 import RetirementAccounts, { settingsBody } from '../RetirementAccounts';
 import RetirementAssumptions from '../RetirementAssumptions';
 import RetirementCashFlows from '../RetirementCashFlows';
 import { createDefaultRetirementAccountForm } from '../../../types/forms';
 import type { RetirementTabProps } from '../types';
+import { settledAnswer } from '../useRetirementProjection';
+import type { RetirementSimulation, RetirementWays } from '@nuggets/shared';
 
 /**
  * The input tabs, each rendered on its own with a model answer the way the server sends it: the
@@ -198,6 +203,10 @@ const propsOf = (answer: RetirementModelAnswer): RetirementTabProps => ({
   projection: projectRetirement(answer.model),
   today: TODAY,
   openTab: () => {},
+  run: settledAnswer<RetirementSimulation>(null),
+  ways: settledAnswer<RetirementWays>(null),
+  choosePlan: () => {},
+  tabHref: (tab) => `/retirement?tab=${tab}`,
 });
 
 const money = (cents: number) => formatCurrency(cents / 100);
@@ -223,6 +232,7 @@ const nestingErrors = (spy: ReturnType<typeof vi.spyOn>): string[] =>
 describe('the tabs’ markup', () => {
   it.each([
     ['People', RetirementPeople],
+    ['Healthcare', RetirementHealthcare],
     ['Spending', RetirementSpending],
     ['Accounts', RetirementAccounts],
     ['Assumptions', RetirementAssumptions],
@@ -260,92 +270,43 @@ describe('the tabs’ markup', () => {
   });
 });
 
-describe('People: healthcare after work and Social Security in payment', () => {
-  it('says Social Security is off when the plan pays none', async () => {
-    const base = answerOf();
-    renderWithProviders(
-      <Theme>
-        <RetirementPeople {...propsOf({ ...base, model: { ...base.model, settings: { ...DEFAULT_RETIREMENT_SETTINGS, social_security_enabled: false } } })} />
-      </Theme>,
-    );
-    expect(await screen.findByText('Social Security is off')).toBeInTheDocument();
-  });
-
-  it('shows each healthcare line with its default, and saves the person’s own figures', async () => {
-    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': fail });
-    renderWithProviders(
-      <Theme>
-        <RetirementPeople {...propsOf(answerOf())} />
-      </Theme>,
-    );
-    // Sam is 56 today: the Marketplace benchmark at 56, and Medicare's national figures.
-    const pre65 = money(defaultPre65MonthlyCents(56));
-    expect(await screen.findByText('Healthcare before 65')).toBeInTheDocument();
-    expect(screen.getByText(/The Marketplace benchmark at 56/)).toBeInTheDocument();
-    expect(screen.getAllByText((_, el) => el?.textContent === `${pre65} a month`).length).toBeGreaterThan(0);
-    expect(screen.getAllByText((_, el) => el?.textContent === `${money(DEFAULT_MEDICARE_MONTHLY_CENTS)} a month`).length).toBeGreaterThan(0);
-
-    await userEvent.click(screen.getByRole('button', { name: 'Edit Sam’s plan' }));
-    const dialog = await screen.findByRole('dialog');
-    // The defaults said, with the sources linked.
-    expect(within(dialog).getByLabelText('Marketplace premium before 65, a month, in today’s dollars')).toHaveValue('');
-    const first = RETIREMENT_HEALTHCARE_SOURCES[0];
-    expect(within(dialog).getByRole('link', { name: first.label })).toHaveAttribute('href', first.url);
-    expect(within(dialog).getByText(/spending lines the plan adds for them, in today’s dollars, growing at healthcare’s inflation/)).toBeInTheDocument();
-    await userEvent.type(within(dialog).getByLabelText('Medicare from 65, a month, in today’s dollars'), '500');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
-    expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.body).toMatchObject({
-      healthcare_included: true,
-      healthcare_pre65_monthly: null,
-      healthcare_medicare_monthly: '500.00',
-      ss_benefit_in_payment: null,
-    });
-  });
-
-  it('leaves a person’s healthcare out of the plan with the switch', async () => {
-    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': fail });
-    renderWithProviders(
-      <Theme>
-        <RetirementPeople {...propsOf(answerOf())} />
-      </Theme>,
-    );
-    await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
-    const dialog = await screen.findByRole('dialog');
-    await userEvent.click(within(dialog).getByRole('switch', { name: /The plan buys their healthcare after work/ }));
-    expect(within(dialog).queryByLabelText('Medicare from 65, a month, in today’s dollars')).not.toBeInTheDocument();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
-    expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.body).toMatchObject({ healthcare_included: false });
-  });
-
-  it('says a person the plan buys no healthcare for is covered another way', async () => {
+describe('People: Social Security in payment', () => {
+  it('says Social Security is off when the plan pays none, on its tab and on the person’s card', async () => {
     serve();
-    renderWithProviders(
+    const base = answerOf();
+    const off = propsOf({ ...base, model: { ...base.model, settings: { ...DEFAULT_RETIREMENT_SETTINGS, social_security_enabled: false } } });
+    const { unmount } = renderWithProviders(
       <Theme>
-        <RetirementPeople {...propsOf(answerOf({}, [person({ healthcare: null })]))} />
+        <RetirementSocialSecurity {...off} />
       </Theme>,
     );
-    expect(await screen.findByText('Not in the plan')).toBeInTheDocument();
-    expect(screen.queryByText('Healthcare before 65')).not.toBeInTheDocument();
+    expect(await screen.findByText('Social Security is off in this plan')).toBeInTheDocument();
+    unmount();
+    renderWithProviders(
+      <Theme>
+        <RetirementPeople {...off} />
+      </Theme>,
+    );
+    expect(await screen.findByText('Off in this plan')).toBeInTheDocument();
   });
 
   it('pays a benefit already being received as typed, in place of the claim', async () => {
     const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': fail });
+    // On the Social Security tab: the person's card's Choices.
     renderWithProviders(
       <Theme>
-        <RetirementPeople {...propsOf(answerOf())} />
+        <RetirementSocialSecurity {...propsOf(answerOf())} />
       </Theme>,
     );
-    await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
-    const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('combobox', { name: 'Claims Social Security at' })).toBeInTheDocument();
-    await userEvent.type(within(dialog).getByLabelText('Already receiving Social Security, a month, in today’s dollars'), '2400');
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s Social Security choices' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Sam’s Social Security in Our plan' });
+    expect(within(dialog).getByRole('combobox', { name: 'Claims at' })).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('Already receiving'), '2400');
     // The claim age and the benefit at full retirement age aren't used then.
-    expect(within(dialog).queryByRole('combobox', { name: 'Claims Social Security at' })).not.toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Social Security at full retirement age, a month')).toBeDisabled();
-    expect(within(dialog).getByText(/no claim-age factor: it replaces the benefit at full retirement age, the claim age and the statement/)).toBeInTheDocument();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(within(dialog).queryByRole('combobox', { name: 'Claims at' })).not.toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Social Security at full age')).toBeDisabled();
+    expect(within(dialog).getByText(/Paid as typed from the plan’s start, in place of the rest/)).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
     expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.body).toMatchObject({ ss_benefit_in_payment: '2400.00' });
   });
@@ -357,24 +318,200 @@ describe('People: healthcare after work and Social Security in payment', () => {
         <RetirementPeople {...propsOf(answerOf({}, [person({ ss_benefit_in_payment_cents: 240_000, retirement_age_months: null, annual_salary_cents: 0 })]))} />
       </Theme>,
     );
-    expect(await screen.findByText('Already receiving Social Security')).toBeInTheDocument();
-    expect(screen.queryByText('Social Security at full retirement age')).not.toBeInTheDocument();
-    expect(screen.getByText(/in place of the benefit at full retirement age and the statement/)).toBeInTheDocument();
+    const value = await screen.findByText((_, el) => el?.textContent === `Receiving · ${money(240_000)} / month`);
+    expect(value).toBeInTheDocument();
+    expect(screen.queryByText(/^Claims at/)).not.toBeInTheDocument();
+  });
+
+});
+
+describe('Healthcare: each person’s cover, from the projection', () => {
+  const MIA = uuidFor(41, 2);
+  const HSA = uuidFor(1, 10);
+  const mia = (over: Partial<RetirementModelPerson> = {}): RetirementModelPerson =>
+    person({ uuid: MIA, name: 'Mia', birth_date: '2010-03-01', relationship: 'child', retirement_age_months: null, annual_salary_cents: 0, ss_benefit_at_fra_cents: null, ...over });
+  const render = (answer: RetirementModelAnswer, isScenario = false) =>
+    renderWithProviders(
+      <Theme>
+        <RetirementHealthcare {...propsOf(answer)} isScenario={isScenario} />
+      </Theme>,
+    );
+
+  it('shows each adult’s cover with its defaults, and saves the person’s own figures', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': fail });
+    render(answerOf());
+    const adults = await screen.findByRole('region', { name: 'Adults' });
+    // Sam is 56 today: the Marketplace benchmark at 56, then Medicare's national figures. Retiring
+    // at 62 (May 2032) to 65 (May 2035): three years before Medicare.
+    expect(within(adults).getByText(money(defaultPre65MonthlyCents(56)))).toBeInTheDocument();
+    expect(within(adults).getByText(money(DEFAULT_MEDICARE_MONTHLY_CENTS))).toBeInTheDocument();
+    expect(within(adults).getByText('3 years')).toBeInTheDocument();
+
+    await userEvent.click(within(adults).getByRole('button', { name: 'Edit Sam’s healthcare' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Sam’s healthcare in Our plan' });
+    expect(within(dialog).getByLabelText('Marketplace premium before 65')).toHaveValue('');
+    expect(within(dialog).getByText(/Empty: the benchmark silver premium for their age/)).toBeInTheDocument();
+    const first = RETIREMENT_HEALTHCARE_SOURCES[0];
+    expect(within(dialog).getByRole('link', { name: first.label })).toHaveAttribute('href', first.url);
+    await userEvent.type(within(dialog).getByLabelText('Medicare from 65'), '500');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.body).toMatchObject({
+      healthcare_included: true,
+      healthcare_pre65_monthly: null,
+      healthcare_medicare_monthly: '500.00',
+    });
+    // Only the healthcare fields: the ages and Social Security stay as they are.
+    expect(Object.keys(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.body as object).sort()).toEqual([
+      'healthcare_cover_until_age',
+      'healthcare_included',
+      'healthcare_medicare_monthly',
+      'healthcare_pre65_monthly',
+    ]);
+  });
+
+  it('saves healthcare when a stored retirement age has passed, as that part sends no ages', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': fail });
+    // Sam is 56 and the plan still says 55: the People part would refuse it; Healthcare doesn't send it.
+    render(answerOf({}, [person({ retirement_age_months: 55 * 12 })]));
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s healthcare' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Medicare from 65'), '500');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.body).not.toHaveProperty('retirement_age_months');
+  });
+
+  it('says a dependent past the age the plan covers is not covered, with no premium', async () => {
+    serve();
+    render(answerOf({}, [person({}), mia({ name: 'Pat', relationship: 'dependent', birth_date: '1949-01-01' })]));
+    const children = await screen.findByRole('region', { name: 'Children and dependents' });
+    const row = within(children).getByText('Pat').closest('tr') as HTMLElement;
+    expect(within(row).getByText('Past the age')).toBeInTheDocument();
+    expect(within(row).queryByText(/National, at/)).not.toBeInTheDocument();
+  });
+
+  it('leaves a person’s healthcare out of the plan with the switch', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': fail });
+    render(answerOf());
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s healthcare' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('switch', { name: /The plan buys their healthcare after work/ }));
+    expect(within(dialog).queryByLabelText('Medicare from 65')).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.body).toMatchObject({ healthcare_included: false });
+  });
+
+  it('keeps a stored premium of a person left out when their People choices are saved', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': fail });
+    renderWithProviders(
+      <Theme>
+        <RetirementPeople {...propsOf(answerOf({}, [person({ healthcare: null })]))} />
+      </Theme>,
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
+    const dialog = await screen.findByRole('region', { name: /^Sam in / });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
+    const body = server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.body as object;
+    for (const field of ['healthcare_included', 'healthcare_pre65_monthly', 'healthcare_medicare_monthly', 'ss_benefit_at_fra', 'ss_claim_age_months']) expect(body).not.toHaveProperty(field);
+  });
+
+  it('says a person the plan buys no healthcare for is covered another way', async () => {
+    serve();
+    render(answerOf({}, [person({ healthcare: null })]));
+    const adults = await screen.findByRole('region', { name: 'Adults' });
+    expect(within(adults).getByText('Covered another way')).toBeInTheDocument();
   });
 
   it('sends only the healthcare field changed in a scenario', async () => {
     const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': fail });
-    renderWithProviders(
-      <Theme>
-        <RetirementPeople {...propsOf(answerOf())} isScenario />
-      </Theme>,
-    );
-    await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
+    render(answerOf(), true);
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s healthcare' }));
     const dialog = await screen.findByRole('dialog');
-    await userEvent.type(within(dialog).getByLabelText('Marketplace premium before 65, a month, in today’s dollars'), '900');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await userEvent.type(within(dialog).getByLabelText('Marketplace premium before 65'), '900');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this scenario' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
     expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.body).toEqual({ healthcare_pre65_monthly: '900.00' });
+  });
+
+  it('shows a child’s cover from when the last adult retires to 26, with what the plan adds', async () => {
+    serve();
+    const answer = answerOf({}, [person({}), mia()]);
+    render(answer);
+    const children = await screen.findByRole('region', { name: 'Children and dependents' });
+    const row = within(children).getByText('Mia').closest('tr') as HTMLElement;
+    // Mia is 16 today: the national premium at 16. Sam retires May 2032; Mia turns 26 in March
+    // 2036: 46 months, 3 years 10 months. The cost is the projection's own.
+    expect(within(row).getByText(money(defaultPre65MonthlyCents(16)))).toBeInTheDocument();
+    expect(within(row).getByText('26 if blank')).toBeInTheDocument();
+    expect(within(row).getByText('3 years 10 months')).toBeInTheDocument();
+    const added = projectRetirement(answer.model).years.flatMap((y) => y.healthcare_by_person).filter((p) => p.person_uuid === MIA);
+    expect(added.reduce((sum, p) => sum + p.pre65_months, 0)).toBe(46);
+    const cents = added.reduce((sum, p) => sum + p.pre65_cents, 0);
+    expect(within(row).getByText(ledgerMoney(cents / 100, { wholeUnits: true }))).toBeInTheDocument();
+  });
+
+  it('saves a child’s cover-until age', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': fail });
+    render(answerOf({}, [person({}), mia()]));
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Mia’s healthcare' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Mia’s healthcare in Our plan' });
+    expect(within(dialog).queryByLabelText('Medicare from 65')).not.toBeInTheDocument();
+    expect(within(dialog).getByText('26 if blank, the ACA’s limit')).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('Covered until'), '25');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.body).toMatchObject({ healthcare_cover_until_age: 25, healthcare_included: true });
+  });
+
+  it('refuses a cover-until age past 30', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': fail });
+    render(answerOf({}, [person({}), mia()]));
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Mia’s healthcare' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Covered until'), '31');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
+    expect(await within(dialog).findByText('Covered until: a whole number from 0 to 30')).toBeInTheDocument();
+    expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(0);
+  });
+
+  it('lists a child not in the plan, and adds them', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': fail });
+    render(answerOf({}, [person({}), mia({ in_plan: false, healthcare: null })]));
+    const children = await screen.findByRole('region', { name: 'Children and dependents' });
+    expect(within(children).getByText('Not in the plan')).toBeInTheDocument();
+    await userEvent.click(within(children).getByRole('button', { name: 'Add Mia to the plan' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.body).toEqual({ in_plan: true });
+  });
+
+  it('says the double count with its fix, links an HSA, and says what isn’t modelled', async () => {
+    serve();
+    const base = answerOf({ warnings: [{ code: 'HEALTHCARE_DOUBLE_COUNTED', account_uuid: null, message: 'Health insurance goes on after retirement too.' }] });
+    const hsa = { ...base.model.accounts[0]!, uuid: HSA, name: 'Family HSA', tax_treatment: 'hsa' as const };
+    render({ ...base, model: { ...base.model, accounts: [...base.model.accounts, hsa] } });
+    expect(await screen.findByText('Healthcare may be counted twice')).toBeInTheDocument();
+    expect(screen.getByText('Health insurance goes on after retirement too.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'End it on Spending →' })).toHaveAttribute('href', '/retirement?tab=spending');
+    expect(screen.getByRole('link', { name: 'Family HSA' })).toHaveAttribute('href', `/accounts/${HSA}`);
+    expect(screen.getByText(/Not modelled: the ACA premium tax credit/)).toHaveTextContent(/out-of-pocket costs.*IRMAA/);
+  });
+
+  it('puts the projection’s figures in the band, with the info icons’ numbers', async () => {
+    serve();
+    const answer = answerOf({}, [person({}), mia()]);
+    render(answer);
+    const band = await screen.findByRole('group', { name: 'Healthcare at a glance' });
+    const projection = projectRetirement(answer.model);
+    const pre65 = projection.years.flatMap((y) => y.healthcare_by_person).reduce((sum, p) => sum + p.pre65_cents, 0);
+    expect(within(band).getByText(ledgerMoney(pre65 / 100, { wholeUnits: true }))).toBeInTheDocument();
+    expect(within(band).getByText('3 years')).toBeInTheDocument();
+    await userEvent.click(within(band).getByRole('button', { name: 'About all paid before Medicare' }));
+    const tip = await screen.findByRole('dialog', { name: 'About all paid before Medicare' });
+    expect(within(tip).getByText('Mia, 3 years 10 months')).toBeInTheDocument();
+    expect(within(tip).getByText('Sam, 3 years')).toBeInTheDocument();
   });
 });
 
@@ -417,7 +554,7 @@ describe('Spending: the basis, loans and one-offs', () => {
         <RetirementSpending {...propsOf(answerOf())} />
       </Theme>,
     );
-    const table = await screen.findByRole('region', { name: 'Budget expense items' });
+    const table = await screen.findByRole('region', { name: 'Budget items in retirement' });
     expect(within(table).getByRole('row', { name: /Groceries/ })).toHaveTextContent('1 one-off month left out');
     const mortgage = within(table).getByRole('row', { name: /Mortgage payment/ });
     expect(mortgage).toHaveTextContent('Pays Mortgage: paid off Mar 2031');
@@ -437,7 +574,7 @@ describe('Spending: the basis, loans and one-offs', () => {
         <RetirementSpending {...propsOf(answerOf())} />
       </Theme>,
     );
-    const table = await screen.findByRole('region', { name: 'Budget expense items' });
+    const table = await screen.findByRole('region', { name: 'Budget items in retirement' });
     await userEvent.click(within(table).getByRole('button', { name: 'Edit Groceries' }));
     const dialog = await screen.findByRole('dialog');
     const list = within(dialog).getByRole('list', { name: 'One-offs left out' });
@@ -456,7 +593,7 @@ describe('Spending: the basis, loans and one-offs', () => {
         <RetirementSpending {...propsOf(answerOf())} />
       </Theme>,
     );
-    const table = await screen.findByRole('region', { name: 'Budget expense items' });
+    const table = await screen.findByRole('region', { name: 'Budget items in retirement' });
     await userEvent.click(within(table).getByRole('button', { name: 'Edit Mortgage payment' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('combobox', { name: 'In retirement it' })).toHaveTextContent('Ends');
@@ -484,7 +621,7 @@ describe('Spending: the basis, loans and one-offs', () => {
         <RetirementSpending {...propsOf(answerOf())} />
       </Theme>,
     );
-    const table = await screen.findByRole('region', { name: 'Budget expense items' });
+    const table = await screen.findByRole('region', { name: 'Budget items in retirement' });
     await userEvent.click(within(table).getByRole('button', { name: 'Edit Mortgage payment' }));
     const dialog = await screen.findByRole('dialog');
     await userEvent.click(within(dialog).getByRole('combobox', { name: 'When' }));
@@ -504,11 +641,11 @@ describe('Spending: the basis, loans and one-offs', () => {
         <RetirementSpending {...propsOf(answerOf())} />
       </Theme>,
     );
-    await userEvent.click(within(await screen.findByRole('region', { name: 'Budget expense items' })).getByRole('button', { name: 'Edit Groceries' }));
+    await userEvent.click(within(await screen.findByRole('region', { name: 'Budget items in retirement' })).getByRole('button', { name: 'Edit Groceries' }));
     const dialog = await screen.findByRole('dialog');
     await userEvent.click(within(dialog).getByRole('combobox', { name: 'Amount' }));
     await userEvent.click(await screen.findByRole('option', { name: /Custom/ }));
-    expect(within(dialog).getByLabelText('Custom amount, a month, in today’s dollars')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Custom amount')).toBeInTheDocument();
   });
 
   it('reads a loan’s fate from the row or the default', () => {
@@ -553,20 +690,20 @@ describe('Accounts: contributions by percent and the employer match', () => {
         <RetirementAccounts {...propsOf(answerOf())} />
       </Theme>,
     );
-    const table = await screen.findByRole('region', { name: 'Accounts' });
+    const table = await screen.findByRole('region', { name: 'Accounts in Our plan' });
     const row = within(table).getByRole('row', { name: /Work 401\(k\)/ });
     expect(row).toHaveTextContent('10% of salary');
     expect(row).toHaveTextContent('Match 50% up to 6%');
     await userEvent.click(within(row).getByRole('button', { name: 'Edit Work 401(k)' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByLabelText('Your contributions, of salary')).toHaveValue('10');
-    expect(within(dialog).getByText(/so it grows with the salary; within the IRS limits/)).toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Employer match, of your contributions')).toHaveValue('50');
-    expect(within(dialog).getByLabelText('On contributions up to')).toHaveValue('6');
-    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Your contributions' }));
+    expect(within(dialog).getByLabelText('Your contributions')).toHaveValue('10');
+    expect(within(dialog).getByText(/salary, within the IRS limits/)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Employer match')).toHaveValue('50');
+    expect(within(dialog).getByLabelText('Match up to')).toHaveValue('6');
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'You add' }));
     await userEvent.click(await screen.findByRole('option', { name: 'An amount a year' }));
-    await userEvent.type(within(dialog).getByLabelText('Your contributions, a year, in today’s dollars'), '23000');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await userEvent.type(within(dialog).getByLabelText('Your contributions'), '23000');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(1));
     expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')[0]?.body).toMatchObject({
       annual_contribution: '23000.00',
@@ -585,8 +722,8 @@ describe('Accounts: contributions by percent and the employer match', () => {
     );
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Work 401(k)' }));
     const dialog = await screen.findByRole('dialog');
-    await userEvent.clear(within(dialog).getByLabelText('On contributions up to'));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await userEvent.clear(within(dialog).getByLabelText('Match up to'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
     expect(await within(dialog).findByText(/Give both: the match’s percent and the salary percent/)).toBeInTheDocument();
     expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(0);
   });
@@ -607,7 +744,7 @@ describe('Accounts: contributions by percent and the employer match', () => {
 });
 
 describe('Assumptions: Social Security’s switch and the return set’s source', () => {
-  it('turns Social Security off, and says the return set’s source', async () => {
+  it('turns Social Security off, says the return set’s source, and leaves the trust-fund cut to the Social Security tab', async () => {
     const server = serve({ 'PUT /retirement/plans/:uuid': fail });
     renderWithProviders(
       <Theme>
@@ -618,12 +755,96 @@ describe('Assumptions: Social Security’s switch and the return set’s source'
     expect(screen.getAllByText((_, el) => el?.tagName !== 'LI' && (el?.textContent ?? '').startsWith(`${set.label}. ${set.source_note}`)).length).toBeGreaterThan(0);
     const toggle = screen.getByRole('switch', { name: /Pay Social Security/ });
     expect(screen.getByText(/A household outside the US system turns this off/)).toBeInTheDocument();
-    expect(screen.getByRole('switch', { name: /Allow for the trust fund running short/ })).toBeInTheDocument();
+    // The trust-fund allowance is tried and saved on the Social Security tab now.
+    expect(screen.queryByRole('switch', { name: /trust fund/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Social Security →' })).toHaveAttribute('href', '/retirement?tab=social-security');
     await userEvent.click(toggle);
-    // Off: the trust fund's cut has nothing to cut.
-    expect(screen.queryByRole('switch', { name: /Allow for the trust fund running short/ })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
     expect((server.calls('PUT /retirement/plans/:uuid')[0]?.body as { settings: { social_security_enabled: boolean } }).settings.social_security_enabled).toBe(false);
+  });
+});
+
+describe('Social Security: Try it', () => {
+  /** A plan person's row as the route answers it, with what was sent. */
+  const personRow = (req: { params: Record<string, string>; body: unknown }) => ({
+    uuid: uuidFor(43, 1),
+    person_uuid: req.params['personUuid'],
+    in_plan: true,
+    retirement_age_months: 62 * 12,
+    annual_salary: '120000.00',
+    salary_growth_percent: '0.000',
+    ss_benefit_at_fra: '3000.00',
+    ss_claim_age_months: 67 * 12,
+    planning_age_years: 95,
+    death_age_years: null,
+    ss_benefit_in_payment: null,
+    healthcare_included: true,
+    healthcare_pre65_monthly: null,
+    healthcare_medicare_monthly: null,
+    salary_as_of: null,
+    ss_benefit_as_of: null,
+    ss_survivor_claim_age_months: null,
+    healthcare_cover_until_age: null,
+    overridden_fields: [],
+    created_at: STAMP,
+    updated_at: STAMP,
+    ...(req.body as object),
+  });
+  const renderSs = () =>
+    renderWithProviders(
+      <Theme>
+        <RetirementSocialSecurity {...propsOf(answerOf())} />
+      </Theme>,
+    );
+
+  it('marks the plan’s claim age, and saves nothing while choices are tried', async () => {
+    const server = serve();
+    renderSs();
+    const choices = await screen.findByRole('radiogroup', { name: 'Sam claims at' });
+    // The plan's 67 is chosen, with the gold dot's words for a screen reader.
+    expect(within(choices).getByRole('radio', { name: /67 \(the plan’s\)/ })).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Apply to this plan' })).toBeDisabled();
+    await userEvent.click(within(choices).getByRole('radio', { name: /^70/ }));
+    expect(within(choices).getByRole('radio', { name: /^70/ })).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Apply to this plan' })).toBeEnabled();
+    // The check at 70 against the plan's at 67: 124% of the full benefit.
+    expect(screen.getByText('Sam’s check at 70')).toBeInTheDocument();
+    expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(0);
+    expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(0);
+    // Back to the plan's choices undoes it.
+    await userEvent.click(screen.getByRole('button', { name: 'Back to the plan’s choices' }));
+    expect(within(choices).getByRole('radio', { name: /67 \(the plan’s\)/ })).toBeChecked();
+  });
+
+  it('applies the tried claim age and cut to the plan, each through its own route', async () => {
+    const server = serve({
+      'PUT /retirement/plans/:uuid/people/:personUuid': personRow,
+      'PUT /retirement/plans/:uuid': () => plan,
+    });
+    renderSs();
+    await userEvent.click(within(await screen.findByRole('radiogroup', { name: 'Sam claims at' })).getByRole('radio', { name: /^70/ }));
+    await userEvent.click(within(screen.getByRole('radiogroup', { name: 'Trust fund allowance' })).getByRole('radio', { name: /^No cut/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Apply to this plan' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.body).toEqual({ ss_claim_age_months: 840 });
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
+    const sent = server.calls('PUT /retirement/plans/:uuid')[0]?.body as { settings: { ss_cut: { enabled: boolean } } };
+    expect(sent.settings.ss_cut.enabled).toBe(false);
+  });
+
+  it('saves the tried choices as a new scenario of the base, named by what they change', async () => {
+    const scenario = { ...plan, uuid: uuidFor(40, 2), name: 'Sam claims at 70', parent_plan_uuid: PLAN };
+    const server = serve({
+      'POST /retirement/plans': () => scenario,
+      'PUT /retirement/plans/:uuid/people/:personUuid': personRow,
+    });
+    renderSs();
+    await userEvent.click(within(await screen.findByRole('radiogroup', { name: 'Sam claims at' })).getByRole('radio', { name: /^70/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save as a scenario' }));
+    await waitFor(() => expect(server.calls('POST /retirement/plans')).toHaveLength(1));
+    expect(server.calls('POST /retirement/plans')[0]?.body).toEqual({ name: 'Sam claims at 70', parent_plan_uuid: PLAN });
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.path).toContain(scenario.uuid);
   });
 });

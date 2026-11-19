@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
-import { Button, Dialog, DropdownMenu, Flex, Select, TextField } from '@radix-ui/themes';
+import { Button, Dialog, DropdownMenu, Flex, Select, Text, TextField } from '@radix-ui/themes';
 import { ChevronDown } from 'lucide-react';
 import type { RetirementPlan } from '@nuggets/shared';
 import FormSelectRoot from '../forms/FormSelectRoot';
@@ -202,7 +202,12 @@ const ScenarioPicker: React.FC<ScenarioPickerProps> = ({ base, scenarios, curren
 
   return (
     // A long name is cut short with an ellipsis (its whole in the title), never wider than the page.
-    <Flex gap="2" align="center" wrap="wrap" minWidth="0px" maxWidth="100%" data-scenario-picker="">
+    <Flex gap="2" align="end" wrap="wrap" minWidth="0px" maxWidth="100%" data-scenario-picker="">
+      <Flex direction="column" gap="1" minWidth="0px">
+        {/* The trigger is named "Plan shown" itself; this is the same words in sight. */}
+        <Text size="1" weight="medium" color="gray" aria-hidden="true">
+          Plan shown
+        </Text>
       <FormSelectRoot size="3" value={current.uuid} onValueChange={onChoose}>
         <Select.Trigger aria-label="Plan shown" title={isBase ? `Base: ${base.name}` : current.name} className="min-w-0 shrink max-w-[min(100%,15rem)] sm:max-w-[min(100%,24rem)]" />
         <Select.Content>
@@ -215,7 +220,8 @@ const ScenarioPicker: React.FC<ScenarioPickerProps> = ({ base, scenarios, curren
           ))}
         </Select.Content>
       </FormSelectRoot>
-      <Button size="3" onClick={() => setDialog('new')}>
+      </Flex>
+      <Button size="3" variant="soft" color="gray" onClick={() => setDialog('new')}>
         New scenario
       </Button>
       <DropdownMenu.Root>

@@ -104,6 +104,11 @@ export interface CurrencyInputProps {
    * any React node (e.g. a Lucide icon). Pass null/false to hide the slot.
    */
   symbol?: React.ReactNode;
+  /**
+   * A unit or period after the amount, in the box's right slot (`/ month`, `/ year`), so a label
+   * names only the thing. Left out: no slot.
+   */
+  unit?: React.ReactNode;
   className?: string;
 }
 
@@ -217,6 +222,7 @@ const CurrencyInput: React.FC<CurrencyInputProps> = ({
   allowNegative = false,
   decimals = 2,
   symbol = currencySymbol(),
+  unit,
   className,
 }) => {
   const hasValue = value !== null && value !== undefined && !Number.isNaN(value);
@@ -310,7 +316,10 @@ const CurrencyInput: React.FC<CurrencyInputProps> = ({
   // That a negative isn't taken here is the box's to say, so that hint stays.
   const negativeHint = unreadable && negativeRefused(draft.text, allowNegative, decimals);
   const showHint = unreadable && (negativeHint || !(hideOwnHint && ariaInvalid));
-  const describedByIds = [describedBy, showHint ? hintId : undefined].filter(Boolean).join(' ') || undefined;
+  const hasUnit = unit !== undefined && unit !== null && unit !== false && unit !== '';
+  // The unit describes the box (it is hidden from its name): a screen reader hears "/ month" with it.
+  const unitId = `${hintId}-unit`;
+  const describedByIds = [hasUnit ? unitId : undefined, describedBy, showHint ? hintId : undefined].filter(Boolean).join(' ') || undefined;
 
   // The Tailwind arbitrary selector `[&_input]:pl-2!` adds 8px of left padding
   // to the actual <input> nested inside Radix's TextField.Root, which gives a
@@ -350,6 +359,14 @@ const CurrencyInput: React.FC<CurrencyInputProps> = ({
           // aria-hidden: a <label> wrapped around the field would otherwise put the
           // symbol into the field's name ("Amount $").
           <TextField.Slot style={{ paddingRight: 6 }} aria-hidden="true">{symbol}</TextField.Slot>
+        ) : null}
+        {hasUnit ? (
+          // Out of the field's name, as the symbol is; it describes the field instead (unitId).
+          <TextField.Slot side="right" aria-hidden="true">
+            <Text size="2" color="gray" id={unitId}>
+              {unit}
+            </Text>
+          </TextField.Slot>
         ) : null}
       </TextField.Root>
       {showHint && (

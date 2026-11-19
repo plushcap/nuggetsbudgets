@@ -14,6 +14,8 @@ export interface SectionCardProps {
   count?: React.ReactNode;
   /** A line under the label or title. */
   description?: React.ReactNode;
+  /** Before the title, on its line: a person's avatar. */
+  leading?: React.ReactNode;
   /** The header's right end: a total, a note, a control. */
   aside?: React.ReactNode;
   /** A link on the header's right: where the whole of it is ("/budgets"). */
@@ -53,6 +55,7 @@ const SectionCard: React.FC<SectionCardProps> = ({
   title,
   count,
   description,
+  leading,
   aside,
   viewTo,
   viewLabel = 'View',
@@ -85,6 +88,8 @@ const SectionCard: React.FC<SectionCardProps> = ({
       )}
       data-section-header=""
     >
+      <Flex align="center" gap="3" minWidth="0">
+      {leading}
       <Flex direction="column" gap="1" minWidth="0">
         {label !== undefined ? (
           <CapsLabel level={level} id={headingId}>
@@ -106,6 +111,7 @@ const SectionCard: React.FC<SectionCardProps> = ({
             {description}
           </Text>
         )}
+      </Flex>
       </Flex>
       {(aside || viewTo) && (
         <Flex align="center" gap="3" wrap="wrap">

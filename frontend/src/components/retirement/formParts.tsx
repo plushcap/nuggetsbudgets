@@ -86,6 +86,8 @@ export function TextNumberField<T extends FieldValues>({ control, name, id, labe
             ref={field.ref}
             {...(placeholder ? { placeholder } : {})}
             {...fieldErrorProps(id, error)}
+            // A figure with its unit beside it reads right to left into the unit: "62 years", "2.5 % / year".
+            {...(unit ? { className: 'tabular-nums [&_input]:text-right' } : {})}
           >
             {unit && (
               <TextField.Slot side="right">
@@ -120,7 +122,7 @@ export function SelectField<T extends FieldValues>({ control, name, id, label, c
         name={name}
         render={({ field }) => (
           <FormSelectRoot size="3" value={String(field.value)} onValueChange={field.onChange}>
-            <Select.Trigger id={id} {...fieldErrorProps(id, error)} />
+            <Select.Trigger id={id} {...fieldErrorProps(id, error)} className="w-full" />
             <Select.Content>
               {choices.map((choice) => (
                 <Select.Item key={choice.value} value={choice.value}>
@@ -144,10 +146,12 @@ interface AmountFieldProps<T extends FieldValues> {
   hint?: React.ReactNode;
   /** Shown but not editable (the figure comes from elsewhere: the hint says where). */
   disabled?: boolean;
+  /** After the amount, in the box: "/ month", "/ year". */
+  unit?: string;
 }
 
 /** Money, in a CurrencyInput: null for an empty box, NaN for text it can't read. */
-export function AmountField<T extends FieldValues>({ control, name, id, label, error, hint, disabled = false }: AmountFieldProps<T>) {
+export function AmountField<T extends FieldValues>({ control, name, id, label, error, hint, disabled = false, unit }: AmountFieldProps<T>) {
   return (
     <FormField label={label} htmlFor={id} hint={hint} error={error?.message}>
       <Controller
@@ -161,6 +165,7 @@ export function AmountField<T extends FieldValues>({ control, name, id, label, e
             hideOwnHint
             disabled={disabled}
             placeholder="0.00"
+            {...(unit ? { unit, className: 'tabular-nums [&_input]:text-right' } : {})}
             {...fieldErrorProps(id, error)}
           />
         )}
