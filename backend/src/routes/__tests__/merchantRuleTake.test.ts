@@ -29,7 +29,10 @@ import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 describe('a merchant rule taking transactions from auto-created merchants', () => {
   let tenant: TestTenant;
   let other: TestTenant;
+  /** The large-ledger test's own ledger: what it leaves running can't hold the rows the others' cleanup deletes. */
+  let large: TestTenant;
   let app: Express;
+  let largeApp: Express;
   let accountId: number;
   let otherAccountId: number;
   const importer = new ImportService(globalPool);
@@ -75,22 +78,29 @@ describe('a merchant rule taking transactions from auto-created merchants', () =
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     return merchantRuleMatchesResponseSchema.parse(res.body);
   };
-  const take = (merchantUuid: string, body: Record<string, unknown>) => request(app).post(`/api/merchants/${merchantUuid}/take-rule-matches`).send(body);
+  const take = (merchantUuid: string, body: Record<string, unknown>, on: Express = app) =>
+    request(on).post(`/api/merchants/${merchantUuid}/take-rule-matches`).send(body);
+  const merchantsApp = (scope: TestTenant) => {
+    const built = express();
+    built.use(express.json());
+    built.use(scope.context());
+    built.use('/api/merchants', createMerchantsRoutes());
+    return built;
+  };
 
   beforeAll(async () => {
     tenant = await createTestTenant('Merchant rule take');
     other = await createTestTenant('Merchant rule take, other ledger');
-    app = express();
-    app.use(express.json());
-    app.use(tenant.context());
-    app.use('/api/merchants', createMerchantsRoutes());
+    large = await createTestTenant('Merchant rule take, large ledger');
+    app = merchantsApp(tenant);
+    largeApp = merchantsApp(large);
     const account = `INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Checking', 'checking', 'cash', 'Asset') RETURNING id`;
     accountId = (await q(account)).rows[0].id;
     otherAccountId = (await other.pool.query(account)).rows[0].id;
   });
 
   afterAll(async () => {
-    await Promise.all([tenant?.cleanup(), other?.cleanup()]);
+    await Promise.all([tenant?.cleanup(), other?.cleanup(), large?.cleanup()]);
   });
 
   beforeEach(async () => {
@@ -518,28 +528,42 @@ describe('a merchant rule taking transactions from auto-created merchants', () =
 
   it('counts and takes thousands of matches in a large ledger quickly, before the statistics know it', async () => {
     // Inserted in one statement and never analyzed, as a ledger's first big import: the planner
-    // takes the ledger for a row or two, and the closed-period checks must not read it per row.
-    const target = await handMade('Big Shop');
+    // may take the ledger for a row or two, or (once autovacuum has analyzed transactions while
+    // other files' rows were deleted) the table for empty, so neither the closed-period checks
+    // nor the triggers of an insert or an update (a transaction's auto tag) may read it per row.
+    // In a ledger of its own, so a timed-out run leaves nothing the next test's cleanup waits on.
+    const lq = (text: string, params: unknown[] = []) => large.pool.query(text, params);
+    const created = await request(largeApp).post('/api/merchants').send({ name: 'Big Shop' });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const target = created.body as { uuid: string };
+    const accountId = (await lq(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Checking', 'checking', 'cash', 'Asset') RETURNING id`)).rows[0].id as number;
     const closed = (
-      await q(
+      await lq(
         `INSERT INTO budget_period (name, month, month_number, year, start_date, end_date, closed_at)
          VALUES ('Closed', 'Closed', 1, 2000, app_today() - 229, app_today() - 200, now()) RETURNING id`
       )
     ).rows[0].id as number;
-    await q(
+    // The budgets below are what this test checks; the test's timeout is a backstop above their
+    // sum, so a slow step fails on its own budget, named, rather than as a timeout. Each step took
+    // 1-3 s here; the per-row triggers took 10-70 s for the insert.
+    let started = Date.now();
+    await lq(
       `INSERT INTO transactions (account_id, type, amount, transaction_date, description, import_payee, is_import, budget_period_id)
        SELECT $1, 'expense', -1, app_today() - (n % 300), 'x', CASE WHEN n % 4 = 0 THEN 'BIGSHOP ' || n ELSE 'OTHER ' || n END, true,
               CASE WHEN n % 300 BETWEEN 200 AND 229 THEN $2::int END
          FROM generate_series(1, 20000) n`,
       [accountId, closed]
     );
-    const started = Date.now();
-    const counted = await countOf({ method: 'contains', text: 'BIGSHOP', merchant_uuid: target.uuid });
-    expect(counted).toMatchObject({ unmatchedCount: 5000, closedCount: 529 });
-    const res = await take(target.uuid, { method: 'contains', text: 'BIGSHOP', matchesToken: counted.matchesToken });
+    expect(Date.now() - started, 'inserting 20,000 transactions in one statement').toBeLessThan(15_000);
+    started = Date.now();
+    const counted = await request(largeApp).get('/api/merchants/rule-matches').query({ method: 'contains', text: 'BIGSHOP', merchant_uuid: target.uuid });
+    expect(counted.status, JSON.stringify(counted.body)).toBe(200);
+    const count = merchantRuleMatchesResponseSchema.parse(counted.body);
+    expect(count).toMatchObject({ unmatchedCount: 5000, closedCount: 529 });
+    const res = await take(target.uuid, { method: 'contains', text: 'BIGSHOP', matchesToken: count.matchesToken }, largeApp);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body).toMatchObject({ movedCount: 4471, skippedClosedCount: 529 });
-    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(Date.now() - started, 'counting and taking 5,000 matches').toBeLessThan(15_000);
   }, 60_000);
 
   it('refuses a new match without a period while one of the ledger’s periods is closed', async () => {
