@@ -10,7 +10,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
  *   - a ledger runs at the first tick at or after its own time, and not again until its next;
  *   - a ledger that's off never runs, beside one that's on;
  *   - a tick while a run is going is skipped: the runs don't overlap;
- *   - a ledger whose sync failed isn't retried before its next scheduled time;
+ *   - a ledger whose sync failed isn't retried before its next scheduled time, unless
+ *     SimpleFin failed it (busy, timed out, dropped): then 15, 30 and 60 minutes later;
  *   - a ledger whose schedule can't be read is left out, and the others still run;
  *   - a start that can't read the ledgers fails and arms nothing; a stop disarms;
  *   - a tick that can't read the ledgers fails with nothing unhandled, and the tick goes on;
@@ -84,6 +85,7 @@ vi.mock('../../db/withTenant.js', () => {
 vi.mock('../../utils/appDate.js', () => ({ appTimezone: async () => 'UTC' }));
 
 const { SyncScheduler, SYNC_TICK_MS } = await import('../../services/SyncScheduler.js');
+const { SimpleFinUpstreamError } = await import('../../services/import/errors.js');
 type ImportService = ConstructorParameters<typeof SyncScheduler>[0];
 type Scheduler = InstanceType<typeof SyncScheduler>;
 
@@ -243,6 +245,121 @@ describe('SyncScheduler tick', () => {
     await advanceTo('2026-11-16T02:00:01Z');
     expect(t.runAutomaticSync).toHaveBeenCalledTimes(2);
     expect(scheduler.isTimerArmed()).toBe(true);
+  });
+
+  describe('when SimpleFin fails a scheduled sync (a 503, a timeout, a dropped connection)', () => {
+    const busy = () => new SimpleFinUpstreamError(502, 'SIMPLEFIN_ERROR', 'SimpleFin answered HTTP 503');
+    const timeout = () => new SimpleFinUpstreamError(504, 'SIMPLEFIN_TIMEOUT', 'Connection timeout: SimpleFin API took too long to respond');
+
+    it('tries again 15, 30 and 60 minutes later, then waits for the next day', async () => {
+      state.tenants.set(11, daily());
+      const t = setup(async () => { throw busy(); });
+      scheduler = t.scheduler;
+      await scheduler.startScheduler();
+
+      // The scheduled run, on the hour, as production's 7:00 ones were.
+      await advanceTo('2026-11-15T02:00:01Z');
+      expect(t.runAutomaticSync).toHaveBeenCalledTimes(1);
+      await advanceTo('2026-11-15T02:14:59Z');
+      expect(t.runAutomaticSync).toHaveBeenCalledTimes(1);
+      await advanceTo('2026-11-15T02:15:01Z');
+      expect(t.runAutomaticSync).toHaveBeenCalledTimes(2);
+      await advanceTo('2026-11-15T02:44:59Z');
+      expect(t.runAutomaticSync).toHaveBeenCalledTimes(2);
+      await advanceTo('2026-11-15T02:45:01Z');
+      expect(t.runAutomaticSync).toHaveBeenCalledTimes(3);
+      await advanceTo('2026-11-15T03:45:01Z');
+      expect(t.runAutomaticSync).toHaveBeenCalledTimes(4);
+      // Four requests in all, well inside SimpleFin's 24 a day; then the next scheduled time.
+      await advanceTo('2026-11-16T01:59:59Z');
+      expect(t.runAutomaticSync).toHaveBeenCalledTimes(4);
+      await advanceTo('2026-11-16T02:00:01Z');
+      expect(t.runAutomaticSync).toHaveBeenCalledTimes(5);
+      // A new day's failure gets its own retries.
+      await advanceTo('2026-11-16T02:15:01Z');
+      expect(t.runAutomaticSync).toHaveBeenCalledTimes(6);
+    });
+
+    it('stops retrying once a retry succeeds, and runs next at the next scheduled time', async () => {
+      state.tenants.set(11, daily());
+      let failures = 0;
+      const t = setup(async () => {
+        if (failures < 2) {
+          failures++;
+          throw failures === 1 ? busy() : timeout();
+        }
+      });
+      scheduler = t.scheduler;
+      await scheduler.startScheduler();
+
+      await advanceTo('2026-11-15T02:45:01Z');
+      expect(t.runAutomaticSync).toHaveBeenCalledTimes(3);
+      expect((await scheduler.getSchedulerStatus()).lastRunOutcome).toBe('success');
+      await advanceTo('2026-11-16T01:59:59Z');
+      expect(t.runAutomaticSync).toHaveBeenCalledTimes(3);
+      await advanceTo('2026-11-16T02:00:01Z');
+      expect(t.runAutomaticSync).toHaveBeenCalledTimes(4);
+    });
+
+    it("doesn't retry past its slot: a late catch-up run's failure doesn't cost the next day's run", async () => {
+      // Daily at 02:00; the server comes up at 12:28, so the 02:00 run is caught up at 12:30.
+      vi.setSystemTime(new Date('2026-11-15T12:28:00Z'));
+      state.tenants.set(11, daily());
+      const t = setup(async () => { throw busy(); });
+      scheduler = t.scheduler;
+      await scheduler.startScheduler();
+
+      await advanceTo('2026-11-15T16:00:00Z');
+      // The catch-up and the retries that still belong to that slot (12:48, 13:18); the
+      // 14:18 one would have moved the next run to the 17th.
+      expect(t.runAutomaticSync).toHaveBeenCalledTimes(3);
+      await advanceTo('2026-11-16T02:05:00Z');
+      expect(t.runAutomaticSync).toHaveBeenCalledTimes(4);
+    });
+
+    it('drops a pending retry when import is turned off and on again: the first run is at the next scheduled time', async () => {
+      state.tenants.set(11, daily());
+      const t = setup(async () => { throw busy(); });
+      scheduler = t.scheduler;
+      await scheduler.startScheduler();
+
+      await advanceTo('2026-11-15T02:00:01Z');
+      // Turned off and on between two ticks.
+      state.tenants.get(11)!.enabledSince = '2026-11-15T02:07:00.000Z';
+      await advanceTo('2026-11-16T01:59:59Z');
+      expect(t.runAutomaticSync).toHaveBeenCalledTimes(1);
+    });
+
+    it('drops pending retries when the scheduler is stopped (a restore, a shutdown)', async () => {
+      state.tenants.set(11, daily());
+      const t = setup(async () => { throw busy(); });
+      scheduler = t.scheduler;
+      await scheduler.startScheduler();
+
+      await advanceTo('2026-11-15T02:00:01Z');
+      await scheduler.stopScheduler();
+      await scheduler.startScheduler();
+      await advanceTo('2026-11-16T01:59:59Z');
+      expect(t.runAutomaticSync).toHaveBeenCalledTimes(1);
+    });
+
+    it("doesn't retry a refusal a retry can't fix (a revoked token), or a ledger whose import was turned off", async () => {
+      state.tenants.set(11, daily());
+      state.tenants.set(12, daily());
+      const t = setup(async (tenantId) => {
+        throw tenantId === 11
+          ? new SimpleFinUpstreamError(502, 'SIMPLEFIN_ACCESS_DENIED', 'Access denied. SimpleFin token may have been revoked or expired.')
+          : busy();
+      });
+      scheduler = t.scheduler;
+      await scheduler.startScheduler();
+
+      await advanceTo('2026-11-15T02:00:01Z');
+      expect(calls(t.runAutomaticSync)).toEqual([11, 12]);
+      state.tenants.get(12)!.import_enabled = 'false';
+      await advanceTo('2026-11-16T01:59:59Z');
+      expect(calls(t.runAutomaticSync)).toEqual([11, 12]);
+    });
   });
 
   it("leaves out a ledger whose schedule can't be read, and runs the others", async () => {

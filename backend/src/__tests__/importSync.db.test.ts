@@ -4,6 +4,8 @@ import express from 'express';
 import globalPool from '../db.js';
 import { inTenantTransaction, withTenant } from '../db/withTenant.js';
 import { ImportService } from '../services/ImportService.js';
+import { isRetryableSyncFailure } from '../services/SyncScheduler.js';
+import { circuitBreakerService } from '../services/CircuitBreakerService.js';
 import type { TransactionImporter } from '../services/import/TransactionImporter.js';
 import type { MerchantMatcher } from '../services/import/MerchantMatcher.js';
 import type { SimplefinTransaction } from '../services/import/types.js';
@@ -581,6 +583,51 @@ describe('SimpleFin sync', () => {
     expect((await rows(account.id)).map((r) => r.import_transaction_id)).toEqual([`NT-${stamp}`]);
     // Started inside a transaction it would hold that transaction open through the fetch.
     await expect(withTenant(tenant.tenantId, () => fullSync())).rejects.toThrow(/outside one/);
+  });
+
+  describe('the scheduled sync and a member’s', () => {
+    afterEach(async () => {
+      await tenant.pool.query(`DELETE FROM tenant_settings WHERE setting_key IN ('import_enabled', 'import_days_back', 'import_last_auto_sync')`);
+      circuitBreakerService.clearAll();
+    });
+
+    it('ask SimpleFin the same thing: the same window, pending rows, every account', async () => {
+      await tenant.pool.query(`INSERT INTO tenant_settings (setting_key, setting_value) VALUES ('import_enabled', 'true'), ('import_days_back', '30')`);
+      const account = await linkedAccount('same-request');
+      feed = accountSet([{ id: account.importId, transactions: [] }]);
+      let inTransaction: boolean | undefined;
+      beforeAnswer = async () => {
+        inTransaction = inTenantTransaction();
+      };
+
+      await service.runAutomaticSync(tenant.tenantId);
+      expect(inTransaction).toBe(false);
+      await fullSync();
+      expect(requested).toHaveLength(2);
+      const [scheduled, manual] = requested.map((url) => new URL(url));
+      expect(scheduled.searchParams.get('start-date')).not.toBeNull();
+      expect([...scheduled.searchParams]).toEqual([...manual.searchParams]);
+      expect(scheduled.pathname).toBe(manual.pathname);
+    });
+
+    it('records a connection SimpleFin dropped as that, not as an internal error, and the scheduler is told it was SimpleFin', async () => {
+      await tenant.pool.query(`INSERT INTO tenant_settings (setting_key, setting_value) VALUES ('import_enabled', 'true')`);
+      beforeAnswer = async () => {
+        throw new TypeError('fetch failed', { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) });
+      };
+
+      const err = await service.runAutomaticSync(tenant.tenantId).catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: 'SIMPLEFIN_UNREACHABLE' });
+      expect(isRetryableSyncFailure(err)).toBe(true);
+      const log = (
+        await tenant.pool.query(`SELECT sync_status, sync_trigger, error_message FROM import_sync_log ORDER BY id DESC LIMIT 1`)
+      ).rows[0];
+      expect(log).toEqual({
+        sync_status: 'failed',
+        sync_trigger: 'schedule',
+        error_message: 'Could not reach SimpleFin, or it closed the connection before answering',
+      });
+    });
   });
 
   it('saves one copy even when two writers get past the sync lock', async () => {

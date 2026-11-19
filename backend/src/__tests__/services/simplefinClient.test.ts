@@ -84,11 +84,33 @@ describe('The SimpleFin client', () => {
     ['a server error', () => new Response('oops', { status: 500 }), 502, 'SIMPLEFIN_ERROR'],
     ['an answer that is not JSON', () => new Response('<html>', { status: 200 }), 502, 'SIMPLEFIN_BAD_RESPONSE'],
     ['a timeout', () => Promise.reject(new DOMException('The operation timed out', 'TimeoutError')), 504, 'SIMPLEFIN_TIMEOUT'],
-  ] as const)('answers %s as SimpleFinUpstreamError %i %s', async (_what, reply, status, code) => {
+    ['a 503 from a busy bridge', () => new Response('Service Unavailable', { status: 503 }), 502, 'SIMPLEFIN_ERROR'],
+    // undici's fetch fails a reset or closed connection as TypeError('fetch failed'), the
+    // socket error in its cause: it used to reach the sync log as an internal error.
+    [
+      'a connection closed before it answered',
+      () => Promise.reject(new TypeError('fetch failed', { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) })),
+      502,
+      'SIMPLEFIN_UNREACHABLE',
+    ],
+    ['a JSON answer without accounts', () => new Response(JSON.stringify({ errors: ['Try again later'] }), { status: 200 }), 502, 'SIMPLEFIN_BAD_RESPONSE'],
+    ['an account that is not an object', () => new Response(JSON.stringify({ accounts: [null] }), { status: 200 }), 502, 'SIMPLEFIN_BAD_RESPONSE'],
+    [
+      'an answer larger than the cap',
+      () => new Response('{}', { status: 200, headers: { 'content-length': String(51 * 1024 * 1024) } }),
+      502,
+      'SIMPLEFIN_RESPONSE_TOO_LARGE',
+    ],
+  ] as const)('answers %s as SimpleFinUpstreamError', async (_what, reply, status, code) => {
     answer = reply;
     const err = await fetchAccounts({ startDate: new Date() }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SimpleFinUpstreamError);
     expect(err).toMatchObject({ status, code });
+  });
+
+  it('leaves out an error entry that is not an object, rather than fail the sync on it', async () => {
+    answer = () => new Response(JSON.stringify({ errlist: [null, { code: 'con.auth' }], accounts: [] }), { status: 200 });
+    expect((await fetchAccounts({ startDate: new Date() })).errlist).toEqual([{ code: 'con.auth' }]);
   });
 
   it('refuses without a connection, before any request', async () => {

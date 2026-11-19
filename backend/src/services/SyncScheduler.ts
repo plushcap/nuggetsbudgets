@@ -6,6 +6,7 @@ import { appTimezone } from '../utils/appDate.js';
 import { inTenantScope, readTenantSettings, writeTenantSettings } from './tenantSettings.js';
 import { nextSyncTime, normalizeFrequency, timeOnDayAfter, type SyncFrequency } from '../utils/syncSchedule.js';
 import type { Scheduler } from './schedulers/SchedulerRegistry.js';
+import { SimpleFinUpstreamError } from './import/errors.js';
 
 const logger = createLogger({ service: 'SyncScheduler' });
 
@@ -23,6 +24,24 @@ export const SYNC_TICK_MS = 5 * 60 * 1000;
  */
 const RUN_TIMEOUT_MS = 30 * 60 * 1000;
 const TENANT_TIMEOUT_MS = 10 * 60 * 1000;
+
+/**
+ * When SimpleFin fails a scheduled sync (busy, timed out, dropped the connection), the
+ * ledger is tried again this long after each failure, rather than losing the day. A sync
+ * on the hour meets SimpleFin's busiest minutes (its developer guide: traffic peaks at the
+ * top of the hour, and a scheduled fetch should pick another minute), so the retries land
+ * off it. Four requests at most a day, well inside the bridge's 24.
+ */
+export const UPSTREAM_RETRY_DELAYS_MS = [15, 30, 60].map((minutes) => minutes * 60 * 1000);
+
+/**
+ * Whether a scheduled sync's failure is SimpleFin's, and may pass if tried again later: an
+ * upstream error other than a refusal of the token (SIMPLEFIN_ACCESS_DENIED), which needs
+ * an admin to reconnect.
+ */
+export function isRetryableSyncFailure(err: unknown): boolean {
+  return err instanceof SimpleFinUpstreamError && err.code !== 'SIMPLEFIN_ACCESS_DENIED';
+}
 
 /** What the last run did with each ledger it found due (tenant ids). */
 export interface SyncRunTenants {
@@ -189,7 +208,10 @@ export function nextRunForTenant(schedule: TenantImportSchedule, now: Date = new
  * once: the first run is at the next scheduled time. A ledger started and failed isn't
  * retried before its following scheduled time: the start is stored as the ledger's
  * import_last_attempt before it runs, so a restart doesn't retry it either; one a
- * run didn't reach is due again at the next tick. Settings are read on every run, so a
+ * run didn't reach is due again at the next tick. The exception is a failure that was
+ * SimpleFin's ({@link isRetryableSyncFailure}): it is tried again after each of
+ * UPSTREAM_RETRY_DELAYS_MS, remembered in memory only (a restart drops the retries and
+ * waits for the next scheduled time, as before). Settings are read on every run, so a
  * change takes effect without a restart.
  *
  * Only a shutdown or a restore (stopScheduler) stops a run in progress, after the ledger
@@ -215,6 +237,11 @@ export class SyncScheduler implements Scheduler {
    * time; stored too (import_last_attempt), and kept here for a ledger whose store failed.
    */
   private lastAttempt = new Map<number, Date>();
+  /**
+   * Ledgers SimpleFin failed: when each is due again and how many retries it has had.
+   * Taken off when the ledger's next sync starts; set again only when that one fails upstream.
+   */
+  private readonly retries = new Map<number, { at: Date; retries: number; firstAttempt: Date; failedAt: Date }>();
   private anyEnabled = false;
   private lastRunStartedAt: Date | null = null;
   private lastRunFinishedAt: Date | null = null;
@@ -278,6 +305,7 @@ export class SyncScheduler implements Scheduler {
   stopTimer(): void {
     logger.info('Disarming the import scheduler; a run in progress goes on');
     this.isShuttingDown = true;
+    this.retries.clear();
     this.clearTimer();
   }
 
@@ -290,6 +318,8 @@ export class SyncScheduler implements Scheduler {
     logger.info('Stopping sync scheduler');
     this.isShuttingDown = true;
     this.clearTimer();
+    // A restore may bring back data in which the ledger already ran: pending retries go.
+    this.retries.clear();
     this.currentRunStop?.abort();
 
     if (this.currentSyncPromise) {
@@ -321,7 +351,15 @@ export class SyncScheduler implements Scheduler {
    * tests; each run calls it for every active ledger.
    */
   isDue(tenantId: number, schedule: TenantImportSchedule, now: Date = new Date()): boolean {
-    if (!schedule.enabled) return false;
+    if (!schedule.enabled) {
+      this.retries.delete(tenantId);
+      return false;
+    }
+    const retry = this.retries.get(tenantId);
+    // Import turned off and on again since the failure: the first run is at the next
+    // scheduled time after that, as it is for any ledger turned on.
+    if (retry && schedule.enabledSince && schedule.enabledSince > retry.failedAt) this.retries.delete(tenantId);
+    else if (retry && retry.at.getTime() <= now.getTime()) return true;
     const fallback = this.startedAt ?? now;
     const remembered = this.lastAttempt.get(tenantId) ?? null;
     const lastAttempt = [remembered, schedule.lastAttempt].reduce<Date | null>(
@@ -459,6 +497,10 @@ export class SyncScheduler implements Scheduler {
       // Stored in a short transaction of the ledger's own, before the bank is asked.
       const attemptedAt = now();
       this.lastAttempt.set(tenantId, attemptedAt);
+      // This sync uses up a pending retry; a failure upstream arms the next one.
+      const pending = this.retries.get(tenantId);
+      const chain = { retriesSoFar: pending?.retries ?? 0, firstAttempt: pending?.firstAttempt ?? attemptedAt };
+      this.retries.delete(tenantId);
       try {
         await writeTenantSettings({ import_last_attempt: attemptedAt.toISOString() }, null, tenantId);
       } catch (err) {
@@ -470,8 +512,9 @@ export class SyncScheduler implements Scheduler {
       const outcome = await Promise.race([
         sync.then(
           () => 'succeeded' as const,
-          (err: unknown) => {
+          async (err: unknown) => {
             logger.error({ err, tenantId, job: 'automatic-sync' }, 'Per-tenant scheduled job failed');
+            await this.scheduleRetry(tenantId, err, chain, now());
             return 'failed' as const;
           }
         ),
@@ -495,6 +538,36 @@ export class SyncScheduler implements Scheduler {
     }
 
     return { tenants, stopped: false };
+  }
+
+  /**
+   * After SimpleFin failed ledger `tenantId`'s sync, arm its next retry, if it has one left
+   * that still belongs to the same scheduled slot: a retry whose run would move the
+   * ledger's next scheduled run later (a late catch-up's) would cost it a day.
+   */
+  private async scheduleRetry(
+    tenantId: number,
+    err: unknown,
+    { retriesSoFar, firstAttempt }: { retriesSoFar: number; firstAttempt: Date },
+    failedAt: Date
+  ): Promise<void> {
+    if (!isRetryableSyncFailure(err)) return;
+    const code = (err as SimpleFinUpstreamError).code;
+    let schedule: TenantImportSchedule;
+    try {
+      schedule = await readTenantImportSchedule(tenantId);
+    } catch (readErr) {
+      logger.error({ err: readErr, tenantId }, "Could not read the tenant's import schedule; no retry before its next scheduled time");
+      return;
+    }
+    const delay = UPSTREAM_RETRY_DELAYS_MS[retriesSoFar];
+    const at = delay === undefined ? null : new Date(failedAt.getTime() + delay);
+    if (!at || nextRunAfterRun(schedule, at).getTime() !== nextRunAfterRun(schedule, firstAttempt).getTime()) {
+      logger.error({ tenantId, code, retries: retriesSoFar }, "SimpleFin failed the tenant's scheduled sync; no retry left before its next scheduled time");
+      return;
+    }
+    this.retries.set(tenantId, { at, retries: retriesSoFar + 1, firstAttempt, failedAt });
+    logger.warn({ tenantId, code, retry: retriesSoFar + 1, retryAt: at.toISOString() }, "SimpleFin failed the tenant's scheduled sync; trying again later");
   }
 
   /** When the next check for due ledgers runs, or null when nothing is armed. */
