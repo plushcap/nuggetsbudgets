@@ -13,6 +13,7 @@ import { apiRateLimiter, isApiRateLimitingEnabled } from './middleware/security.
 import { authenticateSession } from './middleware/auth.js';
 import { resolveTrustProxy, warnOnUntrustedForwarding } from './utils/trustProxy.js';
 import { restoreMaintenanceGate } from './middleware/restoreMaintenance.js';
+import { takesLargeJsonBody } from './middleware/largeJsonBody.js';
 import { config } from './config.js';
 
 const __dirname = getDirname(import.meta.url);
@@ -123,7 +124,13 @@ export function createApp(): express.Application {
   // Issue a double-submit CSRF cookie to every client (readable by the SPA).
   app.use(CSRFProtection.cookieSetter());
 
-  app.use(express.json({ limit: '1mb' })); // Reduced from 10mb
+  // JSON bodies up to 1 MB. The few routes that take a larger one (a document as base64) parse
+  // it themselves, after their guards (middleware/largeJsonBody.ts).
+  const jsonBody = express.json({ limit: '1mb' });
+  app.use(function appJsonBody(req, res, next) {
+    if (takesLargeJsonBody(req.path)) next();
+    else jsonBody(req, res, next);
+  });
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
   // Express 5 leaves req.body undefined when no parser took the request (a GET or DELETE,
   // a POST without a body or with another content type); Express 4's parsers set {}. The

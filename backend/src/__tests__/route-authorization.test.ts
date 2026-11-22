@@ -178,6 +178,12 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['POST /api/budget-periods/:uuid/reopen', 'tenantAdmin'], // a closed month opened again; closing it is a member's
   ['POST /api/budget-periods/:uuid/close-earlier', 'tenantAdmin'], // every earlier month closed without its checks
   ['DELETE /api/retirement/plans/:uuid', 'tenantAdmin'], // the base plan with every scenario, no undo; a member deletes a scenario
+  // The paycheck category tree is the ledger's to define (what each line counts as for tax): its
+  // changes are a ledger admin's; members read it, and file lines under it.
+  ['POST /api/paycheck-categories', 'tenantAdmin'],
+  ['PUT /api/paycheck-categories/:uuid', 'tenantAdmin'],
+  ['DELETE /api/paycheck-categories/:uuid', 'tenantAdmin'],
+  ['POST /api/paycheck-categories/:uuid/merge', 'tenantAdmin'],
 
   // Any signed-in user, in any ledger or none: their own account, sessions, devices, tokens.
   ['* /api/auth/*', 'user'],
@@ -213,6 +219,10 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['* /api/household-people/*', 'member'], // retirement planning: shared household data
   ['* /api/retirement/*', 'member'],
   ['* /api/retirement-basis/*', 'member'], // a retirement account's tax basis: shared household data
+  ['* /api/paychecks/*', 'member'], // paystubs' gross-to-net detail: shared household data
+  ['* /api/employers/*', 'member'], // an import makes them
+  ['* /api/paycheck-categories/*', 'member'], // reading the tree; its changes are above
+  ['* /api/paycheck-category-rules/*', 'member'], // an import makes them
   ['* /api/notifications/*', 'member'],
   ['* /api/export/*', 'member'],
 ];

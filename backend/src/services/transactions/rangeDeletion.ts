@@ -106,10 +106,10 @@ export interface DeletionTotals {
  *
  * The fingerprint (`contents`) is a digest of what the deletion removes, as the people of
  * the ledger see it: the transactions and their splits, and what goes with them, by the
- * polymorphic-reference trigger or ON DELETE CASCADE: their tags, annotations, attachments
- * and bill links. Their content, not their bookkeeping: a bank sync rewrites every row the
- * bank sends again (import_imported_at, and so updated_at), changed or not, so a version
- * column would turn every sync into a change. Each row is jsonb, which prints
+ * polymorphic-reference trigger or ON DELETE CASCADE: their tags, annotations, attachments,
+ * bill links and paycheck deposit links. Their content, not their bookkeeping: a bank sync
+ * rewrites every row the bank sends again (import_imported_at, and so updated_at), changed or
+ * not, so a version column would turn every sync into a change. Each row is jsonb, which prints
  * a date as YYYY-MM-DD whatever the session's DateStyle, but a timestamptz in the session's
  * time zone: so the one instant here, an annotation's resolved_at, is seconds since the
  * epoch, and the key is the same on any connection.
@@ -162,6 +162,9 @@ async function deletionNow(range: DeletionRange) {
       UNION ALL
       SELECT concat_ws(':', 'b', bt.transaction_id, bt.bill_occurrence_id, bt.matched_by) FROM bill_occurrence_transactions bt
        WHERE bt.transaction_id IN (SELECT id FROM removed)
+      UNION ALL
+      SELECT concat_ws(':', 'p', pd.transaction_id, pd.paycheck_id) FROM paycheck_deposits pd
+       WHERE pd.transaction_id IN (SELECT id FROM removed)
     )
     SELECT
       COUNT(*)::int as count,

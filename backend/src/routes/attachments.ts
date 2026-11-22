@@ -11,8 +11,8 @@ import fs from 'fs';
 import { promises as fsp } from 'fs';
 import { randomUUID } from 'crypto';
 import { createLogger } from '../utils/logger.js';
-import { UploadRejectedError } from '../utils/imageUpload.js';
-import { contentDisposition, sanitizeImage, sniffFileType, SNIFF_BYTES, type SniffedType } from '../utils/uploadSafety.js';
+import { contentDisposition } from '../utils/uploadSafety.js';
+import { ALLOWED_EXTENSIONS, ATTACHMENT_UPLOAD_LIMITS, checkUploadedFile, temporaryUploadName } from '../services/attachments/uploadChecks.js';
 import { calendarDay } from '@nuggets/shared';
 import {
   AttachmentError,
@@ -29,8 +29,6 @@ import { DomainError } from '../services/domainErrors.js';
 
 const logger = createLogger({ service: 'AttachmentsRoute' });
 
-const ALLOWED_EXTENSIONS = ['.pdf', '.doc', '.docx', '.jpg', '.jpeg', '.png', '.xls', '.xlsx'];
-
 // Content types we're willing to render inline (open in a new tab) — PDFs and
 // raster images only. Office documents and anything else are forced to download.
 // SVG/HTML are never in this map, so they can never be served as inline markup.
@@ -41,59 +39,7 @@ const INLINE_CONTENT_TYPES: Record<string, string> = {
   '.jpeg': 'image/jpeg',
 };
 
-// What each allowed extension's bytes must be, and the type stored
-// for it: the extension and the browser's MIME type are the uploader's word, the first
-// bytes aren't. Office formats are a ZIP (.docx, .xlsx) or an OLE2 file (.doc, .xls).
-const EXTENSION_TYPES: Record<string, { sniffed: SniffedType; mimeType: string }> = {
-  '.pdf': { sniffed: 'application/pdf', mimeType: 'application/pdf' },
-  '.png': { sniffed: 'image/png', mimeType: 'image/png' },
-  '.jpg': { sniffed: 'image/jpeg', mimeType: 'image/jpeg' },
-  '.jpeg': { sniffed: 'image/jpeg', mimeType: 'image/jpeg' },
-  '.docx': { sniffed: 'application/zip', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
-  '.xlsx': { sniffed: 'application/zip', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
-  '.doc': { sniffed: 'application/x-ole-storage', mimeType: 'application/msword' },
-  '.xls': { sniffed: 'application/x-ole-storage', mimeType: 'application/vnd.ms-excel' },
-};
-
-/**
- * multer's limits: 10 files of up to 5 MB, and the few fields the form has. Without the
- * count limits one request could carry thousands of 5 MB files onto the uploads volume.
- * Over a limit is a 400 UPLOAD_REJECTED (413 for a file too large), by answerError.
- */
-export const ATTACHMENT_UPLOAD_LIMITS = {
-  fileSize: 5 * 1024 * 1024,
-  files: 10,
-  fields: 20,
-  parts: 30,
-  fieldSize: 64 * 1024,
-} as const;
-
-/**
- * Check an uploaded file's bytes against its extension, and strip an image's metadata
- * in place. Returns the type to store and the size on disk, or throws
- * UploadRejectedError.
- */
-async function checkUploadedFile(file: Express.Multer.File): Promise<{ mimeType: string; size: number }> {
-  const expected = EXTENSION_TYPES[path.extname(file.originalname).toLowerCase()];
-  const handle = await fsp.open(file.path, 'r');
-  let head: Buffer;
-  try {
-    const buffer = Buffer.alloc(SNIFF_BYTES);
-    const { bytesRead } = await handle.read(buffer, 0, SNIFF_BYTES, 0);
-    head = buffer.subarray(0, bytesRead);
-  } finally {
-    await handle.close();
-  }
-  if (!expected || sniffFileType(head) !== expected.sniffed) {
-    throw new UploadRejectedError(`“${path.basename(file.originalname)}” isn’t the kind of file its name says it is.`);
-  }
-  if (expected.sniffed === 'image/jpeg' || expected.sniffed === 'image/png') {
-    const image = sanitizeImage(await fsp.readFile(file.path));
-    await fsp.writeFile(file.path, image.data);
-    return { mimeType: expected.mimeType, size: image.data.length };
-  }
-  return { mimeType: expected.mimeType, size: file.size };
-}
+export { ATTACHMENT_UPLOAD_LIMITS };
 
 /** Positive integer from a multipart string field, or null. */
 function parseId(value: unknown): number | null {
@@ -177,13 +123,9 @@ function attachmentUploadFor(attachments: AttachmentService) {
       );
     },
     filename: (_req, file, cb) => {
-      // Temp name until the DB row gives us the real safe_filename. originalname
-      // is attacker-controlled: strip any directory component and unsafe chars so
-      // it cannot escape the uploads directory.
-      const safeOriginal = path.basename(String(file.originalname))
-        .replace(/[^a-zA-Z0-9._-]/g, '_')
-        .slice(0, 100);
-      cb(null, `temp_${randomUUID()}_${safeOriginal}`);
+      // Temp name until the DB row gives us the real safe_filename (temporaryUploadName keeps
+      // the uploader's name from leaving the uploads directory).
+      cb(null, temporaryUploadName(file.originalname, randomUUID()));
     },
   });
 

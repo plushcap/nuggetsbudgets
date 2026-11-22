@@ -9,7 +9,7 @@ import { DomainError, defaultErrorCode } from '../domainErrors.js';
 const __dirname = getDirname(import.meta.url);
 
 /**
- * Files attached to a ledger's transactions, budget items, merchants and holding events.
+ * Files attached to a ledger's transactions, budget items, merchants, holding events and paychecks.
  * The rows are tenant-scoped (RLS): every statement runs on getDb(), under the ledger. The
  * bytes live flat in the uploads directory, named by the row's database-generated
  * safe_filename (`<uuid>_<sanitized-original>`).
@@ -82,6 +82,14 @@ export const ENTITY_FIELDS = {
 export type EntityField = keyof typeof ENTITY_FIELDS;
 export type EntityIds = Partial<Record<EntityField, number>>;
 
+/**
+ * Every row an attachment can hang off: the upload form's ({@link ENTITY_FIELDS}), and a paycheck,
+ * whose documents its own routes attach (/api/paychecks/:uuid/attachments), naming it in the path.
+ */
+const OWNER_TABLES = { ...ENTITY_FIELDS, paycheck_id: 'paychecks' } as const;
+export type OwnerField = keyof typeof OWNER_TABLES;
+export type OwnerIds = Partial<Record<OwnerField, number>>;
+
 /** A file the upload has checked, still at its temporary path. */
 export interface CheckedFile {
   /** Where multer wrote it, inside UPLOAD_DIR. */
@@ -104,9 +112,9 @@ export class AttachmentService {
    * the attachment would otherwise point at another tenant's row. Checked under RLS, on
    * getDb().
    */
-  private async assertEntitiesExist(entityIds: EntityIds): Promise<void> {
-    for (const field of Object.keys(entityIds) as EntityField[]) {
-      const exists = await sql<{ present: boolean }>`SELECT EXISTS(SELECT 1 FROM ${sql.table(ENTITY_FIELDS[field])} WHERE id = ${entityIds[field]}) AS present`.execute(getDb());
+  private async assertEntitiesExist(entityIds: OwnerIds): Promise<void> {
+    for (const field of Object.keys(entityIds) as OwnerField[]) {
+      const exists = await sql<{ present: boolean }>`SELECT EXISTS(SELECT 1 FROM ${sql.table(OWNER_TABLES[field])} WHERE id = ${entityIds[field]}) AS present`.execute(getDb());
       if (!exists.rows[0]?.present) throw new AttachmentError(404, `Referenced ${field.replace(/_id$/, '')} not found`);
     }
   }
@@ -116,7 +124,7 @@ export class AttachmentService {
    * an upload checks before any of its files is written, while the request's body is
    * still being read. {@link create} checks again as it inserts.
    */
-  async checkEntities(tenantId: number, entityIds: EntityIds): Promise<void> {
+  async checkEntities(tenantId: number, entityIds: OwnerIds): Promise<void> {
     await withTenant(tenantId, () => this.assertEntitiesExist(entityIds));
   }
 
@@ -131,7 +139,7 @@ export class AttachmentService {
   async create(
     tenantId: number,
     files: readonly CheckedFile[],
-    entityIds: EntityIds,
+    entityIds: OwnerIds,
     fields: { name: string | null; notes: string | null; billDate: string | null }
   ) {
     for (const file of files) refuseNamesTooLong(fields.name ?? file.originalname, file.originalname);

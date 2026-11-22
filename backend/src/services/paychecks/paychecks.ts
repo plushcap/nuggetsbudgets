@@ -1,0 +1,715 @@
+import { sql, type RawBuilder } from 'kysely';
+import {
+  PAYCHECK_BUILTIN_TYPE_KEYS,
+  PAYCHECK_LINE_GROUPS,
+  paycheckAmount,
+  paycheckLineGroup,
+  paycheckTotals,
+  type PaycheckBulkCreateBody,
+  type PaycheckBulkResponse,
+  type PaycheckCreateBody,
+  type PaycheckDepositResponse,
+  type PaycheckDepositsBody,
+  type PaycheckLatestQuery,
+  type PaycheckLineGroup,
+  type PaycheckLineInput,
+  type PaycheckLineResponse,
+  type PaycheckLinesBody,
+  type PaycheckListItem,
+  type PaycheckListQuery,
+  type PaycheckListResponse,
+  type PaycheckReport,
+  type PaycheckResponse,
+  type PaycheckSummaryQuery,
+  type PaycheckUpdateBody,
+} from '@nuggets/shared';
+import { getDb, withSavepoint } from '../../db/withTenant.js';
+import { errorCode, errorConstraint } from '../../utils/errors.js';
+import { centsToAmount, invalidAmountAnswer, numericToCents, readCents } from '../../utils/money.js';
+import { createLogger } from '../../utils/logger.js';
+import { DomainError } from '../domainErrors.js';
+import { categoryRef, categoryRefColumns, categoryRefJoins, resolveCategory, type CategoryRefColumns, type FiledCategory } from './categories.js';
+import { employerIdByUuid } from './employers.js';
+import { rememberRules } from './rules.js';
+import {
+  PaycheckError,
+  duplicatePaycheck,
+  hoursOnNonEarnings,
+  invalidReference,
+  paycheckNotFound,
+  paycheckNotSaved,
+  refusingTextTooLong,
+  totalsMismatch,
+} from './PaycheckError.js';
+
+const logger = createLogger({ service: 'PaycheckService' });
+
+/**
+ * A ledger's paychecks (/api/paychecks): each paystub's gross-to-net detail, apart from the
+ * accounts and the budget. Shared household data: any member reads and writes them. Every query
+ * runs on the request's tenant transaction (getDb(), RLS); nothing here writes a transaction or a
+ * budget event, so a closed budget period doesn't stop it.
+ *
+ * A paycheck and its lines are written in one transaction, and the database checks at COMMIT
+ * that the earnings lines add up to gross pay and gross pay plus the tax and deduction lines is
+ * net pay (paychecks_totals). The service checks the same first, with paycheckTotals, so the
+ * refusal (409 PAYCHECK_TOTALS_MISMATCH) can say what the lines make; and it has the database
+ * check before it answers ({@link checkTotalsNow}), so a bulk call's row fails in its own
+ * savepoint rather than at the COMMIT of all of them.
+ *
+ * Each uuid a body names resolves in this ledger, else 400 INVALID_REFERENCE naming the field
+ * (another ledger's row answers as no row): the person, the employer, each line's category and
+ * each deposit's transaction. A line's group is its category's; hours and a rate only on an
+ * earnings line (400 HOURS_ON_NON_EARNINGS). Filing a line makes its employer's rule for the
+ * description, the first time (rules.ts). A text too long for its column is refused (400), never
+ * a 500: the schemas' limits and paycheckMatchText keep them inside, and refusingTextTooLong is
+ * the net under them.
+ */
+
+/** The deferred triggers that check a paycheck's totals (the migration's constraint triggers). */
+const TOTALS_CONSTRAINT = 'paychecks_totals';
+/** UNIQUE (tenant_id, person_id, employer_id, pay_date, sequence). */
+const IDENTITY_KEY = 'paychecks_identity_key';
+
+const EARNINGS: PaycheckLineGroup = paycheckLineGroup.enum.earnings;
+
+/** Who writes, for the audit columns. */
+export interface PaycheckActor {
+  userId: number;
+}
+
+/** An amount the body sent, in cents, or 400 INVALID_AMOUNT naming the field (the schema leaves the scale to readCents). */
+function centsOf(value: number | string, field: string): number {
+  const read = readCents(value);
+  if ('problem' in read) {
+    const answer = invalidAmountAnswer(field, read.problem);
+    throw new PaycheckError(400, answer.code, answer.error, { field });
+  }
+  return read.cents;
+}
+
+/** A decimal the schema has checked (its scale and precision), as text for its NUMERIC column. */
+const decimalText = (value: number | string | null | undefined): string | null => (value === null || value === undefined ? null : String(value).trim());
+
+interface PreparedLine {
+  filed: FiledCategory;
+  description: string;
+  amountCents: number;
+  ytdCents: number | null;
+  hours: string | null;
+  rate: string | null;
+}
+
+/** Each line's category resolved, amounts read, and hours and rate allowed only on earnings, in order. */
+async function prepareLines(lines: readonly PaycheckLineInput[], field = 'lines'): Promise<PreparedLine[]> {
+  const prepared: PreparedLine[] = [];
+  for (const [i, line] of lines.entries()) {
+    const at = `${field}[${i}]`;
+    const filed = await resolveCategory(line, at);
+    const hours = decimalText(line.hours);
+    const rate = decimalText(line.rate);
+    if ((hours !== null || rate !== null) && filed.line_group !== EARNINGS) throw hoursOnNonEarnings(at);
+    prepared.push({
+      filed,
+      description: line.description,
+      amountCents: centsOf(line.amount, `${at}.amount`),
+      ytdCents: line.ytd_amount === null || line.ytd_amount === undefined ? null : centsOf(line.ytd_amount, `${at}.ytd_amount`),
+      hours,
+      rate,
+    });
+  }
+  return prepared;
+}
+
+/** Refused (409 PAYCHECK_TOTALS_MISMATCH) unless `lines` make the gross and net pay given, to the cent. */
+function refuseTotals(lines: readonly { line_group: PaycheckLineGroup; amountCents: number }[], grossCents: number, netCents: number): void {
+  const totals = paycheckTotals(lines.map((line) => ({ line_group: line.line_group, amount: centsToAmount(line.amountCents) })));
+  if (totals.grossCents !== grossCents || totals.netCents !== netCents) throw totalsMismatch(totals, { grossCents, netCents });
+}
+
+/**
+ * The database's totals check, now rather than at COMMIT: a paycheck's lines that don't add up
+ * fail the statement that wrote them, in its savepoint or request, as a 409. Back to deferred
+ * after, so the next paycheck's header can be written before its lines.
+ */
+async function checkTotalsNow(): Promise<void> {
+  try {
+    await sql`SET CONSTRAINTS paychecks_totals, paycheck_lines_totals IMMEDIATE`.execute(getDb());
+  } catch (err) {
+    if (errorCode(err) === '23514' && errorConstraint(err) === TOTALS_CONSTRAINT) {
+      throw new PaycheckError(409, 'PAYCHECK_TOTALS_MISMATCH', 'The paycheck’s lines don’t add up to its gross and net pay.');
+    }
+    throw err;
+  }
+  await sql`SET CONSTRAINTS paychecks_totals, paycheck_lines_totals DEFERRED`.execute(getDb());
+}
+
+interface PreparedHeader {
+  personId: number;
+  employerId: number;
+  payDate: string;
+  periodStart: string | null;
+  periodEnd: string | null;
+  sequence: number;
+  grossCents: number;
+  netCents: number;
+  notes: string | null;
+}
+
+/** The header's person and employer resolved (400 INVALID_REFERENCE), and its amounts read; `sequence` is the create's (1 by default) or, on an update without one, the paycheck's own. */
+async function prepareHeader(body: PaycheckUpdateBody, sequence: number): Promise<PreparedHeader> {
+  const person = await getDb().selectFrom('household_people').select('id').where('uuid', '=', body.person_uuid).forKeyShare().executeTakeFirst();
+  if (!person) throw invalidReference('person_uuid', 'household person');
+  const employerId = await employerIdByUuid(body.employer_uuid);
+  if (employerId === undefined) throw invalidReference('employer_uuid', 'employer');
+  return {
+    personId: person.id,
+    employerId,
+    payDate: body.pay_date,
+    periodStart: body.period_start ?? null,
+    periodEnd: body.period_end ?? null,
+    sequence,
+    grossCents: centsOf(body.gross_pay, 'gross_pay'),
+    netCents: centsOf(body.net_pay, 'net_pay'),
+    notes: body.notes ?? null,
+  };
+}
+
+/** The ledger's transactions the uuids name (each once), locked FOR KEY SHARE, or 400 INVALID_REFERENCE naming `field`. */
+async function depositIds(uuids: readonly string[], field: string): Promise<number[]> {
+  const wanted = [...new Set(uuids)];
+  if (wanted.length === 0) return [];
+  const rows = await getDb().selectFrom('transactions').select(['id', 'uuid']).where('uuid', 'in', wanted).forKeyShare().execute();
+  const byUuid = new Map(rows.map((row) => [row.uuid, row.id]));
+  return wanted.map((uuid) => {
+    const id = byUuid.get(uuid);
+    if (id === undefined) throw invalidReference(`${field}[${uuids.indexOf(uuid)}]`, 'transaction');
+    return id;
+  });
+}
+
+/** The paycheck with this identity other than `self`, if there is one. */
+async function sameIdentity(header: PreparedHeader, self: number | null): Promise<string | undefined> {
+  const row = await getDb()
+    .selectFrom('paychecks')
+    .select('uuid')
+    .where('person_id', '=', header.personId)
+    .where('employer_id', '=', header.employerId)
+    .where('pay_date', '=', header.payDate)
+    .where('sequence', '=', header.sequence)
+    .$if(self !== null, (q) => q.where('id', '!=', self ?? 0))
+    .executeTakeFirst();
+  return row?.uuid;
+}
+
+async function insertLines(paycheckId: number, lines: readonly PreparedLine[], firstPosition: number): Promise<void> {
+  if (lines.length === 0) return;
+  await getDb()
+    .insertInto('paycheck_lines')
+    .values(
+      lines.map((line, i) => ({
+        paycheck_id: paycheckId,
+        line_group: line.filed.line_group,
+        builtin_type: line.filed.builtin_type,
+        category_id: line.filed.category_id,
+        description: line.description,
+        amount: centsToAmount(line.amountCents),
+        ytd_amount: line.ytdCents === null ? null : centsToAmount(line.ytdCents),
+        hours: line.hours,
+        rate: line.rate,
+        position: firstPosition + i,
+      })),
+    )
+    .execute();
+}
+
+async function linkDeposits(paycheckId: number, transactionIds: readonly number[], actor: PaycheckActor): Promise<void> {
+  if (transactionIds.length === 0) return;
+  await getDb()
+    .insertInto('paycheck_deposits')
+    .values(transactionIds.map((transactionId) => ({ paycheck_id: paycheckId, transaction_id: transactionId, created_by_user_id: actor.userId })))
+    .onConflict((oc) => oc.columns(['tenant_id', 'paycheck_id', 'transaction_id']).doNothing())
+    .execute();
+}
+
+/**
+ * Writes one paycheck. Refused 409 DUPLICATE_PAYCHECK, with its uuid, when that person, employer,
+ * pay date and sequence are one already: checked before its lines' categories and its deposits
+ * are, so an import run again finds its paychecks though a category or a deposit's transaction
+ * has gone since.
+ */
+function writePaycheck(body: PaycheckCreateBody, actor: PaycheckActor): Promise<{ id: number; uuid: string }> {
+  return refusingTextTooLong(() => writeNewPaycheck(body, actor));
+}
+
+async function writeNewPaycheck(body: PaycheckCreateBody, actor: PaycheckActor): Promise<{ id: number; uuid: string }> {
+  const header = await prepareHeader(body, body.sequence);
+  const already = await sameIdentity(header, null);
+  if (already !== undefined) throw duplicatePaycheck(already);
+  const lines = await prepareLines(body.lines);
+  refuseTotals(lines.map((line) => ({ line_group: line.filed.line_group, amountCents: line.amountCents })), header.grossCents, header.netCents);
+  const deposits = await depositIds(body.deposit_transaction_uuids, 'deposit_transaction_uuids');
+  const inserted = await getDb()
+    .insertInto('paychecks')
+    .values({
+      person_id: header.personId,
+      employer_id: header.employerId,
+      pay_date: header.payDate,
+      period_start: header.periodStart,
+      period_end: header.periodEnd,
+      sequence: header.sequence,
+      gross_pay: centsToAmount(header.grossCents),
+      net_pay: centsToAmount(header.netCents),
+      notes: header.notes,
+      created_by_user_id: actor.userId,
+      updated_by_user_id: actor.userId,
+    })
+    .onConflict((oc) => oc.columns(['tenant_id', 'person_id', 'employer_id', 'pay_date', 'sequence']).doNothing())
+    .returning(['id', 'uuid'])
+    .executeTakeFirst();
+  if (!inserted) {
+    const existing = await sameIdentity(header, null);
+    if (existing === undefined) throw new Error('A paycheck conflicted with one that is not there');
+    throw duplicatePaycheck(existing);
+  }
+  await insertLines(inserted.id, lines, 0);
+  await linkDeposits(inserted.id, deposits, actor);
+  await rememberRules(header.employerId, lines, actor.userId);
+  await checkTotalsNow();
+  return inserted;
+}
+
+/** POST /api/paychecks: a paycheck with every line, and the deposits it went to. */
+export async function createPaycheck(body: PaycheckCreateBody, actor: PaycheckActor): Promise<PaycheckResponse> {
+  const { id } = await writePaycheck(body, actor);
+  return paycheckById(id);
+}
+
+/**
+ * A bulk row's database error that is its own values' (a data exception or an integrity
+ * violation: SQLSTATE class 22 or 23), logged, as the row's refusal: its savepoint is rolled back,
+ * so the other rows stay. Undefined for anything else (the connection, a lock), which fails the call.
+ */
+function rowRefusal(err: unknown, index: number): PaycheckError | undefined {
+  if (!/^2[23]/.test(errorCode(err) ?? '')) return undefined;
+  logger.warn({ err, index }, 'A paycheck of a bulk import could not be saved');
+  return paycheckNotSaved();
+}
+
+/**
+ * POST /api/paychecks/bulk: each paycheck in a savepoint of its own, one after the other, so a
+ * refused one leaves the others saved. A row's result is `created`, `exists` (that person,
+ * employer, pay date and sequence were there: nothing changed, the uuid is theirs) or `refused`
+ * with the refusal's code and message (a value the database refused, 400 PAYCHECK_NOT_SAVED).
+ * Anything else (the connection, a lock) fails the whole call.
+ */
+export async function createPaychecks(body: PaycheckBulkCreateBody, actor: PaycheckActor): Promise<PaycheckBulkResponse> {
+  const results: PaycheckBulkResponse['results'] = [];
+  for (const [index, paycheck] of body.paychecks.entries()) {
+    try {
+      const { uuid } = await withSavepoint(() => writePaycheck(paycheck, actor));
+      results.push({ index, status: 'created', uuid, code: null, error: null });
+    } catch (err) {
+      const refusal = err instanceof DomainError ? err : rowRefusal(err, index);
+      if (refusal === undefined) throw err;
+      if (refusal.code === 'DUPLICATE_PAYCHECK') {
+        results.push({ index, status: 'exists', uuid: String(refusal.details.uuid), code: null, error: null });
+      } else {
+        results.push({ index, status: 'refused', uuid: null, code: refusal.code, error: refusal.message });
+      }
+    }
+  }
+  const count = (status: string) => results.filter((r) => r.status === status).length;
+  logger.info({ created: count('created'), exists: count('exists'), refused: count('refused') }, 'Paychecks imported');
+  return { results, created: count('created'), exists: count('exists'), refused: count('refused') };
+}
+
+/** The paycheck a uuid names, locked FOR UPDATE to change it, or 404. */
+async function lockedPaycheck(uuid: string): Promise<{ id: number; employer_id: number; sequence: number; gross_pay: string; net_pay: string }> {
+  const row = await getDb().selectFrom('paychecks').select(['id', 'employer_id', 'sequence', 'gross_pay', 'net_pay']).where('uuid', '=', uuid).forUpdate().executeTakeFirst();
+  if (!row) throw paycheckNotFound();
+  return row;
+}
+
+/** PUT /api/paychecks/:uuid: the header and every line replaced (the deposits stay; PUT …/deposits sets them). Without a `sequence`, it keeps its own. */
+export function updatePaycheck(uuid: string, body: PaycheckUpdateBody, actor: PaycheckActor): Promise<PaycheckResponse> {
+  return refusingTextTooLong(() => rewritePaycheck(uuid, body, actor));
+}
+
+async function rewritePaycheck(uuid: string, body: PaycheckUpdateBody, actor: PaycheckActor): Promise<PaycheckResponse> {
+  const paycheck = await lockedPaycheck(uuid);
+  const header = await prepareHeader(body, body.sequence ?? paycheck.sequence);
+  const lines = await prepareLines(body.lines);
+  refuseTotals(lines.map((line) => ({ line_group: line.filed.line_group, amountCents: line.amountCents })), header.grossCents, header.netCents);
+  const other = await sameIdentity(header, paycheck.id);
+  if (other !== undefined) throw duplicatePaycheck(other);
+  try {
+    await withSavepoint(() =>
+      getDb()
+        .updateTable('paychecks')
+        .set({
+          person_id: header.personId,
+          employer_id: header.employerId,
+          pay_date: header.payDate,
+          period_start: header.periodStart,
+          period_end: header.periodEnd,
+          sequence: header.sequence,
+          gross_pay: centsToAmount(header.grossCents),
+          net_pay: centsToAmount(header.netCents),
+          notes: header.notes,
+          updated_by_user_id: actor.userId,
+        })
+        .where('id', '=', paycheck.id)
+        .execute(),
+    );
+  } catch (err) {
+    // Another request gave a paycheck this identity since the check above.
+    if (errorCode(err) === '23505' && errorConstraint(err) === IDENTITY_KEY) {
+      const raced = await sameIdentity(header, paycheck.id);
+      if (raced !== undefined) throw duplicatePaycheck(raced);
+    }
+    throw err;
+  }
+  await getDb().deleteFrom('paycheck_lines').where('paycheck_id', '=', paycheck.id).execute();
+  await insertLines(paycheck.id, lines, 0);
+  await rememberRules(header.employerId, lines, actor.userId);
+  await checkTotalsNow();
+  return paycheckById(paycheck.id);
+}
+
+async function setPay(paycheckId: number, grossCents: number, netCents: number, actor: PaycheckActor): Promise<void> {
+  await getDb()
+    .updateTable('paychecks')
+    .set({ gross_pay: centsToAmount(grossCents), net_pay: centsToAmount(netCents), updated_by_user_id: actor.userId })
+    .where('id', '=', paycheckId)
+    .execute();
+}
+
+/** PUT /api/paychecks/:uuid/lines: every line replaced, with the gross and net pay they make. */
+export function replacePaycheckLines(uuid: string, body: PaycheckLinesBody, actor: PaycheckActor): Promise<PaycheckResponse> {
+  return refusingTextTooLong(() => replaceLines(uuid, body, actor));
+}
+
+async function replaceLines(uuid: string, body: PaycheckLinesBody, actor: PaycheckActor): Promise<PaycheckResponse> {
+  const paycheck = await lockedPaycheck(uuid);
+  const lines = await prepareLines(body.lines);
+  const grossCents = centsOf(body.gross_pay, 'gross_pay');
+  const netCents = centsOf(body.net_pay, 'net_pay');
+  refuseTotals(lines.map((line) => ({ line_group: line.filed.line_group, amountCents: line.amountCents })), grossCents, netCents);
+  await setPay(paycheck.id, grossCents, netCents, actor);
+  await getDb().deleteFrom('paycheck_lines').where('paycheck_id', '=', paycheck.id).execute();
+  await insertLines(paycheck.id, lines, 0);
+  await rememberRules(paycheck.employer_id, lines, actor.userId);
+  await checkTotalsNow();
+  return paycheckById(paycheck.id);
+}
+
+/** POST /api/paychecks/:uuid/lines: lines added after the others, with the gross and net pay all of them make. */
+export function addPaycheckLines(uuid: string, body: PaycheckLinesBody, actor: PaycheckActor): Promise<PaycheckResponse> {
+  return refusingTextTooLong(() => addLines(uuid, body, actor));
+}
+
+async function addLines(uuid: string, body: PaycheckLinesBody, actor: PaycheckActor): Promise<PaycheckResponse> {
+  const paycheck = await lockedPaycheck(uuid);
+  const lines = await prepareLines(body.lines);
+  const grossCents = centsOf(body.gross_pay, 'gross_pay');
+  const netCents = centsOf(body.net_pay, 'net_pay');
+  const existing = await getDb().selectFrom('paycheck_lines').select(['line_group', 'amount', 'position']).where('paycheck_id', '=', paycheck.id).execute();
+  refuseTotals(
+    [
+      ...existing.map((line) => ({ line_group: paycheckLineGroup.parse(line.line_group), amountCents: numericToCents(line.amount) })),
+      ...lines.map((line) => ({ line_group: line.filed.line_group, amountCents: line.amountCents })),
+    ],
+    grossCents,
+    netCents,
+  );
+  await setPay(paycheck.id, grossCents, netCents, actor);
+  await insertLines(paycheck.id, lines, existing.reduce((max, line) => Math.max(max, line.position + 1), 0));
+  await rememberRules(paycheck.employer_id, lines, actor.userId);
+  await checkTotalsNow();
+  return paycheckById(paycheck.id);
+}
+
+/** PUT /api/paychecks/:uuid/deposits: the ledger's transactions it was deposited as, all of them ([] unlinks every one). */
+export async function setPaycheckDeposits(uuid: string, body: PaycheckDepositsBody, actor: PaycheckActor): Promise<PaycheckResponse> {
+  const paycheck = await lockedPaycheck(uuid);
+  const ids = await depositIds(body.transaction_uuids, 'transaction_uuids');
+  await getDb()
+    .deleteFrom('paycheck_deposits')
+    .where('paycheck_id', '=', paycheck.id)
+    .$if(ids.length > 0, (q) => q.where('transaction_id', 'not in', ids))
+    .execute();
+  await linkDeposits(paycheck.id, ids, actor);
+  return paycheckById(paycheck.id);
+}
+
+/**
+ * DELETE /api/paychecks/:uuid, in the caller's transaction: the paycheck, with its lines, deposit
+ * links and attachments' rows. Answers the attachments' stored file names, for the caller to
+ * remove once this has committed.
+ */
+export async function deletePaycheck(uuid: string): Promise<string[]> {
+  const paycheck = await lockedPaycheck(uuid);
+  const files = await getDb().selectFrom('attachments').select('safe_filename').where('paycheck_id', '=', paycheck.id).execute();
+  await getDb().deleteFrom('paychecks').where('id', '=', paycheck.id).execute();
+  logger.info({ paycheckId: paycheck.id, attachments: files.length }, 'Paycheck deleted');
+  return files.map((file) => file.safe_filename).filter((name) => name !== '');
+}
+
+// ---------------------------------------------------------------------------
+// Reading
+// ---------------------------------------------------------------------------
+
+interface PaycheckRow {
+  id: number;
+  uuid: string;
+  person_uuid: string;
+  person_name: string;
+  employer_uuid: string;
+  employer_name: string;
+  pay_date: string;
+  period_start: string | null;
+  period_end: string | null;
+  sequence: number;
+  gross_pay: string;
+  net_pay: string;
+  notes: string | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+const emptyTotals = (): Record<PaycheckLineGroup, number> => Object.fromEntries(PAYCHECK_LINE_GROUPS.map((group) => [group, 0])) as Record<PaycheckLineGroup, number>;
+
+/** The paychecks `ids` name, as a list shows them, in the order of `ids`; with their notes, for {@link paychecksByIds}. */
+async function listItems(ids: readonly number[]): Promise<Array<PaycheckListItem & { id: number; notes: string | null }>> {
+  if (ids.length === 0) return [];
+  const rows = await sql<PaycheckRow>`
+    SELECT p.id, p.uuid, hp.uuid AS person_uuid, hp.name AS person_name, e.uuid AS employer_uuid, e.name AS employer_name,
+           p.pay_date, p.period_start, p.period_end, p.sequence, p.gross_pay, p.net_pay, p.notes, p.created_at, p.updated_at
+      FROM paychecks p
+      JOIN household_people hp ON hp.id = p.person_id
+      JOIN employers e ON e.id = p.employer_id
+     WHERE p.id = ANY(${[...ids]}::int[])
+  `.execute(getDb());
+  const totals = await sql<{ paycheck_id: number; line_group: string; amount: string }>`
+    SELECT paycheck_id, line_group, sum(amount) AS amount FROM paycheck_lines WHERE paycheck_id = ANY(${[...ids]}::int[]) GROUP BY paycheck_id, line_group
+  `.execute(getDb());
+  const deposits = await sql<{ paycheck_id: number; total: string; n: number }>`
+    SELECT d.paycheck_id, COALESCE(sum(t.amount), 0) AS total, count(*)::int AS n
+      FROM paycheck_deposits d JOIN transactions t ON t.id = d.transaction_id
+     WHERE d.paycheck_id = ANY(${[...ids]}::int[])
+     GROUP BY d.paycheck_id
+  `.execute(getDb());
+  const attachments = await sql<{ paycheck_id: number; n: number }>`
+    SELECT paycheck_id, count(*)::int AS n FROM attachments WHERE paycheck_id = ANY(${[...ids]}::int[]) GROUP BY paycheck_id
+  `.execute(getDb());
+  const totalsOf = new Map<number, Record<PaycheckLineGroup, number>>();
+  for (const t of totals.rows) {
+    const of = totalsOf.get(t.paycheck_id) ?? emptyTotals();
+    of[paycheckLineGroup.parse(t.line_group)] = paycheckAmount(numericToCents(t.amount));
+    totalsOf.set(t.paycheck_id, of);
+  }
+  const depositsOf = new Map(deposits.rows.map((d) => [d.paycheck_id, d]));
+  const attachmentsOf = new Map(attachments.rows.map((a) => [a.paycheck_id, a.n]));
+  const byId = new Map(rows.rows.map((row) => [row.id, row]));
+  return ids.flatMap((id) => {
+    const row = byId.get(id);
+    if (!row) return [];
+    const deposit = depositsOf.get(id);
+    return [
+      {
+        id,
+        uuid: row.uuid,
+        person: { uuid: row.person_uuid, name: row.person_name },
+        employer: { uuid: row.employer_uuid, name: row.employer_name },
+        pay_date: row.pay_date,
+        period_start: row.period_start,
+        period_end: row.period_end,
+        sequence: row.sequence,
+        gross_pay: paycheckAmount(numericToCents(row.gross_pay)),
+        net_pay: paycheckAmount(numericToCents(row.net_pay)),
+        totals: totalsOf.get(id) ?? emptyTotals(),
+        deposits_total: paycheckAmount(numericToCents(deposit?.total ?? null)),
+        deposit_count: deposit?.n ?? 0,
+        attachment_count: attachmentsOf.get(id) ?? 0,
+        created_at: row.created_at.toISOString(),
+        updated_at: row.updated_at.toISOString(),
+        notes: row.notes,
+      },
+    ];
+  });
+}
+
+interface LineRow extends CategoryRefColumns {
+  paycheck_id: number;
+  uuid: string;
+  line_group: string;
+  description: string;
+  amount: string;
+  ytd_amount: string | null;
+  hours: string | null;
+  rate: string | null;
+  position: number;
+}
+
+/** The paychecks `ids` name, whole (lines and deposits), in the order of `ids`. */
+async function paychecksByIds(ids: readonly number[]): Promise<PaycheckResponse[]> {
+  const items = await listItems(ids);
+  if (items.length === 0) return [];
+  const lines = await sql<LineRow>`
+    SELECT l.paycheck_id, l.uuid, l.line_group, l.description, l.amount, l.ytd_amount, l.hours, l.rate, l.position, ${categoryRefColumns('l')}
+      FROM paycheck_lines l
+      ${categoryRefJoins('l')}
+     WHERE l.paycheck_id = ANY(${[...ids]}::int[])
+     ORDER BY l.paycheck_id, l.position, l.id
+  `.execute(getDb());
+  const deposits = await sql<{ paycheck_id: number; transaction_uuid: string; transaction_date: string; amount: string; account_name: string | null; description: string | null }>`
+    SELECT d.paycheck_id, t.uuid AS transaction_uuid, t.transaction_date, t.amount, a.name AS account_name, t.description
+      FROM paycheck_deposits d
+      JOIN transactions t ON t.id = d.transaction_id
+      LEFT JOIN accounts a ON a.id = t.account_id
+     WHERE d.paycheck_id = ANY(${[...ids]}::int[])
+     ORDER BY d.paycheck_id, t.transaction_date, t.id
+  `.execute(getDb());
+  const linesOf = new Map<number, PaycheckLineResponse[]>();
+  for (const line of lines.rows) {
+    const list = linesOf.get(line.paycheck_id) ?? [];
+    list.push({
+      uuid: line.uuid,
+      line_group: paycheckLineGroup.parse(line.line_group),
+      category: categoryRef(line),
+      description: line.description,
+      amount: paycheckAmount(numericToCents(line.amount)),
+      ytd_amount: line.ytd_amount === null ? null : paycheckAmount(numericToCents(line.ytd_amount)),
+      hours: line.hours === null ? null : Number(line.hours),
+      rate: line.rate === null ? null : Number(line.rate),
+      position: line.position,
+    });
+    linesOf.set(line.paycheck_id, list);
+  }
+  const depositsOf = new Map<number, PaycheckDepositResponse[]>();
+  for (const deposit of deposits.rows) {
+    const list = depositsOf.get(deposit.paycheck_id) ?? [];
+    list.push({
+      transaction_uuid: deposit.transaction_uuid,
+      transaction_date: deposit.transaction_date,
+      amount: paycheckAmount(numericToCents(deposit.amount)),
+      account_name: deposit.account_name,
+      description: deposit.description,
+    });
+    depositsOf.set(deposit.paycheck_id, list);
+  }
+  return items.map(({ id, ...item }) => ({ ...item, lines: linesOf.get(id) ?? [], deposits: depositsOf.get(id) ?? [] }));
+}
+
+async function paycheckById(id: number): Promise<PaycheckResponse> {
+  const [paycheck] = await paychecksByIds([id]);
+  if (!paycheck) throw paycheckNotFound();
+  return paycheck;
+}
+
+/** GET /api/paychecks/:uuid. */
+export async function getPaycheck(uuid: string): Promise<PaycheckResponse> {
+  const row = await getDb().selectFrom('paychecks').select('id').where('uuid', '=', uuid).executeTakeFirst();
+  if (!row) throw paycheckNotFound();
+  return paycheckById(row.id);
+}
+
+/** A list's conditions on paychecks `p` alone: a person's or an employer's as `… IN (SELECT id …)`, the pay dates, no deposit linked. */
+function listConditions(query: { person?: string | undefined; employer?: string | undefined; from?: string | undefined; to?: string | undefined; unlinked?: boolean }): RawBuilder<unknown> {
+  const conditions: RawBuilder<unknown>[] = [sql`true`];
+  if (query.person !== undefined) conditions.push(sql`p.person_id IN (SELECT id FROM household_people WHERE uuid = ${query.person})`);
+  if (query.employer !== undefined) conditions.push(sql`p.employer_id IN (SELECT id FROM employers WHERE uuid = ${query.employer})`);
+  if (query.from !== undefined) conditions.push(sql`p.pay_date >= ${query.from}::date`);
+  if (query.to !== undefined) conditions.push(sql`p.pay_date <= ${query.to}::date`);
+  if (query.unlinked) conditions.push(sql`NOT EXISTS (SELECT 1 FROM paycheck_deposits d WHERE d.paycheck_id = p.id)`);
+  return sql.join(conditions, sql` AND `);
+}
+
+/** GET /api/paychecks: a page, newest pay date first (the page chosen from paychecks alone, then its names and totals). */
+export async function listPaychecks(query: PaycheckListQuery): Promise<PaycheckListResponse> {
+  const where = listConditions(query);
+  const offset = (query.page - 1) * query.limit;
+  const count = await sql<{ total: number }>`SELECT count(*)::int AS total FROM paychecks p WHERE ${where}`.execute(getDb());
+  const page = await sql<{ id: number }>`
+    SELECT p.id FROM paychecks p WHERE ${where} ORDER BY p.pay_date DESC, p.id DESC LIMIT ${query.limit} OFFSET ${offset}
+  `.execute(getDb());
+  const items = await listItems(page.rows.map((row) => row.id));
+  return {
+    paychecks: items.map(({ id: _id, notes: _notes, ...item }) => item),
+    pagination: { page: query.page, limit: query.limit, total: count.rows[0]?.total ?? 0 },
+  };
+}
+
+/** GET /api/paychecks/latest: the person's last paycheck from the employer (each when given), to copy; 404 PAYCHECK_NOT_FOUND when there is none. */
+export async function latestPaycheck(query: PaycheckLatestQuery): Promise<PaycheckResponse> {
+  const row = await sql<{ id: number }>`
+    SELECT p.id FROM paychecks p WHERE ${listConditions(query)} ORDER BY p.pay_date DESC, p.sequence DESC, p.id DESC LIMIT 1
+  `.execute(getDb());
+  const id = row.rows[0]?.id;
+  if (id === undefined) throw paycheckNotFound();
+  return paycheckById(id);
+}
+
+const BUILTIN_ORDER = new Map(PAYCHECK_BUILTIN_TYPE_KEYS.map((key, i) => [key, i]));
+const GROUP_ORDER = new Map(PAYCHECK_LINE_GROUPS.map((group, i) => [group, i]));
+
+/**
+ * GET /api/paychecks/summary: by month ('YYYY-MM') or year ('YYYY') of the pay date, oldest
+ * first, each period's paychecks counted with their gross and net pay and each group's lines;
+ * and each category's lines added up in it (a built-in type, a type of the ledger's or a detail),
+ * with the hours of its earnings lines. For everyone, a person or an employer, in a range of pay
+ * dates.
+ */
+export async function paycheckSummary(query: PaycheckSummaryQuery): Promise<PaycheckReport> {
+  const where = listConditions(query);
+  const format = query.period === 'year' ? 'YYYY' : 'YYYY-MM';
+  const periodOf = sql`to_char(p.pay_date::timestamp, ${format})`;
+  const periods = await sql<{ period: string; n: number; gross: string; net: string }>`
+    SELECT ${periodOf} AS period, count(*)::int AS n, sum(p.gross_pay) AS gross, sum(p.net_pay) AS net
+      FROM paychecks p WHERE ${where} GROUP BY 1 ORDER BY 1
+  `.execute(getDb());
+  const groups = await sql<{ period: string; line_group: string; amount: string }>`
+    SELECT ${periodOf} AS period, l.line_group, sum(l.amount) AS amount
+      FROM paycheck_lines l JOIN paychecks p ON p.id = l.paycheck_id
+     WHERE ${where}
+     GROUP BY 1, 2
+  `.execute(getDb());
+  const rows = await sql<CategoryRefColumns & { period: string; amount: string; hours: string | null }>`
+    SELECT s.period, s.amount, s.hours, ${categoryRefColumns('s')}
+      FROM (SELECT ${periodOf} AS period, l.builtin_type, l.category_id, sum(l.amount) AS amount, sum(l.hours) AS hours
+              FROM paycheck_lines l JOIN paychecks p ON p.id = l.paycheck_id
+             WHERE ${where}
+             GROUP BY 1, 2, 3) s
+      ${categoryRefJoins('s')}
+  `.execute(getDb());
+  const totalsOf = new Map<string, Record<PaycheckLineGroup, number>>();
+  for (const g of groups.rows) {
+    const of = totalsOf.get(g.period) ?? emptyTotals();
+    of[paycheckLineGroup.parse(g.line_group)] = paycheckAmount(numericToCents(g.amount));
+    totalsOf.set(g.period, of);
+  }
+  const answered = rows.rows.map((row) => ({
+    period: row.period,
+    category: categoryRef(row),
+    amount: paycheckAmount(numericToCents(row.amount)),
+    hours: row.hours === null ? null : Number(row.hours),
+  }));
+  const rank = (category: (typeof answered)[number]['category']) => [GROUP_ORDER.get(category.line_group) ?? 0, category.key !== null ? (BUILTIN_ORDER.get(category.key) ?? 0) : PAYCHECK_BUILTIN_TYPE_KEYS.length] as const;
+  answered.sort((a, b) => {
+    const [ga, ta] = rank(a.category);
+    const [gb, tb] = rank(b.category);
+    return a.period.localeCompare(b.period) || ga - gb || ta - tb || a.category.path.localeCompare(b.category.path);
+  });
+  return {
+    period: query.period,
+    periods: periods.rows.map((p) => ({
+      period: p.period,
+      paycheck_count: p.n,
+      gross_pay: paycheckAmount(numericToCents(p.gross)),
+      net_pay: paycheckAmount(numericToCents(p.net)),
+      totals: totalsOf.get(p.period) ?? emptyTotals(),
+    })),
+    rows: answered,
+  };
+}

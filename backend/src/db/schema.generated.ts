@@ -252,6 +252,10 @@ export interface Attachments {
   name: string;
   notes: string | null;
   original_filename: string;
+  /**
+   * The paycheck a document (its paystub) is attached to; deleted with it.
+   */
+  paycheck_id: number | null;
   safe_filename: string;
   tenant_id: Generated<number>;
   transaction_id: number | null;
@@ -641,6 +645,26 @@ export interface DividendRecords {
   tenant_id: Generated<number>;
   total_amount: Numeric;
   updated_at: Generated<Timestamp>;
+  uuid: Generated<string>;
+}
+
+export interface Employers {
+  /**
+   * When it was archived: left out of the pickers, its paychecks kept; NULL while in use.
+   */
+  archived_at: Timestamp | null;
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  id: Generated<number>;
+  name: string;
+  /**
+   * The name as uniqueness compares it: lower case, without surrounding spaces.
+   */
+  name_key: Generated<string | null>;
+  notes: string | null;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
   uuid: Generated<string>;
 }
 
@@ -1106,6 +1130,129 @@ export interface PasskeyCredentials {
    */
   user_handle: string | null;
   user_id: number;
+  uuid: Generated<string>;
+}
+
+export interface PaycheckCategories {
+  /**
+   * A detail's type, a built-in one by its key; NULL for a type, or a detail under one of the tenant's types.
+   */
+  builtin_parent: string | null;
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  id: Generated<number>;
+  /**
+   * The first level of the tree, which decides its lines' arithmetic; never changes (trg_paycheck_categories_tree).
+   */
+  line_group: string;
+  name: string;
+  /**
+   * The name as uniqueness compares it: lower case, without surrounding spaces.
+   */
+  name_key: Generated<string | null>;
+  /**
+   * A detail's type, one of the tenant's; NULL for a type, or a detail under a built-in type.
+   */
+  parent_id: number | null;
+  position: Generated<number>;
+  /**
+   * pre_tax or after_tax, in the retirement, health_benefits and other_deductions groups: a type's own (required), or a detail's (NULL: its type's).
+   */
+  tax_treatment: string | null;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
+  uuid: Generated<string>;
+}
+
+export interface PaycheckCategoryRules {
+  builtin_type: string | null;
+  category_id: number | null;
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  employer_id: number;
+  id: Generated<number>;
+  /**
+   * A line description as printed (the employer's payroll wrote it), as rules compare it: lower case, spaces collapsed, trimmed, its first 200 characters (paycheckMatchText).
+   */
+  match_text: string;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
+  uuid: Generated<string>;
+}
+
+export interface PaycheckDeposits {
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  id: Generated<number>;
+  paycheck_id: number;
+  tenant_id: Generated<number>;
+  transaction_id: number;
+  uuid: Generated<string>;
+}
+
+export interface PaycheckLines {
+  /**
+   * Pre-signed: earnings positive, taxes and deductions negative, employer-paid positive.
+   */
+  amount: Numeric;
+  builtin_type: string | null;
+  category_id: number | null;
+  created_at: Generated<Timestamp>;
+  /**
+   * The line's text as printed on the stub (the employer's payroll wrote it).
+   */
+  description: Generated<string>;
+  /**
+   * An earnings line's hours, when the stub shows them.
+   */
+  hours: Numeric | null;
+  id: Generated<number>;
+  /**
+   * The category's group, stored so the totals check is SQL: a built-in key's (paycheck_builtin_group) or the row's (trg_paycheck_lines_category_group).
+   */
+  line_group: string;
+  paycheck_id: number;
+  position: Generated<number>;
+  /**
+   * An earnings line's rate, when the stub shows it: a price, shown and never summed, and not checked against the amount (stubs round).
+   */
+  rate: Numeric | null;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  uuid: Generated<string>;
+  /**
+   * The year-to-date amount, when the stub shows it, signed as the amount.
+   */
+  ytd_amount: Numeric | null;
+}
+
+export interface Paychecks {
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  employer_id: number;
+  /**
+   * As printed on the stub: its earnings lines add up to it (checked at COMMIT).
+   */
+  gross_pay: Numeric;
+  id: Generated<number>;
+  /**
+   * As printed on the stub: gross pay plus its tax and deduction lines (checked at COMMIT).
+   */
+  net_pay: Numeric;
+  notes: string | null;
+  pay_date: string;
+  period_end: string | null;
+  period_start: string | null;
+  person_id: number;
+  /**
+   * 1 for the day's first check from the employer; 2 for a second (a bonus check), and so on. With the person, employer and pay date, what identifies a paycheck.
+   */
+  sequence: Generated<number>;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
   uuid: Generated<string>;
 }
 
@@ -1978,6 +2125,7 @@ export interface DB {
   deployment: Deployment;
   deployment_users: DeploymentUsers;
   dividend_records: DividendRecords;
+  employers: Employers;
   fund_compositions: FundCompositions;
   fund_underlying_holdings: FundUnderlyingHoldings;
   goal_budget_items: GoalBudgetItems;
@@ -2002,6 +2150,11 @@ export interface DB {
   organization_users: OrganizationUsers;
   organizations: Organizations;
   passkey_credentials: PasskeyCredentials;
+  paycheck_categories: PaycheckCategories;
+  paycheck_category_rules: PaycheckCategoryRules;
+  paycheck_deposits: PaycheckDeposits;
+  paycheck_lines: PaycheckLines;
+  paychecks: Paychecks;
   personal_access_tokens: PersonalAccessTokens;
   portfolio_value_snapshots: PortfolioValueSnapshots;
   push_subscriptions: PushSubscriptions;
