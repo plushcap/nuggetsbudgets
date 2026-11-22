@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { budgetPeriod, budgetPeriodItem } from '../../test/fixtures';
@@ -7,9 +7,21 @@ import type { BudgetPeriodItem } from '../../services/api';
 import DashboardSummary from '../DashboardSummary';
 import { dashboardBudget } from '../dashboard/dashboardFigures';
 import type { DashboardPaths } from '../dashboard/DashboardCards';
-import type { DashboardData } from '../dashboard/useDashboardData';
+import type { DashboardData, NetWorthFigure } from '../dashboard/useDashboardData';
 
 const period = budgetPeriod(2026, 10);
+
+/** Net worth of `amount` today (Nov 14), `change` more than 90 days before, with a day between them. */
+const worthOf = (amount: number, change: number, start = '2026-08-16'): NetWorthFigure => ({
+  amount,
+  trend: [
+    { day: start, netWorth: amount - change },
+    { day: '2026-10-01', netWorth: amount + 50 },
+    { day: '2026-11-14', netWorth: amount },
+  ],
+  change,
+  since: start,
+});
 
 const paths: DashboardPaths = {
   budgets: '/budgets?period=2026-10',
@@ -27,7 +39,7 @@ const dataWith = (items: Parameters<typeof budgetPeriodItem>[1][], overrides: Pa
     state: 'ready',
     value: items.length > 0 ? dashboardBudget(items.map((item) => budgetPeriodItem(period, item)) as unknown as BudgetPeriodItem[]) : null,
   },
-  netWorth: { state: 'ready', value: { amount: 1200.5, change: 20.25, since: '2026-09-30' } },
+  netWorth: { state: 'ready', value: worthOf(1200.5, 20.25) },
   bills: { state: 'ready', value: { remaining: 0, unpaid: [], overdue: [], untracked: false } },
   toReview: { state: 'ready', value: 0 },
   myTasks: { state: 'ready', value: 0 },
@@ -131,7 +143,7 @@ describe('DashboardSummary', () => {
   // Net worth and the review count are today's whatever month is shown: beside a past month's figures they say so.
   it('says net worth and the review count are today’s when the month is not this one', () => {
     show(dataWith([], { toReview: { state: 'ready', value: 3 } }), false);
-    expect(tile('Net worth today').value).toHaveTextContent('$1,200.50');
+    expect(tile('Net worth today').note).toHaveTextContent('+$20.25 in the last 90 days');
     expect(screen.queryByRole('link', { name: 'Net worth' })).not.toBeInTheDocument();
     expect(tile('To review').note).toHaveTextContent('Open today, all members');
   });
@@ -160,7 +172,7 @@ describe('DashboardSummary', () => {
     expect(bills.note).toHaveTextContent('No due dates for October');
   });
 
-  it('shows net worth with its change since last month, the bills still to pay and what waits for review', () => {
+  it('draws net worth over the last 90 days with its change, the bills still to pay and what waits for review', () => {
     show(
       dataWith([], {
         bills: {
@@ -171,8 +183,10 @@ describe('DashboardSummary', () => {
       }),
     );
     const worth = tile('Net worth');
-    expect(worth.value).toHaveTextContent('$1,200.50');
-    expect(worth.note).toHaveTextContent('+$20.25 since September 30');
+    // The chart in the figure's place: no amount written out, the trend said in words.
+    expect(worth.value).not.toHaveTextContent('$');
+    expect(screen.getByRole('img', { name: 'Net worth, from $1,180.25 on August 16 to $1,200.50 today' })).toBeInTheDocument();
+    expect(worth.note).toHaveTextContent('+$20.25 in the last 90 days');
     expect(worth.note).toHaveClass('text-[var(--green-11)]');
     expect(worth.link).toHaveAttribute('href', '/reports/networth');
 
@@ -187,14 +201,14 @@ describe('DashboardSummary', () => {
   });
 
   it('shows a fall in net worth in red', () => {
-    show(dataWith([], { netWorth: { state: 'ready', value: { amount: 900, change: -12.4, since: '2026-09-30' } } }));
-    expect(tile('Net worth').note).toHaveTextContent('($12.40) since September 30');
+    show(dataWith([], { netWorth: { state: 'ready', value: worthOf(900, -12.4) } }));
+    expect(tile('Net worth').note).toHaveTextContent('($12.40) in the last 90 days');
     expect(tile('Net worth').note).toHaveClass('text-[var(--red-11)]');
   });
 
   it('shows no move in net worth in neither colour', () => {
-    show(dataWith([], { netWorth: { state: 'ready', value: { amount: 900, change: 0, since: '2026-09-30' } } }));
-    expect(tile('Net worth').note).toHaveTextContent('$0.00 since September 30');
+    show(dataWith([], { netWorth: { state: 'ready', value: worthOf(900, 0) } }));
+    expect(tile('Net worth').note).toHaveTextContent('$0.00 in the last 90 days');
     expect(tile('Net worth').note).toHaveClass('text-[var(--gray-11)]');
   });
 
@@ -220,6 +234,56 @@ describe('DashboardSummary', () => {
     expect(tile('Plan check').value).toHaveTextContent('—');
     expect(tile('Plan check').note).toHaveTextContent('No budget for this month yet');
     expect(tile('Left this month').value).toHaveTextContent('—');
-    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /Spending/ })).not.toBeInTheDocument();
+  });
+
+  // A history that starts later than 90 days ago: the change is since its first day, and says so.
+  it('says since when when the history is shorter than 90 days', () => {
+    show(dataWith([], { netWorth: { state: 'ready', value: worthOf(900, 40, '2026-10-01') } }));
+    expect(tile('Net worth').note).toHaveTextContent('+$40.00 since October 1');
+  });
+
+  // A new ledger (or a history that didn't load) has no line to draw: today's figure, as before the chart.
+  it('shows today’s figure when there is no earlier day to draw from', () => {
+    show(dataWith([], { netWorth: { state: 'ready', value: { amount: 900, trend: [{ day: '2026-11-14', netWorth: 900 }], change: null, since: null } } }));
+    expect(tile('Net worth').value).toHaveTextContent('$900.00');
+    expect(tile('Net worth').note).toHaveTextContent('Assets less liabilities, today');
+    expect(screen.queryByRole('img', { name: /^Net worth/ })).not.toBeInTheDocument();
+  });
+
+  it('reads out the day under the pointer in the note, and the change again when it leaves', () => {
+    show(dataWith([]));
+    const worth = tile('Net worth');
+    const chart = screen.getByRole('img', { name: /^Net worth/ });
+    chart.getBoundingClientRect = () => ({ left: 100, right: 300, top: 50, bottom: 100, width: 200, height: 50, x: 100, y: 50, toJSON: () => ({}) });
+    const cell = worth.link.closest('.stat') as HTMLElement;
+
+    // Halfway across three days is the middle one.
+    fireEvent.pointerMove(cell, { clientX: 200, clientY: 70, pointerType: 'mouse' });
+    expect(worth.note).toHaveTextContent('$1,250.50 on Oct 1');
+    expect(worth.note).toHaveClass('text-[var(--gray-12)]');
+
+    fireEvent.pointerMove(cell, { clientX: 300, clientY: 70, pointerType: 'mouse' });
+    expect(worth.note).toHaveTextContent('$1,200.50 today');
+
+    // Over the label, above the chart: nothing read out.
+    fireEvent.pointerMove(cell, { clientX: 200, clientY: 20, pointerType: 'mouse' });
+    expect(worth.note).toHaveTextContent('+$20.25 in the last 90 days');
+
+    fireEvent.pointerMove(cell, { clientX: 100, clientY: 70, pointerType: 'mouse' });
+    expect(worth.note).toHaveTextContent('$1,180.25 on Aug 16');
+    fireEvent.pointerLeave(cell);
+    expect(worth.note).toHaveTextContent('+$20.25 in the last 90 days');
+    expect(worth.note).toHaveClass('text-[var(--green-11)]');
+  });
+
+  // A touch is a tap on the cell's link.
+  it('reads nothing out for a touch', () => {
+    show(dataWith([]));
+    const worth = tile('Net worth');
+    const chart = screen.getByRole('img', { name: /^Net worth/ });
+    chart.getBoundingClientRect = () => ({ left: 100, right: 300, top: 50, bottom: 100, width: 200, height: 50, x: 100, y: 50, toJSON: () => ({}) });
+    fireEvent.pointerMove(worth.link.closest('.stat') as HTMLElement, { clientX: 200, clientY: 70, pointerType: 'touch' });
+    expect(worth.note).toHaveTextContent('+$20.25 in the last 90 days');
   });
 });

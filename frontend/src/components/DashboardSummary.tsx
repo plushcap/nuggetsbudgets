@@ -1,13 +1,14 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import { amountCents, centsAmount } from '@nuggets/shared';
 import AllocationBar from './AllocationBar';
 import { Money, ledgerMoney } from './LedgerMoneyFormat';
 import PlanCheck, { planCheck } from './PlanCheck';
 import StatBand, { Stat } from './StatBand';
-import { formatCalendarDate } from '../utils/dateUtils';
+import { calendarDaysBetween, formatCalendarDate } from '../utils/dateUtils';
 import type { DashboardPaths } from './dashboard/DashboardCards';
-import type { DashboardBudget } from './dashboard/dashboardFigures';
-import type { DashboardData, Loaded } from './dashboard/useDashboardData';
+import { NET_WORTH_TREND_DAYS, type DashboardBudget } from './dashboard/dashboardFigures';
+import NetWorthTrend, { dayUnderPointer } from './dashboard/NetWorthTrend';
+import type { DashboardData, Loaded, NetWorthFigure } from './dashboard/useDashboardData';
 
 /** A figure once it has loaded; a dash while it loads, "Unavailable" when it didn't: never a 0. */
 function figure<T>(loaded: Loaded<T>, show: (value: T) => React.ReactNode): React.ReactNode {
@@ -25,6 +26,7 @@ const tileLabel = (text: string, tone: 'gray' | 'gold' = 'gray'): React.ReactNod
 );
 
 const longDay = (day: string): string => formatCalendarDate(day, 'en-US', { month: 'long', day: 'numeric' });
+const shortDay = (day: string): string => formatCalendarDate(day, 'en-US', { month: 'short', day: 'numeric' });
 
 interface DashboardSummaryProps {
   data: DashboardData;
@@ -74,6 +76,82 @@ const IncomeBar: React.FC<{ budget: DashboardBudget; monthName: string; isCurren
   );
 };
 
+/** No move is no gain: green only above zero. */
+const changeTone = (change: number) => (change < 0 ? ('red' as const) : change > 0 ? ('green' as const) : ('gray' as const));
+
+/**
+ * Net worth, as a chart of the last 90 days with how far it moved under it; the day under the
+ * pointer is read out in its place. Without a day before today to draw from (a new ledger, a
+ * history that didn't load) it is today's figure, as it was before the chart.
+ */
+const NetWorthStat: React.FC<{ netWorth: Loaded<NetWorthFigure>; label: React.ReactNode }> = ({ netWorth, label }) => {
+  // Radix types the Box's ref as a div's; it draws a span.
+  const chart = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState<number | null>(null);
+  const worth = netWorth.state === 'ready' ? netWorth.value : null;
+  const points = worth?.trend ?? [];
+
+  if (!worth || points.length < 2 || worth.change === null || !worth.since) {
+    return (
+      <Stat
+        lead
+        label={label}
+        to="/reports/networth"
+        value={figure(netWorth, (value) => (
+          <Money amount={value.amount} />
+        ))}
+        {...(worth ? { note: 'Assets less liabilities, today' } : {})}
+      />
+    );
+  }
+
+  const first = points[0];
+  const today = points[points.length - 1];
+  const hovered = active === null ? undefined : points[active];
+  // The history may start later than 90 days ago: then the change is since its first day.
+  const period = calendarDaysBetween(worth.since, today?.day ?? '') === NET_WORTH_TREND_DAYS ? `in the last ${NET_WORTH_TREND_DAYS} days` : `since ${longDay(worth.since)}`;
+  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    // A touch is a tap on the link: no reading out.
+    if (event.pointerType === 'touch' || !chart.current) return;
+    setActive(dayUnderPointer(event.clientX, event.clientY, chart.current.getBoundingClientRect(), points.length));
+  };
+
+  return (
+    <Stat
+      lead
+      label={label}
+      to="/reports/networth"
+      value={
+        <NetWorthTrend
+          ref={chart}
+          points={points}
+          active={active}
+          label={`Net worth, from ${ledgerMoney(first?.netWorth)} on ${longDay(worth.since)} to ${ledgerMoney(worth.amount)} today`}
+        />
+      }
+      onPointerMove={onPointerMove}
+      onPointerLeave={() => setActive(null)}
+      {...(hovered
+        ? {
+            note: (
+              <>
+                <Money amount={hovered.netWorth} /> {hovered === today ? 'today' : `on ${shortDay(hovered.day)}`}
+              </>
+            ),
+            noteTone: 'ink' as const,
+          }
+        : {
+            note: (
+              <>
+                <Money amount={worth.change} plusSign /> {period}
+              </>
+            ),
+            noteTone: changeTone(worth.change),
+          })}
+    />
+  );
+};
+
 /**
  * Home's navy band: net worth, then the two honest questions about the month (does the plan
  * give every planned dollar a job, and what is left), the bills still to pay and what waits
@@ -86,7 +164,6 @@ const IncomeBar: React.FC<{ budget: DashboardBudget; monthName: string; isCurren
 const DashboardSummary: React.FC<DashboardSummaryProps> = ({ data, monthName, monthEnd, isCurrentMonth, paths }) => {
   const budget = data.budget.state === 'ready' ? data.budget.value : null;
   const leftLabel = isCurrentMonth || !monthName ? 'Left this month' : `Left in ${monthName}`;
-  const netWorth = data.netWorth.state === 'ready' ? data.netWorth.value : null;
   const bills = data.bills.state === 'ready' ? data.bills.value : null;
   const billCount = bills?.unpaid.length ?? 0;
 
@@ -96,28 +173,7 @@ const DashboardSummary: React.FC<DashboardSummaryProps> = ({ data, monthName, mo
       label={monthName ? `${monthName} at a glance` : 'At a glance'}
       {...(budget ? { footer: <IncomeBar budget={budget} monthName={monthName} isCurrentMonth={isCurrentMonth} leftLabel={leftLabel} /> } : {})}
     >
-      <Stat
-        lead
-        // Net worth is always today's: a month gone by says so, beside its own figures.
-        label={tileLabel(isCurrentMonth ? 'Net worth' : 'Net worth today')}
-        to="/reports/networth"
-        value={figure(data.netWorth, (worth) => (
-          <Money amount={worth.amount} />
-        ))}
-        {...(netWorth && netWorth.change !== null && netWorth.since
-          ? {
-              note: (
-                <>
-                  <Money amount={netWorth.change} plusSign /> since {longDay(netWorth.since)}
-                </>
-              ),
-              // No move is no gain: green only above zero.
-              noteTone: netWorth.change < 0 ? ('red' as const) : netWorth.change > 0 ? ('green' as const) : ('gray' as const),
-            }
-          : netWorth
-            ? { note: 'Assets less liabilities, today' }
-            : {})}
-      />
+      <NetWorthStat netWorth={data.netWorth} label={tileLabel(isCurrentMonth ? 'Net worth' : 'Net worth today')} />
 
       {budget ? (
         <PlanCheck

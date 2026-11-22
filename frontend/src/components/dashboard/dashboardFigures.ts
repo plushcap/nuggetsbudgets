@@ -2,7 +2,7 @@ import { amountCents, budgetExpenseType, budgetItemStatus, centsAmount, deriveAc
 import { computeAllSubtotals, deriveBudgetSections } from '../../pages/budgetPageCalcs';
 import type { Account, BudgetPeriodItem, Goal } from '../../services/api';
 import { calculateActualRemaining } from '../../utils/budgetRemaining';
-import { parseCalendarDate, toCalendarDateString } from '../../utils/dateUtils';
+import { calendarDaysBetween } from '../../utils/dateUtils';
 
 /**
  * Home's figures, each from the code that already owns it: nothing here is a new sum.
@@ -119,26 +119,55 @@ export function connectionHealth(accounts: readonly Account[]): ConnectionHealth
   return { total: synced.length, disconnected, delayed, healthy: synced.length - disconnected - delayed };
 }
 
-/** The last day of the month before `day` ('YYYY-MM-DD'), or null when `day` isn't a date. */
-export function previousMonthEnd(day: string): string | null {
-  const date = parseCalendarDate(day);
-  if (Number.isNaN(date.getTime())) return null;
-  // Day 0 of a month is the last day of the one before.
-  return toCalendarDateString(new Date(date.getFullYear(), date.getMonth(), 0));
+/** How many days back Home's net worth chart reaches. */
+export const NET_WORTH_TREND_DAYS = 90;
+
+/** One day of Home's net worth chart. */
+export interface NetWorthPoint {
+  /** 'YYYY-MM-DD'. */
+  day: string;
+  netWorth: number;
+}
+
+export interface NetWorthTrend {
+  /**
+   * Each day's net worth from `days` days before `today` (or the history's first day, when it
+   * starts later) up to today's, oldest first. Today's is `current`, the figure computed when it
+   * was read, not the day's stored snapshot, which is as old as the last write that recorded one.
+   */
+  points: NetWorthPoint[];
+  /** Today's less the first day's, in whole cents; null when the history has no earlier day. */
+  change: number | null;
+  /** The first day; null when the history has no earlier day. */
+  since: string | null;
 }
 
 /**
- * How far net worth has moved since `since`, from the daily history (GET /api/net-worth/history
- * by day, newest first): today's less that day's, in whole cents. Null when the history
- * doesn't reach that day.
+ * Net worth over the last `days` days, from the daily history (GET /api/net-worth/history by
+ * day, newest first) and today's figure. Days after today, or more than `days` before it, are
+ * left out.
  */
-export function netWorthChange(
+export function netWorthTrend(
   current: number,
+  today: string,
   history: readonly { snapshot_date: string; net_worth: number }[],
-  since: string | null,
-): number | null {
-  const then = since ? history.find((point) => point.snapshot_date.slice(0, 10) === since) : undefined;
-  return then ? centsAmount(amountCents(current) - amountCents(then.net_worth)) : null;
+  days: number = NET_WORTH_TREND_DAYS,
+): NetWorthTrend {
+  const earlier = history
+    .map((point) => ({ day: point.snapshot_date.slice(0, 10), netWorth: point.net_worth }))
+    .filter((point) => {
+      // NaN for a day that isn't one: left out.
+      const back = calendarDaysBetween(point.day, today);
+      return back > 0 && back <= days;
+    })
+    // 'YYYY-MM-DD' sorts as text.
+    .sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
+  const first = earlier[0];
+  return {
+    points: [...earlier, { day: today, netWorth: current }],
+    change: first ? centsAmount(amountCents(current) - amountCents(first.netWorth)) : null,
+    since: first?.day ?? null,
+  };
 }
 
 /** The goals Home lists: the active ones, in the order the Goals page lists them, the first few. */

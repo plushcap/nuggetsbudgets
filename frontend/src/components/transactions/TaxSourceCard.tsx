@@ -43,7 +43,7 @@ const TaxSourceCard: React.FC<{ transactionUuid: string }> = ({ transactionUuid 
   const description = 'Which money this is. Feeds the Roth basis and the retirement plan’s tax.';
   if (basis.ineligible_reason) {
     return (
-      <SectionCard title={title} description={description}>
+      <SectionCard label={title} description={description} padded>
         <Text size="2" color="gray">
           {basis.ineligible_reason}
         </Text>
@@ -72,7 +72,7 @@ const TaxSourceCard: React.FC<{ transactionUuid: string }> = ({ transactionUuid 
   };
 
   return (
-    <SectionCard title={title} description={description}>
+    <SectionCard label={title} description={description} padded>
       <form onSubmit={handleSubmit(onSubmit)} noValidate>
         <Flex direction="column" gap="3">
           {basis.rule && (
@@ -82,33 +82,40 @@ const TaxSourceCard: React.FC<{ transactionUuid: string }> = ({ transactionUuid 
           {toConfirm && <Notice tone="warn">Check the tax year{byPlan ? ' and the split' : ''}: it was filled in without all it needed, and saving confirms it.</Notice>}
           {rows.fields.map((field, i) => (
             <Card key={field.id} size="1" variant="surface">
-              <Flex direction="column" gap="2">
-                <FormField label="Source" htmlFor={`${ids}-part-${i}`}>
-                  <Controller
-                    control={control}
-                    name={`rows.${i}.part`}
-                    render={({ field: f }) => (
-                      <Select.Root value={f.value} onValueChange={f.onChange}>
-                        <Select.Trigger id={`${ids}-part-${i}`} />
-                        <Select.Content>
-                          {choices.map((c) => (
-                            <Select.Item key={c.value} value={c.value}>
-                              {c.label}
-                            </Select.Item>
-                          ))}
-                        </Select.Content>
-                      </Select.Root>
-                    )}
-                  />
-                </FormField>
-                <Grid columns="5fr 7fr auto" gap="2" align="end">
+              <Flex direction="column" gap="3">
+                {/* The part's source, with its remove button at the card's top right; then its year, as wide as "2026" needs, and
+                    its amount in the rest. Every field is size 3, as the amount is: 40px, with 16px text on a phone (iOS zooms into less). */}
+                <Grid columns="1fr auto" gap="2" align="end">
+                  <FormField label="Source" htmlFor={`${ids}-part-${i}`}>
+                    <Controller
+                      control={control}
+                      name={`rows.${i}.part`}
+                      render={({ field: f }) => (
+                        <Select.Root size="3" value={f.value} onValueChange={f.onChange}>
+                          <Select.Trigger id={`${ids}-part-${i}`} className="w-full" />
+                          <Select.Content>
+                            {choices.map((c) => (
+                              <Select.Item key={c.value} value={c.value}>
+                                {c.label}
+                              </Select.Item>
+                            ))}
+                          </Select.Content>
+                        </Select.Root>
+                      )}
+                    />
+                  </FormField>
+                  <IconButton type="button" size="3" variant="outline" color="gray" aria-label={`Remove part ${i + 1}`} onClick={() => rows.remove(i)}>
+                    <X size={14} />
+                  </IconButton>
+                </Grid>
+                <Grid columns="auto 1fr" gap="2">
                   <FormField label="Tax year" htmlFor={`${ids}-year-${i}`}>
                     <Controller
                       control={control}
                       name={`rows.${i}.taxYear`}
                       render={({ field: f }) => (
-                        <Select.Root value={f.value} onValueChange={f.onChange}>
-                          <Select.Trigger id={`${ids}-year-${i}`} />
+                        <Select.Root size="3" value={f.value} onValueChange={f.onChange}>
+                          <Select.Trigger id={`${ids}-year-${i}`} className="w-full" />
                           <Select.Content>
                             {years.map((y) => (
                               <Select.Item key={y} value={y}>
@@ -127,9 +134,6 @@ const TaxSourceCard: React.FC<{ transactionUuid: string }> = ({ transactionUuid 
                       render={({ field: f }) => <CurrencyInput id={`${ids}-amount-${i}`} {...nullableAmountInput(f.value, f.onChange)} onBlur={f.onBlur} placeholder="0.00" />}
                     />
                   </FormField>
-                  <IconButton type="button" variant="outline" color="gray" aria-label={`Remove part ${i + 1}`} onClick={() => rows.remove(i)}>
-                    <X size={14} />
-                  </IconButton>
                 </Grid>
                 {watched[i]?.part === 'roth_conversion' && (
                   <Controller
