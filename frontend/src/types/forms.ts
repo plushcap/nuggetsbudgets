@@ -27,12 +27,15 @@ import type {
   CashFlowKind,
   CashFlowStartKind,
   EmployerContributionTreatment,
+  EmployerResponse,
   HouseholdRelationship,
   HouseholdSex,
   InflationClass,
   MilestoneKind,
   SpendingMilestoneKind,
   ModelTaxTreatment,
+  PaycheckLineGroup,
+  PaycheckTaxTreatment,
   TaxTreatment,
   RetirementPlanSettings,
   RetirementReturnSetId,
@@ -1015,4 +1018,113 @@ export const createRetirementAssumptionsForm = (settings: RetirementPlanSettings
     target_success_percent: text(settings.simulation.target_success_percent),
   },
   survivor_spending_percent: text(settings.survivor_spending_percent),
+});
+
+// ====================================================================
+// PAYCHECK FORMS
+// ====================================================================
+
+/**
+ * One line of the paycheck form. Its amounts are as the stub prints them (a deduction of $12.50
+ * is 12.5); the page signs them by the line's group when it sends them. `category` is a
+ * PaycheckCategoryChoice (utils/paychecks.ts), null until one is chosen. Hours are text, '' for
+ * none, as a TextField holds them; amounts are null when empty and NaN when unreadable.
+ */
+export interface PaycheckLineFormData {
+  category: string | null;
+  /**
+   * Where the category came from: `default` (the form's starting lines), `rule` (the employer's
+   * rule for the description) or `chosen` (picked, or the saved or copied paycheck's). A rule
+   * refiles a line only while its category isn't `chosen`.
+   */
+  category_source: 'default' | 'rule' | 'chosen';
+  description: string;
+  amount: number | null;
+  ytd_amount: number | null;
+  hours: string;
+  rate: number | null;
+}
+
+export const createDefaultPaycheckLine = (category: string | null = null): PaycheckLineFormData => ({
+  category,
+  category_source: 'default',
+  description: '',
+  amount: null,
+  ytd_amount: null,
+  hours: '',
+  rate: null,
+});
+
+/** The paycheck form: the header (person, employer, dates, check number, gross and net pay as printed) and its lines. */
+export interface PaycheckFormData {
+  person_uuid: string;
+  employer_uuid: string;
+  pay_date: string;
+  period_start: string;
+  period_end: string;
+  /** The day's check number, as text: 1 for the first, 2 for a second check the same day. */
+  sequence: string;
+  gross_pay: number | null;
+  net_pay: number | null;
+  notes: string;
+  lines: PaycheckLineFormData[];
+}
+
+export const createDefaultPaycheckForm = (): PaycheckFormData => ({
+  person_uuid: '',
+  employer_uuid: '',
+  pay_date: todayLocal(),
+  period_start: '',
+  period_end: '',
+  sequence: '1',
+  gross_pay: null,
+  net_pay: null,
+  notes: '',
+  lines: [createDefaultPaycheckLine('type:regular_pay'), createDefaultPaycheckLine('type:federal_income_tax')],
+});
+
+/** An employer, in the Add and Edit employer dialog (`employerCreateSchema`): its name and notes, '' for none. */
+export interface EmployerFormData {
+  name: string;
+  notes: string;
+}
+
+/** The dialog's first values: the employer's, or empty to add one. */
+export const createDefaultEmployerForm = (employer: Pick<EmployerResponse, 'name' | 'notes'> | null = null): EmployerFormData => ({
+  name: employer?.name ?? '',
+  notes: employer?.notes ?? '',
+});
+
+/**
+ * A paycheck category, in Settings → Paycheck categories' Add and Edit dialog: its name, its
+ * group (chosen only for a new category; a subcategory has its category's), and its treatment:
+ * `inherit` for a subcategory that takes its category's, '' while none is chosen.
+ */
+export interface PaycheckCategoryFormData {
+  name: string;
+  line_group: PaycheckLineGroup;
+  treatment: PaycheckTaxTreatment | 'inherit' | '';
+}
+
+export const createDefaultPaycheckCategoryForm = (
+  lineGroup: PaycheckLineGroup = 'earnings',
+  treatment: PaycheckCategoryFormData['treatment'] = '',
+): PaycheckCategoryFormData => ({
+  name: '',
+  line_group: lineGroup,
+  treatment,
+});
+
+/**
+ * An employer's new category rule (Settings → Employers → an employer): the line description as
+ * the stub prints it, and the category (a PaycheckCategoryChoice, null until one is chosen).
+ */
+export interface PaycheckCategoryRuleFormData {
+  description: string;
+  category: string | null;
+}
+
+export const createDefaultPaycheckCategoryRuleForm = (): PaycheckCategoryRuleFormData => ({
+  description: '',
+  category: null,
 });

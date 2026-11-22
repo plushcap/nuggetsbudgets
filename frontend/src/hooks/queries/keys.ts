@@ -189,3 +189,22 @@ export const retirementBasisKeys = {
   account: (accountUuid: string) => [...retirementBasisKeys.all, 'account', accountUuid] as const,
   transaction: (transactionUuid: string) => [...retirementBasisKeys.all, 'transaction', transactionUuid] as const,
 };
+
+/**
+ * Paychecks, their employers, the paycheck category tree and the employers' category rules. A
+ * paycheck write invalidates `paycheckKeys.all` (lists, details, the summary, the employers'
+ * counts and the tree's line counts all read it); an employer, category or rule write does too,
+ * since paychecks show their names.
+ */
+export const paycheckKeys = {
+  all: ['paychecks'] as const,
+  lists: () => [...paycheckKeys.all, 'list'] as const,
+  list: (params: Record<string, unknown>) => [...paycheckKeys.lists(), params] as const,
+  detail: (uuid: string) => [...paycheckKeys.all, 'detail', uuid] as const,
+  attachments: (uuid: string) => [...paycheckKeys.all, 'attachments', uuid] as const,
+  latest: (person: string, employer: string) => [...paycheckKeys.all, 'latest', person, employer] as const,
+  summary: (params: Record<string, unknown>) => [...paycheckKeys.all, 'summary', params] as const,
+  employers: (includeArchived: boolean) => [...paycheckKeys.all, 'employers', { includeArchived }] as const,
+  categories: () => [...paycheckKeys.all, 'categories'] as const,
+  rules: (employer: string) => [...paycheckKeys.all, 'rules', employer] as const,
+};

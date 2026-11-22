@@ -10,6 +10,7 @@ export const REPORT_TABS: readonly RouteTab[] = [
   { label: 'Merchants', to: '/reports/spending-by-merchant' },
   { label: 'Envelopes', to: '/reports/envelope-balances' },
   { label: 'Reimbursable', to: '/reports/reimbursable' },
+  { label: 'Paychecks', to: '/reports/paychecks' },
 ];
 
 /** The tab bar every report page shows under its header, to switch reports without going back to the hub. */

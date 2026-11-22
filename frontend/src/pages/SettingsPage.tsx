@@ -40,6 +40,8 @@ const OrganizationSettingsPage = lazy(() => import('./OrganizationSettingsPage')
 const OrganizationsConsolePage = lazy(() => import('./OrganizationsConsolePage'));
 const PriceSyncSettingsPage = lazy(() => import('./PriceSyncSettingsPage'));
 const HouseholdPeopleSettingsPage = lazy(() => import('./HouseholdPeopleSettingsPage'));
+const PaycheckCategoriesPage = lazy(() => import('./PaycheckCategoriesPage'));
+const EmployersSettingsPage = lazy(() => import('./EmployersSettingsPage'));
 const NotFoundPage = lazy(() => import('./NotFoundPage'));
 
 type SettingsCardProps = { item: SettingsMenuItem; status?: CardStatus | undefined };
@@ -142,6 +144,8 @@ const SettingsPage: React.FC = () => {
           <Route path="notification-rules" element={guard('notification-rules', <NotificationRulesPage />)} />
           <Route path="export" element={guard('export', <DataExportPage />)} />
           <Route path="household-people" element={guard('household-people', <HouseholdPeopleSettingsPage />)} />
+          <Route path="paycheck-categories" element={guard('paycheck-categories', <PaycheckCategoriesPage />)} />
+          <Route path="employers/*" element={guard('employers', <EmployersSettingsPage />)} />
           <Route path="mcp" element={guard('mcp', <McpAccessPage />)} />
           <Route path="ledger" element={guard('ledger', <TenantSettingsPage />)} />
           {/* The ledger's page was /settings/budget, a name the envelope budget has. */}

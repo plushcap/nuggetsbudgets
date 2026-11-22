@@ -34,6 +34,9 @@ const PAGES = {
   // /api/notifications/rules are member routes; their pages are read-only for members).
   ledger: { title: 'Ledger & members', level: 'member', ledger: true },
   categories: { title: 'Budget categories', level: 'member', ledger: true },
+  // GET /api/paycheck-categories is a member route; its writes are requireTenantAdmin, so the
+  // page is read-only for members.
+  'paycheck-categories': { title: 'Paycheck categories', level: 'member', ledger: true },
   merchants: { title: 'Merchants', level: 'member', ledger: true },
   institutions: { title: 'Institutions', level: 'member', ledger: true },
   'budget-matching': { title: 'Budget matching', level: 'member', ledger: true },
@@ -42,6 +45,8 @@ const PAGES = {
   export: { title: 'Export', level: 'member', ledger: true },
   // /api/household-people/*: a member route (shared household data; Retirement reads it too).
   'household-people': { title: 'Household people', level: 'member', ledger: true },
+  // /api/employers/* and /api/paycheck-category-rules/*: member routes (an import makes them).
+  employers: { title: 'Employers', level: 'member', ledger: true },
   // /api/data-management/*: requireTenantAdmin.
   'data-management': { title: 'Data management', level: 'tenantAdmin', ledger: true },
   // The ledger's own time zone: GET /api/settings/general is a member route, and
