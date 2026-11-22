@@ -48,6 +48,8 @@ vi.mock('../NotificationSettingsPage', () => ({ default: () => 'Email notificati
 vi.mock('../NotificationRulesPage', () => ({ default: () => 'Notification rules page' }));
 vi.mock('../DataExportPage', () => ({ default: () => 'Export page' }));
 vi.mock('../HouseholdPeopleSettingsPage', () => ({ default: () => 'Household people page' }));
+vi.mock('../PaycheckCategoriesPage', () => ({ default: () => 'Paycheck categories page' }));
+vi.mock('../EmployersSettingsPage', () => ({ default: () => 'Employers page' }));
 vi.mock('../DataDeletionSettingsPage', () => ({ default: () => 'Data management page' }));
 vi.mock('../McpAccessPage', () => ({ default: () => 'MCP page' }));
 vi.mock('../TenantSettingsPage', () => ({ default: () => 'Ledger page' }));
@@ -143,6 +145,11 @@ const PAGES: Array<[path: string, page: string, refusal: string | null, outcomes
   ['/settings/notification-rules', 'Notification rules page', null, 'PPPP LLL'],
   ['/settings/export', 'Export page', null, 'PPPP LLL'],
   ['/settings/household-people', 'Household people page', null, 'PPPP LLL'],
+  // GET /api/paycheck-categories is a member route (its writes are ledger admins'; the page is read-only for members).
+  ['/settings/paycheck-categories', 'Paycheck categories page', null, 'PPPP LLL'],
+  // /api/employers and /api/paycheck-category-rules: member routes.
+  ['/settings/employers', 'Employers page', null, 'PPPP LLL'],
+  ['/settings/employers/e-1', 'Employers page', null, 'PPPP LLL'],
   // /api/data-management: requireTenantAdmin.
   ['/settings/data-management', 'Data management page', LEDGER_ADMINS, 'RPPP LLL'],
   // The ledger's own time zone: POST /api/settings/general is its admins'.
@@ -185,7 +192,8 @@ const cases = SCENARIO_NAMES.flatMap((scenario) =>
  */
 const LEDGER_MENU = [
   '/settings/ledger', '/settings/general', '/settings/notification-rules', '/settings/import-settings',
-  '/settings/merchants', '/settings/categories', '/settings/institutions', '/settings/household-people', '/settings/budget-matching',
+  '/settings/merchants', '/settings/categories', '/settings/paycheck-categories', '/settings/institutions', '/settings/household-people',
+  '/settings/employers', '/settings/budget-matching',
   '/settings/budget-periods', '/settings/export', '/settings/data-management',
 ];
 const DEPLOYMENT_MENU = [

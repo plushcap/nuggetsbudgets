@@ -4,6 +4,7 @@ import { getDb } from '../../db/withTenant.js';
 import { appToday } from '../../utils/appDate.js';
 import { createLogger } from '../../utils/logger.js';
 import { invalidReferenceNamed, invalidRow, limitReached, personInUse, personNotFound, selfExists, type PersonUse } from './RetirementError.js';
+import { personHasPaychecks } from '../paychecks/PaycheckError.js';
 
 const logger = createLogger({ service: 'HouseholdPeopleService' });
 
@@ -298,7 +299,8 @@ async function clearUnreadReferences(personId: number): Promise<void> {
 
 /**
  * Delete a person: refused (409 PERSON_IN_USE, naming where) while any plan uses them, as one of
- * its people, a milestone or a cash flow's start, end or owner (personUses). An account they own
+ * its people, a milestone or a cash flow's start, end or owner (personUses), and (409
+ * PERSON_HAS_PAYCHECKS) while any paycheck is theirs. An account they own
  * is left without an owner. The plans are locked first, then the person, so a plan row added at
  * the same time waits for the delete and then fails its reference check, or the delete waits for
  * it and counts it.
@@ -311,6 +313,11 @@ export async function deleteHouseholdPerson(uuid: string): Promise<void> {
   const person = await personByUuid(uuid, { lock: true });
   const uses = await personUses(person.id);
   if (uses.length > 0) throw personInUse(uses);
+  // Their paychecks: records of pay, kept (the key from paychecks is RESTRICT). A paycheck
+  // written for them meanwhile holds their row FOR KEY SHARE, so the lock above waits for it.
+  const paychecks = await sql<{ n: number }>`SELECT count(*)::int AS n FROM paychecks WHERE person_id = ${person.id}`.execute(getDb());
+  const paycheckCount = paychecks.rows[0]?.n ?? 0;
+  if (paycheckCount > 0) throw personHasPaychecks(paycheckCount);
   await clearUnreadReferences(person.id);
   // The plans' rows that keep them out of the plan, with their figures: nothing models them.
   await getDb().deleteFrom('retirement_plan_people').where('person_id', '=', person.id).execute();

@@ -84,6 +84,23 @@ const NOT_VOCABULARY: Record<string, { values: string[]; why: string }> = {
     values: ['income', 'expense'],
     why: 'which add form the page shows (?kind=), not a value it sends',
   },
+  [join('components', 'accounts', 'RothBasisDialogs.tsx')]: {
+    values: ['pre_tax', 'after_tax'],
+    why: "a conversion's source money (a retirement basis source, BASIS_SOURCES), not a paycheck category's treatment",
+  },
+  [join('components', 'transactions', 'taxSourceForm.ts')]: {
+    values: ['pre_tax', 'after_tax'],
+    why: "a deposit's or withdrawal's part (mapped to a retirement basis source), not a paycheck category's treatment",
+  },
+  [join('components', 'retirement', 'RetirementOverview.tsx')]: {
+    values: ['taxes'],
+    why: "the year table's view (the whole year, or its taxes), not a paycheck line group",
+  },
+  // The retirement page's tab and its people's form part, as the address names them
+  // (?tab=social-security), not a paycheck's built-in type (social_security).
+  [join('pages', 'RetirementPage.tsx')]: { values: ['social-security'], why: "the retirement page's tab" },
+  [join('components', 'retirement', 'types.ts')]: { values: ['social-security'], why: "the retirement page's tab" },
+  [join('components', 'retirement', 'RetirementPeople.tsx')]: { values: ['social-security'], why: "the Social Security part of a person's form, as its tab names it" },
 };
 
 const walk = (dir: string): string[] =>
@@ -174,7 +191,8 @@ function problemsIn(file: string, source: string): Problem[] {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const problems: Problem[] = [];
   const at = (node: ts.Node) => `${rel.split(sep).join('/')}:${sf.getLineAndCharacterOfPosition(node.getStart()).line + 1}`;
-  const nearMiss = (text: string) => (!EXACT.has(text) ? NEAR.get(loose(text)) : undefined);
+  // A file's exception covers its near misses too (a tab's id beside a list's value), not only its options.
+  const nearMiss = (text: string) => (!EXACT.has(text) && !NOT_VOCABULARY[rel]?.values.includes(text) ? NEAR.get(loose(text)) : undefined);
   const checkNear = (node: ts.Node, text: string, context: string) => {
     const near = nearMiss(text);
     if (near) problems.push({ where: at(node), text, why: `${context}: nearly ${near.join(' / ')}, which the server checks exactly` });
@@ -344,7 +362,7 @@ describe('values the UI sends for a fixed list', () => {
     for (const [file, { values }] of Object.entries(NOT_VOCABULARY)) {
       const source = readFileSync(join(SRC, file), 'utf8');
       for (const value of values) {
-        if (!source.includes(`value="${value}"`) && !source.includes(`value: '${value}'`)) stale.push(`${file}: ${value}`);
+        if (!source.includes(`value="${value}"`) && !source.includes(`'${value}'`)) stale.push(`${file}: ${value}`);
       }
     }
     expect(stale).toEqual([]);

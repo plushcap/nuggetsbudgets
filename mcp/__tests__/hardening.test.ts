@@ -124,6 +124,22 @@ describe('untrusted text is marked for the model', () => {
     ]);
   });
 
+  it('wraps a paycheck category’s name wherever it is: a line’s and a rule’s category, and the tree’s', async () => {
+    const category = { key: null, uuid: THREAD, line_group: 'earnings', type_name: injected, detail_name: injected, path: `Earnings › ${injected}`, effective_treatment: null };
+    const wrapped = { ...category, type_name: { untrusted: injected }, detail_name: { untrusted: injected }, path: { untrusted: `Earnings › ${injected}` } };
+    const paycheck = makeFetchStub({ uuid: VICTIM, lines: [{ uuid: THREAD, description: 'SALARY', category, amount: 100 }] });
+    expect(resultJson(await callTool(paycheck.fetchImpl, 'get_paycheck', { uuid: VICTIM }))).toEqual({
+      uuid: VICTIM,
+      lines: [{ uuid: THREAD, description: { untrusted: 'SALARY' }, category: wrapped, amount: 100 }],
+    });
+    const rules = makeFetchStub({ rules: [{ uuid: THREAD, match_text: 'salary', category }] });
+    expect(resultJson(await callTool(rules.fetchImpl, 'list_paycheck_category_rules', {}))).toEqual({ rules: [{ uuid: THREAD, match_text: { untrusted: 'salary' }, category: wrapped }] });
+    const tree = makeFetchStub({ categories: [{ uuid: THREAD, level: 'type', name: injected, path: `Earnings › ${injected}` }] });
+    expect(resultJson(await callTool(tree.fetchImpl, 'list_paycheck_categories', {}))).toEqual({
+      categories: [{ uuid: THREAD, level: 'type', name: { untrusted: injected }, path: { untrusted: `Earnings › ${injected}` } }],
+    });
+  });
+
   it('wraps annotation bodies', async () => {
     const stub = makeFetchStub([{ uuid: THREAD, kind: 'question', body: injected, author_kind: 'human' }]);
     const result = await callTool(stub.fetchImpl, 'get_annotation_inbox', {});

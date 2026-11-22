@@ -46,6 +46,10 @@ const AddTransactionPage = lazy(() => import('./pages/AddTransactionPage'));
 const TransactionsPage = lazy(() => import('./pages/TransactionsPage'));
 const TransactionDetailPage = lazy(() => import('./pages/TransactionDetailPage'));
 const TransferMoneyPage = lazy(() => import('./pages/TransferMoneyPage'));
+const PaychecksPage = lazy(() => import('./pages/PaychecksPage'));
+const PaycheckDetailPage = lazy(() => import('./pages/PaycheckDetailPage'));
+const AddPaycheckPage = lazy(() => import('./pages/AddPaycheckPage'));
+const EditPaycheckPage = lazy(() => import('./pages/EditPaycheckPage'));
 const TasksPage = lazy(() => import('./pages/TasksPage'));
 const AnnotationsInboxPage = lazy(() => import('./pages/AnnotationsInboxPage'));
 const CategoriesPage = lazy(() => import('./pages/CategoriesPage'));
@@ -144,6 +148,10 @@ function App() {
                 <Route path="/transactions" element={<TransactionsPage />} />
                 <Route path="/transactions/:uuid" element={<TransactionDetailPage />} />
                 <Route path="/transfertransaction" element={<TransferMoneyPage />} />
+                <Route path="/paychecks" element={<PaychecksPage />} />
+                <Route path="/paychecks/new" element={<AddPaycheckPage />} />
+                <Route path="/paychecks/:uuid" element={<PaycheckDetailPage />} />
+                <Route path="/paychecks/:uuid/edit" element={<EditPaycheckPage />} />
                 <Route path="/tasks" element={<TasksPage />} />
                 <Route path="/activity" element={<AnnotationsInboxPage />} />
                 <Route path="/budgets" element={<BudgetPage />} />

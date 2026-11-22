@@ -1,0 +1,74 @@
+import path from 'path';
+import { promises as fsp } from 'fs';
+import { UploadRejectedError } from '../../utils/imageUpload.js';
+import { sanitizeImage, sniffFileType, SNIFF_BYTES, type SniffedType } from '../../utils/uploadSafety.js';
+
+/**
+ * What an attachment's file may be, and the check its bytes get before a row names it: the
+ * attachment upload's (routes/attachments.ts), and a paycheck's documents (routes/paychecks.ts,
+ * as a form or as base64).
+ */
+
+export const ALLOWED_EXTENSIONS = ['.pdf', '.doc', '.docx', '.jpg', '.jpeg', '.png', '.xls', '.xlsx'];
+
+// What each allowed extension's bytes must be, and the type stored
+// for it: the extension and the browser's MIME type are the uploader's word, the first
+// bytes aren't. Office formats are a ZIP (.docx, .xlsx) or an OLE2 file (.doc, .xls).
+const EXTENSION_TYPES: Record<string, { sniffed: SniffedType; mimeType: string }> = {
+  '.pdf': { sniffed: 'application/pdf', mimeType: 'application/pdf' },
+  '.png': { sniffed: 'image/png', mimeType: 'image/png' },
+  '.jpg': { sniffed: 'image/jpeg', mimeType: 'image/jpeg' },
+  '.jpeg': { sniffed: 'image/jpeg', mimeType: 'image/jpeg' },
+  '.docx': { sniffed: 'application/zip', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+  '.xlsx': { sniffed: 'application/zip', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+  '.doc': { sniffed: 'application/x-ole-storage', mimeType: 'application/msword' },
+  '.xls': { sniffed: 'application/x-ole-storage', mimeType: 'application/vnd.ms-excel' },
+};
+
+/**
+ * multer's limits: 10 files of up to 5 MB, and the few fields the form has. Without the
+ * count limits one request could carry thousands of 5 MB files onto the uploads volume.
+ * Over a limit is a 400 UPLOAD_REJECTED (413 for a file too large), by answerError.
+ */
+export const ATTACHMENT_UPLOAD_LIMITS = {
+  fileSize: 5 * 1024 * 1024,
+  files: 10,
+  fields: 20,
+  parts: 30,
+  fieldSize: 64 * 1024,
+} as const;
+
+/**
+ * Check a file's bytes (written at `file.path`) against its name's extension, and strip an
+ * image's metadata in place. Returns the type to store and the size on disk, or throws
+ * UploadRejectedError.
+ */
+export async function checkUploadedFile(file: { path: string; originalname: string; size: number }): Promise<{ mimeType: string; size: number }> {
+  const expected = EXTENSION_TYPES[path.extname(file.originalname).toLowerCase()];
+  const handle = await fsp.open(file.path, 'r');
+  let head: Buffer;
+  try {
+    const buffer = Buffer.alloc(SNIFF_BYTES);
+    const { bytesRead } = await handle.read(buffer, 0, SNIFF_BYTES, 0);
+    head = buffer.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+  if (!expected || sniffFileType(head) !== expected.sniffed) {
+    throw new UploadRejectedError(`“${path.basename(file.originalname)}” isn’t the kind of file its name says it is.`);
+  }
+  if (expected.sniffed === 'image/jpeg' || expected.sniffed === 'image/png') {
+    const image = sanitizeImage(await fsp.readFile(file.path));
+    await fsp.writeFile(file.path, image.data);
+    return { mimeType: expected.mimeType, size: image.data.length };
+  }
+  return { mimeType: expected.mimeType, size: file.size };
+}
+
+/**
+ * An uploaded file's temporary name in the uploads directory, until its row gives it the real
+ * one. The name sent is the uploader's: any directory part and unsafe characters go, so it can't
+ * leave the directory.
+ */
+export const temporaryUploadName = (originalname: string, unique: string): string =>
+  `temp_${unique}_${path.basename(String(originalname)).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100)}`;

@@ -226,6 +226,7 @@ describe('Things to check', () => {
       accounts: [],
       spending: [],
       income_items: [],
+      paycheck_hints: [],
       cash_flows: [],
       removed_cash_flows: [],
       warnings: [],

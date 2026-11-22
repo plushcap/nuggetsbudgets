@@ -71,7 +71,7 @@ const CSRF_TOKEN = 'tenant-isolation-csrf-token';
 // What B writes, so a write that wrongly lands in A shows up in A's rows, not as the marker.
 const HIJACK = 'hijacked-by-ledger-b';
 // Ledger A's amounts, chosen to appear nowhere else.
-const AMOUNTS = { transaction: '4321.87', netWorth: '87654.21', bill: '1357.91', budgetEvent: '765.43', price: '432.19' };
+const AMOUNTS = { transaction: '4321.87', netWorth: '87654.21', bill: '1357.91', budgetEvent: '765.43', price: '432.19', paycheck: '2864.37' };
 
 // Leaks and wrong answers found today, each a tracked bug. Once one is fixed this test
 // fails until its entry goes: what's found must match these lists exactly.
@@ -114,6 +114,7 @@ describeDb('Tenant isolation through the API', () => {
   const stamp = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
   const marker = `isolation-a-${stamp}`;
   const attachmentFile = `isolation-${stamp}.pdf`;
+  const paycheckFile = `isolation-paycheck-${stamp}.pdf`;
   const seed = {} as Record<
     | 'category'
     | 'institution'
@@ -144,7 +145,12 @@ describeDb('Tenant isolation through the API', () => {
     | 'plan'
     | 'cashFlow'
     | 'basisEntry'
-    | 'basisRule',
+    | 'basisRule'
+    | 'employer'
+    | 'paycheckCategory'
+    | 'paycheck'
+    | 'paycheckRule'
+    | 'paycheckAttachment',
     Ref
   >;
   // A's identities outside its ledger's own tables.
@@ -390,6 +396,32 @@ describeDb('Tenant isolation through the API', () => {
       [seed.account.id, m('basis-rule')]
     );
 
+    // A's paycheck: its employer, a category of its own, the paycheck with its lines (one
+    // statement, so its totals hold at COMMIT), a deposit to its transaction, a rule and a document.
+    seed.employer = await one('INSERT INTO employers (name) VALUES ($1)', [m('employer')]);
+    seed.paycheckCategory = await one(`INSERT INTO paycheck_categories (line_group, name) VALUES ('earnings', $1)`, [m('paycheck-category')]);
+    seed.paycheck = (await a.pool.query<Ref>(
+      `WITH p AS (
+         INSERT INTO paychecks (person_id, employer_id, pay_date, gross_pay, net_pay, notes) VALUES ($1, $2, '2024-03-15', $3, $3, $4) RETURNING id, uuid
+       ), l AS (
+         INSERT INTO paycheck_lines (paycheck_id, line_group, category_id, description, amount) SELECT id, 'earnings', $5, $4, $3 FROM p
+       ), d AS (
+         INSERT INTO paycheck_deposits (paycheck_id, transaction_id) SELECT id, $6 FROM p
+       )
+       SELECT id, uuid FROM p`,
+      [seed.person.id, seed.employer.id, AMOUNTS.paycheck, m('paycheck'), seed.paycheckCategory.id, seed.transaction.id]
+    )).rows[0];
+    seed.paycheckRule = await one(
+      `INSERT INTO paycheck_category_rules (employer_id, match_text, category_id) VALUES ($1, $2, $3)`,
+      [seed.employer.id, m('paycheck-rule'), seed.paycheckCategory.id]
+    );
+    writeFileSync(path.join(UPLOAD_DIR, paycheckFile), `%PDF-1.4 ${marker}`);
+    seed.paycheckAttachment = await one(
+      `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, paycheck_id)
+       VALUES ($1, $1, $2, 'pdf', $2, $3)`,
+      [m('paycheck-attachment'), paycheckFile, seed.paycheck.id]
+    );
+
     // B's own transaction.
     const bAccount = await b.pool.query<Ref>(
       `INSERT INTO accounts (name, account_type, account_group, type) VALUES ('B checking', 'checking', 'cash', 'Asset')
@@ -407,6 +439,7 @@ describeDb('Tenant isolation through the API', () => {
   afterAll(async () => {
     await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
     rmSync(path.join(UPLOAD_DIR, attachmentFile), { force: true });
+    rmSync(path.join(UPLOAD_DIR, paycheckFile), { force: true });
     if (!owner) return;
     try {
       const userIds = [a?.userId, b?.userId].filter((id) => id != null);
@@ -482,6 +515,10 @@ describeDb('Tenant isolation through the API', () => {
       tags: seed.tag.uuid,
       transactions: seed.transaction.uuid,
       entries: seed.basisEntry.uuid,
+      employers: seed.employer.uuid,
+      'paycheck-categories': seed.paycheckCategory.uuid,
+      'paycheck-category-rules': seed.paycheckRule.uuid,
+      paychecks: seed.paycheck.uuid,
     };
     const segments = routePath.split('/');
     const unmapped: string[] = [];
@@ -610,6 +647,15 @@ describeDb('Tenant isolation through the API', () => {
       [`/api/retirement/plans/${seed.plan.uuid}/model`, seed.person.uuid],
       [`/api/retirement/plans/${seed.plan.uuid}/projection`, seed.person.uuid],
       [`/api/retirement/plans/${seed.plan.uuid}/cash-flows`, seed.cashFlow.uuid],
+      ['/api/paychecks', AMOUNTS.paycheck],
+      [`/api/paychecks/${seed.paycheck.uuid}`, marker],
+      [`/api/paychecks/${seed.paycheck.uuid}/attachments`, marker],
+      [`/api/attachments/file/${seed.paycheckAttachment.uuid}`, marker],
+      ['/api/paychecks/latest', seed.paycheck.uuid],
+      ['/api/paychecks/summary', AMOUNTS.paycheck],
+      ['/api/employers', marker],
+      ['/api/paycheck-categories', marker],
+      ['/api/paycheck-category-rules', marker],
       // Today's net worth, computed from the seeded transaction.
       ['/api/net-worth/current', AMOUNTS.transaction],
       ['/api/net-worth/history?period=day', AMOUNTS.netWorth],
@@ -744,6 +790,33 @@ describeDb('Tenant isolation through the API', () => {
     await refused('POST /api/retirement-basis/accounts/:accountUuid/entries', 'POST', `/api/retirement-basis/accounts/${seed.account.uuid}/entries`, {
       kind: 'correction', source: 'roth', tax_year: 2024, amount: '1.00', entry_date: '2024-01-01',
     });
+    // A's paychecks, with bodies the routes accept: the paycheck isn't B's (404), nor is the
+    // person, employer or category a body names (400 INVALID_REFERENCE).
+    const paycheck = `/api/paychecks/${seed.paycheck.uuid}`;
+    const lines = [{ type_key: 'regular_pay', description: HIJACK, amount: '1.00' }];
+    const paycheckBody = { person_uuid: seed.person.uuid, employer_uuid: seed.employer.uuid, pay_date: '2024-04-01', gross_pay: '1.00', net_pay: '1.00', lines };
+    await refused('PUT /api/paychecks/:uuid', 'PUT', paycheck, paycheckBody);
+    await refused('PUT /api/paychecks/:uuid/lines', 'PUT', `${paycheck}/lines`, { lines, gross_pay: '1.00', net_pay: '1.00' });
+    await refused('POST /api/paychecks/:uuid/lines', 'POST', `${paycheck}/lines`, { lines, gross_pay: '1.00', net_pay: '1.00' });
+    await refused('PUT /api/paychecks/:uuid/deposits', 'PUT', `${paycheck}/deposits`, { transaction_uuids: [] });
+    await refused('POST /api/paychecks/:uuid/attachments/base64', 'POST', `${paycheck}/attachments/base64`, {
+      file_name: 'stub.pdf', content_base64: Buffer.from('%PDF-1.4 probe').toString('base64'),
+    });
+    await refused('DELETE /api/paychecks/:uuid', 'DELETE', paycheck);
+    await refused("POST /api/paychecks (A's person and employer)", 'POST', '/api/paychecks', paycheckBody, [400]);
+    await refused("POST /api/paychecks/bulk (A's person and employer)", 'POST', '/api/paychecks/bulk', { paychecks: [paycheckBody] }, [200]);
+    await refused('PUT /api/employers/:uuid', 'PUT', `/api/employers/${seed.employer.uuid}`, { name: HIJACK, archived: true });
+    await refused('DELETE /api/employers/:uuid', 'DELETE', `/api/employers/${seed.employer.uuid}`);
+    await refused('PUT /api/paycheck-categories/:uuid', 'PUT', `/api/paycheck-categories/${seed.paycheckCategory.uuid}`, { name: HIJACK });
+    await refused('DELETE /api/paycheck-categories/:uuid', 'DELETE', `/api/paycheck-categories/${seed.paycheckCategory.uuid}`);
+    await refused('POST /api/paycheck-categories/:uuid/merge', 'POST', `/api/paycheck-categories/${seed.paycheckCategory.uuid}/merge`, { type_key: 'regular_pay' });
+    await refused("POST /api/paycheck-categories (under A's type)", 'POST', '/api/paycheck-categories', { name: HIJACK, parent_uuid: seed.paycheckCategory.uuid }, [400]);
+    await refused('PUT /api/paycheck-category-rules/:uuid', 'PUT', `/api/paycheck-category-rules/${seed.paycheckRule.uuid}`, { type_key: 'bonus' });
+    await refused('DELETE /api/paycheck-category-rules/:uuid', 'DELETE', `/api/paycheck-category-rules/${seed.paycheckRule.uuid}`);
+    await refused("POST /api/paycheck-category-rules (A's employer)", 'POST', '/api/paycheck-category-rules', {
+      employer_uuid: seed.employer.uuid, description: HIJACK, category_uuid: seed.paycheckCategory.uuid,
+    }, [400]);
+    await refused("DELETE /api/attachments/:uuid (A's paystub)", 'DELETE', `/api/attachments/${seed.paycheckAttachment.uuid}`);
     // A's retirement plan, with bodies the routes accept.
     const plan = `/api/retirement/plans/${seed.plan.uuid}`;
     await refused('PUT /api/household-people/:uuid', 'PUT', `/api/household-people/${seed.person.uuid}`, { name: HIJACK });

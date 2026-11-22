@@ -29,6 +29,7 @@ const MonthlyStatementReportPage = lazy(() => import('./MonthlyStatementReportPa
 const MerchantSpendingReportPage = lazy(() => import('./MerchantSpendingReportPage'));
 const EnvelopeBalancesReportPage = lazy(() => import('./EnvelopeBalancesReportPage'));
 const ReimbursableReportPage = lazy(() => import('./ReimbursableReportPage'));
+const PaycheckReportPage = lazy(() => import('./PaycheckReportPage'));
 
 /** The hub's figures say so themselves when they don't load, so none needs the global toast. */
 const quiet = { meta: { suppressErrorToast: true } };
@@ -358,6 +359,11 @@ const AllReports: React.FC<AllReportsProps> = ({ period, remaining, envelopes, p
         </RowFigure>
       ),
     },
+    {
+      to: '/reports/paychecks',
+      label: 'Paychecks',
+      detail: 'Gross pay, taxes and deductions by category, month by month',
+    },
   ];
 
   return (
@@ -465,6 +471,7 @@ const ReportsPage: React.FC = () => (
       <Route path="spending-by-merchant" element={<MerchantSpendingReportPage />} />
       <Route path="envelope-balances" element={<EnvelopeBalancesReportPage />} />
       <Route path="reimbursable" element={<ReimbursableReportPage />} />
+      <Route path="paychecks" element={<PaycheckReportPage />} />
       <Route path="*" element={<NotFoundPage />} />
     </Routes>
   </Suspense>

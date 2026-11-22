@@ -51,6 +51,10 @@ const PLAN = U(18);
 const SCENARIO = U(19);
 const FLOW = U(20);
 const DATE = '2026-07-01';
+const PAYCHECK = U(23);
+const EMPLOYER = U(24);
+const PAYCHECK_CATEGORY = U(25);
+const TXN2 = U(26);
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 interface Expected {
@@ -1456,6 +1460,165 @@ const CASES: Record<string, ToolCase[]> = {
       label: 'some fields of a change back to the base flow',
       args: { plan_uuid: SCENARIO, cash_flow_uuid: FLOW, fields: ['amount', 'start_kind'] },
       calls: [{ method: 'DELETE', path: `/api/retirement/plans/${SCENARIO}/cash-flows/${FLOW}`, query: { fields: 'amount,start_kind' } }],
+    },
+  ],
+  // ---------------------------------------------------------------- paychecks
+  list_paychecks: [
+    { args: {}, calls: [get('/api/paychecks')] },
+    {
+      label: 'a person’s from an employer, unlinked, a page',
+      args: { personUuid: PERSON, employerUuid: EMPLOYER, from: '2026-01-01', to: DATE, unlinked: true, page: 2, limit: 50 },
+      calls: [get('/api/paychecks', { person: PERSON, employer: EMPLOYER, from: '2026-01-01', to: DATE, unlinked: 'true', page: '2', limit: '50' })],
+      rejects: [{ limit: 201 }, { from: 'January' }],
+    },
+  ],
+  get_paycheck: [{ args: { uuid: PAYCHECK }, calls: [get(`/api/paychecks/${PAYCHECK}`)] }],
+  get_paycheck_summary: [
+    { args: {}, calls: [get('/api/paychecks/summary')] },
+    {
+      label: 'by year, for a person and an employer',
+      args: { period: 'year', personUuid: PERSON, employerUuid: EMPLOYER, from: '2024-01-01', to: DATE },
+      calls: [get('/api/paychecks/summary', { period: 'year', person: PERSON, employer: EMPLOYER, from: '2024-01-01', to: DATE })],
+      rejects: [{ period: 'week' }],
+    },
+  ],
+  list_paycheck_categories: [{ args: {}, calls: [get('/api/paycheck-categories')] }],
+  create_paycheck_category: [
+    {
+      label: 'a type of the ledger’s own',
+      args: { name: 'Pension', line_group: 'retirement', tax_treatment: 'pre_tax' },
+      calls: [send('POST', '/api/paycheck-categories', { name: 'Pension', line_group: 'retirement', tax_treatment: 'pre_tax' })],
+      rejects: [{ line_group: 'deductions' }, { tax_treatment: 'roth' }],
+    },
+    {
+      label: 'a detail under a built-in type',
+      args: { name: 'Anthem PPO', parent_type_key: 'medical' },
+      calls: [send('POST', '/api/paycheck-categories', { name: 'Anthem PPO', parent_type_key: 'medical' })],
+      rejects: [{ parent_type_key: 'Medical' }],
+    },
+    {
+      label: 'a detail under the ledger’s type',
+      args: { name: 'Ohio', parent_uuid: PAYCHECK_CATEGORY, tax_treatment: null },
+      calls: [send('POST', '/api/paycheck-categories', { name: 'Ohio', parent_uuid: PAYCHECK_CATEGORY, tax_treatment: null })],
+    },
+  ],
+  list_employers: [
+    { args: {}, calls: [get('/api/employers')] },
+    { label: 'the archived ones too', args: { includeArchived: true }, calls: [get('/api/employers', { include_archived: 'true' })] },
+  ],
+  create_employer: [
+    {
+      args: { name: 'Acme Corp', notes: 'Biweekly' },
+      calls: [send('POST', '/api/employers', { name: 'Acme Corp', notes: 'Biweekly' })],
+      rejects: [{ name: '' }],
+    },
+  ],
+  list_paycheck_category_rules: [
+    { args: {}, calls: [get('/api/paycheck-category-rules')] },
+    { label: 'an employer’s', args: { employerUuid: EMPLOYER }, calls: [get('/api/paycheck-category-rules', { employer: EMPLOYER })] },
+  ],
+  create_paycheck_category_rule: [
+    {
+      label: 'under a built-in type',
+      args: { employer_uuid: EMPLOYER, description: 'FED WH', type_key: 'federal_income_tax' },
+      calls: [send('POST', '/api/paycheck-category-rules', { employer_uuid: EMPLOYER, description: 'FED WH', type_key: 'federal_income_tax' })],
+      rejects: [{ type_key: 'federal' }],
+    },
+    {
+      label: 'under the ledger’s category',
+      args: { employer_uuid: EMPLOYER, description: 'MED PRETAX', category_uuid: PAYCHECK_CATEGORY },
+      calls: [send('POST', '/api/paycheck-category-rules', { employer_uuid: EMPLOYER, description: 'MED PRETAX', category_uuid: PAYCHECK_CATEGORY })],
+    },
+  ],
+  create_paychecks: [
+    {
+      args: {
+        paychecks: [
+          {
+            person_uuid: PERSON,
+            employer_uuid: EMPLOYER,
+            pay_date: '2026-06-15',
+            period_start: '2026-06-01',
+            period_end: '2026-06-14',
+            sequence: 1,
+            gross_pay: '3000.00',
+            net_pay: 2150.5,
+            lines: [
+              { type_key: 'regular_pay', description: 'REGULAR', amount: '3000.00', ytd_amount: '36000.00', hours: '80.00', rate: '37.5000' },
+              { type_key: 'federal_income_tax', description: 'FED WH', amount: '-450.00' },
+              { category_uuid: PAYCHECK_CATEGORY, description: 'MED PRETAX', amount: -399.5 },
+              { type_key: 'employer_401k_match', description: 'ER MATCH', amount: '120.00' },
+            ],
+            deposit_transaction_uuids: [TXN, TXN2],
+          },
+        ],
+      },
+      calls: [
+        send('POST', '/api/paychecks/bulk', {
+          paychecks: [
+            {
+              person_uuid: PERSON,
+              employer_uuid: EMPLOYER,
+              pay_date: '2026-06-15',
+              period_start: '2026-06-01',
+              period_end: '2026-06-14',
+              sequence: 1,
+              gross_pay: '3000.00',
+              net_pay: 2150.5,
+              lines: [
+                { type_key: 'regular_pay', description: 'REGULAR', amount: '3000.00', ytd_amount: '36000.00', hours: '80.00', rate: '37.5000' },
+                { type_key: 'federal_income_tax', description: 'FED WH', amount: '-450.00' },
+                { category_uuid: PAYCHECK_CATEGORY, description: 'MED PRETAX', amount: -399.5 },
+                { type_key: 'employer_401k_match', description: 'ER MATCH', amount: '120.00' },
+              ],
+              deposit_transaction_uuids: [TXN, TXN2],
+            },
+          ],
+        }),
+      ],
+      rejects: [{ paychecks: [] }],
+    },
+  ],
+  update_paycheck: [
+    {
+      args: {
+        uuid: PAYCHECK, person_uuid: PERSON, employer_uuid: EMPLOYER, pay_date: '2026-06-15', sequence: 2, gross_pay: '500.00', net_pay: '400.00', notes: null,
+        lines: [{ type_key: 'bonus', description: 'BONUS', amount: '500.00' }, { type_key: 'federal_income_tax', description: 'FED WH', amount: '-100.00' }],
+      },
+      calls: [send('PUT', `/api/paychecks/${PAYCHECK}`, {
+        person_uuid: PERSON, employer_uuid: EMPLOYER, pay_date: '2026-06-15', sequence: 2, gross_pay: '500.00', net_pay: '400.00', notes: null,
+        lines: [{ type_key: 'bonus', description: 'BONUS', amount: '500.00' }, { type_key: 'federal_income_tax', description: 'FED WH', amount: '-100.00' }],
+      })],
+      rejects: [{ sequence: 0 }, { sequence: 100 }, { pay_date: '2026-02-30' }, { lines: [] }],
+    },
+    {
+      label: 'without a sequence: the paycheck keeps its own',
+      args: { uuid: PAYCHECK, person_uuid: PERSON, employer_uuid: EMPLOYER, pay_date: '2026-06-15', gross_pay: 500, net_pay: 500, lines: [{ type_key: 'bonus', amount: 500 }] },
+      calls: [send('PUT', `/api/paychecks/${PAYCHECK}`, { person_uuid: PERSON, employer_uuid: EMPLOYER, pay_date: '2026-06-15', gross_pay: 500, net_pay: 500, lines: [{ type_key: 'bonus', amount: 500 }] })],
+    },
+  ],
+  add_paycheck_lines: [
+    {
+      args: { uuid: PAYCHECK, lines: [{ type_key: 'dental', description: 'DENTAL', amount: '-12.34' }], gross_pay: '3000.00', net_pay: '2138.16' },
+      calls: [send('POST', `/api/paychecks/${PAYCHECK}/lines`, { lines: [{ type_key: 'dental', description: 'DENTAL', amount: '-12.34' }], gross_pay: '3000.00', net_pay: '2138.16' })],
+    },
+  ],
+  replace_paycheck_lines: [
+    {
+      args: { uuid: PAYCHECK, lines: [{ type_key: 'regular_pay', amount: 1000 }], gross_pay: 1000, net_pay: 1000 },
+      calls: [send('PUT', `/api/paychecks/${PAYCHECK}/lines`, { lines: [{ type_key: 'regular_pay', amount: 1000 }], gross_pay: 1000, net_pay: 1000 })],
+    },
+  ],
+  link_paycheck_deposits: [
+    { args: { uuid: PAYCHECK, transactionUuids: [TXN, TXN2] }, calls: [send('PUT', `/api/paychecks/${PAYCHECK}/deposits`, { transaction_uuids: [TXN, TXN2] })] },
+    { label: 'unlinks them all', args: { uuid: PAYCHECK, transactionUuids: [] }, calls: [send('PUT', `/api/paychecks/${PAYCHECK}/deposits`, { transaction_uuids: [] })] },
+  ],
+  delete_paycheck: [{ args: { uuid: PAYCHECK }, calls: [send('DELETE', `/api/paychecks/${PAYCHECK}`)] }],
+  attach_paycheck_document: [
+    {
+      args: { uuid: PAYCHECK, file_name: 'stub-2026-06-15.pdf', content_base64: 'JVBERi0xLjQK', notes: 'June 15' },
+      calls: [send('POST', `/api/paychecks/${PAYCHECK}/attachments/base64`, { file_name: 'stub-2026-06-15.pdf', content_base64: 'JVBERi0xLjQK', notes: 'June 15' })],
+      rejects: [{ content_base64: '' }, { file_name: '' }],
     },
   ],
   estimate_social_security_benefit: [

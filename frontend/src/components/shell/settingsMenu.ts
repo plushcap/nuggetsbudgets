@@ -22,6 +22,8 @@ import {
   FlaskConical,
   Landmark,
   UsersRound,
+  ListTree,
+  Briefcase,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { mayUseSettingsPage, settingsPage, settingsPageAt, type SettingsPageKey } from '../settingsAccess';
@@ -82,8 +84,10 @@ const TENANT: SettingsMenuItem[] = [
   page('import-settings', Landmark, "The organization's SimpleFin connection, and this ledger's automatic import", { also: ['/import'] }),
   page('merchants', Store, 'Merchants and their matching rules'),
   page('categories', FolderOpen, 'The groups budget items are listed under', { also: ['/categories'] }),
+  page('paycheck-categories', ListTree, 'What each paycheck line is: earnings, taxes, deductions'),
   page('institutions', Building2, 'The banks and brokers your accounts belong to'),
   page('household-people', UsersRound, 'Who is in the household: names, birth dates, relationships'),
+  page('employers', Briefcase, 'Who pays the paychecks, and how their stubs’ lines are filed'),
   page('budget-matching', Target, 'Rules that file imported transactions under budget items'),
   page('budget-periods', RefreshCw, 'The months of the budget'),
   page('export', Download, 'Transactions and other data as CSV files'),

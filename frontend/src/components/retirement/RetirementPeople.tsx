@@ -30,6 +30,7 @@ import {
   type PersonSocialSecurityPlan,
   type RetirementModelCashFlow,
   type RetirementModelPerson,
+  type RetirementPaycheckHint,
   type RetirementPlanSettings,
   type RetirementPlanPersonBody,
 } from '@nuggets/shared';
@@ -64,6 +65,7 @@ import { bodyToSend } from './scenarioBody';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, numberText, type Choice } from './formParts';
 import { HOUSEHOLD_PEOPLE_PATH, RELATIONSHIP_LABELS, ageOn, ageText, mediumDate, monthYear, percentText } from './retirementText';
 import { planHolds, workingPeople } from './overviewFigures';
+import { paycheckHintOf, salaryBasisLine, salaryFromPaychecks, wholeMoney } from './paycheckHints';
 import type { RetirementTabProps } from './types';
 
 const FRA = 'fra';
@@ -409,6 +411,8 @@ interface PlanPersonDialogProps {
   title?: string;
   /** With `inline`: the control the focus goes back to when the form closes (else the one focused when it opened). */
   opener?: HTMLElement | null;
+  /** What the person's paychecks say (People's part): their pay a year now, beside the salary, with "Use this" (or why there is none). */
+  paycheckHint?: RetirementPaycheckHint | null;
 }
 
 /** The body the form says. */
@@ -548,6 +552,7 @@ export const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({
   inline = false,
   title,
   opener: openedFrom = null,
+  paycheckHint = null,
 }) => {
   const put = usePutRetirementPlanPersonMutation();
   const focus = useReturnFocus();
@@ -582,6 +587,8 @@ export const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({
   const ageYears = useWatch({ control, name: 'retirement_age_years' });
   const ageMonths = useWatch({ control, name: 'retirement_age_months' });
   const salary = useWatch({ control, name: 'annual_salary' });
+  const salaryAsOf = useWatch({ control, name: 'salary_as_of' });
+  const paycheckSalary = paycheckHint ? salaryFromPaychecks(paycheckHint) : null;
   const inPayment = useWatch({ control, name: 'ss_benefit_in_payment' });
   const healthcareIncluded = useWatch({ control, name: 'healthcare_included' });
   const receiving = typed(inPayment);
@@ -679,6 +686,35 @@ export const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({
                         hint="The plan asks you to check it after a year."
                         latest={today}
                       />
+                      {paycheckHint && (
+                        // Beside the salary: a year's pay now from the paychecks, to put in it; or why there is none.
+                        <Box gridColumn={{ initial: '1', sm: '1 / -1' }}>
+                          <Notice
+                            variant="bar"
+                            tone="neutral"
+                            title={paycheckSalary === null ? 'From paychecks: no year of pay yet' : `From paychecks: ${wholeMoney(paycheckSalary * 100)} a year`}
+                            {...(paycheckSalary !== null && {
+                              actions: (
+                                <Button
+                                  type="button"
+                                  size="1"
+                                  variant="soft"
+                                  disabled={salary === paycheckSalary && salaryAsOf === paycheckHint.last_pay_date}
+                                  onClick={() => {
+                                    setValue('annual_salary', paycheckSalary, { shouldDirty: true, shouldValidate: true });
+                                    setValue('salary_as_of', paycheckHint.last_pay_date, { shouldDirty: true, shouldValidate: true });
+                                  }}
+                                >
+                                  Use this
+                                </Button>
+                              ),
+                            })}
+                          >
+                            {salaryBasisLine(paycheckHint)}
+                            {paycheckSalary !== null && ` Use this puts it in the salary, as of the last paycheck (${mediumDate(paycheckHint.last_pay_date)}).`}
+                          </Notice>
+                        </Box>
+                      )}
                       <TextNumberField
                         control={control}
                         name="salary_growth_percent"
@@ -920,6 +956,7 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
           settings={answer.model.settings}
           people={people}
           today={today}
+          paycheckHint={paycheckHintOf(answer, editing.uuid)}
         />
       )}
       {inPlan.length === 0 && (

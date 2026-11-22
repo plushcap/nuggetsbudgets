@@ -56,6 +56,7 @@ import {
   type TaxTreatment,
 } from '@nuggets/shared';
 import { statementRecordsByPerson } from './SocialSecurityStatementService.js';
+import { paycheckHintsOf } from './paycheckHints.js';
 import { loansOf } from './loans.js';
 import { readTenantMoneyFormat } from '../tenantMoneyFormat.js';
 import { getDb } from '../../db/withTenant.js';
@@ -108,6 +109,10 @@ const logger = createLogger({ service: 'RetirementModelService' });
  *   period closed or not), over the calendar months
  *   since the item began; a bill without history uses its schedule (amount ÷ months between
  *   payments); any other item without history its plan amount (default_budget_amount).
+ * - Paycheck hints, beside the figures the pages show: each person's pay a year now (each current
+ *   job's run rate, bonuses once), this year's deferrals against the limit with the match, and the
+ *   premiums their pay takes now (paycheckHintsOf). Hints only: the model's salaries and
+ *   contributions are the plan's own.
  */
 
 const SIXTY_FORTY: RetirementAllocation = { stock: 0.6, bond: 0.4, cash: 0 };
@@ -390,6 +395,8 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
   const spendingRows = await spendingItemsOf(planIds);
   const flowRows = await cashFlowsOf(planIds);
   const statements = await statementRecordsByPerson();
+  // What each person's paychecks say: hints beside the salary, contributions and premiums.
+  const paycheckHints = await paycheckHintsOf(today, people);
   // The loans the household owes on, and the items that pay them: a Transfer: Payment item is spending only when it pays one.
   const loans = await loansOf(today);
   const budgetItems = allBudgetItems.filter((i) => i.expense_type !== budgetExpenseType.enum['Transfer: Payment'] || loans.loanOfItem.has(i.id));
@@ -791,6 +798,7 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
     accounts: accountsMeta,
     spending: spendingMeta,
     income_items: incomeItems,
+    paycheck_hints: paycheckHints,
     cash_flows: merged.cash_flows.map((f) => {
       const left = leftOut.get(f.uuid);
       return {

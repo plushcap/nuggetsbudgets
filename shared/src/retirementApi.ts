@@ -1,5 +1,6 @@
 import type { RetirementConfidence } from './retirementConfidence.js';
 import type { RetirementAssumedItem } from './retirementAssumed.js';
+import type { PAYCHECK_PREMIUM_TYPES } from './paychecks.js';
 import { z } from 'zod';
 import {
   calendarDay,
@@ -979,6 +980,114 @@ export interface RetirementIncomeHint {
   planned_monthly_cents: number;
 }
 
+/**
+ * Why a paycheck hint has no year of pay: `not_paid_recently`, no job of theirs is current (none
+ * paid within its own gap and 5 days, or 45 days when how often isn't known); `one_paycheck`, a
+ * current job has one paycheck so far (and no pay period of 7 days or more to tell how often it
+ * pays); `no_regular_pay`, their current jobs pay only bonuses, commissions or other earnings.
+ */
+export const PAYCHECK_ANNUAL_UNAVAILABLE = ['not_paid_recently', 'one_paycheck', 'no_regular_pay'] as const;
+export type PaycheckAnnualUnavailable = (typeof PAYCHECK_ANNUAL_UNAVAILABLE)[number];
+
+/**
+ * One job of a person's (their paychecks from one employer) in the 12 months, as its paychecks
+ * run now. Regular earnings are regular pay, overtime, paid time off and the ledger's own earnings
+ * categories (and the subcategories under any of them), and commission when it came on at least 3
+ * of the job's last 4 regular paydays (all of them, with fewer); irregular ones are bonuses,
+ * other earnings and other commission (and their subcategories). A regular payday is a pay date
+ * with regular earnings (commission aside).
+ */
+export interface RetirementPaycheckJob {
+  employer: { uuid: string; name: string };
+  /** Its last pay date in the 12 months. */
+  last_pay_date: string;
+  regular_paydays: number;
+  /**
+   * How often it pays, from the last (up to) 4 gaps between its regular paydays, by their middle
+   * gap (the upper middle of an even count): 7 days is 52; 13–16 days is 26 when the paydays are
+   * on one two-week cycle (a day either way), else 24 (twice a month) when each is within 3 days
+   * of one of two days of the month (the month's last day being one), else 24 or 26 by their mean
+   * gap (14.6 days or more: 24); 26–35 days is 13 with two gaps or more whose mean is 27.5–28.5
+   * days, else 12; another gap 365 ÷ it, rounded. With one, its pay period when it states one of
+   * 7 days or more: a calendar month 12, half of one (1st–15th, 16th–last) 24, else by its days.
+   * Null when it can't be told.
+   */
+  paychecks_a_year: number | null;
+  /**
+   * Still paid: today is within 365 ÷ paychecks_a_year + 5 days of its last regular payday (45
+   * days with no schedule; from its last payday, with no regular one). A side job beside it
+   * doesn't end it; after a change of job the old one counts until that has passed.
+   */
+  current: boolean;
+  /** Its regular earnings a payday: the middle of its last (up to) 3 regular paydays' (the larger of two), so a raise shows after two. Null with no regular payday. */
+  regular_per_payday_cents: number | null;
+  /** regular_per_payday_cents × paychecks_a_year; null when either is unknown. */
+  regular_annual_cents: number | null;
+  /** Its irregular earnings in the 12 months; of the same type paid twice 330–400 days apart (a yearly bonus paid a little early), the later only. */
+  irregular_cents: number;
+  /**
+   * The premiums (PAYCHECK_PREMIUM_TYPES and their subcategories) it takes now, a month: the
+   * middle of its last (up to) 3 paydays that took any × how often those paydays come ÷ 12: 24 for
+   * a job paid every two weeks that takes none from a month's third payday and one from each
+   * other, else by the rules of paychecks_a_year from their recent gaps (with one, its pay
+   * period's, else the job's).
+   * Null when it isn't current, or took none within max(2 of those gaps, 45 days) of its last payday.
+   */
+  premiums_monthly_cents: number | null;
+}
+
+/**
+ * What a household person's paychecks say, for the People (salary), Accounts (deferrals and the
+ * match), Healthcare (premiums) and Spending tabs: one per person with a paycheck dated on or
+ * before the household's today (later ones aren't counted anywhere here). Built-in types mean what
+ * they say (PAYCHECK_BUILTIN_TYPES): a line's own `builtin_type`, or its subcategory's built-in parent.
+ * A run rate per job (RetirementPaycheckJob), from the 12 months: pay dates from the day after
+ * today, 12 months back, to today. Money is integer cents, deductions as the positive amounts
+ * taken from pay; days are 'YYYY-MM-DD'.
+ */
+export interface RetirementPaycheckHint {
+  person_uuid: string;
+  /** Their last paycheck's pay date. */
+  last_pay_date: string;
+  /** Their jobs paid in the 12 months, the last paid first. */
+  jobs: RetirementPaycheckJob[];
+  /**
+   * A year's pay now: the current jobs' regular pay a year (each with a schedule), plus the current
+   * jobs' bonuses, commissions and other earnings of the 12 months, once. Jobs no longer paid don't
+   * count. `annual_cents` is null when no current job has a schedule (`unavailable` says why).
+   */
+  earnings: {
+    window_start: string;
+    window_end: string;
+    annual_cents: number | null;
+    regular_annual_cents: number;
+    irregular_cents: number;
+    unavailable: PaycheckAnnualUnavailable | null;
+  };
+  /**
+   * This calendar year's paychecks (today's year, to today), every job's: their own deferrals to
+   * workplace plans (PAYCHECK_DEFERRAL_TYPES, traditional and Roth together; `roth_cents` the Roth
+   * part), against the year's elective-deferral (402(g)) limit with the catch-up for their age at
+   * the year's end (contributionLimitsFor; `catch_up_cents` its catch-up part, `limit_year` the
+   * year of the IRS table it is from), and the employer's 401(k) match (employer_401k_match lines).
+   * Null when no paycheck is dated this year.
+   */
+  deferrals: {
+    year: number;
+    total_cents: number;
+    roth_cents: number;
+    limit_cents: number;
+    catch_up_cents: number;
+    limit_year: number;
+    employer_match_cents: number;
+  } | null;
+  /** The premiums taken from their pay now, a month: their current jobs' (premiums_monthly_cents), and each type's the same way. Null when none takes any. */
+  premiums: {
+    monthly_cents: number;
+    monthly_by_type: Record<(typeof PAYCHECK_PREMIUM_TYPES)[number], number>;
+  } | null;
+}
+
 export interface RetirementModelCashFlowMeta {
   /** The model's flow: the base's, or the scenario's row that replaces or adds one. */
   uuid: string;
@@ -1091,6 +1200,8 @@ export interface RetirementModelAnswer {
   accounts: RetirementModelAccountMeta[];
   spending: RetirementModelSpendingMeta[];
   income_items: RetirementIncomeHint[];
+  /** What each household person's paychecks say (RetirementPaycheckHint): one per person with paychecks, in the people's order. */
+  paycheck_hints: RetirementPaycheckHint[];
   cash_flows: RetirementModelCashFlowMeta[];
   removed_cash_flows: RetirementRemovedCashFlow[];
   warnings: RetirementModelWarning[];

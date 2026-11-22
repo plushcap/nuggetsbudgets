@@ -162,7 +162,7 @@ describe('FlexLayout (the app shell)', () => {
       expect(within(menu).getAllByRole('list').map((list) => list.getAttribute('aria-labelledby')).length).toBe(4);
       expect(group('Overview')).toEqual(['Home', 'Tasks', 'Agent Activity 2']);
       expect(group('Planning')).toEqual(['Budgets', 'Goals', 'Bills', 'Retirement', 'Close-Out']);
-      expect(group('Ledger')).toEqual(['Accounts', 'Investments Beta', 'Transactions', 'Tags']);
+      expect(group('Ledger')).toEqual(['Accounts', 'Investments Beta', 'Transactions', 'Paychecks', 'Tags']);
       expect(group('Insights')).toEqual(['Reports']);
     });
 
@@ -359,7 +359,8 @@ describe('FlexLayout (the app shell)', () => {
         expect(group('You')).toEqual(['Profile', 'MCP access']);
         expect(group('This ledger')).toEqual([
           'Ledger & members', 'General', 'Notifications', 'Bank connection', 'Merchants', 'Budget categories',
-          'Institutions', 'Household people', 'Budget matching', 'Budget periods', 'Export', 'Data management',
+          'Paycheck categories', 'Institutions', 'Household people', 'Employers', 'Budget matching', 'Budget periods', 'Export',
+          'Data management',
         ]);
         // A ledger admin who administers neither the organization nor the deployment.
         expect(within(menu).queryByRole('list', { name: 'Organization' })).not.toBeInTheDocument();

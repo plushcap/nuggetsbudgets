@@ -45,6 +45,8 @@ export const NAV_ITEMS: NavItem[] = [
   // Right after Accounts: it reads the same accounts.
   { name: 'Investments', href: '/investments', section: 'ledger', beta: true },
   { name: 'Transactions', href: '/transactions', section: 'ledger', tab: 'Activity', also: ['/transfertransaction'], ownSearch: true },
+  // Right after Transactions: a paycheck is a record of what was paid, as a transaction is.
+  { name: 'Paychecks', href: '/paychecks', section: 'ledger' },
   { name: 'Tags', href: '/tags', section: 'ledger' },
   { name: 'Reports', href: '/reports', section: 'insights' },
 ];

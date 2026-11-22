@@ -30,6 +30,7 @@ import { storedSettings } from './planChanges';
 import { retirementErrorText } from './retirementErrors';
 import { RELATIONSHIP_LABELS, ageOn, mediumDate } from './retirementText';
 import { coverOf, coverTotals, firstRetiredCover, healthcareAdults, healthcareChildren, medicareYear, monthsText } from './healthcareFigures';
+import { paycheckHintOf } from './paycheckHints';
 import type { RetirementTabProps } from './types';
 
 /** Whole dollars: "$1,210". */
@@ -126,6 +127,8 @@ const RetirementHealthcare: React.FC<RetirementTabProps> = ({ answer, plan, base
   const doubleCounted = answer.warnings.find((w) => w.code === 'HEALTHCARE_DOUBLE_COUNTED');
   const hsas = model.accounts.filter((a) => a.included && a.tax_treatment === 'hsa');
   const sourceOf = (uuid: string) => answer.people.find((p) => p.person_uuid === uuid)?.source ?? 'default';
+  // What the adults pay now in premiums, from their paychecks: a column only when one of them was paid in the last three months.
+  const paysNow = adults.some((p) => paycheckHintOf(answer, p.uuid)?.premiums);
 
   const addToPlan = async (person: RetirementModelPerson) => {
     try {
@@ -247,11 +250,17 @@ const RetirementHealthcare: React.FC<RetirementTabProps> = ({ answer, plan, base
         </Text>
       )}
 
-      <TableCard title="Adults" description="Today’s dollars, a month. A Marketplace plan from when work ends to 65, then Medicare for life." minWidth="880px" {...(adults.length === 0 ? { empty: <EmptyState bare compact level="none" title="No adults in the plan" description="Add them on People." /> } : {})}>
+      <TableCard
+        title="Adults"
+        description={`Today’s dollars, a month. ${paysNow ? 'Premiums now: the medical, dental and vision premiums their current jobs take, a payday’s (the middle of the last three that took any) at how often those paydays come. ' : ''}A Marketplace plan from when work ends to 65, then Medicare for life.`}
+        minWidth="880px"
+        {...(adults.length === 0 ? { empty: <EmptyState bare compact level="none" title="No adults in the plan" description="Add them on People." /> } : {})}
+      >
         <Table.Header>
           <Table.Row>
             <Table.ColumnHeaderCell>Person</Table.ColumnHeaderCell>
             <Table.ColumnHeaderCell>Covered</Table.ColumnHeaderCell>
+            {paysNow && <MoneyHeaderCell>Premiums now</MoneyHeaderCell>}
             <MoneyHeaderCell>Before 65</MoneyHeaderCell>
             <MoneyHeaderCell>Medicare</MoneyHeaderCell>
             <Table.ColumnHeaderCell>Years before Medicare</Table.ColumnHeaderCell>
@@ -263,6 +272,7 @@ const RetirementHealthcare: React.FC<RetirementTabProps> = ({ answer, plan, base
           {adults.map((person) => {
             const lines = healthcareLines(person, today);
             const t = coverOf(totals, person.uuid);
+            const premiums = paycheckHintOf(answer, person.uuid)?.premiums ?? null;
             return (
               <TableRow key={person.uuid} {...(lines ? {} : { className: 'opacity-70' })}>
                 <Table.Cell>
@@ -272,6 +282,16 @@ const RetirementHealthcare: React.FC<RetirementTabProps> = ({ answer, plan, base
                   </Text>
                 </Table.Cell>
                 <Table.Cell>{lines ? 'Yes' : <Badge color="gray">Covered another way</Badge>}</Table.Cell>
+                {paysNow && (
+                  <MoneyCell>
+                    {premiums ? <Money amount={centsToAmount(premiums.monthly_cents)} /> : '—'}
+                    {premiums && (
+                      <Text as="div" color="gray" weight="regular" className={SMALL_TEXT}>
+                        From paychecks, at their pay now
+                      </Text>
+                    )}
+                  </MoneyCell>
+                )}
                 <MoneyCell>
                   {lines ? <Money amount={centsToAmount(lines.pre65Cents)} /> : '—'}
                   {lines?.pre65Default && (

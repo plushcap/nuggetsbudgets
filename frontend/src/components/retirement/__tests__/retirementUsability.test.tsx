@@ -108,6 +108,7 @@ function answerOf({ people = [person({})], meta, spendingRow = null, spendingSou
       },
     ],
     income_items: [],
+    paycheck_hints: [],
     cash_flows: [],
     removed_cash_flows: [],
     warnings: [],

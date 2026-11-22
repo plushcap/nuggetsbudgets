@@ -11,6 +11,7 @@ import {
   BASIS_SOURCES,
   BASIS_TAX_YEAR_RULES,
 } from './retirementBasis.js';
+import { PAYCHECK_BUILTIN_TYPE_KEYS, PAYCHECK_LINE_GROUPS, PAYCHECK_TAX_TREATMENTS } from './paychecks.js';
 import {
   annotationAuthorKind,
   annotationFeedback,
@@ -240,6 +241,12 @@ export const TENANT_VOCABULARIES = {
   'security_corporate_actions.action_type': CORPORATE_ACTION_TYPES,
   'data_freshness_thresholds.data_category': DATA_FRESHNESS_CATEGORIES,
   'tags.report_flow_measure': TAG_REPORT_FLOW_MEASURES,
+  'paycheck_categories.line_group': PAYCHECK_LINE_GROUPS,
+  'paycheck_categories.builtin_parent': PAYCHECK_BUILTIN_TYPE_KEYS,
+  'paycheck_categories.tax_treatment': PAYCHECK_TAX_TREATMENTS,
+  'paycheck_lines.line_group': PAYCHECK_LINE_GROUPS,
+  'paycheck_lines.builtin_type': PAYCHECK_BUILTIN_TYPE_KEYS,
+  'paycheck_category_rules.builtin_type': PAYCHECK_BUILTIN_TYPE_KEYS,
 } as const satisfies Record<string, readonly string[]>;
 
 /**

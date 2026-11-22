@@ -194,6 +194,23 @@ export const TOKEN_ROUTES: readonly string[] = [
   'POST /api/retirement-basis/accounts/:accountUuid/entries',
   'PUT /api/retirement-basis/transactions/:transactionUuid',
 
+  'GET /api/employers',
+  'POST /api/employers',
+  'GET /api/paycheck-categories',
+  'POST /api/paycheck-categories',
+  'GET /api/paycheck-category-rules',
+  'POST /api/paycheck-category-rules',
+  'GET /api/paychecks',
+  'POST /api/paychecks/bulk',
+  'GET /api/paychecks/summary',
+  'GET /api/paychecks/:uuid',
+  'PUT /api/paychecks/:uuid',
+  'DELETE /api/paychecks/:uuid',
+  'POST /api/paychecks/:uuid/attachments/base64',
+  'PUT /api/paychecks/:uuid/deposits',
+  'POST /api/paychecks/:uuid/lines',
+  'PUT /api/paychecks/:uuid/lines',
+
   'GET /api/settings/general',
 
   'GET /api/tags',

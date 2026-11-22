@@ -47,6 +47,13 @@ import { createDeploymentSettingsRoutes } from './routes/deploymentSettings.js';
 import { createGoalRoutes } from './routes/goals.js';
 import { createHouseholdPeopleRoutes, createRetirementRoutes } from './routes/retirement.js';
 import { createRetirementBasisRoutes } from './routes/retirementBasis.js';
+import {
+  createEmployersRoutes,
+  createPaycheckCategoriesRoutes,
+  createPaycheckCategoryRulesRoutes,
+  createPaychecksRoutes,
+} from './routes/paychecks.js';
+import { largeJsonParser } from './middleware/largeJsonBody.js';
 import { createOneDriveCallbackRoutes, createOneDriveRoutes } from './routes/onedrive.js';
 import { createNotificationAdminRoutes, createNotificationRoutes } from './routes/notifications.js';
 import { createPushRoutes } from './routes/push.js';
@@ -203,6 +210,13 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
   app.use('/api/retirement', authenticateToken, resolveTenant, requireTenantMember, ids(createRetirementRoutes()));
   // A retirement account's tax basis (what its money counts as for tax): shared household data, any member's.
   app.use('/api/retirement-basis', authenticateToken, resolveTenant, requireTenantMember, ids(createRetirementBasisRoutes()));
+  // Paychecks: each paystub's gross-to-net detail, apart from the accounts and the budget. Shared
+  // household data, any member's; the category tree's changes are a ledger admin's (its routes
+  // add requireTenantAdmin). The MCP tools reach most (TOKEN_ROUTES).
+  app.use('/api/paychecks', authenticateToken, resolveTenant, requireTenantMember, ids(createPaychecksRoutes()));
+  app.use('/api/employers', authenticateToken, resolveTenant, requireTenantMember, ids(createEmployersRoutes()));
+  app.use('/api/paycheck-categories', authenticateToken, resolveTenant, requireTenantMember, ids(createPaycheckCategoriesRoutes()));
+  app.use('/api/paycheck-category-rules', authenticateToken, resolveTenant, requireTenantMember, ids(createPaycheckCategoryRulesRoutes()));
   // OneDrive, where backups go, is a deployment admin's to set up. Microsoft sends
   // the admin's browser to the OAuth callback, which is public, so it is mounted first.
   app.use('/api/onedrive', createOneDriveCallbackRoutes(deps));
@@ -221,7 +235,9 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
   // MCP-layer failures (a request the transport couldn't handle, a tool call that failed
   // other than by the API's answer) are logged here with the request's id.
   const mcpBaseUrl = config.MCP_API_BASE_URL || `http://127.0.0.1:${config.PORT}`;
-  app.use('/api/mcp', authenticateToken, createMcpHttpHandler({ baseUrl: mcpBaseUrl, logger: logger.child({ service: 'MCP' }) }));
+  // Its body is parsed here, after authenticateToken, up to 8 MB: a tool may carry a paycheck's
+  // document as base64 (middleware/largeJsonBody.ts).
+  app.use('/api/mcp', authenticateToken, largeJsonParser, createMcpHttpHandler({ baseUrl: mcpBaseUrl, logger: logger.child({ service: 'MCP' }) }));
 
   logger.info('API routes mounted successfully');
 

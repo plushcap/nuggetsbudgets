@@ -19,7 +19,7 @@ describe('the main menu (navigation.ts)', () => {
     expect(NAV_GROUPS.map((group) => [group.label, group.items.map((item) => item.name)])).toEqual([
       ['Overview', ['Home', 'Tasks', 'Agent Activity']],
       ['Planning', ['Budgets', 'Goals', 'Bills', 'Retirement', 'Close-Out']],
-      ['Ledger', ['Accounts', 'Investments', 'Transactions', 'Tags']],
+      ['Ledger', ['Accounts', 'Investments', 'Transactions', 'Paychecks', 'Tags']],
       ['Insights', ['Reports']],
     ]);
     expect(NAV_GROUPS.flatMap((group) => group.items)).toEqual(NAV_ITEMS);
