@@ -9,8 +9,7 @@ import {
   dashboardBudget,
   dashboardGoals,
   greeting,
-  netWorthChange,
-  previousMonthEnd,
+  netWorthTrend,
 } from '../dashboardFigures';
 import { attentionEmptyText, billLabel } from '../DashboardCards';
 import type { DashboardData } from '../useDashboardData';
@@ -120,23 +119,39 @@ describe('connectionHealth', () => {
   });
 });
 
-describe('net worth since last month', () => {
-  it('names the last day of the month before', () => {
-    expect(previousMonthEnd('2026-11-14')).toBe('2026-10-31');
-    expect(previousMonthEnd('2027-01-01')).toBe('2026-12-31');
-    expect(previousMonthEnd('2028-03-15')).toBe('2028-02-29');
-    expect(previousMonthEnd('soon')).toBeNull();
+describe('netWorthTrend', () => {
+  const history = [
+    { snapshot_date: '2026-12-01', net_worth: 5000 },
+    { snapshot_date: '2026-11-14', net_worth: 1000.3 },
+    { snapshot_date: '2026-11-13', net_worth: 990.2 },
+    { snapshot_date: '2026-08-16', net_worth: 900.1 },
+    { snapshot_date: '2026-08-15', net_worth: 800 },
+    { snapshot_date: 'soon', net_worth: 1 },
+  ];
+
+  it('draws the last 90 days oldest first, ending with today’s figure, and the change since the first, to the cent', () => {
+    const trend = netWorthTrend(1000.4, '2026-11-14', history);
+    // Today's stored snapshot gives way to today's figure; a day after today, one more than 90 days back and one that isn't a day are left out.
+    expect(trend.points).toEqual([
+      { day: '2026-08-16', netWorth: 900.1 },
+      { day: '2026-11-13', netWorth: 990.2 },
+      { day: '2026-11-14', netWorth: 1000.4 },
+    ]);
+    expect(trend.change).toBe(100.3);
+    expect(trend.since).toBe('2026-08-16');
+    expect(netWorthTrend(800, '2026-11-14', history).change).toBe(-100.1);
   });
 
-  it('is today less that day, to the cent, and nothing when the history does not reach it', () => {
-    const history = [
-      { snapshot_date: '2026-11-01', net_worth: 1000.3 },
-      { snapshot_date: '2026-10-31', net_worth: 900.1 },
-    ];
-    expect(netWorthChange(1000.4, history, '2026-10-31')).toBe(100.3);
-    expect(netWorthChange(800, history, '2026-10-31')).toBe(-100.1);
-    expect(netWorthChange(1000.4, history, '2026-09-30')).toBeNull();
-    expect(netWorthChange(1000.4, history, null)).toBeNull();
+  it('starts where a shorter history starts', () => {
+    const trend = netWorthTrend(1000.4, '2026-11-14', history, 1);
+    expect(trend.points.map((point) => point.day)).toEqual(['2026-11-13', '2026-11-14']);
+    expect(trend.since).toBe('2026-11-13');
+    expect(trend.change).toBe(10.2);
+  });
+
+  it('is just today’s figure, with no change, without an earlier day', () => {
+    expect(netWorthTrend(1000.4, '2026-11-14', [])).toEqual({ points: [{ day: '2026-11-14', netWorth: 1000.4 }], change: null, since: null });
+    expect(netWorthTrend(1000.4, '2026-11-14', [{ snapshot_date: '2026-11-14', net_worth: 3 }]).change).toBeNull();
   });
 });
 

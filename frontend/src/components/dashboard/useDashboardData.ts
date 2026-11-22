@@ -24,11 +24,12 @@ import {
   dashboardBills,
   dashboardBudget,
   dashboardGoals,
-  netWorthChange,
-  previousMonthEnd,
+  netWorthTrend,
+  NET_WORTH_TREND_DAYS,
   type ConnectionHealth,
   type DashboardBills,
   type DashboardBudget,
+  type NetWorthPoint,
 } from './dashboardFigures';
 
 /**
@@ -46,9 +47,14 @@ export const RECENT_COUNT = 6;
 export interface NetWorthFigure {
   /** Today's net worth. */
   amount: number;
-  /** How far it has moved since `since`; null when the history doesn't reach that day. */
+  /**
+   * Each day's net worth over the last NET_WORTH_TREND_DAYS days, oldest first, ending with
+   * today's (`amount`); just today's when there is no history (or it didn't load).
+   */
+  trend: NetWorthPoint[];
+  /** How far it has moved since `since`; null when the history has no earlier day. */
   change: number | null;
-  /** The last day of the month before today's, 'YYYY-MM-DD'. */
+  /** The trend's first day, 'YYYY-MM-DD'; null when the history has no earlier day. */
   since: string | null;
 }
 
@@ -93,8 +99,9 @@ export function useDashboardData(period: BudgetPeriod | undefined, periodsLoaded
 
   const itemsQuery = useBudgetPeriodItemsQuery(period?.uuid, undefined, QUIET);
   const netWorthQuery = useCurrentNetWorthQuery(QUIET);
-  // By day, so the month before's last day is one of the points: a month's point is its average.
-  const historyQuery = useNetWorthHistoryQuery('day', 35, true, QUIET);
+  // By day (a month's point is its average), newest first. A month more than the chart's days:
+  // a snapshot dated after today comes first, and would push the oldest of them out.
+  const historyQuery = useNetWorthHistoryQuery('day', NET_WORTH_TREND_DAYS + 31, true, QUIET);
   const billsQuery = useBillMonthQuery(key || todayLocal().slice(0, 7), QUIET);
   const myTasksQuery = usePaginatedTransactionsQuery(
     1,
@@ -122,11 +129,13 @@ export function useDashboardData(period: BudgetPeriod | undefined, periodsLoaded
 
   const current = netWorthQuery.data?.current_net_worth;
   const history = historyQuery.data?.history;
+  const historyPending = historyQuery.isPending;
   const netWorth = useMemo(() => {
-    if (!current) return loaded<NetWorthFigure>(netWorthQuery.isError, undefined);
-    const since = previousMonthEnd(current.snapshot_date);
-    return loaded<NetWorthFigure>(false, { amount: current.net_worth, change: netWorthChange(current.net_worth, history ?? EMPTY_LIST, since), since });
-  }, [current, history, netWorthQuery.isError]);
+    // Until the history answers, the tile waits rather than show today's figure and then swap it for the chart.
+    if (!current || historyPending) return loaded<NetWorthFigure>(netWorthQuery.isError, undefined);
+    const trend = netWorthTrend(current.net_worth, current.snapshot_date, history ?? EMPTY_LIST);
+    return loaded<NetWorthFigure>(false, { amount: current.net_worth, trend: trend.points, change: trend.change, since: trend.since });
+  }, [current, history, historyPending, netWorthQuery.isError]);
 
   const bills = useMemo(() => loaded(billsQuery.isError, billsQuery.data ? dashboardBills(billsQuery.data) : undefined), [billsQuery.data, billsQuery.isError]);
   const accounts = accountsQuery.data ?? (EMPTY_LIST as Account[]);

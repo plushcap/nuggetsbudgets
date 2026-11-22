@@ -115,7 +115,10 @@ const routes = (overrides: Record<string, ApiRoute> = {}): Record<string, ApiRou
   'GET /budgets/periods': [october, november],
   'GET /budgets/periods/:uuid/items': (req: ApiRequest) => ({ success: true, data: req.params.uuid === november.uuid ? novemberItems : [] }),
   'GET /net-worth/current': netWorth(52000.75),
-  'GET /net-worth/history': { history: [historyPoint('2026-11-13', 51900), historyPoint('2026-10-31', 51000.5)], meta: { count: 2, fill_gaps: true, limit: 35, period: 'day' } },
+  'GET /net-worth/history': {
+    history: [historyPoint('2026-11-13', 51900), historyPoint('2026-10-31', 51000.5), historyPoint('2026-08-16', 50000.25), historyPoint('2026-08-15', 1)],
+    meta: { count: 4, fill_gaps: true, limit: 121, period: 'day' },
+  },
   'GET /bills': (req: ApiRequest) =>
     req.query.get('month') === '2026-11' ? novemberBills : { month: req.query.get('month'), today: '2026-11-14', totals: { expected: 0, paid: 0, remaining: 0 }, occurrences: [], unplaced: [] },
   'GET /transactions/paginated': paginated,
@@ -174,7 +177,7 @@ describe('DashboardPage', () => {
   });
 
   it('shows the month’s figures, each leading to the screen that fixes it', async () => {
-    show();
+    const { api } = show();
     // Planned income $4,000.00 against $2,570.00 of expenses and $500.00 of savings: the Budget page's plan balance.
     const plan = await tile('Plan check', '$930.00 unassigned');
     expect(plan.link).toHaveAttribute('href', '/budgets?period=2026-11');
@@ -183,9 +186,12 @@ describe('DashboardPage', () => {
     const left = await tile('Left this month', '($1,002.50)');
     expect(left.link).toHaveAttribute('href', '/close-out?period=2026-11');
 
-    const worth = await tile('Net worth', '$52,000.75');
-    await waitFor(() => expect(readTile('Net worth').note).toHaveTextContent('+$1,000.25 since October 31'));
+    // Net worth is a chart of the last 90 days (Aug 16 to today, Nov 14; Aug 15 is one too many), with how far it moved.
+    await waitFor(() => expect(readTile('Net worth').note).toHaveTextContent('+$2,000.50 in the last 90 days'));
+    const worth = readTile('Net worth');
+    expect(screen.getByRole('img', { name: 'Net worth, from $50,000.25 on August 16 to $52,000.75 today' })).toBeInTheDocument();
     expect(worth.link).toHaveAttribute('href', '/reports/networth');
+    expect(api.calls('GET /net-worth/history').map((req) => [req.query.get('period'), req.query.get('limit')])).toContainEqual(['day', '121']);
 
     const bills = await tile('Bills due', '$180.00');
     expect(bills.note).toHaveTextContent('2 bills, through Nov 30');
@@ -425,6 +431,14 @@ describe('DashboardPage', () => {
   it('sends "Add transaction" to the accounts when none is open', async () => {
     show('/dashboard', { 'GET /accounts': accountsResponse([account({ id: 2, name: 'Old card', close_account: true })]) });
     await waitFor(() => expect(screen.getByRole('link', { name: 'Add transaction' })).toHaveAttribute('href', '/accounts'));
+  });
+
+  // Without the history there is no line to draw, but today's figure is still known.
+  it('shows today’s net worth when its history did not load', async () => {
+    show('/dashboard', { 'GET /net-worth/history': apiError(500, 'Something went wrong', 'INTERNAL_ERROR') });
+    const worth = await tile('Net worth', '$52,000.75');
+    expect(worth.note).toHaveTextContent('Assets less liabilities, today');
+    expect(screen.queryByRole('img', { name: /^Net worth/ })).not.toBeInTheDocument();
   });
 
   it('says a figure is unavailable when it did not load, never 0', async () => {

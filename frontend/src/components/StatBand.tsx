@@ -30,6 +30,12 @@ export interface StatProps {
   to?: string;
   /** More under the note: a small bar, a link. */
   children?: React.ReactNode;
+  /**
+   * The pointer over the cell, for a chart in it that reads out the day under the pointer (Home's
+   * net worth). The chart lets the pointer through to the cell's link, so it hears it from here.
+   */
+  onPointerMove?: React.PointerEventHandler<HTMLDivElement>;
+  onPointerLeave?: React.PointerEventHandler<HTMLDivElement>;
   className?: string;
 }
 
@@ -37,7 +43,21 @@ export interface StatProps {
  * One figure of a StatBand: a label in small capitals, the figure, and a note. It draws itself
  * for the band it is in, so the same `<Stat>` works on navy and on a card.
  */
-export const Stat: React.FC<StatProps> = ({ label, value, note, tone = 'ink', noteTone = 'gray', labelTone = 'gray', lead = false, emphasis = false, to, children, className }) => {
+export const Stat: React.FC<StatProps> = ({
+  label,
+  value,
+  note,
+  tone = 'ink',
+  noteTone = 'gray',
+  labelTone = 'gray',
+  lead = false,
+  emphasis = false,
+  to,
+  children,
+  onPointerMove,
+  onPointerLeave,
+  className,
+}) => {
   const surface = useContext(SurfaceContext);
   const id = useId();
   const navyCell = surface === 'card' && emphasis;
@@ -70,17 +90,18 @@ export const Stat: React.FC<StatProps> = ({ label, value, note, tone = 'ink', no
     </>
   );
   const cell = classes('stat', lead && 'stat-lead', className);
+  const pointer = { ...(onPointerMove ? { onPointerMove } : {}), ...(onPointerLeave ? { onPointerLeave } : {}) };
   if (navyCell) {
     return (
       <NavySurface asChild className={cell}>
-        <Flex direction="column" gap="6px" data-emphasis="true">
+        <Flex direction="column" gap="6px" data-emphasis="true" {...pointer}>
           {body}
         </Flex>
       </NavySurface>
     );
   }
   return (
-    <Flex direction="column" gap="6px" className={cell}>
+    <Flex direction="column" gap="6px" className={cell} {...pointer}>
       {body}
     </Flex>
   );
