@@ -219,6 +219,7 @@ function answerOf(over: Partial<RetirementModelAnswer> = {}, isScenario = false)
     ],
     spending: [],
     income_items: [],
+    paycheck_hints: [],
     cash_flows: [
       { uuid: PENSION, source: 'base', overrides_cash_flow_uuid: null, overridden_fields: [] },
       { uuid: CAR, source: 'base', overrides_cash_flow_uuid: null, overridden_fields: [] },

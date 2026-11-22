@@ -63,6 +63,7 @@ import { BASIS_LABELS, FATE_LABELS, INFLATION_LABELS, MILESTONE_LABELS, mediumDa
 import type { RetirementTabProps } from './types';
 import { INVALID_TYPED_DATE_MESSAGE, isTypedDateValid } from '../RadixDatePicker';
 import { spendingGroups, spendingTotals, todayCents, type SpendingTotals } from './spendingGroups';
+import { annualSummary } from './paycheckHints';
 
 const fateSchema = z.object({
   fate: z.enum(SPENDING_FATES),
@@ -630,6 +631,9 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
   const totalsOf = (items: readonly RetirementModelSpendingMeta[]) => spendingTotals(items.map((meta) => meta.budget_item_uuid), itemOf, atRetirement);
   const allTotals = totalsOf(answer.spending);
   const incomeMonthly = answer.income_items.reduce((sum, item) => sum + item.actual_monthly_cents, 0);
+  // Pay a year now from paychecks, the salary hint where there is one: the budget's income is take-home pay.
+  const paycheckPay = answer.paycheck_hints.flatMap((hint) => (hint.earnings.annual_cents !== null ? [{ hint, annualCents: hint.earnings.annual_cents }] : []));
+  const nameOf = (uuid: string) => people.find((p) => p.uuid === uuid)?.name ?? 'Someone';
 
   return (
     <PageStack roomy>
@@ -994,7 +998,31 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
       <SpendingBasisNote basis={answer.spending_basis} />
       <LoansCard liabilities={liabilities} />
 
-      {answer.income_items.length > 0 && (
+      {paycheckPay.length > 0 ? (
+        <Notice tone="neutral" title="Pay from paychecks">
+          A hint for the salaries on the People tab (gross pay now, before taxes and deductions):{' '}
+          {paycheckPay.map(({ hint, annualCents }, at) => (
+            <React.Fragment key={hint.person_uuid}>
+              {at > 0 && '; '}
+              {nameOf(hint.person_uuid)} <Money amount={centsToAmount(annualCents)} wholeUnits /> a year ({annualSummary(hint)})
+            </React.Fragment>
+          ))}
+          .
+          {answer.income_items.length > 0 && (
+            <>
+              {' '}
+              The budget’s income is take-home pay:{' '}
+              {answer.income_items.map((item, at) => (
+                <React.Fragment key={item.budget_item_uuid}>
+                  {at > 0 && '; '}
+                  {item.name} <Money amount={centsToAmount(item.actual_monthly_cents)} /> a month
+                </React.Fragment>
+              ))}
+              .
+            </>
+          )}
+        </Notice>
+      ) : answer.income_items.length > 0 ? (
         <Notice tone="neutral" title="Income in the budget">
           A hint for the salaries on the People tab (take-home pay, not gross):{' '}
           {answer.income_items.map((item, at) => (
@@ -1010,7 +1038,7 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
           )}
           .
         </Notice>
-      )}
+      ) : null}
 
       {bulkOpen && selectedItems.length > 0 && (
         <SpendingBulkDialog

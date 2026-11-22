@@ -195,6 +195,7 @@ function modelAnswerOf({ planUuid, scenarioRows, splitAsOf, accountMeta, warning
       { budget_item_uuid: TRAVEL, name: 'Travel', category_uuid: uuidFor(36, 2), category_name: 'Fun', parent_category_uuid: null, parent_category_name: null, priority: 'low', source: scenarioRows ? 'scenario' : 'default', actual_monthly_cents: 40_000, actual_source: 'history', history_months: 12, planned_monthly_cents: 50_000, row: null, ...NO_EXTRAS(40_000) },
     ],
     income_items: [{ budget_item_uuid: uuidFor(42, 9), name: 'Paycheck', actual_monthly_cents: 650_000, history_months: 12, planned_monthly_cents: 650_000 }],
+    paycheck_hints: [],
     cash_flows: [],
     removed_cash_flows: [],
     warnings,

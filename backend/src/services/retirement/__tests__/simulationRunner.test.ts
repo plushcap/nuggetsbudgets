@@ -83,7 +83,7 @@ describe('runSimulation', () => {
 
 describe('runProjection', () => {
   const job = (m: RetirementModel, simulation: ProjectionJob['simulation'] = null): ProjectionJob => ({
-    answer: { plan: { uuid: 'p', name: 'Plan', is_scenario: false, base_plan_uuid: 'p' }, model: m, people: [], accounts: [], spending: [], income_items: [], cash_flows: [], removed_cash_flows: [],
+    answer: { plan: { uuid: 'p', name: 'Plan', is_scenario: false, base_plan_uuid: 'p' }, model: m, people: [], accounts: [], spending: [], income_items: [], paycheck_hints: [], cash_flows: [], removed_cash_flows: [],
     liabilities: [],
     spending_basis: { window_start: '2025-11-01', window_end: '2026-10-31', unreviewed: { count: 0, cents: 0 }, archived: { count: 0, monthly_cents: 0, names: [] }, loan_transfers: { count: 0, monthly_cents: 0 } },
     money: { currency: 'USD', us: true }, warnings: [] },

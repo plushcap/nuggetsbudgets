@@ -11,6 +11,8 @@ import {
   projectRetirement,
   type RetirementModelAnswer,
   type RetirementModelPerson,
+  type RetirementPaycheckHint,
+  type RetirementPaycheckJob,
   type RetirementPlan,
 } from '@nuggets/shared';
 import { renderWithProviders } from '../../../test/renderWithProviders';
@@ -34,8 +36,9 @@ import type { RetirementSimulation, RetirementWays } from '@nuggets/shared';
 /**
  * The input tabs, each rendered on its own with a model answer the way the server sends it: the
  * healthcare and Social Security in payment on People, the spending basis, loans and one-offs on
- * Spending, contributions by percent and the employer match on Accounts, and Social Security's
- * switch on Assumptions. Each checks what the tab shows and what it sends.
+ * Spending, contributions by percent and the employer match on Accounts, Social Security's
+ * switch on Assumptions, and what the paychecks say on People, Accounts, Healthcare and Spending.
+ * Each checks what the tab shows and what it sends.
  */
 
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }));
@@ -178,6 +181,7 @@ function answerOf(over: Partial<RetirementModelAnswer> = {}, people: RetirementM
       spendingMeta({ budget_item_uuid: CAR_PAYMENT, name: 'Car payment', category_uuid: uuidFor(36, 3), category_name: 'Transport', actual_monthly_cents: 45_000, history_months: 5, short_history: true, loan_account_uuid: CAR_LOAN }),
     ],
     income_items: [],
+    paycheck_hints: [],
     cash_flows: [],
     removed_cash_flows: [],
     warnings: [{ code: 'LOAN_END_UNSET', account_uuid: null, message: 'Car payment pays a loan but goes on for the whole plan, its end unknown.' }],
@@ -963,5 +967,173 @@ describe('Social Security: Try it', () => {
     expect(server.calls('POST /retirement/plans')[0]?.body).toEqual({ name: 'Sam claims at 70', parent_plan_uuid: PLAN });
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
     expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.path).toContain(scenario.uuid);
+  });
+});
+
+describe('Paycheck hints: what the paychecks say, beside the plan’s figures', () => {
+  const job = (over: Partial<RetirementPaycheckJob> = {}): RetirementPaycheckJob => ({
+    employer: { uuid: uuidFor(44, 1), name: 'Acme Corp' },
+    last_pay_date: '2026-11-13',
+    regular_paydays: 26,
+    paychecks_a_year: 26,
+    current: true,
+    regular_per_payday_cents: 365_000,
+    regular_annual_cents: 9_490_000,
+    irregular_cents: 310_000,
+    premiums_monthly_cents: 25_000,
+    ...over,
+  });
+  const hintOf = (over: Partial<RetirementPaycheckHint> = {}): RetirementPaycheckHint => ({
+    person_uuid: SAM,
+    last_pay_date: '2026-11-13',
+    jobs: [job()],
+    earnings: { window_start: '2025-11-18', window_end: TODAY, annual_cents: 9_800_000, regular_annual_cents: 9_490_000, irregular_cents: 310_000, unavailable: null },
+    deferrals: { year: 2026, total_cents: 1_200_000, roth_cents: 200_000, limit_cents: 3_250_000, catch_up_cents: 800_000, limit_year: 2026, employer_match_cents: 300_000 },
+    premiums: { monthly_cents: 25_000, monthly_by_type: { medical: 21_000, dental: 3_000, vision: 1_000 } },
+    ...over,
+  });
+  const whole = (cents: number) => ledgerMoney(cents / 100, { wholeUnits: true });
+  const noteOf = (title: string) => screen.getByText(title).closest('[role="note"]') as HTMLElement;
+  const openPeople = async (hints: RetirementPaycheckHint[]) => {
+    const view = renderWithProviders(
+      <Theme>
+        <RetirementPeople {...propsOf(answerOf({ paycheck_hints: hints }))} />
+      </Theme>,
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Sam’s plan' }));
+    return { view, form: await screen.findByRole('region', { name: /^Sam in / }) };
+  };
+
+  it('People: says beside the salary what the paychecks come to a year now, and how; Use this puts it in the salary, as of the last paycheck', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid/people/:personUuid': fail });
+    const { form } = await openPeople([hintOf()]);
+    const note = within(form).getByText(`From paychecks: ${whole(9_800_000)} a year`).closest('[role="note"]') as HTMLElement;
+    expect(note).toHaveTextContent(`Pay now, a year: Acme Corp: ${money(365_000)} a payday, every two weeks; ${whole(310_000)} of bonuses and commissions in the last 12 months, once.`);
+    expect(note).toHaveTextContent('Use this puts it in the salary, as of the last paycheck (Nov 13, 2026).');
+    await userEvent.click(within(note).getByRole('button', { name: 'Use this' }));
+    // In the form, and nothing more to use.
+    expect(within(note).getByRole('button', { name: 'Use this' })).toBeDisabled();
+    await userEvent.click(within(form).getByRole('button', { name: 'Save for this plan' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.body).toMatchObject({ annual_salary: '98000.00', salary_as_of: '2026-11-13' });
+  });
+
+  it('People: names the jobs left out of a year’s pay, and why', async () => {
+    serve();
+    const hint = hintOf({
+      jobs: [
+        job({ employer: { uuid: uuidFor(44, 2), name: 'Beta LLC' }, last_pay_date: '2026-11-13', regular_paydays: 1, paychecks_a_year: null, regular_per_payday_cents: 150_000, regular_annual_cents: null, irregular_cents: 0, premiums_monthly_cents: null }),
+        job({ last_pay_date: '2026-11-06', regular_per_payday_cents: 250_000, regular_annual_cents: 6_500_000, irregular_cents: 0 }),
+        job({ employer: { uuid: uuidFor(44, 3), name: 'Old Co' }, last_pay_date: '2026-03-06', current: false, regular_annual_cents: 5_200_000, irregular_cents: 0, premiums_monthly_cents: null }),
+      ],
+      earnings: { window_start: '2025-11-18', window_end: TODAY, annual_cents: 6_500_000, regular_annual_cents: 6_500_000, irregular_cents: 0, unavailable: null },
+    });
+    await openPeople([hint]);
+    expect(noteOf(`From paychecks: ${whole(6_500_000)} a year`)).toHaveTextContent(
+      `Pay now, a year: Beta LLC: one paycheck so far, not counted yet; Acme Corp: ${money(250_000)} a payday, every two weeks; Old Co: last paid Mar 6, 2026, not counted.`,
+    );
+  });
+
+  it.each([
+    ['one paycheck so far', 'one_paycheck' as const, 'One paycheck so far: how often it pays isn’t known yet.'],
+    ['no recent paycheck', 'not_paid_recently' as const, 'No recent paycheck: the last was on Nov 13, 2026.'],
+    ['only bonuses', 'no_regular_pay' as const, 'Only bonuses or commissions so far, with no regular pay to run on.'],
+  ])('People: without a year of pay (%s), says why and offers nothing to use', async (_what, unavailable, text) => {
+    serve();
+    await openPeople([hintOf({ earnings: { window_start: '2025-11-18', window_end: TODAY, annual_cents: null, regular_annual_cents: 0, irregular_cents: 0, unavailable } })]);
+    const note = noteOf('From paychecks: no year of pay yet');
+    expect(note).toHaveTextContent(text);
+    expect(within(note).queryByRole('button', { name: 'Use this' })).not.toBeInTheDocument();
+  });
+
+  it('Accounts: on a workplace plan of the person’s, this year’s deferrals against the limit and the match', async () => {
+    serve();
+    renderWithProviders(
+      <Theme>
+        <RetirementAccounts {...propsOf(answerOf({ paycheck_hints: [hintOf()] }))} />
+      </Theme>,
+    );
+    const table = await screen.findByRole('region', { name: 'Accounts in Our plan' });
+    const row = within(table).getByRole('row', { name: /Work 401\(k\)/ });
+    expect(row).toHaveTextContent(`From paychecks, 2026: ${whole(1_200_000)} of ${whole(3_250_000)}`);
+    expect(row).toHaveTextContent(`From paychecks, 2026: ${whole(300_000)} match`);
+    await userEvent.click(within(row).getByRole('button', { name: 'Edit Work 401(k)' }));
+    const dialog = await screen.findByRole('dialog');
+    const note = within(dialog).getByText('From Sam’s paychecks, 2026 so far').closest('[role="note"]') as HTMLElement;
+    expect(note).toHaveTextContent(
+      `Deferrals ${whole(1_200_000)} of ${whole(3_250_000)} (2026’s limit, with the ${whole(800_000)} catch-up), ${whole(200_000)} of it Roth; the employer’s match ${whole(300_000)}.`,
+    );
+  });
+
+  it.each([
+    ['an IRA', 'Traditional IRA', hintOf()],
+    ['a 457(b), under a limit of its own', '457(b)', hintOf()],
+    ['a workplace plan of someone not paid this year', '401k', hintOf({ deferrals: null })],
+  ])('Accounts: no hint on %s', async (_what, subtype, hint) => {
+    serve();
+    const base = answerOf({ paycheck_hints: [hint] });
+    const answer = { ...base, accounts: base.accounts.map((meta) => ({ ...meta, subtype })) };
+    renderWithProviders(
+      <Theme>
+        <RetirementAccounts {...propsOf(answer)} />
+      </Theme>,
+    );
+    const table = await screen.findByRole('region', { name: 'Accounts in Our plan' });
+    expect(within(table).queryByText(/From paychecks/)).not.toBeInTheDocument();
+  });
+
+  it('Healthcare: what each adult pays now in premiums a month, from their paychecks', async () => {
+    serve();
+    const { unmount } = renderWithProviders(
+      <Theme>
+        <RetirementHealthcare {...propsOf(answerOf({ paycheck_hints: [hintOf()] }))} />
+      </Theme>,
+    );
+    const adults = await screen.findByRole('region', { name: 'Adults' });
+    expect(within(adults).getByRole('columnheader', { name: 'Premiums now' })).toBeInTheDocument();
+    expect(adults).toHaveTextContent('Premiums now: the medical, dental and vision premiums their current jobs take, a payday’s (the middle of the last three that took any) at how often those paydays come.');
+    const row = within(adults).getByText('Sam').closest('tr') as HTMLElement;
+    expect(within(row).getByText(money(25_000))).toBeInTheDocument();
+    expect(within(row).getByText('From paychecks, at their pay now')).toBeInTheDocument();
+    unmount();
+    // No paychecks, or no premiums taken now: no column.
+    for (const hints of [[], [hintOf({ premiums: null })]]) {
+      const again = renderWithProviders(
+        <Theme>
+          <RetirementHealthcare {...propsOf(answerOf({ paycheck_hints: hints }))} />
+        </Theme>,
+      );
+      const without = await screen.findByRole('region', { name: 'Adults' });
+      expect(within(without).queryByRole('columnheader', { name: 'Premiums now' })).not.toBeInTheDocument();
+      again.unmount();
+    }
+  });
+
+  it('Spending: pay now from paychecks as the salary hint, with the budget’s take-home income beside it', async () => {
+    serve();
+    const income = [
+      { budget_item_uuid: uuidFor(42, 9), name: 'Pay', actual_monthly_cents: 650_000, history_months: 12, planned_monthly_cents: 650_000 },
+      { budget_item_uuid: uuidFor(42, 10), name: 'Side work', actual_monthly_cents: 40_000, history_months: 12, planned_monthly_cents: 40_000 },
+    ];
+    const twoJobs = hintOf({ jobs: [job(), job({ employer: { uuid: uuidFor(44, 2), name: 'Beta LLC' }, paychecks_a_year: 12, regular_annual_cents: 1_200_000 })] });
+    const { unmount } = renderWithProviders(
+      <Theme>
+        <RetirementSpending {...propsOf(answerOf({ paycheck_hints: [twoJobs], income_items: income }))} />
+      </Theme>,
+    );
+    const note = noteOf('Pay from paychecks');
+    expect(note).toHaveTextContent(`Sam ${whole(9_800_000)} a year (Acme Corp every two weeks and Beta LLC monthly, with ${whole(310_000)} of bonuses and commissions once)`);
+    // Each income item still named: one earner's paychecks don't say the other's pay.
+    expect(note).toHaveTextContent(`The budget’s income is take-home pay: Pay ${money(650_000)} a month; Side work ${money(40_000)} a month.`);
+    expect(screen.queryByText('Income in the budget')).not.toBeInTheDocument();
+    unmount();
+    // Without a year of pay from paychecks: the budget's income, as before.
+    renderWithProviders(
+      <Theme>
+        <RetirementSpending {...propsOf(answerOf({ income_items: income, paycheck_hints: [hintOf({ earnings: { window_start: '2025-11-18', window_end: TODAY, annual_cents: null, regular_annual_cents: 0, irregular_cents: 0, unavailable: 'one_paycheck' } })] }))} />
+      </Theme>,
+    );
+    expect(noteOf('Income in the budget')).toHaveTextContent(`Pay ${money(650_000)} a month`);
+    expect(screen.queryByText('Pay from paychecks')).not.toBeInTheDocument();
   });
 });

@@ -38,6 +38,7 @@ import { logger } from '../../utils/logger';
 import ScenarioChange from './ScenarioChange';
 import AccountsBulkDialog, { accountsText } from './AccountsBulkDialog';
 import { fieldLabel } from './retirementFieldLabel';
+import { deferralsText, wholeMoney, workplacePaycheckDeferrals, type PaycheckDeferrals } from './paycheckHints';
 import { retirementErrorText } from './retirementErrors';
 import { bodyToSend } from './scenarioBody';
 import { TaxSplitEditor, splitForm, splitFormFromFractions, splitFormProblem, splitOf } from './TaxSplitEditor';
@@ -218,13 +219,26 @@ interface AccountDialogProps {
   isScenario: boolean;
   people: RetirementTabProps['answer']['model']['people'];
   today: string;
+  /** For a workplace plan: what its owner's paychecks say of this year's deferrals and match. */
+  paycheckDeferrals?: PaycheckDeferrals | null;
 }
+
+/** This year's deferrals and match from the owner's paychecks, in the account's dialog. */
+const PaycheckDeferralsNotice: React.FC<{ deferrals: PaycheckDeferrals; ownerName: string | null }> = ({ deferrals, ownerName }) => {
+  return (
+    <Notice tone="neutral" title={`From ${ownerName ? `${ownerName}’s` : 'the owner’s'} paychecks, ${deferrals.year} so far`}>
+      Deferrals {deferralsText(deferrals)}
+      {deferrals.roth_cents > 0 && `, ${wholeMoney(deferrals.roth_cents)} of it Roth`}; the employer’s match {wholeMoney(deferrals.employer_match_cents)}. Every workplace plan of theirs counts toward the one
+      limit.
+    </Notice>
+  );
+};
 
 /**
  * An account in the plan: the plan's figures for it only (included, contributions, the match, the
  * expected return), with the account's own facts read-only in a strip and "Edit on the account →".
  */
-const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta, account, model, planUuid, planName, isScenario, people, today }) => {
+const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta, account, model, planUuid, planName, isScenario, people, today, paycheckDeferrals = null }) => {
   const put = usePutRetirementAccountSettingsMutation();
   const focus = useReturnFocus();
   const initial = formOf(meta, model);
@@ -317,6 +331,7 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
                 </Flex>
               )}
             </Box>
+            {paycheckDeferrals && <PaycheckDeferralsNotice deferrals={paycheckDeferrals} ownerName={ownerName} />}
             <ToggleField
               label={isScenario ? 'In this scenario' : 'In this plan'}
               {...(leftOutByLimit && {
@@ -591,6 +606,7 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
             const match = model?.employer_match ?? null;
             const source = allocationSourceText(meta, today);
             const included = meta.in_model && model?.included === true;
+            const paid = workplacePaycheckDeferrals(answer, meta);
             return (
               <TableRow key={meta.account_uuid} {...(included ? {} : { className: 'opacity-70' })}>
                 <Table.Cell>
@@ -654,12 +670,22 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                       {contributionPercent > 0 ? `${percentText(contributionPercent)} of salary` : 'Nothing of salary'}
                     </Text>
                   )}
+                  {paid && (
+                    <Text as="div" color="gray" className={SMALL_TEXT}>
+                      From paychecks, {paid.year}: {wholeMoney(paid.total_cents)} of {wholeMoney(paid.limit_cents)}
+                    </Text>
+                  )}
                 </MoneyCell>
                 <MoneyCell>
                   {model && model.annual_employer_contribution_cents > 0 ? <Money amount={centsToAmount(model.annual_employer_contribution_cents)} wholeUnits /> : match === null ? '—' : null}
                   {match !== null && (
                     <Text as="div" color="gray" className={SMALL_TEXT}>
                       Match {percentText(match.percent)} up to {percentText(match.up_to_percent)}
+                    </Text>
+                  )}
+                  {paid && (
+                    <Text as="div" color="gray" className={SMALL_TEXT}>
+                      From paychecks, {paid.year}: {wholeMoney(paid.employer_match_cents)} match
                     </Text>
                   )}
                 </MoneyCell>
@@ -691,6 +717,7 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
           isScenario={isScenario}
           people={people}
           today={today}
+          paycheckDeferrals={workplacePaycheckDeferrals(answer, editingMeta)}
         />
       )}
       {bulkOpen && selectedAccounts.length > 0 && (
