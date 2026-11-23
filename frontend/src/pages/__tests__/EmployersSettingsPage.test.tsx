@@ -5,7 +5,7 @@ import { Theme } from '@radix-ui/themes';
 import { Route, Routes } from 'react-router-dom';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { apiError, mockApi, type ApiRequest, type ApiRoute } from '../../test/apiServer';
-import { builtin, detailNode, employer, rule, tree } from '../../test/paycheckFixtures';
+import { category, categoryAt, defaultTree, employer, groupOf, rule, withCategories } from '../../test/paycheckFixtures';
 import EmployersSettingsPage from '../EmployersSettingsPage';
 
 /**
@@ -18,15 +18,16 @@ Object.assign(Element.prototype, { hasPointerCapture: () => false, setPointerCap
 
 const acme = employer(1, 'Acme Corp', { paycheck_count: 26, notes: 'Biweekly, Fridays.' });
 const globex = employer(2, 'Globex', { archived: true });
-const anthem = detailNode(1, 'medical', 'Anthem PPO');
+const anthem = category(1, groupOf(defaultTree(), 'Health & benefits'), 'Anthem PPO', { counts_as: 'health_premium', tax_treatment: 'pre_tax' });
+const federal = categoryAt('Taxes › Federal income tax');
 
 let api: ReturnType<typeof mockApi>;
 const show = (route: string, routes: Record<string, ApiRoute> = {}) => {
   api = mockApi({
     'GET /settings/general': [],
     'GET /employers': (req: ApiRequest) => ({ employers: req.query.get('include_archived') === 'true' ? [acme, globex] : [acme] }),
-    'GET /paycheck-categories': tree(anthem),
-    'GET /paycheck-category-rules': { rules: [rule(1, acme, 'fed wh', builtin('federal_income_tax')), rule(2, acme, 'med pretax', anthem)] },
+    'GET /paycheck-categories': withCategories(defaultTree(), anthem),
+    'GET /paycheck-category-rules': { rules: [rule(1, acme, 'fed wh', federal), rule(2, acme, 'med pretax', anthem)] },
     ...routes,
   });
   return renderWithProviders(
@@ -86,37 +87,37 @@ describe('Employers', () => {
 });
 
 describe('An employer’s category rules', () => {
-  it('lists each description as compared and the category it files lines under', async () => {
+  it('lists each description as compared and the category it files line items under, by its place', async () => {
     show(`/settings/employers/${acme.uuid}`);
     expect(await screen.findByRole('heading', { level: 1, name: 'Acme Corp' })).toBeInTheDocument();
     const rules = within(await screen.findByRole('region', { name: 'Category rules' }));
     expect(rules.getByRole('row', { name: /fed wh/ })).toHaveTextContent('Taxes › Federal income tax');
-    expect(rules.getByRole('row', { name: /med pretax/ })).toHaveTextContent('Health & benefits › Medical › Anthem PPO');
+    expect(rules.getByRole('row', { name: /med pretax/ })).toHaveTextContent('Health & benefits › Anthem PPO');
     expect(api.calls('GET /paycheck-category-rules')[0]?.query.get('employer')).toBe(acme.uuid);
   });
 
   it('adds a rule, and refiles one under another category', async () => {
     const user = userEvent.setup();
     show(`/settings/employers/${acme.uuid}`, {
-      'POST /paycheck-category-rules': { status: 201, body: rule(3, acme, 'dental', builtin('dental')) },
-      'PUT /paycheck-category-rules/:uuid': rule(1, acme, 'fed wh', builtin('state_income_tax')),
+      'POST /paycheck-category-rules': { status: 201, body: rule(3, acme, 'dental', categoryAt('Health & benefits › Dental')) },
+      'PUT /paycheck-category-rules/:uuid': rule(1, acme, 'fed wh', categoryAt('Taxes › State income tax')),
     });
     const form = within(await screen.findByRole('form', { name: 'Add a rule' }));
     await user.type(form.getByLabelText(/^Description on the stub/), 'DENTAL');
     await user.click(form.getByRole('button', { name: /^Category/ }));
     await user.type(screen.getByRole('combobox', { name: 'Search paycheck categories' }), 'dental');
-    await user.click(await screen.findByRole('option', { name: 'Health & benefits › Dental' }));
+    await user.click(await screen.findByRole('option', { name: 'Dental' }));
     await user.click(form.getByRole('button', { name: 'Add rule' }));
     await waitFor(() => expect(api.calls('POST /paycheck-category-rules')).toHaveLength(1));
-    expect(api.calls('POST /paycheck-category-rules')[0]?.body).toEqual({ employer_uuid: acme.uuid, description: 'DENTAL', type_key: 'dental' });
+    expect(api.calls('POST /paycheck-category-rules')[0]?.body).toEqual({ employer_uuid: acme.uuid, description: 'DENTAL', category_uuid: categoryAt('Health & benefits › Dental').uuid });
 
     await user.click(screen.getByRole('button', { name: 'Change the category for fed wh' }));
     const dialog = await screen.findByRole('dialog', { name: 'File “fed wh” under…' });
     await user.click(within(dialog).getByRole('button', { name: /^Category/ }));
-    await user.click(await screen.findByRole('option', { name: 'Taxes › State income tax' }));
+    await user.click(await screen.findByRole('option', { name: 'State income tax' }));
     await user.click(within(dialog).getByRole('button', { name: 'Save rule' }));
     await waitFor(() => expect(api.calls('PUT /paycheck-category-rules/:uuid')).toHaveLength(1));
-    expect(api.calls('PUT /paycheck-category-rules/:uuid')[0]?.body).toEqual({ type_key: 'state_income_tax' });
+    expect(api.calls('PUT /paycheck-category-rules/:uuid')[0]?.body).toEqual({ category_uuid: categoryAt('Taxes › State income tax').uuid });
   });
 
   it('says under each field what a new rule lacks, and when the description has a rule already', async () => {
@@ -125,15 +126,15 @@ describe('An employer’s category rules', () => {
     const form = within(await screen.findByRole('form', { name: 'Add a rule' }));
     await user.click(form.getByRole('button', { name: 'Add rule' }));
     expect(await form.findByText('Enter the description as the stub prints it.')).toBeInTheDocument();
-    expect(form.getByText('Choose the category it files lines under.')).toBeInTheDocument();
+    expect(form.getByText('Choose the category it files line items under.')).toBeInTheDocument();
     expect(api.calls('POST /paycheck-category-rules')).toHaveLength(0);
 
     await user.type(form.getByLabelText(/^Description on the stub/), 'FED WH');
     await user.click(form.getByRole('button', { name: /^Category/ }));
-    await user.click(await screen.findByRole('option', { name: 'Taxes › Federal income tax' }));
+    await user.click(await screen.findByRole('option', { name: 'Federal income tax' }));
     await user.click(form.getByRole('button', { name: 'Add rule' }));
     expect(await form.findByText('This employer has a rule for this description already: change its category below.')).toBeInTheDocument();
-    expect(api.calls('POST /paycheck-category-rules')[0]?.body).toEqual({ employer_uuid: acme.uuid, description: 'FED WH', type_key: 'federal_income_tax' });
+    expect(api.calls('POST /paycheck-category-rules')[0]?.body).toEqual({ employer_uuid: acme.uuid, description: 'FED WH', category_uuid: federal.uuid });
     expect(form.getByLabelText(/^Description on the stub/)).toHaveValue('FED WH');
   });
 });

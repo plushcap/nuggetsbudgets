@@ -126,7 +126,8 @@ const ChartFigure: React.FC<ChartFigureProps> = ({ title, summary, columns, rows
               <Table.Header>
                 <Table.Row>
                   {columns.map((column, at) => (
-                    <Table.ColumnHeaderCell key={column} {...(numeric(at) ? { justify: 'end' as const } : {})}>
+                    // By place: two columns may share a name (a ledger may call a paycheck group "Take-home").
+                    <Table.ColumnHeaderCell key={at} {...(numeric(at) ? { justify: 'end' as const } : {})}>
                       {column}
                     </Table.ColumnHeaderCell>
                   ))}

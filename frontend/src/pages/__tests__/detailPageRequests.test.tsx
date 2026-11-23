@@ -182,7 +182,7 @@ describe('detail-page requests', () => {
     // The list of periods once (a budget event is dated by its period), never a call per period.
     expect(sent.filter((u) => u.startsWith('/api/budgets/periods'))).toEqual(['/api/budgets/periods']);
     expect(sent.filter((u) => u.startsWith(`/api/budget-items/${ITEM_UUID}/history`))).toEqual([
-      `/api/budget-items/${ITEM_UUID}/history?periods=24`,
+      `/api/budget-items/${ITEM_UUID}/history?periods=48`,
     ]);
     // The item's budget events for the activity stream, and its rules for the automation note: one request each.
     expect(sent.filter((u) => u.startsWith('/api/budgets/events'))).toEqual([`/api/budgets/events?budget_item_uuid=${ITEM_UUID}&limit=500`]);
@@ -268,7 +268,7 @@ describe('detail-page error states', () => {
     expect((await screen.findAllByRole('alert')).map((a) => a.textContent).join(' ')).toMatch(/boom/);
   });
 
-  it('ViewBudgetItemPage shows a failed transaction request instead of an empty chart', async () => {
+  it('ViewBudgetItemPage shows a failed transaction request instead of an empty list', async () => {
     currentItem = item({ type: 'Monthly', rollover: false });
     failing = /^\/api\/transactions$/;
     await requestsOf('/b/:budgetItemUuid', `/b/${ITEM_UUID}`, <ViewBudgetItemPage />);

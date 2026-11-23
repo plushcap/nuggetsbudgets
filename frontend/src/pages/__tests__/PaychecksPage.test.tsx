@@ -5,12 +5,13 @@ import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { apiError, mockApi, type ApiRoute } from '../../test/apiServer';
 import { pinTimeZone } from '../../test/timeZone';
-import { builtin, employer, line, listItem, paycheck, paycheckPage, person, report } from '../../test/paycheckFixtures';
+import { categoryAt, defaultTree, employer, groupOf, lineItem, listItem, paycheck, paycheckPage, person, report, totalsFrom } from '../../test/paycheckFixtures';
 import PaychecksPage from '../PaychecksPage';
 
 /**
- * Paychecks: the year's figures from GET /paychecks/summary, the filters in the address, and a
- * table of GET /paychecks with each one's gross, taxes, other deductions (as printed) and net.
+ * Paychecks: the year's figures from GET /paychecks/summary by effect on pay (gross, what came off
+ * it, take-home, and what was paid on top), the filters in the address, and a table of GET
+ * /paychecks with each one's gross, what came off it (as printed) and net.
  */
 
 Object.assign(Element.prototype, { hasPointerCapture: () => false, setPointerCapture: () => {}, releasePointerCapture: () => {}, scrollIntoView: () => {} });
@@ -23,22 +24,38 @@ const first = paycheck({
   n: 1,
   person: robin,
   employer: acme,
-  lines: [
-    line(1, builtin('regular_pay'), 'REGULAR', '2500.00', { hours: '80.00', rate: '31.2500' }),
-    line(2, builtin('federal_income_tax'), 'FED WH', '-300.00'),
-    line(3, builtin('social_security'), 'FICA', '-155.00'),
-    line(4, builtin('traditional_401k'), '401K', '-125.00'),
-    line(5, builtin('medical'), 'MED PRETAX', '-80.50'),
+  line_items: [
+    lineItem(1, categoryAt('Earnings › Regular pay'), 'REGULAR', '2500.00', { hours: '80.00', rate: '31.2500' }),
+    lineItem(2, categoryAt('Taxes › Federal income tax'), 'FED WH', '-300.00'),
+    lineItem(3, categoryAt('Taxes › Social Security'), 'FICA', '-155.00'),
+    lineItem(4, categoryAt('Retirement › Traditional 401(k)/403(b)'), '401K', '-125.00'),
+    lineItem(5, categoryAt('Health & benefits › Medical'), 'MED PRETAX', '-80.50'),
   ],
   attachment_count: 1,
 });
-const second = paycheck({ n: 2, person: robin, employer: acme, pay_date: '2026-10-30', sequence: 2, lines: [line(6, builtin('bonus'), 'BONUS', '500.00'), line(7, builtin('federal_income_tax'), 'FED WH', '-110.00')] });
+const second = paycheck({
+  n: 2,
+  person: robin,
+  employer: acme,
+  pay_date: '2026-10-30',
+  sequence: 2,
+  line_items: [lineItem(6, categoryAt('Earnings › Bonus'), 'BONUS', '500.00'), lineItem(7, categoryAt('Taxes › Federal income tax'), 'FED WH', '-110.00')],
+});
 
+const tree = defaultTree();
+const yearTotals = (earnings: string, taxes: string, retirement: string, health: string, employerPaid: string) =>
+  totalsFrom([
+    [groupOf(tree, 'Earnings'), earnings],
+    [groupOf(tree, 'Taxes'), taxes],
+    [groupOf(tree, 'Retirement'), retirement],
+    [groupOf(tree, 'Health & benefits'), health],
+    [groupOf(tree, 'Employer-paid'), employerPaid],
+  ]);
 const yearSummary = report({
   period: 'year',
   periods: [
-    { period: '2025', paycheck_count: 20, gross_pay: '50000.00', net_pay: '36000.00', totals: { earnings: '50000.00', taxes: '-9000.00', retirement: '-4000.00', health_benefits: '-1000.00', other_deductions: '0.00', employer_paid: '2000.00' } },
-    { period: '2026', paycheck_count: 2, gross_pay: '3000.00', net_pay: '2229.50', totals: { earnings: '3000.00', taxes: '-565.00', retirement: '-125.00', health_benefits: '-80.50', other_deductions: '0.00', employer_paid: '0.00' } },
+    { period: '2025', paycheck_count: 20, gross_pay: '50000.00', net_pay: '36000.00', ...yearTotals('50000.00', '-9000.00', '-4000.00', '-1000.00', '2000.00') },
+    { period: '2026', paycheck_count: 2, gross_pay: '3000.00', net_pay: '2229.50', ...yearTotals('3000.00', '-565.00', '-125.00', '-80.50', '0.00') },
   ],
   rows: [],
 });
@@ -77,7 +94,7 @@ afterEach(() => {
 describe('Paychecks', () => {
   pinTimeZone('UTC', '2026-11-14T12:00:00Z');
 
-  it('shows this year’s figures and its paychecks, deductions as printed', async () => {
+  it('shows this year’s figures and its paychecks, what came off them as printed', async () => {
     show();
     expect(await screen.findByRole('heading', { level: 1, name: 'Paychecks' })).toBeInTheDocument();
     await screen.findByRole('link', { name: /Nov 13, 2026, Robin, Acme Corp/ });
@@ -89,14 +106,15 @@ describe('Paychecks', () => {
 
     const band = within(screen.getByRole('group', { name: 'Paychecks, 2026 to date' }));
     await waitFor(() => expect(band.getByText('$3,000.00')).toBeInTheDocument());
-    expect(band.getByText('$565.00')).toBeInTheDocument();
-    expect(band.getByText('$125.00')).toBeInTheDocument();
+    // Taxes 565, retirement 125, health 80.50: 770.50 came off; nothing paid on top this year.
+    expect(band.getByText('Taken out').closest('.stat')).toHaveTextContent('$770.50');
     expect(band.getByText('$2,229.50')).toBeInTheDocument();
     expect(band.getByText(/2 paychecks/)).toBeInTheDocument();
+    expect(band.queryByText('Paid on top')).toBeNull();
 
     expect(rows()).toEqual([
-      ['Nov 13, 2026Robin · Acme Corp', 'Robin', 'Acme Corp', '$2,500.00', '$455.00', '$205.50', '$1,839.50', ''],
-      ['Oct 30, 2026 · check 2Robin · Acme Corp', 'Robin', 'Acme Corp', '$500.00', '$110.00', '$0.00', '$390.00', ''],
+      ['Nov 13, 2026Robin · Acme Corp', 'Robin', 'Acme Corp', '$2,500.00', '$660.50', '$1,839.50', ''],
+      ['Oct 30, 2026 · check 2Robin · Acme Corp', 'Robin', 'Acme Corp', '$500.00', '$110.00', '$390.00', ''],
     ]);
     // A paperclip where a document is attached.
     expect(screen.getByRole('img', { name: '1 document' })).toBeInTheDocument();
@@ -120,8 +138,10 @@ describe('Paychecks', () => {
       expect(last?.query.get('from')).toBeNull();
       expect(last?.query.get('person')).toBe(kit.uuid);
     });
-    // Every year's figures: 2025's and 2026's.
-    expect(await within(screen.getByRole('group', { name: 'Paychecks, All years' })).findByText('$53,000.00')).toBeInTheDocument();
+    // Every year's figures: 2025's and 2026's, with what the employer paid on top in 2025.
+    const all = within(screen.getByRole('group', { name: 'Paychecks, All years' }));
+    expect(await all.findByText('$53,000.00')).toBeInTheDocument();
+    expect(all.getByText('Paid on top').closest('.stat')).toHaveTextContent('$2,000.00');
   });
 
   it('says when there are none yet, and offers to add one', async () => {

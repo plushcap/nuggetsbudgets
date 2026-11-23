@@ -4,6 +4,7 @@ import type {
   EmployerUpdateBody,
   PaycheckCategoryCreateBody,
   PaycheckCategoryMergeBody,
+  PaycheckCategoryOrderBody,
   PaycheckCategoryRuleCreateBody,
   PaycheckCategoryRuleUpdateBody,
   PaycheckCategoryUpdateBody,
@@ -27,6 +28,8 @@ import {
   getPaycheckSummary,
   getPaychecks,
   mergePaycheckCategory,
+  reorderPaycheckCategories,
+  restorePaycheckCategoryDefaults,
   updateEmployer,
   updatePaycheck,
   updatePaycheckCategory,
@@ -38,7 +41,7 @@ import {
   type PaycheckUpdateInput,
 } from '../../services/api';
 import { paycheckKeys } from './keys';
-import { useKeepPreviousLedgerData } from './invalidation';
+import { invalidateRetirementModels, useKeepPreviousLedgerData } from './invalidation';
 
 type QueryOverrides = { meta?: Record<string, unknown>; enabled?: boolean };
 
@@ -53,7 +56,7 @@ export function usePaychecksQuery(params: PaycheckListParams, options?: QueryOve
   });
 }
 
-/** One paycheck with its lines and deposits. `undefined` disables it. */
+/** One paycheck with its line items and deposits. `undefined` disables it. */
 export function usePaycheckQuery(uuid: string | undefined, options?: QueryOverrides) {
   return useQuery({
     queryKey: paycheckKeys.detail(uuid ?? ''),
@@ -87,7 +90,7 @@ export function useEmployersQuery(includeArchived = false, options?: QueryOverri
   return useQuery({ queryKey: paycheckKeys.employers(includeArchived), queryFn: () => getEmployers(includeArchived), ...options });
 }
 
-/** The paycheck category tree: the built-in types and the ledger's own, in tree order. */
+/** The ledger's paycheck category tree: its groups in order, each with its categories. */
 export function usePaycheckCategoriesQuery(options?: QueryOverrides) {
   return useQuery({ queryKey: paycheckKeys.categories(), queryFn: getPaycheckCategories, ...options });
 }
@@ -102,13 +105,19 @@ export function usePaycheckCategoryRulesQuery(employer: string | undefined, opti
   });
 }
 
-/** Every write here invalidates everything paycheck-shaped: lists, details, the summary, the tree's counts, the rules. */
+/**
+ * Every write here invalidates everything paycheck-shaped: lists, details, the summary, the tree
+ * and its counts, the rules (a category's name and group show on all of them). And every
+ * retirement plan's model: its paycheck hints read the paychecks by what their categories count
+ * as, and name the premium categories.
+ */
 function usePaycheckWrite<A, R>(write: (args: A) => Promise<R>) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: write,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: paycheckKeys.all });
+      invalidateRetirementModels(queryClient);
     },
   });
 }
@@ -138,6 +147,21 @@ export const useUpdatePaycheckCategoryMutation = () =>
 export const useDeletePaycheckCategoryMutation = () => usePaycheckWrite((uuid: string) => deletePaycheckCategory(uuid));
 export const useMergePaycheckCategoryMutation = () =>
   usePaycheckWrite(({ uuid, body }: { uuid: string; body: PaycheckCategoryMergeBody }) => mergePaycheckCategory(uuid, body));
+
+/** Reorders the groups, or one group's categories. The answer is the tree, shown at once while everything paycheck-shaped refetches. */
+export function useReorderPaycheckCategoriesMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: PaycheckCategoryOrderBody) => reorderPaycheckCategories(body),
+    onSuccess: (tree) => {
+      queryClient.setQueryData(paycheckKeys.categories(), tree);
+      void queryClient.invalidateQueries({ queryKey: paycheckKeys.all });
+      invalidateRetirementModels(queryClient);
+    },
+  });
+}
+
+export const useRestorePaycheckCategoryDefaultsMutation = () => usePaycheckWrite(() => restorePaycheckCategoryDefaults());
 
 export const useCreatePaycheckCategoryRuleMutation = () => usePaycheckWrite((body: PaycheckCategoryRuleCreateBody) => createPaycheckCategoryRule(body));
 export const useUpdatePaycheckCategoryRuleMutation = () =>

@@ -1,20 +1,21 @@
 import { sql, type RawBuilder } from 'kysely';
 import {
-  PAYCHECK_BUILTIN_TYPE_KEYS,
-  PAYCHECK_LINE_GROUPS,
+  PAYCHECK_EFFECTS,
   paycheckAmount,
-  paycheckLineGroup,
+  paycheckEffect,
   paycheckTotals,
   type PaycheckBulkCreateBody,
   type PaycheckBulkResponse,
   type PaycheckCreateBody,
   type PaycheckDepositResponse,
   type PaycheckDepositsBody,
+  type PaycheckEffect,
+  type PaycheckEffectTotals,
+  type PaycheckGroupTotal,
   type PaycheckLatestQuery,
-  type PaycheckLineGroup,
-  type PaycheckLineInput,
-  type PaycheckLineResponse,
-  type PaycheckLinesBody,
+  type PaycheckLineItemInput,
+  type PaycheckLineItemResponse,
+  type PaycheckLineItemsBody,
   type PaycheckListItem,
   type PaycheckListQuery,
   type PaycheckListResponse,
@@ -28,13 +29,14 @@ import { errorCode, errorConstraint } from '../../utils/errors.js';
 import { centsToAmount, invalidAmountAnswer, numericToCents, readCents } from '../../utils/money.js';
 import { createLogger } from '../../utils/logger.js';
 import { DomainError } from '../domainErrors.js';
-import { categoryRef, categoryRefColumns, categoryRefJoins, resolveCategory, type CategoryRefColumns, type FiledCategory } from './categories.js';
+import { categoryRef, categoryRefColumns, categoryRefJoins, resolveCategories, takesHours, type CategoryRefColumns, type FiledCategory } from './categories.js';
 import { employerIdByUuid } from './employers.js';
 import { rememberRules } from './rules.js';
 import {
   PaycheckError,
   duplicatePaycheck,
-  hoursOnNonEarnings,
+  groupNotCategory,
+  hoursNotAllowed,
   invalidReference,
   paycheckNotFound,
   paycheckNotSaved,
@@ -50,28 +52,30 @@ const logger = createLogger({ service: 'PaycheckService' });
  * runs on the request's tenant transaction (getDb(), RLS); nothing here writes a transaction or a
  * budget event, so a closed budget period doesn't stop it.
  *
- * A paycheck and its lines are written in one transaction, and the database checks at COMMIT
- * that the earnings lines add up to gross pay and gross pay plus the tax and deduction lines is
- * net pay (paychecks_totals). The service checks the same first, with paycheckTotals, so the
- * refusal (409 PAYCHECK_TOTALS_MISMATCH) can say what the lines make; and it has the database
- * check before it answers ({@link checkTotalsNow}), so a bulk call's row fails in its own
- * savepoint rather than at the COMMIT of all of them.
+ * A paycheck and its line items are written in one transaction, and the database checks at
+ * COMMIT that the line items whose group adds to gross pay add up to gross pay and gross pay plus
+ * those whose group comes off net pay is net pay (paychecks_totals). The service checks the same
+ * first, with paycheckTotals, so the refusal (409 PAYCHECK_TOTALS_MISMATCH) can say what the line
+ * items make; and it has the database check before it answers ({@link checkTotalsNow}), so a bulk
+ * call's row fails in its own savepoint rather than at the COMMIT of all of them.
  *
  * Each uuid a body names resolves in this ledger, else 400 INVALID_REFERENCE naming the field
- * (another ledger's row answers as no row): the person, the employer, each line's category and
- * each deposit's transaction. A line's group is its category's; hours and a rate only on an
- * earnings line (400 HOURS_ON_NON_EARNINGS). Filing a line makes its employer's rule for the
- * description, the first time (rules.ts). A text too long for its column is refused (400), never
- * a 500: the schemas' limits and paycheckMatchText keep them inside, and refusingTextTooLong is
- * the net under them.
+ * (another ledger's row answers as no row): the person, the employer, each line item's category
+ * (a category, never a group: 400 GROUP_NOT_CATEGORY) and each deposit's transaction. A line
+ * item's effect is its category's group's; hours and a rate only under a group that adds to gross
+ * pay (400 HOURS_NOT_ALLOWED). Filing a line item makes its employer's rule for the description,
+ * the first time (rules.ts). A text too long for its column is refused (400), never a 500: the
+ * schemas' limits and paycheckMatchText keep them inside, and refusingTextTooLong is the net
+ * under them.
  */
 
 /** The deferred triggers that check a paycheck's totals (the migration's constraint triggers). */
 const TOTALS_CONSTRAINT = 'paychecks_totals';
+/** What trg_paycheck_line_items_category raises: hours under a group that doesn't add to gross, a group where a category goes. */
+const LINE_ITEM_HOURS_CONSTRAINT = 'paycheck_line_items_hours';
+const LINE_ITEM_CATEGORY_CONSTRAINT = 'paycheck_line_items_category';
 /** UNIQUE (tenant_id, person_id, employer_id, pay_date, sequence). */
 const IDENTITY_KEY = 'paychecks_identity_key';
-
-const EARNINGS: PaycheckLineGroup = paycheckLineGroup.enum.earnings;
 
 /** Who writes, for the audit columns. */
 export interface PaycheckActor {
@@ -91,7 +95,7 @@ function centsOf(value: number | string, field: string): number {
 /** A decimal the schema has checked (its scale and precision), as text for its NUMERIC column. */
 const decimalText = (value: number | string | null | undefined): string | null => (value === null || value === undefined ? null : String(value).trim());
 
-interface PreparedLine {
+interface PreparedLineItem {
   filed: FiledCategory;
   description: string;
   amountCents: number;
@@ -100,32 +104,34 @@ interface PreparedLine {
   rate: string | null;
 }
 
-/** Each line's category resolved, amounts read, and hours and rate allowed only on earnings, in order. */
-async function prepareLines(lines: readonly PaycheckLineInput[], field = 'lines'): Promise<PreparedLine[]> {
-  const prepared: PreparedLine[] = [];
-  for (const [i, line] of lines.entries()) {
+/** Each line item's category resolved (in one query), amounts read, and hours and rate allowed only under a group that adds to gross pay, in order. */
+async function prepareLineItems(lineItems: readonly PaycheckLineItemInput[], field = 'line_items'): Promise<PreparedLineItem[]> {
+  const filed = await resolveCategories(lineItems.map((item, i) => ({ uuid: item.category_uuid, field: `${field}[${i}].category_uuid` })));
+  return lineItems.map((item, i) => {
     const at = `${field}[${i}]`;
-    const filed = await resolveCategory(line, at);
-    const hours = decimalText(line.hours);
-    const rate = decimalText(line.rate);
-    if ((hours !== null || rate !== null) && filed.line_group !== EARNINGS) throw hoursOnNonEarnings(at);
-    prepared.push({
-      filed,
-      description: line.description,
-      amountCents: centsOf(line.amount, `${at}.amount`),
-      ytdCents: line.ytd_amount === null || line.ytd_amount === undefined ? null : centsOf(line.ytd_amount, `${at}.ytd_amount`),
+    const category = filed[i];
+    if (!category) throw new Error('A line item without its category');
+    const hours = decimalText(item.hours);
+    const rate = decimalText(item.rate);
+    if ((hours !== null || rate !== null) && !takesHours(category.effect)) throw hoursNotAllowed(at);
+    return {
+      filed: category,
+      description: item.description,
+      amountCents: centsOf(item.amount, `${at}.amount`),
+      ytdCents: item.ytd_amount === null || item.ytd_amount === undefined ? null : centsOf(item.ytd_amount, `${at}.ytd_amount`),
       hours,
       rate,
-    });
-  }
-  return prepared;
+    };
+  });
 }
 
-/** Refused (409 PAYCHECK_TOTALS_MISMATCH) unless `lines` make the gross and net pay given, to the cent. */
-function refuseTotals(lines: readonly { line_group: PaycheckLineGroup; amountCents: number }[], grossCents: number, netCents: number): void {
-  const totals = paycheckTotals(lines.map((line) => ({ line_group: line.line_group, amount: centsToAmount(line.amountCents) })));
+/** Refused (409 PAYCHECK_TOTALS_MISMATCH) unless `lineItems` make the gross and net pay given, to the cent. */
+function refuseTotals(lineItems: readonly { effect: PaycheckEffect; amountCents: number }[], grossCents: number, netCents: number): void {
+  const totals = paycheckTotals(lineItems.map((item) => ({ effect: item.effect, amount: centsToAmount(item.amountCents) })));
   if (totals.grossCents !== grossCents || totals.netCents !== netCents) throw totalsMismatch(totals, { grossCents, netCents });
 }
+
+const effectsOf = (lineItems: readonly PreparedLineItem[]) => lineItems.map((item) => ({ effect: item.filed.effect, amountCents: item.amountCents }));
 
 /**
  * The database's totals check, now rather than at COMMIT: a paycheck's lines that don't add up
@@ -134,14 +140,14 @@ function refuseTotals(lines: readonly { line_group: PaycheckLineGroup; amountCen
  */
 async function checkTotalsNow(): Promise<void> {
   try {
-    await sql`SET CONSTRAINTS paychecks_totals, paycheck_lines_totals IMMEDIATE`.execute(getDb());
+    await sql`SET CONSTRAINTS paychecks_totals, paycheck_line_items_totals IMMEDIATE`.execute(getDb());
   } catch (err) {
     if (errorCode(err) === '23514' && errorConstraint(err) === TOTALS_CONSTRAINT) {
-      throw new PaycheckError(409, 'PAYCHECK_TOTALS_MISMATCH', 'The paycheck’s lines don’t add up to its gross and net pay.');
+      throw new PaycheckError(409, 'PAYCHECK_TOTALS_MISMATCH', 'The paycheck’s line items don’t add up to its gross and net pay.');
     }
     throw err;
   }
-  await sql`SET CONSTRAINTS paychecks_totals, paycheck_lines_totals DEFERRED`.execute(getDb());
+  await sql`SET CONSTRAINTS paychecks_totals, paycheck_line_items_totals DEFERRED`.execute(getDb());
 }
 
 interface PreparedHeader {
@@ -202,25 +208,34 @@ async function sameIdentity(header: PreparedHeader, self: number | null): Promis
   return row?.uuid;
 }
 
-async function insertLines(paycheckId: number, lines: readonly PreparedLine[], firstPosition: number): Promise<void> {
-  if (lines.length === 0) return;
-  await getDb()
-    .insertInto('paycheck_lines')
-    .values(
-      lines.map((line, i) => ({
-        paycheck_id: paycheckId,
-        line_group: line.filed.line_group,
-        builtin_type: line.filed.builtin_type,
-        category_id: line.filed.category_id,
-        description: line.description,
-        amount: centsToAmount(line.amountCents),
-        ytd_amount: line.ytdCents === null ? null : centsToAmount(line.ytdCents),
-        hours: line.hours,
-        rate: line.rate,
-        position: firstPosition + i,
-      })),
-    )
-    .execute();
+/**
+ * The line items written. The database checks their categories again, locked (its triggers): a
+ * group whose effect changed, or a category that became a group, after {@link prepareLineItems}
+ * read them but before this statement is the same refusal the service gives, not a 500.
+ */
+async function insertLineItems(paycheckId: number, lineItems: readonly PreparedLineItem[], firstPosition: number): Promise<void> {
+  if (lineItems.length === 0) return;
+  try {
+    await getDb()
+      .insertInto('paycheck_line_items')
+      .values(
+        lineItems.map((item, i) => ({
+          paycheck_id: paycheckId,
+          category_id: item.filed.category_id,
+          description: item.description,
+          amount: centsToAmount(item.amountCents),
+          ytd_amount: item.ytdCents === null ? null : centsToAmount(item.ytdCents),
+          hours: item.hours,
+          rate: item.rate,
+          position: firstPosition + i,
+        })),
+      )
+      .execute();
+  } catch (err) {
+    if (errorCode(err) === '23514' && errorConstraint(err) === LINE_ITEM_HOURS_CONSTRAINT) throw hoursNotAllowed('line_items');
+    if (errorCode(err) === '23514' && errorConstraint(err) === LINE_ITEM_CATEGORY_CONSTRAINT) throw groupNotCategory('line_items');
+    throw err;
+  }
 }
 
 async function linkDeposits(paycheckId: number, transactionIds: readonly number[], actor: PaycheckActor): Promise<void> {
@@ -234,9 +249,9 @@ async function linkDeposits(paycheckId: number, transactionIds: readonly number[
 
 /**
  * Writes one paycheck. Refused 409 DUPLICATE_PAYCHECK, with its uuid, when that person, employer,
- * pay date and sequence are one already: checked before its lines' categories and its deposits
- * are, so an import run again finds its paychecks though a category or a deposit's transaction
- * has gone since.
+ * pay date and sequence are one already: checked before its line items' categories and its
+ * deposits are, so an import run again finds its paychecks though a category or a deposit's
+ * transaction has gone since.
  */
 function writePaycheck(body: PaycheckCreateBody, actor: PaycheckActor): Promise<{ id: number; uuid: string }> {
   return refusingTextTooLong(() => writeNewPaycheck(body, actor));
@@ -246,8 +261,8 @@ async function writeNewPaycheck(body: PaycheckCreateBody, actor: PaycheckActor):
   const header = await prepareHeader(body, body.sequence);
   const already = await sameIdentity(header, null);
   if (already !== undefined) throw duplicatePaycheck(already);
-  const lines = await prepareLines(body.lines);
-  refuseTotals(lines.map((line) => ({ line_group: line.filed.line_group, amountCents: line.amountCents })), header.grossCents, header.netCents);
+  const lineItems = await prepareLineItems(body.line_items);
+  refuseTotals(effectsOf(lineItems), header.grossCents, header.netCents);
   const deposits = await depositIds(body.deposit_transaction_uuids, 'deposit_transaction_uuids');
   const inserted = await getDb()
     .insertInto('paychecks')
@@ -272,14 +287,14 @@ async function writeNewPaycheck(body: PaycheckCreateBody, actor: PaycheckActor):
     if (existing === undefined) throw new Error('A paycheck conflicted with one that is not there');
     throw duplicatePaycheck(existing);
   }
-  await insertLines(inserted.id, lines, 0);
+  await insertLineItems(inserted.id, lineItems, 0);
   await linkDeposits(inserted.id, deposits, actor);
-  await rememberRules(header.employerId, lines, actor.userId);
+  await rememberRules(header.employerId, lineItems, actor.userId);
   await checkTotalsNow();
   return inserted;
 }
 
-/** POST /api/paychecks: a paycheck with every line, and the deposits it went to. */
+/** POST /api/paychecks: a paycheck with every line item, and the deposits it went to. */
 export async function createPaycheck(body: PaycheckCreateBody, actor: PaycheckActor): Promise<PaycheckResponse> {
   const { id } = await writePaycheck(body, actor);
   return paycheckById(id);
@@ -331,7 +346,7 @@ async function lockedPaycheck(uuid: string): Promise<{ id: number; employer_id: 
   return row;
 }
 
-/** PUT /api/paychecks/:uuid: the header and every line replaced (the deposits stay; PUT …/deposits sets them). Without a `sequence`, it keeps its own. */
+/** PUT /api/paychecks/:uuid: the header and every line item replaced (the deposits stay; PUT …/deposits sets them). Without a `sequence`, it keeps its own. */
 export function updatePaycheck(uuid: string, body: PaycheckUpdateBody, actor: PaycheckActor): Promise<PaycheckResponse> {
   return refusingTextTooLong(() => rewritePaycheck(uuid, body, actor));
 }
@@ -339,8 +354,8 @@ export function updatePaycheck(uuid: string, body: PaycheckUpdateBody, actor: Pa
 async function rewritePaycheck(uuid: string, body: PaycheckUpdateBody, actor: PaycheckActor): Promise<PaycheckResponse> {
   const paycheck = await lockedPaycheck(uuid);
   const header = await prepareHeader(body, body.sequence ?? paycheck.sequence);
-  const lines = await prepareLines(body.lines);
-  refuseTotals(lines.map((line) => ({ line_group: line.filed.line_group, amountCents: line.amountCents })), header.grossCents, header.netCents);
+  const lineItems = await prepareLineItems(body.line_items);
+  refuseTotals(effectsOf(lineItems), header.grossCents, header.netCents);
   const other = await sameIdentity(header, paycheck.id);
   if (other !== undefined) throw duplicatePaycheck(other);
   try {
@@ -370,9 +385,9 @@ async function rewritePaycheck(uuid: string, body: PaycheckUpdateBody, actor: Pa
     }
     throw err;
   }
-  await getDb().deleteFrom('paycheck_lines').where('paycheck_id', '=', paycheck.id).execute();
-  await insertLines(paycheck.id, lines, 0);
-  await rememberRules(header.employerId, lines, actor.userId);
+  await getDb().deleteFrom('paycheck_line_items').where('paycheck_id', '=', paycheck.id).execute();
+  await insertLineItems(paycheck.id, lineItems, 0);
+  await rememberRules(header.employerId, lineItems, actor.userId);
   await checkTotalsNow();
   return paycheckById(paycheck.id);
 }
@@ -385,47 +400,50 @@ async function setPay(paycheckId: number, grossCents: number, netCents: number, 
     .execute();
 }
 
-/** PUT /api/paychecks/:uuid/lines: every line replaced, with the gross and net pay they make. */
-export function replacePaycheckLines(uuid: string, body: PaycheckLinesBody, actor: PaycheckActor): Promise<PaycheckResponse> {
-  return refusingTextTooLong(() => replaceLines(uuid, body, actor));
+/** PUT /api/paychecks/:uuid/line-items: every line item replaced, with the gross and net pay they make. */
+export function replacePaycheckLineItems(uuid: string, body: PaycheckLineItemsBody, actor: PaycheckActor): Promise<PaycheckResponse> {
+  return refusingTextTooLong(() => replaceLineItems(uuid, body, actor));
 }
 
-async function replaceLines(uuid: string, body: PaycheckLinesBody, actor: PaycheckActor): Promise<PaycheckResponse> {
+async function replaceLineItems(uuid: string, body: PaycheckLineItemsBody, actor: PaycheckActor): Promise<PaycheckResponse> {
   const paycheck = await lockedPaycheck(uuid);
-  const lines = await prepareLines(body.lines);
+  const lineItems = await prepareLineItems(body.line_items);
   const grossCents = centsOf(body.gross_pay, 'gross_pay');
   const netCents = centsOf(body.net_pay, 'net_pay');
-  refuseTotals(lines.map((line) => ({ line_group: line.filed.line_group, amountCents: line.amountCents })), grossCents, netCents);
+  refuseTotals(effectsOf(lineItems), grossCents, netCents);
   await setPay(paycheck.id, grossCents, netCents, actor);
-  await getDb().deleteFrom('paycheck_lines').where('paycheck_id', '=', paycheck.id).execute();
-  await insertLines(paycheck.id, lines, 0);
-  await rememberRules(paycheck.employer_id, lines, actor.userId);
+  await getDb().deleteFrom('paycheck_line_items').where('paycheck_id', '=', paycheck.id).execute();
+  await insertLineItems(paycheck.id, lineItems, 0);
+  await rememberRules(paycheck.employer_id, lineItems, actor.userId);
   await checkTotalsNow();
   return paycheckById(paycheck.id);
 }
 
-/** POST /api/paychecks/:uuid/lines: lines added after the others, with the gross and net pay all of them make. */
-export function addPaycheckLines(uuid: string, body: PaycheckLinesBody, actor: PaycheckActor): Promise<PaycheckResponse> {
-  return refusingTextTooLong(() => addLines(uuid, body, actor));
+/** POST /api/paychecks/:uuid/line-items: line items added after the others, with the gross and net pay all of them make. */
+export function addPaycheckLineItems(uuid: string, body: PaycheckLineItemsBody, actor: PaycheckActor): Promise<PaycheckResponse> {
+  return refusingTextTooLong(() => addLineItems(uuid, body, actor));
 }
 
-async function addLines(uuid: string, body: PaycheckLinesBody, actor: PaycheckActor): Promise<PaycheckResponse> {
+async function addLineItems(uuid: string, body: PaycheckLineItemsBody, actor: PaycheckActor): Promise<PaycheckResponse> {
   const paycheck = await lockedPaycheck(uuid);
-  const lines = await prepareLines(body.lines);
+  const lineItems = await prepareLineItems(body.line_items);
   const grossCents = centsOf(body.gross_pay, 'gross_pay');
   const netCents = centsOf(body.net_pay, 'net_pay');
-  const existing = await getDb().selectFrom('paycheck_lines').select(['line_group', 'amount', 'position']).where('paycheck_id', '=', paycheck.id).execute();
+  const existing = await sql<{ effect: string; amount: string; position: number }>`
+    SELECT g.effect, l.amount, l.position
+      FROM paycheck_line_items l
+      JOIN paycheck_categories c ON c.id = l.category_id
+      JOIN paycheck_categories g ON g.id = c.parent_id
+     WHERE l.paycheck_id = ${paycheck.id}
+  `.execute(getDb());
   refuseTotals(
-    [
-      ...existing.map((line) => ({ line_group: paycheckLineGroup.parse(line.line_group), amountCents: numericToCents(line.amount) })),
-      ...lines.map((line) => ({ line_group: line.filed.line_group, amountCents: line.amountCents })),
-    ],
+    [...existing.rows.map((item) => ({ effect: paycheckEffect.parse(item.effect), amountCents: numericToCents(item.amount) })), ...effectsOf(lineItems)],
     grossCents,
     netCents,
   );
   await setPay(paycheck.id, grossCents, netCents, actor);
-  await insertLines(paycheck.id, lines, existing.reduce((max, line) => Math.max(max, line.position + 1), 0));
-  await rememberRules(paycheck.employer_id, lines, actor.userId);
+  await insertLineItems(paycheck.id, lineItems, existing.rows.reduce((max, item) => Math.max(max, item.position + 1), 0));
+  await rememberRules(paycheck.employer_id, lineItems, actor.userId);
   await checkTotalsNow();
   return paycheckById(paycheck.id);
 }
@@ -444,7 +462,7 @@ export async function setPaycheckDeposits(uuid: string, body: PaycheckDepositsBo
 }
 
 /**
- * DELETE /api/paychecks/:uuid, in the caller's transaction: the paycheck, with its lines, deposit
+ * DELETE /api/paychecks/:uuid, in the caller's transaction: the paycheck, with its line items, deposit
  * links and attachments' rows. Answers the attachments' stored file names, for the caller to
  * remove once this has committed.
  */
@@ -478,7 +496,39 @@ interface PaycheckRow {
   updated_at: Date;
 }
 
-const emptyTotals = (): Record<PaycheckLineGroup, number> => Object.fromEntries(PAYCHECK_LINE_GROUPS.map((group) => [group, 0])) as Record<PaycheckLineGroup, number>;
+/** A group's line items added up in some paychecks (or a period), as the totals query reads them. */
+interface GroupTotalRow {
+  key: string | number;
+  group_id: number;
+  group_uuid: string;
+  group_name: string;
+  group_effect: string;
+  group_position: number;
+  amount: string;
+}
+
+/** Totals rows by their key (a paycheck's id, a period), each list in the groups' order, and each key's totals by effect. */
+function groupTotalsBy(rows: readonly GroupTotalRow[]): Map<string | number, { totals: PaycheckGroupTotal[]; effect_totals: PaycheckEffectTotals }> {
+  const out = new Map<string | number, { totals: PaycheckGroupTotal[]; effect_totals: PaycheckEffectTotals; cents: Record<PaycheckEffect, number> }>();
+  const sorted = [...rows].sort((a, b) => a.group_position - b.group_position || a.group_name.localeCompare(b.group_name) || a.group_id - b.group_id);
+  for (const row of sorted) {
+    const of = out.get(row.key) ?? { totals: [], effect_totals: emptyEffectTotals(), cents: { adds_to_gross: 0, comes_off_net: 0, no_effect: 0 } };
+    const effect = paycheckEffect.parse(row.group_effect);
+    const cents = numericToCents(row.amount);
+    of.totals.push({ group: { uuid: row.group_uuid, name: row.group_name, effect }, amount: paycheckAmount(cents) });
+    of.cents[effect] += cents;
+    of.effect_totals[effect] = paycheckAmount(of.cents[effect]);
+    out.set(row.key, of);
+  }
+  return new Map([...out].map(([key, { totals, effect_totals }]) => [key, { totals, effect_totals }]));
+}
+
+const emptyEffectTotals = (): PaycheckEffectTotals => Object.fromEntries(PAYCHECK_EFFECTS.map((effect) => [effect, 0])) as PaycheckEffectTotals;
+const NO_TOTALS = (): { totals: PaycheckGroupTotal[]; effect_totals: PaycheckEffectTotals } => ({ totals: [], effect_totals: emptyEffectTotals() });
+
+/** The columns and joins that add line items up by their category's group, for line items `l`. */
+const GROUP_TOTAL_COLUMNS = sql`g.id AS group_id, g.uuid AS group_uuid, g.name AS group_name, g.effect AS group_effect, g.position AS group_position, sum(l.amount) AS amount`;
+const GROUP_JOINS = sql`JOIN paycheck_categories c ON c.id = l.category_id JOIN paycheck_categories g ON g.id = c.parent_id`;
 
 /** The paychecks `ids` name, as a list shows them, in the order of `ids`; with their notes, for {@link paychecksByIds}. */
 async function listItems(ids: readonly number[]): Promise<Array<PaycheckListItem & { id: number; notes: string | null }>> {
@@ -491,8 +541,11 @@ async function listItems(ids: readonly number[]): Promise<Array<PaycheckListItem
       JOIN employers e ON e.id = p.employer_id
      WHERE p.id = ANY(${[...ids]}::int[])
   `.execute(getDb());
-  const totals = await sql<{ paycheck_id: number; line_group: string; amount: string }>`
-    SELECT paycheck_id, line_group, sum(amount) AS amount FROM paycheck_lines WHERE paycheck_id = ANY(${[...ids]}::int[]) GROUP BY paycheck_id, line_group
+  const totals = await sql<GroupTotalRow>`
+    SELECT l.paycheck_id AS key, ${GROUP_TOTAL_COLUMNS}
+      FROM paycheck_line_items l ${GROUP_JOINS}
+     WHERE l.paycheck_id = ANY(${[...ids]}::int[])
+     GROUP BY l.paycheck_id, g.id
   `.execute(getDb());
   const deposits = await sql<{ paycheck_id: number; total: string; n: number }>`
     SELECT d.paycheck_id, COALESCE(sum(t.amount), 0) AS total, count(*)::int AS n
@@ -503,12 +556,7 @@ async function listItems(ids: readonly number[]): Promise<Array<PaycheckListItem
   const attachments = await sql<{ paycheck_id: number; n: number }>`
     SELECT paycheck_id, count(*)::int AS n FROM attachments WHERE paycheck_id = ANY(${[...ids]}::int[]) GROUP BY paycheck_id
   `.execute(getDb());
-  const totalsOf = new Map<number, Record<PaycheckLineGroup, number>>();
-  for (const t of totals.rows) {
-    const of = totalsOf.get(t.paycheck_id) ?? emptyTotals();
-    of[paycheckLineGroup.parse(t.line_group)] = paycheckAmount(numericToCents(t.amount));
-    totalsOf.set(t.paycheck_id, of);
-  }
+  const totalsOf = groupTotalsBy(totals.rows);
   const depositsOf = new Map(deposits.rows.map((d) => [d.paycheck_id, d]));
   const attachmentsOf = new Map(attachments.rows.map((a) => [a.paycheck_id, a.n]));
   const byId = new Map(rows.rows.map((row) => [row.id, row]));
@@ -528,7 +576,7 @@ async function listItems(ids: readonly number[]): Promise<Array<PaycheckListItem
         sequence: row.sequence,
         gross_pay: paycheckAmount(numericToCents(row.gross_pay)),
         net_pay: paycheckAmount(numericToCents(row.net_pay)),
-        totals: totalsOf.get(id) ?? emptyTotals(),
+        ...(totalsOf.get(id) ?? NO_TOTALS()),
         deposits_total: paycheckAmount(numericToCents(deposit?.total ?? null)),
         deposit_count: deposit?.n ?? 0,
         attachment_count: attachmentsOf.get(id) ?? 0,
@@ -540,10 +588,9 @@ async function listItems(ids: readonly number[]): Promise<Array<PaycheckListItem
   });
 }
 
-interface LineRow extends CategoryRefColumns {
+interface LineItemRow extends CategoryRefColumns {
   paycheck_id: number;
   uuid: string;
-  line_group: string;
   description: string;
   amount: string;
   ytd_amount: string | null;
@@ -552,13 +599,13 @@ interface LineRow extends CategoryRefColumns {
   position: number;
 }
 
-/** The paychecks `ids` name, whole (lines and deposits), in the order of `ids`. */
+/** The paychecks `ids` name, whole (line items and deposits), in the order of `ids`. */
 async function paychecksByIds(ids: readonly number[]): Promise<PaycheckResponse[]> {
   const items = await listItems(ids);
   if (items.length === 0) return [];
-  const lines = await sql<LineRow>`
-    SELECT l.paycheck_id, l.uuid, l.line_group, l.description, l.amount, l.ytd_amount, l.hours, l.rate, l.position, ${categoryRefColumns('l')}
-      FROM paycheck_lines l
+  const lineItems = await sql<LineItemRow>`
+    SELECT l.paycheck_id, l.uuid, l.description, l.amount, l.ytd_amount, l.hours, l.rate, l.position, ${categoryRefColumns()}
+      FROM paycheck_line_items l
       ${categoryRefJoins('l')}
      WHERE l.paycheck_id = ANY(${[...ids]}::int[])
      ORDER BY l.paycheck_id, l.position, l.id
@@ -571,12 +618,11 @@ async function paychecksByIds(ids: readonly number[]): Promise<PaycheckResponse[
      WHERE d.paycheck_id = ANY(${[...ids]}::int[])
      ORDER BY d.paycheck_id, t.transaction_date, t.id
   `.execute(getDb());
-  const linesOf = new Map<number, PaycheckLineResponse[]>();
-  for (const line of lines.rows) {
-    const list = linesOf.get(line.paycheck_id) ?? [];
+  const lineItemsOf = new Map<number, PaycheckLineItemResponse[]>();
+  for (const line of lineItems.rows) {
+    const list = lineItemsOf.get(line.paycheck_id) ?? [];
     list.push({
       uuid: line.uuid,
-      line_group: paycheckLineGroup.parse(line.line_group),
       category: categoryRef(line),
       description: line.description,
       amount: paycheckAmount(numericToCents(line.amount)),
@@ -585,7 +631,7 @@ async function paychecksByIds(ids: readonly number[]): Promise<PaycheckResponse[
       rate: line.rate === null ? null : Number(line.rate),
       position: line.position,
     });
-    linesOf.set(line.paycheck_id, list);
+    lineItemsOf.set(line.paycheck_id, list);
   }
   const depositsOf = new Map<number, PaycheckDepositResponse[]>();
   for (const deposit of deposits.rows) {
@@ -599,7 +645,7 @@ async function paychecksByIds(ids: readonly number[]): Promise<PaycheckResponse[
     });
     depositsOf.set(deposit.paycheck_id, list);
   }
-  return items.map(({ id, ...item }) => ({ ...item, lines: linesOf.get(id) ?? [], deposits: depositsOf.get(id) ?? [] }));
+  return items.map(({ id, ...item }) => ({ ...item, line_items: lineItemsOf.get(id) ?? [], deposits: depositsOf.get(id) ?? [] }));
 }
 
 async function paycheckById(id: number): Promise<PaycheckResponse> {
@@ -651,15 +697,11 @@ export async function latestPaycheck(query: PaycheckLatestQuery): Promise<Payche
   return paycheckById(id);
 }
 
-const BUILTIN_ORDER = new Map(PAYCHECK_BUILTIN_TYPE_KEYS.map((key, i) => [key, i]));
-const GROUP_ORDER = new Map(PAYCHECK_LINE_GROUPS.map((group, i) => [group, i]));
-
 /**
  * GET /api/paychecks/summary: by month ('YYYY-MM') or year ('YYYY') of the pay date, oldest
- * first, each period's paychecks counted with their gross and net pay and each group's lines;
- * and each category's lines added up in it (a built-in type, a type of the ledger's or a detail),
- * with the hours of its earnings lines. For everyone, a person or an employer, in a range of pay
- * dates.
+ * first, each period's paychecks counted with their gross and net pay, each group's line items
+ * (and each effect's); and each category's line items added up in it, with their hours, in the
+ * tree's order. For everyone, a person or an employer, in a range of pay dates.
  */
 export async function paycheckSummary(query: PaycheckSummaryQuery): Promise<PaycheckReport> {
   const where = listConditions(query);
@@ -669,38 +711,22 @@ export async function paycheckSummary(query: PaycheckSummaryQuery): Promise<Payc
     SELECT ${periodOf} AS period, count(*)::int AS n, sum(p.gross_pay) AS gross, sum(p.net_pay) AS net
       FROM paychecks p WHERE ${where} GROUP BY 1 ORDER BY 1
   `.execute(getDb());
-  const groups = await sql<{ period: string; line_group: string; amount: string }>`
-    SELECT ${periodOf} AS period, l.line_group, sum(l.amount) AS amount
-      FROM paycheck_lines l JOIN paychecks p ON p.id = l.paycheck_id
+  const groups = await sql<GroupTotalRow>`
+    SELECT ${periodOf} AS key, ${GROUP_TOTAL_COLUMNS}
+      FROM paycheck_line_items l JOIN paychecks p ON p.id = l.paycheck_id ${GROUP_JOINS}
      WHERE ${where}
-     GROUP BY 1, 2
+     GROUP BY 1, g.id
   `.execute(getDb());
   const rows = await sql<CategoryRefColumns & { period: string; amount: string; hours: string | null }>`
-    SELECT s.period, s.amount, s.hours, ${categoryRefColumns('s')}
-      FROM (SELECT ${periodOf} AS period, l.builtin_type, l.category_id, sum(l.amount) AS amount, sum(l.hours) AS hours
-              FROM paycheck_lines l JOIN paychecks p ON p.id = l.paycheck_id
+    SELECT s.period, s.amount, s.hours, ${categoryRefColumns()}
+      FROM (SELECT ${periodOf} AS period, l.category_id, sum(l.amount) AS amount, sum(l.hours) AS hours
+              FROM paycheck_line_items l JOIN paychecks p ON p.id = l.paycheck_id
              WHERE ${where}
-             GROUP BY 1, 2, 3) s
+             GROUP BY 1, 2) s
       ${categoryRefJoins('s')}
+     ORDER BY s.period, g.position, g.name, g.id, c.position, c.name, c.id
   `.execute(getDb());
-  const totalsOf = new Map<string, Record<PaycheckLineGroup, number>>();
-  for (const g of groups.rows) {
-    const of = totalsOf.get(g.period) ?? emptyTotals();
-    of[paycheckLineGroup.parse(g.line_group)] = paycheckAmount(numericToCents(g.amount));
-    totalsOf.set(g.period, of);
-  }
-  const answered = rows.rows.map((row) => ({
-    period: row.period,
-    category: categoryRef(row),
-    amount: paycheckAmount(numericToCents(row.amount)),
-    hours: row.hours === null ? null : Number(row.hours),
-  }));
-  const rank = (category: (typeof answered)[number]['category']) => [GROUP_ORDER.get(category.line_group) ?? 0, category.key !== null ? (BUILTIN_ORDER.get(category.key) ?? 0) : PAYCHECK_BUILTIN_TYPE_KEYS.length] as const;
-  answered.sort((a, b) => {
-    const [ga, ta] = rank(a.category);
-    const [gb, tb] = rank(b.category);
-    return a.period.localeCompare(b.period) || ga - gb || ta - tb || a.category.path.localeCompare(b.category.path);
-  });
+  const totalsOf = groupTotalsBy(groups.rows);
   return {
     period: query.period,
     periods: periods.rows.map((p) => ({
@@ -708,8 +734,13 @@ export async function paycheckSummary(query: PaycheckSummaryQuery): Promise<Payc
       paycheck_count: p.n,
       gross_pay: paycheckAmount(numericToCents(p.gross)),
       net_pay: paycheckAmount(numericToCents(p.net)),
-      totals: totalsOf.get(p.period) ?? emptyTotals(),
+      ...(totalsOf.get(p.period) ?? NO_TOTALS()),
     })),
-    rows: answered,
+    rows: rows.rows.map((row) => ({
+      period: row.period,
+      category: categoryRef(row),
+      amount: paycheckAmount(numericToCents(row.amount)),
+      hours: row.hours === null ? null : Number(row.hours),
+    })),
   };
 }

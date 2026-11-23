@@ -2,22 +2,27 @@
  * Paycheck fixtures for page tests, as the API sends them (NUMERIC as pg's strings), each
  * checked against its `@nuggets/shared` schema where it is built, as ./fixtures.ts does. The
  * figures are made up.
+ *
+ * The category tree is the ledger's own: `defaultTree()` is the one a new ledger is seeded with
+ * (PAYCHECK_CATEGORY_DEFAULTS), and a test changes it as a ledger would (`withCategories`, or a
+ * group or category of its own).
  */
 import type { z } from 'zod';
 import {
-  PAYCHECK_BUILTIN_TYPES,
-  PAYCHECK_LINE_GROUPS,
-  PAYCHECK_LINE_GROUP_NAMES,
+  PAYCHECK_CATEGORY_DEFAULTS,
+  PAYCHECK_EFFECTS,
   answerProblem,
   employerResponseSchema,
   householdPersonSchema,
   paycheckCategoryNodeSchema,
   paycheckCategoryRuleResponseSchema,
-  paycheckLineResponseSchema,
+  paycheckCategoryTreeSchema,
+  paycheckGroupNodeSchema,
+  paycheckLineItemResponseSchema,
   paycheckListItemSchema,
   paycheckReportSchema,
   paycheckResponseSchema,
-  type PaycheckLineGroup,
+  type PaycheckEffect,
 } from '@nuggets/shared';
 import { uuidFor } from './fixtures';
 
@@ -59,104 +64,100 @@ export const employer = (n: number, name: string, overrides: Partial<EmployerWir
     ...overrides,
   });
 
-export type NodeWire = z.input<typeof paycheckCategoryNodeSchema>;
+// --- the category tree ----------------------------------------------------------
 
-/** The built-in types as the tree lists them. */
-export const builtinNodes = (): NodeWire[] =>
-  PAYCHECK_BUILTIN_TYPES.map((type) =>
-    checked(paycheckCategoryNodeSchema, 'built-in node', {
-      key: type.key,
-      uuid: null,
-      builtin: true,
-      level: 'type',
-      line_group: type.group,
-      name: type.name,
-      path: `${PAYCHECK_LINE_GROUP_NAMES[type.group]} › ${type.name}`,
-      tax_treatment: type.treatment,
-      effective_treatment: type.treatment,
-      treatment_fixed: type.treatmentFixed,
-      parent: null,
-      line_count: 0,
+export type GroupWire = z.input<typeof paycheckGroupNodeSchema>;
+export type CategoryWire = z.input<typeof paycheckCategoryNodeSchema>;
+export type TreeWire = z.input<typeof paycheckCategoryTreeSchema>;
+
+/** A group of the tree (its categories added with `withCategories`, or given). */
+export const group = (n: number, name: string, effect: PaycheckEffect, overrides: Partial<GroupWire> = {}): GroupWire =>
+  checked(paycheckGroupNodeSchema, 'paycheck group', {
+    level: 'group',
+    uuid: uuidFor(60, n),
+    name,
+    effect,
+    default_key: null,
+    position: n,
+    line_count: 0,
+    categories: [],
+    ...overrides,
+  });
+
+/** A category of `under`, as the tree lists it. */
+export const category = (n: number, under: Pick<GroupWire, 'uuid' | 'name' | 'effect'>, name: string, overrides: Partial<CategoryWire> = {}): CategoryWire =>
+  checked(paycheckCategoryNodeSchema, 'paycheck category', {
+    level: 'category',
+    uuid: uuidFor(61, n),
+    name,
+    path: `${under.name} › ${name}`,
+    group: { uuid: under.uuid, name: under.name, effect: under.effect },
+    tax_treatment: null,
+    counts_as: null,
+    default_key: null,
+    position: n,
+    line_count: 0,
+    rule_count: 0,
+    ...overrides,
+  });
+
+/** The tree a new ledger is seeded with: the defaults, in order (group n, category n·100 + its place). */
+export function defaultTree(): TreeWire {
+  return checked(paycheckCategoryTreeSchema, 'paycheck category tree', {
+    groups: PAYCHECK_CATEGORY_DEFAULTS.map((defaults, at) => {
+      const g = group(at + 1, defaults.name, defaults.effect, { default_key: defaults.default_key, position: at });
+      return {
+        ...g,
+        categories: defaults.categories.map((c, place) =>
+          category((at + 1) * 100 + place + 1, g, c.name, { default_key: c.default_key, position: place, tax_treatment: c.tax_treatment, counts_as: c.counts_as }),
+        ),
+      };
     }),
-  );
-
-/** A detail of the ledger's own under a built-in type. */
-export const detailNode = (n: number, parentKey: string, name: string, overrides: Partial<NodeWire> = {}): NodeWire => {
-  const parent = PAYCHECK_BUILTIN_TYPES.find((type) => type.key === parentKey);
-  if (!parent) throw new Error(`No built-in type ${parentKey}`);
-  return checked(paycheckCategoryNodeSchema, 'detail node', {
-    key: null,
-    uuid: uuidFor(61, n),
-    builtin: false,
-    level: 'detail',
-    line_group: parent.group,
-    name,
-    path: `${PAYCHECK_LINE_GROUP_NAMES[parent.group]} › ${parent.name} › ${name}`,
-    tax_treatment: null,
-    effective_treatment: parent.treatment,
-    treatment_fixed: parent.treatmentFixed,
-    parent: { key: parent.key, uuid: null },
-    line_count: 0,
-    ...overrides,
   });
-};
+}
 
-/** A type of the ledger's own. */
-export const ownTypeNode = (n: number, group: PaycheckLineGroup, name: string, overrides: Partial<NodeWire> = {}): NodeWire =>
-  checked(paycheckCategoryNodeSchema, 'own type node', {
-    key: null,
-    uuid: uuidFor(61, n),
-    builtin: false,
-    level: 'type',
-    line_group: group,
-    name,
-    path: `${PAYCHECK_LINE_GROUP_NAMES[group]} › ${name}`,
-    tax_treatment: null,
-    effective_treatment: null,
-    treatment_fixed: false,
-    parent: null,
-    line_count: 0,
-    ...overrides,
+/** The group named `name` in `tree`. */
+export function groupOf(tree: TreeWire, name: string): GroupWire {
+  const found = tree.groups.find((g) => g.name === name);
+  if (!found) throw new Error(`No paycheck group ${name}`);
+  return found;
+}
+
+/** The category at `path` ("Taxes › Federal income tax") in `tree`, the default one unless given. */
+export function categoryAt(path: string, tree: TreeWire = DEFAULTS): CategoryWire {
+  const found = tree.groups.flatMap((g) => g.categories).find((c) => c.path === path);
+  if (!found) throw new Error(`No paycheck category ${path}`);
+  return found;
+}
+
+/** `tree` with each category added at the end of its group (by its group's uuid), and the groups' line counts added up again. */
+export function withCategories(tree: TreeWire, ...extra: CategoryWire[]): TreeWire {
+  return checked(paycheckCategoryTreeSchema, 'paycheck category tree', {
+    groups: tree.groups.map((g) => {
+      const categories = [...g.categories, ...extra.filter((c) => c.group.uuid === g.uuid)];
+      return { ...g, categories, line_count: categories.reduce((sum, c) => sum + Number(c.line_count), 0) };
+    }),
   });
+}
 
-/** The tree in the server's order: each group's types, each followed by its details. */
-export const tree = (...extra: NodeWire[]) => {
-  const nodes = builtinNodes();
-  const ordered: NodeWire[] = [];
-  for (const group of PAYCHECK_LINE_GROUPS) {
-    for (const type of [...nodes, ...extra.filter((node) => node.level === 'type')].filter((node) => node.line_group === group)) {
-      ordered.push(type);
-      ordered.push(...extra.filter((node) => node.level === 'detail' && ((type.key && node.parent?.key === type.key) || (type.uuid && node.parent?.uuid === type.uuid))));
-    }
-  }
-  return { categories: ordered };
-};
+const DEFAULTS = defaultTree();
 
-/** A category as a line or a rule names it. */
-export const refOf = (node: NodeWire) => {
-  const parts = node.path.split(' › ');
-  return {
-    key: node.key,
-    uuid: node.uuid,
-    line_group: node.line_group,
-    type_name: parts[1] ?? node.name,
-    detail_name: parts[2] ?? null,
-    path: node.path,
-    effective_treatment: node.effective_treatment,
-  };
-};
+/** A category as a line item, a rule or a summary row names it. */
+export const refOf = (node: CategoryWire) => ({
+  uuid: node.uuid,
+  name: node.name,
+  path: node.path,
+  group: node.group,
+  tax_treatment: node.tax_treatment,
+  counts_as: node.counts_as,
+});
 
-export const builtin = (key: string): NodeWire => {
-  const node = builtinNodes().find((n) => n.key === key);
-  if (!node) throw new Error(`No built-in type ${key}`);
-  return node;
-};
+// --- paychecks ---------------------------------------------------------------------
 
-export type LineWire = z.input<typeof paycheckLineResponseSchema>;
-export const line = (n: number, node: NodeWire, description: string, amount: string, overrides: Partial<LineWire> = {}): LineWire =>
-  checked(paycheckLineResponseSchema, 'paycheck line', {
+export type LineItemWire = z.input<typeof paycheckLineItemResponseSchema>;
+export const lineItem = (n: number, node: CategoryWire, description: string, amount: string, overrides: Partial<LineItemWire> = {}): LineItemWire =>
+  checked(paycheckLineItemResponseSchema, 'paycheck line item', {
     uuid: uuidFor(71, n),
-    line_group: node.line_group,
     category: refOf(node),
     description,
     amount,
@@ -167,14 +168,31 @@ export const line = (n: number, node: NodeWire, description: string, amount: str
     ...overrides,
   });
 
-const zero = Object.fromEntries(PAYCHECK_LINE_GROUPS.map((group) => [group, '0.00'])) as Record<PaycheckLineGroup, string>;
+const money = (cents: number) => (cents / 100).toFixed(2);
 
-/** Each group's lines added up, as the API answers them (2-decimal text). */
-export const totalsOf = (lines: readonly LineWire[]): Record<PaycheckLineGroup, string> => {
-  const cents = Object.fromEntries(PAYCHECK_LINE_GROUPS.map((group) => [group, 0])) as Record<PaycheckLineGroup, number>;
-  for (const l of lines) cents[l.line_group] += Math.round(Number(l.amount) * 100);
-  return { ...zero, ...Object.fromEntries(Object.entries(cents).map(([group, c]) => [group, (c / 100).toFixed(2)])) };
-};
+/**
+ * Totals as the API answers them: each group with an amount, in the order given (the groups'
+ * order, as the tree has them), and each effect's added up. `amounts` are pairs of a group and its
+ * pre-signed amount in text.
+ */
+export function totalsFrom(amounts: readonly [Pick<GroupWire, 'uuid' | 'name' | 'effect'>, string][]) {
+  const effectCents = Object.fromEntries(PAYCHECK_EFFECTS.map((effect) => [effect, 0])) as Record<PaycheckEffect, number>;
+  const byGroup = new Map<string, { group: { uuid: string; name: string; effect: PaycheckEffect }; cents: number }>();
+  for (const [g, amount] of amounts) {
+    const cents = Math.round(Number(amount) * 100);
+    effectCents[g.effect] += cents;
+    const entry = byGroup.get(g.uuid) ?? { group: { uuid: g.uuid, name: g.name, effect: g.effect }, cents: 0 };
+    entry.cents += cents;
+    byGroup.set(g.uuid, entry);
+  }
+  return {
+    totals: [...byGroup.values()].map((entry) => ({ group: entry.group, amount: money(entry.cents) })),
+    effect_totals: { adds_to_gross: money(effectCents.adds_to_gross), comes_off_net: money(effectCents.comes_off_net), no_effect: money(effectCents.no_effect) },
+  };
+}
+
+/** Each group's line items added up, as the API answers them. */
+export const totalsOf = (items: readonly LineItemWire[]) => totalsFrom(items.map((item) => [item.category.group, String(item.amount)] as [GroupWire, string]));
 
 export type PaycheckWire = z.input<typeof paycheckResponseSchema>;
 export type PaycheckListItemWire = z.input<typeof paycheckListItemSchema>;
@@ -183,14 +201,14 @@ interface PaycheckFixture extends Partial<Omit<PaycheckWire, 'person' | 'employe
   n: number;
   person: PersonWire;
   employer: EmployerWire;
-  lines: LineWire[];
+  line_items: LineItemWire[];
 }
 
-/** A paycheck as GET /paychecks/:uuid answers it: gross and net from its lines unless given. */
-export function paycheck({ n, person: who, employer: from, lines, ...overrides }: PaycheckFixture): PaycheckWire {
-  const totals = totalsOf(lines);
-  const gross = totals.earnings;
-  const net = (['taxes', 'retirement', 'health_benefits', 'other_deductions'] as const).reduce((sum, group) => sum + Number(totals[group]), Number(gross));
+/** A paycheck as GET /paychecks/:uuid answers it: gross and net from its line items unless given. */
+export function paycheck({ n, person: who, employer: from, line_items, ...overrides }: PaycheckFixture): PaycheckWire {
+  const { totals, effect_totals } = totalsOf(line_items);
+  const gross = Number(effect_totals.adds_to_gross);
+  const net = gross + Number(effect_totals.comes_off_net);
   return checked(paycheckResponseSchema, 'paycheck', {
     uuid: uuidFor(81, n),
     person: { uuid: String(who.uuid), name: who.name },
@@ -199,16 +217,17 @@ export function paycheck({ n, person: who, employer: from, lines, ...overrides }
     period_start: '2026-10-27',
     period_end: '2026-11-09',
     sequence: 1,
-    gross_pay: gross,
+    gross_pay: gross.toFixed(2),
     net_pay: net.toFixed(2),
     totals,
+    effect_totals,
     deposits_total: '0.00',
     deposit_count: 0,
     attachment_count: 0,
     created_at: STAMP,
     updated_at: STAMP,
     notes: null,
-    lines,
+    line_items,
     deposits: [],
     ...overrides,
   });
@@ -216,7 +235,7 @@ export function paycheck({ n, person: who, employer: from, lines, ...overrides }
 
 /** The same paycheck as GET /paychecks lists it. */
 export const listItem = (full: PaycheckWire): PaycheckListItemWire => {
-  const item = Object.fromEntries(Object.entries(full).filter(([key]) => !['notes', 'lines', 'deposits'].includes(key))) as PaycheckListItemWire;
+  const item = Object.fromEntries(Object.entries(full).filter(([key]) => !['notes', 'line_items', 'deposits'].includes(key))) as PaycheckListItemWire;
   return checked(paycheckListItemSchema, 'paycheck list item', item);
 };
 
@@ -229,7 +248,7 @@ export type ReportWire = z.input<typeof paycheckReportSchema>;
 export const report = (value: ReportWire): ReportWire => checked(paycheckReportSchema, 'paycheck report', value);
 
 export type RuleWire = z.input<typeof paycheckCategoryRuleResponseSchema>;
-export const rule = (n: number, from: EmployerWire, matchText: string, node: NodeWire): RuleWire =>
+export const rule = (n: number, from: EmployerWire, matchText: string, node: CategoryWire): RuleWire =>
   checked(paycheckCategoryRuleResponseSchema, 'paycheck category rule', {
     uuid: uuidFor(91, n),
     employer: { uuid: from.uuid, name: from.name },

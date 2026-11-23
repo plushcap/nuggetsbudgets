@@ -3,6 +3,7 @@ import { globalDb } from '../db/withTenant.js';
 import type { DB } from '../db/schema.generated.js';
 import { ControlPlaneError } from './controlPlaneErrors.js';
 import { assertMayAddTenant } from '../db/servingRole.js';
+import { seedPaycheckCategoryDefaults } from './paychecks/defaults.js';
 
 /**
  * Deployment-admin management + first-run bootstrap.
@@ -49,7 +50,7 @@ export async function bootstrapFirstAdmin(
     .onConflict((oc) => oc.columns(['user_id', 'organization_id']).doUpdateSet({ is_admin: true }))
     .execute();
 
-  // Adopt the org's first ledger, else create one.
+  // Adopt the org's first ledger, else create one, with its default paycheck categories.
   let tenant = await trx
     .selectFrom('tenants')
     .select('id')
@@ -64,6 +65,7 @@ export async function bootstrapFirstAdmin(
       .values({ organization_id: org.id, name: 'My Ledger' })
       .returning('id')
       .executeTakeFirstOrThrow();
+    await seedPaycheckCategoryDefaults(trx, tenant.id);
   }
 
   await trx

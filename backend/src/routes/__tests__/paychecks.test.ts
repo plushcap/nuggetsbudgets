@@ -4,19 +4,23 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import path from 'path';
 import { promises as fsp } from 'fs';
 import {
+  PAYCHECK_CATEGORY_DEFAULTS,
   answerProblem,
   attachmentListResponseSchema,
   attachmentUploadResponseSchema,
   employerResponseSchema,
   paycheckBulkResponseSchema,
+  paycheckCategoryMergeResponseSchema,
   paycheckCategoryNodeSchema,
   paycheckCategoryRuleResponseSchema,
   paycheckCategoryTreeSchema,
+  paycheckGroupNodeSchema,
   paycheckListResponseSchema,
   paycheckMatchText,
   paycheckReportSchema,
   paycheckResponseSchema,
-  type PaycheckCategoryNode,
+  paycheckRestoreDefaultsResponseSchema,
+  type PaycheckGroupNode,
   type PaycheckResponse,
 } from '@nuggets/shared';
 import { z } from 'zod';
@@ -31,21 +35,23 @@ import { createTransactionsRoutes } from '../transactions.js';
 import { createAttachmentRoutes } from '../attachments.js';
 import { rejectMalformedIds as ids } from '../../middleware/routeParams.js';
 import { answerError } from '../../utils/apiError.js';
-import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
+import { createTestTenant, paycheckCategoryIds, type TestTenant } from '../../test/testTenant.js';
 import type { TenantRequest } from '../../middleware/tenant.js';
 import { UPLOAD_DIR } from '../../services/attachments/AttachmentService.js';
 import { refusingTextTooLong } from '../../services/paychecks/PaycheckError.js';
 import { getDb, withTenant } from '../../db/withTenant.js';
 
 /**
- * Paychecks through their routes (services/paychecks): a paycheck and its lines, their totals
- * (checked by the service first, and by the database at COMMIT), the bulk import and its
- * re-run, references to another ledger's rows refused, hours only on earnings, the category
- * tree's rules, the category rules a line makes, deposits, documents, the summary, and the
- * person and employer a paycheck keeps; and what a write never fails on (a description that
- * lower-cases past its rule's column, a bulk row the database refuses, a re-run after a deposit
- * or a category has gone, a PUT without a sequence, a ledger switched before COMMIT). Made-up
- * figures.
+ * Paychecks through their routes (services/paychecks): a paycheck and its line items, their
+ * totals by each line item's group's effect (checked by the service first, and by the database
+ * at COMMIT), the bulk import and its re-run, references to another ledger's rows refused, hours
+ * only under a group that adds to gross pay, the ledger's own groups and categories (seeded with
+ * the defaults; created, changed, moved, merged, reordered, deleted, restored) and their rules
+ * in the service and the database, the category rules a line item makes, deposits, documents,
+ * the summary, and the person and employer a paycheck keeps; and what a write never fails on (a
+ * description that lower-cases past its rule's column, a bulk row the database refuses, a re-run
+ * after a deposit or a category has gone, a PUT without a sequence, a ledger switched before
+ * COMMIT). Made-up figures.
  */
 
 type Ref = { id: number; uuid: string };
@@ -74,12 +80,25 @@ describe('paycheck routes', () => {
   let employer2: string;
   let othersEmployer: Ref;
   let othersCategory: Ref;
+  let othersGroup: Ref;
+  /** This ledger's default categories and groups, by default_key. */
+  let defaults: Map<string, { id: number; uuid: string; effect: string }>;
   const written: string[] = [];
   const one = async (on: TestTenant, text: string, params: unknown[] = []) => (await on.pool.query(text, params)).rows[0] as Ref;
 
   const asMember = (req: request.Test) => req.set('x-test-role', 'member');
+  /** The uuid of this ledger's default group or category `key`. */
+  const cat = (key: string): string => {
+    const found = defaults.get(key);
+    if (!found) throw new Error(`No default ${key}`);
+    return found.uuid;
+  };
 
-  const line = (type_key: string, amount: string, extra: Record<string, unknown> = {}): { type_key: string; amount: string; description?: string } & Record<string, unknown> => ({ type_key, amount, ...extra });
+  const line = (key: string, amount: string, extra: Record<string, unknown> = {}): { category_uuid: string; amount: string; description?: string } & Record<string, unknown> => ({
+    category_uuid: cat(key),
+    amount,
+    ...extra,
+  });
   /** A biweekly stub: 3,000.00 regular pay, 80 hours at 37.50; 450 federal, 186 Social Security, 43.50 Medicare, 300 traditional 401(k), 120 medical; a 150 match. */
   const stub = (pay_date: string, overrides: Record<string, unknown> = {}) => ({
     person_uuid: person.uuid,
@@ -89,28 +108,42 @@ describe('paycheck routes', () => {
     period_end: '2026-06-13',
     gross_pay: '3000.00',
     net_pay: '1900.50',
-    lines: [
+    line_items: [
       line('regular_pay', '3000.00', { description: 'REGULAR', hours: '80.00', rate: '37.5000', ytd_amount: '36000.00' }),
       line('federal_income_tax', '-450.00', { description: 'FED WH' }),
       line('social_security', '-186.00', { description: 'SOC SEC' }),
       line('medicare', '-43.50', { description: 'MEDICARE' }),
-      line('traditional_401k', '-300.00', { description: '401K PRETAX' }),
+      line('pretax_retirement_deferral', '-300.00', { description: '401K PRETAX' }),
       line('medical', '-120.00', { description: 'MED  PRETAX' }),
-      line('employer_401k_match', '150.00', { description: 'ER MATCH' }),
+      line('employer_retirement_match', '150.00', { description: 'ER MATCH' }),
     ],
     ...overrides,
   });
+  /** A stub's totals by group, as [group name, amount], and by effect. */
+  const STUB_TOTALS = [
+    ['Earnings', 3000],
+    ['Taxes', -679.5],
+    ['Retirement', -300],
+    ['Health & benefits', -120],
+    ['Employer-paid', 150],
+  ];
+  const STUB_EFFECT_TOTALS = { adds_to_gross: 3000, comes_off_net: -1099.5, no_effect: 150 };
+  const totalsOf = (p: { totals: { group: { name: string }; amount: number }[] }) => p.totals.map((t) => [t.group.name, t.amount]);
 
   const create = async (body: object): Promise<PaycheckResponse> => {
     const res = await request(app).post('/api/paychecks').send(body);
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     return parsed(paycheckResponseSchema, res);
   };
-  const tree = async (): Promise<PaycheckCategoryNode[]> => parsed(paycheckCategoryTreeSchema, await request(app).get('/api/paycheck-categories').expect(200)).categories;
+  const tree = async (): Promise<PaycheckGroupNode[]> => parsed(paycheckCategoryTreeSchema, await request(app).get('/api/paycheck-categories').expect(200)).groups;
+  const postCategory = (body: object) => request(app).post('/api/paycheck-categories').send(body);
+  const putCategory = (uuid: string, body: object) => request(app).put(`/api/paycheck-categories/${uuid}`).send(body);
+  const merge = (uuid: string, into: string) => request(app).post(`/api/paycheck-categories/${uuid}/merge`).send({ into_uuid: into });
 
   beforeAll(async () => {
     tenant = await createTestTenant('paycheck routes');
     other = await createTestTenant('paycheck routes other');
+    defaults = await paycheckCategoryIds(tenant.pool);
     app = express();
     app.use(express.json({ limit: '1mb' }));
     app.use(tenant.context());
@@ -139,7 +172,8 @@ describe('paycheck routes', () => {
 
     othersPerson = await one(other, `INSERT INTO household_people (name, birth_date, relationship) VALUES ('Theirs', '1980-01-01', 'self') RETURNING id, uuid`);
     othersEmployer = await one(other, `INSERT INTO employers (name) VALUES ('Their employer') RETURNING id, uuid`);
-    othersCategory = await one(other, `INSERT INTO paycheck_categories (line_group, name) VALUES ('earnings', 'Their earnings') RETURNING id, uuid`);
+    othersGroup = await one(other, `SELECT id, uuid FROM paycheck_categories WHERE default_key = 'earnings'`);
+    othersCategory = await one(other, `INSERT INTO paycheck_categories (parent_id, name) VALUES ($1, 'Their earnings') RETURNING id, uuid`, [othersGroup.id]);
     const othersAccount = await one(other, `INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Their checking', 'checking', 'cash', 'Asset') RETURNING id, uuid`);
     othersTransaction = await one(other, `INSERT INTO transactions (account_id, amount, transaction_date, type, description) VALUES ($1, 10, '2026-06-15', 'income', 'Theirs') RETURNING id, uuid`, [othersAccount.id]);
   });
@@ -151,7 +185,7 @@ describe('paycheck routes', () => {
   });
 
   describe('a paycheck', () => {
-    it('is created with its lines, their groups and categories, and answered whole', async () => {
+    it('is created with its line items, their categories and groups, and answered whole', async () => {
       const paycheck = await create(stub('2026-01-02'));
       expect(paycheck).toMatchObject({
         person: { uuid: person.uuid, name: 'Alex' },
@@ -160,32 +194,38 @@ describe('paycheck routes', () => {
         sequence: 1,
         gross_pay: 3000,
         net_pay: 1900.5,
-        totals: { earnings: 3000, taxes: -679.5, retirement: -300, health_benefits: -120, other_deductions: 0, employer_paid: 150 },
+        effect_totals: STUB_EFFECT_TOTALS,
         deposits_total: 0,
         deposit_count: 0,
         attachment_count: 0,
         notes: null,
         deposits: [],
       });
-      expect(paycheck.lines.map((l) => [l.line_group, l.category.key, l.amount, l.position])).toEqual([
-        ['earnings', 'regular_pay', 3000, 0],
-        ['taxes', 'federal_income_tax', -450, 1],
-        ['taxes', 'social_security', -186, 2],
-        ['taxes', 'medicare', -43.5, 3],
-        ['retirement', 'traditional_401k', -300, 4],
-        ['health_benefits', 'medical', -120, 5],
-        ['employer_paid', 'employer_401k_match', 150, 6],
+      expect(totalsOf(paycheck)).toEqual(STUB_TOTALS);
+      expect(paycheck.totals[0]?.group).toEqual({ uuid: cat('earnings'), name: 'Earnings', effect: 'adds_to_gross' });
+      expect(paycheck.line_items.map((l) => [l.category.group.name, l.category.name, l.amount, l.position])).toEqual([
+        ['Earnings', 'Regular pay', 3000, 0],
+        ['Taxes', 'Federal income tax', -450, 1],
+        ['Taxes', 'Social Security', -186, 2],
+        ['Taxes', 'Medicare', -43.5, 3],
+        ['Retirement', 'Traditional 401(k)/403(b)', -300, 4],
+        ['Health & benefits', 'Medical', -120, 5],
+        ['Employer-paid', '401(k) match', 150, 6],
       ]);
-      expect(paycheck.lines[0]).toMatchObject({ hours: 80, rate: 37.5, ytd_amount: 36000, description: 'REGULAR' });
-      expect(paycheck.lines[4]?.category).toEqual({
-        key: 'traditional_401k', uuid: null, line_group: 'retirement', type_name: 'Traditional 401(k)/403(b)', detail_name: null,
-        path: 'Retirement › Traditional 401(k)/403(b)', effective_treatment: 'pre_tax',
+      expect(paycheck.line_items[0]).toMatchObject({ hours: 80, rate: 37.5, ytd_amount: 36000, description: 'REGULAR' });
+      expect(paycheck.line_items[4]?.category).toEqual({
+        uuid: cat('pretax_retirement_deferral'),
+        name: 'Traditional 401(k)/403(b)',
+        path: 'Retirement › Traditional 401(k)/403(b)',
+        group: { uuid: cat('retirement'), name: 'Retirement', effect: 'comes_off_net' },
+        tax_treatment: 'pre_tax',
+        counts_as: 'pretax_retirement_deferral',
       });
       const got = parsed(paycheckResponseSchema, await request(app).get(`/api/paychecks/${paycheck.uuid}`).expect(200));
       expect(got).toEqual(paycheck);
     });
 
-    it('refuses lines that don’t make its gross and net pay, saying what they make', async () => {
+    it('refuses line items that don’t make its gross and net pay, saying what they make', async () => {
       const gross = await request(app).post('/api/paychecks').send(stub('2026-01-03', { gross_pay: '3100.00' }));
       expect(gross.status).toBe(409);
       expect(gross.body).toMatchObject({ code: 'PAYCHECK_TOTALS_MISMATCH', expected_gross_pay: 3000, expected_net_pay: 1900.5, gross_pay: 3100, net_pay: 1900.5 });
@@ -195,19 +235,25 @@ describe('paycheck routes', () => {
       expect(net.body.message).toMatch(/1900\.50, not 1900\.51/);
     });
 
-    it('refuses hours or a rate outside Earnings, and an amount past the cent', async () => {
+    it('refuses hours or a rate under a group that doesn’t add to gross pay, and an amount past the cent', async () => {
       const body = stub('2026-01-04');
-      body.lines[1] = line('federal_income_tax', '-450.00', { hours: '1' });
+      body.line_items[1] = line('federal_income_tax', '-450.00', { hours: '1' });
       const hours = await request(app).post('/api/paychecks').send(body);
       expect(hours.status).toBe(400);
-      expect(hours.body).toMatchObject({ code: 'HOURS_ON_NON_EARNINGS', field: 'lines[1]' });
+      expect(hours.body).toMatchObject({ code: 'HOURS_NOT_ALLOWED', field: 'line_items[1]' });
       const rate = stub('2026-01-04');
-      rate.lines[6] = line('employer_401k_match', '150.00', { rate: '2.5' });
-      expect((await request(app).post('/api/paychecks').send(rate)).body.code).toBe('HOURS_ON_NON_EARNINGS');
+      rate.line_items[6] = line('employer_retirement_match', '150.00', { rate: '2.5' });
+      expect((await request(app).post('/api/paychecks').send(rate)).body.code).toBe('HOURS_NOT_ALLOWED');
       const cents = stub('2026-01-04', { gross_pay: '3000.001' });
       const res = await request(app).post('/api/paychecks').send(cents);
       expect(res.status).toBe(400);
       expect(res.body).toMatchObject({ code: 'INVALID_AMOUNT', field: 'gross_pay' });
+    });
+
+    it('files a line item under a category, never a group', async () => {
+      const res = await request(app).post('/api/paychecks').send(stub('2026-01-05', { gross_pay: '10.00', net_pay: '10.00', line_items: [{ category_uuid: cat('earnings'), amount: '10.00' }] }));
+      expect(res.status).toBe(400);
+      expect(res.body).toMatchObject({ code: 'GROUP_NOT_CATEGORY', field: 'line_items[0].category_uuid' });
     });
 
     it('refuses another ledger’s person, employer, category and deposit as if they weren’t there', async () => {
@@ -219,8 +265,8 @@ describe('paycheck routes', () => {
       await refused(stub('2026-01-05', { person_uuid: othersPerson.uuid }), 'person_uuid');
       await refused(stub('2026-01-05', { employer_uuid: othersEmployer.uuid }), 'employer_uuid');
       await refused(
-        stub('2026-01-05', { gross_pay: '10.00', net_pay: '10.00', lines: [{ category_uuid: othersCategory.uuid, amount: '10.00' }] }),
-        'lines[0].category_uuid',
+        stub('2026-01-05', { gross_pay: '10.00', net_pay: '10.00', line_items: [{ category_uuid: othersCategory.uuid, amount: '10.00' }] }),
+        'line_items[0].category_uuid',
       );
       await refused(stub('2026-01-05', { deposit_transaction_uuids: [deposit1.uuid, othersTransaction.uuid] }), 'deposit_transaction_uuids[1]');
       expect((await other.pool.query('SELECT count(*)::int AS n FROM paychecks')).rows[0].n).toBe(0);
@@ -231,7 +277,7 @@ describe('paycheck routes', () => {
       const again = await request(app).post('/api/paychecks').send(stub('2026-01-16'));
       expect(again.status).toBe(409);
       expect(again.body).toMatchObject({ code: 'DUPLICATE_PAYCHECK', uuid: first.uuid });
-      const bonus = await create(stub('2026-01-16', { sequence: 2, gross_pay: '500.00', net_pay: '400.00', lines: [line('bonus', '500.00'), line('federal_income_tax', '-100.00')] }));
+      const bonus = await create(stub('2026-01-16', { sequence: 2, gross_pay: '500.00', net_pay: '400.00', line_items: [line('bonus', '500.00'), line('federal_income_tax', '-100.00')] }));
       expect(bonus.sequence).toBe(2);
       // Another person's, or another employer's, on the same day is another paycheck.
       await create(stub('2026-01-16', { person_uuid: person2.uuid }));
@@ -242,86 +288,95 @@ describe('paycheck routes', () => {
       const paycheck = await create(stub('2026-01-30'));
       const put = await request(app)
         .put(`/api/paychecks/${paycheck.uuid}`)
-        .send({ ...stub('2026-01-31'), notes: 'Corrected', gross_pay: '1000.00', net_pay: '900.00', lines: [line('regular_pay', '1000.00', { hours: '20' }), line('state_income_tax', '-100.00', { description: 'OH WH' })] });
+        .send({ ...stub('2026-01-31'), notes: 'Corrected', gross_pay: '1000.00', net_pay: '900.00', line_items: [line('regular_pay', '1000.00', { hours: '20' }), line('state_income_tax', '-100.00', { description: 'OH WH' })] });
       expect(put.status, JSON.stringify(put.body)).toBe(200);
       const updated = parsed(paycheckResponseSchema, put);
       expect(updated).toMatchObject({ uuid: paycheck.uuid, pay_date: '2026-01-31', notes: 'Corrected', gross_pay: 1000, net_pay: 900 });
-      expect(updated.lines.map((l) => l.category.key)).toEqual(['regular_pay', 'state_income_tax']);
+      expect(updated.line_items.map((l) => l.category.name)).toEqual(['Regular pay', 'State income tax']);
+      expect(totalsOf(updated)).toEqual([['Earnings', 1000], ['Taxes', -100]]);
       const taken = await request(app).put(`/api/paychecks/${paycheck.uuid}`).send(stub('2026-01-02'));
       expect(taken.status).toBe(409);
       expect(taken.body.code).toBe('DUPLICATE_PAYCHECK');
       expect((await request(app).put(`/api/paychecks/${'0'.repeat(8)}-0000-7000-8000-000000000000`).send(stub('2026-02-01'))).status).toBe(404);
     });
 
-    it('takes its lines replaced or added, with the gross and net pay they make', async () => {
+    it('takes its line items replaced or added, with the gross and net pay they make', async () => {
       const paycheck = await create(stub('2026-02-13'));
       const added = await request(app)
-        .post(`/api/paychecks/${paycheck.uuid}/lines`)
-        .send({ lines: [line('dental', '-12.34', { description: 'DENTAL' }), line('overtime', '100.00', { hours: '2', rate: '50' })], gross_pay: '3100.00', net_pay: '1988.16' });
+        .post(`/api/paychecks/${paycheck.uuid}/line-items`)
+        .send({ line_items: [line('dental', '-12.34', { description: 'DENTAL' }), line('overtime', '100.00', { hours: '2', rate: '50' })], gross_pay: '3100.00', net_pay: '1988.16' });
       expect(added.status, JSON.stringify(added.body)).toBe(200);
       const withMore = parsed(paycheckResponseSchema, added);
-      expect(withMore.lines.slice(-2).map((l) => [l.category.key, l.position])).toEqual([['dental', 7], ['overtime', 8]]);
+      expect(withMore.line_items.slice(-2).map((l) => [l.category.name, l.position])).toEqual([['Dental', 7], ['Overtime', 8]]);
       expect(withMore).toMatchObject({ gross_pay: 3100, net_pay: 1988.16 });
-      // Added lines that leave the totals as they were: refused, nothing added.
-      const wrong = await request(app).post(`/api/paychecks/${paycheck.uuid}/lines`).send({ lines: [line('vision', '-5.00')], gross_pay: '3100.00', net_pay: '1988.16' });
+      // Added line items that leave the totals as they were: refused, nothing added.
+      const wrong = await request(app).post(`/api/paychecks/${paycheck.uuid}/line-items`).send({ line_items: [line('vision', '-5.00')], gross_pay: '3100.00', net_pay: '1988.16' });
       expect(wrong.status).toBe(409);
       expect(wrong.body).toMatchObject({ code: 'PAYCHECK_TOTALS_MISMATCH', expected_net_pay: 1983.16 });
-      const replaced = await request(app).put(`/api/paychecks/${paycheck.uuid}/lines`).send({ lines: [line('regular_pay', '50.00')], gross_pay: '50.00', net_pay: '50.00' });
+      const replaced = await request(app).put(`/api/paychecks/${paycheck.uuid}/line-items`).send({ line_items: [line('regular_pay', '50.00')], gross_pay: '50.00', net_pay: '50.00' });
       expect(replaced.status).toBe(200);
-      expect(parsed(paycheckResponseSchema, replaced).lines).toHaveLength(1);
+      expect(parsed(paycheckResponseSchema, replaced).line_items).toHaveLength(1);
     });
 
-    it('is deleted with its lines and deposit links, and its deposits stay', async () => {
+    it('is deleted with its line items and deposit links, and its deposits stay', async () => {
       const paycheck = await create(stub('2026-02-27', { deposit_transaction_uuids: [deposit1.uuid] }));
       const res = await request(app).delete(`/api/paychecks/${paycheck.uuid}`).expect(200);
       expect(res.body).toEqual({ deleted: true, uuid: paycheck.uuid });
       expect((await request(app).get(`/api/paychecks/${paycheck.uuid}`)).body.code).toBe('PAYCHECK_NOT_FOUND');
-      expect((await tenant.pool.query('SELECT count(*)::int AS n FROM paycheck_lines WHERE paycheck_id NOT IN (SELECT id FROM paychecks)')).rows[0].n).toBe(0);
+      expect((await tenant.pool.query('SELECT count(*)::int AS n FROM paycheck_line_items WHERE paycheck_id NOT IN (SELECT id FROM paychecks)')).rows[0].n).toBe(0);
       expect((await tenant.pool.query('SELECT count(*)::int AS n FROM transactions WHERE id = $1', [deposit1.id])).rows[0].n).toBe(1);
       expect((await request(app).delete(`/api/paychecks/${paycheck.uuid}`)).status).toBe(404);
     });
   });
 
   describe('the totals, as the database checks them at COMMIT', () => {
-    it('refuses a paycheck whose lines don’t add up, at COMMIT, and lets one be written header first', async () => {
+    it('refuses a paycheck whose line items don’t add up by their groups’ effects, at COMMIT, and lets one be written header first', async () => {
       const client = await tenant.pool.connect();
       try {
         const employerId = (await client.query('SELECT id FROM employers WHERE uuid = $1', [employer])).rows[0].id;
-        const insert = async (date: string, gross: string, net: string, lines: Array<[string, string, string]>) => {
+        const id = (key: string) => defaults.get(key)?.id;
+        const insert = async (date: string, gross: string, net: string, lines: Array<[string, string]>) => {
           const p = await client.query(`INSERT INTO paychecks (person_id, employer_id, pay_date, gross_pay, net_pay) VALUES ($1, $2, $3, $4, $5) RETURNING id`, [person.id, employerId, date, gross, net]);
-          for (const [group, key, amount] of lines) {
-            await client.query(`INSERT INTO paycheck_lines (paycheck_id, line_group, builtin_type, amount) VALUES ($1, $2, $3, $4)`, [p.rows[0].id, group, key, amount]);
+          for (const [key, amount] of lines) {
+            await client.query(`INSERT INTO paycheck_line_items (paycheck_id, category_id, amount) VALUES ($1, $2, $3)`, [p.rows[0].id, id(key), amount]);
           }
           return p.rows[0].id as number;
         };
         await client.query('BEGIN');
-        // Header, then lines: the check waits for COMMIT, so the header alone isn't refused.
-        await insert('2027-01-01', '100.00', '90.00', [['earnings', 'regular_pay', '100.00'], ['taxes', 'medicare', '-10.00'], ['employer_paid', 'employer_hsa', '25.00']]);
+        // Header, then line items: the check waits for COMMIT, so the header alone isn't refused.
+        // The employer's HSA has no effect on pay: it never counts.
+        await insert('2027-01-01', '100.00', '90.00', [['regular_pay', '100.00'], ['medicare', '-10.00'], ['employer_hsa', '25.00']]);
         await client.query('COMMIT');
         await client.query('BEGIN');
-        await insert('2027-01-02', '100.00', '95.00', [['earnings', 'regular_pay', '100.00'], ['taxes', 'medicare', '-10.00']]);
+        await insert('2027-01-02', '100.00', '95.00', [['regular_pay', '100.00'], ['medicare', '-10.00']]);
         await expect(client.query('COMMIT')).rejects.toMatchObject({ code: '23514', constraint: 'paychecks_totals' });
         await client.query('BEGIN');
-        const id = await insert('2027-01-03', '100.00', '100.00', [['earnings', 'regular_pay', '100.00']]);
+        const paid = await insert('2027-01-03', '100.00', '100.00', [['regular_pay', '100.00']]);
         await client.query('COMMIT');
-        // A line removed, or its amount changed, leaves it short: refused too.
-        await expect(client.query('UPDATE paycheck_lines SET amount = 99 WHERE paycheck_id = $1', [id])).rejects.toMatchObject({ code: '23514', constraint: 'paychecks_totals' });
-        await expect(client.query('UPDATE paychecks SET net_pay = 1 WHERE id = $1', [id])).rejects.toMatchObject({ code: '23514' });
-        await expect(client.query('DELETE FROM paycheck_lines WHERE paycheck_id = $1', [id])).rejects.toMatchObject({ code: '23514' });
-        // The paycheck deleted with its lines is fine.
-        await client.query('DELETE FROM paychecks WHERE id = $1', [id]);
-        // A line's group is its category's: a built-in key's, and hours only on earnings.
-        await client.query('BEGIN');
-        const mixed = await insert('2027-01-04', '0.00', '0.00', []);
-        await expect(client.query(`INSERT INTO paycheck_lines (paycheck_id, line_group, builtin_type, amount) VALUES ($1, 'taxes', 'regular_pay', 1)`, [mixed])).rejects.toMatchObject({
+        // A line item removed, its amount changed, or moved under a category of another effect, leaves it short: refused too.
+        await expect(client.query('UPDATE paycheck_line_items SET amount = 99 WHERE paycheck_id = $1', [paid])).rejects.toMatchObject({ code: '23514', constraint: 'paychecks_totals' });
+        await expect(client.query('UPDATE paycheck_line_items SET category_id = $2 WHERE paycheck_id = $1', [paid, id('employer_health_cost')])).rejects.toMatchObject({
           code: '23514',
-          constraint: 'paycheck_lines_builtin_group_check',
+          constraint: 'paychecks_totals',
+        });
+        await expect(client.query('UPDATE paychecks SET net_pay = 1 WHERE id = $1', [paid])).rejects.toMatchObject({ code: '23514' });
+        await expect(client.query('DELETE FROM paycheck_line_items WHERE paycheck_id = $1', [paid])).rejects.toMatchObject({ code: '23514' });
+        // Under a category of the same effect, it still adds up.
+        await client.query('UPDATE paycheck_line_items SET category_id = $2 WHERE paycheck_id = $1', [paid, id('overtime')]);
+        // The paycheck deleted with its line items is fine.
+        await client.query('DELETE FROM paychecks WHERE id = $1', [paid]);
+        // A line item is filed under a category, not a group; hours only under a group that adds to gross pay.
+        await client.query('BEGIN');
+        const header = await insert('2027-01-04', '0.00', '0.00', []);
+        await expect(client.query(`INSERT INTO paycheck_line_items (paycheck_id, category_id, amount) VALUES ($1, $2, 0)`, [header, id('earnings')])).rejects.toMatchObject({
+          code: '23514',
+          constraint: 'paycheck_line_items_category',
         });
         await client.query('ROLLBACK');
         await client.query('BEGIN');
         const hours = await insert('2027-01-05', '0.00', '0.00', []);
-        await expect(client.query(`INSERT INTO paycheck_lines (paycheck_id, line_group, builtin_type, amount, hours) VALUES ($1, 'taxes', 'medicare', 0, 1)`, [hours])).rejects.toMatchObject({
-          constraint: 'paycheck_lines_hours_check',
+        await expect(client.query(`INSERT INTO paycheck_line_items (paycheck_id, category_id, amount, hours) VALUES ($1, $2, 0, 1)`, [hours, id('medicare')])).rejects.toMatchObject({
+          constraint: 'paycheck_line_items_hours',
         });
         await client.query('ROLLBACK');
       } finally {
@@ -330,7 +385,6 @@ describe('paycheck routes', () => {
       }
     });
   });
-
   describe('the bulk import', () => {
     it('saves each paycheck whole or not at all, and answers each', async () => {
       const bad = stub('2026-03-27', { net_pay: '1.00' });
@@ -411,35 +465,44 @@ describe('paycheck routes', () => {
       const latest = parsed(paycheckResponseSchema, await request(app).get(`/api/paychecks/latest?person=${person.uuid}&employer=${employer}`).expect(200));
       const newest = parsed(paycheckListResponseSchema, await request(app).get(`/api/paychecks?person=${person.uuid}&employer=${employer}&limit=1`).expect(200)).paychecks[0];
       expect(latest.uuid).toBe(newest?.uuid);
-      expect(latest.lines.length).toBeGreaterThan(0);
+      expect(latest.line_items.length).toBeGreaterThan(0);
       const none = await request(app).get(`/api/paychecks/latest?person=${person2.uuid}&employer=${employer2}`);
       expect(none.status).toBe(404);
       expect(none.body.code).toBe('PAYCHECK_NOT_FOUND');
     });
 
-    it('adds the lines up by month or year, category and hours', async () => {
+    it('adds the line items up by month or year, group, category and hours', async () => {
       const person3 = await one(tenant, `INSERT INTO household_people (name, birth_date, relationship) VALUES ('Jo', '1990-01-01', 'partner') RETURNING id, uuid`);
       const mine = (date: string, overrides: Record<string, unknown> = {}) => stub(date, { person_uuid: person3.uuid, ...overrides });
       await create(mine('2025-11-14'));
       await create(mine('2025-12-12'));
-      await create(mine('2025-12-26', { gross_pay: '3200.00', net_pay: '2100.50', lines: [...stub('x').lines, line('overtime', '200.00', { hours: '4.5', rate: '44.4444' })] }));
+      await create(mine('2025-12-26', { gross_pay: '3200.00', net_pay: '2100.50', line_items: [...stub('x').line_items, line('overtime', '200.00', { hours: '4.5', rate: '44.4444' })] }));
       const monthly = parsed(paycheckReportSchema, await request(app).get(`/api/paychecks/summary?person=${person3.uuid}`).expect(200));
       expect(monthly.period).toBe('month');
-      expect(monthly.periods).toEqual([
-        { period: '2025-11', paycheck_count: 1, gross_pay: 3000, net_pay: 1900.5, totals: { earnings: 3000, taxes: -679.5, retirement: -300, health_benefits: -120, other_deductions: 0, employer_paid: 150 } },
-        { period: '2025-12', paycheck_count: 2, gross_pay: 6200, net_pay: 4001, totals: { earnings: 6200, taxes: -1359, retirement: -600, health_benefits: -240, other_deductions: 0, employer_paid: 300 } },
+      expect(monthly.periods.map((p) => [p.period, p.paycheck_count, p.gross_pay, p.net_pay, totalsOf(p), p.effect_totals])).toEqual([
+        ['2025-11', 1, 3000, 1900.5, STUB_TOTALS, STUB_EFFECT_TOTALS],
+        [
+          '2025-12',
+          2,
+          6200,
+          4001,
+          [['Earnings', 6200], ['Taxes', -1359], ['Retirement', -600], ['Health & benefits', -240], ['Employer-paid', 300]],
+          { adds_to_gross: 6200, comes_off_net: -2199, no_effect: 300 },
+        ],
       ]);
       const december = monthly.rows.filter((r) => r.period === '2025-12');
-      expect(december.map((r) => [r.category.key, r.amount, r.hours])).toEqual([
-        ['regular_pay', 6000, 160],
-        ['overtime', 200, 4.5],
-        ['federal_income_tax', -900, null],
-        ['social_security', -372, null],
-        ['medicare', -87, null],
-        ['traditional_401k', -600, null],
-        ['medical', -240, null],
-        ['employer_401k_match', 300, null],
+      // In the tree's order: each group's, then each of its categories'.
+      expect(december.map((r) => [r.category.path, r.amount, r.hours])).toEqual([
+        ['Earnings › Regular pay', 6000, 160],
+        ['Earnings › Overtime', 200, 4.5],
+        ['Taxes › Federal income tax', -900, null],
+        ['Taxes › Social Security', -372, null],
+        ['Taxes › Medicare', -87, null],
+        ['Retirement › Traditional 401(k)/403(b)', -600, null],
+        ['Health & benefits › Medical', -240, null],
+        ['Employer-paid › 401(k) match', 300, null],
       ]);
+      expect(december[0]?.category).toMatchObject({ uuid: cat('regular_pay'), counts_as: 'regular_pay', group: { name: 'Earnings', effect: 'adds_to_gross' } });
       const yearly = parsed(paycheckReportSchema, await request(app).get(`/api/paychecks/summary?person=${person3.uuid}&period=year&from=2025-12-01`).expect(200));
       expect(yearly.periods).toEqual([expect.objectContaining({ period: '2025', paycheck_count: 2, gross_pay: 6200 })]);
       const nobody = parsed(paycheckReportSchema, await request(app).get(`/api/paychecks/summary?employer=${othersEmployer.uuid}`).expect(200));
@@ -447,133 +510,279 @@ describe('paycheck routes', () => {
     });
   });
 
-  describe('the category tree', () => {
-    it('lists the built-in types in every group, with their treatments and line counts', async () => {
-      const nodes = await tree();
-      const medical = nodes.find((n) => n.key === 'medical');
-      expect(medical).toMatchObject({ builtin: true, level: 'type', line_group: 'health_benefits', tax_treatment: 'pre_tax', treatment_fixed: false, parent: null, uuid: null });
+  describe('the categories', () => {
+    it('start as the defaults: groups with their effects, categories with their treatments and counts-as, in order, with line counts', async () => {
+      const groups = await tree();
+      expect(groups.map((g) => [g.name, g.effect, g.default_key, g.categories.length])).toEqual(
+        PAYCHECK_CATEGORY_DEFAULTS.map((g) => [g.name, g.effect, g.default_key, g.categories.length]),
+      );
+      const health = groups.find((g) => g.default_key === 'health_benefits');
+      const medical = health?.categories.find((c) => c.default_key === 'medical');
+      expect(medical).toMatchObject({
+        level: 'category',
+        name: 'Medical',
+        path: 'Health & benefits › Medical',
+        group: { uuid: health?.uuid, name: 'Health & benefits', effect: 'comes_off_net' },
+        tax_treatment: 'pre_tax',
+        counts_as: 'health_premium',
+      });
       expect(medical?.line_count).toBeGreaterThan(0);
-      expect(nodes.find((n) => n.key === 'roth_401k')).toMatchObject({ effective_treatment: 'after_tax', treatment_fixed: true });
-      expect(nodes.find((n) => n.key === 'federal_income_tax')).toMatchObject({ tax_treatment: null, path: 'Taxes › Federal income tax' });
-      const groups = nodes.map((n) => n.line_group);
-      expect([...new Set(groups)]).toEqual(['earnings', 'taxes', 'retirement', 'health_benefits', 'other_deductions', 'employer_paid']);
+      expect(medical?.rule_count).toBeGreaterThan(0);
+      expect(health?.line_count).toBe(health?.categories.reduce((sum, c) => sum + c.line_count, 0));
+      const taxes = groups.find((g) => g.default_key === 'taxes');
+      expect(taxes?.categories.find((c) => c.default_key === 'federal_income_tax')).toMatchObject({ tax_treatment: null, counts_as: 'income_tax', path: 'Taxes › Federal income tax' });
+      expect(groups.flatMap((g) => g.categories).find((c) => c.default_key === 'roth_retirement_deferral')).toMatchObject({ tax_treatment: 'after_tax', counts_as: 'roth_retirement_deferral' });
     });
 
-    it('adds a type of the ledger’s own and details, by the rules of their groups', async () => {
-      const post = (body: object) => request(app).post('/api/paycheck-categories').send(body);
-      const pension = parsed(paycheckCategoryNodeSchema, await post({ name: 'Pension', line_group: 'retirement', tax_treatment: 'pre_tax' }).expect(201));
-      expect(pension).toMatchObject({ builtin: false, level: 'type', key: null, path: 'Retirement › Pension', effective_treatment: 'pre_tax', parent: null, line_count: 0 });
-      // A type in a group with treatments needs one; the other groups have none.
-      expect((await post({ name: 'Cafeteria plan', line_group: 'health_benefits' })).body.code).toBe('CATEGORY_TREATMENT_REQUIRED');
-      expect((await post({ name: 'Tips', line_group: 'earnings', tax_treatment: 'pre_tax' })).body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'tax_treatment' });
-      // A built-in type's name, or a sibling's, is taken; another group's isn't.
-      expect((await post({ name: ' medical ', line_group: 'health_benefits', tax_treatment: 'pre_tax' })).body.code).toBe('CATEGORY_NAME_TAKEN');
-      expect((await post({ name: 'PENSION', line_group: 'retirement', tax_treatment: 'after_tax' })).body.code).toBe('CATEGORY_NAME_TAKEN');
-      await post({ name: 'Pension', line_group: 'employer_paid' }).expect(201);
-
-      // A detail under a built-in type inherits its treatment, or sets one where it isn't fixed.
-      const ppo = parsed(paycheckCategoryNodeSchema, await post({ name: 'Anthem PPO', parent_type_key: 'medical' }).expect(201));
-      expect(ppo).toMatchObject({ level: 'detail', line_group: 'health_benefits', path: 'Health & benefits › Medical › Anthem PPO', tax_treatment: null, effective_treatment: 'pre_tax', parent: { key: 'medical', uuid: null } });
-      const dental = parsed(paycheckCategoryNodeSchema, await post({ name: 'After-tax dental', parent_type_key: 'dental', tax_treatment: 'after_tax' }).expect(201));
-      expect(dental.effective_treatment).toBe('after_tax');
-      expect((await post({ name: 'Mine', parent_type_key: 'roth_401k', tax_treatment: 'pre_tax' })).body.code).toBe('CATEGORY_TREATMENT_FIXED');
-      expect((await post({ name: 'Ohio', parent_type_key: 'state_income_tax', line_group: 'earnings' })).body.code).toBe('CATEGORY_GROUP_MISMATCH');
-      const ohio = parsed(paycheckCategoryNodeSchema, await post({ name: 'Ohio', parent_type_key: 'state_income_tax' }).expect(201));
-      // Under the ledger's type; a detail has no details of its own.
-      const plan = parsed(paycheckCategoryNodeSchema, await post({ name: 'Plan A', parent_uuid: pension.uuid }).expect(201));
-      expect(plan).toMatchObject({ effective_treatment: 'pre_tax', parent: { key: null, uuid: pension.uuid }, path: 'Retirement › Pension › Plan A' });
-      const deeper = await post({ name: 'Deeper', parent_uuid: plan.uuid });
-      expect(deeper.status).toBe(400);
-      expect(deeper.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'parent_uuid' });
-      expect((await post({ name: 'Theirs', parent_uuid: othersCategory.uuid })).body).toMatchObject({ code: 'INVALID_REFERENCE', field: 'parent_uuid' });
-
-      // The tree shows them in place.
-      const nodes = await tree();
-      const at = (uuid: string | null) => nodes.findIndex((n) => n.uuid === uuid);
-      expect(at(ppo.uuid)).toBe(nodes.findIndex((n) => n.key === 'medical') + 1);
-      expect(at(plan.uuid)).toBe(at(pension.uuid) + 1);
-      expect(nodes[at(ohio.uuid) - 1]?.key).toBe('state_income_tax');
+    it('take groups and categories of the ledger’s own, by the rules of their group’s effect', async () => {
+      // A group: a name and an effect, never a treatment or a counts-as.
+      const stipends = parsed(paycheckGroupNodeSchema, await postCategory({ name: 'Stipends', effect: 'adds_to_gross' }).expect(201));
+      expect(stipends).toMatchObject({ level: 'group', name: 'Stipends', effect: 'adds_to_gross', default_key: null, line_count: 0, categories: [] });
+      expect((await postCategory({ name: ' earnings ', effect: 'no_effect' })).body.code).toBe('CATEGORY_NAME_TAKEN');
+      expect((await postCategory({ name: 'Perks', effect: 'no_effect', counts_as: 'employer_retirement_match' })).body.code).toBe('VALIDATION_ERROR');
+      expect((await postCategory({ name: 'Nowhere' })).body.code).toBe('VALIDATION_ERROR');
+      // A category: under a group, what it counts as fitting the group's effect.
+      const pension = parsed(paycheckCategoryNodeSchema, await postCategory({ name: 'Pension', group_uuid: cat('retirement'), tax_treatment: 'pre_tax' }).expect(201));
+      expect(pension).toMatchObject({ level: 'category', path: 'Retirement › Pension', tax_treatment: 'pre_tax', counts_as: null, default_key: null, line_count: 0, rule_count: 0 });
+      expect((await postCategory({ name: 'Wages', group_uuid: cat('retirement'), counts_as: 'regular_pay' })).body).toMatchObject({ code: 'CATEGORY_COUNTS_AS_MISMATCH', field: 'counts_as' });
+      expect((await postCategory({ name: 'Tips', group_uuid: cat('earnings'), tax_treatment: 'pre_tax' })).body).toMatchObject({ code: 'CATEGORY_TREATMENT_NOT_ALLOWED', field: 'tax_treatment' });
+      // A counts-as that fixes the treatment: refused another, given it when left out.
+      expect((await postCategory({ name: 'Mine', group_uuid: cat('retirement'), counts_as: 'roth_retirement_deferral', tax_treatment: 'pre_tax' })).body.code).toBe('CATEGORY_TREATMENT_FIXED');
+      expect((await postCategory({ name: 'City tax', group_uuid: cat('taxes'), counts_as: 'income_tax', tax_treatment: 'after_tax' })).body.code).toBe('CATEGORY_TREATMENT_FIXED');
+      const roth = parsed(paycheckCategoryNodeSchema, await postCategory({ name: 'Roth 457(b)', group_uuid: cat('retirement'), counts_as: 'roth_retirement_deferral' }).expect(201));
+      expect(roth).toMatchObject({ tax_treatment: 'after_tax', counts_as: 'roth_retirement_deferral' });
+      // A name is the group's: taken in it, free in another.
+      expect((await postCategory({ name: ' medical ', group_uuid: cat('health_benefits') })).body.code).toBe('CATEGORY_NAME_TAKEN');
+      const tips = parsed(paycheckCategoryNodeSchema, await postCategory({ name: 'Medical', group_uuid: stipends.uuid, counts_as: 'irregular_pay' }).expect(201));
+      // Under a group only, and this ledger's.
+      expect((await postCategory({ name: 'Deeper', group_uuid: pension.uuid })).body).toMatchObject({ code: 'CATEGORY_NOT_GROUP', field: 'group_uuid' });
+      expect((await postCategory({ name: 'Theirs', group_uuid: othersGroup.uuid })).body).toMatchObject({ code: 'INVALID_REFERENCE', field: 'group_uuid' });
+      // The tree has them in place: each after its group's others, the group after the groups.
+      const groups = await tree();
+      expect(groups[groups.length - 1]?.uuid).toBe(stipends.uuid);
+      expect(groups.find((g) => g.uuid === stipends.uuid)?.categories.map((c) => c.uuid)).toEqual([tips.uuid]);
+      const retirement = groups.find((g) => g.default_key === 'retirement')?.categories.map((c) => c.name);
+      expect(retirement?.slice(-2)).toEqual(['Pension', 'Roth 457(b)']);
     });
 
-    it('renames, changes a treatment, and moves a detail within its group only', async () => {
-      const post = (body: object) => request(app).post('/api/paycheck-categories').send(body);
-      const put = (uuid: string | null, body: object) => request(app).put(`/api/paycheck-categories/${uuid}`).send(body);
-      const tips = parsed(paycheckCategoryNodeSchema, await post({ name: 'Tips', line_group: 'earnings' }).expect(201));
-      const detail = parsed(paycheckCategoryNodeSchema, await post({ name: 'Cash tips', parent_uuid: tips.uuid }).expect(201));
-      expect(parsed(paycheckCategoryNodeSchema, await put(detail.uuid, { name: 'Card tips' }).expect(200)).name).toBe('Card tips');
-      const moved = parsed(paycheckCategoryNodeSchema, await put(detail.uuid, { parent_type_key: 'other_earnings' }).expect(200));
-      expect(moved).toMatchObject({ parent: { key: 'other_earnings', uuid: null }, path: 'Earnings › Other earnings › Card tips' });
-      expect((await put(detail.uuid, { parent_type_key: 'bonus', tax_treatment: 'pre_tax' })).body.code).toBe('VALIDATION_ERROR');
-      expect((await put(detail.uuid, { parent_type_key: 'medicare' })).body.code).toBe('CATEGORY_GROUP_MISMATCH');
-      expect((await put(tips.uuid, { parent_type_key: 'bonus' })).body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'parent_type_key' });
-      const union = parsed(paycheckCategoryNodeSchema, await post({ name: 'Local 12', parent_type_key: 'union_dues' }).expect(201));
-      expect(parsed(paycheckCategoryNodeSchema, await put(union.uuid, { tax_treatment: 'pre_tax' }).expect(200))).toMatchObject({ tax_treatment: 'pre_tax', effective_treatment: 'pre_tax' });
-      const hsa = parsed(paycheckCategoryNodeSchema, await post({ name: 'Family HSA', parent_type_key: 'hsa' }).expect(201));
-      expect((await put(hsa.uuid, { tax_treatment: 'after_tax' })).body.code).toBe('CATEGORY_TREATMENT_FIXED');
-      const charityType = parsed(paycheckCategoryNodeSchema, await post({ name: 'Giving', line_group: 'other_deductions', tax_treatment: 'after_tax' }).expect(201));
-      expect((await put(charityType.uuid, { tax_treatment: null })).body.code).toBe('CATEGORY_TREATMENT_REQUIRED');
-      expect((await put(`${'0'.repeat(8)}-0000-7000-8000-000000000000`, { name: 'x' })).status).toBe(404);
+    it('rename, change a treatment or counts-as, move a category, and change a group’s effect while nothing is filed under it', async () => {
+      const allowances = parsed(paycheckGroupNodeSchema, await postCategory({ name: 'Allowances', effect: 'adds_to_gross' }).expect(201));
+      const car = parsed(paycheckCategoryNodeSchema, await postCategory({ name: 'Car', group_uuid: allowances.uuid, counts_as: 'regular_pay' }).expect(201));
+      expect(parsed(paycheckCategoryNodeSchema, await putCategory(car.uuid, { name: 'Car allowance' }).expect(200)).name).toBe('Car allowance');
+      // To a group of the same effect; to one of another, only what fits it.
+      const moved = parsed(paycheckCategoryNodeSchema, await putCategory(car.uuid, { group_uuid: cat('earnings') }).expect(200));
+      expect(moved).toMatchObject({ path: 'Earnings › Car allowance', group: { uuid: cat('earnings') } });
+      expect((await putCategory(car.uuid, { group_uuid: cat('employer_paid') })).body).toMatchObject({ code: 'CATEGORY_COUNTS_AS_MISMATCH' });
+      const perk = parsed(paycheckCategoryNodeSchema, await putCategory(car.uuid, { group_uuid: cat('employer_paid'), counts_as: null }).expect(200));
+      expect(perk).toMatchObject({ path: 'Employer-paid › Car allowance', counts_as: null });
+      await putCategory(car.uuid, { group_uuid: allowances.uuid, counts_as: 'regular_pay' }).expect(200);
+      // A counts-as that fixes the treatment sets it; another treatment is refused.
+      const pension = parsed(paycheckCategoryNodeSchema, await postCategory({ name: 'Pension plan', group_uuid: cat('retirement'), tax_treatment: 'pre_tax' }).expect(201));
+      expect(parsed(paycheckCategoryNodeSchema, await putCategory(pension.uuid, { counts_as: 'roth_retirement_deferral' }).expect(200))).toMatchObject({ tax_treatment: 'after_tax' });
+      expect((await putCategory(pension.uuid, { tax_treatment: 'pre_tax' })).body.code).toBe('CATEGORY_TREATMENT_FIXED');
+      expect(parsed(paycheckCategoryNodeSchema, await putCategory(pension.uuid, { counts_as: null, tax_treatment: null }).expect(200))).toMatchObject({ tax_treatment: null, counts_as: null });
+      // A group's effect, while nothing is filed under it, to one its categories fit.
+      expect((await putCategory(allowances.uuid, { effect: 'no_effect' })).body).toMatchObject({ code: 'CATEGORY_COUNTS_AS_MISMATCH', field: 'effect' });
+      await putCategory(car.uuid, { counts_as: null }).expect(200);
+      expect(parsed(paycheckGroupNodeSchema, await putCategory(allowances.uuid, { name: 'Perks', effect: 'no_effect' }).expect(200))).toMatchObject({ name: 'Perks', effect: 'no_effect' });
+      // The other level's fields are refused.
+      expect((await putCategory(allowances.uuid, { tax_treatment: 'pre_tax' })).body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'tax_treatment' });
+      expect((await putCategory(car.uuid, { effect: 'comes_off_net' })).body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'effect' });
+      expect((await putCategory(car.uuid, { group_uuid: pension.uuid })).body.code).toBe('CATEGORY_NOT_GROUP');
+      expect((await putCategory(car.uuid, { name: '401(k) match', group_uuid: cat('employer_paid') })).body.code).toBe('CATEGORY_NAME_TAKEN');
+      expect((await putCategory(`${'0'.repeat(8)}-0000-7000-8000-000000000000`, { name: 'x' })).status).toBe(404);
     });
 
-    it('refuses deleting one in use, and merges it into another of its group', async () => {
-      const post = (body: object) => request(app).post('/api/paycheck-categories').send(body);
-      const legacy = parsed(paycheckCategoryNodeSchema, await post({ name: 'Old medical', parent_type_key: 'medical' }).expect(201));
-      const paycheck = await create(stub('2026-07-10', { gross_pay: '100.00', net_pay: '90.00', lines: [line('regular_pay', '100.00'), { category_uuid: legacy.uuid, description: 'OLD MED', amount: '-10.00' }] }));
-      expect(paycheck.lines[1]?.category).toMatchObject({ uuid: legacy.uuid, key: null, type_name: 'Medical', detail_name: 'Old medical', effective_treatment: 'pre_tax' });
+    it('keep a group’s effect, and a category’s, while line items are filed under it: their totals were saved by it', async () => {
+      const shifts = parsed(paycheckGroupNodeSchema, await postCategory({ name: 'Shift pay', effect: 'adds_to_gross' }).expect(201));
+      const night = parsed(paycheckCategoryNodeSchema, await postCategory({ name: 'Night', group_uuid: shifts.uuid }).expect(201));
+      await create(stub('2026-07-03', { gross_pay: '100.00', net_pay: '90.00', line_items: [{ category_uuid: night.uuid, amount: '100.00' }, line('medicare', '-10.00')] }));
+      const effect = await putCategory(shifts.uuid, { effect: 'no_effect' });
+      expect(effect.status).toBe(409);
+      expect(effect.body).toMatchObject({ code: 'CATEGORY_EFFECT_LOCKED', line_count: 1, field: 'effect' });
+      const move = await putCategory(night.uuid, { group_uuid: cat('employer_paid') });
+      expect(move.status).toBe(409);
+      expect(move.body).toMatchObject({ code: 'CATEGORY_EFFECT_LOCKED', line_count: 1, field: 'group_uuid' });
+      // To a group of the same effect, or a new name: fine.
+      expect(parsed(paycheckCategoryNodeSchema, await putCategory(night.uuid, { group_uuid: cat('earnings') }).expect(200)).path).toBe('Earnings › Night');
+      await putCategory(shifts.uuid, { effect: 'no_effect' }).expect(200);
+    });
+
+    it('aren’t deleted in use: a category is merged into another of the same effect, a group into another group', async () => {
+      const legacy = parsed(paycheckCategoryNodeSchema, await postCategory({ name: 'Old medical', group_uuid: cat('health_benefits'), counts_as: 'health_premium', tax_treatment: 'pre_tax' }).expect(201));
+      const paycheck = await create(stub('2026-07-10', { gross_pay: '100.00', net_pay: '90.00', line_items: [line('regular_pay', '100.00'), { category_uuid: legacy.uuid, description: 'OLD MED', amount: '-10.00' }] }));
+      expect(paycheck.line_items[1]?.category).toMatchObject({ uuid: legacy.uuid, name: 'Old medical', path: 'Health & benefits › Old medical', tax_treatment: 'pre_tax', counts_as: 'health_premium' });
       const inUse = await request(app).delete(`/api/paycheck-categories/${legacy.uuid}`);
       expect(inUse.status).toBe(409);
-      expect(inUse.body).toMatchObject({ code: 'CATEGORY_IN_USE', line_count: 1, detail_count: 0 });
-      expect((await request(app).post(`/api/paycheck-categories/${legacy.uuid}/merge`).send({ type_key: 'federal_income_tax' })).body.code).toBe('CATEGORY_GROUP_MISMATCH');
-      expect((await request(app).post(`/api/paycheck-categories/${legacy.uuid}/merge`).send({ category_uuid: legacy.uuid })).body.code).toBe('VALIDATION_ERROR');
-      const merged = await request(app).post(`/api/paycheck-categories/${legacy.uuid}/merge`).send({ type_key: 'vision' }).expect(200);
-      expect(merged.body).toEqual({ merged: true, lines_moved: 1, rules_moved: 1 });
+      expect(inUse.body).toMatchObject({ code: 'CATEGORY_IN_USE', line_count: 1, category_count: 0 });
+      expect((await merge(legacy.uuid, cat('employer_health_cost'))).body).toMatchObject({ code: 'CATEGORY_EFFECT_MISMATCH', field: 'into_uuid' });
+      expect((await merge(legacy.uuid, legacy.uuid)).body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'into_uuid' });
+      expect((await merge(legacy.uuid, cat('health_benefits'))).body).toMatchObject({ code: 'GROUP_NOT_CATEGORY', field: 'into_uuid' });
+      expect((await merge(legacy.uuid, othersCategory.uuid)).body).toMatchObject({ code: 'INVALID_REFERENCE', field: 'into_uuid' });
+      const merged = parsed(paycheckCategoryMergeResponseSchema, await merge(legacy.uuid, cat('vision')).expect(200));
+      expect(merged).toEqual({ merged: true, line_items_moved: 1, rules_moved: 1, categories_moved: 0 });
       const after = parsed(paycheckResponseSchema, await request(app).get(`/api/paychecks/${paycheck.uuid}`).expect(200));
-      expect(after.lines[1]?.category).toMatchObject({ key: 'vision', uuid: null });
-      expect((await request(app).get('/api/paycheck-categories')).body.categories.some((n: PaycheckCategoryNode) => n.uuid === legacy.uuid)).toBe(false);
-      // A type with details: delete or merge them first.
-      const type = parsed(paycheckCategoryNodeSchema, await post({ name: 'Stipends', line_group: 'earnings' }).expect(201));
-      await post({ name: 'Phone', parent_uuid: type.uuid }).expect(201);
-      expect((await request(app).delete(`/api/paycheck-categories/${type.uuid}`)).body).toMatchObject({ code: 'CATEGORY_IN_USE', detail_count: 1 });
-      expect((await request(app).post(`/api/paycheck-categories/${type.uuid}/merge`).send({ type_key: 'other_earnings' })).body.code).toBe('CATEGORY_IN_USE');
-      const unused = parsed(paycheckCategoryNodeSchema, await post({ name: 'Unused', line_group: 'earnings' }).expect(201));
-      expect((await request(app).delete(`/api/paycheck-categories/${unused.uuid}`).expect(200)).body).toEqual({ deleted: true });
+      expect(after.line_items[1]?.category).toMatchObject({ uuid: cat('vision'), name: 'Vision' });
+      expect((await tree()).flatMap((g) => g.categories).some((c) => c.uuid === legacy.uuid)).toBe(false);
+
+      // A group with categories: merge it instead, its categories into the other's of the same name or under it.
+      const extras = parsed(paycheckGroupNodeSchema, await postCategory({ name: 'Extras', effect: 'adds_to_gross' }).expect(201));
+      const phone = parsed(paycheckCategoryNodeSchema, await postCategory({ name: 'Phone', group_uuid: extras.uuid }).expect(201));
+      const extraPay = parsed(paycheckCategoryNodeSchema, await postCategory({ name: 'regular PAY', group_uuid: extras.uuid, counts_as: 'regular_pay' }).expect(201));
+      const filed = await create(stub('2026-07-11', { gross_pay: '100.00', net_pay: '100.00', line_items: [{ category_uuid: extraPay.uuid, description: 'EXTRA PAY', amount: '100.00' }] }));
+      expect((await request(app).delete(`/api/paycheck-categories/${extras.uuid}`)).body).toMatchObject({ code: 'CATEGORY_IN_USE', category_count: 2 });
+      expect((await merge(extras.uuid, cat('taxes'))).body.code).toBe('CATEGORY_EFFECT_MISMATCH');
+      expect((await merge(extras.uuid, cat('regular_pay'))).body).toMatchObject({ code: 'CATEGORY_NOT_GROUP', field: 'into_uuid' });
+      const groupMerged = parsed(paycheckCategoryMergeResponseSchema, await merge(extras.uuid, cat('earnings')).expect(200));
+      expect(groupMerged).toEqual({ merged: true, line_items_moved: 1, rules_moved: 1, categories_moved: 2 });
+      const earnings = (await tree()).find((g) => g.default_key === 'earnings');
+      expect(earnings?.categories.find((c) => c.uuid === phone.uuid)).toMatchObject({ path: 'Earnings › Phone' });
+      expect(earnings?.categories.some((c) => c.uuid === extraPay.uuid)).toBe(false);
+      expect(parsed(paycheckResponseSchema, await request(app).get(`/api/paychecks/${filed.uuid}`).expect(200)).line_items[0]?.category.uuid).toBe(cat('regular_pay'));
+      expect((await request(app).get(`/api/paycheck-categories`)).body.groups.some((g: PaycheckGroupNode) => g.uuid === extras.uuid)).toBe(false);
+      // A category with nothing filed is deleted, its rules with it.
+      await request(app).post('/api/paycheck-category-rules').send({ employer_uuid: employer2, description: 'PHONE', category_uuid: phone.uuid }).expect(201);
+      expect((await request(app).delete(`/api/paycheck-categories/${phone.uuid}`).expect(200)).body).toEqual({ deleted: true });
+      expect((await tenant.pool.query(`SELECT count(*)::int AS n FROM paycheck_category_rules WHERE match_text = 'phone'`)).rows[0].n).toBe(0);
     });
 
-    it('is a ledger admin’s to change, and a member’s to read', async () => {
+    it('are put in order, the groups or one group’s categories, all of them', async () => {
+      const before = await tree();
+      const groupUuids = before.map((g) => g.uuid);
+      const reversed = parsed(paycheckCategoryTreeSchema, await request(app).put('/api/paycheck-categories/order').send({ uuids: [...groupUuids].reverse() }).expect(200));
+      expect(reversed.groups.map((g) => g.uuid)).toEqual([...groupUuids].reverse());
+      const taxes = before.find((g) => g.default_key === 'taxes')?.categories.map((c) => c.uuid) ?? [];
+      const reordered = parsed(paycheckCategoryTreeSchema, await request(app).put('/api/paycheck-categories/order').send({ uuids: [...taxes].reverse() }).expect(200));
+      expect(reordered.groups.find((g) => g.default_key === 'taxes')?.categories.map((c) => c.uuid)).toEqual([...taxes].reverse());
+      // Not all of them, both levels, another ledger's: refused.
+      expect((await request(app).put('/api/paycheck-categories/order').send({ uuids: groupUuids.slice(1) })).body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'uuids' });
+      expect((await request(app).put('/api/paycheck-categories/order').send({ uuids: [groupUuids[0], taxes[0]] })).body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'uuids' });
+      expect((await request(app).put('/api/paycheck-categories/order').send({ uuids: [othersGroup.uuid] })).body).toMatchObject({ code: 'INVALID_REFERENCE', field: 'uuids[0]' });
+      expect((await request(app).put('/api/paycheck-categories/order').send({ uuids: [groupUuids[0], groupUuids[0]] })).body.code).toBe('VALIDATION_ERROR');
+      // Back as they were.
+      await request(app).put('/api/paycheck-categories/order').send({ uuids: groupUuids }).expect(200);
+      await request(app).put('/api/paycheck-categories/order').send({ uuids: taxes }).expect(200);
+      expect((await tree()).map((g) => g.uuid)).toEqual(groupUuids);
+    });
+
+    it('get the missing defaults back, and nothing there changes', async () => {
+      // A ledger of its own, so its whole tree can be cut down.
+      const fresh = await createTestTenant('paycheck restore defaults');
+      try {
+        const own = express();
+        own.use(express.json());
+        own.use(fresh.context());
+        own.use((req: Request, _res: Response, next: NextFunction) => {
+          (req as TenantRequest).tenant = { id: fresh.tenantId, isAdmin: true };
+          next();
+        });
+        own.use('/api/paycheck-categories', ids(createPaycheckCategoriesRoutes()));
+        own.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => answerError(err, res));
+        const restore = async () => parsed(paycheckRestoreDefaultsResponseSchema, await request(own).post('/api/paycheck-categories/restore-defaults').expect(200));
+        const groups = async () => parsed(paycheckCategoryTreeSchema, await request(own).get('/api/paycheck-categories').expect(200)).groups;
+        const keys = await paycheckCategoryIds(fresh.pool);
+        const uuidOf = (key: string) => keys.get(key)?.uuid ?? '';
+        // Nothing missing: nothing added.
+        expect(await restore()).toEqual({ groups_added: 0, categories_added: 0, skipped: [] });
+        // A renamed default keeps its key; a deleted one is added back, after the others; one whose name is taken isn't.
+        await request(own).put(`/api/paycheck-categories/${uuidOf('union_dues')}`).send({ name: 'Dues' }).expect(200);
+        await request(own).delete(`/api/paycheck-categories/${uuidOf('garnishment')}`).expect(200);
+        await request(own).delete(`/api/paycheck-categories/${uuidOf('charity')}`).expect(200);
+        await request(own).post('/api/paycheck-categories').send({ name: 'Charity', group_uuid: uuidOf('other_deductions'), tax_treatment: 'pre_tax' }).expect(201);
+        expect(await restore()).toEqual({ groups_added: 0, categories_added: 1, skipped: [{ default_key: 'charity', name: 'Charity', reason: 'name_taken' }] });
+        const deductions = (await groups()).find((g) => g.default_key === 'other_deductions');
+        expect(deductions?.categories.map((c) => [c.name, c.default_key, c.tax_treatment])).toEqual([
+          ['Dues', 'union_dues', 'after_tax'],
+          ['Other deduction', 'other_deduction', 'after_tax'],
+          ['Charity', null, 'pre_tax'],
+          ['Garnishment', 'garnishment', 'after_tax'],
+        ]);
+        // A group gone with its categories comes back whole, last.
+        for (const category of PAYCHECK_CATEGORY_DEFAULTS.find((g) => g.default_key === 'employer_paid')?.categories ?? []) {
+          await request(own).delete(`/api/paycheck-categories/${uuidOf(category.default_key)}`).expect(200);
+        }
+        await request(own).delete(`/api/paycheck-categories/${uuidOf('employer_paid')}`).expect(200);
+        const charityTaken = { default_key: 'charity', name: 'Charity', reason: 'name_taken' };
+        expect(await restore()).toEqual({ groups_added: 1, categories_added: 3, skipped: [charityTaken] });
+        const back = (await groups()).at(-1);
+        expect(back).toMatchObject({ name: 'Employer-paid', effect: 'no_effect', default_key: 'employer_paid' });
+        expect(back?.categories.map((c) => [c.name, c.counts_as])).toEqual([['401(k) match', 'employer_retirement_match'], ['Employer HSA', 'employer_hsa_contribution'], ['Employer health cost', null]]);
+        // A group whose name is taken by another of another effect: neither it nor its categories.
+        const taxes = PAYCHECK_CATEGORY_DEFAULTS.find((g) => g.default_key === 'taxes');
+        for (const category of taxes?.categories ?? []) await request(own).delete(`/api/paycheck-categories/${uuidOf(category.default_key)}`).expect(200);
+        await request(own).delete(`/api/paycheck-categories/${uuidOf('taxes')}`).expect(200);
+        await request(own).post('/api/paycheck-categories').send({ name: 'Taxes', effect: 'no_effect' }).expect(201);
+        expect(await restore()).toEqual({
+          groups_added: 0,
+          categories_added: 0,
+          skipped: [
+            { default_key: 'taxes', name: 'Taxes', reason: 'name_taken' },
+            ...(taxes?.categories ?? []).map((c) => ({ default_key: c.default_key, name: c.name, reason: 'effect_differs' })),
+            charityTaken,
+          ],
+        });
+        // The other ledger's tree is its own.
+        expect((await tree()).find((g) => g.default_key === 'taxes')?.categories.length).toBeGreaterThan(0);
+      } finally {
+        await fresh.cleanup();
+      }
+    });
+
+    it('are a ledger admin’s to change, and a member’s to read and file under', async () => {
       await asMember(request(app).get('/api/paycheck-categories')).expect(200);
-      const refused = await asMember(request(app).post('/api/paycheck-categories').send({ name: 'Nope', line_group: 'earnings' }));
+      const refused = await asMember(request(app).post('/api/paycheck-categories').send({ name: 'Nope', effect: 'adds_to_gross' }));
       expect(refused.status).toBe(403);
       expect(refused.body.code).toBe('TENANT_ADMIN_REQUIRED');
-      const node = (await tree()).find((n) => !n.builtin);
       for (const req of [
-        request(app).put(`/api/paycheck-categories/${node?.uuid}`).send({ name: 'Nope' }),
-        request(app).delete(`/api/paycheck-categories/${node?.uuid}`),
-        request(app).post(`/api/paycheck-categories/${node?.uuid}/merge`).send({ type_key: 'bonus' }),
+        request(app).put(`/api/paycheck-categories/${cat('bonus')}`).send({ name: 'Nope' }),
+        request(app).delete(`/api/paycheck-categories/${cat('bonus')}`),
+        request(app).post(`/api/paycheck-categories/${cat('bonus')}/merge`).send({ into_uuid: cat('overtime') }),
+        request(app).put('/api/paycheck-categories/order').send({ uuids: [cat('earnings')] }),
+        request(app).post('/api/paycheck-categories/restore-defaults'),
       ]) {
         expect((await asMember(req)).status).toBe(403);
       }
-      // Members file lines, and make rules, under the built-in types.
+      // Members file line items, and make rules, under the categories there are.
       await asMember(request(app).post('/api/paychecks').send(stub('2026-07-24'))).expect(201);
     });
 
-    it('is checked by the database too: depth, group and treatment', async () => {
+    it('are checked by the database too: two levels, the effect, what a category counts as and its treatment', async () => {
       const client = await tenant.pool.connect();
+      const id = (key: string) => defaults.get(key)?.id;
+      /** `text` in a transaction of its own, rolled back: refused with `constraint`. */
+      const refused = async (text: string, params: unknown[], constraint: string, isolation = '') => {
+        await client.query(`BEGIN ${isolation}`);
+        try {
+          await expect(client.query(text, params)).rejects.toMatchObject({ code: '23514', constraint });
+        } finally {
+          await client.query('ROLLBACK');
+        }
+      };
       try {
-        const type = (await client.query(`INSERT INTO paycheck_categories (line_group, name) VALUES ('earnings', 'Db type') RETURNING id`)).rows[0].id;
-        const detail = (await client.query(`INSERT INTO paycheck_categories (line_group, name, parent_id) VALUES ('earnings', 'Db detail', $1) RETURNING id`, [type])).rows[0].id;
-        const refused = (text: string, params: unknown[], constraint: string) => expect(client.query(text, params)).rejects.toMatchObject({ code: '23514', constraint });
-        await refused(`INSERT INTO paycheck_categories (line_group, name, parent_id) VALUES ('earnings', 'Too deep', $1)`, [detail], 'paycheck_categories_tree');
-        await refused(`INSERT INTO paycheck_categories (line_group, name, parent_id) VALUES ('taxes', 'Wrong group', $1)`, [type], 'paycheck_categories_tree');
-        await refused(`UPDATE paycheck_categories SET line_group = 'taxes' WHERE id = $1`, [type], 'paycheck_categories_tree');
-        await refused(`UPDATE paycheck_categories SET builtin_parent = 'bonus' WHERE id = $1`, [type], 'paycheck_categories_tree');
-        await refused(`INSERT INTO paycheck_categories (line_group, name, builtin_parent) VALUES ('taxes', 'Wrong key', 'bonus')`, [], 'paycheck_categories_builtin_group_check');
-        await refused(`INSERT INTO paycheck_categories (line_group, name) VALUES ('retirement', 'No treatment')`, [], 'paycheck_categories_type_treatment_check');
-        await refused(`INSERT INTO paycheck_categories (line_group, name, tax_treatment) VALUES ('taxes', 'Treated tax', 'pre_tax')`, [], 'paycheck_categories_treatment_group_check');
-        await refused(`INSERT INTO paycheck_categories (line_group, name, builtin_parent, tax_treatment) VALUES ('retirement', 'Fixed', 'roth_401k', 'pre_tax')`, [], 'paycheck_categories_treatment_fixed_check');
-        // A line under a row is in the row's group.
-        const paycheck = (await client.query(`SELECT id FROM paychecks LIMIT 1`)).rows[0].id;
-        await refused(`INSERT INTO paycheck_lines (paycheck_id, line_group, category_id, amount) VALUES ($1, 'taxes', $2, 0)`, [paycheck, type], 'paycheck_lines_category_group');
-        await client.query('DELETE FROM paycheck_categories WHERE id IN ($1, $2)', [detail, type]);
+        const group = (await client.query(`INSERT INTO paycheck_categories (name, effect) VALUES ('Db group', 'adds_to_gross') RETURNING id`)).rows[0].id;
+        const category = (await client.query(`INSERT INTO paycheck_categories (parent_id, name, counts_as) VALUES ($1, 'Db category', 'regular_pay') RETURNING id`, [group])).rows[0].id;
+        await refused(`INSERT INTO paycheck_categories (parent_id, name) VALUES ($1, 'Too deep')`, [category], 'paycheck_categories_tree');
+        await refused(`UPDATE paycheck_categories SET parent_id = $2, effect = NULL WHERE id = $1`, [group, id('earnings')], 'paycheck_categories_tree');
+        await refused(`UPDATE paycheck_categories SET parent_id = NULL, effect = 'no_effect', counts_as = NULL WHERE id = $1`, [id('regular_pay')], 'paycheck_categories_tree');
+        await refused(`INSERT INTO paycheck_categories (parent_id, name) VALUES ($1, 'Read again')`, [group], 'paycheck_categories_tree', 'ISOLATION LEVEL REPEATABLE READ');
+        await refused(`INSERT INTO paycheck_categories (name) VALUES ('No effect')`, [], 'paycheck_categories_group_check');
+        await refused(`INSERT INTO paycheck_categories (name, effect, counts_as) VALUES ('Group meaning', 'adds_to_gross', 'regular_pay')`, [], 'paycheck_categories_group_check');
+        await refused(`INSERT INTO paycheck_categories (parent_id, name, effect) VALUES ($1, 'With effect', 'adds_to_gross')`, [group], 'paycheck_categories_category_check');
+        await refused(`INSERT INTO paycheck_categories (parent_id, name, counts_as) VALUES ($1, 'Misfiled', 'health_premium')`, [group], 'paycheck_categories_fit');
+        await refused(`INSERT INTO paycheck_categories (parent_id, name, tax_treatment) VALUES ($1, 'Treated pay', 'pre_tax')`, [group], 'paycheck_categories_fit');
+        await refused(`INSERT INTO paycheck_categories (parent_id, name, counts_as, tax_treatment) VALUES ($1, 'Roth', 'roth_retirement_deferral', 'pre_tax')`, [id('retirement')], 'paycheck_categories_treatment_fixed_check');
+        await refused(`UPDATE paycheck_categories SET effect = 'no_effect' WHERE id = $1`, [id('earnings')], 'paycheck_categories_effect_locked');
+        await refused(`UPDATE paycheck_categories SET parent_id = $2, counts_as = NULL WHERE id = $1`, [id('regular_pay'), id('employer_paid')], 'paycheck_categories_effect_locked');
+        await refused(`UPDATE paycheck_categories SET effect = 'comes_off_net' WHERE id = $1`, [group], 'paycheck_categories_fit');
+        // Nothing filed under a group, and a category's own: never a group.
+        const paycheckId = (await client.query(`SELECT id FROM paychecks LIMIT 1`)).rows[0].id;
+        const employerId = (await client.query('SELECT id FROM employers WHERE uuid = $1', [employer])).rows[0].id;
+        await refused(`INSERT INTO paycheck_line_items (paycheck_id, category_id, amount) VALUES ($1, $2, 0)`, [paycheckId, group], 'paycheck_line_items_category');
+        await refused(`INSERT INTO paycheck_category_rules (employer_id, match_text, category_id) VALUES ($1, 'db group', $2)`, [employerId, group], 'paycheck_category_rules_category');
+        // Unused, both may change: the group's effect, the category to a group of another effect.
+        await client.query(`UPDATE paycheck_categories SET parent_id = $2, counts_as = NULL WHERE id = $1`, [category, id('employer_paid')]);
+        await client.query(`UPDATE paycheck_categories SET effect = 'comes_off_net' WHERE id = $1`, [group]);
+        await client.query('DELETE FROM paycheck_categories WHERE id IN ($1, $2)', [category, group]);
       } finally {
         client.release();
       }
@@ -581,18 +790,18 @@ describe('paycheck routes', () => {
   });
 
   describe('category rules', () => {
-    it('are made the first time a description is filed, and not rewritten by a line filed differently', async () => {
+    it('are made the first time a description is filed, and not rewritten by a line item filed differently', async () => {
       const rules = parsed(ruleListSchema, await request(app).get(`/api/paycheck-category-rules?employer=${employer}`).expect(200)).rules;
       const byText = new Map(rules.map((r) => [r.match_text, r]));
       // "MED  PRETAX" compared as "med pretax".
-      expect(byText.get('med pretax')?.category).toMatchObject({ key: 'medical' });
-      expect(byText.get('fed wh')?.category.key).toBe('federal_income_tax');
+      expect(byText.get('med pretax')?.category).toMatchObject({ uuid: cat('medical'), path: 'Health & benefits › Medical' });
+      expect(byText.get('fed wh')?.category.uuid).toBe(cat('federal_income_tax'));
       expect(byText.get('fed wh')?.employer).toEqual({ uuid: employer, name: 'Acme Corp' });
       // A later paycheck files "FED WH" under state tax: the rule stays.
-      await create(stub('2026-08-07', { lines: stub('x').lines.map((l) => (l.description === 'FED WH' ? { ...l, type_key: 'state_income_tax' } : l)) }));
+      await create(stub('2026-08-07', { line_items: stub('x').line_items.map((l) => (l.description === 'FED WH' ? { ...l, category_uuid: cat('state_income_tax') } : l)) }));
       const after = parsed(ruleListSchema, await request(app).get(`/api/paycheck-category-rules?employer=${employer}`).expect(200)).rules;
-      expect(after.find((r) => r.match_text === 'fed wh')?.category.key).toBe('federal_income_tax');
-      // Another employer's lines make its own.
+      expect(after.find((r) => r.match_text === 'fed wh')?.category.uuid).toBe(cat('federal_income_tax'));
+      // Another employer's line items make its own.
       const side = parsed(ruleListSchema, await request(app).get(`/api/paycheck-category-rules?employer=${employer2}`).expect(200)).rules;
       expect(side.every((r) => r.employer.uuid === employer2)).toBe(true);
       expect(side.length).toBeGreaterThan(0);
@@ -600,22 +809,27 @@ describe('paycheck routes', () => {
       expect(all.length).toBe(after.length + side.length);
     });
 
-    it('are made, changed and deleted on purpose, one per employer and description', async () => {
-      const made = parsed(paycheckCategoryRuleResponseSchema, await request(app).post('/api/paycheck-category-rules').send({ employer_uuid: employer2, description: ' Union   DUES ', type_key: 'union_dues' }).expect(201));
-      expect(made).toMatchObject({ match_text: 'union dues', category: { key: 'union_dues', path: 'Other deductions › Union dues', effective_treatment: 'after_tax' } });
-      const twice = await request(app).post('/api/paycheck-category-rules').send({ employer_uuid: employer2, description: 'UNION DUES', type_key: 'charity' });
+    it('are made, changed and deleted on purpose, one per employer and description, each under a category', async () => {
+      const made = parsed(paycheckCategoryRuleResponseSchema, await request(app).post('/api/paycheck-category-rules').send({ employer_uuid: employer2, description: ' Union   DUES ', category_uuid: cat('union_dues') }).expect(201));
+      expect(made).toMatchObject({ match_text: 'union dues', category: { path: 'Other deductions › Union dues', tax_treatment: 'after_tax', counts_as: null } });
+      const twice = await request(app).post('/api/paycheck-category-rules').send({ employer_uuid: employer2, description: 'UNION DUES', category_uuid: cat('charity') });
       expect(twice.status).toBe(409);
       expect(twice.body).toMatchObject({ code: 'RULE_EXISTS', uuid: made.uuid });
-      expect((await request(app).post('/api/paycheck-category-rules').send({ employer_uuid: othersEmployer.uuid, description: 'X', type_key: 'bonus' })).body).toMatchObject({
+      expect((await request(app).post('/api/paycheck-category-rules').send({ employer_uuid: othersEmployer.uuid, description: 'X', category_uuid: cat('bonus') })).body).toMatchObject({
         code: 'INVALID_REFERENCE',
         field: 'employer_uuid',
       });
       expect((await request(app).post('/api/paycheck-category-rules').send({ employer_uuid: employer2, description: 'X', category_uuid: othersCategory.uuid })).body.code).toBe('INVALID_REFERENCE');
-      const changed = parsed(paycheckCategoryRuleResponseSchema, await request(app).put(`/api/paycheck-category-rules/${made.uuid}`).send({ type_key: 'garnishment' }).expect(200));
-      expect(changed.category.key).toBe('garnishment');
+      expect((await request(app).post('/api/paycheck-category-rules').send({ employer_uuid: employer2, description: 'X', category_uuid: cat('other_deductions') })).body).toMatchObject({
+        code: 'GROUP_NOT_CATEGORY',
+        field: 'category_uuid',
+      });
+      const changed = parsed(paycheckCategoryRuleResponseSchema, await request(app).put(`/api/paycheck-category-rules/${made.uuid}`).send({ category_uuid: cat('garnishment') }).expect(200));
+      expect(changed.category.name).toBe('Garnishment');
+      expect((await request(app).put(`/api/paycheck-category-rules/${made.uuid}`).send({ category_uuid: cat('taxes') })).body.code).toBe('GROUP_NOT_CATEGORY');
       expect((await request(app).delete(`/api/paycheck-category-rules/${made.uuid}`).expect(200)).body).toEqual({ deleted: true });
       expect((await request(app).delete(`/api/paycheck-category-rules/${made.uuid}`)).status).toBe(404);
-      expect((await request(app).put(`/api/paycheck-category-rules/${made.uuid}`).send({ type_key: 'bonus' })).status).toBe(404);
+      expect((await request(app).put(`/api/paycheck-category-rules/${made.uuid}`).send({ category_uuid: cat('bonus') })).status).toBe(404);
     });
   });
 
@@ -635,7 +849,7 @@ describe('paycheck routes', () => {
       expect((await request(app).put(`/api/employers/${employer2}`).send({ name: 'acme CORP' })).body.code).toBe('EMPLOYER_NAME_TAKEN');
       await request(app).put(`/api/employers/${employer2}`).send({ archived: false }).expect(200);
       const spare = parsed(employerResponseSchema, await request(app).post('/api/employers').send({ name: 'Spare' }).expect(201));
-      await request(app).post('/api/paycheck-category-rules').send({ employer_uuid: spare.uuid, description: 'BONUS', type_key: 'bonus' }).expect(201);
+      await request(app).post('/api/paycheck-category-rules').send({ employer_uuid: spare.uuid, description: 'BONUS', category_uuid: cat('bonus') }).expect(201);
       expect((await request(app).delete(`/api/employers/${spare.uuid}`).expect(200)).body).toEqual({ deleted: true });
       expect((await request(app).put(`/api/employers/${spare.uuid}`).send({ name: 'Gone' })).status).toBe(404);
     });
@@ -736,14 +950,18 @@ describe('paycheck routes', () => {
       theirs.use('/api/paycheck-categories', ids(createPaycheckCategoriesRoutes()));
       theirs.use('/api/paycheck-category-rules', ids(createPaycheckCategoryRulesRoutes()));
       theirs.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => answerError(err, res));
-      const mine = parsed(paycheckListResponseSchema, await request(app).get('/api/paychecks?limit=1').expect(200)).paychecks[0];
+      const latest = parsed(paycheckListResponseSchema, await request(app).get('/api/paychecks?limit=1').expect(200)).paychecks[0];
       expect((await request(theirs).get('/api/paychecks')).body).toEqual({ paychecks: [], pagination: { page: 1, limit: 50, total: 0 } });
-      expect((await request(theirs).get(`/api/paychecks/${mine?.uuid}`)).status).toBe(404);
-      expect((await request(theirs).delete(`/api/paychecks/${mine?.uuid}`)).status).toBe(404);
+      expect((await request(theirs).get(`/api/paychecks/${latest?.uuid}`)).status).toBe(404);
+      expect((await request(theirs).delete(`/api/paychecks/${latest?.uuid}`)).status).toBe(404);
       expect((await request(theirs).get('/api/employers')).body.employers.map((e: { name: string }) => e.name)).toEqual(['Their employer']);
       expect((await request(theirs).get('/api/paycheck-category-rules')).body).toEqual({ rules: [] });
-      const nodes = (await request(theirs).get('/api/paycheck-categories')).body.categories as PaycheckCategoryNode[];
-      expect(nodes.filter((n) => !n.builtin).map((n) => n.name)).toEqual(['Their earnings']);
+      // Their own categories: the defaults, and theirs; none of these.
+      const theirTree = parsed(paycheckCategoryTreeSchema, await request(theirs).get('/api/paycheck-categories').expect(200)).groups;
+      expect(theirTree.map((g) => g.name)).toEqual(PAYCHECK_CATEGORY_DEFAULTS.map((g) => g.name));
+      expect(theirTree.flatMap((g) => g.categories).filter((c) => c.default_key === null).map((c) => c.name)).toEqual(['Their earnings']);
+      const mine = new Set((await tree()).flatMap((g) => [g.uuid, ...g.categories.map((c) => c.uuid)]));
+      expect(theirTree.flatMap((g) => [g.uuid, ...g.categories.map((c) => c.uuid)]).filter((u) => mine.has(u))).toEqual([]);
       expect((await request(theirs).get('/api/paychecks/summary')).body.periods).toEqual([]);
     });
   });
@@ -751,46 +969,46 @@ describe('paycheck routes', () => {
   // Sam's paychecks from Side Gig LLC, in 2028: apart from every figure above.
   describe('what a write never fails on', () => {
     const sams = (pay_date: string, overrides: Record<string, unknown> = {}) =>
-      stub(pay_date, { person_uuid: person2.uuid, employer_uuid: employer2, gross_pay: '100.00', net_pay: '100.00', lines: [line('regular_pay', '100.00', { description: 'SALARY' })], ...overrides });
+      stub(pay_date, { person_uuid: person2.uuid, employer_uuid: employer2, gross_pay: '100.00', net_pay: '100.00', line_items: [line('regular_pay', '100.00', { description: 'SALARY' })], ...overrides });
 
     it('files a description that lower-cases past 200 characters, its rule comparing the first 200', async () => {
       // 200 characters, 400 once lower case ("İ" is "i" and a combining dot).
       const long = 'İ'.repeat(200);
       expect(long.toLowerCase().length).toBe(400);
-      const paycheck = await create(sams('2028-01-07', { lines: [line('regular_pay', '100.00', { description: long })] }));
-      expect(paycheck.lines[0]?.description).toBe(long);
+      const paycheck = await create(sams('2028-01-07', { line_items: [line('regular_pay', '100.00', { description: long })] }));
+      expect(paycheck.line_items[0]?.description).toBe(long);
       const rules = parsed(ruleListSchema, await request(app).get(`/api/paycheck-category-rules?employer=${employer2}`).expect(200)).rules;
       const rule = rules.find((r) => r.match_text === paycheckMatchText(long));
       expect(rule?.match_text.length).toBe(200);
       expect(rule?.match_text).toBe(long.toLowerCase().slice(0, 200));
       // The rules route reads it the same: that rule is there.
-      const again = await request(app).post('/api/paycheck-category-rules').send({ employer_uuid: employer2, description: long, type_key: 'bonus' });
+      const again = await request(app).post('/api/paycheck-category-rules').send({ employer_uuid: employer2, description: long, category_uuid: cat('bonus') });
       expect(again.status, JSON.stringify(again.body)).toBe(409);
       expect(again.body).toMatchObject({ code: 'RULE_EXISTS', uuid: rule?.uuid });
-      const other = parsed(paycheckCategoryRuleResponseSchema, await request(app).post('/api/paycheck-category-rules').send({ employer_uuid: employer2, description: `B${long.slice(1)}`, type_key: 'bonus' }).expect(201));
+      const other = parsed(paycheckCategoryRuleResponseSchema, await request(app).post('/api/paycheck-category-rules').send({ employer_uuid: employer2, description: `B${long.slice(1)}`, category_uuid: cat('bonus') }).expect(201));
       expect(other.match_text).toBe(paycheckMatchText(`B${long.slice(1)}`));
       expect([...other.match_text].length).toBeLessThanOrEqual(200);
       // And beside another in bulk: both saved.
-      const bulk = parsed(paycheckBulkResponseSchema, await request(app).post('/api/paychecks/bulk').send({ paychecks: [sams('2028-01-21', { lines: [line('regular_pay', '100.00', { description: `C${long.slice(1)}` })] }), sams('2028-02-04')] }).expect(200));
+      const bulk = parsed(paycheckBulkResponseSchema, await request(app).post('/api/paychecks/bulk').send({ paychecks: [sams('2028-01-21', { line_items: [line('regular_pay', '100.00', { description: `C${long.slice(1)}` })] }), sams('2028-02-04')] }).expect(200));
       expect(bulk).toMatchObject({ created: 2, exists: 0, refused: 0 });
     });
 
     it('refuses a negative rate, as the form does, and takes negative hours (a reversal)', async () => {
-      const negative = await request(app).post('/api/paychecks').send(sams('2028-06-09', { lines: [line('regular_pay', '100.00', { hours: '4', rate: '-25.0000' })] }));
+      const negative = await request(app).post('/api/paychecks').send(sams('2028-06-09', { line_items: [line('regular_pay', '100.00', { hours: '4', rate: '-25.0000' })] }));
       expect(negative.status).toBe(400);
-      expect(negative.body).toMatchObject({ code: 'VALIDATION_ERROR', details: [{ field: 'lines.0.rate', message: expect.stringMatching(/never negative/) }] });
-      const bulk = await request(app).post('/api/paychecks/bulk').send({ paychecks: [sams('2028-06-09', { lines: [line('regular_pay', '100.00', { rate: -1 })] })] });
+      expect(negative.body).toMatchObject({ code: 'VALIDATION_ERROR', details: [{ field: 'line_items.0.rate', message: expect.stringMatching(/never negative/) }] });
+      const bulk = await request(app).post('/api/paychecks/bulk').send({ paychecks: [sams('2028-06-09', { line_items: [line('regular_pay', '100.00', { rate: -1 })] })] });
       expect(bulk.status).toBe(400);
-      const reversal = await create(sams('2028-06-09', { gross_pay: '-50.00', net_pay: '-50.00', lines: [line('regular_pay', '-50.00', { hours: '-2', rate: '25' })] }));
-      expect(reversal.lines[0]).toMatchObject({ hours: -2, rate: 25, amount: -50 });
-      const zero = await create(sams('2028-06-23', { lines: [line('regular_pay', '100.00', { rate: '0' })] }));
-      expect(zero.lines[0]?.rate).toBe(0);
+      const reversal = await create(sams('2028-06-09', { gross_pay: '-50.00', net_pay: '-50.00', line_items: [line('regular_pay', '-50.00', { hours: '-2', rate: '25' })] }));
+      expect(reversal.line_items[0]).toMatchObject({ hours: -2, rate: 25, amount: -50 });
+      const zero = await create(sams('2028-06-23', { line_items: [line('regular_pay', '100.00', { rate: '0' })] }));
+      expect(zero.line_items[0]?.rate).toBe(0);
     });
 
     it('refuses a text too long for its column rather than failing', async () => {
       const employerId = (await tenant.pool.query('SELECT id FROM employers WHERE uuid = $1', [employer2])).rows[0].id as number;
       const write = withTenant(tenant.tenantId, () =>
-        refusingTextTooLong(() => getDb().insertInto('paycheck_category_rules').values({ employer_id: employerId, match_text: 'x'.repeat(201), builtin_type: 'bonus' }).execute()),
+        refusingTextTooLong(() => getDb().insertInto('paycheck_category_rules').values({ employer_id: employerId, match_text: 'x'.repeat(201), category_id: defaults.get('bonus')?.id ?? 0 }).execute()),
       );
       await expect(write).rejects.toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
     });
@@ -799,7 +1017,7 @@ describe('paycheck routes', () => {
       // A NUL can't be stored in text (the app refuses one before any route; this app doesn't).
       const res = await request(app)
         .post('/api/paychecks/bulk')
-        .send({ paychecks: [sams('2028-02-18'), sams('2028-03-03', { lines: [line('regular_pay', '100.00', { description: 'NUL\u0000HERE' })] }), sams('2028-03-17')] });
+        .send({ paychecks: [sams('2028-02-18'), sams('2028-03-03', { line_items: [line('regular_pay', '100.00', { description: 'NUL\u0000HERE' })] }), sams('2028-03-17')] });
       expect(res.status, JSON.stringify(res.body)).toBe(200);
       const answer = parsed(paycheckBulkResponseSchema, res);
       expect(answer.results.map((r) => [r.status, r.code])).toEqual([
@@ -812,15 +1030,15 @@ describe('paycheck routes', () => {
     });
 
     it('answers a re-run import’s paycheck as there, though its category and its deposit are gone since', async () => {
-      const night = parsed(paycheckCategoryNodeSchema, await request(app).post('/api/paycheck-categories').send({ name: 'Night shift', line_group: 'earnings' }).expect(201));
+      const night = parsed(paycheckCategoryNodeSchema, await postCategory({ name: 'Night shift', group_uuid: cat('earnings'), counts_as: 'regular_pay' }).expect(201));
       const account = await one(tenant, `SELECT id, uuid FROM accounts WHERE name = 'Checking'`);
       const deposit = await one(tenant, `INSERT INTO transactions (account_id, amount, transaction_date, type, description) VALUES ($1, 100.00, '2028-03-31', 'income', 'SIDE GIG') RETURNING id, uuid`, [account.id]);
-      const row = sams('2028-03-31', { lines: [{ category_uuid: night.uuid, description: 'NIGHT', amount: '100.00' }], deposit_transaction_uuids: [deposit.uuid] });
+      const row = sams('2028-03-31', { line_items: [{ category_uuid: night.uuid, description: 'NIGHT', amount: '100.00' }], deposit_transaction_uuids: [deposit.uuid] });
       const first = parsed(paycheckBulkResponseSchema, await request(app).post('/api/paychecks/bulk').send({ paychecks: [row] }).expect(200));
       expect(first).toMatchObject({ created: 1 });
       // The deposit's transaction is deleted, and the category merged into Regular pay.
       await tenant.pool.query('DELETE FROM transactions WHERE id = $1', [deposit.id]);
-      await request(app).post(`/api/paycheck-categories/${night.uuid}/merge`).send({ type_key: 'regular_pay' }).expect(200);
+      await merge(night.uuid, cat('regular_pay')).expect(200);
       const again = parsed(paycheckBulkResponseSchema, await request(app).post('/api/paychecks/bulk').send({ paychecks: [row] }).expect(200));
       expect(again).toMatchObject({ created: 0, exists: 1, refused: 0 });
       expect(again.results[0]?.uuid).toBe(first.results[0]?.uuid);
@@ -860,25 +1078,55 @@ describe('paycheck routes', () => {
       }
     });
 
-    it('says category and subcategory in its refusals', async () => {
-      const post = (body: object) => request(app).post('/api/paycheck-categories').send(body);
-      const allowances = parsed(paycheckCategoryNodeSchema, await post({ name: 'Allowances', line_group: 'earnings' }).expect(201));
-      const car = parsed(paycheckCategoryNodeSchema, await post({ name: 'Car', parent_uuid: allowances.uuid }).expect(201));
+    it('refuses hours under a group whose effect changed while the paycheck was being written, rather than failing', async () => {
+      const tipsGroup = parsed(paycheckGroupNodeSchema, await postCategory({ name: 'Tips paid', effect: 'adds_to_gross' }).expect(201));
+      const cash = parsed(paycheckCategoryNodeSchema, await postCategory({ name: 'Cash tips', group_uuid: tipsGroup.uuid }).expect(201));
+      const lock = await tenant.pool.connect();
+      try {
+        // The paycheck's header waits on this lock, after its line items' categories were read.
+        await lock.query('BEGIN');
+        await lock.query('LOCK TABLE paychecks IN SHARE MODE');
+        const pending = request(app)
+          .post('/api/paychecks')
+          .send(sams('2028-07-07', { gross_pay: '50.00', net_pay: '50.00', line_items: [{ category_uuid: cash.uuid, amount: '50.00', hours: '2.00', rate: '25.0000' }] }))
+          .then((res) => res);
+        const waiting = async () => (await tenant.pool.query(`SELECT count(*)::int AS n FROM pg_locks WHERE relation = 'paychecks'::regclass AND NOT granted`)).rows[0].n > 0;
+        for (let i = 0; i < 200 && !(await waiting()); i += 1) await new Promise((resolve) => setTimeout(resolve, 25));
+        expect(await waiting()).toBe(true);
+        // Nothing is filed under the group yet, so its effect may change.
+        await putCategory(tipsGroup.uuid, { effect: 'no_effect' }).expect(200);
+        await lock.query('COMMIT');
+        const res = await pending;
+        expect(res.status, JSON.stringify(res.body)).toBe(400);
+        expect(res.body).toMatchObject({ code: 'HOURS_NOT_ALLOWED', field: 'line_items' });
+      } finally {
+        await lock.query('ROLLBACK').catch(() => undefined);
+        lock.release();
+      }
+      expect((await tenant.pool.query(`SELECT count(*)::int AS n FROM paychecks WHERE pay_date = '2028-07-07'`)).rows[0].n).toBe(0);
+    });
+
+    it('says group and category in its refusals, never type, detail or subcategory', async () => {
+      const allowances = parsed(paycheckGroupNodeSchema, await postCategory({ name: 'Expenses paid', effect: 'adds_to_gross' }).expect(201));
+      const car = parsed(paycheckCategoryNodeSchema, await postCategory({ name: 'Mileage', group_uuid: allowances.uuid }).expect(201));
       const answers = [
         await request(app).delete(`/api/paycheck-categories/${allowances.uuid}`),
-        await post({ name: 'Cafeteria', line_group: 'health_benefits' }),
-        await post({ name: 'Mine', parent_type_key: 'roth_401k', tax_treatment: 'pre_tax' }),
-        await post({ name: 'Deeper', parent_uuid: car.uuid }),
-        await request(app).put(`/api/paycheck-categories/${allowances.uuid}`).send({ parent_type_key: 'bonus' }),
-        await post({ name: 'Nowhere' }),
-        await request(app).post('/api/paychecks').send(sams('2028-05-26', { lines: [{ type_key: 'regular_pay', category_uuid: car.uuid, amount: '100.00' }] })),
+        await postCategory({ name: 'Cafeteria', group_uuid: allowances.uuid, counts_as: 'health_premium' }),
+        await postCategory({ name: 'Mine', group_uuid: cat('retirement'), counts_as: 'roth_retirement_deferral', tax_treatment: 'pre_tax' }),
+        await postCategory({ name: 'Treated', group_uuid: allowances.uuid, tax_treatment: 'pre_tax' }),
+        await postCategory({ name: 'Deeper', group_uuid: car.uuid }),
+        await putCategory(car.uuid, { effect: 'no_effect' }),
+        await merge(car.uuid, cat('medicare')),
+        await merge(car.uuid, allowances.uuid),
+        await postCategory({ name: 'Nowhere' }),
+        await request(app).post('/api/paychecks').send(sams('2028-05-26', { line_items: [{ category_uuid: allowances.uuid, amount: '100.00' }] })),
       ];
       for (const res of answers) {
         expect(res.status, JSON.stringify(res.body)).toBeGreaterThanOrEqual(400);
         // What a person reads: the message, and each field's.
         const text = [res.body.message, ...((res.body.details ?? []) as { message: string }[]).map((d) => d.message)].join(' ');
-        expect(text).toMatch(/categor/i);
-        expect(text).not.toMatch(/\b(type|types|detail|details)\b/i);
+        expect(text).toMatch(/categor|group/i);
+        expect(text).not.toMatch(/\b(type|types|detail|details|subcategor\w*|lines)\b/i);
       }
     });
   });

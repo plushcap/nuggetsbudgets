@@ -7,20 +7,20 @@ import { Plus, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { z } from 'zod';
 import {
-  PAYCHECK_DEDUCTION_GROUPS,
-  PAYCHECK_LINE_GROUP_NAMES,
   amountCents,
   centsAmount,
   isCalendarDay,
-  paycheckLineGroup,
   paycheckMatchText,
   paycheckTotals,
   type EmployerResponse,
   type PaycheckCategoryNode,
   type PaycheckCategoryRuleResponse,
-  type PaycheckLineGroup,
-  type PaycheckLineResponse,
+  type PaycheckCategoryTree,
+  type PaycheckEffect,
+  type PaycheckGroupNode,
+  type PaycheckLineItemResponse,
   type PaycheckResponse,
+  paycheckEffect,
 } from '@nuggets/shared';
 import {
   useCreatePaycheckMutation,
@@ -33,12 +33,12 @@ import {
 } from '../../hooks/queries';
 import { useConfirmation } from '../../hooks/useConfirmation';
 import type { PaycheckCreateInput } from '../../services/api';
-import { createDefaultPaycheckLine, type PaycheckFormData, type PaycheckLineFormData } from '../../types/forms';
+import { createDefaultPaycheckLineItem, type PaycheckFormData, type PaycheckLineItemFormData } from '../../types/forms';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { formatCalendarDate } from '../../utils/dateUtils';
-import { apiErrorMessage, errorCode } from '../../utils/errors';
+import { apiErrorMessage, errorCode, errorResponseData } from '../../utils/errors';
 import { logger } from '../../utils/logger';
-import { asPrinted, categoryChoice, categoryRefBody, nodeOfChoice, presigned, type PaycheckCategoryChoice } from '../../utils/paychecks';
+import { asPrinted, categoryByUuid, presigned, takesHours, treeCategories } from '../../utils/paychecks';
 import ConfirmationDialog from '../ConfirmationDialog';
 import CurrencyInput from '../CurrencyInput';
 import DetailLayout from '../DetailLayout';
@@ -59,20 +59,38 @@ import PaycheckCategoryPicker from './PaycheckCategoryPicker';
 
 /**
  * Hours as a stub lists them: a number with at most two decimals (NUMERIC(9,2)), signed: a
- * reversal line (a correction of an earlier check's overpaid hours) prints them negative.
+ * reversal line item (a correction of an earlier check's overpaid hours) prints them negative.
  */
 const HOURS = /^-?\d{1,7}(?:\.\d{1,2})?$/;
 
-/** Under a line whose category the loaded tree doesn't have: saving would leave it out, and a save replaces every line. */
-export const UNKNOWN_CATEGORY_MESSAGE = 'This line’s category isn’t in the list any more (it may have been merged or deleted): choose another.';
+/** Under a line item whose category the loaded tree doesn't have: saving would leave it out, and a save replaces every line item. */
+export const UNKNOWN_CATEGORY_MESSAGE = 'This line item’s category isn’t in the list any more (it may have been merged or deleted): choose another.';
+
+/** Under a line item with hours whose category moved, since the form loaded, to a group that takes none. */
+export const HOURS_MOVED_MESSAGE = 'This category’s group doesn’t add to gross pay any more, so its hours and rate are left out: save again, or choose another category.';
+
+/**
+ * Where a refused reference points, from the refusal's `field` (`line_items[2].category_uuid`,
+ * `person_uuid`): a line item (by index), the person, the employer, or somewhere else. The field
+ * is the API's name, read here and never shown.
+ */
+export function staleReference(error: unknown): { kind: 'line_item'; index: number } | { kind: 'person' | 'employer' | 'other' } {
+  const field = errorResponseData(error)?.field;
+  if (typeof field !== 'string') return { kind: 'other' };
+  const item = /^line_items\[(\d+)\]/.exec(field);
+  if (item?.[1] !== undefined) return { kind: 'line_item', index: Number(item[1]) };
+  if (field === 'person_uuid') return { kind: 'person' };
+  if (field === 'employer_uuid') return { kind: 'employer' };
+  return { kind: 'other' };
+}
 
 const optionalDay = z.string().refine((value) => value === '' || isCalendarDay(value), INVALID_TYPED_DATE_MESSAGE);
 
-const lineSchema = z.object({
-  category: z
+const lineItemSchema = z.object({
+  category_uuid: z
     .string()
     .nullable()
-    .refine((value) => !!value, 'Choose the line’s category.'),
+    .refine((value) => !!value, 'Choose the line item’s category.'),
   category_source: z.enum(['default', 'rule', 'chosen']),
   description: z.string().max(200, 'A description must be 200 characters or fewer.'),
   amount: z.number({ error: 'Enter the amount as the stub prints it, like 1,234.56.' }),
@@ -81,7 +99,7 @@ const lineSchema = z.object({
   rate: z
     .number({ error: UNREADABLE_AMOUNT_MESSAGE })
     .nullable()
-    .refine((value) => value === null || value >= 0, 'A rate is never negative: a reversal line’s hours or amount carry its sign.'),
+    .refine((value) => value === null || value >= 0, 'A rate is never negative: a reversal line item’s hours or amount carry its sign.'),
 });
 
 /** The form's own checks, before anything is sent; the server checks the same and more. */
@@ -96,7 +114,7 @@ export const paycheckFormSchema = z
     gross_pay: z.number({ error: 'Enter gross pay as the stub prints it.' }),
     net_pay: z.number({ error: 'Enter net pay as the stub prints it.' }),
     notes: z.string().max(1000, 'Notes must be 1000 characters or fewer.'),
-    lines: z.array(lineSchema).min(1, 'Add the paycheck’s lines.'),
+    line_items: z.array(lineItemSchema).min(1, 'Add the paycheck’s line items.'),
   })
   .refine((form) => !form.period_start || !form.period_end || form.period_start <= form.period_end, {
     message: 'The pay period must start on or before its end.',
@@ -105,16 +123,17 @@ export const paycheckFormSchema = z
 
 const day = (value: string) => formatCalendarDate(value, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
-/** A saved line as the form holds it: as printed, its category kept as chosen. The year to date only when editing (a copy's is last time's). */
-export function lineFormFrom(line: PaycheckLineResponse, keepYearToDate: boolean): PaycheckLineFormData {
+/** A saved line item as the form holds it: as printed, its category kept as chosen. The year to date only when editing (a copy's is last time's). */
+export function lineItemFormFrom(item: PaycheckLineItemResponse, keepYearToDate: boolean): PaycheckLineItemFormData {
+  const effect = item.category.group.effect;
   return {
-    category: categoryChoice(line.category),
+    category_uuid: item.category.uuid,
     category_source: 'chosen',
-    description: line.description,
-    amount: asPrinted(line.line_group, line.amount),
-    ytd_amount: keepYearToDate && line.ytd_amount !== null ? asPrinted(line.line_group, line.ytd_amount) : null,
-    hours: line.hours === null ? '' : String(line.hours),
-    rate: line.rate,
+    description: item.description,
+    amount: asPrinted(effect, item.amount),
+    ytd_amount: keepYearToDate && item.ytd_amount !== null ? asPrinted(effect, item.ytd_amount) : null,
+    hours: item.hours === null ? '' : String(item.hours),
+    rate: item.rate,
   };
 }
 
@@ -130,32 +149,45 @@ export function paycheckFormFrom(paycheck: PaycheckResponse): PaycheckFormData {
     gross_pay: paycheck.gross_pay,
     net_pay: paycheck.net_pay,
     notes: paycheck.notes ?? '',
-    lines: [...paycheck.lines].sort((a, b) => a.position - b.position).map((line) => lineFormFrom(line, true)),
+    line_items: [...paycheck.line_items].sort((a, b) => a.position - b.position).map((item) => lineItemFormFrom(item, true)),
   };
 }
 
-/** The lines that count toward the totals: a category chosen and an amount read, pre-signed by the group. */
-const signedLines = (lines: readonly PaycheckLineFormData[], nodes: readonly PaycheckCategoryNode[]) =>
-  lines.flatMap((line) => {
-    const node = nodeOfChoice(nodes, line.category);
-    if (!node || line.amount === null || Number.isNaN(line.amount)) return [];
-    return [{ line_group: node.line_group, amount: presigned(node.line_group, line.amount) }];
+/** The line items that count toward the totals: a category chosen and an amount read, pre-signed by its group's effect, with the group. */
+const signedLineItems = (items: readonly PaycheckLineItemFormData[], categories: readonly PaycheckCategoryNode[]) =>
+  items.flatMap((item) => {
+    const category = categoryByUuid(categories, item.category_uuid);
+    if (!category || item.amount === null || Number.isNaN(item.amount)) return [];
+    return [{ group: category.group.uuid, effect: category.group.effect, amount: presigned(category.group.effect, item.amount) }];
   });
 
-/**
- * The lines (by index) whose category the tree doesn't have: one merged or deleted since the form
- * loaded. The body can't name it, so the save refuses them rather than leave them out.
- */
-export const linesOutsideTree = (lines: readonly PaycheckLineFormData[], nodes: readonly PaycheckCategoryNode[]): number[] =>
-  lines.flatMap((line, index) => (nodeOfChoice(nodes, line.category) ? [] : [index]));
+/** Each group's line items added up (pre-signed, in cents), for the groups that have any, in the tree's order. */
+export function groupTotals(
+  items: readonly PaycheckLineItemFormData[],
+  tree: PaycheckCategoryTree | undefined,
+): { group: PaycheckGroupNode; cents: number }[] {
+  const cents = new Map<string, number>();
+  for (const item of signedLineItems(items, treeCategories(tree))) cents.set(item.group, (cents.get(item.group) ?? 0) + amountCents(item.amount));
+  return (tree?.groups ?? []).flatMap((group) => {
+    const total = cents.get(group.uuid);
+    return total === undefined ? [] : [{ group, cents: total }];
+  });
+}
 
 /**
- * The request body from the form's values: amounts signed by each line's group, hours and rate
- * on earnings lines only. Every line goes: a line with no category of the tree, or no amount,
- * throws (the form refuses those before it builds the body), never drops out of a save that
- * replaces every line.
+ * The line items (by index) whose category the tree doesn't have: one merged or deleted since the
+ * form loaded. The body can't name it, so the save refuses them rather than leave them out.
  */
-export function paycheckBody(values: PaycheckFormData, nodes: readonly PaycheckCategoryNode[]): Omit<PaycheckCreateInput, 'deposit_transaction_uuids'> {
+export const lineItemsOutsideTree = (items: readonly PaycheckLineItemFormData[], categories: readonly PaycheckCategoryNode[]): number[] =>
+  items.flatMap((item, index) => (categoryByUuid(categories, item.category_uuid) ? [] : [index]));
+
+/**
+ * The request body from the form's values: amounts signed by each line item's group's effect,
+ * hours and rate only where its group adds to gross pay. Every line item goes: one with no
+ * category of the tree, or no amount, throws (the form refuses those before it builds the body),
+ * never drops out of a save that replaces every line item.
+ */
+export function paycheckBody(values: PaycheckFormData, categories: readonly PaycheckCategoryNode[]): Omit<PaycheckCreateInput, 'deposit_transaction_uuids'> {
   return {
     person_uuid: values.person_uuid,
     employer_uuid: values.employer_uuid,
@@ -166,18 +198,18 @@ export function paycheckBody(values: PaycheckFormData, nodes: readonly PaycheckC
     gross_pay: values.gross_pay ?? 0,
     net_pay: values.net_pay ?? 0,
     notes: values.notes.trim() || null,
-    lines: values.lines.map((line, index) => {
-      const node = nodeOfChoice(nodes, line.category);
-      if (!node || !line.category || line.amount === null) throw new Error(`Paycheck line ${index + 1} has no category of the tree, or no amount`);
-      const group = node.line_group;
-      const earnings = group === 'earnings';
+    line_items: values.line_items.map((item, index) => {
+      const category = categoryByUuid(categories, item.category_uuid);
+      if (!category || item.amount === null) throw new Error(`Paycheck line item ${index + 1} has no category of the tree, or no amount`);
+      const effect = category.group.effect;
+      const hours = takesHours(effect);
       return {
-        ...categoryRefBody(line.category),
-        description: line.description.trim(),
-        amount: presigned(group, line.amount),
-        ytd_amount: line.ytd_amount === null ? null : presigned(group, line.ytd_amount),
-        hours: earnings && line.hours.trim() ? line.hours.trim() : null,
-        rate: earnings ? line.rate : null,
+        category_uuid: category.uuid,
+        description: item.description.trim(),
+        amount: presigned(effect, item.amount),
+        ytd_amount: item.ytd_amount === null ? null : presigned(effect, item.ytd_amount),
+        hours: hours && item.hours.trim() ? item.hours.trim() : null,
+        rate: hours ? item.rate : null,
       };
     }),
   };
@@ -190,30 +222,30 @@ const ruleFor = (rules: readonly PaycheckCategoryRuleResponse[], description: st
 };
 
 /**
- * Files line `index` under `choice`. A line that leaves Earnings loses its hours and rate, which
- * only an earnings line has: hidden, they would still be checked, and never sent.
+ * Files line item `index` under the category `uuid`. One whose group doesn't add to gross pay
+ * loses its hours and rate, which only such a line item has: hidden, they would still be checked,
+ * and never sent.
  */
-function fileLine(
+function fileLineItem(
   index: number,
-  choice: PaycheckCategoryChoice,
-  group: PaycheckLineGroup | undefined,
-  source: PaycheckLineFormData['category_source'],
+  uuid: string,
+  effect: PaycheckEffect | undefined,
+  source: PaycheckLineItemFormData['category_source'],
   setValue: UseFormSetValue<PaycheckFormData>,
 ) {
-  setValue(`lines.${index}.category`, choice, { shouldDirty: true, shouldValidate: false });
-  setValue(`lines.${index}.category_source`, source);
-  if (group !== undefined && group !== 'earnings') {
-    setValue(`lines.${index}.hours`, '');
-    setValue(`lines.${index}.rate`, null);
+  setValue(`line_items.${index}.category_uuid`, uuid, { shouldDirty: true, shouldValidate: false });
+  setValue(`line_items.${index}.category_source`, source);
+  if (effect !== undefined && !takesHours(effect)) {
+    setValue(`line_items.${index}.hours`, '');
+    setValue(`line_items.${index}.rate`, null);
   }
 }
 
-/** Files line `index` by its description's rule, if the employer has one and its category wasn't chosen by hand. */
-function fileByRule(line: PaycheckLineFormData, index: number, rules: readonly PaycheckCategoryRuleResponse[], setValue: UseFormSetValue<PaycheckFormData>) {
-  if (line.category_source === 'chosen') return;
-  const rule = ruleFor(rules, line.description);
-  const choice = rule ? categoryChoice(rule.category) : null;
-  if (rule && choice && choice !== line.category) fileLine(index, choice, rule.category.line_group, 'rule', setValue);
+/** Files line item `index` by its description's rule, if the employer has one and its category wasn't chosen by hand. */
+function fileByRule(item: PaycheckLineItemFormData, index: number, rules: readonly PaycheckCategoryRuleResponse[], setValue: UseFormSetValue<PaycheckFormData>) {
+  if (item.category_source === 'chosen') return;
+  const rule = ruleFor(rules, item.description);
+  if (rule && rule.category.uuid !== item.category_uuid) fileLineItem(index, rule.category.uuid, rule.category.group.effect, 'rule', setValue);
 }
 
 interface PaycheckFormProps {
@@ -227,11 +259,12 @@ interface PaycheckFormProps {
 
 /**
  * The add and edit paycheck form: who and from whom, the dates and the day's check number, gross
- * and net pay as printed, and the lines, each under a category (a searchable picker of the tree),
- * as the stub prints it. Beside it the totals worked out from the lines, which say when gross or
- * net pay doesn't agree with them (the server refuses a paycheck that doesn't). An employer's
- * category rules file a line by its description; "Copy last paycheck" starts from the person's
- * last one from the employer.
+ * and net pay as printed, and the line items, each under a category of the ledger's tree (a
+ * searchable picker, the categories under their groups), as the stub prints it. Beside it the
+ * totals worked out from the line items by their groups' effects, which say when gross or net pay
+ * doesn't agree with them (the server refuses a paycheck that doesn't). An employer's category
+ * rules file a line item by its description; "Copy last paycheck" starts from the person's last
+ * one from the employer.
  */
 const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initial }) => {
   const navigate = useNavigate();
@@ -245,11 +278,14 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
   const [copyNote, setCopyNote] = useState<string | null>(null);
   const [addingEmployer, setAddingEmployer] = useState(false);
 
-  const { data: peopleData, isLoading: peopleLoading } = useHouseholdPeopleQuery();
+  const peopleQuery = useHouseholdPeopleQuery();
+  const { data: peopleData, isLoading: peopleLoading } = peopleQuery;
   const people = peopleData?.people ?? EMPTY_LIST;
-  const { data: allEmployers = EMPTY_LIST, isLoading: employersLoading } = useEmployersQuery(true);
+  const employersQuery = useEmployersQuery(true);
+  const { data: allEmployers = EMPTY_LIST, isLoading: employersLoading } = employersQuery;
   const categoriesQuery = usePaycheckCategoriesQuery();
-  const nodes = categoriesQuery.data ?? EMPTY_LIST;
+  const tree = categoriesQuery.data;
+  const categories = useMemo(() => treeCategories(tree), [tree]);
 
   const form = useForm<PaycheckFormData>({ defaultValues: initial, resolver: zodResolver(paycheckFormSchema) as never });
   const {
@@ -261,8 +297,8 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
     setError,
     formState: { errors },
   } = form;
-  const lineArray = useFieldArray({ control, name: 'lines' });
-  const lines = useWatch({ control, name: 'lines' });
+  const lineArray = useFieldArray({ control, name: 'line_items' });
+  const lineItems = useWatch({ control, name: 'line_items' });
   const personUuid = useWatch({ control, name: 'person_uuid' });
   const employerUuid = useWatch({ control, name: 'employer_uuid' });
   const grossEntered = useWatch({ control, name: 'gross_pay' });
@@ -275,12 +311,13 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
 
   const rulesQuery = usePaycheckCategoryRulesQuery(employerUuid || undefined, { meta: { suppressErrorToast: true } });
   const rules = rulesQuery.data ?? EMPTY_LIST;
-  // When the employer's rules arrive (or another employer is chosen), the lines not filed by hand follow them.
+  // When the employer's rules arrive (or another employer is chosen), the line items not filed by hand follow them.
   useEffect(() => {
-    if (rules.length > 0) getValues('lines').forEach((line, index) => fileByRule(line, index, rules, setValue));
+    if (rules.length > 0) getValues('line_items').forEach((item, index) => fileByRule(item, index, rules, setValue));
   }, [rules, getValues, setValue]);
 
-  const totals = paycheckTotals(signedLines(lines, nodes));
+  const totals = paycheckTotals(signedLineItems(lineItems, categories));
+  const byGroup = groupTotals(lineItems, tree);
   const readable = (value: number | null): value is number => value !== null && !Number.isNaN(value);
   const grossAgrees = readable(grossEntered) && amountCents(grossEntered) === totals.grossCents;
   const netAgrees = readable(netEntered) && amountCents(netEntered) === totals.netCents;
@@ -296,19 +333,19 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
         setCopyNote(`${person?.name ?? 'This person'} has no earlier paycheck from ${employer?.name ?? 'this employer'} to copy.`);
         return;
       }
-      const started = getValues('lines').some((line) => line.amount !== null || line.description.trim() !== '');
+      const started = getValues('line_items').some((item) => item.amount !== null || item.description.trim() !== '');
       if (
         started &&
         !(await confirmAsync({
-          title: 'Replace the lines?',
-          message: `The lines and the gross and net pay of the ${day(last.pay_date)} paycheck take the place of what is in the form now.`,
+          title: 'Replace the line items?',
+          message: `The line items and the gross and net pay of the ${day(last.pay_date)} paycheck take the place of what is in the form now.`,
           confirmText: 'Copy it',
           variant: 'warning',
         }))
       ) {
         return;
       }
-      lineArray.replace([...last.lines].sort((a, b) => a.position - b.position).map((line) => lineFormFrom(line, false)));
+      lineArray.replace([...last.line_items].sort((a, b) => a.position - b.position).map((item) => lineItemFormFrom(item, false)));
       setValue('gross_pay', last.gross_pay, { shouldDirty: true });
       setValue('net_pay', last.net_pay, { shouldDirty: true });
       setCopyNote(`Copied the ${day(last.pay_date)} paycheck. Check each amount against this stub, and enter its year-to-date figures.`);
@@ -321,26 +358,26 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
   };
 
   const save = async (values: PaycheckFormData) => {
-    // A line whose category the tree no longer has would be left out of the body, and the save
-    // replaces every line: it would be deleted. Each one is refused, under its category, instead.
-    const outside = linesOutsideTree(values.lines, nodes);
+    // A line item whose category the tree no longer has would be left out of the body, and the
+    // save replaces every line item: it would be deleted. Each one is refused, under its category, instead.
+    const outside = lineItemsOutsideTree(values.line_items, categories);
     if (outside.length > 0) {
-      outside.forEach((index) => setError(`lines.${index}.category`, { message: UNKNOWN_CATEGORY_MESSAGE }));
+      outside.forEach((index) => setError(`line_items.${index}.category_uuid`, { message: UNKNOWN_CATEGORY_MESSAGE }));
       return;
     }
-    const counted = paycheckTotals(signedLines(values.lines, nodes));
+    const counted = paycheckTotals(signedLineItems(values.line_items, categories));
     let refused = false;
     if (amountCents(values.gross_pay) !== counted.grossCents) {
-      setError('gross_pay', { message: `The earnings lines add up to ${ledgerMoney(centsAmount(counted.grossCents))}.` });
+      setError('gross_pay', { message: `The line items that add to gross pay add up to ${ledgerMoney(centsAmount(counted.grossCents))}.` });
       refused = true;
     }
     if (amountCents(values.net_pay) !== counted.netCents) {
-      setError('net_pay', { message: `Gross pay less the taxes and deductions is ${ledgerMoney(centsAmount(counted.netCents))}.` });
+      setError('net_pay', { message: `Gross pay less what comes off it is ${ledgerMoney(centsAmount(counted.netCents))}.` });
       refused = true;
     }
     if (refused) return;
     try {
-      const body = paycheckBody(values, nodes);
+      const body = paycheckBody(values, categories);
       const saved = paycheck ? await update.mutateAsync({ uuid: paycheck.uuid, body }) : await create.mutateAsync(body);
       toast.success(paycheck ? 'Paycheck saved' : 'Paycheck added');
       navigate(`/paychecks/${saved.uuid}`);
@@ -350,7 +387,35 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
         setError('sequence', { message: 'This person already has a paycheck from this employer on this day with this check number: give a second check 2.' });
         return;
       }
-      if (errorCode(error) === 'INVALID_REFERENCE') void categoriesQuery.refetch();
+      const code = errorCode(error);
+      if (code === 'INVALID_REFERENCE' || code === 'GROUP_NOT_CATEGORY' || code === 'HOURS_NOT_ALLOWED') {
+        // Something the form names changed under it (a category merged, moved or deleted, a
+        // person or employer removed): load the lists again, and say where, never the API's field.
+        const gone = staleReference(error);
+        if (gone.kind === 'person') {
+          void peopleQuery.refetch();
+          setError('person_uuid', { message: 'This person isn’t in the household any more: choose another.' });
+        } else if (gone.kind === 'employer') {
+          void employersQuery.refetch();
+          setError('employer_uuid', { message: 'This employer isn’t there any more: choose another.' });
+        } else {
+          void categoriesQuery.refetch();
+          if (gone.kind === 'line_item') {
+            setError(`line_items.${gone.index}.category_uuid`, {
+              message: code === 'HOURS_NOT_ALLOWED' ? HOURS_MOVED_MESSAGE : UNKNOWN_CATEGORY_MESSAGE,
+            });
+          }
+        }
+        toast.error(
+          code === 'HOURS_NOT_ALLOWED'
+            ? 'A category has moved to a group that takes no hours since the form loaded. Check the line items and save again.'
+            : gone.kind === 'other'
+              ? // Nothing to mark: the server named no field of the form's (a category changed under the whole list).
+                'A category this paycheck uses changed since the form loaded. Check the line items, and save again.'
+              : 'Something this paycheck names isn’t there any more. Check the fields marked, and save again.',
+        );
+        return;
+      }
       toast.error(apiErrorMessage(error, 'Failed to save the paycheck'));
     }
   };
@@ -367,30 +432,28 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
           </Button>
         }
       >
-        Each line is filed under one of them, so the form waits for them. Nothing has been saved.
+        Each line item is filed under one of them, so the form waits for them. Nothing has been saved.
       </Notice>
     );
   }
 
-  const lineErrors = (errors as FieldErrors<PaycheckFormData>).lines;
+  const lineErrors = (errors as FieldErrors<PaycheckFormData>).line_items;
   const saving = create.isPending || update.isPending;
 
+  const comesOff = byGroup.filter(({ group }) => group.effect === paycheckEffect.enum.comes_off_net);
+  const onTop = byGroup.filter(({ group }) => group.effect === paycheckEffect.enum.no_effect);
   const totalsCard = (
-    <SectionCard label="From the lines" padded>
+    <SectionCard label="From the line items" padded>
       <Flex direction="column" gap="3">
         <KeyValueList>
-          <KeyValueRow label="Gross pay (earnings)" value={<Money amount={centsAmount(totals.grossCents)} />} plain />
-          {PAYCHECK_DEDUCTION_GROUPS.map((group) => (
-            <KeyValueRow
-              key={group}
-              label={`Less: ${PAYCHECK_LINE_GROUP_NAMES[group].toLowerCase()}`}
-              value={<Money amount={asPrinted(group, centsAmount(totals.groupCents[group]))} />}
-            />
+          <KeyValueRow label="Gross pay" value={<Money amount={centsAmount(totals.grossCents)} />} plain />
+          {comesOff.map(({ group, cents }) => (
+            <KeyValueRow key={group.uuid} label={`Less: ${group.name}`} value={<Money amount={asPrinted(group.effect, centsAmount(cents))} />} />
           ))}
           <KeyValueRow label="Net pay" value={<Money amount={centsAmount(totals.netCents)} />} total />
-          {totals.groupCents.employer_paid !== 0 && (
-            <KeyValueRow label="Employer-paid (not counted)" value={<Money amount={centsAmount(totals.groupCents.employer_paid)} />} />
-          )}
+          {onTop.map(({ group, cents }) => (
+            <KeyValueRow key={group.uuid} label={`${group.name} (not in gross or net pay)`} value={<Money amount={centsAmount(cents)} />} />
+          ))}
         </KeyValueList>
         {readable(grossEntered) && !grossAgrees && (
           <Notice
@@ -402,7 +465,7 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
               </Button>
             }
           >
-            Gross pay is {ledgerMoney(grossEntered)}, but the earnings lines add up to {ledgerMoney(centsAmount(totals.grossCents))}.
+            Gross pay is {ledgerMoney(grossEntered)}, but the line items that add to it come to {ledgerMoney(centsAmount(totals.grossCents))}.
           </Notice>
         )}
         {readable(netEntered) && !netAgrees && (
@@ -415,10 +478,10 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
               </Button>
             }
           >
-            Net pay is {ledgerMoney(netEntered)}, but gross pay less the taxes and deductions is {ledgerMoney(centsAmount(totals.netCents))}.
+            Net pay is {ledgerMoney(netEntered)}, but gross pay less what comes off it is {ledgerMoney(centsAmount(totals.netCents))}.
           </Notice>
         )}
-        {grossAgrees && netAgrees && <Notice tone="success">Gross and net pay agree with the lines.</Notice>}
+        {grossAgrees && netAgrees && <Notice tone="success">Gross and net pay agree with the line items.</Notice>}
       </Flex>
     </SectionCard>
   );
@@ -591,10 +654,10 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
           <Flex align="center" justify="between" gap="3" wrap="wrap">
             <Flex direction="column" gap="1">
               <Heading as="h3" className="caps-label text-[var(--gold-label)]">
-                Lines
+                Line items
               </Heading>
               <Text as="p" size="1" color="gray">
-                Each line as the stub prints it, under its category. Deductions are entered as printed: they come off net pay.
+                Each line item as the stub prints it, under its category. What comes off pay is entered as printed, without a minus sign.
               </Text>
             </Flex>
             <Button
@@ -617,34 +680,33 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
             </Text>
           )}
           {lineArray.fields.map((row, index) => {
-            const line = lines[index] ?? row;
-            const node = nodeOfChoice(nodes, line.category);
-            const earnings = node?.line_group === paycheckLineGroup.enum.earnings;
+            const item = lineItems[index] ?? row;
+            const category = categoryByUuid(categories, item.category_uuid);
+            const hours = takesHours(category?.group.effect);
             const lineId = (name: string) => id(`line-${index}-${name}`);
             const errorsHere = lineErrors?.[index];
-            const rule = employer ? ruleFor(rules, line.description) : undefined;
-            const ruleChoice = rule ? categoryChoice(rule.category) : null;
+            const rule = employer ? ruleFor(rules, item.description) : undefined;
             const ruleHint =
-              !employer || !rulesQuery.data || !line.description.trim()
+              !employer || !rulesQuery.data || !item.description.trim()
                 ? undefined
                 : rule
-                  ? ruleChoice === line.category
+                  ? rule.category.uuid === item.category_uuid
                     ? `Filed by ${employer.name}’s rule.`
-                    : `${employer.name}’s rule files this under ${rule.category.path}; this line goes under its own category, and the rule stays as it is.`
-                  : `No rule for this description yet: saving makes one with this line’s category.`;
+                    : `${employer.name}’s rule files this under ${rule.category.path}; this line item goes under its own category, and the rule stays as it is.`
+                  : `No rule for this description yet: saving makes one with this line item’s category.`;
             return (
-              <Box key={row.id} p="3" className="border border-[var(--hairline)] rounded-[var(--radius-3)]" role="group" aria-label={`Line ${index + 1}`}>
+              <Box key={row.id} p="3" className="border border-[var(--hairline)] rounded-[var(--radius-3)]" role="group" aria-label={`Line item ${index + 1}`}>
                 <Flex direction="column" gap="3">
                   <Flex align="center" justify="between" gap="2">
                     <Text size="2" weight="medium" color="gray">
-                      Line {index + 1}
-                      {node ? ` · ${PAYCHECK_LINE_GROUP_NAMES[node.line_group]}` : ''}
+                      Line item {index + 1}
+                      {category ? ` · ${category.group.name}` : ''}
                     </Text>
                     <IconButton
                       type="button"
                       variant="ghost"
                       color="gray"
-                      aria-label={`Remove line ${index + 1}`}
+                      aria-label={`Remove line item ${index + 1}`}
                       disabled={lineArray.fields.length === 1}
                       onClick={() => lineArray.remove(index)}
                     >
@@ -652,20 +714,20 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
                     </IconButton>
                   </Flex>
                   <Grid columns={{ initial: '1', sm: '2' }} gapX="4" gapY="3" className={FORM_GRID}>
-                    <FormField label="Category" htmlFor={lineId('category')} labelId={lineId('category-label')} required error={errorsHere?.category?.message}>
+                    <FormField label="Category" htmlFor={lineId('category')} labelId={lineId('category-label')} required error={errorsHere?.category_uuid?.message}>
                       <Controller
                         control={control}
-                        name={`lines.${index}.category`}
+                        name={`line_items.${index}.category_uuid`}
                         render={({ field }) => (
                           <PaycheckCategoryPicker
                             id={lineId('category')}
                             aria-labelledby={lineId('category-label')}
-                            aria-describedby={fieldErrorDescribedBy(lineId('category'), errorsHere?.category)}
-                            nodes={nodes}
+                            aria-describedby={fieldErrorDescribedBy(lineId('category'), errorsHere?.category_uuid)}
+                            categories={categories}
                             value={field.value}
-                            onChange={(choice, chosen) => {
-                              field.onChange(choice);
-                              fileLine(index, choice, chosen.line_group, 'chosen', setValue);
+                            onChange={(uuid, chosen) => {
+                              field.onChange(uuid);
+                              fileLineItem(index, uuid, chosen.group.effect, 'chosen', setValue);
                             }}
                           />
                         )}
@@ -678,14 +740,14 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
                         maxLength={200}
                         autoComplete="off"
                         placeholder="e.g. FED WH"
-                        {...register(`lines.${index}.description`, { onBlur: () => fileByRule(getValues(`lines.${index}`), index, rules, setValue) })}
+                        {...register(`line_items.${index}.description`, { onBlur: () => fileByRule(getValues(`line_items.${index}`), index, rules, setValue) })}
                         {...fieldErrorProps(lineId('description'), errorsHere?.description, ruleHint ? fieldHintId(lineId('description')) : null)}
                       />
                     </FormField>
                     <FormField label="Amount" htmlFor={lineId('amount')} required error={errorsHere?.amount?.message}>
                       <Controller
                         control={control}
-                        name={`lines.${index}.amount`}
+                        name={`line_items.${index}.amount`}
                         render={({ field }) => (
                           <CurrencyInput
                             id={lineId('amount')}
@@ -702,7 +764,7 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
                     <FormField label="Year to date" htmlFor={lineId('ytd')} error={errorsHere?.ytd_amount?.message}>
                       <Controller
                         control={control}
-                        name={`lines.${index}.ytd_amount`}
+                        name={`line_items.${index}.ytd_amount`}
                         render={({ field }) => (
                           <CurrencyInput
                             id={lineId('ytd')}
@@ -717,7 +779,7 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
                         )}
                       />
                     </FormField>
-                    {earnings && (
+                    {hours && (
                       <>
                         <FormField label="Hours" htmlFor={lineId('hours')} error={errorsHere?.hours?.message}>
                           <TextField.Root
@@ -726,14 +788,14 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
                             inputMode="decimal"
                             autoComplete="off"
                             placeholder="Optional"
-                            {...register(`lines.${index}.hours`)}
+                            {...register(`line_items.${index}.hours`)}
                             {...fieldErrorProps(lineId('hours'), errorsHere?.hours)}
                           />
                         </FormField>
                         <FormField label="Rate" htmlFor={lineId('rate')} error={errorsHere?.rate?.message}>
                           <Controller
                             control={control}
-                            name={`lines.${index}.rate`}
+                            name={`line_items.${index}.rate`}
                             render={({ field }) => (
                               <CurrencyInput
                                 id={lineId('rate')}
@@ -757,9 +819,9 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
             );
           })}
           <Flex>
-            <Button type="button" size="2" variant="soft" onClick={() => lineArray.append(createDefaultPaycheckLine())}>
+            <Button type="button" size="2" variant="soft" onClick={() => lineArray.append(createDefaultPaycheckLineItem())}>
               <Plus size={14} aria-hidden="true" />
-              Add line
+              Add line item
             </Button>
           </Flex>
         </Flex>

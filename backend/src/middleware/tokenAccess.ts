@@ -198,6 +198,11 @@ export const TOKEN_ROUTES: readonly string[] = [
   'POST /api/employers',
   'GET /api/paycheck-categories',
   'POST /api/paycheck-categories',
+  'PUT /api/paycheck-categories/order',
+  'POST /api/paycheck-categories/restore-defaults',
+  'PUT /api/paycheck-categories/:uuid',
+  'DELETE /api/paycheck-categories/:uuid',
+  'POST /api/paycheck-categories/:uuid/merge',
   'GET /api/paycheck-category-rules',
   'POST /api/paycheck-category-rules',
   'GET /api/paychecks',
@@ -208,8 +213,8 @@ export const TOKEN_ROUTES: readonly string[] = [
   'DELETE /api/paychecks/:uuid',
   'POST /api/paychecks/:uuid/attachments/base64',
   'PUT /api/paychecks/:uuid/deposits',
-  'POST /api/paychecks/:uuid/lines',
-  'PUT /api/paychecks/:uuid/lines',
+  'POST /api/paychecks/:uuid/line-items',
+  'PUT /api/paychecks/:uuid/line-items',
 
   'GET /api/settings/general',
 

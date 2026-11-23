@@ -7,7 +7,7 @@ import { useEmployersQuery, useHouseholdPeopleQuery, usePaycheckSummaryQuery, us
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { formatCalendarDate } from '../utils/dateUtils';
-import { asPrinted, otherDeductions } from '../utils/paychecks';
+import { asPrinted } from '../utils/paychecks';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -39,8 +39,8 @@ export function yearFigures(report: PaycheckReport | undefined, year: string | n
   return {
     count: periods.reduce((count, period) => count + period.paycheck_count, 0),
     gross: sum((period) => period.gross_pay),
-    taxes: asPrinted('taxes', sum((period) => period.totals.taxes)),
-    retirement: asPrinted('retirement', sum((period) => period.totals.retirement)),
+    takenOff: asPrinted('comes_off_net', sum((period) => period.effect_totals.comes_off_net)),
+    onTop: sum((period) => period.effect_totals.no_effect),
     net: sum((period) => period.net_pay),
   };
 }
@@ -51,7 +51,9 @@ const rowName = (paycheck: PaycheckListItem) =>
 
 /**
  * Paychecks: each paystub's record, newest pay date first, with the year's figures above them
- * (GET /paychecks/summary by year: gross, taxes, retirement, take-home). The filters (person,
+ * (GET /paychecks/summary by year: gross pay, what came off it, take-home, and what the employer
+ * paid on top when there was some). The groups are the ledger's own, so the figures go by their
+ * effect on pay; a paycheck's page and the report break them down by group. The filters (person,
  * employer, year) live in the address, so a link opens the same view; the year is the household's
  * current one unless the address says another, or `all`.
  */
@@ -194,9 +196,9 @@ const PaychecksPage: React.FC = () => {
             value={bandQuery.isError ? 'Unavailable' : <Money amount={bandQuery.data ? figures.gross : null} />}
             note={`${yearLabel} · ${figures.count} ${figures.count === 1 ? 'paycheck' : 'paychecks'}`}
           />
-          <Stat label="Taxes" value={bandQuery.isError ? 'Unavailable' : <Money amount={bandQuery.data ? figures.taxes : null} />} />
-          <Stat label="Retirement" value={bandQuery.isError ? 'Unavailable' : <Money amount={bandQuery.data ? figures.retirement : null} />} />
-          <Stat label="Take-home" value={bandQuery.isError ? 'Unavailable' : <Money amount={bandQuery.data ? figures.net : null} />} />
+          <Stat label="Taken out" value={bandQuery.isError ? 'Unavailable' : <Money amount={bandQuery.data ? figures.takenOff : null} />} note="Taxes and deductions" />
+          <Stat label="Take-home" value={bandQuery.isError ? 'Unavailable' : <Money amount={bandQuery.data ? figures.net : null} />} note="Net pay" />
+          {figures.onTop !== 0 && !bandQuery.isError && <Stat label="Paid on top" value={<Money amount={figures.onTop} />} note="Not in gross or net pay" />}
         </StatBand>
 
         {filters}
@@ -255,8 +257,7 @@ const PaychecksPage: React.FC = () => {
                 <Table.ColumnHeaderCell className={DESKTOP_ONLY}>Person</Table.ColumnHeaderCell>
                 <Table.ColumnHeaderCell className={DESKTOP_ONLY}>Employer</Table.ColumnHeaderCell>
                 <MoneyHeaderCell className={DESKTOP_ONLY}>Gross</MoneyHeaderCell>
-                <MoneyHeaderCell className={DESKTOP_ONLY}>Taxes</MoneyHeaderCell>
-                <MoneyHeaderCell className={DESKTOP_ONLY}>Deductions</MoneyHeaderCell>
+                <MoneyHeaderCell className={DESKTOP_ONLY}>Taken out</MoneyHeaderCell>
                 <MoneyHeaderCell>Net</MoneyHeaderCell>
                 <Table.ColumnHeaderCell justify="end" width="1%">
                   <VisuallyHidden>Documents</VisuallyHidden>
@@ -293,10 +294,7 @@ const PaychecksPage: React.FC = () => {
                       <Money amount={paycheck.gross_pay} />
                     </MoneyCell>
                     <Table.Cell justify="end" className={DESKTOP_ONLY}>
-                      <Money amount={asPrinted('taxes', paycheck.totals.taxes)} />
-                    </Table.Cell>
-                    <Table.Cell justify="end" className={DESKTOP_ONLY}>
-                      <Money amount={asPrinted('retirement', otherDeductions(paycheck.totals))} />
+                      <Money amount={asPrinted('comes_off_net', paycheck.effect_totals.comes_off_net)} />
                     </Table.Cell>
                     <MoneyCell>
                       <Money amount={paycheck.net_pay} />

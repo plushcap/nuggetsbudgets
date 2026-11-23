@@ -989,7 +989,14 @@ describe('Paycheck hints: what the paychecks say, beside the plan’s figures', 
     jobs: [job()],
     earnings: { window_start: '2025-11-18', window_end: TODAY, annual_cents: 9_800_000, regular_annual_cents: 9_490_000, irregular_cents: 310_000, unavailable: null },
     deferrals: { year: 2026, total_cents: 1_200_000, roth_cents: 200_000, limit_cents: 3_250_000, catch_up_cents: 800_000, limit_year: 2026, employer_match_cents: 300_000 },
-    premiums: { monthly_cents: 25_000, monthly_by_type: { medical: 21_000, dental: 3_000, vision: 1_000 } },
+    premiums: {
+      monthly_cents: 25_000,
+      by_category: [
+        { uuid: uuidFor(45, 1), name: 'Medical', monthly_cents: 21_000 },
+        { uuid: uuidFor(45, 2), name: 'Dental', monthly_cents: 3_000 },
+        { uuid: uuidFor(45, 3), name: 'Vision', monthly_cents: 1_000 },
+      ],
+    },
     ...over,
   });
   const whole = (cents: number) => ledgerMoney(cents / 100, { wholeUnits: true });
@@ -1091,11 +1098,25 @@ describe('Paycheck hints: what the paychecks say, beside the plan’s figures', 
     );
     const adults = await screen.findByRole('region', { name: 'Adults' });
     expect(within(adults).getByRole('columnheader', { name: 'Premiums now' })).toBeInTheDocument();
-    expect(adults).toHaveTextContent('Premiums now: the medical, dental and vision premiums their current jobs take, a payday’s (the middle of the last three that took any) at how often those paydays come.');
+    expect(adults).toHaveTextContent(
+      'Premiums now: what their current jobs take for the paycheck categories that count as a health premium, a payday’s (the middle of the last three that took any) at how often those paydays come.',
+    );
     const row = within(adults).getByText('Sam').closest('tr') as HTMLElement;
     expect(within(row).getByText(money(25_000))).toBeInTheDocument();
+    // Each premium category of the ledger's, by its own name.
+    for (const [name, cents] of [['Medical', 21_000], ['Dental', 3_000], ['Vision', 1_000]] as const) expect(within(row).getByText(`${name} ${money(cents)}`)).toBeInTheDocument();
     expect(within(row).getByText('From paychecks, at their pay now')).toBeInTheDocument();
     unmount();
+
+    // One premium category only: the figure says it all.
+    const single = renderWithProviders(
+      <Theme>
+        <RetirementHealthcare {...propsOf(answerOf({ paycheck_hints: [hintOf({ premiums: { monthly_cents: 25_000, by_category: [{ uuid: uuidFor(45, 1), name: 'Kaiser HMO', monthly_cents: 25_000 }] } })] }))} />
+      </Theme>,
+    );
+    const one = (within(await screen.findByRole('region', { name: 'Adults' })).getByText('Sam').closest('tr') as HTMLElement);
+    expect(within(one).queryByText(/^Kaiser HMO/)).toBeNull();
+    single.unmount();
     // No paychecks, or no premiums taken now: no column.
     for (const hints of [[], [hintOf({ premiums: null })]]) {
       const again = renderWithProviders(

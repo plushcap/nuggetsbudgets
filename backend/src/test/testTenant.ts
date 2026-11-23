@@ -4,6 +4,7 @@ import { testTenantContext } from './tenantContext.js';
 import { shareSchemaChangeLockInTransaction, withSchemaChangeLockShared } from './schemaLock.js';
 import { initializeSecrets } from '../utils/docker-secrets.js';
 import { servingRolePassword } from '../db/servingRole.js';
+import { PAYCHECK_DEFAULTS_SEED_SQL, paycheckDefaultsSeedParameter } from '../services/paychecks/defaults.js';
 
 /**
  * A fresh organization + tenant (ledger) + member user for one integration test file.
@@ -22,6 +23,10 @@ import { servingRolePassword } from '../db/servingRole.js';
  * runs) read and write that organization's rows. Hand the code under test the app's own pool (db.ts's default export), as
  * production does — never `pool`: its session-wide tenant setting would hide a query that
  * runs outside `tenantHandler`/`withTenant`.
+ *
+ * Like every new ledger, it starts with the default paycheck categories (PAYCHECK_CATEGORY_DEFAULTS
+ * in @nuggets/shared, seeded as services/paychecks/defaults.ts seeds them): a test files a line item
+ * under one by its default_key, as {@link paycheckCategoryIds} reads them.
  *
  * Refuses to run when the app's role bypasses RLS (a superuser or BYPASSRLS role): RLS is
  * what keeps each file inside its own tenant, so without it tenant-wide fixture queries
@@ -162,6 +167,10 @@ export async function createTestTenant(label: string): Promise<TestTenant> {
         )
       ).rows[0].id;
       await client.query('INSERT INTO tenant_users (tenant_id, user_id) VALUES ($1, $2)', [tenantId, userId]);
+      // Its default paycheck categories, as a new ledger gets them.
+      await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [String(tenantId)]);
+      await client.query(PAYCHECK_DEFAULTS_SEED_SQL, [paycheckDefaultsSeedParameter()]);
+      await client.query(`SELECT set_config('app.current_tenant_id', '', true)`);
       await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK').catch(() => undefined);
@@ -215,4 +224,18 @@ export async function createTestTenant(label: string): Promise<TestTenant> {
       }
     },
   };
+}
+
+/**
+ * A test ledger's paycheck categories by their default_key (the defaults it was seeded with, and
+ * any restored), each with its id, uuid and its group's effect: what a fixture files a line item
+ * under. Read through `pool` (the ledger's own connection).
+ */
+export async function paycheckCategoryIds(pool: Pool): Promise<Map<string, { id: number; uuid: string; effect: string }>> {
+  const { rows } = await pool.query<{ default_key: string; id: number; uuid: string; effect: string }>(
+    `SELECT c.default_key, c.id, c.uuid, coalesce(g.effect, c.effect) AS effect
+       FROM paycheck_categories c LEFT JOIN paycheck_categories g ON g.id = c.parent_id
+      WHERE c.default_key IS NOT NULL`
+  );
+  return new Map(rows.map((row) => [row.default_key, { id: row.id, uuid: row.uuid, effect: row.effect }]));
 }

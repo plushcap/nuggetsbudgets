@@ -1135,28 +1135,32 @@ export interface PasskeyCredentials {
 
 export interface PaycheckCategories {
   /**
-   * A detail's type, a built-in one by its key; NULL for a type, or a detail under one of the tenant's types.
+   * What a category's line items mean to the features that read paychecks (PAYCHECK_COUNTS_AS in @nuggets/shared), fitting its group's effect (paycheck_counts_as_effect); NULL: nothing beyond its group's totals.
    */
-  builtin_parent: string | null;
+  counts_as: string | null;
   created_at: Generated<Timestamp>;
   created_by_user_id: number | null;
-  id: Generated<number>;
   /**
-   * The first level of the tree, which decides its lines' arithmetic; never changes (trg_paycheck_categories_tree).
+   * The default (paycheckCategoryDefaults.ts) a row was seeded or restored as, kept when it is renamed or moved; NULL for one the tenant made. Restoring the defaults adds those whose key is missing.
    */
-  line_group: string;
+  default_key: string | null;
+  /**
+   * A group's effect on pay, which decides its line items' arithmetic: adds_to_gross, comes_off_net or no_effect. NULL for a category. Doesn't change while line items are filed under it (trg_paycheck_categories_tree).
+   */
+  effect: string | null;
+  id: Generated<number>;
   name: string;
   /**
    * The name as uniqueness compares it: lower case, without surrounding spaces.
    */
   name_key: Generated<string | null>;
   /**
-   * A detail's type, one of the tenant's; NULL for a type, or a detail under a built-in type.
+   * A category's group; NULL for a group. Nothing goes deeper (trg_paycheck_categories_tree).
    */
   parent_id: number | null;
   position: Generated<number>;
   /**
-   * pre_tax or after_tax, in the retirement, health_benefits and other_deductions groups: a type's own (required), or a detail's (NULL: its type's).
+   * A category's pre_tax or after_tax, only under a group whose effect is comes_off_net; NULL where it has none. Fixed by some counts_as values (paycheck_treatment_fits_counts_as).
    */
   tax_treatment: string | null;
   tenant_id: Generated<number>;
@@ -1166,14 +1170,13 @@ export interface PaycheckCategories {
 }
 
 export interface PaycheckCategoryRules {
-  builtin_type: string | null;
-  category_id: number | null;
+  category_id: number;
   created_at: Generated<Timestamp>;
   created_by_user_id: number | null;
   employer_id: number;
   id: Generated<number>;
   /**
-   * A line description as printed (the employer's payroll wrote it), as rules compare it: lower case, spaces collapsed, trimmed, its first 200 characters (paycheckMatchText).
+   * A line item description as printed (the employer's payroll wrote it), as rules compare it: lower case, spaces collapsed, trimmed, its first 200 characters (paycheckMatchText).
    */
   match_text: string;
   tenant_id: Generated<number>;
@@ -1192,31 +1195,26 @@ export interface PaycheckDeposits {
   uuid: Generated<string>;
 }
 
-export interface PaycheckLines {
+export interface PaycheckLineItems {
   /**
-   * Pre-signed: earnings positive, taxes and deductions negative, employer-paid positive.
+   * Pre-signed: pay positive, taxes and deductions negative, employer-paid positive.
    */
   amount: Numeric;
-  builtin_type: string | null;
-  category_id: number | null;
+  category_id: number;
   created_at: Generated<Timestamp>;
   /**
-   * The line's text as printed on the stub (the employer's payroll wrote it).
+   * The line item's text as printed on the stub (the employer's payroll wrote it).
    */
   description: Generated<string>;
   /**
-   * An earnings line's hours, when the stub shows them.
+   * The hours a line item of pay states (its group adds to gross pay), when the stub shows them.
    */
   hours: Numeric | null;
   id: Generated<number>;
-  /**
-   * The category's group, stored so the totals check is SQL: a built-in key's (paycheck_builtin_group) or the row's (trg_paycheck_lines_category_group).
-   */
-  line_group: string;
   paycheck_id: number;
   position: Generated<number>;
   /**
-   * An earnings line's rate, when the stub shows it: a price, shown and never summed, and not checked against the amount (stubs round).
+   * The rate a line item of pay states (its group adds to gross pay), when the stub shows it: a price, shown and never summed, and not checked against the amount (stubs round).
    */
   rate: Numeric | null;
   tenant_id: Generated<number>;
@@ -1233,12 +1231,12 @@ export interface Paychecks {
   created_by_user_id: number | null;
   employer_id: number;
   /**
-   * As printed on the stub: its earnings lines add up to it (checked at COMMIT).
+   * As printed on the stub: the line items whose group adds to gross pay add up to it (checked at COMMIT).
    */
   gross_pay: Numeric;
   id: Generated<number>;
   /**
-   * As printed on the stub: gross pay plus its tax and deduction lines (checked at COMMIT).
+   * As printed on the stub: gross pay plus the line items whose group comes off net pay (checked at COMMIT).
    */
   net_pay: Numeric;
   notes: string | null;
@@ -2153,7 +2151,7 @@ export interface DB {
   paycheck_categories: PaycheckCategories;
   paycheck_category_rules: PaycheckCategoryRules;
   paycheck_deposits: PaycheckDeposits;
-  paycheck_lines: PaycheckLines;
+  paycheck_line_items: PaycheckLineItems;
   paychecks: Paychecks;
   personal_access_tokens: PersonalAccessTokens;
   portfolio_value_snapshots: PortfolioValueSnapshots;

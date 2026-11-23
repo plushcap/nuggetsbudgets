@@ -89,3 +89,13 @@ export function deferralsText(deferrals: PaycheckDeferrals): string {
   const catchUp = deferrals.catch_up_cents > 0 ? `, with the ${wholeMoney(deferrals.catch_up_cents)} catch-up` : '';
   return `${wholeMoney(deferrals.total_cents)} of ${wholeMoney(deferrals.limit_cents)} (${limit}${catchUp})`;
 }
+
+/**
+ * The premiums taken from a person's pay now, by the ledger's own premium categories (those that
+ * count as a health premium), each in words, as Healthcare lists them under the figure: "Medical
+ * $210.00", "Dental $30.00". None with one category or fewer: the figure says it all.
+ */
+export function premiumsByCategory(premiums: NonNullable<RetirementPaycheckHint['premiums']>): { uuid: string; text: string }[] {
+  const parts = premiums.by_category.filter((category) => category.monthly_cents !== 0);
+  return parts.length > 1 ? parts.map((category) => ({ uuid: category.uuid, text: `${category.name} ${exactMoney(category.monthly_cents)}` })) : [];
+}

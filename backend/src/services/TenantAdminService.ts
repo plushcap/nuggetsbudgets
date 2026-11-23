@@ -4,6 +4,7 @@ import type { DB } from '../db/schema.generated.js';
 import { globalDb, withTenant, getDb } from '../db/withTenant.js';
 import { ControlPlaneError } from './controlPlaneErrors.js';
 import { assertMayAddTenant } from '../db/servingRole.js';
+import { seedPaycheckCategoryDefaults } from './paychecks/defaults.js';
 import { toMemberDto } from './memberMapper.js';
 import { applyUserAccountFlags, type FlagsActor, type UserAccountFlags } from './userFlagsService.js';
 import type { TenantDetail, MemberCandidateDto, MemberDto } from '@nuggets/shared';
@@ -326,7 +327,8 @@ export async function removeTenantMember(tenantId: number, memberUuid: string): 
 /**
  * Create a new tenant in an organization and make the creator its admin. A new
  * tenant starts empty (no accounts/categories/periods) — exactly like a fresh
- * install; the owner sets it up through the normal UI.
+ * install; the owner sets it up through the normal UI. Only its default paycheck
+ * categories are seeded, in the same transaction (services/paychecks/defaults.ts).
  */
 export async function createTenant(
   orgId: number,
@@ -340,6 +342,7 @@ export async function createTenant(
       .values({ organization_id: orgId, name })
       .returning(['id', 'uuid'])
       .executeTakeFirstOrThrow();
+    await seedPaycheckCategoryDefaults(trx, tenant.id);
     await trx
       .insertInto('tenant_users')
       .values({ user_id: actorUserId, tenant_id: tenant.id, is_admin: true, created_by: actorUserId })

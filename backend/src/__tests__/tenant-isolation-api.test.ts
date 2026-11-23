@@ -147,6 +147,7 @@ describeDb('Tenant isolation through the API', () => {
     | 'basisEntry'
     | 'basisRule'
     | 'employer'
+    | 'paycheckGroup'
     | 'paycheckCategory'
     | 'paycheck'
     | 'paycheckRule'
@@ -396,15 +397,17 @@ describeDb('Tenant isolation through the API', () => {
       [seed.account.id, m('basis-rule')]
     );
 
-    // A's paycheck: its employer, a category of its own, the paycheck with its lines (one
-    // statement, so its totals hold at COMMIT), a deposit to its transaction, a rule and a document.
+    // A's paycheck: its employer, a group and a category of its own, the paycheck with its line
+    // items (one statement, so its totals hold at COMMIT), a deposit to its transaction, a rule and
+    // a document.
     seed.employer = await one('INSERT INTO employers (name) VALUES ($1)', [m('employer')]);
-    seed.paycheckCategory = await one(`INSERT INTO paycheck_categories (line_group, name) VALUES ('earnings', $1)`, [m('paycheck-category')]);
+    seed.paycheckGroup = await one(`INSERT INTO paycheck_categories (name, effect) VALUES ($1, 'adds_to_gross')`, [m('paycheck-group')]);
+    seed.paycheckCategory = await one(`INSERT INTO paycheck_categories (parent_id, name) VALUES ($1, $2)`, [seed.paycheckGroup.id, m('paycheck-category')]);
     seed.paycheck = (await a.pool.query<Ref>(
       `WITH p AS (
          INSERT INTO paychecks (person_id, employer_id, pay_date, gross_pay, net_pay, notes) VALUES ($1, $2, '2024-03-15', $3, $3, $4) RETURNING id, uuid
        ), l AS (
-         INSERT INTO paycheck_lines (paycheck_id, line_group, category_id, description, amount) SELECT id, 'earnings', $5, $4, $3 FROM p
+         INSERT INTO paycheck_line_items (paycheck_id, category_id, description, amount) SELECT id, $5, $4, $3 FROM p
        ), d AS (
          INSERT INTO paycheck_deposits (paycheck_id, transaction_id) SELECT id, $6 FROM p
        )
@@ -793,11 +796,11 @@ describeDb('Tenant isolation through the API', () => {
     // A's paychecks, with bodies the routes accept: the paycheck isn't B's (404), nor is the
     // person, employer or category a body names (400 INVALID_REFERENCE).
     const paycheck = `/api/paychecks/${seed.paycheck.uuid}`;
-    const lines = [{ type_key: 'regular_pay', description: HIJACK, amount: '1.00' }];
-    const paycheckBody = { person_uuid: seed.person.uuid, employer_uuid: seed.employer.uuid, pay_date: '2024-04-01', gross_pay: '1.00', net_pay: '1.00', lines };
+    const lineItems = [{ category_uuid: seed.paycheckCategory.uuid, description: HIJACK, amount: '1.00' }];
+    const paycheckBody = { person_uuid: seed.person.uuid, employer_uuid: seed.employer.uuid, pay_date: '2024-04-01', gross_pay: '1.00', net_pay: '1.00', line_items: lineItems };
     await refused('PUT /api/paychecks/:uuid', 'PUT', paycheck, paycheckBody);
-    await refused('PUT /api/paychecks/:uuid/lines', 'PUT', `${paycheck}/lines`, { lines, gross_pay: '1.00', net_pay: '1.00' });
-    await refused('POST /api/paychecks/:uuid/lines', 'POST', `${paycheck}/lines`, { lines, gross_pay: '1.00', net_pay: '1.00' });
+    await refused('PUT /api/paychecks/:uuid/line-items', 'PUT', `${paycheck}/line-items`, { line_items: lineItems, gross_pay: '1.00', net_pay: '1.00' });
+    await refused('POST /api/paychecks/:uuid/line-items', 'POST', `${paycheck}/line-items`, { line_items: lineItems, gross_pay: '1.00', net_pay: '1.00' });
     await refused('PUT /api/paychecks/:uuid/deposits', 'PUT', `${paycheck}/deposits`, { transaction_uuids: [] });
     await refused('POST /api/paychecks/:uuid/attachments/base64', 'POST', `${paycheck}/attachments/base64`, {
       file_name: 'stub.pdf', content_base64: Buffer.from('%PDF-1.4 probe').toString('base64'),
@@ -809,9 +812,11 @@ describeDb('Tenant isolation through the API', () => {
     await refused('DELETE /api/employers/:uuid', 'DELETE', `/api/employers/${seed.employer.uuid}`);
     await refused('PUT /api/paycheck-categories/:uuid', 'PUT', `/api/paycheck-categories/${seed.paycheckCategory.uuid}`, { name: HIJACK });
     await refused('DELETE /api/paycheck-categories/:uuid', 'DELETE', `/api/paycheck-categories/${seed.paycheckCategory.uuid}`);
-    await refused('POST /api/paycheck-categories/:uuid/merge', 'POST', `/api/paycheck-categories/${seed.paycheckCategory.uuid}/merge`, { type_key: 'regular_pay' });
-    await refused("POST /api/paycheck-categories (under A's type)", 'POST', '/api/paycheck-categories', { name: HIJACK, parent_uuid: seed.paycheckCategory.uuid }, [400]);
-    await refused('PUT /api/paycheck-category-rules/:uuid', 'PUT', `/api/paycheck-category-rules/${seed.paycheckRule.uuid}`, { type_key: 'bonus' });
+    await refused('POST /api/paycheck-categories/:uuid/merge', 'POST', `/api/paycheck-categories/${seed.paycheckCategory.uuid}/merge`, { into_uuid: seed.paycheckCategory.uuid });
+    await refused("PUT /api/paycheck-categories/:uuid (A's group)", 'PUT', `/api/paycheck-categories/${seed.paycheckGroup.uuid}`, { effect: 'no_effect' });
+    await refused("POST /api/paycheck-categories (under A's group)", 'POST', '/api/paycheck-categories', { name: HIJACK, group_uuid: seed.paycheckGroup.uuid }, [400]);
+    await refused("PUT /api/paycheck-categories/order (A's groups)", 'PUT', '/api/paycheck-categories/order', { uuids: [seed.paycheckGroup.uuid] }, [400]);
+    await refused('PUT /api/paycheck-category-rules/:uuid', 'PUT', `/api/paycheck-category-rules/${seed.paycheckRule.uuid}`, { category_uuid: seed.paycheckCategory.uuid });
     await refused('DELETE /api/paycheck-category-rules/:uuid', 'DELETE', `/api/paycheck-category-rules/${seed.paycheckRule.uuid}`);
     await refused("POST /api/paycheck-category-rules (A's employer)", 'POST', '/api/paycheck-category-rules', {
       employer_uuid: seed.employer.uuid, description: HIJACK, category_uuid: seed.paycheckCategory.uuid,
@@ -919,6 +924,8 @@ describeDb('Tenant isolation through the API', () => {
           .then(() => send('b', 'DELETE', `${bOrg}/simplefin/connection`)),
       ],
       ['PUT /api/auth/profile', await send('b', 'PUT', '/api/auth/profile', { first_name: 'Test', last_name: 'Isolation B renamed' })],
+      // B's own missing paycheck categories: none, so nothing is added, and none of A's changes.
+      ['POST /api/paycheck-categories/restore-defaults', await send('b', 'POST', '/api/paycheck-categories/restore-defaults')],
       // B's rules emptied, then the starter rules added: B's own rule set, never A's.
       [
         'POST /api/notifications/rules/starter',

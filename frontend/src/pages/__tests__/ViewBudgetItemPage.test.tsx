@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { Theme } from '@radix-ui/themes';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { makeTestQueryClient } from '../../test/renderWithProviders';
+import { formatCalendarDate, todayLocal } from '../../utils/dateUtils';
 import ViewBudgetItemPage from '../ViewBudgetItemPage';
 
 /**
@@ -62,13 +63,13 @@ vi.mock('../../hooks/queries', async (importOriginal) => ({
 }));
 // The charts need a laid-out DOM: list the bars and points they are given instead.
 vi.mock('@nivo/bar', () => ({
-  ResponsiveBar: ({ data }: { data: { month: string; total: number }[] }) => (
-    <ul>{data.map((d) => <li key={d.month} data-testid="bar" data-total={d.total} />)}</ul>
+  ResponsiveBar: ({ data }: { data: { period: string; name: string; total: number }[] }) => (
+    <ul>{data.map((d) => <li key={d.period} data-testid="bar" data-name={d.name} data-total={d.total} />)}</ul>
   ),
 }));
 vi.mock('@nivo/line', () => ({
   ResponsiveLine: ({ data }: { data: { data: { x: string; y: number }[] }[] }) => (
-    <ul>{data[0]?.data.map((d) => <li key={d.x} data-testid="balance" data-y={d.y} />)}</ul>
+    <ul>{data[0]?.data.map((d) => <li key={d.x} data-testid="balance" data-x={d.x} data-y={d.y} />)}</ul>
   ),
 }));
 
@@ -135,7 +136,7 @@ describe('ViewBudgetItemPage transactions', () => {
       tx(4, '2026-10-04', { budget_item_uuid: 'another item' }),
     ];
     renderPage();
-    expect(await screen.findByText('2 transactions and 0 budget changes in the last 1 month')).toBeInTheDocument();
+    expect(await screen.findByText('2 transactions and 0 budget changes in the last 13 months')).toBeInTheDocument();
     const descriptions = screen.getAllByText(/^purchase \d$/).map((el) => el.textContent);
     expect(descriptions.filter((d, i) => descriptions.indexOf(d) === i)).toEqual(['purchase 2', 'purchase 1']);
   });
@@ -166,7 +167,7 @@ describe('ViewBudgetItemPage transactions', () => {
 
     scoped.data = scoped.data.slice(0, 80); // two pages now
     rerender(page());
-    expect(await screen.findByText('80 transactions and 0 budget changes in the last 1 month')).toBeInTheDocument();
+    expect(await screen.findByText('80 transactions and 0 budget changes in the last 13 months')).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Page 2' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getAllByText(/^purchase \d+$/).length).toBeGreaterThan(0);
   });
@@ -198,28 +199,101 @@ describe('ViewBudgetItemPage transactions', () => {
 
     scoped.data = scoped.data.slice(0, 25);
     renderPage();
-    expect(await screen.findByText('25 transactions and 0 budget changes in the last 1 month')).toBeInTheDocument();
+    expect(await screen.findByText('25 transactions and 0 budget changes in the last 13 months')).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Rows per page' })).not.toBeInTheDocument();
   });
 
-  it('charts the net of an income and an expense on the same item, not their sum', async () => {
+  // The chart is by budget period: what is filed under each (the server's actual, pre-signed, so an
+  // income and an expense on the item net), never a sum by transaction date.
+  it('charts what is filed under each budget period that began in the range, up to today’s', async () => {
+    const [year, month] = todayLocal().split('-').map(Number) as [number, number];
+    const firstOf = (offset: number) => {
+      const at = new Date(year, month - 1 + offset, 1);
+      return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-01`;
+    };
+    const period = (n: number, offset: number, actual: string) => ({
+      period_uuid: `p-${n}`,
+      period_name: `Period ${n}`,
+      month: 'Month',
+      month_number: 1,
+      year,
+      start_date: firstOf(offset),
+      end_date: firstOf(offset + 1),
+      status: 'active',
+      budget: '0.00',
+      actual,
+      transfers: '0.00',
+      remaining: '0.00',
+    });
+    // Made-up figures. Fourteen months back is before the 13-month range, next month after today;
+    // this month's paycheck and deductions net to 3,749.25 (their sizes would add to 6,250.75).
+    history.data = {
+      budget_item_uuid: 'bi-9',
+      periods: [period(1, -14, '-50.00'), period(2, -2, '-120.00'), period(3, 0, '3749.25'), period(4, 1, '-10.00')],
+      current: null,
+    };
+    // A transaction dated in this month but filed elsewhere changes nothing: the bars are the periods'.
+    scoped.data = [tx(1, firstOf(0), { amount: -999 })];
+    try {
+      renderPage();
+      await screen.findByText('1 transaction and 0 budget changes in the last 13 months');
+      // By budget period is the view the page opens with.
+      expect(screen.getByRole('radio', { name: 'By budget period' })).toBeChecked();
+      const bars = screen.getAllByTestId('bar').map((el) => [el.dataset.name, Number(el.dataset.total)]);
+      expect(bars).toEqual([
+        ['Period 2', 120],
+        ['Period 3', 3749.25],
+      ]);
+      expect(screen.getByText('$3,869.25 in total across 2 budget periods; the most, $3,749.25, in Period 3.')).toBeInTheDocument();
+    } finally {
+      history.data = undefined;
+    }
+  });
+
+  /** The line's points in the "By transaction date" view: each month's label and total. */
+  const datePoints = async () => {
+    await userEvent.click(screen.getByRole('radio', { name: 'By transaction date' }));
+    const chart = await screen.findByRole('img', { name: /^Transactions by date, last 13 months/ });
+    expect(chart).toBeInTheDocument();
+    return screen.getAllByTestId('balance').map((el) => [el.dataset.x, Number(el.dataset.y)]);
+  };
+  const monthLabel = (day: string) => formatCalendarDate(day, 'en-US', { month: 'short', year: 'numeric' });
+
+  it('charts the transactions by their dates in the other view: every month of the range, the net of an income and an expense, not their sum', async () => {
+    const day = `${todayLocal().slice(0, 8)}01`;
     scoped.data = [
-      // Made-up figures: a gross paycheck and its deductions, netting to 3,749.25. Their sum
-      // of magnitudes would be 6,250.75.
-      tx(1, '2026-11-01', { amount: 5000, type: 'income', merchant_name: 'Acme Payroll' }),
-      tx(2, '2026-11-01', { amount: -1250.75, merchant_name: 'Acme Payroll' }),
+      // Made-up figures: a gross paycheck and its deductions, netting to 3,749.25.
+      tx(1, day, { amount: 5000, type: 'income', merchant_name: 'Acme Payroll' }),
+      tx(2, day, { amount: -1250.75, merchant_name: 'Acme Payroll' }),
     ];
     renderPage();
-    await screen.findByText('2 transactions and 0 budget changes in the last 1 month');
-    const bars = screen.getAllByTestId('bar').map((el) => Number(el.dataset.total));
-    expect(bars.length).toBeGreaterThan(0);
-    for (const total of bars) expect(total).toBeCloseTo(3749.25, 2);
+    await screen.findByText('2 transactions and 0 budget changes in the last 13 months');
+    const points = await datePoints();
+    // The range's whole months, this one the last: 13, each one there, empty or not (14 on a
+    // month's first day, when the range starts on one too).
+    expect(points).toHaveLength(todayLocal().endsWith('-01') ? 14 : 13);
+    expect(points[points.length - 1]).toEqual([monthLabel(day), 3749.25]);
+    expect(points.slice(0, -1).every(([, total]) => total === 0)).toBe(true);
     expect(merchantShares()).toEqual(['Acme Payroll$3,749.25 · 100.0%']);
   });
 
-  // The buckets and merchants were float sums, so purchases of 0.10 and 0.20
-  // refunded as 0.30 left 5.6e-17 behind, a merchant drawn and listed at $0.00.
-  it('adds each bucket and merchant in whole cents, so a refunded merchant leaves nothing', async () => {
+  it('adds each month of the date view in whole cents', async () => {
+    const day = `${todayLocal().slice(0, 8)}01`;
+    scoped.data = [
+      tx(1, day, { amount: -0.1 }),
+      tx(2, day, { amount: -0.2 }),
+      tx(3, day, { amount: 0.3, type: 'income' }),
+      tx(4, day, { amount: -5.1 }),
+    ];
+    renderPage();
+    await screen.findByText('4 transactions and 0 budget changes in the last 13 months');
+    const points = await datePoints();
+    expect(points[points.length - 1]).toEqual([monthLabel(day), 5.1]);
+  });
+
+  // The merchants were float sums, so purchases of 0.10 and 0.20 refunded as 0.30 left
+  // 5.6e-17 behind, a merchant drawn and listed at $0.00.
+  it('adds each merchant in whole cents, so a refunded merchant leaves nothing', async () => {
     scoped.data = [
       tx(1, '2026-11-02', { amount: -0.1, merchant_name: 'Corner shop' }),
       tx(2, '2026-11-02', { amount: -0.2, merchant_name: 'Corner shop' }),
@@ -227,9 +301,8 @@ describe('ViewBudgetItemPage transactions', () => {
       tx(4, '2026-11-02', { amount: -5.1, merchant_name: 'Bakery' }),
     ];
     renderPage();
-    await screen.findByText('4 transactions and 0 budget changes in the last 1 month');
+    await screen.findByText('4 transactions and 0 budget changes in the last 13 months');
     expect(merchantShares()).toEqual(['Bakery$5.10 · 100.0%']);
-    for (const total of screen.getAllByTestId('bar').map((el) => Number(el.dataset.total))) expect(total).toBe(5.1);
   });
 });
 
@@ -254,7 +327,7 @@ describe('ViewBudgetItemPage activity stream', () => {
     log.events = [event(1, {}), event(2, { eventType: 'transfer', transactionType: 'move_out', amount: 40, description: 'To the vet fund' })];
     try {
       renderPage();
-      await screen.findByText('1 transaction and 2 budget changes in the last 1 month');
+      await screen.findByText('1 transaction and 2 budget changes in the last 13 months');
       await check();
     } finally {
       log.events = [];

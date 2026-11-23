@@ -77,6 +77,28 @@ export const bucketCountText = (bucket: ChartBucket, count: number): string => {
 export const bucketWhenText = (bucket: ChartBucket, label: string): string =>
   bucket === 'day' ? `on ${label}` : bucket === 'week' ? `in the week of ${label}` : `in ${label}`;
 
+/**
+ * Every bucket from `start` to `end` (local calendar days, inclusive), oldest first, by
+ * getBucketKey's labels: a chart that draws a line through them shows a day, week or month with
+ * nothing in it as nothing, rather than joining the ones either side.
+ */
+export const bucketsBetween = (start: Date, end: Date, bucket: ChartBucket): { label: string; sortKey: Date }[] => {
+  const at =
+    bucket === 'day'
+      ? new Date(start.getFullYear(), start.getMonth(), start.getDate())
+      : bucket === 'week'
+        ? getStartOfWeek(start)
+        : new Date(start.getFullYear(), start.getMonth(), 1);
+  const buckets: { label: string; sortKey: Date }[] = [];
+  while (at <= end) {
+    buckets.push(getBucketKey(at, bucket));
+    if (bucket === 'day') at.setDate(at.getDate() + 1);
+    else if (bucket === 'week') at.setDate(at.getDate() + 7);
+    else at.setMonth(at.getMonth() + 1);
+  }
+  return buckets;
+};
+
 // X-axis legend label for a bucket granularity.
 export const getBucketAxisLegend = (bucket: ChartBucket): string =>
   bucket === 'day' ? 'Day' : bucket === 'week' ? 'Week' : 'Month';

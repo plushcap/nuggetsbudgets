@@ -63,8 +63,22 @@ describe('Organization routes', () => {
   afterAll(async () => {
     if (!owner) return; // createTestTenant failed and cleaned up after itself
     try {
-      // Ledgers the tests created in the organization, then the membership added above.
+      // Ledgers the tests created in the organization, with the paycheck categories each is
+      // seeded with (deleted under its own tenant: the table forces RLS), then the membership
+      // added above.
       const created = `SELECT id FROM tenants WHERE organization_id = $1 AND id <> $2`;
+      const createdTenants = (await owner.query<{ id: number }>(created, [tenant.organizationId, tenant.tenantId])).rows;
+      for (const { id } of createdTenants) {
+        const client = await owner.connect();
+        try {
+          await client.query('BEGIN');
+          await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [String(id)]);
+          await client.query('DELETE FROM paycheck_categories WHERE tenant_id = $1', [id]);
+          await client.query('COMMIT');
+        } finally {
+          client.release();
+        }
+      }
       await owner.query(`DELETE FROM tenant_users WHERE tenant_id IN (${created})`, [tenant.organizationId, tenant.tenantId]);
       await owner.query(`DELETE FROM tenants WHERE id IN (${created})`, [tenant.organizationId, tenant.tenantId]);
       await owner.query('DELETE FROM organization_users WHERE organization_id = ANY($1)', [

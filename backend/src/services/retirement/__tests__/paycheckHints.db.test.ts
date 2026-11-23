@@ -18,13 +18,13 @@ import { addDays, addMonths, daysBetween, lastOfMonth } from '../../../utils/cal
  */
 
 type Person = { id: number; uuid: string; birth_date: string };
-/** A line: its group, built-in type and amount (pre-signed). */
-type L = [group: string, type: string, amount: number];
+/** A line item: its group, the default category it is filed under (by default_key), and its amount (pre-signed). */
+type L = [group: string, category: string, amount: number];
 const reg = (amount: number): L => ['earnings', 'regular_pay', amount];
 const bonus = (amount: number): L => ['earnings', 'bonus', amount];
 const commission = (amount: number): L => ['earnings', 'commission', amount];
 const overtime = (amount: number): L => ['earnings', 'overtime', amount];
-const traditional = (amount: number): L => ['retirement', 'traditional_401k', -amount];
+const traditional = (amount: number): L => ['retirement', 'pretax_retirement_deferral', -amount];
 /** A day's weekday, 0 for Sunday (2023-01-01 was one). */
 const weekday = (date: string) => daysBetween('2023-01-01', date) % 7;
 const medical = (amount: number): L => ['health_benefits', 'medical', -amount];
@@ -35,7 +35,7 @@ describe('paycheck hints: each job’s run rate', () => {
   let beta: number;
   const person = async (name: string, birth = '1980-01-01') =>
     (await tenant.pool.query(`INSERT INTO household_people (name, birth_date, relationship) VALUES ($1, $2, 'self') RETURNING id, uuid, birth_date::text`, [name, birth])).rows[0] as Person;
-  /** A paycheck with its lines: gross pay is its earnings, net pay gross plus the deductions. */
+  /** A paycheck with its line items, each under the ledger's default category: gross pay is its earnings, net pay gross plus the deductions. */
   const pay = async (who: Person, employer: number, date: string, lines: L[], period: [string, string] | null = null, sequence = 1) => {
     const gross = lines.filter(([g]) => g === 'earnings').reduce((sum, [, , a]) => sum + a, 0);
     const net = gross + lines.filter(([g]) => !['earnings', 'employer_paid'].includes(g)).reduce((sum, [, , a]) => sum + a, 0);
@@ -43,8 +43,9 @@ describe('paycheck hints: each job’s run rate', () => {
       `WITH pc AS (
          INSERT INTO paychecks (person_id, employer_id, pay_date, gross_pay, net_pay, period_start, period_end, sequence)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id)
-       INSERT INTO paycheck_lines (paycheck_id, line_group, builtin_type, amount, position)
-       SELECT pc.id, l.g, l.t, l.a, l.n FROM pc, jsonb_to_recordset($9::jsonb) AS l(g text, t text, a numeric, n int)`,
+       INSERT INTO paycheck_line_items (paycheck_id, category_id, amount, position)
+       SELECT pc.id, c.id, l.a, l.n FROM pc, jsonb_to_recordset($9::jsonb) AS l(g text, t text, a numeric, n int)
+         JOIN paycheck_categories c ON c.default_key = l.t`,
       [who.id, employer, date, gross.toFixed(2), net.toFixed(2), period?.[0] ?? null, period?.[1] ?? null, sequence, JSON.stringify(lines.map(([g, t, a], n) => ({ g, t, a, n })))],
     );
   };
@@ -178,7 +179,7 @@ describe('paycheck hints: each job’s run rate', () => {
     expect((await hint('2026-11-22', back)).jobs.map((j) => j.employer.name)).toEqual(['Beta']);
 
     const stopped = await person('Stopped');
-    for (const d of every('2025-01-03', '2026-09-18', 14)) await pay(stopped, acme, d, [reg(2000), medical(100), ['retirement', 'traditional_401k', -100]]);
+    for (const d of every('2025-01-03', '2026-09-18', 14)) await pay(stopped, acme, d, [reg(2000), medical(100), ['retirement', 'pretax_retirement_deferral', -100]]);
     const h = await hint('2026-11-22', stopped);
     expect(h.earnings).toMatchObject({ annual_cents: null, regular_annual_cents: 0, unavailable: 'not_paid_recently' });
     expect(h.premiums).toBeNull();
@@ -364,7 +365,7 @@ describe('paycheck hints: each job’s run rate', () => {
       await pay(p, acme, d, third ? [reg(2000)] : [reg(2000), medical(100)]);
     }
     for (const today of ['2026-11-22', '2026-08-01', '2026-02-02']) expect(await figures(today, p)).toEqual({ today, annual: 5_200_000, premiums: 20_000 });
-    expect((await hint('2026-11-22', p)).premiums).toEqual({ monthly_cents: 20_000, monthly_by_type: { medical: 20_000, dental: 0, vision: 0 } });
+    expect((await hint('2026-11-22', p)).premiums).toEqual({ monthly_cents: 20_000, by_category: [{ uuid: expect.any(String), name: 'Medical', monthly_cents: 20_000 }] });
     // Premiums from the first paycheck of each month only: 12 a year.
     const firsts = await person('Premiums from each month’s first paycheck');
     for (const d of paydays) {

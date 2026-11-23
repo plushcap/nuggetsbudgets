@@ -110,7 +110,7 @@ function TagSelector<T extends TransactionTag = Tag>({
       content: (
         <>
           <Plus aria-hidden size={16} className="shrink-0 text-[var(--accent-11)]" />
-          <Text size="2" weight="medium" className="text-[var(--accent-11)]">
+          <Text size="2" weight="medium" className="min-w-0 break-words text-[var(--accent-11)]">
             Add new tag: "{typed}"
           </Text>
         </>
