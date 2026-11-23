@@ -124,19 +124,28 @@ describe('untrusted text is marked for the model', () => {
     ]);
   });
 
-  it('wraps a paycheck category’s name wherever it is: a line’s and a rule’s category, and the tree’s', async () => {
-    const category = { key: null, uuid: THREAD, line_group: 'earnings', type_name: injected, detail_name: injected, path: `Earnings › ${injected}`, effective_treatment: null };
-    const wrapped = { ...category, type_name: { untrusted: injected }, detail_name: { untrusted: injected }, path: { untrusted: `Earnings › ${injected}` } };
-    const paycheck = makeFetchStub({ uuid: VICTIM, lines: [{ uuid: THREAD, description: 'SALARY', category, amount: 100 }] });
+  it('wraps a paycheck group’s and category’s name wherever it is: a line item’s and a rule’s category, and the tree’s', async () => {
+    const group = { uuid: VICTIM, name: injected, effect: 'adds_to_gross' };
+    const category = { uuid: THREAD, name: injected, path: `${injected} › ${injected}`, group, tax_treatment: null, counts_as: 'regular_pay' };
+    const wrapped = { ...category, name: { untrusted: injected }, path: { untrusted: `${injected} › ${injected}` }, group: { ...group, name: { untrusted: injected } } };
+    const paycheck = makeFetchStub({ uuid: VICTIM, line_items: [{ uuid: THREAD, description: 'SALARY', category, amount: 100 }], totals: [{ group, amount: 100 }] });
     expect(resultJson(await callTool(paycheck.fetchImpl, 'get_paycheck', { uuid: VICTIM }))).toEqual({
       uuid: VICTIM,
-      lines: [{ uuid: THREAD, description: { untrusted: 'SALARY' }, category: wrapped, amount: 100 }],
+      line_items: [{ uuid: THREAD, description: { untrusted: 'SALARY' }, category: wrapped, amount: 100 }],
+      totals: [{ group: wrapped.group, amount: 100 }],
     });
     const rules = makeFetchStub({ rules: [{ uuid: THREAD, match_text: 'salary', category }] });
     expect(resultJson(await callTool(rules.fetchImpl, 'list_paycheck_category_rules', {}))).toEqual({ rules: [{ uuid: THREAD, match_text: { untrusted: 'salary' }, category: wrapped }] });
-    const tree = makeFetchStub({ categories: [{ uuid: THREAD, level: 'type', name: injected, path: `Earnings › ${injected}` }] });
+    const tree = makeFetchStub({ groups: [{ uuid: VICTIM, level: 'group', name: injected, categories: [{ uuid: THREAD, level: 'category', name: injected, path: `${injected} › ${injected}` }] }] });
     expect(resultJson(await callTool(tree.fetchImpl, 'list_paycheck_categories', {}))).toEqual({
-      categories: [{ uuid: THREAD, level: 'type', name: { untrusted: injected }, path: { untrusted: `Earnings › ${injected}` } }],
+      groups: [
+        {
+          uuid: VICTIM,
+          level: 'group',
+          name: { untrusted: injected },
+          categories: [{ uuid: THREAD, level: 'category', name: { untrusted: injected }, path: { untrusted: `${injected} › ${injected}` } }],
+        },
+      ],
     });
   });
 

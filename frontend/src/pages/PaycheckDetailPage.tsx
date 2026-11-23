@@ -3,16 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button, Flex, Link as TextLink, Text } from '@radix-ui/themes';
 import { Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import {
-  PAYCHECK_DEDUCTION_GROUPS,
-  PAYCHECK_LINE_GROUP_NAMES,
-  amountCents,
-  centsAmount,
-  isTreatedGroup,
-  type PaycheckLineGroup,
-  type PaycheckLineResponse,
-  type PaycheckResponse,
-} from '@nuggets/shared';
+import { amountCents, centsAmount, paycheckEffect, treatmentAllowed, type PaycheckGroupRef, type PaycheckLineItemResponse, type PaycheckResponse } from '@nuggets/shared';
 import { useDeletePaycheckMutation, usePaycheckAttachmentsQuery, usePaycheckQuery } from '../hooks/queries';
 import { useConfirmation } from '../hooks/useConfirmation';
 import { EMPTY_LIST } from '../utils/emptyList';
@@ -45,58 +36,60 @@ export function periodText(start: string | null, end: string | null): string | n
   return null;
 }
 
-/** A line's own words: the stub's description, or its category's name when the stub gave none. */
-const lineLabel = (line: PaycheckLineResponse) => line.description || line.category.detail_name || line.category.type_name;
+/** A line item's own words: the stub's description, or its category's name when the stub gave none. */
+const lineItemLabel = (item: PaycheckLineItemResponse) => item.description || item.category.name;
 
-/** Under a line's description: its category (type › detail), and the treatment where its group has one. */
-const lineNote = (line: PaycheckLineResponse) => {
-  const category = line.category.detail_name ? `${line.category.type_name} › ${line.category.detail_name}` : line.category.type_name;
-  return isTreatedGroup(line.line_group) && line.category.effective_treatment ? `${category} · ${treatmentLabel(line.category.effective_treatment)}` : category;
-};
+/** Under a line item's description: its category, and its tax treatment where its group can have one. */
+const lineItemNote = (item: PaycheckLineItemResponse) =>
+  treatmentAllowed(item.category.group.effect) && item.category.tax_treatment ? `${item.category.name} · ${treatmentLabel(item.category.tax_treatment)}` : item.category.name;
 
-/** Beside a line's amount: the hours and rate an earnings line gave, and the year to date. */
-const lineValueNote = (line: PaycheckLineResponse): string | undefined => {
+/** Beside a line item's amount: the hours and rate it gave, and the year to date. */
+const lineItemValueNote = (item: PaycheckLineItemResponse): string | undefined => {
   const parts = [
-    line.hours !== null ? (line.rate !== null ? `${hoursText(line.hours)} at ${rateText(line.rate)}` : hoursText(line.hours)) : line.rate !== null ? `at ${rateText(line.rate)}` : null,
-    line.ytd_amount !== null ? `YTD ${ledgerMoney(asPrinted(line.line_group, line.ytd_amount))}` : null,
+    item.hours !== null ? (item.rate !== null ? `${hoursText(item.hours)} at ${rateText(item.rate)}` : hoursText(item.hours)) : item.rate !== null ? `at ${rateText(item.rate)}` : null,
+    item.ytd_amount !== null ? `YTD ${ledgerMoney(asPrinted(item.category.group.effect, item.ytd_amount))}` : null,
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(' · ') : undefined;
 };
 
-/** One group's lines as a card: each line as the stub prints it, and the group's total. */
-const GroupCard: React.FC<{ group: PaycheckLineGroup; lines: readonly PaycheckLineResponse[]; total: number; note?: string }> = ({ group, lines, total, note }) => {
-  const items: KeyValueItem[] = lines.map((line) => {
-    const valueNote = lineValueNote(line);
+/** What a group's card says under its name, by its effect: only what is in neither gross nor net pay needs saying. */
+const groupNote = (group: PaycheckGroupRef): string | undefined => (group.effect === paycheckEffect.enum.no_effect ? 'Not part of gross or net pay: paid on top.' : undefined);
+
+/** One group's line items as a card: each as the stub prints it, and the group's total. */
+const GroupCard: React.FC<{ group: PaycheckGroupRef; items: readonly PaycheckLineItemResponse[]; total: number }> = ({ group, items, total }) => {
+  const rows: KeyValueItem[] = items.map((item) => {
+    const valueNote = lineItemValueNote(item);
     return {
-      key: line.uuid,
-      label: lineLabel(line),
-      note: lineNote(line),
-      value: <Money amount={asPrinted(group, line.amount)} />,
+      key: item.uuid,
+      label: lineItemLabel(item),
+      note: lineItemNote(item),
+      value: <Money amount={asPrinted(group.effect, item.amount)} />,
       ...(valueNote ? { valueNote } : {}),
     };
   });
+  const note = groupNote(group);
   return (
-    <SectionCard label={PAYCHECK_LINE_GROUP_NAMES[group]} padded {...(note ? { description: note } : {})}>
-      <KeyValueList items={items}>
-        <KeyValueRow label={`Total ${PAYCHECK_LINE_GROUP_NAMES[group].toLowerCase()}`} value={<Money amount={asPrinted(group, total)} />} total />
+    <SectionCard label={group.name} padded {...(note ? { description: note } : {})}>
+      <KeyValueList items={rows}>
+        <KeyValueRow label={`Total ${group.name}`} value={<Money amount={asPrinted(group.effect, total)} />} total />
       </KeyValueList>
     </SectionCard>
   );
 };
 
-/** The statement from gross pay through each deduction group to net pay. */
+/** The statement from gross pay through each group that comes off pay to net pay. */
 const Statement: React.FC<{ paycheck: PaycheckResponse }> = ({ paycheck }) => {
-  const groups = PAYCHECK_DEDUCTION_GROUPS.filter((group) => paycheck.totals[group] !== 0);
+  const comesOff = paycheck.totals.filter((total) => total.group.effect === paycheckEffect.enum.comes_off_net && total.amount !== 0);
   return (
     <SectionCard label="From gross to net" padded>
       <KeyValueList strong>
-        <KeyValueRow label="Gross pay" value={<Money amount={paycheck.gross_pay} />} plain rule={groups.length === 0 ? 'double' : 'soft'} />
-        {groups.map((group, at) => (
+        <KeyValueRow label="Gross pay" value={<Money amount={paycheck.gross_pay} />} plain rule={comesOff.length === 0 ? 'double' : 'soft'} />
+        {comesOff.map((total, at) => (
           <KeyValueRow
-            key={group}
-            label={`Less: ${PAYCHECK_LINE_GROUP_NAMES[group].toLowerCase()}`}
-            value={<Money amount={asPrinted(group, paycheck.totals[group])} />}
-            rule={at === groups.length - 1 ? 'double' : 'soft'}
+            key={total.group.uuid}
+            label={`Less: ${total.group.name}`}
+            value={<Money amount={asPrinted(total.group.effect, total.amount)} />}
+            rule={at === comesOff.length - 1 ? 'double' : 'soft'}
           />
         ))}
         <KeyValueRow label="Net pay" value={<Money amount={paycheck.net_pay} />} total large />
@@ -147,9 +140,10 @@ const DepositsCard: React.FC<{ paycheck: PaycheckResponse }> = ({ paycheck }) =>
 };
 
 /**
- * One paycheck: the statement from gross pay to net, each group's lines as the stub prints them
- * (earnings with their hours and rate), the employer-paid lines apart (they are neither gross nor
- * net pay), the facts, the linked deposits and the documents.
+ * One paycheck: the statement from gross pay to net, then each group's line items as the stub
+ * prints them (with their hours and rate where the stub gave them) and the group's total, in the
+ * ledger's group order (`totals` lists the groups with line items in it), a group in neither gross
+ * nor net pay said to be apart. Then the facts, the linked deposits and the documents.
  */
 const PaycheckDetailPage: React.FC = () => {
   const { uuid } = useParams<{ uuid: string }>();
@@ -197,11 +191,12 @@ const PaycheckDetailPage: React.FC = () => {
     );
   }
 
-  const linesOf = (group: PaycheckLineGroup) => paycheck.lines.filter((line) => line.line_group === group);
+  const itemsOf = (group: PaycheckGroupRef) =>
+    paycheck.line_items.filter((item) => item.category.group.uuid === group.uuid).sort((a, b) => a.position - b.position);
   const requestDelete = async () => {
     const confirmed = await confirmAsync({
       title: 'Delete paycheck',
-      message: `Delete the ${day(paycheck.pay_date)} paycheck from ${paycheck.employer.name}, with its lines and deposit links? Its documents go too. The deposits themselves stay.`,
+      message: `Delete the ${day(paycheck.pay_date)} paycheck from ${paycheck.employer.name}, with its line items and deposit links? Its documents go too. The deposits themselves stay.`,
       confirmText: 'Delete',
       variant: 'danger',
       icon: <Trash2 size={24} />,
@@ -225,8 +220,6 @@ const PaycheckDetailPage: React.FC = () => {
     ...(period ? [{ label: 'Pay period', value: period }] : []),
     ...(paycheck.sequence > 1 ? [{ label: 'Check', value: `${paycheck.sequence} of the day` }] : []),
   ];
-  const deductionGroups = PAYCHECK_DEDUCTION_GROUPS.filter((group) => linesOf(group).length > 0);
-  const employerPaid = linesOf('employer_paid');
 
   return (
     <PageContainer>
@@ -274,13 +267,9 @@ const PaycheckDetailPage: React.FC = () => {
         }
       >
         <Statement paycheck={paycheck} />
-        {linesOf('earnings').length > 0 && <GroupCard group="earnings" lines={linesOf('earnings')} total={paycheck.totals.earnings} />}
-        {deductionGroups.map((group) => (
-          <GroupCard key={group} group={group} lines={linesOf(group)} total={paycheck.totals[group]} />
+        {paycheck.totals.map((total) => (
+          <GroupCard key={total.group.uuid} group={total.group} items={itemsOf(total.group)} total={total.amount} />
         ))}
-        {employerPaid.length > 0 && (
-          <GroupCard group="employer_paid" lines={employerPaid} total={paycheck.totals.employer_paid} note="Paid by the employer: not part of gross or net pay." />
-        )}
       </DetailLayout>
       <ConfirmationDialog {...dialogProps} />
     </PageContainer>

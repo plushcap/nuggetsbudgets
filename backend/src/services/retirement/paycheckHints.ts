@@ -1,25 +1,33 @@
 import { sql } from 'kysely';
 import {
   CONTRIBUTION_LIMIT_TABLES,
-  PAYCHECK_PREMIUM_TYPES,
   contributionLimitsFor,
+  paycheckCountsAs,
   type PaycheckAnnualUnavailable,
+  type PaycheckCountsAs,
   type RetirementPaycheckHint,
   type RetirementPaycheckJob,
+  type RetirementPaycheckPremium,
 } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { addDays, addMonths, daysBetween, firstOfMonth, lastOfMonth } from '../../utils/calendarDate.js';
 import { numericToCents } from '../../utils/money.js';
 
-type PremiumType = (typeof PAYCHECK_PREMIUM_TYPES)[number];
-
 /**
- * The earnings types that are irregular: added once, never annualized. Commission is a job's
- * regular pay instead when it comes with most of its paychecks ({@link commissionIsPay}). Every
- * other earnings line, the ledger's own categories too, is regular pay.
+ * What the hints read a line item as: its category's counts_as. Regular pay is annualized;
+ * irregular pay (each category its own kind) and commission are added once, never annualized,
+ * but commission is a job's regular pay instead when it comes with most of its paychecks
+ * ({@link commissionIsPay}). A category that counts as nothing isn't read.
  */
-const IRREGULAR_EARNINGS = ['bonus', 'commission', 'other_earnings'] as const;
-type IrregularType = (typeof IRREGULAR_EARNINGS)[number];
+const COUNTS: Readonly<Record<'regular' | 'irregular' | 'commission' | 'pretax' | 'roth' | 'match' | 'premium', PaycheckCountsAs>> = {
+  regular: paycheckCountsAs.enum.regular_pay,
+  irregular: paycheckCountsAs.enum.irregular_pay,
+  commission: paycheckCountsAs.enum.commission_pay,
+  pretax: paycheckCountsAs.enum.pretax_retirement_deferral,
+  roth: paycheckCountsAs.enum.roth_retirement_deferral,
+  match: paycheckCountsAs.enum.employer_retirement_match,
+  premium: paycheckCountsAs.enum.health_premium,
+};
 
 /**
  * A job is current until its own gap (365 ÷ paychecks a year) and CURRENT_GRACE_DAYS more have
@@ -38,7 +46,7 @@ const RECENT_PAYDAYS = 3;
 /** Commission is regular pay when it came on at least COMMISSION_OF of the last COMMISSION_LAST regular paydays (all of them, with fewer). */
 const COMMISSION_LAST = 4;
 const COMMISSION_OF = 3;
-/** The same irregular type paid twice this far apart is a yearly one paid a little early or late: only the later counts. */
+/** The same kind of irregular pay paid twice this far apart is a yearly one paid a little early or late: only the later counts. */
 const YEARLY_REPEAT_DAYS = { min: 330, max: 400 } as const;
 /** A payday is on a day of the month when it is within this many days of it (a weekend or a holiday moves it). */
 const DAY_OF_MONTH_SLACK = 3;
@@ -136,18 +144,22 @@ function paydaysAYearOfPeriod(period: { start: string; end: string }): number | 
   return Math.max(1, Math.round(365 / days));
 }
 
-/** A pay date of one job, its lines added up by what they mean, in cents (deductions as they are: negative). */
+/** A pay date of one job, its line items added up by what they count as, in cents (deductions as they are: negative). */
 interface PayDay {
   pay_date: string;
   /** The pay period its paychecks state (from the earliest start to the latest end), when they state one. */
   period: { start: string; end: string } | null;
-  /** Its regular earnings: every earnings line but the irregular types'. */
+  /** Its regular earnings: the categories that count as regular pay. */
   regular: number;
-  irregular: Record<IrregularType, number>;
+  /** The categories that count as commission, together. */
+  commission: number;
+  /** Each category that counts as irregular pay, by its id: each a kind of its own. */
+  irregular: ReadonlyMap<number, number>;
   traditional: number;
   roth: number;
   match: number;
-  premium: Record<PremiumType, number>;
+  /** Each category that counts as a premium, by its id. */
+  premium: ReadonlyMap<number, number>;
 }
 
 /** How often some paydays (ascending) come: from their gaps, or with one, from the pay period it states. */
@@ -160,20 +172,25 @@ function scheduleOf(days: readonly PayDay[]): number | null {
 /** Whether a job's commission is its regular pay: on at least 3 of its last 4 regular paydays, or on all of them with fewer. */
 function commissionIsPay(regular: readonly PayDay[]): boolean {
   const last = regular.slice(-COMMISSION_LAST);
-  const paid = last.filter((d) => d.irregular.commission > 0).length;
+  const paid = last.filter((d) => d.commission > 0).length;
   return last.length > 0 && (last.length >= COMMISSION_LAST ? paid >= COMMISSION_OF : paid === last.length);
 }
 
 /**
- * A job's irregular earnings in the 12 months, each once: of the same type paid twice 330–400 days
- * apart (a yearly bonus paid a little early), the later only. Commission that is the job's regular
- * pay counts there instead, on its regular paydays.
+ * A job's irregular earnings in the 12 months, each once: of the same kind (a category that counts
+ * as irregular pay, or commission) paid twice 330–400 days apart (a yearly bonus paid a little
+ * early), the later only. Commission that is the job's regular pay counts there instead, on its
+ * regular paydays.
  */
 function irregularOnce(days: readonly PayDay[], commissionPaid: boolean): number {
+  const kinds: ((d: PayDay) => number)[] = [
+    (d) => (commissionPaid && d.regular > 0 ? 0 : d.commission),
+    ...[...new Set(days.flatMap((d) => [...d.irregular.keys()]))].map((id) => (d: PayDay) => d.irregular.get(id) ?? 0),
+  ];
   let total = 0;
-  for (const type of IRREGULAR_EARNINGS) {
+  for (const kind of kinds) {
     const paid = days.flatMap((d) => {
-      const cents = type === 'commission' && commissionPaid && d.regular > 0 ? 0 : d.irregular[type];
+      const cents = kind(d);
       return cents === 0 ? [] : [{ date: d.pay_date, cents }];
     });
     for (const [i, one] of paid.entries()) {
@@ -187,7 +204,7 @@ function irregularOnce(days: readonly PayDay[], commissionPaid: boolean): number
   return total;
 }
 
-const premiumOf = (d: PayDay): number => PAYCHECK_PREMIUM_TYPES.reduce((sum, key) => sum + taken(d.premium[key]), 0);
+const premiumOf = (d: PayDay): number => [...d.premium.values()].reduce((sum, cents) => sum + taken(cents), 0);
 
 /** A two-week cycle's third payday of its month: the one four weeks before it is in the same month. */
 const thirdOfItsMonth = (date: string): boolean => addDays(date, -28).slice(0, 7) === date.slice(0, 7);
@@ -204,7 +221,7 @@ function premiumsSkipThirds(regular: readonly PayDay[], perYear: number | null):
   return since.some((d) => thirdOfItsMonth(d.pay_date)) && since.every((d) => (premiumOf(d) === 0) === thirdOfItsMonth(d.pay_date));
 }
 
-/** A job's answer, and what its premiums were read from (for the hint's premiums by type). */
+/** A job's answer, and what its premiums were read from (for the hint's premiums by category). */
 interface JobRun {
   answer: RetirementPaycheckJob;
   premiumDays: readonly PayDay[];
@@ -223,7 +240,7 @@ function runsOf(jobs: readonly { employer: RetirementPaycheckJob['employer']; da
     const { days } = job;
     const regular = days.filter((d) => d.regular > 0);
     const commissionPaid = commissionIsPay(regular);
-    const payOf = (d: PayDay) => d.regular + (commissionPaid ? d.irregular.commission : 0);
+    const payOf = (d: PayDay) => d.regular + (commissionPaid ? d.commission : 0);
     const perYear = scheduleOf(regular);
     const last = days[days.length - 1]?.pay_date ?? today;
     const lastRegular = regular[regular.length - 1]?.pay_date ?? null;
@@ -275,11 +292,14 @@ function limitTableYear(year: number): number {
  * middle of its last three regular paydays, so a raise shows after two), and whether it still
  * pays; a year's pay is
  * the current jobs' regular pay a year plus their bonuses, commissions and other earnings of the
- * 12 months, once ({@link irregularOnce}). A line means what its built-in type does: its own
- * `builtin_type`, or its subcategory's `builtin_parent`; a line under a ledger's own earnings
- * category is regular pay, and under its other categories means nothing here.
+ * 12 months, once ({@link irregularOnce}). A line item means what its category counts as
+ * (counts_as), whatever the category or its group is called: regular, irregular and commission pay,
+ * pre-tax and Roth deferrals, the employer's match and premiums; a category that counts as
+ * nothing means nothing here.
  *
  * Known limits:
+ *  - two categories that count as irregular pay are two kinds, so a yearly bonus filed under one
+ *    category one year and another the next counts twice;
  *  - a job is a person's paychecks from one employer record, so a bonus paid under a second record
  *    of the same employer (a payroll company's name, a parent company) is that record's, and once
  *    that record isn't current, its bonus is left out of a year's pay;
@@ -310,9 +330,9 @@ export async function paycheckHintsOf(today: string, people: readonly { id: numb
   `.execute(getDb());
   if (paid.rows.length === 0) return [];
 
-  // Each job's pay dates in the 12 months (this year's are among them), the lines added up by what they mean.
-  const sumOf = (where: ReturnType<typeof sql>) => sql`sum(l.amount) FILTER (WHERE ${where})`;
-  const irregular = sql`t.type_key IN (${sql.join(IRREGULAR_EARNINGS)})`;
+  // Each job's pay dates in the 12 months (this year's are among them), the line items added up
+  // by what their categories count as; and, by category, the irregular pay and the premiums.
+  const sumOf = (countsAs: PaycheckCountsAs) => sql`sum(l.amount) FILTER (WHERE c.counts_as = ${countsAs})`;
   const days = await sql<{
     person_id: number;
     employer_id: number;
@@ -322,38 +342,73 @@ export async function paycheckHintsOf(today: string, people: readonly { id: numb
     period_start: string | null;
     period_end: string | null;
     regular: string | null;
-    bonus: string | null;
     commission: string | null;
-    other_earnings: string | null;
     traditional: string | null;
     roth: string | null;
     match: string | null;
-    medical: string | null;
-    dental: string | null;
-    vision: string | null;
   }>`
     SELECT p.person_id, p.employer_id, e.uuid AS employer_uuid, e.name AS employer_name, p.pay_date,
            min(p.period_start) FILTER (WHERE p.period_end IS NOT NULL) AS period_start,
            max(p.period_end) FILTER (WHERE p.period_start IS NOT NULL) AS period_end,
-           ${sumOf(sql`l.line_group = 'earnings' AND (t.type_key IS NULL OR NOT ${irregular})`)} AS regular,
-           ${sumOf(sql`l.line_group = 'earnings' AND t.type_key = 'bonus'`)} AS bonus,
-           ${sumOf(sql`l.line_group = 'earnings' AND t.type_key = 'commission'`)} AS commission,
-           ${sumOf(sql`l.line_group = 'earnings' AND t.type_key = 'other_earnings'`)} AS other_earnings,
-           ${sumOf(sql`t.type_key = 'traditional_401k'`)} AS traditional,
-           ${sumOf(sql`t.type_key = 'roth_401k'`)} AS roth,
-           ${sumOf(sql`t.type_key = 'employer_401k_match'`)} AS match,
-           ${sumOf(sql`t.type_key = 'medical'`)} AS medical,
-           ${sumOf(sql`t.type_key = 'dental'`)} AS dental,
-           ${sumOf(sql`t.type_key = 'vision'`)} AS vision
+           ${sumOf(COUNTS.regular)} AS regular,
+           ${sumOf(COUNTS.commission)} AS commission,
+           ${sumOf(COUNTS.pretax)} AS traditional,
+           ${sumOf(COUNTS.roth)} AS roth,
+           ${sumOf(COUNTS.match)} AS match
       FROM paychecks p
       JOIN employers e ON e.tenant_id = p.tenant_id AND e.id = p.employer_id
-      JOIN paycheck_lines l ON l.tenant_id = p.tenant_id AND l.paycheck_id = p.id
-      LEFT JOIN paycheck_categories c ON c.tenant_id = l.tenant_id AND c.id = l.category_id
-      CROSS JOIN LATERAL (SELECT coalesce(l.builtin_type, c.builtin_parent) AS type_key) t
+      JOIN paycheck_line_items l ON l.tenant_id = p.tenant_id AND l.paycheck_id = p.id
+      JOIN paycheck_categories c ON c.tenant_id = l.tenant_id AND c.id = l.category_id
      WHERE p.pay_date >= ${windowStart}::date AND p.pay_date <= ${today}::date
      GROUP BY p.person_id, p.employer_id, e.uuid, e.name, p.pay_date
      ORDER BY p.person_id, p.employer_id, p.pay_date
   `.execute(getDb());
+  const byCategory = await sql<{
+    person_id: number;
+    employer_id: number;
+    pay_date: string;
+    category_id: number;
+    category_uuid: string;
+    category_name: string;
+    counts_as: string;
+    category_position: number;
+    group_position: number;
+    group_name: string;
+    group_id: number;
+    amount: string;
+  }>`
+    SELECT p.person_id, p.employer_id, p.pay_date, c.id AS category_id, c.uuid AS category_uuid, c.name AS category_name, c.counts_as,
+           c.position AS category_position, g.position AS group_position, g.name AS group_name, g.id AS group_id, sum(l.amount) AS amount
+      FROM paychecks p
+      JOIN paycheck_line_items l ON l.tenant_id = p.tenant_id AND l.paycheck_id = p.id
+      JOIN paycheck_categories c ON c.tenant_id = l.tenant_id AND c.id = l.category_id
+      JOIN paycheck_categories g ON g.tenant_id = c.tenant_id AND g.id = c.parent_id
+     WHERE p.pay_date >= ${windowStart}::date AND p.pay_date <= ${today}::date AND c.counts_as IN (${COUNTS.irregular}, ${COUNTS.premium})
+     GROUP BY p.person_id, p.employer_id, p.pay_date, c.id, g.id
+  `.execute(getDb());
+  const dayKey = (row: { person_id: number; employer_id: number; pay_date: string }) => `${row.person_id}:${row.employer_id}:${row.pay_date}`;
+  const irregularOf = new Map<string, Map<number, number>>();
+  const premiumOfDay = new Map<string, Map<number, number>>();
+  /** The premium categories, with their place in the tree, for the hint's breakdown. */
+  const premiumCategories = new Map<number, { uuid: string; name: string; order: [number, string, number, number, string, number] }>();
+  for (const row of byCategory.rows) {
+    const into = row.counts_as === COUNTS.premium ? premiumOfDay : irregularOf;
+    const of = into.get(dayKey(row)) ?? new Map<number, number>();
+    of.set(row.category_id, numericToCents(row.amount));
+    into.set(dayKey(row), of);
+    if (row.counts_as === COUNTS.premium) {
+      premiumCategories.set(row.category_id, {
+        uuid: row.category_uuid,
+        name: row.category_name,
+        order: [row.group_position, row.group_name, row.group_id, row.category_position, row.category_name, row.category_id],
+      });
+    }
+  }
+  const premiumOrder = [...premiumCategories.entries()].sort(([, a], [, b]) => {
+    const [ga, gna, gia, pa, na, ia] = a.order;
+    const [gb, gnb, gib, pb, nb, ib] = b.order;
+    return ga - gb || gna.localeCompare(gnb) || gia - gib || pa - pb || na.localeCompare(nb) || ia - ib;
+  });
 
   // By person, then by job.
   const jobsOf = new Map<number, Map<number, { employer: RetirementPaycheckJob['employer']; days: PayDay[] }>>();
@@ -364,11 +419,12 @@ export async function paycheckHintsOf(today: string, people: readonly { id: numb
       pay_date: row.pay_date,
       period: row.period_start !== null && row.period_end !== null ? { start: row.period_start, end: row.period_end } : null,
       regular: numericToCents(row.regular),
-      irregular: { bonus: numericToCents(row.bonus), commission: numericToCents(row.commission), other_earnings: numericToCents(row.other_earnings) },
+      commission: numericToCents(row.commission),
+      irregular: irregularOf.get(dayKey(row)) ?? new Map(),
       traditional: numericToCents(row.traditional),
       roth: numericToCents(row.roth),
       match: numericToCents(row.match),
-      premium: { medical: numericToCents(row.medical), dental: numericToCents(row.dental), vision: numericToCents(row.vision) },
+      premium: premiumOfDay.get(dayKey(row)) ?? new Map(),
     });
     ofPerson.set(row.employer_id, job);
     jobsOf.set(row.person_id, ofPerson);
@@ -409,20 +465,20 @@ export async function paycheckHintsOf(today: string, people: readonly { id: numb
       };
     }
 
-    // The premiums now: each current job's that takes them, by type the same way.
+    // The premiums now: each current job's that takes them, and each premium category's the same
+    // way (those with a figure, in the tree's order).
     const premiumRuns = runs.filter((run) => run.answer.premiums_monthly_cents !== null && run.premiumsAYear !== null);
+    const byCategoryNow: RetirementPaycheckPremium[] = premiumOrder.flatMap(([id, category]) => {
+      const monthly = premiumRuns.reduce(
+        (sum, run) => sum + Math.round((upperMiddle(run.premiumDays.map((d) => taken(d.premium.get(id) ?? 0))) * (run.premiumsAYear ?? 0)) / 12),
+        0,
+      );
+      return monthly === 0 ? [] : [{ uuid: category.uuid, name: category.name, monthly_cents: monthly }];
+    });
     const premiums: RetirementPaycheckHint['premiums'] =
       premiumRuns.length === 0
         ? null
-        : {
-            monthly_cents: premiumRuns.reduce((sum, run) => sum + (run.answer.premiums_monthly_cents ?? 0), 0),
-            monthly_by_type: Object.fromEntries(
-              PAYCHECK_PREMIUM_TYPES.map((key) => [
-                key,
-                premiumRuns.reduce((sum, run) => sum + Math.round((upperMiddle(run.premiumDays.map((d) => taken(d.premium[key]))) * (run.premiumsAYear ?? 0)) / 12), 0),
-              ]),
-            ) as Record<PremiumType, number>,
-          };
+        : { monthly_cents: premiumRuns.reduce((sum, run) => sum + (run.answer.premiums_monthly_cents ?? 0), 0), by_category: byCategoryNow };
 
     hints.push({
       person_uuid: person.uuid,

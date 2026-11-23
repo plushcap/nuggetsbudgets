@@ -18,13 +18,6 @@ description = "Migration checksums in the generated baseline"
 regexTarget = "line"
 regexes = ['''^\s*\('\d{14}', '[^']*', '[0-9a-f]{64}'\)[,;]?\s*$''']
 
-# The built-in paycheck categories' keys (PAYCHECK_BUILTIN_TYPES, shared/src/paychecks.ts), code
-# names written wherever a paycheck line or rule names its category (`type_key: 'roth_401k'`),
-# which the generic rule takes for a key because of their digits. Only these exact names.
-[[allowlists]]
-description = "Built-in paycheck category keys"
-stopwords = ["traditional_401k", "roth_401k", "after_tax_401k", "employer_401k_match"]
-
 # The Web Push content encoding's name, in prose.
 [[allowlists]]
 description = "Encoding names in the docs"

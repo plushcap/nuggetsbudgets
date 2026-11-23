@@ -86,7 +86,9 @@ const RadixMerchantSelector: React.FC<RadixMerchantSelectorProps> = ({
       content: (
         <>
           <MerchantBadge icon={<Plus aria-hidden size={16} />} />
-          <Text size="2" weight="medium">Add "{typed}"</Text>
+          <Text size="2" weight="medium" className="min-w-0 break-words">
+            Add "{typed}"
+          </Text>
         </>
       ),
     });

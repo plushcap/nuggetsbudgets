@@ -5,54 +5,66 @@ import { Button, Dialog, Flex, Select, Text, TextField } from '@radix-ui/themes'
 import toast from 'react-hot-toast';
 import { z } from 'zod';
 import {
-  PAYCHECK_LINE_GROUP_NAMES,
+  PAYCHECK_COUNTS_AS,
+  PAYCHECK_EFFECTS,
   PAYCHECK_TAX_TREATMENTS,
-  isTreatedGroup,
-  paycheckBuiltinType,
+  countsAsFor,
+  fixedTreatment,
+  treatmentAllowed,
+  type PaycheckCategoryCreateBody,
   type PaycheckCategoryNode,
-  type PaycheckLineGroup,
+  type PaycheckCategoryTree,
+  type PaycheckCategoryUpdateBody,
+  type PaycheckCountsAs,
+  type PaycheckEffect,
+  type PaycheckGroupNode,
   type PaycheckTaxTreatment,
 } from '@nuggets/shared';
 import { useCreatePaycheckCategoryMutation, useMergePaycheckCategoryMutation, useUpdatePaycheckCategoryMutation } from '../../hooks/queries';
 import { useFormReset } from '../../hooks/useFormReset';
 import { useSeededState } from '../../hooks/useSeededState';
-import { createDefaultPaycheckCategoryForm, type PaycheckCategoryFormData } from '../../types/forms';
+import {
+  createDefaultPaycheckCategoryForm,
+  createDefaultPaycheckGroupForm,
+  type PaycheckCategoryFormData,
+  type PaycheckGroupFormData,
+} from '../../types/forms';
 import { apiErrorMessage, errorCode, errorResponseData } from '../../utils/errors';
 import { logger } from '../../utils/logger';
-import { PAYCHECK_GROUPS, TREATMENT_LABELS, categoryChoice, categoryRefBody, treatmentLabel, type PaycheckCategoryChoice } from '../../utils/paychecks';
+import {
+  COUNTS_AS_LABELS,
+  EFFECT_LABELS,
+  EFFECT_MEANING,
+  TREATMENT_LABELS,
+  TREATMENT_MEANING,
+  categoriesWords,
+  lineItemsWords,
+  rulesWords,
+  treeCategories,
+} from '../../utils/paychecks';
 import FormActions from '../FormActions';
-import FormSection, { FormField } from '../FormSection';
+import FormSection, { FormField, fieldHintId } from '../FormSection';
 import FormSelectRoot from '../forms/FormSelectRoot';
 import { fieldErrorProps } from '../forms/FieldError';
 import PaycheckCategoryPicker from './PaycheckCategoryPicker';
 
-/** The value of "its category's treatment" in a subcategory's treatment select. */
-const INHERIT = 'inherit' satisfies PaycheckCategoryFormData['treatment'];
+/** The select's value for no counts-as or no treatment (a select item can't be ''). */
+const NONE = 'none' satisfies PaycheckCategoryFormData['counts_as'];
 
-/** What each treatment means, after its name in the select. */
-const TREATMENT_MEANING: Readonly<Record<PaycheckTaxTreatment, string>> = {
-  pre_tax: 'taken out before income tax',
-  after_tax: 'taken out after income tax',
-};
+/*
+ * The dialogs' selects at any width: the trigger takes its field's width and cuts a long value
+ * short (a group's name can be 100 characters), the list is never wider than the screen, and an
+ * item's text is cut short in it rather than run out of it. An item holds its label only: the
+ * trigger shows what the item holds, and the field's hint says what the chosen one means.
+ */
+const SELECT_TRIGGER = 'w-full min-w-0';
+const SELECT_CONTENT = 'max-w-[calc(100vw-32px)]';
+// The list's scroll area grows to its widest item, so an item is capped too: the list's width
+// less its padding and a scrollbar's room.
+const SELECT_ITEM = 'max-w-[calc(100vw-56px)] [&>span:last-child]:truncate';
 
-/** What the add and edit dialog is for. */
-export type CategoryDialogMode =
-  | { kind: 'add-type' }
-  | { kind: 'add-detail'; parent: PaycheckCategoryNode }
-  | { kind: 'edit'; node: PaycheckCategoryNode; parent: PaycheckCategoryNode | undefined };
-
-const categoryFormSchema = z.object({
-  name: z.string().trim().min(1, 'The category’s name is required.').max(100, 'A name must be 100 characters or fewer.'),
-  line_group: z.enum(PAYCHECK_GROUPS.map((g) => g.group) as [PaycheckLineGroup, ...PaycheckLineGroup[]]),
-  treatment: z.union([z.enum(PAYCHECK_TAX_TREATMENTS), z.literal(INHERIT), z.literal('')]),
-});
-
-/** The type a detail is under: its parent's node in the tree. */
-export const parentOf = (node: PaycheckCategoryNode, nodes: readonly PaycheckCategoryNode[]): PaycheckCategoryNode | undefined =>
-  node.parent ? nodes.find((other) => other.level === 'type' && ((node.parent?.key && other.key === node.parent.key) || (node.parent?.uuid && other.uuid === node.parent.uuid))) : undefined;
-
-/** A type's treatment rule as the dialogs read it: fixed for a built-in type that fixes it (a Roth deferral is after-tax). */
-const fixedTreatment = (type: PaycheckCategoryNode | undefined): boolean => type?.treatment_fixed === true || (type?.key ? paycheckBuiltinType(type.key)?.treatmentFixed === true : false);
+/** What a group's effect means, as its field's hint says it: "Its line items make up gross pay." */
+const effectHint = (effect: PaycheckEffect) => `${EFFECT_LABELS[effect]}: ${EFFECT_MEANING[effect]}.`;
 
 /** A count a refusal's body carries (a DomainError's details are spread into it): CATEGORY_IN_USE's `line_count`, say. */
 const refusalCount = (error: unknown, key: string): number => {
@@ -60,70 +72,79 @@ const refusalCount = (error: unknown, key: string): number => {
   return typeof value === 'number' ? value : 0;
 };
 
-const linesWords = (count: number) => `${count} ${count === 1 ? 'line is' : 'lines are'}`;
+/** "12 line items are", "1 line item is". */
+const lineItemsAre = (count: number) => `${lineItemsWords(count)} ${count === 1 ? 'is' : 'are'}`;
 
 /**
- * The message for a refusal of a category write, in the page's words (group, category,
- * subcategory). For the tree's own refusals it never shows the server's text, which names the
- * levels its own way; anything else (a failure, a refusal the page doesn't know) is the server's
- * reason, or `fallback`.
+ * The message for a refusal of a write to the tree, in the page's words (Group › Category). For
+ * the tree's own refusals it says what to do instead; anything else (a failure, a refusal the page
+ * doesn't know) is the server's reason, or `fallback`.
  */
 export function categoryRefusalMessage(error: unknown, fallback: string): string {
+  const field = errorResponseData(error)?.field;
   switch (errorCode(error)) {
     case 'CATEGORY_IN_USE': {
-      if (refusalCount(error, 'detail_count') > 0) return 'It has subcategories now: delete them, or move them under another category, first.';
+      if (refusalCount(error, 'category_count') > 0) return 'This group has categories now: move, merge or delete them first, or merge the group into another.';
       const lines = refusalCount(error, 'line_count');
       return lines > 0
-        ? `${linesWords(lines)} filed under it now. Merge it into another category of its group instead: its lines move there.`
-        : 'Lines or subcategories are under it now: merge it into another category of its group instead.';
+        ? `${lineItemsAre(lines)} filed under it now. Merge it into another category instead: they move there.`
+        : 'Line items are filed under it now: merge it into another category instead.';
     }
+    case 'CATEGORY_EFFECT_LOCKED': {
+      const lines = refusalCount(error, 'line_count');
+      const filed = lines > 0 ? `${lineItemsAre(lines)} filed under it` : 'Line items are filed under it';
+      return field === 'group_uuid'
+        ? `${filed}, and their saved totals count by its group’s effect on pay: it moves only to a group with the same effect.`
+        : `${filed}, and their saved totals count by this effect on pay: it stays as it is.`;
+    }
+    case 'CATEGORY_EFFECT_MISMATCH':
+      return 'Merge only into a group, or a category of a group, with the same effect on pay.';
+    case 'CATEGORY_COUNTS_AS_MISMATCH':
+      return field === 'effect'
+        ? 'One of its categories counts as something that doesn’t fit that effect on pay: change what it counts as first.'
+        : 'What it counts as doesn’t fit its group’s effect on pay: pay adds to gross pay, taxes and deductions come off pay, and what the employer pays is in neither.';
+    case 'CATEGORY_TREATMENT_NOT_ALLOWED':
+      return field === 'effect'
+        ? 'One of its categories has a tax treatment, which only a group that comes off pay can have: set it to none first.'
+        : 'Only a category whose group comes off pay has a tax treatment.';
     case 'CATEGORY_TREATMENT_FIXED':
-      return 'Its category fixes the treatment: a subcategory under it can’t set another.';
-    case 'CATEGORY_TREATMENT_REQUIRED':
-      return 'A category in this group needs a treatment: pre-tax or after-tax.';
-    case 'CATEGORY_GROUP_MISMATCH':
-      return 'A category stays in its group: choose one in the same group.';
+      return 'What it counts as fixes its tax treatment: it can’t have another.';
     case 'CATEGORY_NAME_TAKEN':
-      return 'Another category in the same place already has this name.';
+      return 'Another group, or another category of the group, already has this name.';
+    case 'GROUP_NOT_CATEGORY':
+      return 'That is a group: choose one of its categories.';
+    case 'CATEGORY_NOT_GROUP':
+      return 'That is a category: choose a group.';
     case 'NOT_FOUND':
     case 'INVALID_REFERENCE':
-      return 'That category isn’t there any more: it may have been merged or deleted. Reload the page and try again.';
-    case 'VALIDATION_ERROR': {
-      // The tree's shape (where a category may go), as the server names the levels otherwise.
-      const field = errorResponseData(error)?.field;
-      if (field === 'parent_uuid' || field === 'parent_type_key' || field === 'line_group') {
-        return 'A subcategory goes only under a category of its group, not under another subcategory; a category can’t go under another: merge it instead.';
-      }
-      if (field === 'category_uuid' || field === 'type_key') return 'Choose another category of its group to merge it into.';
-      return apiErrorMessage(error, fallback);
-    }
+      return 'That group or category isn’t there any more: it may have been merged or deleted. Reload the page and try again.';
     default:
       return apiErrorMessage(error, fallback);
   }
 }
 
-interface PaycheckCategoryDialogProps {
-  mode: CategoryDialogMode | null;
-  onClose: () => void;
-}
+// ---------------------------------------------------------------------------
+// A group
+// ---------------------------------------------------------------------------
+
+/** What the group dialog is for. */
+export type GroupDialogMode = { kind: 'add' } | { kind: 'edit'; group: PaycheckGroupNode };
+
+const groupFormSchema = z.object({
+  name: z.string().trim().min(1, 'The group’s name is required.').max(100, 'A name must be 100 characters or fewer.'),
+  effect: z.union([z.enum(PAYCHECK_EFFECTS), z.literal('')]).refine((value) => value !== '', 'Choose how its line items count.'),
+});
 
 /**
- * Add a type of the ledger's own (its group, name and treatment), add a detail under a type, or
- * edit one of the ledger's own: its name and treatment. A type in a deduction group with
- * treatments needs one; a detail inherits its type's unless it sets its own, and can't where the
- * type fixes it. Built-in types aren't edited here: their meaning is what the reports read.
+ * Add a group, or rename one and change its effect on pay. The effect stays while line items are
+ * filed under it (their saved totals count by it): the control says so, and the server refuses it
+ * (409 CATEGORY_EFFECT_LOCKED) if one was filed meanwhile.
  */
-export const PaycheckCategoryDialog: React.FC<PaycheckCategoryDialogProps> = ({ mode, onClose }) => {
+export const GroupDialog: React.FC<{ mode: GroupDialogMode | null; onClose: () => void }> = ({ mode, onClose }) => {
   const create = useCreatePaycheckCategoryMutation();
   const update = useUpdatePaycheckCategoryMutation();
-  const node = mode?.kind === 'edit' ? mode.node : null;
-  const parent = mode?.kind === 'add-detail' ? mode.parent : mode?.kind === 'edit' ? mode.parent : undefined;
-  const isDetail = mode?.kind === 'add-detail' || node?.level === 'detail';
-  const values = (): PaycheckCategoryFormData => {
-    const start = createDefaultPaycheckCategoryForm(parent?.line_group ?? node?.line_group, isDetail ? INHERIT : '');
-    return node ? { ...start, name: node.name, treatment: node.tax_treatment ?? start.treatment } : start;
-  };
-  const form = useForm<PaycheckCategoryFormData>({ defaultValues: values(), resolver: zodResolver(categoryFormSchema) as never });
+  const group = mode?.kind === 'edit' ? mode.group : null;
+  const values = () => createDefaultPaycheckGroupForm(group);
   const {
     control,
     register,
@@ -131,58 +152,259 @@ export const PaycheckCategoryDialog: React.FC<PaycheckCategoryDialogProps> = ({ 
     reset,
     setError,
     formState: { errors },
-  } = form;
+  } = useForm<PaycheckGroupFormData>({ defaultValues: values(), resolver: zodResolver(groupFormSchema) as never });
   useFormReset(reset, values(), [mode]);
-  const group = useWatch({ control, name: 'line_group' });
-  const treated = isTreatedGroup(group);
-  const fixed = isDetail && fixedTreatment(parent);
+  const locked = group !== null && group.line_count > 0;
+  const chosenEffect = useWatch({ control, name: 'effect' });
+  const effectFieldHint =
+    [chosenEffect ? effectHint(chosenEffect) : null, locked ? `${lineItemsAre(group.line_count)} filed under it, and their saved totals count by this effect: it stays as it is.` : null]
+      .filter(Boolean)
+      .join(' ') || undefined;
 
-  const save = async (data: PaycheckCategoryFormData) => {
-    if (!mode) return;
+  const save = async (data: PaycheckGroupFormData) => {
+    if (!mode || data.effect === '') return;
     const name = data.name.trim();
-    if (!isDetail && treated && data.treatment !== 'pre_tax' && data.treatment !== 'after_tax') {
-      setError('treatment', { message: 'Choose whether it comes off before income tax or after.' });
-      return;
-    }
-    const treatment: PaycheckTaxTreatment | null = !treated || fixed || data.treatment === INHERIT || data.treatment === '' ? null : data.treatment;
     try {
       if (mode.kind === 'edit') {
-        await update.mutateAsync({ uuid: mode.node.uuid ?? '', body: { name, ...(treated && !fixed ? { tax_treatment: treatment } : {}) } });
-        toast.success(`${name} saved`);
-      } else if (mode.kind === 'add-detail') {
-        const under = mode.parent.key ? { parent_type_key: mode.parent.key } : { parent_uuid: mode.parent.uuid ?? '' };
-        await create.mutateAsync({ name, ...under, ...(treated && !fixed ? { tax_treatment: treatment } : {}) });
-        toast.success(`${name} added under ${mode.parent.name}`);
+        // Only what changed: another admin's change to the rest stays.
+        const body = { ...(name !== mode.group.name ? { name } : {}), ...(data.effect !== mode.group.effect ? { effect: data.effect } : {}) };
+        if (Object.keys(body).length > 0) {
+          await update.mutateAsync({ uuid: mode.group.uuid, body });
+          toast.success(`${name} saved`);
+        }
       } else {
-        await create.mutateAsync({ name, line_group: data.line_group, ...(treated ? { tax_treatment: treatment } : {}) });
+        await create.mutateAsync({ name, effect: data.effect });
         toast.success(`${name} added`);
       }
       onClose();
     } catch (error) {
-      logger.error({ err: error }, 'Failed to save paycheck category');
-      if (errorCode(error) === 'CATEGORY_NAME_TAKEN') {
-        setError('name', { message: 'Another category here has this name.' });
+      logger.error({ err: error }, 'Failed to save paycheck group');
+      const code = errorCode(error);
+      if (code === 'CATEGORY_NAME_TAKEN') {
+        setError('name', { message: 'Another group has this name.' });
         return;
+      }
+      if (code === 'CATEGORY_EFFECT_LOCKED' || code === 'CATEGORY_COUNTS_AS_MISMATCH' || code === 'CATEGORY_TREATMENT_NOT_ALLOWED') {
+        setError('effect', { message: categoryRefusalMessage(error, 'Its effect on pay can’t change.') });
+        return;
+      }
+      toast.error(categoryRefusalMessage(error, 'Failed to save the group'));
+    }
+  };
+
+  return (
+    <Dialog.Root open={mode !== null} onOpenChange={(open) => !open && onClose()}>
+      <Dialog.Content maxWidth="520px">
+        <Dialog.Title>{group ? `Edit ${group.name}` : 'Add a group'}</Dialog.Title>
+        <Dialog.Description size="2" color="gray" mb="4">
+          A heading of the paystub (Earnings, Taxes, Benefits) that categories go under. Its effect on pay decides how their line items count.
+        </Dialog.Description>
+        <form onSubmit={(event) => void handleSubmit(save)(event)} noValidate>
+          <Flex direction="column" gap="4">
+            <FormSection columns={1}>
+              <FormField label="Name" htmlFor="paycheck-group-name" required error={errors.name?.message}>
+                <TextField.Root id="paycheck-group-name" size="3" maxLength={100} autoComplete="off" {...register('name')} {...fieldErrorProps('paycheck-group-name', errors.name)} />
+              </FormField>
+              <FormField label="Effect on pay" htmlFor="paycheck-group-effect" required error={errors.effect?.message} hint={effectFieldHint}>
+                <Controller
+                  control={control}
+                  name="effect"
+                  render={({ field }) => (
+                    <FormSelectRoot size="3" value={field.value} onValueChange={field.onChange} disabled={locked}>
+                      <Select.Trigger
+                        id="paycheck-group-effect"
+                        className={SELECT_TRIGGER}
+                        placeholder="How its line items count"
+                        {...fieldErrorProps('paycheck-group-effect', errors.effect, effectFieldHint ? fieldHintId('paycheck-group-effect') : null)}
+                      />
+                      <Select.Content className={SELECT_CONTENT}>
+                        {PAYCHECK_EFFECTS.map((effect) => (
+                          <Select.Item key={effect} value={effect} className={SELECT_ITEM}>
+                            {EFFECT_LABELS[effect]}
+                          </Select.Item>
+                        ))}
+                      </Select.Content>
+                    </FormSelectRoot>
+                  )}
+                />
+              </FormField>
+            </FormSection>
+            <FormActions>
+              <Button size="3" type="button" variant="soft" color="gray" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button size="3" type="submit" loading={create.isPending || update.isPending}>
+                {group ? 'Save changes' : 'Add group'}
+              </Button>
+            </FormActions>
+          </Flex>
+        </form>
+      </Dialog.Content>
+    </Dialog.Root>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// A category
+// ---------------------------------------------------------------------------
+
+/** What the category dialog is for: a new one in a group, or one to edit (rename, move, its treatment and counts-as). */
+export type CategoryDialogMode = { kind: 'add'; group: PaycheckGroupNode } | { kind: 'edit'; category: PaycheckCategoryNode };
+
+const categoryFormSchema = z.object({
+  name: z.string().trim().min(1, 'The category’s name is required.').max(100, 'A name must be 100 characters or fewer.'),
+  group_uuid: z.string().min(1, 'Choose its group.'),
+  counts_as: z.union([z.enum(PAYCHECK_COUNTS_AS), z.literal(NONE)]),
+  tax_treatment: z.union([z.enum(PAYCHECK_TAX_TREATMENTS), z.literal(NONE)]),
+});
+
+/** The counts-as a form holds, if a group with `effect` may have it. */
+const fittingCountsAs = (value: PaycheckCategoryFormData['counts_as'], effect: PaycheckEffect | undefined): PaycheckCountsAs | null =>
+  value === NONE || effect === undefined || !countsAsFor(effect).includes(value) ? null : value;
+
+/** Each counts-as that fixes the tax treatment, as the dialog says it in place of the choice. */
+const FIXED_TREATMENT_TEXT: Readonly<Partial<Record<PaycheckCountsAs, string>>> = {
+  income_tax: 'Income tax has no tax treatment.',
+  payroll_tax: 'A payroll tax has no tax treatment.',
+  pretax_retirement_deferral: 'A pre-tax retirement deferral is always pre-tax.',
+  roth_retirement_deferral: 'A Roth retirement deferral is always after-tax.',
+  after_tax_retirement_deferral: 'An after-tax retirement deferral is always after-tax.',
+  retirement_loan_repayment: 'A retirement loan repayment is always after-tax.',
+  hsa_contribution: 'An HSA contribution is always pre-tax.',
+  fsa_contribution: 'An FSA contribution is always pre-tax.',
+};
+
+/** A fixed treatment in words: "A Roth retirement deferral is always after-tax." */
+const fixedTreatmentText = (countsAs: PaycheckCountsAs, treatment: PaycheckTaxTreatment | null): string =>
+  FIXED_TREATMENT_TEXT[countsAs] ?? (treatment ? `${TREATMENT_LABELS[treatment]}, fixed by what it counts as.` : 'None, fixed by what it counts as.');
+
+/**
+ * The request for a category from the form, fitted to its group's effect: counts-as only one the
+ * effect takes; the treatment only under a group that comes off pay, and left to the server where
+ * the counts-as fixes it (it sets that one). A new category leaves out what it doesn't have; an
+ * edit sends only what differs from the category as the page loaded it, so another admin's change
+ * to the rest stays (an empty body: nothing to save).
+ */
+export function categoryBody(data: PaycheckCategoryFormData, effect: PaycheckEffect, editing: PaycheckCategoryNode | null): PaycheckCategoryCreateBody | PaycheckCategoryUpdateBody {
+  const name = data.name.trim();
+  const countsAs = fittingCountsAs(data.counts_as, effect);
+  const free = fixedTreatment(countsAs) === undefined;
+  const treatment = treatmentAllowed(effect) && data.tax_treatment !== NONE ? data.tax_treatment : null;
+  if (!editing) {
+    return { name, group_uuid: data.group_uuid, ...(countsAs ? { counts_as: countsAs } : {}), ...(free && treatment ? { tax_treatment: treatment } : {}) };
+  }
+  return {
+    ...(name !== editing.name ? { name } : {}),
+    ...(data.group_uuid !== editing.group.uuid ? { group_uuid: data.group_uuid } : {}),
+    ...(countsAs !== editing.counts_as ? { counts_as: countsAs } : {}),
+    ...(free && treatment !== editing.tax_treatment ? { tax_treatment: treatment } : {}),
+  };
+}
+
+interface CategoryDialogProps {
+  mode: CategoryDialogMode | null;
+  /** The tree's groups, to choose a category's group from (a move). */
+  groups: readonly PaycheckGroupNode[];
+  onClose: () => void;
+}
+
+/**
+ * Add a category to a group, or edit one: its name, its group (another is a move: to a group of
+ * another effect only while nothing is filed under it), what it counts as (only what its group's
+ * effect takes) and its tax treatment (only under a group that comes off pay; shown as fixed where
+ * what it counts as fixes it).
+ */
+export const CategoryDialog: React.FC<CategoryDialogProps> = ({ mode, groups, onClose }) => {
+  const create = useCreatePaycheckCategoryMutation();
+  const update = useUpdatePaycheckCategoryMutation();
+  const editing = mode?.kind === 'edit' ? mode.category : null;
+  const values = () =>
+    mode?.kind === 'add'
+      ? createDefaultPaycheckCategoryForm(mode.group.uuid)
+      : createDefaultPaycheckCategoryForm(editing?.group.uuid ?? '', editing);
+  const {
+    control,
+    register,
+    handleSubmit,
+    reset,
+    setError,
+    setValue,
+    formState: { errors },
+  } = useForm<PaycheckCategoryFormData>({ defaultValues: values(), resolver: zodResolver(categoryFormSchema) as never });
+  useFormReset(reset, values(), [mode]);
+  const groupUuid = useWatch({ control, name: 'group_uuid' });
+  const countsAsValue = useWatch({ control, name: 'counts_as' });
+  const treatmentValue = useWatch({ control, name: 'tax_treatment' });
+  const treatmentHint = treatmentValue === NONE ? undefined : `${TREATMENT_LABELS[treatmentValue]}: ${TREATMENT_MEANING[treatmentValue]}.`;
+  const effect = groups.find((group) => group.uuid === groupUuid)?.effect;
+  const countsAsChoices = effect ? countsAsFor(effect) : [];
+  const countsAs = fittingCountsAs(countsAsValue, effect);
+  const fixed = fixedTreatment(countsAs);
+  const treated = effect !== undefined && treatmentAllowed(effect);
+  // Filed line items count by the group's effect: they move only to a group with the same one.
+  const pinnedEffect = editing && editing.line_count > 0 ? editing.group.effect : null;
+
+  const chooseGroup = (uuid: string) => {
+    setValue('group_uuid', uuid, { shouldDirty: true });
+    const next = groups.find((group) => group.uuid === uuid)?.effect;
+    if (fittingCountsAs(countsAsValue, next) === null) setValue('counts_as', NONE);
+    if (next === undefined || !treatmentAllowed(next)) setValue('tax_treatment', NONE);
+  };
+  const chooseCountsAs = (value: PaycheckCategoryFormData['counts_as']) => {
+    setValue('counts_as', value, { shouldDirty: true });
+    const fixedNow = fixedTreatment(value === NONE ? null : value);
+    if (fixedNow !== undefined) setValue('tax_treatment', fixedNow ?? NONE);
+  };
+
+  const save = async (data: PaycheckCategoryFormData) => {
+    if (!mode || effect === undefined) return;
+    const body = categoryBody(data, effect, editing);
+    try {
+      if (editing) {
+        if (Object.keys(body).length > 0) {
+          await update.mutateAsync({ uuid: editing.uuid, body });
+          toast.success(`${data.name.trim()} saved`);
+        }
+      } else {
+        await create.mutateAsync(body as PaycheckCategoryCreateBody);
+        toast.success(`${data.name.trim()} added`);
+      }
+      onClose();
+    } catch (error) {
+      logger.error({ err: error }, 'Failed to save paycheck category');
+      switch (errorCode(error)) {
+        case 'CATEGORY_NAME_TAKEN':
+          setError('name', { message: 'Another category of this group has this name.' });
+          return;
+        case 'CATEGORY_EFFECT_LOCKED':
+          setError('group_uuid', { message: categoryRefusalMessage(error, 'It can’t move to that group.') });
+          return;
+        case 'CATEGORY_COUNTS_AS_MISMATCH':
+          setError('counts_as', { message: categoryRefusalMessage(error, 'That doesn’t fit its group.') });
+          return;
       }
       toast.error(categoryRefusalMessage(error, 'Failed to save the category'));
     }
   };
 
-  const title =
-    mode?.kind === 'add-type' ? 'Add a paycheck category' : mode?.kind === 'add-detail' ? `Add a subcategory under ${mode.parent.name}` : node ? `Edit ${node.name}` : '';
-  const description =
-    mode?.kind === 'add-type'
-      ? 'A kind of line the built-in categories don’t cover. Its group decides how its lines count: earnings add to gross pay, the deduction groups come off net pay, employer-paid lines count toward neither.'
-      : isDetail
-        ? `A breakdown of ${parent?.name ?? 'its category'} (an employer’s plan, a state): its lines count as ${parent?.name ?? 'its category'}’s do.`
-        : 'Its name and, in a deduction group, whether it comes off before income tax or after.';
-
+  const groupName = groups.find((group) => group.uuid === groupUuid)?.name;
+  const groupHint =
+    [
+      effect ? effectHint(effect) : null,
+      !editing
+        ? null
+        : pinnedEffect
+          ? `${lineItemsAre(editing.line_count)} filed under it: it moves only to a group with the same effect on pay.`
+          : 'Choose another group to move it there.',
+    ]
+      .filter(Boolean)
+      .join(' ') || undefined;
   return (
     <Dialog.Root open={mode !== null} onOpenChange={(open) => !open && onClose()}>
-      <Dialog.Content maxWidth="520px">
-        <Dialog.Title>{title}</Dialog.Title>
+      <Dialog.Content maxWidth="560px">
+        <Dialog.Title>{editing ? `Edit ${editing.name}` : mode?.kind === 'add' ? `Add a category to ${groupName ?? mode.group.name}` : ''}</Dialog.Title>
         <Dialog.Description size="2" color="gray" mb="4">
-          {description}
+          A kind of line item, under its group{groupName ? ` (${groupName} › …)` : ''}: the group’s effect on pay decides how its line items count.
         </Dialog.Description>
         <form onSubmit={(event) => void handleSubmit(save)(event)} noValidate>
           <Flex direction="column" gap="4">
@@ -197,53 +419,95 @@ export const PaycheckCategoryDialog: React.FC<PaycheckCategoryDialogProps> = ({ 
                   {...fieldErrorProps('paycheck-category-name', errors.name)}
                 />
               </FormField>
-              {mode?.kind === 'add-type' ? (
-                <FormField label="Group" htmlFor="paycheck-category-group" required>
-                  <Controller
-                    control={control}
-                    name="line_group"
-                    render={({ field }) => (
-                      <FormSelectRoot size="3" value={field.value} onValueChange={field.onChange}>
-                        <Select.Trigger id="paycheck-category-group" />
-                        <Select.Content>
-                          {PAYCHECK_GROUPS.map((g) => (
-                            <Select.Item key={g.group} value={g.group}>
-                              {g.name}
-                            </Select.Item>
-                          ))}
-                        </Select.Content>
-                      </FormSelectRoot>
-                    )}
-                  />
-                </FormField>
-              ) : (
-                <FormField label="Group" htmlFor="paycheck-category-group-fixed" hint="A category stays in its group.">
-                  <Text id="paycheck-category-group-fixed" size="3">
-                    {PAYCHECK_LINE_GROUP_NAMES[group]}
-                    {parent ? ` › ${parent.name}` : ''}
-                  </Text>
-                </FormField>
-              )}
+              <FormField
+                label="Group"
+                htmlFor="paycheck-category-group"
+                required
+                error={errors.group_uuid?.message}
+                hint={groupHint}
+              >
+                <Controller
+                  control={control}
+                  name="group_uuid"
+                  render={({ field }) => (
+                    <FormSelectRoot size="3" value={field.value} onValueChange={chooseGroup}>
+                      <Select.Trigger
+                        id="paycheck-category-group"
+                        className={SELECT_TRIGGER}
+                        {...fieldErrorProps('paycheck-category-group', errors.group_uuid, groupHint ? fieldHintId('paycheck-category-group') : null)}
+                      />
+                      <Select.Content className={SELECT_CONTENT}>
+                        {groups.map((group) => (
+                          <Select.Item key={group.uuid} value={group.uuid} className={SELECT_ITEM} disabled={pinnedEffect !== null && group.effect !== pinnedEffect}>
+                            {group.name}
+                          </Select.Item>
+                        ))}
+                      </Select.Content>
+                    </FormSelectRoot>
+                  )}
+                />
+              </FormField>
+              <FormField
+                label="Counts as"
+                htmlFor="paycheck-category-counts-as"
+                error={errors.counts_as?.message}
+                hint="What the retirement plan reads its line items as: pay for a salary, deferrals against the yearly limit, premiums for healthcare. Most categories count as nothing in particular."
+              >
+                <Controller
+                  control={control}
+                  name="counts_as"
+                  render={() => (
+                    <FormSelectRoot size="3" value={countsAs ?? NONE} onValueChange={(value) => chooseCountsAs(value as PaycheckCategoryFormData['counts_as'])}>
+                      <Select.Trigger
+                        id="paycheck-category-counts-as"
+                        className={SELECT_TRIGGER}
+                        {...fieldErrorProps('paycheck-category-counts-as', errors.counts_as, fieldHintId('paycheck-category-counts-as'))}
+                      />
+                      <Select.Content className={SELECT_CONTENT}>
+                        <Select.Item value={NONE} className={SELECT_ITEM}>
+                          Nothing in particular
+                        </Select.Item>
+                        {countsAsChoices.map((value) => (
+                          <Select.Item key={value} value={value} className={SELECT_ITEM}>
+                            {COUNTS_AS_LABELS[value]}
+                          </Select.Item>
+                        ))}
+                      </Select.Content>
+                    </FormSelectRoot>
+                  )}
+                />
+              </FormField>
               {treated &&
-                (fixed ? (
-                  <FormField label="Treatment" htmlFor="paycheck-category-treatment-fixed" hint="Its category fixes it: that is what the category means.">
+                (fixed !== undefined && countsAs ? (
+                  <FormField label="Tax treatment" htmlFor="paycheck-category-treatment-fixed" hint="Fixed by what it counts as.">
                     <Text id="paycheck-category-treatment-fixed" size="3">
-                      {treatmentLabel(parent?.effective_treatment ?? null)}
+                      {fixedTreatmentText(countsAs, fixed)}
                     </Text>
                   </FormField>
                 ) : (
-                  <FormField label="Treatment" htmlFor="paycheck-category-treatment" required={!isDetail} error={errors.treatment?.message}>
+                  <FormField
+                    label="Tax treatment"
+                    htmlFor="paycheck-category-treatment"
+                    error={errors.tax_treatment?.message}
+                    hint={treatmentHint}
+                  >
                     <Controller
                       control={control}
-                      name="treatment"
+                      name="tax_treatment"
                       render={({ field }) => (
                         <FormSelectRoot size="3" value={field.value} onValueChange={field.onChange}>
-                          <Select.Trigger id="paycheck-category-treatment" placeholder="Pre-tax or after-tax" {...fieldErrorProps('paycheck-category-treatment', errors.treatment)} />
-                          <Select.Content>
-                            {isDetail && <Select.Item value={INHERIT}>Its category’s ({treatmentLabel(parent?.effective_treatment ?? null)})</Select.Item>}
+                          <Select.Trigger
+                            id="paycheck-category-treatment"
+                            className={SELECT_TRIGGER}
+                            {...fieldErrorProps('paycheck-category-treatment', errors.tax_treatment, treatmentHint ? fieldHintId('paycheck-category-treatment') : null)}
+                          />
+                          <Select.Content className={SELECT_CONTENT}>
+                            <Select.Item value={NONE} className={SELECT_ITEM}>
+                              None
+                            </Select.Item>
                             {PAYCHECK_TAX_TREATMENTS.map((treatment) => (
-                              <Select.Item key={treatment} value={treatment}>
-                                {TREATMENT_LABELS[treatment]}: {TREATMENT_MEANING[treatment]}
+                              <Select.Item key={treatment} value={treatment} className={SELECT_ITEM}>
+                                {TREATMENT_LABELS[treatment]}
                               </Select.Item>
                             ))}
                           </Select.Content>
@@ -258,7 +522,7 @@ export const PaycheckCategoryDialog: React.FC<PaycheckCategoryDialogProps> = ({ 
                 Cancel
               </Button>
               <Button size="3" type="submit" loading={create.isPending || update.isPending}>
-                {mode?.kind === 'edit' ? 'Save changes' : 'Add category'}
+                {editing ? 'Save changes' : 'Add category'}
               </Button>
             </FormActions>
           </Flex>
@@ -268,120 +532,116 @@ export const PaycheckCategoryDialog: React.FC<PaycheckCategoryDialogProps> = ({ 
   );
 };
 
-interface MoveDetailDialogProps {
-  /** The detail to move, and the tree. */
-  node: PaycheckCategoryNode | null;
-  nodes: readonly PaycheckCategoryNode[];
-  onClose: () => void;
+// ---------------------------------------------------------------------------
+// Merging
+// ---------------------------------------------------------------------------
+
+/** What is merged: a category (into another category), or a group (into another group). */
+export type MergeSubject = { kind: 'category'; category: PaycheckCategoryNode } | { kind: 'group'; group: PaycheckGroupNode };
+
+/** "Its 12 line items and its 2 category rules" (what moves), or null with neither. */
+function filedWords(lines: number, rules: number): string | null {
+  const parts = [lines > 0 ? lineItemsWords(lines) : null, rules > 0 ? rulesWords(rules) : null].filter(Boolean);
+  return parts.length > 0 ? `Its ${parts.join(' and its ')}` : null;
 }
 
-/** Move a detail under another type of its group (built-in or the ledger's). Its lines stay on it. */
-export const MoveDetailDialog: React.FC<MoveDetailDialogProps> = ({ node, nodes, onClose }) => {
-  const update = useUpdatePaycheckCategoryMutation();
-  const current = node ? parentOf(node, nodes) : undefined;
-  const choices = node ? nodes.filter((other) => other.level === 'type' && other.line_group === node.line_group && other !== current) : [];
-  const [target, setTarget] = useSeededState<string>(() => '', [node]);
-  const chosen = choices.find((choice) => categoryChoice(choice) === target);
-
-  const move = async () => {
-    if (!node?.uuid || !chosen) return;
-    try {
-      await update.mutateAsync({ uuid: node.uuid, body: chosen.key ? { parent_type_key: chosen.key } : { parent_uuid: chosen.uuid ?? '' } });
-      toast.success(`${node.name} moved under ${chosen.name}`);
-      onClose();
-    } catch (error) {
-      logger.error({ err: error, uuid: node.uuid }, 'Failed to move paycheck category');
-      toast.error(categoryRefusalMessage(error, 'Failed to move the category'));
-    }
-  };
-
-  return (
-    <Dialog.Root open={node !== null} onOpenChange={(open) => !open && onClose()}>
-      <Dialog.Content maxWidth="440px">
-        <Dialog.Title>Move “{node?.name}”</Dialog.Title>
-        <Dialog.Description size="2" color="gray" mb="4">
-          Choose the category to put it under, in {node ? PAYCHECK_LINE_GROUP_NAMES[node.line_group] : 'its group'}. Its lines stay on it.
-        </Dialog.Description>
-        <Flex direction="column" gap="4">
-          <FormSection columns={1}>
-            <FormField label="Under" htmlFor="move-paycheck-category">
-              <Select.Root size="3" value={target} onValueChange={setTarget}>
-                <Select.Trigger id="move-paycheck-category" placeholder="Choose a category" />
-                <Select.Content>
-                  {choices.map((choice) => {
-                    const value = categoryChoice(choice);
-                    return value ? (
-                      <Select.Item key={value} value={value}>
-                        {choice.name}
-                      </Select.Item>
-                    ) : null;
-                  })}
-                </Select.Content>
-              </Select.Root>
-            </FormField>
-          </FormSection>
-          <FormActions>
-            <Button size="3" variant="soft" color="gray" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button size="3" onClick={() => void move()} loading={update.isPending} disabled={!chosen}>
-              Move
-            </Button>
-          </FormActions>
-        </Flex>
-      </Dialog.Content>
-    </Dialog.Root>
-  );
-};
-
-interface MergeCategoryDialogProps {
-  node: PaycheckCategoryNode | null;
-  nodes: readonly PaycheckCategoryNode[];
-  onClose: () => void;
-}
-
-/** Merge one of the ledger's categories into another of its group: its lines and rules move there, and it is deleted. */
-export const MergeCategoryDialog: React.FC<MergeCategoryDialogProps> = ({ node, nodes, onClose }) => {
+/**
+ * Merge a category into another category of a group with the same effect on pay (its line items
+ * and rules move there, and it is deleted), or a group into another group with the same effect
+ * (its categories move under it, each into the category of the same name there if it has one,
+ * and it is deleted). The dialog says what moves before anything does.
+ */
+export const MergeDialog: React.FC<{ subject: MergeSubject | null; tree: PaycheckCategoryTree | undefined; onClose: () => void }> = ({ subject, tree, onClose }) => {
   const merge = useMergePaycheckCategoryMutation();
-  const [target, setTarget] = useSeededState<PaycheckCategoryChoice | null>(() => null, [node]);
-  // Another category of its group, not itself nor one of its own details.
-  const targets = node
-    ? nodes.filter((other) => other.line_group === node.line_group && other !== node && !(other.parent?.uuid && other.parent.uuid === node.uuid))
-    : [];
-  const chosen = targets.find((other) => categoryChoice(other) === target);
+  const [target, setTarget] = useSeededState<string | null>(() => null, [subject]);
+  const name = subject?.kind === 'category' ? subject.category.name : (subject?.group.name ?? '');
+  const effect = subject?.kind === 'category' ? subject.category.group.effect : subject?.group.effect;
+  const categoryTargets = subject?.kind === 'category' ? treeCategories(tree).filter((c) => c.uuid !== subject.category.uuid && c.group.effect === effect) : [];
+  const groupTargets = subject?.kind === 'group' ? (tree?.groups ?? []).filter((g) => g.uuid !== subject.group.uuid && g.effect === effect) : [];
+  const chosenCategory = categoryTargets.find((c) => c.uuid === target);
+  const chosenGroup = groupTargets.find((g) => g.uuid === target);
+  const chosenName = chosenCategory?.path ?? chosenGroup?.name;
+  const noTargets = subject !== null && categoryTargets.length === 0 && groupTargets.length === 0;
 
   const confirm = async () => {
-    if (!node?.uuid || !target || !chosen) return;
+    if (!subject || !target || !chosenName) return;
+    const uuid = subject.kind === 'category' ? subject.category.uuid : subject.group.uuid;
     try {
-      await merge.mutateAsync({ uuid: node.uuid, body: categoryRefBody(target) });
-      toast.success(`${node.name} merged into ${chosen.name}`);
+      const moved = await merge.mutateAsync({ uuid, body: { into_uuid: target } });
+      const what =
+        subject.kind === 'group'
+          ? `${categoriesWords(moved.categories_moved)} and ${lineItemsWords(moved.line_items_moved)} moved`
+          : `${lineItemsWords(moved.line_items_moved)} moved`;
+      toast.success(`${name} merged into ${chosenName}: ${what}`);
       onClose();
     } catch (error) {
-      logger.error({ err: error, uuid: node.uuid }, 'Failed to merge paycheck category');
-      toast.error(categoryRefusalMessage(error, 'Failed to merge the category'));
+      logger.error({ err: error, uuid }, 'Failed to merge paycheck category');
+      toast.error(categoryRefusalMessage(error, 'Failed to merge'));
     }
   };
 
-  const lines = node?.line_count ?? 0;
-  const moves = lines === 0 ? 'It has no lines filed under it. Its category rules move' : `${lines === 1 ? 'Its line' : `Its ${lines} lines`} and its category rules move`;
+  let moves: string;
+  if (subject?.kind === 'group') {
+    const count = subject.group.categories.length;
+    moves =
+      count === 0
+        ? `It has no categories: “${name}” is deleted, and the group you choose stays as it is.`
+        : `Its ${categoriesWords(count)}${subject.group.line_count > 0 ? `, with their ${lineItemsWords(subject.group.line_count)},` : ''} move under the group you choose, each into its category of the same name if it has one, and “${name}” is deleted.`;
+  } else if (subject?.kind === 'category') {
+    const filed = filedWords(subject.category.line_count, subject.category.rule_count);
+    moves = filed
+      ? `${filed} move to the category you choose, and “${name}” is deleted. They count as that category does: its tax treatment, and what it counts as.`
+      : `Nothing is filed under it and no rule names it: “${name}” is deleted, and the category you choose stays as it is.`;
+  } else {
+    moves = '';
+  }
+
   return (
-    <Dialog.Root open={node !== null} onOpenChange={(open) => !open && onClose()}>
-      <Dialog.Content maxWidth="480px">
-        <Dialog.Title>Merge “{node?.name}”</Dialog.Title>
+    <Dialog.Root open={subject !== null} onOpenChange={(open) => !open && onClose()}>
+      <Dialog.Content maxWidth="500px">
+        <Dialog.Title>Merge “{name}”</Dialog.Title>
         <Dialog.Description size="2" color="gray" mb="4">
-          {moves} to the category you choose, in the same group, and “{node?.name}” is deleted.
+          {moves}
         </Dialog.Description>
         <Flex direction="column" gap="4">
-          <FormSection columns={1}>
-            <FormField label="Into" htmlFor="merge-paycheck-category" labelId="merge-paycheck-category-label">
-              <PaycheckCategoryPicker id="merge-paycheck-category" aria-labelledby="merge-paycheck-category-label" nodes={targets} value={target} onChange={setTarget} />
-            </FormField>
-          </FormSection>
+          {noTargets ? (
+            <Text as="p" size="2">
+              No other {subject?.kind === 'group' ? 'group' : 'category of a group'} has the same effect on pay
+              {effect ? ` (${EFFECT_LABELS[effect].toLowerCase()})` : ''}: it merges only into one that does.
+            </Text>
+          ) : (
+            <FormSection columns={1}>
+              {subject?.kind === 'category' ? (
+                <FormField label="Into" htmlFor="merge-paycheck-category" labelId="merge-paycheck-category-label">
+                  <PaycheckCategoryPicker
+                    id="merge-paycheck-category"
+                    aria-labelledby="merge-paycheck-category-label"
+                    categories={categoryTargets}
+                    value={target}
+                    onChange={(uuid) => setTarget(uuid)}
+                  />
+                </FormField>
+              ) : (
+                <FormField label="Into" htmlFor="merge-paycheck-group">
+                  <Select.Root size="3" value={target ?? ''} onValueChange={setTarget}>
+                    <Select.Trigger id="merge-paycheck-group" className={SELECT_TRIGGER} placeholder="Choose a group" />
+                    <Select.Content className={SELECT_CONTENT}>
+                      {groupTargets.map((group) => (
+                        <Select.Item key={group.uuid} value={group.uuid} className={SELECT_ITEM}>
+                          {group.name}
+                        </Select.Item>
+                      ))}
+                    </Select.Content>
+                  </Select.Root>
+                </FormField>
+              )}
+            </FormSection>
+          )}
           <FormActions>
             <Button size="3" variant="soft" color="gray" onClick={onClose}>
               Cancel
             </Button>
-            <Button size="3" color="red" onClick={() => void confirm()} loading={merge.isPending} disabled={!chosen}>
+            <Button size="3" color="red" onClick={() => void confirm()} loading={merge.isPending} disabled={!chosenName}>
               Merge and delete
             </Button>
           </FormActions>

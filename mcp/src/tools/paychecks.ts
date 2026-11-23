@@ -3,8 +3,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   DECIMAL_TEXT,
   DECIMAL_TEXT_MAX_LENGTH,
-  PAYCHECK_BUILTIN_TYPE_KEYS,
-  PAYCHECK_LINE_GROUPS,
+  PAYCHECK_COUNTS_AS,
+  PAYCHECK_EFFECTS,
   PAYCHECK_SUMMARY_PERIODS,
   PAYCHECK_TAX_TREATMENTS,
   calendarDay,
@@ -21,9 +21,11 @@ import { registerTool, type ToolContext } from './helpers.js';
 /**
  * Paychecks: each paystub's gross-to-net detail, apart from the accounts and the budget (which
  * see only the deposit of take-home pay). The tools an agent imports paychecks with, history
- * included: read the employer's category rules, create paychecks in bulk (re-running is safe:
- * the ones there come back as `exists`), attach the stub, and link each paycheck to the
- * deposits it became once they have synced.
+ * included: read the ledger's paycheck categories and the employer's category rules, create
+ * paychecks in bulk (re-running is safe: the ones there come back as `exists`), attach the stub,
+ * and link each paycheck to the deposits it became once they have synced. And the tools a ledger
+ * admin's token keeps the categories with: groups and their categories, created, changed,
+ * merged, reordered, deleted, and the defaults restored.
  */
 
 const DECIMAL_ARG_MESSAGE = 'must be a number, or a decimal number as text';
@@ -32,37 +34,32 @@ const decimalArg = () => z.union([z.number(), z.string().trim().max(DECIMAL_TEXT
 const uuid = z.string().uuid();
 
 /**
- * Text in the answers that people outside the household wrote: an employer's name and a
- * stub's line descriptions (the employer's payroll's: `description` is wrapped already), a
- * rule's description as compared, and a document's file name. Every `name` is wrapped, a
- * person's and a category's included, and so is a category's name wherever else it is: a
- * line's, a rule's or a summary row's `category` (its `type_name`, `detail_name` and `path`),
- * and a tree node's `path`, as list_paycheck_categories wraps its `name`.
+ * Text in the answers that people outside the household wrote: an employer's name and a stub's
+ * line item descriptions (the employer's payroll's: `description` is wrapped already), a rule's
+ * description as compared, and a document's file name. Every `name` is wrapped, a person's, a
+ * group's and a category's included, and so is a category's `path` ("Taxes › Federal income
+ * tax") wherever it is: a line item's, a rule's or a summary row's `category`, and the tree's.
  */
-const PAYCHECK_UNTRUSTED_FIELDS = ['name', 'match_text', 'original_filename', 'file_name', 'account_name', 'type_name', 'detail_name', 'path'] as const;
+const PAYCHECK_UNTRUSTED_FIELDS = ['name', 'match_text', 'original_filename', 'file_name', 'account_name', 'path'] as const;
 
-const LINE_GROUPS = PAYCHECK_LINE_GROUPS.join(', ');
-const BUILTIN_KEYS = PAYCHECK_BUILTIN_TYPE_KEYS.join(', ');
+const EFFECTS =
+  'A group’s effect on pay decides its line items’ arithmetic: adds_to_gross (they make up gross pay: earnings), comes_off_net (they come off gross pay to make net pay: taxes and deductions) or no_effect (neither: what the employer pays on top, such as a 401(k) match).';
 
-const CATEGORY =
-  'A line or rule names its category by type_key (a built-in type: ' +
-  BUILTIN_KEYS +
-  ') or category_uuid (a type or detail of the ledger’s own, from list_paycheck_categories): exactly one.';
+const ADMIN =
+  'Needs a ledger admin’s token (403 TENANT_ADMIN_REQUIRED otherwise): with a member’s, file line items under the categories there are and ask the user.';
 
-const lineArg = z.object({
-  type_key: z.enum(PAYCHECK_BUILTIN_TYPE_KEYS).optional(),
-  category_uuid: uuid.optional(),
-  description: z.string().max(200).optional().describe('The line’s text as printed on the stub (“FED WH”, “MED PRETAX”).'),
-  amount: decimalArg().describe('Pre-signed: earnings positive, taxes and deductions negative, employer-paid positive.'),
+const lineItemArg = z.object({
+  category_uuid: uuid.describe('A category (never a group) from list_paycheck_categories.'),
+  description: z.string().max(200).optional().describe('The line item’s text as printed on the stub (“FED WH”, “MED PRETAX”).'),
+  amount: decimalArg().describe('Pre-signed: pay positive, taxes and deductions negative, employer-paid positive.'),
   ytd_amount: decimalArg().nullable().optional().describe('The year-to-date amount, when the stub shows it, signed as the amount.'),
-  hours: decimalArg().nullable().optional().describe('Earnings lines only.'),
-  rate: decimalArg().nullable().optional().describe('Earnings lines only.'),
+  hours: decimalArg().nullable().optional().describe('Only under a group that adds to gross pay.'),
+  rate: decimalArg().nullable().optional().describe('Only under a group that adds to gross pay.'),
 });
 
-const LINES =
-  'lines: each { type_key or category_uuid, description (as printed), amount, ytd_amount?, hours?, rate? }. ' +
-  CATEGORY +
-  ' Amounts are pre-signed: earnings positive, taxes and deductions (retirement, health and benefits, other deductions) negative, employer-paid (a 401(k) match) positive. The earnings lines add up to gross_pay, and gross_pay plus the tax and deduction lines is net_pay, to the cent; employer-paid lines never count. Hours and rate go only on earnings lines.';
+const LINE_ITEMS =
+  'line_items: each { category_uuid, description (as printed), amount, ytd_amount?, hours?, rate? }, filed under a category (never a group) from list_paycheck_categories, by the employer’s rule for its description. ' +
+  'Amounts are pre-signed: pay positive, taxes and deductions negative, employer-paid (a 401(k) match) positive. The line items whose group adds to gross pay add up to gross_pay, and gross_pay plus those whose group comes off net pay is net_pay, to the cent; the others (no effect) never count. Hours and rate go only under a group that adds to gross pay.';
 
 const paycheckArg = {
   person_uuid: uuid.describe('The earner: a household person (list_household_people).'),
@@ -74,16 +71,22 @@ const paycheckArg = {
   gross_pay: decimalArg(),
   net_pay: decimalArg(),
   notes: z.string().max(1000).nullable().optional(),
-  lines: z.array(lineArg).min(1).max(100),
+  line_items: z.array(lineItemArg).min(1).max(100),
 };
 
 const REFUSALS =
-  'Refused: 409 PAYCHECK_TOTALS_MISMATCH (with expected_gross_pay and expected_net_pay: what the lines make), 400 INVALID_REFERENCE (a person, employer, category or transaction that isn’t this ledger’s, naming the field), 400 HOURS_ON_NON_EARNINGS.';
+  'Refused: 409 PAYCHECK_TOTALS_MISMATCH (with expected_gross_pay and expected_net_pay: what the line items make), 400 INVALID_REFERENCE (a person, employer, category or transaction that isn’t this ledger’s, naming the field), 400 GROUP_NOT_CATEGORY (a group’s uuid where a category goes), 400 HOURS_NOT_ALLOWED.';
+
+const CATEGORY_REF = 'category: uuid, name, path ("Group › Category"), group (uuid, name, effect), tax_treatment, counts_as';
 
 const PAYCHECK_ANSWER =
-  'A paycheck answers: uuid, person, employer, pay_date, period_start, period_end, sequence, gross_pay, net_pay, totals (each group’s lines added up: ' +
-  LINE_GROUPS +
-  '), deposits_total and deposit_count (the linked deposits), attachment_count, notes, lines (each with its category: key or uuid, line_group, type_name, detail_name, path, effective_treatment) and deposits (transaction_uuid, transaction_date, amount, account_name, description).';
+  'A paycheck answers: uuid, person, employer, pay_date, period_start, period_end, sequence, gross_pay, net_pay, totals (each group with line items on it: group and amount, in the groups’ order), effect_totals (adds_to_gross, comes_off_net, no_effect), deposits_total and deposit_count (the linked deposits), attachment_count, notes, line_items (each with its ' +
+  CATEGORY_REF +
+  '; description, amount, ytd_amount, hours, rate, position) and deposits (transaction_uuid, transaction_date, amount, account_name, description).';
+
+const COUNTS_AS =
+  'counts_as (optional) is what a feature reads the category as, and must fit its group’s effect: regular_pay, irregular_pay or commission_pay under adds_to_gross; income_tax, payroll_tax, pretax_retirement_deferral, roth_retirement_deferral, after_tax_retirement_deferral, retirement_loan_repayment, hsa_contribution, fsa_contribution or health_premium under comes_off_net; employer_retirement_match or employer_hsa_contribution under no_effect (400 CATEGORY_COUNTS_AS_MISMATCH otherwise). ' +
+  'tax_treatment (pre_tax or after_tax) only under a group that comes off net pay (400 CATEGORY_TREATMENT_NOT_ALLOWED): ask the user, never choose one. Some counts_as values fix it (taxes have none, a Roth or after-tax deferral and a loan repayment are after_tax, a pre-tax deferral, an HSA or an FSA contribution pre_tax): left out, it is that one; another is refused (400 CATEGORY_TREATMENT_FIXED).';
 
 export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void {
   registerTool(server, ctx, {
@@ -91,7 +94,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     name: 'list_paychecks',
     title: 'List paychecks',
     description:
-      'List paychecks, newest pay date first, paged (page, limit up to 200), for a person (personUuid), an employer (employerUuid) and pay dates from/to. unlinked: true lists only those with no deposit linked: the ones to link with link_paycheck_deposits once their deposits have synced. Each has its gross and net pay, its groups’ totals, deposits_total, deposit_count and attachment_count (not its lines: get_paycheck).',
+      'List paychecks, newest pay date first, paged (page, limit up to 200), for a person (personUuid), an employer (employerUuid) and pay dates from/to. unlinked: true lists only those with no deposit linked: the ones to link with link_paycheck_deposits once their deposits have synced. Each has its gross and net pay, its groups’ totals and effect_totals, deposits_total, deposit_count and attachment_count (not its line items: get_paycheck).',
     inputSchema: {
       personUuid: uuid.optional(),
       employerUuid: uuid.optional(),
@@ -121,7 +124,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
     name: 'get_paycheck',
     title: 'Get a paycheck',
-    description: 'One paycheck by its uuid, with every line and its linked deposits. ' + PAYCHECK_ANSWER,
+    description: 'One paycheck by its uuid, with every line item and its linked deposits. ' + PAYCHECK_ANSWER,
     inputSchema: { uuid },
     readOnly: true,
     handler: async ({ uuid: id }, { client }) => client.get(apiPath`/api/paychecks/${id}`),
@@ -132,7 +135,9 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     name: 'get_paycheck_summary',
     title: 'Get paycheck totals',
     description:
-      'Paychecks added up by month (YYYY-MM, the default) or year (YYYY) of their pay date, oldest first, for everyone, a person (personUuid) or an employer (employerUuid), in a range of pay dates (from/to). periods: each period’s paycheck_count, gross_pay, net_pay and totals by group. rows: each category’s lines added up in a period (a built-in type, a type of the ledger’s own, or a detail, with its path), and the hours of its earnings lines (null when none gave hours).',
+      'Paychecks added up by month (YYYY-MM, the default) or year (YYYY) of their pay date, oldest first, for everyone, a person (personUuid) or an employer (employerUuid), in a range of pay dates (from/to). periods: each period’s paycheck_count, gross_pay, net_pay, totals (each group: group and amount) and effect_totals. rows: each category’s line items added up in a period (with its ' +
+      CATEGORY_REF +
+      '), in the tree’s order, and their hours (null when none gave hours).',
     inputSchema: {
       period: z.enum(PAYCHECK_SUMMARY_PERIODS).optional(),
       personUuid: uuid.optional(),
@@ -148,14 +153,15 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
       ),
   });
 
+  // ------------------------------------------------------------------ categories
+
   registerTool(server, ctx, {
     untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
     name: 'list_paycheck_categories',
     title: 'List paycheck categories',
     description:
-      'The paycheck category tree, in order: the groups (' +
-      LINE_GROUPS +
-      '), each with its types (the built-in ones: builtin true, key set; the ledger’s own: uuid set), each followed by its details (parent names its type). The app names the levels Group › Category › Subcategory (a type is a category there, a detail a subcategory): use those words with the user. tax_treatment is the node’s own (pre_tax or after_tax, only in retirement, health_benefits and other_deductions; a detail’s null inherits its type’s), effective_treatment the one its lines get, treatment_fixed whether a detail may set another, line_count the lines filed under it.',
+      'The ledger’s paycheck categories, two levels, in order: groups (uuid, name, effect, default_key, position, line_count) each with its categories (uuid, name, path "Group › Category", tax_treatment, counts_as, default_key, position, line_count, rule_count). Every line item is filed under a category, never a group: list them before filing an import’s line items. The ledger defines them (they started as a default set, which default_key names): say Group › Category to the user. ' +
+      EFFECTS,
     inputSchema: {},
     readOnly: true,
     handler: async (_args, { client }) => client.get('/api/paycheck-categories'),
@@ -163,21 +169,113 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
 
   registerTool(server, ctx, {
     untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+    name: 'create_paycheck_group',
+    title: 'Create a paycheck group',
+    description: 'Add a group of paycheck categories: its name (unique among the groups: 409 CATEGORY_NAME_TAKEN) and its effect. ' + EFFECTS + ' Ask the user which effect, never choose one. ' + ADMIN + ' Answers the group.',
+    inputSchema: { name: z.string().min(1).max(100), effect: z.enum(PAYCHECK_EFFECTS) },
+    destructive: false,
+    handler: async (args, { client }) => client.post('/api/paycheck-categories', args),
+  });
+
+  registerTool(server, ctx, {
+    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
     name: 'create_paycheck_category',
     title: 'Create a paycheck category',
     description:
-      'Add a type of the ledger’s own (name and line_group) or a detail under a type (name and parent_type_key, a built-in type’s key, or parent_uuid, the ledger’s type; its group is its type’s). A type in retirement, health_benefits or other_deductions needs its tax_treatment (pre_tax or after_tax): ask the user, never choose one. A detail’s tax_treatment is optional (absent: its type’s), and refused under a type whose treatment is its meaning (400 CATEGORY_TREATMENT_FIXED). ' +
-      'Needs a ledger admin’s token (403 otherwise): with a member’s, file lines under the built-in types and ask the user. Refused: 409 CATEGORY_NAME_TAKEN, 400 CATEGORY_TREATMENT_REQUIRED.',
+      'Add a category to a group (group_uuid, from list_paycheck_categories): its name (unique in the group: 409 CATEGORY_NAME_TAKEN), and its tax_treatment and counts_as where it has them. ' +
+      COUNTS_AS +
+      ' ' +
+      ADMIN +
+      ' Answers the category.',
     inputSchema: {
       name: z.string().min(1).max(100),
-      line_group: z.enum(PAYCHECK_LINE_GROUPS).optional(),
-      parent_type_key: z.enum(PAYCHECK_BUILTIN_TYPE_KEYS).optional(),
-      parent_uuid: uuid.optional(),
+      group_uuid: uuid,
       tax_treatment: z.enum(PAYCHECK_TAX_TREATMENTS).nullable().optional(),
+      counts_as: z.enum(PAYCHECK_COUNTS_AS).nullable().optional(),
     },
     destructive: false,
     handler: async (args, { client }) => client.post('/api/paycheck-categories', args),
   });
+
+  registerTool(server, ctx, {
+    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+    name: 'update_paycheck_group',
+    title: 'Update a paycheck group',
+    description:
+      'Rename a group, or change its effect (what is given changes). Its effect doesn’t change while line items are filed under its categories (409 CATEGORY_EFFECT_LOCKED: their saved totals would change), nor while its categories’ counts_as or treatments wouldn’t fit the new one. ' +
+      ADMIN,
+    inputSchema: { uuid, name: z.string().min(1).max(100).optional(), effect: z.enum(PAYCHECK_EFFECTS).optional() },
+    destructive: true,
+    handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/paycheck-categories/${id}`, body),
+  });
+
+  registerTool(server, ctx, {
+    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+    name: 'update_paycheck_category',
+    title: 'Update a paycheck category',
+    description:
+      'Change a category (what is given changes): rename it, set its tax_treatment or counts_as (null clears either), or move it to another group (group_uuid). It moves to a group of another effect only while no line items are filed under it (409 CATEGORY_EFFECT_LOCKED). ' +
+      COUNTS_AS +
+      ' ' +
+      ADMIN,
+    inputSchema: {
+      uuid,
+      name: z.string().min(1).max(100).optional(),
+      group_uuid: uuid.optional(),
+      tax_treatment: z.enum(PAYCHECK_TAX_TREATMENTS).nullable().optional(),
+      counts_as: z.enum(PAYCHECK_COUNTS_AS).nullable().optional(),
+    },
+    destructive: true,
+    handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/paycheck-categories/${id}`, body),
+  });
+
+  registerTool(server, ctx, {
+    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+    name: 'delete_paycheck_category',
+    title: 'Delete a paycheck group or category',
+    description:
+      'Delete a group or a category by its uuid. Refused (409 CATEGORY_IN_USE, with line_count and category_count) while a group has categories or line items are filed under a category: merge it instead (merge_paycheck_categories). A category’s rules go with it. ' +
+      ADMIN,
+    inputSchema: { uuid },
+    destructive: true,
+    handler: async ({ uuid: id }, { client }) => client.request('DELETE', apiPath`/api/paycheck-categories/${id}`),
+  });
+
+  registerTool(server, ctx, {
+    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+    name: 'merge_paycheck_categories',
+    title: 'Merge paycheck categories',
+    description:
+      'Merge a category into another category (into_uuid) whose group has the same effect: its line items and rules move there, and it is deleted. Or merge a group into another group of the same effect: each of its categories is merged into the other’s category of the same name, or moved under it, and the group is deleted. Refused: 400 CATEGORY_EFFECT_MISMATCH, 400 GROUP_NOT_CATEGORY or CATEGORY_NOT_GROUP (a category into a group, or a group into a category). Answers line_items_moved, rules_moved and categories_moved. ' +
+      ADMIN,
+    inputSchema: { uuid, into_uuid: uuid },
+    destructive: true,
+    handler: async ({ uuid: id, ...body }, { client }) => client.post(apiPath`/api/paycheck-categories/${id}/merge`, body),
+  });
+
+  registerTool(server, ctx, {
+    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+    name: 'reorder_paycheck_categories',
+    title: 'Reorder paycheck categories',
+    description: 'Put every group, or every category of one group, in a new order: uuids, all of them, in the order to show them. Answers the tree. ' + ADMIN,
+    inputSchema: { uuids: z.array(uuid).min(1).max(200) },
+    destructive: true,
+    handler: async (args, { client }) => client.put('/api/paycheck-categories/order', args),
+  });
+
+  registerTool(server, ctx, {
+    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+    name: 'restore_paycheck_category_defaults',
+    title: 'Restore the default paycheck categories',
+    description:
+      'Add back the default groups and categories the ledger no longer has (by default_key), after the others; nothing there changes. Answers groups_added, categories_added and skipped (each default left out, with why: name_taken, effect_differs). ' +
+      ADMIN,
+    inputSchema: {},
+    destructive: false,
+    handler: async (_args, { client }) => client.post('/api/paycheck-categories/restore-defaults', {}),
+  });
+
+  // ------------------------------------------------------------------ employers and rules
 
   registerTool(server, ctx, {
     untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
@@ -204,7 +302,9 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     name: 'list_paycheck_category_rules',
     title: 'List paycheck category rules',
     description:
-      'An employer’s category rules (employerUuid; every employer’s without it): each files a line description, as its stubs print it (match_text: lower case, spaces collapsed), under a category. Read them before filing an import’s lines, and file each line by its description’s rule. A description with no rule: ask the user which category it is, never guess. The first paycheck that files a description makes its rule; a line filed differently later doesn’t change it.',
+      'An employer’s category rules (employerUuid; every employer’s without it): each files a line item description, as its stubs print it (match_text: lower case, spaces collapsed), under a category (' +
+      CATEGORY_REF +
+      '). Read them before filing an import’s line items, and file each by its description’s rule. A description with no rule: ask the user which category it is, never guess. The first paycheck that files a description makes its rule; a line item filed differently later doesn’t change it.',
     inputSchema: { employerUuid: uuid.optional() },
     readOnly: true,
     handler: async (args, { client }) => client.get('/api/paycheck-category-rules', queryString(paycheckCategoryRuleListQuery, { employer: args.employerUuid })),
@@ -215,26 +315,21 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     name: 'create_paycheck_category_rule',
     title: 'Create a paycheck category rule',
     description:
-      'File an employer’s line description (as printed on its stubs) under a category from now on. ' +
-      CATEGORY +
-      ' One per employer and description: 409 RULE_EXISTS (with the rule’s uuid) when there is one.',
-    inputSchema: {
-      employer_uuid: uuid,
-      description: z.string().min(1).max(200),
-      type_key: z.enum(PAYCHECK_BUILTIN_TYPE_KEYS).optional(),
-      category_uuid: uuid.optional(),
-    },
+      'File an employer’s line item description (as printed on its stubs) under a category (category_uuid, from list_paycheck_categories; never a group) from now on. One per employer and description: 409 RULE_EXISTS (with the rule’s uuid) when there is one.',
+    inputSchema: { employer_uuid: uuid, description: z.string().min(1).max(200), category_uuid: uuid },
     destructive: false,
     handler: async (args, { client }) => client.post('/api/paycheck-category-rules', args),
   });
+
+  // ------------------------------------------------------------------ paychecks
 
   registerTool(server, ctx, {
     untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
     name: 'create_paychecks',
     title: 'Create paychecks',
     description:
-      'Create 1 to 100 paychecks, each with every line, and optionally the deposits it went to (deposit_transaction_uuids: this ledger’s transactions). ' +
-      LINES +
+      'Create 1 to 100 paychecks, each with every line item, and optionally the deposits it went to (deposit_transaction_uuids: this ledger’s transactions). ' +
+      LINE_ITEMS +
       ' Each paycheck is saved whole or not at all, and the answer has a result per paycheck, in order: created (its uuid), exists (that person, employer, pay_date and sequence are a paycheck already: nothing changed, the uuid is its) or refused (code and error). Re-running an import is safe. ' +
       REFUSALS +
       ' Filing a description for an employer the first time makes its category rule.',
@@ -249,7 +344,8 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
     name: 'update_paycheck',
     title: 'Update a paycheck',
-    description: 'Replace a paycheck’s header and every one of its lines, by its uuid (its deposits stay: link_paycheck_deposits). ' + LINES + ' ' + REFUSALS + ' 409 DUPLICATE_PAYCHECK when another paycheck has that person, employer, pay_date and sequence.',
+    description:
+      'Replace a paycheck’s header and every one of its line items, by its uuid (its deposits stay: link_paycheck_deposits). ' + LINE_ITEMS + ' ' + REFUSALS + ' 409 DUPLICATE_PAYCHECK when another paycheck has that person, employer, pay_date and sequence.',
     inputSchema: {
       uuid,
       ...paycheckArg,
@@ -261,22 +357,22 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
 
   registerTool(server, ctx, {
     untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
-    name: 'add_paycheck_lines',
-    title: 'Add paycheck lines',
-    description: 'Add lines to a paycheck, after its others, with the gross_pay and net_pay all its lines make now. ' + LINES + ' ' + REFUSALS,
-    inputSchema: { uuid, lines: z.array(lineArg).min(1).max(100), gross_pay: decimalArg(), net_pay: decimalArg() },
+    name: 'add_paycheck_line_items',
+    title: 'Add paycheck line items',
+    description: 'Add line items to a paycheck, after its others, with the gross_pay and net_pay all its line items make now. ' + LINE_ITEMS + ' ' + REFUSALS,
+    inputSchema: { uuid, line_items: z.array(lineItemArg).min(1).max(100), gross_pay: decimalArg(), net_pay: decimalArg() },
     destructive: false,
-    handler: async ({ uuid: id, ...body }, { client }) => client.post(apiPath`/api/paychecks/${id}/lines`, body),
+    handler: async ({ uuid: id, ...body }, { client }) => client.post(apiPath`/api/paychecks/${id}/line-items`, body),
   });
 
   registerTool(server, ctx, {
     untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
-    name: 'replace_paycheck_lines',
-    title: 'Replace paycheck lines',
-    description: 'Replace every line of a paycheck, with the gross_pay and net_pay they make. ' + LINES + ' ' + REFUSALS,
-    inputSchema: { uuid, lines: z.array(lineArg).min(1).max(100), gross_pay: decimalArg(), net_pay: decimalArg() },
+    name: 'replace_paycheck_line_items',
+    title: 'Replace paycheck line items',
+    description: 'Replace every line item of a paycheck, with the gross_pay and net_pay they make. ' + LINE_ITEMS + ' ' + REFUSALS,
+    inputSchema: { uuid, line_items: z.array(lineItemArg).min(1).max(100), gross_pay: decimalArg(), net_pay: decimalArg() },
     destructive: true,
-    handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/paychecks/${id}/lines`, body),
+    handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/paychecks/${id}/line-items`, body),
   });
 
   registerTool(server, ctx, {

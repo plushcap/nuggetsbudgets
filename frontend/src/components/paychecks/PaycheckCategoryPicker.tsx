@@ -1,16 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { Text } from '@radix-ui/themes';
+import { Flex, Text, VisuallyHidden } from '@radix-ui/themes';
 import { FolderOpen } from 'lucide-react';
-import { CATEGORY_PATH_SEPARATOR, type PaycheckCategoryNode } from '@nuggets/shared';
+import type { PaycheckCategoryNode } from '@nuggets/shared';
 import Combobox, { type ComboboxOption } from '../Combobox';
-import { categoryChoice, nodeOfChoice, type PaycheckCategoryChoice } from '../../utils/paychecks';
+import { categoryByUuid } from '../../utils/paychecks';
 
 export interface PaycheckCategoryPickerProps {
-  /** The chosen category; null for none yet. */
-  value: PaycheckCategoryChoice | null;
-  onChange: (choice: PaycheckCategoryChoice, node: PaycheckCategoryNode) => void;
-  /** The nodes it offers, in tree order (GET /paycheck-categories, or some of them). */
-  nodes: readonly PaycheckCategoryNode[];
+  /** The chosen category's uuid; null for none yet. */
+  value: string | null;
+  onChange: (uuid: string, category: PaycheckCategoryNode) => void;
+  /** The categories it offers, in the tree's order (utils/paychecks.ts' treeCategories, or some of them). */
+  categories: readonly PaycheckCategoryNode[];
   id?: string | undefined;
   /** The id of the field's visible label. */
   'aria-labelledby'?: string | undefined;
@@ -20,22 +20,16 @@ export interface PaycheckCategoryPickerProps {
   placeholder?: string | undefined;
 }
 
-/** A node's path without its own name ("Health & benefits › Medical"), and its name, so the list reads as a tree. */
-const pathParts = (node: PaycheckCategoryNode): { lead: string; name: string } => {
-  const cut = node.path.lastIndexOf(CATEGORY_PATH_SEPARATOR);
-  return cut < 0 ? { lead: '', name: node.path } : { lead: node.path.slice(0, cut), name: node.path.slice(cut + CATEGORY_PATH_SEPARATOR.length) };
-};
-
 /**
- * Picks a paycheck line's category: one searchable list of every type and detail by its path
- * ("Taxes › State income tax › Ohio"), the group and type quieter than the name, so the list
- * reads as the tree. Typing matches any part of the path. Built on Combobox, as the budget
- * category picker is.
+ * Picks a paycheck line item's category: one searchable list of the ledger's categories under
+ * their groups' headings, as the tree has them (Taxes, then Federal income tax, Medicare…). The
+ * trigger shows the chosen one's group on a small line over its name. Typing matches a
+ * category's name or its group's. Built on Combobox, as the budget category picker is.
  */
 const PaycheckCategoryPicker: React.FC<PaycheckCategoryPickerProps> = ({
   value,
   onChange,
-  nodes,
+  categories,
   id,
   'aria-labelledby': labelledBy,
   'aria-describedby': describedBy,
@@ -44,36 +38,20 @@ const PaycheckCategoryPicker: React.FC<PaycheckCategoryPickerProps> = ({
   placeholder = 'Choose a category',
 }) => {
   const [search, setSearch] = useState('');
-  const chosen = nodeOfChoice(nodes, value);
+  const chosen = categoryByUuid(categories, value);
 
   const matching = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    return needle ? nodes.filter((node) => node.path.toLowerCase().includes(needle)) : nodes;
-  }, [nodes, search]);
+    return needle ? categories.filter((category) => category.path.toLowerCase().includes(needle)) : categories;
+  }, [categories, search]);
 
-  const options: ComboboxOption[] = matching.flatMap((node) => {
-    const choice = categoryChoice(node);
-    if (!choice) return [];
-    const { lead, name } = pathParts(node);
-    return [
-      {
-        key: choice,
-        selected: choice === value,
-        onSelect: () => onChange(choice, node),
-        content: (
-          <Text>
-            {lead && (
-              <>
-                <Text color="gray">{lead}</Text>
-                {CATEGORY_PATH_SEPARATOR}
-              </>
-            )}
-            <Text weight={node.level === 'type' ? 'medium' : 'regular'}>{name}</Text>
-          </Text>
-        ),
-      },
-    ];
-  });
+  const options: ComboboxOption[] = matching.map((category) => ({
+    key: category.uuid,
+    group: category.group.name,
+    selected: category.uuid === value,
+    onSelect: () => onChange(category.uuid, category),
+    content: <Text className="break-words min-w-0">{category.name}</Text>,
+  }));
 
   return (
     <Combobox
@@ -86,7 +64,21 @@ const PaycheckCategoryPicker: React.FC<PaycheckCategoryPickerProps> = ({
       triggerContent={
         <>
           <FolderOpen aria-hidden size={16} className="shrink-0 text-[var(--gray-11)]" />
-          {chosen ? <Text truncate>{chosen.path}</Text> : <Text color="gray">{placeholder}</Text>}
+          {chosen ? (
+            // The group on a small line over the category's name, each cut short on its own, so a
+            // long group never hides the name; the whole place on hover.
+            <Flex direction="column" minWidth="0" title={chosen.path}>
+              <Text size="1" color="gray" truncate>
+                {chosen.group.name}
+                <VisuallyHidden> › </VisuallyHidden>
+              </Text>
+              <Text size="2" truncate>
+                {chosen.name}
+              </Text>
+            </Flex>
+          ) : (
+            <Text color="gray">{placeholder}</Text>
+          )}
         </>
       }
       search={search}

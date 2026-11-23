@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -23,7 +23,7 @@ import { createDefaultPaycheckCategoryRuleForm, type PaycheckCategoryRuleFormDat
 import { EMPTY_LIST } from '../utils/emptyList';
 import { apiErrorMessage, errorCode } from '../utils/errors';
 import { logger } from '../utils/logger';
-import { categoryChoice, categoryRefBody, type PaycheckCategoryChoice } from '../utils/paychecks';
+import { treeCategories } from '../utils/paychecks';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import SettingsPageHeader from '../components/SettingsPageHeader';
 import PageLoader from '../components/PageLoader';
@@ -114,7 +114,7 @@ const EmployerListPage: React.FC = () => {
     <SettingsPageHeader
       eyebrow="Settings · This ledger"
       title="Employers"
-      subtitle="Who pays the household’s paychecks, and each one’s category rules: how its stub’s lines are filed."
+      subtitle="Who pays the household’s paychecks, and each one’s category rules: how its stub’s line items are filed."
       primaryAction={{ label: 'Add employer', onClick: () => setEditing({ employer: null }) }}
     />
   );
@@ -230,14 +230,17 @@ const EmployerListPage: React.FC = () => {
 };
 
 /** Change the category a rule files its description under. */
-const RuleCategoryDialog: React.FC<{ rule: PaycheckCategoryRuleResponse | null; onClose: () => void }> = ({ rule, onClose }) => {
-  const { data: nodes = EMPTY_LIST } = usePaycheckCategoriesQuery();
+const RuleCategoryDialog: React.FC<{ rule: PaycheckCategoryRuleResponse | null; categories: readonly PaycheckCategoryNode[]; onClose: () => void }> = ({
+  rule,
+  categories,
+  onClose,
+}) => {
   const update = useUpdatePaycheckCategoryRuleMutation();
-  const [choice, setChoice] = useSeededState<PaycheckCategoryChoice | null>(() => (rule ? categoryChoice(rule.category) : null), [rule]);
+  const [choice, setChoice] = useSeededState<string | null>(() => rule?.category.uuid ?? null, [rule]);
   const save = async () => {
     if (!rule || !choice) return;
     try {
-      await update.mutateAsync({ uuid: rule.uuid, body: categoryRefBody(choice) });
+      await update.mutateAsync({ uuid: rule.uuid, body: { category_uuid: choice } });
       toast.success('Rule saved');
       onClose();
     } catch (error) {
@@ -250,12 +253,12 @@ const RuleCategoryDialog: React.FC<{ rule: PaycheckCategoryRuleResponse | null; 
       <Dialog.Content maxWidth="480px">
         <Dialog.Title>File “{rule?.match_text}” under…</Dialog.Title>
         <Dialog.Description size="2" color="gray" mb="4">
-          New lines with this description are filed under the category chosen. Lines already saved keep theirs.
+          New line items with this description are filed under the category chosen. Line items already saved keep theirs.
         </Dialog.Description>
         <Flex direction="column" gap="4">
           <FormSection columns={1}>
             <FormField label="Category" htmlFor="rule-category" labelId="rule-category-label">
-              <PaycheckCategoryPicker id="rule-category" aria-labelledby="rule-category-label" nodes={nodes} value={choice} onChange={setChoice} />
+              <PaycheckCategoryPicker id="rule-category" aria-labelledby="rule-category-label" categories={categories} value={choice} onChange={(uuid) => setChoice(uuid)} />
             </FormField>
           </FormSection>
           <FormActions>
@@ -278,14 +281,14 @@ const ruleFormSchema = z.object({
     .string()
     .refine((value) => value.trim() !== '', 'Enter the description as the stub prints it.')
     .refine((value) => value.trim().length <= 200, 'A description must be 200 characters or fewer.'),
-  category: z
+  category_uuid: z
     .string()
     .nullable()
-    .refine((value) => !!value, 'Choose the category it files lines under.'),
+    .refine((value) => !!value, 'Choose the category it files line items under.'),
 });
 
-/** Add a rule: a description as the stub prints it, and the category its lines are filed under. */
-const AddRuleCard: React.FC<{ employer: EmployerResponse; nodes: readonly PaycheckCategoryNode[] }> = ({ employer, nodes }) => {
+/** Add a rule: a description as the stub prints it, and the category its line items are filed under. */
+const AddRuleCard: React.FC<{ employer: EmployerResponse; categories: readonly PaycheckCategoryNode[] }> = ({ employer, categories }) => {
   const create = useCreatePaycheckCategoryRuleMutation();
   const {
     control,
@@ -297,9 +300,9 @@ const AddRuleCard: React.FC<{ employer: EmployerResponse; nodes: readonly Payche
   } = useForm<PaycheckCategoryRuleFormData>({ defaultValues: createDefaultPaycheckCategoryRuleForm(), resolver: zodResolver(ruleFormSchema) as never });
 
   const addRule = async (values: PaycheckCategoryRuleFormData) => {
-    if (!values.category) return;
+    if (!values.category_uuid) return;
     try {
-      await create.mutateAsync({ employer_uuid: employer.uuid, description: values.description.trim(), ...categoryRefBody(values.category) });
+      await create.mutateAsync({ employer_uuid: employer.uuid, description: values.description.trim(), category_uuid: values.category_uuid });
       toast.success('Rule added');
       reset(createDefaultPaycheckCategoryRuleForm());
     } catch (error) {
@@ -328,18 +331,18 @@ const AddRuleCard: React.FC<{ employer: EmployerResponse; nodes: readonly Payche
                 {...fieldErrorProps('new-rule-description', errors.description)}
               />
             </FormField>
-            <FormField label="Category" htmlFor="new-rule-category" labelId="new-rule-category-label" required error={errors.category?.message}>
+            <FormField label="Category" htmlFor="new-rule-category" labelId="new-rule-category-label" required error={errors.category_uuid?.message}>
               <Controller
                 control={control}
-                name="category"
+                name="category_uuid"
                 render={({ field }) => (
                   <PaycheckCategoryPicker
                     id="new-rule-category"
                     aria-labelledby="new-rule-category-label"
-                    aria-describedby={fieldErrorDescribedBy('new-rule-category', errors.category)}
-                    nodes={nodes}
+                    aria-describedby={fieldErrorDescribedBy('new-rule-category', errors.category_uuid)}
+                    categories={categories}
                     value={field.value}
-                    onChange={(choice) => field.onChange(choice)}
+                    onChange={(uuid) => field.onChange(uuid)}
                   />
                 )}
               />
@@ -356,14 +359,15 @@ const AddRuleCard: React.FC<{ employer: EmployerResponse; nodes: readonly Payche
   );
 };
 
-/** One employer's category rules: each description as it is compared, and the category it files lines under. */
+/** One employer's category rules: each description as it is compared, and the category it files line items under. */
 const EmployerRulesPage: React.FC = () => {
   const { uuid } = useParams<{ uuid: string }>();
   const employersQuery = useEmployersQuery(true);
   const employer = employersQuery.data?.find((e) => e.uuid === uuid);
   const rulesQuery = usePaycheckCategoryRulesQuery(employer?.uuid);
   const rules = rulesQuery.data ?? EMPTY_LIST;
-  const { data: nodes = EMPTY_LIST } = usePaycheckCategoriesQuery();
+  const { data: tree } = usePaycheckCategoriesQuery();
+  const categories = useMemo(() => treeCategories(tree), [tree]);
   const remove = useDeletePaycheckCategoryRuleMutation();
   const { confirmAsync, dialogProps } = useConfirmation();
   const [editing, setEditing] = useState<PaycheckCategoryRuleResponse | null>(null);
@@ -406,7 +410,7 @@ const EmployerRulesPage: React.FC = () => {
   const requestDelete = async (rule: PaycheckCategoryRuleResponse) => {
     const confirmed = await confirmAsync({
       title: 'Delete rule',
-      message: `Stop filing “${rule.match_text}” under ${rule.category.path}? Lines already saved keep their category; the next line with this description is filed by hand, and makes a new rule.`,
+      message: `Stop filing “${rule.match_text}” under ${rule.category.path}? Line items already saved keep their category; the next line item with this description is filed by hand, and makes a new rule.`,
       confirmText: 'Delete',
       variant: 'danger',
     });
@@ -425,17 +429,17 @@ const EmployerRulesPage: React.FC = () => {
       <SettingsPageHeader
         eyebrow="Settings · Employers"
         title={employer.name}
-        subtitle="Its category rules: each line description on its stub, and the category such a line is filed under."
+        subtitle="Its category rules: each line item description on its stub, and the category such a line item is filed under."
         backPath={BASE}
       />
       <PageStack>
         <Notice title="How rules are made">
           The first time a description is filed under a category for this employer, a rule is made for it. A rule changes only here: filing one
-          line differently doesn&apos;t rewrite it. Descriptions are compared in lower case, with their spaces collapsed.
+          line item differently doesn&apos;t rewrite it. Descriptions are compared in lower case, with their spaces collapsed.
           {employer.archived && ' This employer is archived.'}
         </Notice>
 
-        <AddRuleCard employer={employer} nodes={nodes} />
+        <AddRuleCard employer={employer} categories={categories} />
 
         {rulesQuery.isLoading ? (
           <PageLoader label="Loading rules" />
@@ -456,7 +460,7 @@ const EmployerRulesPage: React.FC = () => {
             title="Category rules"
             minWidth="0"
             {...(rules.length === 0
-              ? { empty: <EmptyState bare compact level="none" title="No rules yet" description="They are made as this employer's lines are filed, or add one above." /> }
+              ? { empty: <EmptyState bare compact level="none" title="No rules yet" description="They are made as this employer's line items are filed, or add one above." /> }
               : {})}
           >
             <Table.Header>
@@ -489,7 +493,7 @@ const EmployerRulesPage: React.FC = () => {
           </TableCard>
         )}
       </PageStack>
-      <RuleCategoryDialog rule={editing} onClose={() => setEditing(null)} />
+      <RuleCategoryDialog rule={editing} categories={categories} onClose={() => setEditing(null)} />
       <ConfirmationDialog {...dialogProps} />
     </PageContainer>
   );

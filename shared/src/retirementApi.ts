@@ -1,6 +1,5 @@
 import type { RetirementConfidence } from './retirementConfidence.js';
 import type { RetirementAssumedItem } from './retirementAssumed.js';
-import type { PAYCHECK_PREMIUM_TYPES } from './paychecks.js';
 import { z } from 'zod';
 import {
   calendarDay,
@@ -991,11 +990,11 @@ export type PaycheckAnnualUnavailable = (typeof PAYCHECK_ANNUAL_UNAVAILABLE)[num
 
 /**
  * One job of a person's (their paychecks from one employer) in the 12 months, as its paychecks
- * run now. Regular earnings are regular pay, overtime, paid time off and the ledger's own earnings
- * categories (and the subcategories under any of them), and commission when it came on at least 3
- * of the job's last 4 regular paydays (all of them, with fewer); irregular ones are bonuses,
- * other earnings and other commission (and their subcategories). A regular payday is a pay date
- * with regular earnings (commission aside).
+ * run now. Regular earnings are the line items of the categories that count as `regular_pay`,
+ * and those that count as `commission_pay` when they came on at least 3 of the job's last 4
+ * regular paydays (all of them, with fewer); irregular ones are those of the categories that
+ * count as `irregular_pay`, and other commission. A category that counts as nothing isn't pay
+ * here. A regular payday is a pay date with regular earnings (commission aside).
  */
 export interface RetirementPaycheckJob {
   employer: { uuid: string; name: string };
@@ -1026,7 +1025,7 @@ export interface RetirementPaycheckJob {
   /** Its irregular earnings in the 12 months; of the same type paid twice 330–400 days apart (a yearly bonus paid a little early), the later only. */
   irregular_cents: number;
   /**
-   * The premiums (PAYCHECK_PREMIUM_TYPES and their subcategories) it takes now, a month: the
+   * The premiums (the categories that count as `health_premium`) it takes now, a month: the
    * middle of its last (up to) 3 paydays that took any × how often those paydays come ÷ 12: 24 for
    * a job paid every two weeks that takes none from a month's third payday and one from each
    * other, else by the rules of paychecks_a_year from their recent gaps (with one, its pay
@@ -1036,11 +1035,18 @@ export interface RetirementPaycheckJob {
   premiums_monthly_cents: number | null;
 }
 
+/** One premium category's share of a hint's premiums a month (its name is the ledger's own). */
+export interface RetirementPaycheckPremium {
+  uuid: string;
+  name: string;
+  monthly_cents: number;
+}
+
 /**
  * What a household person's paychecks say, for the People (salary), Accounts (deferrals and the
  * match), Healthcare (premiums) and Spending tabs: one per person with a paycheck dated on or
- * before the household's today (later ones aren't counted anywhere here). Built-in types mean what
- * they say (PAYCHECK_BUILTIN_TYPES): a line's own `builtin_type`, or its subcategory's built-in parent.
+ * before the household's today (later ones aren't counted anywhere here). A line item means what
+ * its category counts as (PAYCHECK_COUNTS_AS), whatever the category or its group is called.
  * A run rate per job (RetirementPaycheckJob), from the 12 months: pay dates from the day after
  * today, 12 months back, to today. Money is integer cents, deductions as the positive amounts
  * taken from pay; days are 'YYYY-MM-DD'.
@@ -1066,10 +1072,10 @@ export interface RetirementPaycheckHint {
   };
   /**
    * This calendar year's paychecks (today's year, to today), every job's: their own deferrals to
-   * workplace plans (PAYCHECK_DEFERRAL_TYPES, traditional and Roth together; `roth_cents` the Roth
+   * workplace plans (PAYCHECK_DEFERRAL_COUNTS_AS, pre-tax and Roth together; `roth_cents` the Roth
    * part), against the year's elective-deferral (402(g)) limit with the catch-up for their age at
    * the year's end (contributionLimitsFor; `catch_up_cents` its catch-up part, `limit_year` the
-   * year of the IRS table it is from), and the employer's 401(k) match (employer_401k_match lines).
+   * year of the IRS table it is from), and the employer's match (`employer_retirement_match`).
    * Null when no paycheck is dated this year.
    */
   deferrals: {
@@ -1081,10 +1087,14 @@ export interface RetirementPaycheckHint {
     limit_year: number;
     employer_match_cents: number;
   } | null;
-  /** The premiums taken from their pay now, a month: their current jobs' (premiums_monthly_cents), and each type's the same way. Null when none takes any. */
+  /**
+   * The premiums taken from their pay now, a month: their current jobs' (premiums_monthly_cents),
+   * and each premium category's the same way (its uuid and name; those with a figure, in the
+   * tree's order). Null when none takes any.
+   */
   premiums: {
     monthly_cents: number;
-    monthly_by_type: Record<(typeof PAYCHECK_PREMIUM_TYPES)[number], number>;
+    by_category: RetirementPaycheckPremium[];
   } | null;
 }
 

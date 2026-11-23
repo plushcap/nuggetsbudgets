@@ -7,29 +7,30 @@ import { renderWithProviders } from '../../test/renderWithProviders';
 import { apiError, mockApi, type ApiRoute } from '../../test/apiServer';
 import { pinTimeZone } from '../../test/timeZone';
 import { uuidFor } from '../../test/fixtures';
-import { builtin, detailNode, employer, line, paycheck, person } from '../../test/paycheckFixtures';
+import { category, categoryAt, defaultTree, employer, groupOf, lineItem, paycheck, person } from '../../test/paycheckFixtures';
 import PaycheckDetailPage from '../PaycheckDetailPage';
 
 /**
- * One paycheck: the statement from gross to net, each group's lines as printed (earnings with
- * hours and rate), the employer-paid lines apart, the deposits against net pay, the documents.
+ * One paycheck: the statement from gross to net through each group that comes off pay, each
+ * group's line items as printed (with hours and rate) and its total, a group paid on top apart,
+ * the deposits against net pay, the documents.
  */
 
 const robin = person(1, 'Robin');
 const acme = employer(1, 'Acme Corp');
-const anthem = detailNode(1, 'medical', 'Anthem PPO');
+const anthem = category(1, groupOf(defaultTree(), 'Health & benefits'), 'Anthem PPO', { counts_as: 'health_premium', tax_treatment: 'pre_tax' });
 
 const record = paycheck({
   n: 1,
   person: robin,
   employer: acme,
-  lines: [
-    line(1, builtin('regular_pay'), 'REGULAR', '2500.00', { hours: '80.00', rate: '31.2500', ytd_amount: '50000.00' }),
-    line(2, builtin('overtime'), 'OT 1.5', '187.50', { hours: '4.00', rate: '46.8750' }),
-    line(3, builtin('federal_income_tax'), 'FED WH', '-300.00'),
-    line(4, builtin('roth_401k'), 'ROTH 401K', '-134.38'),
-    line(5, anthem, 'MED PRETAX', '-80.50'),
-    line(6, builtin('employer_401k_match'), 'ER MATCH', '107.50'),
+  line_items: [
+    lineItem(1, categoryAt('Earnings › Regular pay'), 'REGULAR', '2500.00', { hours: '80.00', rate: '31.2500', ytd_amount: '50000.00' }),
+    lineItem(2, categoryAt('Earnings › Overtime'), 'OT 1.5', '187.50', { hours: '4.00', rate: '46.8750' }),
+    lineItem(3, categoryAt('Taxes › Federal income tax'), 'FED WH', '-300.00'),
+    lineItem(4, categoryAt('Retirement › Roth 401(k)/403(b)'), 'ROTH 401K', '-134.38'),
+    lineItem(5, anthem, 'MED PRETAX', '-80.50'),
+    lineItem(6, categoryAt('Employer-paid › 401(k) match'), 'ER MATCH', '107.50'),
   ],
   deposits_total: '2100.00',
   deposit_count: 1,
@@ -81,30 +82,37 @@ afterEach(() => {
 describe('A paycheck', () => {
   pinTimeZone('UTC', '2026-11-14T12:00:00Z');
 
-  it('reads from gross pay through each group to net pay, each line as the stub prints it', async () => {
+  it('reads from gross pay through each group to net pay, each line item as the stub prints it, with each group’s total', async () => {
     show();
     expect(await screen.findByRole('heading', { level: 1, name: 'Acme Corp, Nov 13, 2026' })).toBeInTheDocument();
 
     // Gross 2,687.50; less taxes 300, retirement 134.38, health 80.50: net 2,172.62.
     expect(lineOf('From gross to net', 'Gross pay')).toHaveTextContent('$2,687.50');
-    expect(lineOf('From gross to net', 'Less: taxes')).toHaveTextContent('$300.00');
-    expect(lineOf('From gross to net', 'Less: retirement')).toHaveTextContent('$134.38');
-    expect(lineOf('From gross to net', 'Less: health & benefits')).toHaveTextContent('$80.50');
+    expect(lineOf('From gross to net', 'Less: Taxes')).toHaveTextContent('$300.00');
+    expect(lineOf('From gross to net', 'Less: Retirement')).toHaveTextContent('$134.38');
+    expect(lineOf('From gross to net', 'Less: Health & benefits')).toHaveTextContent('$80.50');
     expect(lineOf('From gross to net', 'Net pay')).toHaveTextContent('$2,172.62');
-    expect(within(screen.getByRole('region', { name: 'From gross to net' })).queryByText('Less: other deductions')).toBeNull();
+    expect(within(screen.getByRole('region', { name: 'From gross to net' })).queryByText('Less: Other deductions')).toBeNull();
+    // Each group with line items, in the ledger's order, with its total.
+    const cards = ['Earnings', 'Taxes', 'Retirement', 'Health & benefits', 'Employer-paid'].map((name) => screen.getByRole('region', { name }));
+    cards.slice(1).forEach((card, at) => expect(cards[at].compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy());
+    expect(screen.queryByRole('region', { name: 'Other deductions' })).toBeNull();
+    expect(lineOf('Earnings', 'Total Earnings')).toHaveTextContent('$2,687.50');
+    expect(lineOf('Health & benefits', 'Total Health & benefits')).toHaveTextContent('$80.50');
 
     // Earnings with their hours and rate, and the year to date.
     expect(lineOf('Earnings', 'REGULAR')).toHaveTextContent('$2,500.00');
     expect(lineOf('Earnings', 'REGULAR')).toHaveTextContent('80 h at $31.25');
     expect(lineOf('Earnings', 'REGULAR')).toHaveTextContent('YTD $50,000.00');
     expect(lineOf('Earnings', 'OT 1.5')).toHaveTextContent('4 h at $46.875');
-    // A deduction as printed, under its category path and treatment.
+    // A deduction as printed, under its category and treatment.
     expect(lineOf('Health & benefits', 'MED PRETAX')).toHaveTextContent('$80.50');
-    expect(lineOf('Health & benefits', 'MED PRETAX')).toHaveTextContent('Medical › Anthem PPO · Pre-tax');
+    expect(lineOf('Health & benefits', 'MED PRETAX')).toHaveTextContent('Anthem PPO · Pre-tax');
     expect(lineOf('Retirement', 'ROTH 401K')).toHaveTextContent('Roth 401(k)/403(b) · After-tax');
+    expect(lineOf('Taxes', 'FED WH')).not.toHaveTextContent('·');
     // The employer's match apart: neither gross nor net.
     const employerPaid = within(screen.getByRole('region', { name: 'Employer-paid' }));
-    expect(employerPaid.getByText('Paid by the employer: not part of gross or net pay.')).toBeInTheDocument();
+    expect(employerPaid.getByText('Not part of gross or net pay: paid on top.')).toBeInTheDocument();
     expect(employerPaid.getByText('ER MATCH').closest('.kv-row')).toHaveTextContent('$107.50');
 
     expect(screen.getByText('First check after the raise.')).toBeInTheDocument();

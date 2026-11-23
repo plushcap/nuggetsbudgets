@@ -13,7 +13,7 @@ import PaycheckForm, { paycheckFormFrom } from '../components/paychecks/Paycheck
 import { eyebrowText } from '../components/Eyebrow';
 import { useBreadcrumb } from '../components/shell/pageChrome';
 
-/** Edit a paycheck: /paychecks/:uuid/edit. Its header and every line are saved together (PUT replaces them). */
+/** Edit a paycheck: /paychecks/:uuid/edit. Its header and every line item are saved together (PUT replaces them). */
 const EditPaycheckPage: React.FC = () => {
   const { uuid } = useParams<{ uuid: string }>();
   const query = usePaycheckQuery(uuid);

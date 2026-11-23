@@ -178,9 +178,12 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['POST /api/budget-periods/:uuid/reopen', 'tenantAdmin'], // a closed month opened again; closing it is a member's
   ['POST /api/budget-periods/:uuid/close-earlier', 'tenantAdmin'], // every earlier month closed without its checks
   ['DELETE /api/retirement/plans/:uuid', 'tenantAdmin'], // the base plan with every scenario, no undo; a member deletes a scenario
-  // The paycheck category tree is the ledger's to define (what each line counts as for tax): its
-  // changes are a ledger admin's; members read it, and file lines under it.
+  // The paycheck categories are the ledger's to define (each group's effect on pay, what each
+  // category counts as for tax and the retirement plan): their changes are a ledger admin's;
+  // members read them, and file line items under them.
   ['POST /api/paycheck-categories', 'tenantAdmin'],
+  ['PUT /api/paycheck-categories/order', 'tenantAdmin'],
+  ['POST /api/paycheck-categories/restore-defaults', 'tenantAdmin'],
   ['PUT /api/paycheck-categories/:uuid', 'tenantAdmin'],
   ['DELETE /api/paycheck-categories/:uuid', 'tenantAdmin'],
   ['POST /api/paycheck-categories/:uuid/merge', 'tenantAdmin'],

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { useState } from 'react';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Text, Theme } from '@radix-ui/themes';
 import Combobox, { type ComboboxOption } from '../Combobox';
@@ -19,17 +19,21 @@ function Harness({
   error,
   disabled = false,
   hiddenCount,
+  grouped = false,
 }: {
   onPick?: (name: string) => void;
   multi?: boolean;
   error?: string;
   disabled?: boolean;
   hiddenCount?: number;
+  /** Each fruit under a heading: Cherry under "Stone fruit", the others under "Other fruit". */
+  grouped?: boolean;
 }) {
   const [chosen, setChosen] = useState<string[]>([]);
   const [search, setSearch] = useState('');
   const options: ComboboxOption[] = FRUIT.filter((f) => f.toLowerCase().includes(search.toLowerCase())).map((f) => ({
     key: f,
+    ...(grouped ? { group: f === 'Cherry' ? 'Stone fruit' : 'Other fruit' } : {}),
     content: <Text>{f}</Text>,
     selected: chosen.includes(f),
     keepOpen: multi,
@@ -71,6 +75,37 @@ const active = () => {
 };
 
 describe('Combobox', () => {
+  it('lists options under their headings as groups of the list, and moves through them as one list', async () => {
+    render(<Harness grouped />);
+    await userEvent.click(trigger());
+    const listbox = screen.getByRole('listbox', { name: 'Fruit' });
+    expect(within(within(listbox).getByRole('group', { name: 'Other fruit' })).getAllByRole('option').map((o) => o.textContent)).toEqual(['Apple', 'Banana']);
+    expect(within(within(listbox).getByRole('group', { name: 'Stone fruit' })).getAllByRole('option').map((o) => o.textContent)).toEqual(['Cherry']);
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
+    expect(active()).toBe('Cherry');
+    // A heading is no option: the count is the options'.
+    expect(screen.getByRole('status')).toHaveTextContent('3 results');
+  });
+
+  it('keeps the focus in the search box when a heading is clicked, so the arrows still move', async () => {
+    render(<Harness grouped />);
+    await userEvent.click(trigger());
+    await userEvent.keyboard('{ArrowDown}');
+    const group = within(screen.getByRole('listbox', { name: 'Fruit' })).getByRole('group', { name: 'Stone fruit' });
+    const heading = document.getElementById(group.getAttribute('aria-labelledby') ?? '') as HTMLElement;
+    expect(fireEvent.mouseDown(heading)).toBe(false);
+    await userEvent.click(heading);
+    expect(searchBox()).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(active()).toBe('Banana');
+  });
+
+  it('draws no groups for options without a heading', async () => {
+    render(<Harness />);
+    await userEvent.click(trigger());
+    expect(within(screen.getByRole('listbox', { name: 'Fruit' })).queryByRole('group')).toBeNull();
+  });
+
   it('names its popup by the field, apart from the list', async () => {
     render(<Harness />);
     await userEvent.click(trigger());

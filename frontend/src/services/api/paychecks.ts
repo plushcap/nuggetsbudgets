@@ -9,14 +9,17 @@ import {
   attachmentListResponseSchema,
   employerListQuery,
   employerResponseSchema,
+  paycheckCategoryMergeResponseSchema,
   paycheckCategoryRuleListQuery,
   paycheckCategoryRuleResponseSchema,
   paycheckCategoryTreeSchema,
+  paycheckCategoryWriteResponseSchema,
   paycheckLatestQuery,
   paycheckListQuery,
   paycheckListResponseSchema,
   paycheckReportSchema,
   paycheckResponseSchema,
+  paycheckRestoreDefaultsResponseSchema,
   paycheckSummaryQuery,
   queryString,
   type AttachmentListResponse,
@@ -25,14 +28,18 @@ import {
   type EmployerUpdateBody,
   type PaycheckCategoryCreateBody,
   type PaycheckCategoryMergeBody,
-  type PaycheckCategoryNode,
+  type PaycheckCategoryMergeResponse,
+  type PaycheckCategoryOrderBody,
   type PaycheckCategoryRuleCreateBody,
   type PaycheckCategoryRuleResponse,
   type PaycheckCategoryRuleUpdateBody,
+  type PaycheckCategoryTree,
   type PaycheckCategoryUpdateBody,
+  type PaycheckCategoryWriteResponse,
   type PaycheckListResponse,
   type PaycheckReport,
   type PaycheckResponse,
+  type PaycheckRestoreDefaultsResponse,
   type paycheckCreateSchema,
   type paycheckUpdateSchema,
 } from '@nuggets/shared';
@@ -87,7 +94,7 @@ export const getLatestPaycheck = async (person: string, employer: string): Promi
   }
   if (raw === null || raw === undefined) return null;
   const answer = parseAnswer(latestAnswerSchema, raw, 'latest paycheck');
-  return 'lines' in answer ? answer : answer.paycheck;
+  return 'line_items' in answer ? answer : answer.paycheck;
 };
 
 export const createPaycheck = async (body: PaycheckCreateInput): Promise<PaycheckResponse> =>
@@ -144,28 +151,33 @@ export const deleteEmployer = async (uuid: string): Promise<void> => {
 
 // --- paycheck categories ------------------------------------------------------
 
-export const getPaycheckCategories = async (): Promise<PaycheckCategoryNode[]> =>
-  parseAnswer(paycheckCategoryTreeSchema, await apiGet<unknown>('/paycheck-categories'), 'paycheck categories').categories;
+/** The ledger's tree: every group in order, each with its categories in order. */
+export const getPaycheckCategories = async (): Promise<PaycheckCategoryTree> =>
+  parseAnswer(paycheckCategoryTreeSchema, await apiGet<unknown>('/paycheck-categories'), 'paycheck categories');
 
-/*
- * The writes: the contract names no answer for them (a node of the tree, likely), and the page
- * fetches the tree again after each, so only that one worked is read.
- */
-export const createPaycheckCategory = async (body: PaycheckCategoryCreateBody): Promise<void> => {
-  await apiPost<unknown>('/paycheck-categories', body);
-};
+/** A group (`effect`) or a category of one (`group_uuid`), added (ledger admins). */
+export const createPaycheckCategory = async (body: PaycheckCategoryCreateBody): Promise<PaycheckCategoryWriteResponse> =>
+  parseAnswer(paycheckCategoryWriteResponseSchema, await apiPost<unknown>('/paycheck-categories', body), 'paycheck category');
 
-export const updatePaycheckCategory = async (uuid: string, body: PaycheckCategoryUpdateBody): Promise<void> => {
-  await apiPut<unknown>(`/paycheck-categories/${uuid}`, body);
-};
+/** A group or a category changed: renamed, a group's effect, a category's treatment, counts-as or group (a move). */
+export const updatePaycheckCategory = async (uuid: string, body: PaycheckCategoryUpdateBody): Promise<PaycheckCategoryWriteResponse> =>
+  parseAnswer(paycheckCategoryWriteResponseSchema, await apiPut<unknown>(`/paycheck-categories/${uuid}`, body), 'paycheck category');
 
 export const deletePaycheckCategory = async (uuid: string): Promise<void> => {
   await apiDelete<unknown>(`/paycheck-categories/${uuid}`);
 };
 
-export const mergePaycheckCategory = async (uuid: string, body: PaycheckCategoryMergeBody): Promise<void> => {
-  await apiPost<unknown>(`/paycheck-categories/${uuid}/merge`, body);
-};
+/** A category into another of a group with the same effect, or a group into another group of the same effect: what moved. */
+export const mergePaycheckCategory = async (uuid: string, body: PaycheckCategoryMergeBody): Promise<PaycheckCategoryMergeResponse> =>
+  parseAnswer(paycheckCategoryMergeResponseSchema, await apiPost<unknown>(`/paycheck-categories/${uuid}/merge`, body), 'paycheck category merge');
+
+/** Every group, or every category of one group, in their new order; the tree as it is then. */
+export const reorderPaycheckCategories = async (body: PaycheckCategoryOrderBody): Promise<PaycheckCategoryTree> =>
+  parseAnswer(paycheckCategoryTreeSchema, await apiPut<unknown>('/paycheck-categories/order', body), 'paycheck categories');
+
+/** The defaults missing from the ledger added back (nothing there changes): what was added, and what was left out and why. */
+export const restorePaycheckCategoryDefaults = async (): Promise<PaycheckRestoreDefaultsResponse> =>
+  parseAnswer(paycheckRestoreDefaultsResponseSchema, await apiPost<unknown>('/paycheck-categories/restore-defaults'), 'restored paycheck categories');
 
 // --- category rules -------------------------------------------------------------
 

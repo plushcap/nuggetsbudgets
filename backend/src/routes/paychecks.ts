@@ -11,6 +11,7 @@ import {
   paycheckBulkCreateSchema,
   paycheckCategoryCreateSchema,
   paycheckCategoryMergeSchema,
+  paycheckCategoryOrderSchema,
   paycheckCategoryRuleCreateSchema,
   paycheckCategoryRuleListQuery,
   paycheckCategoryRuleUpdateSchema,
@@ -18,7 +19,7 @@ import {
   paycheckCreateSchema,
   paycheckDepositsSchema,
   paycheckLatestQuery,
-  paycheckLinesSchema,
+  paycheckLineItemsSchema,
   paycheckListQuery,
   paycheckSummaryQuery,
   paycheckUpdateSchema,
@@ -35,14 +36,14 @@ import { DomainError } from '../services/domainErrors.js';
 import { UPLOAD_DIR, type CheckedFile } from '../services/attachments/AttachmentService.js';
 import { ALLOWED_EXTENSIONS, ATTACHMENT_UPLOAD_LIMITS, checkUploadedFile, temporaryUploadName } from '../services/attachments/uploadChecks.js';
 import {
-  addPaycheckLines,
+  addPaycheckLineItems,
   createPaycheck,
   createPaychecks,
   getPaycheck,
   latestPaycheck,
   listPaychecks,
   paycheckSummary,
-  replacePaycheckLines,
+  replacePaycheckLineItems,
   setPaycheckDeposits,
   updatePaycheck,
   type PaycheckActor,
@@ -55,7 +56,15 @@ import {
   paycheckIdForUpload,
 } from '../services/paychecks/attachments.js';
 import { createEmployer, deleteEmployer, listEmployers, updateEmployer } from '../services/paychecks/employers.js';
-import { categoryTree, createCategory, deleteCategory, mergeCategory, updateCategory } from '../services/paychecks/categories.js';
+import {
+  categoryTree,
+  createCategory,
+  deleteCategory,
+  mergeCategory,
+  reorderCategories,
+  restoreDefaults,
+  updateCategory,
+} from '../services/paychecks/categories.js';
 import { createRule, deleteRule, listRules, updateRule } from '../services/paychecks/rules.js';
 
 const logger = createLogger({ service: 'PaycheckRoutes' });
@@ -101,12 +110,12 @@ const text = (value: unknown): string | null => (typeof value === 'string' && va
  * A ledger's paychecks (/api/paychecks): each paystub's gross-to-net detail (services/paychecks).
  * Shared household data: any member reads and writes them. The MCP tools reach most (TOKEN_ROUTES).
  *
- *   GET/POST /                       the list (newest first, paged) / one paycheck with its lines
+ *   GET/POST /                       the list (newest first, paged) / one paycheck with its line items
  *   POST     /bulk                   up to 100, each saved whole or not at all
  *   GET      /latest                 a person's last paycheck from an employer, to copy
- *   GET      /summary                the lines by category, per month or year
- *   GET/PUT/DELETE /:uuid            one paycheck: whole / header and lines replaced / gone
- *   PUT/POST /:uuid/lines            the lines replaced / added, with the new gross and net pay
+ *   GET      /summary                the line items by group and category, per month or year
+ *   GET/PUT/DELETE /:uuid            one paycheck: whole / header and line items replaced / gone
+ *   PUT/POST /:uuid/line-items       the line items replaced / added, with the new gross and net pay
  *   PUT      /:uuid/deposits         the transactions it was deposited as
  *   GET/POST /:uuid/attachments      its documents / added as a form
  *   POST     /:uuid/attachments/base64   one added as base64 (an agent's tool)
@@ -148,12 +157,12 @@ export function createPaychecksRoutes(): Router {
     res.json({ deleted: true, uuid: param(req, 'uuid') });
   }));
 
-  router.put('/:uuid/lines', validateBody(paycheckLinesSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    res.json(await replacePaycheckLines(param(req, 'uuid'), req.body, actorOf(req)));
+  router.put('/:uuid/line-items', validateBody(paycheckLineItemsSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await replacePaycheckLineItems(param(req, 'uuid'), req.body, actorOf(req)));
   }));
 
-  router.post('/:uuid/lines', validateBody(paycheckLinesSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    res.json(await addPaycheckLines(param(req, 'uuid'), req.body, actorOf(req)));
+  router.post('/:uuid/line-items', validateBody(paycheckLineItemsSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await addPaycheckLineItems(param(req, 'uuid'), req.body, actorOf(req)));
   }));
 
   router.put('/:uuid/deposits', validateBody(paycheckDepositsSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
@@ -226,7 +235,17 @@ export function createEmployersRoutes(): Router {
   return router;
 }
 
-/** The paycheck category tree (/api/paycheck-categories): members read it; its changes are a ledger admin's. */
+/**
+ * The paycheck categories (/api/paycheck-categories), groups and their categories: members read
+ * the tree; its changes are a ledger admin's.
+ *
+ *   GET      /                       the tree: every group, each with its categories
+ *   POST     /                       a group (effect) or a category (group_uuid)
+ *   PUT      /order                  every group, or one group's categories, in a new order
+ *   POST     /restore-defaults       the missing defaults added back
+ *   PUT/DELETE /:uuid                a group or category changed / deleted
+ *   POST     /:uuid/merge            merged into another (into_uuid) of the same effect
+ */
 export function createPaycheckCategoriesRoutes(): Router {
   const router = Router();
 
@@ -236,6 +255,14 @@ export function createPaycheckCategoriesRoutes(): Router {
 
   router.post('/', requireTenantAdmin, validateBody(paycheckCategoryCreateSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     res.status(201).json(await createCategory(req.body, req.user.userId));
+  }));
+
+  router.put('/order', requireTenantAdmin, validateBody(paycheckCategoryOrderSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await reorderCategories(req.body, req.user.userId));
+  }));
+
+  router.post('/restore-defaults', requireTenantAdmin, tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await restoreDefaults(req.user.userId));
   }));
 
   router.put('/:uuid', requireTenantAdmin, validateBody(paycheckCategoryUpdateSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
@@ -248,7 +275,7 @@ export function createPaycheckCategoriesRoutes(): Router {
   }));
 
   router.post('/:uuid/merge', requireTenantAdmin, validateBody(paycheckCategoryMergeSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    res.json(await mergeCategory(param(req, 'uuid'), req.body));
+    res.json(await mergeCategory(param(req, 'uuid'), req.body, req.user.userId));
   }));
 
   return router;

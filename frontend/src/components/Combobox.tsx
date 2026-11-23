@@ -22,6 +22,11 @@ export interface ComboboxOption {
    * not counted as a result (the empty message and the spoken count leave it out).
    */
   divider?: boolean;
+  /**
+   * The heading it is listed under ("Taxes"): options in a row with the same one are a
+   * `group` of the list, named by a heading drawn above them. Options without one aren't grouped.
+   */
+  group?: string;
 }
 
 export interface ComboboxProps {
@@ -74,6 +79,17 @@ export interface ComboboxProps {
   after?: React.ReactNode;
   /** The trigger button, so a caller can put the focus back on it (after removing a chip). */
   triggerRef?: React.Ref<HTMLButtonElement>;
+}
+
+/** Runs of options in a row under the same heading (`group`), each with its options' places in the list. */
+function groupRuns(options: readonly ComboboxOption[]) {
+  const runs: { key: string; group: string | undefined; items: { option: ComboboxOption; index: number }[] }[] = [];
+  options.forEach((option, index) => {
+    const last = runs[runs.length - 1];
+    if (last && last.group === option.group) last.items.push({ option, index });
+    else runs.push({ key: String(index), group: option.group, items: [{ option, index }] });
+  });
+  return runs;
 }
 
 /**
@@ -247,6 +263,10 @@ const Combobox: React.FC<ComboboxProps> = ({
         <Popover.Content
           align="start"
           sideOffset={4}
+          // Never wider than the screen less its gutters (Themes' own cap is 480px): a long option
+          // wraps inside it on a phone rather than run off the edge.
+          maxWidth="min(480px, calc(100vw - 32px))"
+          collisionPadding={{ top: 10, bottom: 10, left: 16, right: 16 }}
           aria-labelledby={labelledBy}
           aria-label={labelledBy ? undefined : listLabel}
           style={{
@@ -294,33 +314,48 @@ const Combobox: React.FC<ComboboxProps> = ({
             flexShrink="1"
             style={{ maxHeight: listMaxHeight ? `${Math.min(listMaxHeight, 300)}px` : '300px' }}
           >
-            {options.map((option, index) => (
-              <Flex
-                key={option.key}
-                id={optionId(index)}
-                role="option"
-                aria-selected={option.selected === true}
-                align="center"
-                gap="2"
-                px="3"
-                py="2"
-                onMouseDown={(event) => event.preventDefault()}
-                onMouseMove={() => {
-                  if (index !== active) setHighlighted(index);
-                }}
-                onClick={() => choose(option)}
-                className={`
-                  cursor-pointer text-[var(--gray-12)]
-                  ${option.divider ? 'border-b border-[var(--gray-a5)]' : ''}
-                  ${index === active ? 'bg-[var(--accent-a4)]' : option.selected ? 'bg-[var(--accent-a2)]' : ''}
-                `}
-              >
-                <Flex align="center" gap="2" minWidth="0" flexGrow="1">
-                  {option.content}
+            {groupRuns(options).map((run) => {
+              const rows = run.items.map(({ option, index }) => (
+                <Flex
+                  key={option.key}
+                  id={optionId(index)}
+                  role="option"
+                  aria-selected={option.selected === true}
+                  align="center"
+                  gap="2"
+                  px="3"
+                  py="2"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onMouseMove={() => {
+                    if (index !== active) setHighlighted(index);
+                  }}
+                  onClick={() => choose(option)}
+                  className={`
+                    cursor-pointer text-[var(--gray-12)]
+                    ${option.divider ? 'border-b border-[var(--gray-a5)]' : ''}
+                    ${index === active ? 'bg-[var(--accent-a4)]' : option.selected ? 'bg-[var(--accent-a2)]' : ''}
+                  `}
+                >
+                  <Flex align="center" gap="2" minWidth="0" flexGrow="1">
+                    {option.content}
+                  </Flex>
+                  {option.selected && <Check aria-hidden size={16} className="shrink-0 text-[var(--accent-11)]" />}
                 </Flex>
-                {option.selected && <Check aria-hidden size={16} className="shrink-0 text-[var(--accent-11)]" />}
-              </Flex>
-            ))}
+              ));
+              if (run.group === undefined) return <React.Fragment key={run.key}>{rows}</React.Fragment>;
+              const headingId = `${baseId}-group-${run.key}`;
+              return (
+                <Box key={run.key} role="group" aria-labelledby={headingId}>
+                  {/* A click on a heading keeps the focus in the search box, as a click on an option does. */}
+                  <Box id={headingId} role="presentation" px="3" pt="2" pb="1" onMouseDown={(event) => event.preventDefault()}>
+                    <Text as="div" color="gray" className="caps-label">
+                      {run.group}
+                    </Text>
+                  </Box>
+                  {rows}
+                </Box>
+              );
+            })}
           </Box>
           {resultCount === 0 && (
             <Box px="3" py="4" flexShrink="0">

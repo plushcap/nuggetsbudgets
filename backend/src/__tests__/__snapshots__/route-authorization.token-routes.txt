@@ -111,6 +111,11 @@ read   GET    /api/notifications/rules
 write  PUT    /api/notifications/rules
 read   GET    /api/paycheck-categories
 write  POST   /api/paycheck-categories
+write  DELETE /api/paycheck-categories/:uuid
+write  PUT    /api/paycheck-categories/:uuid
+write  POST   /api/paycheck-categories/:uuid/merge
+write  PUT    /api/paycheck-categories/order
+write  POST   /api/paycheck-categories/restore-defaults
 read   GET    /api/paycheck-category-rules
 write  POST   /api/paycheck-category-rules
 read   GET    /api/paychecks
@@ -119,8 +124,8 @@ read   GET    /api/paychecks/:uuid
 write  PUT    /api/paychecks/:uuid
 write  POST   /api/paychecks/:uuid/attachments/base64
 write  PUT    /api/paychecks/:uuid/deposits
-write  POST   /api/paychecks/:uuid/lines
-write  PUT    /api/paychecks/:uuid/lines
+write  POST   /api/paychecks/:uuid/line-items
+write  PUT    /api/paychecks/:uuid/line-items
 write  POST   /api/paychecks/bulk
 read   GET    /api/paychecks/summary
 read   GET    /api/retirement-basis/accounts/:accountUuid

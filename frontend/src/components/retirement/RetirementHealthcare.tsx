@@ -30,7 +30,7 @@ import { storedSettings } from './planChanges';
 import { retirementErrorText } from './retirementErrors';
 import { RELATIONSHIP_LABELS, ageOn, mediumDate } from './retirementText';
 import { coverOf, coverTotals, firstRetiredCover, healthcareAdults, healthcareChildren, medicareYear, monthsText } from './healthcareFigures';
-import { paycheckHintOf } from './paycheckHints';
+import { paycheckHintOf, premiumsByCategory } from './paycheckHints';
 import type { RetirementTabProps } from './types';
 
 /** Whole dollars: "$1,210". */
@@ -252,7 +252,7 @@ const RetirementHealthcare: React.FC<RetirementTabProps> = ({ answer, plan, base
 
       <TableCard
         title="Adults"
-        description={`Today’s dollars, a month. ${paysNow ? 'Premiums now: the medical, dental and vision premiums their current jobs take, a payday’s (the middle of the last three that took any) at how often those paydays come. ' : ''}A Marketplace plan from when work ends to 65, then Medicare for life.`}
+        description={`Today’s dollars, a month. ${paysNow ? 'Premiums now: what their current jobs take for the paycheck categories that count as a health premium, a payday’s (the middle of the last three that took any) at how often those paydays come. ' : ''}A Marketplace plan from when work ends to 65, then Medicare for life.`}
         minWidth="880px"
         {...(adults.length === 0 ? { empty: <EmptyState bare compact level="none" title="No adults in the plan" description="Add them on People." /> } : {})}
       >
@@ -285,6 +285,12 @@ const RetirementHealthcare: React.FC<RetirementTabProps> = ({ answer, plan, base
                 {paysNow && (
                   <MoneyCell>
                     {premiums ? <Money amount={centsToAmount(premiums.monthly_cents)} /> : '—'}
+                    {premiums &&
+                      premiumsByCategory(premiums).map((part) => (
+                        <Text key={part.uuid} as="div" color="gray" weight="regular" className={SMALL_TEXT}>
+                          {part.text}
+                        </Text>
+                      ))}
                     {premiums && (
                       <Text as="div" color="gray" weight="regular" className={SMALL_TEXT}>
                         From paychecks, at their pay now

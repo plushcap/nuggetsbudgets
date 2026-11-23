@@ -28,6 +28,7 @@ import path from 'path';
 import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { Pool } from 'pg';
+import { PAYCHECK_CATEGORY_DEFAULTS } from '@nuggets/shared';
 import appPool, { db } from '../db.js';
 import { createApp } from '../app.js';
 import { mountRoutes } from '../routes.js';
@@ -197,6 +198,11 @@ describeDb('first-run setup on an empty deployment', () => {
       { user_id: user.id, organization_id: seededOrg.id, is_admin: true },
     ]);
     expect(await rows('SELECT id FROM tenants')).toEqual([{ id: seededTenant.id }]);
+    // The seeded ledger has the default paycheck categories, as every ledger does (the
+    // categories migration seeded the ones there were).
+    expect((await rows<{ default_key: string }>('SELECT default_key FROM paycheck_categories WHERE tenant_id = $1 ORDER BY default_key', [seededTenant.id])).map((r) => r.default_key)).toEqual(
+      PAYCHECK_CATEGORY_DEFAULTS.flatMap((g) => [g.default_key, ...g.categories.map((c) => c.default_key)]).sort(),
+    );
     expect(await rows('SELECT user_id, tenant_id, is_admin FROM tenant_users')).toEqual([
       { user_id: user.id, tenant_id: seededTenant.id, is_admin: true },
     ]);
