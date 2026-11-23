@@ -338,6 +338,7 @@ export const TRANSACTION_TYPE_LABELS: VocabularyLabels<typeof TRANSACTION_TYPES>
   transfer: 'Transfer',
   'starting balance': 'Starting Balance',
   'balance adjustment': 'Balance Adjustment',
+  'savings move': 'Savings Move',
 };
 
 export const TRANSACTION_STATUS_LABELS: VocabularyLabels<typeof TRANSACTION_STATUSES> = {

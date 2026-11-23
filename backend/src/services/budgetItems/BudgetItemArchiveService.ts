@@ -13,7 +13,7 @@ import { ControlPlaneError } from '../controlPlaneErrors.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { oneRow } from '../../utils/present.js';
 import { tenantMoneyText } from '../tenantMoneyFormat.js';
-import { budgetExpenseType, budgetItemStatus, mergeUnlinksGoalsMessage, sameBudgetItemKind } from '@nuggets/shared';
+import { BUDGET_ACTUAL_TYPES, budgetExpenseType, budgetItemStatus, mergeUnlinksGoalsMessage, sameBudgetItemKind, transactionType } from '@nuggets/shared';
 
 const logger = createLogger({ service: 'BudgetItemArchiveService' });
 
@@ -193,7 +193,8 @@ async function mergeShortfallCents(item: Item, into: Item, intoPeriodItem: numbe
          FROM transactions t
          JOIN budget_period bp ON bp.id = t.budget_period_id
         WHERE t.budget_item_id = ${item.id}
-          AND t.type IN ('expense', 'income')
+          -- What the actual counts (calculate_remaining_for_period_item): a savings move's filed side too.
+          AND t.type = ANY(${[...BUDGET_ACTUAL_TYPES]}::text[])
           AND t.transaction_date >= (SELECT MIN(start_date) FROM budget_period)
           AND bp.start_date <= (SELECT start_date FROM cutoff)) AS moved_actual
   `.execute(getDb());
@@ -566,6 +567,25 @@ export class BudgetItemArchiveService {
 
     // Each budget event to the target's row in the same period. Its starting
     // balance isn't the target's own (which a new starting date moves).
+    // A savings move side whose other side is gone (only a write outside the app leaves one)
+    // can't be filed under another item: the database refuses it at COMMIT. Say which, rather
+    // than fail; its budget item cleared (or the row made an expense), the item merges.
+    const lone = await getDb()
+      .selectFrom('transactions')
+      .select('uuid')
+      .where('budget_item_id', '=', item.id)
+      .where('type', '=', transactionType.enum['savings move'])
+      .where('transfer_transaction_id', 'is', null)
+      .executeTakeFirst();
+    if (lone) {
+      throw new DomainError(
+        409,
+        'SAVINGS_MOVE_PAIR_ONLY',
+        'A savings move filed under this item has no other side any more, so it can’t move to another item. Clear its budget item, or make it an expense, then merge.',
+        { transaction_uuid: lone.uuid },
+      );
+    }
+
     await sql`
       UPDATE budget_period_transactions bpt
          SET budget_item_id = ${into.id}::int, budget_period_item_id = target.id,

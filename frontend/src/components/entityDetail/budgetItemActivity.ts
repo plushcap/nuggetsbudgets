@@ -55,9 +55,14 @@ export function eventLabel(event: Pick<BudgetEventHistory, 'eventType' | 'transa
   return intoItem(event) ? 'Budgeted' : 'Budget reduced';
 }
 
-/** What a transaction did to the item: spent from it, received into it, refunded to it, or moved. */
+/**
+ * What a transaction did to the item: spent from it, received into it, refunded to it, or moved.
+ * A savings move's side filed under the item counts in it: money set aside out of the account
+ * ("Saved", the side that leaves it) or brought back in from savings ("From savings").
+ */
 export function transactionLabel(transaction: Pick<Transaction, 'amount' | 'type'>, item: Pick<BudgetItem, 'expense_type'>): string {
   if (transaction.type === transactionType.enum.transfer) return 'Transfer';
+  if (transaction.type === transactionType.enum['savings move']) return centsOf(transaction.amount) <= 0 ? 'Saved' : 'From savings';
   if (centsOf(transaction.amount) <= 0) return 'Spent';
   return item.expense_type === budgetExpenseType.enum.Income ? 'Received' : 'Refund';
 }

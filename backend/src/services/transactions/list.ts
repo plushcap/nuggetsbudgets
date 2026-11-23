@@ -86,6 +86,12 @@ export type TransactionDetail = Omit<Selectable<Transactions>, 'transaction_date
   merchant_name: string | null;
   assigned_user: string | null;
   parent_transaction_uuid: string | null;
+  /** The other side of its pair (a transfer, a payment or a savings move), or null: its uuid, account and budget item. */
+  transfer_transaction_uuid: string | null;
+  transfer_account_uuid: string | null;
+  transfer_account_name: string | null;
+  transfer_budget_item_uuid: string | null;
+  transfer_budget_item_name: string | null;
   /** The closed budget period that locks it, by name (as the lists say it), or null. */
   closed_period_name: string | null;
   tags: TagJson[];
@@ -395,6 +401,13 @@ export async function getTransactionDetail(uuid: string): Promise<TransactionDet
       m.name as merchant_name,
       u_assigned.first_name || ' ' || u_assigned.last_name as assigned_user,
       parent_t.uuid as parent_transaction_uuid,
+      -- The other side of its pair (a transfer, a payment or a savings move): a savings move's
+      -- side takes a budget item only while this one has none.
+      pair_t.uuid as transfer_transaction_uuid,
+      pair_a.uuid as transfer_account_uuid,
+      pair_a.name as transfer_account_name,
+      pair_bi.uuid as transfer_budget_item_uuid,
+      pair_bi.name as transfer_budget_item_name,
       COALESCE(
         (SELECT jsonb_agg(
           jsonb_build_object(
@@ -458,6 +471,9 @@ export async function getTransactionDetail(uuid: string): Promise<TransactionDet
     LEFT JOIN merchants m ON t.merchant_id = m.id
     LEFT JOIN users u_assigned ON t.assigned_to = u_assigned.id
     LEFT JOIN transactions parent_t ON t.parent_transaction_id = parent_t.id
+    LEFT JOIN transactions pair_t ON t.transfer_transaction_id = pair_t.id
+    LEFT JOIN accounts pair_a ON pair_t.account_id = pair_a.id
+    LEFT JOIN budget_items pair_bi ON pair_t.budget_item_id = pair_bi.id
     WHERE t.id = ${transactionId}
   `.execute(getDb());
   const row = result.rows[0];

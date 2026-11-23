@@ -65,6 +65,12 @@ describe('a transaction in the activity stream', () => {
     expect(transactionLabel({ amount: 12, type: 'income' }, { expense_type: 'Income' })).toBe('Received');
     expect(transactionLabel({ amount: -12, type: 'transfer' }, { expense_type: 'Savings' })).toBe('Transfer');
   });
+
+  // A savings move's side filed under the item counts in it: set aside, or brought back in.
+  it('says a savings move was saved, or came back from savings', () => {
+    expect(transactionLabel({ amount: -500, type: 'savings move' }, { expense_type: 'Expense' })).toBe('Saved');
+    expect(transactionLabel({ amount: 2000, type: 'savings move' }, { expense_type: 'Income' })).toBe('From savings');
+  });
 });
 
 describe('activityRows', () => {

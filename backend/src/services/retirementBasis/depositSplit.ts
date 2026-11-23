@@ -97,10 +97,10 @@ export interface DepositText {
  * that says anything else besides (a rollover, a transfer, an exchange, a conversion, a
  * recharacterization, a loan, earnings, an adjustment, a reversal, a forfeiture, a redeposit, a
  * matching gift, a market move, investment income, a fee). Anything else is left for a member (or
- * a rule) to say.
+ * a rule) to say. A savings move is a transfer here: money moved in, which a member tags.
  */
 export function ordinaryContribution(tx: DepositText): boolean {
-  if (tx.counterpart_account_id !== null || tx.type === transactionType.enum.transfer) return false;
+  if (tx.counterpart_account_id !== null || tx.type === transactionType.enum.transfer || tx.type === transactionType.enum['savings move']) return false;
   const texts = [tx.description, tx.import_description].filter((text): text is string => !!text);
   const says = (text: string) => CONTRIBUTION_DESCRIPTION.test(text) || CONTRIBUTION_SOURCE_WORDS.some(([, words]) => words.test(text));
   if (!texts.some(says)) return false;

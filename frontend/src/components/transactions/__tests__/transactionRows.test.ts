@@ -90,6 +90,7 @@ describe('the transaction table row labels', () => {
     expect(typeLabel('balance adjustment' as Transaction['type'])).toBe('Balance Adjustment');
     expect(shortTypeLabel('balance adjustment' as Transaction['type'])).toBe('Adjustment');
     expect(shortTypeLabel('starting balance' as Transaction['type'])).toBe('Starting');
+    expect(shortTypeLabel('savings move')).toBe('Savings move');
     // A value from before today's list, as it is.
     expect(shortTypeLabel('refund' as Transaction['type'])).toBe('refund');
   });

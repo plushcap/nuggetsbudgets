@@ -4,7 +4,17 @@ import { getDb } from '../../db/withTenant.js';
 import { asId, firstMissingReference, tenantTagIds } from '../tenantReferences.js';
 import { createLogger } from '../../utils/logger.js';
 import { toCents, centsToAmount, centsToNumber } from '../../utils/money.js';
-import { badRequest, incomeOnLiability, invalidReference, invalidTagReference, invalidUuidReference, notFound, splitOfSplitRefused, transferSplitRefused } from './refusal.js';
+import {
+  badRequest,
+  incomeOnLiability,
+  invalidReference,
+  invalidTagReference,
+  invalidUuidReference,
+  notFound,
+  savingsMoveSplitRefused,
+  splitOfSplitRefused,
+  transferSplitRefused,
+} from './refusal.js';
 import { INCOME_ON_LIABILITY_SPLIT_ERROR, isIncomeOnLiability } from './rules.js';
 import { periodItemId } from './lookup.js';
 import { lockingTransactions } from './locks.js';
@@ -148,6 +158,8 @@ export async function splitTransaction(uuid: string, splits: SplitInput[], split
   // A side of a transfer isn't split, nor split again: one split before the rule
   // keeps its splits until it is unsplit.
   if (parent.transfer_transaction_id !== null) throw transferSplitRefused();
+  // Nor a savings move left without its other side: its splits would be savings moves with no pair.
+  if (parent.type === transactionType.enum['savings move']) throw savingsMoveSplitRefused();
 
   // The splits take the parent's type and account, and a liability account takes no
   // income: an income on one from before that rule is refused here, not by the

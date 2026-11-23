@@ -1,5 +1,5 @@
 import React from 'react';
-import { Box, Select } from '@radix-ui/themes';
+import { Box, Select, Text } from '@radix-ui/themes';
 import { FieldCaption, FieldStatus, ReadOnlyValue, type FieldSaveStatus } from './TransactionFieldParts';
 
 export interface SelectFieldOption {
@@ -27,6 +27,8 @@ interface TransactionSelectFieldProps {
   onChange: (value: string) => void;
   /** What the field shows while it isn't edited. */
   display: React.ReactNode;
+  /** A line under the select while it is edited, which the select is described by. */
+  hint?: string | undefined;
 }
 
 /** One of the transaction's fields that is picked from a list (type, status, period, …). */
@@ -42,6 +44,7 @@ export const TransactionSelectField: React.FC<TransactionSelectFieldProps> = ({
   placeholder,
   onChange,
   display,
+  hint,
 }) => {
   const unlisted = keepUnlistedValue && value !== '' && !options.some((option) => option.value === value);
   // The list's own label (not one an object inherits, like `constructor`).
@@ -54,7 +57,13 @@ export const TransactionSelectField: React.FC<TransactionSelectFieldProps> = ({
       </FieldCaption>
       {editing ? (
         <Select.Root value={value} onValueChange={onChange} size="3">
-          <Select.Trigger id={id} variant="surface" className="w-full" {...(placeholder === undefined ? {} : { placeholder })} />
+          <Select.Trigger
+            id={id}
+            variant="surface"
+            className="w-full"
+            {...(placeholder === undefined ? {} : { placeholder })}
+            {...(hint === undefined ? {} : { 'aria-describedby': `${id}-hint` })}
+          />
           <Select.Content>
             {options.map((option) => (
               <Select.Item key={option.value} value={option.value}>
@@ -66,6 +75,11 @@ export const TransactionSelectField: React.FC<TransactionSelectFieldProps> = ({
         </Select.Root>
       ) : (
         <ReadOnlyValue>{display}</ReadOnlyValue>
+      )}
+      {editing && hint !== undefined && (
+        <Text as="p" id={`${id}-hint`} color="gray" mt="1" className="note-text">
+          {hint}
+        </Text>
       )}
     </Box>
   );

@@ -10,17 +10,18 @@ import { merchantOwnTransactions } from '../merchants/merchantSpending.js';
  * range of days, ranked by what was spent with them.
  *
  * A merchant's figure is its page's net (merchantSpending.ts: the pre-signed SUM(amount) of its
- * own transactions, a split counted once, by its parent), over the rows that are spending: the
- * types the budget's actuals count (calculate_actual_for_period_item: income and expense). A
- * transfer, a card payment, an opening balance or a balance adjustment moves money between the
- * household's own accounts, so it isn't spending with anyone. A refund is income or an expense
+ * own transactions, a split counted once, by its parent), over the rows that are spending: income
+ * and expense, as the budget's actuals count them (calculate_actual_for_period_item). A
+ * transfer, a card payment, a savings move (whose filed side the budget counts too), an opening
+ * balance or a balance adjustment moves money between the household's own accounts, so it isn't
+ * spending with anyone. A refund is income or an expense
  * above zero, and takes from the merchant's spending. Only merchants with net spending (below
  * zero) are ranked: one that paid the household more than it took isn't a place money went.
  *
  * The range is the transaction's own calendar day, inclusive. Under RLS, on plain columns.
  */
 
-/** The transaction types that are spending (and refunds of it), as the budget counts them. */
+/** The transaction types that are spending (and refunds of it). */
 const SPENDING_TYPES = ['expense', 'income'];
 
 /** How many merchants the chart shows. */

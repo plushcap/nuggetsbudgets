@@ -7,6 +7,7 @@ import {
   TRANSACTION_STATUSES,
   TRANSACTION_STATUS_LABELS,
   TRANSACTION_TYPE_LABELS,
+  savingsMoveTakesItemType,
   transactionReviewStatus,
   transactionType,
   vocabularyLabel,
@@ -19,7 +20,13 @@ import { DateUtils } from '../../utils/dateUtils';
 import { personName } from '../../utils/personName';
 import { websiteHref } from '../../utils/safeUrls';
 import { chosenColourProps } from '../../utils/textColor';
-import { TRANSACTION_TYPE_OPTIONS } from '../../utils/vocabularyOptions';
+import {
+  PAIR_TRANSACTION_TYPE_OPTIONS,
+  SINGLE_TRANSACTION_TYPE_OPTIONS,
+  pairWord,
+  sentence,
+  sentenceLabels,
+} from '../../utils/vocabularyOptions';
 import FormActions from '../FormActions';
 import KeyValueList, { KeyValueRow } from '../KeyValueList';
 import RadixDatePicker, { isTypedDateValid } from '../RadixDatePicker';
@@ -31,6 +38,7 @@ import { AmountField } from './AmountField';
 import { BudgetItemField } from './BudgetItemField';
 import { ExternalIdField, ExternalLinkField } from './ExternalReferenceFields';
 import { MerchantField } from './MerchantField';
+import { isTransferSide } from './SplitAllocationsCard';
 import { FieldCaption, FieldStatus } from './TransactionFieldParts';
 import { TransactionSelectField } from './TransactionSelectField';
 import { TransactionTagsField } from './TransactionTagsField';
@@ -44,14 +52,7 @@ const idFromChoice = (choice: string) => (choice && choice !== NONE ? parseInt(c
 /** What a row shows for a field with nothing in it. */
 const NOTHING = '—';
 
-/**
- * A vocabulary's label as the page words everything else, in sentence case: "Needs Review" is
- * "Needs review", "Starting Balance" is "Starting balance".
- */
-const sentence = (label: string): string => label.charAt(0) + label.slice(1).toLowerCase();
-/** A vocabulary's labels in sentence case, for a select to name a value outside its options by. */
-const sentenceLabels = (labels: Readonly<Record<string, string>>): Record<string, string> =>
-  Object.fromEntries(Object.entries(labels).map(([value, label]) => [value, sentence(label)]));
+// The vocabularies' labels in sentence case, as the page words everything else.
 const TYPE_LABELS = sentenceLabels(TRANSACTION_TYPE_LABELS);
 const STATUS_LABELS = sentenceLabels(TRANSACTION_STATUS_LABELS);
 const REVIEW_LABELS = sentenceLabels(REVIEW_STATUS_LABELS);
@@ -71,6 +72,58 @@ const REVIEW_TONE: Record<string, StatusTone> = {
   [transactionReviewStatus.enum.reviewed]: 'green',
   [transactionReviewStatus.enum.flagged]: 'red',
   [transactionReviewStatus.enum['needs review']]: 'amber',
+};
+
+/**
+ * Whether this side of a savings move takes no budget item because the other side has one: a
+ * savings move counts in the budget on one side at most (the server refuses a second, 409
+ * SAVINGS_MOVE_ONE_SIDE). `type` is the type the side has (or, while it is edited, is being given).
+ */
+export const otherSideCountsInBudget = (transaction: TransactionWithSplits, type: string | null | undefined): boolean =>
+  isTransferSide(transaction) &&
+  type === transactionType.enum['savings move'] &&
+  (transaction.transfer_budget_item_uuid ?? transaction.transfer_budget_item_name ?? null) !== null;
+
+/** The other side's page, with this one to come back to. */
+const otherSideHref = (transaction: TransactionWithSplits, otherUuid: string): string =>
+  `/transactions/${encodeURIComponent(otherUuid)}?${new URLSearchParams({ returnTo: `/transactions/${transaction.uuid}` })}`;
+
+/**
+ * The other side of a pair (a transfer, a payment or a savings move): its account, a link to
+ * its page, and the budget item it is filed under, when it has one (a savings move's side that
+ * counts in the budget).
+ */
+const OtherSideRow: React.FC<{ transaction: TransactionWithSplits }> = ({ transaction }) => {
+  const otherUuid = transaction.transfer_transaction_uuid ?? null;
+  const accountName = transaction.transfer_account_name ?? null;
+  const itemName = transaction.transfer_budget_item_name ?? null;
+  const itemUuid = transaction.transfer_budget_item_uuid ?? null;
+  const counts = otherSideCountsInBudget(transaction, transaction.type);
+  const item =
+    itemName === null ? null : itemUuid ? (
+      <Link asChild>
+        <RouterLink to={`/budget-items/${itemUuid}/view`}>{itemName}</RouterLink>
+      </Link>
+    ) : (
+      itemName
+    );
+  return (
+    <KeyValueRow
+      label="Other side"
+      value={
+        otherUuid ? (
+          <Link asChild>
+            <RouterLink to={otherSideHref(transaction, otherUuid)} title={`Open the other side of this ${pairWord(transaction.type)}`}>
+              {accountName ?? 'The linked transaction'}
+            </RouterLink>
+          </Link>
+        ) : (
+          (accountName ?? NOTHING)
+        )
+      }
+      {...(item === null ? {} : { valueNote: <>{counts ? 'Counts in the budget under ' : 'Under '}{item}</> })}
+    />
+  );
 };
 
 interface TransactionInfoCardProps {
@@ -100,12 +153,19 @@ const TransactionFacts: React.FC<{
   const status = vocabularyLabel(STATUS_LABELS, transaction.status);
   const review = vocabularyLabel(REVIEW_LABELS, transaction.review_status);
   const linkHref = websiteHref(transaction.external_link);
+  const pairSide = isTransferSide(transaction);
   // One of the period and the item without the other. A split parent's items are its splits',
-  // and a side of a transfer has none to have.
+  // and a side of a transfer or a payment has none to have. Both sides of a savings move are
+  // filed under its period, and one side at most has an item, so a period without an item is
+  // its usual state there: only an item without a period is partly assigned.
   const partlyAssigned =
     !transaction.is_split_parent &&
-    (transaction.transfer_transaction_id ?? null) === null &&
-    !!transaction.budget_period_name !== !!transaction.budget_item_name;
+    (pairSide
+      ? transaction.type === transactionType.enum['savings move'] && !!transaction.budget_item_name && !transaction.budget_period_name
+      : !!transaction.budget_period_name !== !!transaction.budget_item_name);
+  // A savings move counts in the budget on one side at most: the other side's.
+  const otherCounts = !transaction.budget_item_name && otherSideCountsInBudget(transaction, transaction.type);
+  const budgetItemNote = otherCounts ? 'The other side counts in the budget' : partlyAssigned ? 'Partial budget assignment' : null;
 
   return (
     <KeyValueList>
@@ -141,9 +201,10 @@ const TransactionFacts: React.FC<{
         }
       />
       <KeyValueRow label="Date" value={DateUtils.formatForDisplay(transaction.transaction_date)} />
+      {pairSide && <OtherSideRow transaction={transaction} />}
       <KeyValueRow
         label="Budget item"
-        {...(partlyAssigned ? { note: 'Partial budget assignment' } : {})}
+        {...(budgetItemNote === null ? {} : { note: budgetItemNote })}
         value={
           transaction.is_split_parent ? (
             <Text color="gray">On each split</Text>
@@ -246,11 +307,34 @@ export const TransactionInfoCard: React.FC<TransactionInfoCardProps> = ({
   const status = values.status ?? '';
   const reviewStatus = values.review_status ?? '';
 
-  // A liability account takes no income (the server refuses one). One from before that
-  // rule keeps Income shown, so it saves as it is.
-  const typeOptions = TRANSACTION_TYPE_OPTIONS.filter(
-    (t) => t !== 'income' || transaction.account_class !== 'Liability' || transaction.type === transactionType.enum.income,
+  // A side of a pair (a transfer, a payment or a savings move) is one of those three, and its
+  // type changes with its other side's, as the server changes both. A savings move moves money
+  // between two accounts, so a pair on one account (a balance carried into the next period)
+  // isn't offered one. Any other transaction is written on its own: never a savings move, which
+  // is made as a pair (the server refuses one, SAVINGS_MOVE_PAIR_ONLY). A liability account takes
+  // no income (the server refuses one); one from before that rule keeps Income shown, so it
+  // saves as it is.
+  const pairSide = isTransferSide(transaction);
+  const oneAccount = (transaction.transfer_account_uuid ?? null) !== null && transaction.transfer_account_uuid === transaction.account_uuid;
+  const typeOptions = (
+    pairSide
+      ? PAIR_TRANSACTION_TYPE_OPTIONS.filter((t) => t !== transactionType.enum['savings move'] || !oneAccount)
+      : SINGLE_TRANSACTION_TYPE_OPTIONS.filter(
+          (t) => t !== transactionType.enum.income || transaction.account_class !== 'Liability' || transaction.type === transactionType.enum.income,
+        )
   ).map((t) => ({ value: t, label: sentence(TRANSACTION_TYPE_LABELS[t]) }));
+  // This side of a savings move takes no budget item while the other side has one.
+  const otherSideUuid = transaction.transfer_transaction_uuid ?? null;
+  const budgetItemLocked = otherSideCountsInBudget(transaction, type) && !values.budget_item_id;
+  // A savings move's side (or one being made one) is offered no Transfer line, whose actual counts
+  // in no budget total (the server refuses one, 400 SAVINGS_MOVE_ITEM_KIND); the item it has stays
+  // shown.
+  const itemChoices =
+    type === transactionType.enum['savings move']
+      ? budgetItems.filter(
+          (item) => savingsMoveTakesItemType(item.expense_type) || item.id === values.budget_item_id || item.id === transaction.budget_item_id,
+        )
+      : budgetItems;
 
   return (
     <SectionCard
@@ -314,6 +398,7 @@ export const TransactionInfoCard: React.FC<TransactionInfoCardProps> = ({
             labels={TYPE_LABELS}
             onChange={(value) => changeField('type', value as EditTransactionFormData['type'], true)}
             display={null}
+            {...(pairSide ? { hint: `Changes both sides of this ${pairWord(type)}.` } : {})}
           />
 
           <BudgetItemField
@@ -322,9 +407,25 @@ export const TransactionInfoCard: React.FC<TransactionInfoCardProps> = ({
             isSplitParent={transaction.is_split_parent}
             value={values.budget_item_id ?? null}
             onChange={(budgetItemId) => changeField('budget_item_id', budgetItemId, true)}
-            budgetItems={budgetItems}
+            budgetItems={itemChoices}
             budgetItemName={transaction.budget_item_name ?? null}
             budgetItemUuid={transaction.budget_item_uuid ?? null}
+            {...(budgetItemLocked
+              ? {
+                  lockedReason: (
+                    <>
+                      The other side of this savings move counts in the budget
+                      {transaction.transfer_budget_item_name ? `, under ${transaction.transfer_budget_item_name}` : ''}, and only one side
+                      does.{' '}
+                      {otherSideUuid && (
+                        <Link asChild>
+                          <RouterLink to={otherSideHref(transaction, otherSideUuid)}>Open the other side</RouterLink>
+                        </Link>
+                      )}
+                    </>
+                  ),
+                }
+              : {})}
           />
 
           <TransactionSelectField

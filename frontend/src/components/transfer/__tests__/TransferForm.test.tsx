@@ -79,3 +79,34 @@ describe('TransferForm with an amount it cannot read', () => {
     ]);
   });
 });
+
+// A savings move's budget item is on one side at most, and counts under a budget period, as
+// POST /transfer requires; a transfer's or a payment's items aren't sent, so aren't checked.
+describe('TransferForm with a savings move', () => {
+  const move = {
+    source_account_id: 1, destination_account_id: 2, amount: 500, transaction_date: '2026-10-31',
+    type: 'savings move' as const, description: '', budget_period_id: 10, from_budget_item_id: null, to_budget_item_id: null,
+  };
+  const problems = (data: object) => transferFormSchema.safeParse(data).error?.issues.map((i) => [i.path[0], i.message]) ?? [];
+
+  it('takes a budget item on either side, or on none', () => {
+    expect(problems(move)).toEqual([]);
+    expect(problems({ ...move, from_budget_item_id: 7 })).toEqual([]);
+    expect(problems({ ...move, to_budget_item_id: 8 })).toEqual([]);
+  });
+
+  it('refuses one on both sides', () => {
+    expect(problems({ ...move, from_budget_item_id: 7, to_budget_item_id: 8 })).toEqual([['to_budget_item_id', 'Only one side counts in the budget.']]);
+  });
+
+  it('needs the budget period it counts in', () => {
+    expect(problems({ ...move, from_budget_item_id: 7, budget_period_id: null })).toEqual([
+      ['budget_period_id', 'Choose the budget period the savings move counts in.'],
+    ]);
+    expect(problems({ ...move, budget_period_id: null })).toEqual([]);
+  });
+
+  it('leaves a transfer’s unsent items unchecked', () => {
+    expect(problems({ ...move, type: 'transfer', from_budget_item_id: 7, to_budget_item_id: 8, budget_period_id: null })).toEqual([]);
+  });
+});

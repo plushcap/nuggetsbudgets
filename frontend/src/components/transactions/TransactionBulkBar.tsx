@@ -7,6 +7,7 @@ import type { BudgetItem, Tag, Transaction, User } from '../../services/api';
 import { isSessionExpiredError } from '../../services/api/base';
 import { useApplyTagsToTransactionsMutation, useBulkUpdateTransactionsMutation } from '../../hooks/queries';
 import { apiErrorMessage } from '../../utils/errors';
+import { bothSidesRefusal } from '../../utils/savingsMoves';
 import { logger } from '../../utils/logger';
 import { personName } from '../../utils/personName';
 import RadixBudgetItemSelector from '../RadixBudgetItemSelector';
@@ -71,7 +72,9 @@ const TransactionBulkBar: React.FC<TransactionBulkBarProps> = ({ selected, budge
     // An expired session has its own message (AuthContext); don't add a second.
     if (isSessionExpiredError(error)) return;
     logger.error({ err: error, selected: selected.length }, fallback);
-    toast.error(apiErrorMessage(error, fallback));
+    // Both sides of one savings move given a budget item: said as that, not as the server's
+    // words for a side whose other side was filed before.
+    toast.error(bothSidesRefusal(error, selected.map((transaction) => transaction.uuid)) ?? apiErrorMessage(error, fallback));
   };
 
   const finish = (message: string) => {

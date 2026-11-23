@@ -83,6 +83,7 @@ const valueLabels: Record<string, string> = {
   transfer: 'Transfer',
   'starting balance': 'Starting balance',
   'balance adjustment': 'Balance adjustment',
+  'savings move': 'Savings move',
   'needs review': 'Needs review',
   reviewed: 'Reviewed',
   flagged: 'Flagged',

@@ -4,7 +4,15 @@ import { getDb } from '../../db/withTenant.js';
 import { firstMissingReference, tenantTagIds } from '../tenantReferences.js';
 import { createLogger } from '../../utils/logger.js';
 import { readCents, invalidAmountAnswer, centsToAmount, MAX_AMOUNT_TEXT } from '../../utils/money.js';
-import { badRequest, incomeOnLiability, invalidReference, invalidTagReference, notFound, TransactionRefusal } from './refusal.js';
+import {
+  badRequest,
+  incomeOnLiability,
+  invalidReference,
+  invalidTagReference,
+  notFound,
+  savingsMovePairOnly,
+  TransactionRefusal,
+} from './refusal.js';
 import { periodItemId, recordNetWorth } from './lookup.js';
 import { assertPeriodsOpen, closedAmong } from '../budgetPeriods/closedPeriods.js';
 import {
@@ -140,6 +148,8 @@ export async function createTransaction(body: TransactionCreateInput): Promise<C
   if (!('cents' in read)) throw new TransactionRefusal(400, invalidAmountAnswer('amount', read.problem));
   const amountCents = read.cents;
   if (!TRANSACTION_TYPES.includes(type)) throw badRequest(INVALID_TYPE_ERROR);
+  // A savings move is a pair, made by POST /api/transfer.
+  if (type === transactionType.enum['savings move']) throw savingsMovePairOnly();
   if (isIncomeOnLiability(type, account.type)) throw incomeOnLiability();
 
   const budget_period_item_id =

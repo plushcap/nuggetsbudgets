@@ -7,6 +7,7 @@ import RadixBudgetItemSelector from '../RadixBudgetItemSelector';
 import { FieldCaption, FieldStatus, ReadOnlyValue, type FieldSaveStatus } from './TransactionFieldParts';
 
 const CAPTION_ID = 'transaction-budget-item';
+const LOCKED_ID = 'transaction-budget-item-locked';
 
 interface BudgetItemFieldProps {
   editing: boolean;
@@ -20,6 +21,11 @@ interface BudgetItemFieldProps {
   /** The transaction's budget item, shown while it isn't edited. */
   budgetItemName: string | null;
   budgetItemUuid: string | null;
+  /**
+   * Why this transaction takes no budget item now (the other side of its savings move counts in
+   * the budget): the picker is off, with this line under it.
+   */
+  lockedReason?: React.ReactNode;
 }
 
 /** The transaction's budget item, with a link to the item's rules. */
@@ -32,6 +38,7 @@ export const BudgetItemField: React.FC<BudgetItemFieldProps> = ({
   budgetItems,
   budgetItemName,
   budgetItemUuid,
+  lockedReason,
 }) => {
   // The chosen item's uuid, once the budget items have loaded: until then there is no link to
   // its rules (it was `/budget-items/undefined/rules`).
@@ -54,8 +61,15 @@ export const BudgetItemField: React.FC<BudgetItemFieldProps> = ({
             value={value}
             onChange={onChange}
             budgetItems={budgetItems}
-            placeholder="Select a budget item..."
+            placeholder={lockedReason ? 'No budget item' : 'Select a budget item...'}
+            disabled={!!lockedReason}
+            {...(lockedReason ? { 'aria-describedby': LOCKED_ID } : {})}
           />
+          {lockedReason && (
+            <Text as="p" id={LOCKED_ID} color="gray" mt="2" className="note-text">
+              {lockedReason}
+            </Text>
+          )}
           {/* The chosen budget item, with a link to its rules */}
           {value ? (
             <Flex align="center" justify="between" mt="2">

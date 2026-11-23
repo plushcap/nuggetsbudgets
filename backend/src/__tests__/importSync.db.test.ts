@@ -287,6 +287,48 @@ describe('SimpleFin sync', () => {
     expect(await rows(account.id)).toMatchObject([{ amount: '-55.00', import_amount: '-61.25', status: 'cleared' }]);
   });
 
+  it('links a savings move entered by hand to its bank row, and it stays a savings move under its budget item', async () => {
+    const account = await linkedAccount('savings-move');
+    const savings = (await tenant.pool.query(
+      `INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Savings move savings', 'savings', 'cash', 'Asset') RETURNING id`
+    )).rows[0].id as number;
+    const item = (await tenant.pool.query(`INSERT INTO budget_items (name, expense_type, type) VALUES ('Sync savings', 'Expense', 'Monthly') RETURNING id`)).rows[0].id as number;
+    const day = appDay(daysAgo(2));
+    // The pair as POST /api/transfer writes it, the checking side filed: two rows naming each other, in one transaction.
+    const client = await tenant.pool.connect();
+    let from: number;
+    let to: number;
+    try {
+      await client.query('BEGIN');
+      from = (await client.query(
+        `INSERT INTO transactions (account_id, amount, transaction_date, type, budget_item_id, review_status, status)
+         VALUES ($1, -321.00, $2, 'savings move', $3, 'reviewed', 'pending') RETURNING id`,
+        [account.id, day, item]
+      )).rows[0].id;
+      to = (await client.query(
+        `INSERT INTO transactions (account_id, amount, transaction_date, type, transfer_transaction_id, transfer_source_account_id, review_status, status)
+         VALUES ($1, 321.00, $2, 'savings move', $3, $4, 'reviewed', 'pending') RETURNING id`,
+        [savings, day, from, account.id]
+      )).rows[0].id;
+      await client.query('UPDATE transactions SET transfer_transaction_id = $1 WHERE id = $2', [to, from]);
+      await client.query('COMMIT');
+    } finally {
+      client.release();
+    }
+
+    feed = accountSet([{ id: account.importId, transactions: [{ id: `SM1-${stamp}`, amount: '-321.00', description: 'TRANSFER TO SAVINGS', posted: daysAgo(1) }] }]);
+    await fullSync();
+
+    const after = await rows(account.id);
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ id: from, import_transaction_id: `SM1-${stamp}`, type: 'savings move', amount: '-321.00', budget_item_id: item, status: 'cleared' });
+    const pair = (await tenant.pool.query('SELECT id, transfer_transaction_id, type FROM transactions WHERE id = ANY($1::int[]) ORDER BY id', [[from, to]])).rows;
+    expect(pair).toEqual([
+      { id: from, transfer_transaction_id: to, type: 'savings move' },
+      { id: to, transfer_transaction_id: from, type: 'savings move' },
+    ]);
+  });
+
   it('updates a pending transaction in place when it posts under a new id', async () => {
     const account = await linkedAccount('new-id');
     const tip = { id: `P2-${stamp}`, amount: '-50.00', description: 'RESTAURANT', posted: daysAgo(3), pending: true };

@@ -148,6 +148,10 @@ function medianOf(values: readonly number[]): number {
  * Each budget item's monthly figures: its actual average over the last 12 complete months (spend
  * as a positive figure for an Expense item, income for an Income one), the bill or plan fallback,
  * and its plan amount.
+ *
+ * A savings move filed under an item is money set aside (or drawn from savings), not spent or
+ * earned: it adds nothing to the item's figure, but it is history, so an item filed only with
+ * savings moves (a Savings line) averages 0 rather than falling back to its plan.
  */
 async function baselinesOf(
   items: Array<{ id: number; expense_type: string | null; isbill: boolean; default_budget_amount: string | null; recurring_payment_amount: string | null; recurring_payment_frequency: number | null }>,
@@ -162,12 +166,14 @@ async function baselinesOf(
   // By transaction date: a month counts whether or not the ledger has a budget period for it.
   const { rows: sums } = await sql<{ id: number; total: string | null; transactions: number; first_month: string | null; created_month: string }>`
     WITH spent AS (
-      SELECT t.budget_item_id, SUM(t.amount) AS total, count(*)::int AS transactions,
+      SELECT t.budget_item_id,
+             SUM(t.amount) FILTER (WHERE t.type IS DISTINCT FROM ${sql.lit(transactionType.enum['savings move'])}) AS total,
+             count(*)::int AS transactions,
              date_trunc('month', MIN(t.transaction_date))::date AS first_month
         FROM transactions t
        WHERE t.budget_item_id = ANY(${items.map((i) => i.id)}::int[])
          AND t.transaction_date >= ${windowStart}::date AND t.transaction_date < ${monthStart}::date
-         AND (t.type IN (${sql.lit(transactionType.enum.expense)}, ${sql.lit(transactionType.enum.income)})
+         AND (t.type IN (${sql.lit(transactionType.enum.expense)}, ${sql.lit(transactionType.enum.income)}, ${sql.lit(transactionType.enum['savings move'])})
               OR (t.type IN (${sql.lit(transactionType.enum.payment)}, ${sql.lit(transactionType.enum.transfer)}) AND t.budget_item_id = ANY(${[...transferItemIds]}::int[])))
          AND (t.is_split_parent IS NULL OR t.is_split_parent = false)
        GROUP BY t.budget_item_id
@@ -187,7 +193,7 @@ async function baselinesOf(
     return { ...r, months: Math.max(0, monthsBetween(from, monthStart)) };
   });
   const byId = new Map(rows.map((r) => [r.id, r]));
-  // Each item's spend by month, for its one-offs.
+  // Each item's spend by month, for its one-offs (a savings move is none).
   const { rows: monthly } = await sql<{ id: number; month: string; total: string }>`
     SELECT t.budget_item_id AS id, to_char(date_trunc('month', t.transaction_date), 'YYYY-MM') AS month, SUM(t.amount) AS total
       FROM transactions t

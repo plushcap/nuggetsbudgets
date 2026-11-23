@@ -105,7 +105,7 @@ describe('Monthly statement', () => {
     const summary = within(screen.getByRole('region', { name: 'Statement' }));
     expect(summary.getByText('Less: planned envelopes').closest('.kv-row')).toHaveTextContent('($300.00)');
     expect(summary.getByText('Estimated remaining').closest('.kv-row')).toHaveTextContent('$1,550.25');
-    expect(summary.getByText(/Moved to Savings \(2 transfers\)/)).toHaveTextContent('$800.00');
+    expect(summary.getByText(/Moved to Savings \(2 transfers or savings moves\)/)).toHaveTextContent('$800.00');
 
     expect(rowsOf('Income')).toEqual([
       ['Salary', '$4,000.00', '$4,100.50', '$100.50'],
@@ -155,7 +155,7 @@ describe('Monthly statement', () => {
         'Summary,,Actual remaining,,1650.25,',
         'Summary,,Less: unpaid fixed bills,,-100.00,',
         'Summary,,Estimated remaining,,1550.25,',
-        'Envelope account,,Moved to Savings (2 transfers),,800.00,',
+        'Envelope account,,Moved to Savings (2 transfers or savings moves),,800.00,',
       ].join('\n'),
     );
   });

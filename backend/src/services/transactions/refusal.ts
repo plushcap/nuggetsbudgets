@@ -36,10 +36,13 @@ export const invalidBulkTagReference = (field: 'transactionUuids' | 'tagUuids') 
     field,
     message: `One of these ${field === 'transactionUuids' ? 'transactions' : 'tags'} is no longer there, so nothing was tagged. Reload the page and try again.`,
   });
-/** A split's budget item or period uuid that names no row of this ledger: 400 INVALID_REFERENCE, naming the field. */
-export const invalidUuidReference = (field: 'budget_item_uuid' | 'budget_period_uuid') =>
+/**
+ * A split's budget item or period uuid, or a savings move's budget item uuid, that names no row
+ * of this ledger: 400 INVALID_REFERENCE, naming the field.
+ */
+export const invalidUuidReference = (field: 'budget_item_uuid' | 'budget_period_uuid' | 'from_budget_item_uuid' | 'to_budget_item_uuid') =>
   new TransactionRefusal(400, {
-    error: `${field} names ${field === 'budget_item_uuid' ? 'a budget item' : 'a budget period'} that isn't in this tenant`,
+    error: `${field} names ${field === 'budget_period_uuid' ? 'a budget period' : 'a budget item'} that isn't in this tenant`,
     code: 'INVALID_REFERENCE',
     field,
   });
@@ -78,4 +81,93 @@ export const splitOfSplitRefused = () =>
     code: 'SPLIT_OF_SPLIT_REFUSED',
     message:
       "This transaction is one split of another, and splits are one level deep. Edit the splits on that transaction instead, or unsplit it first.",
+  });
+
+/**
+ * A savings move asked of one transaction on its own (a create, or a type change of one that is no
+ * pair's side): a savings move is money moved between two accounts, made as a pair (POST
+ * /api/transfer). On its own, filed under a budget item, it would count as spending or income
+ * that every other reader takes for money moved.
+ */
+export const savingsMovePairOnly = (detail: { transaction_uuid?: string } = {}) =>
+  badRequest('A savings move is made as a pair between two accounts', {
+    code: 'SAVINGS_MOVE_PAIR_ONLY',
+    field: 'type',
+    ...detail,
+    message:
+      'A savings move moves money between two of your accounts, so it is made as a pair, with the transfer form. Record this one as an expense, an income or a transfer instead.',
+  });
+
+/**
+ * A savings move isn't split, as a transfer's side isn't (transferSplitRefused, the same code):
+ * its money moves between two accounts. One left without its other side (the other side deleted
+ * on its own) is no pair's side, and its splits, taking its type, would each be a savings move
+ * with no pair, which the database refuses at COMMIT.
+ */
+export const savingsMoveSplitRefused = () =>
+  new TransactionRefusal(409, {
+    error: "A savings move can't be split",
+    code: 'TRANSFER_SPLIT_REFUSED',
+    message:
+      "This is a savings move, which moves money between two accounts and isn't split across budget items. Change its type to an expense or an income to split it, or record the parts as separate transactions.",
+  });
+
+/**
+ * A pair whose two sides are on one account (a balance carried into the next period, POST
+ * /api/transfer/period) made a savings move: no money leaves the account, so its budget side
+ * would count spending or income that never happened. POST /api/transfer refuses one account
+ * for both sides already.
+ */
+export const savingsMoveSameAccount = () =>
+  badRequest('A savings move is between two different accounts', {
+    code: 'SAVINGS_MOVE_SAME_ACCOUNT',
+    field: 'type',
+    message:
+      'Both sides of this pair are on the same account (a balance carried into the next month), so no money moves between accounts. It can be a transfer, not a savings move.',
+  });
+
+/** A savings move's budget item without the budget period its side is filed under: the budget counts a side by its period. */
+export const savingsMovePeriodRequired = () =>
+  badRequest('A savings move filed under a budget item needs a budget period', {
+    code: 'BUDGET_PERIOD_REQUIRED',
+    field: 'budget_period_uuid',
+    message:
+      "Choose the budget period the savings move counts in: the budget counts a budget item's transactions by the period they are filed under.",
+  });
+
+/**
+ * A savings move filed under a budget item on both sides, refused: the budget counts the side
+ * under an item as an expense or an income, and the two would cancel out (the money counted out
+ * of one line and back into another). An edit that sets a side's budget item while the other
+ * side has one, or makes a pair whose two sides have one a savings move, is refused; the
+ * database refuses it too, at COMMIT (assert_savings_move_one_side). `transaction_uuid` is the
+ * side the request would file, `other_transaction_uuid` the side already filed.
+ */
+export const savingsMoveOneSide = (sides: { transaction_uuid: string; other_transaction_uuid: string }) =>
+  new TransactionRefusal(409, {
+    error: 'A savings move is filed under a budget item on one side at most',
+    code: 'SAVINGS_MOVE_ONE_SIDE',
+    field: 'budget_item_id',
+    ...sides,
+    message:
+      "The other side of this savings move is already filed under a budget item, and only one side counts in the budget. Clear the other side's budget item first, or leave this side without one.",
+  });
+
+/**
+ * A savings move's side filed under a Transfer line ('Transfer', 'Transfer: Payment';
+ * SAVINGS_MOVE_REFUSED_ITEM_TYPES in @nuggets/shared), refused: the side counts in its item's
+ * actual, and the budget's totals never read a Transfer line's, so it would count in none. A
+ * create that names one (`field` is the side's budget item field as the body named it), an edit
+ * that sets one on a savings move's side, and a type change that makes a side filed under one a
+ * savings move (`field` 'budget_item_id', `transaction_uuid` the side filed under it).
+ */
+export const savingsMoveItemKind = (
+  field: 'from_budget_item_id' | 'from_budget_item_uuid' | 'to_budget_item_id' | 'to_budget_item_uuid' | 'budget_item_id',
+  detail: { transaction_uuid?: string } = {},
+) =>
+  badRequest("A savings move isn't filed under a transfer line", {
+    code: 'SAVINGS_MOVE_ITEM_KIND',
+    field,
+    ...detail,
+    message: "A savings move counts in the budget under an income or expense line. Transfer lines don't count in its totals.",
   });

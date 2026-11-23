@@ -46,6 +46,7 @@ import { logger } from '../utils/logger';
 import { sameOriginPath } from '../utils/safeUrls';
 import { closedPeriodAmong, isPeriodClosed, periodKey } from '../utils/budgetPeriods';
 import Notice from '../components/Notice';
+import { pairWord } from '../utils/vocabularyOptions';
 
 interface TransactionRecordProps {
   transaction: TransactionWithSplits;
@@ -135,7 +136,7 @@ const TransactionRecord: React.FC<TransactionRecordProps> = ({
               ) : undefined
             }
           >
-            This transaction, a split of it or the other side of its transfer is filed under a closed budget period, so its amount, date,
+            This transaction, a split of it or the other side of its {pairWord(transaction.type)} is filed under a closed budget period, so its amount, date,
             budget and review status stay as they are. Its notes, tags, attachments and assignee can still change. An admin of this ledger
             can reopen {closedName} from Close-out.
           </Notice>
@@ -287,7 +288,7 @@ const TransactionDetail: React.FC<{ uuid: string | undefined }> = ({ uuid }) => 
     if (!transaction) return;
     const confirmed = await confirmAsync({
       title: 'Delete transaction',
-      message: `Are you sure you want to delete this transaction?\n\nAmount: ${ledgerMoney(transaction.amount)}\nDate: ${DateUtils.formatForDisplay(transaction.transaction_date)}\n\n${transaction.transfer_transaction_id ? 'This is one side of a transfer, so its other side is deleted too.\n\n' : ''}This action cannot be undone.`,
+      message: `Are you sure you want to delete this transaction?\n\nAmount: ${ledgerMoney(transaction.amount)}\nDate: ${DateUtils.formatForDisplay(transaction.transaction_date)}\n\n${transaction.transfer_transaction_id ? `This is one side of a ${pairWord(transaction.type)}, so its other side is deleted too.\n\n` : ''}This action cannot be undone.`,
       variant: 'danger',
       confirmText: 'Delete transaction',
       cancelText: 'Cancel',

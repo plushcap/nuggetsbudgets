@@ -265,6 +265,17 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   (always 0, never read). Don't cache or snapshot balances, and never write from a GET. A
   balance that can't be computed is `null` + `balance_unavailable`, shown as
   "Unavailable", never `0`.
+- **A savings move is a transfer the budget sees on one side.** Like a transfer or a payment it
+  is a linked pair (`POST /api/transfer`, type `savings move` on both sides, opposite amounts),
+  never one transaction on its own (400 `SAVINGS_MOVE_PAIR_ONLY`; the database refuses one at
+  COMMIT, `assert_savings_move_paired`, and a side left alone with no pair given a budget item);
+  at most one side is filed under a budget item, and that side counts in the item's actual as an
+  expense or an income does (`BUDGET_ACTUAL_TYPES`, the `calculate_*_for_period_item` functions).
+  The services refuse a second side, 409 `SAVINGS_MOVE_ONE_SIDE`, and the database does at
+  COMMIT (`assert_savings_move_one_side`). The item is any line but a Transfer line, whose actual
+  no budget total reads (400 `SAVINGS_MOVE_ITEM_KIND`, `savingsMoveTakesItemType`). A transfer or
+  a payment stays outside the budget, filed or not; everywhere else (balances, spending reports,
+  the retirement plan's spending) a savings move is a transfer.
 
 ### Temporal types: `timestamptz` for instants, `date` for calendar dates
 - **An instant (a moment something happened) is `timestamptz`.** Every `*_at` / audit /
