@@ -14,7 +14,7 @@ import {
   transactionReviewStatus,
   assetType,
 } from '@nuggets/shared';
-import { TRANSACTION_TYPE_OPTIONS } from '../utils/vocabularyOptions';
+import { SINGLE_TRANSACTION_TYPE_OPTIONS } from '../utils/vocabularyOptions';
 import { logger } from '../utils/logger';
 import { apiErrorMessage } from '../utils/errors';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -196,11 +196,12 @@ const AddTransactionForm: React.FC<AddTransactionFormProps> = ({ account, budget
 
   // The switch's own types: an expense, and money coming in (income, or on a card or a loan,
   // which takes no income, a payment). A transfer between two accounts has a form of its
-  // own, which writes both sides; the rest are picked from a list under the switch. A
-  // starting balance is the account's opening balance, which its form sets.
+  // own, which writes both sides, and so does a savings move, which is only ever a pair (it
+  // isn't offered here); the rest are picked from a list under the switch. A starting
+  // balance is the account's opening balance, which its form sets.
   const isLiability = account.type === assetType.enum.Liability;
   const switchTypes: TransactionType[] = [transactionType.enum.expense, isLiability ? transactionType.enum.payment : transactionType.enum.income];
-  const otherTypes = TRANSACTION_TYPE_OPTIONS.filter(
+  const otherTypes = SINGLE_TRANSACTION_TYPE_OPTIONS.filter(
     (t) => t !== transactionType.enum['starting balance'] && !switchTypes.includes(t) && (t !== transactionType.enum.income || !isLiability),
   );
   const onSwitch = switchTypes.includes(type);

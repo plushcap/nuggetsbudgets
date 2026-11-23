@@ -122,7 +122,9 @@ export class SankeyReportService {
     // and with transfers, the transfers filed under the period. So a closed period's report
     // can't change: closing locks what is filed under it, not what is dated in it (a
     // transaction dated in the month and filed under another, or under none, isn't its).
-    // A range of days counts the transactions dated in it, wherever they are filed.
+    // A range of days counts the transactions dated in it, wherever they are filed. A savings
+    // move's side filed under an item counts either way, as the item's actual does: it is no
+    // transfer to leave out.
     const txContrib = periodId !== null
       ? sql`
          SELECT filed.budget_item_id, SUM(filed.amount) AS amount

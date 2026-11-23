@@ -36,10 +36,14 @@ export const statusDotTone = (status: Transaction['status']): StatusTone =>
 /** The bank's status in its label ("Cleared"); a value from before today's list as it is. */
 export const statusLabel = (status: Transaction['status']): string => vocabularyLabel(TRANSACTION_STATUS_LABELS, status);
 
-/** The two types whose labels are too long for the type column, by the word the column shows. */
+/**
+ * The types the type column words its own way: the two whose labels are too long for it, by
+ * the word it shows, and a savings move in sentence case, as the rest of the app says it.
+ */
 const SHORT_TYPE_LABELS: Record<string, string> = {
   [transactionType.enum['balance adjustment']]: 'Adjustment',
   [transactionType.enum['starting balance']]: 'Starting',
+  [transactionType.enum['savings move']]: 'Savings move',
 };
 
 /** A transaction's type in its label ("Expense", "Balance Adjustment"); a value from before today's list as it is. */

@@ -4,7 +4,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import type { Condition, ConditionRuleKind } from '@nuggets/shared';
-import { ConditionEditor } from '../ConditionEditor';
+import { ConditionEditor, factsFor } from '../ConditionEditor';
 
 // jsdom lacks the pointer-capture and scroll APIs Radix Select calls.
 Object.assign(window.HTMLElement.prototype, {
@@ -122,5 +122,12 @@ describe('ConditionEditor', () => {
     expect(onChange).toHaveBeenLastCalledWith({ all: [{ fact: 'unreviewed_count', gte: 0 }] });
     await userEvent.click(screen.getByRole('button', { name: 'Remove Rule, part 1' }));
     expect(onChange).toHaveBeenLastCalledWith({ all: [] });
+  });
+
+  // Every value a choice offers has a label: a value the list gained (a savings move) isn't shown as it is stored.
+  it('labels every transaction type it offers', () => {
+    const type = factsFor('transaction').find((fact) => fact.values?.some((value) => value.key === 'expense'));
+    expect(type?.values?.find((value) => value.key === 'savings move')?.label).toBe('Savings move');
+    expect(type?.values?.every((value) => value.label !== value.key)).toBe(true);
   });
 });

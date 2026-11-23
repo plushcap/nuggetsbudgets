@@ -100,6 +100,39 @@ describe('TransactionBulkBar', () => {
     expect(onDone).toHaveBeenCalledTimes(1);
   });
 
+  // A savings move counts in the budget on one side at most: the server refuses a budget item
+  // for a side whose other side has one, or for both sides of one pair (409 SAVINGS_MOVE_ONE_SIDE).
+  it('says why a savings move’s side takes no budget item, in the server’s words, and keeps the selection', async () => {
+    const reason =
+      "The other side of this savings move is already filed under a budget item, and only one side counts in the budget. Clear the other side's budget item first, or leave this side without one.";
+    vi.mocked(bulkUpdateTransactions).mockRejectedValue(Object.assign(new Error(reason), { status: 409, code: 'SAVINGS_MOVE_ONE_SIDE' }));
+    const { onDone } = renderBar([row(1, { type: 'savings move' }), row(2, { type: 'savings move' })]);
+    await userEvent.click(screen.getByRole('button', { name: 'Set budget item' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Set budget item' });
+    await userEvent.click(within(dialog).getByRole('button', { name: /^Budget item/ }));
+    await userEvent.click(await screen.findByRole('option', { name: /Groceries/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Set budget item' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(reason));
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it('says so when the selection holds both sides of one savings move', async () => {
+    vi.mocked(bulkUpdateTransactions).mockRejectedValue(
+      Object.assign(new Error("The other side of this savings move is already filed under a budget item…"), {
+        status: 409,
+        code: 'SAVINGS_MOVE_ONE_SIDE',
+        response: { data: { code: 'SAVINGS_MOVE_ONE_SIDE', transaction_uuid: 't-1', other_transaction_uuid: 't-2' } },
+      }),
+    );
+    renderBar([row(1, { type: 'savings move' }), row(2, { type: 'savings move' })]);
+    await userEvent.click(screen.getByRole('button', { name: 'Set budget item' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Set budget item' });
+    await userEvent.click(within(dialog).getByRole('button', { name: /^Budget item/ }));
+    await userEvent.click(await screen.findByRole('option', { name: /Groceries/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Set budget item' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Both sides of a savings move are among these transactions/)));
+  });
+
   const chooseTags = async (names: RegExp[]) => {
     await userEvent.click(screen.getByRole('button', { name: 'Tag' }));
     const dialog = await screen.findByRole('dialog', { name: 'Tag transactions' });

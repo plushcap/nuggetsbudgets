@@ -77,12 +77,13 @@ describe("the tools' fixed lists", () => {
   });
 
   it('are the shared lists, with the subsets the tools have always offered', () => {
+    expect(enumOf('list_transactions', 'type')).toEqual([...TRANSACTION_TYPES]);
+    // A savings move is made as a pair, by create_transfer, never as one transaction.
     for (const [tool, path] of [
-      ['list_transactions', ['type']],
       ['create_transaction', ['type']],
       ['create_transactions', ['transactions', '[]', 'type']],
     ] as const) {
-      expect(enumOf(tool, ...path), `${tool}.${path.join('.')}`).toEqual([...TRANSACTION_TYPES]);
+      expect(enumOf(tool, ...path), `${tool}.${path.join('.')}`).toEqual(TRANSACTION_TYPES.filter((t) => t !== 'savings move'));
     }
     for (const [tool, path] of [
       ['list_transactions', ['reviewStatus']],

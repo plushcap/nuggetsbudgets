@@ -6,8 +6,15 @@ import {
   parseAssigneeFilter,
   parseUrlFilters,
 } from '../transactionFilterParams';
-import { oneOf, TRANSACTION_TYPE_OPTIONS } from '../vocabularyOptions';
-import { TRANSACTION_TYPES } from '@nuggets/shared';
+import {
+  oneOf,
+  pairWord,
+  PAIR_TRANSACTION_TYPE_OPTIONS,
+  SINGLE_TRANSACTION_TYPE_OPTIONS,
+  TRANSACTION_TYPE_OPTIONS,
+  transactionTypeSentence,
+} from '../vocabularyOptions';
+import { TRANSACTION_TYPES, singleTransactionType, transferCreateSchema } from '@nuggets/shared';
 
 // The API compares review_status and type exactly, so a filter sends the list's value.
 describe('transaction filters as query parameters', () => {
@@ -88,6 +95,23 @@ describe('vocabularyOptions', () => {
   it('offers every transaction type once, expense first', () => {
     expect(TRANSACTION_TYPE_OPTIONS[0]).toBe('expense');
     expect([...TRANSACTION_TYPE_OPTIONS].sort()).toEqual([...TRANSACTION_TYPES].sort());
+  });
+
+  // A savings move is only ever made as a pair: a transaction on its own is never offered one.
+  it('offers a transaction on its own every type but a savings move, in the same order', () => {
+    expect(SINGLE_TRANSACTION_TYPE_OPTIONS).toEqual(TRANSACTION_TYPE_OPTIONS.filter((type) => type !== 'savings move'));
+    expect([...SINGLE_TRANSACTION_TYPE_OPTIONS].sort()).toEqual([...singleTransactionType.options].sort());
+  });
+
+  it('offers a pair the types POST /transfer takes, the plain transfer first', () => {
+    expect(PAIR_TRANSACTION_TYPE_OPTIONS).toEqual(['transfer', 'payment', 'savings move']);
+    expect([...PAIR_TRANSACTION_TYPE_OPTIONS].sort()).toEqual([...transferCreateSchema.shape.type.options].sort());
+  });
+
+  it('says a type in sentence case, and a pair by its kind', () => {
+    expect(transactionTypeSentence('savings move')).toBe('Savings move');
+    expect(transactionTypeSentence('balance adjustment')).toBe('Balance adjustment');
+    expect(['payment', 'savings move', 'transfer', 'expense', null].map(pairWord)).toEqual(['payment', 'savings move', 'transfer', 'transfer', 'transfer']);
   });
 
   it('oneOf takes only a value of the list', () => {

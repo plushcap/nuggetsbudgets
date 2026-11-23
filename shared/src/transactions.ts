@@ -41,8 +41,27 @@ import {
  * (CHECK constraints). Lowercase, with a space in
  * 'needs review'.
  */
-export const transactionType = z.enum(['income', 'expense', 'payment', 'transfer', 'starting balance', 'balance adjustment']);
+export const transactionType = z.enum(['income', 'expense', 'payment', 'transfer', 'starting balance', 'balance adjustment', 'savings move']);
 export type TransactionType = z.infer<typeof transactionType>;
+/**
+ * The types the two sides of a linked pair have (POST /api/transfer): a transfer, a payment
+ * toward a liability, and a savings move. Both sides have the same one. A savings move is a
+ * transfer whose one side may be filed under a budget item, and that side counts in the budget.
+ */
+export const pairTransactionType = transactionType.extract(['payment', 'transfer', 'savings move']);
+export type PairTransactionType = z.infer<typeof pairTransactionType>;
+/**
+ * The types a transaction is written with on its own (POST /api/transactions, the bulk create, a
+ * type change of a transaction that is no pair's side): every type but a savings move, which is
+ * only ever made as a pair (POST /api/transfer), its two sides changed together.
+ */
+export const singleTransactionType = transactionType.exclude(['savings move']);
+/**
+ * The types a budget item's actual counts (the database's calculate_actual_for_period_item and
+ * the remaining that counts it): an expense, an income, and the side of a savings move filed
+ * under the item. A transfer or a payment filed under one isn't counted.
+ */
+export const BUDGET_ACTUAL_TYPES = transactionType.extract(['expense', 'income', 'savings move']).options;
 export const transactionStatus = z.enum(['pending', 'cleared', 'reconciled']);
 export type TransactionStatus = z.infer<typeof transactionStatus>;
 export const transactionReviewStatus = z.enum(['needs review', 'reviewed', 'flagged']);
@@ -90,7 +109,8 @@ export const bulkTransactionRowSchema = z.object({
   amount: moneyInput('amount must be a non-zero number', { range: false })
     .refine((v) => Number(v) !== 0, 'amount must be a non-zero number'),
   transaction_date: z.string().min(1),
-  type: transactionType,
+  // A savings move is made as a pair (POST /api/transfer), never a row on its own.
+  type: singleTransactionType,
   description: z.string().nullable().optional(),
   merchant_uuid: z.uuid().nullable().optional(),
   budget_item_uuid: z.uuid().nullable().optional(),
@@ -243,6 +263,17 @@ export const transactionResponseSchema = z.object({
   /** A tag's transactions (GET /api/tags/:uuid/transactions). */
   merchant_uuid: z.uuid().nullable().optional(),
   parent_transaction_uuid: z.uuid().nullable().optional(),
+  /**
+   * One transaction (GET /api/transactions/:uuid): the other side of the pair it is one side of
+   * (a transfer, a payment or a savings move), else null: that side's uuid, its account, and
+   * the budget item it is filed under. A savings move's side takes a budget item only while
+   * the other side has none (409 SAVINGS_MOVE_ONE_SIDE).
+   */
+  transfer_transaction_uuid: z.uuid().nullable().optional(),
+  transfer_account_uuid: z.uuid().nullable().optional(),
+  transfer_account_name: z.string().nullable().optional(),
+  transfer_budget_item_uuid: z.uuid().nullable().optional(),
+  transfer_budget_item_name: z.string().nullable().optional(),
   tags: z.array(transactionTagResponseSchema).optional(),
   split_children: z.array(transactionSplitChildResponseSchema).optional(),
   /** An account's register: the account's balance after this transaction. */
@@ -291,7 +322,8 @@ export type TransactionDetail = z.infer<typeof transactionDetailResponseSchema>;
 /**
  * One transaction, as `GET /api/transactions/:uuid` and the split answer
  * (`POST /api/transactions/:uuid/split`) give it: the whole row, with its splits (none
- * unless it is a split parent), each with its names and tags.
+ * unless it is a split parent), each with its names and tags, and the other side of its pair
+ * (null when it is none's).
  */
 export const transactionWithSplitsResponseSchema = transactionDetailResponseSchema.extend({
   split_children: z.array(transactionSplitChildDetailResponseSchema),

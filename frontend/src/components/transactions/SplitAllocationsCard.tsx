@@ -5,8 +5,12 @@ import { chosenColourProps } from '../../utils/textColor';
 import LinkCard from '../LinkCard';
 import { Money } from '../LedgerMoneyFormat';
 import type { SplitEditor as SplitEditorState } from './useSplitEditor';
+import { pairWord } from '../../utils/vocabularyOptions';
 
-/** Whether a transaction is one side of a transfer, which isn't split (the server refuses it, 409). */
+/**
+ * Whether a transaction is one side of a linked pair (a transfer, a payment or a savings move),
+ * which isn't split (the server refuses it, 409).
+ */
 export const isTransferSide = (transaction: TransactionWithSplits): boolean => (transaction.transfer_transaction_id ?? null) !== null;
 
 /**
@@ -71,7 +75,7 @@ export const SplitAllocationsCard: React.FC<SplitAllocationsCardProps> = ({ tran
         title="Splits"
         description={
           transferSide
-            ? "This is one side of a transfer, which moves money between two accounts and isn't split across budget items."
+            ? `This is one side of a ${pairWord(transaction.type)}, which moves money between two accounts and isn't split across budget items.`
             : 'Split across budget items when one charge covers several things.'
         }
         metric="Not split"

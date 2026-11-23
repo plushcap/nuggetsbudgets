@@ -12,7 +12,7 @@ import { numericToCents } from '../../utils/money.js';
  * - **What is owed:** the account's balance (pre-signed: a debt is below 0) today, by
  *   calculate_account_balance_as_of, the one balance definition.
  * - **The payment a month:** what came into the account over the window as payments and
- *   transfers (its side of each), over 12.
+ *   transfers (its side of each; a savings move is a transfer here), over 12.
  * - **The payoff:** at the pace the balance fell over the window, (owed a year ago − owed now) ÷ 12 a
  *   month, so the interest charged is in it: the first month owed ÷ that pace is past. Null when
  *   the balance didn't fall (a new loan, or one only charged). A credit card isn't a loan here: its
@@ -80,7 +80,7 @@ export async function loansOf(today: string): Promise<LoansAnswer> {
     SELECT t.account_id, SUM(t.amount) AS total
       FROM transactions t
      WHERE t.account_id = ANY(${ids}::int[]) AND t.amount > 0
-       AND t.type IN (${sql.lit(transactionType.enum.payment)}, ${sql.lit(transactionType.enum.transfer)})
+       AND t.type IN (${sql.lit(transactionType.enum.payment)}, ${sql.lit(transactionType.enum.transfer)}, ${sql.lit(transactionType.enum['savings move'])})
        AND t.transaction_date >= ${windowStart}::date AND t.transaction_date < ${monthStart}::date
        AND t.parent_transaction_id IS NULL
      GROUP BY t.account_id

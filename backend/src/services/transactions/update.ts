@@ -13,10 +13,14 @@ import {
   invalidAssignee,
   invalidReference,
   notFound,
+  savingsMoveItemKind,
+  savingsMoveOneSide,
+  savingsMovePairOnly,
+  savingsMoveSameAccount,
   TransactionRefusal,
   transferAmountZero,
 } from './refusal.js';
-import { periodItemId, recordNetWorth, transactionIdByUuid } from './lookup.js';
+import { periodItemId, recordNetWorth, savingsMoveTakesItem, transactionIdByUuid } from './lookup.js';
 import { lockingTransactions, lockTransactions } from './locks.js';
 import {
   INVALID_TYPE_ERROR,
@@ -103,9 +107,58 @@ function isHttpUrl(link: string): boolean {
   }
 }
 
+const SAVINGS_MOVE = transactionType.enum['savings move'];
+
+/**
+ * A savings move is filed under a budget item on one side at most (refusal.ts
+ * savingsMoveOneSide): the first of `ids` that would be filed under one, by a write giving each
+ * of `ids` a budget item, while it is a side of a savings move whose other side has one or is
+ * among `ids` too. The other sides are locked first (bulkUpdateTransactions). Refused with 409
+ * SAVINGS_MOVE_ONE_SIDE, nothing saved.
+ */
+async function refuseSavingsMoveBothSides(ids: number[]): Promise<void> {
+  const { rows } = await sql<{ uuid: string; other_uuid: string }>`
+    SELECT t.uuid, o.uuid AS other_uuid
+      FROM transactions t
+      JOIN transactions o ON o.id = t.transfer_transaction_id
+     WHERE t.id = ANY(${ids}::int[])
+       AND (t.type = ${SAVINGS_MOVE} OR o.type = ${SAVINGS_MOVE})
+       AND (o.budget_item_id IS NOT NULL OR o.id = ANY(${ids}::int[]))
+     ORDER BY t.id
+     LIMIT 1
+  `.execute(getDb());
+  const both = rows[0];
+  if (both) throw savingsMoveOneSide({ transaction_uuid: both.uuid, other_transaction_uuid: both.other_uuid });
+}
+
+/**
+ * Giving the savings moves among `ids` a budget item: each must be a pair's side (one left
+ * without its other side, deleted on its own, takes none: 400 SAVINGS_MOVE_PAIR_ONLY, which the
+ * database refuses at COMMIT too), and the item any line but a Transfer line, whose actual counts
+ * in no budget total (400 SAVINGS_MOVE_ITEM_KIND). The first refused, in id order, is named by
+ * `transaction_uuid`; nothing is saved.
+ */
+async function refuseSavingsMoveFiling(ids: number[], budgetItemId: number): Promise<void> {
+  const sides = await getDb()
+    .selectFrom('transactions')
+    .select(['uuid', 'transfer_transaction_id'])
+    .where('id', 'in', ids)
+    .where('type', '=', SAVINGS_MOVE)
+    .orderBy('id')
+    .execute();
+  const first = sides[0];
+  if (!first) return;
+  const lone = sides.find((side) => side.transfer_transaction_id === null);
+  if (lone) throw savingsMovePairOnly({ transaction_uuid: lone.uuid });
+  if (!(await savingsMoveTakesItem(budgetItemId))) throw savingsMoveItemKind('budget_item_id', { transaction_uuid: first.uuid });
+}
+
 /**
  * PUT /api/transactions/bulk: set the review status, status, envelope or assignee of
  * many transactions at once. Uuids that name nothing are skipped; none found is a 404.
+ * A budget item isn't set on a side of a savings move whose other side has one (409
+ * SAVINGS_MOVE_ONE_SIDE, nothing saved), nor a Transfer line on one (400 SAVINGS_MOVE_ITEM_KIND),
+ * nor any on a savings move left without its other side (400 SAVINGS_MOVE_PAIR_ONLY).
  */
 export async function bulkUpdateTransactions(
   transactionUuids: unknown[],
@@ -140,13 +193,22 @@ export async function bulkUpdateTransactions(
 
   // In id order, as every write of several transactions locks them (locks.ts): the
   // UPDATE alone locks them in the order it scans them, both sides of a transfer included.
-  await lockTransactions((eb) => eb('id', 'in', transactionIds));
+  // Giving them a budget item, the other sides of their pairs too, in the same order: whether
+  // a savings move's other side has one is read under its lock.
+  const filing = updateData.budget_item_id != null;
+  await lockTransactions((eb) =>
+    filing ? eb.or([eb('id', 'in', transactionIds), eb('transfer_transaction_id', 'in', transactionIds)]) : eb('id', 'in', transactionIds)
+  );
   // A closed period's transactions keep their review status, status and budget (409
   // BUDGET_PERIOD_CLOSED, nothing saved), and none is filed under a closed period. Who a
   // transaction is assigned to isn't part of the closed month.
   if (Object.keys(updateData).some((key) => key !== 'assigned_to')) {
     await assertTransactionsOpen(transactionIds);
     await assertPeriodsOpen([updateData.budget_period_id as number | null | undefined]);
+  }
+  if (filing) {
+    await refuseSavingsMoveFiling(transactionIds, Number(updateData.budget_item_id));
+    await refuseSavingsMoveBothSides(transactionIds);
   }
   const result = await getDb()
     .updateTable('transactions')
@@ -159,7 +221,9 @@ export async function bulkUpdateTransactions(
 
 /**
  * PUT /api/transactions/:uuid: edit one transaction, under the money rules and
- * the ledger's references. Answers the transaction as it now is.
+ * the ledger's references. Answers the transaction as it now is. A side of a pair changes
+ * type with its other side (a transfer, a payment or a savings move); a savings move is filed
+ * under a budget item on one side at most (409 SAVINGS_MOVE_ONE_SIDE).
  */
 export async function updateTransaction(uuid: string, updates: Record<string, unknown>): Promise<UpdatedTransaction> {
   const transactionId = await transactionIdByUuid(uuid);
@@ -174,7 +238,7 @@ export async function updateTransaction(uuid: string, updates: Record<string, un
     getDb()
       .selectFrom('transactions')
       .select([
-        'id', 'account_id', 'amount', 'type', 'status', 'review_status', 'is_split_parent', 'parent_transaction_id', 'transfer_transaction_id',
+        'id', 'uuid', 'account_id', 'amount', 'type', 'status', 'review_status', 'is_split_parent', 'parent_transaction_id', 'transfer_transaction_id',
         'transaction_date', 'description', 'merchant_id', 'budget_item_id', 'budget_period_id', 'budget_period_item_id',
       ])
       .where((eb) => eb.or([
@@ -225,6 +289,14 @@ export async function updateTransaction(uuid: string, updates: Record<string, un
     if (sentType !== target.type && (typeof sentType !== 'string' || !TRANSACTION_TYPES.includes(sentType))) {
       throw badRequest(INVALID_TYPE_ERROR);
     }
+    // A savings move is a pair: a transaction that is no pair's side doesn't become one.
+    if (sentType === SAVINGS_MOVE && sentType !== target.type && target.transfer_transaction_id == null) throw savingsMovePairOnly();
+    // Nor a pair on one account (a balance carried into the next period): nothing moves between
+    // accounts. Its other side is locked with it above.
+    if (sentType === SAVINGS_MOVE && sentType !== target.type) {
+      const pair = locked.find((row) => row.id === target.transfer_transaction_id);
+      if (pair && pair.account_id === target.account_id) throw savingsMoveSameAccount();
+    }
     const type = sentType as string;
     // No income on a liability account (an edit can't move a transaction to another
     // account). One from before that rule keeps its type when it's sent back as it was,
@@ -268,7 +340,7 @@ export async function updateTransaction(uuid: string, updates: Record<string, un
         }
         if (other) {
           if (!TRANSFER_TYPES.includes(type)) {
-            throw badRequest('This transaction is one side of a transfer, so its type can only be payment or transfer.');
+            throw badRequest('This transaction is one side of a transfer, so its type can only be payment, transfer or savings move.');
           }
           if (other.is_split_parent) {
             throw badRequest('The other side of this transfer is split. Unsplit it first to change the amount or type.');
@@ -296,6 +368,39 @@ export async function updateTransaction(uuid: string, updates: Record<string, un
   if (closedPeriod) for (const field of LOCKED_IN_CLOSED_PERIOD) delete updateData[field];
   if ('budget_period_id' in updateData && !sameAsStored('budget_period_id', updateData.budget_period_id, target.budget_period_id)) {
     await assertPeriodsOpen([updateData.budget_period_id as number | null]);
+  }
+
+  // A savings move counts in the budget on the side filed under a budget item, one side at
+  // most: two would cancel out. With this edit (its type moves both sides), this side and the
+  // other, as locked above, aren't both filed while either is a savings move.
+  const pairSide = target.transfer_transaction_id == null ? undefined : locked.find((row) => row.id === target.transfer_transaction_id);
+  if (pairSide) {
+    const typeAfter = 'type' in updateData ? updateData.type : target.type;
+    const itemAfter = 'budget_item_id' in updateData ? updateData.budget_item_id : target.budget_item_id;
+    const otherTypeAfter = otherSide?.type ?? pairSide.type;
+    if ((typeAfter === SAVINGS_MOVE || otherTypeAfter === SAVINGS_MOVE) && itemAfter != null && pairSide.budget_item_id != null) {
+      throw savingsMoveOneSide({ transaction_uuid: uuid, other_transaction_uuid: pairSide.uuid });
+    }
+    // Under any line but a Transfer line, whose actual counts in no budget
+    // total (400 SAVINGS_MOVE_ITEM_KIND): this side given one while it is a savings move, or
+    // either side filed under one when the pair becomes a savings move. An item sent back as it
+    // is (a whole-form save) of a savings move from before is left as it is.
+    const itemChanged = 'budget_item_id' in updateData && !sameAsStored('budget_item_id', updateData.budget_item_id, target.budget_item_id);
+    const becomes = typeAfter === SAVINGS_MOVE && typeAfter !== target.type;
+    if (typeAfter === SAVINGS_MOVE && itemAfter != null && (itemChanged || becomes) && !(await savingsMoveTakesItem(Number(itemAfter)))) {
+      throw savingsMoveItemKind('budget_item_id', { transaction_uuid: uuid });
+    }
+    if (becomes && pairSide.budget_item_id != null && !(await savingsMoveTakesItem(pairSide.budget_item_id))) {
+      throw savingsMoveItemKind('budget_item_id', { transaction_uuid: pairSide.uuid });
+    }
+  } else if (
+    ('type' in updateData ? updateData.type : target.type) === SAVINGS_MOVE &&
+    updateData.budget_item_id != null &&
+    !sameAsStored('budget_item_id', updateData.budget_item_id, target.budget_item_id)
+  ) {
+    // A savings move left without its other side (the other side deleted on its own) takes no
+    // budget item: only a pair's side counts in the budget (the database refuses it at COMMIT too).
+    throw savingsMovePairOnly({ transaction_uuid: uuid });
   }
 
   // A budget item and period sent together file the transaction in that envelope,

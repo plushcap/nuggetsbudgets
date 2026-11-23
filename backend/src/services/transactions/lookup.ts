@@ -1,4 +1,5 @@
 import { sql } from 'kysely';
+import { savingsMoveTakesItemType } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { accountBalanceService } from '../AccountBalanceService.js';
 
@@ -27,6 +28,15 @@ export async function periodItemId(budgetItemId: number, budgetPeriodId: number)
     .where('budget_period_id', '=', budgetPeriodId)
     .executeTakeFirst();
   return row?.id ?? null;
+}
+
+/**
+ * Whether a savings move's side may be filed under this budget item: any but a Transfer line,
+ * whose actual counts in no budget total (savingsMoveTakesItemType, @nuggets/shared).
+ */
+export async function savingsMoveTakesItem(budgetItemId: number): Promise<boolean> {
+  const row = await getDb().selectFrom('budget_items').select('expense_type').where('id', '=', budgetItemId).executeTakeFirst();
+  return savingsMoveTakesItemType(row?.expense_type);
 }
 
 const balances = accountBalanceService;

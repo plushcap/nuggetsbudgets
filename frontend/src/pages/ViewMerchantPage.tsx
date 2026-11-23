@@ -64,7 +64,7 @@ import { websiteHref } from '../utils/safeUrls';
 import { centsOf, centsToAmount } from '../utils/currency';
 import { formatCalendarMonth, formatInstantDate } from '../utils/dateUtils';
 import { apiErrorMessage, errorMessage, errorStatus } from '../utils/errors';
-import { isLockedByClosedPeriod } from '../components/transactions/transactionRows';
+import { assignToAllTargets } from '../components/merchants/assignToAll';
 
 interface MonthlyTotal {
   /** The month's 'YYYY-MM' key. */
@@ -329,13 +329,18 @@ const ViewMerchantPage: React.FC = () => {
       } finally {
         setCollectingUuids(false);
       }
-      // A closed budget period's transactions keep their budget item, and the server refuses a
-      // request that names one: they are left out, and the message says how many.
-      const transactionUuids = all.filter((t) => !isLockedByClosedPeriod(t)).map((t) => t.uuid);
-      const lockedCount = all.length - transactionUuids.length;
-      const left = lockedCount === 0 ? '' : `. ${plural(lockedCount, 'transaction', 'transactions')} in a closed budget period ${lockedCount === 1 ? 'stays as it is' : 'stay as they are'}.`;
+      // A closed budget period's transactions, and the sides of savings moves, are left out
+      // (assignToAllTargets), and the message says how many.
+      const { uuids: transactionUuids, movesCount, notes } = assignToAllTargets(all);
+      const left = notes.length === 0 ? '' : `. ${notes.join(' ')}`;
       if (transactionUuids.length === 0) {
-        toast.error(lockedCount === 0 ? 'No transactions to update' : 'Every transaction of this merchant is in a closed budget period, so none was changed');
+        toast.error(
+          all.length === 0
+            ? 'No transactions to update'
+            : movesCount === 0
+              ? 'Every transaction of this merchant is in a closed budget period, so none was changed'
+              : `None was changed. ${notes.join(' ')}`,
+        );
         return;
       }
 
@@ -347,7 +352,8 @@ const ViewMerchantPage: React.FC = () => {
       setSelectedBudgetItemId(null);
     } catch (err) {
       logger.error({ err, merchantUuid }, 'Failed to assign budget item');
-      toast.error('Failed to assign budget item to transactions');
+      // The server's reason when it gave one.
+      toast.error(apiErrorMessage(err, 'Failed to assign budget item to transactions'));
     }
   };
 

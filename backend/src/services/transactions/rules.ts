@@ -1,4 +1,11 @@
-import { TRANSACTION_TYPES as TENANT_TRANSACTION_TYPES, transactionStatus, transactionReviewStatus, assetType, transactionType } from '@nuggets/shared';
+import {
+  TRANSACTION_TYPES as TENANT_TRANSACTION_TYPES,
+  transactionStatus,
+  transactionReviewStatus,
+  assetType,
+  pairTransactionType,
+  transactionType,
+} from '@nuggets/shared';
 
 /**
  * The ledger's rules for a transaction's type, sign, amount and vocabulary, which
@@ -7,10 +14,14 @@ import { TRANSACTION_TYPES as TENANT_TRANSACTION_TYPES, transactionStatus, trans
 
 /** The types a transaction may have: the shared list the database enforces. */
 export const TRANSACTION_TYPES: readonly string[] = TENANT_TRANSACTION_TYPES;
+/**
+ * A type that is none of them. A savings move is one of them, but only ever a pair's two sides
+ * (made with the transfer form, POST /api/transfer), so it is said apart from the rest.
+ */
 export const INVALID_TYPE_ERROR =
-  'Invalid transaction type. Must be: income, expense, payment, transfer, starting balance, or balance adjustment';
-/** The types the two sides of a transfer (POST /api/transfer) can have. */
-export const TRANSFER_TYPES = ['payment', 'transfer'];
+  'Invalid transaction type. Must be: income, expense, payment, transfer, starting balance, or balance adjustment. A savings move is a pair between two accounts, made with the transfer form.';
+/** The types the two sides of a pair (POST /api/transfer) can have: a payment, a transfer, a savings move. */
+export const TRANSFER_TYPES: readonly string[] = pairTransactionType.options;
 
 /**
  * Amounts are pre-signed: an income is positive and an expense negative whatever

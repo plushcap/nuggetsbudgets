@@ -37,6 +37,7 @@ import {
   type TransactionBulkEditResponse,
   type TransactionDetail,
   type TransactionPageResponse,
+  type PairTransactionType,
   type TransactionType,
   type TransactionWithSplits,
 } from '@nuggets/shared';
@@ -258,14 +259,21 @@ export interface TransferPayload {
   destination_account_id: number | null;
   amount: number;
   transaction_date: string;
-  type: Extract<TransactionType, 'payment' | 'transfer'>;
+  type: PairTransactionType;
   description: string;
   budget_period_id: number | null;
+  /**
+   * A savings move's one budget item, on the side it counts on: the source's (from) or the
+   * destination's (to), never both, and never on a transfer or a payment (400).
+   */
+  from_budget_item_uuid?: string;
+  to_budget_item_uuid?: string;
 }
 
 /**
- * Move money between two accounts (payment or transfer). Creates the paired
- * transactions on the backend.
+ * Move money between two accounts (a transfer, a payment, or a savings move, whose one side
+ * may count in the budget). Creates the paired transactions on the backend; the answer says
+ * which side, if any, is filed under a budget item (`budget_item_side`).
  */
 export const createTransfer = async (data: TransferPayload): Promise<TransferResponse> => {
   try {

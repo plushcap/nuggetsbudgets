@@ -7,6 +7,7 @@ import * as api from '../../services/api';
 import { useUpdateTransactionMutation } from '../../hooks/queries';
 import { useKeyedDebounce } from '../../hooks/useKeyedDebounce';
 import { apiErrorMessage } from '../../utils/errors';
+import { savingsMoveItemKindRefusal } from '../../utils/savingsMoves';
 import { logger } from '../../utils/logger';
 import type { EditTransactionFormData } from '../../types/forms';
 import type { Tag } from '../TagSelector';
@@ -168,8 +169,9 @@ export function useTransactionEditor({ uuid, transaction, transactionTags, retur
         toast.success(`${label} updated`, { duration: 2000, style: { fontSize: '14px', padding: '8px 12px' } });
       } catch (error) {
         logger.error({ err: error, fieldName, uuid }, 'Failed to update field');
-        // The server's reason when it gave one (an income on a liability account).
-        toast.error(apiErrorMessage(error, `Failed to update ${label}`), { duration: 3000 });
+        // The server's reason when it gave one (an income on a liability account), in the page's
+        // words for a savings move's side under a Transfer line.
+        toast.error(savingsMoveItemKindRefusal(error, transaction.uuid) ?? apiErrorMessage(error, `Failed to update ${label}`), { duration: 3000 });
       } finally {
         setSavingFields((prev) => {
           const next = new Set(prev);
@@ -260,7 +262,7 @@ export function useTransactionEditor({ uuid, transaction, transactionTags, retur
       navigate(returnTo);
     } catch (error) {
       logger.error({ err: error, uuid }, 'Failed to update transaction');
-      toast.error(apiErrorMessage(error, 'Failed to update transaction'));
+      toast.error(savingsMoveItemKindRefusal(error, transaction.uuid) ?? apiErrorMessage(error, 'Failed to update transaction'));
     } finally {
       setSaving(false);
     }

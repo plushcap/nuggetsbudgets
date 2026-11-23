@@ -89,6 +89,8 @@ describe('which deposits the plan’s split may tag, and the source a descriptio
     }
     expect(ordinaryContribution(deposit('Payroll Contribution', { counterpart_account_id: 7 }))).toBe(false);
     expect(ordinaryContribution(deposit('Payroll Contribution', { type: 'transfer' }))).toBe(false);
+    // A savings move is a transfer here: money moved in, even unpaired.
+    expect(ordinaryContribution(deposit('Payroll Contribution', { type: 'savings move' }))).toBe(false);
   });
 
   it('tags a description that names its source that source, the employer’s by where its money goes', () => {

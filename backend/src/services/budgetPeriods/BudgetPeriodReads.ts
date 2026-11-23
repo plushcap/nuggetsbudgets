@@ -1,4 +1,5 @@
 import { sql } from 'kysely';
+import { transactionType } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { appToday } from '../../utils/appDate.js';
 import { yearMonthOf } from '../../utils/calendarDate.js';
@@ -143,7 +144,9 @@ export async function envelopeTransfers(periodUuid: string) {
   if (!envelopeAccount) throw noEnvelopeAccount();
 
   // Each transfer is two transactions linked by transfer_transaction_id; this is the
-  // envelope account's side, and transfer_source_account_id the account it came from.
+  // envelope account's side, and transfer_source_account_id the account it came from. A
+  // savings move into or out of the envelope account is money moved too, and counts here
+  // whichever side a budget item is on (the budget counts that side as its own figure).
   // Raw sql: the accounts table joined twice, under two aliases.
   const { rows } = await sql<{
     uuid: string | null;
@@ -165,7 +168,7 @@ export async function envelopeTransfers(periodUuid: string) {
     LEFT JOIN accounts a_source ON t.transfer_source_account_id = a_source.id
     WHERE t.budget_period_id = ${periodId}
       AND t.account_id = ${envelopeAccount.id}
-      AND t.type = 'transfer'
+      AND t.type IN (${sql.lit(transactionType.enum.transfer)}, ${sql.lit(transactionType.enum['savings move'])})
     ORDER BY t.transaction_date DESC, t.created_at DESC
   `.execute(getDb());
 

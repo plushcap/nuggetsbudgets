@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { mockApi, type ApiRequest } from '../../test/apiServer';
+import { budgetItem } from '../../test/fixtures';
 import TransactionDetailPage from '../TransactionDetailPage';
 
 const updateTransaction = vi.fn().mockResolvedValue({});
@@ -42,6 +43,8 @@ let txTagsData: { id: number; name: string; color: string }[] | undefined = empt
 const resetLoading = () => { txTagsData = emptyArr; };
 // The ledger's budget periods; a test of a closed one sets them.
 let periodsData: unknown[] = emptyArr;
+// The ledger's budget items; a test of the picker sets them.
+let budgetItemsData: unknown[] = emptyArr;
 // What the transaction query answers instead, for its failures.
 let txQueryOverride: Record<string, unknown> | null = null;
 
@@ -51,7 +54,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
   return {
     ...actual,
     useTransactionQuery: () => txQueryOverride ?? { data: transaction, isLoading: false },
-    useBudgetItemsQuery: () => ({ data: emptyArr }),
+    useBudgetItemsQuery: () => ({ data: budgetItemsData }),
     useBudgetPeriodsQuery: () => ({ data: periodsData }),
     useMerchantsQuery: () => ({ data: emptyArr }),
     useUsersQuery: () => ({ data: emptyArr }),
@@ -858,5 +861,197 @@ describe('TransactionDetailPage returnTo', () => {
     expect([...url.searchParams.keys()]).toEqual(edit ? ['edit', 'returnTo', 'split'] : ['returnTo', 'split']);
     // Back from the parent goes where the split was opened from, not to the split (which redirects again).
     expect(options).toEqual({ replace: true });
+  });
+});
+
+// A side of a linked pair (a transfer, a payment or a savings move): the page shows the other
+// side, offers only the pair's types (both sides change), and a savings move's side takes no
+// budget item while the other side counts in the budget (the server refuses it, 409).
+describe('a side of a savings move', () => {
+  const OTHER = '0190a000-0000-7000-8000-000000000012';
+  const side = (overrides: Record<string, unknown> = {}) => ({
+    ...transaction,
+    amount: 2000,
+    type: 'savings move',
+    merchant_name: 'Savings move: Everyday checking',
+    account_uuid: 'acct-savings',
+    account_name: 'Rainy day savings',
+    transfer_transaction_id: 12,
+    transfer_transaction_uuid: OTHER,
+    transfer_account_uuid: 'acct-checking',
+    transfer_account_name: 'Everyday checking',
+    transfer_budget_item_uuid: 'item-from-savings',
+    transfer_budget_item_name: 'From savings',
+    ...overrides,
+  });
+  const show = (overrides: Record<string, unknown> = {}, route = '/?edit=true') => {
+    txQueryOverride = { data: side(overrides), isLoading: false };
+    return renderPage(route);
+  };
+  afterEach(() => {
+    txQueryOverride = null;
+    budgetItemsData = emptyArr;
+  });
+
+  // A Transfer line's actual counts in no budget total: a savings move's side isn't offered one.
+  const savingsLine = budgetItem({ id: 7, name: 'Savings', expense_type: 'Expense' });
+  const moves = budgetItem({ id: 9, name: 'Moves', expense_type: 'Transfer' });
+  const cardPayment = budgetItem({ id: 10, name: 'Card payment', expense_type: 'Transfer: Payment' });
+  const offeredItems = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole('button', { name: /^Budget item/ }));
+    const names = (await screen.findAllByRole('option')).map((option) => option.textContent ?? '');
+    await user.keyboard('{Escape}');
+    return ['Savings', 'Moves', 'Card payment'].filter((name) => names.some((text) => text.includes(name)));
+  };
+
+  it('offers a savings move’s side no transfer line, keeping one it has; a transfer’s side is offered them', async () => {
+    budgetItemsData = [savingsLine, moves, cardPayment];
+    const user = userEvent.setup();
+    const { unmount } = show({ transfer_budget_item_uuid: null, transfer_budget_item_name: null });
+    await screen.findByDisplayValue('orig note');
+    expect(await offeredItems(user)).toEqual(['Savings']);
+    unmount();
+
+    const kept = show({ budget_item_id: moves.id, budget_item_name: 'Moves', transfer_budget_item_uuid: null, transfer_budget_item_name: null });
+    await screen.findByDisplayValue('orig note');
+    expect(screen.getByRole('button', { name: /^Budget item/ })).toHaveTextContent('Moves');
+    expect(await offeredItems(user)).toEqual(['Savings', 'Moves']);
+    kept.unmount();
+
+    show({ type: 'transfer', transfer_budget_item_uuid: null, transfer_budget_item_name: null });
+    await screen.findByDisplayValue('orig note');
+    expect(await offeredItems(user)).toEqual(['Savings', 'Moves', 'Card payment']);
+  });
+
+  it('says in words why a transfer line is refused (400 SAVINGS_MOVE_ITEM_KIND), on this side or the other', async () => {
+    const refusedFor = (filed: string) =>
+      Object.assign(new Error("A savings move counts in the budget under an income or expense line. Transfer lines don't count in its totals."), {
+        status: 400,
+        code: 'SAVINGS_MOVE_ITEM_KIND',
+        response: { data: { code: 'SAVINGS_MOVE_ITEM_KIND', field: 'budget_item_id', transaction_uuid: filed } },
+      });
+    const user = userEvent.setup();
+    for (const [filed, words] of [
+      ['tx-1', 'A savings move counts in the budget under an income or an expense line. A transfer line counts in none of its totals: choose another budget item, or none.'],
+      [
+        OTHER,
+        'The other side of this pair is filed under a transfer line, which counts in none of the budget’s totals, so the pair can’t be a savings move. Choose an income or an expense line for that side, or none, first.',
+      ],
+    ] as const) {
+      updateTransaction.mockRejectedValueOnce(refusedFor(filed));
+      vi.mocked(toast.error).mockClear();
+      const { unmount } = show({ type: 'transfer', transfer_budget_item_uuid: null, transfer_budget_item_name: null });
+      await screen.findByDisplayValue('orig note');
+      await user.click(screen.getByRole('combobox', { name: /^Type/ }));
+      await user.click(screen.getByRole('option', { name: 'Savings move' }));
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(words, expect.anything()));
+      unmount();
+    }
+  });
+
+  it('shows the other side: its account, linked to its page, and the budget item it counts under', async () => {
+    show({}, '/');
+    const label = await screen.findByText('Other side');
+    const row = label.closest('.kv-row') as HTMLElement;
+    const link = within(row).getByRole('link', { name: 'Everyday checking' });
+    const href = new URL(link.getAttribute('href') ?? '', 'https://app.example');
+    expect(href.pathname).toBe(`/transactions/${OTHER}`);
+    expect(href.searchParams.get('returnTo')).toBe('/transactions/tx-1');
+    expect(row).toHaveTextContent('Counts in the budget under From savings');
+    expect(within(row).getByRole('link', { name: 'From savings' })).toHaveAttribute('href', '/budget-items/item-from-savings/view');
+    // Its own budget item row says why it has none.
+    expect(screen.getByText('The other side counts in the budget')).toBeInTheDocument();
+    expect(screen.getByText(/one side of a savings move/)).toBeInTheDocument();
+  });
+
+  // Both sides are filed under the savings move's period, and one side at most has an item: a
+  // side with the period and no item isn't partly assigned.
+  it('says the other side counts, not a partial assignment, for a side filed under the period', async () => {
+    show({ budget_period_id: 202611, budget_period_name: 'November 2026' }, '/');
+    expect(await screen.findByText('The other side counts in the budget')).toBeInTheDocument();
+    expect(screen.queryByText('Partial budget assignment')).toBeNull();
+  });
+
+  it('calls neither side of a savings move with no budget item partly assigned', async () => {
+    show({ budget_period_id: 202611, budget_period_name: 'November 2026', transfer_budget_item_uuid: null, transfer_budget_item_name: null }, '/');
+    await screen.findByText('Other side');
+    expect(screen.queryByText('Partial budget assignment')).toBeNull();
+    expect(screen.queryByText('The other side counts in the budget')).toBeNull();
+  });
+
+  it('calls a savings move’s side with an item and no period partly assigned', async () => {
+    show({ budget_item_id: 7, budget_item_uuid: 'item-savings', budget_item_name: 'Savings', transfer_budget_item_uuid: null, transfer_budget_item_name: null }, '/');
+    expect(await screen.findByText('Partial budget assignment')).toBeInTheDocument();
+  });
+
+  it('shows a transfer’s other side, which counts nowhere, without a budget item', async () => {
+    show({ type: 'transfer', transfer_budget_item_uuid: null, transfer_budget_item_name: null }, '/');
+    const row = (await screen.findByText('Other side')).closest('.kv-row') as HTMLElement;
+    expect(within(row).getByRole('link', { name: 'Everyday checking' })).toBeInTheDocument();
+    expect(row).not.toHaveTextContent('Counts in the budget');
+    expect(screen.queryByText('The other side counts in the budget')).toBeNull();
+  });
+
+  it('turns the budget item off while the other side counts in the budget, saying so with a link to it', async () => {
+    show();
+    await screen.findByDisplayValue('orig note');
+    const picker = screen.getByRole('button', { name: /^Budget item/ });
+    expect(picker).toBeDisabled();
+    expect(picker).toHaveAccessibleDescription(/The other side of this savings move counts in the budget, under From savings, and only one side does/);
+    const link = screen.getByRole('link', { name: 'Open the other side' });
+    expect(new URL(link.getAttribute('href') ?? '', 'https://app.example').pathname).toBe(`/transactions/${OTHER}`);
+  });
+
+  it('offers a budget item while the other side has none', async () => {
+    show({ transfer_budget_item_uuid: null, transfer_budget_item_name: null });
+    await screen.findByDisplayValue('orig note');
+    expect(screen.getByRole('button', { name: /^Budget item/ })).toBeEnabled();
+    expect(screen.queryByRole('link', { name: 'Open the other side' })).toBeNull();
+  });
+
+  it('offers a transfer’s side a budget item whatever the other side has: a transfer counts nowhere', async () => {
+    show({ type: 'transfer' });
+    await screen.findByDisplayValue('orig note');
+    expect(screen.getByRole('button', { name: /^Budget item/ })).toBeEnabled();
+  });
+
+  it('offers only the pair’s types, which change both sides', async () => {
+    const user = userEvent.setup();
+    show();
+    await screen.findByDisplayValue('orig note');
+    const type = screen.getByRole('combobox', { name: /^Type/ });
+    expect(type).toHaveAccessibleDescription('Changes both sides of this savings move.');
+    await user.click(type);
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['Transfer', 'Payment', 'Savings move']);
+  });
+
+  it('offers no savings move to a pair on one account (a balance carried into the next period)', async () => {
+    const user = userEvent.setup();
+    show({ type: 'transfer', transfer_account_uuid: 'acct-savings', transfer_budget_item_uuid: null, transfer_budget_item_name: null });
+    await screen.findByDisplayValue('orig note');
+    await user.click(screen.getByRole('combobox', { name: /^Type/ }));
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['Transfer', 'Payment']);
+  });
+
+  it('never offers a savings move to a transaction on its own', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByDisplayValue('orig note');
+    await user.click(screen.getByRole('combobox', { name: /^Type/ }));
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).not.toContain('Savings move');
+  });
+
+  it('shows the server’s words when it refuses a second side in the budget (409 SAVINGS_MOVE_ONE_SIDE)', async () => {
+    const reason =
+      "The other side of this savings move is already filed under a budget item, and only one side counts in the budget. Clear the other side's budget item first, or leave this side without one.";
+    updateTransaction.mockRejectedValueOnce(Object.assign(new Error(reason), { status: 409, code: 'SAVINGS_MOVE_ONE_SIDE' }));
+    vi.mocked(toast.error).mockClear();
+    const user = userEvent.setup();
+    show({ type: 'transfer' });
+    await screen.findByDisplayValue('orig note');
+    await user.click(screen.getByRole('combobox', { name: /^Type/ }));
+    await user.click(screen.getByRole('option', { name: 'Savings move' }));
+    await waitFor(() => expect(updateTransaction).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'tx-1', data: { type: 'savings move' } })));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(reason, expect.anything()));
   });
 });

@@ -1,6 +1,14 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { REVIEW_STATUSES, TRANSACTION_STATUSES, TRANSACTION_TYPES, calendarDay, queryString, transactionPageQuerySchema } from '@nuggets/shared';
+import {
+  REVIEW_STATUSES,
+  TRANSACTION_STATUSES,
+  TRANSACTION_TYPES,
+  calendarDay,
+  queryString,
+  singleTransactionType,
+  transactionPageQuerySchema,
+} from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { booleanInput } from '../schemas.js';
 import { registerTool, type ToolArgs, type ToolContext } from './helpers.js';
@@ -85,7 +93,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
     name: 'classify_transaction',
     title: 'Classify a transaction',
     description:
-      'Update the classification fields on a transaction — budget item, period, merchant — and optionally attach tags, WITHOUT marking it reviewed. Tags are added idempotently (existing tags are kept; use remove_tag_from_transaction to detach). Use accept_task for "classify and accept" in one call. A closed budget period (closed_at set in list_budget_periods) takes no transaction, and a transaction filed under one keeps its amount, date, budget and review status: such a call fails with code BUDGET_PERIOD_CLOSED. Don’t retry; leave it for a person.',
+      'Update the classification fields on a transaction — budget item, period, merchant — and optionally attach tags, WITHOUT marking it reviewed. Tags are added idempotently (existing tags are kept; use remove_tag_from_transaction to detach). Use accept_task for "classify and accept" in one call. A closed budget period (closed_at set in list_budget_periods) takes no transaction, and a transaction filed under one keeps its amount, date, budget and review status: such a call fails with code BUDGET_PERIOD_CLOSED. Don’t retry; leave it for a person. A side of a savings move takes a budget item only while its other side has none (code SAVINGS_MOVE_ONE_SIDE): don’t retry; tell the user which side is filed.',
     inputSchema: {
       uuid: z.string().uuid(),
       budgetItemId: z.coerce.number().int().nullable().optional(),
@@ -171,7 +179,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
       accountUuid: z.string().uuid(),
       amount: z.coerce.number().describe('Magnitude of the transaction. For income/expense the backend will sign it correctly; for payment/transfer/balance adjustment the sign is preserved.'),
       transactionDate: calendarDay.describe('YYYY-MM-DD'),
-      type: z.enum(TRANSACTION_TYPES),
+      type: z.enum(singleTransactionType.options).describe('Not "savings move": that is a pair between two accounts, made with create_transfer.'),
       description: z.string().optional().describe('Short description shown in lists and search.'),
       merchantUuid: z.string().uuid().optional(),
       budgetItemUuid: z.string().uuid().optional(),
@@ -214,7 +222,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
         accountUuid: z.string().uuid(),
         amount: z.coerce.number().describe('Magnitude; income/expense are auto-signed by the backend, other types keep the given sign.'),
         transactionDate: calendarDay.describe('YYYY-MM-DD'),
-        type: z.enum(TRANSACTION_TYPES),
+        type: z.enum(singleTransactionType.options),
         description: z.string().optional(),
         merchantUuid: z.string().uuid().optional(),
         budgetItemUuid: z.string().uuid().optional(),
@@ -285,7 +293,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
     name: 'bulk_classify',
     title: 'Bulk classify transactions',
     description:
-      'Apply the same classification updates to multiple transactions at once. Reuses the backend bulk-update endpoint. If one of them is filed under a closed budget period, or the period named is closed, none is changed (code BUDGET_PERIOD_CLOSED): don’t retry with the same set; leave the closed ones for a person.',
+      'Apply the same classification updates to multiple transactions at once. Reuses the backend bulk-update endpoint. If one of them is filed under a closed budget period, or the period named is closed, none is changed (code BUDGET_PERIOD_CLOSED): don’t retry with the same set; leave the closed ones for a person. Nor when a budget item would go on a side of a savings move whose other side has one, or on both sides of one (code SAVINGS_MOVE_ONE_SIDE).',
     inputSchema: {
       uuids: z.array(z.string().uuid()).min(1),
       budgetItemId: z.coerce.number().int().nullable().optional(),

@@ -132,6 +132,11 @@ const CASES: Record<string, ToolCase[]> = {
       args: { accountUuid: ACCOUNT, basisToTag: true },
       calls: [get('/api/transactions/paginated', { account_uuid: ACCOUNT, basis_to_tag: 'true', page: '1', limit: '25' })],
     },
+    {
+      label: 'the savings moves',
+      args: { type: 'savings move' },
+      calls: [get('/api/transactions/paginated', { type: 'savings move', page: '1', limit: '25' })],
+    },
   ],
   get_transaction: [{ args: { uuid: TXN }, calls: [get(`/api/transactions/${TXN}`)] }],
   classify_transaction: [
@@ -169,7 +174,8 @@ const CASES: Record<string, ToolCase[]> = {
         budget_item_uuid: ITEM, budget_period_uuid: PERIOD, review_status: 'reviewed', status: 'pending',
         external_transaction_id: 'stmt:1', tag_uuids: [TAG],
       })],
-      rejects: [{ amount: undefined }, { type: 'withdrawal' }],
+      // A savings move is a pair: create_transfer makes it.
+      rejects: [{ amount: undefined }, { type: 'withdrawal' }, { type: 'savings move' }],
     },
   ],
   create_transactions: [
@@ -188,7 +194,10 @@ const CASES: Record<string, ToolCase[]> = {
         }],
         dry_run: true,
       })],
-      rejects: [{ transactions: [] }],
+      rejects: [
+        { transactions: [] },
+        { transactions: [{ accountUuid: ACCOUNT, amount: 12.34, transactionDate: DATE, type: 'savings move' }] },
+      ],
     },
   ],
   split_transaction: [
@@ -573,6 +582,50 @@ const CASES: Record<string, ToolCase[]> = {
       args: { sourceAccountUuid: ACCOUNT, destinationAccountUuid: ACCOUNT, amount: 1, transactionDate: DATE, type: 'transfer' },
       calls: [],
       error: /must differ/,
+    },
+    {
+      label: 'a savings move filed on the source side',
+      args: {
+        sourceAccountUuid: ACCOUNT, destinationAccountUuid: ACCOUNT2, amount: 500, transactionDate: DATE, type: 'savings move',
+        budgetPeriodUuid: PERIOD, fromBudgetItemUuid: ITEM,
+      },
+      calls: [send('POST', '/api/transfer', {
+        source_account_uuid: ACCOUNT, destination_account_uuid: ACCOUNT2, amount: 500, transaction_date: DATE, type: 'savings move',
+        budget_period_uuid: PERIOD, from_budget_item_uuid: ITEM,
+      })],
+    },
+    {
+      label: 'a savings move filed on the destination side',
+      args: {
+        sourceAccountUuid: ACCOUNT2, destinationAccountUuid: ACCOUNT, amount: 2000, transactionDate: DATE, type: 'savings move',
+        budgetPeriodUuid: PERIOD, toBudgetItemUuid: ITEM2,
+      },
+      calls: [send('POST', '/api/transfer', {
+        source_account_uuid: ACCOUNT2, destination_account_uuid: ACCOUNT, amount: 2000, transaction_date: DATE, type: 'savings move',
+        budget_period_uuid: PERIOD, to_budget_item_uuid: ITEM2,
+      })],
+    },
+    {
+      label: 'a savings move with no budget item',
+      args: { sourceAccountUuid: ACCOUNT, destinationAccountUuid: ACCOUNT2, amount: 75, transactionDate: DATE, type: 'savings move' },
+      calls: [send('POST', '/api/transfer', {
+        source_account_uuid: ACCOUNT, destination_account_uuid: ACCOUNT2, amount: 75, transaction_date: DATE, type: 'savings move',
+      })],
+    },
+    {
+      label: 'refuses a budget item on both sides of a savings move',
+      args: {
+        sourceAccountUuid: ACCOUNT, destinationAccountUuid: ACCOUNT2, amount: 500, transactionDate: DATE, type: 'savings move',
+        fromBudgetItemUuid: ITEM, toBudgetItemUuid: ITEM2,
+      },
+      calls: [],
+      error: /one side at most/,
+    },
+    {
+      label: 'refuses a budget item on a transfer',
+      args: { sourceAccountUuid: ACCOUNT, destinationAccountUuid: ACCOUNT2, amount: 500, transactionDate: DATE, type: 'transfer', toBudgetItemUuid: ITEM },
+      calls: [],
+      error: /Only a savings move/,
     },
   ],
 

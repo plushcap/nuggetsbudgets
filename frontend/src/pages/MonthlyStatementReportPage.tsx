@@ -124,8 +124,9 @@ export function statementCsv(statement: MonthlyStatementResponse): string {
   return csvOf(STATEMENT_COLUMNS, rows);
 }
 
+/** What moved to the envelope account: its transfers and savings moves filed under the period, which the server counts together. */
 const transfersLabel = (transfers: NonNullable<MonthlyStatementResponse['envelope_transfers']>): string =>
-  `Moved to ${transfers.account_name} (${transfers.count} ${transfers.count === 1 ? 'transfer' : 'transfers'})`;
+  `Moved to ${transfers.account_name} (${transfers.count} ${transfers.count === 1 ? 'transfer or savings move' : 'transfers or savings moves'})`;
 
 /** The chart's bars: each part's plan and what actually moved, spending as its size. */
 function planBars(statement: MonthlyStatementResponse) {

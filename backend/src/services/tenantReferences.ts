@@ -17,6 +17,9 @@ const TABLE_FOR = {
   destination_account_id: 'accounts',
   merchant_id: 'merchants',
   budget_item_id: 'budget_items',
+  // A savings move's budget item, for the side it files under (POST /api/transfer).
+  from_budget_item_id: 'budget_items',
+  to_budget_item_id: 'budget_items',
   budget_period_id: 'budget_period',
   budget_period_item_id: 'budget_period_items',
   tag_id: 'tags',
