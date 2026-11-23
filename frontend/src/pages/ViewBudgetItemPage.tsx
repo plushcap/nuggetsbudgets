@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { Box, Button, Flex, Link as TextLink, Table, Text } from '@radix-ui/themes';
+import { Box, Button, Flex, Link as TextLink, SegmentedControl, Table, Text } from '@radix-ui/themes';
 import { ResponsiveBar, type BarCustomLayerProps } from '@nivo/bar';
 import { budgetEventHistoryResponseSchema, budgetExpenseType, BUDGET_PRIORITY_LABELS, transactionReviewStatus, vocabularyLabel } from '@nuggets/shared';
 import type { z } from 'zod';
@@ -46,6 +46,7 @@ import BudgetTransferModal from '../components/BudgetTransferModal';
 import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
 import type { TextTone } from '../components/displayTones';
 import EnvelopeBalanceChart from '../components/entityDetail/EnvelopeBalanceChart';
+import TransactionDateChart, { type DateTotal } from '../components/entityDetail/TransactionDateChart';
 import {
   CELL,
   ChartTooltip,
@@ -74,11 +75,13 @@ import { EMPTY_LIST } from '../utils/emptyList';
 import { centsOf, centsToAmount } from '../utils/currency';
 import { amountSpent } from '../utils/budgetRemaining';
 import { nextDueDate } from '../utils/billSchedule';
-import { formatCalendarDate, formatInstantDate, toCalendarDateString } from '../utils/dateUtils';
+import { formatCalendarDate, formatInstantDate, parseCalendarDate, toCalendarDateString } from '../utils/dateUtils';
 import {
   CHART_RANGE_OPTIONS,
-  getChartRangeOption,
+  bucketsBetween,
+  getBucketKey,
   getRangeStartDate,
+  type ChartRangeOption,
 } from '../utils/chartRanges';
 
 /** A bar: one budget period (its uuid, the bar's index), its name, and the size of what is filed under it. */
@@ -109,7 +112,43 @@ type BudgetEvent = z.infer<typeof budgetEventHistoryResponseSchema>['data'][numb
  * latest period made (the months ahead a ledger has set up) and the chart stops at today's.
  */
 const PERIODS_AHEAD = 12;
-const HISTORY_PERIODS = Math.min(120, Math.max(...CHART_RANGE_OPTIONS.map((range) => range.months ?? 1)) + PERIODS_AHEAD);
+const HISTORY_PERIODS = Math.min(120, Math.max(13, ...CHART_RANGE_OPTIONS.map((range) => range.months ?? 1)) + PERIODS_AHEAD);
+
+/**
+ * The page's ranges: the shared ones, and 13 months, its default: this budget period and the
+ * same one a year before, side by side.
+ */
+const THIRTEEN_MONTHS: ChartRangeOption = { key: '13m', label: '13 months', months: 13, bucket: 'month' };
+const RANGE_OPTIONS: readonly ChartRangeOption[] = [
+  ...CHART_RANGE_OPTIONS.filter((range) => (range.months ?? 0) <= 12),
+  THIRTEEN_MONTHS,
+  ...CHART_RANGE_OPTIONS.filter((range) => (range.months ?? 0) > 12),
+];
+const rangeOption = (key: string): ChartRangeOption => RANGE_OPTIONS.find((range) => range.key === key) ?? THIRTEEN_MONTHS;
+
+/** The two views of the item's transaction history: by the budget period they're filed under (the default), or by their dates. */
+type ChartView = 'period' | 'date';
+
+/**
+ * The item's transactions by date: every whole day, week or month (by the range) from its first
+ * day to today, or to the latest transaction dated after it, each the size of the net of the
+ * transactions dated in it (0 for none), oldest first. A week or month the range starts partway
+ * into is left out, as a part of one would read as a dip: 13 months are the 13 the budget-period
+ * view shows. Added in whole cents.
+ */
+function transactionHistory(item: BudgetItem, transactions: Transaction[], range: ChartRangeOption, start: string, today: string): DateTotal[] {
+  const cents = new Map<string, number>();
+  let last = today;
+  for (const transaction of spendingOf(item, transactions)) {
+    const { label } = getBucketKey(parseCalendarDate(transaction.transaction_date), range.bucket);
+    cents.set(label, (cents.get(label) ?? 0) + centsOf(transaction.amount));
+    if (transaction.transaction_date > last) last = transaction.transaction_date;
+  }
+  const first = parseCalendarDate(start);
+  return bucketsBetween(first, parseCalendarDate(last), range.bucket)
+    .filter(({ sortKey }) => sortKey >= first)
+    .map(({ label }) => ({ label, total: centsToAmount(Math.abs(cents.get(label) ?? 0)) }));
+}
 
 /**
  * What was filed under the item in each budget period that began in the range, up to the one
@@ -180,7 +219,7 @@ const ACTIVITY_VIEWS = [
 ] as const;
 type ActivityView = (typeof ACTIVITY_VIEWS)[number]['value'];
 
-const RANGE_CHOICES = CHART_RANGE_OPTIONS.map((option) => ({ value: option.key, label: option.label }));
+const RANGE_CHOICES = RANGE_OPTIONS.map((option) => ({ value: option.key, label: option.label }));
 
 /** A calendar date (a target, a payment): its own day, not a UTC instant. */
 const longDay = (day: string): string => formatCalendarDate(day, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -248,11 +287,11 @@ const ViewBudgetItemPage: React.FC = () => {
     [allBudgetItems, budgetItemUuid],
   );
 
-  // The window the history chart, the activity and the merchant shares cover (default: the
-  // first option, 1 month / daily bars, for a fast initial load; an unknown key such as ''
-  // resolves to it too, in getChartRangeOption).
-  const [chartRangeKey, setChartRangeKey] = useState<string>(CHART_RANGE_OPTIONS[0]?.key ?? '');
-  const chartRange = getChartRangeOption(chartRangeKey);
+  // The window the history chart, the activity and the merchant shares cover (default: 13
+  // months, this period and the same one a year before; an unknown key resolves to it too).
+  const [chartRangeKey, setChartRangeKey] = useState<string>(THIRTEEN_MONTHS.key);
+  const chartRange = rangeOption(chartRangeKey);
+  const [chartView, setChartView] = useState<ChartView>('period');
   const [activityView, setActivityView] = useState<ActivityView>('all');
 
   // Activity paging: back to page 1 on a window or view change (not on background refreshes).
@@ -279,6 +318,10 @@ const ViewBudgetItemPage: React.FC = () => {
 
   // The transaction-derived sections, from the scoped data (empty until it loads).
   const scoped = rangeTxQuery.data;
+  const dateHistory = useMemo(
+    () => (budgetItem && scoped ? transactionHistory(budgetItem, scoped, chartRange, rangeStartDate, today) : EMPTY_LIST),
+    [budgetItem, scoped, chartRange, rangeStartDate, today],
+  );
   const merchantTotals = useMemo(() => (budgetItem && scoped ? merchantSpending(budgetItem, scoped) : EMPTY_LIST), [budgetItem, scoped]);
   const stream = useMemo(
     () => (budgetItem && scoped ? activityRows(budgetItem, scoped, events, budgetPeriods, rangeStartDate) : EMPTY_LIST),
@@ -768,13 +811,35 @@ const ViewBudgetItemPage: React.FC = () => {
             padded
             aside={<FilterChoice label="Range" value={chartRange.key} onValueChange={setChartRangeKey} options={RANGE_CHOICES} />}
           >
-            {historyError ? (
+            <Flex direction="column" gap="3">
+              <Flex>
+                <SegmentedControl.Root
+                  value={chartView}
+                  onValueChange={(value) => setChartView(value === 'date' ? 'date' : 'period')}
+                  size="1"
+                  aria-label="Chart the transactions by"
+                >
+                  <SegmentedControl.Item value="period">By budget period</SegmentedControl.Item>
+                  <SegmentedControl.Item value="date">By transaction date</SegmentedControl.Item>
+                </SegmentedControl.Root>
+              </Flex>
+              {chartView === 'date' ? (
+                transactionsError ? (
+                  <EmptyState bare compact level="none" title="The transactions didn’t load" description="They couldn’t be read: see the message above." />
+                ) : isTransactionsLoading ? (
+                  <PageLoader label="Loading transactions…" />
+                ) : dateHistory.some((point) => point.total > 0) ? (
+                  <TransactionDateChart points={dateHistory} bucket={chartRange.bucket} title={`Transactions by date, last ${chartRange.label}`} />
+                ) : (
+                  <EmptyState bare compact level="none" title="No transactions in this range" description="Choose a longer range to look further back." />
+                )
+              ) : historyError ? (
               <EmptyState bare compact level="none" title="The budget periods didn’t load" description="The item’s figures couldn’t be read: see the message above." />
             ) : historyQuery.isLoading ? (
               <PageLoader label="Loading the budget periods…" />
             ) : historyData.length > 0 ? (
               <ChartFigure
-                title={`Transaction history, last ${chartRange.label}`}
+                title={`Transactions by budget period, last ${chartRange.label}`}
                 summary={historySummary}
                 columns={['Budget period', 'Total']}
                 rows={historyData.map((row) => [row.name, ledgerMoney(row.total)])}
@@ -834,7 +899,8 @@ const ViewBudgetItemPage: React.FC = () => {
               </ChartFigure>
             ) : (
               <EmptyState bare compact level="none" title="No budget periods in this range" description="Choose a longer range to look further back." />
-            )}
+              )}
+            </Flex>
           </SectionCard>
 
           {merchantTotals.length > 0 && (
