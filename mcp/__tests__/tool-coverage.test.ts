@@ -59,6 +59,7 @@ const PAYCHECK_GROUP = U(27);
 const PAYCHECK_CATEGORY2 = U(28);
 const PAYCHECK_CATEGORY3 = U(29);
 const PAYCHECK_CATEGORY4 = U(30);
+const PERIOD_ITEM = U(31);
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 interface Expected {
@@ -371,6 +372,35 @@ const CASES: Record<string, ToolCase[]> = {
   ],
   get_budget_period_summary: [{ args: { uuid: PERIOD }, calls: [get(`/api/budgets/periods/${PERIOD}/summary`)] }],
   list_budget_period_items: [{ args: { uuid: PERIOD }, calls: [get(`/api/budgets/periods/${PERIOD}/items`)] }],
+  set_budget_period_item_budget: [
+    {
+      args: { periodItemUuid: PERIOD_ITEM, amount: 400, description: 'Raised for the holidays' },
+      calls: [send('PUT', `/api/budgets/period-items/${PERIOD_ITEM}/budget`, { amount: 400, description: 'Raised for the holidays' })],
+      // What the route's own body schema refuses: no amount, text that isn't a decimal number
+      // (Number() would read '1e2' as 100 and '0x10' as 16), and more than DECIMAL(12,2) holds.
+      rejects: [
+        { amount: undefined }, { amount: 'twelve' }, { amount: '1e2' }, { amount: '0x10' }, { amount: '' }, { amount: true },
+        { amount: '10000000000' }, { amount: 1e10 }, { periodItemUuid: undefined }, { description: 5 },
+      ],
+    },
+    {
+      label: 'decimal text, sent on as it came',
+      args: { periodItemUuid: PERIOD_ITEM, amount: '1234.10' },
+      calls: [send('PUT', `/api/budgets/period-items/${PERIOD_ITEM}/budget`, { amount: '1234.10' })],
+    },
+    {
+      label: 'no note',
+      args: { periodItemUuid: PERIOD_ITEM, amount: 0, description: null },
+      calls: [send('PUT', `/api/budgets/period-items/${PERIOD_ITEM}/budget`, { amount: 0, description: null })],
+    },
+    {
+      label: 'more than 2 decimals: sent unrounded, and the backend refuses it',
+      args: { periodItemUuid: PERIOD_ITEM, amount: '12.345' },
+      calls: [send('PUT', `/api/budgets/period-items/${PERIOD_ITEM}/budget`, { amount: '12.345' })],
+      responses: [{ status: 400, body: { error: 'Amount must be a number with at most 2 decimal places', code: 'INVALID_AMOUNT' } }],
+      error: /INVALID_AMOUNT/,
+    },
+  ],
 
   // ----------------------------------------------------------------- accounts
   list_accounts: [{ args: {}, calls: [get('/api/accounts')] }],
