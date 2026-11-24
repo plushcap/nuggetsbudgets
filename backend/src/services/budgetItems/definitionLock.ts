@@ -50,7 +50,7 @@ export class BudgetItemDefinitionLockedError extends DomainError {
 /** The code of the 409 a merge of two items of different kinds answers. */
 export const BUDGET_ITEM_KIND_MISMATCH = 'BUDGET_ITEM_KIND_MISMATCH';
 
-type KindOf = { name: string } & BudgetItemKind;
+export type KindOf = { name: string } & BudgetItemKind;
 
 const typeWord = (value: string | null | undefined) => (value == null || value === '' ? 'has no type' : `is of type ${value}`);
 
@@ -66,6 +66,12 @@ function difference(field: DefinitionField, item: KindOf, into: KindOf): string 
   return `${item.name} is filed as ${word(item.expense_type)} and ${into.name} as ${word(into.expense_type)}`;
 }
 
+/** How two items of different kinds differ, in words ("A is filed as Expense and B as Income, and …"), and the fields. */
+export function kindDifferences(item: KindOf, into: KindOf): { fields: DefinitionField[]; text: string } {
+  const fields = budgetItemKindDifferences(item, into);
+  return { fields, text: fields.map((field) => difference(field, item, into)).join(', and ') };
+}
+
 /**
  * A merge of an item into one of another kind: 409 BUDGET_ITEM_KIND_MISMATCH, naming both
  * items and the fields they differ in (`fields`). A merge moves the item's history under
@@ -76,11 +82,11 @@ function difference(field: DefinitionField, item: KindOf, into: KindOf): string 
  */
 export class BudgetItemKindMismatchError extends DomainError {
   constructor(item: KindOf, into: KindOf) {
-    const fields = budgetItemKindDifferences(item, into);
+    const { fields, text } = kindDifferences(item, into);
     super(
       409,
       BUDGET_ITEM_KIND_MISMATCH,
-      `${item.name} can’t be merged into ${into.name}: ${fields.map((field) => difference(field, item, into)).join(', and ')}. ` +
+      `${item.name} can’t be merged into ${into.name}: ${text}. ` +
         `A merge moves ${item.name}’s history under ${into.name}, where it would be counted ${into.name}’s way and change what past months show. ` +
         'Merge it into a budget item of the same kind, or archive it.',
       { fields },

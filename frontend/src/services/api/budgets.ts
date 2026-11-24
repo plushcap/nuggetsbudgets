@@ -87,7 +87,7 @@ export const createBudgetItem = async (data: BudgetItemCreateRequest): Promise<B
 export const updateBudgetItem = async (uuid: string, data: BudgetItemRequest): Promise<BudgetItem> =>
   parseAnswer(budgetItemResponseSchema, await apiPut<unknown>(`/budgets/items/${uuid}`, data), 'budget item');
 
-/** Delete a budget item nothing references (else 409: archive or merge it). */
+/** Delete a budget item nothing references (else 409: archive or merge it, or review its delete, which lists what to fix first). */
 export const deleteBudgetItem = async (uuid: string): Promise<{ message: string }> =>
   parseAnswer(messageResponseSchema, await apiDelete<unknown>(`/budgets/items/${uuid}`), 'budget item deleted');
 

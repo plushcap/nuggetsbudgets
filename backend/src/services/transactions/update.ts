@@ -9,6 +9,7 @@ import { createLogger } from '../../utils/logger.js';
 import { toCents, readCents, invalidAmountAnswer, centsToAmount } from '../../utils/money.js';
 import {
   badRequest,
+  filingUnderBudgetItem,
   incomeOnLiability,
   invalidAssignee,
   invalidReference,
@@ -172,7 +173,20 @@ export async function bulkUpdateTransactions(
     if (id !== null && id !== undefined) transactionIds.push(id);
   }
   if (transactionIds.length === 0) throw notFound('No valid transactions found');
+  return bulkUpdateTransactionsById(transactionIds, updates);
+}
 
+/**
+ * {@link bulkUpdateTransactions} for transactions named by id (a service that has read and
+ * locked them already: a budget item's delete fixes), under the same rules: the same fields,
+ * the ledger's references, the closed periods (409 BUDGET_PERIOD_CLOSED, nothing saved) and
+ * the savings move rules.
+ */
+export async function bulkUpdateTransactionsById(
+  transactionIds: number[],
+  updates: Record<string, unknown>,
+): Promise<{ updated: number; transactions: { id: number; uuid: string; review_status: string | null; status: string | null }[] }> {
+  if (transactionIds.length === 0) return { updated: 0, transactions: [] };
   const updateData = pickUpdate(updates, BULK_EDITABLE_FIELDS, false);
   if (Object.keys(updateData).length === 0) throw badRequest('No valid fields to update');
 
@@ -210,12 +224,13 @@ export async function bulkUpdateTransactions(
     await refuseSavingsMoveFiling(transactionIds, Number(updateData.budget_item_id));
     await refuseSavingsMoveBothSides(transactionIds);
   }
-  const result = await getDb()
+  // The budget item deleted since it was checked: 400 INVALID_REFERENCE, nothing saved.
+  const result = await filingUnderBudgetItem('budget_item_id', () => getDb()
     .updateTable('transactions')
     .set({ ...(updateData as Updateable<Transactions>), updated_at: sql<Date>`CURRENT_TIMESTAMP` })
     .where('id', 'in', transactionIds)
     .returning(['id', 'uuid', 'review_status', 'status'])
-    .execute();
+    .execute());
   return { updated: result.length, transactions: result };
 }
 
@@ -419,13 +434,14 @@ export async function updateTransaction(uuid: string, updates: Record<string, un
 
   const updated = Object.keys(updateData).length === 0
     ? { id: target.id, uuid, account_id: target.account_id }
-    : await getDb()
+    // The budget item deleted since it was checked: 400 INVALID_REFERENCE, nothing saved.
+    : await filingUnderBudgetItem('budget_item_id', () => getDb()
       .updateTable('transactions')
       .set({ ...(updateData as Updateable<Transactions>), updated_at: sql<Date>`CURRENT_TIMESTAMP` })
       // WHERE condition (no user filtering - shared data)
       .where('id', '=', transactionId)
       .returning(['id', 'uuid', 'account_id'])
-      .executeTakeFirst();
+      .executeTakeFirst());
   if (!updated) throw notFound('Transaction not found');
 
   // The other side of the transfer, with the opposite amount.

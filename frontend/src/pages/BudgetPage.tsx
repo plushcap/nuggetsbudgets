@@ -37,7 +37,9 @@ import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
 import { CARD_FLUSH, ROOMY_GAP, cx } from '../components/templateStyles';
-import { budgetExpenseType, budgetItemStatus } from '@nuggets/shared';
+import { MAX_BUDGET_ITEMS_PER_DELETE, budgetExpenseType, budgetItemStatus } from '@nuggets/shared';
+import Notice from '../components/Notice';
+import { deletePageHref, plural } from '../components/budget/deletion/deletionParts';
 
 const SUBTITLE = 'Planned against actual for every income source and expense.';
 
@@ -83,6 +85,19 @@ const BudgetPage: React.FC = () => {
   // The item a dialog is for stays set while it closes, so its content doesn't blank first.
   const [transfer, setTransfer] = useState<{ open: boolean; itemId?: number }>({ open: false });
   const [activity, setActivity] = useState<{ open: boolean; itemId?: number }>({ open: false });
+  // Choosing items to delete together: their uuids, in the order they were ticked. Kept across
+  // a step to another period (the items are the ledger's, not the period's).
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<readonly string[]>([]);
+  const toggleSelected = (uuid: string) =>
+    setSelected((current) => (current.includes(uuid) ? current.filter((one) => one !== uuid) : [...current, uuid]));
+  const stopSelecting = () => {
+    setSelecting(false);
+    setSelected([]);
+  };
+  // The ones ticked that are still the ledger's items: one deleted or merged meanwhile (or the
+  // last ledger's, after a switch) drops out.
+  const chosen = useMemo(() => selected.filter((uuid) => allBudgetItems.some((item) => item.uuid === uuid)), [selected, allBudgetItems]);
 
   // The one selected period: the header's stepper shows and changes it.
   const { currentPeriod, selectPeriod } = useBudgetPeriodSelection(budgetPeriods);
@@ -150,6 +165,9 @@ const BudgetPage: React.FC = () => {
         </BudgetTransferPopover>
       ),
     activity: (item) => setActivity({ open: true, itemId: item.id }),
+    select: selecting
+      ? { isSelected: (item) => selected.includes(item.budget_item_uuid), toggle: (item) => toggleSelected(item.budget_item_uuid) }
+      : undefined,
   };
 
   const createPeriodDialog = (trigger: React.ReactElement, month?: { year: number; month: number }) => (
@@ -215,6 +233,9 @@ const BudgetPage: React.FC = () => {
         subtitle={SUBTITLE}
         actions={
           <>
+            <Button size="3" variant="soft" color="gray" aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>
+              {selecting ? 'Stop selecting' : 'Select to delete'}
+            </Button>
             {archivedItems.length > 0 && (
               <Button size="3" variant="soft" color="gray" aria-pressed={showArchived} onClick={() => setShowArchived((shown) => !shown)}>
                 {showArchived ? 'Hide archived' : `Archived (${archivedItems.length})`}
@@ -235,11 +256,36 @@ const BudgetPage: React.FC = () => {
         <PageStack roomy>
           <ClosedPeriodNotice period={currentPeriod} />
 
+          {selecting && (
+            <Notice
+              tone="neutral"
+              variant="bar"
+              title="Delete budget items together"
+              actions={
+                <>
+                  {chosen.length > 0 && chosen.length <= MAX_BUDGET_ITEMS_PER_DELETE ? (
+                    <Button size="2" color="red" variant="soft" asChild>
+                      <Link to={deletePageHref(chosen)}>Review the delete ({chosen.length})</Link>
+                    </Button>
+                  ) : (
+                    <Button size="2" color="red" variant="soft" disabled>Review the delete</Button>
+                  )}
+                  <Button size="2" variant="ghost" color="gray" onClick={stopSelecting}>Cancel</Button>
+                </>
+              }
+            >
+              {chosen.length === 0
+                ? 'Tick the items to delete together, archived ones included (Archived shows them). The next page says what has to be fixed first.'
+                : `${plural(chosen.length, 'item', 'items')} selected.${chosen.length > MAX_BUDGET_ITEMS_PER_DELETE ? ` At most ${MAX_BUDGET_ITEMS_PER_DELETE} go in one delete.` : ''}`}
+            </Notice>
+          )}
+
           {showArchived && archivedItems.length > 0 && (
             <ArchivedBudgetItemsCard
               items={archivedItems}
               onView={(item) => navigate(`/budget-items/${item.uuid}/view`)}
               onRestore={(item) => retire(item.uuid, item.name, item.expense_type)}
+              select={selecting ? { isSelected: (item) => selected.includes(item.uuid), toggle: (item) => toggleSelected(item.uuid) } : undefined}
             />
           )}
 

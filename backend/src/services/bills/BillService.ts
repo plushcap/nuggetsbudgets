@@ -12,13 +12,14 @@ import type {
   ResolveBillOccurrenceInput,
   UnplacedBillPayment,
 } from '@nuggets/shared';
-import { getDb } from '../../db/withTenant.js';
+import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { addDays, addMonths, daysBetween, dueDateIn, monthsBetween } from './schedule.js';
 import { createLogger } from '../../utils/logger.js';
 import { containsPattern } from '../../utils/likePattern.js';
 import { requestCents } from '../../utils/decimal.js';
 import { centsToAmount } from '../../utils/money.js';
+import { violatesKey } from '../../utils/errors.js';
 import { billResolution, billPaymentMatch, transactionType } from '@nuggets/shared';
 
 const logger = createLogger({ service: 'BillService' });
@@ -142,6 +143,12 @@ export function billStatus(
  * Everything runs on getDb(), inside the request's (or the scheduler's)
  * tenant transaction.
  */
+/** A due date (a bill occurrence) that isn't there: 404. */
+const occurrenceNotFound = () => new BillError('That bill payment wasn’t found.', 404);
+
+/** A bill that isn't there, or has no schedule: 404. */
+const billNotFound = () => new BillError('That bill wasn’t found, or has no due date and frequency set.', 404);
+
 export class BillService {
   /** Active bills with a schedule: an amount, a frequency and an anchor date. */
   async loadBills(): Promise<Bill[]> {
@@ -219,7 +226,10 @@ export class BillService {
       const due = dueDateIn(bill.anchor, bill.frequency, month);
       if (!due) continue;
       const expected = -(amounts.get(bill.id) ?? bill.amount);
-      await sql`
+      // In a savepoint: a bill deleted since it was loaded (its budget item deleted; the key
+      // check waited for the delete) has no due dates to make, and the rest still get theirs.
+      try {
+        await withSavepoint(() => sql`
         INSERT INTO bill_occurrences (budget_item_id, due_date, expected_amount)
         VALUES (${bill.id}, ${due}::date, ${expected})
         ON CONFLICT ON CONSTRAINT bill_occurrences_bill_due_key DO UPDATE
@@ -230,7 +240,10 @@ export class BillService {
            AND NOT EXISTS (
                  SELECT 1 FROM bill_occurrence_transactions l
                   WHERE l.bill_occurrence_id = bill_occurrences.id AND l.matched_by <> 'excluded')
-      `.execute(getDb());
+      `.execute(getDb()));
+      } catch (err) {
+        if (!violatesKey(err, ['bill_occurrences_budget_item_id_fkey'])) throw err;
+      }
     }
   }
 
@@ -549,7 +562,7 @@ export class BillService {
 
   private async occurrenceByUuid(uuid: string, today: string): Promise<Occurrence> {
     const [occurrence] = await this.loadOccurrences({ uuid }, today);
-    if (!occurrence) throw new BillError('That bill payment wasn’t found.', 404);
+    if (!occurrence) throw occurrenceNotFound();
     return occurrence;
   }
 
@@ -580,7 +593,15 @@ export class BillService {
 
   async link(occurrenceUuid: string, transactionUuid: string, userId: number, today: string): Promise<BillOccurrence> {
     const occurrence = await this.occurrenceByUuid(occurrenceUuid, today);
-    await this.linkManually(occurrence.id, await this.transactionId(transactionUuid), userId);
+    const transactionId = await this.transactionId(transactionUuid);
+    try {
+      await this.linkManually(occurrence.id, transactionId, userId);
+    } catch (err) {
+      // The due date deleted since it was read (its bill's budget item being deleted: the key
+      // check waited for the delete, then found it gone). That is the due date not being there.
+      if (!violatesKey(err, ['bill_occurrence_transactions_bill_occurrence_id_fkey'])) throw err;
+      throw occurrenceNotFound();
+    }
     logger.info({ userId, occurrence: occurrenceUuid, transaction: transactionUuid }, 'Linked a bill payment');
     return this.publicOccurrence(await this.occurrenceByUuid(occurrenceUuid, today));
   }
@@ -627,7 +648,7 @@ export class BillService {
 
   private async billByUuid(uuid: string): Promise<Bill> {
     const bill = (await this.loadBills()).find((candidate) => candidate.uuid === uuid);
-    if (!bill) throw new BillError('That bill wasn’t found, or has no due date and frequency set.', 404);
+    if (!bill) throw billNotFound();
     return bill;
   }
 
@@ -668,16 +689,24 @@ export class BillService {
     if (!existing && !onSchedule) throw new BillError(`${bill.name} isn’t due on ${dueDate}.`, 400);
 
     let occurrence = existing;
-    if (!occurrence) {
-      const amounts = await this.forecastAmounts([bill], today);
-      occurrence = await getDb()
-        .insertInto('bill_occurrences')
-        .values({ budget_item_id: bill.id, due_date: sql<string>`${dueDate}::date`, expected_amount: -(amounts.get(bill.id) ?? bill.amount) })
-        .onConflict((oc) => oc.constraint('bill_occurrences_bill_due_key').doUpdateSet({ updated_at: sql<Date>`NOW()` }))
-        .returning(['id', 'uuid'])
-        .executeTakeFirstOrThrow();
+    const transactionId = await this.transactionId(transactionUuid);
+    try {
+      if (!occurrence) {
+        const amounts = await this.forecastAmounts([bill], today);
+        occurrence = await getDb()
+          .insertInto('bill_occurrences')
+          .values({ budget_item_id: bill.id, due_date: sql<string>`${dueDate}::date`, expected_amount: -(amounts.get(bill.id) ?? bill.amount) })
+          .onConflict((oc) => oc.constraint('bill_occurrences_bill_due_key').doUpdateSet({ updated_at: sql<Date>`NOW()` }))
+          .returning(['id', 'uuid'])
+          .executeTakeFirstOrThrow();
+      }
+      await this.linkManually(occurrence.id, transactionId, userId);
+    } catch (err) {
+      // The bill (its budget item) deleted since it was read, taking its due dates with it: the
+      // key check waited for the delete, then found it gone. That is the bill not being there.
+      if (!violatesKey(err, ['bill_occurrences_budget_item_id_fkey', 'bill_occurrence_transactions_bill_occurrence_id_fkey'])) throw err;
+      throw billNotFound();
     }
-    await this.linkManually(occurrence.id, await this.transactionId(transactionUuid), userId);
     logger.info({ userId, bill: billUuid, dueDate, transaction: transactionUuid }, 'Placed a bill payment');
     return this.publicOccurrence(await this.occurrenceByUuid(occurrence.uuid, today));
   }

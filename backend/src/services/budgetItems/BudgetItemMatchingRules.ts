@@ -6,6 +6,7 @@ import { DomainError } from '../domainErrors.js';
 import { regexRuleCapReached, tooManyRegexRulesError } from '../regexRuleCap.js';
 import { firstMissingReference, missingReferenceError } from '../tenantReferences.js';
 import { centsToAmount, invalidAmountAnswer, readCents } from '../../utils/money.js';
+import { violatesKey } from '../../utils/errors.js';
 
 /**
  * A budget item's matching rules: "a transaction that matches this
@@ -68,6 +69,21 @@ async function idOf(table: 'budget_items' | 'merchants', uuid: string, field: 'b
   return row.id;
 }
 
+/**
+ * Run `write`, which saves a rule for a budget item it found: should the item be deleted before
+ * the write's key check (a delete holds its row FOR UPDATE, and the check waits for it), the
+ * database refuses the write, and that is the item not being there: the 400 INVALID_REFERENCE a
+ * missing item answers, naming the field the rule named it by; never a 500.
+ */
+async function itemStillThere<T>(rule: BudgetItemMatchingRuleFields, write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (err) {
+    if (!violatesKey(err, ['budget_item_matching_rules_budget_item_id_fkey'])) throw err;
+    throw invalidReference(rule.budget_item_id != null ? 'budget_item_id' : 'budget_item_uuid');
+  }
+}
+
 export class BudgetItemMatchingRules {
   /**
    * Every rule, active or not (`is_active` says), with their budget items' and merchants' names:
@@ -115,7 +131,7 @@ export class BudgetItemMatchingRules {
   /** A new rule: active unless the body says it isn't (the add form's "Rule is active"). */
   async create(rule: BudgetItemMatchingRuleFields): Promise<RuleRow> {
     const values = await this.columns(rule, { isActive: rule.is_active ?? true, exceptId: null });
-    return getDb().insertInto('budget_item_matching_rules').values(values).returning(RULE_COLUMNS).executeTakeFirstOrThrow();
+    return itemStillThere(rule, () => getDb().insertInto('budget_item_matching_rules').values(values).returning(RULE_COLUMNS).executeTakeFirstOrThrow());
   }
 
   /** Replace the rule `uuid` names with `rule` (a PUT: a field not sent takes its default). */
@@ -123,12 +139,12 @@ export class BudgetItemMatchingRules {
     const existing = await getDb().selectFrom('budget_item_matching_rules').select('id').where('uuid', '=', uuid).executeTakeFirst();
     if (!existing) throw ruleNotFound();
     const values = await this.columns(rule, { isActive: rule.is_active ?? true, exceptId: existing.id });
-    const updated = await getDb()
+    const updated = await itemStillThere(rule, () => getDb()
       .updateTable('budget_item_matching_rules')
       .set({ ...values, updated_at: sql<Date>`CURRENT_TIMESTAMP` })
       .where('id', '=', existing.id)
       .returning(RULE_COLUMNS)
-      .executeTakeFirst();
+      .executeTakeFirst());
     // Deleted meanwhile, by a request that committed after the lookup.
     if (!updated) throw ruleNotFound();
     return updated;

@@ -60,6 +60,7 @@ const BillsPage = lazy(() => import('./pages/BillsPage'));
 const ViewBudgetItemPage = lazy(() => import('./pages/ViewBudgetItemPage'));
 const EditBudgetItemPage = lazy(() => import('./pages/EditBudgetItemPage'));
 const AddBudgetItemPage = lazy(() => import('./pages/AddBudgetItemPage'));
+const DeleteBudgetItemsPage = lazy(() => import('./pages/DeleteBudgetItemsPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const BankImportSyncHistoryPage = lazy(() => import('./pages/BankImportSyncHistoryPage'));
 const SimpleFinAccountsPage = lazy(() => import('./pages/SimpleFinAccountsPage'));
@@ -157,6 +158,7 @@ function App() {
                 <Route path="/budgets" element={<BudgetPage />} />
                 <Route path="/bills" element={<BillsPage />} />
                 <Route path="/budget-items/add" element={<AddBudgetItemPage />} />
+                <Route path="/budget-items/delete" element={<DeleteBudgetItemsPage />} />
                 <Route path="/budget-items/:budgetItemUuid/view" element={<ViewBudgetItemPage />} />
                 <Route path="/budget-items/:uuid/edit" element={<EditBudgetItemPage />} />
                 <Route path="/close-out" element={<CloseOutPage />} />

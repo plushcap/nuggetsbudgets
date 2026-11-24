@@ -6,6 +6,7 @@ import { createLogger } from '../../utils/logger.js';
 import { readCents, invalidAmountAnswer, centsToAmount, MAX_AMOUNT_TEXT } from '../../utils/money.js';
 import {
   badRequest,
+  filingUnderBudgetItem,
   incomeOnLiability,
   invalidReference,
   invalidTagReference,
@@ -155,7 +156,9 @@ export async function createTransaction(body: TransactionCreateInput): Promise<C
   const budget_period_item_id =
     budget_item_id && budget_period_id ? await periodItemId(budget_item_id, budget_period_id) : null;
 
-  const created = await getDb()
+  // The item named by uuid (and no id) answers by that field when it is deleted meanwhile.
+  const budgetItemField = !sentId(body.budget_item_id) && body.budget_item_uuid ? 'budget_item_uuid' : 'budget_item_id';
+  const created = await filingUnderBudgetItem(budgetItemField, () => getDb()
     .insertInto('transactions')
     .values({
       account_id: account.id,
@@ -175,7 +178,7 @@ export async function createTransaction(body: TransactionCreateInput): Promise<C
         typeof external_transaction_id === 'string' && external_transaction_id.trim() !== '' ? external_transaction_id : null,
     })
     .returning(['uuid', 'id'])
-    .executeTakeFirstOrThrow();
+    .executeTakeFirstOrThrow());
 
   // Its tags (checked above), in one insert.
   if (tagIds.length > 0) {
@@ -399,11 +402,12 @@ export async function bulkCreateTransactions({ transactions: rows, dry_run }: Bu
     // One multi-row INSERT; RETURNING preserves VALUES order, so uuids zip
     // back to the prepared rows by position. uuid comes from the column
     // default (uuidv7), tenant_id from the RLS GUC.
-    const inserted = await getDb()
+    // A row's budget item deleted since it was looked up: 400 INVALID_REFERENCE, nothing created.
+    const inserted = await filingUnderBudgetItem('budget_item_uuid', () => getDb()
       .insertInto('transactions')
       .values(prepared.map((p) => p.values))
       .returning(['uuid'])
-      .execute();
+      .execute());
     for (const [j, { index }] of prepared.entries()) {
       results.push({ index, status: 'created', transaction_uuid: present(inserted[j], 'a row for each insert').uuid });
     }

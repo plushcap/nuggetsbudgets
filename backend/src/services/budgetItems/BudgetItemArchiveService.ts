@@ -27,13 +27,13 @@ export class BudgetItemArchiveError extends DomainError {
   }
 }
 
-/** Run `lock`; a wait past the lock timeout, or a deadlock, is a 409 to try again (nothing merged or archived). */
-async function lockOrBusy(lock: () => Promise<void>, done: 'merged' | 'archived' = 'merged'): Promise<void> {
+/** Run `lock`; a wait past the lock timeout, or a deadlock, is a 409 to try again (nothing merged, archived or restored). */
+async function lockOrBusy(lock: () => Promise<void>, done: 'merged' | 'archived' | 'restored' = 'merged'): Promise<void> {
   try {
     await lock();
   } catch (err) {
     if (!isLockConflict(err)) throw err;
-    const what = { merged: 'merge', archived: 'archive' }[done];
+    const what = { merged: 'merge', archived: 'archive', restored: 'restore' }[done];
     logger.warn({ err }, `A budget item ${what} could not lock its items or budget periods in time; nothing ${done}`);
     throw new ControlPlaneError(
       409,
@@ -340,6 +340,13 @@ export class BudgetItemArchiveService {
    */
   async restore(uuid: string, userId: number): Promise<void> {
     await lockBudgetItemRows('retire', 'nothing was restored');
+    // Its row first (FOR NO KEY UPDATE), read under the lock: a delete under way (FOR UPDATE) is
+    // waited for, and then the item is not found (404), rather than its new rows failing their key.
+    await lockOrBusy(async () => {
+      await getDb().selectFrom('budget_items').select('id')
+        .where('uuid', '=', uuid).where('tenant_id', '=', currentTenant)
+        .forNoKeyUpdate().execute();
+    }, 'restored');
     const item = await this.item(uuid);
     if (item.status !== budgetItemStatus.enum.archived) return;
     await getDb().updateTable('budget_items').set({ status: 'active' }).where('id', '=', item.id).execute();
@@ -352,7 +359,10 @@ export class BudgetItemArchiveService {
     logger.info({ userId, budgetItem: uuid }, 'Restored a budget item');
   }
 
-  /** Delete an item nothing references. Anything with history is refused: archive it instead. */
+  /**
+   * Delete an item nothing references. Anything with history is refused: archive or merge it,
+   * or review its delete (BudgetItemDeletionService), which lists what to fix first.
+   */
   async delete(uuid: string, userId: number): Promise<void> {
     const usage = await this.usage(uuid);
     if (!usage.can_delete) {
@@ -361,7 +371,7 @@ export class BudgetItemArchiveService {
         usage.budget_periods > 0 && `budgets in ${usage.budget_periods} period${usage.budget_periods === 1 ? '' : 's'}`,
         usage.attachments > 0 && `${usage.attachments} attachment${usage.attachments === 1 ? '' : 's'}`,
       ].filter(Boolean).join(' and ');
-      throw new BudgetItemArchiveError(`This budget item has ${what}. Archive it instead, or merge it into another item.`, 409);
+      throw new BudgetItemArchiveError(`This budget item has ${what}. Archive it instead, merge it into another item, or review its delete, which lists what to fix first.`, 409);
     }
     await getDb().deleteFrom('budget_items').where('uuid', '=', uuid).where('tenant_id', '=', currentTenant).execute();
     logger.info({ userId, budgetItem: uuid }, 'Deleted an unused budget item');

@@ -94,12 +94,13 @@ const merchantShares = () =>
     .map((li) => li.textContent);
 
 describe('ViewBudgetItemPage header', () => {
-  it('names the item, and leads to its rules and its editor', async () => {
+  it('names the item, and leads to its rules, its editor and its delete page', async () => {
     scoped.data = [];
     renderPage();
     expect(await screen.findByRole('heading', { level: 1, name: 'Groceries' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Rules' })).toHaveAttribute('href', '/budget-items/bi-9/rules');
     expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/budget-items/bi-9/edit');
+    expect(screen.getByRole('link', { name: 'Delete…' })).toHaveAttribute('href', '/budget-items/delete?items=bi-9');
   });
 });
 

@@ -10,6 +10,7 @@ export * from './retirement';
 export * from './retirementBasis';
 export * from './paychecks';
 export * from './budgets';
+export * from './budgetItemDeletion';
 export * from './budgetRuleConflicts';
 export * from './transactions';
 export * from './reports';

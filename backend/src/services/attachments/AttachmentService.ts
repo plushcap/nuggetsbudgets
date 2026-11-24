@@ -5,6 +5,7 @@ import { sql } from 'kysely';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { getDirname } from '../../utils/esm-compat.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
+import { violatesKey } from '../../utils/errors.js';
 
 const __dirname = getDirname(import.meta.url);
 
@@ -106,6 +107,22 @@ const ATTACHMENT_COLUMNS = [
   'holding_event_id',
 ] as const;
 
+/**
+ * Run `write`, an insert of attachments for the rows `entityIds` names, checked a moment before:
+ * one deleted meanwhile (a budget item delete holds its row FOR UPDATE, and the key check waits
+ * for it) makes the database refuse the insert, and that is the row not being there: the 404
+ * "Referenced … not found" the check answers; never a 500.
+ */
+async function ownersStillThere<T>(entityIds: OwnerIds, write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (err) {
+    const gone = (Object.keys(entityIds) as OwnerField[]).find((field) => violatesKey(err, [`attachments_${field}_fkey`]));
+    if (gone === undefined) throw err;
+    throw new AttachmentError(404, `Referenced ${gone.replace(/_id$/, '')} not found`);
+  }
+}
+
 export class AttachmentService {
   /**
    * Refuses (404 "Referenced … not found") an upload naming a row that isn't this ledger's:
@@ -152,7 +169,7 @@ export class AttachmentService {
           // Inserted with empty safe_filename/file_extension/file_name so the
           // generate_safe_filename BEFORE-INSERT trigger derives them from the
           // uuid + original filename. tenant_id defaults to the RLS GUC.
-          const row = await getDb()
+          const row = await ownersStillThere(entityIds, () => getDb()
             .insertInto('attachments')
             .values({
               ...entityIds,
@@ -168,7 +185,7 @@ export class AttachmentService {
               attachment_type: 'document',
             })
             .returning(ATTACHMENT_COLUMNS)
-            .executeTakeFirstOrThrow();
+            .executeTakeFirstOrThrow());
 
           // The temporary file takes its final, database-derived name.
           const finalPath = path.join(UPLOAD_DIR, row.safe_filename);
