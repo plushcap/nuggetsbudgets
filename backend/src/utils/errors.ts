@@ -22,3 +22,14 @@ export function errorConstraint(err: unknown): string | undefined {
   if (typeof err !== 'object' || err === null || !('constraint' in err)) return undefined;
   return typeof err.constraint === 'string' ? err.constraint : undefined;
 }
+
+/** SQLSTATE foreign_key_violation. */
+const FOREIGN_KEY_VIOLATION = '23503';
+
+/**
+ * Whether `err` is Postgres refusing a write on one of the foreign keys `constraints` names:
+ * the row it points at isn't there (a delete committed while the write waited for its key check).
+ */
+export function violatesKey(err: unknown, constraints: readonly string[]): boolean {
+  return errorCode(err) === FOREIGN_KEY_VIOLATION && constraints.includes(errorConstraint(err) ?? '');
+}

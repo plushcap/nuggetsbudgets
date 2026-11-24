@@ -21,6 +21,11 @@ export interface BudgetRowActions {
   /** Show its budget changes. */
   activity: (item: BudgetPeriodItem) => void;
   /**
+   * Choosing items to delete together (the Budget page's "Select to delete"): a checkbox before
+   * each row's name. Left out, the rows have none.
+   */
+  select?: { isSelected: (item: BudgetPeriodItem) => boolean; toggle: (item: BudgetPeriodItem) => void } | undefined;
+  /**
    * The period is closed: its plan is read-only (the server refuses a change), so a row shows
    * its budget as a figure, not a field, and offers no Move money and no Archive.
    */

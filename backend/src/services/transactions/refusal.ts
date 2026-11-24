@@ -1,3 +1,4 @@
+import { violatesKey } from '../../utils/errors.js';
 import { DomainError, refusalFromBody, type RefusalBody } from '../domainErrors.js';
 import { missingReferenceError, type TenantReferenceField } from '../tenantReferences.js';
 import { INCOME_ON_LIABILITY_CODE, INCOME_ON_LIABILITY_ERROR } from './rules.js';
@@ -46,6 +47,32 @@ export const invalidUuidReference = (field: 'budget_item_uuid' | 'budget_period_
     code: 'INVALID_REFERENCE',
     field,
   });
+/** The keys from a transaction to its budget item and to that item's line in its period. */
+const BUDGET_ITEM_KEYS = ['transactions_budget_item_id_fkey', 'transactions_budget_period_item_id_fkey'];
+
+/** The fields a write names a transaction's budget item by. */
+export type BudgetItemField = 'budget_item_id' | 'from_budget_item_id' | 'to_budget_item_id' | 'budget_item_uuid' | 'from_budget_item_uuid' | 'to_budget_item_uuid';
+
+/**
+ * Run `write`, which files transactions under a budget item it has checked is the ledger's. The
+ * item can still be deleted before the write commits: its key check waits for the delete's lock
+ * on the item's row (FOR UPDATE), then finds the row gone, and the database refuses the write
+ * (23503 on the key to the item, or to its line). That is the item not being there: the 400
+ * INVALID_REFERENCE a missing item answers, naming `field`, the field the request named it by;
+ * never a 500. Any other error is as it was. The failed statement aborted the request's
+ * transaction, which the refusal rolls back.
+ */
+export async function filingUnderBudgetItem<T>(field: BudgetItemField, write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (err) {
+    if (!violatesKey(err, BUDGET_ITEM_KEYS)) throw err;
+    throw field === 'budget_item_uuid' || field === 'from_budget_item_uuid' || field === 'to_budget_item_uuid'
+      ? invalidUuidReference(field)
+      : invalidReference(field);
+  }
+}
+
 /** An assignee who can't see this ledger. */
 export const invalidAssignee = () =>
   badRequest('assigned_to must be a user with access to this tenant', { code: 'INVALID_ASSIGNEE' });

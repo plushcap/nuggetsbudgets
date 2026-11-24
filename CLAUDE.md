@@ -210,8 +210,19 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   the kind of items with history: a Savings item that wasn't a goal became an Expense of its type
   (an Envelope kept its figures; a Monthly one is counted by its actual since, not its budget; one
   of another type, such as Fixed, counts in no total since), a `Goal`-type expense became
-  Monthly. A closed month's saved statement keeps the figures it saved. No other code writes a
-  closed month, or changes an item's kind once it has history.
+  Monthly. A closed month's saved statement keeps the figures it saved. Apart from the delete
+  below, no other code writes a closed month, or changes an item's kind once it has history.
+- **One standing exception that moves no figure:** deleting a budget item with history
+  (`BudgetItemDeletionService`, ledger admins; every blocker fixed first, closed months' history
+  included) removes its empty lines in closed months as its last step, and repoints another
+  item's budget-move record of a deleted line (the event's `metadata.to_item_id` /
+  `from_item_id`, which no figure reads) to the line the move's other side is on now, or removes
+  it, closed months included, so nothing but the log names the deleted item; deleting its
+  matching rules clears their link on the transactions they filed (`budget_matching_rule_id`, ON
+  DELETE SET NULL), closed months' included, as deleting a rule does. In the same
+  transaction it works out every closed month's figures before and after, and refuses
+  (`BUDGET_ITEM_DELETE_CHANGED_CLOSED_MONTH`) if any differs. `closedPeriodWriters.test.ts` lists
+  it as that file's `exception`.
 - A changed starting balance isn't refused: an envelope's balance runs on from month to month,
   so when the period its starting balance is in, or any period after that one, is closed, the
   event of the difference is filed in the current open period instead (`startingBalanceFiling`

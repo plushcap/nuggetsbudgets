@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link as RouterLink } from 'react-router-dom';
-import { Flex, Grid, IconButton, Link, Text } from '@radix-ui/themes';
+import { Checkbox, Flex, Grid, IconButton, Link, Text } from '@radix-ui/themes';
 import { Activity, ArrowRightLeft } from 'lucide-react';
 import type { BudgetPeriodItem } from '../../services/api';
 import { cx } from '../templateStyles';
@@ -69,6 +69,9 @@ const BudgetItemDesktopRow: React.FC<{ item: BudgetPeriodItem; actions: BudgetRo
     <Flex direction="column" gap="2" px="20px" py="13px" className={BUDGET_ROW} data-budget-row={kind}>
       <Grid columns={BUDGET_COLUMNS} gap={BUDGET_COLUMN_GAP} align="center" minHeight="28px">
         <Flex align="center" wrap="wrap" gapX="10px" gapY="1" minWidth="0">
+          {actions.select && (
+            <Checkbox aria-label={`Select ${item.budget_item_name}`} checked={actions.select.isSelected(item)} onCheckedChange={() => actions.select?.toggle(item)} />
+          )}
           <Link asChild size="2" weight="medium" underline="hover" color="gray" highContrast>
             <RouterLink to={itemViewHref(item)}>{item.budget_item_name}</RouterLink>
           </Link>

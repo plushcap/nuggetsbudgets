@@ -1,5 +1,5 @@
 import React from 'react';
-import { Flex, Grid, Text } from '@radix-ui/themes';
+import { Checkbox, Flex, Grid, Text } from '@radix-ui/themes';
 import type { BudgetPeriodItem } from '../../services/api';
 import StretchedLink, { ABOVE_STRETCHED_LINK } from '../StretchedLink';
 import { cx } from '../templateStyles';
@@ -24,6 +24,11 @@ const BudgetItemMobileRow: React.FC<{ item: BudgetPeriodItem; actions: BudgetRow
     <Flex direction="column" gap="2" px="4" py="13px" position="relative" className={BUDGET_ROW} data-budget-row={kind}>
       <Grid columns={BUDGET_PHONE_COLUMNS} gap="3" align="center">
         <Flex align="center" wrap="wrap" gapX="10px" gapY="1" minWidth="0">
+          {actions.select && (
+            <Flex className={ABOVE_STRETCHED_LINK}>
+              <Checkbox aria-label={`Select ${item.budget_item_name}`} checked={actions.select.isSelected(item)} onCheckedChange={() => actions.select?.toggle(item)} />
+            </Flex>
+          )}
           <StretchedLink to={itemViewHref(item)} className="text-[length:var(--font-size-2)] leading-[var(--line-height-2)] font-semibold text-[var(--gray-12)]">
             {item.budget_item_name}
           </StretchedLink>

@@ -27,7 +27,7 @@ export {
   type ListQuery,
 } from './list.js';
 export { createTransaction, bulkCreateTransactions } from './create.js';
-export { updateTransaction, bulkUpdateTransactions, deleteTransaction } from './update.js';
+export { updateTransaction, bulkUpdateTransactions, bulkUpdateTransactionsById, deleteTransaction } from './update.js';
 export { splitTransaction, unsplitTransaction, type SplitInput } from './splits.js';
 export { addTagsToTransactions, addTransactionTag, removeTransactionTag } from './tags.js';
 export { createTransfer, movePeriodBalance, type TransferInput, type PeriodMoveInput } from './transfers.js';

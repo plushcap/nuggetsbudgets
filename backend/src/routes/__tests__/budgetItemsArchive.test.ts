@@ -108,7 +108,7 @@ describe('Budget items: archive, restore, delete, merge', () => {
 
   it('deletes only an item nothing references', async () => {
     const refused = await request(app).delete(`/api/budgets/items/${items.coffee.uuid}`).expect(409);
-    expect(refused.body.error).toBe('This budget item has 2 transactions. Archive it instead, or merge it into another item.');
+    expect(refused.body.error).toBe('This budget item has 2 transactions. Archive it instead, merge it into another item, or review its delete, which lists what to fix first.');
     expect(answerProblem(messageResponseSchema, (await request(app).delete(`/api/budgets/items/${items.typo.uuid}`).expect(200)).body)).toBeNull();
     await request(app).get(`/api/budgets/items/${items.typo.uuid}/usage`).expect(404);
   });

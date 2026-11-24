@@ -12,13 +12,24 @@ import {
   budgetPeriodItemsQuery,
   budgetPeriodsQuery,
   budgetRuleBulkActiveSchema,
+  budgetItemDeletionReportQuery,
+  budgetItemDeletionSchema,
+  deletionDeleteAttachmentsSchema,
+  deletionMoveAttachmentsSchema,
+  deletionMoveBalanceSchema,
+  deletionMoveTransfersSchema,
+  deletionReassignTransactionsSchema,
   mergeBudgetItemSchema,
   type BudgetRuleBulkActiveInput,
 } from '@nuggets/shared';
 import BudgetService from '../services/BudgetService.js';
 import { tenantHandler, tenantNetworkHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
 import { parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
+import { requireTenantAdmin, type TenantRequest } from '../middleware/tenant.js';
 import { BudgetItemArchiveService } from '../services/budgetItems/BudgetItemArchiveService.js';
+import { BudgetItemDeletionFixes } from '../services/budgetItems/BudgetItemDeletionFixes.js';
+import { deletionReport } from '../services/budgetItems/BudgetItemDeletionReport.js';
+import { BudgetItemDeletionService } from '../services/budgetItems/BudgetItemDeletionService.js';
 import { createBudgetItem, listBudgetItems, updateBudgetItem } from '../services/budgetItems/BudgetItemEditor.js';
 import { BudgetItemMatchingRules } from '../services/budgetItems/BudgetItemMatchingRules.js';
 import { setRulesActive } from '../services/budgetItems/BudgetItemRuleBulk.js';
@@ -51,6 +62,8 @@ export function createBudgetRoutes(): Router {
   const router = Router();
   const budgetService = new BudgetService();
   const archives = new BudgetItemArchiveService();
+  const deletions = new BudgetItemDeletionService();
+  const fixes = new BudgetItemDeletionFixes(budgetService);
   const rules = new BudgetItemMatchingRules();
   const ruleOrder = new BudgetItemRuleOrder();
   const ruleCounts = new BudgetItemRuleMatchCounts();
@@ -113,12 +126,68 @@ export function createBudgetRoutes(): Router {
 
   /**
    * Delete an item nothing references. One with transactions or budget
-   * history is refused (409): archive or merge it instead.
+   * history is refused (409): archive or merge it, or review its delete
+   * (GET /item-deletion/report), which lists what to fix first.
    * DELETE /api/budgets/items/:uuid
    */
   router.delete('/items/:uuid', tenantHandler(async (req: AuthenticatedRequest, res) => {
     await archives.delete(String(req.params.uuid), req.user.userId);
     res.json({ message: 'Budget item deleted successfully' });
+  }));
+
+  // ====================================================================
+  // DELETING BUDGET ITEMS WITH HISTORY
+  // ====================================================================
+
+  /**
+   * What deleting the items would do: what blocks it, with what each fix needs, and what goes
+   * with them (BudgetItemDeletionReport). Any member; `may_delete` says whether the caller may
+   * run the delete (a ledger admin).
+   * GET /api/budgets/item-deletion/report?items=<uuid>,<uuid>
+   */
+  router.get('/item-deletion/report', validateQuery(budgetItemDeletionReportQuery), tenantHandler(async (req: AuthenticatedRequest, res) => {
+    const { items } = parsedQuery(req, budgetItemDeletionReportQuery);
+    res.json(await deletionReport(items, (req as TenantRequest).tenant?.isAdmin === true));
+  }));
+
+  /**
+   * Delete the items and everything that goes with them, once nothing blocks it (409
+   * BUDGET_ITEM_DELETE_BLOCKED with the fresh report otherwise). A ledger admin's: a member
+   * deletes only an item nothing references (DELETE /items/:uuid).
+   * POST /api/budgets/item-deletion — Body: { items: [uuid, …] }
+   */
+  router.post('/item-deletion', requireTenantAdmin, validateBody(budgetItemDeletionSchema), tenantHandler(async (req: AuthenticatedRequest, res) => {
+    res.json(await deletions.delete(req.body.items, req.user.userId));
+  }));
+
+  /** Move the item's transactions (not the ones a closed month keeps) to an item of the same kind. */
+  router.post('/items/:uuid/deletion-fixes/reassign-transactions', validateBody(deletionReassignTransactionsSchema), tenantHandler(async (req: AuthenticatedRequest, res) => {
+    res.json(await fixes.reassignTransactions(String(req.params.uuid), req.body.into_uuid, req.user.userId));
+  }));
+
+  /** Unfile the item's transactions (not the ones a closed month keeps): no budget item, back to review. */
+  router.post('/items/:uuid/deletion-fixes/unfile-transactions', tenantHandler(async (req: AuthenticatedRequest, res) => {
+    res.json(await fixes.unfileTransactions(String(req.params.uuid), req.user.userId));
+  }));
+
+  /** Move the envelope's money left to an envelope of the same kind, in the current open period; `preview` changes nothing. */
+  router.post('/items/:uuid/deletion-fixes/move-balance', validateBody(deletionMoveBalanceSchema), tenantHandler(async (req: AuthenticatedRequest, res) => {
+    res.json(await fixes.moveBalance(String(req.params.uuid), req.body.into_uuid, req.user.userId, req.body.preview));
+  }));
+
+  /** Move the attachments named to another budget item. */
+  router.post('/items/:uuid/deletion-fixes/move-attachments', validateBody(deletionMoveAttachmentsSchema), tenantHandler(async (req: AuthenticatedRequest, res) => {
+    res.json(await fixes.moveAttachments(String(req.params.uuid), req.body.into_uuid, req.body.attachment_uuids, req.user.userId));
+  }));
+
+  /** Delete the attachments named (their files once that has committed); one on something else too is only taken off the item. */
+  router.post('/items/:uuid/deletion-fixes/delete-attachments', validateBody(deletionDeleteAttachmentsSchema), tenantNetworkHandler(async (req: AuthenticatedRequest, res, tenantId) => {
+    res.json(await fixes.deleteAttachments(tenantId, String(req.params.uuid), req.body.attachment_uuids, req.user.userId));
+  }));
+
+  /** Move the item's side of the budget moves named to an item of the same kind, in the same period; `preview` changes nothing. */
+  router.post('/items/:uuid/deletion-fixes/move-transfers', validateBody(deletionMoveTransfersSchema), tenantHandler(async (req: AuthenticatedRequest, res) => {
+    res.json(await fixes.moveTransfers(String(req.params.uuid), req.body.into_uuid, req.body.event_uuids, req.user.userId, req.body.preview));
   }));
 
   // ====================================================================

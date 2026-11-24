@@ -1,4 +1,5 @@
 import React, { useId, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import { Box, Button, Checkbox, Dialog, Flex, Heading, Separator, Text } from '@radix-ui/themes';
 import {
@@ -17,6 +18,7 @@ import { formatCurrency } from '../../utils/currency';
 import { DateUtils } from '../../utils/dateUtils';
 import { useSeededState } from '../../hooks/useSeededState';
 import { sameBudgetItemKind } from '@nuggets/shared';
+import { deletePageHref } from './deletion/deletionParts';
 
 export interface RetiringItem {
   uuid: string;
@@ -83,10 +85,39 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
   const funded = !!data && data.balance !== 0;
   const busy = archive.isPending || restore.isPending || merge.isPending || remove.isPending;
 
+  // Delete: at once when nothing uses it; otherwise the delete page, which lists what has to be
+  // fixed first (each with its fix) and what goes with it.
+  const deleteSection = data && item && (
+    <Flex direction="column" gap="2">
+      <Heading as="h3" size="3">Delete</Heading>
+      {data.can_delete ? (
+        <>
+          <Text size="2" color="gray">Nothing uses it, so it can be deleted for good.</Text>
+          <Box>
+            <Button color="red" variant="soft" disabled={busy} loading={remove.isPending} onClick={() => run(() => remove.mutateAsync(item.uuid), 'deleted', `${item.name} deleted`, 'Couldn’t delete it')}>
+              Delete for good
+            </Button>
+          </Box>
+        </>
+      ) : (
+        <>
+          <Text size="2" color="gray">
+            It has transactions, budget history or attachments. The delete page lists what has to be fixed first, each with its fix, and what goes with it; a ledger admin makes the delete.
+          </Text>
+          <Box>
+            <Button color="red" variant="soft" asChild>
+              <Link to={deletePageHref([item.uuid])} onClick={onClose}>Review the delete…</Link>
+            </Button>
+          </Box>
+        </>
+      )}
+    </Flex>
+  );
+
   return (
     <Dialog.Root open={!!item} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Content maxWidth="560px">
-        <Dialog.Title>{data?.archived ? 'Restore' : 'Archive or delete'} {item?.name}</Dialog.Title>
+        <Dialog.Title>{data?.archived ? 'Restore or delete' : 'Archive or delete'} {item?.name}</Dialog.Title>
         {!data ? (
           usage.isError
             ? <Notice tone="danger">{errorMessage(usage.error, 'Couldn’t load this budget item.')}</Notice>
@@ -111,6 +142,8 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
                     Restore
                   </Button>
                 </Box>
+                <Separator size="4" my="2" />
+                {deleteSection}
               </Flex>
             ) : (
               <>
@@ -179,21 +212,7 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
 
                 <Separator size="4" />
 
-                <Flex direction="column" gap="2">
-                  <Heading as="h3" size="3">Delete</Heading>
-                  {data.can_delete ? (
-                    <>
-                      <Text size="2" color="gray">Nothing uses it, so it can be deleted for good.</Text>
-                      <Box>
-                        <Button color="red" variant="soft" disabled={busy} loading={remove.isPending} onClick={() => item && run(() => remove.mutateAsync(item.uuid), 'deleted', `${item.name} deleted`, 'Couldn’t delete it')}>
-                          Delete for good
-                        </Button>
-                      </Box>
-                    </>
-                  ) : (
-                    <Text size="2" color="gray">It has transactions, budget history or attachments, so it can’t be deleted. Archive it, or merge it into another item.</Text>
-                  )}
-                </Flex>
+                {deleteSection}
               </>
             )}
 

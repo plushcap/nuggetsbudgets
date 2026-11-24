@@ -785,6 +785,21 @@ describeDb('Tenant isolation through the API', () => {
     await refused('PUT /api/budgets/items/:uuid/matching-rule-order', 'PUT', `/api/budgets/items/${seed.budgetItem.uuid}/matching-rule-order`, {
       rule_uuids: [seed.budgetItemRule.uuid],
     });
+    // Deleting A's budget item: its report, the delete (B administers its own ledger) and each
+    // fix, with bodies the routes accept.
+    await refused('GET /api/budgets/item-deletion/report', 'GET', `/api/budgets/item-deletion/report?items=${seed.budgetItem.uuid}`);
+    await refused('POST /api/budgets/item-deletion', 'POST', '/api/budgets/item-deletion', { items: [seed.budgetItem.uuid] });
+    const fixBodies: Array<[string, object]> = [
+      ['reassign-transactions', { into_uuid: seed.bill.uuid }],
+      ['unfile-transactions', {}],
+      ['move-balance', { into_uuid: seed.bill.uuid }],
+      ['move-attachments', { into_uuid: seed.bill.uuid, attachment_uuids: [seed.attachment.uuid] }],
+      ['delete-attachments', { attachment_uuids: [seed.attachment.uuid] }],
+      ['move-transfers', { into_uuid: seed.bill.uuid, event_uuids: [seed.attachment.uuid] }],
+    ];
+    for (const [fix, body] of fixBodies) {
+      await refused(`POST /api/budgets/items/:uuid/deletion-fixes/${fix}`, 'POST', `/api/budgets/items/${seed.budgetItem.uuid}/deletion-fixes/${fix}`, body);
+    }
     // A's tax basis, with bodies the routes accept.
     await refused('PATCH /api/retirement-basis/rules/:uuid', 'PATCH', `/api/retirement-basis/rules/${seed.basisRule.uuid}`, { name: HIJACK });
     await refused('DELETE /api/retirement-basis/rules/:uuid', 'DELETE', `/api/retirement-basis/rules/${seed.basisRule.uuid}`);

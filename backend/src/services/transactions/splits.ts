@@ -6,6 +6,7 @@ import { createLogger } from '../../utils/logger.js';
 import { toCents, centsToAmount, centsToNumber } from '../../utils/money.js';
 import {
   badRequest,
+  filingUnderBudgetItem,
   incomeOnLiability,
   invalidReference,
   invalidTagReference,
@@ -225,7 +226,8 @@ export async function splitTransaction(uuid: string, splits: SplitInput[], split
   const childTagTagIds: number[] = [];
   const childTagChildIds: number[] = [];
   for (const [index, split] of splits.entries()) {
-    const child = await db
+    // Its budget item deleted since it was checked: 400 INVALID_REFERENCE, naming the field it was named by.
+    const child = await filingUnderBudgetItem(split.budget_item_uuid ? 'budget_item_uuid' : 'budget_item_id', () => db
       .insertInto('transactions')
       .values({
         parent_transaction_id: parent.id,
@@ -243,7 +245,7 @@ export async function splitTransaction(uuid: string, splits: SplitInput[], split
         budget_period_item_id: split.budget_period_item_id || null,
       })
       .returning(['id'])
-      .executeTakeFirstOrThrow();
+      .executeTakeFirstOrThrow());
     childCount++;
     if (Array.isArray(split.tag_ids)) {
       for (const tagId of split.tag_ids as number[]) {

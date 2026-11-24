@@ -174,4 +174,17 @@ describe('RetireBudgetItemDialog', () => {
     await waitFor(() => expect(api.restore).toHaveBeenCalledWith('item-1'));
     expect(onDone).toHaveBeenCalledWith('restored');
   });
+
+  // One with history is deleted on the delete page, which lists what has to be fixed first.
+  it('sends an item with history to the delete page, archived or not', async () => {
+    api.usage.mockResolvedValue(usage());
+    const first = renderWithProviders(<Theme><RetireBudgetItemDialog item={{ uuid: 'item-1', name: 'Vacation', income: false }} onClose={vi.fn()} /></Theme>);
+    expect(await screen.findByRole('link', { name: 'Review the delete…' })).toHaveAttribute('href', '/budget-items/delete?items=item-1');
+    expect(screen.queryByRole('button', { name: 'Delete for good' })).not.toBeInTheDocument();
+    first.unmount();
+
+    api.usage.mockResolvedValue(usage({ archived: true }));
+    renderDialog();
+    expect(await screen.findByRole('link', { name: 'Review the delete…' })).toHaveAttribute('href', '/budget-items/delete?items=item-1');
+  });
 });

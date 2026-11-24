@@ -69,6 +69,7 @@ import {
   type ItemKind,
 } from '../components/entityDetail/budgetItemActivity';
 import { BUDGET_STATUS_LABELS, budgetStatus, type BudgetStatus } from '../components/budget/budgetFigures';
+import { deletePageHref } from '../components/budget/deletion/deletionParts';
 import { getIconByName } from '../utils/iconCatalog';
 import { apiErrorMessage } from '../utils/errors';
 import { EMPTY_LIST } from '../utils/emptyList';
@@ -785,6 +786,9 @@ const ViewBudgetItemPage: React.FC = () => {
             )}
             <Button size="3" variant="soft" color="gray" asChild>
               <Link to={rulesHref}>Rules</Link>
+            </Button>
+            <Button size="3" variant="soft" color="red" asChild>
+              <Link to={deletePageHref([budgetItem.uuid])}>Delete…</Link>
             </Button>
             <Button size="3" asChild>
               <Link to={editHref}>Edit</Link>

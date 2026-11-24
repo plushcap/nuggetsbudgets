@@ -6,6 +6,7 @@ import { toCents, centsToAmount, invalidAmountAnswer, readCents } from '../../ut
 import { firstMissingReference } from '../tenantReferences.js';
 import {
   badRequest,
+  filingUnderBudgetItem,
   invalidReference,
   invalidUuidReference,
   notFound,
@@ -203,7 +204,10 @@ export async function createTransfer(input: TransferInput): Promise<CreatedTrans
     type,
     budget_period_id: budgetPeriodId,
   };
-  const { sourceTx, destTx } = await writeLinkedPair(
+  // The side's budget item deleted since it was checked: 400 INVALID_REFERENCE, naming the field
+  // the body named it by.
+  const budgetField = budget === null ? 'from_budget_item_id' : (`${budget.side}_budget_item_${budget.id != null ? 'id' : 'uuid'}` as const);
+  const { sourceTx, destTx } = await filingUnderBudgetItem(budgetField, () => writeLinkedPair(
     {
       ...side, account_id: sourceAccountId, amount: centsToAmount(-Math.abs(amountCents)),
       budget_item_id: budget?.side === 'from' ? budgetItemId : null,
@@ -212,7 +216,7 @@ export async function createTransfer(input: TransferInput): Promise<CreatedTrans
       ...side, account_id: destinationAccountId, amount: centsToAmount(Math.abs(amountCents)), transfer_source_account_id: sourceAccountId,
       budget_item_id: budget?.side === 'to' ? budgetItemId : null,
     },
-  );
+  ));
 
   logger.info(
     { sourceTransactionId: sourceTx.id, destTransactionId: destTx.id, type, merchantId: merchant.id, budgetItemId, budgetSide: budget?.side ?? null },

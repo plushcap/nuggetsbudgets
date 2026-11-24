@@ -21,8 +21,13 @@ const WRITES = [
   /\b(?:record_budget_change_event|record_transfer_event)\(\$\{/,
 ];
 
-/** Each writer: what its source must contain (the check it makes), or why it makes none. */
-const WRITERS: Record<string, { check: string } | { exempt: string }> = {
+/**
+ * Each writer: what its source must contain (the check it makes), or why it makes none; and,
+ * for a writer that changes a closed month's rows on purpose without moving a figure, why
+ * (`exception`), which its source marks at the write ("Closed-period exception:").
+ */
+type Writer = ({ check: string } | { exempt: string }) & { exception?: string };
+const WRITERS: Record<string, Writer> = {
   'services/BudgetService.ts': { check: 'assertPeriodItemsOpen' },
   'services/transactions/create.ts': { check: 'assertPeriodsOpen' },
   'services/transactions/update.ts': { check: 'assertTransactionsOpen' },
@@ -43,6 +48,16 @@ const WRITERS: Record<string, { check: string } | { exempt: string }> = {
   // item they are under changes), which a closed period allows; the event it adds to keep the
   // target's balance is refused when the target's current period is closed.
   'services/budgetItems/BudgetItemArchiveService.ts': { check: 'assertPeriodItemsOpen' },
+  // Deleting a budget item with history: its events only once each is in an open month (its
+  // blockers refuse any in a closed one, and the guard compares every closed month's figures).
+  'services/budgetItems/BudgetItemDeletionService.ts': {
+    check: 'assertPeriodsOpen',
+    exception:
+      'it repoints another item’s budget move record of a deleted line (its metadata, which no figure reads), in a closed month too, so nothing keeps naming the deleted item',
+  },
+  // Its fixes: a budget move's side moved only in an open month; transactions through the bulk
+  // edit (update.ts), the ones a closed month keeps left out, the rest locked open first.
+  'services/budgetItems/BudgetItemDeletionFixes.ts': { check: 'assertPeriodsOpen' },
   'services/merchants/MerchantService.ts': {
     exempt: 'a merchant merge renames the merchant on its transactions, as renaming it would: no amount, date or budget changes',
   },
@@ -73,6 +88,8 @@ const ROW_WRITERS: Record<string, { check: string } | { exempt: string }> = {
   // Restore: the open periods only. A merge gives the target a row wherever the merged item's
   // history goes, closed periods included: the history moves under the target, the totals stay.
   'services/budgetItems/BudgetItemArchiveService.ts': { check: "addPeriodRows(item.id, await lockedOpenPeriodIds('nothing was restored'))" },
+  // A delete fix gives the target a line only in periods it has locked open first.
+  'services/budgetItems/BudgetItemDeletionFixes.ts': { check: 'await assertPeriodsOpen(open);' },
   'routes/test-data.ts': {
     exempt: 'development tooling, not mounted in production; its bulk_create_budget_items gives rows from the earlier of today and an item’s starting date, and its items have no starting date, so only periods ending today or later, which are never closed',
   },
@@ -115,6 +132,17 @@ describe('Writers of transactions and budget events, and closed budget periods',
     const writer = rowWriters.find((candidate) => candidate.name === name);
     expect(writer, `${name} no longer writes budget_period_items: take it off the list`).toBeDefined();
     expect(writer!.source).toContain(rule.check);
+  });
+
+  const exceptions = Object.entries(WRITERS).filter((entry): entry is [string, Writer & { exception: string }] => entry[1].exception !== undefined);
+  it('lists the writers that change a closed month’s rows on purpose', () => {
+    expect(exceptions.map(([name]) => name)).toEqual(['services/budgetItems/BudgetItemDeletionService.ts']);
+  });
+
+  it.each(exceptions)('%s marks the write it makes in a closed month, and says why', (name, rule) => {
+    expect(rule.exception.split(/\s+/).length).toBeGreaterThanOrEqual(5);
+    const writer = writers.find((candidate) => candidate.name === name);
+    expect(writer?.source).toContain('Closed-period exception:');
   });
 
   it.each(Object.entries(WRITERS))('%s checks for a closed period, or says why it needs no check', (name, rule) => {
