@@ -422,6 +422,96 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
       expect((await a.pool.query('SELECT 1 FROM categories WHERE name = $1', ['MCP rw write'])).rowCount).toBe(1);
     });
 
+    it('sets one period item’s planned amount with set_budget_period_item_budget, as the Budget page does; a read token and a closed period change nothing', async () => {
+      const rw = await mint('read_write');
+      const read = await mint('read');
+      const asMember = (req: request.Test) => withCookie(req, memberSession);
+      const created = await asMember(request(server).post('/api/budgets/items')).send({
+        name: `MCP plan ${Date.now()}`, expense_type: 'Expense', type: 'Monthly', default_budget_amount: 100,
+      });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const item = created.body as { id: number; uuid: string };
+      const periods: Array<{ uuid: string }> = [];
+      for (const month of [1, 2]) {
+        const made = await asMember(request(server).post('/api/budgets/periods')).send({ year: 2001, month });
+        expect(made.status, JSON.stringify(made.body)).toBe(201);
+        periods.push(made.body);
+      }
+      const [january, february] = periods;
+      // Each month's row for the item, as the model reads it.
+      const rowOf = async (periodUuid: string) => {
+        const listed = await mcpCall(rw.token, 'tools/call', { name: 'list_budget_period_items', arguments: { uuid: periodUuid } });
+        expect(listed.body.result.isError, toolText(listed)).toBeFalsy();
+        const rows = (JSON.parse(toolText(listed)) as { data: Array<{ uuid: string; budget_item_uuid: string; calculated_budget: string }> }).data;
+        return rows.find((row) => row.budget_item_uuid === item.uuid)!;
+      };
+      const janRow = await rowOf(january.uuid);
+      const febRow = await rowOf(february.uuid);
+      const budgets = async () => (await a.pool.query<{ uuid: string; budget: string }>(
+        'SELECT uuid, calculate_budget_for_period_item(id)::text AS budget FROM budget_period_items WHERE budget_item_id = $1 ORDER BY uuid',
+        [item.id],
+      )).rows;
+      const events = async () => (await a.pool.query<{ budget_period_item_uuid: string; type: string; transaction_type: string; amount: string; previous_amount: string | null; user_id: number | null }>(
+        `SELECT bpi.uuid AS budget_period_item_uuid, e.type, e.transaction_type, e.amount::text, e.previous_amount::text, e.user_id
+           FROM budget_period_transactions e JOIN budget_period_items bpi ON bpi.id = e.budget_period_item_id
+          WHERE e.budget_item_id = $1 ORDER BY e.id`,
+        [item.id],
+      )).rows;
+      const setBudget = (token: string, args: Record<string, unknown>) =>
+        mcpCall(token, 'tools/call', { name: 'set_budget_period_item_budget', arguments: args });
+
+      // What the new month seeded (the item's default), in cents.
+      const seeded = Math.round(Number(janRow.calculated_budget) * 100);
+      expect(seeded).toBeLessThan(12345);
+      const before = await budgets();
+      const eventsBefore = await events();
+      // Text, exactly: one event of the difference, on January's row alone.
+      const set = await setBudget(rw.token, { periodItemUuid: janRow.uuid, amount: '123.45', description: 'Planned by an agent' });
+      expect(set.body.result.isError, toolText(set)).toBeFalsy();
+      expect(JSON.parse(toolText(set))).toEqual({ success: true, eventUuid: expect.any(String) });
+      expect(await budgets()).toEqual(before.map((row) => (row.uuid === janRow.uuid ? { ...row, budget: '123.45' } : row)));
+      const after = await events();
+      expect(after.slice(0, eventsBefore.length)).toEqual(eventsBefore);
+      expect(after.slice(eventsBefore.length)).toEqual([{
+        budget_period_item_uuid: janRow.uuid, type: 'budget_update', transaction_type: 'add',
+        amount: ((12345 - seeded) / 100).toFixed(2), previous_amount: (seeded / 100).toFixed(2), user_id: a.userId,
+      }]);
+      // A number, as the Budget page sends one: 0.1 is 0.10, and down is a 'remove' of the difference.
+      const lowered = await setBudget(rw.token, { periodItemUuid: janRow.uuid, amount: 0.1 });
+      expect(lowered.body.result.isError, toolText(lowered)).toBeFalsy();
+      expect((await budgets()).find((row) => row.uuid === janRow.uuid)?.budget).toBe('0.10');
+      expect((await events()).at(-1)).toMatchObject({ transaction_type: 'remove', amount: '123.35', previous_amount: '123.45' });
+      expect((await budgets()).find((row) => row.uuid === febRow.uuid)?.budget).toBe(Number(febRow.calculated_budget).toFixed(2));
+      // The item's default, which only seeds new months, is as it was.
+      expect((await a.pool.query('SELECT default_budget_amount::text AS d FROM budget_items WHERE id = $1', [item.id])).rows[0].d).toBe('100.00');
+
+      // More than 2 decimals: refused by the backend, unrounded, and nothing is recorded.
+      const settled = await events();
+      const tooPrecise = await setBudget(rw.token, { periodItemUuid: janRow.uuid, amount: '5.005' });
+      expect(tooPrecise.body.result.isError).toBe(true);
+      expect(JSON.parse(toolText(tooPrecise))).toMatchObject({ status: 400, code: 'INVALID_AMOUNT' });
+
+      // A read token: refused at the REST layer.
+      const refused = await setBudget(read.token, { periodItemUuid: janRow.uuid, amount: 999 });
+      expect(refused.body.result.isError).toBe(true);
+      expect(JSON.parse(toolText(refused))).toMatchObject({ status: 403, code: 'TOKEN_READ_ONLY' });
+      expect(await events()).toEqual(settled);
+
+      // A closed month: 409 BUDGET_PERIOD_CLOSED, and nothing changes.
+      const close = await asMember(request(server).post(`/api/budget-periods/${january.uuid}/close`));
+      expect(close.status, JSON.stringify(close.body)).toBe(200);
+      try {
+        const closed = await setBudget(rw.token, { periodItemUuid: janRow.uuid, amount: 50 });
+        expect(closed.body.result.isError).toBe(true);
+        expect(JSON.parse(toolText(closed))).toMatchObject({ status: 409, code: 'BUDGET_PERIOD_CLOSED' });
+        expect(await events()).toEqual(settled);
+        expect((await budgets()).find((row) => row.uuid === janRow.uuid)?.budget).toBe('0.10');
+      } finally {
+        const reopen = await asMember(request(server).post(`/api/budget-periods/${january.uuid}/reopen`));
+        expect(reopen.status, JSON.stringify(reopen.body)).toBe(200);
+      }
+    });
+
     // The HTTP transport through the backend's own mount.
     it('needs a token: 401 without one, for a browser session alone, and for a revoked token', async () => {
       const list = { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} };

@@ -5,6 +5,7 @@ import { callTool, callToolValidated, describeCall, makeFetchStub, resultJson } 
 const TX = '019a3b2c-1d2e-7f00-8a00-0000000000aa';
 const PERIOD = '019a3b2c-1d2e-7f00-8a00-0000000000bb';
 const ACCOUNT = '019a3b2c-1d2e-7f00-8a00-0000000000cc';
+const PERIOD_ITEM = '019a3b2c-1d2e-7f00-8a00-0000000000dd';
 
 /** The API's answer to a write that touches a closed budget period. */
 const CLOSED = {
@@ -32,6 +33,7 @@ describe('A closed budget period', () => {
     ['create_transaction', { accountUuid: ACCOUNT, amount: 12.5, transactionDate: '2031-10-05', type: 'expense', budgetPeriodUuid: PERIOD }],
     ['split_transaction', { uuid: TX, splits: [{ amount: -5, budgetPeriodUuid: PERIOD }, { amount: -7.5 }] }],
     ['create_transfer', { sourceAccountUuid: ACCOUNT, destinationAccountUuid: TX, amount: 5, transactionDate: '2031-10-05', type: 'transfer', budgetPeriodUuid: PERIOD }],
+    ['set_budget_period_item_budget', { periodItemUuid: PERIOD_ITEM, amount: '400.00' }],
   ] as const)('%s answers the refusal with its code and reason, after one request', async (tool, args) => {
     const stub = makeFetchStub(CLOSED);
     const result = await callToolValidated(stub.fetchImpl, tool, args as Record<string, unknown>);
