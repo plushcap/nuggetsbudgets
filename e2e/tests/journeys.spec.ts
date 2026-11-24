@@ -5,14 +5,14 @@ import path from 'node:path';
 
 /**
  * The core journeys, in a real browser against the built app: first-run setup, signing
- * out and in, a new ledger, an account with an opening balance, a budget (an income, an expense
- * and a goal, its figures under their column headings on a wide screen), a transaction that
- * shows in the account, the transaction list and the budget, that transaction edited and saved,
- * a transfer to a second account, the deployment admin's users and organizations pages (their
- * /api/admin routes), a passkey that signs in without an email, an older passkey
- * replaced as the profile page says, and a deleted one taken off the device. One
- * deployment, one user, in order: each step
- * starts where the one before it left off.
+ * out and in, a new ledger, an account with an opening balance, a budget (an income and an
+ * expense item, its figures under their column headings on a wide screen; a goal, on its own pages
+ * and not in the budget), a transaction that shows in the account, the transaction list and the
+ * budget, that transaction edited and saved, a transfer to a second account, the deployment
+ * admin's users and organizations pages (their /api/admin routes), a passkey that signs in
+ * without an email, an older passkey replaced as the profile page says, and a deleted one taken
+ * off the device. One deployment, one user, in order: each step starts where the one before it
+ * left off.
  *
  * Throughout, the page may not log an error or break its Content-Security-Policy: the app
  * runs under the policy its static server sends (frontend/public/serve.json).
@@ -305,7 +305,7 @@ test('an account opens with its starting balance', async () => {
   await expect(page.getByRole('main')).toContainText(/Net Worth\s*\$1,000\.00/);
 });
 
-test('a budget: an income, an expense item and a goal, then this month\'s period', async () => {
+test('a budget: an income and an expense item, a goal of its own, then this month\'s period', async () => {
   await page.goto('/budget-items/add');
   await page.getByRole('radio', { name: 'Income' }).click();
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill(INCOME_ITEM);
@@ -328,6 +328,15 @@ test('a budget: an income, an expense item and a goal, then this month\'s period
   await page.getByRole('textbox', { name: 'Monthly contribution' }).fill('50.00');
   await page.getByRole('button', { name: 'Create goal' }).click();
   await expect(page).toHaveURL(/\/goals$/);
+  // A goal is its own record: its card on the Goals page, and its own page, where what it has
+  // saved is its linked accounts' balances (none linked yet).
+  const goalCard = page.getByRole('article', { name: GOAL });
+  await expect(goalCard).toContainText('$50.00 per month');
+  await goalCard.getByRole('link', { name: `Details of ${GOAL}` }).click();
+  await expect(page).toHaveURL(/\/goals\/[0-9a-f-]{36}\/view$/);
+  await expect(page.getByRole('heading', { level: 1, name: GOAL })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Where the goal stands' })).toContainText(/Saved\s*\$0\.00/);
+  await expect(page.getByText('No linked accounts to chart')).toBeVisible();
 
   await page.goto('/settings/budget-periods/add');
   // The month the page offers is the current one.
@@ -340,13 +349,15 @@ test('a budget: an income, an expense item and a goal, then this month\'s period
   await expect.poll(() => budgetRow(BUDGET_ITEM)).toEqual({ Planned: '$400.00', Actual: '$0.00', Remaining: '$400.00', Status: 'On track' });
   // Pay not in yet is Expected, not Over.
   await expect.poll(() => budgetRow(INCOME_ITEM)).toMatchObject({ Planned: '$5,000.00', Actual: '$0.00', Status: 'Expected' });
-  await expect.poll(() => budgetRow(GOAL)).toMatchObject({ Planned: '$50.00', Actual: '$0.00', Remaining: '$50.00' });
+  // A savings goal isn't in the budget: no Goals group, and no row for the goal.
+  await expect(main.getByRole('button', { name: 'Goals', exact: true })).toHaveCount(0);
+  await expect(main.getByRole('link', { name: GOAL, exact: true })).toHaveCount(0);
+  await expect(main.getByText('Saved to goals')).toHaveCount(0);
 });
 
 // On a wide screen nothing sat under its heading. The section totals ended
-// 20px right of the headings, the income rows' figures 8px right, the goal rows' 32px (they had
-// no actions column), the expense rows' 4px left, and each Planned figure was centred in its
-// button. Every line now ends in the same columns.
+// 20px right of the headings, the income rows' figures 8px right, the expense rows' 4px left,
+// and each Planned figure was centred in its button. Every line now ends in the same columns.
 test("the budget's figures and totals sit under their column headings on a wide screen", async () => {
   const before = page.viewportSize();
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -355,9 +366,8 @@ test("the budget's figures and totals sit under their column headings on a wide 
     const main = page.getByRole('main');
     const lines: Array<[string, Locator]> = [
       [INCOME_ITEM, main.getByRole('link', { name: INCOME_ITEM, exact: true })],
-      [GOAL, main.getByRole('link', { name: GOAL, exact: true })],
       [BUDGET_ITEM, main.getByRole('link', { name: BUDGET_ITEM, exact: true })],
-      ...['Income', 'Goals', 'Monthly · Flexible'].map(
+      ...['Income', 'Monthly · Flexible'].map(
         (section): [string, Locator] => [`${section} totals`, main.getByRole('button', { name: section, exact: true })],
       ),
     ];

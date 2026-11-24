@@ -48,20 +48,20 @@ describe("clampTenantOnDeploymentZone: a ledger following the deployment's zone"
     const one = async <T = Record<string, unknown>>(text: string, params: unknown[] = []) => (await t.pool.query(text, params)).rows[0] as T;
     const today = (await one<{ d: string }>('SELECT app_today()::text AS d')).d;
     const goal = await one<{ id: number }>(
-      `INSERT INTO budget_items (name, expense_type, type, subtype, goal_target_amount) VALUES ('House', 'Savings', 'Goal', 'Goal', 1000) RETURNING id`
+      `INSERT INTO goals (name, target_amount) VALUES ('House', 1000) RETURNING id`
     );
     const account = async (name: string) =>
       (await one<{ id: number }>(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ($1, 'savings', 'cash', 'Asset') RETURNING id`, [name])).id;
     const [removed, added, ahead, hidden] = [await account('Removed'), await account('Added'), await account('Ahead'), await account('Hidden')];
     await t.pool.query(
-      `INSERT INTO budget_item_accounts (budget_item_id, account_id, valid_from, valid_to) VALUES
+      `INSERT INTO goal_accounts (goal_id, account_id, valid_from, valid_to) VALUES
          ($1, $2, '2020-01-01', $6::date + 1), ($1, $3, $6::date + 1, NULL), ($1, $4, $6::date + 1, $6::date + 2), ($1, $5, '2020-01-01', NULL)`,
       [goal.id, removed, added, ahead, hidden, today]
     );
     await t.pool.query(`INSERT INTO account_hidden_ranges (account_id, hidden_from) VALUES ($1, $2::date + 1)`, [hidden, today]);
     const read = async () => ({
       links: (await t.pool.query(
-        'SELECT account_id, valid_from::text, valid_to::text FROM budget_item_accounts WHERE budget_item_id = $1 ORDER BY account_id', [goal.id]
+        'SELECT account_id, valid_from::text, valid_to::text FROM goal_accounts WHERE goal_id = $1 ORDER BY account_id', [goal.id]
       )).rows,
       hidden: (await t.pool.query('SELECT account_id, hidden_from::text, hidden_to::text FROM account_hidden_ranges ORDER BY account_id')).rows,
     });

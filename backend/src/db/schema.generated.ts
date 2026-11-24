@@ -245,6 +245,7 @@ export interface Attachments {
   file_extension: string;
   file_name: string;
   file_size: Int8 | null;
+  goal_id: number | null;
   holding_event_id: number | null;
   id: Generated<number>;
   merchant_id: number | null;
@@ -373,23 +374,6 @@ export interface BudgetAlertTracking {
   uuid: Generated<string>;
 }
 
-export interface BudgetItemAccounts {
-  account_id: number;
-  budget_item_id: number;
-  created_at: Generated<Timestamp>;
-  id: Generated<number>;
-  tenant_id: Generated<number>;
-  uuid: Generated<string>;
-  /**
-   * The first day (in the tenant's time zone) the goal counts the account: the day it was linked.
-   */
-  valid_from: Generated<string>;
-  /**
-   * The day the link was removed, from which the goal no longer counts the account; NULL while it is linked.
-   */
-  valid_to: string | null;
-}
-
 export interface BudgetItemMatchingRules {
   amount_max: Numeric | null;
   amount_min: Numeric | null;
@@ -414,20 +398,8 @@ export interface BudgetItems {
   default_budget_amount: Generated<Numeric | null>;
   description: string | null;
   expense_type: Generated<string | null>;
-  /**
-   * For a Savings goal: the amount to reach
-   */
-  goal_target_amount: Numeric | null;
-  /**
-   * For a Savings goal: the date to reach it by
-   */
-  goal_target_date: string | null;
   icon: Generated<string | null>;
   id: Generated<number>;
-  /**
-   * Optional image shown for the item (mostly goals)
-   */
-  image_path: string | null;
   /**
    * Free-form instructions/context for AI agents. Distinct from user-facing description.
    */
@@ -449,7 +421,7 @@ export interface BudgetItems {
   rollover_target_amount: Generated<Numeric | null>;
   rollover_target_date: string | null;
   /**
-   * active, completed, paused or archived (used mostly by goals)
+   * active, completed, paused or archived
    */
   status: Generated<string | null>;
   subtype: Generated<string | null>;
@@ -697,24 +669,79 @@ export interface FundUnderlyingHoldings {
   weight_percentage: Numeric;
 }
 
-export interface GoalBudgetItems {
-  budget_item_id: number;
-  created_at: Generated<Timestamp>;
+export interface GoalAccounts {
+  account_id: number;
   /**
-   * The goal: a budget_items row with expense_type = 'Savings'
+   * When the link was made (answered as associated_at).
    */
+  created_at: Generated<Timestamp>;
   goal_id: number;
   id: Generated<number>;
   tenant_id: Generated<number>;
   uuid: Generated<string>;
   /**
-   * The first day (in the tenant's time zone) the goal counts the envelope: the day it was linked.
+   * The first day (in the tenant's time zone) the goal counts the account: the day it was linked.
    */
   valid_from: Generated<string>;
   /**
-   * The day the link was removed, from which the goal no longer counts the envelope; NULL while it is linked.
+   * The day the link was removed, from which the goal no longer counts the account; NULL while it is linked.
    */
   valid_to: string | null;
+}
+
+export interface GoalHistoryArchive {
+  archived_at: Generated<Timestamp>;
+  /**
+   * The goal the row belonged to (its former budget item id); NULL for one that belonged to no goal.
+   */
+  goal_id: number | null;
+  id: Generated<number>;
+  /**
+   * What row_data is: goal_item (the goal's budget item), period_line, event, event_link, filing, review_status, rule, rule_ref (another transaction's pointer at a goal's rule), usage_history, alert_tracking, notification, retirement_spending_item, bill_occurrence, bill_occurrence_transaction, tagging, annotation, envelope_link, account_link, attachment, item_kind (a budget item whose kind was changed) or item_goal_fields (the goal target and picture of a budget item that isn't a goal).
+   */
+  kind: string;
+  row_data: Json;
+  /**
+   * The id the row had in its own table.
+   */
+  source_id: number | null;
+  tenant_id: Generated<number>;
+  uuid: Generated<string>;
+}
+
+export interface Goals {
+  created_at: Generated<Timestamp>;
+  description: string | null;
+  /**
+   * From budget_items_id_seq, so a goal's id is never a budget item's (a goal made before this table keeps its former budget item id).
+   */
+  id: Generated<number>;
+  /**
+   * The goal's picture: an /api/images/<uuid> URL.
+   */
+  image_path: string | null;
+  /**
+   * Free-form instructions/context for AI agents. Distinct from user-facing notes.
+   */
+  instructions: string | null;
+  /**
+   * What the household plans to add each month, for the projection; NULL for no plan.
+   */
+  monthly_amount: Numeric | null;
+  name: string;
+  notes: string | null;
+  status: Generated<string>;
+  /**
+   * The amount to reach; NULL for a goal made without one.
+   */
+  target_amount: Numeric | null;
+  /**
+   * The day to reach it by; NULL for a goal made without one.
+   */
+  target_date: string | null;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  uuid: Generated<string>;
 }
 
 export interface HoldingEvents {
@@ -2109,7 +2136,6 @@ export interface DB {
   bill_occurrence_transactions: BillOccurrenceTransactions;
   bill_occurrences: BillOccurrences;
   budget_alert_tracking: BudgetAlertTracking;
-  budget_item_accounts: BudgetItemAccounts;
   budget_item_matching_rules: BudgetItemMatchingRules;
   budget_item_usage_history: BudgetItemUsageHistory;
   budget_items: BudgetItems;
@@ -2126,7 +2152,9 @@ export interface DB {
   employers: Employers;
   fund_compositions: FundCompositions;
   fund_underlying_holdings: FundUnderlyingHoldings;
-  goal_budget_items: GoalBudgetItems;
+  goal_accounts: GoalAccounts;
+  goal_history_archive: GoalHistoryArchive;
+  goals: Goals;
   holding_events: HoldingEvents;
   household_people: HouseholdPeople;
   import_sync_log: ImportSyncLog;

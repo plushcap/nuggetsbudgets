@@ -8,8 +8,9 @@ import EditGoalPage from '../EditGoalPage';
 
 /**
  * What the goal editor's side panel and image row write: linking and unlinking the accounts
- * and envelopes that count toward the goal, and removing its picture. Each names the goal and
- * the one row it was asked on.
+ * that count toward the goal, and removing its picture. Each names the goal (by its uuid) and
+ * the one row it was asked on. A goal counts only its accounts' balances: it links no envelope,
+ * and it has no report tags.
  */
 
 const writes = vi.hoisted(() => ({
@@ -18,8 +19,6 @@ const writes = vi.hoisted(() => ({
   deleteImage: vi.fn(),
   linkAccount: vi.fn(),
   unlinkAccount: vi.fn(),
-  linkEnvelope: vi.fn(),
-  unlinkEnvelope: vi.fn(),
 }));
 
 const goal = {
@@ -32,9 +31,7 @@ const goal = {
   status: 'active',
   image_path: '/uploads/goals/goal-1.png',
   associated_accounts: [{ id: 1, uuid: 'account-1', name: 'Savings', calculated_balance: 900 }],
-  associated_budget_items: [{ id: 11, uuid: 'envelope-11', name: 'Travel' }],
-  total_from_budget_items: 100,
-  current_progress: 1000,
+  current_progress: 900,
 };
 
 vi.mock('../../hooks/queries', async (importOriginal) => {
@@ -50,11 +47,11 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
         { id: 3, uuid: 'account-3', name: 'Old card', hide_account: false, close_account: true },
       ],
     }),
+    // Envelopes the ledger has: none is offered, since a goal links no envelope.
     useBudgetItemsQuery: () => ({
       data: [
         { id: 11, uuid: 'envelope-11', name: 'Travel', rollover: true },
         { id: 12, uuid: 'envelope-12', name: 'Gifts', rollover: true },
-        { id: 13, uuid: 'item-13', name: 'Groceries', rollover: false },
       ],
     }),
     useUpdateGoalMutation: mutation(writes.update),
@@ -62,11 +59,10 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useDeleteGoalImageMutation: mutation(writes.deleteImage),
     useAssociateAccountWithGoalMutation: mutation(writes.linkAccount),
     useRemoveAccountFromGoalMutation: mutation(writes.unlinkAccount),
-    useAssociateBudgetItemWithGoalMutation: mutation(writes.linkEnvelope),
-    useRemoveBudgetItemFromGoalMutation: mutation(writes.unlinkEnvelope),
   };
 });
-vi.mock('../../components/BudgetItemNamespaceTags', () => ({ default: () => null }));
+// The report-tag selects a budget item has: a goal has none (its tags went with the budget).
+vi.mock('../../components/BudgetItemNamespaceTags', () => ({ default: () => <p>Report tag selects</p> }));
 
 vi.mock('react-router-dom', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-router-dom')>();
@@ -77,7 +73,7 @@ vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() 
 const renderPage = () => renderWithProviders(<Theme><EditGoalPage /></Theme>);
 
 const openLinkMenu = async () => {
-  await userEvent.click(await screen.findByRole('button', { name: /Link an account or envelope/ }));
+  await userEvent.click(await screen.findByRole('button', { name: /^Link an account/ }));
   await screen.findByRole('menu');
 };
 
@@ -92,21 +88,22 @@ describe('EditGoalPage links and image', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Unlink Savings' }));
     await waitFor(() => expect(writes.unlinkAccount).toHaveBeenCalledWith({ uuid: 'goal-1', accountUuid: 'account-1' }));
     expect(toast.success).toHaveBeenCalledWith('Account unlinked from goal');
-    expect(writes.unlinkEnvelope).not.toHaveBeenCalled();
   });
 
-  it('unlinks the envelope whose row was asked, by its uuid', async () => {
+  it('has no envelope or tag controls: its linked accounts and their balances are its progress', async () => {
     renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: 'Unlink Travel' }));
-    await waitFor(() => expect(writes.unlinkEnvelope).toHaveBeenCalledWith({ uuid: 'goal-1', budgetItemUuid: 'envelope-11' }));
-    expect(toast.success).toHaveBeenCalledWith('Budget item unlinked from goal');
-    expect(writes.unlinkAccount).not.toHaveBeenCalled();
+    expect(await screen.findByRole('region', { name: 'Linked accounts' })).toBeInTheDocument();
+    expect(screen.getByText('From accounts').closest('.kv-row')).toHaveTextContent('$900.00');
+    expect(screen.queryByText(/envelope/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('From envelopes')).not.toBeInTheDocument();
+    expect(screen.queryByText('Report tag selects')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Unlink Travel/ })).not.toBeInTheDocument();
   });
 
-  it('offers only what is open, an envelope and not linked yet', async () => {
+  it('offers only the accounts that are open and not linked yet, and no envelope', async () => {
     renderPage();
     await openLinkMenu();
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Brokerage', 'Gifts']);
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Brokerage']);
   });
 
   it('links the account chosen in the menu, by its id', async () => {
@@ -115,27 +112,17 @@ describe('EditGoalPage links and image', () => {
     await userEvent.click(screen.getByRole('menuitem', { name: 'Brokerage' }));
     await waitFor(() => expect(writes.linkAccount).toHaveBeenCalledWith({ uuid: 'goal-1', accountId: 2 }));
     expect(toast.success).toHaveBeenCalledWith('Account linked to goal');
-    expect(writes.linkEnvelope).not.toHaveBeenCalled();
-  });
-
-  it('links the envelope chosen in the menu, by its id', async () => {
-    renderPage();
-    await openLinkMenu();
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Gifts' }));
-    await waitFor(() => expect(writes.linkEnvelope).toHaveBeenCalledWith({ uuid: 'goal-1', budgetItemId: 12 }));
-    expect(toast.success).toHaveBeenCalledWith('Budget item linked to goal');
-    expect(writes.linkAccount).not.toHaveBeenCalled();
   });
 
   it('says so when a link or an unlink fails', async () => {
     writes.unlinkAccount.mockRejectedValue(new Error('nope'));
-    writes.linkEnvelope.mockRejectedValue(new Error('nope'));
+    writes.linkAccount.mockRejectedValue(new Error('nope'));
     renderPage();
     await userEvent.click(await screen.findByRole('button', { name: 'Unlink Savings' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to unlink account'));
     await openLinkMenu();
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Gifts' }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to link budget item'));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Brokerage' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to link account'));
     expect(toast.success).not.toHaveBeenCalled();
   });
 

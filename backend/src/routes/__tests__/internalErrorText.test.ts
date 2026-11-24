@@ -220,19 +220,13 @@ describe('a failing handler answers without the error text', () => {
 
   describe('goal associations', () => {
     let goalUuid: string;
-    let plainItemId: number;
 
     beforeAll(async () => {
       goalUuid = (
         await tenant.pool.query(
-          `INSERT INTO budget_items (name, expense_type, type, status) VALUES ('Paused goal', 'Savings', 'Goal', 'paused') RETURNING uuid`
+          `INSERT INTO goals (name, status) VALUES ('Paused goal', 'paused') RETURNING uuid`
         )
       ).rows[0].uuid;
-      plainItemId = (
-        await tenant.pool.query(
-          `INSERT INTO budget_items (name, expense_type, rollover, status) VALUES ('Paused groceries', 'Expense', false, 'paused') RETURNING id`
-        )
-      ).rows[0].id;
     });
 
     // An account that doesn't exist was the foreign key's 500, with its text.
@@ -240,7 +234,7 @@ describe('a failing handler answers without the error text', () => {
       const res = await request(app).post(`/api/goals/${goalUuid}/accounts`).send({ account_id: 2147480000 });
       expect(res.status).toBe(400);
       expect(res.body).toMatchObject({ code: 'INVALID_REFERENCE', field: 'account_id' });
-      expect(JSON.stringify(res.body)).not.toMatch(/foreign key|budget_item_accounts/);
+      expect(JSON.stringify(res.body)).not.toMatch(/foreign key|goal_accounts/);
     });
 
     // The foreign key, which RLS doesn't apply to, took another ledger's account.
@@ -255,30 +249,18 @@ describe('a failing handler answers without the error text', () => {
         const res = await request(app).post(`/api/goals/${goalUuid}/accounts`).send({ account_id: theirs });
         expect(res.status).toBe(400);
         expect(res.body).toMatchObject({ code: 'INVALID_REFERENCE', field: 'account_id' });
-        expect((await tenant.pool.query('SELECT 1 FROM budget_item_accounts WHERE account_id = $1', [theirs])).rowCount).toBe(0);
+        expect((await tenant.pool.query('SELECT 1 FROM goal_accounts WHERE account_id = $1', [theirs])).rowCount).toBe(0);
       } finally {
         await other.cleanup();
       }
     });
 
     // A non-numeric id reached the database: "invalid input syntax for type integer".
-    it.each([
-      ['accounts', { account_id: 'abc' }],
-      ['budget-items', { budget_item_id: 'abc' }],
-    ])('POST /api/goals/:uuid/%s with an id that is not one: 400', async (what, body) => {
-      const res = await request(app).post(`/api/goals/${goalUuid}/${what}`).send(body);
+    it('POST /api/goals/:uuid/accounts with an id that is not one: 400', async () => {
+      const res = await request(app).post(`/api/goals/${goalUuid}/accounts`).send({ account_id: 'abc' });
       expect(res.status).toBe(400);
       expect(res.body.code).toBe('VALIDATION_ERROR');
       expect(JSON.stringify(res.body)).not.toMatch(/invalid input syntax/);
-    });
-
-    it('POST /api/goals/:uuid/budget-items: a budget item that is not one, or not rollover', async () => {
-      const missing = await request(app).post(`/api/goals/${goalUuid}/budget-items`).send({ budget_item_id: 2147480000 });
-      expect(missing.status).toBe(400);
-      expect(missing.body).toMatchObject({ code: 'INVALID_REFERENCE', field: 'budget_item_id' });
-      const plain = await request(app).post(`/api/goals/${goalUuid}/budget-items`).send({ budget_item_id: plainItemId });
-      expect(plain.status).toBe(400);
-      expect(plain.body).toMatchObject({ code: 'BUDGET_ITEM_NOT_ROLLOVER', error: 'Only rollover (envelope) budget items can be associated with goals' });
     });
 
     it('POST /api/goals/:uuid/accounts when the database fails', async () => {

@@ -12,18 +12,18 @@ const item = (
 ): Item => ({ expense_type, type, subtype: 'Flexible', calculated_budget, calculated_actual, calculated_remaining: 0, ...more } as Item);
 
 describe('calculateActualRemaining', () => {
-  it('takes monthly spending, envelope plans and goal savings out of actual income', () => {
+  // A savings goal isn't in the budget: nothing is taken off for one.
+  it('takes monthly spending and envelope plans out of actual income', () => {
     const result = calculateActualRemaining([
       item('Income', 'Monthly', 4812.37, 6347.19),
       item('Expense', 'Monthly', -3150.45, -2987.62),
       item('Expense', 'Envelope', 1642.83, -415.27),
-      item('Savings', 'Goal', 2263.91, 0),
     ]);
     expect(result.actualIncome).toBeCloseTo(6347.19);
     expect(result.monthlyActual).toBeCloseTo(-2987.62);
     expect(result.envelopeBudgetAmount).toBeCloseTo(1642.83);
-    expect(result.savingsBudgetAmount).toBeCloseTo(2263.91);
-    expect(result.remaining).toBeCloseTo(-547.17);
+    expect(result).not.toHaveProperty('savingsBudgetAmount');
+    expect(result.remaining).toBeCloseTo(1716.74);
   });
 
   it('coerces NUMERIC strings and ignores transfers and other item types', () => {
@@ -64,18 +64,16 @@ describe('calculateActualRemaining', () => {
     expect(short.remaining).toBe(-0.01);
   });
 
-  // Close-Out had its own copy, which took every Envelope item's budget as a plan: an
-  // Envelope Savings item came off twice, and a Transfer one the Budget page doesn't list came off.
+  // Close-Out had its own copy, which took every Envelope item's budget as a plan: a Transfer
+  // one the Budget page doesn't list came off.
   it('takes an envelope plan from Expense items only, as the Budget page lists them', () => {
     const result = calculateActualRemaining([
       item('Income', 'Monthly', '0', '1000.00'),
       item('Expense', 'Envelope', '100.00', '0'),
-      item('Savings', 'Envelope', '200.00', '0'),
       item('Transfer', 'Envelope', '300.00', '0'),
     ]);
     expect(result.envelopeBudgetAmount).toBe(100);
-    expect(result.savingsBudgetAmount).toBe(200);
-    expect(result.remaining).toBe(700);
+    expect(result.remaining).toBe(900);
   });
 
   it("counts the fixed monthly bills still to pay, and what's left after them", () => {

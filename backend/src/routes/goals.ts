@@ -3,7 +3,6 @@ import multer from 'multer';
 import {
     goalAccountLinkSchema,
     goalBalanceHistoryQuery,
-    goalBudgetItemLinkSchema,
     goalCreateSchema,
     goalProgressHistoryQuery,
     goalUpdateSchema,
@@ -24,13 +23,12 @@ const upload = multer({
 });
 
 /**
- * /api/goals: savings goals (Savings budget items of type Goal), their links to accounts
- * and envelopes, their progress and balance histories, and their images.
+ * /api/goals: savings goals (their own records, not part of the budget), their links to
+ * accounts, their progress and balance histories, and their images.
  * Each route checks its input (a shared schema) and calls GoalService, which takes no pool:
- * it runs on the request's tenant transaction. A goal, account or envelope is named by its
- * uuid in a URL. A refusal (a goal that isn't there 404, an account or
- * envelope that can't be linked 404/400, a range too long 400) propagates to the route
- * wrapper, which answers it and rolls back what was written.
+ * it runs on the request's tenant transaction. A goal or an account is named by its uuid in a
+ * URL. A refusal (a goal that isn't there 404, an account that can't be linked 400, a range too
+ * long 400) propagates to the route wrapper, which answers it and rolls back what was written.
  */
 export function createGoalRoutes(): Router {
     const router = Router();
@@ -95,26 +93,6 @@ export function createGoalRoutes(): Router {
     router.delete('/:uuid/accounts/:accountUuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
         await goalService.unlinkAccount(String(req.params.uuid), String(req.params.accountUuid));
         res.json({ message: 'Account association removed successfully' });
-    }));
-
-    /**
-     * POST /api/goals/:uuid/budget-items — Body: { budget_item_id }
-     * Link a budget item (it must be rollover=true) to a goal from today on. No such
-     * item of the ledger is a 400 INVALID_REFERENCE, one without rollover a 400
-     * BUDGET_ITEM_NOT_ROLLOVER.
-     */
-    router.post('/:uuid/budget-items', validateBody(goalBudgetItemLinkSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-        await goalService.linkBudgetItem(String(req.params.uuid), req.body.budget_item_id);
-        res.status(201).json({ message: 'Budget item associated successfully' });
-    }));
-
-    /**
-     * DELETE /api/goals/:uuid/budget-items/:budgetItemUuid
-     * Unlink a budget item from a goal from today on: the link is closed, not deleted
-     */
-    router.delete('/:uuid/budget-items/:budgetItemUuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-        await goalService.unlinkBudgetItem(String(req.params.uuid), String(req.params.budgetItemUuid));
-        res.json({ message: 'Budget item association removed successfully' });
     }));
 
     /**

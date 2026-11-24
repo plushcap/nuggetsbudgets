@@ -100,21 +100,20 @@ describe('GoalAnalysisPage', () => {
     expect(document.body.textContent).not.toContain('0.30000000000000004');
   });
 
+  // A goal counts only its linked accounts: no envelope is among what feeds it.
   it('opens the goal for editing from its header, and each account that feeds it', async () => {
-    goal.current = {
-      total_from_budget_items: 40,
-      associated_budget_items: [{ uuid: 'e1', name: 'Holiday pot' }],
-    };
     renderPage();
     expect(await screen.findByRole('heading', { level: 1, name: 'House deposit' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Edit goal' })).toHaveAttribute('href', `/goals/${GOAL_UUID}/edit`);
 
-    const sources = within(screen.getByRole('region', { name: 'Balance by account' }));
+    const region = screen.getByRole('region', { name: 'Balance by account' });
+    const sources = within(region);
+    expect(sources.getByText('Linked accounts')).toBeInTheDocument();
     expect(sources.getByRole('link', { name: 'Coffee jar' })).toHaveAttribute('href', '/accounts/a1');
     expect(sources.getByRole('link', { name: 'Tea jar' })).toHaveAttribute('href', '/accounts/a2');
-    expect(sources.getByRole('link', { name: 'Holiday pot' })).toHaveAttribute('href', '/budget-items/e1/view');
-    // The envelope's part is what the goal counts from envelopes.
-    expect(sources.getByText('$40.00')).toBeInTheDocument();
+    expect(sources.getAllByRole('link')).toHaveLength(2);
+    expect(region.textContent).not.toMatch(/envelope/i);
+    expect(document.body.textContent).not.toMatch(/envelope/i);
   });
 
   // The card is "by account type": an account without a subtype goes under its type, not "Other".
@@ -286,10 +285,11 @@ describe('GoalAnalysisPage: the monthly amount needed', () => {
     expect(await needed()).toMatch(/^Monthly amount needed\$85\.72 a month gets there .* The planned \$90\.00 a month covers it\.$/);
   });
 
-  // The linked accounts and envelopes together, as the band's Saved: 1000.10 of 1000.30.
-  it('counts what the envelopes hold with the accounts when the goal sends no progress', async () => {
+  // The linked accounts' balances, as the band's Saved: 1000.10 of 1000.30. A figure for envelopes
+  // in an answer from before goals left the budget counts for nothing.
+  it("counts the linked accounts' balances when the goal sends no progress, and nothing else", async () => {
     goal.current = { total_from_budget_items: 0.1 };
-    expect(await needed()).toMatch(/\$0\.02 a month gets there by Jun 30, 2027: \$0\.10 left over 7 months\./);
+    expect(await needed()).toMatch(/\$0\.03 a month gets there by Jun 30, 2027: \$0\.20 left over 7 months\./);
   });
 
   // The case that once split the count in two. Jan 1 is two calendar months from Nov 14

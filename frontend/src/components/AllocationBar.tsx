@@ -65,8 +65,8 @@ export function allocationShares(segments: readonly Pick<AllocationSegment, 'amo
 const HEIGHT = { '1': '12px', '2': '14px' } as const;
 
 /**
- * How a whole divides: where a month's income has gone (spending, envelopes, goals, left this
- * month), a portfolio by account type, a goal's balance by account. One bar in segments and a
+ * How a whole divides: where a month's income has gone (spending, envelopes, left this month),
+ * a portfolio by account type, a goal's balance by account. One bar in segments and a
  * legend under it. The colours are the surface's (display.css): on paper the first share is
  * navy ink, on a NavySurface it is white, so the same bar works in the navy band and on a card.
  */

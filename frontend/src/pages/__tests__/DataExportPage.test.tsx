@@ -24,8 +24,10 @@ const api = vi.hoisted(() => ({
   exportTransactions: vi.fn(),
   exportAccountTransactions: vi.fn(),
   exportBudgetItems: vi.fn(),
+  exportGoals: vi.fn(),
   exportAccounts: vi.fn(),
   getAccounts: vi.fn(),
+  getGoals: vi.fn(),
   getBudgetPeriods: vi.fn(),
   getBudgetPeriodItems: vi.fn(),
   getBudgetItems: vi.fn(),
@@ -38,7 +40,9 @@ vi.mock('../../services/api', async (importOriginal) => {
     exportTransactions: (...args: unknown[]) => api.exportTransactions(...args),
     exportAccountTransactions: (...args: unknown[]) => api.exportAccountTransactions(...args),
     exportBudgetItems: (...args: unknown[]) => api.exportBudgetItems(...args),
+    exportGoals: (...args: unknown[]) => api.exportGoals(...args),
     exportAccounts: (...args: unknown[]) => api.exportAccounts(...args),
+    getGoals: () => api.getGoals(),
     getAccounts: (...args: unknown[]) => api.getAccounts(...args),
     getBudgetPeriods: () => api.getBudgetPeriods(),
     getBudgetPeriodItems: (...args: unknown[]) => api.getBudgetPeriodItems(...args),
@@ -97,7 +101,10 @@ beforeEach(() => {
   api.exportTransactions.mockResolvedValue(file);
   api.exportAccountTransactions.mockResolvedValue(file);
   api.exportBudgetItems.mockResolvedValue(file);
+  api.exportGoals.mockResolvedValue(file);
   api.exportAccounts.mockResolvedValue(file);
+  // The goals list, as GET /goals answers it: the goals that aren't archived.
+  api.getGoals.mockResolvedValue({ goals: [{ uuid: '0190a000-0008-7000-8000-000000000001', name: 'House', status: 'active' }, { uuid: '0190a000-0008-7000-8000-000000000002', name: 'Trip', status: 'paused' }] });
   // The account list without hidden accounts, and with them (the accounts export's count).
   api.getAccounts.mockImplementation(async (includeHidden?: boolean) => (includeHidden ? [CHECKING, SAVINGS, CLOSED, HIDDEN] : [CHECKING, SAVINGS, CLOSED]));
   api.getBudgetPeriods.mockResolvedValue([SEPTEMBER, OCTOBER]);
@@ -270,6 +277,26 @@ describe('DataExportPage', () => {
     fireEvent.click(download());
     await waitFor(() => expect(api.exportAccounts).toHaveBeenCalledWith(downloadOptions));
     await waitFor(() => expect(saved.files.map((file) => file.name)).toEqual(['budget_items_2026-10-15.csv', 'accounts_2026-10-15.csv']));
+  });
+
+  // A savings goal isn't a budget item: the budget items file names no goal column, and the
+  // goals have a file of their own.
+  it('exports the goals, archived ones too, from their own file, and no goal columns with the budget items', async () => {
+    renderPage();
+    const includes = () => screen.getByRole('region', { name: 'This export includes' });
+    choose('Budget items');
+    expect(within(includes()).getByText(/^UUID, Name, Expense type/).textContent).not.toMatch(/goal/i);
+    choose('Goals');
+    // The list leaves archived goals out and the file has them: the count says so, never that it is the file's.
+    await waitFor(() => expect(included('Rows')).toBe('2 goals, plus any archived'));
+    expect(screen.getByText('Archived goals too.')).toBeInTheDocument();
+    expect(within(includes()).getByText('UUID, Name, Description, Status, Target amount, Target date, Monthly amount, Accounts, Created at, Updated at')).toBeInTheDocument();
+    expect(included('Columns')).toBe('10');
+    fireEvent.click(download());
+    await waitFor(() => expect(api.exportGoals).toHaveBeenCalledWith(downloadOptions));
+    await waitFor(() => expect(saved.files.map((file) => file.name)).toEqual(['goals_2026-10-15.csv']));
+    expect(toast.success).toHaveBeenCalledWith('Goals export completed successfully');
+    expect(api.exportBudgetItems).not.toHaveBeenCalled();
   });
 
   it('says so when an export fails', async () => {

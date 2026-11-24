@@ -2,8 +2,8 @@
  * The one way the months to a target date are counted, for a goal and for an envelope alike,
  * in the browser (the monthly amount suggested) and on the server (a goal's projection).
  *
- * Money goes into a goal or an envelope once in each budget period, and a period is a calendar
- * month. So the months are calendar months, and days of the month don't count.
+ * Money is set aside for a goal or an envelope once a month (a budget period is a calendar
+ * month). So the months are calendar months, and days of the month don't count.
  */
 
 /** A calendar day's months since year 0, so two days' months subtract. */

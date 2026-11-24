@@ -16,7 +16,7 @@ import FormActions from '../FormActions';
 import { formatCurrency } from '../../utils/currency';
 import { DateUtils } from '../../utils/dateUtils';
 import { useSeededState } from '../../hooks/useSeededState';
-import { mergeUnlinksGoalsMessage, sameBudgetItemKind } from '@nuggets/shared';
+import { sameBudgetItemKind } from '@nuggets/shared';
 
 export interface RetiringItem {
   uuid: string;
@@ -81,9 +81,6 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
 
   const data = usage.data;
   const funded = !!data && data.balance !== 0;
-  // A goal counts only envelopes: while a goal links this item, now or before, it merges only into
-  // one that rolls over (the server refuses the rest, 409 MERGE_UNLINKS_GOALS).
-  const unlinksGoals = !!data && !!into && into.rollover !== true && data.linked_goals.length > 0;
   const busy = archive.isPending || restore.isPending || merge.isPending || remove.isPending;
 
   return (
@@ -157,21 +154,16 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
                       </Flex>
                     </Text>
                   )}
-                  {into && !unlinksGoals && (
+                  {into && (
                     <Text size="2">
                       Moves {plural(data.transactions, 'transaction', 'transactions')}{moveRules && data.rules > 0 ? ` and ${plural(data.rules, 'rule', 'rules')}` : ''} to {into.name}.
                     </Text>
-                  )}
-                  {into && unlinksGoals && (
-                    <Notice tone="warn">
-                      {mergeUnlinksGoalsMessage(item?.name ?? '', into.name, data.linked_goals)}
-                    </Notice>
                   )}
                   <Box>
                     <Button
                       variant="soft"
                       color="gray"
-                      disabled={!into || funded || unlinksGoals || busy}
+                      disabled={!into || funded || busy}
                       loading={merge.isPending}
                       onClick={() => item && into && run(
                         () => merge.mutateAsync({ uuid: item.uuid, intoUuid: into.uuid, moveRules }),

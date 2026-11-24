@@ -200,12 +200,9 @@ const EditExpensePage: React.FC = () => {
 
   const hasTarget = !!watchedTarget && watchedTarget > 0;
   const isIncome = expenseItem.expense_type === budgetExpenseType.enum.Income;
-  // A goal is a savings item of the Goal type (GoalService): its target, date, photo and links
-  // have a page of their own.
-  const isGoal = expenseItem.expense_type === budgetExpenseType.enum.Savings && expenseItem.type === 'Goal';
   // The header's line: what kind of item it is, in its own words.
   const kindWords = `${expenseItem.expense_type && expenseItem.expense_type !== budgetExpenseType.enum.Expense ? expenseItem.expense_type : 'Expense'} · ${
-    expenseItem.rollover ? 'envelope' : isGoal ? 'goal' : 'monthly'
+    expenseItem.rollover ? 'envelope' : 'monthly'
   }`;
 
   return (
@@ -272,14 +269,6 @@ const EditExpensePage: React.FC = () => {
               loading={eventHistoryLoading}
               emptyText="Each change to this item’s budget is listed here."
             />
-
-            {isGoal && (
-              <LinkCard
-                to={`/goals/${expenseItem.uuid}/edit`}
-                title="Goal settings"
-                description="Its target, date, photo and the accounts and envelopes that count toward it."
-              />
-            )}
 
             {!isIncome && (
               <LinkCard

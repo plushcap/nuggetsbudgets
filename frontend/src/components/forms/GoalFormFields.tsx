@@ -5,13 +5,12 @@ import FormSelectRoot from './FormSelectRoot';
 import CurrencyInput from '../CurrencyInput';
 import RadixDatePicker from '../RadixDatePicker';
 import FormSection, { FormField, fieldHintId } from '../FormSection';
-import BudgetItemNamespaceTags from '../BudgetItemNamespaceTags';
 import MonthlySuggestion, { useMonthlyToTarget } from '../MonthlySuggestion';
 import FieldError, { fieldErrorProps, fieldErrorDescribedBy } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
 import FilePickerButton from './FilePickerButton';
 import { IMAGE_UPLOAD_TYPES, imageUploadProblem } from '../../utils/imageUploads';
-import { BUDGET_ITEM_STATUSES, BUDGET_ITEM_STATUS_LABELS, type BudgetItemStatus } from '@nuggets/shared';
+import { BUDGET_ITEM_STATUS_LABELS, GOAL_STATUSES, type GoalStatus } from '@nuggets/shared';
 
 /**
  * Goal form shape + defaults, co-located with the shared fields component.
@@ -28,7 +27,7 @@ export interface GoalFormData {
   target_amount: number;
   target_date: string;
   estimated_monthly_contribution?: number | null | undefined;
-  status: BudgetItemStatus;
+  status: GoalStatus;
 }
 
 export const createDefaultGoalForm = (): GoalFormData => ({
@@ -48,7 +47,7 @@ interface GoalFormFieldsProps {
   onRemoveImage: () => void;
   /**
    * `edit` (the default): the status sits with the other fields. `add`: a new goal starts
-   * Active, so its status, and the note about report tags, fold under "More (optional)".
+   * Active, so its status folds under "More (optional)".
    */
   mode?: 'add' | 'edit';
   /** What the goal has saved so far (the edit page's), for the suggested monthly contribution. */
@@ -91,7 +90,8 @@ const GoalFormFields: React.FC<GoalFormFieldsProps> = ({ form, imagePreview, onI
           <FormSelectRoot value={field.value} onValueChange={field.onChange} size="3">
             <Select.Trigger id={id('status')} />
             <Select.Content>
-              {BUDGET_ITEM_STATUSES.map((s) => (
+              {/* A goal has the four statuses a budget item has, in the same words. */}
+              {GOAL_STATUSES.map((s) => (
                 <Select.Item key={s} value={s}>{BUDGET_ITEM_STATUS_LABELS[s]}</Select.Item>
               ))}
             </Select.Content>
@@ -145,7 +145,8 @@ const GoalFormFields: React.FC<GoalFormFieldsProps> = ({ form, imagePreview, onI
           <TextField.Root
             id={id('name')}
             size="3"
-            maxLength={200}
+            // goals.name holds 100 characters (goalCreateSchema refuses more).
+            maxLength={100}
             autoComplete="off"
             placeholder="e.g. Emergency Fund, New Car, Vacation"
             {...fieldErrorProps(id('name'), errors.name)}
@@ -225,8 +226,6 @@ const GoalFormFields: React.FC<GoalFormFieldsProps> = ({ form, imagePreview, onI
       {mode === 'add' && (
         <FormSection title="More (optional)" collapsible forceOpen={Boolean(errors.status)}>
           {status}
-          {/* A goal is a budget item: its report tags are set once it exists. */}
-          <BudgetItemNamespaceTags budgetItemUuid={null} variant="fields" />
         </FormSection>
       )}
     </>

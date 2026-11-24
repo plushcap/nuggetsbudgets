@@ -158,34 +158,44 @@ exports[`CSV exports: whole downloads > downloads one account's transactions wit
 }
 `;
 
-exports[`CSV exports: whole downloads > downloads the budget items, the accounts and the merchants > accounts 1`] = `
+exports[`CSV exports: whole downloads > downloads the budget items, the goals, the accounts and the merchants > accounts 1`] = `
 {
   "body": "uuid,name,account_type,account_group,type,subtype,institution_name,account_number,routing_number,balance,import_balance,import_available_balance,import_balance_date,exclude_account_balance,hide_account,hide_transactions,close_account,is_envelope_account,require_zero_balance,custom_sort,notes,created_at,updated_at
-<uuid:11>,Joint Checking #1,checking,cash,Asset,Checking,First Bank,000123,123456789,938.00,1500.10,1400.05,2025-03-31T12:00:00.000Z,false,false,false,false,false,false,2,'=SUM(A1),<instant>,<instant>
-<uuid:12>,Old Savings,savings,cash,Asset,,,,,250.00,,,,false,true,false,true,false,false,,,<instant>,<instant>",
+<uuid:12>,Joint Checking #1,checking,cash,Asset,Checking,First Bank,000123,123456789,938.00,1500.10,1400.05,2025-03-31T12:00:00.000Z,false,false,false,false,false,false,2,'=SUM(A1),<instant>,<instant>
+<uuid:13>,Old Savings,savings,cash,Asset,,,,,250.00,,,,false,true,false,true,false,false,,,<instant>,<instant>",
   "contentType": "text/csv",
   "disposition": "attachment; filename="accounts_<today>.csv"; filename*=UTF-8''accounts_<today>.csv",
   "status": 200,
 }
 `;
 
-exports[`CSV exports: whole downloads > downloads the budget items, the accounts and the merchants > budget items 1`] = `
+exports[`CSV exports: whole downloads > downloads the budget items, the goals, the accounts and the merchants > budget items 1`] = `
 {
-  "body": "uuid,name,expense_type,priority,type,subtype,description,category_name,merchant_name,rollover,rollover_target_amount,rollover_target_date,rollover_starting_balance,rollover_starting_balance_date,default_budget_amount,isbill,recurring_payment,recurring_payment_amount,recurring_payment_frequency,recurring_last_payment_date,recurring_next_payment_date,recurring_amount_varies,goal_target_amount,goal_target_date,icon,color,status,tags,created_at,updated_at
-<uuid:9>,Groceries,Expense,Optional,Fixed,Fixed,'+cmd,Food,Corner Cafe,true,0.00,2026-12-31,0.00,,123.45,true,true,99.99,1,,2025-04-01,false,5000.55,2027-06-30,cart,#336699,active,Weekend,<instant>,<instant>
-<uuid:10>,Salary,Income,Optional,Fixed,Fixed,,,,false,0.00,,0.00,,0.00,false,false,0.00,12,,,false,,,CreditCard,#3B82F6,archived,,<instant>,<instant>",
+  "body": "uuid,name,expense_type,priority,type,subtype,description,category_name,merchant_name,rollover,rollover_target_amount,rollover_target_date,rollover_starting_balance,rollover_starting_balance_date,default_budget_amount,isbill,recurring_payment,recurring_payment_amount,recurring_payment_frequency,recurring_last_payment_date,recurring_next_payment_date,recurring_amount_varies,icon,color,status,tags,created_at,updated_at
+<uuid:9>,Groceries,Expense,Optional,Fixed,Fixed,'+cmd,Food,Corner Cafe,true,0.00,2026-12-31,0.00,,123.45,true,true,99.99,1,,2025-04-01,false,cart,#336699,active,Weekend,<instant>,<instant>
+<uuid:10>,Salary,Income,Optional,Fixed,Fixed,,,,false,0.00,,0.00,,0.00,false,false,0.00,12,,,false,CreditCard,#3B82F6,archived,,<instant>,<instant>",
   "contentType": "text/csv",
   "disposition": "attachment; filename="budget_items_<today>.csv"; filename*=UTF-8''budget_items_<today>.csv",
   "status": 200,
 }
 `;
 
-exports[`CSV exports: whole downloads > downloads the budget items, the accounts and the merchants > merchants 1`] = `
+exports[`CSV exports: whole downloads > downloads the budget items, the goals, the accounts and the merchants > goals 1`] = `
+{
+  "body": "uuid,name,description,status,target_amount,target_date,monthly_amount,accounts,created_at,updated_at
+<uuid:11>,House,'=SUM(1),active,5000.55,2027-06-30,100.00,Joint Checking #1,<instant>,<instant>",
+  "contentType": "text/csv",
+  "disposition": "attachment; filename="goals_<today>.csv"; filename*=UTF-8''goals_<today>.csv",
+  "status": 200,
+}
+`;
+
+exports[`CSV exports: whole downloads > downloads the budget items, the goals, the accounts and the merchants > merchants 1`] = `
 {
   "body": "id,uuid,name,merchant_website,merchant_accountid,merchant_image,notes,instructions,auto_tag_name,transaction_count,total_transaction_amount,first_transaction_date,last_transaction_date,rule_count,matching_rules,created_at,updated_at
-<merchant:1>,<uuid:13>,Corner Cafe,https://cafe.example,,,"Line one
+<merchant:1>,<uuid:14>,Corner Cafe,https://cafe.example,,,"Line one
 line ""two""",'-cmd,Coffee,2,-50.20,2025-03-10,2025-03-25,2,contains:CAFE | exact:CAFE 123,<instant>,<instant>
-<merchant:2>,<uuid:14>,Quiet Shop,,,,,,,0,0.00,,,0,,<instant>,<instant>",
+<merchant:2>,<uuid:15>,Quiet Shop,,,,,,,0,0.00,,,0,,<instant>,<instant>",
   "contentType": "text/csv",
   "disposition": "attachment; filename="merchants_<today>.csv"; filename*=UTF-8''merchants_<today>.csv",
   "status": 200,

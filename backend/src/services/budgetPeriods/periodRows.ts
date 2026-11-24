@@ -9,8 +9,8 @@ import { BudgetPeriodError } from './BudgetPeriodError.js';
 /**
  * Which periods a budget item has a row in (`budget_period_items`), around closed periods.
  *
- * A closed period's Budget page lists the items it had when it was closed. So a budget item or
- * goal made after the close, or restored after it, gets a row in each open period only: it
+ * A closed period's Budget page lists the items it had when it was closed. So a budget item
+ * made after the close, or restored after it, gets a row in each open period only: it
  * shows in no closed month (it had no figures there; a row would only add a $0.00 line and
  * raise the month's item count). Its figures are worked out from the event log and the
  * transactions, which a closed period keeps out anyway, so they don't change; an envelope's
@@ -19,7 +19,7 @@ import { BudgetPeriodError } from './BudgetPeriodError.js';
  *
  * The writers that give an item its rows:
  *
- *   - creating an item or a goal, and restoring an archived item: {@link lockedOpenPeriodIds};
+ *   - creating an item, and restoring an archived item: {@link lockedOpenPeriodIds};
  *   - creating a period (create_budget_period_with_items): a new period is open, and never
  *     comes before a closed one (periodOrder.ts);
  *   - reopening a period: {@link addRowsForActiveItems}, for the items made while it was closed;

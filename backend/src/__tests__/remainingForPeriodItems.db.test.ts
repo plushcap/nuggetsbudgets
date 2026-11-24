@@ -1,7 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createTestTenant, type TestTenant } from '../test/testTenant.js';
-import { withTenant } from '../db/withTenant.js';
-import { GoalService } from '../services/GoalService.js';
 
 /**
  * calculate_remaining_for_period_items answers, for many period items in one
@@ -10,17 +8,16 @@ import { GoalService } from '../services/GoalService.js';
  *
  * - periods created out of date order, with gaps between months, and items with no period
  *   item in some of them;
- * - envelopes (rollover) of expense, savings and income, and monthly items, which the plural
+ * - envelopes (rollover) of expense and income, and monthly items, which the plural
  *   function hands to the per-item one;
  * - budget events of every type and direction, some filed under another item's period item
  *   and some under no item;
  * - spending of every kind: expenses, incomes, a split's children, a transaction with no
  *   period, one dated before the first period, and types that don't count (a starting
- *   balance);
+ *   balance).
  *
- * then a goal over the envelopes, whose progress history (GoalService.progressAt) is checked
- * against one calculate_remaining_for_period_item call per envelope per point, as it was
- * computed before. Another ledger's rows don't count, and its period items have no answer.
+ * Another ledger's rows don't count, and its period items have no answer. (The Envelope
+ * balances report reads it; goals counted envelopes once, and count only accounts now.)
  */
 
 const connectionString = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
@@ -80,9 +77,9 @@ describeDb('calculate_remaining_for_period_items', () => {
     }
 
     const kinds: Array<{ expense_type: string; rollover: boolean }> = [
-      { expense_type: 'Savings', rollover: true },
       { expense_type: 'Expense', rollover: true },
-      { expense_type: 'Savings', rollover: true },
+      { expense_type: 'Expense', rollover: true },
+      { expense_type: 'Expense', rollover: true },
       { expense_type: 'Income', rollover: true },
       { expense_type: 'Expense', rollover: false },
       { expense_type: 'Income', rollover: false },
@@ -235,38 +232,5 @@ describeDb('calculate_remaining_for_period_items', () => {
     expect(await answer([])).toEqual([]);
     // B's own figures don't see A's rows either.
     for (const row of await bothWays(b, theirs)) expect(row.many, `period item ${row.id}`).toBe(row.one);
-  }, 120_000);
-
-  it("draws a goal's envelope history as one calculate_remaining_for_period_item call per envelope per point did", async () => {
-    const { periods, items } = await seedTenant(a, 4242, 2010);
-    const envelopes = items.filter((i) => i.rollover);
-    const [goal] = (
-      await a.pool.query<{ id: number }>(
-        `INSERT INTO budget_items (name, expense_type, type, subtype, goal_target_amount, goal_target_date) VALUES ('Envelope goal', 'Savings', 'Goal', 'Goal', 1000, '2030-01-01') RETURNING id`
-      )
-    ).rows;
-    // Linked since before the first period, so every point counts them.
-    for (const envelope of envelopes) {
-      await a.pool.query(`INSERT INTO goal_budget_items (goal_id, budget_item_id, valid_from) VALUES ($1, $2, '2000-01-01')`, [goal.id, envelope.id]);
-    }
-    // Each period's last day and a day inside it, and a day in no period.
-    const dates = periods.flatMap((p) => [`${p.start.slice(0, 8)}12`]).concat('1999-12-31');
-    const ends = (
-      await a.pool.query<{ end: string }>('SELECT end_date::text AS end FROM budget_period WHERE id = ANY($1)', [periods.map((p) => p.id)])
-    ).rows.map((r) => r.end);
-    const asked = [...dates, ...ends];
-    const points = await withTenant(a.tenantId, () => new GoalService().progressAt(goal.id, asked));
-    const expected = (
-      await a.pool.query<{ as_of: string; total: string }>(
-        `SELECT d.as_of::text, round(COALESCE(SUM(calculate_remaining_for_period_item(bpi.id)), 0), 2)::text AS total
-           FROM unnest($1::date[]) AS d(as_of)
-           LEFT JOIN budget_period bp ON d.as_of BETWEEN bp.start_date AND bp.end_date
-           LEFT JOIN budget_period_items bpi ON bpi.budget_period_id = bp.id AND bpi.budget_item_id = ANY($2::int[])
-          GROUP BY d.as_of ORDER BY d.as_of`,
-        [asked, envelopes.map((e) => e.id)]
-      )
-    ).rows;
-    expect(points.map((p) => [p.snapshot_date, p.total_from_budget_items])).toEqual(expected.map((e) => [e.as_of, e.total]));
-    expect(expected.filter((e) => Number(e.total) !== 0).length).toBeGreaterThan(20);
   }, 120_000);
 });

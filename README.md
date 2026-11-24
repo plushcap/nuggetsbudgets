@@ -25,7 +25,7 @@ is assigned to one of them:
 | **Monthly expense** | Spending that recurs every month: groceries, fuel, eating out | What you actually spent |
 | **Bill** (a fixed monthly expense) | Rent, utilities, subscriptions | What you spent, and what is still to pay |
 | **Envelope** | Money set aside now for spending later: car repairs, holidays, a bill paid once a year | The whole amount planned for it, whether or not it was spent |
-| **Goal** (savings) | Building something up: an emergency fund, a down payment | The amount planned for it this month |
+| **Savings** (a monthly expense) | Money moved to savings: an emergency fund, a down payment | What you moved to savings this month |
 
 A made-up month, with $5,000 of income:
 
@@ -38,7 +38,7 @@ A made-up month, with $5,000 of income:
 | Car repairs | Envelope | $150 |
 | Holidays | Envelope | $250 |
 | Car insurance (paid yearly) | Envelope | $100 |
-| Emergency fund | Goal | $1,600 |
+| Savings | Monthly expense | $1,600 |
 | **Total** | | **$5,000** |
 
 The plan adds up to the income: nothing is left without a purpose. The Budget page shows, for
@@ -47,12 +47,18 @@ every item, what was planned, what was spent and what is left, with two summarie
 - **Budget:** the plan's own balance, planned income less planned spending and saving. It is $0
   when every dollar has a job.
 - **Actual:** what is really left. That's the income received, less what monthly expenses
-  spent, less what envelopes and goals were given.
+  spent (the Savings line's moves among them), less what envelopes were given.
+
+Money is set aside with a **savings move**: a transfer from your everyday account to a savings
+account, counted in the budget on one side, under the Savings line. A **savings goal** isn't
+part of the budget: it is a target amount and date on the Goals page, and its progress is the
+balance of the accounts you link to it.
 
 ### Every spend has a budget
 
 Every income and expense transaction gets a budget item. Transfers between your own accounts
-don't: they move money, they don't spend it. Imported transactions arrive marked
+don't: they move money, they don't spend it. A savings move is the one transfer the budget
+counts, on the side you give a budget item. Imported transactions arrive marked
 **needs review** and wait on the **Tasks** page until a person or an agent confirms where they
 belong (unless the account is set to mark them reviewed automatically). Spending ten dollars on coffee is fine; spending it without knowing which part of the
 plan paid for it is what the method avoids.
@@ -104,7 +110,7 @@ amount and date, and a starting balance for money it held before you started usi
    hand. Imports wait on the Tasks page, with a budget item already filled in where a rule or
    the merchant's history knew it, for a person or an agent to confirm.
 3. **Close out.** The Close-Out page goes through the month:
-   - income, monthly spending, and what envelopes and goals were given;
+   - income, monthly spending, and what envelopes were given;
    - what is left, and what is left once the bills still to pay are taken out too;
    - which monthly expenses and envelopes were overspent;
    - accounts that should be at zero;
@@ -181,9 +187,9 @@ hundred tools. They cover:
   data is kept apart by the database itself (PostgreSQL row-level security).
 - **Accounts and net worth.** Checking, savings, cash, credit card, loan, mortgage, line of
   credit, investment and business accounts, their balances over time, and a net worth report.
-- **Bills, goals and reports.** Upcoming bills with due dates; goals linked to accounts and
-  envelopes, with progress history; spending reports by tag, and a Sankey view of where the
-  money went.
+- **Bills, goals and reports.** Upcoming bills with due dates; savings goals, each counted by
+  the balances of the accounts linked to it, with progress history; spending reports by tag,
+  and a Sankey view of where the money went.
 - **Investments.** Holdings and lots, cost basis, realized and unrealized gains, dividends,
   fees, and look-through into what funds hold.
 - **Notifications.** Email and web push for budget items, transactions, bills, review
@@ -191,7 +197,7 @@ hundred tools. They cover:
 - **Sign-in and safety.**
   - Passkeys or passwords.
   - Encrypted backups, with optional upload to OneDrive.
-  - CSV exports of transactions, accounts, budget items and budget periods.
+  - CSV exports of transactions, accounts, budget items, goals and budget periods.
 
 ## Running Nuggets
 

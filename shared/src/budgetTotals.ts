@@ -1,5 +1,5 @@
 import type { BudgetPeriodItemResponse } from './budgetResponses.js';
-import { budgetExpenseType, budgetItemStatus } from './vocabulary.js';
+import { budgetExpenseType } from './vocabulary.js';
 
 /**
  * The budget's totals: the period's "Actual" remaining, the section subtotals and
@@ -35,9 +35,7 @@ export interface ActualRemaining {
   monthlyActual: number;
   /** What envelope expense items have planned this period (positive). */
   envelopeBudgetAmount: number;
-  /** What savings goals have budgeted this period (positive). */
-  savingsBudgetAmount: number;
-  /** Income left after monthly spending, envelope plans and goal savings. */
+  /** Income left after monthly spending and envelope plans. */
   remaining: number;
   /** What fixed monthly bills still have to pay (each one's remaining above 0; positive). */
   fixedRemaining: number;
@@ -47,25 +45,23 @@ export interface ActualRemaining {
 
 /**
  * The period's "Actual" remaining: actual income, less what monthly expenses spent, less what
- * envelopes plan and goals save. The Budget page, Close-Out and the Dashboard card all show
- * this number. Close-Out also shows the bills still to pay and what is left after them.
+ * envelopes plan. The Budget page, Close-Out and the Dashboard card all show this number.
+ * Close-Out also shows the bills still to pay and what is left after them. Money set aside for
+ * savings counts as the budget line it is filed under does (a Savings expense line, Monthly,
+ * counts what was moved: a savings move's side); a savings goal isn't in the budget.
  *
  * An envelope plan is an Expense item's: Close-Out had kept its own copy that took every
- * Envelope item's budget, so an Envelope Savings item came off twice (as a goal and as a
- * plan), and a Transfer one that the Budget page doesn't list came off too.
+ * Envelope item's budget, so a Transfer one that the Budget page doesn't list came off too.
  */
 export function calculateActualRemaining(items: readonly RemainingItem[]): ActualRemaining {
   let actualIncome = 0;
   let monthlyActual = 0;
   let envelopeBudgetAmount = 0;
-  let savingsBudgetAmount = 0;
   let fixedRemaining = 0;
 
   for (const item of items) {
     if (item.expense_type === budgetExpenseType.enum.Income) {
       actualIncome += amountCents(item.calculated_actual);
-    } else if (item.expense_type === budgetExpenseType.enum.Savings) {
-      savingsBudgetAmount += amountCents(item.calculated_budget);
     } else if (item.expense_type === budgetExpenseType.enum.Expense) {
       if (item.type === 'Monthly') {
         monthlyActual += amountCents(item.calculated_actual);
@@ -78,12 +74,11 @@ export function calculateActualRemaining(items: readonly RemainingItem[]): Actua
   }
 
   // monthlyActual is already negative (amounts are pre-signed), so it is added.
-  const remaining = actualIncome + monthlyActual - envelopeBudgetAmount - savingsBudgetAmount;
+  const remaining = actualIncome + monthlyActual - envelopeBudgetAmount;
   return {
     actualIncome: centsAmount(actualIncome),
     monthlyActual: centsAmount(monthlyActual),
     envelopeBudgetAmount: centsAmount(envelopeBudgetAmount),
-    savingsBudgetAmount: centsAmount(savingsBudgetAmount),
     remaining: centsAmount(remaining),
     fixedRemaining: centsAmount(fixedRemaining),
     estimatedRemaining: centsAmount(remaining - fixedRemaining),
@@ -95,7 +90,7 @@ export function calculateActualRemaining(items: readonly RemainingItem[]): Actua
 /** The fields the sections and subtotals read of each item. */
 export type SubtotalItem = Kind &
   Figures &
-  Pick<BudgetPeriodItemResponse, 'uuid' | 'budget_item_name' | 'goal_target_date' | 'status'>;
+  Pick<BudgetPeriodItemResponse, 'uuid' | 'budget_item_name'>;
 
 export interface Subtotal {
   budget: number;
@@ -113,8 +108,6 @@ export type ExpenseGrouped<T> = Record<string, Record<string, T[]>>;
 export interface BudgetSections<T> {
   /** expense_type 'Income', by name. */
   income: T[];
-  /** expense_type 'Savings' the period shows (periodGoal), by goal_target_date, earliest first (none last). */
-  savings: T[];
   /** expense_type 'Expense', as listed. */
   expenseItems: T[];
   expenseGrouped: ExpenseGrouped<T>;
@@ -122,7 +115,6 @@ export interface BudgetSections<T> {
 
 export interface BudgetSubtotals {
   income: Subtotal;
-  savings: Subtotal;
   expense: Subtotal;
   /** By type. */
   byType: Record<string, Subtotal>;
@@ -136,35 +128,13 @@ export const currentBudgetValue = (item: Pick<SubtotalItem, 'uuid' | 'calculated
 
 const byName = <T extends Pick<SubtotalItem, 'budget_item_name'>>(a: T, b: T) => a.budget_item_name.localeCompare(b.budget_item_name);
 
-/** By goal_target_date, earliest first; one without a date goes last. Dates are 'YYYY-MM-DD', which sort as text. */
-const bySavingsDate = <T extends Pick<SubtotalItem, 'goal_target_date'>>(a: T, b: T) => {
-  if (!a.goal_target_date) return b.goal_target_date ? 1 : 0;
-  if (!b.goal_target_date) return -1;
-  return a.goal_target_date < b.goal_target_date ? -1 : a.goal_target_date > b.goal_target_date ? 1 : 0;
-};
-
 /**
- * Whether a goal is one of the period's: an active goal (or one with no status), or
- * any other with money in the period: a budget, spending, a transfer or a balance it holds. The
- * desktop Budget page listed and totalled the active goals only, as the goals migration chose
- * (15504e42, to keep finished and paused goals off the page), while the mobile list, the Plan
- * card, the Actual remaining and the MCP counted every goal. So a paused goal with this month's
- * budget was money the desktop's goal total left out. Every view now lists, and totals, these:
- * a goal left out has no money in the period, so the totals are every goal's.
- */
-export function periodGoal(item: Pick<SubtotalItem, 'status' | 'calculated_budget' | 'calculated_actual' | 'calculated_transfers' | 'calculated_remaining'>): boolean {
-  if (item.status == null || item.status === budgetItemStatus.enum.active) return true;
-  return [item.calculated_budget, item.calculated_actual, item.calculated_transfers, item.calculated_remaining].some((figure) => amountCents(figure) !== 0);
-}
-
-/**
- * The period's items as the Budget page lists them: Income, Savings and Expense, each sorted,
- * the expenses grouped by type and subtype. From the items' own fields only, so a pending
- * edit doesn't move one.
+ * The period's items as the Budget page lists them: Income and Expense, each sorted, the
+ * expenses grouped by type and subtype. From the items' own fields only, so a pending edit
+ * doesn't move one. (A Transfer item is in neither: no budget total counts it.)
  */
 export function deriveBudgetSections<T extends SubtotalItem>(items: readonly T[]): BudgetSections<T> {
   const income = items.filter((item) => item.expense_type === budgetExpenseType.enum.Income).sort(byName);
-  const savings = items.filter((item) => item.expense_type === budgetExpenseType.enum.Savings && periodGoal(item)).sort(bySavingsDate);
   const expenseItems = items.filter((item) => item.expense_type === budgetExpenseType.enum.Expense);
   const expenseGrouped: ExpenseGrouped<T> = {};
   for (const item of expenseItems) {
@@ -174,7 +144,7 @@ export function deriveBudgetSections<T extends SubtotalItem>(items: readonly T[]
   for (const subtypes of Object.values(expenseGrouped)) {
     for (const subtypeItems of Object.values(subtypes)) subtypeItems.sort(byName);
   }
-  return { income, savings, expenseItems, expenseGrouped };
+  return { income, expenseItems, expenseGrouped };
 }
 
 /** The items' budget (pending edits counted), actual, transfers and remaining, added in whole cents. */
@@ -208,7 +178,6 @@ export function computeAllSubtotals(sections: BudgetSections<SubtotalItem>, pend
   }
   return {
     income: calculateSubtotals(sections.income, pending),
-    savings: calculateSubtotals(sections.savings, pending),
     expense: calculateSubtotals(sections.expenseItems, pending),
     byType,
     bySubtype,

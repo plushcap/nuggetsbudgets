@@ -8,7 +8,12 @@ import { centsToAmount } from '../../utils/currency';
  * month shows what it showed at the close through the same components.
  */
 
-/** The period statement's figures, as calculateActualRemaining gives them; null when the month had no items. */
+/**
+ * The period statement's figures, as calculateActualRemaining gives them; null when the month had
+ * no items. `savedToGoals` is what a statement saved while savings goals were in the budget took
+ * off the actual remaining for them ("Less: saved to goals"), null when it took nothing: every
+ * statement saved since saves 0, since a goal isn't in the budget.
+ */
 export function savedStatementFigures(saved: CloseOutStatement) {
   const figures = saved.statement;
   if (!figures) return null;
@@ -16,7 +21,7 @@ export function savedStatementFigures(saved: CloseOutStatement) {
     actualIncome: centsToAmount(figures.actual_income_cents),
     monthlyActual: centsToAmount(figures.monthly_actual_cents),
     envelopeBudgetAmount: centsToAmount(figures.envelope_budget_cents),
-    savingsBudgetAmount: centsToAmount(figures.savings_budget_cents),
+    savedToGoals: figures.savings_budget_cents === 0 ? null : centsToAmount(figures.savings_budget_cents),
     actualRemaining: centsToAmount(figures.actual_remaining_cents),
     fixedRemaining: centsToAmount(figures.fixed_remaining_cents),
     estimatedRemaining: centsToAmount(figures.estimated_remaining_cents),

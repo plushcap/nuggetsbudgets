@@ -6,8 +6,8 @@ import { TONE_TEXT, classes, type TextTone } from './displayTones';
 
 /**
  * The plan check: does the plan give every planned dollar a job? Planned income, less
- * everything the plan assigns (planned expenses and planned savings: the Budget page's plan
- * balance). It is about the plan, never about what has actually come in or gone out: that
+ * everything the plan assigns (planned expenses: the Budget page's plan balance; a savings
+ * goal isn't in the budget). It is about the plan, never about what has actually come in or gone out: that
  * figure is "left this month" (calculateActualRemaining in @nuggets/shared), and the two are
  * never called by each other's name.
  */
@@ -30,7 +30,7 @@ export interface PlanCheckResult {
 /**
  * The plan's verdict from its two totals in whole cents (integers: add the plan's amounts with
  * amountCents from @nuggets/shared, never as floats). `assignedCents` is everything the plan
- * assigns: planned expenses plus planned savings.
+ * assigns: planned expenses.
  */
 export function planCheck(plannedIncomeCents: number, assignedCents: number): PlanCheckResult {
   const difference = Math.round(plannedIncomeCents) - Math.round(assignedCents);
@@ -70,7 +70,7 @@ export function planCheck(plannedIncomeCents: number, assignedCents: number): Pl
 export interface PlanCheckProps {
   /** The plan's income, in whole cents. */
   plannedIncomeCents: number;
-  /** Everything the plan assigns (planned expenses plus planned savings), in whole cents. */
+  /** Everything the plan assigns (planned expenses), in whole cents. */
   assignedCents: number;
   /**
    * `stat` (the default): a `<Stat>` for a StatBand, labelled "Plan check" in gold, the verdict

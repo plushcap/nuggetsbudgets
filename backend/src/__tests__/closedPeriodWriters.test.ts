@@ -68,9 +68,8 @@ const ROW_WRITERS: Record<string, { check: string } | { exempt: string }> = {
   'services/budgetPeriods/periodRows.ts': { check: 'forShare()' },
   // A new period is open, and never comes before a closed one (refusePeriodBeforeClosed).
   'services/BudgetService.ts': { check: 'refusePeriodBeforeClosed' },
-  // Creating an item or a goal: the open periods only.
+  // Creating an item: the open periods only. (A goal isn't a budget item: it has no rows.)
   'services/budgetItems/BudgetItemEditor.ts': { check: 'addPeriodRows(budgetItem.id, await lockedOpenPeriodIds())' },
-  'services/GoalService.ts': { check: 'addPeriodRows(created.id, await lockedOpenPeriodIds())' },
   // Restore: the open periods only. A merge gives the target a row wherever the merged item's
   // history goes, closed periods included: the history moves under the target, the totals stay.
   'services/budgetItems/BudgetItemArchiveService.ts': { check: "addPeriodRows(item.id, await lockedOpenPeriodIds('nothing was restored'))" },

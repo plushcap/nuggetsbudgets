@@ -15,7 +15,8 @@ import { reportPeriod, reportPeriodByUuid } from './reportPeriods.js';
 
 /**
  * The Monthly statement report (GET /api/reports/monthly-statement): one budget period's
- * income, spending and savings against its plan.
+ * income and spending against its plan. Savings goals aren't in the budget, so they're in no
+ * statement (money set aside is the spending line it is filed under, a Savings line).
  *
  * Nothing here adds up a transaction or a budget event. The figures are the period items the
  * Budget page reads (budgetPeriodItems: calculate_budget/actual/transfers/remaining_for_period_item
@@ -35,7 +36,6 @@ interface PeriodItemRow {
   type: string | null;
   subtype: string | null;
   status: BudgetItemStatus | null;
-  goal_target_date: string | null;
   calculated_budget: string | number | null;
   calculated_actual: string | number | null;
   calculated_transfers: string | number | null;
@@ -47,11 +47,10 @@ interface Item {
   uuid: string;
   budget_item_uuid: string;
   budget_item_name: string;
-  expense_type: 'Expense' | 'Income' | 'Savings' | 'Transfer' | 'Transfer: Payment';
+  expense_type: 'Expense' | 'Income' | 'Transfer' | 'Transfer: Payment';
   type: string | null;
   subtype: string | null;
   status: BudgetItemStatus | null;
-  goal_target_date: string | null;
   calculated_budget: number;
   calculated_actual: number;
   calculated_transfers: number;
@@ -68,7 +67,6 @@ const toItem = (row: PeriodItemRow): Item => ({
   type: row.type,
   subtype: row.subtype,
   status: row.status,
-  goal_target_date: row.goal_target_date,
   calculated_budget: amount(row.calculated_budget),
   calculated_actual: amount(row.calculated_actual),
   calculated_transfers: amount(row.calculated_transfers),
@@ -125,14 +123,12 @@ export async function monthlyStatement(periodUuid: string): Promise<MonthlyState
       monthly_actual: remaining.monthlyActual,
       planned_monthly: totals(subtotals.byType['Monthly']).budget,
       envelope_budget: remaining.envelopeBudgetAmount,
-      savings_budget: remaining.savingsBudgetAmount,
       actual_remaining: remaining.remaining,
       fixed_remaining: remaining.fixedRemaining,
       estimated_remaining: remaining.estimatedRemaining,
     },
     income: { totals: subtotals.income, lines: sections.income.map(line) },
     spending: { totals: subtotals.expense, groups },
-    goals: { totals: subtotals.savings, lines: sections.savings.map(line) },
     envelope_transfers: await transfersOf(period.uuid),
   };
 }

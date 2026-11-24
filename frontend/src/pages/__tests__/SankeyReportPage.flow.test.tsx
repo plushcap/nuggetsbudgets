@@ -60,7 +60,6 @@ const items = [
   // Nothing spent: it adds nothing to the flow, so the drill-down leaves it out.
   budgetPeriodItem(march, { id: 5, budget_item_name: 'Books', subtype: 'Flexible', calculated_budget: '80.00' }),
   budgetPeriodItem(march, { id: 6, budget_item_name: 'Car repairs', type: 'Envelope', subtype: null, calculated_budget: '500.00' }),
-  budgetPeriodItem(march, { id: 7, budget_item_name: 'Holiday', expense_type: 'Savings', type: 'Envelope', subtype: null, calculated_budget: '1000.00' }),
 ];
 
 const rootUuid = uuidFor(9, 1);
@@ -155,21 +154,21 @@ describe('Money flow: the budget method (the default view)', () => {
   // A day in March 2026, the newest of the fixture's periods.
   pinTimeZone('UTC', '2026-03-14T12:00:00Z');
 
-  it("divides the period's income among spending, envelopes, goals and what is left", async () => {
+  it("divides the period's income among spending, envelopes and what is left, with no block for goals", async () => {
     renderReport('/reports/sankey');
     expect(await screen.findByRole('heading', { level: 1, name: 'Where the money went' })).toBeInTheDocument();
     // It stays on its own address: no namespace is chosen for it.
     await waitFor(() => expect(api.calls('GET /budgets/periods/:uuid/items')[0]?.params['uuid']).toBe(march.uuid));
     expect(api.calls('GET /reports/sankey/:uuid')).toHaveLength(0);
 
-    // 5,000 in; 1,200 + 300.10 spent; 500 to envelopes; 1,000 to goals; 1,999.90 left.
+    // 5,000 in; 1,200 + 300.10 spent; 500 to envelopes; 2,999.90 left. A savings goal isn't in the budget.
     expect(await tableRows()).toEqual([
       ['Monthly spending', '$1,500.10', '30.0%'],
       ['Envelopes', '$500.00', '10.0%'],
-      ['Goals', '$1,000.00', '20.0%'],
-      ['Left this month', '$1,999.90', '40.0%'],
+      ['Left this month', '$2,999.90', '60.0%'],
     ]);
-    expect(bands()).toEqual(['income > spending: 1500.1', 'income > envelopes: 500', 'income > goals: 1000', 'income > left: 1999.9']);
+    expect(bands()).toEqual(['income > spending: 1500.1', 'income > envelopes: 500', 'income > left: 2999.9']);
+    expect(screen.queryByRole('button', { name: 'Block Goals' })).not.toBeInTheDocument();
     expect(screen.getByText('March 2026')).toBeInTheDocument();
     expect(screen.getByText('Income this period:').textContent).toBe('Income this period: $5,000.00');
   });
@@ -206,7 +205,6 @@ describe('Money flow: the budget method (the default view)', () => {
     expect(await tableRows()).toEqual([
       ['Monthly spending', '$1,200.00', '120.0%'],
       ['Envelopes', '$0.00', '0.0%'],
-      ['Goals', '$0.00', '0.0%'],
       ['Left this month', '($200.00)', '—'],
     ]);
     expect(bands()).toEqual(['income > spending: 1200']);
@@ -230,15 +228,15 @@ describe('Money flow: the budget method (the default view)', () => {
     expect(trail.getByText('Monthly spending')).toHaveAttribute('aria-current', 'page');
 
     await userEvent.click(trail.getByRole('link', { name: 'All destinations' }));
-    await waitFor(async () => expect((await tableRows()).map((row) => row[0])).toEqual(['Monthly spending', 'Envelopes', 'Goals', 'Left this month']));
+    await waitFor(async () => expect((await tableRows()).map((row) => row[0])).toEqual(['Monthly spending', 'Envelopes', 'Left this month']));
     expect(screen.getByTestId('where').textContent).not.toContain('node=');
   });
 
   it('drills into a block clicked on the diagram, and lists the income behind it', async () => {
     renderReport('/reports/sankey');
     await tableRows();
-    await userEvent.click(screen.getByRole('button', { name: 'Block Goals' }));
-    await waitFor(async () => expect(await tableRows()).toEqual([['Holiday', '$1,000.00', '20.0%']]));
+    await userEvent.click(screen.getByRole('button', { name: 'Block Envelopes' }));
+    await waitFor(async () => expect(await tableRows()).toEqual([['Car repairs', '$500.00', '10.0%']]));
 
     await userEvent.click(screen.getByRole('link', { name: 'See income sources' }));
     await waitFor(async () =>

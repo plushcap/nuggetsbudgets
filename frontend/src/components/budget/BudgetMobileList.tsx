@@ -12,15 +12,14 @@ import type { BudgetRowActions } from './budgetRowActions';
 const BudgetMobileList: React.FC<{
   groups: BudgetGroup[];
   actions: BudgetRowActions;
-  goalActions: BudgetRowActions;
-}> = ({ groups, actions, goalActions }) => (
+}> = ({ groups, actions }) => (
   <Box>
     {groups.map((group) => (
       <Box key={group.key}>
         <MobileGroupHeader group={group} />
         {!group.collapsed &&
           group.items.map((item) => (
-            <BudgetItemMobileRow key={item.uuid} item={item} actions={group.key === 'Savings' ? goalActions : actions} />
+            <BudgetItemMobileRow key={item.uuid} item={item} actions={actions} />
           ))}
       </Box>
     ))}

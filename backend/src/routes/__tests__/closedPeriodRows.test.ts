@@ -14,9 +14,10 @@ import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
 /**
  * A closed month's Budget page lists the items it had when it was closed, with the figures it
- * had. So nothing gives an item a row (budget_period_items) in a closed period: a budget item or
- * a goal made after the close, or an archived item restored after it, gets a row in each open
- * period only; reopening the period gives it its row there. An archived envelope still shows in
+ * had. So nothing gives an item a row (budget_period_items) in a closed period: a budget item
+ * made after the close, or an archived item restored after it, gets a row in each open
+ * period only; reopening the period gives it its row there. A goal isn't in the budget: it gets
+ * no row anywhere. An archived envelope still shows in
  * a closed month where it carried a balance, though it had no events of its own there.
  *
  * Four months of 2019: December 2018 and January closed (oldest first), February and March open.
@@ -111,14 +112,14 @@ describe('Budget period rows around closed periods', () => {
     expect(await rowsOf(late.id)).toEqual(['February 2019', 'March 2019', april.name]);
   });
 
-  it('gives a goal made after a close a row in each open period only', async () => {
+  it('gives a goal made after a close no row in any period: a goal is not in the budget', async () => {
     await closeThrough('jan');
-    const before = { page: await budgetPage('jan'), count: await itemCount('jan') };
+    const before = { page: await budgetPage('jan'), count: await itemCount('jan'), feb: await itemCount('feb') };
     const res = await request(app).post('/api/goals').send({ name: 'Boat', target_amount: 5000, target_date: '2020-06-30' });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    const goal = await one<{ id: number }>(`SELECT id FROM budget_items WHERE name = 'Boat'`);
-    expect(await rowsOf(goal.id)).toEqual(['February 2019', 'March 2019']);
-    expect({ page: await budgetPage('jan'), count: await itemCount('jan') }).toEqual(before);
+    const goal = await one<{ id: number }>(`SELECT id FROM goals WHERE name = 'Boat'`);
+    expect(await rowsOf(goal.id)).toEqual([]);
+    expect({ page: await budgetPage('jan'), count: await itemCount('jan'), feb: await itemCount('feb') }).toEqual(before);
   });
 
   it('gives an item restored after a close a row in the open periods made while it was archived, none in a closed one', async () => {

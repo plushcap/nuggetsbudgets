@@ -170,15 +170,13 @@ export const monthlyStatementResponseSchema = z.object({
     /** What monthly expense items plan. */
     planned_monthly: responseAmount,
     envelope_budget: responseAmount,
-    savings_budget: responseAmount,
-    /** Actual income less monthly spending, envelope plans and goal savings: the period's net. */
+    /** Actual income less monthly spending and envelope plans: the period's net. */
     actual_remaining: responseAmount,
     fixed_remaining: responseAmount,
     estimated_remaining: responseAmount,
   }),
   income: z.object({ totals: statementTotalsSchema, lines: z.array(statementLineSchema) }),
   spending: z.object({ totals: statementTotalsSchema, groups: z.array(statementGroupSchema) }),
-  goals: z.object({ totals: statementTotalsSchema, lines: z.array(statementLineSchema) }),
   /**
    * The envelope account's transfers filed under the period (Close-Out's and the Budget page's
    * figure): their net (into the account above zero) and count. null without an envelope account.

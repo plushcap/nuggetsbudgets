@@ -10,7 +10,8 @@
  *   Transaction CRUD / split / tag / merge / rule . invalidateTransactionData (invalidation.ts):
  *                                                   transactions, balances, spend and derived totals
  *   Budget amount / transfer / period ............. budgetKeys.all
- *   Budget item (bill/expense/income/goal) CRUD ... budgetKeys.all + categoryKeys.all (budget item counts)
+ *   Budget item (bill/expense/income) CRUD ........ budgetKeys.all + categoryKeys.all (budget item counts)
+ *   Goal CRUD / account link ...................... goalKeys.all + accountKeys.all (a goal isn't in the budget)
  *   Category/Merchant/Tag/Institution CRUD ........ own key + transactionKeys.all (rendered names)
  *   Import run / delete / template change ......... importKeys.all + invalidateTransactionData
  *   Close-out / transfer money / balance maint .... invalidateTransactionData

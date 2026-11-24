@@ -9,7 +9,7 @@ import { readStoredJson, writeStoredJson } from './storage';
  * convenience of this browser's, never the file or anything secret. Another device, or a
  * browser whose site data was cleared, has none.
  */
-export const EXPORT_KINDS = ['transactions', 'one-account', 'budget-period', 'budget-items', 'accounts'] as const;
+export const EXPORT_KINDS = ['transactions', 'one-account', 'budget-period', 'budget-items', 'goals', 'accounts'] as const;
 export type ExportKind = (typeof EXPORT_KINDS)[number];
 
 const day = z.string().refine(isCalendarDay);

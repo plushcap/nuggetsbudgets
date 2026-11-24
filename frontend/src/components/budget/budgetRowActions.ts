@@ -1,14 +1,13 @@
 import type React from 'react';
 import type { BudgetPeriodItem } from '../../services/api';
-import { rowKind } from './budgetFigures';
 import type { InlineBudgetEdit } from './useInlineBudgetEdit';
 
 /** What a budget-item row can do, which the Budget page provides once for them all. */
 export interface BudgetRowActions {
   edit: InlineBudgetEdit;
-  /** Open the item's page (a goal's is its goal page). */
+  /** Open the item's page. */
   view: (item: BudgetPeriodItem) => void;
-  /** Open the item's edit page (a goal's is its goal's). */
+  /** Open the item's edit page. */
   editItem: (item: BudgetPeriodItem) => void;
   /** Archive, merge or delete it. */
   retire: (item: BudgetPeriodItem) => void;
@@ -28,12 +27,5 @@ export interface BudgetRowActions {
   readOnly?: boolean;
 }
 
-/** A goal's page. */
-export const goalHref = (item: BudgetPeriodItem): string => `/goals/${item.budget_item_uuid}/view`;
-
-/** A goal's edit page. */
-export const goalEditHref = (item: BudgetPeriodItem): string => `/goals/${item.budget_item_uuid}/edit`;
-
-/** The page an item's name opens: a goal's goal page, any other item's own. */
-export const itemViewHref = (item: BudgetPeriodItem): string =>
-  rowKind(item) === 'goal' ? goalHref(item) : `/budget-items/${item.budget_item_uuid}/view`;
+/** The page an item's name opens: its own. */
+export const itemViewHref = (item: BudgetPeriodItem): string => `/budget-items/${item.budget_item_uuid}/view`;

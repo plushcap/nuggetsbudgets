@@ -131,14 +131,14 @@ const imageUuidIn = (column: RawBuilder<unknown>) =>
 
 /**
  * The image uuids (text, NULL for a column that names none) the current ledger's rows
- * point at: an account's, a budget item's (a goal's), a merchant's or an institution's image. Under RLS a
+ * point at: an account's, a goal's, a merchant's or an institution's image. Under RLS a
  * ledger's transaction sees only its own rows. An image none of them names is unused:
  * the retention job deletes it a day after it was stored, and deleteImageByUrl
  * at once.
  */
 export const tenantImageReferences = sql<{ uuid: string | null }>`
   SELECT ${imageUuidIn(sql.ref('account_image'))} AS uuid FROM accounts WHERE account_image IS NOT NULL
-  UNION SELECT ${imageUuidIn(sql.ref('image_path'))} FROM budget_items WHERE image_path IS NOT NULL
+  UNION SELECT ${imageUuidIn(sql.ref('image_path'))} FROM goals WHERE image_path IS NOT NULL
   UNION SELECT ${imageUuidIn(sql.ref('merchant_image'))} FROM merchants WHERE merchant_image IS NOT NULL
   UNION SELECT ${imageUuidIn(sql.ref('institution_image'))} FROM account_institutions WHERE institution_image IS NOT NULL`;
 

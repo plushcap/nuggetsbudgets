@@ -83,7 +83,7 @@ const AddGoalPage: React.FC = () => {
       <PageHeader
         eyebrow="Planning · Goals"
         title="New goal"
-        subtitle="Something you’re saving toward. Link its accounts and envelopes once it is created."
+        subtitle="Something you’re saving toward. Link the accounts it is saved in once it is created."
         backPath="/goals"
         backLabel="Back to goals"
       />

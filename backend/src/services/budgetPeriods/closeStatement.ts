@@ -174,7 +174,8 @@ export async function closeOutFigures(period: FiguredPeriod): Promise<CloseOutFi
       actual_income_cents: amountCents(remaining.actualIncome),
       monthly_actual_cents: amountCents(remaining.monthlyActual),
       envelope_budget_cents: amountCents(remaining.envelopeBudgetAmount),
-      savings_budget_cents: amountCents(remaining.savingsBudgetAmount),
+      // A goal isn't in the budget: only a statement saved while goals were has any.
+      savings_budget_cents: 0,
       actual_remaining_cents: amountCents(remaining.remaining),
       fixed_remaining_cents: amountCents(remaining.fixedRemaining),
       estimated_remaining_cents: amountCents(remaining.estimatedRemaining),

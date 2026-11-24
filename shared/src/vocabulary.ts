@@ -105,8 +105,8 @@ export const BUDGET_MATCHING_METHODS = [
 export const budgetMatchingMethod = z.enum(BUDGET_MATCHING_METHODS);
 export type BudgetMatchingMethod = z.infer<typeof budgetMatchingMethod>;
 
-/** budget_items.expense_type */
-export const BUDGET_EXPENSE_TYPES = ['Expense', 'Income', 'Savings', 'Transfer', 'Transfer: Payment'] as const;
+/** budget_items.expense_type. A savings goal isn't a budget item (goals.ts): 'Savings' is no kind of item. */
+export const BUDGET_EXPENSE_TYPES = ['Expense', 'Income', 'Transfer', 'Transfer: Payment'] as const;
 export const budgetExpenseType = z.enum(BUDGET_EXPENSE_TYPES);
 export type BudgetExpenseType = z.infer<typeof budgetExpenseType>;
 
@@ -130,10 +130,15 @@ export const TAGGING_TYPES = ['manual', 'auto'] as const;
 export const taggingType = z.enum(TAGGING_TYPES);
 export type TaggingType = z.infer<typeof taggingType>;
 
-/** budget_items.status, which a goal (a Savings budget item) has too. */
+/** budget_items.status */
 export const BUDGET_ITEM_STATUSES = ['active', 'completed', 'paused', 'archived'] as const;
 export const budgetItemStatus = z.enum(BUDGET_ITEM_STATUSES);
 export type BudgetItemStatus = z.infer<typeof budgetItemStatus>;
+
+/** goals.status: a goal under way, reached, paused, or archived (DELETE /api/goals/:uuid). */
+export const GOAL_STATUSES = ['active', 'completed', 'paused', 'archived'] as const;
+export const goalStatus = z.enum(GOAL_STATUSES);
+export type GoalStatus = z.infer<typeof goalStatus>;
 
 /** bill_occurrences.resolution (or NULL, when it's neither): skipped, or paid without a transaction. */
 export const BILL_RESOLUTIONS = ['skipped', 'paid_manually'] as const;
@@ -230,6 +235,7 @@ export const TENANT_VOCABULARIES = {
   'budget_period_transactions.event_type': BUDGET_EVENT_KINDS,
   'budget_period_transactions.source_system': BUDGET_EVENT_SOURCES,
   'budget_items.status': BUDGET_ITEM_STATUSES,
+  'goals.status': GOAL_STATUSES,
   'bill_occurrences.resolution': BILL_RESOLUTIONS,
   'bill_occurrence_transactions.matched_by': BILL_PAYMENT_MATCHES,
   'securities.security_type': SECURITY_TYPES,

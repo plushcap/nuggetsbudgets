@@ -15,8 +15,8 @@ import type { BudgetRowActions } from '../budgetRowActions';
 
 /**
  * The wide Budget list's columns. Measured in a browser at 1440px, nothing once lined up with
- * the column headings: the totals sat 20px right of them, the income rows' figures 8px, the goal
- * rows' 32px, and the Planned figures were centred in their button.
+ * the column headings: the totals sat 20px right of them, the income rows' figures 8px, and the
+ * Planned figures were centred in their button.
  *
  * jsdom lays nothing out, so this checks what the browser's layout hangs on: the headings, every
  * group's totals and every row are grids of the same columns, with the same padding out to the
@@ -37,9 +37,11 @@ const items = [
     id: 3, budget_item_name: 'Vacation', expense_type: 'Expense', type: 'Envelope', subtype: 'Flexible',
     calculated_budget: '250.00', calculated_actual: '0.00', calculated_remaining: '650.00', rollover_target_amount: '1000.00',
   }),
+  // Money set aside for savings: a Savings line (Monthly · Fixed), the checking side of the
+  // month's savings move filed under it. A savings goal isn't a budget item: no row is one.
   budgetPeriodItem(october, {
-    id: 4, budget_item_name: 'Emergency fund', expense_type: 'Savings', type: 'Goal', subtype: 'Goal',
-    calculated_budget: '400.00', calculated_actual: '-300.00', calculated_remaining: '100.00',
+    id: 4, budget_item_name: 'Savings', expense_type: 'Expense', type: 'Monthly', subtype: 'Fixed',
+    calculated_budget: '400.00', calculated_actual: '-400.00', calculated_remaining: '0.00',
   }),
 ] as unknown as BudgetPeriodItem[];
 
@@ -73,7 +75,7 @@ const renderGrid = (collapse: BudgetCollapse = collapseWith()) =>
   renderWithProviders(
     <Theme>
       <div data-testid="grid">
-        <BudgetDesktopList groups={groupsFor(collapse)} actions={actions} goalActions={actions} />
+        <BudgetDesktopList groups={groupsFor(collapse)} actions={actions} />
       </div>
     </Theme>,
   );
@@ -100,8 +102,8 @@ describe('BudgetDesktopList columns', () => {
   it('lays the headings, every group header and every row out in the same five columns, the same distance from the edge', () => {
     renderGrid();
     const lines = figureLines(screen.getByTestId('grid'));
-    // The headings; Income, Goals, Monthly · Fixed and Envelopes · Flexible; and the four rows.
-    expect(lines).toHaveLength(9);
+    // The headings; Income, Monthly · Fixed and Envelopes · Flexible; and the four rows.
+    expect(lines).toHaveLength(8);
     expect(lines[0].name).toBe('ItemPlannedActualRemaining');
     for (const line of lines) {
       expect({ name: line.name, columns: line.columns, cells: line.cells, padding: line.padding })
@@ -127,9 +129,8 @@ describe('BudgetDesktopList columns', () => {
     const headers = [...screen.getByTestId('grid').querySelectorAll('[data-budget-group]')].map((header) => header.textContent);
     expect(headers).toEqual([
       'Income$5,000.00$5,000.00$0.00',
-      // What the goals set aside, as a size.
-      'Goals$400.00$300.00$100.00',
-      'Monthly · Fixed$1,500.10($1,500.10)$0.00',
+      // Rent and the Savings line: no group of goals.
+      'Monthly · Fixed$1,900.10($1,900.10)$0.00',
       'Envelopes · Flexible$250.00$0.00$650.00',
     ]);
   });
@@ -137,11 +138,11 @@ describe('BudgetDesktopList columns', () => {
   it('shows each kind of row its own actions: Activity for every row, Move money for an expense only', () => {
     renderGrid();
     const row = (name: string) => screen.getByRole('link', { name }).closest('[data-budget-row]') as HTMLElement;
-    for (const name of ['Rent', 'Vacation']) {
+    for (const name of ['Rent', 'Vacation', 'Savings']) {
       expect(within(row(name)).getByRole('button', { name: 'Transfer money' })).toBeInTheDocument();
       expect(within(row(name)).getByRole('button', { name: 'View activity' })).toBeInTheDocument();
     }
-    for (const name of ['Paycheck', 'Emergency fund']) {
+    for (const name of ['Paycheck']) {
       expect(within(row(name)).queryByRole('button', { name: 'Transfer money' })).toBeNull();
       expect(within(row(name)).getByRole('button', { name: 'View activity' })).toBeInTheDocument();
       expect(within(row(name)).getByRole('button', { name: 'Budget item actions' })).toBeInTheDocument();
@@ -166,15 +167,16 @@ describe('the Budget lists fold a group under its header', () => {
     ["the phone's list", BudgetMobileList],
   ])('in %s: a folded group keeps its header and totals, and drops its rows', async (_list, List) => {
     const collapse = collapseWith(['Income', 'Expense-Monthly-Fixed']);
-    renderWithProviders(<Theme><List groups={groupsFor(collapse)} actions={actions} goalActions={actions} /></Theme>);
+    renderWithProviders(<Theme><List groups={groupsFor(collapse)} actions={actions} /></Theme>);
     expect(screen.queryByRole('link', { name: 'Paycheck' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Rent' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Savings' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Vacation' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Emergency fund' })).toBeInTheDocument();
 
     const income = screen.getByRole('button', { name: 'Income' });
     expect(income).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getByRole('button', { name: 'Goals' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'Envelopes · Flexible' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByRole('button', { name: 'Goals' })).toBeNull();
     await userEvent.click(income);
     expect(collapse.toggleSection).toHaveBeenCalledWith('Income');
     await userEvent.click(screen.getByRole('button', { name: 'Monthly · Fixed' }));
@@ -190,7 +192,7 @@ describe('the Budget lists fold a group under its header', () => {
     }) as unknown as BudgetPeriodItem;
     const sections = deriveBudgetSections([...items, odd]);
     const groups = budgetGroups(sections, computeAllSubtotals(sections, {}), collapseWith());
-    expect(groups.map((group) => group.title)).toEqual(['Income', 'Goals', 'Monthly · Fixed', 'Monthly · Other', 'Envelopes · Flexible']);
+    expect(groups.map((group) => group.title)).toEqual(['Income', 'Monthly · Fixed', 'Monthly · Other', 'Envelopes · Flexible']);
     const other = groups.find((group) => group.title === 'Monthly · Other');
     expect(other?.items.map((item) => item.budget_item_name)).toEqual(['Odd one']);
     expect(other?.totals).toMatchObject({ budget: 10, actual: -4, remaining: 6 });
@@ -200,10 +202,9 @@ describe('the Budget lists fold a group under its header', () => {
   });
 
   it("shows what each group has left in the phone's headers", () => {
-    renderWithProviders(<Theme><BudgetMobileList groups={groupsFor(collapseWith())} actions={actions} goalActions={actions} /></Theme>);
+    renderWithProviders(<Theme><BudgetMobileList groups={groupsFor(collapseWith())} actions={actions} /></Theme>);
     expect([...document.querySelectorAll('[data-budget-group]')].map((header) => header.textContent)).toEqual([
       'Income$0.00',
-      'Goals$100.00',
       'Monthly · Fixed$0.00',
       'Envelopes · Flexible$650.00',
     ]);

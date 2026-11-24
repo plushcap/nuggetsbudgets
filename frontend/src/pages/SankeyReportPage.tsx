@@ -346,31 +346,32 @@ const DiagramCard: React.FC<DiagramCardProps> = ({ title, summary, nodes, links,
 
 // ---- The budget method ----------------------------------------------------------------------
 
-/** The budget method's blocks: income, and the four places it goes. */
-type MethodPart = 'income' | 'spending' | 'envelopes' | 'goals' | 'left';
+/**
+ * The budget method's blocks: income, and the three places it goes. (A savings goal isn't in the
+ * budget: money moved to savings is the spending line it is filed under.)
+ */
+type MethodPart = 'income' | 'spending' | 'envelopes' | 'left';
 
 /** What each block is called. What is left is "this month's" only for the household's month today, as on the Reports page. */
 const methodLabels = (periodName: string, isCurrentMonth: boolean): Record<MethodPart, string> => ({
   income: 'Income',
   spending: 'Monthly spending',
   envelopes: 'Envelopes',
-  goals: 'Goals',
   left: isCurrentMonth || !periodName ? 'Left this month' : `Left in ${periodName}`,
 });
 
 /** The parts a table can drill into: the ones made of budget items. */
-const DRILLABLE: readonly MethodPart[] = ['income', 'spending', 'envelopes', 'goals'];
+const DRILLABLE: readonly MethodPart[] = ['income', 'spending', 'envelopes'];
 
 /**
  * A part's budget items and what each adds to it, largest first, by the same rules as
- * calculateActualRemaining: income and monthly expenses by what actually moved, envelopes and
- * goals by what the period budgets for them.
+ * calculateActualRemaining: income and monthly expenses by what actually moved, envelopes by
+ * what the period budgets for them.
  */
 const partItems = (items: readonly BudgetPeriodItem[], part: MethodPart): { item: BudgetPeriodItem; cents: number }[] => {
-  const { Income, Savings, Expense } = budgetExpenseType.enum;
+  const { Income, Expense } = budgetExpenseType.enum;
   const picked = items.flatMap((item) => {
     if (part === 'income' && item.expense_type === Income) return [{ item, cents: amountCents(item.calculated_actual) }];
-    if (part === 'goals' && item.expense_type === Savings) return [{ item, cents: amountCents(item.calculated_budget) }];
     // Spending is pre-signed (negative): what was spent is its opposite.
     if (part === 'spending' && item.expense_type === Expense && item.type === 'Monthly') return [{ item, cents: -amountCents(item.calculated_actual) || 0 }];
     if (part === 'envelopes' && item.expense_type === Expense && item.type === 'Envelope') return [{ item, cents: amountCents(item.calculated_budget) }];
@@ -385,8 +386,8 @@ interface MethodViewProps {
 
 /**
  * The budget method's own flow, the report's default view: the selected period's income into
- * what monthly expenses spent, what envelopes plan, what goals save and what is left, the four
- * parts of the Budget page's "Actual" remaining (calculateActualRemaining). It reads the one
+ * what monthly expenses spent, what envelopes plan and what is left, the three parts of the
+ * Budget page's "Actual" remaining (calculateActualRemaining). It reads the one
  * selected budget period, so the header's stepper changes its month.
  */
 const BudgetMethodView: React.FC<MethodViewProps> = ({ roots }) => {
@@ -422,18 +423,16 @@ const BudgetMethodView: React.FC<MethodViewProps> = ({ roots }) => {
     income: incomeCents,
     spending: -amountCents(remaining.monthlyActual) || 0,
     envelopes: amountCents(remaining.envelopeBudgetAmount),
-    goals: amountCents(remaining.savingsBudgetAmount),
     left: amountCents(remaining.remaining),
   };
-  const [ink, gold, blue] = chart.series;
+  const [ink, gold] = chart.series;
   const partColor: Record<MethodPart, string> = {
     income: ink ?? chart.accent,
     spending: ink ?? chart.accent,
     envelopes: gold ?? chart.accent,
-    goals: blue ?? chart.accent,
     left: chart.series[7] ?? chart.axis,
   };
-  const destinations: readonly MethodPart[] = ['spending', 'envelopes', 'goals', 'left'];
+  const destinations: readonly MethodPart[] = ['spending', 'envelopes', 'left'];
   // Only what went somewhere is a band: a part of nothing, or less than nothing, has none.
   const flowing = destinations.filter((part) => partCents[part] > 0);
   const nodes: FlowNode[] = flowing.length
@@ -516,7 +515,7 @@ const BudgetMethodView: React.FC<MethodViewProps> = ({ roots }) => {
     const summary =
       `Of ${ledgerMoney(remaining.actualIncome)} income in ${periodName}: ` +
       `${ledgerMoney(centsAmount(partCents.spending))} monthly spending, ${ledgerMoney(centsAmount(partCents.envelopes))} envelopes, ` +
-      `${ledgerMoney(centsAmount(partCents.goals))} goals, ${ledgerMoney(centsAmount(partCents.left))} left.`;
+      `${ledgerMoney(centsAmount(partCents.left))} left.`;
     body = (
       <>
         <DiagramCard
@@ -556,7 +555,7 @@ const BudgetMethodView: React.FC<MethodViewProps> = ({ roots }) => {
   }
 
   return (
-    <Frame description="Income flowing into spending, envelopes and goals." csv={csv}>
+    <Frame description="Income flowing into spending and envelopes." csv={csv}>
       {filters}
       {body}
       {roots.length === 0 && (

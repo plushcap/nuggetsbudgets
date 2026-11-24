@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { BUDGET_STATUS_LABELS, budgetBar, budgetStatus, envelopeTarget, goalFigures, plainAmount, progressPercentage, statusWord, styledAmount } from '../budgetFigures';
+import { BUDGET_STATUS_LABELS, budgetBar, budgetStatus, envelopeTarget, plainAmount, progressPercentage, rowKind, statusWord, styledAmount } from '../budgetFigures';
 import { budgetPeriod, budgetPeriodItem } from '../../../test/fixtures';
 import type { BudgetPeriodItem } from '../../../services/api';
 
@@ -68,9 +68,11 @@ describe('budgetStatus', () => {
     expect(budgetStatus('-50.00', '100.00', '0.00', 'expense')).toBe('spent');
   });
 
-  it('labels the income and goal statuses in their own words', () => {
-    expect([BUDGET_STATUS_LABELS.expected, BUDGET_STATUS_LABELS['partly-received'], BUDGET_STATUS_LABELS.received, BUDGET_STATUS_LABELS['above-plan'], BUDGET_STATUS_LABELS.funded])
-      .toEqual(['Expected', 'Partly received', 'Received', 'Above plan', 'Funded']);
+  it('labels the income statuses in their own words', () => {
+    expect([BUDGET_STATUS_LABELS.expected, BUDGET_STATUS_LABELS['partly-received'], BUDGET_STATUS_LABELS.received, BUDGET_STATUS_LABELS['above-plan']])
+      .toEqual(['Expected', 'Partly received', 'Received', 'Above plan']);
+    // A goal's "Funded" was a budget row's status while goals were in the budget: no row has it now.
+    expect(Object.keys(BUDGET_STATUS_LABELS)).not.toContain('funded');
   });
 
   // A status is a dot and a word: the word says it, the colour repeats it.
@@ -82,7 +84,6 @@ describe('budgetStatus', () => {
     expect(statusWord('on-track')).toEqual({ label: 'On track', tone: 'green' });
     expect(statusWord('expected')).toEqual({ label: 'Expected', tone: 'gray' });
     expect(statusWord('partly-received')).toEqual({ label: 'Partly received', tone: 'amber' });
-    expect(statusWord('funded')).toEqual({ label: 'Funded', tone: 'green' });
   });
 
   it('calls a fixed expense spent to the cent Paid, and any other one Spent', () => {
@@ -157,45 +158,27 @@ describe('budgetBar', () => {
     expect(bar(income('25.00'), 0, 'income')).toEqual({ percent: 100, tone: 'green', over: false });
   });
 
-  it("fills a goal's bar in gold with what it set aside this period, and an envelope's with what it holds", () => {
-    const goal = item({ expense_type: 'Savings', type: 'Goal', subtype: 'Goal', calculated_actual: '-100.00', calculated_remaining: '300.00' });
-    expect(budgetBar(goal, 400, 'on-track')).toEqual({ percent: 25, tone: 'gold', over: false });
-    // Saved past its budget is full, not over.
-    expect(budgetBar({ ...goal, calculated_actual: -500, calculated_remaining: -100 }, 400, 'funded'))
-      .toEqual({ percent: 100, tone: 'gold', over: false });
+  it("fills an envelope's bar in gold with what it holds", () => {
     const envelope = expense({ type: 'Envelope', calculated_actual: '0.00', calculated_remaining: '40.00', rollover_target_amount: '100.00' });
     expect(bar(envelope, 10)).toEqual({ percent: 40, tone: 'gold', over: false });
     expect(bar(expense({ type: 'Envelope', calculated_actual: '-30.00', calculated_remaining: '-5.00' }), 25)).toMatchObject({ tone: 'gold', over: true });
   });
 });
 
-describe('envelopeTarget and goalFigures', () => {
+describe('envelopeTarget', () => {
   it("states an envelope's savings against its target, in cents", () => {
     const envelope = item({ type: 'Envelope', subtype: 'Flexible', calculated_remaining: '33.33', rollover_target_amount: '100.00' });
     expect(envelopeTarget(envelope)).toEqual({ saved: '$33.33', target: '$100.00', percent: 33 });
     expect(envelopeTarget(item({ type: 'Envelope', subtype: 'Flexible', rollover_target_amount: '0.00' }))).toBeNull();
     expect(envelopeTarget(item({ rollover_target_amount: '100.00' }))).toBeNull();
   });
+});
 
-  it("shows a goal's saving as its size, and its status from it", () => {
-    const goal = item({ expense_type: 'Savings', type: 'Goal', subtype: 'Goal', calculated_actual: '-1.33', calculated_remaining: '0.07' });
-    const figures = goalFigures(goal, 1.4);
-    expect(figures.actual.text).toBe('$1.33');
-    expect(figures.status).toBe('critical');
-  });
-
-  // A goal funded in full read Spent (all of it set aside) or Over Budget (more), in red.
-  it('calls a goal that has set aside its budget, or more, Funded', () => {
-    const goal = (actual: string, remaining: string) =>
-      item({ expense_type: 'Savings', type: 'Goal', subtype: 'Goal', calculated_actual: actual, calculated_remaining: remaining });
-    expect(goalFigures(goal('-1.40', '0.00'), 1.4).status).toBe('funded');
-    expect(goalFigures(goal('-2.00', '-0.60'), 1.4).status).toBe('funded');
-    // Set aside with nothing planned is funded too; nothing set aside with nothing planned is on track.
-    expect(goalFigures(goal('-5.00', '-5.00'), 0).status).toBe('funded');
-    expect(goalFigures(goal('0.00', '0.00'), 0).status).toBe('on-track');
-    // A cent short keeps an expense's status.
-    expect(goalFigures(goal('-1.39', '0.01'), 1.4).status).toBe('critical');
-    // Money taken back out of it (a positive actual) isn't saving.
-    expect(goalFigures(goal('1.40', '0.00'), 1.4).status).toBe('spent');
+// A savings goal isn't a budget item: every row is an income source's or an expense's.
+describe('rowKind', () => {
+  it('is income for an Income item and expense for any other', () => {
+    expect(rowKind(item({ expense_type: 'Income' }))).toBe('income');
+    expect(rowKind(item({ expense_type: 'Expense', type: 'Monthly', subtype: 'Fixed', budget_item_name: 'Savings' }))).toBe('expense');
+    expect(rowKind(item({ expense_type: 'Expense', type: 'Envelope' }))).toBe('expense');
   });
 });

@@ -9,7 +9,7 @@ import { MEDIUM_DATE, formatCalendarDate } from '../../utils/dateUtils';
 /**
  * A budget item's kind (income or expense, monthly or envelope) and whether it rolls over
  * can't change once it has history: a transaction, money moved or a starting balance, planned
- * amounts in more than one month or in one gone by, a goal that counts it. The budget figures
+ * amounts in more than one month or in one gone by. The budget figures
  * are worked out from the item as it is now, so the change would restate past months. The
  * server decides (`definition_locked` on the item and on its usage) and refuses the change
  * (409 BUDGET_ITEM_DEFINITION_LOCKED); the edit pages and dialogs disable the controls by its

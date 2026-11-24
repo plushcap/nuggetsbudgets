@@ -129,14 +129,13 @@ export function activityRows(
 }
 
 /** The kinds of budget item this page words itself for. */
-export type ItemKind = 'income' | 'envelope' | 'bill' | 'savings' | 'transfer' | 'expense';
+export type ItemKind = 'income' | 'envelope' | 'bill' | 'transfer' | 'expense';
 
 /** Which kind an item is: an envelope (it carries a balance) before a bill, since a bill saved up for is both. */
 export function itemKind(item: Pick<BudgetItem, 'expense_type' | 'type' | 'isbill'>): ItemKind {
   if (item.expense_type === budgetExpenseType.enum.Income) return 'income';
   if (item.type === 'Envelope' || item.type === 'Non-Monthly') return 'envelope';
   if (item.isbill) return 'bill';
-  if (item.expense_type === budgetExpenseType.enum.Savings) return 'savings';
   if (item.expense_type === budgetExpenseType.enum.Expense) return 'expense';
   return 'transfer';
 }
@@ -145,7 +144,6 @@ export const ITEM_KIND_LABELS: Record<ItemKind, string> = {
   income: 'Income',
   envelope: 'Envelope',
   bill: 'Bill',
-  savings: 'Savings',
   transfer: 'Transfer',
   expense: 'Expense',
 };

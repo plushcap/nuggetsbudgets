@@ -64,7 +64,6 @@ const budgetItemAmounts = {
   default_budget_amount: optionalBudgetItemAmount('default_budget_amount'),
   recurring_payment_amount: optionalBudgetItemAmount('recurring_payment_amount'),
   rollover_target_amount: optionalBudgetItemAmount('rollover_target_amount'),
-  goal_target_amount: optionalBudgetItemAmount('goal_target_amount'),
   // An envelope's starting balance, as the other amounts: one past the column
   // (1e11) or with more than 2 decimals is a 400 VALIDATION_ERROR naming the range or the decimals.
   rollover_starting_balance: optionalBudgetItemAmount('rollover_starting_balance'),
@@ -148,7 +147,7 @@ export type BudgetItemUpdateInput = z.infer<typeof budgetItemUpdateSchema>;
 
 /**
  * The fields a budget item create or update writes (BudgetItemEditor reads these and ignores
- * the rest of a body). A goal's own fields are the goal routes'.
+ * the rest of a body). A savings goal isn't a budget item: the goal routes make and change one.
  */
 export const BUDGET_ITEM_WRITABLE_FIELDS = [
   'name', 'description', 'expense_type', 'priority', 'type', 'subtype',

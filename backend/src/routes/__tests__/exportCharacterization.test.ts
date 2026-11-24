@@ -97,12 +97,14 @@ describeDb('CSV exports: whole downloads', () => {
     );
     const item = await one(
       `INSERT INTO budget_items (name, description, category_id, merchant_id, isbill, default_budget_amount, rollover, rollover_target_date,
-                                 goal_target_amount, goal_target_date, recurring_payment, recurring_payment_amount, recurring_payment_frequency,
+                                 recurring_payment, recurring_payment_amount, recurring_payment_frequency,
                                  recurring_next_payment_date, icon, color)
-       VALUES ('Groceries', '+cmd', $1, $2, true, 123.45, true, '2026-12-31', 5000.55, '2027-06-30', true, 99.99, 1, '2025-04-01', 'cart', '#336699')`,
+       VALUES ('Groceries', '+cmd', $1, $2, true, 123.45, true, '2026-12-31', true, 99.99, 1, '2025-04-01', 'cart', '#336699')`,
       [category.id, seed.merchant.id]
     );
     await one(`INSERT INTO budget_items (name, expense_type, status) VALUES ('Salary', 'Income', 'archived')`);
+    const goal = await one(`INSERT INTO goals (name, description, target_amount, target_date, monthly_amount) VALUES ('House', '=SUM(1)', 5000.55, '2027-06-30', 100)`);
+    await one(`INSERT INTO goal_accounts (goal_id, account_id) VALUES ($1, $2)`, [goal.id, seed.account.id]);
     const periodItem = await one(`INSERT INTO budget_period_items (budget_item_id, budget_period_id) VALUES ($1, $2)`, [item.id, period.id]);
 
     const txn = (values: Record<string, unknown>) => {
@@ -176,8 +178,9 @@ describeDb('CSV exports: whole downloads', () => {
     expect.soft(await download(`/account-transactions/${seed.account.uuid}?end_date=2025-13-01`)).toMatchSnapshot('bad date');
   });
 
-  it('downloads the budget items, the accounts and the merchants', async () => {
+  it('downloads the budget items, the goals, the accounts and the merchants', async () => {
     expect.soft(await download('/budget-items')).toMatchSnapshot('budget items');
+    expect.soft(await download('/goals')).toMatchSnapshot('goals');
     expect.soft(await download('/accounts')).toMatchSnapshot('accounts');
     expect.soft(await download('/merchants', true)).toMatchSnapshot('merchants');
   });

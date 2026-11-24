@@ -21,8 +21,8 @@ import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
  * transaction on it vanished. The correction now comes from the merged item's rows alone.
  *
  * Periods P0 (last month) and P1 (this month); envelopes T, S and X. T has +50 in P0, S has a
- * row in P1 only, and a goal links S. A connection holding the goal's row pauses the merge
- * where it moves the goal's link, after it has read what it keeps; the change runs then.
+ * row in P1 only, and a matching rule. A connection holding the rule's row pauses the merge
+ * where it moves the rule, after it has read what it keeps; the change runs then.
  */
 describe("A change to the merge target's history during the merge", () => {
   let app: Express;
@@ -83,7 +83,7 @@ describe("A change to the merge target's history during the merge", () => {
   }
   const left = async (rowId: number) => Number((await one<{ r: string }>('SELECT calculate_remaining_for_period_item($1) AS r', [rowId])).r);
 
-  /** Merge S into T with the merge paused at the goal's lock, `change` run meanwhile; the balances after. */
+  /** Merge S into T with the merge paused at its rule's lock, `change` run meanwhile; the balances after. */
   async function mergeWith(change: (t: Awaited<ReturnType<typeof envelope>>, x: Awaited<ReturnType<typeof envelope>>) => Promise<number>) {
     const t = await envelope('Target', [p0, p1]);
     const s = await envelope('Merged', [p1]);
@@ -93,18 +93,17 @@ describe("A change to the merge target's history during the merge", () => {
        VALUES ($1, $2, 'add', 'budget_update', 50) RETURNING id`,
       [t.rows[0]!.id, t.id]
     );
-    const goal = await one<{ id: number }>(
-      `INSERT INTO budget_items (name, expense_type, type, subtype, goal_target_amount) VALUES ($1, 'Savings', 'Goal', 'Goal', 1000) RETURNING id`,
-      [`Goal ${seq}`]
+    const rule = await one<{ id: number }>(
+      `INSERT INTO budget_item_matching_rules (budget_item_id, method, matching_text) VALUES ($1, 'contains', $2) RETURNING id`,
+      [s.id, `Rule ${seq}`]
     );
-    await one('INSERT INTO goal_budget_items (goal_id, budget_item_id, valid_from) VALUES ($1, $2, $3) RETURNING id', [goal.id, s.id, '2020-01-01']);
 
     const gate = await tenant.pool.connect();
     let merging: Promise<request.Response> | undefined;
     let changed: number | undefined;
     try {
       await gate.query('BEGIN');
-      await gate.query('SELECT id FROM budget_items WHERE id = $1 FOR NO KEY UPDATE', [goal.id]);
+      await gate.query('SELECT id FROM budget_item_matching_rules WHERE id = $1 FOR UPDATE', [rule.id]);
       const gatePid = await pidOf(gate);
       merging = request(app).post(`/api/budgets/items/${s.uuid}/merge`).send({ into_uuid: t.uuid }).then((r) => r);
       await waitUntil(() => blockedBy(gatePid));

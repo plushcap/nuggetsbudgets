@@ -6,7 +6,7 @@
 export { calculateActualRemaining, type ActualRemaining } from '@nuggets/shared';
 
 /**
- * What an expense item spent in a period, as the positive amount the goal cards show as
+ * What an expense item spent in a period, as the positive amount the edit pages show as
  * "Previously Spent", or undefined when it spent nothing. Its actual is pre-signed, so spending
  * is negative, and a period of net refunds (positive) spent nothing. A `> 0` test hid
  * the line for every expense that had spent.

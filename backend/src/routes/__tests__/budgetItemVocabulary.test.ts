@@ -38,7 +38,11 @@ describe('Budget item expense type and priority', () => {
     const bad = await request(app).put(`/api/budgets/items/${itemUuid}`).send({ priority: 'Urgent' });
     expect(bad.status, JSON.stringify(bad.body)).toBe(400);
     expect(bad.body.error).toMatch(/priority must be one of/);
-    const good = await request(app).put(`/api/budgets/items/${itemUuid}`).send({ priority: 'Optional', expense_type: 'Savings' });
+    // Savings is no kind of item now: a savings goal is its own record.
+    const savings = await request(app).put(`/api/budgets/items/${itemUuid}`).send({ expense_type: 'Savings' });
+    expect(savings.status, JSON.stringify(savings.body)).toBe(400);
+    expect(savings.body.error).toMatch(/expense_type must be one of: Expense, Income, Transfer, Transfer: Payment/);
+    const good = await request(app).put(`/api/budgets/items/${itemUuid}`).send({ priority: 'Optional', expense_type: 'Income' });
     expect(good.status, JSON.stringify(good.body)).toBe(200);
     const cleared = await request(app).put(`/api/budgets/items/${itemUuid}`).send({ priority: null });
     expect(cleared.status, JSON.stringify(cleared.body)).toBe(200);

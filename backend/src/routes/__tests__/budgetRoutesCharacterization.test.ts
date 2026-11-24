@@ -144,8 +144,7 @@ describe('Budget, budget-period and goal routes: whole answers', () => {
                 (SELECT COUNT(*)::int FROM transactions WHERE budget_period_id IS NOT NULL) AS transactions_in_periods,
                 (SELECT COUNT(*)::int FROM budget_item_matching_rules) AS rules,
                 (SELECT COUNT(*)::int FROM budget_items) AS items,
-                (SELECT COUNT(*)::int FROM budget_item_accounts WHERE valid_to IS NULL) AS goal_accounts,
-                (SELECT COUNT(*)::int FROM goal_budget_items WHERE valid_to IS NULL) AS goal_envelopes`,
+                (SELECT COUNT(*)::int FROM goal_accounts WHERE valid_to IS NULL) AS goal_accounts`,
       )
     ).rows[0];
 
@@ -192,9 +191,7 @@ describe('Budget, budget-period and goal routes: whole answers', () => {
     'rules: update': budgetItemMatchingRuleResponseSchema,
     'goals: link an account': messageResponseSchema,
     'goals: link a hidden account': messageResponseSchema,
-    'goals: link an envelope': messageResponseSchema,
     'goals: unlink an account': messageResponseSchema,
-    'goals: unlink an envelope': messageResponseSchema,
     'goals: progress history': goalProgressHistoryResponseSchema,
     'goals: progress history over a range': goalProgressHistoryResponseSchema,
     'goals: balance history': goalBalanceHistoryResponseSchema,
@@ -432,9 +429,9 @@ describe('Budget, budget-period and goal routes: whole answers', () => {
     await step('goals: link a hidden account', 'goal', 'post', `/api/goals/${goalUuid}/accounts`, { account_id: hidden.id });
     await step('goals: link an account that is not there', 'goal', 'post', `/api/goals/${goalUuid}/accounts`, { account_id: 2147483647 });
     await step('goals: link without an account', 'goal', 'post', `/api/goals/${goalUuid}/accounts`, {});
+    // A goal counts only accounts: the envelope link routes are gone.
     await step('goals: link an envelope', 'goal', 'post', `/api/goals/${goalUuid}/budget-items`, { budget_item_id: carFund.id });
-    await step('goals: link an item that is not an envelope', 'goal', 'post', `/api/goals/${goalUuid}/budget-items`, { budget_item_id: groceries.id });
-    await step('goals: link to a goal that is not there', 'goal', 'post', `/api/goals/${NOWHERE}/budget-items`, { budget_item_id: carFund.id });
+    await step('goals: link to a goal that is not there', 'goal', 'post', `/api/goals/${NOWHERE}/accounts`, { account_id: savings.id });
     await step('goals: list', 'goal', 'get', '/api/goals');
     await step('goals: one', 'goal', 'get', `/api/goals/${goalUuid}`);
     await step('goals: one that is not there', 'goal', 'get', `/api/goals/${NOWHERE}`);
@@ -449,7 +446,6 @@ describe('Budget, budget-period and goal routes: whole answers', () => {
     await step('goals: balance history of a goal that is not there', 'goal', 'get', `/api/goals/${NOWHERE}/balance-history`);
     // An account or envelope is named by its uuid: the numeric path names nothing.
     await step('goals: unlink an account by its id', 'goal', 'delete', `/api/goals/${goalUuid}/accounts/${hidden.id}`);
-    await step('goals: unlink an envelope by its id', 'goal', 'delete', `/api/goals/${goalUuid}/budget-items/${carFund.id}`);
     await step('goals: unlink an account', 'goal', 'delete', `/api/goals/${goalUuid}/accounts/${hidden.uuid}`);
     await step('goals: unlink an envelope', 'goal', 'delete', `/api/goals/${goalUuid}/budget-items/${carFund.uuid}`);
     await step('goals: delete an image it does not have', 'goal', 'delete', `/api/goals/${goalUuid}/image`);

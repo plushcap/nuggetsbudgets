@@ -35,7 +35,8 @@ const novemberItems = [
   budgetPeriodItem(november, { id: 4, budget_item_name: 'Food', subtype: 'Flexible', calculated_budget: '600.00', calculated_actual: '-640.50', calculated_remaining: '-40.50' }),
   budgetPeriodItem(november, { id: 5, budget_item_name: 'Pets', subtype: 'Flexible', calculated_budget: '50.00', calculated_actual: '-62.00', calculated_remaining: '-12.00' }),
   budgetPeriodItem(november, { id: 6, budget_item_name: 'Repairs', type: 'Envelope', subtype: 'Flexible', calculated_budget: '300.00', calculated_remaining: '300.00' }),
-  budgetPeriodItem(november, { id: 7, budget_item_name: 'Trip', expense_type: 'Savings', type: 'Goal', subtype: 'Goal', calculated_budget: '500.00', calculated_actual: '-125.00', calculated_remaining: '375.00' }),
+  // Money set aside: a Savings line (Monthly · Fixed) the month's savings move is filed under. A goal isn't in the budget.
+  budgetPeriodItem(november, { id: 7, budget_item_name: 'Savings', calculated_budget: '500.00', calculated_actual: '-500.00', calculated_remaining: '0.00' }),
 ];
 
 const occurrence = (n: number, name: string, status: string, expected: number, paid = 0) => ({
@@ -59,10 +60,11 @@ const novemberBills = billMonthViewResponseSchema.parse({
 });
 
 const goal = (n: number, name: string, status: string, progress: number | null) => ({
-  id: n,
   uuid: uuidFor(8, n),
   name,
   description: null,
+  notes: null,
+  instructions: null,
   target_amount: progress === null ? null : '1000.00',
   target_date: null,
   estimated_monthly_contribution: null,
@@ -178,11 +180,11 @@ describe('DashboardPage', () => {
 
   it('shows the month’s figures, each leading to the screen that fixes it', async () => {
     const { api } = show();
-    // Planned income $4,000.00 against $2,570.00 of expenses and $500.00 of savings: the Budget page's plan balance.
+    // Planned income $4,000.00 against $3,070.00 of expenses, the Savings line among them: the Budget page's plan balance.
     const plan = await tile('Plan check', '$930.00 unassigned');
     expect(plan.link).toHaveAttribute('href', '/budgets?period=2026-11');
 
-    // $2,000.00 in, less $2,202.50 of monthly spending, $300.00 of envelopes and $500.00 for goals.
+    // $2,000.00 in, less $2,702.50 of monthly spending (the $500.00 moved to savings among it) and $300.00 of envelopes.
     const left = await tile('Left this month', '($1,002.50)');
     expect(left.link).toHaveAttribute('href', '/close-out?period=2026-11');
 
@@ -210,15 +212,15 @@ describe('DashboardPage', () => {
     }
   });
 
-  it('shows the month’s budget: income received, expenses spent and goals funded against the plan', async () => {
+  it('shows the month’s budget: income received and expenses spent against the plan, and no goals line', async () => {
     show();
     const budget = await card('November budget');
     expect(await budget.findByText('Income received')).toBeInTheDocument();
     const line = (label: string) => budget.getByText(label).parentElement;
     expect(line('Income received')).toHaveTextContent('$2,000.00 of $4,000.00');
-    expect(line('Expenses spent')).toHaveTextContent('$2,202.50 of $2,570.00');
-    // What the goal has set aside so far of its plan, never the plan against itself.
-    expect(line('Goals funded')).toHaveTextContent('$125.00 of $500.00');
+    expect(line('Expenses spent')).toHaveTextContent('$2,702.50 of $3,070.00');
+    // A savings goal isn't in the budget: the Goals card shows them, not the budget's.
+    expect(budget.queryByText('Goals funded')).not.toBeInTheDocument();
     // The bill not paid yet, and what is left once it is: Close-Out's estimate.
     expect(budget.getByRole('link', { name: 'Unpaid fixed bills:' }).parentElement).toHaveTextContent('($120.00)');
     expect(budget.getByRole('link', { name: 'Estimated remaining' }).parentElement).toHaveTextContent('($1,122.50)');

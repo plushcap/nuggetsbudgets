@@ -51,7 +51,6 @@ const items = [
   budgetPeriodItem(october, { id: 4, budget_item_name: 'Dining out', type: 'Monthly', subtype: 'Flexible', calculated_budget: '200.00', calculated_actual: '-250.00', calculated_remaining: '-50.00' }),
   budgetPeriodItem(october, { id: 5, budget_item_name: 'Groceries', type: 'Envelope', subtype: 'Flexible', calculated_budget: '600.00', calculated_actual: '-450.00', calculated_remaining: '150.00' }),
   budgetPeriodItem(october, { id: 6, budget_item_name: 'Fun money', type: 'Envelope', subtype: 'Flexible', calculated_budget: '100.00', calculated_actual: '0.00', calculated_remaining: '100.00' }),
-  budgetPeriodItem(october, { id: 7, budget_item_name: 'Emergency fund', expense_type: 'Savings', type: 'Goal', subtype: 'Goal', calculated_budget: '400.00' }),
 ];
 
 // The envelopes hold $250.00 between them; the account has $200.00.
@@ -111,12 +110,13 @@ describe('CloseOutPage', () => {
     expect(line('Actual income')).toBe('Actual income$5,000.00');
     expect(line('Less: spent, monthly expenses')).toBe('Less: spent, monthly expenses($1,890.00)');
     expect(line('Less: planned envelopes')).toBe('Less: planned envelopes($700.00)');
-    expect(line('Less: saved to goals')).toBe('Less: saved to goals($400.00)');
-    // 5,000 − 1,890 − 700 − 400
-    expect(line('Actual remaining')).toBe('Actual remaining$2,010.00');
+    // A savings goal isn't in the budget: today's figures take nothing off for goals.
+    expect(screen.queryByText('Less: saved to goals')).toBeNull();
+    // 5,000 − 1,890 − 700
+    expect(line('Actual remaining')).toBe('Actual remaining$2,410.00');
     // Only the unpaid fixed bill counts: not the overpaid one, nor a flexible item with money left.
     expect(line('Less: unpaid fixed bills')).toBe('Less: unpaid fixed bills($120.00)');
-    expect(line('Estimated remaining')).toBe('Estimated remaining$1,890.00');
+    expect(line('Estimated remaining')).toBe('Estimated remaining$2,290.00');
     expect(api.requests.map((r) => r.path)).toContain(`/accounts/zero-balance/${october.uuid}`);
     expect(api.unhandled).toEqual([]);
   });
@@ -500,6 +500,9 @@ describe('CloseOutPage', () => {
       expect(screen.getByText(changed)).toBeInTheDocument();
       // The statement as it was closed: $4,000.00 of income then, $5,000.00 by today's items.
       expect(line('Actual income')).toBe('Actual income$4,000.00');
+      // Saved while goals were in the budget: what they budgeted came off, as it did then.
+      expect(line('Less: saved to goals')).toBe('Less: saved to goals($400.00)');
+      expect(line('Actual remaining')).toBe('Actual remaining$1,400.00');
       expect(line('Estimated remaining')).toBe('Estimated remaining$1,280.00');
       expect(screen.getByText(/balance at close/)).toHaveTextContent('balance at close $12.00');
       expect(reconciliations[reconciliations.length - 1]).toMatchObject({ envelope_account: { actual_balance: 250 }, variance: { status: 'balanced', amount: 0 } });
@@ -516,6 +519,8 @@ describe('CloseOutPage', () => {
       await user.click(screen.getByRole('button', { name: 'Show today’s figures' }));
       expect(await screen.findByText('Today’s figures for 2026-10')).toBeInTheDocument();
       expect(line('Actual income')).toBe('Actual income$5,000.00');
+      // Today's figures take nothing off for goals.
+      expect(screen.queryByText('Less: saved to goals')).toBeNull();
       expect(steps()[2]).toBe('3Reconcile envelopes (In progress)$9.00 variance');
       expect(screen.getByText(/current balance/)).toBeInTheDocument();
 
@@ -540,6 +545,31 @@ describe('CloseOutPage', () => {
       expect(line('Actual income')).toBe('Actual income$4,000.00');
       expect(screen.queryByText(/Changed since/)).toBeNull();
       expect(screen.queryByRole('button', { name: 'Show today’s figures' })).toBeNull();
+    });
+
+    // A statement saved since goals left the budget saves 0 for them: it has no such line, and the
+    // rule under the envelopes' line closes the subtraction.
+    it('shows no saved-to-goals line for a statement that saved nothing for goals', async () => {
+      const saved = savedStatement();
+      api = mockApi(closedRoutes(false, {
+        'GET /budget-periods/:uuid/close-out': closeOutStatus(october, {
+          closed: true,
+          can_close: false,
+          period: { closed_at: '2026-11-03T15:00:00.000Z', closed_by_name: 'Robin Vale' },
+          statement: {
+            ...saved,
+            statement: { ...saved.statement, savings_budget_cents: 0, actual_remaining_cents: 180000, estimated_remaining_cents: 168000 },
+          },
+          since_close: { lines: [], steps: closeOutStatus(october).steps },
+        }),
+      }));
+      renderPage();
+
+      expect(await screen.findByText('Actual income')).toBeInTheDocument();
+      expect(line('Actual income')).toBe('Actual income$4,000.00');
+      expect(screen.queryByText('Less: saved to goals')).toBeNull();
+      expect(screen.getByText('Less: planned envelopes').closest('.kv-row')).toHaveAttribute('data-rule', 'ink');
+      expect(line('Actual remaining')).toBe('Actual remaining$1,800.00');
     });
 
     it("shows the saved figures when today's account figures don't load: it needs none of them", async () => {
@@ -612,15 +642,14 @@ describe('CloseOutPage', () => {
   });
 
   // Close-Out works the month out with the Budget page's own formula. Its copy took every
-  // Envelope item's budget as a plan, so an Envelope goal came off twice (as a plan and as a
-  // saving), and a Transfer envelope the Budget page doesn't list came off too.
+  // Envelope item's budget as a plan, so a Transfer envelope the Budget page doesn't list came
+  // off too.
   it('takes envelope plans from expense items only, as the Budget page does', async () => {
     api = mockApi(routes({
       'GET /budgets/periods/:uuid/items': {
         success: true,
         data: [
           ...items,
-          budgetPeriodItem(october, { id: 11, budget_item_name: 'House fund', expense_type: 'Savings', type: 'Envelope', subtype: 'Flexible', calculated_budget: '250.00' }),
           budgetPeriodItem(october, { id: 12, budget_item_name: 'Card payment', expense_type: 'Transfer', type: 'Envelope', subtype: 'Flexible', calculated_budget: '300.00' }),
         ],
       },
@@ -629,11 +658,9 @@ describe('CloseOutPage', () => {
 
     expect(await screen.findByText('Actual income')).toBeInTheDocument();
     expect(line('Less: planned envelopes')).toBe('Less: planned envelopes($700.00)');
-    // The goal's $250 comes off once, as a saving.
-    expect(line('Less: saved to goals')).toBe('Less: saved to goals($650.00)');
-    // 5,000 − 1,890 − 700 − 650
-    expect(line('Actual remaining')).toBe('Actual remaining$1,760.00');
-    expect(line('Estimated remaining')).toBe('Estimated remaining$1,640.00');
+    // 5,000 − 1,890 − 700
+    expect(line('Actual remaining')).toBe('Actual remaining$2,410.00');
+    expect(line('Estimated remaining')).toBe('Estimated remaining$2,290.00');
   });
 
   it('lists the overspent monthly expenses, and no envelope as overspent', async () => {
@@ -999,15 +1026,15 @@ describe('CloseOutPage', () => {
     api = mockApi(routes({
       'GET /budgets/periods/:uuid/items': { success: true, data: [
         budgetPeriodItem(october, { id: 1, budget_item_name: 'Paycheck', expense_type: 'Income', type: 'Monthly', subtype: 'Paycheck', calculated_budget: '100.00', calculated_actual: '100.00' }),
-        // A goal budgeted below zero (money taken back out of it).
-        budgetPeriodItem(october, { id: 7, budget_item_name: 'Emergency fund', expense_type: 'Savings', type: 'Goal', subtype: 'Goal', calculated_budget: '-5.00' }),
+        // An envelope budgeted below zero (money taken back out of it).
+        budgetPeriodItem(october, { id: 7, budget_item_name: 'Repairs', type: 'Envelope', subtype: 'Flexible', calculated_budget: '-5.00' }),
       ] },
     }));
     renderPage();
 
     expect(await screen.findByText('Actual income')).toBeInTheDocument();
-    expect(line('Less: planned envelopes')).toBe('Less: planned envelopes$0.00');
-    expect(line('Less: saved to goals')).toBe('Less: saved to goals$5.00');
+    expect(line('Less: spent, monthly expenses')).toBe('Less: spent, monthly expenses$0.00');
+    expect(line('Less: planned envelopes')).toBe('Less: planned envelopes$5.00');
     expect(line('Less: unpaid fixed bills')).toBe('Less: unpaid fixed bills$0.00');
     // 100 − 0 − (−5)
     expect(line('Actual remaining')).toBe('Actual remaining$105.00');

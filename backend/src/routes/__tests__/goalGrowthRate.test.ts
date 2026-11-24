@@ -26,8 +26,8 @@ describe('Goal projection by past performance', () => {
   const createGoal = async (name: string, begun: string | null, deposits: Array<[string, string]>) => {
     const goal = (
       await tenant.pool.query<{ id: number; uuid: string }>(
-        `INSERT INTO budget_items (name, status, type, expense_type, goal_target_amount, created_at)
-         VALUES ($1, 'active', 'Goal', 'Savings', 10000, COALESCE($2::date + time '12:00', now())) RETURNING id, uuid`,
+        `INSERT INTO goals (name, status, target_amount, created_at)
+         VALUES ($1, 'active', 10000, COALESCE($2::date + time '12:00', now())) RETURNING id, uuid`,
         [name, begun]
       )
     ).rows[0];
@@ -46,7 +46,7 @@ describe('Goal projection by past performance', () => {
     }
     // Linked the day the goal began: a link counts from its first day on.
     await tenant.pool.query(
-      `INSERT INTO budget_item_accounts (budget_item_id, account_id, valid_from) VALUES ($1, $2, COALESCE($3::date, app_today()))`,
+      `INSERT INTO goal_accounts (goal_id, account_id, valid_from) VALUES ($1, $2, COALESCE($3::date, app_today()))`,
       [goal.id, account.id, begun]
     );
     return goal.uuid;
@@ -56,8 +56,8 @@ describe('Goal projection by past performance', () => {
   const bareGoal = async (name: string, begun: string) =>
     (
       await tenant.pool.query<{ id: number; uuid: string }>(
-        `INSERT INTO budget_items (name, status, type, expense_type, goal_target_amount, created_at)
-         VALUES ($1, 'active', 'Goal', 'Savings', 10000, $2::date + time '12:00') RETURNING id, uuid`,
+        `INSERT INTO goals (name, status, target_amount, created_at)
+         VALUES ($1, 'active', 10000, $2::date + time '12:00') RETURNING id, uuid`,
         [name, begun]
       )
     ).rows[0];
@@ -187,9 +187,9 @@ describe('Goal projection by past performance', () => {
     const shy = await savings('Reshuffled shy', [[day(6, 1), '3000.00']]);
     const shownToday = await savings('Reshuffled shown', [[day(6, 1), '1000.00']], true);
     for (const account of [steady, kept, shy, shownToday]) {
-      await tenant.pool.query('INSERT INTO budget_item_accounts (budget_item_id, account_id, valid_from) VALUES ($1, $2, $3)', [goal.id, account, day(5, 2)]);
+      await tenant.pool.query('INSERT INTO goal_accounts (goal_id, account_id, valid_from) VALUES ($1, $2, $3)', [goal.id, account, day(5, 2)]);
     }
-    await tenant.pool.query('UPDATE budget_item_accounts SET valid_to = $3 WHERE budget_item_id = $1 AND account_id = $2', [goal.id, kept, day(2, 10)]);
+    await tenant.pool.query('UPDATE goal_accounts SET valid_to = $3 WHERE goal_id = $1 AND account_id = $2', [goal.id, kept, day(2, 10)]);
     await tenant.pool.query('UPDATE accounts SET hide_account = true WHERE id = $1', [shy]);
     await tenant.pool.query('UPDATE account_hidden_ranges SET hidden_from = $2 WHERE account_id = $1', [shy, day(2, 10)]);
     await tenant.pool.query('UPDATE accounts SET hide_account = false WHERE id = $1', [shownToday]);

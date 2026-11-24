@@ -266,12 +266,23 @@ const BUDGET_ITEM_HEADERS = [
   'recurring_last_payment_date',
   'recurring_next_payment_date',
   'recurring_amount_varies',
-  'goal_target_amount',
-  'goal_target_date',
   'icon',
   'color',
   'status',
   'tags',
+  'created_at',
+  'updated_at',
+] as const;
+
+const GOAL_HEADERS = [
+  'uuid',
+  'name',
+  'description',
+  'status',
+  'target_amount',
+  'target_date',
+  'monthly_amount',
+  'accounts',
   'created_at',
   'updated_at',
 ] as const;
@@ -420,8 +431,6 @@ export class ExportService {
         ${calendarDate('bi.recurring_last_payment_date')} AS recurring_last_payment_date,
         ${calendarDate('bi.recurring_next_payment_date')} AS recurring_next_payment_date,
         bi.recurring_amount_varies,
-        bi.goal_target_amount,
-        ${calendarDate('bi.goal_target_date')} AS goal_target_date,
         bi.icon,
         bi.color,
         bi.status,
@@ -436,6 +445,43 @@ export class ExportService {
     `;
 
     return { filename: `budget_items_${today}.csv`, headers: BUDGET_ITEM_HEADERS, rowCount: ids.length, batches: batchesOf(tenantId, ids, query) };
+  }
+
+  /**
+   * Every goal (archived ones too), by target date (one without a date last), then name.
+   * `accounts` names the accounts it counts now (its open links), comma-separated.
+   */
+  async goals(tenantId: number): Promise<CsvExport> {
+    const { ids, today } = await withTenant(tenantId, async () => {
+      const { rows } = await sql<ExportKeys>`
+        SELECT COALESCE(array_agg(g.id ORDER BY g.target_date ASC NULLS LAST, g.name ASC, g.id ASC), '{}') AS ids FROM goals g
+      `.execute(getDb());
+      return { ids: rows[0]?.ids ?? [], today: await appToday() };
+    });
+    const query = (from: number, to: number) => sql<Record<string, unknown>>`
+      SELECT
+        g.uuid,
+        g.name,
+        g.description,
+        g.status,
+        g.target_amount,
+        ${calendarDate('g.target_date')} AS target_date,
+        g.monthly_amount,
+        COALESCE(
+          (SELECT STRING_AGG(a.name, ', ' ORDER BY a.name)
+             FROM goal_accounts ga
+             JOIN accounts a ON a.id = ga.account_id
+            WHERE ga.goal_id = g.id AND ga.valid_to IS NULL),
+          ''
+        ) AS accounts,
+        ${instant('g.created_at')} AS created_at,
+        ${instant('g.updated_at')} AS updated_at
+      FROM ${keyRows(ids, from, to)}
+      JOIN goals g ON g.id = k.id
+      ORDER BY k.ord
+    `;
+
+    return { filename: `goals_${today}.csv`, headers: GOAL_HEADERS, rowCount: ids.length, batches: batchesOf(tenantId, ids, query) };
   }
 
   /**

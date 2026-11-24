@@ -2,7 +2,7 @@ import React, { useId } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { Badge, Box, Button, Card, Flex, Grid, Heading, Link as TextLink, Text } from '@radix-ui/themes';
-import { BUDGET_ITEM_STATUSES, BUDGET_ITEM_STATUS_LABELS, type BudgetItemStatus, budgetItemStatus } from '@nuggets/shared';
+import { BUDGET_ITEM_STATUS_LABELS, GOAL_STATUSES, type GoalStatus, goalStatus } from '@nuggets/shared';
 import { type Goal } from '../services/api';
 import { useGoalsQuery, useUpdateGoalMutation } from '../hooks/queries/goals';
 import PageContainer, { PageStack } from '../components/PageContainer';
@@ -24,15 +24,16 @@ import { apiErrorMessage } from '../utils/errors';
 import { logger } from '../utils/logger';
 
 /** The filter's choices: all, or a goal's status (the server's values). */
-type StatusFilter = BudgetItemStatus | 'all';
+type StatusFilter = GoalStatus | 'all';
 
 const STATUS_FILTERS: readonly { value: StatusFilter; label: string }[] = [
   { value: 'all', label: 'All' },
-  ...BUDGET_ITEM_STATUSES.map((status) => ({ value: status, label: BUDGET_ITEM_STATUS_LABELS[status] })),
+  // A goal has the four statuses a budget item has, in the same words.
+  ...GOAL_STATUSES.map((status) => ({ value: status, label: BUDGET_ITEM_STATUS_LABELS[status] })),
 ];
 
 /** The view the page opens on, and the one its plain address means. */
-const DEFAULT_FILTER: StatusFilter = budgetItemStatus.enum.active;
+const DEFAULT_FILTER: StatusFilter = goalStatus.enum.active;
 
 /** The query parameter that names the view (`/goals?status=paused`), so a view can be linked to. */
 const FILTER_PARAM = 'status';
@@ -66,8 +67,8 @@ const DUE_SOON_DAYS = 30;
 
 /**
  * A goal's share of its target, 0 to 100. null for a goal with no target (one made as a budget
- * item): it has no share. What is saved can be below zero (an overspent envelope): that is no
- * share, and the Saved figure says by how much.
+ * item, before goals had a record of their own): it has no share. What is saved can be below zero (a linked account
+ * overdrawn): that is no share, and the Saved figure says by how much.
  */
 const goalProgress = (goal: Goal): number | null => {
   if (goal.target_amount == null) return null;
@@ -105,15 +106,15 @@ const isFunded = (goal: Goal): boolean =>
  */
 const goalPace = (goal: Goal, days: number | null): { text: string; tone: TextTone } | null => {
   if (isFunded(goal)) return { text: 'Funded', tone: 'green' };
-  if (goal.status === budgetItemStatus.enum.completed || goal.status === budgetItemStatus.enum.archived) return null;
+  if (goal.status === goalStatus.enum.completed || goal.status === goalStatus.enum.archived) return null;
   if (days == null) return null;
-  if (days < 0) return goal.status === budgetItemStatus.enum.paused ? null : { text: 'Overdue', tone: 'red' };
+  if (days < 0) return goal.status === goalStatus.enum.paused ? null : { text: 'Overdue', tone: 'red' };
   if (days === 0) return { text: 'Due today', tone: 'amber' };
   return { text: `${days.toLocaleString('en-US')} ${days === 1 ? 'day' : 'days'} left`, tone: days <= DUE_SOON_DAYS ? 'amber' : 'ink' };
 };
 
 /** Whether a goal is done with: completed or archived, so its date is no longer counted to. */
-const isClosed = (goal: Goal): boolean => goal.status === budgetItemStatus.enum.completed || goal.status === budgetItemStatus.enum.archived;
+const isClosed = (goal: Goal): boolean => goal.status === goalStatus.enum.completed || goal.status === goalStatus.enum.archived;
 
 /**
  * The goals by the days left, fewest first, so the most overdue lead and the furthest off
@@ -141,11 +142,11 @@ const monthlyTotal = (goals: readonly Goal[]): number =>
 const GoalCard: React.FC<{ goal: Goal; today: string }> = ({ goal, today }) => {
   const nameId = useId();
   const updateGoal = useUpdateGoalMutation();
-  // Completing changes the goal's status and nothing else (its links, its history and its line
-  // on the Budget page stay), and the editor's Status sets it back: no confirmation to answer.
+  // Completing changes the goal's status and nothing else (its links and its history stay), and
+  // the editor's Status sets it back: no confirmation to answer.
   const markComplete = async () => {
     try {
-      await updateGoal.mutateAsync({ uuid: goal.uuid, data: { status: budgetItemStatus.enum.completed } });
+      await updateGoal.mutateAsync({ uuid: goal.uuid, data: { status: goalStatus.enum.completed } });
       toast.success(`${goal.name} marked complete`);
     } catch (error) {
       logger.error({ err: error, goalUuid: goal.uuid }, 'Failed to mark goal complete');
@@ -181,7 +182,7 @@ const GoalCard: React.FC<{ goal: Goal; today: string }> = ({ goal, today }) => {
                 </TextLink>
               </Flex>
             )}
-            {goal.status !== budgetItemStatus.enum.active && (
+            {goal.status !== goalStatus.enum.active && (
               <Box position="absolute" top="3" left="3">
                 <Badge variant="solid">{BUDGET_ITEM_STATUS_LABELS[goal.status]}</Badge>
               </Box>
@@ -244,7 +245,7 @@ const GoalCard: React.FC<{ goal: Goal; today: string }> = ({ goal, today }) => {
             )}
 
             <Grid columns="2" gap="2" mt="auto">
-              {goal.status === budgetItemStatus.enum.active && isFunded(goal) && (
+              {goal.status === goalStatus.enum.active && isFunded(goal) && (
                 <Box gridColumn="1 / -1">
                   <Flex asChild width="100%">
                     <Button
@@ -334,7 +335,7 @@ const GoalsPage: React.FC = () => {
   // Filter by status on the client: the list is one answer, every status in it.
   const shown = statusFilter === 'all' ? allGoals : allGoals.filter((goal) => goal.status === statusFilter);
   const goals = sort === 'days-left' ? byDaysLeft(shown, today) : shown;
-  const activeGoals = allGoals.filter((goal) => goal.status === budgetItemStatus.enum.active);
+  const activeGoals = allGoals.filter((goal) => goal.status === goalStatus.enum.active);
   const plannedMonthly = monthlyTotal(activeGoals);
   const addGoal = (
     <Button asChild size="3">
@@ -375,7 +376,7 @@ const GoalsPage: React.FC = () => {
           allGoals.length === 0 ? (
             <EmptyState
               title="No goals yet"
-              description="A goal is a target amount and a date. Link accounts or envelopes to it, and Nuggets tracks what is saved."
+              description="A goal is a target amount and a date. Link the accounts you save it in, and Nuggets tracks what is saved."
               action={
                 <Button asChild variant="soft" color="gray">
                   <Link to="/goals/add">Create your first goal</Link>

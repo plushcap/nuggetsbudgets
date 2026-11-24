@@ -39,7 +39,7 @@ interface DashboardSummaryProps {
   paths: DashboardPaths;
 }
 
-/** Where the month's income has gone: spending, envelopes, goals, and what is left. */
+/** Where the month's income has gone: spending, envelopes, and what is left. (A savings goal isn't in the budget.) */
 const IncomeBar: React.FC<{ budget: DashboardBudget; monthName: string; isCurrentMonth: boolean; leftLabel: string }> = ({
   budget,
   monthName,
@@ -55,7 +55,7 @@ const IncomeBar: React.FC<{ budget: DashboardBudget; monthName: string; isCurren
         overCents > 0 ? (
           // The parts come to more than the income: the bar can only divide their sum, so it says so.
           <>
-            {monthName}’s spending, envelopes and goals come to <strong>{ledgerMoney(centsAmount(amountCents(actual.actualIncome) + overCents))}</strong>,{' '}
+            {monthName}’s spending and envelopes come to <strong>{ledgerMoney(centsAmount(amountCents(actual.actualIncome) + overCents))}</strong>,{' '}
             <strong>{ledgerMoney(centsAmount(overCents))}</strong> more than its <strong>{ledgerMoney(actual.actualIncome)}</strong> of income
           </>
         ) : (
@@ -69,7 +69,6 @@ const IncomeBar: React.FC<{ budget: DashboardBudget; monthName: string; isCurren
         // Monthly spending is pre-signed (negative): the bar shows what was spent.
         { label: 'Spending', amount: centsAmount(-amountCents(actual.monthlyActual)) },
         { label: 'Envelopes', amount: actual.envelopeBudgetAmount },
-        { label: 'Goals', amount: actual.savingsBudgetAmount },
         { label: leftLabel, amount: actual.remaining },
       ]}
     />
@@ -198,7 +197,7 @@ const DashboardSummary: React.FC<DashboardSummaryProps> = ({ data, monthName, mo
         value={figure(data.budget, (figures) => (figures ? <Money amount={figures.actual.remaining} /> : '—'))}
         // Red only below zero, by its cents.
         tone={budget && amountCents(budget.actual.remaining) < 0 ? 'red' : 'ink'}
-        {...(budget ? { note: 'After spending, envelopes and goals' } : {})}
+        {...(budget ? { note: 'After spending and envelopes' } : {})}
       />
 
       <Stat

@@ -435,7 +435,7 @@ export const SpendingBasisNote: React.FC<{ basis: RetirementModelAnswer['spendin
         {left.length > 0 && '.'}
       </Text>
       <Text as="span" size="2" mt="2" className="block">
-        Savings and transfer items aren’t spending: money put into the plan’s accounts is their contributions (Accounts tab).
+        Savings moves and transfer items aren’t spending: money put into the plan’s accounts is their contributions (Accounts tab).
       </Text>
     </Notice>
   );

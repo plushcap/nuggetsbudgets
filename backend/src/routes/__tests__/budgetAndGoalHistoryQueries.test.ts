@@ -179,7 +179,7 @@ describe('Budget and goal history read only their own rows', () => {
     }
     periods.sort((a, b) => a.start.localeCompare(b.start));
 
-    // Envelopes, monthly items, an income item, an envelope goal; one with an auto tag.
+    // Envelopes, monthly items, an income item; one with an auto tag.
     const specs = [
       { name: 'Envelope A', rollover: true, expense: 'Expense', tag: tags[2] },
       { name: 'Envelope B', rollover: true, expense: 'Expense', tag: null },
@@ -273,13 +273,14 @@ describe('Budget and goal history read only their own rows', () => {
       [accounts.savings.id, accounts.card.id],
     );
 
-    goalUuid = (await one(
-      `INSERT INTO budget_items (name, expense_type, type, status) VALUES ($1, 'Savings', 'Goal', 'paused') RETURNING id, uuid`,
+    const goal = await one(
+      `INSERT INTO goals (name, status) VALUES ($1, 'paused') RETURNING id, uuid`,
       [`Goal ${stamp}`],
-    )).uuid;
-    const goalId = (await one('SELECT id FROM budget_items WHERE uuid = $1', [goalUuid])).id;
+    );
+    goalUuid = goal.uuid;
+    const goalId = goal.id;
     for (const account of [accounts.checking, accounts.savings, accounts.empty, accounts.card]) {
-      await pool.query('INSERT INTO budget_item_accounts (budget_item_id, account_id) VALUES ($1, $2)', [goalId, account.id]);
+      await pool.query('INSERT INTO goal_accounts (goal_id, account_id) VALUES ($1, $2)', [goalId, account.id]);
     }
   }, 120_000);
 

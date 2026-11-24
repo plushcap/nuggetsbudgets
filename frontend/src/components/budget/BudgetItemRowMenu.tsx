@@ -5,7 +5,7 @@ import { Activity, Archive, ArrowRightLeft, Eye, MoreHorizontal, Pencil } from '
 export interface BudgetItemRowMenuProps {
   onView: () => void;
   onEdit: () => void;
-  /** Archive, merge or delete it. Left out for a row that can't (a goal's, which its own page retires). */
+  /** Archive, merge or delete it. Left out for a row that can't (a closed month's, which is read-only). */
   onRetire?: (() => void) | undefined;
   /** Move budget to or from it: in the menu where the row has no button for it (the phone list). */
   onTransfer?: (() => void) | undefined;

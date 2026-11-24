@@ -19,8 +19,8 @@ import { registerTool, type ToolContext } from './helpers.js';
 /** Said on each field an item's history fixes (the backend's definitionLock.ts). */
 const DEFINITION_LOCK_NOTE =
   'On update it can’t change once the item has history (`definition_locked: true` in `list_budget_items`: a ' +
-  'transaction, money moved or a starting balance, a planned amount in more than one period or in a past or ' +
-  'closed one, or a goal that counts it); a change is then refused with 409 BUDGET_ITEM_DEFINITION_LOCKED. ' +
+  'transaction, money moved or a starting balance, or a planned amount in more than one period or in a past or ' +
+  'closed one); a change is then refused with 409 BUDGET_ITEM_DEFINITION_LOCKED. ' +
   'Sending the value it already has is fine.';
 
 // Field set shared by create + update. Values pass straight through to the
@@ -43,8 +43,9 @@ const budgetItemFields = {
     .optional()
     .describe(
       "Grouping/behavior label for the row. Common values: 'Monthly' (budgeted every period), " +
-        "'Envelope' (accumulates a balance across periods — pair with rollover), 'Goal' (a savings goal), " +
+        "'Envelope' (accumulates a balance across periods — pair with rollover), " +
         "'Fixed'. ('Non-Monthly' is legacy.) For income items this is typically the income label. " +
+        'A savings goal is not a budget item: list_goals and get_goal read goals. ' +
         DEFINITION_LOCK_NOTE,
     ),
   subtype: z
@@ -52,7 +53,7 @@ const budgetItemFields = {
     .optional()
     .describe(
       "Sub-grouping under `type`. Expenses: 'Flexible' (variable spend) or 'Fixed' (set amount); " +
-        "bills use 'Fixed' or 'Recurring Payments'. Income: 'Paycheck' or 'Fixed'. Savings: 'Goal'.",
+        "bills use 'Fixed' or 'Recurring Payments'. Income: 'Paycheck' or 'Fixed'.",
     ),
   priority: z
     .enum(BUDGET_PRIORITIES)
@@ -101,7 +102,7 @@ const budgetItemFields = {
     .coerce
     .number()
     .optional()
-    .describe('For envelopes/savings: the target balance to accumulate (e.g. a sinking-fund or goal target).'),
+    .describe('For envelopes: the target balance to accumulate (e.g. a sinking fund).'),
   rollover_target_date: z
     .string()
     .nullable()

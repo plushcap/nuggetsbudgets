@@ -98,19 +98,21 @@ describe('DashboardSummary', () => {
 
   // The plan check is about the plan (planned income against what it assigns), never about what came in.
   it('checks the plan apart from what is left: over, unassigned or balanced', () => {
-    const plan = (income: string, rent: string, trip: string) =>
+    // Money set aside for savings is a Savings line (Monthly · Fixed): an expense the plan assigns.
+    const plan = (income: string, rent: string, savings: string) =>
       dataWith([
         { id: 1, budget_item_name: 'Pay', expense_type: 'Income', subtype: 'Paycheck', calculated_budget: income, calculated_actual: '10.00' },
         { id: 2, budget_item_name: 'Rent', calculated_budget: rent },
-        { id: 3, budget_item_name: 'Trip', expense_type: 'Savings', type: 'Goal', subtype: 'Goal', calculated_budget: trip },
+        { id: 3, budget_item_name: 'Savings', calculated_budget: savings },
       ]);
 
     const over = show(plan('1000.00', '900.00', '150.25'));
     expect(tile('Plan check').value).toHaveTextContent('Over by $50.25');
     expect(tile('Plan check').link).toHaveAttribute('href', '/budgets?period=2026-10');
     expect(screen.getByText('Plan: assign $50.25 less to balance it')).toBeInTheDocument();
-    // What is left is the statement's: $10.00 in, nothing spent, $150.25 put toward the goal.
-    expect(tile('Left this month').value).toHaveTextContent('($140.25)');
+    // What is left is the statement's: $10.00 in, nothing spent and nothing moved to savings yet.
+    // A savings goal isn't in the budget: no goal's plan comes off it.
+    expect(tile('Left this month').value).toHaveTextContent('$10.00');
     over.unmount();
 
     const unassigned = show(plan('1000.00', '900.00', '40.00'));
@@ -121,16 +123,18 @@ describe('DashboardSummary', () => {
     expect(tile('Plan check').value).toHaveTextContent('Balanced');
   });
 
-  it('draws where the income went: spending, envelopes, goals and what is left', () => {
+  it('draws where the income went: spending, envelopes and what is left, with no share for goals', () => {
     show(
       dataWith([
         { id: 1, budget_item_name: 'Pay', expense_type: 'Income', subtype: 'Paycheck', calculated_budget: '1000.00', calculated_actual: '1000.00' },
         { id: 2, budget_item_name: 'Rent', calculated_budget: '400.00', calculated_actual: '-400.00' },
         { id: 3, budget_item_name: 'Repairs', type: 'Envelope', subtype: 'Flexible', calculated_budget: '300.00' },
-        { id: 4, budget_item_name: 'Trip', expense_type: 'Savings', type: 'Goal', subtype: 'Goal', calculated_budget: '200.00' },
+        // Moved to savings this month: the Savings line's actual, spending as any monthly line's.
+        { id: 4, budget_item_name: 'Savings', calculated_budget: '200.00', calculated_actual: '-200.00' },
       ]),
     );
-    expect(screen.getByRole('img', { name: /Spending 40\.0%, Envelopes 30\.0%, Goals 20\.0%, Left this month 10\.0%/ })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /Spending 60\.0%, Envelopes 30\.0%, Left this month 10\.0%/ })).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /Goals/ })).not.toBeInTheDocument();
     expect(screen.getByText(/of income has gone so far/)).toHaveTextContent('Where October’s $1,000.00 of income has gone so far');
   });
 
@@ -149,16 +153,16 @@ describe('DashboardSummary', () => {
   });
 
   // The bar can only divide the parts' sum: when they come to more than the income, the line above it says so.
-  it('says so when spending, envelopes and goals come to more than the income', () => {
+  it('says so when spending and envelopes come to more than the income', () => {
     show(
       dataWith([
         { id: 1, budget_item_name: 'Pay', expense_type: 'Income', subtype: 'Paycheck', calculated_budget: '1000.00', calculated_actual: '1000.00' },
         { id: 2, budget_item_name: 'Rent', calculated_budget: '600.00', calculated_actual: '-600.00' },
         { id: 3, budget_item_name: 'Repairs', type: 'Envelope', subtype: 'Flexible', calculated_budget: '300.00' },
-        { id: 4, budget_item_name: 'Trip', expense_type: 'Savings', type: 'Goal', subtype: 'Goal', calculated_budget: '200.50' },
+        { id: 4, budget_item_name: 'Savings', calculated_budget: '200.50', calculated_actual: '-200.50' },
       ]),
     );
-    expect(screen.getByText(/more than its/)).toHaveTextContent('October’s spending, envelopes and goals come to $1,100.50, $100.50 more than its $1,000.00 of income');
+    expect(screen.getByText(/more than its/)).toHaveTextContent('October’s spending and envelopes come to $1,100.50, $100.50 more than its $1,000.00 of income');
     expect(screen.queryByText(/of income has gone so far/)).not.toBeInTheDocument();
     expect(tile('Left this month').value).toHaveTextContent('($100.50)');
   });

@@ -10,7 +10,8 @@ import EditGoalPage from '../EditGoalPage';
 import userEvent from '@testing-library/user-event';
 
 /**
- * A goal made through the budget item routes has no target or date. The goal
+ * A goal made as a budget item, before goals were their own record, has no target or date (the
+ * move to the goals table kept it as it was, its plan of 0.00 read as none). The goal
  * answers' strict schemas refused it, so these pages threw in development, and they divided by a
  * missing target. Each answer here is the one the API sends for such a goal, read through the
  * frontend's parse: the pages say it has none, with no NaN.
@@ -22,18 +23,18 @@ vi.mock('@nivo/line', () => ({ ResponsiveLine: () => null }));
 
 const UUID = '01a1c68a-a00f-72ab-a7ac-89232efa7f74';
 const row = {
-  id: 457, uuid: UUID, name: 'Made as an item', description: null, target_amount: null, target_date: null,
-  estimated_monthly_contribution: '0.00', image_path: null, status: 'active',
+  uuid: UUID, name: 'Made as an item', description: null, notes: null, instructions: null, target_amount: null, target_date: null,
+  estimated_monthly_contribution: null, image_path: null, status: 'active',
   created_at: '2026-11-10T17:38:56.134Z', updated_at: '2026-11-10T17:38:56.134Z',
 };
 const listed = {
-  ...row, account_count: '0', budget_item_count: '0', current_progress: 0,
+  ...row, account_count: '0', current_progress: 0,
   progress_percentage: null, remaining_amount: null, projected_completion_date: null,
 };
 const one = {
-  ...row, current_progress: 0, total_from_accounts: 0, total_from_budget_items: 0, progress_percentage: null, remaining_amount: null,
-  associated_accounts: [], associated_budget_items: [],
-  progress_history: [{ snapshot_date: '2026-11-10', total_from_accounts: '0.00', total_from_budget_items: '0.00', total_progress: '0.00' }],
+  ...row, current_progress: 0, total_from_accounts: 0, progress_percentage: null, remaining_amount: null,
+  associated_accounts: [],
+  progress_history: [{ snapshot_date: '2026-11-10', total_from_accounts: '0.00', total_progress: '0.00' }],
   projection: {
     currentProgress: 0, targetAmount: null, remainingAmount: null, pastPerformanceMonths: null, plannedContributionMonths: null,
     pastPerformanceDate: null, plannedContributionDate: null,
@@ -76,7 +77,6 @@ describe('a goal with no target or date', () => {
     const api = mockApi({
       [`GET /goals/:uuid`]: { goal: one },
       'GET /accounts': { accounts: [] },
-      'GET /budgets/items': [],
     });
     renderWithProviders(
       <Theme><Routes><Route path="/goals/:uuid/edit" element={<EditGoalPage />} /></Routes></Theme>,

@@ -36,8 +36,9 @@ export function registerBudgetPeriodTools(server: McpServer, ctx: ToolContext): 
     title: 'Budget allocations for a period',
     description:
       'Return every budget item’s allocation and remaining spend for a given period, and the period’s totals as the Budget page and Close-Out show them ' +
-      '(`totals`: actualIncome, monthlyActual, envelopeBudgetAmount, savingsBudgetAmount, remaining, fixedRemaining, estimatedRemaining; ' +
-      '`subtotals`: the income, savings and expense sections’ budget, actual, transfers and remaining, and each expense type’s and subtype’s; savings counts the period’s goals, the active ones and any other with money in the period, as the Budget page lists them). ' +
+      '(`totals`: actualIncome, monthlyActual, envelopeBudgetAmount, remaining, fixedRemaining, estimatedRemaining; ' +
+      '`subtotals`: the income and expense sections’ budget, actual, transfers and remaining, and each expense type’s and subtype’s). ' +
+      'Savings goals are not in the budget (list_goals): money set aside counts as the budget line it is filed under, such as a Savings expense line. ' +
       "Amounts are in the tenant's currency (get_general_settings), pre-signed (spending negative), worked out in whole cents.",
     inputSchema: { uuid: z.string().uuid() },
     readOnly: true,

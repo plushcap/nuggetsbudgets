@@ -122,6 +122,10 @@ export const exportAccountTransactions = async (accountUuid: string, params?: Ex
 export const exportBudgetItems = async (options?: ExportDownloadOptions): Promise<Blob> =>
   readCsvDownload(await fetch(`${API_BASE_URL}/export/budget-items`, { method: 'GET', headers: getAuthHeaders(), signal: options?.signal ?? null }), options);
 
+/** Every savings goal (archived ones too), with its target and the accounts it counts. */
+export const exportGoals = async (options?: ExportDownloadOptions): Promise<Blob> =>
+  readCsvDownload(await fetch(`${API_BASE_URL}/export/goals`, { method: 'GET', headers: getAuthHeaders(), signal: options?.signal ?? null }), options);
+
 export const exportAccounts = async (options?: ExportDownloadOptions): Promise<Blob> =>
   readCsvDownload(await fetch(`${API_BASE_URL}/export/accounts`, { method: 'GET', headers: getAuthHeaders(), signal: options?.signal ?? null }), options);
 

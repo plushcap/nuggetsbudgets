@@ -39,8 +39,10 @@ const seed = (): BudgetPeriodItemWire[] => [
     id: 3, budget_item_name: 'Groceries', expense_type: 'Expense', type: 'Monthly', subtype: 'Flexible',
     calculated_budget: '600.25', calculated_actual: '-410.05', calculated_remaining: '190.20',
   }),
+  // Money set aside: a Savings line (Monthly · Fixed), the checking side of the month's savings
+  // move filed under it. A savings goal isn't a budget item: the page lists none.
   budgetPeriodItem(october, {
-    id: 4, budget_item_name: 'Emergency fund', expense_type: 'Savings', type: 'Goal', subtype: 'Goal',
+    id: 4, budget_item_name: 'Savings', expense_type: 'Expense', type: 'Monthly', subtype: 'Fixed',
     calculated_budget: '400.00', calculated_actual: '-400.00', calculated_remaining: '0.00',
   }),
 ];
@@ -105,18 +107,17 @@ describe('BudgetPage', () => {
 
     expect(await screen.findAllByText('Paycheck')).not.toHaveLength(0);
     expect(planLine('Income')).toBe('Income$5,000.00');
-    expect(planLine('Expenses')).toBe('Expenses($2,100.35)');
-    expect(planLine('Savings')).toBe('Savings($400.00)');
-    // 5,000.00 − 2,100.35 − 400.00
+    // The Savings line is one of the expenses: the plan has no savings line of its own.
+    expect(planLine('Expenses')).toBe('Expenses($2,500.35)');
+    expect(within(card('Plan balance')).queryByText('Savings')).toBeNull();
+    // 5,000.00 − 2,500.35
     expect(figure('plan-balance')).toHaveTextContent('$2,499.65');
 
     // Each group's header has one line of totals: its items' budget, actual and remaining.
     // Actuals are pre-signed: spending shows negative, in parentheses.
     expect(groupHeader('Income')).toBe('Income$5,000.00$5,000.00$0.00');
     expect(groupHeader('Monthly · Flexible')).toBe('Monthly · Flexible$600.25($410.05)$190.20');
-    expect(groupHeader('Monthly · Fixed')).toBe('Monthly · Fixed$1,500.10($1,500.10)$0.00');
-    // What the goals set aside shows as its size, as each goal's row does.
-    expect(groupHeader('Goals')).toBe('Goals$400.00$400.00$0.00');
+    expect(groupHeader('Monthly · Fixed')).toBe('Monthly · Fixed$1,900.10($1,900.10)$0.00');
     expect(api.unhandled).toEqual([]);
   });
 
@@ -156,31 +157,27 @@ describe('BudgetPage', () => {
     expect(statuses('Groceries')).toEqual(['Near limit', 'Near limit']);
     // An income item received in full is Received (it read Spent).
     expect(statuses('Paycheck')).toEqual(['Received', 'Received']);
-    // A goal shows what it set aside, as a size, and Funded once that is its budget (it read Spent).
-    expect(statuses('Emergency fund')).toEqual(['Funded', 'Funded']);
+    // The Savings line moved in full: Paid, as any fixed line spent to the cent (a goal's "Funded" is gone).
+    expect(statuses('Savings')).toEqual(['Paid', 'Paid']);
   });
 
-  // The desktop grid listed and totalled the active goals only, while the mobile
-  // list and the Plan card counted every goal: a paused goal's budget this month was in one and
-  // not the other. Both list the period's goals now: active, or with money in the period.
-  it("lists the period's goals in both layouts: a paused one with money this month, not a finished one with none", async () => {
-    items = [
-      ...seed(),
-      budgetPeriodItem(october, {
-        id: 5, budget_item_name: 'Car', expense_type: 'Savings', type: 'Goal', subtype: 'Goal', status: 'paused',
-        calculated_budget: '25.00', calculated_actual: '0.00', calculated_remaining: '25.00',
-      }),
-      budgetPeriodItem(october, {
-        id: 6, budget_item_name: 'Old trip', expense_type: 'Savings', type: 'Goal', subtype: 'Goal', status: 'completed',
-        calculated_budget: '0.00', calculated_actual: '0.00', calculated_remaining: '0.00',
-      }),
-    ];
+  // Goals left the budget: the page has no Goals group, and Left this month is income plus the
+  // monthly actual less the envelope budgets, with nothing taken off for a goal.
+  it('has no Goals group, and takes nothing off what is left for goals', async () => {
     api = mockApi(routes());
     renderPage();
     expect(await screen.findAllByText('Paycheck')).not.toHaveLength(0);
-    // The phone's row, then the wide list's.
-    expect(screen.getAllByRole('link', { name: 'Car' })).toHaveLength(2);
-    expect(screen.queryAllByRole('link', { name: 'Old trip' })).toHaveLength(0);
+    expect(screen.queryAllByRole('button', { name: 'Goals' })).toHaveLength(0);
+    expect(screen.queryByText('Goals')).toBeNull();
+    // The Savings line is an expense row of its own page, in Monthly · Fixed.
+    for (const link of screen.getAllByRole('link', { name: 'Savings' })) {
+      expect(link).toHaveAttribute('href', `/budget-items/${items[3].budget_item_uuid}/view`);
+    }
+    // 5,000.00 − 1,500.10 − 410.05 − 400.00 (what was moved to savings): no goal budget comes off.
+    expect(figure('actual-remaining')).toHaveTextContent('$2,689.85');
+    expect(actualLine('Spent, monthly')).toBe('Spent, monthly($2,310.15)');
+    expect(within(card('Actual remaining')).queryByText('Saved to goals')).toBeNull();
+    expect(screen.getByText('Planned against actual for every income source and expense.')).toBeInTheDocument();
   });
 
   // A screen reader heard "$600.25, button", with no item.
@@ -191,7 +188,7 @@ describe('BudgetPage', () => {
 
     const named = (name: string, amount: string) => screen.queryAllByRole('button', { name: `Edit budget for ${name}, ${amount}` }).length;
     // The wide list's row and the phone's: jsdom shows both lists.
-    expect([named('Paycheck', '$5,000.00'), named('Rent', '$1,500.10'), named('Groceries', '$600.25'), named('Emergency fund', '$400.00')])
+    expect([named('Paycheck', '$5,000.00'), named('Rent', '$1,500.10'), named('Groceries', '$600.25'), named('Savings', '$400.00')])
       .toEqual([2, 2, 2, 2]);
     expect(screen.queryAllByRole('button', { name: /^-?\$[\d,.]+$/ }).map((b) => b.textContent)).toEqual([]);
   });
@@ -208,7 +205,7 @@ describe('BudgetPage', () => {
     await user.type(field, '650.40{Enter}');
 
     // The edit shows at once, before the (debounced) save.
-    expect(planLine('Expenses')).toBe('Expenses($2,150.50)');
+    expect(planLine('Expenses')).toBe('Expenses($2,550.50)');
 
     await waitFor(() => expect(api.calls('PUT /budgets/period-items/:uuid/budget')).toHaveLength(1));
     const [put] = api.calls('PUT /budgets/period-items/:uuid/budget');
@@ -222,7 +219,7 @@ describe('BudgetPage', () => {
 
     // After the save the page shows what the API now holds.
     expect((await screen.findAllByRole('button', { name: 'Edit budget for Groceries, $650.40' })).length).toBeGreaterThan(0);
-    expect(planLine('Expenses')).toBe('Expenses($2,150.50)');
+    expect(planLine('Expenses')).toBe('Expenses($2,550.50)');
   });
 
   it("shows the server's reason when a budget edit is refused, and the totals go back", async () => {
@@ -238,7 +235,7 @@ describe('BudgetPage', () => {
     const { default: toast } = await import('react-hot-toast');
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Budget period is closed'));
     // The page stays, and shows what the server still holds, not the refused amount.
-    await waitFor(() => expect(planLine('Expenses')).toBe('Expenses($2,100.35)'));
+    await waitFor(() => expect(planLine('Expenses')).toBe('Expenses($2,500.35)'));
     expect(screen.getAllByRole('button', { name: 'Edit budget for Groceries, $600.25' }).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: 'Edit budget for Groceries, $650.00' })).toBeNull();
   });
@@ -341,9 +338,9 @@ describe('BudgetPage', () => {
         id: 1, budget_item_name: 'Paycheck', expense_type: 'Income', type: 'Monthly', subtype: 'Paycheck',
         calculated_budget: '100.00', calculated_actual: '100.00',
       }),
-      // A goal budgeted below zero (money taken back out of it).
+      // An envelope budgeted below zero (money taken back out of it).
       budgetPeriodItem(october, {
-        id: 4, budget_item_name: 'Emergency fund', expense_type: 'Savings', type: 'Goal', subtype: 'Goal',
+        id: 4, budget_item_name: 'Repairs', expense_type: 'Expense', type: 'Envelope', subtype: 'Flexible',
         calculated_budget: '-5.00', calculated_actual: '0.00', calculated_remaining: '-5.00',
       }),
     ];
@@ -355,12 +352,12 @@ describe('BudgetPage', () => {
     renderPage();
 
     expect(await screen.findByRole('region', { name: 'Envelope account' })).toBeInTheDocument();
-    expect(planLine('Expenses')).toBe('Expenses$0.00');
-    expect(planLine('Savings')).toBe('Savings$5.00');
-    // 100 − 0 − (−5)
+    expect(planLine('Expenses')).toBe('Expenses$5.00');
+    // 100 − (−5)
     expect(figure('plan-balance')).toHaveTextContent('$105.00');
-    expect(actualLine('Planned envelopes')).toBe('Planned envelopes$0.00');
-    expect(actualLine('Saved to goals')).toBe('Saved to goals$5.00');
+    expect(actualLine('Spent, monthly')).toBe('Spent, monthly$0.00');
+    expect(actualLine('Planned envelopes')).toBe('Planned envelopes$5.00');
+    expect(within(card('Actual remaining')).queryByText('Saved to goals')).toBeNull();
     expect(envelopeLine('Envelope savings')).toBe('Envelope savings$0.00');
   });
 

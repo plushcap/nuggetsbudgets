@@ -231,9 +231,9 @@ describe('Budgets /items API', () => {
   // The amounts went to the database unchecked, which rounded 12.345 to 12.35 and answered
   // text that isn't a number with a 500.
   describe('the amounts, on create and update', () => {
-    const AMOUNTS = ['default_budget_amount', 'recurring_payment_amount', 'rollover_target_amount', 'goal_target_amount'] as const;
+    const AMOUNTS = ['default_budget_amount', 'recurring_payment_amount', 'rollover_target_amount'] as const;
     const stored = async (uuid: string) => (await pool.query(
-      `SELECT default_budget_amount, recurring_payment_amount, rollover_target_amount, goal_target_amount FROM budget_items WHERE uuid = $1`,
+      `SELECT default_budget_amount, recurring_payment_amount, rollover_target_amount FROM budget_items WHERE uuid = $1`,
       [uuid]
     )).rows[0];
 
@@ -244,8 +244,7 @@ describe('Budgets /items API', () => {
         expect(res.body.code).toBe('VALIDATION_ERROR');
         expect(res.body.details[0]).toMatchObject({ field, message: expect.stringContaining(field) });
       }
-      // A goal's target is the goal routes' to set: these take it checked, and keep none.
-      const kept = field === 'goal_target_amount' ? null : '12.34';
+      const kept = '12.34';
       const item = await createItem({ [field]: '12.34' });
       expect((await stored(item.uuid))[field]).toBe(kept);
 
@@ -258,8 +257,8 @@ describe('Budgets /items API', () => {
     });
 
     it('takes numbers, decimal text, null and empty, as the forms and the MCP tools send them', async () => {
-      const item = await createItem({ default_budget_amount: 25.5, recurring_payment_amount: '300', rollover_target_amount: null, goal_target_amount: '' });
-      expect(await stored(item.uuid)).toEqual({ default_budget_amount: '25.50', recurring_payment_amount: '300.00', rollover_target_amount: null, goal_target_amount: null });
+      const item = await createItem({ default_budget_amount: 25.5, recurring_payment_amount: '300', rollover_target_amount: '' });
+      expect(await stored(item.uuid)).toEqual({ default_budget_amount: '25.50', recurring_payment_amount: '300.00', rollover_target_amount: null });
       await request(app).put(`/api/budgets/items/${item.uuid}`).send({ default_budget_amount: 0, rollover_target_amount: '1,000' }).expect(400);
       await request(app).put(`/api/budgets/items/${item.uuid}`).send({ default_budget_amount: -0.5, rollover_target_amount: '9999999999.99' }).expect(200);
       expect(await stored(item.uuid)).toMatchObject({ default_budget_amount: '-0.50', rollover_target_amount: '9999999999.99' });

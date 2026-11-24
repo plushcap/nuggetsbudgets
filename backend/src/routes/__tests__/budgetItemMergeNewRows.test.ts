@@ -137,16 +137,15 @@ describe('Budget item merges and new period rows', () => {
     expect(await left(now!)).toBe('50.00');
   });
 
-  /** A goal linking `s`, and a connection holding its row: the merge pauses there, after it has moved S's events. */
+  /** A matching rule of `s`, and a connection holding its row: the merge pauses there, after it has moved S's events. */
   async function pausedMerge(s: { id: number; uuid: string }, t: { uuid: string }) {
-    const goal = await one<{ id: number }>(
-      `INSERT INTO budget_items (name, expense_type, type, subtype, goal_target_amount) VALUES ($1, 'Savings', 'Goal', 'Goal', 1000) RETURNING id`,
-      [`Goal ${++seq}`]
+    const rule = await one<{ id: number }>(
+      `INSERT INTO budget_item_matching_rules (budget_item_id, method, matching_text) VALUES ($1, 'contains', $2) RETURNING id`,
+      [s.id, `Rule ${++seq}`]
     );
-    await one('INSERT INTO goal_budget_items (goal_id, budget_item_id, valid_from) VALUES ($1, $2, $3) RETURNING id', [goal.id, s.id, '2020-01-01']);
     const gate = await tenant.pool.connect();
     await gate.query('BEGIN');
-    await gate.query('SELECT id FROM budget_items WHERE id = $1 FOR NO KEY UPDATE', [goal.id]);
+    await gate.query('SELECT id FROM budget_item_matching_rules WHERE id = $1 FOR UPDATE', [rule.id]);
     const gatePid = await pidOf(gate);
     const merging = merge(s, t);
     let mergePid = 0;
@@ -165,7 +164,7 @@ describe('Budget item merges and new period rows', () => {
   }
 
   it("a period created while the merge runs doesn't leave the merged item a row or its default budget", async () => {
-    // Two envelopes: the goal that pauses the merge counts only envelopes. S is empty, as a merged envelope must be.
+    // Two envelopes. S is empty, as a merged envelope must be.
     const t = await item('envelope', { 0: 50 });
     const s = await item('envelope', { 0: 0 }, 100);
     const paused = await pausedMerge(s, t);

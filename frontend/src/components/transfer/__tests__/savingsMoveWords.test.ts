@@ -25,7 +25,7 @@ const drawing = (side: SavingsMoveSide['side'], amount: number | null = 500): Sa
 const savingsLine = { name: 'Savings', expense_type: 'Expense', type: 'Monthly' };
 const fromSavings = { name: 'From savings', expense_type: 'Income', type: 'Monthly' };
 const carFund = { name: 'Car fund', expense_type: 'Expense', type: 'Envelope' };
-const goal = { name: 'New car', expense_type: 'Savings', type: 'Goal' };
+const transferLine = { name: 'Card payments', expense_type: 'Transfer', type: 'Monthly' };
 
 describe('a savings move side’s words', () => {
   it('signs the amount as the side counts it, and has none without one', () => {
@@ -101,11 +101,11 @@ describe('a savings move side’s words', () => {
     );
   });
 
-  it('says nothing when the sign fits the item’s kind, or for a goal, which no total counts by its actual', () => {
+  it('says nothing when the sign fits the item’s kind, or for a Transfer line, which no total counts by its actual', () => {
     expect(savingsMoveMismatch(saving('from'), savingsLine)).toBeNull();
     expect(savingsMoveMismatch(drawing('to'), fromSavings)).toBeNull();
-    expect(savingsMoveMismatch(saving('from'), goal)).toBeNull();
-    expect(savingsMoveMismatch(saving('to'), goal)).toBeNull();
+    expect(savingsMoveMismatch(saving('from'), transferLine)).toBeNull();
+    expect(savingsMoveMismatch(saving('to'), transferLine)).toBeNull();
   });
 
   it('confirms the side by its account and signed amount, and what a side that doesn’t fit does', () => {

@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import { calendarDay, isPositiveDecimal, moneyInput, queryCalendarDay, queryEnum, queryInt, rowIdInput } from './primitives.js';
-import { budgetItemStatus } from './vocabulary.js';
+import { goalStatus } from './vocabulary.js';
 
 /**
- * Goals entity (response coercion focus, for goal amounts).
- * All numeric fields are lenient (coerce-if-present, allow null/absent) so a
- * partial goal payload never fails to coerce.
+ * Goals: a savings goal is its own record (goals), not part of the budget. Its progress is the
+ * balances of the accounts linked to it. The requests the goal routes take; the answers'
+ * schemas are in budgetResponses.ts.
  */
 
 /**
@@ -15,32 +15,32 @@ import { budgetItemStatus } from './vocabulary.js';
  * them in cents, so 12.345 or "1e2" is refused rather than rounded or read as 100.
  */
 export const goalCreateSchema = z.object({
-  name: z.string().min(1, 'name is required'),
+  // goals.name is VARCHAR(100): a longer one was the database's error, a 500.
+  name: z.string().min(1, 'name is required').max(100, 'name may be at most 100 characters'),
   description: z.string().nullable().optional(),
+  /** The household's own notes on the goal. */
+  notes: z.string({ error: 'notes must be text' }).nullable().optional(),
+  /** Free-form context for AI agents (the MCP tools read it), distinct from notes. */
+  instructions: z.string({ error: 'instructions must be text' }).nullable().optional(),
   target_amount: moneyInput('Target amount must be a number').refine(isPositiveDecimal, 'Target amount must be greater than 0'),
   // A real day (calendarDay): 2026-02-30 was the database's error, a 500.
   target_date: z.string({ error: 'target_date is required' }).min(1, 'target_date is required').pipe(calendarDay),
   estimated_monthly_contribution: moneyInput('estimated_monthly_contribution must be a number').nullable().optional(),
-  // budget_items.status's CHECK: anything else was a database error (a 500).
-  status: budgetItemStatus.default('active'),
+  // goals.status's CHECK: anything else was a database error (a 500).
+  status: goalStatus.default('active'),
 });
 export type GoalCreateInput = z.infer<typeof goalCreateSchema>;
 /** What a client sends to create a goal: null, or left out, where the route takes either. */
 export type GoalCreateRequest = z.input<typeof goalCreateSchema>;
 
 /** PUT /api/goals/:uuid body: the fields to change, each read as POST reads it. */
-export const goalUpdateSchema = goalCreateSchema.extend({ status: budgetItemStatus }).partial();
+export const goalUpdateSchema = goalCreateSchema.extend({ status: goalStatus }).partial();
 export type GoalUpdateInput = z.infer<typeof goalUpdateSchema>;
 export type GoalUpdateRequest = z.input<typeof goalUpdateSchema>;
 
 /** POST /api/goals/:uuid/accounts body: the account to link, by its id. */
 export const goalAccountLinkSchema = z.object({
   account_id: rowIdInput('account_id is required'),
-});
-
-/** POST /api/goals/:uuid/budget-items body: the envelope to link, by its id. */
-export const goalBudgetItemLinkSchema = z.object({
-  budget_item_id: rowIdInput('budget_item_id is required'),
 });
 
 /** GET /api/goals/:uuid/progress-history: the range, each end a calendar date (calendarDay's years). */

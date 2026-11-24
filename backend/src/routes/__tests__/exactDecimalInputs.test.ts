@@ -125,25 +125,25 @@ describe('Request decimals are read exactly', () => {
       name: 'POST /goals target_amount',
       send: (v) => request(app).post('/api/goals').send({ name: `Goal ${ticker('G')}`, target_amount: v, target_date: '2030-01-01' }),
       tooPrecise: '1234.567', tooLarge: '10000000000', valid: '1234.5', stored: '1234.50',
-      read: (res) => value('SELECT goal_target_amount::text AS v FROM budget_items WHERE uuid = $1', [res.body.goal.uuid]),
+      read: (res) => value('SELECT target_amount::text AS v FROM goals WHERE uuid = $1', [res.body.goal.uuid]),
     },
     {
       name: 'POST /goals estimated_monthly_contribution',
       send: (v) => request(app).post('/api/goals').send({ name: `Goal ${ticker('G')}`, target_amount: 100, target_date: '2030-01-01', estimated_monthly_contribution: v }),
       tooPrecise: '100.505', tooLarge: '10000000000', valid: '100.5', stored: '100.50',
-      read: (res) => value('SELECT default_budget_amount::text AS v FROM budget_items WHERE uuid = $1', [res.body.goal.uuid]),
+      read: (res) => value('SELECT monthly_amount::text AS v FROM goals WHERE uuid = $1', [res.body.goal.uuid]),
     },
     {
       name: 'PUT /goals/:uuid target_amount',
       send: (v) => request(app).put(`/api/goals/${goalUuid}`).send({ target_amount: v }),
       tooPrecise: '1234.567', tooLarge: '10000000000', valid: '2500.75', stored: '2500.75',
-      read: () => value('SELECT goal_target_amount::text AS v FROM budget_items WHERE uuid = $1', [goalUuid]),
+      read: () => value('SELECT target_amount::text AS v FROM goals WHERE uuid = $1', [goalUuid]),
     },
     {
       name: 'PUT /goals/:uuid estimated_monthly_contribution',
       send: (v) => request(app).put(`/api/goals/${goalUuid}`).send({ estimated_monthly_contribution: v }),
       tooPrecise: '0.001', tooLarge: '10000000000', valid: '75', stored: '75.00',
-      read: () => value('SELECT default_budget_amount::text AS v FROM budget_items WHERE uuid = $1', [goalUuid]),
+      read: () => value('SELECT monthly_amount::text AS v FROM goals WHERE uuid = $1', [goalUuid]),
     },
     // ------------------------------------------------------------- securities
     {

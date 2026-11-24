@@ -112,7 +112,9 @@ const CloseOutPage: React.FC = () => {
     if (saved) return savedStatementFigures(saved);
     if (budgetPeriodItems.length === 0) return null;
     const { remaining, ...figures } = calculateActualRemaining(budgetPeriodItems);
-    return { ...figures, actualRemaining: remaining };
+    // Today's figures take nothing off for goals: a savings goal isn't in the budget. Only a
+    // statement saved while goals were in it has "Less: saved to goals".
+    return { ...figures, actualRemaining: remaining, savedToGoals: null };
   }, [budgetPeriodItems, saved]);
 
   // In whole cents: an item a cent over is overspent, as the Dashboard counts it.
@@ -258,8 +260,14 @@ const CloseOutPage: React.FC = () => {
                   <KeyValueList>
                     <KeyValueRow plain label="Actual income" value={<Money amount={statement.actualIncome} />} />
                     <KeyValueRow label="Less: spent, monthly expenses" value={<Money amount={statement.monthlyActual} />} />
-                    <KeyValueRow label="Less: planned envelopes" value={<Money amount={-statement.envelopeBudgetAmount} />} />
-                    <KeyValueRow label="Less: saved to goals" value={<Money amount={-statement.savingsBudgetAmount} />} rule="ink" />
+                    <KeyValueRow
+                      label="Less: planned envelopes"
+                      value={<Money amount={-statement.envelopeBudgetAmount} />}
+                      {...(statement.savedToGoals == null ? { rule: 'ink' as const } : {})}
+                    />
+                    {statement.savedToGoals != null && (
+                      <KeyValueRow label="Less: saved to goals" value={<Money amount={-statement.savedToGoals} />} rule="ink" />
+                    )}
                     <KeyValueRow total label="Actual remaining" value={<Money amount={statement.actualRemaining} tone="negative" />} />
                     <KeyValueRow label="Less: unpaid fixed bills" value={<Money amount={-statement.fixedRemaining} />} rule="double" />
                     <KeyValueRow total large label="Estimated remaining" value={<Money amount={statement.estimatedRemaining} tone="negative" />} />
