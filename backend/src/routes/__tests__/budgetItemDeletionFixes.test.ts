@@ -237,6 +237,16 @@ describe('Fixing what keeps a budget item from being deleted', () => {
   });
 
   describe('an envelope’s money left', () => {
+    it('reports its starting balance in an open month among what goes, with the month’s planned amounts', async () => {
+      const envelope = await item('Camping gear', { type: 'Envelope', rollover: true });
+      await event(envelope.id, m0.id, 80, 'starting_balance');
+      await event(envelope.id, m0.id, 20);
+      const read = await reportOf(envelope.uuid);
+      const month = read.planned_months.find((entry) => entry.period.uuid === m0.uuid);
+      expect(month?.items).toEqual([{ uuid: envelope.uuid, planned: 20, starting_balance: 80 }]);
+      expect(read.items[0]?.warnings.plans_in_open_months).toBe(2);
+    });
+
     it('previews, then moves it to an envelope of the same kind in this month: this one’s plan falls by it, the other’s rises', async () => {
       const source = await item('Holiday', { type: 'Envelope', rollover: true });
       const target = await item('Travel fund', { type: 'Envelope', rollover: true });
@@ -386,6 +396,17 @@ describe('Fixing what keeps a budget item from being deleted', () => {
       const again = await fix(source, 'delete-attachments', { attachment_uuids: [only.uuid] });
       expect([again.status, again.body.code]).toEqual([404, 'ATTACHMENT_NOT_ON_ITEM']);
     });
+
+    it('deletes one whose file is already gone from the disk: the row goes, nothing fails', async () => {
+      const source = await item('Old receipts');
+      const file = `fix-delete-gone-${Date.now()}-${seq}.pdf`;
+      expect(fs.existsSync(path.join(UPLOAD_DIR, file))).toBe(false);
+      const gone = await attach(source.id, file);
+      const res = await fix(source, 'delete-attachments', { attachment_uuids: [gone.uuid] });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body).toEqual({ deleted: 1, detached: 0 });
+      expect(await one('SELECT count(*)::int AS n FROM attachments WHERE uuid = $1', [gone.uuid])).toEqual({ n: 0 });
+    });
   });
 
   describe('its side of a budget move with an item outside the delete', () => {
@@ -427,6 +448,30 @@ describe('Fixing what keeps a budget item from being deleted', () => {
       const read = await reportOf(source.uuid);
       expect(read.items[0]?.blockers.moves).toEqual([]);
       expect(read.can_delete).toBe(true);
+    });
+
+    it('moves a side of a move recorded the older way (two budget changes, one pointing at the other); a planned amount alone is no move (404)', async () => {
+      const source = await item('Hobbies');
+      const outside = await item('Crafts');
+      const target = await item('Pastimes');
+      const plain = await event(source.id, m0.id, 30);
+      const mine = await event(source.id, m0.id, -12);
+      const theirs = await event(outside.id, m0.id, 12);
+      await tenant.pool.query('UPDATE budget_period_transactions SET related_transaction_id = $1 WHERE id = $2', [mine.id, theirs.id]);
+      const outsideBefore = await figures(outside.id, m0.id);
+      expect((await reportOf(source.uuid)).items[0]?.blockers.moves.map((m) => m.event_uuid)).toEqual([mine.uuid]);
+
+      const alone = await fix(source, 'move-transfers', { into_uuid: target.uuid, event_uuids: [mine.uuid, plain.uuid] });
+      expect([alone.status, alone.body.code]).toEqual([404, 'BUDGET_MOVE_NOT_FOUND']);
+      expect(await one('SELECT budget_item_id FROM budget_period_transactions WHERE id = $1', [mine.id])).toEqual({ budget_item_id: source.id });
+
+      const res = await fix(source, 'move-transfers', { into_uuid: target.uuid, event_uuids: [mine.uuid] });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body).toMatchObject({ preview: false, moved: 1 });
+      expect(await one('SELECT budget_item_id FROM budget_period_transactions WHERE id = $1', [mine.id])).toEqual({ budget_item_id: target.id });
+      expect(await one('SELECT related_transaction_id FROM budget_period_transactions WHERE id = $1', [theirs.id])).toEqual({ related_transaction_id: mine.id });
+      expect(await figures(outside.id, m0.id)).toEqual(outsideBefore);
+      expect((await reportOf(source.uuid)).items[0]?.blockers.moves).toEqual([]);
     });
 
     it('refuses the item on the other side (400), another kind (409), a closed month (409), and a move that isn’t the item’s (404)', async () => {

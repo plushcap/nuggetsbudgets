@@ -98,11 +98,11 @@ export async function tenantPeriods(): Promise<TenantPeriod[]> {
 }
 
 /**
- * The current open period: of the periods after every closed one (that `holds` keeps, all by
- * default), the one the household's today falls in, else the latest that has started, else the
- * earliest ahead (the choice startingBalanceFiling makes for a correction). Null when none.
+ * The current open period: of the periods after every closed one (that `holds` keeps), the one
+ * the household's today falls in, else the latest that has started, else the earliest ahead (the
+ * choice startingBalanceFiling makes for a correction). Null when none.
  */
-export function currentOpenPeriod(periods: readonly TenantPeriod[], holds: (period: TenantPeriod) => boolean = () => true): TenantPeriod | null {
+export function currentOpenPeriod(periods: readonly TenantPeriod[], holds: (period: TenantPeriod) => boolean): TenantPeriod | null {
   let lastClosed = -1;
   periods.forEach((period, index) => {
     if (period.closed) lastClosed = index;
