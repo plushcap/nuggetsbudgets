@@ -536,7 +536,7 @@ describe('Spending: the basis, loans and one-offs', () => {
     expect(text).toContain(`7 transactions not yet reviewed (${money(31_250)})`);
     expect(text).toContain(`archived item (Old gym), ${money(4_000)} a month`);
     expect(text).toContain(`12 loan payments booked as transfers, ${money(30_000)} a month`);
-    expect(text).toContain('Savings and transfer items aren’t spending');
+    expect(text).toContain('Savings moves and transfer items aren’t spending');
   });
 
   it('lists the loans with what is owed, the payment and the payoff', async () => {

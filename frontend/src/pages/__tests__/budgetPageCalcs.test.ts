@@ -20,38 +20,33 @@ const item = (over: Partial<BudgetPeriodItem> & { uuid: string }): BudgetPeriodI
     ...over,
   } as BudgetPeriodItem);
 
-// Shared fixture covering all three sections + an excluded Transfer item.
+// Shared fixture covering both sections + an excluded Transfer item. (A savings goal isn't a
+// budget item: the Budget page has no section for goals.)
 const fixture = (): BudgetPeriodItem[] => [
   item({ uuid: 'i1', expense_type: 'Income', budget_item_name: 'Zebra', calculated_budget: 5000, calculated_actual: 5000 }),
   item({ uuid: 'i2', expense_type: 'Income', budget_item_name: 'Alpha', calculated_budget: 1000, calculated_actual: 1000 }),
-  item({ uuid: 's1', expense_type: 'Savings', budget_item_name: 'S1', goal_target_date: '2026-12-01', calculated_budget: 100, calculated_remaining: 100 }),
-  item({ uuid: 's2', expense_type: 'Savings', budget_item_name: 'S2', goal_target_date: '2026-06-01', calculated_budget: 50, calculated_remaining: 50 }),
-  item({ uuid: 's3', expense_type: 'Savings', budget_item_name: 'S3', goal_target_date: undefined, calculated_budget: 25, calculated_remaining: 25 }),
   item({ uuid: 'rent', expense_type: 'Expense', type: 'Monthly', subtype: 'Fixed', budget_item_name: 'Rent', calculated_budget: 1000, calculated_actual: 1000, calculated_remaining: 0 }),
   item({ uuid: 'food', expense_type: 'Expense', type: 'Monthly', subtype: 'Flexible', budget_item_name: 'Food', calculated_budget: 400, calculated_actual: 350, calculated_transfers: 50, calculated_remaining: 100 }),
   item({ uuid: 'car', expense_type: 'Expense', type: 'Envelope', subtype: 'Fixed', budget_item_name: 'Car', calculated_budget: 200, calculated_actual: 0, calculated_remaining: 200 }),
-  // Excluded from all three sections (not Income/Savings/Expense):
+  // Excluded from both sections (not Income/Expense):
   item({ uuid: 't1', expense_type: 'Transfer', budget_item_name: 'Xfer', calculated_budget: 999 }),
 ];
 
 describe('deriveBudgetSections', () => {
-  it('partitions by expense_type and excludes non Income/Savings/Expense items', () => {
+  it('partitions by expense_type and excludes non Income/Expense items', () => {
     const s = deriveBudgetSections(fixture());
     expect(s.income.map(i => i.uuid).sort()).toEqual(['i1', 'i2']);
-    expect(s.savings.map(i => i.uuid).sort()).toEqual(['s1', 's2', 's3']);
     expect(s.expenseItems.map(i => i.uuid).sort()).toEqual(['car', 'food', 'rent']);
+    // No section for goals.
+    expect(s).not.toHaveProperty('savings');
     // The Transfer item appears nowhere.
-    const allUuids = [
-      ...s.income, ...s.savings, ...s.expenseItems,
-    ].map(i => i.uuid);
+    const allUuids = [...s.income, ...s.expenseItems].map(i => i.uuid);
     expect(allUuids).not.toContain('t1');
   });
 
-  it('sorts income by name and savings by goal_target_date (missing last)', () => {
+  it('sorts income by name', () => {
     const s = deriveBudgetSections(fixture());
     expect(s.income.map(i => i.budget_item_name)).toEqual(['Alpha', 'Zebra']);
-    // June before December, undated last.
-    expect(s.savings.map(i => i.uuid)).toEqual(['s2', 's1', 's3']);
   });
 
   it('groups expenses by type/subtype, items sorted by name, each item once', () => {
@@ -83,7 +78,6 @@ describe('deriveBudgetSections', () => {
   it('handles empty input', () => {
     const empty = deriveBudgetSections([]);
     expect(empty.income).toEqual([]);
-    expect(empty.savings).toEqual([]);
     expect(empty.expenseItems).toEqual([]);
     expect(empty.expenseGrouped).toEqual({});
   });
@@ -102,7 +96,7 @@ describe('computeAllSubtotals', () => {
     const t = computeAllSubtotals(s, {});
 
     expect(t.income).toEqual({ budget: 6000, actual: 6000, transfers: 0, remaining: 0 });
-    expect(t.savings).toEqual({ budget: 175, actual: 0, transfers: 0, remaining: 175 });
+    expect(t).not.toHaveProperty('savings');
     expect(t.expense).toEqual({ budget: 1600, actual: 1350, transfers: 50, remaining: 300 });
 
     expect(t.byType.Monthly).toEqual({ budget: 1400, actual: 1350, transfers: 50, remaining: 100 });

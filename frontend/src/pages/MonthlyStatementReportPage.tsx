@@ -30,8 +30,9 @@ import { ChartTooltipBox } from '../components/reports/TrendChart';
 import { SMALL_TEXT } from '../components/templateStyles';
 
 /**
- * The Monthly statement: one budget period's income, spending and savings against its plan, for
- * the period the header's stepper selects. Every figure is GET /reports/monthly-statement's,
+ * The Monthly statement: one budget period's income and spending against its plan, for the
+ * period the header's stepper selects. (A savings goal isn't in the budget: money moved to
+ * savings is the spending line it is filed under.) Every figure is GET /reports/monthly-statement's,
  * which puts the Budget page's period items together with the Budget page's own code, so the
  * statement agrees with the Budget page, Close-Out and the Reports hub to the cent. A closed
  * month reads the same way, with a note that it is closed.
@@ -39,7 +40,7 @@ import { SMALL_TEXT } from '../components/templateStyles';
 
 /** One line of the statement's tables, as the page lists it and its CSV writes it. */
 export interface StatementRow {
-  section: 'Income' | 'Spending' | 'Goals' | 'Summary' | 'Envelope account';
+  section: 'Income' | 'Spending' | 'Summary' | 'Envelope account';
   /** The expense group ("Monthly · Fixed"), or ''. */
   group: string;
   name: string;
@@ -80,15 +81,14 @@ export function summaryRows(statement: MonthlyStatementResponse): (KeyValueRowPr
   return [
     { key: 'income', label: 'Actual income', amount: s.actual_income, value: null, plain: true },
     { key: 'monthly', label: 'Less: spent, monthly expenses', amount: s.monthly_actual, value: null },
-    { key: 'envelopes', label: 'Less: planned envelopes', amount: -s.envelope_budget || 0, value: null },
-    { key: 'goals', label: 'Less: saved to goals', amount: -s.savings_budget || 0, value: null, rule: 'ink' },
+    { key: 'envelopes', label: 'Less: planned envelopes', amount: -s.envelope_budget || 0, value: null, rule: 'ink' },
     { key: 'remaining', label: 'Actual remaining', amount: s.actual_remaining, value: null, total: true },
     { key: 'bills', label: 'Less: unpaid fixed bills', amount: -s.fixed_remaining || 0, value: null, rule: 'double' },
     { key: 'estimated', label: 'Estimated remaining', amount: s.estimated_remaining, value: null, total: true, large: true },
   ];
 }
 
-/** Every line the page's tables show, in their order: income, spending by group, goals. */
+/** Every line the page's tables show, in their order: income, then spending by group. */
 export function statementRows(statement: MonthlyStatementResponse): StatementRow[] {
   return [
     ...statement.income.lines.map(fromLine('Income', '')),
@@ -98,8 +98,6 @@ export function statementRows(statement: MonthlyStatementResponse): StatementRow
       return [...group.lines.map(fromLine('Spending', name)), totalRow('Spending', name, `Total ${name}`, group.totals)];
     }),
     ...(statement.spending.groups.length ? [totalRow('Spending', '', 'Total spending', statement.spending.totals)] : []),
-    ...statement.goals.lines.map(fromLine('Goals', '')),
-    ...(statement.goals.lines.length ? [totalRow('Goals', '', 'Total goals', statement.goals.totals)] : []),
   ];
 }
 
@@ -265,10 +263,10 @@ const MonthlyStatementReportPage: React.FC = () => {
           </Notice>
         )}
         <StatBand label={`${periodName} in figures`}>
-          <Stat lead label="Actual remaining" value={<Money amount={s.actual_remaining} />} note="Income less spending, envelopes and goals" />
+          <Stat lead label="Actual remaining" value={<Money amount={s.actual_remaining} />} note="Income less spending and envelopes" />
           <Stat label="Income" value={<Money amount={s.actual_income} />} note={<>of <Money amount={s.planned_income} /> planned</>} />
           <Stat label="Monthly spending" value={<Money amount={s.monthly_actual} />} note={<>of <Money amount={spendingPlanned} /> planned</>} />
-          <Stat label="Envelopes and goals" value={<Money amount={(centsOf(s.envelope_budget) + centsOf(s.savings_budget)) / 100} />} note="Set aside this month" />
+          <Stat label="Envelopes" value={<Money amount={s.envelope_budget} />} note="Set aside this month" />
         </StatBand>
         <SectionCard label="Statement" padded>
           <KeyValueList>
@@ -285,7 +283,6 @@ const MonthlyStatementReportPage: React.FC = () => {
         <PlanChart statement={statement} periodName={periodName} />
         <StatementTable title="Income" column="Income" rows={rows.filter((row) => row.section === 'Income')} emptyText="No income items this month." />
         <StatementTable title="Spending" column="Budget item" rows={rows.filter((row) => row.section === 'Spending')} emptyText="No expense items this month." />
-        <StatementTable title="Goals" column="Goal" rows={rows.filter((row) => row.section === 'Goals')} emptyText="No goals this month." />
       </>
     );
   }
@@ -295,7 +292,7 @@ const MonthlyStatementReportPage: React.FC = () => {
       <ReportHeader
         eyebrow={eyebrowText('Insights', periodName)}
         title="Monthly statement"
-        description={periodName ? `Income, spending and savings in ${periodName}, against the plan.` : 'Income, spending and savings for a month, against the plan.'}
+        description={periodName ? `Income and spending in ${periodName}, against the plan.` : 'Income and spending for a month, against the plan.'}
         actions={
           statement && currentPeriod ? (
             <ExportCsvButton files={[{ label: 'Statement', fileName: `monthly-statement-${periodKey(currentPeriod)}.csv`, build: () => statementCsv(statement) }]} />

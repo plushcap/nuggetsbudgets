@@ -25,7 +25,7 @@ vi.mock('react-hot-toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } 
 
 const usage = (overrides: Partial<BudgetItemUsage> = {}): BudgetItemUsage => ({
   transactions: 12, first_transaction_date: '2025-04-09', last_transaction_date: '2026-09-28',
-  rules: 2, budget_periods: 14, attachments: 0, balance: 0, archived: false, can_delete: false, definition_locked: true, starting_balance_filing: null, starting_balance_date: null, linked_goals: [],
+  rules: 2, budget_periods: 14, attachments: 0, balance: 0, archived: false, can_delete: false, definition_locked: true, starting_balance_filing: null, starting_balance_date: null,
   kind: { expense_type: 'Expense', type: 'Monthly', rollover: false }, ...overrides,
 });
 
@@ -102,7 +102,7 @@ describe('RetireBudgetItemDialog', () => {
   });
 
   it('says so when no other item is of its kind, and offers nothing to merge into', async () => {
-    api.usage.mockResolvedValue(usage({ kind: { expense_type: 'Savings', type: 'Monthly', rollover: false } }));
+    api.usage.mockResolvedValue(usage({ kind: { expense_type: 'Transfer', type: 'Monthly', rollover: false } }));
     api.items.mockResolvedValue(everyKind());
     renderDialog();
     expect(await screen.findByText(
@@ -138,50 +138,16 @@ describe('RetireBudgetItemDialog', () => {
     expect(screen.getByRole('button', { name: 'Merge and archive' })).toBeEnabled();
   });
 
-  // By design, a goal counts only envelopes. An item a goal links (now or before) that doesn't
-  // roll over (data from before an item's kind was fixed) merges into nothing of its kind:
-  // the server refuses it (MERGE_UNLINKS_GOALS), and the dialog says so first.
-  it('says, before merging, that a goal counts it', async () => {
-    api.usage.mockResolvedValue(usage({ linked_goals: [{ uuid: uuidFor(6, 1), name: 'House deposit', deleted: false }] }));
+  // A savings goal isn't in the budget and links no envelope, so no goal stands in a merge's way:
+  // an item merges into any other of its kind (the merge refused for one a goal counted is gone).
+  it('merges into another item of its kind, with no word about goals', async () => {
+    api.usage.mockResolvedValue(usage());
     api.items.mockResolvedValue(everyKind());
     renderDialog();
     await choose('Gifts');
-    expect(screen.getByText(/counts toward the goal House deposit, and Gifts isn’t an envelope/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Merge and archive' })).toBeDisabled();
-  });
-
-  it('merges an envelope a goal counts into another envelope', async () => {
-    api.usage.mockResolvedValue(usage({
-      kind: { expense_type: 'Expense', type: 'Envelope', rollover: true },
-      linked_goals: [{ uuid: uuidFor(6, 1), name: 'House deposit', deleted: false }],
-    }));
-    api.items.mockResolvedValue(everyKind());
-    renderDialog();
-    await choose('Savings pot');
-    expect(screen.queryByText(/counts toward the goal/)).not.toBeInTheDocument();
+    expect(screen.getByText('Moves 12 transactions and 2 rules to Gifts.')).toBeInTheDocument();
+    expect(screen.queryByText(/goal/i)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Merge and archive' })).toBeEnabled();
-  });
-
-  // By design, a deleted goal keeps blocking such a merge, marked as
-  // deleted, with the way through; two goals of one name are each named.
-  it('names a deleted goal as deleted, and each of two goals with one name, before merging', async () => {
-    api.usage.mockResolvedValue(usage({
-      linked_goals: [
-        { uuid: uuidFor(6, 2), name: 'Dup goal', deleted: false },
-        { uuid: uuidFor(6, 3), name: 'Dup goal', deleted: false },
-        { uuid: uuidFor(6, 4), name: 'Old trip', deleted: true },
-      ],
-    }));
-    api.items.mockResolvedValue([budgetItem({ id: 2, name: 'Gifts', type: 'Monthly', subtype: 'Flexible', rollover: false })]);
-    renderDialog();
-    await userEvent.click(await screen.findByRole('button', { name: /Choose the item to merge into/ }));
-    await userEvent.click(await screen.findByRole('option', { name: /Gifts/ }));
-    expect(screen.getByText(
-      'Vacation counts toward the goals Dup goal, Dup goal, Old trip (deleted), and Gifts isn’t an envelope, which a goal can’t count. ' +
-      'Merging would take its money out of those goals’ history, so merge it into an envelope instead. ' +
-      'A deleted goal keeps its history, so it counts as well; unlinking a goal doesn’t help either, since its past readings keep the link.',
-    )).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Merge and archive' })).toBeDisabled();
   });
 
   it('archives an item and reports it', async () => {

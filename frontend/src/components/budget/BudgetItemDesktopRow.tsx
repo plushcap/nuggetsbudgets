@@ -8,14 +8,12 @@ import BudgetItemRowMenu from './BudgetItemRowMenu';
 import { BUDGET_COLUMNS, BUDGET_COLUMN_GAP, BudgetAmountField, BudgetItemBar, BudgetItemNotes, BudgetStatusWord } from './BudgetItemParts';
 import { centsOf } from '../../utils/currency';
 import { ledgerMoney } from '../LedgerMoneyFormat';
-import { budgetStatus, goalFigures, plainAmount, remainingOf, rowKind, statusKind, styledAmount, type BudgetStatus } from './budgetFigures';
+import { budgetStatus, plainAmount, remainingOf, rowKind, statusKind, styledAmount, type BudgetStatus } from './budgetFigures';
 import { itemViewHref, type BudgetRowActions } from './budgetRowActions';
 
 /**
  * What a row shows of an item, whichever list it is in: its budget (with an edit not saved
- * yet), its Actual and Remaining, and its status. A goal's Actual is what it set aside, as a
- * size, and it has a status only once it is Funded (until then its target date says where it
- * stands); every other item's Actual is pre-signed, as the ledger has it.
+ * yet), its Actual and Remaining, and its status. Its Actual is pre-signed, as the ledger has it.
  */
 export function rowFigures(item: BudgetPeriodItem, actions: BudgetRowActions): {
   budget: number;
@@ -24,20 +22,8 @@ export function rowFigures(item: BudgetPeriodItem, actions: BudgetRowActions): {
   actualOf: string;
   remaining: { text: string; className: string };
   status: BudgetStatus;
-  showStatus: boolean;
 } {
   const budget = actions.edit.budgetOf(item);
-  if (rowKind(item) === 'goal') {
-    const goal = goalFigures(item, budget);
-    return {
-      budget,
-      actual: goal.actual.text,
-      actualOf: `${goal.actual.text} saved of`,
-      remaining: goal.remaining,
-      status: goal.status,
-      showStatus: goal.status === 'funded',
-    };
-  }
   const actualCents = centsOf(item.calculated_actual);
   // An expense's spending is negative: the line says its size, and a net refund with its plus.
   const actualOf =
@@ -50,7 +36,6 @@ export function rowFigures(item: BudgetPeriodItem, actions: BudgetRowActions): {
     actualOf,
     remaining: styledAmount(remainingOf(item)),
     status: budgetStatus(item.calculated_actual, budget, item.calculated_remaining, statusKind(item)),
-    showStatus: true,
   };
 }
 
@@ -58,14 +43,13 @@ export function rowFigures(item: BudgetPeriodItem, actions: BudgetRowActions): {
 export const BUDGET_ROW = 'row-hover border-b border-[var(--hairline-soft)]';
 
 /**
- * One item's row in the wide Budget list, for an income source, a goal or an expense: its name
- * (the link to its page) and status, its three figures under their headings, its actions, and
- * its bar. Every row has Activity (its budget changes and its transactions this period); Move
- * money is an expense's, the only kind budget moves between, and opens in a popover on its button; a goal's menu has no Archive (its
- * own page retires it).
+ * One item's row in the wide Budget list, for an income source or an expense: its name (the
+ * link to its page) and status, its three figures under their headings, its actions, and its
+ * bar. Every row has Activity (its budget changes and its transactions this period); Move money
+ * is an expense's, the only kind budget moves between, and opens in a popover on its button.
  */
 const BudgetItemDesktopRow: React.FC<{ item: BudgetPeriodItem; actions: BudgetRowActions }> = ({ item, actions }) => {
-  const { budget, actual, remaining, status, showStatus } = rowFigures(item, actions);
+  const { budget, actual, remaining, status } = rowFigures(item, actions);
   const kind = rowKind(item);
   const { transferPopover } = actions;
   // Move money opens in a popover on this button where the page has one, else the page's dialog.
@@ -88,7 +72,7 @@ const BudgetItemDesktopRow: React.FC<{ item: BudgetPeriodItem; actions: BudgetRo
           <Link asChild size="2" weight="medium" underline="hover" color="gray" highContrast>
             <RouterLink to={itemViewHref(item)}>{item.budget_item_name}</RouterLink>
           </Link>
-          {showStatus && <BudgetStatusWord status={status} item={item} />}
+          <BudgetStatusWord status={status} item={item} />
           <BudgetItemNotes item={item} />
         </Flex>
         <Flex justify="end" minWidth="0">
@@ -104,7 +88,7 @@ const BudgetItemDesktopRow: React.FC<{ item: BudgetPeriodItem; actions: BudgetRo
           <BudgetItemRowMenu
             onView={() => actions.view(item)}
             onEdit={() => actions.editItem(item)}
-            onRetire={kind === 'goal' || actions.readOnly ? undefined : () => actions.retire(item)}
+            onRetire={actions.readOnly ? undefined : () => actions.retire(item)}
           />
         </Flex>
       </Grid>

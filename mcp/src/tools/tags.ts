@@ -23,12 +23,7 @@ import { registerTool, type ToolContext } from './helpers.js';
  * (enforced server-side). Use `set_budget_item_namespace_tag` to assign
  * a namespace tag — it replaces any existing namespace tagging in one call.
  *
- * GOALS ARE BUDGET ITEMS
- * After the December 2025 consolidation, a "goal" is just a budget item
- * with `goal_target_amount` set. To tag a goal, use the budget-item
- * tagging tools (`list_budget_item_tags`, `add_tag_to_budget_item`,
- * `remove_tag_from_budget_item`, `set_budget_item_namespace_tag`) with
- * the goal's uuid (returned by `list_goals`).
+ * A savings goal isn't a budget item and takes no tags.
  */
 export function registerTagTools(server: McpServer, ctx: ToolContext): void {
   registerTool(server, ctx, {
@@ -188,13 +183,13 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
     },
   });
 
-  // -- Budget-item tagging (covers goals too, since goals are budget_items) --
+  // -- Budget-item tagging --
 
   registerTool(server, ctx, {
     name: 'list_budget_item_tags',
-    title: 'List tags on a budget item (or goal)',
+    title: 'List tags on a budget item',
     description:
-      'Return all tags currently applied to the given budget item, grouped by namespace via report_root_id / report_root_name. Goals are budget items — pass a goal\'s uuid to see its tags.',
+      'Return all tags currently applied to the given budget item, grouped by namespace via report_root_id / report_root_name.',
     inputSchema: { budgetItemUuid: z.string().uuid() },
     readOnly: true,
     handler: async ({ budgetItemUuid }, { client }) =>
@@ -203,9 +198,9 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
 
   registerTool(server, ctx, {
     name: 'add_tag_to_budget_item',
-    title: 'Add a tag to a budget item (or goal)',
+    title: 'Add a tag to a budget item',
     description:
-      'Attach a tag to a budget item. For freeform (non-namespace) tags this is the right tool. For namespace tags, prefer `set_budget_item_namespace_tag` — this tool will fail with NAMESPACE_CONFLICT if the budget item already has a tag in the same report namespace. Pass a goal\'s uuid as `budgetItemUuid` to tag a goal.',
+      'Attach a tag to a budget item. For freeform (non-namespace) tags this is the right tool. For namespace tags, prefer `set_budget_item_namespace_tag` — this tool will fail with NAMESPACE_CONFLICT if the budget item already has a tag in the same report namespace.',
     inputSchema: {
       budgetItemUuid: z.string().uuid(),
       tagId: z.coerce.number().int().describe('Numeric id of the tag (from list_tags).'),
@@ -217,9 +212,9 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
 
   registerTool(server, ctx, {
     name: 'remove_tag_from_budget_item',
-    title: 'Remove a tag from a budget item (or goal)',
+    title: 'Remove a tag from a budget item',
     description:
-      'Detach a specific tag from a budget item. Pass a goal\'s uuid as `budgetItemUuid` for goal taggings.',
+      'Detach a specific tag from a budget item.',
     inputSchema: {
       budgetItemUuid: z.string().uuid(),
       tagId: z.coerce.number().int().describe('Numeric id of the tag to remove (from list_budget_item_tags).'),
@@ -233,7 +228,7 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
     name: 'set_budget_item_namespace_tag',
     title: 'Set or clear a budget item\'s tag within a report namespace',
     description:
-      'Replace-or-clear the budget item\'s namespace-scoped tag in one call. Pass tagUuid = null to clear the existing namespace tag. The provided tag must descend from the given report root, or the call fails. PRIMARY TOOL for assigning namespace tags — handles the one-tag-per-namespace rule automatically. Works for goals (just pass the goal\'s uuid).',
+      'Replace-or-clear the budget item\'s namespace-scoped tag in one call. Pass tagUuid = null to clear the existing namespace tag. The provided tag must descend from the given report root, or the call fails. PRIMARY TOOL for assigning namespace tags — handles the one-tag-per-namespace rule automatically.',
     inputSchema: {
       budgetItemUuid: z.string().uuid(),
       rootTagUuid: z.string().uuid().describe('The report-namespace root tag\'s uuid (from list_report_roots).'),

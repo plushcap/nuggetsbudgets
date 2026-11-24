@@ -52,7 +52,7 @@ const EXTENSION_TO_MIME: Record<string, string> = {
 // interpolating them into SQL is safe.
 const TARGETS: Array<{ table: string; column: string; global: boolean }> = [
   { table: 'accounts', column: 'account_image', global: false },
-  { table: 'budget_items', column: 'image_path', global: false },
+  { table: 'goals', column: 'image_path', global: false },
   { table: 'merchants', column: 'merchant_image', global: false },
   { table: 'users', column: 'profile_image', global: true },
 ];

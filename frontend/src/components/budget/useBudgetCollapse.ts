@@ -14,7 +14,7 @@ function useSessionToggles(key: string): [Toggles, (flag: string) => void] {
 }
 
 export interface BudgetCollapse {
-  /** Whether a section ('Income', 'Savings', 'Expense') is collapsed. */
+  /** Whether a section ('Income', 'Expense') is collapsed. */
   section: (expenseType: string) => boolean;
   /** Whether a type (Monthly, Envelope) within a section is collapsed. */
   type: (expenseType: string, type: string) => boolean;
@@ -26,8 +26,8 @@ export interface BudgetCollapse {
 }
 
 /**
- * Which of the Budget page's groups are folded, for this tab's session: Income and Goals by
- * section, each kind of expense by its type and subtype (the keys the page has always used).
+ * Which of the Budget page's groups are folded, for this tab's session: Income by section,
+ * each kind of expense by its type and subtype (the keys the page has always used).
  */
 export function useBudgetCollapse(): BudgetCollapse {
   const [sections, toggleSection] = useSessionToggles('budget-collapsed-expense-types');

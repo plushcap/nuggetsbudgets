@@ -119,9 +119,10 @@ interface IncomeWentCardProps {
 }
 
 /**
- * Where the period's income went: what monthly expenses spent, what envelopes plan, what goals
- * save and what is left, the four parts of the Budget page's "Actual" remaining, each against
- * the income that came in.
+ * Where the period's income went: what monthly expenses spent, what envelopes plan and what is
+ * left, the three parts of the Budget page's "Actual" remaining, each against the income that
+ * came in. (A savings goal isn't in the budget: money moved to savings is the spending line it
+ * is filed under.)
  */
 const IncomeWentCard: React.FC<IncomeWentCardProps> = ({ remaining, periodName, isCurrentMonth }) => {
   const incomeCents = amountCents(remaining.actualIncome);
@@ -129,7 +130,6 @@ const IncomeWentCard: React.FC<IncomeWentCardProps> = ({ remaining, periodName, 
     // Spending is pre-signed (negative), so what was spent is its opposite.
     { label: 'Monthly spending', cents: -amountCents(remaining.monthlyActual) || 0, tone: 'ink' },
     { label: 'Envelopes', cents: amountCents(remaining.envelopeBudgetAmount), tone: 'gold' },
-    { label: 'Goals', cents: amountCents(remaining.savingsBudgetAmount), tone: 'blue' },
     // As Home names it: "this month" only for the household's month today.
     { label: isCurrentMonth ? 'Left this month' : `Left in ${periodName}`, cents: amountCents(remaining.remaining), tone: 'muted' },
   ];
@@ -326,7 +326,7 @@ const AllReports: React.FC<AllReportsProps> = ({ period, remaining, envelopes, p
     {
       to: `/reports/monthly-statement${periodQuery}`,
       label: 'Monthly statement',
-      detail: 'Income, spending and savings for a month, against the plan',
+      detail: 'Income and spending for a month, against the plan',
       ...periodFigure(`Remaining in ${short}`, remaining?.remaining),
     },
     {

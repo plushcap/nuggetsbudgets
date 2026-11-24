@@ -45,8 +45,11 @@ const BUDGET_ITEM_HEADERS = [
   'merchant_name', 'rollover', 'rollover_target_amount', 'rollover_target_date', 'rollover_starting_balance',
   'rollover_starting_balance_date', 'default_budget_amount', 'isbill', 'recurring_payment',
   'recurring_payment_amount', 'recurring_payment_frequency', 'recurring_last_payment_date',
-  'recurring_next_payment_date', 'recurring_amount_varies', 'goal_target_amount', 'goal_target_date',
+  'recurring_next_payment_date', 'recurring_amount_varies',
   'icon', 'color', 'status', 'tags', 'created_at', 'updated_at',
+];
+const GOAL_HEADERS = [
+  'uuid', 'name', 'description', 'status', 'target_amount', 'target_date', 'monthly_amount', 'accounts', 'created_at', 'updated_at',
 ];
 const ACCOUNT_HEADERS = [
   'uuid', 'name', 'account_type', 'account_group', 'type', 'subtype', 'institution_name',
@@ -160,11 +163,11 @@ describe('CSV exports', () => {
   const markA = `export-a-${stamp}`;
   const markB = `export-b-${stamp}`;
   const seedA = {} as Record<
-    'institution' | 'account' | 'category' | 'merchant' | 'tag' | 'period' | 'budgetItem'
+    'institution' | 'account' | 'category' | 'merchant' | 'tag' | 'period' | 'budgetItem' | 'goal'
       | 't0' | 't1' | 't2' | 't3' | 'c1' | 'c2',
     Ref
   >;
-  const seedB = {} as Record<'account' | 'merchant' | 'budgetItem' | 'transaction', Ref>;
+  const seedB = {} as Record<'account' | 'merchant' | 'budgetItem' | 'transaction' | 'goal', Ref>;
 
   const get = (who: 'a' | 'b', url: string) =>
     request(app).get(url).set('Cookie', `${SESSION_COOKIE_NAME}=${tokens[who]}`);
@@ -245,11 +248,16 @@ describe('CSV exports', () => {
     );
     seedA.budgetItem = await one(
       `INSERT INTO budget_items (name, description, category_id, merchant_id, isbill, default_budget_amount, rollover,
-                                 rollover_target_date, goal_target_amount, goal_target_date, recurring_payment,
+                                 rollover_target_date, recurring_payment,
                                  recurring_payment_amount, recurring_payment_frequency, recurring_next_payment_date)
-       VALUES ($1, '+cmd', $2, $3, true, 123.45, true, '2026-12-31', 5000.55, '2027-06-30', true, 99.99, 1, '2025-04-01')`,
+       VALUES ($1, '+cmd', $2, $3, true, 123.45, true, '2026-12-31', true, 99.99, 1, '2025-04-01')`,
       [`${markA} Groceries`, seedA.category.id, seedA.merchant.id]
     );
+    seedA.goal = await one(
+      `INSERT INTO goals (name, description, target_amount, target_date, monthly_amount) VALUES ($1, '@sum', 5000.55, '2027-06-30', 250.10)`,
+      [`${markA} House`]
+    );
+    await a.pool.query(`INSERT INTO goal_accounts (goal_id, account_id) VALUES ($1, $2)`, [seedA.goal.id, seedA.account.id]);
     await a.pool.query('INSERT INTO budget_period_items (budget_item_id, budget_period_id) VALUES ($1, $2)', [
       seedA.budgetItem.id,
       seedA.period.id,
@@ -329,6 +337,7 @@ describe('CSV exports', () => {
     );
     seedB.merchant = await oneB('INSERT INTO merchants (name) VALUES ($1)', [`${markB} Shop`]);
     seedB.budgetItem = await oneB('INSERT INTO budget_items (name, isbill) VALUES ($1, true)', [`${markB} Item`]);
+    seedB.goal = await oneB('INSERT INTO goals (name) VALUES ($1)', [`${markB} Goal`]);
     seedB.transaction = await oneB(
       `INSERT INTO transactions (account_id, transaction_date, type, amount, description, merchant_id, budget_item_id)
        VALUES ($1, '2025-03-12', 'expense', -777.77, $2, $3, $4)`,
@@ -438,12 +447,28 @@ describe('CSV exports', () => {
         recurring_payment_frequency: '1',
         recurring_next_payment_date: '2025-04-01',
         recurring_last_payment_date: '',
-        goal_target_amount: '5000.55',
-        goal_target_date: '2027-06-30',
         status: 'active',
         tags: `${markA} tag`,
       });
       expect(item.created_at).toMatch(ISO_INSTANT);
+    });
+  });
+
+  describe('GET /api/export/goals', () => {
+    it("exports the ledger's goals, with the accounts each counts", async () => {
+      const { rows, text } = await download('/api/export/goals', GOAL_HEADERS);
+      expectNothingOfB(text);
+      await expectOwnRows(a, 'goals', rows);
+      expect(rows.find((r) => r.uuid === seedA.goal.uuid)).toMatchObject({
+        name: `${markA} House`,
+        description: "'@sum",
+        status: 'active',
+        target_amount: '5000.55',
+        target_date: '2027-06-30',
+        monthly_amount: '250.10',
+        accounts: `${markA} Checking`,
+        created_at: expect.stringMatching(ISO_INSTANT),
+      });
     });
   });
 

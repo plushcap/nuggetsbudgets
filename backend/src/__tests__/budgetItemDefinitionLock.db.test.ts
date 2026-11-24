@@ -21,7 +21,8 @@ import { createTestTenant, type TestTenant } from '../test/testTenant.js';
  * written; the item's answers say so first (`definition_locked`), for the edit pages.
  *
  * History: a transaction filed under it; money moved or a starting balance; a planned amount
- * in more than one period, or in a period that is closed or over; a goal that counts it.
+ * in more than one period, or in a period that is closed or over. (A goal isn't a budget item,
+ * and counts no envelope: nothing a goal does locks one.)
  *
  * Three periods: last month's, this month's (the current one) and next month's.
  */
@@ -118,7 +119,7 @@ describe("A change to a budget item's definition once it has history", () => {
       [{ type: 'Envelope' }, ['type']],
       [{ expense_type: 'Income' }, ['expense_type']],
       [{ type: null }, ['type']],
-      [{ name: 'Renamed', expense_type: 'Savings', type: 'Goal', rollover: true }, ['expense_type', 'type', 'rollover']],
+      [{ name: 'Renamed', expense_type: 'Income', type: 'Envelope', rollover: true }, ['expense_type', 'type', 'rollover']],
     ] as const) {
       const res = await put(m.uuid, body);
       expect([res.status, res.body.code, res.body.fields], JSON.stringify(body)).toEqual([409, 'BUDGET_ITEM_DEFINITION_LOCKED', fields]);
@@ -180,7 +181,7 @@ describe("A change to a budget item's definition once it has history", () => {
     expect((await change(m.uuid, 'Envelope')).body.code).toBe('BUDGET_ITEM_DEFINITION_LOCKED');
   });
 
-  it('counts a planned amount in a closed period, and a goal that counts the envelope', async () => {
+  it('counts a planned amount in a closed period, and nothing a goal does', async () => {
     // Its own ledger's periods aren't closed here: a period of its own, closed, ahead of today.
     const closed = await one<{ id: number }>(
       `INSERT INTO budget_period (name, month, month_number, year, start_date, end_date, closed_at)
@@ -199,16 +200,11 @@ describe("A change to a budget item's definition once it has history", () => {
     await tenant.pool.query('DELETE FROM budget_period_items WHERE budget_period_id = $1', [closed.id]);
     await tenant.pool.query('DELETE FROM budget_period WHERE id = $1', [closed.id]);
 
+    // A goal links accounts only: the envelope's definition stays free, and its link route is gone.
     const envelope = await item('Envelope');
-    expect(await locked(envelope.uuid)).toBe(false);
     const goal = (await request(app).post('/api/goals').send({ name: `Trip ${++seq}`, target_amount: 1000, target_date: '2031-01-01' }).expect(201)).body.goal;
-    await request(app).post(`/api/goals/${goal.uuid}/budget-items`).send({ budget_item_id: envelope.id }).expect(201);
-    expect(await locked(envelope.uuid)).toBe(true);
-    expect((await change(envelope.uuid, 'Monthly')).body.code).toBe('BUDGET_ITEM_DEFINITION_LOCKED');
-    // The goal itself, with nothing but that link: as another kind it would stop being a goal and lose it.
-    expect(await locked(goal.uuid)).toBe(true);
-    expect((await put(goal.uuid, { type: 'Monthly', expense_type: 'Expense' })).body.code).toBe('BUDGET_ITEM_DEFINITION_LOCKED');
-    expect(await stored(goal.id)).toEqual({ rollover: false, type: 'Goal', expense_type: 'Savings' });
+    expect((await request(app).post(`/api/goals/${goal.uuid}/budget-items`).send({ budget_item_id: envelope.id })).status).toBe(404);
+    expect(await locked(envelope.uuid)).toBe(false);
   });
 
   // A monthly item's row can hold a starting balance (the API takes it) with no event behind it.
@@ -265,24 +261,15 @@ describe("A change to a budget item's definition once it has history", () => {
     expect((await put(m.uuid, { isbill: false, recurring_payment: false })).status).toBe(200);
   });
 
-  it("leaves a goal's own edits alone, whatever its history", async () => {
+  it('finds no goal among the budget items: a goal is changed by its own routes', async () => {
     const goal = (await request(app).post('/api/goals').send({ name: `House ${++seq}`, target_amount: 5000, target_date: '2031-06-01' }).expect(201)).body.goal;
-    const goalId = (await one<{ id: number }>('SELECT id FROM budget_items WHERE uuid = $1', [goal.uuid])).id;
-    await tenant.pool.query(
-      `INSERT INTO transactions (account_id, amount, transaction_date, type, description, budget_item_id, budget_period_id)
-       VALUES ($1, -50, $2, 'expense', 'Saved', $3, $4)`,
-      [accountId, periods.last.day, goalId, periods.last.id]
-    );
-    expect(await locked(goal.uuid)).toBe(true);
+    expect((await put(goal.uuid, { type: 'Monthly' })).status).toBe(404);
     const res = await request(app).put(`/api/goals/${goal.uuid}`).send({
       name: 'House deposit', target_amount: 6000, target_date: '2032-01-01', estimated_monthly_contribution: 250, status: 'paused',
     });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(await one('SELECT name, goal_target_amount::text AS target, status FROM budget_items WHERE id = $1', [goalId]))
+    expect(await one('SELECT name, target_amount::text AS target, status FROM goals WHERE uuid = $1', [goal.uuid]))
       .toEqual({ name: 'House deposit', target: '6000.00', status: 'paused' });
-    // Through the budget-item route it stays a goal: its kind is fixed like any other item's.
-    expect((await put(goal.uuid, { type: 'Monthly' })).body.code).toBe('BUDGET_ITEM_DEFINITION_LOCKED');
-    expect((await put(goal.uuid, { name: 'House', expense_type: 'Savings', type: 'Goal', rollover: false })).status).toBe(200);
   });
 
   // Postgres reads these as booleans, and the type change saw a change only in

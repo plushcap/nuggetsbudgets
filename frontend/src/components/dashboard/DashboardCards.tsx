@@ -62,7 +62,7 @@ const BudgetLine: React.FC<{ label: string; amount: number; of: number; tone: Ba
         of <Money amount={of} />
       </Text>
     </Flex>
-    {/* Past the plan is not a fault here: more income than planned, a goal given more. */}
+    {/* Past the plan is not a fault here: more income than planned. */}
     <ProgressBar size="3" tone={tone} value={Math.max(0, amount)} max={of} over={false} label={label} />
   </Flex>
 );
@@ -75,9 +75,9 @@ interface BudgetCardProps {
 }
 
 /**
- * The month's budget in three lines: income received, expenses spent, goals funded, each
- * against its plan, then the bills still to pay and what is left after them (Close-Out's
- * "estimated remaining").
+ * The month's budget in two lines: income received and expenses spent, each against its plan,
+ * then the bills still to pay and what is left after them (Close-Out's "estimated remaining").
+ * A savings goal isn't in the budget: the Goals card shows them.
  */
 export const DashboardBudgetCard: React.FC<BudgetCardProps> = ({ budget, monthName, paths }) => {
   const header = { label: monthName ? `${monthName} budget` : 'Budget', viewTo: paths.budgets, viewLabel: 'Open budget' } as const;
@@ -92,7 +92,7 @@ export const DashboardBudgetCard: React.FC<BudgetCardProps> = ({ budget, monthNa
           compact
           level={3}
           title="No budget for this month yet"
-          description="Plan the month’s income, expenses and goals to see how it is going."
+          description="Plan the month’s income and expenses to see how it is going."
           action={
             <Button asChild variant="soft" color="gray">
               <RouterLink to={paths.budgets}>Open budgets</RouterLink>
@@ -108,8 +108,6 @@ export const DashboardBudgetCard: React.FC<BudgetCardProps> = ({ budget, monthNa
       <Flex direction="column" px="20px" pt="2" pb="20px">
         <BudgetLine label="Income received" amount={actual.actualIncome} of={figures.incomePlanned} tone="ink" />
         <BudgetLine label="Expenses spent" amount={figures.expensesSpent} of={figures.expensesPlanned} tone="ink" />
-        {/* What the goals have set aside so far, as the Budget page's goal rows show it: never the plan against itself. */}
-        <BudgetLine label="Goals funded" amount={figures.goalsSetAside} of={figures.goalsPlanned} tone="gold" />
         <Flex justify="between" gap="2" wrap="wrap" pt="14px">
           <Text as="span" size="2" color="gray">
             <Link asChild color="gray" underline="hover">

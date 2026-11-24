@@ -12,11 +12,12 @@ import { createGoalRoutes } from '../goals.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
 /**
- * A goal made through the budget item routes: `POST /api/budgets/items` with
- * Savings/Goal, or an expense changed to one, sets no target or date (the goal routes require
- * both). The goal answers' strict schemas refused that, so the Goals page threw in development,
- * and the projection read such a goal as reached today. Its answers now say it has none: a
- * null target, date, share and remaining, and no projected date.
+ * A goal with no target or date: one made through the budget item routes while goals were
+ * budget items (`POST /api/budgets/items` with Savings/Goal, or an expense changed to one),
+ * which the move of goals out of the budget kept as it was (the goal routes require both). The
+ * goal answers' strict schemas refused that, so the Goals page threw in development, and the
+ * projection read such a goal as reached today. Its answers say it has none: a null target,
+ * date, share and remaining, and no projected date. The budget item routes make no goal now.
  */
 describe('A goal with no target or date', () => {
   let tenant: TestTenant;
@@ -36,10 +37,14 @@ describe('A goal with no target or date', () => {
   });
 
   it('is answered by every goal route as one with none, exactly as the shared schemas read it', async () => {
-    const made = (await request(app).post('/api/budgets/items')
-      .send({ name: 'Made as an item', expense_type: 'Savings', type: 'Goal', subtype: 'Goal' }).expect(201)).body;
-    const changed = (await request(app).post('/api/budgets/items').send({ name: 'Expense first' }).expect(201)).body;
-    await request(app).put(`/api/budgets/items/${changed.uuid}`).send({ expense_type: 'Savings', type: 'Goal' }).expect(200);
+    // A budget item is no goal: Savings is no kind of item.
+    const refused = await request(app).post('/api/budgets/items').send({ name: 'Made as an item', expense_type: 'Savings', type: 'Goal', subtype: 'Goal' });
+    expect(refused.status).toBe(400);
+    const expense = (await request(app).post('/api/budgets/items').send({ name: 'An expense' }).expect(201)).body;
+    expect((await request(app).put(`/api/budgets/items/${expense.uuid}`).send({ expense_type: 'Savings', type: 'Goal' })).status).toBe(400);
+
+    // As the migration made them from such items: no target, no date.
+    const made = (await tenant.pool.query<{ uuid: string }>(`INSERT INTO goals (name) VALUES ('Made as an item'), ('Expense first') RETURNING uuid`)).rows[0]!;
 
     const list = (await request(app).get('/api/goals').expect(200)).body;
     expect(answerProblem(goalListResponseSchema, list)).toBeNull();

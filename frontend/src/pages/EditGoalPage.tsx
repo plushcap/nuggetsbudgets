@@ -11,14 +11,11 @@ import { type Account } from '../services/api';
 import {
   useGoalQuery,
   useAccountsQuery,
-  useBudgetItemsQuery,
   useUpdateGoalMutation,
   useUploadGoalImageMutation,
   useDeleteGoalImageMutation,
   useAssociateAccountWithGoalMutation,
   useRemoveAccountFromGoalMutation,
-  useAssociateBudgetItemWithGoalMutation,
-  useRemoveBudgetItemFromGoalMutation,
 } from '../hooks/queries';
 import toast from 'react-hot-toast';
 import { Button, DropdownMenu, Flex, IconButton, Table, Text } from '@radix-ui/themes';
@@ -34,9 +31,7 @@ import KeyValueList, { KeyValueRow } from '../components/KeyValueList';
 import ProgressBar from '../components/ProgressBar';
 import TableCard, { ActionsCell, ActionsHeaderCell, MoneyCell, MoneyHeaderCell, TableRow } from '../components/TableCard';
 import { Money } from '../components/LedgerMoneyFormat';
-import { SMALL_TEXT } from '../components/templateStyles';
 import { useBreadcrumb } from '../components/shell/pageChrome';
-import BudgetItemNamespaceTags from '../components/BudgetItemNamespaceTags';
 import GoalFormFields, { type GoalFormData, createDefaultGoalForm } from '../components/forms/GoalFormFields';
 import { useSeededState } from '../hooks/useSeededState';
 import { DateUtils } from '../utils/dateUtils';
@@ -53,17 +48,12 @@ const EditGoalPage: React.FC = () => {
 
   const { data: allAccounts = [] } = useAccountsQuery();
   const availableAccounts = allAccounts.filter((a: Account) => !a.hide_account && !a.close_account);
-  const { data: allBudgetItems = [] } = useBudgetItemsQuery();
-  // Only show envelope items (rollover=true)
-  const availableBudgetItems = allBudgetItems.filter(b => b.rollover);
 
   const updateGoalMutation = useUpdateGoalMutation();
   const uploadGoalImageMutation = useUploadGoalImageMutation();
   const deleteGoalImageMutation = useDeleteGoalImageMutation();
   const associateAccountMutation = useAssociateAccountWithGoalMutation();
   const removeAccountMutation = useRemoveAccountFromGoalMutation();
-  const associateBudgetItemMutation = useAssociateBudgetItemWithGoalMutation();
-  const removeBudgetItemMutation = useRemoveBudgetItemFromGoalMutation();
   const saving = updateGoalMutation.isPending || uploadGoalImageMutation.isPending;
 
   // Form state via react-hook-form (shared goalCreateSchema for validation).
@@ -93,7 +83,8 @@ const EditGoalPage: React.FC = () => {
     reset({
       name: goal.name,
       description: goal.description || '',
-      // A goal made as a budget item has no target or date: the form asks for them.
+      // A goal made as a budget item, before goals had a record of their own, may have no target or
+      // date: the form asks for them.
       target_amount: goal.target_amount ?? 0,
       // split always returns a first part, so [0] is there.
       target_date: goal.target_date == null ? '' : goal.target_date.split('T')[0]!,
@@ -146,26 +137,6 @@ const EditGoalPage: React.FC = () => {
     }
   };
 
-  const handleAddBudgetItem = async (budgetItemId: number) => {
-    try {
-      await associateBudgetItemMutation.mutateAsync({ uuid: uuid!, budgetItemId });
-      toast.success('Budget item linked to goal');
-    } catch (error) {
-      logger.error({ err: error, goalUuid: uuid }, 'Failed to add budget item to goal');
-      toast.error('Failed to link budget item');
-    }
-  };
-
-  const handleRemoveBudgetItem = async (budgetItemUuid: string) => {
-    try {
-      await removeBudgetItemMutation.mutateAsync({ uuid: uuid!, budgetItemUuid });
-      toast.success('Budget item unlinked from goal');
-    } catch (error) {
-      logger.error({ err: error, goalUuid: uuid }, 'Failed to remove budget item from goal');
-      toast.error('Failed to unlink budget item');
-    }
-  };
-
   // name + target_amount (> 0) + target_date are validated by goalCreateSchema.
   const onSubmit = async () => {
     const formData = { ...getValues(), goal_image: goalImage };
@@ -194,12 +165,10 @@ const EditGoalPage: React.FC = () => {
     return Math.min((current / goal.target_amount) * 100, 100);
   };
 
+  // A goal counts only the balances of the accounts linked to it (each link's id is the account's).
   const linkedAccounts = goal?.associated_accounts ?? EMPTY_LIST;
-  const linkedEnvelopes = goal?.associated_budget_items ?? EMPTY_LIST;
   const associatedAccountIds = linkedAccounts.map(a => a.id);
-  const associatedBudgetItemIds = linkedEnvelopes.map(b => b.id);
   const unlinkedAccounts = availableAccounts.filter(a => !associatedAccountIds.includes(a.id));
-  const unlinkedBudgetItems = availableBudgetItems.filter(b => !associatedBudgetItemIds.includes(b.id));
 
   if (loading) {
     return (
@@ -243,8 +212,8 @@ const EditGoalPage: React.FC = () => {
   const accountsUnavailable = linkedAccounts.some((account) => account.calculated_balance == null);
   // Added in whole cents: as floats, -0.10 - 0.20 + 0.30 is -5.6e-17.
   const accountsTotal = centsToAmount(linkedAccounts.reduce((sum, account) => sum + centsOf(account.calculated_balance), 0));
-  const nothingLinked = linkedAccounts.length === 0 && linkedEnvelopes.length === 0;
-  const nothingToLink = unlinkedAccounts.length === 0 && unlinkedBudgetItems.length === 0;
+  const nothingLinked = linkedAccounts.length === 0;
+  const nothingToLink = unlinkedAccounts.length === 0;
 
   return (
     <PageContainer width="editor">
@@ -267,53 +236,32 @@ const EditGoalPage: React.FC = () => {
             </SectionCard>
 
             <TableCard
-              title="Linked accounts and envelopes"
+              title="Linked accounts"
               minWidth="0"
               {...(nothingLinked
-                ? { empty: <EmptyState bare compact level={3} title="Nothing linked yet" description="Link the accounts and envelopes whose balances count toward this goal." /> }
+                ? { empty: <EmptyState bare compact level={3} title="No accounts linked yet" description="Link the accounts whose balances count toward this goal." /> }
                 : {})}
               footer={
                 <Flex direction="column" gap="3">
                   {!nothingLinked && (
                     <KeyValueList density="compact">
-                      {linkedAccounts.length > 0 && (
-                        <KeyValueRow label="From accounts" value={accountsUnavailable ? 'Unavailable' : <Money amount={accountsTotal} />} />
-                      )}
-                      {linkedEnvelopes.length > 0 && (
-                        <KeyValueRow label="From envelopes" value={<Money amount={goal.total_from_budget_items || 0} />} />
-                      )}
+                      <KeyValueRow label="From accounts" value={accountsUnavailable ? 'Unavailable' : <Money amount={accountsTotal} />} />
                     </KeyValueList>
                   )}
                   <DropdownMenu.Root>
                     <DropdownMenu.Trigger>
                       <Button type="button" size="2" variant="soft" color="gray">
-                        Link an account or envelope
+                        Link an account
                         <ChevronDown size={14} aria-hidden="true" />
                       </Button>
                     </DropdownMenu.Trigger>
                     <DropdownMenu.Content>
-                      {nothingToLink && <DropdownMenu.Item disabled>Everything is already linked</DropdownMenu.Item>}
-                      {unlinkedAccounts.length > 0 && (
-                        <DropdownMenu.Group>
-                          <DropdownMenu.Label>Accounts</DropdownMenu.Label>
-                          {unlinkedAccounts.map((account) => (
-                            <DropdownMenu.Item key={account.id} onSelect={() => void handleAddAccount(account.id)}>
-                              {account.name}
-                            </DropdownMenu.Item>
-                          ))}
-                        </DropdownMenu.Group>
-                      )}
-                      {unlinkedAccounts.length > 0 && unlinkedBudgetItems.length > 0 && <DropdownMenu.Separator />}
-                      {unlinkedBudgetItems.length > 0 && (
-                        <DropdownMenu.Group>
-                          <DropdownMenu.Label>Envelopes</DropdownMenu.Label>
-                          {unlinkedBudgetItems.map((item) => (
-                            <DropdownMenu.Item key={item.id} onSelect={() => void handleAddBudgetItem(item.id)}>
-                              {item.name}
-                            </DropdownMenu.Item>
-                          ))}
-                        </DropdownMenu.Group>
-                      )}
+                      {nothingToLink && <DropdownMenu.Item disabled>Every account is already linked</DropdownMenu.Item>}
+                      {unlinkedAccounts.map((account) => (
+                        <DropdownMenu.Item key={account.id} onSelect={() => void handleAddAccount(account.id)}>
+                          {account.name}
+                        </DropdownMenu.Item>
+                      ))}
                     </DropdownMenu.Content>
                   </DropdownMenu.Root>
                 </Flex>
@@ -321,7 +269,7 @@ const EditGoalPage: React.FC = () => {
             >
               <Table.Header>
                 <Table.Row>
-                  <Table.ColumnHeaderCell>Linked</Table.ColumnHeaderCell>
+                  <Table.ColumnHeaderCell>Account</Table.ColumnHeaderCell>
                   <MoneyHeaderCell>Balance</MoneyHeaderCell>
                   <ActionsHeaderCell />
                 </Table.Row>
@@ -330,10 +278,7 @@ const EditGoalPage: React.FC = () => {
                 {linkedAccounts.map((account) => (
                   <TableRow key={`account-${account.id}`}>
                     <Table.RowHeaderCell maxWidth="0px" width="100%">
-                      <Flex direction="column" minWidth="0">
-                        <Text truncate weight="medium">{account.name}</Text>
-                        <Text color="gray" weight="regular" className={SMALL_TEXT}>Account</Text>
-                      </Flex>
+                      <Text as="div" truncate weight="medium">{account.name}</Text>
                     </Table.RowHeaderCell>
                     {/* null = unavailable: say so, never $0. */}
                     <MoneyCell>{account.calculated_balance == null ? 'Unavailable' : <Money amount={account.calculated_balance} tone="negative" />}</MoneyCell>
@@ -344,28 +289,8 @@ const EditGoalPage: React.FC = () => {
                     </ActionsCell>
                   </TableRow>
                 ))}
-                {linkedEnvelopes.map((item) => (
-                  <TableRow key={`envelope-${item.id}`}>
-                    <Table.RowHeaderCell maxWidth="0px" width="100%">
-                      <Flex direction="column" minWidth="0">
-                        <Text truncate weight="medium">{item.name}</Text>
-                        <Text color="gray" weight="regular" className={SMALL_TEXT}>Envelope</Text>
-                      </Flex>
-                    </Table.RowHeaderCell>
-                    {/* An envelope's own balance isn't in the goal's answer: their total is in the foot. */}
-                    <MoneyCell />
-                    <ActionsCell>
-                      <IconButton type="button" variant="ghost" color="gray" aria-label={`Unlink ${item.name}`} title="Unlink" onClick={() => void handleRemoveBudgetItem(item.uuid)}>
-                        <X size={15} aria-hidden="true" />
-                      </IconButton>
-                    </ActionsCell>
-                  </TableRow>
-                ))}
               </Table.Body>
             </TableCard>
-
-            {/* Report namespace tags: goals are budget items, so they tag the same way. */}
-            <BudgetItemNamespaceTags budgetItemUuid={uuid} />
           </>
         }
       >

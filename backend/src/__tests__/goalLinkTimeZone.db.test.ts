@@ -43,14 +43,14 @@ describeDb('Goal links and hiding across a change of time zone', () => {
   /** A goal and a 500.00 account, linked since 2026-01-01 unless `linked` is false. */
   const fixture = async (linked = true) => {
     const n = ++seq;
-    const goal = (await t.pool.query<{ id: number }>(`INSERT INTO budget_items (name, expense_type, type) VALUES ($1, 'Savings', 'Goal') RETURNING id`, [`TZ goal ${n}`])).rows[0];
+    const goal = (await t.pool.query<{ id: number }>(`INSERT INTO goals (name) VALUES ($1) RETURNING id`, [`TZ goal ${n}`])).rows[0];
     const account = (
       await t.pool.query<{ id: number }>(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ($1, 'savings', 'cash', 'Asset') RETURNING id`, [
         `TZ account ${n}`,
       ])
     ).rows[0];
     await t.pool.query(`INSERT INTO transactions (account_id, amount, transaction_date, type, description) VALUES ($1, 500, '2026-01-01', 'starting balance', 'Opening')`, [account.id]);
-    if (linked) await t.pool.query(`INSERT INTO budget_item_accounts (budget_item_id, account_id, valid_from) VALUES ($1, $2, '2026-01-01')`, [goal.id, account.id]);
+    if (linked) await t.pool.query(`INSERT INTO goal_accounts (goal_id, account_id, valid_from) VALUES ($1, $2, '2026-01-01')`, [goal.id, account.id]);
     return { goal: goal.id, account: account.id };
   };
   const hide = (account: number, hidden: boolean) => t.pool.query('UPDATE accounts SET hide_account = $2 WHERE id = $1', [account, hidden]);
@@ -64,7 +64,7 @@ describeDb('Goal links and hiding across a change of time zone', () => {
   const links = async (goal: number) =>
     (
       await t.pool.query<{ id: number; valid_from: string; valid_to: string | null }>(
-        'SELECT id, valid_from::text, valid_to::text FROM budget_item_accounts WHERE budget_item_id = $1 ORDER BY valid_from, id',
+        'SELECT id, valid_from::text, valid_to::text FROM goal_accounts WHERE goal_id = $1 ORDER BY valid_from, id',
         [goal]
       )
     ).rows;

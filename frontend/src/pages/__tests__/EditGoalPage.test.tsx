@@ -18,7 +18,6 @@ const goal = {
   status: 'active',
   image_path: null,
   associated_accounts: [],
-  associated_budget_items: [],
   current_progress: 1000,
 };
 
@@ -29,14 +28,11 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     ...actual,
     useGoalQuery: () => ({ data: { goal }, isLoading: false }),
     useAccountsQuery: () => ({ data: [] }),
-    useBudgetItemsQuery: () => ({ data: [] }),
     useUpdateGoalMutation: () => ({ mutateAsync: updateGoal, isPending: false }),
     useUploadGoalImageMutation: noop,
     useDeleteGoalImageMutation: noop,
     useAssociateAccountWithGoalMutation: noop,
     useRemoveAccountFromGoalMutation: noop,
-    useAssociateBudgetItemWithGoalMutation: noop,
-    useRemoveBudgetItemFromGoalMutation: noop,
   };
 });
 

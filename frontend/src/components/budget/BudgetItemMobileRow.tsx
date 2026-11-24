@@ -17,7 +17,7 @@ import { itemViewHref, type BudgetRowActions } from './budgetRowActions';
  * expense, Move money, which the wide list has as buttons.
  */
 const BudgetItemMobileRow: React.FC<{ item: BudgetPeriodItem; actions: BudgetRowActions }> = ({ item, actions }) => {
-  const { budget, actualOf, remaining, status, showStatus } = rowFigures(item, actions);
+  const { budget, actualOf, remaining, status } = rowFigures(item, actions);
   const kind = rowKind(item);
   const expense = kind === 'expense';
   return (
@@ -27,7 +27,7 @@ const BudgetItemMobileRow: React.FC<{ item: BudgetPeriodItem; actions: BudgetRow
           <StretchedLink to={itemViewHref(item)} className="text-[length:var(--font-size-2)] leading-[var(--line-height-2)] font-semibold text-[var(--gray-12)]">
             {item.budget_item_name}
           </StretchedLink>
-          {showStatus && <BudgetStatusWord status={status} item={item} />}
+          <BudgetStatusWord status={status} item={item} />
           <BudgetItemNotes item={item} />
         </Flex>
         <Flex align="center" gap="3">
@@ -36,7 +36,7 @@ const BudgetItemMobileRow: React.FC<{ item: BudgetPeriodItem; actions: BudgetRow
             <BudgetItemRowMenu
               onView={() => actions.view(item)}
               onEdit={() => actions.editItem(item)}
-              onRetire={kind === 'goal' || actions.readOnly ? undefined : () => actions.retire(item)}
+              onRetire={actions.readOnly ? undefined : () => actions.retire(item)}
               onTransfer={expense && !actions.readOnly ? () => actions.transfer(item) : undefined}
               onActivity={() => actions.activity(item)}
             />

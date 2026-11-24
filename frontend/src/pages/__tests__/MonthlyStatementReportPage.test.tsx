@@ -10,8 +10,8 @@ import MonthlyStatementReportPage from '../MonthlyStatementReportPage';
 
 /**
  * The Monthly statement: the selected period's GET /reports/monthly-statement as a band, the
- * summary Close-Out shows, a chart, and the income, spending and goals tables; its CSV holds the
- * same lines. The amounts here are made up.
+ * summary Close-Out shows, a chart, and the income and spending tables (a savings goal isn't in
+ * the budget: no goals table); its CSV holds the same lines. The amounts here are made up.
  */
 
 // The chart, drawn as nothing; the props it was last given.
@@ -46,10 +46,9 @@ const statement: MonthlyStatementWire = monthlyStatement({
     monthly_actual: '-1650.25',
     planned_monthly: '1700.00',
     envelope_budget: '300.00',
-    savings_budget: '500.00',
-    actual_remaining: '1650.25',
+    actual_remaining: '2150.25',
     fixed_remaining: '100.00',
-    estimated_remaining: '1550.25',
+    estimated_remaining: '2050.25',
   },
   income: { totals: { budget: '4000.00', actual: '4100.50', transfers: '0.00', remaining: '100.50' }, lines: [line(1, 'Salary', '4000.00', '4100.50', '100.50')] },
   spending: {
@@ -60,7 +59,6 @@ const statement: MonthlyStatementWire = monthlyStatement({
       { type: 'Monthly', subtype: 'Flexible', totals: { budget: '500.00', actual: '-550.25', transfers: '0.00', remaining: '-50.25' }, lines: [line(4, '=SUM(A1) groceries', '500.00', '-550.25', '-50.25')] },
     ],
   },
-  goals: { totals: { budget: '500.00', actual: '0.00', transfers: '0.00', remaining: '1500.00' }, lines: [line(5, 'Holiday', '500.00', '0.00', '1500.00')] },
   envelope_transfers: { account_name: 'Savings', net: '800.00', count: 2 },
 });
 
@@ -97,14 +95,17 @@ describe('Monthly statement', () => {
     expect(api.calls('GET /reports/monthly-statement')[0]?.query.get('budget_period_uuid')).toBe(march.uuid);
 
     const band = within(screen.getByRole('group', { name: 'March 2026 in figures' }));
-    expect(band.getByText('$1,650.25')).toBeInTheDocument();
+    expect(band.getByText('$2,150.25')).toBeInTheDocument();
     expect(band.getByText('$4,100.50')).toBeInTheDocument();
-    // Envelope plans and goal savings: 300 + 500.
-    expect(band.getByText('$800.00')).toBeInTheDocument();
+    // Envelope plans: nothing set aside for goals, which aren't in the budget.
+    expect(band.getByText('Envelopes').closest('.stat')).toHaveTextContent('$300.00');
+    expect(band.queryByText('Envelopes and goals')).not.toBeInTheDocument();
 
     const summary = within(screen.getByRole('region', { name: 'Statement' }));
     expect(summary.getByText('Less: planned envelopes').closest('.kv-row')).toHaveTextContent('($300.00)');
-    expect(summary.getByText('Estimated remaining').closest('.kv-row')).toHaveTextContent('$1,550.25');
+    expect(summary.queryByText('Less: saved to goals')).not.toBeInTheDocument();
+    expect(summary.getByText('Actual remaining').closest('.kv-row')).toHaveTextContent('$2,150.25');
+    expect(summary.getByText('Estimated remaining').closest('.kv-row')).toHaveTextContent('$2,050.25');
     expect(summary.getByText(/Moved to Savings \(2 transfers or savings moves\)/)).toHaveTextContent('$800.00');
 
     expect(rowsOf('Income')).toEqual([
@@ -121,10 +122,7 @@ describe('Monthly statement', () => {
       ['Total spending', '$2,000.00', '($1,730.25)', '$269.75'],
     ]);
     expect(screen.getByRole('link', { name: 'Rent' })).toHaveAttribute('href', `/budget-items/${uuidFor(3, 3)}/view`);
-    expect(rowsOf('Goals')).toEqual([
-      ['Holiday', '$500.00', '$0.00', '$1,500.00'],
-      ['Total goals', '$500.00', '$0.00', '$1,500.00'],
-    ]);
+    expect(screen.queryByRole('region', { name: 'Goals' })).not.toBeInTheDocument();
     expect(screen.queryByText(/is closed/)).not.toBeInTheDocument();
   });
 
@@ -146,15 +144,12 @@ describe('Monthly statement', () => {
         "Spending,Monthly · Flexible,'=SUM(A1) groceries,500.00,-550.25,-50.25",
         'Spending,Monthly · Flexible,Total Monthly · Flexible,500.00,-550.25,-50.25',
         'Spending,,Total spending,2000.00,-1730.25,269.75',
-        'Goals,,Holiday,500.00,0.00,1500.00',
-        'Goals,,Total goals,500.00,0.00,1500.00',
         'Summary,,Actual income,,4100.50,',
         'Summary,,"Less: spent, monthly expenses",,-1650.25,',
         'Summary,,Less: planned envelopes,,-300.00,',
-        'Summary,,Less: saved to goals,,-500.00,',
-        'Summary,,Actual remaining,,1650.25,',
+        'Summary,,Actual remaining,,2150.25,',
         'Summary,,Less: unpaid fixed bills,,-100.00,',
-        'Summary,,Estimated remaining,,1550.25,',
+        'Summary,,Estimated remaining,,2050.25,',
         'Envelope account,,Moved to Savings (2 transfers or savings moves),,800.00,',
       ].join('\n'),
     );

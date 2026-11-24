@@ -17,6 +17,7 @@ import {
   BUDGET_PRIORITIES,
   TRANSACTION_TYPES,
   budgetItemStatus,
+  goalStatus,
 } from './vocabulary.js';
 import { budgetItemMatchingRuleMethod } from './budgets.js';
 
@@ -65,13 +66,10 @@ export const budgetItemResponseSchema = z.object({
   recurring_payment_amount: nullableResponseAmount,
   recurring_last_payment_date: nullableDayText,
   recurring_next_payment_date: nullableDayText,
-  goal_target_amount: nullableResponseAmount,
-  goal_target_date: nullableDayText,
   notes: z.string().nullable(),
   instructions: z.string().nullable(),
   color: z.string().nullable(),
   icon: z.string().nullable(),
-  image_path: z.string().nullable(),
   merchant_id: z.number().int().nullable(),
   category_id: z.number().int().nullable(),
   transaction_auto_tag_id: z.number().int().nullable(),
@@ -154,9 +152,6 @@ export const budgetPeriodItemResponseSchema = z.object({
   rollover: z.boolean(),
   rollover_target_amount: nullableResponseAmount,
   isbill: z.boolean(),
-  goal_target_amount: nullableResponseAmount,
-  goal_target_date: nullableDayText,
-  image_path: z.string().nullable(),
   icon: z.string().nullable(),
   color: z.string().nullable(),
   category_name: z.string().nullable(),
@@ -183,7 +178,7 @@ export const budgetPeriodSummaryResponseSchema = z.object({
 export type BudgetPeriodSummaryResponse = z.infer<typeof budgetPeriodSummaryResponseSchema>;
 export const budgetPeriodSummaryListResponseSchema = z.object({ summary: z.array(budgetPeriodSummaryResponseSchema) });
 
-/** An account linked to a goal, as one goal (`GET /api/goals/:uuid`) lists them. */
+/** An account linked to a goal, as one goal (`GET /api/goals/:uuid`) lists them: `id` is the account's (the link route takes it). */
 export const goalAccountResponseSchema = z.object({
   id: z.number().int(),
   uuid: z.uuid(),
@@ -200,23 +195,13 @@ export const goalAccountResponseSchema = z.object({
   linked_since: dayText,
 });
 
-/** An envelope linked to a goal, as one goal lists them. */
-export const goalBudgetItemResponseSchema = z.object({
-  id: z.number().int(),
-  uuid: z.uuid(),
-  name: z.string(),
-  color: z.string().nullable(),
-  icon: z.string().nullable(),
-  rollover_starting_balance: nullableResponseAmount,
-  associated_at: instant,
-  linked_since: dayText,
-});
-
-/** A goal's progress at the end of one day, computed when it is read: decimal text. */
+/**
+ * A goal's progress at the end of one day, computed when it is read: decimal text. A goal
+ * counts only its accounts' balances, so `total_progress` is `total_from_accounts`.
+ */
 export const goalProgressSnapshotResponseSchema = z.object({
   snapshot_date: dayText,
   total_from_accounts: z.string(),
-  total_from_budget_items: z.string(),
   total_progress: z.string(),
 });
 
@@ -230,7 +215,7 @@ export const goalProgressSnapshotResponseSchema = z.object({
  */
 export const goalProjectionResponseSchema = z.object({
   currentProgress: responseAmount,
-  /** null for a goal with no target (one made through the budget item routes), and then so are the rest. */
+  /** null for a goal with no target (one made as a budget item, before goals were their own), and then so are the rest. */
   targetAmount: nullableResponseAmount,
   remainingAmount: nullableResponseAmount,
   pastPerformanceMonths: z.number().int().nullable(),
@@ -240,42 +225,41 @@ export const goalProjectionResponseSchema = z.object({
 });
 
 /**
- * A goal as the list (`GET /api/goals`: with its progress, link counts and projected date),
- * one goal (`GET /api/goals/:uuid`: with its progress, links, history and projection) and
- * the create and update answers (the row alone) carry it.
+ * A goal as the list (`GET /api/goals`: with its progress, account count and projected date),
+ * one goal (`GET /api/goals/:uuid`: with its progress, accounts, history and projection) and
+ * the create and update answers (the row alone) carry it. A goal is named by its uuid: the
+ * answers carry no numeric id. Its progress is the balances of the accounts linked to it.
  */
 export const goalResponseSchema = z.object({
-  id: z.number().int(),
   uuid: z.uuid(),
   name: z.string(),
   description: z.string().nullable(),
+  notes: z.string().nullable(),
+  /** Free-form context for AI agents, distinct from notes. */
+  instructions: z.string().nullable(),
   /**
-   * null for a goal made through the budget item routes (`POST /api/budgets/items` with
-   * Savings/Goal, or an item changed to one), which set no target or date. The
-   * goal routes require both. With no target, progress_percentage, remaining_amount and the
-   * projection's figures are null too.
+   * null for a goal made as a budget item before goals were their own (`POST /api/budgets/items`
+   * with Savings/Goal), which set no target or date. The goal routes require both. With no
+   * target, progress_percentage, remaining_amount and the projection's figures are null too.
    */
   target_amount: nullableResponseAmount,
   target_date: nullableDayText,
   estimated_monthly_contribution: nullableResponseAmount,
   image_path: z.string().nullable(),
-  status: budgetItemStatus,
+  status: goalStatus,
   created_at: instant,
   updated_at: nullableInstant,
   // Computed when a goal is read (the list and one goal; the create and update answers are the bare row).
   current_progress: responseAmount.optional(),
   total_from_accounts: responseAmount.optional(),
-  total_from_budget_items: responseAmount.optional(),
   /** Of the target, 0 to 100 (or more), not rounded to cents; null without a target. */
   progress_percentage: nullableResponseDecimal.optional(),
   remaining_amount: nullableResponseAmount.optional(),
   // The list.
   account_count: countText.optional(),
-  budget_item_count: countText.optional(),
   projected_completion_date: nullableDayText.optional(),
   // One goal.
   associated_accounts: z.array(goalAccountResponseSchema).optional(),
-  associated_budget_items: z.array(goalBudgetItemResponseSchema).optional(),
   progress_history: z.array(goalProgressSnapshotResponseSchema).optional(),
   projection: goalProjectionResponseSchema.optional(),
 });
@@ -285,16 +269,8 @@ export const goalOneResponseSchema = z.object({ goal: goalResponseSchema });
 
 // ---- The other budget, budget-period, goal and Close-Out answers -------------------------
 
-/** A `{ message }` answer: an item archived, restored or deleted, an account or envelope linked to a goal or unlinked. */
+/** A `{ message }` answer: an item archived, restored or deleted, an account linked to a goal or unlinked. */
 export const messageResponseSchema = z.object({ message: z.string() });
-
-/** A goal that links a budget item, now or before; `deleted` once DELETE /api/goals/:uuid archived it. */
-export const linkedGoalResponseSchema = z.object({
-  uuid: z.uuid(),
-  name: z.string(),
-  deleted: z.boolean(),
-});
-export type LinkedGoal = z.infer<typeof linkedGoalResponseSchema>;
 
 /** GET /api/budgets/items/:uuid/usage: what archiving, deleting or merging an item touches. */
 export const budgetItemUsageResponseSchema = z.object({
@@ -312,7 +288,7 @@ export const budgetItemUsageResponseSchema = z.object({
   can_delete: z.boolean(),
   /**
    * It has history (a transaction, money moved or a starting balance, a planned amount in more
-   * than one period or in one that is closed or over, a goal that counts it), so its kind
+   * than one period or in one that is closed or over), so its kind
    * (expense_type, type) and whether it rolls over can't change: 409
    * BUDGET_ITEM_DEFINITION_LOCKED.
    */
@@ -346,12 +322,6 @@ export const budgetItemUsageResponseSchema = z.object({
       closed_period_name: z.string().nullable(),
     })
     .nullable(),
-  /**
-   * The goals that link it, now or before (any range), each once, by name: while there are any,
-   * a merge into an item that doesn't roll over is refused, 409 MERGE_UNLINKS_GOALS (for an
-   * envelope such a merge is refused anyway, as one into another kind).
-   */
-  linked_goals: z.array(linkedGoalResponseSchema),
   /**
    * Its kind: the three fields its history is counted by. It merges only into an item whose
    * three are the same ({@link sameBudgetItemKind}); any other merge is refused, 409
@@ -391,26 +361,6 @@ export function budgetItemKindDifferences(a: BudgetItemKind, b: BudgetItemKind):
 /** Whether two budget items are of one kind, so one may be merged into the other. */
 export function sameBudgetItemKind(a: BudgetItemKind, b: BudgetItemKind): boolean {
   return budgetItemKindDifferences(a, b).length === 0;
-}
-
-/**
- * The words of a MERGE_UNLINKS_GOALS refusal, which the merge dialog shows before the person
- * confirms, from the goals that count the item. A goal counts only envelopes, so
- * the item merges only into one; that is always the way through. A deleted goal (DELETE
- * /api/goals/:uuid archives it and keeps its links) keeps its history too, so it counts as well,
- * and unlinking a goal doesn't help: its past readings keep the link.
- */
-export function mergeUnlinksGoalsMessage(itemName: string, intoName: string, goals: readonly LinkedGoal[]): string {
-  const one = goals.length === 1;
-  const names = goals.map((goal) => (goal.deleted ? `${goal.name} (deleted)` : goal.name)).join(', ');
-  const deleted = goals.some((goal) => goal.deleted);
-  return (
-    `${itemName} counts toward ${one ? 'the goal' : 'the goals'} ${names}, and ${intoName} isn’t an envelope, which a goal can’t count. ` +
-    `Merging would take its money out of ${one ? 'that goal’s' : 'those goals’'} history, so merge it into an envelope instead.` +
-    (deleted
-      ? ` A deleted goal keeps its history, so it counts as well; unlinking a goal doesn’t help either, since its past readings keep the link.`
-      : ` Unlinking ${one ? 'the goal' : 'the goals'} doesn’t help: ${one ? 'its' : 'their'} past readings keep the link.`)
-  );
 }
 
 /** POST /api/budgets/items/:uuid/merge: how many transactions and rules moved. */
@@ -766,6 +716,11 @@ export const closeOutStatementSchema = z.object({
     actual_income_cents: cents,
     monthly_actual_cents: cents,
     envelope_budget_cents: cents,
+    /**
+     * What the period's savings goals budgeted, taken off the actual remaining, in a statement
+     * saved while goals were in the budget (Close-out's "Less: saved to goals"). A statement
+     * saved since saves 0: a goal isn't in the budget.
+     */
     savings_budget_cents: cents,
     actual_remaining_cents: cents,
     fixed_remaining_cents: cents,

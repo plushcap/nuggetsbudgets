@@ -82,7 +82,7 @@ export const USUAL_SIDE =
  * leaving (−, the From side) under an income line, which counts as less income. Either can be
  * meant, on the spending account's side (drawing on savings to offset the month's saving, or
  * putting back money counted as drawn), so the form warns and doesn't refuse. Null for a side that
- * fits, or an item of another kind (a goal), which "Left this month" doesn't count by its actual.
+ * fits, or an item of another kind (a Transfer line), which "Left this month" doesn't count by its actual.
  */
 export function savingsMoveMismatch(words: SavingsMoveSide, item: SavingsMoveItem): SavingsMoveMismatch | null {
   const signed = signedSideAmount(words.side, words.amount);

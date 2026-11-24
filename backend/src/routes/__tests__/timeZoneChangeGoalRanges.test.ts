@@ -65,7 +65,7 @@ describe('A time-zone change that moves today back keeps the goal history', () =
     expect(n < k).toBe(true);
 
     const goal = await one<{ id: number; uuid: string }>(
-      `INSERT INTO budget_items (name, expense_type, type, subtype, goal_target_amount) VALUES ('House', 'Savings', 'Goal', 'Goal', 10000) RETURNING id, uuid`
+      `INSERT INTO goals (name, target_amount) VALUES ('House', 10000) RETURNING id, uuid`
     );
     const account = async (name: string, balance: number) => {
       const row = await one<{ id: number; uuid: string }>(
@@ -81,49 +81,22 @@ describe('A time-zone change that moves today back keeps the goal history', () =
     const added = await account('Linked today', 200);
     const hidden = await account('Hidden today', 400);
     const ahead = await account('Linked and removed further ahead', 800);
-    // The envelope, with a row and its 1600.00 in each period from last week's month to K's.
-    const envelope = await one<{ id: number; uuid: string }>(
-      `INSERT INTO budget_items (name, expense_type, rollover, type) VALUES ('Deposit fund', 'Expense', true, 'Envelope') RETURNING id, uuid`
-    );
-    const periods = await tenant.pool.query<{ id: number }>(
-      `INSERT INTO budget_period (name, month, month_number, year, start_date, end_date)
-       SELECT to_char(d, 'FMMonth YYYY'), to_char(d, 'FMMonth'), extract(month FROM d)::int, extract(year FROM d)::int,
-              d, (d + interval '1 month - 1 day')::date
-         FROM generate_series(date_trunc('month', $1::date), date_trunc('month', $2::date), interval '1 month') AS g(d)
-       RETURNING id`,
-      [weekAgo, k]
-    );
-    for (const [i, period] of periods.rows.entries()) {
-      const row = await one<{ id: number }>('INSERT INTO budget_period_items (budget_period_id, budget_item_id) VALUES ($1, $2) RETURNING id', [period.id, envelope.id]);
-      if (i === 0) {
-        await one(
-          `INSERT INTO budget_period_transactions (budget_period_item_id, budget_item_id, transaction_type, type, amount) VALUES ($1, $2, 'add', 'budget_update', 1600) RETURNING id`,
-          [row.id, envelope.id]
-        );
-      }
-    }
-
-    // Linked since 2020; today (K) one account and the envelope are unlinked, one account is
-    // linked and one hidden, as the goal page and the account form do it.
+    // Linked since 2020; today (K) one account is unlinked, one is linked and one hidden, as
+    // the goal page and the account form do it.
     for (const id of [removed.id, hidden.id]) {
-      await one(`INSERT INTO budget_item_accounts (budget_item_id, account_id, valid_from) VALUES ($1, $2, '2020-01-01') RETURNING id`, [goal.id, id]);
+      await one(`INSERT INTO goal_accounts (goal_id, account_id, valid_from) VALUES ($1, $2, '2020-01-01') RETURNING id`, [goal.id, id]);
     }
-    await one(`INSERT INTO goal_budget_items (goal_id, budget_item_id, valid_from) VALUES ($1, $2, '2020-01-01') RETURNING id`, [goal.id, envelope.id]);
     // A link and a hidden range whose days are both after K: written under a zone further ahead.
-    await one(`INSERT INTO budget_item_accounts (budget_item_id, account_id, valid_from, valid_to) VALUES ($1, $2, $3, ($3::date + 1)) RETURNING id`, [goal.id, ahead.id, k]);
+    await one(`INSERT INTO goal_accounts (goal_id, account_id, valid_from, valid_to) VALUES ($1, $2, $3, ($3::date + 1)) RETURNING id`, [goal.id, ahead.id, k]);
     await one(`INSERT INTO account_hidden_ranges (account_id, hidden_from, hidden_to) VALUES ($1, $2, ($2::date + 1)) RETURNING id`, [ahead.id, k]);
     await withTenant(tenant.tenantId, async () => {
       await goals.unlinkAccount(goal.uuid, removed.uuid);
-      await goals.unlinkBudgetItem(goal.uuid, envelope.uuid);
       await goals.linkAccount(goal.uuid, added.id);
     });
     await one('UPDATE accounts SET hide_account = true WHERE id = $1 RETURNING id', [hidden.id]);
     const ranges = async () => ({
       accounts: (await tenant.pool.query(
-        `SELECT account_id, valid_from::text, valid_to::text FROM budget_item_accounts WHERE budget_item_id = $1 ORDER BY account_id, valid_from`, [goal.id]
-      )).rows,
-      envelopes: (await tenant.pool.query(
-        `SELECT budget_item_id, valid_from::text, valid_to::text FROM goal_budget_items WHERE goal_id = $1 ORDER BY budget_item_id, valid_from`, [goal.id]
+        `SELECT account_id, valid_from::text, valid_to::text FROM goal_accounts WHERE goal_id = $1 ORDER BY account_id, valid_from`, [goal.id]
       )).rows,
       hidden: (await tenant.pool.query(
         `SELECT account_id, hidden_from::text, hidden_to::text FROM account_hidden_ranges ORDER BY account_id, hidden_from`
@@ -136,7 +109,6 @@ describe('A time-zone change that moves today back keeps the goal history', () =
         { account_id: hidden.id, valid_from: '2020-01-01', valid_to: null },
         { account_id: ahead.id, valid_from: k, valid_to: expect.any(String) },
       ],
-      envelopes: [{ budget_item_id: envelope.id, valid_from: '2020-01-01', valid_to: k }],
       hidden: [
         { account_id: hidden.id, hidden_from: k, hidden_to: null },
         { account_id: ahead.id, hidden_from: k, hidden_to: expect.any(String) },
@@ -154,18 +126,17 @@ describe('A time-zone change that moves today back keeps the goal history', () =
         { account_id: added.id, valid_from: n, valid_to: null },
         { account_id: hidden.id, valid_from: '2020-01-01', valid_to: null },
       ],
-      envelopes: [{ budget_item_id: envelope.id, valid_from: '2020-01-01', valid_to: n }],
       hidden: [{ account_id: hidden.id, hidden_from: n, hidden_to: null }],
     });
-    // A past day's point is as it was: the removed account, the hidden one and the envelope.
+    // A past day's point is as it was: the removed account and the hidden one.
     expect(await pointsAt(goal.id, [weekAgo, yesterday])).toEqual(before);
-    expect(before.get(yesterday)).toBe('2100.00');
+    expect(before.get(yesterday)).toBe('500.00');
     // N's point today: the account linked today, the others removed or hidden.
     const onN = (await pointsAt(goal.id, [n])).get(n);
     expect(onN).toBe('200.00');
 
-    // Once N has passed, its point is the same. Before, it was 2100.00: N read the ranges'
-    // days K, so the removed account, the hidden one and the envelope counted, the new one not.
+    // Once N has passed, its point is the same. Before, it was 500.00: N read the ranges'
+    // days K, so the removed account and the hidden one counted, the new one not.
     await setZone(AHEAD);
     expect(await today()).toBe(k);
     expect((await pointsAt(goal.id, [n])).get(n)).toBe(onN);
@@ -180,7 +151,7 @@ describe('A time-zone change that moves today back keeps the goal history', () =
     const k = await today();
     const n = (await one<{ d: string }>(`SELECT (now() AT TIME ZONE $1)::date::text AS d`, [BEHIND])).d;
     const goal = await one<{ id: number }>(
-      `INSERT INTO budget_items (name, expense_type, type, subtype, goal_target_amount) VALUES ('Car', 'Savings', 'Goal', 'Goal', 5000) RETURNING id`
+      `INSERT INTO goals (name, target_amount) VALUES ('Car', 5000) RETURNING id`
     );
     const account = await one<{ id: number }>(
       `INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Car fund', 'savings', 'cash', 'Asset') RETURNING id`
@@ -191,8 +162,8 @@ describe('A time-zone change that moves today back keeps the goal history', () =
     try {
       // As GoalService links an account (its goal's row first) and the account form hides one.
       await writer.query('BEGIN');
-      await writer.query('SELECT id FROM budget_items WHERE id = $1 FOR NO KEY UPDATE', [goal.id]);
-      await writer.query('INSERT INTO budget_item_accounts (budget_item_id, account_id) VALUES ($1, $2)', [goal.id, account.id]);
+      await writer.query('SELECT id FROM goals WHERE id = $1 FOR NO KEY UPDATE', [goal.id]);
+      await writer.query('INSERT INTO goal_accounts (goal_id, account_id) VALUES ($1, $2)', [goal.id, account.id]);
       await writer.query('UPDATE accounts SET hide_account = true WHERE id = $1', [account.id]);
       const pid = (await writer.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
       const changing = setZone(BEHIND).then((r) => r);
@@ -209,7 +180,7 @@ describe('A time-zone change that moves today back keeps the goal history', () =
     }
     expect(await today()).toBe(n);
     expect(n < k).toBe(true);
-    expect((await one<{ d: string }>('SELECT valid_from::text AS d FROM budget_item_accounts WHERE account_id = $1', [account.id])).d).toBe(n);
+    expect((await one<{ d: string }>('SELECT valid_from::text AS d FROM goal_accounts WHERE account_id = $1', [account.id])).d).toBe(n);
     expect((await one<{ d: string }>('SELECT hidden_from::text AS d FROM account_hidden_ranges WHERE account_id = $1', [account.id])).d).toBe(n);
   }, 60_000);
 });

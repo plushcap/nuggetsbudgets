@@ -63,7 +63,7 @@ describe('a transaction in the activity stream', () => {
     expect(transactionLabel({ amount: -12, type: 'expense' }, { expense_type: 'Expense' })).toBe('Spent');
     expect(transactionLabel({ amount: 12, type: 'income' }, { expense_type: 'Expense' })).toBe('Refund');
     expect(transactionLabel({ amount: 12, type: 'income' }, { expense_type: 'Income' })).toBe('Received');
-    expect(transactionLabel({ amount: -12, type: 'transfer' }, { expense_type: 'Savings' })).toBe('Transfer');
+    expect(transactionLabel({ amount: -12, type: 'transfer' }, { expense_type: 'Transfer' })).toBe('Transfer');
   });
 
   // A savings move's side filed under the item counts in it: set aside, or brought back in.
@@ -99,12 +99,12 @@ describe('activityRows', () => {
 });
 
 describe('itemKind and percentOf', () => {
-  it('reads an item’s kind: income, an envelope (a saved-up bill too), a bill, savings, an expense', () => {
+  // A savings goal isn't a budget item: no item is a "savings" kind (a Savings line is an expense).
+  it('reads an item’s kind: income, an envelope (a saved-up bill too), a bill, an expense', () => {
     expect(itemKind({ expense_type: 'Income', type: 'Monthly', isbill: false })).toBe('income');
     expect(itemKind({ expense_type: 'Expense', type: 'Envelope', isbill: true })).toBe('envelope');
     expect(itemKind({ expense_type: 'Expense', type: 'Non-Monthly', isbill: false })).toBe('envelope');
     expect(itemKind({ expense_type: 'Expense', type: 'Monthly', isbill: true })).toBe('bill');
-    expect(itemKind({ expense_type: 'Savings', type: 'Monthly', isbill: false })).toBe('savings');
     expect(itemKind({ expense_type: 'Expense', type: 'Monthly', isbill: false })).toBe('expense');
     expect(itemKind({ expense_type: 'Transfer', type: 'Monthly', isbill: false })).toBe('transfer');
   });

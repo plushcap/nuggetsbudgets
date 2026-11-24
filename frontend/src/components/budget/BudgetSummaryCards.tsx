@@ -17,12 +17,14 @@ import SectionCard from '../SectionCard';
  */
 
 /**
- * What actually came in, less what monthly items spent and envelopes and goals put aside:
+ * What actually came in, less what monthly items spent and envelopes put aside:
  * `calculateActualRemaining` (@nuggets/shared), the figure Home and Close-Out show too. It is
  * what is left this month, not unassigned income: the plan's own balance is the card under it.
+ * Money moved to savings counts as the line it is filed under (a Savings line, Monthly, counts
+ * what was moved); a savings goal isn't in the budget.
  */
 export const BudgetActualCard: React.FC<{ items: BudgetPeriodItem[] }> = ({ items }) => {
-  const { actualIncome, envelopeBudgetAmount, monthlyActual, savingsBudgetAmount, remaining } = calculateActualRemaining(items);
+  const { actualIncome, envelopeBudgetAmount, monthlyActual, remaining } = calculateActualRemaining(items);
   return (
     <SectionCard surface="navy" label="Actual remaining" flush padded>
       <Flex direction="column" gap="14px" pt="1">
@@ -34,7 +36,6 @@ export const BudgetActualCard: React.FC<{ items: BudgetPeriodItem[] }> = ({ item
             <KeyValueRow label="Actual income" value={<Money amount={actualIncome} />} />
             <KeyValueRow label="Spent, monthly" value={<Money amount={monthlyActual} />} />
             <KeyValueRow label="Planned envelopes" value={<Money amount={-envelopeBudgetAmount} />} />
-            <KeyValueRow label="Saved to goals" value={<Money amount={-savingsBudgetAmount} />} />
           </KeyValueList>
         </Box>
       </Flex>
@@ -44,18 +45,18 @@ export const BudgetActualCard: React.FC<{ items: BudgetPeriodItem[] }> = ({ item
 
 /** What each verdict of the plan check means for the balance shown above it. */
 const PLAN_SENTENCE = {
-  over: 'Planned spending and savings exceed planned income.',
+  over: 'Planned expenses exceed planned income.',
   unassigned: 'Planned income that the plan has not given a job yet.',
   balanced: 'Every planned dollar is assigned.',
 } as const;
 
 /**
- * The plan: what the Income, Expense and Savings groups budget (with any edit not saved yet),
- * added and taken off in whole cents: as floats, a plan that came to nothing could be -1.1e-13,
- * shown as -$0.00 in red. The balance is planned income less everything the plan assigns.
+ * The plan: what the Income and Expense groups budget (with any edit not saved yet), taken off
+ * in whole cents: as floats, a plan that came to nothing could be -1.1e-13, shown as -$0.00 in
+ * red. The balance is planned income less everything the plan assigns.
  */
-export const BudgetPlanCard: React.FC<{ income: number; expenses: number; savings: number }> = ({ income, expenses, savings }) => {
-  const assignedCents = toCents(expenses) + toCents(savings);
+export const BudgetPlanCard: React.FC<{ income: number; expenses: number }> = ({ income, expenses }) => {
+  const assignedCents = toCents(expenses);
   const balance = centsToAmount(toCents(income) - assignedCents);
   const check = planCheck(toCents(income), assignedCents);
   return (
@@ -69,7 +70,6 @@ export const BudgetPlanCard: React.FC<{ income: number; expenses: number; saving
           <KeyValueList density="compact">
             <KeyValueRow label="Income" value={<Money amount={income} />} />
             <KeyValueRow label="Expenses" value={<Money amount={-expenses} />} />
-            <KeyValueRow label="Savings" value={<Money amount={-savings} />} />
           </KeyValueList>
         </Box>
       </Flex>

@@ -4,9 +4,8 @@ import {
   getGoalBalanceHistory, getGoalAccountBalanceHistory,
   uploadGoalImage, deleteGoalImage,
   associateAccountWithGoal, removeAccountFromGoal,
-  associateBudgetItemWithGoal, removeBudgetItemFromGoal,
 } from '../../services/api';
-import { goalKeys, budgetKeys, accountKeys } from './keys';
+import { goalKeys, accountKeys } from './keys';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
 
@@ -29,7 +28,6 @@ function useInvalidateGoals() {
   const qc = useQueryClient();
   return () => {
     void qc.invalidateQueries({ queryKey: goalKeys.all });
-    void qc.invalidateQueries({ queryKey: budgetKeys.all }); // goals are a budget-item type
     void qc.invalidateQueries({ queryKey: accountKeys.all }); // goals link to accounts
   };
 }
@@ -56,12 +54,4 @@ export function useAssociateAccountWithGoalMutation() {
 export function useRemoveAccountFromGoalMutation() {
   const invalidate = useInvalidateGoals();
   return useMutation({ mutationFn: ({ uuid, accountUuid }: { uuid: string; accountUuid: string }) => removeAccountFromGoal(uuid, accountUuid), onSuccess: invalidate });
-}
-export function useAssociateBudgetItemWithGoalMutation() {
-  const invalidate = useInvalidateGoals();
-  return useMutation({ mutationFn: ({ uuid, budgetItemId }: { uuid: string; budgetItemId: number }) => associateBudgetItemWithGoal(uuid, budgetItemId), onSuccess: invalidate });
-}
-export function useRemoveBudgetItemFromGoalMutation() {
-  const invalidate = useInvalidateGoals();
-  return useMutation({ mutationFn: ({ uuid, budgetItemUuid }: { uuid: string; budgetItemUuid: string }) => removeBudgetItemFromGoal(uuid, budgetItemUuid), onSuccess: invalidate });
 }

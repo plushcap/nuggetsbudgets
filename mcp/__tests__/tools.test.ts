@@ -41,7 +41,7 @@ describe('MCP tools (end-to-end with stubbed fetch)', () => {
   // The period's totals are the Budget page's, from @nuggets/shared, in whole cents.
   it("list_budget_period_items adds the period's totals and subtotals, worked out as the Budget page does", async () => {
     const row = (name: string, over: Record<string, unknown>) => ({
-      uuid: `0190a000-0000-7000-8000-00000000000${name.length}`, budget_item_name: name, goal_target_date: null,
+      uuid: `0190a000-0000-7000-8000-00000000000${name.length}`, budget_item_name: name,
       calculated_budget: '0.00', calculated_actual: '0.00', calculated_transfers: '0.00', calculated_remaining: '0.00', ...over,
     });
     const items = [

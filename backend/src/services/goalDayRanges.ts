@@ -8,10 +8,10 @@ import { isLockConflict } from './transactions/locks.js';
 const logger = createLogger({ service: 'GoalDayRanges' });
 
 /**
- * The ranges of days a goal's history reads: its links to accounts
- * (budget_item_accounts) and envelopes (goal_budget_items), each in effect from valid_from up to
- * valid_to, and the days each account was hidden (account_hidden_ranges, hidden_from up to
- * hidden_to). Each day in them is the ledger's today when it was written (app_today()).
+ * The ranges of days a goal's history reads: its links to accounts (goal_accounts), each in
+ * effect from valid_from up to valid_to, and the days each account was hidden
+ * (account_hidden_ranges, hidden_from up to hidden_to). Each day in them is the ledger's today
+ * when it was written (app_today()).
  *
  * A goal's point for today reads the links open now and the accounts' hide_account flags; a
  * past day's reads these days. When a change of the ledger's time zone moves today back from K
@@ -31,17 +31,14 @@ export interface DayRangeClamp {
   hiddenRangesMoved: number;
 }
 
-const LINK_TABLES = ['budget_item_accounts', 'goal_budget_items'] as const;
-
 /**
- * pg_advisory_xact_lock's class for a ledger's day ranges ('DAYR'): a budget item or an
- * account being added holds it shared (the wait_for_day_range_change trigger), and
- * so does an item becoming a goal; a zone change alone.
+ * pg_advisory_xact_lock's class for a ledger's day ranges ('DAYR'): a goal or an account being
+ * added holds it shared (the wait_for_day_range_change trigger); a zone change alone.
  */
 const DAY_RANGES_LOCK_CLASS = 0x44415952;
 
 /**
- * Hold the ledger's day-ranges lock shared, as adding a budget item or an account does in its
+ * Hold the ledger's day-ranges lock shared, as adding a goal or an account does in its
  * trigger, for a write that locks other rows before that insert: createAccount
  * clears the old envelope account's flag first, a row a zone change locks after it takes this
  * lock alone. Taken as the write's first lock, it can't hold one the change waits for.
@@ -59,24 +56,15 @@ export async function holdDayRangesShared(): Promise<void> {
  *
  * A row being added can't be locked until it is committed: a goal created and linked in
  * one transaction, or an account created hidden, wrote its range in the old zone and committed
- * after the clamp. So the ledger's day-ranges lock comes first, alone: each insert of a budget
- * item or an account takes it shared, and so does an item becoming a goal, so the change waits
- * for them, and then locks them with the rest; one after waits for the change. Only the goals,
- * not every budget item: writes of several items that lock them out of id order
- * (a merchant merge's, say) deadlocked with it. A wait past the lock timeout, or a deadlock, is
- * a 409 to try again, nothing changed.
+ * after the clamp. So the ledger's day-ranges lock comes first, alone: each insert of a goal or
+ * an account takes it shared, so the change waits for them, and then locks them with the rest;
+ * one after waits for the change. A wait past the lock timeout, or a deadlock, is a 409 to try
+ * again, nothing changed.
  */
 export async function lockDayRangeWriters(): Promise<void> {
   try {
     await sql`SELECT pg_advisory_xact_lock(${DAY_RANGES_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb());
-    await sql`
-      SELECT id FROM budget_items
-       WHERE (expense_type = 'Savings' AND type = 'Goal')
-          OR id IN (SELECT budget_item_id FROM budget_item_accounts)
-          OR id IN (SELECT goal_id FROM goal_budget_items)
-       ORDER BY id
-         FOR NO KEY UPDATE
-    `.execute(getDb());
+    await sql`SELECT id FROM goals ORDER BY id FOR NO KEY UPDATE`.execute(getDb());
     await sql`SELECT id FROM accounts ORDER BY id FOR NO KEY UPDATE`.execute(getDb());
   } catch (err) {
     if (!isLockConflict(err)) throw err;
@@ -97,9 +85,8 @@ export async function lockDayRangeWriters(): Promise<void> {
  * day before today is in no range it wasn't in before, nor out of one it was in, so no past
  * point changes. The rows (under RLS, the ledger's own):
  *
- * - budget_item_accounts, goal_budget_items: a closed link that starts today or later (valid_to
- *   set, valid_from >= today) is deleted; otherwise a valid_from or valid_to after today becomes
- *   today.
+ * - goal_accounts: a closed link that starts today or later (valid_to set, valid_from >= today)
+ *   is deleted; otherwise a valid_from or valid_to after today becomes today.
  * - account_hidden_ranges: a closed range that starts today or later (hidden_to set, hidden_from
  *   >= today) is deleted; otherwise a hidden_from or hidden_to after today becomes today. Only an
  *   open range can then start today, and an account has one at most, so no two start the same day.
@@ -112,17 +99,15 @@ export async function clampDayRangesToToday(): Promise<DayRangeClamp> {
   const db = getDb();
   const counted = (result: { numAffectedRows?: bigint | undefined }) => Number(result.numAffectedRows ?? 0);
   const clamp: DayRangeClamp = { linksDeleted: 0, linksMoved: 0, hiddenRangesDeleted: 0, hiddenRangesMoved: 0 };
-  for (const table of LINK_TABLES) {
-    clamp.linksDeleted += counted(await sql`
-      DELETE FROM ${sql.table(table)} WHERE valid_to IS NOT NULL AND valid_from >= app_today()
-    `.execute(db));
-    clamp.linksMoved += counted(await sql`
-      UPDATE ${sql.table(table)}
-         SET valid_from = LEAST(valid_from, app_today()),
-             valid_to = CASE WHEN valid_to > app_today() THEN app_today() ELSE valid_to END
-       WHERE valid_from > app_today() OR valid_to > app_today()
-    `.execute(db));
-  }
+  clamp.linksDeleted = counted(await sql`
+    DELETE FROM goal_accounts WHERE valid_to IS NOT NULL AND valid_from >= app_today()
+  `.execute(db));
+  clamp.linksMoved = counted(await sql`
+    UPDATE goal_accounts
+       SET valid_from = LEAST(valid_from, app_today()),
+           valid_to = CASE WHEN valid_to > app_today() THEN app_today() ELSE valid_to END
+     WHERE valid_from > app_today() OR valid_to > app_today()
+  `.execute(db));
   clamp.hiddenRangesDeleted = counted(await sql`
     DELETE FROM account_hidden_ranges
      WHERE hidden_to IS NOT NULL AND hidden_from IS NOT NULL AND hidden_from >= app_today()

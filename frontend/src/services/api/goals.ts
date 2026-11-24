@@ -3,9 +3,11 @@
  *
  * Handles all goal-related API operations:
  * - Goal CRUD operations
- * - Goal associations (accounts, budget items)
+ * - Goal links to accounts (a goal's progress is the balances of the accounts linked to it)
  * - Progress tracking and history
  * - Goal images
+ *
+ * A savings goal is its own record, not part of the budget, and is named by its uuid.
  *
  * Every answer is read with its `@nuggets/shared` response schema (parseAnswer),
  * and every query string is built from the route's own query schema (queryString).
@@ -37,7 +39,7 @@ type GoalHistoryPeriod = (typeof GOAL_HISTORY_PERIODS)[number];
 export const getGoals = async (): Promise<{ goals: Goal[] }> =>
   parseAnswer(goalListResponseSchema, await apiGet<unknown>('/goals'), 'goals');
 
-/** One goal by its uuid, with its links, history and projection. */
+/** One goal by its uuid, with its linked accounts, history and projection. */
 export const getGoal = async (uuid: string): Promise<{ goal: Goal }> =>
   parseAnswer(goalOneResponseSchema, await apiGet<unknown>(`/goals/${uuid}`), 'goal');
 
@@ -63,22 +65,6 @@ export const removeAccountFromGoal = async (goalUuid: string, accountUuid: strin
     messageResponseSchema,
     await apiDelete<unknown>(`/goals/${goalUuid}/accounts/${encodeURIComponent(accountUuid)}`),
     'goal account unlink',
-  );
-
-/** Link a budget item (envelope) to a goal, from today. */
-export const associateBudgetItemWithGoal = async (goalUuid: string, budgetItemId: number): Promise<{ message: string }> =>
-  parseAnswer(
-    messageResponseSchema,
-    await apiPost<unknown>(`/goals/${goalUuid}/budget-items`, { budget_item_id: budgetItemId }),
-    'goal envelope link',
-  );
-
-/** Unlink an envelope (named by its uuid) from a goal, from today. */
-export const removeBudgetItemFromGoal = async (goalUuid: string, budgetItemUuid: string): Promise<{ message: string }> =>
-  parseAnswer(
-    messageResponseSchema,
-    await apiDelete<unknown>(`/goals/${goalUuid}/budget-items/${encodeURIComponent(budgetItemUuid)}`),
-    'goal envelope unlink',
   );
 
 // ====================================================================

@@ -197,7 +197,7 @@ export class SankeyReportService {
        LEFT JOIN tx_contrib  tx ON tx.budget_item_id = bi.id
        LEFT JOIN alloc_contrib ac ON ac.budget_item_id = bi.id
        -- Archived items keep their history in reports. A budget period's report counts every
-       -- item, whatever its status: a goal paused or completed since keeps its figures there.
+       -- item, whatever its status: one paused or completed since keeps its figures there.
        WHERE (${periodId}::int IS NOT NULL OR bi.status IN ('active', 'archived'))
        ORDER BY bi.id
     `.execute(getDb());

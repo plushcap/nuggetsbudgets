@@ -169,6 +169,7 @@ member          PUT    /api/employers/:uuid
 member          GET    /api/export/account-transactions/:accountUuid
 member          GET    /api/export/accounts
 member          GET    /api/export/budget-items
+member          GET    /api/export/goals
 member          GET    /api/export/merchants
 member          GET    /api/export/transactions
 member          GET    /api/goals
@@ -180,8 +181,6 @@ member          GET    /api/goals/:uuid/account-balance-history
 member          POST   /api/goals/:uuid/accounts
 member          DELETE /api/goals/:uuid/accounts/:accountUuid
 member          GET    /api/goals/:uuid/balance-history
-member          POST   /api/goals/:uuid/budget-items
-member          DELETE /api/goals/:uuid/budget-items/:budgetItemUuid
 member          DELETE /api/goals/:uuid/image
 member          POST   /api/goals/:uuid/image
 member          GET    /api/goals/:uuid/progress-history

@@ -236,7 +236,6 @@ const STATUS_TONES: Record<BudgetStatus, TextTone> = {
   'partly-received': 'gold',
   received: 'green',
   'above-plan': 'green',
-  funded: 'green',
 };
 
 /** "On track", not "On Track": the status words in sentence case. */
@@ -522,7 +521,7 @@ const ViewBudgetItemPage: React.FC = () => {
           />
         ) : (
           <Stat
-            label={kind === 'savings' || kind === 'transfer' ? 'Set aside this month' : 'Spent this month'}
+            label={kind === 'transfer' ? 'Set aside this month' : 'Spent this month'}
             value={<Money amount={current?.calculated_actual} />}
             note={current ? 'From this month’s transactions' : undefined}
           />

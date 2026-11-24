@@ -828,6 +828,16 @@ describe.skipIf(!runnable)(`backup and restore round trip (pg_dump ${tools}, ser
     try {
       await loadV240Install(v240Url.toString());
       await ownerQuery(v240.database, "INSERT INTO tags (tenant_id, name) VALUES (1, 'kept-from-v2.4.0')");
+      // A goal as v2.4.0 kept it, a Savings budget item with a line in a month: the migrate after
+      // the restore moves it out of the budget, into goals.
+      await ownerQuery(
+        v240.database,
+        `WITH goal AS (INSERT INTO budget_items (tenant_id, name, expense_type, type, goal_target_amount, goal_target_date, default_budget_amount)
+                       VALUES (1, 'kept-goal-from-v2.4.0', 'Savings', 'Goal', 1000, '2030-01-01', 50) RETURNING id),
+              period AS (INSERT INTO budget_period (tenant_id, name, month, year, month_number, start_date, end_date)
+                         VALUES (1, 'January 2020', 'January', 2020, 1, '2020-01-01', '2020-01-31') RETURNING id)
+         INSERT INTO budget_period_items (tenant_id, budget_period_id, budget_item_id) SELECT 1, period.id, goal.id FROM goal, period`,
+      );
       await addDeploymentAdmin(v240.database, 'admin@v240.test');
       // What its backup's manifest records as its schema version.
       expect(await ownerQuery(v240.database, 'SELECT max(version) AS version FROM schema_migrations')).toEqual([{ version: V2_4_0_NEWEST_VERSION }]);
@@ -857,6 +867,10 @@ describe.skipIf(!runnable)(`backup and restore round trip (pg_dump ${tools}, ser
     // Its data, on the baseline's schema: v2.4.0's 161 rows are the baseline's one (and the
     // migrations newer than it are applied, as here).
     expect(await tagNames()).toContain('kept-from-v2.4.0');
+    expect(await live(`SELECT name, target_amount::text, target_date::text, monthly_amount::text FROM goals WHERE tenant_id = 1`)).toEqual([
+      { name: 'kept-goal-from-v2.4.0', target_amount: '1000.00', target_date: '2030-01-01', monthly_amount: '50.00' },
+    ]);
+    expect(await live(`SELECT 1 FROM budget_items WHERE name = 'kept-goal-from-v2.4.0'`)).toEqual([]);
     expect(await live('SELECT version, name, checksum FROM schema_migrations ORDER BY version')).toEqual(rowsBefore);
     expect(await snapshot()).toEqual(baselineSchema);
   }, 300_000);

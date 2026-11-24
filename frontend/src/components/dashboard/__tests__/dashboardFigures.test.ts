@@ -24,26 +24,28 @@ describe('dashboardBudget', () => {
     { id: 3, budget_item_name: 'Power', calculated_budget: '90.00', calculated_actual: '0.00', calculated_remaining: '90.00' },
     { id: 4, budget_item_name: 'Food', subtype: 'Flexible', calculated_budget: '400.00', calculated_actual: '-410.25', calculated_remaining: '-10.25' },
     { id: 5, budget_item_name: 'Repairs', type: 'Envelope', subtype: 'Flexible', calculated_budget: '150.00', calculated_actual: '-20.00', calculated_remaining: '-0.01' },
-    { id: 6, budget_item_name: 'Trip', expense_type: 'Savings', type: 'Goal', subtype: 'Goal', calculated_budget: '250.00', calculated_actual: '-100.00', calculated_remaining: '150.00' },
+    // Money set aside: a Savings line (Monthly · Fixed), the checking side of the month's savings move filed under it.
+    { id: 6, budget_item_name: 'Savings', calculated_budget: '250.00', calculated_actual: '-250.00', calculated_remaining: '0.00' },
   );
 
-  // The plan check is the Budget page's plan balance: planned income against planned expenses plus planned savings.
+  // The plan check is the Budget page's plan balance: planned income against planned expenses.
   it('totals the plan as the Budget page does, in whole cents', () => {
     const budget = dashboardBudget(month);
     expect(budget.plannedIncomeCents).toBe(300000);
     expect(budget.assignedCents).toBe(120000 + 9000 + 40000 + 15000 + 25000);
     expect(budget.incomePlanned).toBe(3000);
-    expect(budget.expensesPlanned).toBe(1840);
-    expect(budget.goalsPlanned).toBe(250);
+    expect(budget.expensesPlanned).toBe(2090);
   });
 
-  // "Goals funded" is what the goals set aside (pre-signed, so negative), not their plan a second time.
-  it('takes what the goals have set aside from their actual, as a positive amount', () => {
-    expect(dashboardBudget(month).goalsSetAside).toBe(100);
-    expect(dashboardBudget(month.filter((item) => item.expense_type !== 'Savings')).goalsSetAside).toBe(0);
+  // A savings goal isn't in the budget: Home's budget figures have no goals share.
+  it('has no goals figures: money set aside is the Savings line, an expense', () => {
+    const budget = dashboardBudget(month);
+    expect(budget).not.toHaveProperty('goalsPlanned');
+    expect(budget).not.toHaveProperty('goalsSetAside');
+    expect(budget.actual).not.toHaveProperty('savingsBudgetAmount');
   });
 
-  // "Left this month" is calculateActualRemaining: actual income, less monthly spending, envelope plans and goal savings.
+  // "Left this month" is calculateActualRemaining: actual income, less monthly spending and envelope plans.
   it('takes what is left from the statement the Budget page and Close-Out show', () => {
     const { actual } = dashboardBudget(month);
     expect(actual.actualIncome).toBe(1500.1);
@@ -52,8 +54,8 @@ describe('dashboardBudget', () => {
     expect(actual.estimatedRemaining).toBe(-600.15);
   });
 
-  it('shows spending as a positive amount, envelopes included', () => {
-    expect(dashboardBudget(month).expensesSpent).toBe(1630.25);
+  it('shows spending as a positive amount, envelopes and the Savings line included', () => {
+    expect(dashboardBudget(month).expensesSpent).toBe(1880.25);
   });
 
   // Income not all received has a remaining below zero too: it isn't overspent.

@@ -98,7 +98,7 @@ describeDb('Household reports', () => {
       groceries: await item('Groceries', 'Expense', 'Monthly', 'Flexible'),
       vacation: await item('Vacation', 'Expense', 'Envelope', null, true),
       car: await item('Car repairs', 'Expense', 'Envelope', null, true),
-      fund: await item('Emergency fund', 'Savings', 'Envelope', null, true),
+      fund: await item('Emergency fund', 'Expense', 'Envelope', null, true),
     };
     const periodItems: Record<string, Ref> = {};
     for (const [periodName, p] of Object.entries(periods)) {
@@ -241,20 +241,18 @@ describeDb('Household reports', () => {
         actual_income: remaining.actualIncome,
         monthly_actual: remaining.monthlyActual,
         envelope_budget: remaining.envelopeBudgetAmount,
-        savings_budget: remaining.savingsBudgetAmount,
         actual_remaining: remaining.remaining,
         fixed_remaining: remaining.fixedRemaining,
         estimated_remaining: remaining.estimatedRemaining,
       });
       // By hand: income 3100.10; rent 1200, groceries 150.25 + 99.95 - 20.20 + the split's 25;
-      // envelopes plan 100 + 60; the goal saves 250.
+      // envelopes plan 100 + 60 + 250 (the emergency fund). No goal is in the budget.
       expect(statement.summary).toEqual({
         planned_income: 3000,
         actual_income: 3100.1,
         monthly_actual: -1455,
         planned_monthly: 1600,
-        envelope_budget: 160,
-        savings_budget: 250,
+        envelope_budget: 410,
         actual_remaining: 1235.1,
         fixed_remaining: 0,
         estimated_remaining: 1235.1,
@@ -263,7 +261,6 @@ describeDb('Household reports', () => {
       const byUuid = new Map(items.map((item: { uuid: string }) => [item.uuid, item]));
       const lines = [
         ...statement.income.lines,
-        ...statement.goals.lines,
         ...statement.spending.groups.flatMap((group: { lines: unknown[] }) => group.lines),
       ];
       expect(lines).toHaveLength(6);
@@ -274,7 +271,7 @@ describeDb('Household reports', () => {
         );
       }
       expect(statement.spending.groups.map((g: { type: string; subtype: string; totals: unknown }) => [g.type, g.subtype, g.totals])).toEqual([
-        ['Envelope', '', { budget: 160, actual: -110.3, transfers: 0, remaining: 69.7 }],
+        ['Envelope', '', { budget: 410, actual: -110.3, transfers: 0, remaining: 569.7 }],
         ['Monthly', 'Fixed', { budget: 1200, actual: -1200, transfers: 0, remaining: 0 }],
         ['Monthly', 'Flexible', { budget: 400, actual: -255, transfers: 0, remaining: 145 }],
       ]);

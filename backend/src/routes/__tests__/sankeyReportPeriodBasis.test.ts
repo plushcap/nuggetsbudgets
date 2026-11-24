@@ -176,7 +176,7 @@ describeDb('Sankey report: by the period transactions are filed under, or by dat
       const made = await h.call(session, 'post', '/api/budgets/items', { name: 'Newcomer', expense_type: 'Expense', type: 'Monthly', default_budget_amount: 10 });
       expect(made.status, made.text).toBe(201);
       await t.pool.query(`INSERT INTO taggings (tag_id, taggable_type, taggable_id) SELECT id, 'budget_item', $1 FROM tags WHERE name = 'Spend'`, [made.body.id]);
-      // A goal paused since keeps its figures there too: the report counts every item, whatever its status.
+      // An item paused since keeps its figures there too: the report counts every item, whatever its status.
       await t.pool.query(`UPDATE budget_items SET status = 'paused' WHERE id = $1`, [items.misc.id]);
       expect(await byPeriod(october, '&include_transfers=true')).toEqual(before);
       // The range over the same days moves, as it counts by date.

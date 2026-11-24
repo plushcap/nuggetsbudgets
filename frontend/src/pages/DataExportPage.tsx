@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Button, Flex, Progress, SegmentedControl, Select, Text } from '@radix-ui/themes';
-import { exportTransactions, exportAccountTransactions, exportBudgetItems, exportAccounts, getBudgetPeriodItems } from '../services/api';
+import { exportTransactions, exportAccountTransactions, exportBudgetItems, exportGoals, exportAccounts, getBudgetPeriodItems } from '../services/api';
 import type { BudgetPeriodItem, ExportDownloadOptions, ExportProgress } from '../services/api';
 import {
   useAccountsQuery,
   useBudgetItemsQuery,
   useBudgetPeriodItemsQuery,
   useBudgetPeriodsQuery,
+  useGoalsQuery,
   usePaginatedTransactionsQuery,
 } from '../hooks/queries';
 import { periodLabel } from '../hooks/useBudgetPeriodSelection';
@@ -69,9 +70,15 @@ const KINDS: readonly { value: ExportKind; label: string; about: string; columns
       'UUID', 'Name', 'Expense type', 'Priority', 'Type', 'Subtype', 'Description', 'Category', 'Merchant',
       'Rollover', 'Rollover target amount', 'Rollover target date', 'Rollover starting balance', 'Rollover starting balance date',
       'Default budget amount', 'Is bill', 'Recurring payment', 'Recurring payment amount', 'Recurring payment frequency',
-      'Last payment date', 'Next payment date', 'Recurring amount varies', 'Goal target amount', 'Goal target date',
+      'Last payment date', 'Next payment date', 'Recurring amount varies',
       'Icon', 'Color', 'Status', 'Tags', 'Created at', 'Updated at',
     ],
+  },
+  {
+    value: 'goals',
+    label: 'Goals',
+    about: 'Every savings goal, archived ones too, with its target, its date, its monthly plan and the accounts it counts.',
+    columns: ['UUID', 'Name', 'Description', 'Status', 'Target amount', 'Target date', 'Monthly amount', 'Accounts', 'Created at', 'Updated at'],
   },
   {
     value: 'accounts',
@@ -208,6 +215,9 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
   );
   const periodItems = useBudgetPeriodItemsQuery(kind === 'budget-period' ? selectedBudgetPeriodUuid ?? undefined : undefined, undefined, quiet);
   const budgetItems = useBudgetItemsQuery({ ...quiet, enabled: kind === 'budget-items' });
+  // The goals list leaves archived goals out, which the goals export lists too: its count is the
+  // file's rows less the archived goals, and says so.
+  const goals = useGoalsQuery({ ...quiet, enabled: kind === 'goals' });
   // The accounts export lists hidden and closed accounts too.
   const everyAccount = useAccountsQuery(true, { ...quiet, enabled: kind === 'accounts' });
 
@@ -431,6 +441,15 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
     );
   };
 
+  const handleExportGoals = async () => {
+    await runDownload(
+      (options) => exportGoals(options),
+      `goals_${todayLocal()}.csv`,
+      { done: 'Goals export completed successfully', failed: 'Failed to export goals' },
+      {},
+    );
+  };
+
   const handleExportAccountsList = async () => {
     await runDownload(
       (options) => exportAccounts(options),
@@ -445,6 +464,7 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
     'one-account': handleExportAccountTransactions,
     'budget-period': handleExportBudget,
     'budget-items': handleExportBudgetItems,
+    goals: handleExportGoals,
     accounts: handleExportAccountsList,
   };
 
@@ -467,6 +487,10 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
         return counted(periodItems, periodItems.data?.data.length, 'budget item');
       case 'budget-items':
         return counted(budgetItems, budgetItems.data?.length, 'budget item');
+      case 'goals': {
+        const count = counted(goals, goals.data?.goals.length, 'goal');
+        return goals.data ? `${count}, plus any archived` : count;
+      }
       case 'accounts':
         return counted(everyAccount, everyAccount.data?.length, 'account');
     }
@@ -476,7 +500,9 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
       ? 'A split transaction’s parts are rows of their own, so the file can hold more.'
       : kind === 'accounts'
         ? 'Hidden and closed accounts too.'
-        : undefined;
+        : kind === 'goals'
+          ? 'Archived goals too.'
+          : undefined;
 
   const rangeText = typedProblem ? INVALID_TYPED_DATE_MESSAGE : shownRange(startDate || null, endDate || null);
 
@@ -544,7 +570,7 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
         >
           <FormSection>
             <FormField label="Data" htmlFor="export-kind" labelId="export-kind-label" span="full" hint={chosen.about}>
-              {/* Five choices side by side need a desktop's width; below it, the same choice as a list. */}
+              {/* Six choices side by side need a desktop's width; below it, the same choice as a list. */}
               <Box display={{ initial: 'none', lg: 'block' }}>
                 <Flex>
                   <SegmentedControl.Root

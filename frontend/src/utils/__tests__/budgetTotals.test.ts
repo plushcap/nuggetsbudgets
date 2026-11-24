@@ -22,8 +22,6 @@ let n = 0;
 const item = (over: Partial<SubtotalItem>): SubtotalItem => ({
   uuid: `0190a000-0000-7000-8000-${String(++n).padStart(12, '0')}`,
   budget_item_name: `Item ${n}`,
-  goal_target_date: null,
-  status: 'active',
   expense_type: 'Expense',
   type: 'Monthly',
   subtype: 'Flexible',
@@ -81,42 +79,44 @@ describe('the Budget page subtotals', () => {
     expect(currentBudgetValue(b, { [b.uuid]: Number.NaN })).toBe(0);
   });
 
-  it('group expenses by type and subtype, each sorted by name, and goals by target date (none last)', () => {
+  it('group expenses by type and subtype, each sorted by name, with no section for goals', () => {
     const sections = deriveBudgetSections([
       item({ budget_item_name: 'Water', subtype: 'Fixed', calculated_budget: 0.1 }),
       item({ budget_item_name: 'Rent', subtype: 'Fixed', calculated_budget: 0.2 }),
       item({ budget_item_name: 'Car', type: 'Envelope', calculated_budget: 5 }),
-      item({ budget_item_name: 'Later', expense_type: 'Savings', type: 'Goal', goal_target_date: '2027-06-30' }),
-      item({ budget_item_name: 'Someday', expense_type: 'Savings', type: 'Goal' }),
-      item({ budget_item_name: 'Sooner', expense_type: 'Savings', type: 'Goal', goal_target_date: '2027-01-31' }),
     ]);
     expect(sections.expenseGrouped.Monthly?.Fixed?.map((i) => i.budget_item_name)).toEqual(['Rent', 'Water']);
-    expect(sections.savings.map((i) => i.budget_item_name)).toEqual(['Sooner', 'Later', 'Someday']);
+    // A savings goal isn't a budget item: the sections are income and expenses only.
+    expect(Object.keys(sections).sort()).toEqual(['expenseGrouped', 'expenseItems', 'income']);
     const subtotals = computeAllSubtotals(sections);
+    expect(Object.keys(subtotals)).not.toContain('savings');
     expect(subtotals.bySubtype['Monthly::Fixed']?.budget).toBe(0.3);
     expect(subtotals.byType.Envelope?.budget).toBe(5);
     expect(subtotals.expense.budget).toBe(5.3);
   });
 });
 
-// The desktop grid totalled the active goals only, the mobile list, the Plan card and
-// the MCP every goal. One definition now: the period's goals, totalled the same way.
-describe("the period's goals", () => {
-  it('are the active ones and any other with money in the period, so their totals are every goal’s', () => {
-    const goals = [
-      item({ budget_item_name: 'House', expense_type: 'Savings', type: 'Goal', calculated_budget: 100 }),
-      item({ budget_item_name: 'Car', expense_type: 'Savings', type: 'Goal', status: 'paused', calculated_budget: 40.1, calculated_remaining: 40.1 }),
-      item({ budget_item_name: 'Old trip', expense_type: 'Savings', type: 'Goal', status: 'completed' }),
-      item({ budget_item_name: 'Archived fund', expense_type: 'Savings', type: 'Goal', status: 'archived', calculated_remaining: -0.01 }),
-      item({ budget_item_name: 'Legacy', expense_type: 'Savings', type: 'Goal', status: null }),
+// Goals left the budget: "Left this month" is income, less monthly spending, less what
+// envelopes plan, and nothing is taken off for a goal.
+describe('Left this month, with goals out of the budget', () => {
+  it('is income plus the monthly actual less the envelope budgets, a Savings line counted by what it moved', () => {
+    const items = [
+      item({ budget_item_name: 'Pay', expense_type: 'Income', calculated_budget: 3000, calculated_actual: 3000 }),
+      item({ budget_item_name: 'Groceries', calculated_budget: 450, calculated_actual: -400.1, calculated_remaining: 49.9 }),
+      // The checking side of a savings move, filed under a Savings line (Monthly · Fixed): its actual.
+      item({ budget_item_name: 'Savings', subtype: 'Fixed', calculated_budget: 500, calculated_actual: -500, calculated_remaining: 0 }),
+      item({ budget_item_name: 'Car', type: 'Envelope', calculated_budget: 200.2, calculated_remaining: 200.2 }),
+      // A Transfer line counts in no total.
+      item({ budget_item_name: 'Card payment', expense_type: 'Transfer', calculated_budget: 50, calculated_actual: -50 }),
     ];
-    const sections = deriveBudgetSections(goals);
-    expect(sections.savings.map((g) => g.budget_item_name).sort()).toEqual(['Archived fund', 'Car', 'House', 'Legacy']);
-    const shown = computeAllSubtotals(sections).savings;
-    expect(shown).toEqual(calculateSubtotals(goals));
-    expect(shown).toEqual({ budget: 140.1, actual: 0, transfers: 0, remaining: 40.09 });
-    // The Plan card's and the Actual remaining's savings: the same budget.
-    expect(calculateActualRemaining(goals).savingsBudgetAmount).toBe(shown.budget);
+    const totals = calculateActualRemaining(items);
+    expect(Object.keys(totals)).not.toContain('savingsBudgetAmount');
+    expect(totals).toMatchObject({ actualIncome: 3000, monthlyActual: -900.1, envelopeBudgetAmount: 200.2, remaining: 1899.7 });
+    const sections = deriveBudgetSections(items);
+    expect(sections.expenseItems.map((i) => i.budget_item_name)).toEqual(['Groceries', 'Savings', 'Car']);
+    expect(sections.income.map((i) => i.budget_item_name)).toEqual(['Pay']);
+    // The plan: income against the expenses' budgets, the Savings line one of them.
+    expect(computeAllSubtotals(sections).expense.budget).toBe(1150.2);
   });
 });
 

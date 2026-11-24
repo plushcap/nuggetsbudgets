@@ -2,7 +2,7 @@ import React, { useEffect, useMemo } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { Box, Button, Flex, Grid, Text } from '@radix-ui/themes';
-import { ACCOUNT_TYPE_LABELS, BUDGET_ITEM_STATUS_LABELS, budgetItemStatus, vocabularyLabel } from '@nuggets/shared';
+import { ACCOUNT_TYPE_LABELS, BUDGET_ITEM_STATUS_LABELS, goalStatus, vocabularyLabel } from '@nuggets/shared';
 import { type Goal } from '../services/api';
 import { useGoalQuery, useGoalBalanceHistoryQuery, useGoalAccountBalanceHistoryQuery } from '../hooks/queries';
 import { useChartTheme } from '../hooks/useChartTheme';
@@ -89,7 +89,7 @@ const goalVerdict = (goal: Goal, plan: MonthlyToTarget): Verdict => {
     return { value: 'No target', note: 'Set a target amount and date to track its pace.', tone: 'ink' };
   }
   if (plan.state === 'funded') return { value: 'Funded', note: 'The target is reached.', tone: 'green' };
-  if (goal.status !== budgetItemStatus.enum.active) {
+  if (goal.status !== goalStatus.enum.active) {
     return { value: BUDGET_ITEM_STATUS_LABELS[goal.status], note: 'Its pace is not tracked while it is not active.', tone: 'amber' };
   }
   if (plan.state === 'no-date') return { value: 'No target date', note: 'Add a date to see whether it is on pace.', tone: 'ink' };
@@ -120,7 +120,7 @@ const goalVerdict = (goal: Goal, plan: MonthlyToTarget): Verdict => {
   };
 };
 
-/** What a goal made as a budget item shows for the target, date and remainder it doesn't have. */
+/** What a goal with no target (one made as a budget item, before goals had a record of their own) shows for what it doesn't have. */
 const NONE = 'None';
 
 const STATUS_TONE: Record<Goal['status'], StatusTone> = {
@@ -232,11 +232,9 @@ const GoalAnalysisPage: React.FC = () => {
   // The household's today, as the server counts the goal's days and projects its pace.
   const { today } = useHouseholdToday();
   // What it takes each month from now to reach the target by its date, from the same "saved"
-  // the band shows (linked accounts and envelopes together), over the calendar months left: the
-  // sum the "On pace?" verdict is read from too.
-  const savedSoFar = goal
-    ? (goal.current_progress ?? centsToAmount(toCents(goal.total_from_accounts ?? 0) + toCents(goal.total_from_budget_items ?? 0)))
-    : null;
+  // the band shows (the linked accounts' balances: a goal counts nothing else), over the
+  // calendar months left: the sum the "On pace?" verdict is read from too.
+  const savedSoFar = goal ? (goal.current_progress ?? goal.total_from_accounts ?? 0) : null;
   const monthlyPlan = monthlyToTarget(goal?.target_amount, savedSoFar, goal?.target_date, today);
 
   if (isLoading || !goal) {
@@ -248,11 +246,9 @@ const GoalAnalysisPage: React.FC = () => {
   }
 
   const accounts = goal.associated_accounts ?? EMPTY_LIST;
-  const envelopes = goal.associated_budget_items ?? EMPTY_LIST;
-  const fromEnvelopes = goal.total_from_budget_items ?? 0;
-  // What the goal has saved: its linked accounts and envelopes together, as the Goals page counts it.
+  // What the goal has saved: its linked accounts' balances, as the Goals page counts it.
   const saved = savedSoFar ?? 0;
-  // A goal made as a budget item has no target: no share of it and nothing left.
+  // A goal with no target has no share of it and nothing left.
   const targetAmount = goal.target_amount;
   const progress = targetAmount == null ? null : targetAmount > 0 ? (saved / targetAmount) * 100 : 0;
   // What is left to save, in whole cents.
@@ -262,7 +258,7 @@ const GoalAnalysisPage: React.FC = () => {
   const monthly = goal.estimated_monthly_contribution ?? 0;
   const verdict = goalVerdict(goal, monthlyPlan);
   // A completed or archived goal is no longer being saved for: no monthly amount to suggest.
-  const savingStill = goal.status === budgetItemStatus.enum.active || goal.status === budgetItemStatus.enum.paused;
+  const savingStill = goal.status === goalStatus.enum.active || goal.status === goalStatus.enum.paused;
   const suggestionTone: NoticeTone =
     monthlyPlan.state === 'funded'
       ? 'success'
@@ -301,14 +297,12 @@ const GoalAnalysisPage: React.FC = () => {
 
   const firstPoint = balanceHistory[0];
   const lastPoint = balanceHistory[balanceHistory.length - 1];
-  // The linked accounts' part of the target: what envelopes hold needn't come from them.
-  const accountsTarget = targetAmount == null ? null : Math.max(0, centsToAmount(toCents(targetAmount) - toCents(fromEnvelopes)));
   const paceSpan = firstPoint && targetDay ? calendarDaysBetween(firstPoint.date, targetDay) : NaN;
   const pace =
-    firstPoint && accountsTarget !== null && paceSpan > 0
+    firstPoint && targetAmount != null && paceSpan > 0
       ? balanceHistory.map((point) => {
           const along = Math.min(1, Math.max(0, calendarDaysBetween(firstPoint.date, point.date) / paceSpan));
-          return { x: point.x, y: centsToAmount(Math.round(toCents(firstPoint.y) + (toCents(accountsTarget) - toCents(firstPoint.y)) * along)) };
+          return { x: point.x, y: centsToAmount(Math.round(toCents(firstPoint.y) + (toCents(targetAmount) - toCents(firstPoint.y)) * along)) };
         })
       : null;
   const balanceSeries: TrendSeries[] = [
@@ -321,9 +315,7 @@ const GoalAnalysisPage: React.FC = () => {
           targetAmount == null ? 'the goal has no target' : `the target is ${ledgerMoney(targetAmount)}`
         }.${
           pace && targetDay
-            ? ` The dashed line is an even pace from ${firstPoint.x} to the target on ${formatDay(targetDay)}${
-                toCents(fromEnvelopes) !== 0 ? `, less the ${ledgerMoney(fromEnvelopes)} held in envelopes` : ''
-              }.`
+            ? ` The dashed line is an even pace from ${firstPoint.x} to the target on ${formatDay(targetDay)}.`
             : ''
         }`
       : 'No balance history for this period.';
@@ -345,9 +337,7 @@ const GoalAnalysisPage: React.FC = () => {
           title={accounts.length === 0 ? 'No linked accounts to chart' : 'Not enough history to chart yet'}
           description={
             accounts.length === 0
-              ? envelopes.length > 0
-                ? 'This goal is saved in envelopes. Link an account to it to chart a balance over time.'
-                : 'Link an account or an envelope to this goal to track what it has saved.'
+              ? 'Link the accounts its money is saved in, and the goal counts their balances.'
               : 'The line starts once the linked accounts have a balance on two days.'
           }
           action={
@@ -392,50 +382,24 @@ const GoalAnalysisPage: React.FC = () => {
     );
   }
 
-  // ---- Where the balance is: by account (and envelopes), and by account type -----------------
+  // ---- Where the balance is: by account, and by account type ---------------------------------
 
   // An unavailable balance (null) takes no room on the bar: it is not a $0 share.
   const counted = accounts.filter((account) => account.calculated_balance != null);
-  const envelopesCounted = toCents(fromEnvelopes) !== 0 && envelopes.length > 0;
-  const sourceSegments = [
-    ...counted.map((account) => ({ label: account.name, amount: account.calculated_balance ?? 0 })),
-    ...(envelopesCounted ? [{ label: 'Envelopes', amount: fromEnvelopes }] : []),
-  ].map((segment, at) => ({ ...segment, tone: BAR_SERIES[at % BAR_SERIES.length] ?? ('ink' as const) }));
+  const sourceSegments = counted
+    .map((account) => ({ label: account.name, amount: account.calculated_balance ?? 0 }))
+    .map((segment, at) => ({ ...segment, tone: BAR_SERIES[at % BAR_SERIES.length] ?? ('ink' as const) }));
   const sourceShares = allocationShares(sourceSegments);
-  const sourceRows: SourceRow[] = [
-    ...accounts.map((account) => {
-      const at = counted.indexOf(account);
-      const segment = sourceSegments[at];
-      return {
-        key: account.uuid,
-        label: <RowLink to={`/accounts/${account.uuid}`}>{account.name}</RowLink>,
-        amount: account.calculated_balance ?? null,
-        ...(segment ? { tone: segment.tone, share: sourceShares[at] ?? 0 } : {}),
-      };
-    }),
-    ...(envelopes.length > 0
-      ? [
-          {
-            key: 'envelopes',
-            label: (
-              <>
-                {envelopes.length === 1 ? 'Envelope: ' : 'Envelopes: '}
-                {envelopes.map((envelope, at) => (
-                  <React.Fragment key={envelope.uuid}>
-                    {at > 0 && ', '}
-                    <RowLink to={`/budget-items/${envelope.uuid}/view`}>{envelope.name}</RowLink>
-                  </React.Fragment>
-                ))}
-              </>
-            ),
-            amount: fromEnvelopes,
-            ...(envelopesCounted
-              ? { tone: sourceSegments[counted.length]?.tone ?? ('ink' as const), share: sourceShares[counted.length] ?? 0 }
-              : {}),
-          },
-        ]
-      : []),
-  ];
+  const sourceRows: SourceRow[] = accounts.map((account) => {
+    const at = counted.indexOf(account);
+    const segment = sourceSegments[at];
+    return {
+      key: account.uuid,
+      label: <RowLink to={`/accounts/${account.uuid}`}>{account.name}</RowLink>,
+      amount: account.calculated_balance ?? null,
+      ...(segment ? { tone: segment.tone, share: sourceShares[at] ?? 0 } : {}),
+    };
+  });
 
   // Each account type's balances, added in whole cents: by the account's own subtype where it
   // has one, else by its type ("Savings"), never "Other" for an account whose type is known.
@@ -506,7 +470,7 @@ const GoalAnalysisPage: React.FC = () => {
             padded
             aside={
               <Text color="gray" className={SMALL_TEXT}>
-                {envelopes.length > 0 ? (accounts.length > 0 ? 'Linked accounts and envelopes' : 'Linked envelopes') : 'Linked accounts'}
+                Linked accounts
               </Text>
             }
           >

@@ -1,14 +1,13 @@
 import React from 'react';
 import { Badge, Button, Text, TextField } from '@radix-ui/themes';
 import type { BudgetPeriodItem } from '../../services/api';
-import { formatCalendarDate } from '../../utils/dateUtils';
 import { focusOnMount } from '../../utils/focusOnMount';
 import { budgetItemStatus } from '@nuggets/shared';
 import ProgressBar from '../ProgressBar';
 import StatusDot from '../StatusDot';
 import { cx } from '../templateStyles';
 import { budgetEditLabel } from './budgetEditLabel';
-import { budgetBar, envelopeTarget, rowKind, statusWord, styledAmount, type BudgetStatus } from './budgetFigures';
+import { budgetBar, envelopeTarget, statusWord, styledAmount, type BudgetStatus } from './budgetFigures';
 import type { InlineBudgetEdit } from './useInlineBudgetEdit';
 
 /**
@@ -54,19 +53,14 @@ export const BudgetStatusWord: React.FC<{ status: BudgetStatus; item?: Pick<Budg
 };
 
 /**
- * What stands beside an item's name: Archived, a goal's target date, an envelope's savings
- * against its target, each only when the item has it.
+ * What stands beside an item's name: Archived, an envelope's savings against its target, each
+ * only when the item has it.
  */
 export const BudgetItemNotes: React.FC<{ item: BudgetPeriodItem }> = ({ item }) => {
   const target = envelopeTarget(item);
   return (
     <>
       {item.status === budgetItemStatus.enum.archived && <Badge color="gray" size="1">Archived</Badge>}
-      {rowKind(item) === 'goal' && item.goal_target_date && (
-        <Text color="gray" className="note-text whitespace-nowrap">
-          Target {formatCalendarDate(item.goal_target_date, undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-        </Text>
-      )}
       {target && (
         <Text color="gray" className="note-text whitespace-nowrap">
           {`${target.saved} of ${target.target} · ${target.percent}%`}

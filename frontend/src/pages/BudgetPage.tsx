@@ -28,7 +28,7 @@ import { BudgetActualCard, BudgetPlanCard, EnvelopeComparisonCard } from '../com
 import { budgetGroups } from '../components/budget/budgetGroups';
 import { useBudgetCollapse } from '../components/budget/useBudgetCollapse';
 import { useInlineBudgetEdit } from '../components/budget/useInlineBudgetEdit';
-import { goalEditHref, goalHref, type BudgetRowActions } from '../components/budget/budgetRowActions';
+import { type BudgetRowActions } from '../components/budget/budgetRowActions';
 import { EMPTY_LIST } from '../utils/emptyList';
 import EmptyState from '../components/EmptyState';
 import { eyebrowText } from '../components/Eyebrow';
@@ -39,7 +39,7 @@ import PageLoader from '../components/PageLoader';
 import { CARD_FLUSH, ROOMY_GAP, cx } from '../components/templateStyles';
 import { budgetExpenseType, budgetItemStatus } from '@nuggets/shared';
 
-const SUBTITLE = 'Planned against actual for every income source, goal and expense.';
+const SUBTITLE = 'Planned against actual for every income source and expense.';
 
 /**
  * The page's two columns: the list, and the side panel beside it once the page has the room for
@@ -112,9 +112,7 @@ const BudgetPage: React.FC = () => {
   // follow the edits not saved yet, so they update the moment a budget is typed.
   const sections = useMemo(() => deriveBudgetSections(budgetPeriodItems), [budgetPeriodItems]);
   const subtotals = useMemo(() => computeAllSubtotals(sections, edit.pending), [sections, edit.pending]);
-  // One set of groups for both lists. The goals are the period's (periodGoal in @nuggets/shared)
-  // in each: the wide list had listed and totalled the active ones only, leaving out a paused
-  // goal's money this month that the Plan card and the phone's list counted.
+  // One set of groups for both lists. (A savings goal isn't in the budget: no group lists one.)
   const groups = budgetGroups(sections, subtotals, collapse);
 
   // Shows the first period `match` picks, once the list is refetched (a mutation's
@@ -152,11 +150,6 @@ const BudgetPage: React.FC = () => {
         </BudgetTransferPopover>
       ),
     activity: (item) => setActivity({ open: true, itemId: item.id }),
-  };
-  const goalActions: BudgetRowActions = {
-    ...actions,
-    view: (item) => navigate(goalHref(item)),
-    editItem: (item) => navigate(goalEditHref(item)),
   };
 
   const createPeriodDialog = (trigger: React.ReactElement, month?: { year: number; month: number }) => (
@@ -261,10 +254,10 @@ const BudgetPage: React.FC = () => {
               <Card asChild className={cx(CARD_FLUSH, '@container min-w-0')}>
                 <section aria-label="Budget items">
                   <Box className={cx(PHONE_LIST_ONLY, '[&>div>div:last-child>:last-child]:border-b-0')}>
-                    <BudgetMobileList groups={groups} actions={actions} goalActions={goalActions} />
+                    <BudgetMobileList groups={groups} actions={actions} />
                   </Box>
                   <Box className={cx(WIDE_LIST_ONLY, WIDE_LIST_TRACKS, '[&>div>div:last-child>:last-child]:border-b-0')}>
-                    <BudgetDesktopList groups={groups} actions={actions} goalActions={goalActions} />
+                    <BudgetDesktopList groups={groups} actions={actions} />
                   </Box>
                 </section>
               </Card>
@@ -272,7 +265,7 @@ const BudgetPage: React.FC = () => {
               <Flex asChild direction="column" gap="4" minWidth="0" className={SIDE_PANEL}>
                 <aside aria-label="Budget totals">
                   <BudgetActualCard items={budgetPeriodItems} />
-                  <BudgetPlanCard income={subtotals.income.budget} expenses={subtotals.expense.budget} savings={subtotals.savings.budget} />
+                  <BudgetPlanCard income={subtotals.income.budget} expenses={subtotals.expense.budget} />
                   {accounts.length > 0 && !envelopeBalanceQuery.isLoading && !closedStatusQuery.isLoading && (
                     <EnvelopeComparisonCard
                       items={budgetPeriodItems}
@@ -287,7 +280,7 @@ const BudgetPage: React.FC = () => {
           ) : (
             <EmptyState
               title="No budget items in this period"
-              description={closed ? 'This period is closed, and it had no budget items.' : "Add an income source, a goal or an expense to start this month's plan."}
+              description={closed ? 'This period is closed, and it had no budget items.' : "Add an income source or an expense to start this month's plan."}
               {...(closed
                 ? {}
                 : {

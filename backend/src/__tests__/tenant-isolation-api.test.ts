@@ -275,8 +275,8 @@ describeDb('Tenant isolation through the API', () => {
       [m('bill'), today, AMOUNTS.bill]
     );
     seed.goal = await one(
-      `INSERT INTO budget_items (name, status, type, expense_type, goal_target_amount)
-       VALUES ($1, 'active', 'Goal', 'Savings', 1000)`,
+      `INSERT INTO goals (name, status, target_amount, target_date)
+       VALUES ($1, 'active', 1000, '2030-01-01')`,
       [m('goal')]
     );
     seed.budgetItemRule = await one(

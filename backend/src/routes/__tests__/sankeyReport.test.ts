@@ -63,7 +63,7 @@ describeDb('Sankey report', () => {
     const groceries = await item('Groceries', 'Expense');
     const dining = await item('Dining', 'Expense');
     const rent = await item('Rent', 'Expense');
-    const vacation = await item('Vacation', 'Savings', true);
+    const vacation = await item('Vacation', 'Expense', true);
     const misc = await item('Misc', 'Expense');
     const tagItem = (tagId: number, itemId: number) =>
       t.pool.query(`INSERT INTO taggings (tag_id, taggable_type, taggable_id) VALUES ($1, 'budget_item', $2)`, [tagId, itemId]);

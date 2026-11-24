@@ -6,10 +6,10 @@ import type { BudgetCollapse } from './useBudgetCollapse';
 /** One of the Budget list's groups: a header with one line of totals, and its items. */
 export interface BudgetGroup {
   key: string;
-  /** "Income", "Goals", "Monthly · Flexible". */
+  /** "Income", "Monthly · Flexible". */
   title: string;
   items: BudgetPeriodItem[];
-  /** Its items' Planned, Actual and Remaining. A goal's Actual is what was set aside, as a size, as each goal's row shows it. */
+  /** Its items' Planned, Actual and Remaining. */
   totals: Pick<Subtotal, 'budget' | 'actual' | 'remaining'>;
   collapsed: boolean;
   toggle: () => void;
@@ -19,8 +19,8 @@ export interface BudgetGroup {
 const TYPE_TITLE: Record<string, string> = { Monthly: 'Monthly', Envelope: 'Envelopes' };
 
 /**
- * The Budget page's list as groups, each with one line of totals: Income, Goals, then the
- * expenses by type and subtype (Monthly · Flexible, Monthly · Fixed, Envelopes · Flexible…),
+ * The Budget page's list as groups, each with one line of totals: Income, then the expenses
+ * by type and subtype (Monthly · Flexible, Monthly · Fixed, Envelopes · Flexible…),
  * in the order the page has always listed them, then any expense of a type or subtype the page
  * has no name for (it was counted in the totals and listed nowhere). A group with no items is
  * left out. The totals
@@ -36,16 +36,6 @@ export function budgetGroups(sections: BudgetSections, subtotals: BudgetSubtotal
       totals: subtotals.income,
       collapsed: collapse.section('Income'),
       toggle: () => collapse.toggleSection('Income'),
-    });
-  }
-  if (sections.savings.length > 0) {
-    groups.push({
-      key: 'Savings',
-      title: 'Goals',
-      items: sections.savings,
-      totals: { ...subtotals.savings, actual: Math.abs(subtotals.savings.actual) },
-      collapsed: collapse.section('Savings'),
-      toggle: () => collapse.toggleSection('Savings'),
     });
   }
   // The known types and subtypes in the page's order, then any other the ledger has, so no

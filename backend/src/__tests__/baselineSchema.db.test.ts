@@ -93,7 +93,7 @@ describe.skipIf(!url)('the baseline schema', () => {
         WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND a.attname = 'instructions'
         ORDER BY 1`
     );
-    expect(rows.map((r) => r.table_name)).toEqual(['accounts', 'budget_items', 'merchants']);
+    expect(rows.map((r) => r.table_name)).toEqual(['accounts', 'budget_items', 'goals', 'merchants']);
     for (const { table_name, comment } of rows) {
       expect(comment, table_name).toMatch(/^Free-form instructions\/context for AI agents\. Distinct from user-facing /);
       expect(comment, table_name).not.toMatch(/claude|anthropic|openai|gpt/i);

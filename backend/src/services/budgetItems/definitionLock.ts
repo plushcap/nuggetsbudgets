@@ -10,7 +10,7 @@ import { DomainError } from '../domainErrors.js';
  * (calculate_remaining_for_period_item sums an envelope's every period so far, a monthly
  * item's own), whether it is income (which turns the sign of what is left), and its type
  * (the Budget page's sections and envelope totals, and the close-out checks, go by Monthly /
- * Envelope / Goal). Changing one of them would restate every past month, closed ones included,
+ * Envelope). Changing one of them would restate every past month, closed ones included,
  * so the change is refused once the item has been used: 409 BUDGET_ITEM_DEFINITION_LOCKED.
  * A new item is made for the new way, and this one archived.
  *
@@ -97,10 +97,7 @@ export class BudgetItemKindMismatchError extends DomainError {
  * - money was moved into or out of it (a transfer event), or it has a starting balance (a
  *   starting-balance event, a type change's or a merge's included);
  * - a planned amount (a budget event of more than 0) in more than one period, or in a period
- *   that is closed or has ended (its last day is before the household's today);
- * - a goal counts it, now or before (a link, whatever its days), or it is a goal that counts
- *   an envelope or an account, now or before: as another kind it would no longer be a goal,
- *   and its links and its past readings would be lost.
+ *   that is closed or has ended (its last day is before the household's today).
  *
  * So an item just created, with nothing but the plan of the month it was made in (or of one
  * month ahead), can still be corrected; one that has been used cannot. The event log doesn't
@@ -124,8 +121,6 @@ export function definitionLockedSql(itemId: number | RawBuilder<unknown>): RawBu
     OR (SELECT COUNT(DISTINCT planned.budget_period_item_id)
           FROM budget_period_transactions planned
          WHERE planned.budget_item_id = ${id} AND planned.amount <> 0) > 1
-    OR EXISTS (SELECT 1 FROM goal_budget_items linked WHERE linked.budget_item_id = ${id} OR linked.goal_id = ${id})
-    OR EXISTS (SELECT 1 FROM budget_item_accounts counted WHERE counted.budget_item_id = ${id})
   )`;
 }
 

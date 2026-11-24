@@ -160,7 +160,7 @@ describe('replacing a ledger image', () => {
   it("keeps a goal's old image that a merchant shows too, on replace and on delete", async () => {
     const goal = (
       await tenant.pool.query<{ uuid: string }>(
-        "INSERT INTO budget_items (name, expense_type, type) VALUES ($1, 'Savings', 'Goal') RETURNING uuid",
+        "INSERT INTO goals (name) VALUES ($1) RETURNING uuid",
         [`Shared goal ${Date.now()}`]
       )
     ).rows[0].uuid;

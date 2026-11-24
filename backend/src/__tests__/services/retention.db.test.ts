@@ -220,7 +220,7 @@ describe('Retention', () => {
       tenantBImages.push(orphanB.id);
       await insert(a, 'accounts', { name: `Retention acct ${Date.now()}`, account_type: 'checking', account_group: 'cash', account_image: url(ofAccount) });
       // Matched whatever the case and form of the URL.
-      await insert(a, 'budget_items', { name: `Retention goal ${Date.now()}`, image_path: `https://nuggets.example.com${url(ofGoal).toUpperCase()}` });
+      await insert(a, 'goals', { name: `Retention goal ${Date.now()}`, image_path: `https://nuggets.example.com${url(ofGoal).toUpperCase()}` });
       await insert(a, 'merchants', { name: `Retention merchant ${Date.now()}`, merchant_image: url(ofMerchant) });
       await insert(a, 'account_institutions', { name: `Retention bank ${Date.now()}`, institution_image: url(ofInstitution) });
       await insert(b, 'merchants', { name: `Retention merchant B ${Date.now()}`, merchant_image: url(namedByOtherTenant) });

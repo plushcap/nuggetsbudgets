@@ -28,7 +28,6 @@ const items = [
   budgetPeriodItem(march, { id: 4, budget_item_name: 'Fuel', subtype: 'Flexible', calculated_budget: '100.00', calculated_actual: '-150.00', calculated_remaining: '-50.00' }),
   budgetPeriodItem(march, { id: 5, budget_item_name: 'Books', subtype: 'Flexible', calculated_budget: '80.00', calculated_actual: '-8.00', calculated_remaining: '72.00' }),
   budgetPeriodItem(march, { id: 6, budget_item_name: 'Car repairs', type: 'Envelope', subtype: null, calculated_budget: '500.00', calculated_remaining: '500.00' }),
-  budgetPeriodItem(march, { id: 7, budget_item_name: 'Holiday', expense_type: 'Savings', type: 'Envelope', subtype: null, calculated_budget: '1000.00' }),
 ];
 
 const netWorth: z.input<typeof currentNetWorthAnswerSchema> = {
@@ -126,7 +125,7 @@ describe('Reports hub', () => {
     expect(within(reportLink('Money flow')).getByText('Income in Jan 2026')).toBeInTheDocument();
   });
 
-  it('divides the income that came in among spending, envelopes, goals and what is left', async () => {
+  it('divides the income that came in among spending, envelopes and what is left, with no share for goals', async () => {
     renderHub();
     const income = within(await card('Where income went'));
     expect(income.getByText('$5,000.00').parentElement).toHaveTextContent('of $5,000.00 income');
@@ -134,9 +133,10 @@ describe('Reports hub', () => {
     const bar = (name: string) => income.getByRole('progressbar', { name });
     expect(bar('Monthly spending')).toHaveAttribute('aria-valuetext', '$1,658.00, 33.2% of income');
     expect(bar('Envelopes')).toHaveAttribute('aria-valuetext', '$500.00, 10.0% of income');
-    expect(bar('Goals')).toHaveAttribute('aria-valuetext', '$1,000.00, 20.0% of income');
-    // 5,000 − 1,658 − 500 − 1,000: the Budget page's "Actual" remaining.
-    expect(bar('Left this month')).toHaveAttribute('aria-valuetext', '$1,842.00, 36.8% of income');
+    // A savings goal isn't in the budget: no part of the income is the goals'.
+    expect(income.queryByRole('progressbar', { name: 'Goals' })).not.toBeInTheDocument();
+    // 5,000 − 1,658 − 500: the Budget page's "Actual" remaining.
+    expect(bar('Left this month')).toHaveAttribute('aria-valuetext', '$2,842.00, 56.8% of income');
     expect(bar('Monthly spending')).toHaveAttribute('aria-valuenow', '33');
   });
 
@@ -177,7 +177,7 @@ describe('Reports hub', () => {
     renderHub();
     const flexible = within(await card('Flexible spending vs plan'));
     const bars = flexible.getAllByRole('progressbar');
-    // By name, as the Budget page lists them; the fixed bill, the envelope and the goal aren't flexible spending.
+    // By name, as the Budget page lists them; the fixed bill and the envelope aren't flexible spending.
     expect(bars.map((bar) => bar.getAttribute('aria-label'))).toEqual(['Books', 'Food', 'Fuel']);
     expect(flexible.getByRole('progressbar', { name: 'Food' })).toHaveAttribute('aria-valuetext', '$300.00 of $400.00');
     expect(flexible.getByRole('progressbar', { name: 'Food' })).toHaveAttribute('aria-valuenow', '75');
@@ -216,7 +216,7 @@ describe('Reports hub', () => {
     // The statement's figure is the period's "Actual" remaining, the Budget page's.
     const statement = reportLink('Monthly statement');
     expect(statement).toHaveAttribute('href', '/reports/monthly-statement?period=2026-03');
-    expect(within(statement).getByText('$1,842.00')).toBeInTheDocument();
+    expect(within(statement).getByText('$2,842.00')).toBeInTheDocument();
     expect(within(statement).getByText('Remaining in Mar 2026')).toBeInTheDocument();
     // What was spent with merchants over the period's days: the ranking's total.
     const byMerchant = reportLink('Spending by merchant');

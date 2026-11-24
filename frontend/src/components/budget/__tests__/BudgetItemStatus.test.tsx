@@ -83,7 +83,7 @@ describe('a budget row’s status', () => {
   });
 
   // The words and colours by design: income Expected (gray), Partly received (amber),
-  // Received and Above plan (green); a goal funded in full Funded (green).
+  // Received and Above plan (green).
   it.each([
     ['Expected', 'gray', '0.00'],
     ['Partly received', 'amber', '40.00'],
@@ -101,15 +101,17 @@ describe('a budget row’s status', () => {
   });
 });
 
-describe('a goal’s status', () => {
-  it('shows a goal that set aside its budget as Funded, in green', () => {
-    const goal = budgetPeriodItem(october, {
-      id: 4, budget_item_name: 'House', expense_type: 'Savings', type: 'Goal', subtype: 'Goal',
+// A savings goal isn't a budget item, so no row says Funded: money set aside is a Savings line
+// (Monthly · Fixed), whose savings moves are its spending.
+describe('a Savings line’s status', () => {
+  it('shows a Savings line moved in full as Paid, in green, as any fixed line', () => {
+    const savings = budgetPeriodItem(october, {
+      id: 4, budget_item_name: 'Savings', expense_type: 'Expense', type: 'Monthly', subtype: 'Fixed',
       calculated_budget: '250.00', calculated_actual: '-250.00', calculated_remaining: '0.00',
     }) as unknown as BudgetPeriodItem;
-    renderWithProviders(<Theme><BudgetItemMobileRow item={goal} actions={actions} /></Theme>);
+    renderWithProviders(<Theme><BudgetItemMobileRow item={savings} actions={actions} /></Theme>);
     const word = screen.getByText(STATUS);
-    expect(word.textContent).toBe('Funded');
+    expect(word.textContent).toBe('Paid');
     expect(dotTone(word)).toBe('green');
   });
 });

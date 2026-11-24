@@ -11,8 +11,9 @@ import { addDays, addMonths, daysBetween, firstOfMonth, lastOfMonth } from '../.
 /**
  * A goal's progress history, computed from the balances when it is read, through
  * the real app under RLS. One goal of ledger A has two linked accounts (and a hidden one,
- * which doesn't count), and an envelope, all linked since the goal began; their
- * transactions and budget events change over the last four months. GET /api/goals/:uuid/progress-history answers its progress
+ * which doesn't count), linked since the goal began; their transactions change over the
+ * last four months. An envelope of the budget has money in it all along, and counts nothing:
+ * a goal counts only its accounts. GET /api/goals/:uuid/progress-history answers its progress
  * at each month end and today, which the expected figures below give by hand; the
  * projection's growth rate reads the same points. Ledger B's goal is a 404.
  *
@@ -23,7 +24,7 @@ import { addDays, addMonths, daysBetween, firstOfMonth, lastOfMonth } from '../.
 const connectionString = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
 const describeDb = connectionString ? describe : describe.skip;
 
-type Point = { snapshot_date: string; total_from_accounts: string; total_from_budget_items: string; total_progress: string };
+type Point = { snapshot_date: string; total_from_accounts: string; total_progress: string };
 
 describeDb('Goal progress history', () => {
   let h: RouteHarness;
@@ -31,7 +32,7 @@ describeDb('Goal progress history', () => {
   let b: TestTenant;
   let member: string;
   let today: string;
-  let goal: { id: number; uuid: string };
+  let goal: { uuid: string };
   let goalB: { uuid: string };
   /** The first day of the month k months back (0 = this month). */
   const monthStart = (k: number) => addMonths(firstOfMonth(today), -k);
@@ -66,12 +67,7 @@ describeDb('Goal progress history', () => {
     expect(res.status, res.text).toBe(200);
     return res.body.history as Point[];
   };
-  const point = (date: string, accounts: string, envelopes: string, total: string): Point => ({
-    snapshot_date: date,
-    total_from_accounts: accounts,
-    total_from_budget_items: envelopes,
-    total_progress: total,
-  });
+  const point = (date: string, accounts: string): Point => ({ snapshot_date: date, total_from_accounts: accounts, total_progress: accounts });
 
   /** The goal's progress at each date, worked out by hand from the fixture in beforeAll. */
   let expected: Record<'e4' | 'e3' | 'e2' | 'e1' | 'today', Point>;
@@ -99,8 +95,8 @@ describeDb('Goal progress history', () => {
     // The goal, begun on the 2nd of M-4: its life so far covers E-4 to today.
     const created = await h.call(member, 'post', '/api/goals', { name: 'House', target_amount: 5000, target_date: '2030-01-01' });
     expect(created.status, created.text).toBe(201);
-    goal = { id: created.body.goal.id, uuid: created.body.goal.uuid };
-    await a.pool.query(`UPDATE budget_items SET created_at = $2::date + time '12:00' WHERE id = $1`, [goal.id, day(4, 2)]);
+    goal = { uuid: created.body.goal.uuid };
+    await a.pool.query(`UPDATE goals SET created_at = $2::date + time '12:00' WHERE uuid = $1`, [goal.uuid, day(4, 2)]);
 
     // Savings (linked): 1,000.00 opening in M-4, +250.50 in M-3, -100.25 in M-2, +300.00
     // on the 20th of M-1 (not counted at E-2), and +999.99 dated five days from now, which
@@ -127,11 +123,11 @@ describeDb('Goal progress history', () => {
       expect(res.status, res.text).toBe(201);
     }
 
-    // The envelope (linked): a 25.00 starting balance in M-4, 200.00 budgeted in M-3 and
-    // 100.00 in M-2, an 80.00 expense in M-1, and 50.00 budgeted and a 20.00 expense this
-    // month. Another envelope, not linked, has 999.00 in M-3.
-    const envelope = await one<{ id: number }>(a, `INSERT INTO budget_items (name, expense_type, rollover) VALUES ('House fund', 'Savings', true) RETURNING id`);
-    const other = await one<{ id: number }>(a, `INSERT INTO budget_items (name, expense_type, rollover) VALUES ('Holiday fund', 'Savings', true) RETURNING id`);
+    // An envelope of the budget, which no goal counts: a 25.00 starting balance in M-4, 200.00
+    // budgeted in M-3 and 100.00 in M-2, an 80.00 expense in M-1, and 50.00 budgeted and a
+    // 20.00 expense this month. Another envelope has 999.00 in M-3.
+    const envelope = await one<{ id: number }>(a, `INSERT INTO budget_items (name, expense_type, type, rollover) VALUES ('House fund', 'Expense', 'Envelope', true) RETURNING id`);
+    const other = await one<{ id: number }>(a, `INSERT INTO budget_items (name, expense_type, type, rollover) VALUES ('Holiday fund', 'Expense', 'Envelope', true) RETURNING id`);
     const periodItems = (
       await a.pool.query<{ id: number; uuid: string; budget_item_id: number; budget_period_id: number }>(
         `INSERT INTO budget_period_items (budget_period_id, budget_item_id)
@@ -156,34 +152,27 @@ describeDb('Goal progress history', () => {
     await budget(envelope.id, 0, 50);
     await txn(checking, '-20.00', day(0, 1), 'expense', { itemId: envelope.id, periodId: periodOf(0) });
     await budget(other.id, 3, 999);
-    const linked = await h.call(member, 'post', `/api/goals/${goal.uuid}/budget-items`, { budget_item_id: envelope.id });
-    expect(linked.status, linked.text).toBe(201);
     // Linked the day the goal began: a link counts from its first day on, and the
     // routes link from today. (goalLinkHistory.test.ts has links made later.)
-    await a.pool.query('UPDATE budget_item_accounts SET valid_from = $2 WHERE budget_item_id = $1', [goal.id, day(4, 2)]);
-    await a.pool.query('UPDATE goal_budget_items SET valid_from = $2 WHERE goal_id = $1', [goal.id, day(4, 2)]);
+    await a.pool.query('UPDATE goal_accounts SET valid_from = $2 WHERE goal_id = (SELECT id FROM goals WHERE uuid = $1)', [goal.uuid, day(4, 2)]);
 
-    // By hand: accounts are savings + brokerage; the envelope is its running balance.
-    //          savings    brokerage   accounts    envelope   total
-    //   E-4    1000.00       0.00     1000.00      25.00    1025.00
-    //   E-3    1250.50     500.00     1750.50     225.00    1975.50
-    //   E-2    1150.25     500.00     1650.25     325.00    1975.25
-    //   E-1    1450.25     450.00     1900.25     245.00    2145.25
-    //   today  1450.25     460.00     1910.25     275.00    2185.25
+    // By hand: the accounts are savings + brokerage, and they are the whole progress.
+    //          savings    brokerage   progress
+    //   E-4    1000.00       0.00     1000.00
+    //   E-3    1250.50     500.00     1750.50
+    //   E-2    1150.25     500.00     1650.25
+    //   E-1    1450.25     450.00     1900.25
+    //   today  1450.25     460.00     1910.25
     expected = {
-      e4: point(monthEnd(4), '1000.00', '25.00', '1025.00'),
-      e3: point(monthEnd(3), '1750.50', '225.00', '1975.50'),
-      e2: point(monthEnd(2), '1650.25', '325.00', '1975.25'),
-      e1: point(monthEnd(1), '1900.25', '245.00', '2145.25'),
-      today: point(today, '1910.25', '275.00', '2185.25'),
+      e4: point(monthEnd(4), '1000.00'),
+      e3: point(monthEnd(3), '1750.50'),
+      e2: point(monthEnd(2), '1650.25'),
+      e1: point(monthEnd(1), '1900.25'),
+      today: point(today, '1910.25'),
     };
 
-    // Ledger B's goal, with an account of its own.
-    goalB = await one<{ uuid: string }>(
-      b,
-      `INSERT INTO budget_items (name, expense_type, type, subtype, goal_target_amount, goal_target_date)
-       VALUES ('Their goal', 'Savings', 'Goal', 'Goal', 1000, '2027-01-01') RETURNING uuid`
-    );
+    // Ledger B's goal.
+    goalB = await one<{ uuid: string }>(b, `INSERT INTO goals (name, target_amount, target_date) VALUES ('Their goal', 1000, '2027-01-01') RETURNING uuid`);
   }, 120_000);
 
   afterAll(async () => {
@@ -207,7 +196,7 @@ describeDb('Goal progress history', () => {
 
     const detail = await h.call(member, 'get', `/api/goals/${goal.uuid}`);
     expect(detail.status, detail.text).toBe(200);
-    expect(detail.body.goal).toMatchObject({ total_from_accounts: 1910.25, total_from_budget_items: 275, current_progress: 2185.25 });
+    expect(detail.body.goal).toMatchObject({ total_from_accounts: 1910.25, current_progress: 1910.25 });
     expect(detail.body.goal.progress_history).toEqual([expected.e4, expected.e3, expected.e2, expected.e1, expected.today]);
   });
 
@@ -227,26 +216,26 @@ describeDb('Goal progress history', () => {
     // A range before the goal began is answered from the balances: the savings opening
     // on the 10th of M-4 is in E-4, and before it there is nothing.
     expect(await history(`?start_date=${addMonths(monthStart(4), -1)}&end_date=${monthEnd(4)}`)).toEqual([
-      point(monthEnd(5), '0.00', '0.00', '0.00'),
+      point(monthEnd(5), '0.00'),
       expected.e4,
     ]);
   });
 
   it('projects completion from the growth over its latest points', async () => {
-    // The latest four points are E-3, E-2, E-1 and today: 1,975.50 to 2,185.25 is 209.75
-    // over the months from E-3 to today; 5,000.00 - 2,185.25 = 2,814.75 to go.
+    // The latest four points are E-3, E-2, E-1 and today: 1,750.50 to 1,910.25 is 159.75
+    // over the months from E-3 to today; 5,000.00 - 1,910.25 = 3,089.75 to go.
     const elapsedMonths = daysBetween(monthEnd(3), today) / 30.4375;
-    const months = Math.ceil(2814.75 / (209.75 / elapsedMonths));
+    const months = Math.ceil(3089.75 / (159.75 / elapsedMonths));
     const detail = await h.call(member, 'get', `/api/goals/${goal.uuid}`);
     expect(detail.body.goal.projection).toMatchObject({
-      currentProgress: 2185.25,
-      remainingAmount: 2814.75,
+      currentProgress: 1910.25,
+      remainingAmount: 3089.75,
       pastPerformanceMonths: months,
       pastPerformanceDate: firstOfMonth(addMonths(today, months)),
     });
     const listed = await h.call(member, 'get', '/api/goals');
     expect(listed.body.goals.find((g: { uuid: string }) => g.uuid === goal.uuid)).toMatchObject({
-      current_progress: 2185.25,
+      current_progress: 1910.25,
       projected_completion_date: firstOfMonth(addMonths(today, months)),
     });
   });

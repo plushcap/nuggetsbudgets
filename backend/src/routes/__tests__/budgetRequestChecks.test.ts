@@ -221,7 +221,7 @@ describe('Budget routes: what they are sent', () => {
       expect(res.body.details).toEqual([{ field: 'associate_transactions', message: 'associate_transactions must be true or false' }]);
     });
 
-    it('refuses a goal date that is not a real day in the years a request may name, and a link that names no row', async () => {
+    it('refuses a goal date that is not a real day in the years a request may name, and an account link that names no row', async () => {
       const bad = await request(app).post('/api/goals').send({ name: 'House', target_amount: 100, target_date: '2026-02-30' }).expect(400);
       expect(bad.body).toMatchObject({ code: 'VALIDATION_ERROR', details: [{ field: 'target_date' }] });
       const goal = (await request(app).post('/api/goals').send({ name: 'House', target_amount: 100, target_date: '2027-06-30' }).expect(201)).body.goal;
@@ -233,8 +233,6 @@ describe('Budget routes: what they are sent', () => {
         const res = await request(app).post(`/api/goals/${goal.uuid}/accounts`).send(body).expect(400);
         expect(res.body).toMatchObject({ code: 'VALIDATION_ERROR', details: [{ field: 'account_id' }] });
       }
-      const envelope = await request(app).post(`/api/goals/${goal.uuid}/budget-items`).send({ budget_item_id: 1.5 }).expect(400);
-      expect(envelope.body).toMatchObject({ code: 'VALIDATION_ERROR', details: [{ field: 'budget_item_id' }] });
     });
 
     it("refuses a budget item's date that is not a real day (400, where it was a 500)", async () => {

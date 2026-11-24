@@ -1,4 +1,4 @@
-import { amountCents, budgetExpenseType, budgetItemStatus, centsAmount, deriveAccountConnectionHealth, type ActualRemaining, type BillMonthView, type BillOccurrence } from '@nuggets/shared';
+import { amountCents, budgetExpenseType, centsAmount, goalStatus, deriveAccountConnectionHealth, type ActualRemaining, type BillMonthView, type BillOccurrence } from '@nuggets/shared';
 import { computeAllSubtotals, deriveBudgetSections } from '../../pages/budgetPageCalcs';
 import type { Account, BudgetPeriodItem, Goal } from '../../services/api';
 import { calculateActualRemaining } from '../../utils/budgetRemaining';
@@ -8,7 +8,8 @@ import { calendarDaysBetween } from '../../utils/dateUtils';
  * Home's figures, each from the code that already owns it: nothing here is a new sum.
  *
  * - The plan check is the Budget page's plan balance: its sections' planned income against
- *   planned expenses plus planned savings (deriveBudgetSections and computeAllSubtotals).
+ *   planned expenses (deriveBudgetSections and computeAllSubtotals). A savings goal isn't in
+ *   the budget, so no figure here counts one.
  * - "Left this month" and the rest of the statement are calculateActualRemaining's, which
  *   the Budget page and Close-Out show.
  * - Overspent items are Close-Out's: a monthly expense or an envelope whose remaining is below
@@ -19,7 +20,7 @@ export interface DashboardBudget {
   actual: ActualRemaining;
   /** The plan's income, in whole cents. */
   plannedIncomeCents: number;
-  /** Everything the plan assigns: planned expenses plus planned savings, in whole cents. */
+  /** Everything the plan assigns: planned expenses, in whole cents. */
   assignedCents: number;
   /** Planned income. */
   incomePlanned: number;
@@ -27,10 +28,6 @@ export interface DashboardBudget {
   expensesSpent: number;
   /** Planned expenses. */
   expensesPlanned: number;
-  /** What the plan puts toward goals and savings this period. */
-  goalsPlanned: number;
-  /** What the goals have actually set aside this period (the event log's actual), as a positive amount. */
-  goalsSetAside: number;
   /** Monthly expenses and envelopes over their budget, the furthest over first. */
   overspent: BudgetPeriodItem[];
 }
@@ -47,14 +44,11 @@ export function dashboardBudget(items: readonly BudgetPeriodItem[]): DashboardBu
   return {
     actual: calculateActualRemaining(items),
     plannedIncomeCents: amountCents(subtotals.income.budget),
-    assignedCents: amountCents(subtotals.expense.budget) + amountCents(subtotals.savings.budget),
+    assignedCents: amountCents(subtotals.expense.budget),
     incomePlanned: subtotals.income.budget,
     // Actuals are pre-signed: spending is negative.
     expensesSpent: centsAmount(-amountCents(subtotals.expense.actual)),
     expensesPlanned: subtotals.expense.budget,
-    goalsPlanned: subtotals.savings.budget,
-    // Pre-signed too: money set aside is negative (the Budget page's goal bar reads it the same way).
-    goalsSetAside: centsAmount(-amountCents(subtotals.savings.actual)),
     overspent,
   };
 }
@@ -171,7 +165,7 @@ export function netWorthTrend(
 }
 
 /** The goals Home lists: the active ones, in the order the Goals page lists them, the first few. */
-export const dashboardGoals = (goals: readonly Goal[], limit = 5): Goal[] => goals.filter((goal) => goal.status === budgetItemStatus.enum.active).slice(0, limit);
+export const dashboardGoals = (goals: readonly Goal[], limit = 5): Goal[] => goals.filter((goal) => goal.status === goalStatus.enum.active).slice(0, limit);
 
 /** "Good morning", "Good afternoon" or "Good evening", by the hour on the person's own clock. */
 export const greeting = (hour: number): string => (hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening');

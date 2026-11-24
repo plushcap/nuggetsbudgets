@@ -70,14 +70,14 @@ describe('A time zone change and a goal or account being added', () => {
     let hiddenId: number;
     try {
       goalId = (await adding.client.query<{ id: number }>(
-        `INSERT INTO budget_items (name, expense_type, type, subtype, goal_target_amount) VALUES ('Boat', 'Savings', 'Goal', 'Goal', 5000) RETURNING id`
+        `INSERT INTO goals (name, target_amount) VALUES ('Boat', 5000) RETURNING id`
       )).rows[0]!.id;
-      await adding.client.query('INSERT INTO budget_item_accounts (budget_item_id, account_id) VALUES ($1, $2)', [goalId, account.id]);
+      await adding.client.query('INSERT INTO goal_accounts (goal_id, account_id) VALUES ($1, $2)', [goalId, account.id]);
       hiddenId = (await adding.client.query<{ id: number }>(
         `INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Hidden', 'savings', 'cash', 'Asset') RETURNING id`
       )).rows[0]!.id;
       await adding.client.query('UPDATE accounts SET hide_account = true WHERE id = $1', [hiddenId]);
-      const written = (await adding.client.query<{ d: string }>('SELECT valid_from::text AS d FROM budget_item_accounts WHERE budget_item_id = $1', [goalId])).rows[0]!.d;
+      const written = (await adding.client.query<{ d: string }>('SELECT valid_from::text AS d FROM goal_accounts WHERE goal_id = $1', [goalId])).rows[0]!.d;
       expect(written).toBe(k);
 
       // The zone moves today back. It waits for the request (it went through, and clamped
@@ -94,25 +94,25 @@ describe('A time zone change and a goal or account being added', () => {
     const n = await today();
     expect(n < k).toBe(true);
     // The link and the hidden range start on the new today, not after it.
-    expect((await one<{ d: string }>('SELECT valid_from::text AS d FROM budget_item_accounts WHERE budget_item_id = $1', [goalId])).d).toBe(n);
+    expect((await one<{ d: string }>('SELECT valid_from::text AS d FROM goal_accounts WHERE goal_id = $1', [goalId])).d).toBe(n);
     expect(await one('SELECT hidden_from::text, hidden_to::text FROM account_hidden_ranges WHERE account_id = $1', [hiddenId])).toEqual({ hidden_from: n, hidden_to: null });
   });
 
-  it('a budget item added once the change holds the lock waits for it', async () => {
+  it('a goal added once the change holds the lock waits for it', async () => {
     await setZone(AHEAD, BEHIND);
     // Something holds a goal, so the change waits there, holding the day-ranges lock.
-    const item = await one<{ id: number }>(
-      `INSERT INTO budget_items (name, expense_type, type, subtype, goal_target_amount) VALUES ('Held', 'Savings', 'Goal', 'Goal', 100) RETURNING id`
+    const held = await one<{ id: number }>(
+      `INSERT INTO goals (name, target_amount) VALUES ('Held', 100) RETURNING id`
     );
     const holder = await session();
     let changing: Promise<unknown> | undefined;
     let creating: Promise<unknown> | undefined;
     try {
-      await holder.client.query('SELECT id FROM budget_items WHERE id = $1 FOR UPDATE', [item.id]);
+      await holder.client.query('SELECT id FROM goals WHERE id = $1 FOR UPDATE', [held.id]);
       changing = setZone(BEHIND, AHEAD);
       changing.catch(() => undefined);
       expect(await waitedFor(changing, holder.pid)).toBe('waited');
-      creating = tenant.pool.query(`INSERT INTO budget_items (name, expense_type, type, subtype, goal_target_amount) VALUES ('Car', 'Savings', 'Goal', 'Goal', 900)`);
+      creating = tenant.pool.query(`INSERT INTO goals (name, target_amount) VALUES ('Car', 900)`);
       creating.catch(() => undefined);
       // The insert waits behind the change.
       const deadline = Date.now() + 10_000;
@@ -122,6 +122,12 @@ describe('A time zone change and a goal or account being added', () => {
         if (Date.now() > deadline) throw new Error('the insert never waited');
         await new Promise((r) => setTimeout(r, 20));
       }
+      // A budget item has no day ranges: adding one doesn't wait for the change.
+      const added = await Promise.race([
+        tenant.pool.query(`INSERT INTO budget_items (name, expense_type, type) VALUES ('Not a goal', 'Expense', 'Monthly')`).then(() => 'added'),
+        new Promise((r) => setTimeout(() => r('waited'), 5_000)),
+      ]);
+      expect(added).toBe('added');
       await holder.client.query('COMMIT');
     } finally {
       await holder.client.query('ROLLBACK').catch(() => undefined);
@@ -129,6 +135,6 @@ describe('A time zone change and a goal or account being added', () => {
     }
     await changing;
     await creating;
-    expect(await one<{ n: string }>(`SELECT count(*) AS n FROM budget_items WHERE name = 'Car'`)).toEqual({ n: '1' });
+    expect(await one<{ n: string }>(`SELECT count(*) AS n FROM goals WHERE name = 'Car'`)).toEqual({ n: '1' });
   });
 });

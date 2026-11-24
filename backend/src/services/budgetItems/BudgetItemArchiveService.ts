@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import type { BudgetItemUsage, LinkedGoal } from '@nuggets/shared';
+import type { BudgetItemUsage } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { centsToAmount, numericToCents } from '../../utils/money.js';
@@ -7,13 +7,12 @@ import { MERGE_SOURCE, lockBudgetItemRows, startingBalanceFiling, startingDateRu
 import { BudgetItemKindMismatchError, definitionLocked } from './definitionLock.js';
 import { assertPeriodItemsOpen } from '../budgetPeriods/closedPeriods.js';
 import { addPeriodRows, lockedOpenPeriodIds } from '../budgetPeriods/periodRows.js';
-import { moveEnvelopeLinks } from '../GoalService.js';
 import { isLockConflict, lockTransactions } from '../transactions/locks.js';
 import { ControlPlaneError } from '../controlPlaneErrors.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { oneRow } from '../../utils/present.js';
 import { tenantMoneyText } from '../tenantMoneyFormat.js';
-import { BUDGET_ACTUAL_TYPES, budgetExpenseType, budgetItemStatus, mergeUnlinksGoalsMessage, sameBudgetItemKind, transactionType } from '@nuggets/shared';
+import { BUDGET_ACTUAL_TYPES, budgetExpenseType, budgetItemStatus, sameBudgetItemKind, transactionType } from '@nuggets/shared';
 
 const logger = createLogger({ service: 'BudgetItemArchiveService' });
 
@@ -35,7 +34,7 @@ async function lockOrBusy(lock: () => Promise<void>, done: 'merged' | 'archived'
   } catch (err) {
     if (!isLockConflict(err)) throw err;
     const what = { merged: 'merge', archived: 'archive' }[done];
-    logger.warn({ err }, `A budget item ${what} could not lock its items, budget periods or goals in time; nothing ${done}`);
+    logger.warn({ err }, `A budget item ${what} could not lock its items or budget periods in time; nothing ${done}`);
     throw new ControlPlaneError(
       409,
       'RECORD_BUSY',
@@ -84,36 +83,6 @@ export async function currentPeriodItem(itemId: number): Promise<number | null> 
      LIMIT 1
   `.execute(getDb());
   return rows[0]?.id ?? null;
-}
-
-/**
- * A merge of an envelope a goal links, or once linked, into an item that doesn't roll over
- * is refused by design: a goal counts only envelopes, so its readings would lose the merged
- * item's money. 409 MERGE_UNLINKS_GOALS, naming the goals (`goals`). An envelope into an item
- * that doesn't roll over is another kind, refused before this (BUDGET_ITEM_KIND_MISMATCH); this
- * is left for an item that holds a goal's links and doesn't roll over itself, which only data
- * from before the definition lock can.
- */
-export class MergeUnlinksGoalsError extends DomainError {
-  constructor(itemName: string, intoName: string, goals: LinkedGoal[]) {
-    super(409, 'MERGE_UNLINKS_GOALS', mergeUnlinksGoalsMessage(itemName, intoName, goals), { goals });
-  }
-}
-
-/**
- * The goals that link the item, now or before (any range), each once (by id: two goals may share
- * a name), by name. A deleted goal (archived: DELETE /api/goals/:uuid keeps its
- * links) is one of them, marked `deleted`.
- */
-export async function linkedGoals(itemId: number): Promise<LinkedGoal[]> {
-  const rows = await getDb()
-    .selectFrom('budget_items as g')
-    .select(['g.uuid', 'g.name', 'g.status'])
-    .where((eb) => eb.exists(eb.selectFrom('goal_budget_items as gbi').select('gbi.id').whereRef('gbi.goal_id', '=', 'g.id').where('gbi.budget_item_id', '=', itemId)))
-    .orderBy('g.name')
-    .orderBy('g.id')
-    .execute();
-  return rows.map((row) => ({ uuid: row.uuid, name: row.name, deleted: row.status === budgetItemStatus.enum.archived }));
 }
 
 /** The usage answer's `starting_balance_date`: {@link startingDateRule}, as the edit pages read it. */
@@ -286,8 +255,6 @@ export class BudgetItemArchiveService {
       starting_balance_filing: item.rollover ? await this.startingBalanceFiling(item.id) : null,
       // Which new starting dates the server allows (StartingDateRule): the edit pages offer only those.
       starting_balance_date: item.rollover ? await startingBalanceDateAnswer(item.id) : null,
-      // The goals that count it, now or before: a merge into an item that doesn't roll over is refused while there are any.
-      linked_goals: await linkedGoals(item.id),
       // Its kind: it merges only into an item of the same one (the merge dialog offers those).
       kind: { expense_type: item.expense_type, type: item.type, rollover: item.rollover === true },
     };
@@ -418,15 +385,9 @@ export class BudgetItemArchiveService {
    * merged item's rows alone (mergeShortfallCents), so a change to the target made
    * meanwhile stays as it was.
    *
-   * A goal that links, or once linked, the merged item links the target on every day it
-   * linked the merged item, open and closed ranges alike
-   * (GoalService.moveEnvelopeLinks): the merged item's history is the target's now, so the
-   * goal's past readings keep that money, now counting the target's own money on those days
-   * too. Its open link to the merged item is closed today.
-   *
    * The two items' rows are locked first (FOR NO KEY UPDATE, in id order), and read
    * under the lock: two merges of one item at once ran side by side, both answered
-   * 200, and a goal that linked it ended up linking both targets. Now
+   * 200 and moved its history twice. Now
    * the second waits for the first and finds the item archived: a 400, as merging
    * into an archived item is. NO KEY UPDATE, not FOR UPDATE: a transaction written
    * with this budget item (a foreign key, FOR KEY SHARE) doesn't wait for it, so a
@@ -443,22 +404,11 @@ export class BudgetItemArchiveService {
   async merge(uuid: string, intoUuid: string, moveRules: boolean, userId: number): Promise<{ transactions: number; rules: number }> {
     if (uuid === intoUuid) throw new BudgetItemArchiveError('Choose a different budget item to merge into.', 400);
     await lockBudgetItemRows('retire', 'nothing was merged');
-    // With the goals that link the merged item, which moving their links locks
-    // (moveEnvelopeLinks), in one id order: locked after the two items, a goal G linking
-    // the merged item, being linked meanwhile to the target (associateBudgetItem locks G and the
-    // target in id order), held G and waited for the target this held, while this waited for G,
-    // a deadlock Postgres broke by failing one (a 409). Now the two wait at the first row they
-    // share, holding none after it. The links are read again under the lock as they're moved; a
-    // goal linking the merged item can't be added once it's locked (associateBudgetItem locks it).
     await lockOrBusy(async () => {
       await sql`
         SELECT id FROM budget_items
          WHERE tenant_id = ${currentTenant}
-           AND (uuid IN (${uuid}::uuid, ${intoUuid}::uuid)
-                OR id IN (SELECT gbi.goal_id
-                            FROM goal_budget_items gbi
-                            JOIN budget_items merged ON merged.id = gbi.budget_item_id
-                           WHERE merged.uuid = ${uuid}::uuid))
+           AND uuid IN (${uuid}::uuid, ${intoUuid}::uuid)
          ORDER BY id FOR NO KEY UPDATE
       `.execute(getDb());
     });
@@ -472,14 +422,6 @@ export class BudgetItemArchiveService {
     // fields), always: the moved history would be counted the target's way. Read under the two
     // rows' locks above, which an edit of either's kind (FOR UPDATE) waits on.
     if (!sameBudgetItemKind(item, into)) throw new BudgetItemKindMismatchError(item, into);
-    // A goal counts only envelopes, so merging an envelope a goal links (or once linked) into an
-    // item that doesn't roll over would take its money out of the goal's history, so it is
-    // refused. Read under the lock above, which holds every goal with a
-    // link to the item, so none is linked meanwhile.
-    if (into.rollover !== true) {
-      const goals = await linkedGoals(item.id);
-      if (goals.length > 0) throw new MergeUnlinksGoalsError(item.name, into.name, goals);
-    }
     // The merged item's transactions are locked first, in id order, before anything is
     // written, as every write of several transactions locks them: a period delete
     // locks them, then its period items. Moving the budget events first took their rows and
@@ -610,16 +552,6 @@ export class BudgetItemArchiveService {
         .where('budget_item_id', '=', item.id)
         .executeTakeFirst()
       : undefined;
-
-    // A goal that links the merged item now links the target from today on: its
-    // money is the target's now, and the goal goes on counting it.
-    // Each goal is locked as a change of its links locks it: one held past the lock timeout is
-    // the merge's 409 to try again, nothing merged.
-    let goals = 0;
-    await lockOrBusy(async () => {
-      goals = await moveEnvelopeLinks(item.id, into.id, { linkTarget: into.rollover === true });
-    });
-    if (goals > 0) logger.info({ budgetItemId: item.id, intoBudgetItemId: into.id, goals }, 'Moved goal links to the merge target');
 
     if (intoPeriodItem !== null) {
       // For income, budget counts against remaining (remaining = actual - budget).

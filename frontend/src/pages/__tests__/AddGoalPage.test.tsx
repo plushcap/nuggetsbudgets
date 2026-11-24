@@ -49,6 +49,17 @@ describe('AddGoalPage (react-hook-form)', () => {
     expect(target).toHaveAccessibleDescription('Not an amount: enter it like 1,234.56.');
     expect(createGoal).not.toHaveBeenCalled();
   });
+
+  // A goal is its own record, counted by its linked accounts: it has no report tags (a budget
+  // item's) and links no envelope.
+  it('offers its status under More, and no report tags or envelopes', async () => {
+    renderPage();
+    await userEvent.click(screen.getByRole('button', { name: /More \(optional\)/ }));
+    expect(await screen.findByRole('combobox', { name: 'Status' })).toBeInTheDocument();
+    expect(screen.queryByText(/tag/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/envelope/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Something you’re saving toward. Link the accounts it is saved in once it is created.')).toBeInTheDocument();
+  });
 });
 
 // The goal's image checks were toasts, and took any image type the server then refused.

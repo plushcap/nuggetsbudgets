@@ -152,7 +152,7 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   month: `updateBudgetItem` refuses it, 409 `BUDGET_ITEM_DEFINITION_LOCKED`
   (`services/budgetItems/definitionLock.ts`; the same value sent back is no change). History
   has one definition there (`definitionLockedSql`: a transaction, a transfer or starting-balance
-  event, planned amounts in more than one period or in one that is over or closed, a goal's links),
+  event, planned amounts in more than one period or in one that is over or closed),
   which the items' answers carry as `definition_locked`; the pages disable the controls by it.
   Code that writes those three columns goes through `refuseLockedDefinitionChange`.
 - **An item merges only into one of the same kind, always:** the same `expense_type`, `type`
@@ -203,6 +203,15 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   transaction, and closing takes it FOR UPDATE, so neither slips past the other; a period's
   row is locked before its period items'. `closedPeriodWriters.test.ts` fails on a file that
   writes those tables and isn't listed with its check.
+- **One exception, made once:** the migration that moved goals out of the budget
+  (`20261123223942_goals_out_of_budget.sql`) restated closed months, deliberately, as the owner:
+  it deleted their goal lines and goal budgets (each closed month's "Left this month" rose by
+  what it had budgeted to goals), unfiled the transactions filed under goals there, and changed
+  the kind of items with history: a Savings item that wasn't a goal became an Expense of its type
+  (an Envelope kept its figures; a Monthly one is counted by its actual since, not its budget; one
+  of another type, such as Fixed, counts in no total since), a `Goal`-type expense became
+  Monthly. A closed month's saved statement keeps the figures it saved. No other code writes a
+  closed month, or changes an item's kind once it has history.
 - A changed starting balance isn't refused: an envelope's balance runs on from month to month,
   so when the period its starting balance is in, or any period after that one, is closed, the
   event of the difference is filed in the current open period instead (`startingBalanceFiling`
@@ -276,6 +285,12 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   no budget total reads (400 `SAVINGS_MOVE_ITEM_KIND`, `savingsMoveTakesItemType`). A transfer or
   a payment stays outside the budget, filed or not; everywhere else (balances, spending reports,
   the retirement plan's spending) a savings move is a transfer.
+- **A savings goal isn't in the budget.** A goal is its own record (`goals`; its ids come from
+  `budget_items_id_seq`, so a goal's id is never a budget item's), and its progress is only the
+  balances of the accounts linked to it (`goal_accounts`, each link a range of days;
+  `GoalService`). No budget item is a goal, `Savings` is no expense type, and no budget figure
+  counts a goal (`budgetTotals.ts` has no savings section). The goal answers name a goal by its
+  uuid, never a numeric id.
 
 ### Temporal types: `timestamptz` for instants, `date` for calendar dates
 - **An instant (a moment something happened) is `timestamptz`.** Every `*_at` / audit /
