@@ -8,6 +8,7 @@ import request from 'supertest';
 import express, { type Express, type RequestHandler } from 'express';
 import { createBudgetRoutes } from '../budgets.js';
 import { createTagsRoutes } from '../tags.js';
+import { createTagRulesRoutes } from '../tagRules.js';
 import { createAnnotationsRoutes } from '../annotations.js';
 import { createRetirementRoutes } from '../retirement.js';
 import { createBillRoutes } from '../bills.js';
@@ -71,6 +72,7 @@ describe('Writes that name a budget item being deleted', () => {
     app.use(tenant.context());
     app.use('/api/budgets', createBudgetRoutes());
     app.use('/api/tags', createTagsRoutes());
+    app.use('/api/tag-rules', createTagRulesRoutes());
     app.use('/api/annotations', createAnnotationsRoutes());
     app.use('/api/retirement', createRetirementRoutes());
     app.use('/api/bills', createBillRoutes());
@@ -131,16 +133,23 @@ describe('Writes that name a budget item being deleted', () => {
     expect(answered(await whileDeleted(doomed.id, () => request(app).post(`/api/budgets/items/${doomed.uuid}/restore`).then((r) => r)))).toBe('404 NOT_FOUND');
   });
 
-  it('a tag, a namespace tag, a note, a retirement spending row, a bill payment, an attachment: as for an item that isn’t there, no server error', async () => {
+  it('a tag, a report root’s tag, a tag rule, a note, a retirement spending row, a bill payment, an attachment: as for an item that isn’t there, no server error', async () => {
     const tag = await one<{ id: number; uuid: string }>(`INSERT INTO tags (name) VALUES ('Going tag') RETURNING id, uuid`);
     const results: Record<string, string> = {};
     let doomed = await item();
     results.tag = answered(await whileDeleted(doomed.id, () => request(app).post(`/api/tags/budget-items/${doomed.uuid}/tags`).send({ tag_id: tag.id }).then((r) => r)));
-    const root = await one<{ uuid: string }>(`INSERT INTO tags (name, is_report_root) VALUES ('Going root', true) RETURNING uuid`);
-    const child = await one<{ uuid: string }>(
-      `INSERT INTO tags (name, parent_id) SELECT 'Going child', id FROM tags WHERE uuid = $1 RETURNING uuid`, [root.uuid]);
+    // A report root's tag, which replaces the item's tag of the root.
+    const root = await one<{ id: number }>(`INSERT INTO tags (name, is_report_root) VALUES ('Going root', true) RETURNING id`);
+    const had = await one<{ id: number }>(`INSERT INTO tags (name, parent_id) VALUES ('Going had', $1) RETURNING id`, [root.id]);
+    const child = await one<{ id: number }>(`INSERT INTO tags (name, parent_id) VALUES ('Going child', $1) RETURNING id`, [root.id]);
     doomed = await item();
-    results.namespace = answered(await whileDeleted(doomed.id, () => request(app).put(`/api/tags/budget-items/${doomed.uuid}/namespace/${root.uuid}`).send({ tag_uuid: child.uuid }).then((r) => r)));
+    await tenant.pool.query(`INSERT INTO taggings (tag_id, taggable_type, taggable_id) VALUES ($1, 'budget_item', $2)`, [had.id, doomed.id]);
+    results.rootTag = answered(await whileDeleted(doomed.id, () => request(app).post(`/api/tags/budget-items/${doomed.uuid}/tags`).send({ tag_id: child.id }).then((r) => r)));
+    doomed = await item();
+    results.rule = answered(await whileDeleted(doomed.id, () => request(app).post('/api/tag-rules').send({
+      name: 'Going rule', tag_uuid: tag.uuid, applies_to: 'budget_items',
+      conditions: { field: 'group', conditions: [{ field: 'budget_item', uuids: [doomed.uuid] }] },
+    }).then((r) => r)));
     doomed = await item();
     results.note = answered(await whileDeleted(doomed.id, () => request(app).post('/api/annotations')
       .send({ subject_type: 'budget_item', subject_uuid: doomed.uuid, kind: 'note', body: 'Going' }).then((r) => r)));
@@ -164,7 +173,8 @@ describe('Writes that name a budget item being deleted', () => {
     // Each answers as for an item that isn't there.
     expect(results).toEqual({
       tag: '404 NOT_FOUND',
-      namespace: '404 NOT_FOUND',
+      rootTag: '404 NOT_FOUND',
+      rule: '400 INVALID_REFERENCE conditions (budget item)',
       note: '400 BAD_REQUEST',
       spending: '404 NOT_FOUND',
       bill: '404 NOT_FOUND',

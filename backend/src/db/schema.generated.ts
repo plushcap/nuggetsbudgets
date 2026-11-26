@@ -426,10 +426,6 @@ export interface BudgetItems {
   status: Generated<string | null>;
   subtype: Generated<string | null>;
   tenant_id: Generated<number>;
-  /**
-   * Tag applied automatically (type=auto) to transactions assigned to this budget item
-   */
-  transaction_auto_tag_id: number | null;
   type: Generated<string | null>;
   updated_at: Generated<Timestamp | null>;
   uuid: Generated<string>;
@@ -900,10 +896,6 @@ export interface Merchants {
   name: string;
   notes: string | null;
   tenant_id: Generated<number>;
-  /**
-   * Tag applied automatically (type=auto) to transactions assigned to this merchant; overrides the budget item's auto tag
-   */
-  transaction_auto_tag_id: number | null;
   updated_at: Generated<Timestamp | null>;
   uuid: Generated<string>;
 }
@@ -1834,6 +1826,20 @@ export interface SystemSettings {
   uuid: Generated<string>;
 }
 
+export interface TagExclusions {
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  tag_id: number;
+  taggable_id: number;
+  taggable_type: string;
+  tenant_id: Generated<number>;
+  /**
+   * Audit: the user who took the tag off
+   */
+  user_id: number | null;
+  uuid: Generated<string>;
+}
+
 export interface Taggings {
   created_at: Generated<Timestamp>;
   id: Generated<number>;
@@ -1842,17 +1848,67 @@ export interface Taggings {
    */
   report_root_id: number | null;
   tag_id: number;
+  /**
+   * The tag rule that added the tag (null for a person's)
+   */
+  tag_rule_id: number | null;
   taggable_id: number;
   taggable_type: string;
   tenant_id: Generated<number>;
   /**
-   * manual (a person tagged it) or auto (an auto-tag rule)
+   * manual (a person, or a one-way tag rule, added it: it stays until a person takes it off) or auto (a two-way tag rule keeps it: it comes off when no rule adds it)
    */
   type: Generated<string | null>;
   /**
    * Audit: the user who created the tagging
    */
   user_id: number | null;
+  uuid: Generated<string>;
+}
+
+export interface TagRuleQueue {
+  id: Generated<number>;
+  taggable_id: number;
+  taggable_type: string;
+  tenant_id: Generated<number>;
+  uuid: Generated<string>;
+}
+
+export interface TagRuleReferences {
+  account_id: number | null;
+  budget_item_id: number | null;
+  category_id: number | null;
+  id: Generated<number>;
+  merchant_id: number | null;
+  tag_rule_id: number;
+  tenant_id: Generated<number>;
+  uuid: Generated<string>;
+}
+
+export interface TagRules {
+  applies_to: Generated<string>;
+  /**
+   * The condition tree: {match: all|any, conditions: [...]}, each leaf a field (account, merchant, budget_item, category, amount, description) with the ids or values it compares; see @nuggets/shared tagRules.ts.
+   */
+  conditions: Json;
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  id: Generated<number>;
+  is_active: Generated<boolean>;
+  mode: Generated<string>;
+  name: string;
+  /**
+   * Why the rule was turned off on its own: something it named was deleted (account_deleted, merchant_deleted, budget_item_deleted, category_deleted). Cleared when the rule is saved again.
+   */
+  problem: string | null;
+  /**
+   * The tenant's order of its rules (then id): inside a report root the first matching rule gives the tag.
+   */
+  sort_order: Generated<number>;
+  tag_id: number;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
   uuid: Generated<string>;
 }
 
@@ -1875,7 +1931,7 @@ export interface Tags {
   name: string;
   parent_id: number | null;
   /**
-   * Sankey flow measure for the namespace: actual (transactions), allocated (budget events), or effective (hybrid by item characteristics). Only meaningful when is_report_root = true.
+   * Sankey flow measure for the namespace: actual (the transactions) or allocated (the budget items' planned amounts). Only meaningful when is_report_root = true.
    */
   report_flow_measure: Generated<string | null>;
   sort_order: Generated<number | null>;
@@ -2200,6 +2256,10 @@ export interface DB {
   social_security_statements: SocialSecurityStatements;
   stored_images: StoredImages;
   system_settings: SystemSettings;
+  tag_exclusions: TagExclusions;
+  tag_rule_queue: TagRuleQueue;
+  tag_rule_references: TagRuleReferences;
+  tag_rules: TagRules;
   taggings: Taggings;
   tags: Tags;
   tags_with_hierarchy: TagsWithHierarchy;

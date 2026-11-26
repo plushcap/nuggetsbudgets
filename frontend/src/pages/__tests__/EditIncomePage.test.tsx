@@ -19,7 +19,6 @@ const incomeItem = {
   instructions: '',
   color: '#10B981',
   icon: 'DollarSign',
-  transaction_auto_tag_id: null,
 };
 
 // Stable references so the form's `reset` effect (which depends on the tags

@@ -103,13 +103,13 @@ export function createTransactionsRoutes(): Router {
 
   // Apply tag to transaction
   router.post('/:uuid/tags/:tagUuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    await addTransactionTag(String(req.params.uuid), String(req.params.tagUuid));
+    await addTransactionTag(String(req.params.uuid), String(req.params.tagUuid), req.user.userId);
     res.json({ success: true });
   }));
 
   // Remove tag from transaction
   router.delete('/:uuid/tags/:tagUuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    await removeTransactionTag(String(req.params.uuid), String(req.params.tagUuid));
+    await removeTransactionTag(String(req.params.uuid), String(req.params.tagUuid), req.user.userId);
     res.json({ success: true });
   }));
 

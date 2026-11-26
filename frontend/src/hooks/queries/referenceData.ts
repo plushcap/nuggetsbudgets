@@ -17,7 +17,7 @@ import {
   getTagSummary, getTagSummaries, getTagTransactions, getTagBreakdown, getTagTimeseries,
 } from '../../services/api';
 import {
-  institutionKeys, accountKeys, budgetKeys, categoryKeys, merchantKeys, tagKeys, transactionKeys,
+  institutionKeys, accountKeys, budgetKeys, categoryKeys, merchantKeys, tagKeys, tagRuleKeys, transactionKeys,
 } from './keys';
 import { invalidateKeys, invalidateRetirementModels } from './invalidation';
 
@@ -98,6 +98,8 @@ export function useDeleteCategoryMutation() {
     mutationFn: ({ uuid, moveTo }: { uuid: string; moveTo?: string }) => deleteCategory(uuid, moveTo),
     onSuccess: () => {
       invalidate();
+      // A tag rule naming it is pointed at the category its items moved to, or turned off.
+      void qc.invalidateQueries({ queryKey: tagRuleKeys.all });
       // The budget items moved carry their new category.
       void qc.invalidateQueries({ queryKey: budgetKeys.all });
     },
@@ -151,7 +153,8 @@ export function useDeleteMerchantMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ uuid, replacementMerchantUuid }: { uuid: string; replacementMerchantUuid?: string }) => deleteMerchant(uuid, replacementMerchantUuid),
-    onSuccess: (_answer, { uuid }) => invalidateKeys(qc, [merchantKeys.all, transactionKeys.all], uuid),
+    // A rule naming it is pointed at the merchant kept, or turned off with a problem.
+    onSuccess: (_answer, { uuid }) => invalidateKeys(qc, [merchantKeys.all, transactionKeys.all, tagRuleKeys.all], uuid),
   });
 }
 export function useCreateMerchantRuleMutation() {
@@ -221,6 +224,8 @@ function useInvalidateTags() {
   return () => {
     void qc.invalidateQueries({ queryKey: tagKeys.all });
     void qc.invalidateQueries({ queryKey: transactionKeys.all });
+    // The tag rules show their tag's name, path and report root, and a tag's rules go with it.
+    void qc.invalidateQueries({ queryKey: tagRuleKeys.all });
   };
 }
 export function useCreateTagMutation() {

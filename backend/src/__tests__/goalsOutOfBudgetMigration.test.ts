@@ -5,6 +5,7 @@ import { Pool, type PoolClient } from 'pg';
 import { amountCents, calculateActualRemaining, type RemainingItem } from '@nuggets/shared';
 import { getDirname } from '../utils/esm-compat.js';
 import { createTestTenant, type TestTenant } from '../test/testTenant.js';
+import { rollBackMigrationsAfter } from '../test/newerMigrations.js';
 
 /**
  * The migration that moves goals out of the budget, inside one transaction that is rolled back
@@ -129,6 +130,8 @@ describeDb('the goals out of the budget migration', () => {
 
     try {
       await client.query('BEGIN');
+      // From the schema this migration was the newest of.
+      await rollBackMigrationsAfter(client, '20261123223942');
       await client.query(down);
 
       // ---- Ledger A, the old way --------------------------------------------------------
@@ -483,6 +486,8 @@ describeDb('the goals out of the budget migration', () => {
     const asA = () => client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [String(a.tenantId)]);
     try {
       await client.query('BEGIN');
+      // From the schema this migration was the newest of.
+      await rollBackMigrationsAfter(client, '20261123223942');
       await client.query(down);
       await asA();
       const goal = await id(`INSERT INTO budget_items (name, expense_type, type) VALUES ('Linked goal', 'Savings', 'Goal') RETURNING id`);

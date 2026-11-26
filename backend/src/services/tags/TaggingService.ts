@@ -2,36 +2,22 @@ import { sql } from 'kysely';
 import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { errorCode, errorConstraint } from '../../utils/errors.js';
-import { isUuid } from '../../middleware/routeParams.js';
 import { firstMissingReference } from '../tenantReferences.js';
 import {
   budgetItemAlreadyTagged,
   budgetItemNotFound,
-  merchantNotFound,
   namespaceReplaceConflict,
-  namespaceTagNotFound,
-  namespaceTaken,
-  notInNamespace,
-  notReportRoot,
-  reportRootNotFound,
   tagInvalidReference,
   taggingNotFound,
   transactionAlreadyTagged,
   transactionNotFound,
+  twoTagsOfOneRoot,
 } from './TagError.js';
 import { NAMESPACE_INDEX } from './TagService.js';
-import { lockRowsForReference, lockTransactionsForReference, type TransactionsWhere } from '../transactions/locks.js';
-import { oneRow } from '../../utils/present.js';
-import { taggableType } from '@nuggets/shared';
+import { lockRowsForReference, lockTransactionsForReference } from '../transactions/locks.js';
+import { taggableType, taggingType, type TaggableType } from '@nuggets/shared';
 
 const logger = createLogger({ service: 'TaggingService' });
-
-/** The tag a budget item already has in a report namespace. */
-export interface NamespaceHolder {
-  uuid: string | null;
-  name: string;
-  hierarchy_path: string | null;
-}
 
 /**
  * The id of the transaction `uuid` names, locked for a tag put on it or taken off (FOR KEY
@@ -61,29 +47,151 @@ async function lockedBudgetItemIdOf(uuid: string): Promise<number | null> {
 }
 
 /**
- * Runs apply_transaction_auto_tags over the transactions `where` picks, in one call; how many
- * it tagged. They are locked first (FOR KEY SHARE, in id order: lockTransactionsForReference),
- * and the function is given the ids locked: it takes the same lock itself, but a wait
- * for it past the pool's lock_timeout (Delete Transactions holding them) failed there with
- * 55P03 and answered a 500. Here it is the 409 TRANSACTION_BUSY a tag written on one
- * transaction answers, nothing saved. One deleted meanwhile isn't locked, and isn't
- * tagged.
+ * tags.last_used_at, as trg_update_tag_last_used moves it for a person's new tagging of a
+ * transaction: for one taken over from a rule, which is an update.
  */
-async function applyAutoTags(where: TransactionsWhere): Promise<number> {
-  const ids = await lockTransactionsForReference(where);
-  if (ids.length === 0) return 0;
-  const result = await sql<{ count: number }>`SELECT apply_transaction_auto_tags(${ids}::int[]) AS count`.execute(getDb());
-  return oneRow(result.rows, 'apply_transaction_auto_tags').count;
+async function markTagsUsed(taggable: TaggableType, tagIds: readonly number[]): Promise<void> {
+  if (taggable !== taggableType.enum.transaction || tagIds.length === 0) return;
+  await sql`
+    UPDATE tags SET last_used_at = CURRENT_TIMESTAMP
+     WHERE id = ANY (${[...tagIds]}::int[]) AND (last_used_at IS NULL OR last_used_at < CURRENT_TIMESTAMP)
+  `.execute(getDb());
 }
 
-/** Applies the auto-tags to every transaction of merchant `merchantId`; how many it tagged. */
-export function applyMerchantAutoTags(merchantId: number): Promise<number> {
-  return applyAutoTags((eb) => eb('merchant_id', '=', merchantId));
+/**
+ * A person puts tag `tagId` on a transaction or budget item (`id`, locked by the caller). A tag
+ * of a report root replaces the one of the root it had (a thing has one tag a root); an auto
+ * tag of a rule becomes the person's; a tag they took off before can come back. Answers the
+ * tagging, or null when they had it already by hand.
+ */
+async function tagByHand(
+  taggable: TaggableType,
+  id: number,
+  tagId: number,
+  userId: number
+): Promise<{ id: number; uuid: string } | null> {
+  await getDb()
+    .deleteFrom('tag_exclusions')
+    .where('taggable_type', '=', taggable)
+    .where('taggable_id', '=', id)
+    .where('tag_id', '=', tagId)
+    .execute();
+  try {
+    // In a savepoint: a concurrent writer's tag of the same root is answered as a conflict.
+    return await withSavepoint(async () => {
+      await sql`
+        DELETE FROM taggings
+         WHERE taggable_type = ${taggable} AND taggable_id = ${id} AND tag_id <> ${tagId}
+           AND report_root_id IS NOT NULL AND report_root_id = get_tag_report_root(${tagId})
+      `.execute(getDb());
+      // The person's, whatever is there: a rule's tagging of it (committed, or another
+      // transaction's not yet, which the insert waits for) becomes theirs. None comes back when
+      // they had it by hand already.
+      const { rows } = await sql<{ id: number; uuid: string; inserted: boolean }>`
+        INSERT INTO taggings (tag_id, taggable_type, taggable_id, user_id, type)
+        VALUES (${tagId}, ${taggable}, ${id}, ${userId}, ${taggingType.enum.manual})
+        ON CONFLICT (tenant_id, tag_id, taggable_type, taggable_id)
+        DO UPDATE SET type = EXCLUDED.type, tag_rule_id = NULL, user_id = EXCLUDED.user_id
+         WHERE taggings.type IS DISTINCT FROM EXCLUDED.type
+        RETURNING id, uuid, (xmax = 0) AS inserted
+      `.execute(getDb());
+      const tagging = rows[0];
+      if (!tagging) return null;
+      // A rule's tagging taken over is a use of the tag too (the insert trigger sees only new rows).
+      if (!tagging.inserted) await markTagsUsed(taggable, [tagId]);
+      return { id: tagging.id, uuid: tagging.uuid };
+    });
+  } catch (err) {
+    if (errorCode(err) === '23505' && errorConstraint(err) === NAMESPACE_INDEX) throw namespaceReplaceConflict();
+    throw err;
+  }
 }
 
-/** Applies the auto-tags to every transaction of budget item `budgetItemId`; how many it tagged. */
-export function applyBudgetItemAutoTags(budgetItemId: number): Promise<number> {
-  return applyAutoTags((eb) => eb('budget_item_id', '=', budgetItemId));
+/**
+ * A person puts each of the tags `tagIds` on each of the things `ids` (locked by the caller),
+ * in a few set-wide statements, as {@link tagByHand} does one: a tag of a report root replaces
+ * the root's tag a thing had, a rule's tag becomes the person's, a tag taken off before can come
+ * back. Two of `tagIds` in one report root are refused (a thing has one tag of each). Answers
+ * how many taggings it added; one a thing had already isn't counted. For the tag lists of a new
+ * transaction or split, and the bulk tagging route.
+ */
+export async function tagManyByHand(
+  taggable: TaggableType,
+  ids: readonly number[],
+  tagIds: readonly number[],
+  userId: number | null
+): Promise<number> {
+  const things = [...new Set(ids)];
+  const tags = [...new Set(tagIds)];
+  if (things.length === 0 || tags.length === 0) return 0;
+  const roots = (
+    await sql<{ root: number | null }>`SELECT get_tag_report_root(t) AS root FROM unnest(${tags}::int[]) AS t`.execute(getDb())
+  ).rows
+    .map((row) => row.root)
+    .filter((root): root is number => root !== null);
+  if (new Set(roots).size !== roots.length) throw twoTagsOfOneRoot();
+  await sql`
+    DELETE FROM tag_exclusions
+     WHERE taggable_type = ${taggable} AND taggable_id = ANY (${things}::int[]) AND tag_id = ANY (${tags}::int[])
+  `.execute(getDb());
+  if (roots.length > 0) {
+    await sql`
+      DELETE FROM taggings
+       WHERE taggable_type = ${taggable} AND taggable_id = ANY (${things}::int[])
+         AND report_root_id = ANY (${roots}::int[]) AND NOT (tag_id = ANY (${tags}::int[]))
+    `.execute(getDb());
+  }
+  // The person's, whatever is there: a rule's tagging of one (committed, or another
+  // transaction's not yet, which the insert waits for) becomes theirs; one they had by hand stays
+  // and isn't counted. Another tag of a root a concurrent writer put on meanwhile is refused
+  // (NAMESPACE_CONFLICT), nothing saved, rather than lost.
+  try {
+    const { rows } = await sql<{ inserted: boolean; tag_id: number }>`
+      INSERT INTO taggings (tag_id, taggable_type, taggable_id, user_id, type)
+      SELECT tag.id, ${taggable}, thing.id, ${userId}::int, ${taggingType.enum.manual}
+        FROM unnest(${things}::int[]) AS thing(id)
+       CROSS JOIN unnest(${tags}::int[]) AS tag(id)
+       ORDER BY thing.id, tag.id
+      ON CONFLICT (tenant_id, tag_id, taggable_type, taggable_id)
+      DO UPDATE SET type = EXCLUDED.type, tag_rule_id = NULL, user_id = COALESCE(taggings.user_id, EXCLUDED.user_id)
+       WHERE taggings.type IS DISTINCT FROM EXCLUDED.type
+      RETURNING (xmax = 0) AS inserted, tag_id
+    `.execute(getDb());
+    // A rule's tagging taken over is a use of the tag too (the insert trigger sees only new rows).
+    const takenOver = [...new Set(rows.filter((row) => !row.inserted).map((row) => row.tag_id))];
+    if (takenOver.length > 0) await markTagsUsed(taggable, takenOver);
+    return rows.filter((row) => row.inserted).length;
+  } catch (err) {
+    if (errorCode(err) === '23505' && errorConstraint(err) === NAMESPACE_INDEX) throw namespaceReplaceConflict();
+    throw err;
+  }
+}
+
+/**
+ * A person takes tag `tagId` off a transaction or budget item: no rule puts it back
+ * (tag_exclusions), and the rules look at it again before the request commits, since another
+ * rule may give it a tag of the root now free. False when it didn't have the tag.
+ */
+export async function untagByHand(taggable: TaggableType, id: number, tagId: number, userId: number | null): Promise<boolean> {
+  const deleted = await getDb()
+    .deleteFrom('taggings')
+    .where('tag_id', '=', tagId)
+    .where('taggable_type', '=', taggable)
+    .where('taggable_id', '=', id)
+    .returning('id')
+    .execute();
+  if (deleted.length === 0) return false;
+  await getDb()
+    .insertInto('tag_exclusions')
+    .values({ tag_id: tagId, taggable_type: taggable, taggable_id: id, user_id: userId })
+    .onConflict((oc) => oc.constraint('tag_exclusions_key').doNothing())
+    .execute();
+  await getDb()
+    .insertInto('tag_rule_queue')
+    .values({ taggable_type: taggable, taggable_id: id })
+    .onConflict((oc) => oc.constraint('tag_rule_queue_key').doNothing())
+    .execute();
+  return true;
 }
 
 /** The foreign keys of a tagging to its tag, and to the report root its tag is under. */
@@ -101,12 +209,13 @@ export function isTagDeletedMeanwhile(err: unknown): boolean {
 }
 
 /**
- * Tags on transactions and budget items. A budget item has at most one tag of each
- * report namespace (idx_taggings_one_tag_per_report_namespace); `userId` on a write is
- * who made it, for the audit column only.
+ * Tags on transactions and budget items, as people put them on and take them off; the tag
+ * rules (services/tagRules) give and take the others. A thing has at most one tag of each
+ * report root (idx_taggings_one_tag_per_report_namespace): a person's tag of a root replaces
+ * the one there. `userId` on a write is who made it, for the audit column only.
  */
 export class TaggingService {
-  /** The tags on the transaction `transactionUuid` names, by name, with their hierarchy path. */
+  /** The tags on the transaction `transactionUuid` names, by name, with their hierarchy path and how each came. */
   async transactionTags(transactionUuid: string) {
     const result = await sql<{
       id: number;
@@ -117,21 +226,32 @@ export class TaggingService {
       parent_id: number | null;
       level: number | null;
       hierarchy_path: string | null;
+      tagging_type: 'manual' | 'auto';
+      tag_rule_uuid: string | null;
+      tag_rule_name: string | null;
     }>`
       SELECT
         t.id, t.uuid, t.name, t.color, t.icon,
         t.parent_id, t.level,
-        get_tag_hierarchy_path(t.id) as hierarchy_path
+        get_tag_hierarchy_path(t.id) as hierarchy_path,
+        COALESCE(tg.type, 'manual') AS tagging_type,
+        r.uuid AS tag_rule_uuid,
+        r.name AS tag_rule_name
       FROM tags t
       INNER JOIN taggings tg ON tg.tag_id = t.id
       INNER JOIN transactions tr ON tr.id = tg.taggable_id
+      LEFT JOIN tag_rules r ON r.id = tg.tag_rule_id
       WHERE tr.uuid = ${transactionUuid} AND tg.taggable_type = 'transaction'
       ORDER BY t.name ASC
     `.execute(getDb());
     return result.rows;
   }
 
-  /** Tags a transaction with tag `tagId`. A duplicate is refused, and the error answer rolls the request back. */
+  /**
+   * Tags a transaction with tag `tagId` by hand: a tag of a report root replaces the one of
+   * the root it had, and a rule's tag becomes the person's. One it has by hand already is
+   * refused, and the error answer rolls the request back.
+   */
   async tagTransaction(
     transactionUuid: string,
     tagId: number,
@@ -143,43 +263,32 @@ export class TaggingService {
     const missing = await firstMissingReference({ tag_id: tagId });
     if (missing) throw tagInvalidReference(missing);
 
+    let tagging: { id: number; uuid: string } | null;
     try {
-      const created = await getDb()
-        .insertInto('taggings')
-        .values({ tag_id: tagId, taggable_type: 'transaction', taggable_id: transactionId, user_id: userId, type: 'manual' })
-        .returning(['id', 'uuid'])
-        .executeTakeFirstOrThrow();
-      logger.info({ transactionId, tagId }, 'Tag added to transaction');
-      return created;
+      tagging = await tagByHand('transaction', transactionId, tagId, userId);
     } catch (err) {
-      if (errorCode(err) === '23505') throw transactionAlreadyTagged();
       // Deleted since firstMissingReference found it: the 400 that check answers.
       if (isTagDeletedMeanwhile(err)) throw tagInvalidReference('tag_id');
       throw err;
     }
+    if (!tagging) throw transactionAlreadyTagged();
+    logger.info({ transactionId, tagId }, 'Tag added to transaction');
+    return tagging;
   }
 
-  /** Takes tag `tagId` off a transaction. */
+  /** Takes tag `tagId` off a transaction: no tag rule puts it back. */
   async untagTransaction(
     transactionUuid: string,
-    tagId: number
+    tagId: number,
+    userId: number
   ): Promise<void> {
     const transactionId = await transactionIdOf(transactionUuid);
     if (transactionId === null) throw transactionNotFound();
-
-    const deleted = await getDb()
-      .deleteFrom('taggings')
-      .where('tag_id', '=', tagId)
-      .where('taggable_type', '=', taggableType.enum.transaction)
-      .where('taggable_id', '=', transactionId)
-      .returning('id')
-      .execute();
-    if (deleted.length === 0) throw taggingNotFound('transaction');
-
+    if (!(await untagByHand('transaction', transactionId, tagId, userId))) throw taggingNotFound('transaction');
     logger.info({ transactionId, tagId }, 'Tag removed from transaction');
   }
 
-  /** The tags on the budget item `budgetItemUuid` names, by namespace (none last), then name. */
+  /** The tags on the budget item `budgetItemUuid` names, by namespace (none last), then name, and how each came. */
   async budgetItemTags(budgetItemUuid: string) {
     const result = await sql<{
       id: number;
@@ -193,6 +302,9 @@ export class TaggingService {
       report_root_id: number | null;
       report_root_uuid: string | null;
       report_root_name: string | null;
+      tagging_type: 'manual' | 'auto';
+      tag_rule_uuid: string | null;
+      tag_rule_name: string | null;
     }>`
       SELECT
         t.id,
@@ -205,11 +317,15 @@ export class TaggingService {
         get_tag_hierarchy_path(t.id) AS hierarchy_path,
         tg.report_root_id,
         rr.uuid AS report_root_uuid,
-        rr.name AS report_root_name
+        rr.name AS report_root_name,
+        COALESCE(tg.type, 'manual') AS tagging_type,
+        r.uuid AS tag_rule_uuid,
+        r.name AS tag_rule_name
       FROM tags t
       INNER JOIN taggings tg ON tg.tag_id = t.id
       INNER JOIN budget_items bi ON bi.id = tg.taggable_id
       LEFT JOIN tags rr ON rr.id = tg.report_root_id
+      LEFT JOIN tag_rules r ON r.id = tg.tag_rule_id
       WHERE bi.uuid = ${budgetItemUuid}
         AND tg.taggable_type = 'budget_item'
       ORDER BY rr.name NULLS LAST, t.name ASC
@@ -220,8 +336,8 @@ export class TaggingService {
   }
 
   /**
-   * Tags a budget item with tag `tagId`. Refused when the item has that tag already, or
-   * another tag of its report namespace (`existing` names that one).
+   * Tags a budget item with tag `tagId` by hand, as {@link tagTransaction} does a transaction:
+   * a tag of a report root replaces the one of the root it had.
    */
   async tagBudgetItem(
     budgetItemUuid: string,
@@ -234,144 +350,27 @@ export class TaggingService {
     const missing = await firstMissingReference({ tag_id: tagId });
     if (missing) throw tagInvalidReference(missing);
 
-    let created: { id: number; uuid: string };
+    let tagging: { id: number; uuid: string } | null;
     try {
-      // In a savepoint: the conflict lookups below still have to run in this transaction.
-      created = await withSavepoint(() =>
-        getDb()
-          .insertInto('taggings')
-          .values({ tag_id: tagId, taggable_type: 'budget_item', taggable_id: budgetItemId, user_id: userId, type: 'manual' })
-          .returning(['id', 'uuid'])
-          .executeTakeFirstOrThrow()
-      );
+      tagging = await tagByHand('budget_item', budgetItemId, tagId, userId);
     } catch (err) {
-      // Deleted since firstMissingReference found it: the 400 that check answers.
       if (isTagDeletedMeanwhile(err)) throw tagInvalidReference('tag_id');
-      if (errorCode(err) !== '23505') throw err;
-      // The namespace index fires before the plain unique key, so tell a namespace held by
-      // another tag from this same tag being on the item already.
-      if (errorConstraint(err) === NAMESPACE_INDEX) {
-        const holder = await sql<NamespaceHolder>`
-          SELECT t.uuid, t.name, get_tag_hierarchy_path(t.id) AS hierarchy_path
-          FROM taggings tg
-          INNER JOIN tags t ON t.id = tg.tag_id
-          WHERE tg.taggable_type = 'budget_item'
-            AND tg.taggable_id = ${budgetItemId}
-            AND tg.report_root_id = (SELECT get_tag_report_root(${tagId}))
-            AND tg.tag_id != ${tagId}
-          LIMIT 1
-        `.execute(getDb());
-        const alreadyTagged =
-          !holder.rows[0] &&
-          (await getDb()
-            .selectFrom('taggings')
-            .select('id')
-            .where('taggable_type', '=', taggableType.enum.budget_item)
-            .where('taggable_id', '=', budgetItemId)
-            .where('tag_id', '=', tagId)
-            .executeTakeFirst());
-        if (!alreadyTagged) throw namespaceTaken(holder.rows[0] || null);
-      }
-      throw budgetItemAlreadyTagged();
-    }
-
-    logger.info({ budgetItemId, tagId }, 'Tag added to budget item');
-    return created;
-  }
-
-  /**
-   * Sets the budget item's tag in the namespace of report root `rootTagUuid` to the tag
-   * `tagUuid` names (one of that namespace's), or clears it for null, in one step.
-   */
-  async setBudgetItemNamespaceTag(
-    budgetItemUuid: string,
-    rootTagUuid: string,
-    tagUuid: string | null | undefined,
-    userId: number
-  ): Promise<{ tagId: number | null; tagging: { id: number; uuid: string; tag_id: number; report_root_id: number | null } | null }> {
-    const budgetItemId = await lockedBudgetItemIdOf(budgetItemUuid);
-    if (budgetItemId === null) throw budgetItemNotFound();
-
-    const root = await getDb().selectFrom('tags').select(['id', 'is_report_root']).where('uuid', '=', rootTagUuid).executeTakeFirst();
-    if (!root) throw reportRootNotFound();
-    if (!root.is_report_root) throw notReportRoot();
-
-    let newTagId: number | null = null;
-    if (tagUuid !== null && tagUuid !== undefined) {
-      // A string that isn't a uuid names no tag; the lookup would fail casting it.
-      if (!isUuid(tagUuid)) throw namespaceTagNotFound();
-      const tag = await getDb().selectFrom('tags').select('id').where('uuid', '=', tagUuid).executeTakeFirst();
-      if (!tag) throw namespaceTagNotFound();
-      newTagId = tag.id;
-      const namespace = await sql<{ root_id: number | null }>`SELECT get_tag_report_root(${newTagId}) AS root_id`.execute(getDb());
-      if (oneRow(namespace.rows, 'get_tag_report_root').root_id !== root.id) throw notInNamespace();
-    }
-
-    let tagging;
-    try {
-      // In a savepoint, so a unique violation from a concurrent writer undoes just this
-      // delete and insert.
-      tagging = await withSavepoint(async () => {
-        await getDb()
-          .deleteFrom('taggings')
-          .where('taggable_type', '=', taggableType.enum.budget_item)
-          .where('taggable_id', '=', budgetItemId)
-          .where('report_root_id', '=', root.id)
-          .execute();
-        return newTagId === null
-          ? null
-          : getDb()
-              .insertInto('taggings')
-              .values({ tag_id: newTagId, taggable_type: 'budget_item', taggable_id: budgetItemId, user_id: userId, type: 'manual' })
-              .returning(['id', 'uuid', 'tag_id', 'report_root_id'])
-              .executeTakeFirstOrThrow();
-      });
-    } catch (err) {
-      if (errorCode(err) === '23505' && errorConstraint(err) === NAMESPACE_INDEX) throw namespaceReplaceConflict();
-      // Deleted since it was looked up: the 404 that lookup answers.
-      if (isTagDeletedMeanwhile(err)) throw namespaceTagNotFound();
       throw err;
     }
-
-    logger.info({ budgetItemId, rootTagId: root.id, newTagId }, 'Budget item namespace tag replaced');
-    return { tagId: newTagId, tagging };
+    if (!tagging) throw budgetItemAlreadyTagged();
+    logger.info({ budgetItemId, tagId }, 'Tag added to budget item');
+    return tagging;
   }
 
-  /** Takes tag `tagId` off a budget item. */
+  /** Takes tag `tagId` off a budget item: no tag rule puts it back. */
   async untagBudgetItem(
     budgetItemUuid: string,
-    tagId: number
+    tagId: number,
+    userId: number
   ): Promise<void> {
     const budgetItemId = await budgetItemIdOf(budgetItemUuid);
     if (budgetItemId === null) throw budgetItemNotFound();
-
-    const deleted = await getDb()
-      .deleteFrom('taggings')
-      .where('tag_id', '=', tagId)
-      .where('taggable_type', '=', taggableType.enum.budget_item)
-      .where('taggable_id', '=', budgetItemId)
-      .returning('id')
-      .execute();
-    if (deleted.length === 0) throw taggingNotFound('budget item');
-
+    if (!(await untagByHand('budget_item', budgetItemId, tagId, userId))) throw taggingNotFound('budget item');
     logger.info({ budgetItemId, tagId }, 'Tag removed from budget item');
-  }
-
-  /** Applies the auto-tags again to every transaction of a budget item; how many it tagged. */
-  async autoTagBudgetItem(budgetItemUuid: string): Promise<number> {
-    const budgetItemId = await budgetItemIdOf(budgetItemUuid);
-    if (budgetItemId === null) throw budgetItemNotFound();
-    const count = await applyBudgetItemAutoTags(budgetItemId);
-    logger.info({ budgetItemId, transactionCount: count }, 'Retroactively applied auto-tags for budget item');
-    return count;
-  }
-
-  /** Applies the auto-tags again to every transaction of a merchant; how many it tagged. */
-  async autoTagMerchant(merchantUuid: string): Promise<number> {
-    const merchant = await getDb().selectFrom('merchants').select('id').where('uuid', '=', merchantUuid).executeTakeFirst();
-    if (!merchant) throw merchantNotFound();
-    const count = await applyMerchantAutoTags(merchant.id);
-    logger.info({ merchantId: merchant.id, transactionCount: count }, 'Retroactively applied auto-tags for merchant');
-    return count;
   }
 }

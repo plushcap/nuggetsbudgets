@@ -72,7 +72,6 @@ export const budgetItemResponseSchema = z.object({
   icon: z.string().nullable(),
   merchant_id: z.number().int().nullable(),
   category_id: z.number().int().nullable(),
-  transaction_auto_tag_id: z.number().int().nullable(),
   created_at: instant,
   updated_at: nullableInstant,
   /** The list only. */

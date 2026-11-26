@@ -65,6 +65,7 @@ const noWarnings = (): BudgetItemDeletionReportItem['warnings'] => ({
   rule_links: 0,
   bills: { occurrences: 0, upcoming_due_dates: [] },
   retirement_spending: { rows: 0, plans: [] },
+  tag_rules: [],
   tags: 0,
   notes: 0,
   alerts: 0,

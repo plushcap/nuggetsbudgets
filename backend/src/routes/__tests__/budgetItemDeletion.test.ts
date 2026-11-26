@@ -16,6 +16,7 @@ import {
 import { createBudgetRoutes } from '../budgets.js';
 import { createBudgetPeriodRoutes } from '../budget-periods.js';
 import { createTransactionsRoutes } from '../transactions.js';
+import { createTagRulesRoutes } from '../tagRules.js';
 import { withTenant } from '../../db/withTenant.js';
 import { BudgetItemDeletionService } from '../../services/budgetItems/BudgetItemDeletionService.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
@@ -191,6 +192,7 @@ describe('Deleting budget items with history', () => {
     app.use('/api/budgets', createBudgetRoutes());
     app.use('/api/budget-periods', createBudgetPeriodRoutes());
     app.use('/api/transactions', createTransactionsRoutes());
+    app.use('/api/tag-rules', createTagRulesRoutes());
 
     account = await one(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Checking', 'checking', 'cash', 'Asset') RETURNING id, uuid`);
     groceries = await one(`INSERT INTO budget_items (name, expense_type, type) VALUES ('Groceries', 'Expense', 'Monthly') RETURNING id, uuid, name`);
@@ -238,6 +240,14 @@ describe('Deleting budget items with history', () => {
     await one(`INSERT INTO budget_item_matching_rules (budget_item_id, method, matching_text) VALUES ($1, 'contains', 'DINER') RETURNING id`, [doomed.id]);
     const tag = await one<{ id: number }>(`INSERT INTO tags (name) VALUES ($1) RETURNING id`, [`Eating out ${seq}`]);
     await one(`INSERT INTO taggings (tag_id, taggable_type, taggable_id) VALUES ($1, 'budget_item', $2) RETURNING id`, [tag.id, doomed.id]);
+    // A tag rule naming it (for what is filed under it: nothing, so it tags nothing).
+    const tagUuid = (await one<{ uuid: string }>('SELECT uuid FROM tags WHERE id = $1', [tag.id])).uuid;
+    const rule = await request(app).post('/api/tag-rules').send({
+      name: 'Dining out',
+      tag_uuid: tagUuid,
+      conditions: { field: 'group', conditions: [{ field: 'budget_item', uuids: [doomed.uuid] }] },
+    });
+    expect(rule.status, JSON.stringify(rule.body)).toBe(201);
     await one(`INSERT INTO annotations (subject_type, subject_id, kind, body) VALUES ('budget_item', $1, 'note', 'A note') RETURNING id`, [doomed.id]);
     await one(`INSERT INTO annotations (subject_type, subject_id, kind, body) VALUES ('budget_period_item', $1, 'note', 'On its line') RETURNING id`, [m0Line.id]);
     const elsewhere = await one<{ id: number }>(
@@ -293,6 +303,7 @@ describe('Deleting budget items with history', () => {
         archive_rows: 3,
         applied_refs: 2,
         retirement_spending: { rows: 1, plans: [{ uuid: plan.uuid, name: 'Retire at 60' }] },
+        tag_rules: [{ uuid: rule.body.uuid, name: 'Dining out' }],
       },
     });
     expect(entry?.warnings.bills.occurrences).toBe(1);
@@ -316,6 +327,7 @@ describe('Deleting budget items with history', () => {
       'budget_items.uuid (uuid)', 'budget_period_items.budget_item_id', 'budget_period_transactions.budget_item_id', 'taggings (no key)',
       'annotations (no key)', 'goal_history_archive (no key)', 'notifications.template_data (uuid)', 'annotations.applied_ref (uuid)',
       'notification_deliveries.subject_key (uuid)', 'retirement_spending_items.budget_item_id', 'bill_occurrences.budget_item_id',
+      'tag_rule_references.budget_item_id',
     ]));
 
     const res = await remove(doomed.uuid);
@@ -329,6 +341,9 @@ describe('Deleting budget items with history', () => {
       },
     });
     expect(await namesOf(doomed, lines)).toEqual([]);
+    // The rule that named it is turned off, never loosened to match without it.
+    const ruleAfter = await request(app).get(`/api/tag-rules/${rule.body.uuid}`);
+    expect(ruleAfter.body).toMatchObject({ is_active: false, problem: 'budget_item_deleted' });
     expect(await one('SELECT applied_ref FROM annotations WHERE id = $1', [elsewhere.id])).toEqual({ applied_ref: null });
     // Only what names it leaves the agent's meta; the goal's archived move keeps its row, not the line.
     expect(await one('SELECT meta FROM annotations WHERE id = $1', [agentNote.id])).toEqual({ meta: { candidates: [groceries.uuid], confidence: 0.8, picked: {} } });

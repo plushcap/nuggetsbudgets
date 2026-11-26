@@ -5,13 +5,11 @@ import { containsPattern } from '../../utils/likePattern.js';
 import { isUuid } from '../../middleware/routeParams.js';
 import { storeImage, imageUrl, deleteImageByUrl, isTenantImageUrl } from '../ImageService.js';
 import { isMerchantNameConflict, merchantNameConflictTarget } from '../merchantNames.js';
-import { asId, firstMissingReference } from '../tenantReferences.js';
-import { applyMerchantAutoTags } from '../tags/TaggingService.js';
+import { lockTagRulesIfNamed, repointTagRules } from '../tagRules/TagRuleService.js';
 import { lockRowsForDelete, lockTransactions } from '../transactions/locks.js';
 import {
   merchantImageNotAllowed,
   merchantInUse,
-  merchantInvalidReference,
   merchantNameTaken,
   merchantNotFound,
   merchantNotFoundBrief,
@@ -28,12 +26,11 @@ const logger = createLogger({ service: 'MerchantService' });
 
 /**
  * A merchant's own columns, as a single merchant, a create, an update and an image upload
- * answer them (merchantResponseSchema). Its auto-tag is one of them: Edit Merchant seeds its
- * picker from it, and saving sends it back; without it the edit cleared it.
+ * answer them (merchantResponseSchema).
  */
 const MERCHANT_COLUMNS = [
   'id', 'uuid', 'name', 'merchant_website', 'merchant_accountid', 'merchant_image', 'notes', 'instructions',
-  'transaction_auto_tag_id', 'created_at', 'updated_at',
+  'created_at', 'updated_at',
 ] as const;
 
 /** A merchant with how many transactions and matching rules it has, as the full lists answer it. */
@@ -46,7 +43,6 @@ export interface MerchantWithCounts {
   merchant_image: string | null;
   notes: string | null;
   instructions: string | null;
-  transaction_auto_tag_id: number | null;
   created_at: Date | null;
   updated_at: Date | null;
   transaction_count: number;
@@ -61,8 +57,6 @@ export interface MerchantInput {
   merchant_image?: unknown;
   notes?: string | null;
   instructions?: string | null;
-  /** The tag its transactions get automatically: one of this ledger's tags, or null. */
-  transaction_auto_tag_id?: number | null;
 }
 
 /** How many rows of each kind point at a merchant. */
@@ -166,7 +160,7 @@ export function merchantsWithCountsQuery(opts: MerchantListView & { page?: { lim
   const transactionCounts = sql`(SELECT t.merchant_id, COUNT(*) AS n FROM transactions t WHERE t.merchant_id IS NOT NULL GROUP BY t.merchant_id) tc`;
   const page = sql`
     SELECT m.id, m.uuid, m.name, m.merchant_website, m.merchant_accountid, m.merchant_image,
-           m.notes, m.instructions, m.transaction_auto_tag_id, m.created_at, m.updated_at,
+           m.notes, m.instructions, m.created_at, m.updated_at,
            ${used ? sql`COALESCE(tc.n, 0)` : sql`NULL::bigint`} AS used
       FROM merchants m
       ${used ? sql`LEFT JOIN ${transactionCounts} ON tc.merchant_id = m.id` : sql``}
@@ -194,7 +188,7 @@ export function merchantsWithCountsQuery(opts: MerchantListView & { page?: { lim
   return sql<Omit<MerchantWithCounts, 'transaction_count' | 'rule_count'> & { transaction_count: string; rule_count: string }>`
     WITH page AS (${page})
     SELECT p.id, p.uuid, p.name, p.merchant_website, p.merchant_accountid, p.merchant_image,
-           p.notes, p.instructions, p.transaction_auto_tag_id, p.created_at, p.updated_at,
+           p.notes, p.instructions, p.created_at, p.updated_at,
       ${counts}
     ORDER BY ${orderOf('p')}
   `;
@@ -374,15 +368,11 @@ export class MerchantService {
   }
 
   /**
-   * A new merchant, unless its image isn't the ledger's, its auto-tag isn't one of the
-   * ledger's tags, or its name is taken (now, or by a concurrent request). The auto-tag Add
-   * Merchant sends was dropped; a new merchant has no transactions to tag yet.
+   * A new merchant, unless its image isn't the ledger's or its name is taken (now, or by a
+   * concurrent request).
    */
   async create(input: MerchantInput) {
     if (!(await merchantImageAllowed(input.merchant_image))) throw merchantImageNotAllowed();
-    // Locked as the insert's foreign key would lock it: a tag deleted meanwhile is a 400 here, not a 500 there.
-    const missingTag = await firstMissingReference({ transaction_auto_tag_id: input.transaction_auto_tag_id }, { lock: true });
-    if (missingTag) throw merchantInvalidReference(missingTag);
 
     const created = await getDb()
       .insertInto('merchants')
@@ -393,7 +383,6 @@ export class MerchantService {
         merchant_image: (input.merchant_image as string | undefined) || null,
         notes: input.notes || null,
         instructions: input.instructions || null,
-        transaction_auto_tag_id: asId(input.transaction_auto_tag_id),
       })
       .onConflict((oc) => oc.expression(merchantNameConflictTarget).doNothing())
       .returning(MERCHANT_COLUMNS)
@@ -402,10 +391,7 @@ export class MerchantService {
     return created;
   }
 
-  /**
-   * Rewrites the merchant `uuid` names; fields not sent are cleared. When its auto-tag
-   * changes, the auto-tags are applied again to all of its transactions.
-   */
+  /** Rewrites the merchant `uuid` names; fields not sent are cleared. */
   async update(uuid: string, input: MerchantInput) {
     const merchantId = await merchantIdOf(uuid);
     if (!merchantId) {
@@ -413,9 +399,7 @@ export class MerchantService {
       throw merchantNotFound();
     }
 
-    // The merchant first (FOR NO KEY UPDATE, what the UPDATE below takes), then its auto-tag:
-    // the order a tag's delete takes them (TagService.remove locks the merchants it empties
-    // before it deletes the tag), so the two wait for each other instead of deadlocking.
+    // The merchant first (FOR NO KEY UPDATE, what the UPDATE below takes).
     const current = await getDb().selectFrom('merchants').selectAll().where('id', '=', merchantId).forNoKeyUpdate().executeTakeFirst();
     if (!current) throw merchantNotFound();
 
@@ -423,12 +407,6 @@ export class MerchantService {
       logger.warn({ uuid }, "Merchant update failed: merchant_image is not one of this tenant's images");
       throw merchantImageNotAllowed();
     }
-
-    // transaction_auto_tag_id names one of this ledger's tags, locked as the UPDATE's
-    // foreign key would lock it, as on create: a tag deleted meanwhile is a 400
-    // here, where the UPDATE's foreign key check failed it, a 500.
-    const missingTag = await firstMissingReference({ transaction_auto_tag_id: input.transaction_auto_tag_id }, { lock: true });
-    if (missingTag) throw merchantInvalidReference(missingTag);
 
     const sameName = await getDb()
       .selectFrom('merchants')
@@ -453,16 +431,6 @@ export class MerchantService {
       throw merchantNameTaken();
     }
 
-    const autoTagId = input.transaction_auto_tag_id === undefined ? undefined : asId(input.transaction_auto_tag_id);
-    if (autoTagId !== undefined && current.transaction_auto_tag_id !== autoTagId) {
-      logger.info(
-        { merchantId: updated.id, oldTagId: current.transaction_auto_tag_id, newTagId: autoTagId },
-        'Merchant auto-tag rule changed, applying retroactive auto-tagging'
-      );
-      const count = await applyMerchantAutoTags(updated.id);
-      logger.info({ merchantId: updated.id, transactionsUpdated: count }, 'Applied retroactive auto-tags to transactions');
-    }
-
     logger.info({ uuid, merchantId }, 'Merchant updated successfully');
     return updated;
   }
@@ -477,6 +445,8 @@ export class MerchantService {
   async remove(uuid: string, replacementUuid: string | null): Promise<void> {
     const merchantId = await merchantIdOf(uuid);
     if (!merchantId) throw merchantNotFound();
+    // The tag rules naming it are repointed or turned off: their lock first, before any write.
+    await lockTagRulesIfNamed('merchant', [merchantId]);
     const replacement = replacementUuid
       ? await getDb().selectFrom('merchants').select('id').where('uuid', '=', replacementUuid).executeTakeFirst()
       : undefined;
@@ -520,6 +490,8 @@ export class MerchantService {
       // Atomic with the delete in the request's transaction.
       await moveMerchantUses(merchantId, replacement.id);
       await moveMerchantRecords(merchantId, replacement.id);
+      // The tag rules naming it name the replacement (else its delete turns them off).
+      await repointTagRules('merchant', merchantId, replacement.id);
     }
 
     await getDb().deleteFrom('merchants').where('id', '=', merchantId).execute();
@@ -536,6 +508,8 @@ export class MerchantService {
     const targetId = await merchantIdOf(targetUuid);
     if (!sourceId || !targetId) throw mergeMerchantNotFound();
     if (sourceId === targetId) throw mergeWithItself();
+    // The tag rules naming it are repointed or turned off: their lock first, before any write.
+    await lockTagRulesIfNamed('merchant', [sourceId]);
 
     // The source (deleted below) and the target locked first, in id order (lockMerchants).
     // Removing the unused merchants locks them FOR UPDATE and deletes their rules:
@@ -567,6 +541,8 @@ export class MerchantService {
     // The source's budget-item rules, then what deleting it would otherwise take with it.
     await getDb().updateTable('budget_item_matching_rules').set({ merchant_id: targetId }).where('merchant_id', '=', sourceId).execute();
     await moveMerchantRecords(sourceId, targetId);
+    // The tag rules naming the source name the target (else its delete turns them off).
+    await repointTagRules('merchant', sourceId, targetId);
 
     await getDb().deleteFrom('merchants').where('id', '=', sourceId).execute();
   }
@@ -648,6 +624,7 @@ const UNUSED_MERCHANT = sql<SqlBool>`
   AND NOT EXISTS (SELECT 1 FROM budget_items bi WHERE bi.merchant_id = m.id)
   AND NOT EXISTS (SELECT 1 FROM recurring r WHERE r.merchant_id = m.id)
   AND NOT EXISTS (SELECT 1 FROM budget_item_matching_rules bir WHERE bir.merchant_id = m.id)
+  AND NOT EXISTS (SELECT 1 FROM tag_rule_references tr WHERE tr.merchant_id = m.id)
   AND NOT EXISTS (SELECT 1 FROM budget_item_usage_history uh WHERE uh.merchant_id = m.id)
   AND NOT EXISTS (SELECT 1 FROM tenants tn WHERE tn.id = current_tenant_id() AND tn.balance_adjustment_merchant_id = m.id)
 `;
@@ -663,8 +640,6 @@ function updateMerchantRow(merchantId: number, input: MerchantInput) {
       merchant_image: (input.merchant_image as string | undefined) || null,
       notes: input.notes || null,
       instructions: input.instructions === undefined ? null : input.instructions,
-      // The id as a number ('' or null for none), as firstMissingReference read it: '' reached the column, a 500.
-      transaction_auto_tag_id: asId(input.transaction_auto_tag_id),
     })
     .where('id', '=', merchantId)
     .returning(MERCHANT_COLUMNS)

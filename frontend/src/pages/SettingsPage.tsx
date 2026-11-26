@@ -26,6 +26,7 @@ const GeneralSettingsPage = lazy(() => import('./GeneralSettingsPage'));
 const TestDataPage = lazy(() => import('./TestDataPage'));
 const NetWorthResetPage = lazy(() => import('./NetWorthResetPage'));
 const BudgetMatchingRulesPage = lazy(() => import('./BudgetMatchingRulesPage'));
+const TagRulesPage = lazy(() => import('./TagRulesPage'));
 const BudgetPeriodsPage = lazy(() => import('./BudgetPeriodsPage'));
 const AddBudgetPeriodPage = lazy(() => import('./AddBudgetPeriodPage'));
 const BackupPage = lazy(() => import('./BackupPage'));
@@ -118,6 +119,7 @@ const SettingsPage: React.FC = () => {
           <Route path="institutions/add" element={guard('institutions', <AddInstitutionPage />)} />
           <Route path="institutions/edit/:uuid" element={guard('institutions', <EditInstitutionPage />)} />
           <Route path="budget-matching/*" element={guard('budget-matching', <BudgetMatchingRulesPage />)} />
+          <Route path="tag-rules/*" element={guard('tag-rules', <TagRulesPage />)} />
           <Route path="budget-periods" element={guard('budget-periods', <BudgetPeriodsPage />)} />
           <Route path="budget-periods/add" element={guard('budget-periods', <AddBudgetPeriodPage />)} />
           <Route path="import-settings" element={guard('import-settings', <ImportSettingsPage />)} />

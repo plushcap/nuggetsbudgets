@@ -4,6 +4,7 @@ export * from './auth';
 export * from './mcp';
 export * from './accounts';
 export * from './referenceData';
+export * from './tagRules';
 export * from './merchantRuleSuggestions';
 export * from './goals';
 export * from './retirement';

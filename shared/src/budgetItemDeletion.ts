@@ -233,6 +233,11 @@ const itemWarningsSchema = z.object({
   bills: z.object({ occurrences: count, upcoming_due_dates: z.array(dayText) }),
   /** Its rows on the retirement plans' Spending tab, and the plans. */
   retirement_spending: z.object({ rows: count, plans: z.array(itemRef) }),
+  /**
+   * The tag rules that name it: deleting it turns them off (a rule is never loosened), and the
+   * tags they gave come off; edit one to name another budget item first to keep it on.
+   */
+  tag_rules: z.array(itemRef),
   /** Tags on it, and notes on it or on its lines. */
   tags: count,
   notes: count,

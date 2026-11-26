@@ -151,7 +151,8 @@ describeDb('Tenant isolation through the API', () => {
     | 'paycheckCategory'
     | 'paycheck'
     | 'paycheckRule'
-    | 'paycheckAttachment',
+    | 'paycheckAttachment'
+    | 'tagRule',
     Ref
   >;
   // A's identities outside its ledger's own tables.
@@ -418,6 +419,12 @@ describeDb('Tenant isolation through the API', () => {
       `INSERT INTO paycheck_category_rules (employer_id, match_text, category_id) VALUES ($1, $2, $3)`,
       [seed.employer.id, m('paycheck-rule'), seed.paycheckCategory.id]
     );
+    // Off, so it tags nothing: the rows the routes answer for it are its own.
+    seed.tagRule = await one(
+      `INSERT INTO tag_rules (name, tag_id, conditions, is_active) VALUES ($1, $2, $3, false)`,
+      [m('tag-rule'), seed.tag.id, JSON.stringify({ match: 'all', conditions: [{ field: 'merchant', ids: [seed.merchant.id] }] })]
+    );
+    await one(`INSERT INTO tag_rule_references (tag_rule_id, merchant_id) VALUES ($1, $2)`, [seed.tagRule.id, seed.merchant.id]);
     writeFileSync(path.join(UPLOAD_DIR, paycheckFile), `%PDF-1.4 ${marker}`);
     seed.paycheckAttachment = await one(
       `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, paycheck_id)
@@ -521,6 +528,7 @@ describeDb('Tenant isolation through the API', () => {
       employers: seed.employer.uuid,
       'paycheck-categories': seed.paycheckCategory.uuid,
       'paycheck-category-rules': seed.paycheckRule.uuid,
+      'tag-rules': seed.tagRule.uuid,
       paychecks: seed.paycheck.uuid,
     };
     const segments = routePath.split('/');
@@ -659,6 +667,7 @@ describeDb('Tenant isolation through the API', () => {
       ['/api/employers', marker],
       ['/api/paycheck-categories', marker],
       ['/api/paycheck-category-rules', marker],
+      ['/api/tag-rules', marker],
       // Today's net worth, computed from the seeded transaction.
       ['/api/net-worth/current', AMOUNTS.transaction],
       ['/api/net-worth/history?period=day', AMOUNTS.netWorth],

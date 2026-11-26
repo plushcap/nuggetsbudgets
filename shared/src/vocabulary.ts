@@ -1,3 +1,4 @@
+import { TAG_RULE_APPLIES_TO, TAG_RULE_MODES, TAG_RULE_PROBLEMS } from './tagRules.js';
 import { z } from 'zod';
 import { accountGroup, accountType, assetType } from './primitives.js';
 import { transactionReviewStatus, transactionStatus, transactionType } from './transactions.js';
@@ -161,7 +162,7 @@ export const dataFreshnessCategory = z.enum(DATA_FRESHNESS_CATEGORIES);
 export type DataFreshnessCategory = z.infer<typeof dataFreshnessCategory>;
 
 /** tags.report_flow_measure: which figure a tag's flow report sums. */
-export const TAG_REPORT_FLOW_MEASURES = ['actual', 'allocated', 'effective'] as const;
+export const TAG_REPORT_FLOW_MEASURES = ['actual', 'allocated'] as const;
 export const tagReportFlowMeasure = z.enum(TAG_REPORT_FLOW_MEASURES);
 export type TagReportFlowMeasure = z.infer<typeof tagReportFlowMeasure>;
 
@@ -247,9 +248,23 @@ export const TENANT_VOCABULARIES = {
   'security_corporate_actions.action_type': CORPORATE_ACTION_TYPES,
   'data_freshness_thresholds.data_category': DATA_FRESHNESS_CATEGORIES,
   'tags.report_flow_measure': TAG_REPORT_FLOW_MEASURES,
+  'tag_rules.mode': TAG_RULE_MODES,
+  'tag_rules.problem': TAG_RULE_PROBLEMS,
+  'tag_exclusions.taggable_type': TAGGABLE_TYPES,
+  'tag_rule_queue.taggable_type': TAGGABLE_TYPES,
   'paycheck_categories.effect': PAYCHECK_EFFECTS,
   'paycheck_categories.tax_treatment': PAYCHECK_TAX_TREATMENTS,
   'paycheck_categories.counts_as': PAYCHECK_COUNTS_AS,
+} as const satisfies Record<string, readonly string[]>;
+
+/**
+ * tag_rules.applies_to, compared with the database by vocabulary.db.test.ts like the ones
+ * above. Kept out of TENANT_VOCABULARIES, as the retirement lists are: its words
+ * ('transactions', 'budget_items') are table names the code writes everywhere, which the
+ * near-miss guards would take for the list's.
+ */
+export const TAG_RULE_VOCABULARIES = {
+  'tag_rules.applies_to': TAG_RULE_APPLIES_TO,
 } as const satisfies Record<string, readonly string[]>;
 
 /**
@@ -478,9 +493,8 @@ export const CORPORATE_ACTION_TYPE_LABELS: VocabularyLabels<typeof CORPORATE_ACT
 };
 
 export const TAG_REPORT_FLOW_MEASURE_LABELS: VocabularyLabels<typeof TAG_REPORT_FLOW_MEASURES> = {
-  effective: 'Effective',
   actual: 'Actual',
-  allocated: 'Allocated',
+  allocated: 'Planned',
 };
 
 export const PERSONAL_ACCESS_TOKEN_SCOPE_LABELS: VocabularyLabels<typeof PERSONAL_ACCESS_TOKEN_SCOPES> = {

@@ -1,44 +1,16 @@
 import { sql } from 'kysely';
-import type { SankeyDirection, TagReportFlowMeasure } from '@nuggets/shared';
+import { tagReportFlowMeasure, type SankeyDirection, type SankeyDrilldownItem, type SankeyNode, type SankeyResponse, type TagReportFlowMeasure } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { centsToNumber, numericToCents } from '../../utils/money.js';
 import { notAReportRoot, reportPeriodNotFound, reportRootNotFound } from './reportErrors.js';
-import { budgetExpenseType } from '@nuggets/shared';
 
 const logger = createLogger({ service: 'SankeyReportService' });
-
-interface NamespaceTagRow {
-  id: number;
-  uuid: string;
-  name: string;
-  color: string;
-  parent_id: number | null;
-  level: number;
-}
-
-interface ContributionRow {
-  budget_item_id: number;
-  budget_item_uuid: string;
-  budget_item_name: string;
-  expense_type: string | null;
-  rollover: boolean;
-  tag_id: number | null;
-  contribution: string;       // numeric arrives as string from pg
-  rule_applied: string;
-}
-
-interface DrilldownItem {
-  budget_item_uuid: string;
-  budget_item_name: string;
-  contribution: number;
-  rule_applied: string;
-}
 
 /** What a Sankey report is about and over, as GET /api/reports/sankey/:rootTagUuid's query gives it. */
 export interface SankeyReportInput {
   rootTagUuid: string;
-  /** A range of days (either end open: what is dated in it), or a budget period (what is filed under it, and its allocations). */
+  /** A range of days (either end open: what is dated in it), or a budget period (what is filed under it). */
   startDate?: string | undefined;
   endDate?: string | undefined;
   budgetPeriodUuid?: string | undefined;
@@ -46,383 +18,332 @@ export interface SankeyReportInput {
   direction: SankeyDirection;
   includeUntagged: boolean;
   includeTransfers: boolean;
-  /** The namespace's own flow measure (else 'effective') when not given. */
+  /** The namespace's own flow measure when not given. */
   flowMeasureOverride?: TagReportFlowMeasure | undefined;
 }
 
+interface NamespaceTag {
+  id: number;
+  uuid: string;
+  name: string;
+  color: string | null;
+  parent_id: number | null;
+  level: number;
+}
+
+/** A group of the window's money: one tag's (or none's) under one budget item (or none). */
+interface MoneyRow {
+  tag_id: number | null;
+  budget_item_id: number | null;
+  budget_item_uuid: string | null;
+  budget_item_name: string | null;
+  total: string;
+  money_in: string;
+  money_out: string;
+  count: string;
+}
+
+const UNTAGGED_COLOR = '#9ca3af';
+const BALANCE_COLOR = '#64748b';
+
+/** The block id of a tag on a side. */
+const tagNode = (side: 'in' | 'out', uuid: string) => `${side}:${uuid}`;
+
 /**
- * The cash-flow Sankey of a tag namespace (a report root and its descendants): each budget
- * item's contribution in the window (its transactions, or its allocations, by the flow
- * measure; a budget period's transactions are the ones filed under it, a range's the ones
- * dated in it), rolled up the tag tree, with the items untagged in the namespace in a node of
- * their own, and a drilldown of each tag's items. Every query runs on getDb(), the request's
- * tenant transaction, so RLS keeps it to the active ledger.
+ * The cash-flow Sankey of a tag namespace (a report root and its descendants), from saved tags:
+ * the tag rules (and people) give each transaction and budget item at most one tag of a root,
+ * and the report adds up the window's money by it.
+ *
+ * - Actual: every transaction of the window, by its sign. A budget period's are the ones filed
+ *   under it (a split under its own); a range's the ones dated in it. Income and expenses; a
+ *   savings move's side filed under a budget item (it counts in the item's actual); transfers and
+ *   payments filed under a budget item only when asked. Never a split's parent.
+ * - Planned (`allocated`): each budget item's planned amount in the window (a range: the budget
+ *   periods wholly inside it), income in, everything else out; Transfer lines only when asked.
+ *
+ * A tag's own money is netted (a refund lowers what it spent) and its block stands on the side
+ * its net is on; a parent stands on each side its children (or its own money) are, with what
+ * they add up to. Untagged money is netted per budget item (money filed under none, by its
+ * sign) and stands on its side. Then the balance: what came in less what went out, `saved` on
+ * the out side, or `from_savings` on the in side, so both sides add up to the same. Every query
+ * runs on getDb(), the request's tenant transaction: RLS keeps it to the active ledger.
  */
 export class SankeyReportService {
-  async getReport(input: SankeyReportInput) {
-    // Resolve the report root
+  async getReport(input: SankeyReportInput): Promise<SankeyResponse> {
     const root = await getDb()
       .selectFrom('tags')
       .select(['id', 'uuid', 'name', 'color', 'report_flow_measure', 'is_report_root'])
       .where('uuid', '=', input.rootTagUuid)
       .executeTakeFirst();
-
     if (!root) throw reportRootNotFound();
     if (!root.is_report_root) throw notAReportRoot();
 
     const flowMeasure: TagReportFlowMeasure =
-      input.flowMeasureOverride ||
-      (root.report_flow_measure as TagReportFlowMeasure) ||
-      'effective';
+      input.flowMeasureOverride ?? (root.report_flow_measure === tagReportFlowMeasure.enum.allocated ? tagReportFlowMeasure.enum.allocated : tagReportFlowMeasure.enum.actual);
 
-    // Derive the actual transaction window + allocation period filter
-    let txStartDate: string | null;
-    let txEndDate: string | null;
+    let startDate: string | null = input.startDate ?? null;
+    let endDate: string | null = input.endDate ?? null;
     let periodId: number | null = null;
     let periodName: string | null = null;
-
     if (input.budgetPeriodUuid) {
-      const periodRow = await getDb()
+      const period = await getDb()
         .selectFrom('budget_period')
-        .select([
-          'id',
-          'name',
-          sql<string>`start_date::TEXT`.as('start_date'),
-          sql<string>`end_date::TEXT`.as('end_date')
-        ])
+        .select(['id', 'name', sql<string>`start_date::text`.as('start_date'), sql<string>`end_date::text`.as('end_date')])
         .where('uuid', '=', input.budgetPeriodUuid)
         .executeTakeFirst();
-      if (!periodRow) throw reportPeriodNotFound();
-      periodId = periodRow.id;
-      periodName = periodRow.name;
-      txStartDate = periodRow.start_date;
-      txEndDate = periodRow.end_date;
-    } else {
-      txStartDate = input.startDate ?? null;
-      txEndDate = input.endDate ?? null;
+      if (!period) throw reportPeriodNotFound();
+      periodId = period.id;
+      periodName = period.name;
+      startDate = period.start_date;
+      endDate = period.end_date;
     }
 
-    const { includeUntagged, includeTransfers } = input;
-
-    // Pull every tag in the namespace (root + descendants) with hierarchy info.
-    // get_child_tag_ids() DB function — kept as raw sql
-    const namespaceTagsResult = await sql<NamespaceTagRow>`
+    const tagRows = await sql<NamespaceTag>`
       SELECT t.id, t.uuid, t.name, t.color, t.parent_id, t.level
-         FROM tags t
-        WHERE t.id IN (SELECT tag_id FROM get_child_tag_ids(${root.id}))
-        ORDER BY t.level ASC, t.name ASC
+        FROM tags t
+       WHERE t.id IN (SELECT tag_id FROM get_child_tag_ids(${root.id}))
+       ORDER BY t.level, t.name, t.id
     `.execute(getDb());
+    const tags = new Map(tagRows.rows.map((t) => [t.id, t]));
 
-    const tagsById = new Map<number, NamespaceTagRow>();
-    for (const t of namespaceTagsResult.rows) tagsById.set(t.id, t);
-
-    // Each budget item's transactions in the window. A budget period's report counts the ones
-    // filed under the period (a split under its own), as the Budget page does: the actual
-    // of each of the period's items (calculate_actual_for_period_item, the page's own figure),
-    // and with transfers, the transfers filed under the period. So a closed period's report
-    // can't change: closing locks what is filed under it, not what is dated in it (a
-    // transaction dated in the month and filed under another, or under none, isn't its).
-    // A range of days counts the transactions dated in it, wherever they are filed. A savings
-    // move's side filed under an item counts either way, as the item's actual does: it is no
-    // transfer to leave out.
-    const txContrib = periodId !== null
-      ? sql`
-         SELECT filed.budget_item_id, SUM(filed.amount) AS amount
-           FROM (SELECT bpi.budget_item_id, calculate_actual_for_period_item(bpi.id) AS amount
-                   FROM budget_period_items bpi
-                  WHERE bpi.budget_period_id = ${periodId}
-                 UNION ALL
-                 SELECT t.budget_item_id, t.amount
-                   FROM transactions t
-                  WHERE ${includeTransfers}::boolean
-                    AND t.type = 'transfer'
-                    AND t.budget_period_id = ${periodId}
-                    AND t.budget_item_id IS NOT NULL
-                    AND t.is_split_parent = false) filed
-          GROUP BY filed.budget_item_id`
-      : sql`
-         SELECT t.budget_item_id, SUM(t.amount) AS amount
-           FROM transactions t
-          WHERE t.budget_item_id IS NOT NULL
-            AND t.is_split_parent = false
-            AND (${txStartDate}::date IS NULL OR t.transaction_date >= ${txStartDate})
-            AND (${txEndDate}::date IS NULL OR t.transaction_date <= ${txEndDate})
-            AND (${includeTransfers}::boolean OR t.type != 'transfer')
-          GROUP BY t.budget_item_id`;
-
-    // Per-budget-item contributions joined with their namespace tag (if any).
-    // For the residual, also include items with no tag in this namespace.
-    // CTEs with DB function call (calculate_budget_for_period_item) — kept as raw sql
-    const contributionsResult = await sql<ContributionRow>`
-      WITH tx_contrib AS (${txContrib}),
-       alloc_contrib AS (
-         SELECT bpi.budget_item_id,
-                SUM(calculate_budget_for_period_item(bpi.id)) AS amount
-           FROM budget_period_items bpi
-           INNER JOIN budget_period bp ON bp.id = bpi.budget_period_id
-          WHERE (${periodId}::int IS NULL OR bpi.budget_period_id = ${periodId})
-            AND (${periodId}::int IS NOT NULL
-                 OR (bp.start_date <= ${txEndDate}::date AND bp.end_date >= ${txStartDate}::date))
-          GROUP BY bpi.budget_item_id
-       ),
-       item_tag AS (
-         SELECT tg.taggable_id AS budget_item_id, tg.tag_id
-           FROM taggings tg
-          WHERE tg.taggable_type = 'budget_item'
-            AND tg.report_root_id = ${root.id}
-       )
-       SELECT
-         bi.id AS budget_item_id,
-         bi.uuid AS budget_item_uuid,
-         bi.name AS budget_item_name,
-         bi.expense_type,
-         bi.rollover,
-         it.tag_id,
-         CASE
-           WHEN ${flowMeasure}::text = 'actual'    THEN COALESCE(tx.amount, 0)
-           WHEN ${flowMeasure}::text = 'allocated' THEN COALESCE(ac.amount, 0)
-           WHEN bi.expense_type = 'Income' THEN COALESCE(tx.amount, 0)
-           WHEN bi.rollover = true         THEN COALESCE(ac.amount, 0)
-           ELSE COALESCE(tx.amount, 0)
-         END AS contribution,
-         CASE
-           WHEN ${flowMeasure}::text = 'actual'    THEN 'actual_override'
-           WHEN ${flowMeasure}::text = 'allocated' THEN 'allocated_override'
-           WHEN bi.expense_type = 'Income' THEN 'income_transactions'
-           WHEN bi.rollover = true         THEN 'rollover_allocation'
-           ELSE 'expense_transactions'
-         END AS rule_applied
-       FROM budget_items bi
-       LEFT JOIN item_tag    it ON it.budget_item_id = bi.id
-       LEFT JOIN tx_contrib  tx ON tx.budget_item_id = bi.id
-       LEFT JOIN alloc_contrib ac ON ac.budget_item_id = bi.id
-       -- Archived items keep their history in reports. A budget period's report counts every
-       -- item, whatever its status: one paused or completed since keeps its figures there.
-       WHERE (${periodId}::int IS NOT NULL OR bi.status IN ('active', 'archived'))
-       ORDER BY bi.id
-    `.execute(getDb());
-
-    // ---- In-memory aggregation ----
-    // In integer cents (utils/money.ts): summed as floats, the totals came out as
-    // 405.54999999999995. Converted to dollars only in the answer.
-
-    // Direct (leaf-level) contributions before rollup, keyed by tag_id.
-    // Also captures untagged + drilldown items.
-    const directByTag = new Map<number, number>();
-    // Same keyed map, but only counts contributions from budget items whose
-    // expense_type = 'Income'. Used to detect "income subtrees" so we can
-    // reverse their link direction and produce a classic income-left /
-    // outflow-right Sankey layout.
-    const directIncomeByTag = new Map<number, number>();
-    const drilldown = new Map<number | 'untagged', DrilldownItem[]>();
-    let untaggedTotal = 0;
-    let incomeTotal = 0;
-    let outflowTotal = 0;
-
-    for (const row of contributionsResult.rows) {
-      const contributionCents = numericToCents(row.contribution);
-      // Skip true zeroes — they add no signal.
-      if (contributionCents === 0) continue;
-
-      const absContribution = Math.abs(contributionCents);
-      const isIncome = row.expense_type === budgetExpenseType.enum.Income;
-      if (isIncome) incomeTotal += absContribution;
-      else outflowTotal += absContribution;
-
-      const drillItem: DrilldownItem = {
-        budget_item_uuid: row.budget_item_uuid,
-        budget_item_name: row.budget_item_name,
-        contribution: centsToNumber(contributionCents),
-        rule_applied: row.rule_applied
-      };
-
-      if (row.tag_id === null || !tagsById.has(row.tag_id)) {
-        // Untagged-within-this-namespace
-        untaggedTotal += absContribution;
-        if (!drilldown.has('untagged')) drilldown.set('untagged', []);
-        drilldown.get('untagged')!.push(drillItem);
-      } else {
-        directByTag.set(row.tag_id, (directByTag.get(row.tag_id) ?? 0) + absContribution);
-        if (isIncome) {
-          directIncomeByTag.set(row.tag_id, (directIncomeByTag.get(row.tag_id) ?? 0) + absContribution);
-        }
-        if (!drilldown.has(row.tag_id)) drilldown.set(row.tag_id, []);
-        drilldown.get(row.tag_id)!.push(drillItem);
-      }
+    let money: MoneyRow[];
+    let plannedPeriods: number | null = null;
+    if (flowMeasure === 'actual') {
+      money = await this.actualMoney(root.id, periodId, startDate, endDate, input.includeTransfers);
+    } else {
+      const planned = await this.plannedMoney(root.id, periodId, startDate, endDate, input.includeTransfers);
+      money = planned.rows;
+      plannedPeriods = periodId === null ? planned.periods : null;
     }
 
-    // Roll contributions up the tree. Each tag (including the root)
-    // accumulates the sum of contributions from itself + all descendants.
-    const rollupByTag = new Map<number, number>();
-    for (const [tagId, value] of directByTag.entries()) {
-      let current: number | null = tagId;
-      while (current !== null) {
-        rollupByTag.set(current, (rollupByTag.get(current) ?? 0) + value);
-        const node = tagsById.get(current);
-        current = node ? node.parent_id : null;
-      }
-    }
-
-    // Same rollup for income-only contributions.
-    const rollupIncomeByTag = new Map<number, number>();
-    for (const [tagId, value] of directIncomeByTag.entries()) {
-      let current: number | null = tagId;
-      while (current !== null) {
-        rollupIncomeByTag.set(current, (rollupIncomeByTag.get(current) ?? 0) + value);
-        const node = tagsById.get(current);
-        current = node ? node.parent_id : null;
-      }
-    }
-
-    // Classify each level-1 child of the root: "income subtree" if its rolled-up
-    // income contributions exceed half its total. These get their link direction
-    // reversed (child→parent) so income tags land on the left, root in the middle,
-    // and outflow tags on the right — the classic cash-flow Sankey layout.
-    const incomeSubtreeRoots = new Set<number>();
-    for (const tag of namespaceTagsResult.rows) {
-      if (tag.parent_id !== root.id) continue;
-      const total = rollupByTag.get(tag.id) ?? 0;
-      const income = rollupIncomeByTag.get(tag.id) ?? 0;
-      if (total > 0 && income > total / 2) {
-        incomeSubtreeRoots.add(tag.id);
-      }
-    }
-
-    // Find which level-1 child of the root (if any) contains this tag.
-    const findLevel1Ancestor = (tagId: number): number | null => {
-      let current: number | null = tagId;
-      while (current !== null) {
-        const node = tagsById.get(current);
-        if (!node) return null;
-        if (node.parent_id === root.id) return current;
-        if (current === root.id) return null;
-        current = node.parent_id;
-      }
-      return null;
-    };
-
-    // Build nodes — emit each namespace tag whose rollup is non-zero,
-    // plus every ancestor on the path to the root (already covered by rollup).
-    const nodes: Array<{ id: string; label: string; level: number; color: string }> = [];
-    const emittedTagIds = new Set<number>();
-    for (const [tagId, total] of rollupByTag.entries()) {
-      if (total === 0) continue;
-      const t = tagsById.get(tagId);
-      if (!t) continue;
-      nodes.push({
-        id: `tag:${t.uuid}`,
-        label: t.name,
-        level: t.level,
-        color: t.color
-      });
-      emittedTagIds.add(tagId);
-    }
-
-    // Untagged synthetic node, attached as a direct child of root in the link set.
-    const UNTAGGED_NODE_ID = 'untagged';
-    if (includeUntagged && untaggedTotal > 0) {
-      nodes.push({
-        id: UNTAGGED_NODE_ID,
-        label: 'Untagged',
-        level: 1,
-        color: '#9ca3af'
-      });
-    }
-
-    // Links: for every parent↔child edge in the namespace tree where
-    // the child's rollup is non-zero, emit a link with value = child rollup.
-    // Income subtrees flow child→parent (so leaves land on the LEFT of the root);
-    // outflow subtrees flow parent→child (so leaves extend to the RIGHT of the root).
-    const links: Array<{ source: string; target: string; value: number }> = [];
-    for (const tag of namespaceTagsResult.rows) {
-      if (!emittedTagIds.has(tag.id)) continue;
-      if (tag.parent_id === null) continue; // root has no parent
-      const parent = tagsById.get(tag.parent_id);
-      if (!parent || !emittedTagIds.has(parent.id)) continue;
-      const value = rollupByTag.get(tag.id) ?? 0;
-      if (value === 0) continue;
-
-      const l1 = findLevel1Ancestor(tag.id);
-      const isInIncomeSubtree = l1 !== null && incomeSubtreeRoots.has(l1);
-
-      if (isInIncomeSubtree) {
-        // Reverse: income flows toward the root.
-        links.push({
-          source: `tag:${tag.uuid}`,
-          target: `tag:${parent.uuid}`,
-          value: centsToNumber(value)
-        });
-      } else {
-        links.push({
-          source: `tag:${parent.uuid}`,
-          target: `tag:${tag.uuid}`,
-          value: centsToNumber(value)
-        });
-      }
-    }
-
-    if (includeUntagged && untaggedTotal > 0) {
-      links.push({
-        source: `tag:${root.uuid}`,
-        target: UNTAGGED_NODE_ID,
-        value: centsToNumber(untaggedTotal)
-      });
-    }
-
-    // Top-level totals: each direct child of the root.
-    const byRootChild: Array<{ tag_uuid: string; label: string; total: number }> = [];
-    for (const tag of namespaceTagsResult.rows) {
-      if (tag.parent_id !== root.id) continue;
-      const total = rollupByTag.get(tag.id) ?? 0;
-      if (total === 0) continue;
-      byRootChild.push({ tag_uuid: tag.uuid, label: tag.name, total: centsToNumber(total) });
-    }
-
-    // Drilldown payload keyed by tag uuid, plus 'untagged'.
-    const drilldownOut: Record<string, DrilldownItem[]> = {};
-    for (const [key, items] of drilldown.entries()) {
-      if (key === 'untagged') {
-        drilldownOut['untagged'] = items;
-      } else {
-        const t = tagsById.get(key as number);
-        if (t) drilldownOut[t.uuid] = items;
-      }
-    }
-
-    const maxDepth = nodes.length === 0
-      ? 0
-      : Math.max(...nodes.filter(n => n.id !== UNTAGGED_NODE_ID).map(n => n.level), 0);
-
-    // Counts, not amounts, in the log (CLAUDE.md).
-    logger.info({ rootTagUuid: input.rootTagUuid, flowMeasure, nodeCount: nodes.length, linkCount: links.length }, 'Sankey report computed');
-
+    const report = buildReport(root, tags, money, input.includeUntagged, flowMeasure);
+    logger.info(
+      { rootTagUuid: input.rootTagUuid, flowMeasure, nodeCount: report.nodes.length, linkCount: report.links.length },
+      'Sankey report computed'
+    );
     return {
-      namespace: {
-        uuid: root.uuid,
-        name: root.name,
-        flow_measure: flowMeasure,
-        max_depth: maxDepth
-      },
+      namespace: { uuid: root.uuid, name: root.name, flow_measure: flowMeasure, max_depth: report.maxDepth },
       period: {
-        start_date: txStartDate,
-        end_date: txEndDate,
+        start_date: startDate,
+        end_date: endDate,
         budget_period_uuid: input.budgetPeriodUuid ?? null,
         budget_period_name: periodName,
-        basis: periodId !== null ? 'budget_period' as const : 'dates' as const
+        basis: periodId !== null ? 'budget_period' : 'dates',
+        planned_periods: plannedPeriods,
       },
       direction: input.direction,
-      nodes,
-      links,
-      totals: {
-        by_root_child: byRootChild,
-        untagged_total: centsToNumber(untaggedTotal),
-        balance_check: {
-          income_total: centsToNumber(incomeTotal),
-          outflow_total: centsToNumber(outflowTotal),
-          unallocated_residual: centsToNumber(incomeTotal - outflowTotal)
-        }
-      },
-      _drilldown: drilldownOut
+      nodes: report.nodes,
+      links: report.links,
+      totals: report.totals,
+      _drilldown: report.drilldown,
     };
   }
+
+  /** The window's transactions, by their tag in the root and their budget item. */
+  private async actualMoney(rootId: number, periodId: number | null, startDate: string | null, endDate: string | null, includeTransfers: boolean) {
+    const window =
+      periodId !== null
+        ? sql`t.budget_period_id = ${periodId}`
+        : sql`(${startDate}::date IS NULL OR t.transaction_date >= ${startDate}::date)
+              AND (${endDate}::date IS NULL OR t.transaction_date <= ${endDate}::date)`;
+    const result = await sql<MoneyRow>`
+      SELECT CASE WHEN tg.tag_id = ${rootId} THEN NULL ELSE tg.tag_id END AS tag_id,
+             t.budget_item_id, bi.uuid AS budget_item_uuid, bi.name AS budget_item_name,
+             SUM(t.amount)::text AS total,
+             COALESCE(SUM(t.amount) FILTER (WHERE t.amount > 0), 0)::text AS money_in,
+             COALESCE(SUM(t.amount) FILTER (WHERE t.amount < 0), 0)::text AS money_out,
+             COUNT(*)::text AS count
+        FROM transactions t
+        LEFT JOIN taggings tg
+          ON tg.taggable_type = 'transaction' AND tg.taggable_id = t.id AND tg.report_root_id = ${rootId}
+        LEFT JOIN budget_items bi ON bi.id = t.budget_item_id
+       WHERE ${window}
+         AND NOT t.is_split_parent
+         AND (t.type IN ('income', 'expense')
+              OR (t.type = 'savings move' AND t.budget_item_id IS NOT NULL)
+              OR (${includeTransfers}::boolean AND t.type IN ('transfer', 'payment') AND t.budget_item_id IS NOT NULL))
+       GROUP BY 1, t.budget_item_id, bi.uuid, bi.name
+    `.execute(getDb());
+    return result.rows;
+  }
+
+  /** The window's planned amounts, by each budget item's tag in the root; and how many periods. */
+  private async plannedMoney(rootId: number, periodId: number | null, startDate: string | null, endDate: string | null, includeTransfers: boolean) {
+    const window =
+      periodId !== null
+        ? sql`bp.id = ${periodId}`
+        : sql`(${startDate}::date IS NULL OR bp.start_date >= ${startDate}::date)
+              AND (${endDate}::date IS NULL OR bp.end_date <= ${endDate}::date)`;
+    const result = await sql<MoneyRow>`
+      WITH planned AS (
+        SELECT bpi.budget_item_id,
+               CASE WHEN bi.expense_type = 'Income' THEN 1 ELSE -1 END * calculate_budget_for_period_item(bpi.id) AS amount
+          FROM budget_period_items bpi
+          JOIN budget_period bp ON bp.id = bpi.budget_period_id
+          JOIN budget_items bi ON bi.id = bpi.budget_item_id
+         WHERE ${window}
+           AND (${includeTransfers}::boolean OR COALESCE(bi.expense_type, 'Expense') NOT IN ('Transfer', 'Transfer: Payment'))
+      )
+      SELECT CASE WHEN tg.tag_id = ${rootId} THEN NULL ELSE tg.tag_id END AS tag_id,
+             p.budget_item_id, bi.uuid AS budget_item_uuid, bi.name AS budget_item_name,
+             SUM(p.amount)::text AS total,
+             COALESCE(SUM(p.amount) FILTER (WHERE p.amount > 0), 0)::text AS money_in,
+             COALESCE(SUM(p.amount) FILTER (WHERE p.amount < 0), 0)::text AS money_out,
+             COUNT(*) FILTER (WHERE p.amount <> 0)::text AS count
+        FROM planned p
+        JOIN budget_items bi ON bi.id = p.budget_item_id
+        LEFT JOIN taggings tg
+          ON tg.taggable_type = 'budget_item' AND tg.taggable_id = p.budget_item_id AND tg.report_root_id = ${rootId}
+       GROUP BY 1, p.budget_item_id, bi.uuid, bi.name
+    `.execute(getDb());
+    const periods =
+      periodId !== null
+        ? 1
+        : Number(
+            (
+              await sql<{ n: string }>`
+                SELECT COUNT(*)::text AS n FROM budget_period bp WHERE ${window}
+              `.execute(getDb())
+            ).rows[0]?.n ?? 0
+          );
+    return { rows: result.rows, periods };
+  }
+}
+
+interface BuiltReport {
+  nodes: SankeyNode[];
+  links: Array<{ source: string; target: string; value: number }>;
+  totals: SankeyResponse['totals'];
+  drilldown: Record<string, SankeyDrilldownItem[]>;
+  maxDepth: number;
+}
+
+/** The blocks, flows, totals and each block's own money, in cents until the answer. */
+export function buildReport(
+  root: { id: number; uuid: string; name: string; color: string | null },
+  tags: ReadonlyMap<number, NamespaceTag>,
+  money: readonly MoneyRow[],
+  includeUntagged: boolean,
+  flowMeasure: TagReportFlowMeasure
+): BuiltReport {
+  const rootId = `tag:${root.uuid}`;
+  const line = (row: MoneyRow, cents: number): SankeyDrilldownItem => ({
+    label: row.budget_item_name ?? 'Not filed under a budget item',
+    budget_item_uuid: row.budget_item_uuid,
+    amount: centsToNumber(cents),
+    count: Number(row.count),
+  });
+
+  // Each tag's own net and its lines; the untagged money by side.
+  const ownNet = new Map<number, number>();
+  const ownLines = new Map<number, SankeyDrilldownItem[]>();
+  let untaggedIn = 0;
+  let untaggedOut = 0;
+  const untaggedLines: Record<'in' | 'out', SankeyDrilldownItem[]> = { in: [], out: [] };
+  for (const row of money) {
+    const total = numericToCents(row.total);
+    const tag = row.tag_id !== null ? tags.get(row.tag_id) : undefined;
+    if (tag && tag.id !== root.id) {
+      ownNet.set(tag.id, (ownNet.get(tag.id) ?? 0) + total);
+      const lines = ownLines.get(tag.id) ?? [];
+      if (total !== 0) lines.push(line(row, total));
+      ownLines.set(tag.id, lines);
+      continue;
+    }
+    if (row.budget_item_id === null) {
+      // Filed under no budget item: each side's money stands alone.
+      const inCents = numericToCents(row.money_in);
+      const outCents = numericToCents(row.money_out);
+      if (inCents !== 0) {
+        untaggedIn += inCents;
+        untaggedLines.in.push(line(row, inCents));
+      }
+      if (outCents !== 0) {
+        untaggedOut += -outCents;
+        untaggedLines.out.push(line(row, outCents));
+      }
+    } else if (total > 0) {
+      untaggedIn += total;
+      untaggedLines.in.push(line(row, total));
+    } else if (total < 0) {
+      untaggedOut += -total;
+      untaggedLines.out.push(line(row, total));
+    }
+  }
+
+  // Each side's value of each tag: its own net on its side, and its descendants'.
+  const sideValue: Record<'in' | 'out', Map<number, number>> = { in: new Map(), out: new Map() };
+  for (const [tagId, net] of ownNet) {
+    if (net === 0) continue;
+    const side = net > 0 ? 'in' : 'out';
+    for (let at: number | null = tagId; at !== null && at !== root.id; at = tags.get(at)?.parent_id ?? null) {
+      sideValue[side].set(at, (sideValue[side].get(at) ?? 0) + Math.abs(net));
+    }
+  }
+
+  const nodes: SankeyNode[] = [
+    { id: rootId, label: root.name, level: 0, color: root.color ?? BALANCE_COLOR, side: 'root', kind: 'root', tag_uuid: root.uuid, value: 0 },
+  ];
+  const links: BuiltReport['links'] = [];
+  const drilldown: Record<string, SankeyDrilldownItem[]> = {};
+  let maxDepth = 0;
+  for (const side of ['in', 'out'] as const) {
+    for (const tag of tags.values()) {
+      if (tag.id === root.id) continue;
+      const value = sideValue[side].get(tag.id) ?? 0;
+      if (value === 0) continue;
+      const id = tagNode(side, tag.uuid);
+      nodes.push({ id, label: tag.name, level: tag.level, color: tag.color ?? BALANCE_COLOR, side, kind: 'tag', tag_uuid: tag.uuid, value: centsToNumber(value) });
+      maxDepth = Math.max(maxDepth, tag.level);
+      const parent = tag.parent_id === null || tag.parent_id === root.id ? undefined : tags.get(tag.parent_id);
+      const parentId = parent ? tagNode(side, parent.uuid) : rootId;
+      links.push(side === 'in' ? { source: id, target: parentId, value: centsToNumber(value) } : { source: parentId, target: id, value: centsToNumber(value) });
+      const net = ownNet.get(tag.id) ?? 0;
+      if ((side === 'in' && net > 0) || (side === 'out' && net < 0)) drilldown[id] = ownLines.get(tag.id) ?? [];
+    }
+  }
+
+  const topValue = (side: 'in' | 'out') =>
+    [...tags.values()].filter((t) => t.parent_id === root.id).reduce((sum, t) => sum + (sideValue[side].get(t.id) ?? 0), 0);
+  let moneyIn = topValue('in');
+  let moneyOut = topValue('out');
+  if (includeUntagged) {
+    for (const side of ['in', 'out'] as const) {
+      const value = side === 'in' ? untaggedIn : untaggedOut;
+      if (value === 0) continue;
+      const id = `${side}:untagged`;
+      nodes.push({ id, label: 'Untagged', level: 1, color: UNTAGGED_COLOR, side, kind: 'untagged', tag_uuid: null, value: centsToNumber(value) });
+      links.push(side === 'in' ? { source: id, target: rootId, value: centsToNumber(value) } : { source: rootId, target: id, value: centsToNumber(value) });
+      drilldown[id] = untaggedLines[side];
+    }
+    moneyIn += untaggedIn;
+    moneyOut += untaggedOut;
+  }
+
+  const saved = moneyIn - moneyOut;
+  if (saved > 0) {
+    const label = flowMeasure === 'actual' ? 'Saved' : 'Left unplanned';
+    nodes.push({ id: 'saved', label, level: 1, color: BALANCE_COLOR, side: 'out', kind: 'balance', tag_uuid: null, value: centsToNumber(saved) });
+    links.push({ source: rootId, target: 'saved', value: centsToNumber(saved) });
+  } else if (saved < 0) {
+    const label = flowMeasure === 'actual' ? 'From savings' : 'Planned beyond income';
+    nodes.push({ id: 'from_savings', label, level: 1, color: BALANCE_COLOR, side: 'in', kind: 'balance', tag_uuid: null, value: centsToNumber(-saved) });
+    links.push({ source: 'from_savings', target: rootId, value: centsToNumber(-saved) });
+  }
+  const rootNode = nodes[0];
+  if (rootNode) rootNode.value = centsToNumber(Math.max(moneyIn, moneyOut));
+
+  return {
+    nodes,
+    links,
+    totals: {
+      money_in: centsToNumber(moneyIn),
+      money_out: centsToNumber(moneyOut),
+      saved: centsToNumber(saved),
+      untagged_in: centsToNumber(untaggedIn),
+      untagged_out: centsToNumber(untaggedOut),
+    },
+    drilldown,
+    maxDepth: Math.max(maxDepth, includeUntagged && (untaggedIn > 0 || untaggedOut > 0) ? 1 : 0),
+  };
 }

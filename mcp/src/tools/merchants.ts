@@ -103,7 +103,6 @@ export function registerMerchantTools(server: McpServer, ctx: ToolContext): void
         merchant_image?: string | null;
         notes?: string | null;
         instructions?: string | null;
-        transaction_auto_tag_id?: number | null;
       }>(apiPath`/api/merchants/${args.uuid}`);
 
       const body: Record<string, unknown> = {
@@ -115,9 +114,6 @@ export function registerMerchantTools(server: McpServer, ctx: ToolContext): void
         notes: args.notes !== undefined ? args.notes : current.notes,
         instructions: args.instructions !== undefined ? args.instructions : current.instructions,
       };
-      if (current.transaction_auto_tag_id !== undefined && current.transaction_auto_tag_id !== null) {
-        body.transaction_auto_tag_id = current.transaction_auto_tag_id;
-      }
 
       return client.put(apiPath`/api/merchants/${args.uuid}`, body);
     },

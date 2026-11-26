@@ -4,6 +4,7 @@ import path from 'path';
 import { Pool, type PoolClient } from 'pg';
 import { getDirname } from '../utils/esm-compat.js';
 import { createTestTenant, type TestTenant } from '../test/testTenant.js';
+import { rollBackMigrationsAfter } from '../test/newerMigrations.js';
 
 /**
  * The savings move migration, inside one transaction that is rolled back (a migration's test, so
@@ -55,6 +56,8 @@ describeDb('the savings move migration', () => {
     };
     try {
       await client.query('BEGIN');
+      // From the schema this migration was the newest of.
+      await rollBackMigrationsAfter(client, '20261123161712');
       await asTenant();
       const [checking] = await q<{ id: number }>(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Migration checking', 'checking', 'cash', 'Asset') RETURNING id`);
       const [savings] = await q<{ id: number }>(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Migration savings', 'savings', 'cash', 'Asset') RETURNING id`);

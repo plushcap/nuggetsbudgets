@@ -101,7 +101,6 @@ describe('Budget, budget-period and goal routes: whole answers', () => {
     created_by: 'user',
     updated_by: 'user',
     tenant_id: 'tenant',
-    transaction_auto_tag_id: 'tag',
   };
   const idPlaceholder = (table: string, id: number) => {
     const forTable = ids.get(table) ?? ids.set(table, new Map()).get(table)!;

@@ -3,14 +3,12 @@ import { tenantHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
 import { parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
 import {
   tagCreateSchema,
-  tagNamespaceSetSchema,
   tagReportQuery,
   tagReportRootSchema,
   tagTimeSeriesQuery,
   tagTransactionsQuery,
   tagUpdateSchema,
   taggingCreateSchema,
-  type TagNamespaceSetInput,
   type TagReportRootInput,
   type TagWriteInput,
   type TaggingCreateInput,
@@ -151,7 +149,7 @@ export function createTagsRoutes(): Router {
   }));
 
   router.delete('/transaction/:transactionUuid/tag/:tagId', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    await taggings.untagTransaction(String(req.params.transactionUuid), Number(req.params.tagId));
+    await taggings.untagTransaction(String(req.params.transactionUuid), Number(req.params.tagId), req.user.userId);
     res.json({ success: true, message: 'Tag removed from transaction' });
   }));
 
@@ -170,37 +168,9 @@ export function createTagsRoutes(): Router {
     res.status(201).json({ success: true, message: 'Tag added to budget item', tagging });
   }));
 
-  // Replaces or clears the budget item's tag in one report namespace, in one step: the
-  // way to change a namespace tag.
-  router.put('/budget-items/:budgetItemUuid/namespace/:rootTagUuid', validateBody(tagNamespaceSetSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const { tag_uuid } = req.body as TagNamespaceSetInput;
-    const set = await taggings.setBudgetItemNamespaceTag(String(req.params.budgetItemUuid), String(req.params.rootTagUuid), tag_uuid, req.user.userId);
-    res.json({
-      success: true,
-      message: set.tagId === null ? 'Namespace tag cleared' : 'Namespace tag set',
-      tagging: set.tagging,
-    });
-  }));
-
   router.delete('/budget-items/:budgetItemUuid/tags/:tagId', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    await taggings.untagBudgetItem(String(req.params.budgetItemUuid), Number(req.params.tagId));
+    await taggings.untagBudgetItem(String(req.params.budgetItemUuid), Number(req.params.tagId), req.user.userId);
     res.json({ success: true, message: 'Tag removed from budget item' });
-  }));
-
-  // ============================================================================
-  // AUTO-TAGGING
-  // ============================================================================
-
-  // Applies the auto-tags again to every transaction of a budget item.
-  router.post('/auto-tag/budget-item/:budgetItemUuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const updatedCount = await taggings.autoTagBudgetItem(String(req.params.budgetItemUuid));
-    res.json({ success: true, message: `Auto-tags applied to ${updatedCount} transaction(s)`, updatedCount });
-  }));
-
-  // Applies the auto-tags again to every transaction of a merchant.
-  router.post('/auto-tag/merchant/:merchantUuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const updatedCount = await taggings.autoTagMerchant(String(req.params.merchantUuid));
-    res.json({ success: true, message: `Auto-tags applied to ${updatedCount} transaction(s)`, updatedCount });
   }));
 
   return router;

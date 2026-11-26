@@ -63,6 +63,20 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Added
 
+- **Tag rules.** Settings → Tag rules gives tags automatically. A rule gives one tag to the
+  transactions its conditions match: the account, merchant, budget item, category (a top-level
+  category counts its subcategories), amount (money in, out or either, between bounds) and
+  description (is, contains, starts or ends with, or a pattern), combined with All / Any groups,
+  each condition with "is not". A rule for budget items tags the budget items themselves (their
+  planned amounts, for the money-flow report's Planned view) and everything filed under them. A
+  two-way rule (the default) keeps its tag in step: it comes off when the transaction stops
+  matching; a one-way rule only adds it. Rules run whenever a transaction is saved, by the bank
+  sync, an edit or anything else, and all of them run again when one changes; the editor shows
+  what a rule would tag before you save it. Inside a report's tags the rules are tried in order
+  and the first one's tag wins; a tag you put on by hand wins over them, and one you take off
+  stays off. The budget item and merchant pages list the rules that name them, and the MCP
+  tools can list, preview, add, change, reorder and delete rules.
+
 - **Subcategories.** A budget category can have subcategories, one level deep (Home ›
   Utilities). Settings → Categories shows the tree, with each category's count of budget
   items: add a subcategory from a category's menu, put a category under another (or back at
@@ -148,6 +162,22 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   period to take it, the change is refused (409 `NO_OPEN_BUDGET_PERIOD`).
 
 ### Changed
+
+- **The automatic tags are tag rules now.** A merchant's or budget item's auto tag and a budget
+  item's report tags (the money-flow report's namespaces) became rules, report tags first, then
+  merchants, then budget items. A transaction now gets both its merchant's and its budget item's
+  tag (before, the merchant's won), and its budget item's report tag too. A transaction has one
+  tag of each report, as a budget item does: tagging it by hand with another tag of the report
+  replaces the one there, and one request can't put two of one report's tags on it. The Report
+  tags card and the auto-tag fields are gone from the pages,
+  and `set_budget_item_namespace_tag` from the MCP tools.
+- **The money-flow report of a tag namespace reads the saved tags and counts every
+  transaction**, filed under a budget item or not, by its sign: each tag's money is netted (a
+  refund lowers what it spent) and stands on the side it is on, money in on the left and money
+  out on the right; untagged money goes on its own side; and a **Saved** (or **From savings**)
+  block makes both sides add up. **Planned** counts the budget items' planned amounts (over a
+  range of days, the budget months wholly inside it). The Effective measure, which mixed plans
+  and spending, is gone: a namespace that used it shows Actual.
 
 - **A category's priority is gone** (free text that nothing read): from Settings → Categories,
   the API and the MCP tools. A budget item's own Essential or Optional is the one the retirement

@@ -9,7 +9,7 @@ import {
   calculateActualRemaining,
   centsAmount,
 } from '@nuggets/shared';
-import type { BudgetPeriodItem, SankeyDrilldownItem, SankeyFlowMeasure, SankeyResponse } from '../services/api';
+import type { BudgetPeriodItem, SankeyFlowMeasure, SankeyResponse } from '../services/api';
 import { useBudgetPeriodItemsQuery, useBudgetPeriodsQuery, useReportRootsQuery, useSankeyReportQuery } from '../hooks/queries';
 import { useBudgetPeriodSelection, periodLabel } from '../hooks/useBudgetPeriodSelection';
 import { useChartTheme } from '../hooks/useChartTheme';
@@ -49,17 +49,6 @@ const HEADER = {
 
 type ReportRoot = NonNullable<ReturnType<typeof useReportRootsQuery>['data']>[number];
 
-const ruleLabel = (rule: SankeyDrilldownItem['rule_applied']): string => {
-  switch (rule) {
-    case 'income_transactions': return 'Income transactions';
-    case 'rollover_allocation': return 'Rollover allocation';
-    case 'expense_transactions': return 'Expense transactions';
-    case 'actual_override': return 'Actual (override)';
-    case 'allocated_override': return 'Allocated (override)';
-    default: return rule;
-  }
-};
-
 /**
  * Default to "today" and the first of the same month, both local days.
  */
@@ -77,14 +66,25 @@ const rangeText = (start: string | null, end: string | null): string => {
 
 /**
  * What a report counts, as the server says it picked them: "Transactions filed under November
- * 2026" (a budget period: what closing it locks), or "Transactions dated Nov 1 – Nov 14, 2026".
+ * 2026" (a budget period: what closing it locks), or "Transactions dated Nov 1 – Nov 14, 2026";
+ * for Planned, the planned amounts of the period, or of the periods wholly inside the dates.
  */
-const basisText = (period: Pick<SankeyResponse['period'], 'basis' | 'budget_period_name' | 'start_date' | 'end_date'>): string =>
-  period.basis === 'budget_period' && period.budget_period_name
+const basisText = (
+  period: Pick<SankeyResponse['period'], 'basis' | 'budget_period_name' | 'start_date' | 'end_date' | 'planned_periods'>,
+  measure: SankeyResponse['namespace']['flow_measure'] = 'actual',
+): string => {
+  const range = rangeText(period.start_date, period.end_date).replace(/^(From|Through)/, (word) => word.toLowerCase());
+  if (measure === 'allocated') {
+    if (period.basis === 'budget_period' && period.budget_period_name) return `Planned amounts of ${period.budget_period_name}`;
+    const count = period.planned_periods ?? 0;
+    return `Planned amounts of the ${count} budget ${count === 1 ? 'month' : 'months'} wholly inside ${range}`;
+  }
+  return period.basis === 'budget_period' && period.budget_period_name
     ? `Transactions filed under ${period.budget_period_name}`
     : period.start_date || period.end_date
-      ? `Transactions dated ${rangeText(period.start_date, period.end_date).replace(/^(From|Through)/, (word) => word.toLowerCase())}`
+      ? `Transactions dated ${range}`
       : 'Transactions of every date';
+};
 
 /**
  * A part of the income as "36.2%", from whole cents, rounded to a tenth in whole numbers (as a
@@ -451,7 +451,7 @@ const BudgetMethodView: React.FC<MethodViewProps> = ({ roots }) => {
       <NamespaceField roots={roots} value={BUDGET_METHOD} onChange={openNamespace} />
       {currentPeriod && (
         <Text color="gray" className={SMALL_TEXT}>
-          {basisText({ basis: 'budget_period', budget_period_name: periodName, start_date: currentPeriod.start_date, end_date: currentPeriod.end_date })}
+          {basisText({ basis: 'budget_period', budget_period_name: periodName, start_date: currentPeriod.start_date, end_date: currentPeriod.end_date, planned_periods: null })}
         </Text>
       )}
     </FilterBar>
@@ -581,26 +581,36 @@ const tagNode = (uuid: string): string => `tag:${uuid}`;
  * both are dropped when the address next changes.
  */
 const OLD_PARAMS = ['direction', 'flip'] as const;
-const UNTAGGED = 'untagged';
 
-/** A block's id in the address (`?node=`): its tag's uuid, or 'untagged'. */
-const nodeParam = (id: string): string => (id.startsWith('tag:') ? id.slice('tag:'.length) : id);
+/**
+ * The block `?node=` names in this report: a block id (`out:<uuid>`, `in:untagged`, `saved`…);
+ * an address of the page before the report had two sides named a tag by its uuid, or
+ * 'untagged': its money-out block, else its money-in one.
+ */
+const nodeFromParam = (data: SankeyResponse, param: string | null): string | null => {
+  if (param === null) return null;
+  const has = (id: string) => data.nodes.some((node) => node.id === id);
+  if (has(param)) return param;
+  for (const side of ['out', 'in'] as const) if (has(`${side}:${param}`)) return `${side}:${param}`;
+  return null;
+};
 
 interface TagViewProps {
   rootTagUuid: string;
   roots: readonly ReportRoot[];
 }
 
-/** The tree the report's links draw: each block's parent, and the blocks under each. */
+/**
+ * The tree the report's links draw: each block's parent, and the blocks under each. Money in
+ * flows from a block to its parent, money out from a parent to its block, so the end that isn't
+ * the parent is the money-in block of a money-in link, else the target.
+ */
 const tagTree = (data: SankeyResponse) => {
-  const level = new Map(data.nodes.map((node) => [node.id, node.level]));
+  const side = new Map(data.nodes.map((node) => [node.id, node.side]));
   const parentOf = new Map<string, string>();
   const childrenOf = new Map<string, { id: string; value: number }[]>();
   for (const link of data.links) {
-    // An income branch's links run child to parent, an outflow branch's parent to child:
-    // the end with the lower level is the parent either way. 'untagged' hangs off the root.
-    const sourceIsParent = link.target === UNTAGGED || (level.get(link.source) ?? 0) < (level.get(link.target) ?? 0);
-    const [parent, child] = sourceIsParent ? [link.source, link.target] : [link.target, link.source];
+    const [parent, child] = side.get(link.source) === 'in' ? [link.target, link.source] : [link.source, link.target];
     parentOf.set(child, parent);
     childrenOf.set(parent, [...(childrenOf.get(parent) ?? []), { id: child, value: link.value }]);
   }
@@ -608,23 +618,23 @@ const tagTree = (data: SankeyResponse) => {
 };
 
 /**
- * Money flow through a namespace of tags, over a range of days: the diagram of its tag tree,
- * and under it the tags at one level with their amounts, which drill down to the budget items
- * behind a tag.
+ * Money flow through a namespace of tags: the diagram of its tag tree, money in on the left and
+ * money out on the right, and under it one level's blocks with their amounts, which drill down
+ * to the budget items behind a tag. From the tags the tag rules (and people) saved.
  */
 const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const chart = useChartTheme();
 
-  // URL-bound state: a budget period (the transactions filed under it), else a range of days.
+  // URL-bound state: a budget period (what is filed under it), else a range of days.
   const periodUuid = searchParams.get(PERIOD_PARAM) || null;
   const startDate = searchParams.get('start_date') || firstOfMonthISO();
   const endDate = searchParams.get('end_date') || todayLocal();
   const includeUntagged = searchParams.get('include_untagged') !== 'false';
   const includeTransfers = searchParams.get('include_transfers') === 'true';
-  // A measure the server takes, or the namespace's own: a URL's other spelling ('Actual')
-  // would be refused (400), so it reads as none.
+  // A measure the server takes, or the namespace's own: a URL's other spelling ('Actual', or the
+  // retired 'effective') would be refused (400), so it reads as none.
   const measureOverride: SankeyFlowMeasure | null = oneOf(TAG_REPORT_FLOW_MEASURES, searchParams.get('flow_measure')) ?? null;
 
   // Inline error UI below handles failures, so suppress the global error toast.
@@ -673,14 +683,13 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
 
   const diagram = useMemo((): { nodes: FlowNode[]; links: FlowLink[] } => {
     if (!data) return { nodes: [], links: [] };
-    // Each node carries the tag's own color (set on the Tags page) so the
-    // Sankey is colored per-tag. The synthetic "untagged" node ships a neutral
-    // gray from the backend. Links inherit a gradient from source→target.
+    // Each block carries its tag's own color (set on the Tags page), so the Sankey is colored
+    // per tag; the untagged and balance blocks ship a neutral gray from the server.
     const isValidHex = (c?: string | null) => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c);
     return {
       nodes: data.nodes.map((n) => ({ id: n.id, name: n.label, nodeColor: isValidHex(n.color) ? n.color : chart.axis })),
-      // As the server sent them: money flows left to right, income on the left, the namespace in
-      // the middle, what it went to on the right.
+      // As the server sent them: money in on the left, the namespace in the middle, money out
+      // (and what was saved) on the right.
       links: data.links,
     };
   }, [data, chart.axis]);
@@ -743,45 +752,43 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
   } else {
     const { parentOf, childrenOf } = tagTree(data);
     const rootId = tagNode(data.namespace.uuid);
-    const label = (id: string) => data.nodes.find((node) => node.id === id)?.label ?? id;
+    const nodeOf = (id: string) => data.nodes.find((node) => node.id === id);
+    const label = (id: string) => nodeOf(id)?.label ?? id;
     const colorOf = (id: string) => diagram.nodes.find((node) => node.id === id)?.nodeColor;
+    const sideText = (id: string) => (nodeOf(id)?.side === 'in' ? 'Money in' : 'Money out');
     // The drilled block, when this report has it; else the namespace itself.
-    const asked = searchParams.get(NODE_PARAM);
-    const askedId = asked === null ? null : asked === UNTAGGED ? UNTAGGED : tagNode(asked);
-    const currentId = askedId && askedId !== rootId && data.nodes.some((node) => node.id === askedId) ? askedId : rootId;
+    const askedId = nodeFromParam(data, searchParams.get(NODE_PARAM));
+    const currentId = askedId && askedId !== rootId ? askedId : rootId;
     const trailIds: string[] = [];
     for (let at: string | undefined = currentId; at !== undefined && trailIds.length <= data.nodes.length; at = parentOf.get(at)) trailIds.unshift(at);
     const trail: Crumb[] = trailIds.map((id, at) =>
-      at === trailIds.length - 1 ? { label: label(id) } : { label: label(id), node: id === rootId ? null : nodeParam(id) },
+      at === trailIds.length - 1 ? { label: label(id) } : { label: label(id), node: id === rootId ? null : id },
     );
-    const incomeCents = amountCents(data.totals.balance_check.income_total);
-    const directItems = data._drilldown[nodeParam(currentId)] ?? EMPTY_LIST;
-    // The Untagged block is the server's one total for everything untagged, the untagged income
-    // added to the untagged outflow. With income in it (an item that added money: its
-    // contribution is above zero) it is no share of income: it read 140% beside rows that are.
-    const untaggedHasIncome = (data._drilldown[UNTAGGED] ?? EMPTY_LIST).some((item) => amountCents(item.contribution) > 0);
-    // A tag's items all take money out, so their sizes are listed plain. A list that also has
-    // items that brought money in (Untagged can) keeps each one's sign, or a paycheck and a
-    // mortgage payment read alike.
-    const itemsMixed = directItems.some((item) => amountCents(item.contribution) > 0) && directItems.some((item) => amountCents(item.contribution) < 0);
-    const canDrill = (id: string) => (childrenOf.get(id)?.length ?? 0) > 0 || (data._drilldown[nodeParam(id)]?.length ?? 0) > 0;
+    const incomeCents = amountCents(data.totals.money_in);
+    const directItems = data._drilldown[currentId] ?? EMPTY_LIST;
+    // A block's lines are all on its side, so their sizes are listed plain; a list that also has
+    // a line the other way (a refund under a spending tag) keeps each one's sign.
+    const itemsMixed = directItems.some((item) => amountCents(item.amount) > 0) && directItems.some((item) => amountCents(item.amount) < 0);
+    const canDrill = (id: string) => (childrenOf.get(id)?.length ?? 0) > 0 || (data._drilldown[id]?.length ?? 0) > 0;
     const rows: FlowRow[] = [
       ...(childrenOf.get(currentId) ?? []).map((child) => ({
         key: child.id,
         label: label(child.id),
+        // At the top the blocks of both sides are listed: each says which.
+        ...(currentId === rootId ? { detail: sideText(child.id) } : {}),
         ...(colorOf(child.id) ? { color: colorOf(child.id) as string } : {}),
-        ...(canDrill(child.id) ? { node: nodeParam(child.id) } : {}),
+        ...(canDrill(child.id) ? { node: child.id } : {}),
         amount: child.value,
-        share: child.id === UNTAGGED && untaggedHasIncome ? '—' : shareText(amountCents(child.value), incomeCents),
+        share: shareText(amountCents(child.value), incomeCents),
       })),
-      // The budget items tagged with this very tag, and what each adds.
-      ...directItems.map((item) => ({
-        key: item.budget_item_uuid,
-        label: item.budget_item_name,
-        detail: ruleLabel(item.rule_applied),
-        to: `/budget-items/${item.budget_item_uuid}/view`,
-        amount: itemsMixed ? item.contribution : Math.abs(item.contribution),
-        share: shareText(Math.abs(amountCents(item.contribution)), incomeCents),
+      // What this very block adds itself, a budget item (or unfiled money) a line.
+      ...directItems.map((item, at) => ({
+        key: item.budget_item_uuid ?? `unfiled-${at}`,
+        label: item.label,
+        detail: `${item.count} ${data.namespace.flow_measure === 'allocated' ? (item.count === 1 ? 'budget month' : 'budget months') : item.count === 1 ? 'transaction' : 'transactions'}`,
+        ...(item.budget_item_uuid ? { to: `/budget-items/${item.budget_item_uuid}/view` } : {}),
+        amount: itemsMixed ? item.amount : Math.abs(item.amount),
+        share: shareText(Math.abs(amountCents(item.amount)), incomeCents),
       })),
     ];
     csv = {
@@ -789,38 +796,38 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
       fileName: `money-flow-${fileNamePart(data.namespace.name)}-${data.period.start_date ?? 'start'}-to-${data.period.end_date ?? 'end'}.csv`,
       build: () => flowCsv(trail, rows),
     };
-    const { income_total, outflow_total, unallocated_residual } = data.totals.balance_check;
-    const balanced = Math.abs(unallocated_residual) < 0.01;
+    const { money_in, money_out, saved, untagged_in, untagged_out } = data.totals;
     const flows = diagram.links.length;
     body = (
       <>
         <DiagramCard
           title={`${data.namespace.name} · ${data.period.basis === 'budget_period' && data.period.budget_period_name ? data.period.budget_period_name : rangeText(data.period.start_date, data.period.end_date)}`}
-          summary={`${flows} ${flows === 1 ? 'flow' : 'flows'} between ${diagram.nodes.length} tags; income ${ledgerMoney(income_total)}, outflow ${ledgerMoney(outflow_total)}.`}
+          summary={`${flows} ${flows === 1 ? 'flow' : 'flows'} between ${diagram.nodes.length} blocks; money in ${ledgerMoney(money_in)}, money out ${ledgerMoney(money_out)}.`}
           nodes={diagram.nodes}
           links={diagram.links}
-          emptyText="Nothing to chart for this period. Tag some budget items and try again."
-          onNodeClick={(id) => updateParam(NODE_PARAM, id === rootId || id === currentId ? null : nodeParam(id))}
+          emptyText="Nothing to chart for this period. Tag rules give this report's tags to transactions and budget items: add some under Settings, Tag rules."
+          onNodeClick={(id) => updateParam(NODE_PARAM, id === rootId || id === currentId ? null : id)}
         />
         <FlowTable
           column={currentId === rootId ? 'Tag' : 'Tag or budget item'}
           trail={trail}
           rows={rows}
-          emptyText="No contributing items."
+          emptyText="Nothing counted here."
           footer={
             <Flex gapX="5" gapY="1" wrap="wrap" className={SMALL_TEXT}>
               <Text color="gray">
-                Income <Money amount={income_total} />
+                Money in <Money amount={money_in} />
               </Text>
               <Text color="gray">
-                Outflow <Money amount={outflow_total} />
+                Money out <Money amount={money_out} />
               </Text>
-              <Text className={balanced ? TONE_TEXT.green : TONE_TEXT.amber}>
-                Residual <Money amount={unallocated_residual} />
+              <Text className={saved >= 0 ? TONE_TEXT.green : TONE_TEXT.amber}>
+                {saved >= 0 ? (data.namespace.flow_measure === 'allocated' ? 'Left unplanned' : 'Saved') : data.namespace.flow_measure === 'allocated' ? 'Planned beyond income' : 'From savings'}{' '}
+                <Money amount={Math.abs(saved)} />
               </Text>
-              {data.totals.untagged_total > 0 && (
+              {(untagged_in > 0 || untagged_out > 0) && (
                 <Text color="gray">
-                  Untagged <Money amount={data.totals.untagged_total} />
+                  Untagged <Money amount={untagged_in} /> in, <Money amount={untagged_out} /> out
                 </Text>
               )}
             </Flex>
@@ -835,7 +842,7 @@ const TagNamespaceView: React.FC<TagViewProps> = ({ rootTagUuid, roots }) => {
       {filters}
       {data && (
         <Text as="p" color="gray" className={SMALL_TEXT}>
-          {basisText(data.period)}
+          {basisText(data.period, data.namespace.flow_measure)}
         </Text>
       )}
       {body}

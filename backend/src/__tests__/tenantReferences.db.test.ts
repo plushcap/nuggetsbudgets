@@ -6,6 +6,7 @@ import { createTransactionsRoutes } from '../routes/transactions.js';
 import { createTagsRoutes } from '../routes/tags.js';
 import { createMerchantsRoutes } from '../routes/merchants.js';
 import { createImagesRoutes } from '../routes/images.js';
+import { createTagRulesRoutes } from '../routes/tagRules.js';
 import { createTestTenant, type TestTenant } from '../test/testTenant.js';
 import { testTenantContext } from '../test/tenantContext.js';
 import { withTenant, getDb } from '../db/withTenant.js';
@@ -73,6 +74,7 @@ describe('References between ledgers', () => {
     app.use('/api/tags', createTagsRoutes());
     app.use('/api/merchants', createMerchantsRoutes());
     app.use('/api/images', createImagesRoutes());
+    app.use('/api/tag-rules', createTagRulesRoutes());
     return app;
   }
 
@@ -139,6 +141,26 @@ describe('References between ledgers', () => {
           bMerchant.id,
         ])
       ).resolves.toBeDefined();
+    });
+
+    it("refuses B's tag rule giving A's tag, or naming A's merchant or budget item, and takes B's own", async () => {
+      // Off, so no rule of B's runs while the other cases write.
+      const ruleOf = (tagId: number) =>
+        b.pool.query<Ref>(
+          `INSERT INTO tag_rules (name, tag_id, conditions, is_active) VALUES ('Reference rule', $1, '{"match": "all", "conditions": []}', false) RETURNING id, uuid`,
+          [tagId]
+        );
+      expect((await pgError(ruleOf(aTag.id))).code).toBe(FK_VIOLATION);
+      const rule = (await ruleOf(bTag.id)).rows[0];
+      try {
+        for (const [column, id] of [['merchant_id', aMerchant.id], ['budget_item_id', aBudgetItem.id]] as const) {
+          const err = await pgError(b.pool.query(`INSERT INTO tag_rule_references (tag_rule_id, ${column}) VALUES ($1, $2)`, [rule.id, id]));
+          expect(err.code, column).toBe(FK_VIOLATION);
+        }
+        await expect(b.pool.query(`INSERT INTO tag_rule_references (tag_rule_id, merchant_id) VALUES ($1, $2)`, [rule.id, bMerchant.id])).resolves.toBeDefined();
+      } finally {
+        await b.pool.query('DELETE FROM tag_rules WHERE id = $1', [rule.id]);
+      }
     });
 
     it("refuses B's transaction pointing at A's merchant, budget item or tag", async () => {
@@ -237,13 +259,21 @@ describe('References between ledgers', () => {
       expect(res.body.code).toBe('INVALID_REFERENCE');
       await request(appB).post(`/api/tags/transaction/${bTransaction.uuid}`).send({ tag_id: bTag.id }).expect(201);
     });
+  });
 
-    it("PUT /merchants/:uuid with A's tag as its auto-tag is a 400", async () => {
-      const res = await request(appB)
-        .put(`/api/merchants/${bMerchant.uuid}`)
-        .send({ name: `B merchant ${stamp}`, transaction_auto_tag_id: aTag.id });
-      expect(res.status).toBe(400);
-      expect(res.body.field).toBe('transaction_auto_tag_id');
+  describe('routes that take uuids', () => {
+    it("POST /tag-rules with A's tag, merchant or budget item is a 400 INVALID_REFERENCE, and saves no rule", async () => {
+      const merchantIs = (uuid: string) => ({ field: 'group', conditions: [{ field: 'merchant', uuids: [uuid] }] });
+      const cases = [
+        [{ tag_uuid: aTag.uuid, conditions: merchantIs(bMerchant.uuid) }, 'tag_uuid'],
+        [{ tag_uuid: bTag.uuid, conditions: merchantIs(aMerchant.uuid) }, 'conditions (merchant)'],
+        [{ tag_uuid: bTag.uuid, conditions: { field: 'group', conditions: [{ field: 'budget_item', uuids: [aBudgetItem.uuid] }] } }, 'conditions (budget item)'],
+      ] as const;
+      for (const [body, field] of cases) {
+        const res = await request(appB).post('/api/tag-rules').send({ name: 'Foreign rule', ...body });
+        expect({ status: res.status, code: res.body.code, field: res.body.field }).toEqual({ status: 400, code: 'INVALID_REFERENCE', field });
+      }
+      expect((await b.pool.query(`SELECT 1 FROM tag_rules WHERE name = 'Foreign rule'`)).rowCount).toBe(0);
     });
   });
 

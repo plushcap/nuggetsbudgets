@@ -71,37 +71,35 @@ const reportRoots: z.input<typeof reportRootListResponseSchema> = [
   },
 ];
 
-// Spending > Food > Groceries, Spending > Fun, and what is untagged.
+// Income in; Spending > Food > Groceries and Spending > Fun out; what is untagged; what was saved.
 const flow: z.input<typeof sankeyResponseSchema> = {
   namespace: { uuid: rootUuid, name: 'Spending', flow_measure: 'actual', max_depth: 2 },
-  period: { start_date: '2026-03-01', end_date: '2026-03-14', budget_period_uuid: null, budget_period_name: null, basis: 'dates' },
+  period: { start_date: '2026-03-01', end_date: '2026-03-14', budget_period_uuid: null, budget_period_name: null, basis: 'dates', planned_periods: null },
   direction: 'lr',
   nodes: [
-    { id: `tag:${rootUuid}`, label: 'Spending', level: 0, color: '#aa5500' },
-    { id: `tag:${tag(2)}`, label: 'Food', level: 1, color: '#22aa55' },
-    { id: `tag:${tag(3)}`, label: 'Groceries', level: 2, color: '#118844' },
-    { id: `tag:${tag(4)}`, label: 'Fun', level: 1, color: '#aa22aa' },
-    { id: 'untagged', label: 'Untagged', level: 1, color: '#9ca3af' },
+    { id: `tag:${rootUuid}`, label: 'Spending', level: 0, color: '#aa5500', side: 'root', kind: 'root', tag_uuid: rootUuid, value: 1000 },
+    { id: `in:${tag(5)}`, label: 'Income', level: 1, color: '#2255aa', side: 'in', kind: 'tag', tag_uuid: tag(5), value: 1000 },
+    { id: `out:${tag(2)}`, label: 'Food', level: 1, color: '#22aa55', side: 'out', kind: 'tag', tag_uuid: tag(2), value: 300 },
+    { id: `out:${tag(3)}`, label: 'Groceries', level: 2, color: '#118844', side: 'out', kind: 'tag', tag_uuid: tag(3), value: 250 },
+    { id: `out:${tag(4)}`, label: 'Fun', level: 1, color: '#aa22aa', side: 'out', kind: 'tag', tag_uuid: tag(4), value: 75.5 },
+    { id: 'out:untagged', label: 'Untagged', level: 1, color: '#9ca3af', side: 'out', kind: 'untagged', tag_uuid: null, value: 20 },
+    { id: 'saved', label: 'Saved', level: 1, color: '#64748b', side: 'out', kind: 'balance', tag_uuid: null, value: 604.5 },
   ],
   links: [
-    { source: `tag:${rootUuid}`, target: `tag:${tag(2)}`, value: 300 },
-    { source: `tag:${tag(2)}`, target: `tag:${tag(3)}`, value: 250 },
-    { source: `tag:${rootUuid}`, target: `tag:${tag(4)}`, value: 75.5 },
-    { source: `tag:${rootUuid}`, target: 'untagged', value: 20 },
+    { source: `in:${tag(5)}`, target: `tag:${rootUuid}`, value: 1000 },
+    { source: `tag:${rootUuid}`, target: `out:${tag(2)}`, value: 300 },
+    { source: `out:${tag(2)}`, target: `out:${tag(3)}`, value: 250 },
+    { source: `tag:${rootUuid}`, target: `out:${tag(4)}`, value: 75.5 },
+    { source: `tag:${rootUuid}`, target: 'out:untagged', value: 20 },
+    { source: `tag:${rootUuid}`, target: 'saved', value: 604.5 },
   ],
-  totals: {
-    by_root_child: [
-      { tag_uuid: tag(2), label: 'Food', total: 300 },
-      { tag_uuid: tag(4), label: 'Fun', total: 75.5 },
-    ],
-    untagged_total: 20,
-    balance_check: { income_total: 1000, outflow_total: 395.5, unallocated_residual: 604.5 },
-  },
+  totals: { money_in: 1000, money_out: 395.5, saved: 604.5, untagged_in: 0, untagged_out: 20 },
   _drilldown: {
-    [tag(2)]: [{ budget_item_uuid: uuidFor(3, 21), budget_item_name: 'Dining out', contribution: -50, rule_applied: 'expense_transactions' }],
-    [tag(3)]: [{ budget_item_uuid: uuidFor(3, 22), budget_item_name: 'Supermarket', contribution: -250, rule_applied: 'actual_override' }],
-    [tag(4)]: [{ budget_item_uuid: uuidFor(3, 23), budget_item_name: 'Fun money', contribution: -75.5, rule_applied: 'expense_transactions' }],
-    untagged: [{ budget_item_uuid: uuidFor(3, 24), budget_item_name: 'Odds and ends', contribution: -20, rule_applied: 'expense_transactions' }],
+    [`in:${tag(5)}`]: [{ label: 'Salary', budget_item_uuid: uuidFor(3, 20), amount: 1000, count: 2 }],
+    [`out:${tag(2)}`]: [{ label: 'Dining out', budget_item_uuid: uuidFor(3, 21), amount: -50, count: 3 }],
+    [`out:${tag(3)}`]: [{ label: 'Supermarket', budget_item_uuid: uuidFor(3, 22), amount: -250, count: 5 }],
+    [`out:${tag(4)}`]: [{ label: 'Fun money', budget_item_uuid: uuidFor(3, 23), amount: -75.5, count: 1 }],
+    'out:untagged': [{ label: 'Odds and ends', budget_item_uuid: uuidFor(3, 24), amount: -20, count: 1 }],
   },
 };
 
@@ -284,21 +282,34 @@ describe('Money flow: the budget method (the default view)', () => {
 describe('Money flow: a tag namespace', () => {
   pinTimeZone('UTC', '2026-03-14T12:00:00Z');
   const path = `/reports/sankey/${rootUuid}`;
+  const topRows = [
+    ['IncomeMoney in', '$1,000.00', '100.0%'],
+    ['FoodMoney out', '$300.00', '30.0%'],
+    ['FunMoney out', '$75.50', '7.6%'],
+    ['UntaggedMoney out', '$20.00', '2.0%'],
+    ['SavedMoney out', '$604.50', '60.5%'],
+  ];
 
-  it("lists the namespace's top tags with their share of income, and its balance check", async () => {
+  it("lists the namespace's blocks of both sides with their share of money in, and the balance", async () => {
     renderReport(path);
-    expect(await tableRows()).toEqual([
-      ['Food', '$300.00', '30.0%'],
-      ['Fun', '$75.50', '7.6%'],
-      ['Untagged', '$20.00', '2.0%'],
-    ]);
+    expect(await tableRows()).toEqual(topRows);
     // The first of the month through today, as the report is asked for.
     const asked = api.calls('GET /reports/sankey/:uuid')[0];
     expect([asked.query.get('start_date'), asked.query.get('end_date')]).toEqual(['2026-03-01', '2026-03-14']);
     expect(screen.getByText('Spending · Mar 1 – Mar 14, 2026')).toBeInTheDocument();
-    expect(screen.getByText(/^Income/).textContent).toBe('Income $1,000.00');
-    expect(screen.getByText(/^Outflow/).textContent).toBe('Outflow $395.50');
-    expect(screen.getByText(/^Residual/).textContent).toBe('Residual $604.50');
+    // The footer's figures (the rows' "Money in" and "Money out" say which side a block is on).
+    const footer = (prefix: string) => screen.getAllByText(new RegExp(`^${prefix}`)).map((el) => el.textContent).find((text) => text?.includes('$'));
+    expect(footer('Money in')).toBe('Money in $1,000.00');
+    expect(footer('Money out')).toBe('Money out $395.50');
+    expect(footer('Saved')).toBe('Saved $604.50');
+  });
+
+  it('says From savings when more went out than came in', async () => {
+    renderReport(path, {
+      'GET /reports/sankey/:uuid': { ...flow, totals: { ...flow.totals, saved: -25 } },
+    });
+    await tableRows();
+    expect(screen.getByText(/^From savings/).textContent).toBe('From savings $25.00');
   });
 
   it("exports the namespace's table as CSV, named for its days", async () => {
@@ -308,49 +319,33 @@ describe('Money flow: a tag namespace', () => {
     await waitFor(() => expect(saved.files).toHaveLength(1));
     expect(saved.files[0].name).toBe('money-flow-spending-2026-03-01-to-2026-03-14.csv');
     expect(await saved.files[0].blob.text()).toBe(
-      ['level,name,detail,amount,share_of_income', 'Spending,Food,,300.00,30.0%', 'Spending,Fun,,75.50,7.6%', 'Spending,Untagged,,20.00,2.0%'].join('\n'),
+      [
+        'level,name,detail,amount,share_of_income',
+        'Spending,Income,Money in,1000.00,100.0%',
+        'Spending,Food,Money out,300.00,30.0%',
+        'Spending,Fun,Money out,75.50,7.6%',
+        'Spending,Untagged,Money out,20.00,2.0%',
+        'Spending,Saved,Money out,604.50,60.5%',
+      ].join('\n'),
     );
   });
 
-  // The server's untagged total adds untagged income to untagged outflow: 20 out and 1,000 in read "102.0% of income".
-  it('gives the Untagged row no share of income when untagged income is part of it', async () => {
-    renderReport(path, {
+  it("keeps each line's sign in a drilled list that has money in and money out", async () => {
+    renderReport(`${path}?node=out:${tag(4)}`, {
       'GET /reports/sankey/:uuid': {
         ...flow,
-        links: flow.links.map((link) => (link.target === 'untagged' ? { ...link, value: 1020 } : link)),
-        totals: { ...flow.totals, untagged_total: 1020 },
         _drilldown: {
           ...flow._drilldown,
-          untagged: [
-            ...(flow._drilldown['untagged'] ?? []),
-            { budget_item_uuid: uuidFor(3, 25), budget_item_name: 'Wages', contribution: 1000, rule_applied: 'actual_override' },
+          [`out:${tag(4)}`]: [
+            { label: 'Fun money', budget_item_uuid: uuidFor(3, 23), amount: -85.5, count: 2 },
+            { label: 'Not filed under a budget item', budget_item_uuid: null, amount: 10, count: 1 },
           ],
         },
       },
     });
     expect(await tableRows()).toEqual([
-      ['Food', '$300.00', '30.0%'],
-      ['Fun', '$75.50', '7.6%'],
-      ['Untagged', '$1,020.00', '—'],
-    ]);
-  });
-
-  it('keeps each item\'s sign in a drilled list that has money in and money out', async () => {
-    renderReport(`${path}?node=untagged`, {
-      'GET /reports/sankey/:uuid': {
-        ...flow,
-        _drilldown: {
-          ...flow._drilldown,
-          untagged: [
-            ...(flow._drilldown['untagged'] ?? []),
-            { budget_item_uuid: uuidFor(3, 25), budget_item_name: 'Wages', contribution: 1000, rule_applied: 'actual_override' },
-          ],
-        },
-      },
-    });
-    expect(await tableRows()).toEqual([
-      ['Odds and endsExpense transactions', '($20.00)', '2.0%'],
-      ['WagesActual (override)', '$1,000.00', '100.0%'],
+      ['Fun money2 transactions', '($85.50)', '8.6%'],
+      ['Not filed under a budget item1 transaction', '$10.00', '1.0%'],
     ]);
   });
 
@@ -358,33 +353,38 @@ describe('Money flow: a tag namespace', () => {
     renderReport(path);
     await tableRows();
     await userEvent.click(screen.getByRole('link', { name: 'Food' }));
-    // The tag under it, then the budget item tagged Food itself.
+    // The tag under it, then the budget item whose money is Food's own.
     await waitFor(async () =>
       expect(await tableRows()).toEqual([
         ['Groceries', '$250.00', '25.0%'],
-        ['Dining outExpense transactions', '$50.00', '5.0%'],
+        ['Dining out3 transactions', '$50.00', '5.0%'],
       ]),
     );
     await userEvent.click(screen.getByRole('link', { name: 'Groceries' }));
-    await waitFor(async () => expect(await tableRows()).toEqual([['SupermarketActual (override)', '$250.00', '25.0%']]));
+    await waitFor(async () => expect(await tableRows()).toEqual([['Supermarket5 transactions', '$250.00', '25.0%']]));
     expect(screen.getByRole('link', { name: 'Supermarket' })).toHaveAttribute('href', `/budget-items/${uuidFor(3, 22)}/view`);
 
     const trail = within(screen.getByRole('navigation', { name: 'Drill-down trail' }));
     expect(trail.getByRole('link', { name: 'Spending' })).toBeInTheDocument();
     expect(trail.getByText('Groceries')).toHaveAttribute('aria-current', 'page');
     await userEvent.click(trail.getByRole('link', { name: 'Food' }));
-    await waitFor(async () => expect((await tableRows()).map((row) => row[0])).toEqual(['Groceries', 'Dining outExpense transactions']));
+    await waitFor(async () => expect((await tableRows()).map((row) => row[0])).toEqual(['Groceries', 'Dining out3 transactions']));
   });
 
   it('drills into a block clicked on the diagram, and back out when the namespace itself is clicked', async () => {
     renderReport(path);
     await tableRows();
     await userEvent.click(screen.getByRole('button', { name: 'Block Untagged' }));
-    await waitFor(async () => expect(await tableRows()).toEqual([['Odds and endsExpense transactions', '$20.00', '2.0%']]));
-    expect(screen.getByTestId('where').textContent).toContain('node=untagged');
+    await waitFor(async () => expect(await tableRows()).toEqual([['Odds and ends1 transaction', '$20.00', '2.0%']]));
+    expect(screen.getByTestId('where').textContent).toContain('node=out%3Auntagged');
 
     await userEvent.click(screen.getByRole('button', { name: 'Block Spending' }));
-    await waitFor(async () => expect((await tableRows()).map((row) => row[0])).toEqual(['Food', 'Fun', 'Untagged']));
+    await waitFor(async () => expect((await tableRows()).map((row) => row[0])).toEqual(topRows.map((row) => row[0])));
+  });
+
+  it("opens an address of the page before money in had its own side on that tag's block", async () => {
+    renderReport(`${path}?node=untagged`);
+    expect(await tableRows()).toEqual([['Odds and ends1 transaction', '$20.00', '2.0%']]);
   });
 
   it('says it counts the transactions dated in its days', async () => {
@@ -393,11 +393,25 @@ describe('Money flow: a tag namespace', () => {
     expect(screen.getByText('Transactions dated Mar 1 – Mar 14, 2026')).toBeInTheDocument();
   });
 
+  it('says Planned counts the budget months wholly inside its days', async () => {
+    renderReport(`${path}?flow_measure=allocated`, {
+      'GET /reports/sankey/:uuid': {
+        ...flow,
+        namespace: { ...flow.namespace, flow_measure: 'allocated' },
+        period: { ...flow.period, planned_periods: 2 },
+      },
+    });
+    await tableRows();
+    expect(api.calls('GET /reports/sankey/:uuid')[0]?.query.get('flow_measure_override')).toBe('allocated');
+    expect(screen.getByText('Planned amounts of the 2 budget months wholly inside Mar 1 – Mar 14, 2026')).toBeInTheDocument();
+    expect(screen.getByText(/^Left unplanned/).textContent).toBe('Left unplanned $604.50');
+  });
+
   it("asks for a budget period's report by the period, and says it counts what is filed under it", async () => {
     renderReport(`${path}?budget_period=${march.uuid}`, {
       'GET /reports/sankey/:uuid': {
         ...flow,
-        period: { start_date: '2026-03-01', end_date: '2026-03-31', budget_period_uuid: march.uuid, budget_period_name: 'March 2026', basis: 'budget_period' },
+        period: { start_date: '2026-03-01', end_date: '2026-03-31', budget_period_uuid: march.uuid, budget_period_name: 'March 2026', basis: 'budget_period', planned_periods: null },
       },
     });
     await tableRows();
@@ -420,114 +434,47 @@ describe('Money flow: a tag namespace', () => {
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/reports/sankey?period=2026-02'));
   });
 
-  it('has no way to flip the diagram: money flows left to right', async () => {
+  it('draws the links as the server sent them: money in on the left, the root in the middle, money out on the right', async () => {
     renderReport(path);
     await tableRows();
-    expect(bands()[0]).toBe(`tag:${rootUuid} > tag:${tag(2)}: 300`);
+    expect(bands()).toEqual([
+      `in:${tag(5)} > tag:${rootUuid}: 1000`,
+      `tag:${rootUuid} > out:${tag(2)}: 300`,
+      `out:${tag(2)} > out:${tag(3)}: 250`,
+      `tag:${rootUuid} > out:${tag(4)}: 75.5`,
+      `tag:${rootUuid} > out:untagged: 20`,
+      `tag:${rootUuid} > saved: 604.5`,
+    ]);
     expect(screen.queryByRole('button', { name: /flip/i })).toBeNull();
   });
 
-  describe('with income: the server sends its links income-left', () => {
-    // Cash flow > Income > Salary (income: its links run toward the root), Cash flow > Food >
-    // Groceries (outflow: away from it), and what is untagged. These are the links the server
-    // sends, and the ones the page before the redesign gave the diagram as they came.
-    const cash = uuidFor(9, 20);
-    const t = (n: number) => uuidFor(9, 20 + n);
-    const incomeFlow: z.input<typeof sankeyResponseSchema> = {
-      ...flow,
-      namespace: { uuid: cash, name: 'Cash flow', flow_measure: 'effective', max_depth: 2 },
-      nodes: [
-        { id: `tag:${t(3)}`, label: 'Salary', level: 2, color: '#118844' },
-        { id: `tag:${t(1)}`, label: 'Income', level: 1, color: '#22aa55' },
-        { id: `tag:${cash}`, label: 'Cash flow', level: 0, color: '#334455' },
-        { id: `tag:${t(4)}`, label: 'Groceries', level: 2, color: '#aa2222' },
-        { id: `tag:${t(2)}`, label: 'Food', level: 1, color: '#cc3333' },
-        { id: 'untagged', label: 'Untagged', level: 1, color: '#9ca3af' },
-      ],
-      links: [
-        { source: `tag:${cash}`, target: `tag:${t(2)}`, value: 400 },
-        { source: `tag:${t(1)}`, target: `tag:${cash}`, value: 3000 },
-        { source: `tag:${t(3)}`, target: `tag:${t(1)}`, value: 3000 },
-        { source: `tag:${t(2)}`, target: `tag:${t(4)}`, value: 400 },
-        { source: `tag:${cash}`, target: 'untagged', value: 50 },
-      ],
-      totals: {
-        by_root_child: [
-          { tag_uuid: t(1), label: 'Income', total: 3000 },
-          { tag_uuid: t(2), label: 'Food', total: 400 },
-        ],
-        untagged_total: 50,
-        balance_check: { income_total: 3000, outflow_total: 450, unallocated_residual: 2550 },
-      },
-      _drilldown: {},
-    };
-    const incomePath = `/reports/sankey/${cash}?start_date=2026-03-01&end_date=2026-03-14`;
-    const leftToRight = [
-      `tag:${cash} > tag:${t(2)}: 400`,
-      `tag:${t(1)} > tag:${cash}: 3000`,
-      `tag:${t(3)} > tag:${t(1)}: 3000`,
-      `tag:${t(2)} > tag:${t(4)}: 400`,
-      `tag:${cash} > untagged: 50`,
-    ];
-
-    it('draws the links as the server sent them: Salary feeding Income feeding the root, what it went to on the right', async () => {
-      renderReport(incomePath, { 'GET /reports/sankey/:uuid': incomeFlow });
+  it.each(['direction=rl', 'flip=1', 'direction=rl&flip=1'])(
+    'keeps money flowing left to right with an old address setting (%s), and drops it at the next change',
+    async (old) => {
+      renderReport(`${path}?${old}`);
       await tableRows();
-      expect(bands()).toEqual(leftToRight);
-      expect(screen.queryByText(/Flipped/)).toBeNull();
-      // The data table under the diagram says which way the money went: Salary into Income.
-      await userEvent.click(screen.getByRole('button', { name: 'Show data' }));
-      const data = within(screen.getAllByRole('table')[0] as HTMLElement).getAllByRole('row').slice(1).map((row) => [...row.querySelectorAll('th, td')].slice(0, 2).map((cell) => cell.textContent));
-      expect(data).toEqual([
-        ['Cash flow', 'Food'],
-        ['Income', 'Cash flow'],
-        ['Salary', 'Income'],
-        ['Food', 'Groceries'],
-        ['Cash flow', 'Untagged'],
-      ]);
-    });
-
-    it.each(['direction=rl', 'flip=1', 'direction=rl&flip=1'])(
-      'keeps money flowing left to right with an old address setting (%s), and drops it at the next change',
-      async (old) => {
-        renderReport(`${incomePath}&${old}`, { 'GET /reports/sankey/:uuid': incomeFlow });
-        await tableRows();
-        expect(bands()).toEqual(leftToRight);
-
-        await userEvent.click(screen.getByRole('button', { name: 'Transfers' }));
-        await waitFor(() => expect(screen.getByTestId('where').textContent).toContain('include_transfers=true'));
-        const where = screen.getByTestId('where').textContent ?? '';
-        expect(where).not.toContain('direction');
-        expect(where).not.toContain('flip');
-        expect(bands()).toEqual(leftToRight);
-      },
-    );
-
-    it('drops old address settings when switching namespace', async () => {
-      const other = uuidFor(9, 30);
-      renderReport(`${incomePath}&flip=1&direction=rl`, {
-        'GET /reports/sankey/:uuid': incomeFlow,
-        'GET /tags/report-roots': [
-          ...reportRoots,
-          { ...reportRoots[0], id: 2, uuid: other, name: 'Who for' },
-        ],
-      });
-      await tableRows();
-      await userEvent.click(screen.getByRole('combobox', { name: 'Namespace' }));
-      await userEvent.click(await screen.findByRole('option', { name: /Who for/ }));
-      await waitFor(() => expect(screen.getByTestId('where').textContent).toContain(`/reports/sankey/${other}?`));
+      await userEvent.click(screen.getByRole('button', { name: 'Transfers' }));
+      await waitFor(() => expect(screen.getByTestId('where').textContent).toContain('include_transfers=true'));
       const where = screen.getByTestId('where').textContent ?? '';
-      expect(where).not.toContain('flip');
       expect(where).not.toContain('direction');
-    });
-
-    it('does not ask the server for a direction', async () => {
-      renderReport(`${incomePath}&direction=rl`, { 'GET /reports/sankey/:uuid': incomeFlow });
-      await tableRows();
+      expect(where).not.toContain('flip');
       const calls = api.calls('GET /reports/sankey/:uuid');
-      expect(calls).toHaveLength(1);
-      expect(calls[0]?.query.has('direction')).toBe(false);
+      expect(calls.every((call) => !call.query.has('direction'))).toBe(true);
+    },
+  );
+
+  it('drops old address settings when switching namespace', async () => {
+    const other = uuidFor(9, 30);
+    renderReport(`${path}?flip=1&direction=rl`, {
+      'GET /tags/report-roots': [...reportRoots, { ...reportRoots[0], id: 2, uuid: other, name: 'Who for' }],
     });
+    await tableRows();
+    await userEvent.click(screen.getByRole('combobox', { name: 'Namespace' }));
+    await userEvent.click(await screen.findByRole('option', { name: /Who for/ }));
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toContain(`/reports/sankey/${other}`));
+    const where = screen.getByTestId('where').textContent ?? '';
+    expect(where).not.toContain('flip');
+    expect(where).not.toContain('direction');
   });
 
   it('asks again without untagged items, or with transfers, when a chip is pressed', async () => {

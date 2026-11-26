@@ -24,7 +24,7 @@ function Bill({ values }: { values: Partial<BillFormData> }) {
     billForm = form;
   });
   return (
-    <BillFormFields form={form} tags={[]} selectedTags={[]} onTagsChange={vi.fn()} autoTag={null} onAutoTagChange={vi.fn()} />
+    <BillFormFields form={form} tags={[]} selectedTags={[]} onTagsChange={vi.fn()} />
   );
 }
 

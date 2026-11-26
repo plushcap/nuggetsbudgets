@@ -16,15 +16,31 @@ import { registerTool, type ToolContext } from './helpers.js';
  * side (POST /api/transactions/:uuid/tags/:tagUuid), which is idempotent
  * (ON CONFLICT DO NOTHING). The same shape works for removal.
  *
- * REPORT NAMESPACES
- * Top-level tags can be marked as "report namespaces" via
- * `set_tag_report_root`. A namespace is the root tag plus its entire
- * descendant tree. A budget item may carry at most ONE tag per namespace
- * (enforced server-side). Use `set_budget_item_namespace_tag` to assign
- * a namespace tag — it replaces any existing namespace tagging in one call.
+ * REPORT ROOTS
+ * Top-level tags can be marked as report roots ("report namespaces") via
+ * `set_tag_report_root`: the root tag plus its descendant tree, which the Sankey report
+ * reads. A transaction or budget item carries at most ONE tag of each root; tagging one
+ * by hand with a tag of a root replaces the root's tag it had.
+ *
+ * AUTOMATIC TAGS come from tag rules (tagRules.ts); the tagging answers say how each tag
+ * came (`tagging_type`, `tag_rule_uuid`, `tag_rule_name`). A tag taken off by hand stays
+ * off: no rule puts it back.
  *
  * A savings goal isn't a budget item and takes no tags.
  */
+
+/** A rule's name can be a merchant's (a rule made from a merchant's automatic tag), which a bank's payee can create. */
+const TAGGING_UNTRUSTED_FIELDS = ['tag_rule_name'] as const;
+
+/** How the tagging answers say where each tag came from. */
+const TAGGING_ORIGIN =
+  'Each tag says how it came: tagging_type manual (a person, or a one-way tag rule, added it: it stays until a person takes it off) or auto (a two-way tag rule keeps it, and it comes off when no rule gives it), with tag_rule_uuid and tag_rule_name of the rule that added it (null for a person’s).';
+
+/** What a hand tag does to a report root's tag and to the rules; `rule` is the tag rule that would do it for many. */
+const handTag = (rule: string) =>
+  'A tag of a report root (list_report_roots) replaces the tag of that root it had, a person’s or a rule’s: there is one tag a root, and a hand tag of a root wins over every tag rule. A rule’s tag added by hand becomes a hand tag, and a tag taken off by hand before can come back this way. ' +
+  `To tag everything that matches a condition, now and from now on, make a tag rule (${rule}) instead of tagging one at a time.`;
+
 export function registerTagTools(server: McpServer, ctx: ToolContext): void {
   registerTool(server, ctx, {
     name: 'list_tags',
@@ -49,7 +65,7 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
     name: 'create_tag',
     title: 'Create tag',
     description:
-      'Create a new tag. Only `name` is required. To create a child tag, supply the parent’s numeric `parentId` (from list_tags). Hierarchy is capped at 4 levels. Namespace/flow-measure flags are set separately via `set_tag_report_root`.',
+      'Create a new tag. Only `name` is required. To create a child tag, supply the parent’s numeric `parentId` (from list_tags). Hierarchy is capped at 4 levels. Report-root and flow-measure flags are set separately via `set_tag_report_root`; tag rules (create_tag_rule) give a tag automatically.',
     inputSchema: {
       name: z.string().min(1).max(100),
       color: z.string().optional().describe('Hex color, e.g. "#3B82F6". Defaults to a Nuggets blue.'),
@@ -118,9 +134,10 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
   registerTool(server, ctx, {
     name: 'list_transaction_tags',
     title: 'List tags on a transaction',
-    description: 'Return all tags currently associated with a transaction.',
+    description: 'Return all tags currently associated with a transaction, by name, with their hierarchy path. ' + TAGGING_ORIGIN,
     inputSchema: { transactionUuid: z.string().uuid() },
     readOnly: true,
+    untrustedFields: TAGGING_UNTRUSTED_FIELDS,
     handler: async ({ transactionUuid }, { client }) =>
       client.get(apiPath`/api/tags/transaction/${transactionUuid}`),
   });
@@ -129,7 +146,7 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
     name: 'add_tag_to_transaction',
     title: 'Tag a transaction',
     description:
-      'Apply a tag to a transaction. Idempotent — calling it twice with the same pair is a no-op rather than an error.',
+      'Apply a tag to a transaction by hand. Idempotent — calling it twice with the same pair is a no-op rather than an error. ' + handTag('create_tag_rule'),
     inputSchema: {
       transactionUuid: z.string().uuid(),
       tagUuid: z.string().uuid(),
@@ -142,7 +159,8 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
   registerTool(server, ctx, {
     name: 'remove_tag_from_transaction',
     title: 'Remove a tag from a transaction',
-    description: 'Detach a tag from a transaction. No-op if the tag wasn’t attached.',
+    description:
+      'Detach a tag from a transaction. No-op if the tag wasn’t attached. A tag a person takes off stays off: no tag rule puts it back (another rule may give another tag of its report root). To stop a rule tagging, change or turn off the rule (update_tag_rule).',
     inputSchema: {
       transactionUuid: z.string().uuid(),
       tagUuid: z.string().uuid(),
@@ -156,9 +174,9 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
 
   registerTool(server, ctx, {
     name: 'list_report_roots',
-    title: 'List report-namespace tags',
+    title: 'List report-root tags',
     description:
-      'Return all tags marked as report namespaces (is_report_root = true), with their flow measure, descendant count, and how many budget items are tagged inside the namespace. Use this to discover existing namespaces before tagging budget items or running a Sankey report.',
+      'Return all tags marked as report roots (report namespaces, is_report_root = true), with their flow measure, descendant count, and how many budget items are tagged inside the root (budget_item_tagging_count). Use this to discover the roots before tagging transactions or budget items, writing tag rules for them, or running a Sankey report. A transaction or budget item has at most one tag of each root.',
     inputSchema: {},
     readOnly: true,
     handler: async (_args, { client }) => client.get('/api/tags/report-roots'),
@@ -166,14 +184,14 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
 
   registerTool(server, ctx, {
     name: 'set_tag_report_root',
-    title: 'Mark a tag as a report namespace (or unmark it)',
+    title: 'Mark a tag as a report root (or unmark it)',
     description:
-      'Set or unset a top-level tag as a report namespace root. Only level-0 tags (parent_id = null) qualify. Optionally set the flow measure: "actual" (transactions only), "allocated" (budget allocations only), or "effective" (hybrid, default — recommended).',
+      'Set or unset a top-level tag as a report root (a report namespace: the tag and its tree, which the Sankey report reads). Only level-0 tags (parent_id = null) qualify. A transaction or budget item has at most one tag of a root: inside one, the first matching tag rule in the ledger’s order gives it (reorder_tag_rules), and a hand tag wins. Marking a tag a root that a transaction or budget item has two tags of by hand is refused (409 NAMESPACE_CONFLICT): take one off first. Marking or unmarking a root runs the tag rules again (seconds on a big ledger). Optionally set the flow measure: "actual" (the transactions, the default) or "allocated" (the budget items’ planned amounts, which the app calls Planned).',
     inputSchema: {
       uuid: z.string().uuid(),
       isReportRoot: z.boolean(),
       reportFlowMeasure: z.enum(TAG_REPORT_FLOW_MEASURES).optional()
-        .describe('Only meaningful when is_report_root = true. Defaults to "effective" on new namespaces.'),
+        .describe('Only meaningful when isReportRoot is true: "actual" (the default) or "allocated".'),
     },
     destructive: true,
     handler: async ({ uuid, isReportRoot, reportFlowMeasure }, { client }) => {
@@ -189,9 +207,10 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
     name: 'list_budget_item_tags',
     title: 'List tags on a budget item',
     description:
-      'Return all tags currently applied to the given budget item, grouped by namespace via report_root_id / report_root_name.',
+      'Return all tags currently applied to the given budget item, by report root (report_root_id / report_root_uuid / report_root_name; none last), then name. ' + TAGGING_ORIGIN,
     inputSchema: { budgetItemUuid: z.string().uuid() },
     readOnly: true,
+    untrustedFields: TAGGING_UNTRUSTED_FIELDS,
     handler: async ({ budgetItemUuid }, { client }) =>
       client.get(apiPath`/api/tags/budget-items/${budgetItemUuid}/tags`),
   });
@@ -200,7 +219,7 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
     name: 'add_tag_to_budget_item',
     title: 'Add a tag to a budget item',
     description:
-      'Attach a tag to a budget item. For freeform (non-namespace) tags this is the right tool. For namespace tags, prefer `set_budget_item_namespace_tag` — this tool will fail with NAMESPACE_CONFLICT if the budget item already has a tag in the same report namespace.',
+      'Attach a tag to a budget item by hand (the Sankey report’s Planned measure counts its planned amounts by its tag). A tag it has by hand already is refused (409). ' + handTag('create_tag_rule with appliesTo budget_items'),
     inputSchema: {
       budgetItemUuid: z.string().uuid(),
       tagId: z.coerce.number().int().describe('Numeric id of the tag (from list_tags).'),
@@ -214,7 +233,7 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
     name: 'remove_tag_from_budget_item',
     title: 'Remove a tag from a budget item',
     description:
-      'Detach a specific tag from a budget item.',
+      'Detach a specific tag from a budget item. A tag a person takes off stays off: no tag rule puts it back (another rule may give another tag of its report root). To stop a rule tagging, change or turn off the rule (update_tag_rule).',
     inputSchema: {
       budgetItemUuid: z.string().uuid(),
       tagId: z.coerce.number().int().describe('Numeric id of the tag to remove (from list_budget_item_tags).'),
@@ -222,23 +241,5 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
     destructive: true,
     handler: async ({ budgetItemUuid, tagId }, { client }) =>
       client.request('DELETE', apiPath`/api/tags/budget-items/${budgetItemUuid}/tags/${tagId}`),
-  });
-
-  registerTool(server, ctx, {
-    name: 'set_budget_item_namespace_tag',
-    title: 'Set or clear a budget item\'s tag within a report namespace',
-    description:
-      'Replace-or-clear the budget item\'s namespace-scoped tag in one call. Pass tagUuid = null to clear the existing namespace tag. The provided tag must descend from the given report root, or the call fails. PRIMARY TOOL for assigning namespace tags — handles the one-tag-per-namespace rule automatically.',
-    inputSchema: {
-      budgetItemUuid: z.string().uuid(),
-      rootTagUuid: z.string().uuid().describe('The report-namespace root tag\'s uuid (from list_report_roots).'),
-      tagUuid: z.string().uuid().nullable().describe('Uuid of the tag to apply, or null to clear the namespace tag for this item.'),
-    },
-    destructive: true,
-    handler: async ({ budgetItemUuid, rootTagUuid, tagUuid }, { client }) =>
-      client.put(
-        apiPath`/api/tags/budget-items/${budgetItemUuid}/namespace/${rootTagUuid}`,
-        { tag_uuid: tagUuid }
-      ),
   });
 }

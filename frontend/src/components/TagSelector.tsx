@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
-import { Badge, Flex, IconButton, Text } from '@radix-ui/themes';
-import { Tag as TagIcon, Plus, X } from 'lucide-react';
+import { Badge, Flex, IconButton, Text, Tooltip } from '@radix-ui/themes';
+import { Tag as TagIcon, Plus, Wand2, X } from 'lucide-react';
 import type { Tag } from '../services/api';
 import type { TransactionTag } from '@nuggets/shared';
 import Combobox, { type ComboboxOption } from './Combobox';
@@ -53,6 +53,11 @@ export interface TagSelectorProps<T extends TransactionTag = Tag> {
    * so a refused field is focused on the trigger itself. Without one it makes its own.
    */
   id?: string | undefined;
+  /**
+   * Who put a chosen tag on, when it wasn't a person ("Added by the rule …"), or null: the chip
+   * shows a rule mark with it as its tooltip, and its remove button says it.
+   */
+  chipOrigin?: ((tag: T) => string | null) | undefined;
 }
 
 /**
@@ -76,6 +81,7 @@ function TagSelector<T extends TransactionTag = Tag>({
   'aria-labelledby': labelledBy,
   'aria-describedby': describedBy,
   id,
+  chipOrigin,
 }: TagSelectorProps<T>) {
   const [search, setSearch] = useState('');
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -131,27 +137,37 @@ function TagSelector<T extends TransactionTag = Tag>({
   const chips =
     count > 0 ? (
       <Flex gap="1" wrap="wrap" py="1">
-        {selectedTags.map((tag) => (
-          <Badge key={tag.id} size="2" color="gray" variant="surface">
-            <TagGlyph tag={tag} size={12} />
-            {tag.name}
-            <IconButton
-              type="button"
-              size="1"
-              variant="ghost"
-              color="gray"
-              disabled={disabled}
-              aria-label={`Remove ${tag.name}`}
-              onClick={() => {
-                onChange(selectedTags.filter((t) => t.id !== tag.id));
-                // The chip and its button go: the focus moves to the field, not the page.
-                triggerRef.current?.focus();
-              }}
-            >
-              <X aria-hidden size={12} />
-            </IconButton>
-          </Badge>
-        ))}
+        {selectedTags.map((tag) => {
+          const origin = chipOrigin?.(tag) ?? null;
+          return (
+            <Badge key={tag.id} size="2" color="gray" variant="surface">
+              <TagGlyph tag={tag} size={12} />
+              {tag.name}
+              {origin && (
+                <Tooltip content={origin}>
+                  <Text as="span" color="gray" role="img" data-tag-origin="" aria-label={origin}>
+                    <Wand2 aria-hidden size={12} />
+                  </Text>
+                </Tooltip>
+              )}
+              <IconButton
+                type="button"
+                size="1"
+                variant="ghost"
+                color="gray"
+                disabled={disabled}
+                aria-label={origin ? `Remove ${tag.name} (${origin})` : `Remove ${tag.name}`}
+                onClick={() => {
+                  onChange(selectedTags.filter((t) => t.id !== tag.id));
+                  // The chip and its button go: the focus moves to the field, not the page.
+                  triggerRef.current?.focus();
+                }}
+              >
+                <X aria-hidden size={12} />
+              </IconButton>
+            </Badge>
+          );
+        })}
       </Flex>
     ) : undefined;
 

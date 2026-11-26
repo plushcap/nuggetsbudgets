@@ -12,23 +12,21 @@ const form = {
 };
 
 describe('merchantFields', () => {
-  it('trims the texts, leaves out the empty ones, and sends the auto-tag id', () => {
-    expect(merchantFields(form, 4, 'omit')).toStrictEqual({
+  it('trims the texts, and leaves out the empty ones', () => {
+    expect(merchantFields(form, 'omit')).toStrictEqual({
       name: 'Acme',
       merchant_website: 'https://acme.test',
-      transaction_auto_tag_id: 4,
     });
   });
 
-  it('clears empty instructions on an update, and sends null without an auto-tag', () => {
-    expect(merchantFields(form, null, 'clear')).toStrictEqual({
+  it('clears empty instructions on an update', () => {
+    expect(merchantFields(form, 'clear')).toStrictEqual({
       name: 'Acme',
       merchant_website: 'https://acme.test',
       merchant_accountid: null,
       notes: null,
       instructions: null,
       merchant_image: null,
-      transaction_auto_tag_id: null,
     });
   });
 
@@ -37,23 +35,22 @@ describe('merchantFields', () => {
   // field, so saving a merchant cleared its image.
   it('sends each emptied text as null on an update, and the merchant’s image as it was', () => {
     const emptied = { ...form, merchant_website: '  ', merchant_image: '/api/images/0190a000-0000-7000-8000-0000000000c1' };
-    expect(merchantFields(emptied, null, 'clear')).toStrictEqual({
+    expect(merchantFields(emptied, 'clear')).toStrictEqual({
       name: 'Acme',
       merchant_website: null,
       merchant_accountid: null,
       notes: null,
       instructions: null,
       merchant_image: '/api/images/0190a000-0000-7000-8000-0000000000c1',
-      transaction_auto_tag_id: null,
     });
     // A create leaves them out (the image is uploaded after it).
-    expect(merchantFields(emptied, null, 'omit')).toStrictEqual({ name: 'Acme', transaction_auto_tag_id: null });
+    expect(merchantFields(emptied, 'omit')).toStrictEqual({ name: 'Acme' });
   });
 
   it('keeps instructions that have text either way', () => {
     const withInstructions = { ...form, instructions: ' call first ', notes: 'n' };
     for (const mode of ['omit', 'clear'] as const) {
-      expect(merchantFields(withInstructions, null, mode)).toMatchObject({ instructions: 'call first', notes: 'n' });
+      expect(merchantFields(withInstructions, mode)).toMatchObject({ instructions: 'call first', notes: 'n' });
     }
   });
 });

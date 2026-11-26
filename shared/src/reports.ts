@@ -11,35 +11,60 @@ export type SankeyDirection = (typeof SANKEY_DIRECTIONS)[number];
 export const SANKEY_BASES = ['budget_period', 'dates'] as const;
 export type SankeyBasis = (typeof SANKEY_BASES)[number];
 
+/** Where a Sankey block sits: the report root in the middle, money in on one side, money out on the other. */
+export const SANKEY_SIDES = ['root', 'in', 'out'] as const;
+export type SankeySide = (typeof SANKEY_SIDES)[number];
+
+/**
+ * What a Sankey block is: the report root; a tag of the root's tree; the untagged money of one
+ * side; or the balance, `saved` (more came in than went out) or `from_savings` (the other way).
+ */
+export const SANKEY_NODE_KINDS = ['root', 'tag', 'untagged', 'balance'] as const;
+export type SankeyNodeKind = (typeof SANKEY_NODE_KINDS)[number];
+
 /**
  * GET /api/reports/sankey/:rootTagUuid: every field of the report, so a parse
  * checks each and one the schema doesn't name fails the route test (`answerProblem`).
  * Amounts are numbers the server added up in cents.
+ *
+ * The report counts the money of the window (Actual: the transactions; Planned, `allocated`:
+ * the budget items' planned amounts) by each one's tag in the report root, the tag the rules or
+ * a person gave it. Each tag's own money is netted, and its block stands on the side its net is
+ * on: `in:<tag uuid>` (money in, flowing into the root) or `out:<tag uuid>` (money out, flowing
+ * from the root); a parent shows on each side its children are. Untagged money is netted per
+ * budget item (money filed under none by its sign) and stands on its side, `in:untagged` and
+ * `out:untagged`. The balance (`saved` or `from_savings`) makes both sides equal.
  */
 export const sankeyNodeSchema = z.object({
-  /** 'tag:<uuid>', or 'untagged'. */
+  /** `tag:<root uuid>`, `in:<tag uuid>`, `out:<tag uuid>`, `in:untagged`, `out:untagged`, `saved` or `from_savings`. */
   id: z.string(),
   label: z.string(),
   level: z.number().int(),
   color: z.string(),
+  side: z.enum(SANKEY_SIDES),
+  kind: z.enum(SANKEY_NODE_KINDS),
+  /** The tag's uuid, for the root and tag blocks; null otherwise. */
+  tag_uuid: z.uuid().nullable(),
+  /** The money flowing through the block, never negative. */
+  value: responseAmount,
 });
+export type SankeyNode = z.infer<typeof sankeyNodeSchema>;
 export const sankeyLinkSchema = z.object({
   source: z.string(),
   target: z.string(),
   value: responseAmount,
 });
+/** One line of what a block's own money is: a budget item's (or unfiled money's) net, and how many it counts. */
 export const sankeyDrilldownItemSchema = z.object({
-  budget_item_uuid: z.uuid(),
-  budget_item_name: z.string(),
-  contribution: responseAmount,
-  rule_applied: z.enum([
-    'income_transactions',
-    'rollover_allocation',
-    'expense_transactions',
-    'actual_override',
-    'allocated_override',
-  ]),
+  label: z.string(),
+  /** The budget item, or null for money filed under none. */
+  budget_item_uuid: z.uuid().nullable(),
+  /** Pre-signed: money in positive, money out negative. */
+  amount: responseAmount,
+  /** Transactions (Actual) or budget periods (Planned) counted. */
+  count: z.number().int(),
 });
+export type SankeyDrilldownItem = z.infer<typeof sankeyDrilldownItemSchema>;
 export const sankeyResponseSchema = z.object({
   namespace: z.object({
     uuid: z.uuid(),
@@ -54,25 +79,28 @@ export const sankeyResponseSchema = z.object({
     /** The budget period's name when the report is one's; null for a range of days. */
     budget_period_name: z.string().nullable(),
     /**
-     * What the transactions are picked by: `budget_period`, the ones filed under the period (a
-     * split by its own period), as the Budget page counts them, so a closed period's report
-     * can't change; `dates`, the ones dated in the range, wherever they are filed.
+     * What the money is picked by: `budget_period`, what is filed under the period (a split by
+     * its own period), as the Budget page counts it, so a closed period's report can't change;
+     * `dates`, what is dated in the range, wherever it is filed (Planned: the budget periods
+     * wholly inside the range).
      */
     basis: z.enum(SANKEY_BASES),
+    /** Planned over a range of days: how many budget periods lie wholly inside it (null otherwise). */
+    planned_periods: z.number().int().nullable(),
   }),
   direction: z.enum(SANKEY_DIRECTIONS),
   nodes: z.array(sankeyNodeSchema),
   links: z.array(sankeyLinkSchema),
   totals: z.object({
-    by_root_child: z.array(z.object({ tag_uuid: z.uuid(), label: z.string(), total: responseAmount })),
-    untagged_total: responseAmount,
-    balance_check: z.object({
-      income_total: responseAmount,
-      outflow_total: responseAmount,
-      unallocated_residual: responseAmount,
-    }),
+    /** All money in, and all money out (positive), untagged included when shown. */
+    money_in: responseAmount,
+    money_out: responseAmount,
+    /** Money in less money out: the `saved` block, or minus the `from_savings` one. */
+    saved: responseAmount,
+    untagged_in: responseAmount,
+    untagged_out: responseAmount,
   }),
-  /** Each node's budget items and what each added, keyed by tag uuid (or 'untagged'). */
+  /** Each block's own money, keyed by block id: what it adds itself, apart from its children. */
   _drilldown: z.record(z.string(), z.array(sankeyDrilldownItemSchema)),
 });
 export type SankeyResponse = z.infer<typeof sankeyResponseSchema>;
@@ -93,7 +121,7 @@ export const sankeyReportQuery = z
     direction: queryEnum(SANKEY_DIRECTIONS, { default: 'lr' }),
     include_untagged: queryBoolean({ default: true }),
     include_transfers: queryBoolean({ default: false }),
-    flow_measure_override: queryEnum(TAG_REPORT_FLOW_MEASURES, { message: "flow_measure_override must be 'actual', 'allocated', or 'effective'" }),
+    flow_measure_override: queryEnum(TAG_REPORT_FLOW_MEASURES, { message: "flow_measure_override must be 'actual' or 'allocated'" }),
   })
   .refine((q) => q.start_date !== undefined || q.end_date !== undefined || q.budget_period_uuid !== undefined, {
     message: 'Provide start_date+end_date or budget_period_uuid',

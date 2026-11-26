@@ -27,8 +27,8 @@ import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
  *   out of id order. It locks no budget item: only the goals (and accounts), whose ranges it
  *   rewrites, and a goal is no budget item.
  * - Those writes lock their items in id order first: a merchant merge's or delete's move of its
- *   items, a tag delete's emptying of its auto-tag, a bill sync's last-paid dates. Each took them
- *   in the order its statement found them. Here an item with a higher id is written first, so it
+ *   items, a bill sync's last-paid dates. Each took them in the order its statement found them
+ *   (a tag delete emptied their auto-tag too, which went; it locks no item now). Here an item with a higher id is written first, so it
  *   is found first, and a held lower one shows which the write took before it waited.
  * - Creating the envelope account cleared the old one's flag (a row lock) before its insert took
  *   the day-ranges lock shared, which a zone change holds alone while it locks every account.
@@ -148,13 +148,27 @@ describe('Writes of several budget items, and a time zone change', () => {
     expect((await one<{ n: number }>('SELECT count(*)::int AS n FROM budget_items WHERE id IN ($1, $2) AND merchant_id = $3', [high, low, source.id])).n).toBe(0);
   });
 
-  it("a tag delete takes the items whose auto-tag it empties in id order", async () => {
+  // It emptied their auto-tag, taking them in the order it found them; a budget item has no
+  // auto-tag now (a tag rule gives its tags), and the delete takes its taggings, not the items.
+  it('a tag delete locks no budget item it was on', async () => {
     const tag = await one<{ id: number; uuid: string }>(`INSERT INTO tags (name) VALUES ($1) RETURNING id, uuid`, [`Order tag ${n}`]);
-    const { high, low } = await twoItems({ transaction_auto_tag_id: tag.id });
-    const { highFree, result } = await takesInIdOrder(low, high, () => request(app).delete(`/api/tags/${tag.uuid}`).then((r) => r));
-    expect(highFree).toBe(true);
-    expect((result as request.Response).status).toBe(200);
-    expect((await tenant.pool.query('SELECT 1 FROM budget_items WHERE transaction_auto_tag_id = $1', [tag.id])).rowCount).toBe(0);
+    const { high, low } = await twoItems({ isbill: false });
+    await tenant.pool.query(`INSERT INTO taggings (tag_id, taggable_type, taggable_id) VALUES ($1, 'budget_item', $2), ($1, 'budget_item', $3)`, [
+      tag.id,
+      high,
+      low,
+    ]);
+    const gate = await tenant.pool.connect();
+    try {
+      await gate.query('BEGIN');
+      await gate.query('SELECT id FROM budget_items WHERE id = ANY($1) FOR UPDATE', [[low, high]]);
+      const res = await request(app).delete(`/api/tags/${tag.uuid}`);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+    } finally {
+      await gate.query('ROLLBACK').catch(() => undefined);
+      gate.release();
+    }
+    expect((await tenant.pool.query('SELECT 1 FROM taggings WHERE tag_id = $1', [tag.id])).rowCount).toBe(0);
   });
 
   it("a bill sync takes the bills' items in id order", async () => {

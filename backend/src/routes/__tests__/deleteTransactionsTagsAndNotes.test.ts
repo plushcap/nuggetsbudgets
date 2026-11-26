@@ -6,6 +6,7 @@ import pool from '../../db.js';
 import { createDataManagementRoutes } from '../data-management.js';
 import { createTransactionsRoutes } from '../transactions.js';
 import { createTagsRoutes } from '../tags.js';
+import { createTagRulesRoutes } from '../tagRules.js';
 import { createAnnotationsRoutes } from '../annotations.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import { BackupService } from '../../services/BackupService.js';
@@ -43,6 +44,7 @@ describe('delete-transactions against tags and notes written at the same time', 
     app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool) }));
     app.use('/api/transactions', createTransactionsRoutes());
     app.use('/api/tags', createTagsRoutes());
+    app.use('/api/tag-rules', createTagRulesRoutes());
     app.use('/api/annotations', createAnnotationsRoutes());
     accountId = (
       await tenant.pool.query<{ id: number }>(
@@ -260,20 +262,26 @@ describe('delete-transactions against tags and notes written at the same time', 
     expect(answered(written).status, JSON.stringify(answered(written).body)).toBe(404);
   });
 
-  it("re-applying a merchant's auto tag waits for Delete, and tags nothing deleted", async () => {
+  /** A two-way tag rule giving `tag` to the transactions of `merchant`, as the merchant's auto tag was. */
+  const merchantRule = (merchant: Row, tag: Row) => ({
+    name: `Merchant rule ${merchant.id}`,
+    tag_uuid: tag.uuid,
+    conditions: { field: 'group', conditions: [{ field: 'merchant', uuids: [merchant.uuid] }] },
+  });
+
+  it("a tag rule naming its merchant, written while Delete runs, waits for it, and tags nothing deleted", async () => {
     const { written } = await deleteFirst(
       '2021-08',
       async (x) => {
-        const tag = await newTag('Auto while deleting');
-        const merchant = (
-          await tenant.pool.query<Row>(`INSERT INTO merchants (name, transaction_auto_tag_id) VALUES ('Auto while deleting', $1) RETURNING id, uuid`, [tag.id])
-        ).rows[0];
+        const tag = await newTag('Ruled while deleting');
+        const merchant = (await tenant.pool.query<Row>(`INSERT INTO merchants (name) VALUES ('Ruled while deleting') RETURNING id, uuid`)).rows[0];
         await tenant.pool.query('UPDATE transactions SET merchant_id = $1 WHERE id = $2', [merchant.id, x.id]);
-        return merchant;
+        return { merchant, tag };
       },
-      (_x, merchant) => request(app).post(`/api/tags/auto-tag/merchant/${merchant.uuid}`).then((res) => res)
+      (_x, { merchant, tag }) => request(app).post('/api/tag-rules').send(merchantRule(merchant, tag)).then((res) => res)
     );
-    expect(answered(written).status, JSON.stringify(answered(written).body)).toBe(200);
+    expect(answered(written).status, JSON.stringify(answered(written).body)).toBe(201);
+    await request(app).delete(`/api/tag-rules/${answered(written).body.uuid}`).expect(200);
   });
 
   it('a tagging any other writer inserts waits for Delete, then is refused (23503)', async () => {
@@ -365,22 +373,19 @@ describe('delete-transactions against tags and notes written at the same time', 
   });
 
   /**
-   * Re-applying a merchant's auto tag deletes its transactions' auto tags, then adds the
-   * new one. It locks the transactions first: holding a deleted auto tag while it waited for
-   * the transaction (the insert's lock), it would deadlock with Delete holding the
+   * A tag rule given another tag takes its old tag off the transactions it tags, then gives
+   * the new one. It locks the transactions it changes first: holding a removed tag while it
+   * waited for a transaction (the insert's lock), it would deadlock with Delete holding the
    * transaction and waiting for that tag (to delete it with the transaction).
    */
-  it("re-applying a merchant's auto tag and Delete wait for each other, never deadlock", async () => {
+  it("a tag rule's new tag and Delete wait for each other, never deadlock", async () => {
     const month = '2020-02';
-    const oldTag = await newTag('Old auto tag');
-    const newAutoTag = await newTag('New auto tag');
-    const merchant = (
-      await tenant.pool.query<Row>(`INSERT INTO merchants (name, transaction_auto_tag_id) VALUES ('Re-tagged while deleting', $1) RETURNING id, uuid`, [
-        oldTag.id,
-      ])
-    ).rows[0];
+    const oldTag = await newTag('Old rule tag');
+    const newRuleTag = await newTag('New rule tag');
+    const merchant = (await tenant.pool.query<Row>(`INSERT INTO merchants (name) VALUES ('Re-tagged while deleting') RETURNING id, uuid`)).rows[0];
     const first = await add(`${month}-10`, merchant.id);
     const second = await add(`${month}-11`, merchant.id);
+    const rule = (await request(app).post('/api/tag-rules').send(merchantRule(merchant, oldTag)).expect(201)).body as { uuid: string };
     const autoTags = async () =>
       (
         await tenant.pool.query<{ taggable_id: number; tag_id: number }>(
@@ -395,11 +400,10 @@ describe('delete-transactions against tags and notes written at the same time', 
     const range = monthRange(month);
     const previewed = await preview(range);
     expect(previewed.count).toBe(2);
-    await tenant.pool.query('UPDATE merchants SET transaction_auto_tag_id = $1 WHERE id = $2', [newAutoTag.id, merchant.id]);
 
     // A connection outside the app (the owner, its triggers off, so it locks nothing else)
-    // has the first transaction's new auto tag written but not committed: the re-tagging
-    // waits for it as it adds that tag, after it has deleted the old ones.
+    // has the first transaction's new tag written but not committed: the rule's write waits
+    // for it as it adds that tag, after it has taken the old ones off.
     const owner = new Pool({ connectionString: process.env.TEST_DATABASE_URL || process.env.DATABASE_URL, max: 1 });
     const gate = await holder(owner);
     let retagging: Promise<request.Response> | undefined;
@@ -408,13 +412,13 @@ describe('delete-transactions against tags and notes written at the same time', 
       await gate.client.query(`SET LOCAL session_replication_role = replica`);
       await gate.client.query(
         `INSERT INTO taggings (tenant_id, tag_id, taggable_type, taggable_id, type) VALUES ($1, $2, 'transaction', $3, 'auto')`,
-        [tenant.tenantId, newAutoTag.id, first.id]
+        [tenant.tenantId, newRuleTag.id, first.id]
       );
-      retagging = request(app).post(`/api/tags/auto-tag/merchant/${merchant.uuid}`).then((res) => res);
+      retagging = request(app).put(`/api/tag-rules/${rule.uuid}`).send(merchantRule(merchant, newRuleTag)).then((res) => res);
       const retaggingPid = await waiterOf(gate.pid);
       deleting = startDelete(range, previewed);
-      // Delete waits for the re-tagging's lock of the transactions (it went on, and waited
-      // for the old auto tag the re-tagging had deleted).
+      // Delete waits for the rule write's lock of the transactions (it went on, and waited
+      // for the old tag the rule write had taken off).
       expect(await waitedFor(deleting, retaggingPid)).toBe('waited');
     } finally {
       await gate.rollback();
@@ -422,14 +426,15 @@ describe('delete-transactions against tags and notes written at the same time', 
     }
     const [retagged, deleted] = await Promise.all([retagging!, deleting!]);
 
-    // No deadlock: the re-tagging went first, and Delete found the auto tags changed.
+    // No deadlock: the rule write went first, and Delete found the tags changed.
     expect(retagged.status, JSON.stringify(retagged.body)).toBe(200);
     expect(deleted.status, JSON.stringify(deleted.body)).toBe(409);
     expect(deleted.body.code).toBe('PREVIEW_OUTDATED');
     expect(await autoTags()).toEqual([
-      { taggable_id: first.id, tag_id: newAutoTag.id },
-      { taggable_id: second.id, tag_id: newAutoTag.id },
+      { taggable_id: first.id, tag_id: newRuleTag.id },
+      { taggable_id: second.id, tag_id: newRuleTag.id },
     ]);
+    await request(app).delete(`/api/tag-rules/${rule.uuid}`).expect(200);
   });
 
   it("refuses a tag or a note on a transaction that isn't there, or is another ledger's (23503)", async () => {

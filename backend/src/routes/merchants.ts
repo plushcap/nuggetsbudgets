@@ -134,20 +134,20 @@ export function createMerchantsRoutes(): Router {
 
   // merchantCreateSchema checks the name and that the website is an http(s) URL.
   router.post('/', validateBody(merchantCreateSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const { name, merchant_website, merchant_accountid, merchant_image, notes, instructions, transaction_auto_tag_id } = req.body;
+    const { name, merchant_website, merchant_accountid, merchant_image, notes, instructions } = req.body;
     if (name.length > MAX_NAME_LENGTH) {
       res.status(400).json(NAME_TOO_LONG);
       return;
     }
     res.status(201).json(await merchants.create({
-      name, merchant_website, merchant_accountid, merchant_image, notes, instructions, transaction_auto_tag_id,
+      name, merchant_website, merchant_accountid, merchant_image, notes, instructions,
     }));
   }));
 
   // merchantUpdateSchema: merchant_website is an http(s) URL, as on create.
   router.put('/:uuid', validateBody(merchantUpdateSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     const uuid = String(req.params.uuid);
-    const { name, merchant_website, merchant_accountid, merchant_image, notes, instructions, transaction_auto_tag_id } = req.body;
+    const { name, merchant_website, merchant_accountid, merchant_image, notes, instructions } = req.body;
 
     logger.info({ uuid }, 'Updating merchant');
     if (!name) {
@@ -162,7 +162,7 @@ export function createMerchantsRoutes(): Router {
     }
 
     res.json(await merchants.update(uuid, {
-      name, merchant_website, merchant_accountid, merchant_image, notes, instructions, transaction_auto_tag_id,
+      name, merchant_website, merchant_accountid, merchant_image, notes, instructions,
     }));
   }));
 

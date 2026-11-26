@@ -52,6 +52,12 @@ export function warningRows(item: DeletionItem): KeyValueItem[] {
       value: String(w.retirement_spending.rows),
       note: `In ${joinNames(w.retirement_spending.plans.map((plan) => plan.name))}.`,
     },
+    w.tag_rules.length > 0 && {
+      key: 'tag-rules',
+      label: 'Tag rules that name it',
+      value: String(w.tag_rules.length),
+      note: `${joinNames(w.tag_rules.map((rule) => rule.name))}: turned off when it is deleted, and their tags come off. Edit a rule to name another item first to keep it on.`,
+    },
     w.tags > 0 && { key: 'tags', label: 'Tags on it', value: String(w.tags) },
     w.notes > 0 && { key: 'notes', label: 'Notes on it and its lines', value: String(w.notes) },
     w.alerts > 0 && { key: 'alerts', label: 'Its over-budget alert history', value: String(w.alerts) },

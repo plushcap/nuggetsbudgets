@@ -5,9 +5,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { Button } from '@radix-ui/themes';
 import { toast } from 'react-hot-toast';
 import { merchantCreateSchema, type MerchantRuleMatches } from '@nuggets/shared';
-import type { Tag } from '../services/api';
 import { createMerchantRule } from '../services/api';
-import { useCreateMerchantMutation, useTagsQuery } from '../hooks/queries';
+import { useCreateMerchantMutation } from '../hooks/queries';
 import { useApplyRuleMatches, useConfirmedTake } from '../hooks/useApplyRuleMatches';
 import { useConfirmation } from '../hooks/useConfirmation';
 import { useMerchantImageUpload } from '../hooks/useMerchantImageUpload';
@@ -22,12 +21,10 @@ import MerchantImageField from '../components/merchants/MerchantImageField';
 import MerchantNameRuleField from '../components/merchants/MerchantNameRuleField';
 import { merchantFields, merchantPaths } from '../components/merchants/merchantFields';
 import { takeConfirmation, takeableCount } from '../components/merchants/ruleTakeText';
-import { EMPTY_LIST } from '../utils/emptyList';
 import { errorMessage } from '../utils/errors';
 
 /**
- * A new merchant: its logo (uploaded once the merchant is saved), details, auto-tag and
- * instructions, and a matching rule suggested from its name. Saving creates the merchant, then
+ * A new merchant: its logo (uploaded once the merchant is saved), details and instructions, and a matching rule suggested from its name. Saving creates the merchant, then
  * the rule (the routes can't do both at once), then gives it the rule's matches when asked: when
  * some are under merchants the import created, it asks first (naming what moves and what is
  * merged away) and takes them in one request, as counted. When the rule or the apply fails, the
@@ -36,11 +33,9 @@ import { errorMessage } from '../utils/errors';
  */
 const AddMerchantPage: React.FC = () => {
   const navigate = useNavigate();
-  const [autoTag, setAutoTag] = useState<Tag | null>(null);
   const [saving, setSaving] = useState(false);
   const image = useMerchantImageUpload();
   const createMerchantMutation = useCreateMerchantMutation();
-  const { data: tags = EMPTY_LIST } = useTagsQuery();
 
   const form = useForm<MerchantFormData>({
     defaultValues: createDefaultMerchantForm(),
@@ -126,7 +121,7 @@ const AddMerchantPage: React.FC = () => {
           take = count;
         }
       }
-      merchant = await createMerchantMutation.mutateAsync(merchantFields(getValues(), autoTag?.id ?? null, 'omit'));
+      merchant = await createMerchantMutation.mutateAsync(merchantFields(getValues(), 'omit'));
       await image.uploadFor(merchant, 'Merchant created but image upload failed');
     } catch (error) {
       toast.error(errorMessage(error, 'Failed to create merchant'));
@@ -153,9 +148,6 @@ const AddMerchantPage: React.FC = () => {
       <FormCard onSubmit={handleSubmit(onSubmit)}>
         <MerchantFormFields
           form={form}
-          tags={tags}
-          autoTag={autoTag}
-          onAutoTagChange={setAutoTag}
           imageSlot={<MerchantImageField upload={image} />}
         />
         <MerchantNameRuleField suggestion={ruleSuggestion} hasName={name.trim() !== ''} />

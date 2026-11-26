@@ -35,6 +35,8 @@ import IncomeFormFields, { type IncomeFormData, createDefaultIncomeForm } from '
 import { EMPTY_LIST } from '../utils/emptyList';
 import { useBudgetItemTags } from '../hooks/useBudgetItemTags';
 import PageContainer from '../components/PageContainer';
+import TagRulesCard from '../components/tagRules/TagRulesCard';
+import { tagRulePaths } from '../components/tagRules/tagRulePaths';
 
 
 
@@ -59,8 +61,8 @@ const EditIncomePage: React.FC = () => {
   );
   const loading = itemsLoading || tagsLoading;
 
-  // The item's tags (saved as they change) and auto-tag (saved with the form).
-  const { selectedTags, changeTags, autoTag, setAutoTag } = useBudgetItemTags(incomeItem, tags);
+  // The item's tags (saved as they change).
+  const { selectedTags, changeTags } = useBudgetItemTags(incomeItem);
   // One page of this item's transactions at a time, from the server.
   const historyPage = useBudgetItemTransactionsPage(incomeItem?.uuid, HISTORY_PER_PAGE);
 
@@ -75,7 +77,7 @@ const EditIncomePage: React.FC = () => {
   });
   const { handleSubmit, reset, getValues } = form;
 
-  // Populate the form (and auto-tag) when the income item loads.
+  // Populate the form when the income item loads.
   useEffect(() => {
     if (!incomeItem) return;
 
@@ -132,7 +134,6 @@ const EditIncomePage: React.FC = () => {
         rollover: incomeItem.rollover === true,
         isbill: false,
         recurring_payment: false,
-        transaction_auto_tag_id: autoTag?.id || null,
       };
 
       await updateBudgetItemMutation.mutateAsync({ uuid: incomeItem.uuid, data: incomeData });
@@ -211,6 +212,12 @@ const EditIncomePage: React.FC = () => {
               emptyStateDescription="Income will appear here once this source pays in."
               fallbackMerchantName="Income Source"
             />
+
+            <TagRulesCard
+              filter={{ budget_item_uuid: incomeItem.uuid }}
+              what="budget item"
+              addPath={tagRulePaths.addFor({ budget_item: incomeItem.uuid })}
+            />
           </>
         }
       >
@@ -221,9 +228,6 @@ const EditIncomePage: React.FC = () => {
             tags={tags}
             selectedTags={selectedTags}
             onTagsChange={changeTags}
-            autoTag={autoTag}
-            onAutoTagChange={setAutoTag}
-            budgetItemUuid={uuid}
             // Folded, as the design has this editor, unless someone wrote notes there.
             moreOpen={Boolean(incomeItem.notes)}
           />

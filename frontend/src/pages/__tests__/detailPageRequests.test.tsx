@@ -207,9 +207,10 @@ describe('detail-page requests', () => {
     // The list's page is of the transaction tables' default size (no size chosen in this browser).
     expect(pages.filter((u) => /limit=50(&|$)/.test(u))).toHaveLength(1);
     expect(pages.filter((u) => /date_from=2026-11-01/.test(u) && /limit=1(&|$)/.test(u))).toHaveLength(1);
-    // merchant, lite names, budget items, spending, one page; then the month's count, and the
-    // periods, people and tags the rows' quick actions name (the tags name its auto-tag too).
-    expect(sent).toHaveLength(9);
+    // merchant, lite names, budget items, spending, one page; then the month's count, the
+    // periods, people and tags the rows' quick actions name, and the tag rules that name it.
+    expect(sent.filter((u) => u === `/api/tag-rules?merchant_uuid=${MERCHANT_UUID}`)).toHaveLength(1);
+    expect(sent).toHaveLength(10);
   });
 
   it('EditExpensePage (rollover): one history request and one page of transactions', async () => {

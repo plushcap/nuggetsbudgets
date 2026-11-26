@@ -26,7 +26,6 @@ export const UUID_PARAMS = [
   'flowUuid',
   'invitationUuid',
   'memberUuid',
-  'merchantUuid',
   'periodUuid',
   'personUuid',
   'rootTagUuid',

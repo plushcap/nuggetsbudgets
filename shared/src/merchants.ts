@@ -161,8 +161,6 @@ export const merchantResponseSchema = z.object({
   notes: z.string().nullable(),
   /** For agents: how to treat the merchant's transactions. Distinct from notes. */
   instructions: z.string().nullable(),
-  /** The tag its transactions get automatically, or null. */
-  transaction_auto_tag_id: z.number().int().nullable(),
   created_at: instant,
   updated_at: nullableInstant,
   /** The full lists only: how many transactions and matching rules it has. */

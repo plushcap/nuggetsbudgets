@@ -147,12 +147,27 @@ export async function withTenant<T>(
                         coalesce((select organization_id::text from public.tenants where id = ${tenantId}), ''),
                         true) as organization_id`.execute(trx);
     const organizationId = rows[0]?.organization_id ? Number(rows[0].organization_id) : null;
-    const result = await trxStorage.run(trx, () =>
-      orgStorage.run({ trx, organizationId, tenantId }, () => runInTenantScope(tenantId, () => fn(trx)))
-    );
-    await assertTransactionUsable(trx);
+    const scoped = <R>(work: () => Promise<R>): Promise<R> =>
+      trxStorage.run(trx, () => orgStorage.run({ trx, organizationId, tenantId }, () => runInTenantScope(tenantId, work)));
+    const result = await scoped(() => fn(trx));
+    // The tag rules look again at what this transaction wrote (tag_rule_queue), before it
+    // commits: so every write's tags agree with the rules, whichever path wrote it.
+    if (await tagRulesPending(trx)) {
+      const { runTagRuleQueue } = await import('../services/tagRules/queue.js');
+      await scoped(() => runTagRuleQueue());
+      await assertTransactionUsable(trx);
+    }
     return result;
   });
+}
+
+/**
+ * Whether tag_rule_queue has rows for the tag rules to settle: the statement that also tells,
+ * as {@link assertTransactionUsable} does, a transaction a caught database error aborted.
+ */
+async function tagRulesPending(trx: Transaction<DB>): Promise<boolean> {
+  const rows = await usableOrThrow(() => sql<{ pending: boolean }>`select exists (select 1 from tag_rule_queue) as pending`.execute(trx));
+  return rows.rows[0]?.pending === true;
 }
 
 /**
@@ -201,8 +216,12 @@ export async function withOrganization<T>(
  * was. Use {@link withSavepoint} for a statement whose failure is allowed.
  */
 async function assertTransactionUsable(trx: Transaction<DB>): Promise<void> {
+  await usableOrThrow(() => sql`select 1`.execute(trx));
+}
+
+async function usableOrThrow<R>(statement: () => Promise<R>): Promise<R> {
   try {
-    await sql`select 1`.execute(trx);
+    return await statement();
   } catch (err) {
     if ((err as { code?: string }).code === '25P02') {
       throw new Error(

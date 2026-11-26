@@ -67,8 +67,6 @@ function BillForm({ merchantId }: { merchantId: number | null }) {
           tags={[]}
           selectedTags={[]}
           onTagsChange={vi.fn()}
-          autoTag={null}
-          onAutoTagChange={vi.fn()}
         />
       </Theme>
     </QueryClientProvider>

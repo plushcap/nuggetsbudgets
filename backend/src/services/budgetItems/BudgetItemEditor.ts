@@ -8,7 +8,6 @@ import { centsToAmount, toCents } from '../../utils/money.js';
 import { BudgetChangeError, BudgetService, type StartingBalanceChange } from '../BudgetService.js';
 import { BudgetItemTypeChange } from './BudgetItemTypeChange.js';
 import { definitionLocked, definitionLockedSql, refuseLockedDefinitionChange } from './definitionLock.js';
-import { applyBudgetItemAutoTags } from '../tags/TaggingService.js';
 import { asId, firstMissingReference, missingReferenceError, type TenantReferenceField } from '../tenantReferences.js';
 import { isLockConflict } from '../transactions/locks.js';
 import { addPeriodRows, lockedOpenPeriodIds } from '../budgetPeriods/periodRows.js';
@@ -41,7 +40,7 @@ export class BudgetItemValidationError extends DomainError {
   }
 }
 
-/** A category, merchant or auto-tag id that names no row of this ledger: 400 INVALID_REFERENCE, naming the field. */
+/** A category or merchant id that names no row of this ledger: 400 INVALID_REFERENCE, naming the field. */
 export class BudgetItemReferenceError extends DomainError {
   constructor(name: TenantReferenceField = 'category_id') {
     const { error, code, field } = missingReferenceError(name);
@@ -50,18 +49,16 @@ export class BudgetItemReferenceError extends DomainError {
 }
 
 /**
- * Check the item's category, merchant and auto-tag are the ledger's, and hold them (FOR KEY
- * SHARE) until the write: a delete of one running at once then waits for this request and
- * finds it in use (a category's or a merchant's), or clears the new link with the rest (a
- * tag's, ON DELETE SET NULL); or this request waits for the delete and answers 400, not the
- * write's 23503, a 500.
+ * Check the item's category and merchant are the ledger's, and hold them (FOR KEY SHARE)
+ * until the write: a delete of one running at once then waits for this request and finds it
+ * in use; or this request waits for the delete and answers 400, not the write's 23503, a 500.
  *
- * None is null: the budget item forms send null for no category, merchant or auto-tag. Empty
+ * None is null: the budget item forms send null for no category or merchant. Empty
  * text is refused, 400 INVALID_REFERENCE, as any other id that names nothing:
  * firstMissingReference passes '' as unset (a multipart form's empty field), and the write
  * then failed on it, 22P02 "invalid input syntax for type integer", a 500.
  */
-async function refuseMissingReferences(refs: Partial<Record<'category_id' | 'merchant_id' | 'transaction_auto_tag_id', unknown>>): Promise<void> {
+async function refuseMissingReferences(refs: Partial<Record<'category_id' | 'merchant_id', unknown>>): Promise<void> {
   const empty = (Object.keys(refs) as Array<keyof typeof refs>).find((field) => refs[field] === '');
   if (empty) throw new BudgetItemReferenceError(empty);
   const missing = await firstMissingReference(refs, { lock: true });
@@ -185,7 +182,6 @@ export async function createBudgetItem(fields: BudgetItemCreateFields, userId: n
     rollover_starting_balance_date,
     category_id,
     merchant_id,
-    transaction_auto_tag_id,
     color,
     icon,
     instructions,
@@ -193,7 +189,7 @@ export async function createBudgetItem(fields: BudgetItemCreateFields, userId: n
   } = fields;
 
   const startingCents = requiredStartingCents(rollover_starting_balance);
-  await refuseMissingReferences({ category_id, merchant_id, transaction_auto_tag_id });
+  await refuseMissingReferences({ category_id, merchant_id });
 
   const budgetItem = await getDb()
     .insertInto('budget_items')
@@ -218,9 +214,6 @@ export async function createBudgetItem(fields: BudgetItemCreateFields, userId: n
       rollover_starting_balance_date: rollover_starting_balance_date || null,
       category_id,
       merchant_id,
-      // The Add page sends the auto-tag it chose; it was left out, so the new item had none.
-      // A new item has no transactions yet to apply it to.
-      transaction_auto_tag_id,
       color,
       icon,
       instructions: instructions || null,
@@ -253,7 +246,8 @@ export async function createBudgetItem(fields: BudgetItemCreateFields, userId: n
  *   value the item already holds (an older item may hold a legacy one);
  * - a changed starting balance appends the difference to the log;
  * - a new starting-balance date moves the starting balance to its period;
- * - a new auto-tag rule is applied to the item's transactions already there.
+ * - a new category is noted for the tag rules (tag_rule_queue), which look at the item and its
+ *   transactions again before the request commits.
  *
  * The lock is FOR UPDATE: a write that references the item (a transaction written with it, a
  * budget change or a transfer of its money: their foreign key checks take FOR KEY SHARE) waits
@@ -263,8 +257,8 @@ export async function createBudgetItem(fields: BudgetItemCreateFields, userId: n
  * too, and an edit that then waited for one of the sync's rows would deadlock with it;
  * Postgres fails one side: the sync's row, which the next sync imports, or the edit,
  * answered 409 RECORD_BUSY, as a lock it couldn't get in time is. None of the edit's own writes
- * waits for a sync's row today (it locks the item's transactions FOR KEY SHARE, for auto-tags,
- * which a sync's FOR NO KEY UPDATE doesn't block).
+ * waits for a sync's row today (the tag rules lock the item's transactions FOR KEY SHARE, which a
+ * sync's FOR NO KEY UPDATE doesn't block).
  */
 export async function updateBudgetItem(uuid: string, updates: BudgetItemFields, userId: number): Promise<SavedBudgetItem> {
   try {
@@ -314,12 +308,11 @@ async function updateLockedBudgetItem(uuid: string, updates: BudgetItemFields, u
     logger.warn({ uuid, providedFields: Object.keys(updates) }, 'Budget item update failed: no valid fields');
     throw new BudgetItemNoValidFieldsError();
   }
-  // After the item's own lock, as a category delete takes only the category's. A merchant or an
-  // auto-tag is checked only when it changes: the foreign key doesn't check one sent back
-  // unchanged either, and a merchant delete with a replacement locks the merchant and then moves
-  // the items naming it, so locking an unchanged one here, under the item's lock, could deadlock
-  // with it.
-  const changed = (field: 'merchant_id' | 'transaction_auto_tag_id') => {
+  // After the item's own lock, as a category delete takes only the category's. A merchant is
+  // checked only when it changes: the foreign key doesn't check one sent back unchanged either,
+  // and a merchant delete with a replacement locks the merchant and then moves the items naming
+  // it, so locking an unchanged one here, under the item's lock, could deadlock with it.
+  const changed = (field: 'merchant_id') => {
     const value = updateValues[field];
     const id = asId(value);
     // What isn't an id is checked (and refused) whatever the item holds.
@@ -328,7 +321,6 @@ async function updateLockedBudgetItem(uuid: string, updates: BudgetItemFields, u
   await refuseMissingReferences({
     category_id: updateValues.category_id,
     merchant_id: changed('merchant_id'),
-    transaction_auto_tag_id: changed('transaction_auto_tag_id'),
   });
 
   // Its kind and whether it rolls over are fixed once it has history; the same values sent back are no change.
@@ -381,22 +373,6 @@ async function updateLockedBudgetItem(uuid: string, updates: BudgetItemFields, u
       logger.info({ budgetItemId: updatedItem.id, userId }, 'Budget starting balance changed');
       startingChange = await budgetService.changeStartingBalance(updatedItem, before, startingCents, userId);
     }
-  }
-
-  // A new auto-tag rule applies to the item's transactions already there, in one
-  // set-based call.
-  if (updates.transaction_auto_tag_id !== undefined &&
-      currentItem.transaction_auto_tag_id !== updates.transaction_auto_tag_id) {
-    logger.info({
-      budgetItemId: updatedItem.id,
-      oldTagId: currentItem.transaction_auto_tag_id,
-      newTagId: updates.transaction_auto_tag_id,
-      userId
-    }, 'Budget item auto-tag rule changed, applying retroactive auto-tagging');
-
-    // Its transactions locked first: a 409 TRANSACTION_BUSY behind Delete Transactions.
-    const autoTagged = await applyBudgetItemAutoTags(updatedItem.id);
-    logger.info({ budgetItemId: updatedItem.id, transactionsUpdated: autoTagged }, 'Applied retroactive auto-tags to transactions');
   }
 
   return savedBudgetItem(updatedItem, startingChange);

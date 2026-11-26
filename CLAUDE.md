@@ -161,6 +161,36 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   way, so `BudgetItemArchiveService.merge` refuses any other, 409 `BUDGET_ITEM_KIND_MISMATCH`,
   history or not. The merge dialog offers targets by the item's `kind` in its usage answer.
 
+### Tag rules give every automatic tag
+- **One engine** (`services/tagRules/`): a rule (`tag_rules`) gives one tag to the transactions
+  its condition tree matches, or for a `budget_items` rule to the budget items it matches (their
+  planned amounts) and every transaction filed under them. Two-way (the default) keeps an `auto`
+  tagging in step with the conditions, removed when no rule gives it; one-way adds a `manual`
+  one, which only a person removes. No other code tags on its own.
+- **A thing has one tag of each report root** (`idx_taggings_one_tag_per_report_namespace`,
+  transactions and budget items): the first matching rule's by `sort_order`, and a manual tag
+  wins; a person's tag of a root replaces the one there. Outside report roots every matching
+  rule adds its tag. A tag taken off by hand stays off (`tag_exclusions`) until put back by hand.
+- **Rules run in the transaction that wrote**: triggers note changed transactions (account,
+  merchant, budget item, amount, description, split), budget items (created, category) and moved
+  categories in `tag_rule_queue`, and `withTenant` settles it just before COMMIT
+  (`runTagRuleQueue`). So don't call the engine from a write path; a column a condition starts to
+  read goes in `tag_rule_queue_transactions`' list. A rule write, and a tag moved in or out of a
+  report root or deleted, runs every rule again (`settleTenant`). The queue triggers and the
+  settle take the tenant's tag rule lock shared (they note rows only with a rule on), and every
+  change of the rules (a rule written, reordered or deleted, a
+  merge repointing them, a tag moved, made a report root or deleted, a delete turning rules off)
+  takes it whole (`services/tagRules/locks.ts`): a change made without it races the writes'
+  settles. The whole lock is tried for 3 s, then queued for 3 s at most (`lockTagRules`, then 409
+  TAG_RULES_BUSY), since a queued one holds up every write of the ledger; a merge or delete of a row a
+  rule names takes it at its start, before its own writes take it shared (`lockTagRulesIfNamed`).
+- **A rule names rows by id** (`tag_rule_references`, foreign keys): a merge or a delete with a
+  replacement calls `repointTagRules` before deleting; a plain delete turns the rule off with a
+  `problem` (`tag_rules_named_row_deleted`), never loosening it. A regex condition runs in the
+  regex worker, never in SQL.
+- **Readers use the saved tags**, never work them out: the Sankey sums each transaction of the
+  window by its tag of the root (Planned: the budget items' planned amounts by the items' tags).
+
 ### Closed budget periods are read-only
 - A period is closed while `budget_period.closed_at` is set (`services/budgetPeriods/periodClose.ts`:
   a member closes it once the server's close-out checks are done and its last day has passed; a

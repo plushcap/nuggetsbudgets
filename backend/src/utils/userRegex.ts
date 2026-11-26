@@ -304,7 +304,7 @@ const capWarnedAt = new Map<string, number>();
  * before the cap: its rules keep working, past the cap they don't match, and a warning
  * (once a quarter hour per ledger and kind) says so.
  */
-export function regexRulesWithinCap<R>(rules: readonly R[], kind: 'budget-item' | 'merchant'): readonly R[] {
+export function regexRulesWithinCap<R>(rules: readonly R[], kind: 'budget-item' | 'merchant' | 'tag'): readonly R[] {
   if (rules.length <= MAX_REGEX_RULES_PER_TENANT) return rules;
   const key = `${getCurrentTenantId() ?? 'none'}:${kind}`;
   const now = Date.now();

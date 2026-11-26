@@ -26,7 +26,6 @@ const expenseItem = {
   color: '#3B82F6',
   icon: 'CreditCard',
   category_id: null,
-  transaction_auto_tag_id: null,
 };
 
 // Stable references so the form's `reset` effect (which depends on the tags

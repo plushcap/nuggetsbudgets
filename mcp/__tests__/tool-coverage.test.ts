@@ -60,6 +60,67 @@ const PAYCHECK_CATEGORY2 = U(28);
 const PAYCHECK_CATEGORY3 = U(29);
 const PAYCHECK_CATEGORY4 = U(30);
 const PERIOD_ITEM = U(31);
+const TAG_RULE = U(32);
+const TAG_RULE2 = U(33);
+
+/** A tag rule's conditions with a leaf of each kind a transactions rule takes, two groups deep. */
+const TRANSACTION_CONDITIONS = {
+  field: 'group',
+  match: 'all',
+  conditions: [
+    { field: 'merchant', uuids: [MERCHANT, MERCHANT2] },
+    { field: 'account', not: true, uuids: [ACCOUNT] },
+    { field: 'amount', direction: 'spending', min: 10, max: 250 },
+    {
+      field: 'group',
+      match: 'any',
+      conditions: [
+        { field: 'description', method: 'contains', text: 'EXAMPLE COFFEE' },
+        { field: 'description', method: 'regex', text: '^SQ \\*BEAN', not: true },
+      ],
+    },
+  ],
+};
+/** A budget_items rule's conditions, nested as deep as a rule may be (three groups, the top one counted). */
+const BUDGET_ITEM_CONDITIONS = {
+  field: 'group',
+  match: 'any',
+  conditions: [
+    { field: 'category', uuids: [CATEGORY, PARENT_CATEGORY], subcategories: false },
+    {
+      field: 'group',
+      not: true,
+      conditions: [
+        { field: 'budget_item', uuids: [ITEM] },
+        { field: 'group', match: 'any', conditions: [{ field: 'budget_item', uuids: [ITEM2] }] },
+      ],
+    },
+  ],
+};
+/** Conditions the tools' schema refuses before any request. */
+const BAD_CONDITIONS: Record<string, unknown>[] = [
+  // A group four deep.
+  { conditions: { field: 'group', conditions: [{ field: 'group', conditions: [{ field: 'group', conditions: [{ field: 'group', conditions: [{ field: 'merchant', uuids: [MERCHANT] }] }] }] }] } },
+  // The top is a group, and isn't negated (the API would store it un-negated).
+  { conditions: { field: 'merchant', uuids: [MERCHANT] } },
+  { conditions: { field: 'group', not: true, conditions: [{ field: 'merchant', uuids: [MERCHANT] }] } },
+  // A group with nothing in it, a leaf naming nothing, a field there isn't.
+  { conditions: { field: 'group', conditions: [] } },
+  { conditions: { field: 'group', conditions: [{ field: 'merchant', uuids: [] }] } },
+  { conditions: { field: 'group', conditions: [{ field: 'payee', uuids: [MERCHANT] }] } },
+  // A path for a uuid, a signed bound, a method there isn't, no text.
+  { conditions: { field: 'group', conditions: [{ field: 'account', uuids: ['../admin/users'] }] } },
+  { conditions: { field: 'group', conditions: [{ field: 'amount', direction: 'spending', min: -5 }] } },
+  { conditions: { field: 'group', conditions: [{ field: 'amount', max: 'ten' }] } },
+  // A bound the API refuses: signed, three decimals, eleven digits.
+  { conditions: { field: 'group', conditions: [{ field: 'amount', min: '-5' }] } },
+  { conditions: { field: 'group', conditions: [{ field: 'amount', max: '1.234' }] } },
+  { conditions: { field: 'group', conditions: [{ field: 'amount', max: 10.555 }] } },
+  { conditions: { field: 'group', conditions: [{ field: 'amount', max: '12345678901' }] } },
+  { conditions: { field: 'group', conditions: [{ field: 'description', method: 'like', text: 'X' }] } },
+  { conditions: { field: 'group', conditions: [{ field: 'description', method: 'exact', text: '  ' }] } },
+  { conditions: { field: 'group', match: 'some', conditions: [{ field: 'merchant', uuids: [MERCHANT] }] } },
+];
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 interface Expected {
@@ -253,14 +314,14 @@ const CASES: Record<string, ToolCase[]> = {
       label: 'merges the change into the merchant as it is',
       args: { uuid: MERCHANT, name: 'New', notes: 'n2' },
       responses: [
-        { name: 'Old', merchant_website: 'https://w', merchant_accountid: null, merchant_image: '/img.png', notes: 'old', instructions: 'keep', transaction_auto_tag_id: 4 },
+        { name: 'Old', merchant_website: 'https://w', merchant_accountid: null, merchant_image: '/img.png', notes: 'old', instructions: 'keep' },
         { ok: true },
       ],
       calls: [
         get(`/api/merchants/${MERCHANT}`),
         send('PUT', `/api/merchants/${MERCHANT}`, {
           name: 'New', merchant_website: 'https://w', merchant_accountid: null, merchant_image: '/img.png', notes: 'n2',
-          instructions: 'keep', transaction_auto_tag_id: 4,
+          instructions: 'keep',
         }),
       ],
     },
@@ -504,15 +565,61 @@ const CASES: Record<string, ToolCase[]> = {
       rejects: [{ tagId: '12/../../..' }],
     },
   ],
-  set_budget_item_namespace_tag: [
+
+  // ---------------------------------------------------------------- tag rules
+  list_tag_rules: [
+    { label: 'every rule', args: {}, calls: [get('/api/tag-rules')] },
     {
-      args: { budgetItemUuid: ITEM, rootTagUuid: TAG, tagUuid: TAG2 },
-      calls: [send('PUT', `/api/tags/budget-items/${ITEM}/namespace/${TAG}`, { tag_uuid: TAG2 })],
+      label: 'the rules naming rows, giving a tag',
+      args: { accountUuid: ACCOUNT, merchantUuid: MERCHANT, budgetItemUuid: ITEM, categoryUuid: CATEGORY, tagUuid: TAG },
+      calls: [get('/api/tag-rules', { account_uuid: ACCOUNT, merchant_uuid: MERCHANT, budget_item_uuid: ITEM, category_uuid: CATEGORY, tag_uuid: TAG })],
+    },
+  ],
+  get_tag_rule: [{ args: { uuid: TAG_RULE }, calls: [get(`/api/tag-rules/${TAG_RULE}`)] }],
+  test_tag_rule: [
+    {
+      label: 'a transactions rule, the default',
+      args: { conditions: TRANSACTION_CONDITIONS },
+      calls: [send('POST', '/api/tag-rules/test', { conditions: TRANSACTION_CONDITIONS })],
+      rejects: [...BAD_CONDITIONS, { conditions: undefined }, { appliesTo: 'accounts' }],
     },
     {
-      label: 'clears it',
-      args: { budgetItemUuid: ITEM, rootTagUuid: TAG, tagUuid: null },
-      calls: [send('PUT', `/api/tags/budget-items/${ITEM}/namespace/${TAG}`, { tag_uuid: null })],
+      label: 'a budget_items rule',
+      args: { appliesTo: 'budget_items', conditions: BUDGET_ITEM_CONDITIONS },
+      calls: [send('POST', '/api/tag-rules/test', { applies_to: 'budget_items', conditions: BUDGET_ITEM_CONDITIONS })],
+    },
+  ],
+  create_tag_rule: [
+    {
+      label: 'every field',
+      args: { name: 'Coffee', tagUuid: TAG, appliesTo: 'transactions', mode: 'one_way', isActive: false, conditions: TRANSACTION_CONDITIONS },
+      calls: [send('POST', '/api/tag-rules', {
+        name: 'Coffee', tag_uuid: TAG, applies_to: 'transactions', mode: 'one_way', is_active: false, conditions: TRANSACTION_CONDITIONS,
+      })],
+      rejects: [...BAD_CONDITIONS, { name: '' }, { name: 'x'.repeat(101) }, { tagUuid: undefined }, { mode: 'both_ways' }, { isActive: 'no' }],
+    },
+    {
+      label: 'the server’s defaults for the rest',
+      args: { name: 'Groceries', tagUuid: TAG, conditions: BUDGET_ITEM_CONDITIONS },
+      calls: [send('POST', '/api/tag-rules', { name: 'Groceries', tag_uuid: TAG, conditions: BUDGET_ITEM_CONDITIONS })],
+    },
+  ],
+  update_tag_rule: [
+    {
+      args: { uuid: TAG_RULE, name: 'Coffee out', tagUuid: TAG2, appliesTo: 'budget_items', mode: 'two_way', isActive: true, conditions: BUDGET_ITEM_CONDITIONS },
+      calls: [send('PUT', `/api/tag-rules/${TAG_RULE}`, {
+        name: 'Coffee out', tag_uuid: TAG2, applies_to: 'budget_items', mode: 'two_way', is_active: true, conditions: BUDGET_ITEM_CONDITIONS,
+      })],
+      // The whole rule: nothing is left to a default it didn't have.
+      rejects: [...BAD_CONDITIONS, { appliesTo: undefined }, { mode: undefined }, { isActive: undefined }, { tagUuid: undefined }, { name: undefined }],
+    },
+  ],
+  delete_tag_rule: [{ args: { uuid: TAG_RULE }, calls: [send('DELETE', `/api/tag-rules/${TAG_RULE}`)] }],
+  reorder_tag_rules: [
+    {
+      args: { uuids: [TAG_RULE2, TAG_RULE] },
+      calls: [send('PUT', '/api/tag-rules/order', { uuids: [TAG_RULE2, TAG_RULE] })],
+      rejects: [{ uuids: undefined }, { uuids: [TAG_RULE, 'rule-2'] }],
     },
   ],
 

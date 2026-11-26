@@ -7,7 +7,7 @@ import CurrencyInput from '../CurrencyInput';
 import FormSection, { FormField, fieldHintId } from '../FormSection';
 import { fieldErrorProps } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
-import { AppearanceFields, AutoTagField, InstructionsField, NotesField, TagFields, asBudgetItemForm } from './budgetItemFormParts';
+import { AppearanceFields, InstructionsField, NotesField, TagFields, asBudgetItemForm } from './budgetItemFormParts';
 
 /**
  * Income form shape + defaults, co-located with the shared fields component.
@@ -42,10 +42,6 @@ interface IncomeFormFieldsProps {
   tags: Tag[];
   selectedTags: Tag[];
   onTagsChange: (tags: Tag[]) => void;
-  autoTag: Tag | null;
-  onAutoTagChange: (tag: Tag | null) => void;
-  /** Existing item uuid for the report-namespace selector; null until created. */
-  budgetItemUuid?: string | null | undefined;
   /** Something before the name: the add page's kind switch. */
   leading?: React.ReactNode;
   /** Whether "More" starts open: the edit page opens it, the add page leaves it folded. */
@@ -58,7 +54,7 @@ const DEFAULT_COLOR = '#10B981';
 
 /**
  * The add and edit income forms' fields, as the groups of an entry form (`FormSection`s): the
- * source, what it brings in each month, its auto-tag and the agent's instructions, then the
+ * source, what it brings in each month and the agent's instructions, then the
  * rarely used rest folded under "More". The page supplies the card and the buttons.
  */
 const IncomeFormFields: React.FC<IncomeFormFieldsProps> = ({
@@ -67,9 +63,6 @@ const IncomeFormFields: React.FC<IncomeFormFieldsProps> = ({
   tags,
   selectedTags,
   onTagsChange,
-  autoTag,
-  onAutoTagChange,
-  budgetItemUuid = null,
   leading,
   moreOpen = false,
 }) => {
@@ -119,14 +112,13 @@ const IncomeFormFields: React.FC<IncomeFormFieldsProps> = ({
           <TextArea id={id('description')} size="3" rows={2} {...register('description')} />
         </FormField>
 
-        <AutoTagField idPrefix={fieldId} tags={tags} autoTag={autoTag} onAutoTagChange={onAutoTagChange} what="this income" span="full" />
 
         <InstructionsField form={shared} idPrefix={fieldId} />
       </FormSection>
 
       <FormSection title="More" collapsible defaultOpen={moreOpen} forceOpen={Boolean(errors.notes || errors.icon || errors.color)}>
         <AppearanceFields form={shared} idPrefix={fieldId} defaultIcon={DEFAULT_ICON} defaultColor={DEFAULT_COLOR} disabled={loading} />
-        <TagFields idPrefix={fieldId} tags={tags} selectedTags={selectedTags} onTagsChange={onTagsChange} budgetItemUuid={budgetItemUuid} />
+        <TagFields idPrefix={fieldId} tags={tags} selectedTags={selectedTags} onTagsChange={onTagsChange} />
         <NotesField form={shared} idPrefix={fieldId} />
       </FormSection>
     </>

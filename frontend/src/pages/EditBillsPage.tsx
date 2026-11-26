@@ -56,6 +56,8 @@ import { calculateNextPaymentDate, nextDueDate } from '../utils/billSchedule';
 import { amountSpent } from '../utils/budgetRemaining';
 import { centsToAmount, perMonthRoundedUp, toCents } from '../utils/currency';
 import PageContainer from '../components/PageContainer';
+import TagRulesCard from '../components/tagRules/TagRulesCard';
+import { tagRulePaths } from '../components/tagRules/tagRulePaths';
 
 
 /** Transactions per page in the history sidebar. */
@@ -145,8 +147,8 @@ const EditBillsPage: React.FC = () => {
   // Where a change of its envelope's starting balance is filed, when its month is closed.
   const { startingBalanceFiling, startingBalanceDate } = useDefinitionLock(billItem?.rollover ? billItem.uuid : null);
 
-  // The item's tags (saved as they change) and auto-tag (saved with the form).
-  const { selectedTags, changeTags, autoTag, setAutoTag } = useBudgetItemTags(billItem, tags);
+  // The item's tags (saved as they change).
+  const { selectedTags, changeTags } = useBudgetItemTags(billItem);
   // One page of this bill's transactions at a time, from the server.
   const historyPage = useBudgetItemTransactionsPage(billItem?.uuid, HISTORY_PER_PAGE);
   const { data: eventHistory, isLoading: eventHistoryLoading } = useBudgetEventHistoryQuery(billItem?.uuid as string);
@@ -169,7 +171,7 @@ const EditBillsPage: React.FC = () => {
   // Where Back, Cancel and leaving go: the returnTo parameter if it is a path on this app, else the list.
   const returnUrl = sameOriginPath(searchParams.get('returnTo')) ?? '/settings/bills';
 
-  // Populate the form (and auto-tag + envelope warning) when the bill loads.
+  // Populate the form (and envelope warning) when the bill loads.
   useEffect(() => {
     if (!billItem) return;
 
@@ -291,7 +293,6 @@ const EditBillsPage: React.FC = () => {
         recurring_payment_frequency: frequency,
         // Left out when the form has none.
         ...(defaultBudgetAmount !== undefined ? { default_budget_amount: defaultBudgetAmount } : {}),
-        transaction_auto_tag_id: autoTag?.id || null,
       };
 
       const saved = await updateBudgetItemMutation.mutateAsync({ uuid: billItem.uuid, data: submitData });
@@ -406,6 +407,12 @@ const EditBillsPage: React.FC = () => {
               emptyText="Each change to this bill’s budget is listed here."
             />
 
+            <TagRulesCard
+              filter={{ budget_item_uuid: billItem.uuid }}
+              what="budget item"
+              addPath={tagRulePaths.addFor({ budget_item: billItem.uuid })}
+            />
+
             <LinkCard
               title="Convert to expense"
               description="If it has no fixed due date. It keeps its transactions and budget history."
@@ -425,15 +432,12 @@ const EditBillsPage: React.FC = () => {
             tags={tags}
             selectedTags={selectedTags}
             onTagsChange={changeTags}
-            autoTag={autoTag}
-            onAutoTagChange={setAutoTag}
-            budgetItemUuid={uuid}
             currentBudgetData={currentBudgetData}
             kindLocked={definitionLocked ? { rollover: billItem.rollover === true } : null}
             startingBalanceNote={startingBalanceFilingText(startingBalanceFiling)}
             startingBalanceDate={startingBalanceDateControl(startingBalanceDate)}
             // Folded, as the design has this editor, unless the bill has something written there.
-            moreOpen={Boolean(billItem.notes || billItem.instructions || billItem.transaction_auto_tag_id)}
+            moreOpen={Boolean(billItem.notes || billItem.instructions)}
           />
           <FormActions>
             <Button asChild size="3" variant="soft" color="gray">

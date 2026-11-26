@@ -8,21 +8,13 @@ export type MerchantFields = MerchantWrite;
 const trimmed = (value: string | undefined): string | undefined => value?.trim() || undefined;
 
 /**
- * The merchant form's values as the create and update calls take them: the name trimmed, each
- * optional text trimmed, and the auto-tag's id (or null). The id is the form's own state, the
- * merchant's `transaction_auto_tag_id` until the picker changes it, not the tag the picker
- * finds in the tags list: with the list still loading (or failed) that was none, and saving
- * cleared the merchant's auto-tag. On create (`'omit'`) an empty text is
- * left out. On update (`'clear'`) it is sent as null, so the server clears it (a website,
+ * The merchant form's values as the create and update calls take them: the name trimmed and
+ * each optional text trimmed. On create (`'omit'`) an empty text is left out. On update (`'clear'`) it is sent as null, so the server clears it (a website,
  * account id or notes emptied were left out of the PUT), and the merchant's image goes back as
  * it was: the PUT writes every field, so one left out (the image, which the form doesn't edit)
  * was cleared.
  */
-export function merchantFields(
-  form: MerchantFormData,
-  autoTagId: number | null,
-  emptyText: 'omit' | 'clear',
-): MerchantFields {
+export function merchantFields(form: MerchantFormData, emptyText: 'omit' | 'clear'): MerchantFields {
   const clear = emptyText === 'clear';
   const text = (value: string | undefined) => trimmed(value) ?? (clear ? null : undefined);
   const website = text(form.merchant_website);
@@ -37,7 +29,6 @@ export function merchantFields(
     ...(notes !== undefined ? { notes } : {}),
     ...(instructions !== undefined ? { instructions } : {}),
     ...(clear ? { merchant_image: image } : {}),
-    transaction_auto_tag_id: autoTagId,
   };
 }
 

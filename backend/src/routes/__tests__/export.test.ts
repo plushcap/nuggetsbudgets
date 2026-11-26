@@ -59,7 +59,7 @@ const ACCOUNT_HEADERS = [
 ];
 const MERCHANT_HEADERS = [
   'id', 'uuid', 'name', 'merchant_website', 'merchant_accountid', 'merchant_image', 'notes', 'instructions',
-  'auto_tag_name', 'transaction_count', 'total_transaction_amount', 'first_transaction_date',
+  'tag_rule_tags', 'transaction_count', 'total_transaction_amount', 'first_transaction_date',
   'last_transaction_date', 'rule_count', 'matching_rules', 'created_at', 'updated_at',
 ];
 
@@ -526,6 +526,8 @@ describe('CSV exports', () => {
         last_transaction_date: '2025-03-25',
         rule_count: '2',
         matching_rules: 'contains:CAFE | exact:CAFE 123',
+        // No tag rule names it.
+        tag_rule_tags: '',
       });
       expect(merchant.created_at).toMatch(ISO_INSTANT);
     });

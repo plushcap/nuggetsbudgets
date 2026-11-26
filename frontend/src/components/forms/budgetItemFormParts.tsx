@@ -10,15 +10,15 @@ import RadixIconPicker from '../RadixIconPicker';
 import RadixColorPicker from '../RadixColorPicker';
 import RadixDatePicker from '../RadixDatePicker';
 import TagSelector from '../TagSelector';
-import SingleTagSelector from '../SingleTagSelector';
-import BudgetItemNamespaceTags from '../BudgetItemNamespaceTags';
+import { TAKEN_OFF_STAYS_OFF, tagRuleOrigin } from '../tagRules/tagOrigin';
 import CategoryPicker from '../CategoryPicker';
 import { fieldErrorProps } from './FieldError';
 
 /**
  * The fields the income, expense and bill forms share, each as a `FormField` for a
- * `FormSection`: the icon and colour, the tags, the auto-tag, the notes and the agent's
- * instructions. The three forms differ in what leads; these are what they fold under "More".
+ * `FormSection`: the icon and colour, the tags, the notes and the agent's instructions. A tag
+ * that follows rules (every transaction filed under the item, say) is a tag rule's, made on the
+ * Tag rules page; the edit pages list the item's. The three forms differ in what leads; these are what they fold under "More".
  */
 
 /** A budget item form of any kind, as these shared fields read it. */
@@ -144,52 +144,25 @@ interface TagFieldsProps {
   tags: Tag[];
   selectedTags: Tag[];
   onTagsChange: (tags: Tag[]) => void;
-  /** The item's uuid, for its report tags; null until it is created. */
-  budgetItemUuid: string | null | undefined;
 }
 
-/** The item's tags, then its tag in each report namespace. */
-export const TagFields: React.FC<TagFieldsProps> = ({ idPrefix, tags, selectedTags, onTagsChange, budgetItemUuid }) => (
-  <>
-    <FormField label="Tags" htmlFor={`${idPrefix}-tags`} labelId={`${idPrefix}-tags-label`} span="full">
-      <TagSelector
-        aria-labelledby={`${idPrefix}-tags-label`}
-        selectedTags={selectedTags}
-        onChange={onTagsChange}
-        tags={tags}
-        placeholder="None"
-      />
-    </FormField>
-    <BudgetItemNamespaceTags budgetItemUuid={budgetItemUuid} variant="fields" />
-  </>
-);
-
-interface AutoTagFieldProps {
-  idPrefix: string;
-  tags: Tag[];
-  autoTag: Tag | null;
-  onAutoTagChange: (tag: Tag | null) => void;
-  /** What the tag lands on: "this expense", "this bill", "this income". */
-  what: string;
-  span?: 'full';
-}
-
-/** The tag every transaction filed under the item gets. */
-export const AutoTagField: React.FC<AutoTagFieldProps> = ({ idPrefix, tags, autoTag, onAutoTagChange, what, span }) => (
+/** The item's own tags: those put on by hand, and those its tag rules give it (marked). */
+export const TagFields: React.FC<TagFieldsProps> = ({ idPrefix, tags, selectedTags, onTagsChange }) => (
   <FormField
-    label="Auto-tag"
-    htmlFor={`${idPrefix}-auto-tag`}
-    labelId={`${idPrefix}-auto-tag-label`}
-    hint={`Added to every transaction filed under ${what}.`}
-    {...(span ? { span } : {})}
+    label="Tags"
+    htmlFor={`${idPrefix}-tags`}
+    labelId={`${idPrefix}-tags-label`}
+    hint={TAKEN_OFF_STAYS_OFF}
+    span="full"
   >
-    <SingleTagSelector
-      aria-labelledby={`${idPrefix}-auto-tag-label`}
-      aria-describedby={fieldHintId(`${idPrefix}-auto-tag`)}
-      selectedTag={autoTag}
-      onChange={onAutoTagChange}
+    <TagSelector
+      aria-labelledby={`${idPrefix}-tags-label`}
+      aria-describedby={fieldHintId(`${idPrefix}-tags`)}
+      selectedTags={selectedTags}
+      onChange={onTagsChange}
       tags={tags}
       placeholder="None"
+      chipOrigin={tagRuleOrigin}
     />
   </FormField>
 );

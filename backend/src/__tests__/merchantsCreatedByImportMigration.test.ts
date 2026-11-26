@@ -4,6 +4,7 @@ import path from 'path';
 import { Pool } from 'pg';
 import { getDirname } from '../utils/esm-compat.js';
 import { createTestTenant, type TestTenant } from '../test/testTenant.js';
+import { rollBackMigration } from '../test/newerMigrations.js';
 
 /**
  * The migration that marks the merchants the bank import created (created_by_import): run
@@ -36,6 +37,8 @@ describeDb('the created_by_import migration', () => {
     const client = await owner.connect();
     try {
       await client.query('BEGIN');
+      // The tag rules migration took the auto-tag column this one's DOWN reads: put it back.
+      await rollBackMigration(client, '20261126040656');
       await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [String(tenant.tenantId)]);
       await client.query(down);
 

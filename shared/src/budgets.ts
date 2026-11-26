@@ -110,7 +110,6 @@ const budgetItemFields = {
     .optional(),
   category_id: referenceId('category_id'),
   merchant_id: referenceId('merchant_id'),
-  transaction_auto_tag_id: referenceId('transaction_auto_tag_id'),
   color: optionalText('color', 7),
   icon: optionalText('icon', 100),
   instructions: optionalText('instructions'),
@@ -155,7 +154,7 @@ export const BUDGET_ITEM_WRITABLE_FIELDS = [
   'recurring_payment_amount', 'recurring_next_payment_date', 'recurring_amount_varies',
   'default_budget_amount', 'rollover_target_amount', 'rollover_target_date', 'rollover_starting_balance',
   'rollover_starting_balance_date', 'category_id', 'merchant_id', 'color', 'icon',
-  'transaction_auto_tag_id', 'instructions', 'notes',
+  'instructions', 'notes',
 ] as const;
 type BudgetItemWritableField = (typeof BUDGET_ITEM_WRITABLE_FIELDS)[number];
 export type BudgetItemAmountField = 'default_budget_amount' | 'recurring_payment_amount' | 'rollover_target_amount' | 'rollover_starting_balance';

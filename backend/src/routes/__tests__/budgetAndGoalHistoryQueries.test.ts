@@ -4,17 +4,19 @@ import express, { Express } from 'express';
 import { Pool, PoolClient } from 'pg';
 import { createGoalRoutes } from '../goals.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
-import { withTenant } from '../../db/withTenant.js';
+import { sql } from 'kysely';
+import { getDb, withTenant } from '../../db/withTenant.js';
+import { readActiveRules, settleTenant, settleTransactions } from '../../services/tagRules/engine.js';
 import AccountBalanceService from '../../services/AccountBalanceService.js';
 import { fixMissingBudgetPeriodItemIds } from '../../services/maintenance/budgetPeriodItemRepair.js';
 
 /**
- * An envelope's remaining, a goal's balance history and auto-tagging read only
- * their own rows now. Each is checked against what it computed before, on the same
- * data (the old function bodies are recreated as session-temporary functions), and
- * on edge cases the shortcuts must not change: an event filed under another item's
- * period item, periods created out of order, split children, future-dated rows, and
- * another ledger's rows (requires Postgres).
+ * An envelope's remaining and a goal's balance history read only their own rows now. Each is
+ * checked against what it computed before, on the same data (the old function bodies are
+ * recreated as session-temporary functions), and on edge cases the shortcuts must not change:
+ * an event filed under another item's period item, periods created out of order, split
+ * children, future-dated rows, and another ledger's rows (requires Postgres). And the tag
+ * rules, which replaced the auto-tags, tag many transactions at once as they tag each alone.
  */
 
 /** calculate_remaining_for_period_item as it was before it read only its own rows. */
@@ -69,30 +71,6 @@ BEGIN
 END;
 $f$`;
 
-/** apply_transaction_auto_tag as it was before, one transaction at a time. */
-const LEGACY_AUTO_TAG = `
-CREATE FUNCTION pg_temp.legacy_auto_tag(p_transaction_id integer) RETURNS void LANGUAGE plpgsql AS $f$
-DECLARE
-  v_budget_item_tag_id INTEGER;
-  v_merchant_tag_id INTEGER;
-  v_final_tag_id INTEGER;
-BEGIN
-  DELETE FROM taggings WHERE taggable_type = 'transaction' AND taggable_id = p_transaction_id AND type = 'auto';
-  SELECT bi.transaction_auto_tag_id INTO v_budget_item_tag_id
-    FROM transactions t INNER JOIN budget_items bi ON t.budget_item_id = bi.id
-   WHERE t.id = p_transaction_id AND bi.transaction_auto_tag_id IS NOT NULL;
-  SELECT m.transaction_auto_tag_id INTO v_merchant_tag_id
-    FROM transactions t INNER JOIN merchants m ON t.merchant_id = m.id
-   WHERE t.id = p_transaction_id AND m.transaction_auto_tag_id IS NOT NULL;
-  v_final_tag_id := COALESCE(v_merchant_tag_id, v_budget_item_tag_id);
-  IF v_final_tag_id IS NOT NULL THEN
-    INSERT INTO taggings (tag_id, taggable_type, taggable_id, type, user_id)
-    VALUES (v_final_tag_id, 'transaction', p_transaction_id, 'auto', NULL)
-    ON CONFLICT (tenant_id, tag_id, taggable_type, taggable_id) DO NOTHING;
-  END IF;
-END;
-$f$`;
-
 /** The goal routes' old history queries: one balance per account per date. */
 function legacyGoalHistorySql(perAccount: boolean) {
   const series = `
@@ -137,7 +115,6 @@ describe('Budget and goal history read only their own rows', () => {
     pool = tenant.pool;
     client = await pool.connect();
     await client.query(LEGACY_REMAINING);
-    await client.query(LEGACY_AUTO_TAG);
 
     app = express();
     app.use(express.json());
@@ -161,10 +138,7 @@ describe('Budget and goal history read only their own rows', () => {
 
     for (let k = 0; k < 3; k++) tags.push((await one(`INSERT INTO tags (name) VALUES ($1) RETURNING id`, [`auto ${k} ${stamp}`])).id);
     for (let k = 0; k < 4; k++) {
-      merchants.push((await one(
-        `INSERT INTO merchants (name, transaction_auto_tag_id) VALUES ($1, $2) RETURNING id`,
-        [`Merchant ${k} ${stamp}`, k < 2 ? tags[k] : null],
-      )).id);
+      merchants.push((await one(`INSERT INTO merchants (name) VALUES ($1) RETURNING id`, [`Merchant ${k} ${stamp}`])).id);
     }
 
     // Twelve months, created newest first (ids don't follow the calendar).
@@ -179,19 +153,19 @@ describe('Budget and goal history read only their own rows', () => {
     }
     periods.sort((a, b) => a.start.localeCompare(b.start));
 
-    // Envelopes, monthly items, an income item; one with an auto tag.
+    // Envelopes, monthly items, an income item.
     const specs = [
-      { name: 'Envelope A', rollover: true, expense: 'Expense', tag: tags[2] },
-      { name: 'Envelope B', rollover: true, expense: 'Expense', tag: null },
-      { name: 'Monthly C', rollover: false, expense: 'Expense', tag: null },
-      { name: 'Income D', rollover: false, expense: 'Income', tag: null },
-      { name: 'Envelope income E', rollover: true, expense: 'Income', tag: null },
+      { name: 'Envelope A', rollover: true, expense: 'Expense' },
+      { name: 'Envelope B', rollover: true, expense: 'Expense' },
+      { name: 'Monthly C', rollover: false, expense: 'Expense' },
+      { name: 'Income D', rollover: false, expense: 'Income' },
+      { name: 'Envelope income E', rollover: true, expense: 'Income' },
     ];
     for (const spec of specs) {
       items.push({
         id: (await one(
-          `INSERT INTO budget_items (name, expense_type, rollover, status, transaction_auto_tag_id) VALUES ($1, $2, $3, 'paused', $4) RETURNING id`,
-          [`${spec.name} ${stamp}`, spec.expense, spec.rollover, spec.tag],
+          `INSERT INTO budget_items (name, expense_type, rollover, status) VALUES ($1, $2, $3, 'paused') RETURNING id`,
+          [`${spec.name} ${stamp}`, spec.expense, spec.rollover],
         )).id,
         rollover: spec.rollover,
       });
@@ -372,34 +346,66 @@ describe('Budget and goal history read only their own rows', () => {
     expect(history).toEqual(legacy.map((row) => ({ account_id: accounts.savings.id, balance_date: row.balance_date, balance: Number(row.balance) })));
   });
 
-  it('auto-tags many transactions at once as it did one at a time', async () => {
+  // apply_transaction_auto_tags, which tagged many at once as the old function did one at a
+  // time, went with the auto-tags; the tag rules give those tags now, and settle a batch.
+  it('the tag rules tag many transactions at once as they tag each alone', async () => {
     const txIds: number[] = (await client.query('SELECT id FROM transactions ORDER BY id')).rows.map((r) => r.id);
-    // Muddle the auto tags first: a stale one, and a manual tag that is also a merchant's auto tag.
-    await client.query(
-      `INSERT INTO taggings (tag_id, taggable_type, taggable_id, type) VALUES ($1, 'transaction', $2, 'auto') ON CONFLICT DO NOTHING`,
-      [tags[1], txIds[2]],
-    );
-    await client.query(
-      `INSERT INTO taggings (tag_id, taggable_type, taggable_id, type) VALUES ($1, 'transaction', $2, 'manual') ON CONFLICT DO NOTHING`,
-      [tags[0], txIds[5]],
-    );
-    const snapshot = async () => (await client.query(
-      `SELECT taggable_id, tag_id, type FROM taggings WHERE taggable_type = 'transaction' ORDER BY taggable_id, tag_id, type`,
-    )).rows;
+    // The merchants' and an item's auto-tags as rules (rows, so nothing settles yet), the
+    // item's first: inside no report root, every matching rule adds its tag.
+    const rule = async (name: string, tagId: number, appliesTo: string, leaf: object, sortOrder: number) =>
+      (await one(
+        `INSERT INTO tag_rules (name, tag_id, applies_to, conditions, sort_order) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        [name, tagId, appliesTo, JSON.stringify({ match: 'all', conditions: [leaf] }), sortOrder],
+      )).id as number;
+    const ruleIds = [
+      await rule('Envelope A', tags[2], 'budget_items', { field: 'budget_item', ids: [items[0].id] }, 1),
+      await rule('Merchant 0', tags[0], 'transactions', { field: 'merchant', ids: [merchants[0]] }, 2),
+      await rule('Merchant 1', tags[1], 'transactions', { field: 'merchant', ids: [merchants[1]] }, 3),
+    ];
+    try {
+      // Muddle the tags first: a stale auto one, and a manual tag that is also a rule's.
+      await client.query(
+        `INSERT INTO taggings (tag_id, taggable_type, taggable_id, type) VALUES ($1, 'transaction', $2, 'auto') ON CONFLICT DO NOTHING`,
+        [tags[1], txIds[2]],
+      );
+      await client.query(
+        `INSERT INTO taggings (tag_id, taggable_type, taggable_id, type) VALUES ($1, 'transaction', $2, 'manual') ON CONFLICT DO NOTHING`,
+        [tags[0], txIds[5]],
+      );
+      class RolledBack extends Error {}
+      /** The transactions' taggings after `settle`, in a ledger transaction rolled back after. */
+      const after = async (settle: (rules: Awaited<ReturnType<typeof readActiveRules>>) => Promise<unknown>) => {
+        let rows: unknown[] = [];
+        await withTenant(tenant.tenantId, async () => {
+          await settle(await readActiveRules());
+          rows = (await sql`
+            SELECT taggable_id, tag_id, type, tag_rule_id FROM taggings WHERE taggable_type = 'transaction' ORDER BY taggable_id, tag_id, type
+          `.execute(getDb())).rows;
+          throw new RolledBack();
+        }).catch((err: unknown) => {
+          if (!(err instanceof RolledBack)) throw err;
+        });
+        return rows;
+      };
 
-    await client.query('BEGIN');
-    await client.query('SELECT pg_temp.legacy_auto_tag(id) FROM unnest($1::int[]) AS ids(id)', [txIds]);
-    const legacy = await snapshot();
-    await client.query('ROLLBACK');
-
-    await client.query('BEGIN');
-    const count = (await client.query('SELECT apply_transaction_auto_tags($1::int[]) AS count', [txIds])).rows[0].count;
-    const now = await snapshot();
-    await client.query('ROLLBACK');
-
-    expect(count).toBe(txIds.length);
-    expect(now).toEqual(legacy);
-    expect(now.filter((row) => row.type === 'auto').length).toBeGreaterThan(10);
+      const each = await after(async (rules) => {
+        for (const id of txIds) await settleTransactions([id], rules);
+      });
+      const atOnce = await after((rules) => settleTransactions(txIds, rules));
+      const wholeTenant = await after(() => settleTenant());
+      expect(atOnce).toEqual(each);
+      expect(wholeTenant).toEqual(each);
+      const auto = each.filter((row) => (row as { type: string }).type === 'auto') as { taggable_id: number; tag_id: number }[];
+      expect(auto.length).toBeGreaterThan(10);
+      // The stale one is gone, and the person's tag stays theirs.
+      expect(auto.some((row) => row.taggable_id === txIds[2] && row.tag_id === tags[1])).toBe(false);
+      expect(each).toContainEqual({ taggable_id: txIds[5], tag_id: tags[0], type: 'manual', tag_rule_id: null });
+    } finally {
+      await pool.query('DELETE FROM taggings WHERE taggable_type = $1 AND taggable_id = ANY($2::int[]) AND tag_id = ANY($3::int[])', [
+        'transaction', txIds, tags,
+      ]);
+      await pool.query('DELETE FROM tag_rules WHERE id = ANY($1::int[])', [ruleIds]);
+    }
   });
 
   it("moves a tag's last_used_at forward once per insert, never back", async () => {

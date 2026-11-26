@@ -15,6 +15,7 @@ import { closedMonthFigures, firstChangedMonth, type ClosedMonth } from '../budg
 import { isLockConflict } from '../transactions/locks.js';
 import { currentTenant } from './BudgetItemArchiveService.js';
 import { deletionFacts, loadDeletionItems, type DeletionFacts } from './BudgetItemDeletionReport.js';
+import { lockTagRulesIfNamed } from '../tagRules/TagRuleService.js';
 
 const logger = createLogger({ service: 'BudgetItemDeletion' });
 
@@ -136,6 +137,9 @@ export class BudgetItemDeletionService {
 
   async delete(uuids: readonly string[], userId: number): Promise<BudgetItemDeleted> {
     const db = getDb();
+    // The tag rules naming them are turned off as they go: their lock first, before any write.
+    const named = await db.selectFrom('budget_items').select('id').where('uuid', 'in', [...uuids]).execute();
+    await lockTagRulesIfNamed('budget_item', named.map((row) => row.id));
     await lockBudgetItemRows('retire', 'nothing was deleted');
     await lockOrBusy(() => sql`
       SELECT id FROM budget_items

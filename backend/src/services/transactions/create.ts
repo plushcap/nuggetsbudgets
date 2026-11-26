@@ -26,6 +26,7 @@ import {
 } from './rules.js';
 import { present } from '../../utils/present.js';
 import { transactionType, transactionReviewStatus, transactionStatus, taggableType } from '@nuggets/shared';
+import { tagManyByHand } from '../tags/TaggingService.js';
 
 /** Adding transactions: one (POST /api/transactions) or a statement's worth (POST /bulk). */
 
@@ -180,14 +181,8 @@ export async function createTransaction(body: TransactionCreateInput): Promise<C
     .returning(['uuid', 'id'])
     .executeTakeFirstOrThrow());
 
-  // Its tags (checked above), in one insert.
-  if (tagIds.length > 0) {
-    await sql`
-      INSERT INTO taggings (tag_id, taggable_type, taggable_id)
-      SELECT t, ${sql.lit(taggableType.enum.transaction)}, ${created.id} FROM UNNEST(${tagIds}::int[]) AS t
-      ON CONFLICT (tenant_id, tag_id, taggable_type, taggable_id) DO NOTHING
-    `.execute(getDb());
-  }
+  // Its tags (checked above), by hand: two of one report are refused.
+  if (tagIds.length > 0) await tagManyByHand(taggableType.enum.transaction, [created.id], tagIds, null);
 
   await recordNetWorth();
 

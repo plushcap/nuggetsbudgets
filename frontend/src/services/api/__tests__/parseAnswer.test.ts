@@ -55,17 +55,17 @@ describe('parseAnswer', () => {
   });
 
   it('in a production build reads each entry of a record on its own', () => {
-    const item = (contribution: string) => ({
+    const item = (amount: string) => ({
+      label: 'Groceries',
       budget_item_uuid: '019a3b2c-1d2e-7f00-8a00-0000000000aa',
-      budget_item_name: 'Groceries',
-      contribution,
-      rule_applied: 'expense_transactions',
+      amount,
+      count: 2,
     });
     const raw = { good: [item('12.50')], odd: [item('1.005'), item('3.00')] };
     // One odd Sankey drilldown entry left every entry as it came, amounts as text.
-    const read = salvage(sankeyResponseSchema.shape._drilldown, raw) as Record<string, Array<{ contribution: unknown }>>;
-    expect(read.good?.[0]?.contribution).toBe(12.5);
-    expect(read.odd?.map((row) => row.contribution)).toEqual(['1.005', 3]);
+    const read = salvage(sankeyResponseSchema.shape._drilldown, raw) as Record<string, Array<{ amount: unknown }>>;
+    expect(read.good?.[0]?.amount).toBe(12.5);
+    expect(read.odd?.map((row) => row.amount)).toEqual(['1.005', 3]);
   });
 
   it("reads a legacy account saved with type '' as one with no class", async () => {

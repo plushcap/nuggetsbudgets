@@ -18,6 +18,8 @@ import type {
   CorporateActionType,
   FeeType,
   TagReportFlowMeasure,
+  TagRuleAppliesTo,
+  TagRuleMode,
   BudgetItemAmountField,
   BudgetItemRequest,
   BackupKeyKind,
@@ -564,7 +566,28 @@ export const createDefaultTagForm = (parentId: number | null = null): TagFormDat
   parent_id: parentId,
   is_active: true,
   is_report_root: false,
-  report_flow_measure: 'effective',
+  report_flow_measure: 'actual',
+});
+
+/**
+ * A tag rule's own fields, in its editor (the conditions are the editor's tree, ruleDraft.ts).
+ * Checked with POST /api/tag-rules' own schema (tagRuleWriteSchema) on save, with the tree.
+ */
+export interface TagRuleFormData {
+  name: string;
+  /** The tag the rule gives; null until one is chosen. */
+  tag_uuid: string | null;
+  applies_to: TagRuleAppliesTo;
+  mode: TagRuleMode;
+  is_active: boolean;
+}
+
+export const createDefaultTagRuleForm = (appliesTo: TagRuleAppliesTo = 'transactions'): TagRuleFormData => ({
+  name: '',
+  tag_uuid: null,
+  applies_to: appliesTo,
+  mode: 'two_way',
+  is_active: true,
 });
 
 /** Add a backup key by its public key (BackupKeysCard): what age-keygen -y prints. */
