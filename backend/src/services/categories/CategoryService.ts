@@ -104,6 +104,19 @@ export const categoryDesignationTopOnly = (): CategoryError =>
     field: 'designation',
   });
 /** A "goes to" on a category that isn't on the income side, or naming one that isn't on the expense side, or none. */
+/**
+ * A new "goes to" on a category with categories under it: it would count only the category's
+ * own money, not theirs, so it is set on the category the money is in. 400 CATEGORY_GOES_TO_INVALID.
+ */
+export const categoryGoesToHasSubcategories = (): CategoryError =>
+  new CategoryError(
+    400,
+    'Invalid "goes to" category',
+    'Only a category with no categories under it can say where its money goes. Set it on the category the money is in.',
+    'CATEGORY_GOES_TO_INVALID',
+    { field: 'goes_to_uuid' }
+  );
+
 export const categoryGoesToInvalid = (): CategoryError =>
   new CategoryError(
     400,
@@ -388,6 +401,9 @@ export class CategoryService {
     const designation: CategoryDesignation | null = parent ? null : (input.designation ?? current.designation ?? current.side);
     const side = parent ? parent.side : (designation ?? categoryDesignation.enum.expense);
     const branch = subtreeIds(rows, current.id);
+    // A new one only on a category with none under it (one it has stays: its own money still goes there).
+    const newGoesTo = input.goes_to_uuid !== undefined && input.goes_to_uuid !== null && input.goes_to_uuid.toLowerCase() !== current.goes_to_uuid;
+    if (newGoesTo && branch.length > 1) throw categoryGoesToHasSubcategories();
     const goesTo =
       input.goes_to_uuid === undefined
         ? current.goes_to_uuid === null || side !== categoryDesignation.enum.income

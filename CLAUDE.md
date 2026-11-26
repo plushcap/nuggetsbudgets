@@ -205,8 +205,8 @@ These are the patterns most likely to be violated. Treat them as hard rules.
 - **Four levels, nothing built in:** each top-level category has a designation (expense, income,
   other), which everything under it shares; any number may share one. The money flow
   (`MoneyFlowService`, the main Sankey) draws income left, expense right, and leaves other out.
-  An income-side category may name an expense-side one its money goes to (`goes_to_category_id`):
-  its transactions, and those of the categories under it that name none, count on both sides.
+  An income-side category with none under it may name an expense-side one its money goes to
+  (`goes_to_category_id`): its own transactions, never its subcategories', count on both sides.
   Each category is netted across its transactions before it
   takes a side. A move with its whole branch is `CategoryService.update` (`parent_uuid`); the
   database refuses a cycle or a fifth level (`trg_categories_levels`), and the rules look again at

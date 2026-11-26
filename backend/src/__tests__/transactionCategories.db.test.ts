@@ -119,6 +119,26 @@ describe('transaction categories and the money flow', () => {
     expect((await inTenant(() => categories.list())).find((c) => c.uuid === top.uuid)).toMatchObject({ designation: 'expense', goes_to_uuid: null });
   });
 
+  it('takes a new "goes to" only on a category with none under it, and keeps one it had', async () => {
+    const income = await category({ name: 'Parent income', designation: 'income' });
+    const saving = await category({ name: 'Parent saving', designation: 'expense' });
+    const set = await inTenant(() => categories.update(income.uuid, { name: 'Parent income', icon: 'Tag', goes_to_uuid: saving.uuid }));
+    expect(set.goes_to_uuid).toBe(saving.uuid);
+    // A category put under it: the one it has stays (its own money still goes there), sent back or not.
+    await category({ name: 'Child income', parent_uuid: income.uuid });
+    await inTenant(() => categories.update(income.uuid, { name: 'Parent income', icon: 'Tag', goes_to_uuid: saving.uuid }));
+    expect((await inTenant(() => categories.update(income.uuid, { name: 'Parent income', icon: 'Tag' }))).goes_to_uuid).toBe(saving.uuid);
+    // A new one is refused; clearing is fine.
+    const other = await category({ name: 'Other saving', designation: 'expense' });
+    await expect(inTenant(() => categories.update(income.uuid, { name: 'Parent income', icon: 'Tag', goes_to_uuid: other.uuid }))).rejects.toMatchObject({
+      status: 400,
+      code: 'CATEGORY_GOES_TO_INVALID',
+      message: expect.stringMatching(/no categories under it/),
+    });
+    expect((await inTenant(() => categories.update(income.uuid, { name: 'Parent income', icon: 'Tag', goes_to_uuid: null }))).goes_to_uuid).toBeNull();
+    await expect(inTenant(() => categories.update(income.uuid, { name: 'Parent income', icon: 'Tag', goes_to_uuid: saving.uuid }))).rejects.toMatchObject({ code: 'CATEGORY_GOES_TO_INVALID' });
+  });
+
   it('looks again at every transaction below a category that moves, its whole branch', async () => {
     const a = await category({ name: 'Branch A', designation: 'expense' });
     const b = await category({ name: 'Branch B', designation: 'expense' });

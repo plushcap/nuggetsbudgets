@@ -96,14 +96,14 @@ describe('buildMoneyFlow', () => {
     expect(flow.totals).toMatchObject({ money_in: 12.34, money_out: 112.34, saved: -100 });
   });
 
-  it('passes on the money of the categories under one that goes somewhere, unless they name their own', () => {
+  it("passes on only a category's own money, never the categories' under it", () => {
     const investing = category('Investment income', categoryDesignation.enum.income, null, goal);
     const dividends = category('Dividends', categoryDesignation.enum.income, investing);
     const kept = category('Kept', categoryDesignation.enum.expense);
     const rental = category('Rental', categoryDesignation.enum.income, investing, kept);
     const flow = buildMoneyFlow([...all, investing, dividends, kept, rental], [money(investing.id, '1.00'), money(dividends.id, '12.34'), money(rental.id, '50.00')], true, actual);
     expect(valueOf(flow, `in:${investing.uuid}`)).toBe(63.34);
-    expect(valueOf(flow, `out:${goal.uuid}`)).toBe(13.34);
+    expect(valueOf(flow, `out:${goal.uuid}`)).toBe(1);
     expect(valueOf(flow, `out:${kept.uuid}`)).toBe(50);
   });
 

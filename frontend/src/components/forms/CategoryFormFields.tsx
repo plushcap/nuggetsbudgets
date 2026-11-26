@@ -112,6 +112,10 @@ const CategoryFormFields: React.FC<CategoryFormFieldsProps> = ({ form, parents, 
     };
   }, [categories, selfUuid]);
   const goesToCategory = categories.find((c) => c.uuid === goesTo);
+  // Only a category with none under it takes a new "goes to" (it counts the category's own money,
+  // not theirs); one it has from before stays, and can be cleared.
+  const hasCategoriesUnder = selfUuid !== undefined && categories.some((c) => c.parent_uuid === selfUuid);
+  const keptGoesTo = hasCategoriesUnder && goesTo !== NO_GOES_TO;
 
   return (
     <FormSection>
@@ -203,12 +207,16 @@ const CategoryFormFields: React.FC<CategoryFormFieldsProps> = ({ form, parents, 
         </FormField>
       )}
 
-      {side === categoryDesignation.enum.income && (
+      {side === categoryDesignation.enum.income && (!hasCategoriesUnder || keptGoesTo) && (
         <FormField
           label="Money goes to"
           htmlFor={goesToId}
           labelId={`${goesToId}-label`}
-          hint="An expense category this income goes to, as interest a savings account earns goes to its saving: the money flow draws it on both sides, with the categories under this one that name none of their own. None for most income."
+          hint={
+            keptGoesTo
+              ? 'Only this category’s own transactions go there, not the ones under it. A category with others under it takes no new one: set it on the category the money is in.'
+              : 'An expense category this income goes to, as interest a savings account earns goes to its saving: the money flow draws this category’s transactions on both sides. None for most income.'
+          }
           span="full"
         >
           <CategoryPicker
@@ -216,7 +224,7 @@ const CategoryFormFields: React.FC<CategoryFormFieldsProps> = ({ form, parents, 
             aria-labelledby={`${goesToId}-label`}
             aria-describedby={fieldHintId(goesToId)}
             categories={categories}
-            only={mayTake}
+            only={keptGoesTo ? (target) => target.uuid === goesTo && mayTake(target) : mayTake}
             value={goesToCategory && mayTake(goesToCategory) ? goesToCategory.id : null}
             onChange={(id) => setValue('goes_to', categories.find((c) => c.id === id)?.uuid ?? NO_GOES_TO, { shouldDirty: true })}
             placeholder="Nowhere else"

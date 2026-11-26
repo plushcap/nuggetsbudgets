@@ -258,8 +258,9 @@ export function registerBudgetItemTools(server: McpServer, ctx: ToolContext): vo
     'may share one. Sent for a category below the top level it is refused (400 CATEGORY_DESIGNATION_TOP_ONLY). ' +
     '`goesToUuid`: a category on the income side may name another category, on the expense side, that its money goes to ' +
     'too, so the money flow draws its transactions on both sides (interest a savings account earns, going to that ' +
-    'saving), and so do the categories under it that name none of their own; on any other, or naming a category under ' +
-    'itself, it is refused (400 CATEGORY_GOES_TO_INVALID).';
+    'saving): its own transactions only, never those of the categories under it. Refused (400 CATEGORY_GOES_TO_INVALID) ' +
+    'on any other category, naming a category under itself, or new on a category with categories under it (set it on the ' +
+    'category the money is in).';
 
   const designationArg = z.enum(CATEGORY_DESIGNATIONS);
 

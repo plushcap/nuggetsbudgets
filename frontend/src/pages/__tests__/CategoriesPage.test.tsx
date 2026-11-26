@@ -331,14 +331,26 @@ describe('CategoriesPage forms (react-hook-form)', () => {
       expect(updateCategory.mock.calls[0][0].data).not.toHaveProperty('designation');
     });
 
-    it("never offers an income category's money to a category of its own branch, which changes side with it", async () => {
+    it('offers no new "Money goes to" on a category with others under it: it counts only its own money', async () => {
+      // Home has Utilities under it.
       renderAt('/cat-3/edit');
       const dialog = await screen.findByRole('dialog', { name: 'Edit category' });
       await userEvent.click(within(dialog).getByRole('radio', { name: 'Income' }));
-      await userEvent.click(within(dialog).getByRole('button', { name: /Nowhere else/ }));
-      // Not Home itself or Utilities below it; the others by their whole paths.
+      expect(within(dialog).queryByText('Money goes to')).toBeNull();
+    });
+
+    it('keeps the "Money goes to" a category had before others went under it, which can only be cleared', async () => {
+      categories = [category, home, utilities, { ...income, goes_to_uuid: 'cat-1' }, interest, empty];
+      renderAt('/cat-5/edit');
+      const dialog = await screen.findByRole('dialog', { name: 'Edit category' });
+      expect(within(dialog).getByText(/Only this category’s own transactions go there, not the ones under it/)).toBeInTheDocument();
+      await userEvent.click(within(dialog).getByRole('button', { name: /Selected category: Food/ }));
       const listed = within(screen.getByRole('listbox', { name: 'Categories' })).getAllByRole('option').map((option) => option.textContent);
-      expect(listed).toEqual(['Nowhere else', 'Food', 'Unused']);
+      expect(listed).toEqual(['Nowhere else', 'Food']);
+      await userEvent.click(screen.getByRole('option', { name: 'Nowhere else' }));
+      await userEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
+      await waitFor(() => expect(updateCategory).toHaveBeenCalledTimes(1));
+      expect(updateCategory.mock.calls[0][0]).toMatchObject({ uuid: 'cat-5', data: { goes_to_uuid: null } });
     });
 
     it('offers no "Money goes to" on an expense category', async () => {

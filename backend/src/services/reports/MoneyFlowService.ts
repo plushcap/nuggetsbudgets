@@ -60,9 +60,8 @@ const BALANCE_COLOR = '#64748b';
  * A category's own money is netted across its transactions on its side (a refund lowers what
  * Groceries spent, filed under a budget item or not); one whose money went the other way stands
  * on the other side. A parent sums the categories under it on each side. An income category that
- * "goes to" an expense category also counts its money (net, when it came in) there, and so do
- * the categories under it that name none of their own, so pass-through money (interest a goal's
- * account earns, going to its saving) shows on both sides. Money in no category stands on its side, netted per budget item (unfiled money by its
+ * "goes to" an expense category also counts its own money (net, when it came in) there, so
+ * pass-through money (interest a goal's account earns, going to its saving) shows on both sides. Money in no category stands on its side, netted per budget item (unfiled money by its
  * sign). The balance (`saved`, or `from_savings`) makes the sides equal. Every query runs on
  * getDb(), the request's tenant transaction.
  */
@@ -260,18 +259,12 @@ export function buildMoneyFlow(
 
   // An income category whose money came in (net) and goes to an expense category counts there
   // too, as money out of it: pass-through money (interest a goal's account earns, going to its
-  // saving) shows on both sides. A category that names none goes where the nearest category
-  // above it that names one goes. Netted with the expense category's own money.
-  const goesToOf = (category: CategoryRow): CategoryRow | undefined => {
-    for (let at: CategoryRow | undefined = category; at; at = at.parent_uuid ? byUuid.get(at.parent_uuid) : undefined) {
-      if (at.goes_to_uuid) return byUuid.get(at.goes_to_uuid);
-    }
-    return undefined;
-  };
+  // saving) shows on both sides. Its own money only, never the categories' under it. Netted with
+  // the expense category's own money.
   for (const [categoryId, cents] of [...net]) {
     const category = byId.get(categoryId);
-    if (!category || cents <= 0 || category.side !== categoryDesignation.enum.income) continue;
-    const goesTo = goesToOf(category);
+    if (!category || cents <= 0 || category.side !== categoryDesignation.enum.income || !category.goes_to_uuid) continue;
+    const goesTo = byUuid.get(category.goes_to_uuid);
     if (!goesTo || goesTo.side !== categoryDesignation.enum.expense) continue;
     addNet(goesTo.id, cents, { label: `${category.name} (goes here)`, budget_item_uuid: null, amount: centsToNumber(-cents), count: 0 });
   }
