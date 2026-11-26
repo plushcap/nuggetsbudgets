@@ -38,7 +38,7 @@ const car = tag({ id: 2, name: 'Car', parent_id: 9, level: 1, hierarchy_path: 'S
 const sample = {
   uuid: uuidFor(5, 1),
   transaction_date: '2026-11-20',
-  description: 'COSTCO WHSE #123',
+  description: 'COSTCO WHSE 0123',
   amount: '-84.12',
   account_name: 'Checking',
   merchant_name: 'Costco',
