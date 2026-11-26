@@ -13,6 +13,7 @@ import {
   tagRuleListResponseSchema,
   tagRuleResponseSchema,
   tagRuleTestResponseSchema,
+  type TagRuleGives,
   type TagRuleListQuery,
   type TagRuleResponse,
   type TagRuleTestInput,
@@ -60,9 +61,13 @@ export const deleteTagRule = async (uuid: string): Promise<void> => {
   parseAnswer(tagDoneResponseSchema, await apiDelete<unknown>(`/tag-rules/${encodeURIComponent(uuid)}`), 'deleted tag rule');
 };
 
-/** Put every rule of the ledger in the order `uuids` names (first tried first); answers the rules in it. */
-export const reorderTagRules = async (uuids: readonly string[]): Promise<TagRule[]> =>
-  parseAnswer(tagRuleListResponseSchema, await apiPut<unknown>('/tag-rules/order', { uuids }), 'tag rule order').rules;
+/**
+ * Put the rules in the order `uuids` names (first tried first): every rule of the ledger, or with
+ * `gives` every rule of that kind, which take the places they hold between them (the other
+ * kind's stay where they are). Answers the rules it named.
+ */
+export const reorderTagRules = async (uuids: readonly string[], gives?: TagRuleGives): Promise<TagRule[]> =>
+  parseAnswer(tagRuleListResponseSchema, await apiPut<unknown>('/tag-rules/order', gives ? { uuids, gives } : { uuids }), 'tag rule order').rules;
 
 /** What a draft rule's conditions match now: the counts, the latest transactions and the budget items. */
 export const testTagRule = async (draft: TagRuleTestInput): Promise<TagRuleTestResult> =>

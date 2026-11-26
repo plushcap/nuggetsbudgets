@@ -286,9 +286,19 @@ export const tagRuleWriteSchema = z
   });
 export type TagRuleWriteInput = z.infer<typeof tagRuleWriteSchema>;
 
-/** PUT /api/tag-rules/order body: every rule of the ledger, in its new order. */
+/** What a rule gives: a tag, or (a category rule) a category. */
+export const TAG_RULE_GIVES = ['tag', 'category'] as const;
+export const tagRuleGives = z.enum(TAG_RULE_GIVES);
+export type TagRuleGives = z.infer<typeof tagRuleGives>;
+
+/**
+ * PUT /api/tag-rules/order body: every rule of the ledger, in its new order; or, with `gives`,
+ * every rule of that kind, which take the places in the order they hold between them (the
+ * other kind's rules stay where they are).
+ */
 export const tagRuleOrderSchema = z.object({
   uuids: z.array(z.uuid({ error: 'each of uuids must be a uuid' })).max(TAG_RULE_MAX_RULES),
+  gives: tagRuleGives.optional(),
 });
 export type TagRuleOrderInput = z.infer<typeof tagRuleOrderSchema>;
 
@@ -307,7 +317,7 @@ export type TagRuleTestInput = z.infer<typeof tagRuleTestSchema>;
 /** GET /api/tag-rules query: the rules naming one row (each optional; none for every rule). */
 export const tagRuleListQuery = z.object({
   /** Rules giving tags, or rules giving categories; both when not sent. */
-  gives: z.enum(['tag', 'category']).optional(),
+  gives: tagRuleGives.optional(),
   account_uuid: z.uuid().optional(),
   merchant_uuid: z.uuid().optional(),
   budget_item_uuid: z.uuid().optional(),

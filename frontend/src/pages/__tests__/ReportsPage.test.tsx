@@ -60,7 +60,26 @@ const reimbursable = reimbursableReport({
   outstanding: { total: 2, amount: '180.00', page: 1, limit: 1, rows: [] },
 });
 
+/** The month's money flow, as the report opens on it: only its totals are read here. */
+const moneyFlow = (req: { query: URLSearchParams }) => ({
+  flow_measure: 'actual',
+  max_depth: 0,
+  period: {
+    start_date: null,
+    end_date: null,
+    budget_period_uuid: req.query.get('budget_period_uuid'),
+    budget_period_name: null,
+    basis: 'budget_period',
+    planned_periods: null,
+  },
+  nodes: [{ id: 'root', label: 'Money flow', level: 0, color: '#64748b', side: 'root', kind: 'root', tag_uuid: null, value: 6450 }],
+  links: [],
+  totals: { money_in: 6450, money_out: 5000, saved: 1450, untagged_in: 250, untagged_out: 0 },
+  _drilldown: {},
+});
+
 const ROUTES: Record<string, ApiRoute> = {
+  'GET /reports/money-flow': moneyFlow,
   'GET /budgets/periods': periods,
   'GET /budgets/periods/:uuid/items': { success: true, data: items },
   'GET /net-worth/current': netWorth,
@@ -122,7 +141,7 @@ describe('Reports hub', () => {
     expect(income.queryByRole('progressbar', { name: 'Left this month' })).not.toBeInTheDocument();
     // The money-flow report opens on the same month.
     expect(reportLink('Money flow')).toHaveAttribute('href', '/reports/sankey?period=2026-01');
-    expect(within(reportLink('Money flow')).getByText('Income in Jan 2026')).toBeInTheDocument();
+    expect(await within(reportLink('Money flow')).findByText('Money in, Jan 2026')).toBeInTheDocument();
   });
 
   it('divides the income that came in among spending, envelopes and what is left, with no share for goals', async () => {
@@ -205,13 +224,19 @@ describe('Reports hub', () => {
     expect(await within(netWorthRow).findByText('$78,500.25')).toBeInTheDocument();
     expect(within(netWorthRow).getByText('Net worth today')).toBeInTheDocument();
 
-    // Money flow opens on its default view, the budget method's, for the period shown, and
-    // shows the income that view divides up: the period's own, with no request of its own
-    // (afterEach fails on a request this file doesn't answer).
+    // Money flow opens on its categories for the period shown, and shows the money in that
+    // report counts for it (not the budget's income, $5,000.00): asked as the report asks it.
     const flow = reportLink('Money flow');
     expect(flow).toHaveAttribute('href', '/reports/sankey?period=2026-03');
-    expect(within(flow).getByText('$5,000.00')).toBeInTheDocument();
-    expect(within(flow).getByText('Income in Mar 2026')).toBeInTheDocument();
+    expect(await within(flow).findByText('$6,450.00')).toBeInTheDocument();
+    expect(within(flow).getByText('Money in, Mar 2026')).toBeInTheDocument();
+    const [asked] = api.calls('GET /reports/money-flow');
+    expect(Object.fromEntries(asked?.query ?? [])).toEqual({
+      budget_period_uuid: march?.uuid,
+      flow_measure: 'actual',
+      include_uncategorized: 'true',
+      include_transfers: 'false',
+    });
 
     // The statement's figure is the period's "Actual" remaining, the Budget page's.
     const statement = reportLink('Monthly statement');
@@ -253,7 +278,14 @@ describe('Reports hub', () => {
     await card('Where income went');
     expect(await within(reportLink('Net worth report')).findByText('Unavailable')).toBeInTheDocument();
     // The other report's figure is not affected.
-    expect(within(reportLink('Money flow')).getByText('$5,000.00')).toBeInTheDocument();
+    expect(await within(reportLink('Money flow')).findByText('$6,450.00')).toBeInTheDocument();
+  });
+
+  it("says the money flow's figure is unavailable when its report fails", async () => {
+    renderHub({ 'GET /reports/money-flow': apiError(500, 'Internal server error', 'INTERNAL_ERROR') });
+    await card('Where income went');
+    expect(await within(reportLink('Money flow')).findByText('Unavailable')).toBeInTheDocument();
+    expect(within(reportLink('Monthly statement')).getByText('$2,842.00')).toBeInTheDocument();
   });
 
   it('keeps the reports reachable when the period figures fail, and tries again', async () => {
@@ -264,12 +296,14 @@ describe('Reports hub', () => {
     expect(await screen.findByText("This period's figures didn't load")).toBeInTheDocument();
     expect(reportLink('Net worth report')).toHaveAttribute('href', '/reports/networth');
     expect(reportLink('Money flow')).toHaveAttribute('href', '/reports/sankey?period=2026-03');
-    expect(within(reportLink('Money flow')).getByText('Unavailable')).toBeInTheDocument();
+    // The money flow's figure is its own report's: the budget's failing doesn't touch it.
+    expect(await within(reportLink('Money flow')).findByText('$6,450.00')).toBeInTheDocument();
+    expect(within(reportLink('Monthly statement')).getByText('Unavailable')).toBeInTheDocument();
 
     fail = false;
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await card('Where income went')).toBeInTheDocument();
-    expect(within(reportLink('Money flow')).getByText('$5,000.00')).toBeInTheDocument();
+    expect(within(reportLink('Monthly statement')).getByText('$2,842.00')).toBeInTheDocument();
   });
 
   it('says so for a ledger with no budget period, and still lists the reports', async () => {
@@ -279,7 +313,8 @@ describe('Reports hub', () => {
     expect(reportLink('Net worth report')).toHaveAttribute('href', '/reports/networth');
     // Without a period the money-flow row has no month to total: it only links.
     expect(reportLink('Money flow')).toHaveAttribute('href', '/reports/sankey');
-    expect(within(reportLink('Money flow')).queryByText(/Income in/)).not.toBeInTheDocument();
+    expect(within(reportLink('Money flow')).queryByText(/Money in/)).not.toBeInTheDocument();
+    expect(api.calls('GET /reports/money-flow')).toEqual([]);
     expect(api.calls('GET /budgets/periods/:uuid/items')).toEqual([]);
   });
 });

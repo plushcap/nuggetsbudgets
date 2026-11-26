@@ -30,7 +30,8 @@ export function createTagRulesRoutes(): Router {
   }));
 
   router.put('/order', validateBody(tagRuleOrderSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    res.json({ rules: await rules.reorder((req.body as TagRuleOrderInput).uuids) });
+    const { uuids, gives } = req.body as TagRuleOrderInput;
+    res.json({ rules: await rules.reorder(uuids, gives) });
   }));
 
   router.get('/:uuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {

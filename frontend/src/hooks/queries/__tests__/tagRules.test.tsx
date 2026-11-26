@@ -9,6 +9,7 @@ import {
   useCreateTagRuleMutation,
   useDeleteTagRuleMutation,
   useReorderTagRulesMutation,
+  reorderedInPlace,
   useTagRuleQuery,
   useTagRulesQuery,
   useTagRuleTestQuery,
@@ -125,10 +126,30 @@ describe('tag rule writes', () => {
     seed(client);
     const { result } = renderHook(() => useReorderTagRulesMutation(), { wrapper });
     const order = [parsed(3).uuid, parsed(1).uuid, parsed(2).uuid];
-    act(() => result.current.mutate(order));
+    act(() => result.current.mutate({ uuids: order }));
     await waitFor(() => expect(client.getQueryData<{ uuid: string }[]>(tagRuleKeys.list({}))?.map((rule) => rule.uuid)).toEqual(order));
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(api.calls('PUT /tag-rules/order')[0]?.body).toEqual({ uuids: order });
+  });
+
+  it("moves one kind's rules in the places they hold, the other kind's staying put, on every list", () => {
+    const [a, b, c, d] = [1, 2, 3, 4].map((n) => parsed(n));
+    // Every rule: a and c are one kind's, b and d the other's. One kind's list: a and c.
+    expect(reorderedInPlace([a, b, c, d], [c.uuid, a.uuid]).map((rule) => rule.uuid)).toEqual([c, b, a, d].map((rule) => rule.uuid));
+    expect(reorderedInPlace([a, c], [c.uuid, a.uuid]).map((rule) => rule.uuid)).toEqual([c.uuid, a.uuid]);
+    // A list of the other kind is as it was.
+    expect(reorderedInPlace([b, d], [c.uuid, a.uuid]).map((rule) => rule.uuid)).toEqual([b.uuid, d.uuid]);
+  });
+
+  it('sends one kind with its rules, and keeps the answer on that kind’s list', async () => {
+    const api = mockApi({ 'PUT /tag-rules/order': { rules: [tagRule(2), tagRule(1)] } });
+    const { client, wrapper } = setup();
+    const { result } = renderHook(() => useReorderTagRulesMutation(), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ uuids: [parsed(2).uuid, parsed(1).uuid], gives: 'category' });
+    });
+    expect(api.calls('PUT /tag-rules/order')[0]?.body).toEqual({ uuids: [parsed(2).uuid, parsed(1).uuid], gives: 'category' });
+    expect(client.getQueryData<{ uuid: string }[]>(tagRuleKeys.list({ gives: 'category' }))?.map((rule) => rule.uuid)).toEqual([parsed(2).uuid, parsed(1).uuid]);
   });
 
   it('puts the order back when the server refuses it', async () => {
@@ -137,7 +158,7 @@ describe('tag rule writes', () => {
     seed(client);
     const { result } = renderHook(() => useReorderTagRulesMutation(), { wrapper });
     await act(async () => {
-      await expect(result.current.mutateAsync([parsed(2).uuid, parsed(1).uuid, parsed(3).uuid])).rejects.toMatchObject({ code: 'TAG_RULE_ORDER_MISMATCH' });
+      await expect(result.current.mutateAsync({ uuids: [parsed(2).uuid, parsed(1).uuid, parsed(3).uuid] })).rejects.toMatchObject({ code: 'TAG_RULE_ORDER_MISMATCH' });
     });
     expect(client.getQueryData<{ uuid: string }[]>(tagRuleKeys.list({}))?.map((rule) => rule.uuid)).toEqual([1, 2, 3].map((n) => parsed(n).uuid));
   });

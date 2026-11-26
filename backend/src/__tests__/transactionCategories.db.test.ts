@@ -246,6 +246,31 @@ describe('transaction categories and the money flow', () => {
     }
   });
 
+  it("reorders one kind of rule in the places it holds, leaving the other kind's where they are", async () => {
+    const tagged = (await q(`INSERT INTO tags (name) VALUES ('Order tag') RETURNING uuid`)).rows[0].uuid as string;
+    const anyDescription = { field: 'group', conditions: [{ field: 'description', method: 'contains', text: 'zz never order' }] };
+    const target = await category({ name: 'Order target', designation: 'expense' });
+    await inTenant(() => rules.create(tagRuleWriteSchema.parse({ name: 'Order tag rule', tag_uuid: tagged, conditions: anyDescription }), tenant.userId));
+    await inTenant(() => rules.create(tagRuleWriteSchema.parse({ name: 'Order category rule', category_uuid: target.uuid, conditions: anyDescription }), tenant.userId));
+    const before = await inTenant(() => rules.list());
+    const kindOf = (rule: { category: unknown }) => (rule.category ? 'category' : 'tag');
+    const categoryRules = before.filter((rule) => kindOf(rule) === 'category').map((rule) => rule.uuid);
+    expect(categoryRules.length).toBeGreaterThan(1);
+
+    const answer = await inTenant(() => rules.reorder([...categoryRules].reverse(), 'category'));
+    expect(answer.map((rule) => rule.uuid)).toEqual([...categoryRules].reverse());
+    const after = await inTenant(() => rules.list());
+    // Every rule holds a place of its kind's, as before; the category rules' places are reversed among them.
+    expect(after.map(kindOf)).toEqual(before.map(kindOf));
+    expect(after.filter((rule) => kindOf(rule) === 'tag').map((rule) => rule.uuid)).toEqual(before.filter((rule) => kindOf(rule) === 'tag').map((rule) => rule.uuid));
+    expect(after.filter((rule) => kindOf(rule) === 'category').map((rule) => rule.uuid)).toEqual([...categoryRules].reverse());
+
+    // Every rule of the kind, once: one left out, or a tag rule among them, is refused.
+    await expect(inTenant(() => rules.reorder(categoryRules.slice(1), 'category'))).rejects.toMatchObject({ code: 'TAG_RULE_ORDER_MISMATCH' });
+    const aTagRule = before.find((rule) => kindOf(rule) === 'tag')?.uuid ?? '';
+    await expect(inTenant(() => rules.reorder([...categoryRules.slice(1), aTagRule], 'category'))).rejects.toMatchObject({ code: 'TAG_RULE_ORDER_MISMATCH' });
+  });
+
   it('counts each transaction once on its category side, "goes to" on both sides, and balances', async () => {
     // A ledger of its own for the figures.
     const other = await createTestTenant('Money flow');

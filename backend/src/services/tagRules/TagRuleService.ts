@@ -4,9 +4,11 @@ import {
   TAG_RULE_MAX_RULES,
   categoryPathOfNames,
   taggableType,
+  tagRuleGives,
   TAG_RULE_REFERENCE_FIELDS,
   tagRuleConditionsProblem,
   type TagRuleAppliesTo,
+  type TagRuleGives,
   type TagRuleConditionInput,
   type TagRuleConditionResponse,
   type TagRuleGroupInput,
@@ -513,24 +515,33 @@ export class TagRuleService {
     logger.info({ tagRuleId: deleted.id }, 'Tag rule deleted');
   }
 
-  /** Puts the ledger's rules in the order `uuids` gives (every rule, once). */
-  async reorder(asked: readonly string[]): Promise<TagRuleResponse[]> {
+  /**
+   * Puts the ledger's rules in the order `uuids` gives (every rule, once). With `gives`, `uuids`
+   * names every rule of that kind, once, and they take the places they hold between them in the
+   * order, first to last: the other kind's rules keep theirs, so a page of one kind moves its rules
+   * without naming the others. Answers the rules it named (every rule, or that kind's).
+   */
+  async reorder(asked: readonly string[], gives?: TagRuleGives): Promise<TagRuleResponse[]> {
     await lockTagRules();
     const uuids = asked.map((uuid) => uuid.toLowerCase());
-    const rules = await getDb().selectFrom('tag_rules').select(['id', 'uuid']).forUpdate().execute();
+    let query = getDb().selectFrom('tag_rules').select(['id', 'uuid', 'sort_order']).orderBy('sort_order').orderBy('id');
+    if (gives === tagRuleGives.enum.tag) query = query.where('tag_id', 'is not', null);
+    if (gives === tagRuleGives.enum.category) query = query.where('category_id', 'is not', null);
+    const rules = await query.forUpdate().execute();
     const byUuid = new Map(rules.map((rule) => [rule.uuid, rule.id]));
     if (new Set(uuids).size !== uuids.length || uuids.length !== rules.length || uuids.some((u) => !byUuid.has(u))) {
       throw tagRuleOrderMismatch();
     }
     const ids = uuids.map((u) => byUuid.get(u) ?? 0);
-    const orders = ids.map((_, i) => i + 1);
+    // Every rule: places 1 to n. One kind: the places its rules hold now, in order.
+    const orders = gives === undefined ? ids.map((_, i) => i + 1) : rules.map((rule) => rule.sort_order);
     await sql`
       UPDATE tag_rules r SET sort_order = v.sort_order
         FROM unnest(${ids}::int[], ${orders}::int[]) AS v(id, sort_order)
        WHERE r.id = v.id AND r.sort_order IS DISTINCT FROM v.sort_order
     `.execute(getDb());
     await settleTenant();
-    return this.list();
+    return this.list(gives === undefined ? {} : { gives });
   }
 
   /** What a draft rule's conditions match now, with the latest transactions among them. */

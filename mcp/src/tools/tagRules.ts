@@ -12,6 +12,7 @@ import {
   TAG_RULE_TEXT_METHODS,
   queryString,
   tagRuleListQuery,
+  TAG_RULE_GIVES,
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { booleanInput } from '../schemas.js';
@@ -218,7 +219,7 @@ export function registerTagRuleTools(server: McpServer, ctx: ToolContext): void 
       budgetItemUuid: uuid.optional(),
       categoryUuid: uuid.optional().describe('The rules naming this category in a condition, or giving it.'),
       tagUuid: uuid.optional().describe('The rules giving this tag.'),
-      gives: z.enum(['tag', 'category']).optional().describe('tag: only the rules giving tags; category: only the category rules. Both when left out.'),
+      gives: z.enum(TAG_RULE_GIVES).optional().describe('tag: only the rules giving tags; category: only the category rules. Both when left out.'),
     },
     readOnly: true,
     untrustedFields: TAG_RULE_UNTRUSTED_FIELDS,
@@ -327,14 +328,17 @@ export function registerTagRuleTools(server: McpServer, ctx: ToolContext): void 
     name: 'reorder_tag_rules',
     title: 'Reorder tag rules',
     description:
-      'Put the ledger’s tag rules in a new order: uuids lists every rule’s uuid once, the first rule first (list_tag_rules without filters gives them in today’s order). A list that leaves one out, repeats one or names another answers 400 TAG_RULE_ORDER_MISMATCH: list them again and retry. ' +
+      'Put the ledger’s tag rules in a new order: uuids lists every rule’s uuid once, the first rule first (list_tag_rules without filters gives them in today’s order). ' +
+      'Or, with gives (tag | category), uuids lists every rule of that kind once (list_tag_rules with the same gives), and they take the places they hold between them in the order: the other kind’s rules stay where they are, so category rules can be reordered without naming the tag rules. ' +
+      'A list that leaves one out, repeats one or names another answers 400 TAG_RULE_ORDER_MISMATCH: list them again and retry. ' +
       'The order matters inside a report root, where a transaction or budget item gets the first matching rule’s tag (and a hand tag of the root wins over every rule), and among category rules, where a transaction gets the first matching rule’s category (a person’s, or one a one-way rule gave, which stays as a person’s does, wins over every rule). ' +
-      'Every rule runs again before it answers (seconds on a big ledger); the answer is { rules } in the new order.',
+      'Every rule runs again before it answers (seconds on a big ledger); the answer is { rules } in the new order (with gives, that kind’s rules).',
     inputSchema: {
-      uuids: z.array(uuid).max(TAG_RULE_MAX_RULES).describe('Every tag rule’s uuid, in the new order.'),
+      uuids: z.array(uuid).max(TAG_RULE_MAX_RULES).describe('Every tag rule’s uuid (or, with gives, every rule of that kind), in the new order.'),
+      gives: z.enum(TAG_RULE_GIVES).optional().describe('Reorder only the rules giving tags, or only the category rules; the others keep their places.'),
     },
     destructive: true,
     untrustedFields: TAG_RULE_UNTRUSTED_FIELDS,
-    handler: async ({ uuids }, { client }) => client.put('/api/tag-rules/order', { uuids }),
+    handler: async ({ uuids, gives }, { client }) => client.put('/api/tag-rules/order', gives === undefined ? { uuids } : { uuids, gives }),
   });
 }

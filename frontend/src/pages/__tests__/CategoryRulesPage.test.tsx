@@ -94,15 +94,14 @@ describe('the category rules list', () => {
     expect(screen.getByText(/With no rule matching, a transaction is in its budget item’s category/)).toBeInTheDocument();
   });
 
-  it('moves a rule among the category rules, sending every rule with the tag rules where they were', async () => {
+  it('moves a rule among the category rules, sending only them (the tag rules keep their places)', async () => {
     const user = userEvent.setup();
-    show('/settings/category-rules', { 'PUT /tag-rules/order': { rules: [market, fuel, costco] } });
+    show('/settings/category-rules', { 'PUT /tag-rules/order': { rules: [market, costco] } });
     await user.click(within(await rowOf('Costco')).getByRole('button', { name: 'Move Costco down' }));
     await waitFor(() => expect(api.calls('PUT /tag-rules/order')).toHaveLength(1));
-    // The ledger's order was Costco, Fuel tag, Farmers market: the two category rules swap, Fuel stays second.
-    expect(api.calls('PUT /tag-rules/order')[0]?.body).toEqual({ uuids: [market.uuid, fuel.uuid, costco.uuid] });
-    // The whole order was asked for first, without a filter.
-    expect(api.calls('GET /tag-rules').some((call) => !call.query.has('gives'))).toBe(true);
+    expect(api.calls('PUT /tag-rules/order')[0]?.body).toEqual({ uuids: [market.uuid, costco.uuid], gives: 'category' });
+    // No list of every rule was asked for.
+    expect(api.calls('GET /tag-rules').every((call) => call.query.get('gives') === 'category')).toBe(true);
   });
 
   it('turns a rule off by sending it back whole, with its category', async () => {

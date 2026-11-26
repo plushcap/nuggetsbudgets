@@ -3,7 +3,14 @@ import { Link, Navigate, Routes, Route } from 'react-router-dom';
 import { Button, Card, Flex, Grid, Heading, Link as ThemeLink, Text } from '@radix-ui/themes';
 import { REIMBURSABLE_TAG_NAME, amountCents, calculateActualRemaining, centsAmount, deriveBudgetSections, type ActualRemaining } from '@nuggets/shared';
 import type { BudgetPeriod, BudgetPeriodItem } from '../services/api';
-import { useBudgetPeriodItemsQuery, useBudgetPeriodsQuery, useCurrentNetWorthQuery, useReimbursableQuery, useSpendingByMerchantQuery } from '../hooks/queries';
+import {
+  useBudgetPeriodItemsQuery,
+  useBudgetPeriodsQuery,
+  useCurrentNetWorthQuery,
+  useMoneyFlowReportQuery,
+  useReimbursableQuery,
+  useSpendingByMerchantQuery,
+} from '../hooks/queries';
 import { useBudgetPeriodSelection, periodLabel } from '../hooks/useBudgetPeriodSelection';
 import { periodKey } from '../utils/budgetPeriods';
 import { EMPTY_LIST } from '../utils/emptyList';
@@ -285,19 +292,30 @@ interface AllReportsProps {
   periodFailed: boolean;
 }
 
+/**
+ * The period's money flow as the report opens on it (actual, uncategorized money in, no
+ * transfers), so its "Money in" is the figure the report shows and the report finds it cached.
+ */
+const useMoneyFlowTotals = (period: BudgetPeriod | undefined) =>
+  useMoneyFlowReportQuery(
+    period ? { budget_period_uuid: period.uuid, flow_measure: 'actual', include_uncategorized: true, include_transfers: false } : null,
+    quiet,
+  );
+
 /** Spending with merchants over the period's days, its ranking's first page of one: the total is the report's. */
 const useMerchantTotal = (period: BudgetPeriod | undefined) =>
   useSpendingByMerchantQuery(period ? { start_date: period.start_date, end_date: period.end_date, page: 1, limit: 1 } : {}, quiet);
 
 /**
  * The reports there are, each a row with its latest figure: today's net worth; for the selected
- * period, the income the money-flow report divides up, what the statement leaves, what was spent
+ * period, the money in the money-flow report counts, what the statement leaves, what was spent
  * with merchants and what the envelopes hold; and what is still owed on the Reimbursable tag.
  */
 const AllReports: React.FC<AllReportsProps> = ({ period, remaining, envelopes, periodFailed }) => {
   // Each row says "Unavailable" itself, so a failure needs no toast.
   const netWorth = useCurrentNetWorthQuery(quiet);
   const merchants = useMerchantTotal(period);
+  const flow = useMoneyFlowTotals(period);
   const reimbursable = useReimbursableQuery({ page: 1, limit: 1 }, quiet);
   const short = period ? periodLabel(period, 'short') : '';
   const periodQuery = period ? `?period=${periodKey(period)}` : '';
@@ -318,10 +336,8 @@ const AllReports: React.FC<AllReportsProps> = ({ period, remaining, envelopes, p
       to: `/reports/sankey${periodQuery}`,
       label: 'Money flow',
       detail: 'Where income went, as a flow diagram',
-      // Without a period the report has no month to total.
-      ...(period
-        ? { value: <RowFigure caption={`Income in ${short}`}>{periodFailed ? <Unavailable /> : <Money amount={remaining?.actualIncome} />}</RowFigure> }
-        : {}),
+      // The money in the report counts for the month (its categories', not the budget's income); without a period it has no month to total.
+      ...periodFigure(`Money in, ${short}`, flow.data?.totals.money_in, flow.isError),
     },
     {
       to: `/reports/monthly-statement${periodQuery}`,

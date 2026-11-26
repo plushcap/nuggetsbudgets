@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import type { TagRuleTestInput, TagRuleWriteInput } from '@nuggets/shared';
+import type { TagRuleGives, TagRuleTestInput, TagRuleWriteInput } from '@nuggets/shared';
 import {
   createTagRule,
   deleteTagRule,
@@ -63,39 +63,45 @@ export function useDeleteTagRuleMutation() {
 }
 
 /**
- * The ledger's whole order (every rule, tag and category rules both), as the server has it now:
- * what a reorder must name (PUT /tag-rules/order takes every rule once).
+ * `rules` with the ones `order` names put in its order, in the places they hold between them; the
+ * others (another kind's) stay where they are. How every list on screen shows a new order.
  */
-export function useFetchAllTagRules() {
-  const qc = useQueryClient();
-  return () => qc.fetchQuery({ queryKey: tagRuleKeys.list({}), queryFn: () => getTagRules({}), staleTime: 0 });
+export function reorderedInPlace(rules: readonly TagRule[], order: readonly string[]): TagRule[] {
+  const named = new Set(order);
+  const byUuid = new Map(rules.map((rule) => [rule.uuid, rule]));
+  const queue = order.map((uuid) => byUuid.get(uuid)).filter((rule): rule is TagRule => rule !== undefined);
+  let next = 0;
+  return rules.map((rule) => (named.has(rule.uuid) ? (queue[next++] ?? rule) : rule));
+}
+
+/** A new order: every rule of the ledger, or (`gives`) every rule of one kind. */
+export interface TagRuleOrder {
+  uuids: string[];
+  gives?: TagRuleGives;
 }
 
 /**
- * Put the ledger's rules in a new order (`uuids`: every rule, first tried first). Every list on
- * screen (all the rules, or only those giving tags or categories) shows it at once; a refusal
- * puts them back and rejects.
+ * Put the rules in a new order: every rule, or every rule of one kind (`gives`), which take the
+ * places they hold between them. Every list on screen (all the rules, or only one kind's) shows
+ * it at once; a refusal puts them back and rejects.
  */
 export function useReorderTagRulesMutation() {
   const qc = useQueryClient();
-  const listKey = tagRuleKeys.list({});
   return useMutation({
-    mutationFn: (uuids: string[]) => reorderTagRules(uuids),
-    onMutate: async (uuids) => {
+    mutationFn: ({ uuids, gives }: TagRuleOrder) => reorderTagRules(uuids, gives),
+    onMutate: async ({ uuids }) => {
       await qc.cancelQueries({ queryKey: tagRuleKeys.lists() });
-      const at = new Map(uuids.map((uuid, index) => [uuid, index]));
       const previous = qc.getQueriesData<TagRule[]>({ queryKey: tagRuleKeys.lists() });
       for (const [key, rules] of previous) {
-        if (!rules) continue;
-        const place = (rule: TagRule) => at.get(rule.uuid) ?? Number.MAX_SAFE_INTEGER;
-        qc.setQueryData<TagRule[]>(key, [...rules].sort((a, b) => place(a) - place(b)));
+        if (rules) qc.setQueryData<TagRule[]>(key, reorderedInPlace(rules, uuids));
       }
       return { previous };
     },
-    onError: (_error, _uuids, context) => {
+    onError: (_error, _order, context) => {
       for (const [key, rules] of context?.previous ?? []) qc.setQueryData(key, rules);
     },
-    onSuccess: (rules) => qc.setQueryData(listKey, rules),
+    // The answer is the rules it named: every rule's list, or that kind's.
+    onSuccess: (rules, { gives }) => qc.setQueryData(tagRuleKeys.list(filterKey(gives ? { gives } : {})), rules),
     onSettled: () => invalidateTagRuleData(qc),
   });
 }

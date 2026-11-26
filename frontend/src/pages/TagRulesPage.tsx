@@ -6,7 +6,6 @@ import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { TAG_RULE_PROBLEM_LABELS, tagRuleAppliesTo, tagRuleMode } from '@nuggets/shared';
 import {
   useDeleteTagRuleMutation,
-  useFetchAllTagRules,
   useReorderTagRulesMutation,
   useTagRulesQuery,
   useUpdateTagRuleMutation,
@@ -34,12 +33,12 @@ import {
   ORDER_NOTE,
   describeGroup,
 } from '../components/tagRules/ruleText';
-import { ruleKindOf, rulePathsOf, type RuleKind } from '../components/tagRules/tagRulePaths';
+import { rulePathsOf, type RuleKind } from '../components/tagRules/tagRulePaths';
 import { TAKEN_OFF_STAYS_OFF } from '../components/tagRules/tagOrigin';
 import NotFoundPage from './NotFoundPage';
 import TagRuleEditorPage from './TagRuleEditorPage';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { apiErrorMessage } from '../utils/errors';
+import { apiErrorMessage, errorCode } from '../utils/errors';
 
 /**
  * Settings → Tag rules (`/settings/tag-rules/*`): the ledger's rules that give tags in their order
@@ -128,25 +127,25 @@ const howItWorks = (kind: RuleKind): React.ReactNode[] =>
       ];
 
 /**
- * The order PUT /tag-rules/order takes (every rule of the ledger, tag and category rules both)
- * with `moved` put where `other` is among the rules of its kind and `other` where it was: the
- * other kind's rules keep their places. Null when either isn't in the ledger's rules any more.
+ * The order PUT /tag-rules/order takes for one kind's rules (`gives`: every rule of that kind,
+ * which keep the places they hold between them): the page's list with `at` and its neighbour
+ * `by` away swapped. Null when there is no such neighbour.
  */
-export function swappedOrder(all: readonly TagRule[], kind: RuleKind, moved: string, other: string): string[] | null {
-  const ofKind = all.filter((rule) => ruleKindOf(rule) === kind).map((rule) => rule.uuid);
-  const from = ofKind.indexOf(moved);
-  const to = ofKind.indexOf(other);
-  if (from < 0 || to < 0) return null;
-  ofKind[from] = other;
-  ofKind[to] = moved;
-  let next = 0;
-  return all.map((rule) => (ruleKindOf(rule) === kind ? (ofKind[next++] ?? rule.uuid) : rule.uuid));
+export function swappedOrder(rules: readonly TagRule[], at: number, by: -1 | 1): string[] | null {
+  const moved = rules[at];
+  const other = rules[at + by];
+  if (!moved || !other) return null;
+  const order = rules.map((rule) => rule.uuid);
+  order[at] = other.uuid;
+  order[at + by] = moved.uuid;
+  return order;
 }
 
 /**
  * One kind's rules in their order: each one's name and conditions, its tag (or category), kind,
  * mode, what it gives now, on or off, its place and delete. Moving a rule up or down moves it
- * among the rules of its kind; the ledger's order of every rule is what is sent.
+ * among the rules of its kind: this kind's order is what is sent, and the other kind's rules keep
+ * their places.
  */
 export const RulesList: React.FC<{ kind: RuleKind }> = ({ kind }) => {
   const navigate = useNavigate();
@@ -157,7 +156,6 @@ export const RulesList: React.FC<{ kind: RuleKind }> = ({ kind }) => {
   const update = useUpdateTagRuleMutation();
   const reorder = useReorderTagRulesMutation();
   const remove = useDeleteTagRuleMutation();
-  const fetchAll = useFetchAllTagRules();
   const { confirmAsync, dialogProps } = useConfirmation();
 
   const toggle = async (rule: TagRule, isActive: boolean) => {
@@ -170,19 +168,18 @@ export const RulesList: React.FC<{ kind: RuleKind }> = ({ kind }) => {
   };
 
   const move = async (at: number, by: -1 | 1) => {
-    const moved = rules[at];
-    const other = rules[at + by];
-    if (!moved || !other) return;
+    // This page's rules only: the server keeps the other kind's rules where they are.
+    const order = swappedOrder(rules, at, by);
+    if (!order) return;
     try {
-      // The whole order as the server has it now: the other kind's rules aren't on this page.
-      const order = swappedOrder(await fetchAll(), kind, moved.uuid, other.uuid);
-      if (!order) {
+      await reorder.mutateAsync({ uuids: order, gives: kind });
+    } catch (error) {
+      if (errorCode(error) === 'TAG_RULE_ORDER_MISMATCH') {
+        // A rule was added or deleted meanwhile: the list is fetched again.
         toast.error('The rules changed meanwhile: look at their order again.');
         void rulesQuery.refetch();
         return;
       }
-      await reorder.mutateAsync(order);
-    } catch (error) {
       toast.error(apiErrorMessage(error, 'Could not change the order'));
     }
   };

@@ -726,6 +726,11 @@ const CASES: Record<string, ToolCase[]> = {
       calls: [send('PUT', '/api/tag-rules/order', { uuids: [TAG_RULE2, TAG_RULE] })],
       rejects: [{ uuids: undefined }, { uuids: [TAG_RULE, 'rule-2'] }],
     },
+    {
+      args: { uuids: [TAG_RULE2, TAG_RULE], gives: 'category' },
+      calls: [send('PUT', '/api/tag-rules/order', { uuids: [TAG_RULE2, TAG_RULE], gives: 'category' })],
+      rejects: [{ uuids: [TAG_RULE], gives: 'merchant' }],
+    },
   ],
 
   // ---------------------------------------------------- budget matching rules

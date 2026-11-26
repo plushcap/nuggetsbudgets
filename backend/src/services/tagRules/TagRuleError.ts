@@ -26,4 +26,4 @@ export const tagRuleRootTag = (): TagRuleError =>
 
 /** A new order must name every rule of the ledger, once. */
 export const tagRuleOrderMismatch = (): TagRuleError =>
-  new TagRuleError(400, 'TAG_RULE_ORDER_MISMATCH', 'The new order must list every tag rule of the tenant exactly once; reload the rules and try again');
+  new TagRuleError(400, 'TAG_RULE_ORDER_MISMATCH', 'The new order must list every tag rule of the tenant (or every one of the kind it names) exactly once; reload the rules and try again');
