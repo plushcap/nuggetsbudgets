@@ -10,8 +10,7 @@ describe('a tag rule\'s description text through the MCP tools', () => {
       uuid: U(1), name: 'Inc', tagUuid: U(2), appliesTo: 'transactions', mode: 'two_way', isActive: true,
       conditions: { field: 'group', not: false, match: 'all', conditions: [{ field: 'description', not: false, method: 'ends_with', text: { untrusted: ' INC' } }] },
     });
-    const body = (describeCall(stub.calls[0]!) as { body: any }).body;
-    console.log('sent', JSON.stringify(body.conditions));
-    expect(body.conditions.conditions[0].text).toBe(' INC');
+    const { body } = describeCall(stub.calls[0]!) as { body: { conditions: { conditions: Array<{ text: string }> } } };
+    expect(body.conditions.conditions[0]?.text).toBe(' INC');
   });
 });
