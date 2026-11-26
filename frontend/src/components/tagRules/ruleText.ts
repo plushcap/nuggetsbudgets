@@ -34,6 +34,23 @@ export const MODE_HINTS: Record<TagRuleMode, string> = {
   one_way: 'The rule only adds the tag; after that it stays, as if put on by hand, until someone takes it off.',
 };
 
+/** What each mode does with a category rule's category. */
+export const CATEGORY_MODE_HINTS: Record<TagRuleMode, string> = {
+  two_way: 'The category follows the rule: a transaction that stops matching goes back to the next matching rule’s category, or its budget item’s.',
+  one_way: 'The rule gives the category once; after that it stays, as if a person chose it, until someone changes it.',
+};
+
+/** How category rules are tried: in their order, the first that matches. */
+export const CATEGORY_ORDER_NOTE =
+  'Order always matters: a transaction gets the category of the first rule here that matches it, so put the narrower rules above the broader ones.';
+
+/** Who wins over a category rule, and what stands without one. */
+export const CATEGORY_PERSON_WINS = 'A category a person chooses on a transaction wins over every rule.';
+export const CATEGORY_FALLBACK = 'With no rule matching, a transaction is in its budget item’s category (if the budget item has one).';
+
+/** What a Category condition compares on a transaction: its budget item's category, not the category a rule or a person gave it. */
+export const CATEGORY_CONDITION_NOTE = 'A Category condition compares the transaction’s budget item’s category, not the category a person or another rule gave it.';
+
 /** How the rules' order counts, said once on the list and beside a tag inside a report root. */
 export const ORDER_NOTE =
   'Order matters only for tags inside a report root: there a transaction or budget item gets at most one of the root’s tags, the first matching rule’s, and a tag put on by hand wins. Elsewhere every matching rule adds its tag.';
@@ -87,7 +104,7 @@ export function describeCondition(condition: TagRuleConditionResponse): string {
             : '';
     return `${label} ${is}${direction}${range}`;
   }
-  const names = condition.references.map((reference) => reference.name ?? `a deleted ${label.toLowerCase()}`);
+  const names = condition.references.map((reference) => reference.name ?? `a deleted ${condition.field === 'category' ? 'category' : label.toLowerCase()}`);
   const sub = condition.field === 'category' && !condition.subcategories ? ' (not its subcategories)' : '';
   return `${label} ${is} ${joinNames(names, 'or')}${sub}`;
 }

@@ -1,16 +1,29 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   getEnvelopeBalances,
+  getMoneyFlowReport,
   getMonthlyStatement,
   getReimbursable,
   getSankeyReport,
   getSpendingByMerchant,
+  type MoneyFlowParams,
   type ReimbursableParams,
   type SpendingByMerchantParams,
 } from '../../services/api';
 import { reportKeys } from './keys';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
+
+/** The money flow by category, once its window is known (`params` null until then). */
+export function useMoneyFlowReportQuery(params: MoneyFlowParams | null, options?: QueryOverrides) {
+  return useQuery({
+    queryKey: reportKeys.moneyFlow(params as Record<string, unknown> | null),
+    queryFn: () => getMoneyFlowReport(params as MoneyFlowParams),
+    enabled: params !== null && (options?.enabled ?? true),
+    ...(options?.meta ? { meta: options.meta } : {}),
+    ...(options?.staleTime !== undefined ? { staleTime: options.staleTime } : {}),
+  });
+}
 
 export function useSankeyReportQuery(
   rootTagUuid: string | undefined,

@@ -40,6 +40,8 @@ import {
   type PairTransactionType,
   type TransactionType,
   type TransactionWithSplits,
+  transactionCategoryResponseSchema,
+  type TransactionCategoryResponse,
 } from '@nuggets/shared';
 import { z } from 'zod';
 import { parseAnswer } from './parseAnswer';
@@ -290,6 +292,25 @@ export const createTransfer = async (data: TransferPayload): Promise<TransferRes
 };
 
 /**
+ * Give a transaction a category by hand (PUT /transactions/:uuid/category), or with null take it
+ * off, so the category rules (else its budget item's category) decide again. Answers what its
+ * category is now, and where it came from.
+ */
+export const setTransactionCategory = async (transactionUuid: string, categoryUuid: string | null): Promise<TransactionCategoryResponse> => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/transactions/${encodeURIComponent(transactionUuid)}/category`, {
+      method: 'PUT',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ category_uuid: categoryUuid }),
+    });
+    return parseAnswer(transactionCategoryResponseSchema, await handleResponse<unknown>(response), 'transaction category');
+  } catch (error) {
+    logger.error({ err: error, transactionUuid }, 'Failed to set the transaction category');
+    throw error;
+  }
+};
+
+/**
  * Apply a tag to a transaction
  *
  * @param transactionUuid - Transaction UUID
@@ -355,6 +376,8 @@ export interface SplitItem {
   budget_period_item_id?: number | null;
   description?: string;
   tag_ids?: number[];
+  /** A category a person chose for the split (it stays, whatever the rules say); none: a category rule's, or its budget item's. */
+  category_uuid?: string | null;
 }
 
 /**

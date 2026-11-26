@@ -65,7 +65,7 @@ export const TAG_RULE_FIELD_LABELS: Record<TagRuleField, string> = {
   account: 'Account',
   merchant: 'Merchant',
   budget_item: 'Budget item',
-  category: 'Category',
+  category: 'Budget item’s category',
   amount: 'Amount',
   description: 'Description',
 };
@@ -259,17 +259,28 @@ const ruleName = z
   .min(1, 'Name is required')
   .max(100, 'A rule name is at most 100 characters');
 
-/** POST /api/tag-rules and PUT /api/tag-rules/:uuid body: the whole rule. */
+/**
+ * POST /api/tag-rules and PUT /api/tag-rules/:uuid body: the whole rule. It gives a tag
+ * (`tag_uuid`) or, a category rule, a category (`category_uuid`): exactly one. A category rule
+ * applies to transactions; among them the first that matches, in the tenant's order, gives its
+ * category (a person's wins; with none, the budget item's stands).
+ */
 export const tagRuleWriteSchema = z
   .object({
     name: ruleName,
-    tag_uuid: z.uuid({ error: 'tag_uuid must be the uuid of a tag' }),
+    tag_uuid: z.uuid({ error: 'tag_uuid must be the uuid of a tag' }).nullish(),
+    category_uuid: z.uuid({ error: 'category_uuid must be the uuid of a category' }).nullish(),
     applies_to: tagRuleAppliesTo.default('transactions'),
     mode: tagRuleMode.default('two_way'),
     is_active: z.boolean({ error: 'is_active must be true or false' }).default(true),
     conditions: conditionsTree,
   })
   .superRefine((rule, ctx) => {
+    const targets = [rule.tag_uuid, rule.category_uuid].filter((uuid) => uuid !== null && uuid !== undefined);
+    if (targets.length !== 1) ctx.addIssue({ code: 'custom', path: ['tag_uuid'], message: 'A rule gives one tag or one category: send tag_uuid or category_uuid' });
+    if (rule.category_uuid && rule.applies_to !== 'transactions') {
+      ctx.addIssue({ code: 'custom', path: ['applies_to'], message: 'A category rule applies to transactions' });
+    }
     const problem = tagRuleConditionsProblem(rule.conditions, rule.applies_to);
     if (problem) ctx.addIssue({ code: 'custom', path: ['conditions'], message: problem });
   });
@@ -295,6 +306,8 @@ export type TagRuleTestInput = z.infer<typeof tagRuleTestSchema>;
 
 /** GET /api/tag-rules query: the rules naming one row (each optional; none for every rule). */
 export const tagRuleListQuery = z.object({
+  /** Rules giving tags, or rules giving categories; both when not sent. */
+  gives: z.enum(['tag', 'category']).optional(),
   account_uuid: z.uuid().optional(),
   merchant_uuid: z.uuid().optional(),
   budget_item_uuid: z.uuid().optional(),
@@ -347,21 +360,26 @@ export type TagRuleGroupResponse = z.infer<typeof tagRuleGroupResponseSchema>;
 export const tagRuleResponseSchema = z.object({
   uuid: z.uuid(),
   name: z.string(),
-  tag: z.object({
-    uuid: z.uuid(),
-    name: z.string(),
-    color: z.string().nullable(),
-    hierarchy_path: z.string().nullable(),
-    /** The report root the tag is under: inside one, the order of the rules matters. */
-    report_root: z.object({ uuid: z.uuid(), name: z.string() }).nullable(),
-  }),
+  /** The tag it gives; null for a category rule. */
+  tag: z
+    .object({
+      uuid: z.uuid(),
+      name: z.string(),
+      color: z.string().nullable(),
+      hierarchy_path: z.string().nullable(),
+      /** The report root the tag is under: inside one, the order of the rules matters. */
+      report_root: z.object({ uuid: z.uuid(), name: z.string() }).nullable(),
+    })
+    .nullable(),
+  /** The category it gives; null for a tag rule. Among category rules the order always matters. */
+  category: z.object({ uuid: z.uuid(), name: z.string(), path: z.string() }).nullable(),
   applies_to: tagRuleAppliesTo,
   mode: tagRuleMode,
   is_active: z.boolean(),
   problem: tagRuleProblem.nullable(),
   sort_order: z.number().int(),
   conditions: tagRuleGroupResponseSchema,
-  /** What carries the rule's tag because of it now. */
+  /** What carries the rule's tag (or category) because of it now. */
   tagged: z.object({ transactions: responseCount, budget_items: responseCount }),
   created_at: instant,
   updated_at: instant,

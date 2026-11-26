@@ -173,6 +173,7 @@ read   GET    /api/tags/transaction/:transactionUuid
 write  POST   /api/transactions
 read   GET    /api/transactions/:uuid
 write  PUT    /api/transactions/:uuid
+write  PUT    /api/transactions/:uuid/category
 write  POST   /api/transactions/:uuid/split
 write  DELETE /api/transactions/:uuid/tags/:tagUuid
 write  POST   /api/transactions/:uuid/tags/:tagUuid

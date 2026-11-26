@@ -17,7 +17,7 @@ import {
   getTagSummary, getTagSummaries, getTagTransactions, getTagBreakdown, getTagTimeseries,
 } from '../../services/api';
 import {
-  institutionKeys, accountKeys, budgetKeys, categoryKeys, merchantKeys, tagKeys, tagRuleKeys, transactionKeys,
+  institutionKeys, accountKeys, budgetKeys, categoryKeys, merchantKeys, reportKeys, tagKeys, tagRuleKeys, transactionKeys,
 } from './keys';
 import { invalidateKeys, invalidateRetirementModels } from './invalidation';
 
@@ -77,7 +77,11 @@ function useInvalidateCategories() {
   const qc = useQueryClient();
   return () => {
     void qc.invalidateQueries({ queryKey: categoryKeys.all });
+    // A transaction's category is named by its path, and the money flow is drawn by category
+    // (its side, its place in the tree, where its money goes); a category rule names its path.
     void qc.invalidateQueries({ queryKey: transactionKeys.all });
+    void qc.invalidateQueries({ queryKey: reportKeys.all });
+    void qc.invalidateQueries({ queryKey: tagRuleKeys.all });
     // A retirement plan's spending lines take their defaults from their category's name.
     invalidateRetirementModels(qc);
   };

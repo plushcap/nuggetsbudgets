@@ -1,13 +1,17 @@
 import React from 'react';
 import { Badge, Box, Button, Dialog, Flex, IconButton, Text } from '@radix-ui/themes';
 import { Trash2 } from 'lucide-react';
-import type { BudgetItem } from '../../services/api';
+import type { BudgetItem, Category } from '../../services/api';
+import { useCategoriesQuery } from '../../hooks/queries';
+import { EMPTY_LIST } from '../../utils/emptyList';
+import { categoryPath } from '../../utils/categoryTree';
+import CategoryPicker from '../CategoryPicker';
 import { centsToAmount } from '../../utils/currency';
 import { chosenColourProps } from '../../utils/textColor';
 import CurrencyInput from '../CurrencyInput';
 import { CapsLabel } from '../Eyebrow';
 import FormActions from '../FormActions';
-import FormSection, { FormField } from '../FormSection';
+import FormSection, { FormField, fieldHintId } from '../FormSection';
 import KeyValueList, { KeyValueRow } from '../KeyValueList';
 import { Money, ledgerMoney } from '../LedgerMoneyFormat';
 import RadixBudgetItemSelector from '../RadixBudgetItemSelector';
@@ -29,9 +33,10 @@ const PendingSplitRow: React.FC<{
   amount: number;
   share: string;
   budgetItemName: string | null;
+  categoryName: string | null;
   tags: Tag[];
   onRemove: () => void;
-}> = ({ index, amount, share, budgetItemName, tags, onRemove }) => (
+}> = ({ index, amount, share, budgetItemName, categoryName, tags, onRemove }) => (
   <Flex asChild align="center" justify="between" gap="3" py="3" className="border-b border-[var(--hairline-soft)] last:border-b-0">
     <li>
       <Flex direction="column" gap="1" minWidth="0">
@@ -43,6 +48,11 @@ const PendingSplitRow: React.FC<{
             {budgetItemName ?? 'No budget item'}
           </Text>
         </Flex>
+        {categoryName && (
+          <Text size="1" color="gray">
+            Category: {categoryName}
+          </Text>
+        )}
         {tags.length > 0 && (
           <Flex align="center" gap="1" wrap="wrap">
             {tags.map((tag) => (
@@ -89,6 +99,11 @@ export const SplitEditor: React.FC<SplitEditorProps> = ({ editor, amount, budget
   const remaining = centsToAmount(editor.remainingCents);
   const { newSplit } = editor;
   const left = whatIsLeft(editor);
+  const { data: categories = EMPTY_LIST as Category[] } = useCategoriesQuery();
+  const pathOf = (uuid: string | null | undefined): string | null => {
+    const category = uuid ? categories.find((each) => each.uuid === uuid) : undefined;
+    return category ? categoryPath(category, categories) : null;
+  };
 
   return (
     <Flex direction="column" gap="5">
@@ -117,6 +132,7 @@ export const SplitEditor: React.FC<SplitEditorProps> = ({ editor, amount, budget
                   amount={split.amount}
                   share={`${((Math.abs(split.amount) / Math.abs(amount)) * 100).toFixed(1)}%`}
                   budgetItemName={(split.budget_item_id && budgetItems.find((bi) => bi.id === split.budget_item_id)?.name) || null}
+                  categoryName={pathOf(split.category_uuid)}
                   tags={split.tag_ids && split.tag_ids.length > 0 ? tags.filter((tag) => split.tag_ids?.includes(tag.id)) : []}
                   onRemove={() => editor.removeSplit(index)}
                 />
@@ -146,6 +162,23 @@ export const SplitEditor: React.FC<SplitEditorProps> = ({ editor, amount, budget
             onChange={editor.setNewBudgetItem}
             budgetItems={budgetItems}
             placeholder="Select budget item..."
+          />
+        </FormField>
+        <FormField
+          label="Category"
+          htmlFor="new-split-category-picker"
+          labelId="new-split-category"
+          hint="Leave it to choose itself: a category rule’s, or its budget item’s."
+        >
+          <CategoryPicker
+            id="new-split-category-picker"
+            aria-labelledby="new-split-category"
+            aria-describedby={fieldHintId('new-split-category-picker')}
+            categories={categories}
+            value={categories.find((each) => each.uuid === newSplit.category)?.id ?? null}
+            onChange={(id) => editor.setNewCategory(categories.find((each) => each.id === id)?.uuid ?? null)}
+            noneLabel="Automatic"
+            placeholder="Automatic"
           />
         </FormField>
         <FormField label="Tags" htmlFor="new-split-tags-picker" labelId="new-split-tags" span="full">

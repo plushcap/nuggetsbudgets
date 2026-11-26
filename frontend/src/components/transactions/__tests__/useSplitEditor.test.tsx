@@ -21,8 +21,9 @@ const tag = { id: 4, uuid: '0190a000-0000-7000-8000-0000000000f4', name: 'Trip',
 const transaction = (over: Partial<TransactionWithSplits>) =>
   ({ uuid: UUID, amount: -0.3, budget_period_id: 9, is_split_parent: false, split_children: [], ...over }) as TransactionWithSplits;
 
-const child = (id: number, amount: number, tags = [tag]) =>
-  ({ id, uuid: `0190a000-0000-7000-8000-0000000001${id}`, amount, budget_item_id: 2, budget_period_id: 9, tags }) as TransactionWithSplits['split_children'][number];
+const NO_CATEGORY = { category_uuid: null, category_name: null, category_source: null, category_rule_name: null };
+const child = (id: number, amount: number, tags = [tag], category: Partial<typeof NO_CATEGORY> | Record<string, string | null> = NO_CATEGORY) =>
+  ({ id, uuid: `0190a000-0000-7000-8000-0000000001${id}`, amount, budget_item_id: 2, budget_period_id: 9, tags, ...NO_CATEGORY, ...category }) as TransactionWithSplits['split_children'][number];
 
 const setUp = (tx: TransactionWithSplits, confirmed = true) => {
   const whileSaving = vi.fn(async (write: () => Promise<void>) => write());
@@ -43,10 +44,42 @@ describe('useSplitEditor', () => {
     act(() => result.current.start());
     expect(result.current.isEditing).toBe(true);
     expect(result.current.pendingSplits).toEqual([
-      { amount: 25, budget_item_id: 2, budget_period_id: 9, tag_ids: [4] },
-      { amount: 15, budget_item_id: 2, budget_period_id: 9, tag_ids: [] },
+      { amount: 25, budget_item_id: 2, budget_period_id: 9, tag_ids: [4], category_uuid: null },
+      { amount: 15, budget_item_id: 2, budget_period_id: 9, tag_ids: [], category_uuid: null },
     ]);
     expect(result.current.canSave).toBe(true);
+  });
+
+  it("sends back a split's category that stays (a person's or a one-way rule's), not a two-way rule's or its budget item's", () => {
+    const chosen = '0190a000-0000-7000-8000-00000000c001';
+    const { result } = setUp(
+      transaction({
+        amount: -40,
+        is_split_parent: true,
+        split_children: [
+          child(1, -10, [], { category_uuid: chosen, category_name: 'Food', category_source: 'manual', category_rule_name: null }),
+          child(2, -10, [], { category_uuid: chosen, category_name: 'Food', category_source: 'manual', category_rule_name: 'One-way rule' }),
+          child(3, -10, [], { category_uuid: chosen, category_name: 'Food', category_source: 'rule', category_rule_name: 'Two-way rule' }),
+          child(4, -10, [], { category_uuid: chosen, category_name: 'Food', category_source: 'budget_item', category_rule_name: null }),
+        ],
+      })
+    );
+    act(() => result.current.start());
+    expect(result.current.pendingSplits.map((split) => split.category_uuid)).toEqual([chosen, chosen, null, null]);
+    // The next split's category goes with it.
+    act(() => result.current.setNewAmount('5'));
+    act(() => result.current.setNewCategory(chosen));
+    act(() => result.current.addSplit());
+    expect(result.current.pendingSplits[result.current.pendingSplits.length - 1]).toMatchObject({ amount: 5, category_uuid: chosen });
+    expect(result.current.newSplit.category).toBeNull();
+  });
+
+  it("doesn't re-split splits that came without their categories, which would lose one a person chose", () => {
+    const bare = { ...child(1, -25), category_source: undefined } as unknown as TransactionWithSplits['split_children'][number];
+    const { result } = setUp(transaction({ amount: -40, is_split_parent: true, split_children: [bare, child(2, -15)] }));
+    act(() => result.current.start());
+    expect(result.current.isEditing).toBe(false);
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/without their tags or categories/));
   });
 
   it('adds splits in whole cents, and saves once two or more add up exactly, signed as the transaction', async () => {
@@ -64,14 +97,14 @@ describe('useSplitEditor', () => {
     expect(result.current.remainingCents).toBe(0);
     expect(result.current.canSave).toBe(true);
     // The next split's boxes are emptied once it is added.
-    expect(result.current.newSplit).toEqual({ amount: '', budgetItem: null, tags: [] });
+    expect(result.current.newSplit).toEqual({ amount: '', budgetItem: null, tags: [], category: null });
 
     await act(async () => result.current.save());
     expect(splitTransaction).toHaveBeenCalledWith([
       UUID,
       [
-        { amount: -0.1, budget_item_id: null, budget_period_id: 9, tag_ids: [] },
-        { amount: -0.2, budget_item_id: null, budget_period_id: 9, tag_ids: [4] },
+        { amount: -0.1, budget_item_id: null, budget_period_id: 9, tag_ids: [], category_uuid: null },
+        { amount: -0.2, budget_item_id: null, budget_period_id: 9, tag_ids: [4], category_uuid: null },
       ],
     ]);
     expect(result.current.isEditing).toBe(false);

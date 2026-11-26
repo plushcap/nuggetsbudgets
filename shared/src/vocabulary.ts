@@ -1,4 +1,5 @@
 import { TAG_RULE_APPLIES_TO, TAG_RULE_MODES, TAG_RULE_PROBLEMS } from './tagRules.js';
+import { CATEGORY_DESIGNATIONS } from './categories.js';
 import { z } from 'zod';
 import { accountGroup, accountType, assetType } from './primitives.js';
 import { transactionReviewStatus, transactionStatus, transactionType } from './transactions.js';
@@ -265,6 +266,10 @@ export const TENANT_VOCABULARIES = {
  */
 export const TAG_RULE_VOCABULARIES = {
   'tag_rules.applies_to': TAG_RULE_APPLIES_TO,
+  // Kept out for the same reason: 'income', 'expense' and 'other' are everyday words, and
+  // transactions.type's own 'income' and 'expense'.
+  'categories.designation': CATEGORY_DESIGNATIONS,
+  'transaction_categories.type': TAGGING_TYPES,
 } as const satisfies Record<string, readonly string[]>;
 
 /**

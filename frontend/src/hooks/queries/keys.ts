@@ -112,6 +112,7 @@ export const reportKeys = {
   all: ['reports'] as const,
   sankey: (rootUuid: string | undefined, params: Record<string, unknown>) =>
     [...reportKeys.all, 'sankey', rootUuid ?? null, params] as const,
+  moneyFlow: (params: Record<string, unknown> | null) => [...reportKeys.all, 'money-flow', params] as const,
   monthlyStatement: (periodUuid: string | undefined) => [...reportKeys.all, 'monthly-statement', periodUuid ?? null] as const,
   spendingByMerchant: (params: Record<string, unknown>) => [...reportKeys.all, 'spending-by-merchant', params] as const,
   envelopeBalances: (periodUuid: string | undefined, periods: number) => [...reportKeys.all, 'envelope-balances', periodUuid ?? null, periods] as const,

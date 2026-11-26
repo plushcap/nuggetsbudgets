@@ -25,6 +25,7 @@ import {
   nullableStoredValue,
   storedValue,
 } from './responses.js';
+import { transactionCategoryFields } from './categories.js';
 
 /**
  * Transactions entity (response coercion focus).
@@ -154,13 +155,19 @@ export const transactionSplitChildResponseSchema = z.object({
   type: storedValue(transactionType.options).optional(),
   /** The split's own tags: GET /api/transactions/:uuid and the split answer send them. */
   tags: z.array(transactionTagResponseSchema).optional(),
+  /** The split's own category, which the money flow counts it under: GET /api/transactions/:uuid and the split answer send it. */
+  category_uuid: transactionCategoryFields.category_uuid.optional(),
+  category_name: transactionCategoryFields.category_name.optional(),
+  category_source: transactionCategoryFields.category_source.optional(),
+  category_rule_name: transactionCategoryFields.category_rule_name.optional(),
 });
 export type TransactionSplitChild = z.infer<typeof transactionSplitChildResponseSchema>;
 
 /**
  * One split as `GET /api/transactions/:uuid` lists it: with its budget item's name, its
- * type, status and date, and its own tags. The tags are what re-editing the splits sends
- * back; without them it sent none, and the re-split lost them.
+ * type, status and date, its own tags and its category. The tags, and a category a person
+ * chose, are what re-editing the splits sends back; without them it sent none, and the
+ * re-split lost them.
  */
 export const transactionSplitChildDetailResponseSchema = transactionSplitChildResponseSchema.required({
   budget_item_name: true,
@@ -169,6 +176,10 @@ export const transactionSplitChildDetailResponseSchema = transactionSplitChildRe
   transaction_date: true,
   type: true,
   tags: true,
+  category_uuid: true,
+  category_name: true,
+  category_source: true,
+  category_rule_name: true,
 });
 export type TransactionSplitChildDetail = z.infer<typeof transactionSplitChildDetailResponseSchema>;
 
@@ -245,6 +256,11 @@ export const transactionResponseSchema = z.object({
    * assignee still change.
    */
   closed_period_name: z.string().nullable().optional(),
+  /** Its category ({@link transactionCategoryFields}): the path, and whether a person, a rule or its budget item gave it. */
+  category_uuid: transactionCategoryFields.category_uuid.optional(),
+  category_name: transactionCategoryFields.category_name.optional(),
+  category_source: transactionCategoryFields.category_source.optional(),
+  category_rule_name: transactionCategoryFields.category_rule_name.optional(),
   // Joined: the lists and one transaction.
   /**
    * The account's accounts.type, 'Asset' or 'Liability' (list rows, GET /:uuid and an
@@ -574,7 +590,7 @@ const splitUuid = (field: string) => emptyAsUndefined(z.uuid({ error: `Each spli
  * One split of POST /api/transactions/:uuid/split: its amount (a JSON number, whole cents:
  * 33.333 is refused, not rounded to a split that no longer adds up), its tags as
  * lists (a number beside tag_ids was a TypeError, and a string's characters were taken for
- * ids), and its budget item and period uuids, when sent, as uuids (other text failed
+ * ids), and its budget item, period and category uuids, when sent, as uuids (other text failed
  * the service's query, a 500). Its ids and names pass through, resolved by the
  * service, which refuses a uuid of no row of the ledger.
  */
@@ -585,6 +601,8 @@ export const transactionSplitItemSchema = z.looseObject(
     tag_uuids: z.array(z.unknown(), { error: SPLIT_TAGS }).nullish(),
     budget_item_uuid: splitUuid('budget_item_uuid'),
     budget_period_uuid: splitUuid('budget_period_uuid'),
+    /** A category a person chose for the split (it stays, whatever the rules say); none: the rules or its budget item give it one. */
+    category_uuid: splitUuid('category_uuid'),
   },
   { error: SPLIT_AMOUNT }
 );

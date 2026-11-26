@@ -62,6 +62,7 @@ const PAYCHECK_CATEGORY4 = U(30);
 const PERIOD_ITEM = U(31);
 const TAG_RULE = U(32);
 const TAG_RULE2 = U(33);
+const EXPENSE_CATEGORY = U(34);
 
 /** A tag rule's conditions with a leaf of each kind a transactions rule takes, two groups deep. */
 const TRANSACTION_CONDITIONS = {
@@ -97,6 +98,8 @@ const BUDGET_ITEM_CONDITIONS = {
     },
   ],
 };
+/** Conditions with one leaf, for the cases the tool refuses before reading them. */
+const ONE_LEAF_CONDITIONS = { field: 'group', conditions: [{ field: 'merchant', uuids: [MERCHANT] }] };
 /** Conditions the tools' schema refuses before any request. */
 const BAD_CONDITIONS: Record<string, unknown>[] = [
   // A group four deep.
@@ -201,6 +204,20 @@ const CASES: Record<string, ToolCase[]> = {
     },
   ],
   get_transaction: [{ args: { uuid: TXN }, calls: [get(`/api/transactions/${TXN}`)] }],
+  set_transaction_category: [
+    {
+      label: 'a person’s category',
+      args: { uuid: TXN, categoryUuid: CATEGORY },
+      calls: [send('PUT', `/api/transactions/${TXN}/category`, { category_uuid: CATEGORY })],
+      // null is how the rules get it back: it is never left out.
+      rejects: [{ categoryUuid: undefined }, { uuid: undefined }, { categoryUuid: 'groceries' }],
+    },
+    {
+      label: 'back to the rules and the budget item',
+      args: { uuid: TXN, categoryUuid: null },
+      calls: [send('PUT', `/api/transactions/${TXN}/category`, { category_uuid: null })],
+    },
+  ],
   classify_transaction: [
     {
       args: { uuid: TXN, budgetItemId: 8, budgetPeriodId: 9, merchantId: 5, tagUuids: [TAG] },
@@ -268,13 +285,13 @@ const CASES: Record<string, ToolCase[]> = {
         uuid: TXN,
         splits: [
           { amount: -30, description: 'Groceries', budgetItemUuid: ITEM, budgetPeriodUuid: PERIOD, tagUuids: [TAG] },
-          { amount: -20.5 },
+          { amount: -20.5, categoryUuid: CATEGORY },
         ],
       },
       calls: [send('POST', `/api/transactions/${TXN}/split`, {
         splits: [
           { amount: -30, description: 'Groceries', budget_item_uuid: ITEM, budget_period_uuid: PERIOD, tag_uuids: [TAG] },
-          { amount: -20.5 },
+          { amount: -20.5, category_uuid: CATEGORY },
         ],
       })],
       rejects: [{ splits: [{ amount: -50 }] }, { splits: [{ amount: 'lots' }, { amount: -1 }] }],
@@ -409,6 +426,17 @@ const CASES: Record<string, ToolCase[]> = {
       calls: [send('POST', '/api/categories', { name: 'Groceries', icon: 'Utensils', parent_uuid: CATEGORY })],
       rejects: [{ parentUuid: 'not-a-uuid' }],
     },
+    {
+      label: 'a top-level income category whose money goes to an expense one',
+      args: { name: 'Interest', icon: 'Percent', designation: 'income', goesToUuid: EXPENSE_CATEGORY },
+      calls: [send('POST', '/api/categories', { name: 'Interest', icon: 'Percent', designation: 'income', goes_to_uuid: EXPENSE_CATEGORY })],
+      rejects: [{ designation: 'Income' }, { designation: 'savings' }, { goesToUuid: 'savings' }],
+    },
+    {
+      label: 'left out of the money flow, going nowhere',
+      args: { name: 'Transfers', icon: 'Shuffle', designation: 'other', goesToUuid: null },
+      calls: [send('POST', '/api/categories', { name: 'Transfers', icon: 'Shuffle', designation: 'other', goes_to_uuid: null })],
+    },
   ],
   update_category: [
     {
@@ -422,6 +450,19 @@ const CASES: Record<string, ToolCase[]> = {
     {
       args: { uuid: CATEGORY, name: 'Groceries', icon: 'Utensils', parentUuid: null },
       calls: [send('PUT', `/api/categories/${CATEGORY}`, { name: 'Groceries', icon: 'Utensils', parent_uuid: null })],
+    },
+    {
+      label: 'to the top level, on the income side, its money going to an expense category',
+      args: { uuid: CATEGORY, name: 'Interest', icon: 'Percent', parentUuid: null, designation: 'income', goesToUuid: EXPENSE_CATEGORY },
+      calls: [send('PUT', `/api/categories/${CATEGORY}`, {
+        name: 'Interest', icon: 'Percent', parent_uuid: null, designation: 'income', goes_to_uuid: EXPENSE_CATEGORY,
+      })],
+      rejects: [{ designation: 'savings' }, { goesToUuid: 'none' }],
+    },
+    {
+      label: 'its "goes to" cleared',
+      args: { uuid: CATEGORY, name: 'Interest', icon: 'Percent', goesToUuid: null },
+      calls: [send('PUT', `/api/categories/${CATEGORY}`, { name: 'Interest', icon: 'Percent', goes_to_uuid: null })],
     },
   ],
 
@@ -571,9 +612,11 @@ const CASES: Record<string, ToolCase[]> = {
     { label: 'every rule', args: {}, calls: [get('/api/tag-rules')] },
     {
       label: 'the rules naming rows, giving a tag',
-      args: { accountUuid: ACCOUNT, merchantUuid: MERCHANT, budgetItemUuid: ITEM, categoryUuid: CATEGORY, tagUuid: TAG },
-      calls: [get('/api/tag-rules', { account_uuid: ACCOUNT, merchant_uuid: MERCHANT, budget_item_uuid: ITEM, category_uuid: CATEGORY, tag_uuid: TAG })],
+      args: { accountUuid: ACCOUNT, merchantUuid: MERCHANT, budgetItemUuid: ITEM, categoryUuid: CATEGORY, tagUuid: TAG, gives: 'tag' },
+      calls: [get('/api/tag-rules', { account_uuid: ACCOUNT, merchant_uuid: MERCHANT, budget_item_uuid: ITEM, category_uuid: CATEGORY, tag_uuid: TAG, gives: 'tag' })],
+      rejects: [{ gives: 'tags' }, { gives: 'both' }],
     },
+    { label: 'the category rules', args: { gives: 'category' }, calls: [get('/api/tag-rules', { gives: 'category' })] },
   ],
   get_tag_rule: [{ args: { uuid: TAG_RULE }, calls: [get(`/api/tag-rules/${TAG_RULE}`)] }],
   test_tag_rule: [
@@ -596,12 +639,49 @@ const CASES: Record<string, ToolCase[]> = {
       calls: [send('POST', '/api/tag-rules', {
         name: 'Coffee', tag_uuid: TAG, applies_to: 'transactions', mode: 'one_way', is_active: false, conditions: TRANSACTION_CONDITIONS,
       })],
-      rejects: [...BAD_CONDITIONS, { name: '' }, { name: 'x'.repeat(101) }, { tagUuid: undefined }, { mode: 'both_ways' }, { isActive: 'no' }],
+      rejects: [...BAD_CONDITIONS, { name: '' }, { name: 'x'.repeat(101) }, { tagUuid: 'coffee' }, { mode: 'both_ways' }, { isActive: 'no' }],
     },
     {
       label: 'the server’s defaults for the rest',
       args: { name: 'Groceries', tagUuid: TAG, conditions: BUDGET_ITEM_CONDITIONS },
       calls: [send('POST', '/api/tag-rules', { name: 'Groceries', tag_uuid: TAG, conditions: BUDGET_ITEM_CONDITIONS })],
+    },
+    {
+      label: 'a category rule',
+      args: { name: 'Coffee shops', categoryUuid: CATEGORY, appliesTo: 'transactions', mode: 'two_way', conditions: TRANSACTION_CONDITIONS },
+      calls: [send('POST', '/api/tag-rules', {
+        name: 'Coffee shops', category_uuid: CATEGORY, applies_to: 'transactions', mode: 'two_way', conditions: TRANSACTION_CONDITIONS,
+      })],
+      rejects: [{ categoryUuid: 'coffee' }],
+    },
+    {
+      label: 'a category rule, the server’s defaults for the rest, no tag sent as null',
+      args: { name: 'Coffee shops', categoryUuid: CATEGORY, tagUuid: null, conditions: TRANSACTION_CONDITIONS },
+      calls: [send('POST', '/api/tag-rules', { name: 'Coffee shops', category_uuid: CATEGORY, conditions: TRANSACTION_CONDITIONS })],
+    },
+    {
+      label: 'refuses a rule whose tag and category are both null',
+      args: { name: 'Coffee', tagUuid: null, categoryUuid: null, conditions: ONE_LEAF_CONDITIONS },
+      calls: [],
+      error: /tagUuid or categoryUuid/,
+    },
+    {
+      label: 'refuses a rule giving neither a tag nor a category',
+      args: { name: 'Coffee', conditions: ONE_LEAF_CONDITIONS },
+      calls: [],
+      error: /tagUuid or categoryUuid/,
+    },
+    {
+      label: 'refuses a rule giving a tag and a category',
+      args: { name: 'Coffee', tagUuid: TAG, categoryUuid: CATEGORY, conditions: ONE_LEAF_CONDITIONS },
+      calls: [],
+      error: /tagUuid or categoryUuid/,
+    },
+    {
+      label: 'refuses a category rule for budget items',
+      args: { name: 'Coffee', categoryUuid: CATEGORY, appliesTo: 'budget_items', conditions: BUDGET_ITEM_CONDITIONS },
+      calls: [],
+      error: /applies to transactions/,
     },
   ],
   update_tag_rule: [
@@ -611,7 +691,32 @@ const CASES: Record<string, ToolCase[]> = {
         name: 'Coffee out', tag_uuid: TAG2, applies_to: 'budget_items', mode: 'two_way', is_active: true, conditions: BUDGET_ITEM_CONDITIONS,
       })],
       // The whole rule: nothing is left to a default it didn't have.
-      rejects: [...BAD_CONDITIONS, { appliesTo: undefined }, { mode: undefined }, { isActive: undefined }, { tagUuid: undefined }, { name: undefined }],
+      rejects: [...BAD_CONDITIONS, { appliesTo: undefined }, { mode: undefined }, { isActive: undefined }, { name: undefined }],
+    },
+    {
+      label: 'a category rule, as get_tag_rule reads it (tag: null)',
+      args: { uuid: TAG_RULE, name: 'Coffee shops', tagUuid: null, categoryUuid: CATEGORY, appliesTo: 'transactions', mode: 'one_way', isActive: true, conditions: TRANSACTION_CONDITIONS },
+      calls: [send('PUT', `/api/tag-rules/${TAG_RULE}`, {
+        name: 'Coffee shops', category_uuid: CATEGORY, applies_to: 'transactions', mode: 'one_way', is_active: true, conditions: TRANSACTION_CONDITIONS,
+      })],
+    },
+    {
+      label: 'refuses a rule giving neither a tag nor a category',
+      args: { uuid: TAG_RULE, name: 'Coffee', appliesTo: 'transactions', mode: 'two_way', isActive: true, conditions: ONE_LEAF_CONDITIONS },
+      calls: [],
+      error: /tagUuid or categoryUuid/,
+    },
+    {
+      label: 'refuses a rule giving a tag and a category',
+      args: { uuid: TAG_RULE, name: 'Coffee', tagUuid: TAG, categoryUuid: CATEGORY, appliesTo: 'transactions', mode: 'two_way', isActive: true, conditions: ONE_LEAF_CONDITIONS },
+      calls: [],
+      error: /tagUuid or categoryUuid/,
+    },
+    {
+      label: 'refuses a category rule for budget items',
+      args: { uuid: TAG_RULE, name: 'Coffee', categoryUuid: CATEGORY, appliesTo: 'budget_items', mode: 'two_way', isActive: true, conditions: BUDGET_ITEM_CONDITIONS },
+      calls: [],
+      error: /applies to transactions/,
     },
   ],
   delete_tag_rule: [{ args: { uuid: TAG_RULE }, calls: [send('DELETE', `/api/tag-rules/${TAG_RULE}`)] }],

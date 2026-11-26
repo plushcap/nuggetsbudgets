@@ -1,6 +1,7 @@
 /**
- * Tag rules: the ledger's ordered list (all of them, or those naming one account, merchant,
- * budget item, category or tag), one rule, writing them, their order, and what a draft rule's
+ * Tag rules, and category rules (the tag rules that give a category): the ledger's ordered list
+ * (all of them, those giving tags or categories, or those naming one account, merchant, budget
+ * item, category or tag), one rule, writing them, their order, and what a draft rule's
  * conditions match now. Every write runs the rules again over the ledger before it answers, so
  * an answer's `tagged` counts are what the rule tags. Each answer is read with its
  * `@nuggets/shared` response schema.
@@ -25,12 +26,13 @@ export type TagRule = TagRuleResponse;
 export type TagRuleFilter = TagRuleListQuery;
 export type TagRuleTestResult = TagRuleTestResponse;
 
-/** The ledger's rules in their order: every one, or those `filter` names (a row they name, or their tag). */
+/** The ledger's rules in their order: every one, or those `filter` names (what they give, a row they name, or their tag). */
 export const getTagRules = async (filter: TagRuleFilter = {}): Promise<TagRule[]> =>
   parseAnswer(
     tagRuleListResponseSchema,
     await apiGet<unknown>(
       `/tag-rules${queryString(tagRuleListQuery, {
+        gives: filter.gives,
         account_uuid: filter.account_uuid,
         merchant_uuid: filter.merchant_uuid,
         budget_item_uuid: filter.budget_item_uuid,

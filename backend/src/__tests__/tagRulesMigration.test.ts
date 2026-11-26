@@ -4,6 +4,7 @@ import path from 'path';
 import { Pool, type PoolClient } from 'pg';
 import { getDirname } from '../utils/esm-compat.js';
 import { createTestTenant, type TestTenant } from '../test/testTenant.js';
+import { rollBackMigrationsAfter } from '../test/newerMigrations.js';
 
 /**
  * The tag rules migration, inside one transaction that is rolled back (a migration's test, so it
@@ -51,6 +52,7 @@ describeDb('the tag rules migration', () => {
       ).map((row) => row.tag);
     try {
       await client.query('BEGIN');
+      await rollBackMigrationsAfter(client, '20261126040656');
       await client.query(down);
       await asTenant();
       const root = await id(`INSERT INTO tags (name, is_report_root, report_flow_measure) VALUES ('Flow', true, 'effective') RETURNING id`);

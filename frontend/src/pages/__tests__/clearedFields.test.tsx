@@ -71,8 +71,9 @@ describe('Edit Category', () => {
     await user.click(screen.getAllByRole('button', { name: /save changes/i })[0]);
 
     await waitFor(() => expect(api.calls('PUT /categories/:uuid')).toHaveLength(1));
+    // A top-level category sends its designation as it is; an expense one has no "Money goes to".
     expect(api.calls('PUT /categories/:uuid')[0].body).toEqual({
-      name: 'Food', icon: 'Tag', description: null, notes: null, parent_uuid: null,
+      name: 'Food', icon: 'Tag', description: null, notes: null, parent_uuid: null, designation: 'expense', goes_to_uuid: null,
     });
   });
 });

@@ -896,10 +896,13 @@ export interface RetirementModelAccountMeta {
 export interface RetirementModelSpendingMeta {
   budget_item_uuid: string;
   name: string;
-  /** The item's category (null: none): a top-level category or a subcategory. */
+  /**
+   * The item's category (null: none): a top-level category or one under it. Its name has the
+   * names between it and its top-level category before it ("Budget › Groceries").
+   */
   category_uuid: string | null;
   category_name: string | null;
-  /** The top-level category the item's category is under, when that is a subcategory (null otherwise). */
+  /** The top-level category the item's category is under, at any depth (null when it is one). */
   parent_category_uuid: string | null;
   parent_category_name: string | null;
   priority: string | null;

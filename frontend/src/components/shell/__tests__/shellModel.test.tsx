@@ -48,7 +48,7 @@ describe('the settings menu (settingsMenu.ts)', () => {
     const name = (href: string) => ALL_SETTINGS_ITEMS.find((item) => item.href === href)?.name;
     expect(name('/settings/notifications')).toBe('Email delivery');
     expect(name('/settings/utilities')).toBe('Diagnostics');
-    expect(name('/settings/categories')).toBe('Budget categories');
+    expect(name('/settings/categories')).toBe('Categories');
     for (const item of ALL_SETTINGS_ITEMS.filter((entry) => entry.href.startsWith('/settings/'))) {
       expect(settingsPageAt(item.href)?.title, item.href).toBe(item.name);
     }
@@ -57,7 +57,7 @@ describe('the settings menu (settingsMenu.ts)', () => {
   it('finds the entry a settings address belongs to', () => {
     expect(settingsItemFor('/settings/users/edit/abc')?.name).toBe('Users');
     expect(settingsItemFor('/import/settings')?.name).toBe('Bank connection');
-    expect(settingsItemFor('/categories/add')?.name).toBe('Budget categories');
+    expect(settingsItemFor('/categories/add')?.name).toBe('Categories');
     expect(settingsItemFor('/settings')).toBeUndefined();
   });
 });
@@ -98,8 +98,8 @@ describe('breadcrumbFor', () => {
 
   it('a settings entry’s other address is the entry itself, and a page below it links the entry', () => {
     const labels = (path: string, heading: string) => breadcrumbFor(path, { ...none, heading }).map((crumb) => crumb.label);
-    expect(labels('/categories', 'Budget categories')).toEqual(['Household', 'Settings', 'Budget categories']);
-    expect(labels('/categories/abc/edit', 'Edit Food')).toEqual(['Household', 'Settings', 'Budget categories', 'Edit Food']);
+    expect(labels('/categories', 'Categories')).toEqual(['Household', 'Settings', 'Categories']);
+    expect(labels('/categories/abc/edit', 'Edit Food')).toEqual(['Household', 'Settings', 'Categories', 'Edit Food']);
   });
 });
 

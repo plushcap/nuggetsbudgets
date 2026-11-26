@@ -9,7 +9,7 @@ import { apiErrorMessage } from '../../utils/errors';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import RuleTagBadge from './RuleTagBadge';
 import { APPLIES_TO_LABELS, MODE_LABELS } from './ruleText';
-import { tagRulePaths } from './tagRulePaths';
+import { ruleKindOf, rulePathsOf } from './tagRulePaths';
 
 interface TagRulesCardProps {
   /** The row whose rules to list: `{ budget_item_uuid }` or `{ merchant_uuid }`. */
@@ -21,9 +21,10 @@ interface TagRulesCardProps {
 }
 
 /**
- * The tag rules that name a budget item or a merchant, on its pages: each with its tag, what it
- * tags and how, linked to its editor, and a link to a new rule that starts from the row. The
- * tags such a row's transactions get automatically are these rules'.
+ * The tag rules that name a budget item or a merchant, on its pages, and the category rules that
+ * do: each with its tag (or category), what it tags and how, linked to its editor, and a link to
+ * a new tag rule that starts from the row. The tags (and categories) such a row's transactions
+ * get automatically are these rules'.
  */
 const TagRulesCard: React.FC<TagRulesCardProps> = ({ filter, what, addPath }) => {
   const location = useLocation();
@@ -33,7 +34,7 @@ const TagRulesCard: React.FC<TagRulesCardProps> = ({ filter, what, addPath }) =>
   return (
     <SectionCard
       label="Tag rules"
-      description={`The rules that name this ${what}, and the tags they give.`}
+      description={`The rules that name this ${what}, and the tags or categories they give.`}
       padded
       footer={
         <Button asChild size="2" variant="soft">
@@ -64,7 +65,7 @@ const TagRulesCard: React.FC<TagRulesCardProps> = ({ filter, what, addPath }) =>
                 <li>
                   <Flex align="center" gap="2" wrap="wrap">
                     <Link asChild size="2" weight="medium">
-                      <RouterLink to={returnTo(tagRulePaths.edit(rule.uuid))}>{rule.name}</RouterLink>
+                      <RouterLink to={returnTo(rulePathsOf(ruleKindOf(rule)).edit(rule.uuid))}>{rule.name}</RouterLink>
                     </Link>
                     {!rule.is_active && (
                       <Badge size="1" color={rule.problem ? 'red' : 'gray'}>
@@ -73,9 +74,9 @@ const TagRulesCard: React.FC<TagRulesCardProps> = ({ filter, what, addPath }) =>
                     )}
                   </Flex>
                   <Flex align="center" gap="2" wrap="wrap">
-                    <RuleTagBadge tag={rule.tag} size="1" />
+                    <RuleTagBadge rule={rule} size="1" />
                     <Text size="1" color="gray">
-                      {APPLIES_TO_LABELS[rule.applies_to]} · {MODE_LABELS[rule.mode]}
+                      {rule.category ? 'Category rule' : APPLIES_TO_LABELS[rule.applies_to]} · {MODE_LABELS[rule.mode]}
                     </Text>
                   </Flex>
                 </li>

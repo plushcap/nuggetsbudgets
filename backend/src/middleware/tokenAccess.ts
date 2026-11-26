@@ -219,6 +219,7 @@ export const TOKEN_ROUTES: readonly string[] = [
 
   'GET /api/settings/general',
 
+  'PUT /api/transactions/:uuid/category',
   'GET /api/tag-rules',
   'POST /api/tag-rules',
   'POST /api/tag-rules/test',

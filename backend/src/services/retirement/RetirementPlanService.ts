@@ -49,6 +49,7 @@ import {
 } from '@nuggets/shared';
 import { readTenantMoneyFormat } from '../tenantMoneyFormat.js';
 import { getDb } from '../../db/withTenant.js';
+import { CATEGORY_NAME_BELOW_TOP, CATEGORY_TOP_NAME } from '../categories/categoryTop.js';
 import { appToday } from '../../utils/appDate.js';
 import { present } from '../../utils/present.js';
 import { createLogger } from '../../utils/logger.js';
@@ -945,7 +946,10 @@ const SPENDING_FIELDS = [
   'include_one_offs',
 ] as const;
 
-/** A budget item's category's name, and its parent's when it is a subcategory: what its default fate reads. */
+/**
+ * A budget item's category's name (with the names between it and its top-level category before
+ * it), and its top-level category's when it is under one: what its default fate reads.
+ */
 export interface ItemCategoryNames {
   category_name: string | null;
   parent_category_name: string | null;
@@ -1065,8 +1069,10 @@ export async function putSpendingItem(planUuid: string, budgetItemUuid: string, 
   const item = await getDb()
     .selectFrom('budget_items as bi')
     .leftJoin('categories as c', 'c.id', 'bi.category_id')
-    .leftJoin('categories as pc', 'pc.id', 'c.parent_id')
-    .select(['bi.id', 'bi.expense_type', 'bi.status', 'c.name as category_name', 'pc.name as parent_category_name'])
+    .leftJoin('categories as p1', 'p1.id', 'c.parent_id')
+    .leftJoin('categories as p2', 'p2.id', 'p1.parent_id')
+    .leftJoin('categories as p3', 'p3.id', 'p2.parent_id')
+    .select(['bi.id', 'bi.expense_type', 'bi.status', CATEGORY_NAME_BELOW_TOP.as('category_name'), CATEGORY_TOP_NAME.as('parent_category_name')])
     .where('bi.uuid', '=', budgetItemUuid)
     .forKeyShare('bi')
     .executeTakeFirst();
@@ -1137,8 +1143,10 @@ async function bulkExpenseItems(uuids: readonly string[]) {
   const items = await getDb()
     .selectFrom('budget_items as bi')
     .leftJoin('categories as c', 'c.id', 'bi.category_id')
-    .leftJoin('categories as pc', 'pc.id', 'c.parent_id')
-    .select(['bi.id', 'bi.uuid', 'c.name as category_name', 'pc.name as parent_category_name'])
+    .leftJoin('categories as p1', 'p1.id', 'c.parent_id')
+    .leftJoin('categories as p2', 'p2.id', 'p1.parent_id')
+    .leftJoin('categories as p3', 'p3.id', 'p2.parent_id')
+    .select(['bi.id', 'bi.uuid', CATEGORY_NAME_BELOW_TOP.as('category_name'), CATEGORY_TOP_NAME.as('parent_category_name')])
     .where('bi.uuid', 'in', wanted)
     .where('bi.expense_type', 'in', [...SPENDING_ITEM_TYPES])
     .where((eb) => eb.or([eb('bi.status', 'is', null), eb('bi.status', '!=', budgetItemStatus.enum.archived)]))

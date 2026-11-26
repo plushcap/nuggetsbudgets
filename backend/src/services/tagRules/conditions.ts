@@ -112,10 +112,23 @@ export function repointConditions(root: StoredGroup, field: TagRuleReferenceFiel
 
 /**
  * The columns a compiled condition reads, of a row `r` the engine builds: for a transaction
- * its own, its budget item's category and that category's parent; for a budget item its id as
- * budget_item_id and its category (the others null: a budget_items rule names none of them).
+ * its own, its budget item's category and the categories above it (`cat_path`, the category
+ * first); for a budget item its id as budget_item_id and its category (the others null: a
+ * budget_items rule names none of them).
  */
-export const RULE_ROW_COLUMNS = ['id', 'account_id', 'merchant_id', 'budget_item_id', 'category_id', 'cat_parent', 'amount', 'd1', 'd2'] as const;
+export const RULE_ROW_COLUMNS = ['id', 'account_id', 'merchant_id', 'budget_item_id', 'category_id', 'cat_path', 'amount', 'd1', 'd2'] as const;
+
+/**
+ * The row columns of a budget item's category for the engine's rows: `category_id`, and
+ * `cat_path`, it and the categories above it (four levels at most), from the joins
+ * {@link CATEGORY_PATH_JOINS} adds on `bi`.
+ */
+export const CATEGORY_PATH_COLUMNS = sql`c1.id AS category_id, array_remove(ARRAY[c1.id, c2.id, c3.id, c4.id], NULL) AS cat_path`;
+export const CATEGORY_PATH_JOINS = sql`
+  LEFT JOIN categories c1 ON c1.id = bi.category_id
+  LEFT JOIN categories c2 ON c2.id = c1.parent_id
+  LEFT JOIN categories c3 ON c3.id = c2.parent_id
+  LEFT JOIN categories c4 ON c4.id = c3.parent_id`;
 
 /**
  * The regex leaves' outcomes for the rows being looked at: for each leaf (by identity), the
@@ -168,9 +181,10 @@ function leafCompare(leaf: StoredLeaf, hits: RegexHits): RawBuilder<boolean> {
     case 'budget_item':
       return anyOf(column('budget_item_id'), leaf.ids);
     case 'category':
+      // With subcategories (the default): the category or any above it is one named.
       return leaf.subcategories === false
         ? anyOf(column('category_id'), leaf.ids)
-        : sql<boolean>`(${anyOf(column('category_id'), leaf.ids)} OR ${anyOf(column('cat_parent'), leaf.ids)})`;
+        : sql<boolean>`coalesce(${column('cat_path')} && ${leaf.ids}::int[], false)`;
     case 'amount':
       return amountCompare(leaf);
     case 'description':

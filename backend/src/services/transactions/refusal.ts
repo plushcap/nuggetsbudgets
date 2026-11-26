@@ -26,6 +26,19 @@ export const badRequest = (error: string, detail: Record<string, unknown> = {}) 
 
 /** A numeric id in the body that names no row of this ledger. */
 export const invalidReference = (field: TenantReferenceField) => new TransactionRefusal(400, missingReferenceError(field));
+/**
+ * A category set on a split transaction itself: the money flow counts each of its splits under
+ * the split's own category, never the parent, so it would be a category nothing reads. 409.
+ */
+export const splitParentCategoryRefused = () =>
+  new TransactionRefusal(409, {
+    error: 'A split transaction takes no category of its own',
+    code: 'SPLIT_PARENT_CATEGORY',
+    message: 'This transaction is split, and each split has its own category. Set the category on the splits instead.',
+  });
+/** A transaction's category (`category_uuid`) that names no category of this ledger: 400 INVALID_REFERENCE. */
+export const invalidCategoryReference = () =>
+  new TransactionRefusal(400, { error: 'category_uuid does not name a category in this tenant', code: 'INVALID_REFERENCE', field: 'category_uuid' });
 /** A tag id or uuid (a transaction's or a split's) that names no tag of this ledger: 400 INVALID_REFERENCE, naming the list. */
 export const invalidTagReference = (field: 'tag_ids' | 'tag_uuids') =>
   new TransactionRefusal(400, { error: `${field} names a tag that isn't in this tenant`, code: 'INVALID_REFERENCE', field });

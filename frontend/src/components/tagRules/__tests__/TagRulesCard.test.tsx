@@ -5,7 +5,7 @@ import { renderWithProviders } from '../../../test/renderWithProviders';
 import { apiError, mockApi, type ApiRoute } from '../../../test/apiServer';
 import { tagRule, uuidFor } from '../../../test/fixtures';
 import TagRulesCard from '../TagRulesCard';
-import { tagRulePaths } from '../tagRulePaths';
+import { categoryRulePaths, tagRulePaths } from '../tagRulePaths';
 
 /** The Tag rules card of a budget item's and a merchant's pages: the rules that name the row, and a new one from it. */
 
@@ -43,6 +43,15 @@ describe('TagRulesCard', () => {
     expect(api.calls('GET /tag-rules')[0]?.query.get('budget_item_uuid')).toBe(ITEM);
   });
 
+  it('lists a category rule naming the row with its category, linked to the category rule editor', async () => {
+    const giving = tagRule(3, { name: 'Gas stations', tag: null, category: { uuid: uuidFor(35, 2), name: 'Fuel', path: 'Expense › Car › Fuel' } });
+    show({ rules: [giving] });
+    const list = await screen.findByRole('list', { name: 'Tag rules' });
+    expect(within(list).getByRole('link', { name: 'Gas stations' }).getAttribute('href')).toMatch(new RegExp(`^${categoryRulePaths.edit(giving.uuid)}\\?returnTo=`));
+    expect(within(list).getByText('Expense › Car › Fuel')).toBeInTheDocument();
+    expect(within(list).getByText('Category rule · Two-way')).toBeInTheDocument();
+  });
+
   it('says when no rule names the row, and when the rules don’t load', async () => {
     show({ rules: [] });
     expect(await screen.findByText('No tag rule names this budget item.')).toBeInTheDocument();
@@ -55,6 +64,12 @@ describe('TagRulesCard', () => {
 });
 
 describe('tagRulePaths', () => {
+  it('builds the category rule pages’ addresses as the tag rule pages’ are', () => {
+    expect(categoryRulePaths.list).toBe('/settings/category-rules');
+    expect(categoryRulePaths.edit('r-1')).toBe('/settings/category-rules/r-1/edit');
+    expect(categoryRulePaths.addFor({ merchant: 'm-1' })).toBe('/settings/category-rules/add?merchant=m-1');
+  });
+
   it('builds the editor addresses, a start from a row included', () => {
     expect(tagRulePaths.addFor({})).toBe('/settings/tag-rules/add');
     expect(tagRulePaths.addFor({ merchant: 'm-1' })).toBe('/settings/tag-rules/add?merchant=m-1');

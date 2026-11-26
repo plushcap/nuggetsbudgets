@@ -477,7 +477,7 @@ describe('RadixTransactionTable card', () => {
     expect(screen.queryByText('No transactions found')).not.toBeInTheDocument();
   });
 
-  it('fits its card: a narrow one leaves out Type and Status, a narrower one shows the phone rows', () => {
+  it('fits its card: a narrow one leaves out Type, Category and Status, a narrower one shows the phone rows', () => {
     const { rerender } = renderWithProviders(
       <Theme>
         <RadixTransactionTable transactions={[transaction]} users={users} budgetPeriods={budgetPeriods} budgetItems={[]} />
@@ -488,9 +488,10 @@ describe('RadixTransactionTable card', () => {
     const heading = (name: string) => within(table).getByRole('columnheader', { name });
     expect(heading('Type')).toHaveClass('@max-[940px]:hidden');
     expect(heading('Status')).toHaveClass('@max-[940px]:hidden');
+    expect(heading('Category')).toHaveClass('@max-[940px]:hidden');
     expect(heading('Amount')).not.toHaveClass('@max-[940px]:hidden');
     // Each row's cells follow their headings.
-    expect(within(table).getAllByRole('row')[1].querySelectorAll('.\\@max-\\[940px\\]\\:hidden')).toHaveLength(2);
+    expect(within(table).getAllByRole('row')[1].querySelectorAll('.\\@max-\\[940px\\]\\:hidden')).toHaveLength(3);
     expect(table.closest('.hidden')).toHaveClass('@min-[752px]:block');
     expect(document.querySelector('[data-transaction-row]')?.parentElement).toHaveClass('@min-[752px]:hidden');
 

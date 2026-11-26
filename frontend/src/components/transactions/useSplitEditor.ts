@@ -1,12 +1,19 @@
 import { useState } from 'react';
 import toast from 'react-hot-toast';
-import type { TransactionSplitChild, TransactionWithSplits } from '@nuggets/shared';
+import { transactionCategorySource, type TransactionSplitChild, type TransactionWithSplits } from '@nuggets/shared';
 import { useSplitTransactionMutation, useUnsplitTransactionMutation } from '../../hooks/queries';
 import type { UseConfirmationReturn } from '../../hooks/useConfirmation';
 import type { SplitItem } from '../../services/api/transactions';
 import { toCents } from '../../utils/currency';
 import { logger } from '../../utils/logger';
 import type { Tag } from '../TagSelector';
+
+/**
+ * A split's category that stays (a person's, or one a one-way rule gave, which stays as a
+ * person's does even once the rule no longer matches): the re-split sends it back. A two-way
+ * rule's, or its budget item's, comes again by itself.
+ */
+const chosenByHand = (child: TransactionSplitChild): boolean => child.category_source === transactionCategorySource.enum.manual;
 
 interface SplitEditorOptions {
   transaction: TransactionWithSplits;
@@ -20,8 +27,9 @@ interface SplitEditorOptions {
  * each a positive amount, a budget item and tags, until they add up to the transaction; and
  * Unsplit.
  *
- * A re-split replaces the splits, so each one's tags go back with it. Splits whose
- * tags the page doesn't have aren't re-split: a production build keeps an answer that
+ * A re-split replaces the splits, so each one's tags, and a category that stays (a person's, or
+ * a one-way rule's), go back with it (a two-way rule's or its budget item's comes again by itself). Splits whose tags or
+ * categories the page doesn't have aren't re-split: a production build keeps an answer that
  * didn't match its schema, and one without them would have dropped them.
  */
 export function useSplitEditor({ transaction, confirmAsync, whileSaving }: SplitEditorOptions) {
@@ -33,19 +41,21 @@ export function useSplitEditor({ transaction, confirmAsync, whileSaving }: Split
   const [newAmount, setNewAmount] = useState('');
   const [newBudgetItem, setNewBudgetItem] = useState<number | null>(null);
   const [newTags, setNewTags] = useState<Tag[]>([]);
+  const [newCategory, setNewCategory] = useState<string | null>(null);
 
   const resetNewSplit = () => {
     setNewAmount('');
     setNewBudgetItem(null);
     setNewTags([]);
+    setNewCategory(null);
   };
 
   /** Start editing: the splits there are (none for a transaction not split yet). */
   const start = () => {
     // The split answer's type: a split there may come without its tags.
     const children: TransactionSplitChild[] = transaction.split_children ?? [];
-    if (children.some((child) => child.tags === undefined)) {
-      toast.error("This transaction's splits came without their tags, so editing them now would drop the tags. Reload the page and try again.");
+    if (children.some((child) => child.tags === undefined || child.category_source === undefined)) {
+      toast.error("This transaction's splits came without their tags or categories, so editing them now would drop them. Reload the page and try again.");
       return;
     }
     setPendingSplits(
@@ -54,6 +64,7 @@ export function useSplitEditor({ transaction, confirmAsync, whileSaving }: Split
         budget_item_id: child.budget_item_id || null,
         budget_period_id: child.budget_period_id || null,
         tag_ids: (child.tags ?? []).map((t) => t.id),
+        category_uuid: chosenByHand(child) ? (child.category_uuid ?? null) : null,
       })),
     );
     setIsEditing(true);
@@ -73,6 +84,7 @@ export function useSplitEditor({ transaction, confirmAsync, whileSaving }: Split
         budget_item_id: newBudgetItem,
         budget_period_id: transaction.budget_period_id || null,
         tag_ids: newTags.map((t) => t.id),
+        category_uuid: newCategory,
       },
     ]);
     resetNewSplit();
@@ -138,10 +150,11 @@ export function useSplitEditor({ transaction, confirmAsync, whileSaving }: Split
   return {
     isEditing,
     pendingSplits,
-    newSplit: { amount: newAmount, budgetItem: newBudgetItem, tags: newTags },
+    newSplit: { amount: newAmount, budgetItem: newBudgetItem, tags: newTags, category: newCategory },
     setNewAmount,
     setNewBudgetItem,
     setNewTags,
+    setNewCategory,
     start,
     addSplit,
     removeSplit,

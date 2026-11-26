@@ -3,7 +3,7 @@ import {
   getPaginatedTransactionsWithFilters, getTransactionsWithFilters, getTransaction, getTransactionNeighbours, getTagTransactionNeighbours,
   createTransaction, updateTransaction, deleteTransaction, bulkUpdateTransactions,
   applyTagToTransaction, applyTagsToTransactions, removeTagFromTransaction, splitTransaction, unsplitTransaction, getTransactionTags,
-  createTransfer,
+  createTransfer, setTransactionCategory,
 } from '../../services/api';
 import { transactionKeys } from './keys';
 import { invalidateTransactionData, useKeepPreviousLedgerData } from './invalidation';
@@ -127,4 +127,20 @@ export function useSplitTransactionMutation() {
 export function useUnsplitTransactionMutation() {
   const invalidate = useInvalidateTransactions();
   return useMutation({ mutationFn: (uuid: string) => unsplitTransaction(uuid), onSuccess: invalidate });
+}
+
+/**
+ * A person's category for a transaction (a category's uuid), or null to go back to automatic:
+ * the category rules, else its budget item's. The transaction's page shows the answer at once;
+ * the lists and the money flow are fetched again.
+ */
+export function useSetTransactionCategoryMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ uuid, categoryUuid }: { uuid: string; categoryUuid: string | null }) => setTransactionCategory(uuid, categoryUuid),
+    onSuccess: (answer, { uuid }) => {
+      qc.setQueryData(transactionKeys.detail(uuid), (current: unknown) => (current && typeof current === 'object' ? { ...current, ...answer } : current));
+      invalidateTransactionData(qc);
+    },
+  });
 }

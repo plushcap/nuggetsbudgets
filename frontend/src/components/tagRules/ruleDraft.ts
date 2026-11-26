@@ -37,7 +37,7 @@ export interface DraftReferenceLeaf {
   deleted: number;
   /** The names the server gave the rows (a row the pickers don't list, an archived item, still shows its name). */
   names: Record<string, string>;
-  /** A category leaf: a top-level category counts its subcategories. */
+  /** A category leaf: a category named counts the categories under it, at any level. */
   subcategories: boolean;
 }
 
@@ -248,8 +248,8 @@ export const mayNest = (depth: number): boolean => depth < TAG_RULE_MAX_DEPTH;
 /** Whether the tree may take another condition. */
 export const mayAddCondition = (group: DraftGroup): boolean => leavesOf(group).length < TAG_RULE_MAX_LEAVES;
 
-/** A field's name in a sentence: "merchant", "budget item". */
-export const fieldWord = (field: TagRuleField): string => TAG_RULE_FIELD_LABELS[field].toLowerCase();
+/** A field's row in a sentence: "merchant", "budget item", "category" (a budget item's). */
+export const fieldWord = (field: TagRuleField): string => (field === 'category' ? 'category' : TAG_RULE_FIELD_LABELS[field].toLowerCase());
 
 /** More than one of a field's rows: "merchants", "categories". */
 export const fieldWords = (field: TagRuleField): string => (field === 'category' ? 'categories' : `${fieldWord(field)}s`);

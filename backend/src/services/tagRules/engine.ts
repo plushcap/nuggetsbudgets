@@ -1,9 +1,11 @@
 import { sql } from 'kysely';
-import { taggableType, taggingType, tagRuleAppliesTo, type TagRuleAppliesTo, type TagRuleMode } from '@nuggets/shared';
+import { taggableType, taggingType, tagRuleAppliesTo, tagRuleMode, type TagRuleAppliesTo, type TagRuleMode } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { matchUserPatterns, regexRulesWithinCap } from '../../utils/userRegex.js';
 import {
+  CATEGORY_PATH_COLUMNS,
+  CATEGORY_PATH_JOINS,
   compileConditions,
   parseStoredConditions,
   regexLeavesOf,
@@ -31,6 +33,8 @@ const logger = createLogger({ service: 'TagRuleEngine' });
 export const BATCH_SIZE = 2000;
 
 export interface EngineRule extends PlanRule {
+  /** A category rule's category (its tagId is then 0, and no tag plan reads it); null for a tag rule. */
+  categoryId: number | null;
   appliesTo: TagRuleAppliesTo;
   conditions: StoredGroup;
   regexLeaves: StoredTextLeaf[];
@@ -59,13 +63,15 @@ function addCounts(into: SettleCounts, from: SettleCounts): void {
 export async function readActiveRules(): Promise<EngineRule[]> {
   const result = await sql<{
     id: number;
-    tag_id: number;
+    tag_id: number | null;
+    category_id: number | null;
     root_id: number | null;
     mode: TagRuleMode;
     applies_to: TagRuleAppliesTo;
     conditions: unknown;
   }>`
-    SELECT r.id, r.tag_id, get_tag_report_root(r.tag_id) AS root_id, r.mode, r.applies_to, r.conditions
+    SELECT r.id, r.tag_id, r.category_id, CASE WHEN r.tag_id IS NULL THEN NULL ELSE get_tag_report_root(r.tag_id) END AS root_id,
+           r.mode, r.applies_to, r.conditions
       FROM tag_rules r
      WHERE r.is_active
      ORDER BY r.sort_order, r.id
@@ -82,7 +88,8 @@ export async function readActiveRules(): Promise<EngineRule[]> {
     }
     rules.push({
       id: row.id,
-      tagId: row.tag_id,
+      tagId: row.tag_id ?? 0,
+      categoryId: row.category_id,
       rootId: row.root_id,
       mode: row.mode,
       appliesTo: row.applies_to,
@@ -172,11 +179,11 @@ async function matchTransactions(rules: readonly EngineRule[], ids: readonly num
   );
   const result = await sql<{ id: number; rule_id: number }>`
     WITH r AS MATERIALIZED (
-      SELECT t.id, t.account_id, t.merchant_id, t.budget_item_id, bi.category_id, c.parent_id AS cat_parent,
+      SELECT t.id, t.account_id, t.merchant_id, t.budget_item_id, ${CATEGORY_PATH_COLUMNS},
              t.amount, t.import_description AS d1, t.description AS d2
         FROM transactions t
         LEFT JOIN budget_items bi ON bi.id = t.budget_item_id
-        LEFT JOIN categories c ON c.id = bi.category_id
+        ${CATEGORY_PATH_JOINS}
        WHERE t.id = ANY (${ids}::int[]) AND NOT t.is_split_parent
     )
     ${sql.join(branches, sql` UNION ALL `)}
@@ -194,10 +201,10 @@ async function matchBudgetItems(rules: readonly EngineRule[], ids: readonly numb
   );
   const result = await sql<{ id: number; rule_id: number }>`
     WITH r AS MATERIALIZED (
-      SELECT bi.id, NULL::int AS account_id, NULL::int AS merchant_id, bi.id AS budget_item_id, bi.category_id,
-             c.parent_id AS cat_parent, NULL::numeric AS amount, NULL::text AS d1, NULL::text AS d2
+      SELECT bi.id, NULL::int AS account_id, NULL::int AS merchant_id, bi.id AS budget_item_id, ${CATEGORY_PATH_COLUMNS},
+             NULL::numeric AS amount, NULL::text AS d1, NULL::text AS d2
         FROM budget_items bi
-        LEFT JOIN categories c ON c.id = bi.category_id
+        ${CATEGORY_PATH_JOINS}
        WHERE bi.id = ANY (${ids}::int[])
     )
     ${sql.join(branches, sql` UNION ALL `)}
@@ -249,7 +256,8 @@ async function applyMatches(
     excludedBy.set(row.taggable_id, set);
   }
 
-  const forThing = taggable === taggableType.enum.budget_item ? rules.filter((rule) => rule.appliesTo === tagRuleAppliesTo.enum.budget_items) : rules;
+  const tagRules = rules.filter((rule) => rule.categoryId === null);
+  const forThing = taggable === taggableType.enum.budget_item ? tagRules.filter((rule) => rule.appliesTo === tagRuleAppliesTo.enum.budget_items) : tagRules;
   const empty = new Set<number>();
   const remove: number[] = [];
   const rewriteIds: number[] = [];
@@ -332,6 +340,104 @@ export async function settleTransactions(
     const { hits, undecided } = await regexOutcomes(active, batch, { rememberSlow: options.rememberSlow ?? true });
     const matches = await matchTransactions(active, batch, hits);
     addCounts(counts, await applyMatches('transaction', active, batch, matches, undecided));
+    addCounts(counts, await applyCategories(active, batch, matches, undecided));
+  }
+  return counts;
+}
+
+/**
+ * Writes the categories the category rules give the transactions `ids`: in the tenant's order,
+ * the first that matches gives its category (a one-way rule's as the person's, manual; a two-way
+ * rule's auto, kept in step); a person's (manual) is never touched; with none that matches, a
+ * rule's goes and the budget item's category stands (transaction_categories has no row). A rule
+ * that couldn't tell (a regex out of time, or past the cap), before any that matched, leaves the
+ * category as it is.
+ */
+async function applyCategories(
+  rules: readonly EngineRule[],
+  ids: readonly number[],
+  matches: ReadonlyArray<{ id: number; rule_id: number }>,
+  undecided: ReadonlyMap<number, ReadonlySet<number>>
+): Promise<SettleCounts> {
+  const counts = emptyCounts();
+  const categoryRules = rules.filter((rule) => rule.categoryId !== null);
+  if (ids.length === 0) return counts;
+  const existing = await sql<{ id: number; transaction_id: number; category_id: number; type: string; tag_rule_id: number | null }>`
+    SELECT tc.id, tc.transaction_id, tc.category_id, tc.type, tc.tag_rule_id
+      FROM transaction_categories tc
+     WHERE tc.transaction_id = ANY (${ids}::int[])
+  `.execute(getDb());
+  if (categoryRules.length === 0 && existing.rows.every((row) => row.type === taggingType.enum.manual)) return counts;
+  const existingBy = new Map(existing.rows.map((row) => [row.transaction_id, row]));
+  const matchedBy = new Map<number, Set<number>>();
+  for (const m of matches) {
+    const set = matchedBy.get(m.id) ?? new Set<number>();
+    set.add(m.rule_id);
+    matchedBy.set(m.id, set);
+  }
+  const remove: number[] = [];
+  const removeFrom: number[] = [];
+  const setIds: number[] = [];
+  const setCategories: number[] = [];
+  const setTypes: string[] = [];
+  const setRules: number[] = [];
+  for (const id of ids) {
+    const current = existingBy.get(id);
+    if (current?.type === taggingType.enum.manual) continue;
+    let wanted: EngineRule | null = null;
+    let keep = false;
+    for (const rule of categoryRules) {
+      if (undecided.get(id)?.has(rule.id)) {
+        keep = true;
+        break;
+      }
+      if (matchedBy.get(id)?.has(rule.id)) {
+        wanted = rule;
+        break;
+      }
+    }
+    if (keep) continue;
+    if (!wanted) {
+      if (current) {
+        remove.push(current.id);
+        removeFrom.push(id);
+      }
+      continue;
+    }
+    const type = wanted.mode === tagRuleMode.enum.one_way ? taggingType.enum.manual : taggingType.enum.auto;
+    if (current && current.category_id === wanted.categoryId && current.tag_rule_id === wanted.id && current.type === type) continue;
+    setIds.push(id);
+    setCategories.push(wanted.categoryId ?? 0);
+    setTypes.push(type);
+    setRules.push(wanted.id);
+  }
+  // The transactions whose category changes are locked first, in id order (FOR KEY SHARE, as
+  // the insert's foreign key check would): a delete of one under way is waited for, and its
+  // change dropped, where the insert was refused (23503, a 500). Taken before any row goes, so a
+  // delete never waits for a row this took off while this waits for the transaction it holds.
+  const locked = new Set(await lockRowsForReference('transaction', [...removeFrom, ...setIds]));
+  const removeLocked = remove.filter((_, i) => locked.has(removeFrom[i] ?? 0));
+  const setKept = setIds.map((id) => locked.has(id));
+  const pick = <T>(values: readonly T[]) => values.filter((_, i) => setKept[i]);
+  if (removeLocked.length > 0) {
+    // Only while it is still a rule's: a person who set one meanwhile keeps it.
+    const removed = await sql`
+      DELETE FROM transaction_categories WHERE id = ANY (${removeLocked}::int[]) AND type = ${taggingType.enum.auto}
+    `.execute(getDb());
+    counts.removed += Number(removed.numAffectedRows ?? 0);
+  }
+  if (setKept.some(Boolean)) {
+    const written = await sql`
+      INSERT INTO transaction_categories (transaction_id, category_id, type, tag_rule_id)
+      SELECT v.transaction_id, v.category_id, v.type, v.tag_rule_id
+        FROM unnest(${pick(setIds)}::int[], ${pick(setCategories)}::int[], ${pick(setTypes)}::text[], ${pick(setRules)}::int[])
+             AS v(transaction_id, category_id, type, tag_rule_id)
+       ORDER BY v.transaction_id
+      ON CONFLICT (tenant_id, transaction_id)
+      DO UPDATE SET category_id = EXCLUDED.category_id, type = EXCLUDED.type, tag_rule_id = EXCLUDED.tag_rule_id
+       WHERE transaction_categories.type = ${taggingType.enum.auto}
+    `.execute(getDb());
+    counts.added += Number(written.numAffectedRows ?? 0);
   }
   return counts;
 }
@@ -390,6 +496,7 @@ export async function matchingNow(
   const rule: EngineRule = {
     id: 0,
     tagId: 0,
+    categoryId: null,
     rootId: null,
     mode: 'two_way',
     appliesTo,

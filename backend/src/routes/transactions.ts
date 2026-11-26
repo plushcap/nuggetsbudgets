@@ -38,6 +38,8 @@ import {
   updateTransaction,
   type SplitInput,
 } from '../services/transactions/index.js';
+import { transactionCategorySetSchema, type TransactionCategorySetInput } from '@nuggets/shared';
+import { setTransactionCategory } from '../services/transactions/categories.js';
 
 /**
  * /api/transactions. Each handler reads and checks its input, calls the transactions
@@ -99,6 +101,12 @@ export function createTransactionsRoutes(): Router {
       return;
     }
     res.json(neighbours);
+  }));
+
+  // A person's category for the transaction, or (null) back to the rules and its budget item's.
+  router.put('/:uuid/category', validateBody(transactionCategorySetSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const { category_uuid } = req.body as TransactionCategorySetInput;
+    res.json(await setTransactionCategory(String(req.params.uuid), category_uuid, req.user.userId));
   }));
 
   // Apply tag to transaction
@@ -170,7 +178,7 @@ export function createTransactionsRoutes(): Router {
       if (cents === null) throw new Error('A split amount passed the schema but is not whole cents');
       return cents;
     });
-    res.json(await splitTransaction(String(req.params.uuid), splits as SplitInput[], splitCents));
+    res.json(await splitTransaction(String(req.params.uuid), splits as SplitInput[], splitCents, req.user.userId));
   }));
 
   // Unsplit a transaction (remove all children and restore parent)

@@ -22,9 +22,10 @@ const filterKey = (filter: TagRuleFilter): Record<string, string> =>
 
 /**
  * What a rule write changes: the rules (every list, one rule, a draft's preview), and, since the
- * rules run again over the ledger, every tag on a transaction or a budget item, so the tags (their
- * counts, a budget item's tags), the transactions (their tags) and the reports (the Sankey counts
- * by tag). `removedUuid`: a rule deleted, whose own page isn't asked for again.
+ * rules run again over the ledger, every tag on a transaction or a budget item and every
+ * transaction's category, so the tags (their counts, a budget item's tags), the transactions
+ * (their tags and categories) and the reports (the Sankey counts by tag, the money flow by
+ * category). `removedUuid`: a rule deleted, whose own page isn't asked for again.
  */
 export function invalidateTagRuleData(qc: QueryClient, removedUuid?: string): void {
   invalidateKeys(qc, [tagRuleKeys.all, tagKeys.all, transactionKeys.all, reportKeys.all], removedUuid);
@@ -62,8 +63,18 @@ export function useDeleteTagRuleMutation() {
 }
 
 /**
- * Put the ledger's rules in a new order (`uuids`: every rule, first tried first). The list shows
- * it at once; a refusal puts the list back and rejects.
+ * The ledger's whole order (every rule, tag and category rules both), as the server has it now:
+ * what a reorder must name (PUT /tag-rules/order takes every rule once).
+ */
+export function useFetchAllTagRules() {
+  const qc = useQueryClient();
+  return () => qc.fetchQuery({ queryKey: tagRuleKeys.list({}), queryFn: () => getTagRules({}), staleTime: 0 });
+}
+
+/**
+ * Put the ledger's rules in a new order (`uuids`: every rule, first tried first). Every list on
+ * screen (all the rules, or only those giving tags or categories) shows it at once; a refusal
+ * puts them back and rejects.
  */
 export function useReorderTagRulesMutation() {
   const qc = useQueryClient();
@@ -71,17 +82,18 @@ export function useReorderTagRulesMutation() {
   return useMutation({
     mutationFn: (uuids: string[]) => reorderTagRules(uuids),
     onMutate: async (uuids) => {
-      await qc.cancelQueries({ queryKey: listKey, exact: true });
-      const previous = qc.getQueryData<TagRule[]>(listKey);
-      if (previous) {
-        const byUuid = new Map(previous.map((rule) => [rule.uuid, rule]));
-        const reordered = uuids.map((uuid) => byUuid.get(uuid)).filter((rule): rule is TagRule => rule !== undefined);
-        if (reordered.length === previous.length) qc.setQueryData<TagRule[]>(listKey, reordered);
+      await qc.cancelQueries({ queryKey: tagRuleKeys.lists() });
+      const at = new Map(uuids.map((uuid, index) => [uuid, index]));
+      const previous = qc.getQueriesData<TagRule[]>({ queryKey: tagRuleKeys.lists() });
+      for (const [key, rules] of previous) {
+        if (!rules) continue;
+        const place = (rule: TagRule) => at.get(rule.uuid) ?? Number.MAX_SAFE_INTEGER;
+        qc.setQueryData<TagRule[]>(key, [...rules].sort((a, b) => place(a) - place(b)));
       }
       return { previous };
     },
     onError: (_error, _uuids, context) => {
-      if (context?.previous) qc.setQueryData(listKey, context.previous);
+      for (const [key, rules] of context?.previous ?? []) qc.setQueryData(key, rules);
     },
     onSuccess: (rules) => qc.setQueryData(listKey, rules),
     onSettled: () => invalidateTagRuleData(qc),

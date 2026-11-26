@@ -4,6 +4,7 @@ import {
   monthlyStatementQuery,
   reimbursableQuery,
   sankeyReportQuery,
+  moneyFlowQuery,
   spendingByMerchantQuery,
 } from '@nuggets/shared';
 import { tenantHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
@@ -13,6 +14,7 @@ import { monthlyStatement } from '../services/reports/monthlyStatement.js';
 import { spendingByMerchant } from '../services/reports/merchantRanking.js';
 import { envelopeBalances } from '../services/reports/envelopeBalances.js';
 import { reimbursable } from '../services/reports/reimbursable.js';
+import { MoneyFlowService } from '../services/reports/MoneyFlowService.js';
 
 /**
  * The ledger's reports (/api/reports), mounted behind authenticateToken, resolveTenant and
@@ -23,6 +25,7 @@ import { reimbursable } from '../services/reports/reimbursable.js';
 export function createReportsRoutes(): Router {
   const router = Router();
   const sankey = new SankeyReportService();
+  const moneyFlow = new MoneyFlowService();
 
   router.get('/sankey/:rootTagUuid', validateQuery(sankeyReportQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     const q = parsedQuery(req, sankeyReportQuery);
@@ -35,6 +38,19 @@ export function createReportsRoutes(): Router {
       includeUntagged: q.include_untagged,
       includeTransfers: q.include_transfers,
       flowMeasureOverride: q.flow_measure_override,
+    }));
+  }));
+
+  // The money flow by category: the main Sankey.
+  router.get('/money-flow', validateQuery(moneyFlowQuery), tenantHandler(async (_req: AuthenticatedRequest, res: Response) => {
+    const q = parsedQuery(_req, moneyFlowQuery);
+    res.json(await moneyFlow.getReport({
+      startDate: q.start_date,
+      endDate: q.end_date,
+      budgetPeriodUuid: q.budget_period_uuid,
+      flowMeasure: q.flow_measure,
+      includeUncategorized: q.include_uncategorized,
+      includeTransfers: q.include_transfers,
     }));
   }));
 

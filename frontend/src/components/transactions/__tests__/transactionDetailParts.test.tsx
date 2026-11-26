@@ -15,6 +15,7 @@ import { useSplitEditor } from '../useSplitEditor';
 vi.mock('../../../hooks/queries', () => ({
   useSplitTransactionMutation: () => ({ mutateAsync: vi.fn() }),
   useUnsplitTransactionMutation: () => ({ mutateAsync: vi.fn() }),
+  useCategoriesQuery: () => ({ data: [] }),
 }));
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }));
 

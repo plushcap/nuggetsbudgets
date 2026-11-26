@@ -41,6 +41,7 @@ vi.mock('../TestDataPage', () => ({ default: () => 'Test data page' }));
 vi.mock('../NetWorthResetPage', () => ({ default: () => 'Net worth reset page' }));
 vi.mock('../BudgetMatchingRulesPage', () => ({ default: () => 'Budget matching page' }));
 vi.mock('../TagRulesPage', () => ({ default: () => 'Tag rules page' }));
+vi.mock('../CategoryRulesPage', () => ({ default: () => 'Category rules page' }));
 vi.mock('../BudgetPeriodsPage', () => ({ default: () => 'Budget periods page' }));
 vi.mock('../AddBudgetPeriodPage', () => ({ default: () => 'Add budget period page' }));
 vi.mock('../BackupPage', () => ({ default: () => 'Backup page' }));
@@ -143,6 +144,9 @@ const PAGES: Array<[path: string, page: string, refusal: string | null, outcomes
   ['/settings/budget-matching', 'Budget matching page', null, 'PPPP LLL'],
   ['/settings/tag-rules', 'Tag rules page', null, 'PPPP LLL'],
   ['/settings/tag-rules/add', 'Tag rules page', null, 'PPPP LLL'],
+  // Category rules are tag rules that give a category: the same member routes.
+  ['/settings/category-rules', 'Category rules page', null, 'PPPP LLL'],
+  ['/settings/category-rules/add', 'Category rules page', null, 'PPPP LLL'],
   ['/settings/budget-periods', 'Budget periods page', null, 'PPPP LLL'],
   ['/settings/budget-periods/add', 'Add budget period page', null, 'PPPP LLL'],
   ['/settings/notification-rules', 'Notification rules page', null, 'PPPP LLL'],
@@ -196,7 +200,7 @@ const cases = SCENARIO_NAMES.flatMap((scenario) =>
 const LEDGER_MENU = [
   '/settings/ledger', '/settings/general', '/settings/notification-rules', '/settings/import-settings',
   '/settings/merchants', '/settings/categories', '/settings/paycheck-categories', '/settings/institutions', '/settings/household-people',
-  '/settings/employers', '/settings/budget-matching', '/settings/tag-rules',
+  '/settings/employers', '/settings/budget-matching', '/settings/tag-rules', '/settings/category-rules',
   '/settings/budget-periods', '/settings/export', '/settings/data-management',
 ];
 const DEPLOYMENT_MENU = [

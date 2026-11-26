@@ -20,7 +20,8 @@ const splitParent = (split: Record<string, unknown>) => ({
   split_children: [{
     id: 11, uuid: '0190a000-0000-7000-8000-0000000000b1', amount: '-40.00', description: null,
     budget_item_id: null, budget_period_id: null, budget_period_item_id: null, budget_item_name: null,
-    budget_item_uuid: null, status: 'cleared', transaction_date: '2026-10-15', type: 'expense', ...split,
+    budget_item_uuid: null, status: 'cleared', transaction_date: '2026-10-15', type: 'expense',
+    category_uuid: null, category_name: null, category_source: null, category_rule_name: null, ...split,
   }],
 });
 
@@ -38,6 +39,15 @@ describe('getTransaction', () => {
   it('refuses an answer whose split comes without its tags', async () => {
     mockApi({ [`GET /transactions/${PARENT_UUID}`]: splitParent({}) });
     await expect(getTransaction(PARENT_UUID)).rejects.toThrow(/split_children\.0\.tags/);
+  });
+
+  it("reads each split's category, and refuses an answer whose split comes without it", async () => {
+    const food = { category_uuid: '0190a000-0000-7000-8000-0000000000c1', category_name: 'Expense › Food', category_source: 'manual', category_rule_name: null };
+    mockApi({ [`GET /transactions/${PARENT_UUID}`]: splitParent({ tags: [TAG], ...food }) });
+    expect((await getTransaction(PARENT_UUID)).split_children[0]).toMatchObject(food);
+    vi.unstubAllGlobals();
+    mockApi({ [`GET /transactions/${PARENT_UUID}`]: splitParent({ tags: [TAG], category_uuid: undefined }) });
+    await expect(getTransaction(PARENT_UUID)).rejects.toThrow(/split_children\.0\.category_uuid/);
   });
 });
 

@@ -19,9 +19,9 @@ const TAKE = 5000;
  *
  * It takes the tenant's tag rule lock shared first, as every change of the rules takes it
  * whole: a settle reads the rules a change committed (it waits for one under way), and a change's
- * run over the tenant sees the writes settled before it (it waits for them). With no rule on, it
- * empties the queue: no rule gives a tag, and none gave one that stays auto (turning a rule off
- * takes its tags off).
+ * run over the tenant sees the writes settled before it (it waits for them). With no rule on it
+ * still settles what is queued: a rule a delete turned off (tag_rules_named_row_deleted) queues
+ * what it gave, whose auto tags and categories go.
  *
  * Settling writes only taggings, which note nothing, so the queue empties.
  */
@@ -36,7 +36,6 @@ export async function runTagRuleQueue(): Promise<void> {
     `.execute(getDb());
     if (taken.rows.length === 0) return;
     rules ??= await readActiveRules();
-    if (rules.length === 0) continue;
     const transactionIds = taken.rows.filter((row) => row.taggable_type === taggableType.enum.transaction).map((row) => row.taggable_id);
     const budgetItemIds = taken.rows.filter((row) => row.taggable_type === taggableType.enum.budget_item).map((row) => row.taggable_id);
     const fromItems = await settleBudgetItems(budgetItemIds, rules);
@@ -46,4 +45,17 @@ export async function runTagRuleQueue(): Promise<void> {
       logger.debug({ transactions: transactionIds.length, budgetItems: budgetItemIds.length, changed }, 'Tag rules settled');
     }
   }
+}
+
+/**
+ * Notes the transactions `ids` in tag_rule_queue, for the rules to look at again before COMMIT:
+ * for a write the queue triggers don't see (a category set or taken off, one deleted).
+ */
+export async function queueTransactions(ids: readonly number[]): Promise<void> {
+  if (ids.length === 0) return;
+  await sql`
+    INSERT INTO tag_rule_queue (taggable_type, taggable_id)
+    SELECT ${taggableType.enum.transaction}, id FROM unnest(${[...new Set(ids)]}::int[]) AS id
+    ON CONFLICT ON CONSTRAINT tag_rule_queue_key DO NOTHING
+  `.execute(getDb());
 }

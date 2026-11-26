@@ -96,7 +96,7 @@ const EditIncomePage: React.FC = () => {
       instructions: incomeItem.instructions ?? '',
       color: incomeItem.color || '#10B981',
       icon: incomeItem.icon || 'DollarSign',
-      category_id: null,
+      category_id: incomeItem.category_id ?? null,
     });
     // The item alone: the tag list reloads after each tag saved from this page, and resetting on
     // it threw away what was typed but not yet saved.

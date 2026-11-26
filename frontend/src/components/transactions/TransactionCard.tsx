@@ -10,6 +10,7 @@ import {
   AssignChip,
   Assignee,
   BudgetItemLabel,
+  CategoryLabel,
   LockMark,
   NoteChip,
   PayeeLink,
@@ -96,6 +97,9 @@ const TransactionCard: React.FC<TransactionRowViewProps> = ({
         <BudgetItemLabel transaction={transaction} periodName={lookups.budgetPeriodShortName(transaction)} inline />
         <StatusBadge status={transaction.status} />
       </Flex>
+
+      {/* Its category, by its path */}
+      {!transaction.is_split_parent && transaction.category_name && <CategoryLabel transaction={transaction} inline />}
 
       {showBalance && (
         <Flex justify="between" align="center" gap="2">

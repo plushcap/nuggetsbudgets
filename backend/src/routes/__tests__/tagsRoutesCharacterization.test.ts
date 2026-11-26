@@ -123,7 +123,8 @@ describe('Tag routes: reports, hierarchy rules and taggings', () => {
       // A row of the shared transaction list: with its merchant id, period item and instants.
       expect(Object.keys(bulbs).sort()).toEqual([
         'account_name', 'account_uuid', 'amount', 'assigned_to', 'assigned_user', 'budget_item_id', 'budget_item_name',
-        'budget_item_uuid', 'budget_period_id', 'budget_period_item_id', 'budget_period_name', 'closed_period_name', 'created_at', 'description', 'id',
+        'budget_item_uuid', 'budget_period_id', 'budget_period_item_id', 'budget_period_name', 'category_name', 'category_rule_name',
+        'category_source', 'category_uuid', 'closed_period_name', 'created_at', 'description', 'id',
         'is_split_parent', 'merchant_id', 'merchant_name', 'merchant_uuid', 'notes', 'parent_transaction_id', 'review_status',
         'status', 'tags', 'transaction_date', 'type', 'updated_at', 'uuid',
       ]);

@@ -86,7 +86,7 @@ describe('the tag rules list', () => {
     expect(within(second).getByText('Budget items')).toBeInTheDocument();
     expect(within(second).getByText('One-way')).toBeInTheDocument();
     expect(within(second).getByText('1 transaction, 2 budget items')).toBeInTheDocument();
-    expect(within(second).getByText('Budget item is Gas or Category is not a deleted category (not its subcategories)')).toBeInTheDocument();
+    expect(within(second).getByText('Budget item is Gas or Budget item’s category is not a deleted category (not its subcategories)')).toBeInTheDocument();
 
     // The page says what the modes do and when the order counts.
     expect(screen.getByText(/The tag follows the rule/)).toBeInTheDocument();
@@ -114,7 +114,7 @@ describe('the tag rules list', () => {
     expect(put?.params.uuid).toBe(costco.uuid);
     expect(put?.body).toEqual({
       name: 'Costco runs',
-      tag_uuid: costco.tag.uuid,
+      tag_uuid: costco.tag?.uuid,
       applies_to: 'transactions',
       mode: 'two_way',
       is_active: false,

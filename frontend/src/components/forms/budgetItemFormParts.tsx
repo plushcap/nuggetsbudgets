@@ -28,7 +28,11 @@ export type AnyBudgetItemForm = UseFormReturn<BudgetItemFormData>;
 export const asBudgetItemForm = <T extends BudgetItemFormData>(form: UseFormReturn<T>): AnyBudgetItemForm =>
   form as unknown as AnyBudgetItemForm;
 
-/** The item's category: one searchable list of every category by its path ("Home › Utilities"), or none. */
+/**
+ * The item's category: one searchable list of every category by its path ("Home › Utilities ›
+ * Water", four levels deep), or none. Its transactions are in it unless a person or a category
+ * rule gives one another.
+ */
 export const CategoryField: React.FC<{ form: AnyBudgetItemForm; idPrefix: string; categories: readonly Category[]; disabled?: boolean | undefined }> = ({
   form,
   idPrefix,
@@ -39,7 +43,7 @@ export const CategoryField: React.FC<{ form: AnyBudgetItemForm; idPrefix: string
     label="Category"
     htmlFor={`${idPrefix}-category`}
     labelId={`${idPrefix}-category-label`}
-    hint="A category, or one of its subcategories."
+    hint="A category at any level. Its transactions are in it, unless one is given another by hand or by a category rule."
   >
     <Controller
       control={form.control}

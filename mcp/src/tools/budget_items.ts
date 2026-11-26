@@ -1,13 +1,13 @@
 import { z } from 'zod';
-import { BUDGET_PRIORITIES, budgetItemStatus, calendarDay } from '@nuggets/shared';
+import { BUDGET_PRIORITIES, CATEGORY_DESIGNATIONS, CATEGORY_MAX_LEVELS, budgetItemStatus, calendarDay } from '@nuggets/shared';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { apiPath } from '../client.js';
 import { registerTool, type ToolContext } from './helpers.js';
 
 /**
- * Nuggets separates "categories" (a two-level taxonomy with icons) from
- * "budget items" (the envelope rows you spend against). Both are exposed so
- * An agent can curate either level without recreating functionality.
+ * Nuggets separates "categories" (a taxonomy with icons, four levels deep, that budget items
+ * and transactions fall in) from "budget items" (the envelope rows you spend against). Both
+ * are exposed so an agent can curate either without recreating functionality.
  *
  * Budget-item fields are documented in detail (allowed values + the envelope /
  * event-sourced budget model) so an agent can create well-formed items without
@@ -132,7 +132,7 @@ const budgetItemFields = {
     .number()
     .int()
     .optional()
-    .describe('Numeric id of its category, a top-level category or a subcategory (use `list_categories` to resolve names → ids).'),
+    .describe('Numeric id of its category, at any level (use `list_categories` to resolve names → ids). Its transactions are in this category unless a person or a category rule gives them another.'),
   merchant_id: z
     .coerce
     .number()
@@ -223,17 +223,22 @@ export function registerBudgetItemTools(server: McpServer, ctx: ToolContext): vo
     },
   });
 
-  // --- Categories (higher-level taxonomy, two levels deep) ---
+  // --- Categories (higher-level taxonomy, four levels deep) ---
 
   registerTool(server, ctx, {
     name: 'list_categories',
     title: 'List budget categories',
     description:
-      'Return the categories budget items are grouped in, two levels deep: top-level categories and their ' +
-      'subcategories. Each has `parent_uuid` (null for a top-level category, else the top-level category it is ' +
-      'under) and `budget_item_count` (the budget items in that category itself). They come in tree order: each ' +
-      'top-level category, then its subcategories. A budget item’s `category_id` may be either kind; its path ' +
-      'reads "Parent › Subcategory".',
+      `Return the ledger’s categories, which its budget items and transactions fall in, ${CATEGORY_MAX_LEVELS} levels deep. Each has ` +
+      '`level` (1 at the top), `parent_uuid` (null for a top-level category, else the category it is under), `designation` ' +
+      '(a top-level category’s own side of the money flow: expense, income or other, which the money flow leaves out; null ' +
+      'below the top level), `side` (the designation it shares with its top-level category), `goes_to_uuid` (for a category ' +
+      'on the income side, the expense-side category its money goes to too; null for none) and `budget_item_count` (the ' +
+      'budget items in that category itself, not in the ones below it). They come in tree order: each category by name, ' +
+      'followed by the ones under it, depth first; a path reads "Top › Next › …". A budget item’s `category_id` may be a ' +
+      'category at any level. A transaction is in the category a person gave it (set_transaction_category), else the ' +
+      'first matching category rule’s (list_tag_rules with gives: category; a one-way rule’s, once given, stays as a person’s ' +
+      'does), else its budget item’s.',
     inputSchema: {},
     readOnly: true,
     handler: async (_args, { client }) => client.get('/api/categories'),
@@ -241,26 +246,63 @@ export function registerBudgetItemTools(server: McpServer, ctx: ToolContext): vo
 
   /** Said on create and update: where a category may go. */
   const PARENT_NOTE =
-    'Categories go two levels deep: a subcategory’s parent must be a top-level category (409 ' +
-    'CATEGORY_PARENT_IS_SUBCATEGORY otherwise), and a category with subcategories can’t become one (409 ' +
-    'CATEGORY_HAS_SUBCATEGORIES). A name must be unique among its siblings (the same parent, or the top level).';
+    `Categories go ${CATEGORY_MAX_LEVELS} levels deep, and a category moves with every category below it: a parent that ` +
+    'would put any of them deeper is refused (409 CATEGORY_TOO_DEEP), as is the category itself (400 CATEGORY_OWN_PARENT) ' +
+    'or a category below it (409 CATEGORY_CYCLE); one that isn’t this ledger’s is 400 INVALID_REFERENCE. A name must be ' +
+    'unique among its siblings (the same parent, or the top level; 409 otherwise).';
+
+  /** Said on create and update: a top-level category's designation, and an income category's "goes to". */
+  const SIDE_NOTE =
+    '`designation` is a top-level category’s alone, its side of the money flow, which every category under it shares: ' +
+    'expense (money out), income (money in) or other (left out of the money flow); any number of top-level categories ' +
+    'may share one. Sent for a category below the top level it is refused (400 CATEGORY_DESIGNATION_TOP_ONLY). ' +
+    '`goesToUuid`: a category on the income side may name another category, on the expense side, that its money goes to ' +
+    'too, so the money flow draws its transactions on both sides (interest a savings account earns, going to that ' +
+    'saving), and so do the categories under it that name none of their own; on any other, or naming a category under ' +
+    'itself, it is refused (400 CATEGORY_GOES_TO_INVALID).';
+
+  const designationArg = z.enum(CATEGORY_DESIGNATIONS);
+
+  /** The API's body: the fields as they are, `parentUuid` as parent_uuid and `goesToUuid` as goes_to_uuid, each only when given. */
+  const categoryBody = (args: {
+    name: string;
+    icon: string;
+    description?: string | undefined;
+    notes?: string | undefined;
+    parentUuid?: string | null | undefined;
+    designation?: string | undefined;
+    goesToUuid?: string | null | undefined;
+  }) => {
+    const { parentUuid, goesToUuid, designation, ...rest } = args;
+    const body: Record<string, unknown> = { ...rest };
+    if (parentUuid !== undefined) body.parent_uuid = parentUuid;
+    if (designation !== undefined) body.designation = designation;
+    if (goesToUuid !== undefined) body.goes_to_uuid = goesToUuid;
+    return body;
+  };
 
   registerTool(server, ctx, {
     name: 'create_category',
     title: 'Create budget category',
-    description: `Create a category: top-level, or a subcategory with \`parentUuid\`. \`name\` and \`icon\` are both required by the backend. ${PARENT_NOTE}`,
+    description:
+      'Create a category: top-level (with its `designation`, expense when left out), or under another category with ' +
+      `\`parentUuid\`. \`name\` and \`icon\` are both required by the backend. ${PARENT_NOTE} ${SIDE_NOTE}`,
     inputSchema: {
       name: z.string().min(1).max(100),
       icon: z.string().min(1),
       description: z.string().optional(),
       notes: z.string().optional(),
-      parentUuid: z.string().uuid().optional().describe('The top-level category to put it under (from `list_categories`); left out, it is top-level.'),
+      parentUuid: z.string().uuid().optional().describe('The category to put it under (from `list_categories`); left out, it is top-level.'),
+      designation: designationArg.optional().describe('A top-level category’s side of the money flow: expense (the default), income or other. Not with parentUuid.'),
+      goesToUuid: z
+        .string()
+        .uuid()
+        .nullable()
+        .optional()
+        .describe('For a category on the income side: the expense-side category its money goes to too (from `list_categories`); null or left out for none.'),
     },
     destructive: false,
-    handler: async (args, { client }) => {
-      const { parentUuid, ...body } = args;
-      return client.post('/api/categories', parentUuid === undefined ? body : { ...body, parent_uuid: parentUuid });
-    },
+    handler: async (args, { client }) => client.post('/api/categories', categoryBody(args)),
   });
 
   registerTool(server, ctx, {
@@ -268,8 +310,11 @@ export function registerBudgetItemTools(server: McpServer, ctx: ToolContext): vo
     title: 'Update budget category',
     description:
       'Update an existing category, or move it. `name` and `icon` are required by the backend even on partial updates; ' +
-      'a description or notes not sent are cleared. `parentUuid` moves it: a top-level category’s uuid to make it a ' +
-      `subcategory of that one, or \`null\` to make it top-level; left out, it stays where it is. ${PARENT_NOTE}`,
+      'a description or notes not sent are cleared, while a `parentUuid`, `designation` or `goesToUuid` not sent keeps what ' +
+      'it has. `parentUuid` moves it with every category below it: another category’s uuid to put it under that one, or ' +
+      '`null` to make it top-level (taking the side it had as its designation unless one is sent). A move or a designation ' +
+      'that leaves a "goes to" naming the wrong side clears it, on this category and on those naming it. ' +
+      `${PARENT_NOTE} ${SIDE_NOTE}`,
     inputSchema: {
       uuid: z.string().uuid(),
       name: z.string().min(1).max(100),
@@ -281,12 +326,21 @@ export function registerBudgetItemTools(server: McpServer, ctx: ToolContext): vo
         .uuid()
         .nullable()
         .optional()
-        .describe('Move it under this top-level category, or with null to the top level; left out, it stays where it is.'),
+        .describe('Move it, with everything below it, under this category, or with null to the top level; left out, it stays where it is.'),
+      designation: designationArg
+        .optional()
+        .describe('A top-level category’s side of the money flow (also one moved to the top level): expense, income or other; left out, it keeps the one it has.'),
+      goesToUuid: z
+        .string()
+        .uuid()
+        .nullable()
+        .optional()
+        .describe('For a category on the income side: the expense-side category its money goes to too, or null for none; left out, it keeps the one it has.'),
     },
     destructive: true,
     handler: async (args, { client }) => {
-      const { uuid, parentUuid, ...body } = args;
-      return client.put(apiPath`/api/categories/${uuid}`, parentUuid === undefined ? body : { ...body, parent_uuid: parentUuid });
+      const { uuid, ...fields } = args;
+      return client.put(apiPath`/api/categories/${uuid}`, categoryBody(fields));
     },
   });
 }

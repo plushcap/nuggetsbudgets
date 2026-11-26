@@ -35,8 +35,8 @@ const TABLE = cx(
 /**
  * How the table fits its card. With room for every column (940px; 1040px with a balance) it
  * shows them all. In a narrower card (a small laptop, a tablet on its side) it leaves out the
- * Type and Status columns rather than push the amount off the edge: both are on the
- * transaction's page, and the type is a filter. Narrower than that table (752px; 852px with a
+ * Type, Category and Status columns rather than push the amount off the edge: all three are on
+ * the transaction's page, and the type is a filter. Narrower than that table (752px; 852px with a
  * balance) the list shows its phone rows instead (RadixTransactionTable).
  */
 const FIT = {
@@ -105,9 +105,10 @@ const TransactionTableDesktop: React.FC<TransactionTableDesktopProps> = ({
             <VisuallyHidden>Reviewed</VisuallyHidden>
           </Table.ColumnHeaderCell>
           <Table.ColumnHeaderCell width="1%" className={COLUMN.date}>Date</Table.ColumnHeaderCell>
-          <Table.ColumnHeaderCell width="54%">Description</Table.ColumnHeaderCell>
+          <Table.ColumnHeaderCell width="40%">Description</Table.ColumnHeaderCell>
           <Table.ColumnHeaderCell width="1%" className={cx(COLUMN.type, fit.optional)}>Type</Table.ColumnHeaderCell>
-          <Table.ColumnHeaderCell width="46%">Budget item</Table.ColumnHeaderCell>
+          <Table.ColumnHeaderCell width="32%">Budget item</Table.ColumnHeaderCell>
+          <Table.ColumnHeaderCell width="28%" className={fit.optional}>Category</Table.ColumnHeaderCell>
           <Table.ColumnHeaderCell width="1%" className={COLUMN.tags}>Tags</Table.ColumnHeaderCell>
           <Table.ColumnHeaderCell width="1%" className={COLUMN.by}>By</Table.ColumnHeaderCell>
           <Table.ColumnHeaderCell width="1%" className={cx(COLUMN.status, fit.optional)}>Status</Table.ColumnHeaderCell>

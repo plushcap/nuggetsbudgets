@@ -187,7 +187,7 @@ describe('a new tag rule', () => {
     expect(within(preview).getByText('Finish the conditions to see what they match: A rule for budget items compares only budget items and categories.')).toBeInTheDocument();
     // Only what a budget items rule compares is offered.
     await user.click(screen.getByRole('button', { name: 'Add a condition to the rule' }));
-    expect((await screen.findAllByRole('menuitem')).map((item) => item.textContent)).toEqual(['Budget item', 'Category']);
+    expect((await screen.findAllByRole('menuitem')).map((item) => item.textContent)).toEqual(['Budget item', 'Budget item’s category']);
     await user.keyboard('{Escape}');
 
     await user.click(screen.getByRole('button', { name: 'Remove it' }));
