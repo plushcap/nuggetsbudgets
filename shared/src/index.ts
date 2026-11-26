@@ -17,6 +17,7 @@ export * from './merchantRuleText.js';
 export * from './institutions.js';
 export * from './attachments.js';
 export * from './tags.js';
+export * from './tagRules.js';
 export * from './transfers.js';
 export * from './passwordPolicy.js';
 export * from './auth.js';

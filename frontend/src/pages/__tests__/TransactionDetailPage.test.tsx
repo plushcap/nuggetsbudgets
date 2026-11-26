@@ -1055,3 +1055,26 @@ describe('a side of a savings move', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(reason, expect.anything()));
   });
 });
+
+// A tag a rule put on is marked with the rule; taking one off says it stays off, and the
+// page asks for the server's set again (a report root's tag replaces its other one).
+describe('TransactionDetailPage: tags from tag rules', () => {
+  afterEach(resetLoading);
+
+  it('marks a rule’s tag, says a tag taken off stays off, and takes it off', async () => {
+    const user = userEvent.setup();
+    txTagsData = [
+      { id: 7, uuid: '0190a000-0022-7000-8000-000000000007', name: 'Groceries', color: '#22C55E', icon: null, parent_id: null, level: 0, tagging_type: 'auto', tag_rule_uuid: '0190a000-003e-7000-8000-000000000001', tag_rule_name: 'Costco runs' },
+    ] as never;
+    api = mockApi({
+      'GET /annotations': (req: ApiRequest) => ({ subject_type: req.query.get('subject_type'), subject_uuid: req.query.get('subject_uuid'), annotations: [] }),
+      'DELETE /tags/transaction/:uuid/tag/:tagId': { success: true, message: 'Tag removed' },
+    });
+    renderPage();
+    expect(await screen.findByText('A tag you take off stays off: no tag rule puts it back until you add it again.')).toBeInTheDocument();
+    const remove = screen.getByRole('button', { name: 'Remove Groceries (Added by the rule “Costco runs”: it comes off when the rule stops matching.)' });
+    await user.click(remove);
+    await waitFor(() => expect(api.calls('DELETE /tags/transaction/:uuid/tag/:tagId')[0]?.params).toEqual({ uuid: 'tx-1', tagId: '7' }));
+    expect(toast.success).toHaveBeenCalledWith('Tags updated');
+  });
+});

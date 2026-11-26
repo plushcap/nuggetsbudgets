@@ -47,6 +47,8 @@ import { EMPTY_LIST } from '../utils/emptyList';
 import { useBudgetItemTags } from '../hooks/useBudgetItemTags';
 import { amountSpent } from '../utils/budgetRemaining';
 import PageContainer from '../components/PageContainer';
+import TagRulesCard from '../components/tagRules/TagRulesCard';
+import { tagRulePaths } from '../components/tagRules/tagRulePaths';
 
 /** Transactions per page in the history sidebar. */
 const HISTORY_PER_PAGE = 10;
@@ -78,8 +80,8 @@ const EditExpensePage: React.FC = () => {
   );
   const loading = itemsLoading || tagsLoading;
 
-  // The item's tags (saved as they change) and auto-tag (saved with the form).
-  const { selectedTags, changeTags, autoTag, setAutoTag } = useBudgetItemTags(expenseItem, tags);
+  // The item's tags (saved as they change).
+  const { selectedTags, changeTags } = useBudgetItemTags(expenseItem);
   // One page of this item's transactions at a time, from the server.
   const historyPage = useBudgetItemTransactionsPage(expenseItem?.uuid, HISTORY_PER_PAGE);
 
@@ -91,7 +93,7 @@ const EditExpensePage: React.FC = () => {
   // Where Back, Cancel and leaving go: the returnTo parameter if it is a path on this app, else the list.
   const returnUrl = sameOriginPath(searchParams.get('returnTo')) ?? '/settings/expenses';
 
-  // Populate the form (and auto-tag) when the expense item loads.
+  // Populate the form when the expense item loads.
   useEffect(() => {
     if (!expenseItem) return;
 
@@ -147,7 +149,6 @@ const EditExpensePage: React.FC = () => {
         ...getValues(),
         isbill: false, // Always false for expenses
         recurring_payment: false, // Always false for expenses
-        transaction_auto_tag_id: autoTag?.id || null,
         // Its history fixes its kind (the switch is disabled): what the item holds is sent
         // back as it is, not the form's reading of it. The server refuses a change either way.
         ...(definitionLocked ? { expense_type: expenseItem!.expense_type, type: expenseItem!.type, rollover: expenseItem!.rollover } : {}),
@@ -270,6 +271,12 @@ const EditExpensePage: React.FC = () => {
               emptyText="Each change to this item’s budget is listed here."
             />
 
+            <TagRulesCard
+              filter={{ budget_item_uuid: expenseItem.uuid }}
+              what="budget item"
+              addPath={tagRulePaths.addFor({ budget_item: expenseItem.uuid })}
+            />
+
             {!isIncome && (
               <LinkCard
                 title="Convert to bill"
@@ -292,9 +299,6 @@ const EditExpensePage: React.FC = () => {
             tags={tags}
             selectedTags={selectedTags}
             onTagsChange={changeTags}
-            autoTag={autoTag}
-            onAutoTagChange={setAutoTag}
-            budgetItemUuid={uuid}
             currentBalance={currentBudgetData ? Math.max(0, currentBudgetData.calculated_remaining) : null}
             definitionLocked={definitionLocked}
             startingBalanceNote={startingBalanceFilingText(startingBalanceFiling)}

@@ -1,4 +1,4 @@
-import { sql, type Selectable } from 'kysely';
+import { type Selectable } from 'kysely';
 import type { Transactions } from '../../db/schema.generated.js';
 import { getDb } from '../../db/withTenant.js';
 import { asId, firstMissingReference, tenantTagIds } from '../tenantReferences.js';
@@ -24,6 +24,7 @@ import { present } from '../../utils/present.js';
 import { isUuid } from '../../middleware/routeParams.js';
 import { getTransactionDetail, type TransactionDetail } from './list.js';
 import { transactionType } from '@nuggets/shared';
+import { tagManyByHand } from '../tags/TaggingService.js';
 
 /**
  * Splitting a transaction across budget items (POST /:uuid/split, which also re-splits
@@ -254,13 +255,9 @@ export async function splitTransaction(uuid: string, splits: SplitInput[], split
       }
     }
   }
-  if (childTagTagIds.length > 0) {
-    await sql`
-      INSERT INTO taggings (tag_id, taggable_type, taggable_id)
-      SELECT u.tag_id, 'transaction', u.child_id
-      FROM UNNEST(${childTagTagIds}::int[], ${childTagChildIds}::int[]) AS u(tag_id, child_id)
-      ON CONFLICT DO NOTHING
-    `.execute(db);
+  // Each split's tags, by hand: two of one report on a split are refused.
+  for (const childId of [...new Set(childTagChildIds)]) {
+    await tagManyByHand('transaction', [childId], childTagTagIds.filter((_, i) => childTagChildIds[i] === childId), null);
   }
 
   logger.info({ parentId: parent.id, parentUuid: uuid, childCount }, 'Transaction split successfully');

@@ -1,16 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Button } from '@radix-ui/themes';
 import { toast } from 'react-hot-toast';
 import { merchantCreateSchema } from '@nuggets/shared';
-import { useMerchantQuery, useTagsQuery, useUpdateMerchantMutation } from '../hooks/queries';
+import { useMerchantQuery, useUpdateMerchantMutation } from '../hooks/queries';
 import { useMerchantImageUpload } from '../hooks/useMerchantImageUpload';
 import { useSeededState } from '../hooks/useSeededState';
 import { useBreadcrumb } from '../components/shell/pageChrome';
 import SettingsPageHeader from '../components/SettingsPageHeader';
-import PageContainer from '../components/PageContainer';
+import PageContainer, { PageStack } from '../components/PageContainer';
 import PageLoader from '../components/PageLoader';
 import EmptyState from '../components/EmptyState';
 import FormCard from '../components/FormCard';
@@ -18,7 +18,8 @@ import FormActions from '../components/FormActions';
 import MerchantFormFields, { type MerchantFormData, createDefaultMerchantForm } from '../components/forms/MerchantFormFields';
 import MerchantImageField from '../components/merchants/MerchantImageField';
 import { merchantFields, merchantFormValues, merchantPaths } from '../components/merchants/merchantFields';
-import { EMPTY_LIST } from '../utils/emptyList';
+import TagRulesCard from '../components/tagRules/TagRulesCard';
+import { tagRulePaths } from '../components/tagRules/tagRulePaths';
 import { errorMessage } from '../utils/errors';
 
 /** Where the page was opened from, when the list said so (its page, order and view): a path of the merchant pages. */
@@ -27,7 +28,7 @@ const returnPath = (state: unknown): string | null => {
   return typeof path === 'string' && path.startsWith(merchantPaths.list) ? path : null;
 };
 
-/** A merchant's details, auto-tag and image, seeded from the merchant once it loads. */
+/** A merchant's details and image, seeded from the merchant once it loads, and the tag rules that name it. */
 const EditMerchantPage: React.FC = () => {
   const { uuid } = useParams<{ uuid: string }>();
   const navigate = useNavigate();
@@ -35,22 +36,13 @@ const EditMerchantPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const image = useMerchantImageUpload();
   const { data: merchant = null, isLoading: loading, isError } = useMerchantQuery(uuid);
-  const { data: tags = EMPTY_LIST } = useTagsQuery();
   const updateMerchantMutation = useUpdateMerchantMutation();
 
-  // The merchant's image and auto-tag once it loads, again when it or the tags change.
+  // The merchant's image once it loads, again when it changes.
   const [currentImageUrl, setCurrentImageUrl] = useSeededState<string | null>(
     (current) => (merchant ? merchant.merchant_image || null : (current ?? null)),
-    [merchant, tags],
-  );
-  // The merchant's auto-tag, by id: the form's own state, seeded from the merchant and changed
-  // only by the picker. The picker shows it once the tags have loaded; saving sends the id, so a
-  // save before they load (or when they failed) keeps it (it sent none, a clear).
-  const [autoTagId, setAutoTagId] = useSeededState<number | null>(
-    (current) => (merchant ? merchant.transaction_auto_tag_id : (current ?? null)),
     [merchant],
   );
-  const autoTag = useMemo(() => tags.find((tag) => tag.id === autoTagId) ?? null, [tags, autoTagId]);
 
   const form = useForm<MerchantFormData>({
     defaultValues: createDefaultMerchantForm(),
@@ -61,7 +53,7 @@ const EditMerchantPage: React.FC = () => {
   // Seed the form from the merchant once it loads.
   useEffect(() => {
     if (merchant) reset(merchantFormValues(merchant));
-  }, [merchant, tags, reset]);
+  }, [merchant, reset]);
 
   // Back to the list if the merchant can't be loaded.
   useEffect(() => {
@@ -75,7 +67,7 @@ const EditMerchantPage: React.FC = () => {
     if (!merchant) return;
     try {
       setSaving(true);
-      await updateMerchantMutation.mutateAsync({ uuid: merchant.uuid, data: merchantFields(getValues(), autoTagId, 'clear') });
+      await updateMerchantMutation.mutateAsync({ uuid: merchant.uuid, data: merchantFields(getValues(), 'clear') });
       await image.uploadFor(merchant, 'Merchant updated but image upload failed');
       toast.success('Merchant updated successfully');
       navigate(cameFrom ?? merchantPaths.list);
@@ -121,30 +113,31 @@ const EditMerchantPage: React.FC = () => {
     <PageContainer width="form">
       <SettingsPageHeader eyebrow="Settings · Merchants" title={`Edit ${merchant.name}`} backPath={back} />
 
-      <FormCard onSubmit={handleSubmit(onSubmit)}>
-        <MerchantFormFields
-          form={form}
-          tags={tags}
-          autoTag={autoTag}
-          onAutoTagChange={(tag) => setAutoTagId(tag?.id ?? null)}
-          moreOpen={Boolean(merchant.merchant_accountid || merchant.notes)}
-          imageSlot={(
-            <MerchantImageField
-              upload={image}
-              currentImageUrl={currentImageUrl}
-              onCurrentImageError={() => setCurrentImageUrl(null)}
-            />
-          )}
-        />
-        <FormActions>
-          <Button size="3" type="button" variant="soft" color="gray" onClick={() => navigate(back)}>
-            Cancel
-          </Button>
-          <Button size="3" type="submit" disabled={saving} loading={saving}>
-            Save
-          </Button>
-        </FormActions>
-      </FormCard>
+      <PageStack>
+        <FormCard onSubmit={handleSubmit(onSubmit)}>
+          <MerchantFormFields
+            form={form}
+            moreOpen={Boolean(merchant.merchant_accountid || merchant.notes)}
+            imageSlot={(
+              <MerchantImageField
+                upload={image}
+                currentImageUrl={currentImageUrl}
+                onCurrentImageError={() => setCurrentImageUrl(null)}
+              />
+            )}
+          />
+          <FormActions>
+            <Button size="3" type="button" variant="soft" color="gray" onClick={() => navigate(back)}>
+              Cancel
+            </Button>
+            <Button size="3" type="submit" disabled={saving} loading={saving}>
+              Save
+            </Button>
+          </FormActions>
+        </FormCard>
+
+        <TagRulesCard filter={{ merchant_uuid: merchant.uuid }} what="merchant" addPath={tagRulePaths.addFor({ merchant: merchant.uuid })} />
+      </PageStack>
     </PageContainer>
   );
 };

@@ -121,7 +121,7 @@ export const getMerchant = async (uuid: string): Promise<Merchant> => {
  * for none (the route reads them as sent; an update clears one left out).
  */
 export type MerchantWrite = RequestBody<typeof merchantCreateSchema> &
-  Patch<Pick<Merchant, 'merchant_accountid' | 'merchant_image' | 'notes' | 'instructions' | 'transaction_auto_tag_id'>>;
+  Patch<Pick<Merchant, 'merchant_accountid' | 'merchant_image' | 'notes' | 'instructions'>>;
 
 /**
  * Create a new merchant

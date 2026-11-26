@@ -104,6 +104,11 @@ describe('the HTTP transport', () => {
       }
       const resolve = tools.find((t) => t.name === 'resolve_annotation')!;
       expect(resolve.inputSchema.properties?.uuid).toMatchObject({ type: 'string', format: 'uuid' });
+      // A tag rule's condition tree is published whole, with no $ref a client would have to follow.
+      const createRule = tools.find((t) => t.name === 'create_tag_rule')!;
+      expect(JSON.stringify(createRule.inputSchema)).not.toContain('$ref');
+      expect(createRule.inputSchema.required).toEqual(expect.arrayContaining(['name', 'tagUuid', 'conditions']));
+      expect(createRule.inputSchema.properties?.conditions).toMatchObject({ type: 'object', properties: { field: { const: 'group' } } });
     } finally {
       await client.close();
     }

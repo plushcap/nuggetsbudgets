@@ -18,7 +18,10 @@ import { merchantsWithCountsQuery } from '../../services/merchants/MerchantServi
  * the server, page by page, as sorting and filtering the whole list would (requires Postgres).
  */
 
-/** The old list query, verbatim. Its ORDER BY was name alone. */
+/**
+ * The old list query, verbatim but for the auto-tag column, which went (a merchant's automatic
+ * tag is a tag rule now). Its ORDER BY was name alone.
+ */
 function legacySql(search: string, page?: { limit: number; offset: number }) {
   const params: unknown[] = [];
   let where = '';
@@ -34,14 +37,14 @@ function legacySql(search: string, page?: { limit: number; offset: number }) {
   return {
     text: `
       SELECT m.id, m.uuid, m.name, m.merchant_website, m.merchant_accountid, m.merchant_image, m.notes, m.instructions,
-             m.transaction_auto_tag_id, m.created_at, m.updated_at,
+             m.created_at, m.updated_at,
              COUNT(DISTINCT t.id) as transaction_count, COUNT(DISTINCT mr.id) as rule_count
       FROM merchants m
       LEFT JOIN transactions t ON m.id = t.merchant_id
       LEFT JOIN merchant_matching_rules mr ON m.id = mr.merchant_id
       ${where}
       GROUP BY m.id, m.uuid, m.name, m.merchant_website, m.merchant_accountid, m.merchant_image, m.notes, m.instructions,
-               m.transaction_auto_tag_id, m.created_at, m.updated_at
+               m.created_at, m.updated_at
       ORDER BY m.name ASC
       ${paging}`,
     params,

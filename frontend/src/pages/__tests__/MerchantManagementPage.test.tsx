@@ -3,7 +3,6 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
-import { tag } from '../../test/fixtures';
 import MerchantManagementPage from '../MerchantManagementPage';
 
 const createMerchant = vi.fn().mockResolvedValue({ id: 1, uuid: 'm-new' });
@@ -19,7 +18,6 @@ const merchant = {
   notes: 'reliable',
   instructions: '',
   merchant_image: null,
-  transaction_auto_tag_id: null,
 };
 const emptyArr: never[] = [];
 const merchantsPage = vi.hoisted(() => vi.fn());
@@ -27,8 +25,6 @@ const merchantsPage = vi.hoisted(() => vi.fn());
 const listed = vi.hoisted(() => ({ merchants: [] as unknown[], totalPages: 1, previous: false }));
 /** The ledger's whole list (GET /merchants), which only the dialogs read, and each request for it. */
 const wholeList = vi.hoisted(() => ({ merchants: [] as unknown[], asked: [] as boolean[] }));
-/** The tags list as it has loaded: none until a test sets them (still loading, or failed). */
-const tagList = vi.hoisted(() => ({ tags: [] as unknown[] }));
 
 vi.mock('../../hooks/queries', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../hooks/queries')>();
@@ -51,7 +47,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     },
     useMerchantQuery: () => ({ data: merchant, isLoading: false, isError: false }),
     useMerchantRulesQuery: () => ({ data: emptyArr, isLoading: false }),
-    useTagsQuery: () => ({ data: tagList.tags.length ? tagList.tags : emptyArr }),
+    useTagsQuery: () => ({ data: emptyArr }),
     useCreateMerchantMutation: () => ({ mutateAsync: createMerchant, isPending: false }),
     useUpdateMerchantMutation: () => ({ mutateAsync: updateMerchant, isPending: false }),
     useDeleteMerchantMutation: noop,
@@ -360,38 +356,6 @@ describe('MerchantManagementPage forms (react-hook-form)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Add merchant' }));
     await waitFor(() => expect(createMerchant).toHaveBeenCalledTimes(1));
     expect(createMerchant.mock.calls[0][0]).toMatchObject({ name: 'New Co', merchant_accountid: 'M-77' });
-  });
-
-  // The auto-tag is the form's own state, the merchant's id until the picker
-  // changes it. Found in the tags list, it was none while the list loaded (or failed), and
-  // saving cleared it.
-  describe("the merchant's auto-tag", () => {
-    const tags = [tag({ id: 5, name: 'Utilities' }), tag({ id: 6, name: 'Household' })];
-    afterEach(() => {
-      merchant.transaction_auto_tag_id = null;
-      tagList.tags = [];
-    });
-
-    it('is kept by a save made before the tags have loaded', async () => {
-      merchant.transaction_auto_tag_id = 5 as never;
-      renderAt('/m-1/edit');
-      await userEvent.type(await screen.findByDisplayValue('Acme'), ' Inc');
-      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-      await waitFor(() => expect(updateMerchant).toHaveBeenCalledTimes(1));
-      expect(updateMerchant.mock.calls[0][0].data.transaction_auto_tag_id).toBe(5);
-    });
-
-    it('is shown once the tags have loaded, and saves the one picked', async () => {
-      merchant.transaction_auto_tag_id = 5 as never;
-      tagList.tags = tags;
-      renderAt('/m-1/edit');
-      // Shown by its name once the tags have loaded; its trigger names it as the selected tag.
-      await userEvent.click(await screen.findByRole('button', { name: /Selected tag: Utilities/ }));
-      await userEvent.click(await screen.findByRole('option', { name: /Household/ }));
-      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-      await waitFor(() => expect(updateMerchant).toHaveBeenCalledTimes(1));
-      expect(updateMerchant.mock.calls[0][0].data.transaction_auto_tag_id).toBe(6);
-    });
   });
 
   it('creates a matching rule from the rules form', async () => {

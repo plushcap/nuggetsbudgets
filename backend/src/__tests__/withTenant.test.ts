@@ -61,10 +61,11 @@ describe('withTenant', () => {
 
     expect(result).toBe('done');
     expect(seen).toEqual([transactions[0]]); // fn receives the transaction
-    // The GUC statement, then the check that nothing aborted the transaction.
+    // The GUC statement, then one that both checks nothing aborted the transaction and asks
+    // whether the tag rules have anything to settle (nothing here, so no more statements).
     expect(sqlExecute).toHaveBeenCalledTimes(2);
     expect(sqlCalls).toHaveLength(2);
-    expect(sqlCalls[1].text).toBe('select 1');
+    expect(sqlCalls[1].text).toBe('select exists (select 1 from tag_rule_queue) as pending');
     expect(sqlCalls[0].text).toContain('set_config');
     expect(sqlCalls[0].text).toContain('app.current_tenant_id');
     // The organization is the tenant's own, looked up in the same statement.

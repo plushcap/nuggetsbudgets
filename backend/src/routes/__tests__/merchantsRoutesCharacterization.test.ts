@@ -2,12 +2,14 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import express, { type Express } from 'express';
 import { createMerchantsRoutes } from '../merchants.js';
+import { createTagRulesRoutes } from '../tagRules.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
 /**
  * What the merchant routes answer, status and body, for the paths the other merchant
  * suites don't reach: the lists and search, create/update/delete checks, the image
- * upload, matching rules (CRUD, preview and apply) and removing unused merchants.
+ * upload, matching rules (CRUD, preview and apply), removing unused merchants, and what a
+ * merchant's delete does to the tag rules naming it.
  * Written before the routes' data access moved into services/merchants/,
  * so the move keeps every answer.
  */
@@ -60,6 +62,7 @@ describe('Merchant routes: lists, checks, images and matching rules', () => {
     app.use(express.json());
     app.use(tenant.context());
     app.use('/api/merchants', createMerchantsRoutes());
+    app.use('/api/tag-rules', createTagRulesRoutes());
   });
 
   afterAll(async () => {
@@ -84,7 +87,7 @@ describe('Merchant routes: lists, checks, images and matching rules', () => {
       expect(full.body.map((m: { name: string }) => m.name)).toEqual(['Alpha Foods', 'Beta 100% Hardware', 'Gamma', 'alphabet soup']);
       expect(Object.keys(full.body[0]).sort()).toEqual([
         'created_at', 'id', 'instructions', 'merchant_accountid', 'merchant_image', 'merchant_website', 'name', 'notes',
-        'rule_count', 'transaction_auto_tag_id', 'transaction_count', 'updated_at', 'uuid',
+        'rule_count', 'transaction_count', 'updated_at', 'uuid',
       ]);
       expect(full.body[0]).toMatchObject({ uuid: alpha.uuid, transaction_count: 2, rule_count: 1 });
       expect(full.body[3]).toMatchObject({ transaction_count: 0, rule_count: 0 });
@@ -140,7 +143,7 @@ describe('Merchant routes: lists, checks, images and matching rules', () => {
       const res = await request(app).get(`/api/merchants/${alpha.uuid}`).expect(200);
       expect(Object.keys(res.body).sort()).toEqual([
         'created_at', 'id', 'instructions', 'merchant_accountid', 'merchant_image', 'merchant_website', 'name', 'notes',
-        'transaction_auto_tag_id', 'updated_at', 'uuid',
+        'updated_at', 'uuid',
       ]);
       const none = await request(app).get(`/api/merchants/${missing}`).expect(404);
       expect(none.body).toEqual(refusal(404, { error: 'Merchant not found' }));
@@ -153,7 +156,7 @@ describe('Merchant routes: lists, checks, images and matching rules', () => {
       expect(created.body).toMatchObject({ name: 'Delta', merchant_website: 'https://delta.example', notes: null, merchant_image: null });
       expect(Object.keys(created.body).sort()).toEqual([
         'created_at', 'id', 'instructions', 'merchant_accountid', 'merchant_image', 'merchant_website', 'name', 'notes',
-        'transaction_auto_tag_id', 'updated_at', 'uuid',
+        'updated_at', 'uuid',
       ]);
 
       const long = await request(app).post('/api/merchants').send({ name: 'x'.repeat(256) }).expect(400);
@@ -167,10 +170,8 @@ describe('Merchant routes: lists, checks, images and matching rules', () => {
       expect(javascript.body.error).toBeDefined();
     });
 
-    it('updates a merchant: checks, defaults for what is not sent, and auto-tags its transactions when its tag changes', async () => {
+    it('updates a merchant: checks, and defaults for what is not sent', async () => {
       const m = await merchant('Eta', { notes: 'old' });
-      const t = await transaction('Eta purchase', m.id);
-      const tag = await one<{ id: number }>(`INSERT INTO tags (name) VALUES ('Eta tag') RETURNING id`);
 
       const noName = await request(app).put(`/api/merchants/${m.uuid}`).send({}).expect(400);
       expect(noName.body).toEqual({ error: 'Missing required fields', message: 'Name is required' });
@@ -180,23 +181,28 @@ describe('Merchant routes: lists, checks, images and matching rules', () => {
       expect(none.body).toEqual(refusal(404, { error: 'Merchant not found', message: 'The specified merchant does not exist' }));
       const image = await request(app).put(`/api/merchants/${m.uuid}`).send({ name: 'Eta', merchant_image: '/api/images/x' }).expect(400);
       expect(image.body.message).toBe('merchant_image must be an image uploaded to this tenant (POST /merchants/:uuid/upload-image)');
-      const badTag = await request(app).put(`/api/merchants/${m.uuid}`).send({ name: 'Eta', transaction_auto_tag_id: 2147483647 }).expect(400);
-      expect(badTag.body.code).toBe('INVALID_REFERENCE');
 
-      const res = await request(app).put(`/api/merchants/${m.uuid}`).send({ name: 'Eta Ltd', transaction_auto_tag_id: tag.id }).expect(200);
-      expect(res.body).toMatchObject({ name: 'Eta Ltd', notes: null, instructions: null, transaction_auto_tag_id: tag.id });
+      const res = await request(app).put(`/api/merchants/${m.uuid}`).send({ name: 'Eta Ltd' }).expect(200);
+      expect(res.body).toMatchObject({ name: 'Eta Ltd', notes: null, instructions: null });
       expect(Object.keys(res.body).sort()).toEqual([
         'created_at', 'id', 'instructions', 'merchant_accountid', 'merchant_image', 'merchant_website', 'name', 'notes',
-        'transaction_auto_tag_id', 'updated_at', 'uuid',
+        'updated_at', 'uuid',
       ]);
-      const tagged = await tenant.pool.query(`SELECT 1 FROM taggings WHERE taggable_type = 'transaction' AND taggable_id = $1 AND tag_id = $2`, [t.id, tag.id]);
-      expect(tagged.rowCount).toBe(1);
     });
 
-    it('refuses to delete a merchant in use without a replacement, and checks the replacement', async () => {
+    it('refuses to delete a merchant in use without a replacement, and checks the replacement; the tag rules naming it follow it', async () => {
       const m = await merchant('Theta');
-      await transaction('Theta purchase', m.id);
+      const bought = await transaction('Theta purchase', m.id);
       await one(`INSERT INTO budget_items (name, merchant_id) VALUES ('Theta item', $1) RETURNING id`, [m.id]);
+      const tag = await one<{ id: number; uuid: string }>(`INSERT INTO tags (name) VALUES ('Theta tag') RETURNING id, uuid`);
+      const ruleFor = async (named: Merchant, name: string) =>
+        (
+          await request(app)
+            .post('/api/tag-rules')
+            .send({ name, tag_uuid: tag.uuid, conditions: { field: 'group', conditions: [{ field: 'merchant', uuids: [named.uuid] }] } })
+            .expect(201)
+        ).body as { uuid: string };
+      const thetaRule = await ruleFor(m, 'Theta purchases');
 
       const none = await request(app).delete(`/api/merchants/${missing}`).expect(404);
       expect(none.body).toEqual(refusal(404, { error: 'Merchant not found', message: 'The specified merchant does not exist' }));
@@ -222,9 +228,23 @@ describe('Merchant routes: lists, checks, images and matching rules', () => {
       await request(app).delete(`/api/merchants/${m.uuid}`).send({ replacementMerchantId: replacement.uuid }).expect(204);
       const moved = await tenant.pool.query(`SELECT count(*)::int AS n FROM transactions WHERE merchant_id = $1`, [replacement.id]);
       expect(moved.rows[0].n).toBe(1);
+      // The rule that named it names the replacement, still on, and its transaction keeps the tag.
+      const repointed = await request(app).get(`/api/tag-rules/${thetaRule.uuid}`).expect(200);
+      expect(repointed.body).toMatchObject({ is_active: true, problem: null, conditions: { conditions: [{ field: 'merchant', uuids: [replacement.uuid] }] } });
+      const tagged = await tenant.pool.query(`SELECT type FROM taggings WHERE taggable_type = 'transaction' AND taggable_id = $1 AND tag_id = $2`, [
+        bought.id,
+        tag.id,
+      ]);
+      expect(tagged.rows).toEqual([{ type: 'auto' }]);
 
+      // A rule doesn't keep a merchant in use; deleted without a replacement, the rule naming it is turned off.
       const unused = await merchant('Kappa');
+      const kappaRule = await ruleFor(unused, 'Kappa purchases');
       await request(app).delete(`/api/merchants/${unused.uuid}`).expect(204);
+      const off = await request(app).get(`/api/tag-rules/${kappaRule.uuid}`).expect(200);
+      expect(off.body).toMatchObject({ is_active: false, problem: 'merchant_deleted' });
+      await request(app).delete(`/api/tag-rules/${thetaRule.uuid}`).expect(200);
+      await request(app).delete(`/api/tag-rules/${kappaRule.uuid}`).expect(200);
     });
 
     it('merges a merchant into another, moving its rules unless the target has the same one', async () => {
@@ -280,7 +300,7 @@ describe('Merchant routes: lists, checks, images and matching rules', () => {
       expect(first.body.message).toBe('Image uploaded successfully');
       expect(Object.keys(first.body.merchant).sort()).toEqual([
         'created_at', 'id', 'instructions', 'merchant_accountid', 'merchant_image', 'merchant_website', 'name', 'notes',
-        'transaction_auto_tag_id', 'updated_at', 'uuid',
+        'updated_at', 'uuid',
       ]);
       const firstImage: string = first.body.merchant.merchant_image;
       expect(firstImage).toMatch(/^\/api\/images\//);

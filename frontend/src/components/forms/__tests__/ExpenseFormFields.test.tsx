@@ -26,8 +26,6 @@ function Envelope({ values, currentBalance = null }: { values: Partial<ExpenseFo
       tags={[]}
       selectedTags={[]}
       onTagsChange={() => {}}
-      autoTag={null}
-      onAutoTagChange={() => {}}
       currentBalance={currentBalance}
     />
   );

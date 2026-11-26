@@ -4,6 +4,7 @@ import { getDb } from '../../db/withTenant.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { lockRowsForDelete } from '../transactions/locks.js';
 import { errorCode, errorConstraint } from '../../utils/errors.js';
+import { lockTagRulesIfNamed, repointTagRules } from '../tagRules/TagRuleService.js';
 
 /**
  * A ledger's categories (/api/categories): the groups its budget items fall in, two levels
@@ -311,6 +312,9 @@ export class CategoryService {
     const target = moveTo === undefined || moveTo === 'none' ? null : moveTo;
     const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
     if (target !== null && same(target, uuid)) throw categoryMoveTargetInvalid(true);
+    // The tag rules naming it are repointed or turned off: their lock first, before any write.
+    const named = await getDb().selectFrom('categories').select('id').where('uuid', '=', uuid).executeTakeFirst();
+    if (named) await lockTagRulesIfNamed('category', [named.id]);
 
     const locked = await lockRowsForDelete('this category', () =>
       getDb()
@@ -343,6 +347,8 @@ export class CategoryService {
         .where('category_id', '=', category.id)
         .executeTakeFirst();
       moved = Number(result.numUpdatedRows);
+      // The tag rules naming it name the category its items moved to (else its delete turns them off).
+      if (targetId !== null) await repointTagRules('category', category.id, targetId);
     }
 
     await getDb()

@@ -82,7 +82,7 @@ const tagFormFrom = (tag: Tag): TagFormData => ({
   parent_id: tag.parent_id,
   is_active: tag.is_active ?? true,
   is_report_root: tag.is_report_root ?? false,
-  report_flow_measure: tag.report_flow_measure ?? 'effective',
+  report_flow_measure: tag.report_flow_measure ?? 'actual',
 });
 
 const TagsPage: React.FC = () => {
@@ -230,7 +230,7 @@ const TagsPage: React.FC = () => {
       // Namespace flag only applies to level-0 tags. Send it as a follow-up
       // so we don't break the contract of the main PUT endpoint.
       const wasReportRoot = editingTag.is_report_root === true;
-      const measureChanged = (editingTag.report_flow_measure || 'effective') !== report_flow_measure;
+      const measureChanged = (editingTag.report_flow_measure || 'actual') !== report_flow_measure;
       const isLevelZero = form.parent_id === null && editingTag.parent_id === null;
       if (isLevelZero && (is_report_root !== wasReportRoot || (is_report_root && measureChanged))) {
         try {
@@ -258,7 +258,7 @@ const TagsPage: React.FC = () => {
   const handleDeleteTag = async (tag: Tag) => {
     const confirmed = await confirmAsync({
       title: 'Delete tag',
-      message: `Are you sure you want to delete "${tag.name}"? This action cannot be undone.`,
+      message: `Are you sure you want to delete "${tag.name}"? The tag rules that give it are deleted with it. This action cannot be undone.`,
       variant: 'danger',
       confirmText: 'Delete'
     });

@@ -21,14 +21,15 @@ import {
 import type { z } from 'zod';
 import { createMerchantsRoutes } from '../merchants.js';
 import { createMerchantSpendingRoutes } from '../merchantSpending.js';
+import { createTagRulesRoutes } from '../tagRules.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
 /**
  * The merchant routes' answers against their `@nuggets/shared` schemas: each
  * answer is exactly what its schema names, so a field a route adds fails here until the
- * schema has it, and the frontend's parse never drops one. And the merchant's auto-tag, which
- * the one-merchant answer left out: Edit Merchant seeded its picker from it, found
- * none, and saving cleared it; Add Merchant's was dropped.
+ * schema has it, and the frontend's parse never drops one. A merchant has no auto-tag of its
+ * own any more: its transactions' automatic tags are tag rules naming it, which keep it from
+ * Remove unused.
  */
 describe('Merchant answers', () => {
   let tenant: TestTenant;
@@ -51,6 +52,7 @@ describe('Merchant answers', () => {
     app.use(tenant.context());
     app.use('/api/merchants', createMerchantsRoutes());
     app.use('/api/merchant-spending', createMerchantSpendingRoutes());
+    app.use('/api/tag-rules', createTagRulesRoutes());
     tagId = (await one<{ id: number }>(`INSERT INTO tags (name) VALUES ('Groceries tag') RETURNING id`)).id;
     accountId = (
       await one<{ id: number }>(
@@ -66,7 +68,7 @@ describe('Merchant answers', () => {
   it('answers every merchant route as its schema says', async () => {
     const created = await request(app)
       .post('/api/merchants')
-      .send({ name: 'Corner Market', merchant_website: 'corner.example', notes: 'grocer', transaction_auto_tag_id: tagId })
+      .send({ name: 'Corner Market', merchant_website: 'corner.example', notes: 'grocer' })
       .expect(201);
     fits(merchantResponseSchema, created.body);
     const uuid = created.body.uuid as string;
@@ -86,7 +88,7 @@ describe('Merchant answers', () => {
     fits(merchantResponseSchema, (await request(app).get(`/api/merchants/${uuid}`).expect(200)).body);
     const updated = await request(app)
       .put(`/api/merchants/${uuid}`)
-      .send({ name: 'Corner Market', notes: null, transaction_auto_tag_id: tagId })
+      .send({ name: 'Corner Market', notes: null })
       .expect(200);
     fits(merchantResponseSchema, updated.body);
     const image = await request(app).post(`/api/merchants/${uuid}/upload-image`).attach('merchant_image', PNG, 'logo.png').expect(200);
@@ -125,25 +127,28 @@ describe('Merchant answers', () => {
     fits(merchantRemoveUnusedResponseSchema, removed.body);
   });
 
-  it("answers a merchant's auto-tag, and keeps the one Add Merchant sends", async () => {
-    const created = await request(app).post('/api/merchants').send({ name: 'Auto-tagged', transaction_auto_tag_id: tagId }).expect(201);
-    expect(created.body.transaction_auto_tag_id).toBe(tagId);
+  it("answers no auto-tag: a merchant's automatic tag is a tag rule naming it, which keeps it from Remove unused", async () => {
+    const created = await request(app).post('/api/merchants').send({ name: 'Auto-tagged' }).expect(201);
+    expect(created.body).not.toHaveProperty('transaction_auto_tag_id');
     const read = await request(app).get(`/api/merchants/${created.body.uuid}`).expect(200);
-    expect(read.body.transaction_auto_tag_id).toBe(tagId);
+    expect(read.body).not.toHaveProperty('transaction_auto_tag_id');
     const list = await request(app).get('/api/merchants').expect(200);
-    expect(list.body.find((m: { uuid: string }) => m.uuid === created.body.uuid).transaction_auto_tag_id).toBe(tagId);
-
-    // An image upload answers the whole merchant, its auto-tag too.
+    expect(list.body.find((m: { uuid: string }) => m.uuid === created.body.uuid)).not.toHaveProperty('transaction_auto_tag_id');
     const image = await request(app)
       .post(`/api/merchants/${created.body.uuid}/upload-image`)
       .attach('merchant_image', PNG, 'logo.png')
       .expect(200);
-    expect(image.body.merchant).toMatchObject({ uuid: created.body.uuid, transaction_auto_tag_id: tagId });
-  });
+    expect(image.body.merchant).not.toHaveProperty('transaction_auto_tag_id');
 
-  it("refuses an auto-tag on create that isn't one of the ledger's tags", async () => {
-    const res = await request(app).post('/api/merchants').send({ name: 'Bad tag', transaction_auto_tag_id: 2147483000 }).expect(400);
-    expect(res.body).toMatchObject({ code: 'INVALID_REFERENCE', field: 'transaction_auto_tag_id' });
-    expect(await one(`SELECT 1 AS found FROM merchants WHERE name = 'Bad tag'`)).toBeUndefined();
+    const tagUuid = (await one<{ uuid: string }>(`SELECT uuid FROM tags WHERE id = $1`, [tagId])).uuid;
+    const rule = await request(app)
+      .post('/api/tag-rules')
+      .send({ name: 'Auto-tagged', tag_uuid: tagUuid, conditions: { field: 'group', conditions: [{ field: 'merchant', uuids: [created.body.uuid] }] } })
+      .expect(201);
+    // Named by a rule, it is in use: Remove unused leaves it.
+    expect((await request(app).post('/api/merchants/admin/remove-unused').expect(200)).body.removedCount).toBe(0);
+    await request(app).delete(`/api/tag-rules/${rule.body.uuid}`).expect(200);
+    expect((await request(app).post('/api/merchants/admin/remove-unused').expect(200)).body.removedCount).toBe(1);
+    await request(app).get(`/api/merchants/${created.body.uuid}`).expect(404);
   });
 });

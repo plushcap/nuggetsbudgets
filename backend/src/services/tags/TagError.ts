@@ -44,12 +44,31 @@ export const reportRootTopLevel = (): TagError =>
     message: 'A report root is a top-level tag: unmark it as a report root before moving it under another tag',
   });
 
-/** Moving the tag would put two tags of one report namespace on a budget item. */
+/**
+ * Moving the tag, or making it a report root, would put two tags of one report namespace on a
+ * transaction or budget item that has both by hand.
+ */
 export const moveNamespaceConflict = (): TagError =>
   new TagError(409, {
     error: 'Namespace conflict',
     code: 'NAMESPACE_CONFLICT',
-    message: 'Moving this tag would put two tags from the same report namespace on a single budget item. Resolve the conflicting taggings first.',
+    message: 'This would put two tags of the same report on one transaction or budget item that has both by hand. Take one of them off first.',
+  });
+
+/** Two of the tags to put on by hand are in one report root, which gives a thing one tag. */
+export const twoTagsOfOneRoot = (): TagError =>
+  new TagError(400, {
+    error: 'Namespace conflict',
+    code: 'NAMESPACE_CONFLICT',
+    message: 'Two of these tags belong to the same report, and a transaction or budget item has one tag of each report. Choose one of them.',
+  });
+
+/** Tag rules give the tag: a report root's tag is no branch of it, so the rules would put money nowhere. */
+export const reportRootGivenByRules = (): TagError =>
+  new TagError(409, {
+    error: 'Tag rules give this tag',
+    code: 'TAG_GIVEN_BY_RULES',
+    message: 'Tag rules give this tag, and a report counts the tags under it, not its own. Change those rules to give a tag under it first.',
   });
 
 export const notTopLevel = (): TagError =>

@@ -17,7 +17,6 @@ import {
   tagBreakdownResponseSchema,
   tagDoneResponseSchema,
   tagListResponseSchema,
-  tagNamespaceSetResponseSchema,
   tagReportQuery,
   tagReportRootSetResponseSchema,
   tagRowResponseSchema,
@@ -31,12 +30,13 @@ import {
   transactionTagsResponseSchema,
   type ReportRoot as SharedReportRoot,
   type TagBreakdownSlice,
-  type TagNamespaceSetResponse,
   type TagReportFlowMeasure,
   type TagReportRootSet,
   type TagSummary,
   type TagTimeSeriesBucket,
   type TagTransactionsResponse,
+  type TransactionTagWithOrigin,
+  type BudgetItemTag,
   type tagReportRootSchema,
   type tagWriteSchema,
 } from '@nuggets/shared';
@@ -143,12 +143,12 @@ export const getTag = async (uuid: string): Promise<Tag> => {
 };
 
 /**
- * Get the tags applied to a transaction.
+ * Get the tags applied to a transaction, each with how it came (by hand, or a tag rule's).
  *
  * @param transactionUuid - Transaction UUID
  * @returns The tags applied to the transaction (empty array if none / on error)
  */
-export const getTransactionTags = async (transactionUuid: string): Promise<Tag[]> => {
+export const getTransactionTags = async (transactionUuid: string): Promise<TransactionTagWithOrigin[]> => {
   try {
     const response = await fetch(`${API_BASE_URL}/tags/transaction/${transactionUuid}`, {
       headers: getAuthHeaders(),
@@ -225,9 +225,9 @@ export const deleteTag = async (uuid: string): Promise<void> => {
  * Get tags for a specific budget item
  *
  * @param budgetItemUuid - Budget item UUID
- * @returns Array of tags associated with the budget item, each with its report namespace
+ * @returns Array of tags associated with the budget item, each with its report namespace and how it came
  */
-export const getBudgetItemTags = async (budgetItemUuid: string): Promise<Tag[]> => {
+export const getBudgetItemTags = async (budgetItemUuid: string): Promise<BudgetItemTag[]> => {
   try {
     const response = await fetch(`${API_BASE_URL}/tags/budget-items/${budgetItemUuid}/tags`, {
       headers: getAuthHeaders(),
@@ -364,38 +364,6 @@ export const updateTagReportRoot = async (
     return parseAnswer(tagReportRootSetResponseSchema, await handleResponse<unknown>(response), 'tag report root');
   } catch (error) {
     logger.error({ err: error, tagUuid: uuid, payload, endpoint: `/tags/${uuid}/report-root` }, 'Failed to update tag report-root');
-    throw error;
-  }
-};
-
-/**
- * Set or clear the namespace-scoped tag for a budget item.
- * Pass `tag_uuid: null` to clear the current namespace tagging.
- * The provided tag must descend from the given report root.
- *
- * On 409 NAMESPACE_CONFLICT, the response body includes `existing_tag`
- * with `{ uuid, name, hierarchy_path }`.
- */
-export const setBudgetItemNamespaceTag = async (
-  budgetItemUuid: string,
-  rootTagUuid: string,
-  tagUuid: string | null
-): Promise<TagNamespaceSetResponse> => {
-  try {
-    const response = await fetch(
-      `${API_BASE_URL}/tags/budget-items/${budgetItemUuid}/namespace/${rootTagUuid}`,
-      {
-        method: 'PUT',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ tag_uuid: tagUuid }),
-      }
-    );
-    return parseAnswer(tagNamespaceSetResponseSchema, await handleResponse<unknown>(response), 'namespace tag');
-  } catch (error) {
-    logger.error(
-      { err: error, budgetItemUuid, rootTagUuid, tagUuid, endpoint: `/tags/budget-items/${budgetItemUuid}/namespace/${rootTagUuid}` },
-      'Failed to set budget item namespace tag'
-    );
     throw error;
   }
 };

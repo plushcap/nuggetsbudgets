@@ -63,6 +63,8 @@ import {
   spinoffResponseSchema,
   splitResponseSchema,
   tagResponseSchema,
+  tagRuleResponseSchema,
+  tagRuleTestResponseSchema,
   taxLossHarvestResponseSchema,
   taxLotResponseSchema,
   tenantUserResponseSchema,
@@ -271,7 +273,6 @@ export function budgetItem(overrides: Partial<BudgetItemWire> & { id: number; na
     icon: 'circle',
     merchant_id: null,
     category_id: null,
-    transaction_auto_tag_id: null,
     created_at: STAMP,
     updated_at: STAMP,
     ...overrides,
@@ -739,7 +740,6 @@ export function merchant(overrides: Partial<MerchantWire> & { id: number; name: 
     merchant_image: null,
     notes: null,
     instructions: null,
-    transaction_auto_tag_id: null,
     created_at: STAMP,
     updated_at: STAMP,
     ...overrides,
@@ -779,7 +779,7 @@ export function tag(overrides: Partial<TagWire> & { id: number; name: string }):
     sort_order: 0,
     is_active: true,
     is_report_root: false,
-    report_flow_measure: 'effective',
+    report_flow_measure: 'actual',
     created_at: STAMP,
     updated_at: STAMP,
     hierarchy_path: overrides.name,
@@ -792,6 +792,47 @@ export function tag(overrides: Partial<TagWire> & { id: number; name: string }):
     ...overrides,
   });
 }
+
+export type TagRuleWire = z.input<typeof tagRuleResponseSchema>;
+
+/**
+ * A tag rule as GET /tag-rules lists it (and one rule, a create and an update answer it): `n`
+ * numbers its uuid. By default a two-way transactions rule, on, whose conditions name the
+ * merchant Costco, giving the tag Groceries.
+ */
+export function tagRule(n: number, overrides: Partial<TagRuleWire> = {}): TagRuleWire {
+  return checked(tagRuleResponseSchema, `tag rule ${n}`, {
+    uuid: uuidFor(62, n),
+    name: `Rule ${n}`,
+    tag: { uuid: uuidFor(34, 1), name: 'Groceries', color: '#22C55E', hierarchy_path: 'Groceries', report_root: null },
+    applies_to: 'transactions',
+    mode: 'two_way',
+    is_active: true,
+    problem: null,
+    sort_order: n,
+    conditions: {
+      field: 'group',
+      not: false,
+      match: 'all',
+      conditions: [
+        { field: 'merchant', not: false, uuids: [uuidFor(33, 1)], references: [{ uuid: uuidFor(33, 1), name: 'Costco' }], subcategories: true },
+      ],
+    },
+    tagged: { transactions: 3, budget_items: 0 },
+    created_at: STAMP,
+    updated_at: STAMP,
+    ...overrides,
+  });
+}
+
+/** What POST /tag-rules/test answers: no matches unless `overrides` say. */
+export const tagRuleTestAnswer = (overrides: Partial<z.input<typeof tagRuleTestResponseSchema>> = {}) =>
+  checked(tagRuleTestResponseSchema, 'tag rule test', {
+    matches: { transactions: 0, budget_items: 0 },
+    sample: [],
+    budget_items: [],
+    ...overrides,
+  });
 
 export type CategoryWire = z.input<typeof categoryResponseSchema>;
 

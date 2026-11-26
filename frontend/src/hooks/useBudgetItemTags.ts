@@ -1,4 +1,3 @@
-import { useCallback, useMemo } from 'react';
 import { toast } from 'react-hot-toast';
 import type { BudgetItem, Tag } from '../services/api';
 import { useAddTagToBudgetItemMutation, useBudgetItemTagsQuery, useRemoveTagFromBudgetItemMutation } from './queries';
@@ -8,30 +7,20 @@ import { apiErrorMessage } from '../utils/errors';
 import { logger } from '../utils/logger';
 
 /**
- * A budget item's tags and auto-tag as its edit page edits them (the income,
- * expense and bill pages held identical copies). The tags start from the item's and follow
- * them when they reload; a change is saved at once, tag by tag. The auto-tag starts from the
- * item's and is saved with the form: a tag saved meanwhile leaves the choice alone.
+ * A budget item's tags as its edit page edits them (the income, expense and bill pages held
+ * identical copies). The tags start from the item's (with who put each on: a person or a tag
+ * rule) and follow them when they reload; a change is saved at once, tag by tag.
  *
- * `item` is the loaded item (null until it loads); `tags` is the ledger's tag list.
+ * `item` is the loaded item (null until it loads).
  */
-export function useBudgetItemTags(item: BudgetItem | null, tags: Tag[]) {
+export function useBudgetItemTags(item: BudgetItem | null) {
   const uuid = item?.uuid;
   const { data: itemTags = EMPTY_LIST } = useBudgetItemTagsQuery(uuid);
   const addTag = useAddTagToBudgetItemMutation();
   const removeTag = useRemoveTagFromBudgetItemMutation();
 
-  // The item's tags as the query has them, and its auto-tag once the item loads (both
-  // again when the data changes).
+  // The item's tags as the query has them (again when they reload).
   const [selectedTags, setSelectedTags] = useSeededState<Tag[]>(() => itemTags, [itemTags]);
-  // The auto-tag by id, seeded from the item alone: the tag list reloads after every tag saved
-  // here, and seeding from it too threw away an auto-tag chosen but not yet saved.
-  const [autoTagId, setAutoTagId] = useSeededState<number | null>(
-    (current) => (item ? item.transaction_auto_tag_id ?? null : (current ?? null)),
-    [item],
-  );
-  const autoTag = useMemo(() => tags.find((tag) => tag.id === autoTagId) ?? null, [tags, autoTagId]);
-  const setAutoTag = useCallback((tag: Tag | null) => setAutoTagId(tag?.id ?? null), [setAutoTagId]);
 
   const changeTags = async (newTags: Tag[]) => {
     if (!uuid) return;
@@ -53,5 +42,5 @@ export function useBudgetItemTags(item: BudgetItem | null, tags: Tag[]) {
     }
   };
 
-  return { selectedTags, changeTags, autoTag, setAutoTag };
+  return { selectedTags, changeTags };
 }

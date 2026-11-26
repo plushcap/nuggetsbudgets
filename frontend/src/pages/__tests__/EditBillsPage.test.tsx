@@ -25,7 +25,6 @@ const billItem = {
   rollover_starting_balance_date: null,
   notes: 'monthly utility',
   instructions: '',
-  transaction_auto_tag_id: null,
 };
 
 // Stable references so the form's `reset` effect (which depends on the tags
@@ -402,7 +401,7 @@ describe('EditBillsPage More', () => {
     expect(screen.getByRole('button', { name: 'More' })).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('starts folded for a bill with no notes, instructions or auto-tag, and opens when asked', async () => {
+  it('starts folded for a bill with no notes or instructions, and opens when asked', async () => {
     const notes = billItem.notes;
     billItem.notes = '';
     try {

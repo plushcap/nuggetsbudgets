@@ -23,7 +23,6 @@ const TABLE_FOR = {
   budget_period_id: 'budget_period',
   budget_period_item_id: 'budget_period_items',
   tag_id: 'tags',
-  transaction_auto_tag_id: 'tags',
   category_id: 'categories',
   institution_id: 'account_institutions',
   person_id: 'household_people',

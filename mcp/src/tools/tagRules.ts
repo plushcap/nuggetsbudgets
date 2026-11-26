@@ -1,0 +1,313 @@
+import { z } from 'zod';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import {
+  TAG_RULE_AMOUNT_DIRECTIONS,
+  TAG_RULE_APPLIES_TO,
+  TAG_RULE_MATCHES,
+  TAG_RULE_MAX_LEAVES,
+  TAG_RULE_MAX_REFERENCES,
+  TAG_RULE_MAX_RULES,
+  TAG_RULE_MAX_TEXT,
+  TAG_RULE_MODES,
+  TAG_RULE_TEXT_METHODS,
+  queryString,
+  tagRuleListQuery,
+} from '@nuggets/shared';
+import { apiPath } from '../client.js';
+import { booleanInput } from '../schemas.js';
+import { registerTool, type ToolContext } from './helpers.js';
+
+/**
+ * Tag rules (/api/tag-rules): the one engine behind every automatic tag. A rule gives one tag
+ * to what its conditions match: transactions, or for a `budget_items` rule budget items and
+ * the transactions filed under them. Every write runs all the ledger's rules again before it
+ * answers, so the answer's `tagged` counts are what the rules tag now.
+ *
+ * The condition tree is taken in the API's own shape (snake_case inside `conditions`), so a
+ * rule get_tag_rule answers can be sent back as it is: a leaf's `references` (names, for
+ * reading) are dropped by the schema, and the API reads its `uuids`.
+ */
+
+const uuid = z.string().uuid();
+
+/**
+ * Text in the answers that people outside the household can write: a rule's name (a rule made
+ * from a merchant's automatic tag is named after the merchant, which a bank's payee can create),
+ * a description condition's text (often a bank's description), and the names of the rows a rule
+ * names or a preview lists (an account's name can come from the bank). Every `name` is wrapped:
+ * the rule's, its tag's and each reference's. `description` and `merchant_name` (a preview's
+ * sample) are wrapped already (UNTRUSTED_FIELDS).
+ */
+const TAG_RULE_UNTRUSTED_FIELDS = ['name', 'text', 'account_name', 'budget_item_name'] as const;
+
+// ---- The condition tree, as the API takes it --------------------------------------------------
+//
+// The leaves are described once, in the tools' descriptions (CONDITIONS_TEXT), not field by
+// field: the tree is spelled out three levels deep, so a field's description would be
+// published a dozen times over.
+
+const negated = z.boolean().optional();
+
+const uuids = z.array(uuid).min(1).max(TAG_RULE_MAX_REFERENCES);
+
+const referenceLeaf = <F extends 'account' | 'merchant' | 'budget_item'>(field: F) =>
+  z.object({ field: z.literal(field), not: negated, uuids });
+
+const categoryLeaf = z.object({ field: z.literal('category'), not: negated, uuids, subcategories: z.boolean().optional() });
+
+const BOUND_MESSAGE = 'must be an amount without its sign, with at most 2 decimals';
+/**
+ * A bound of an amount condition: a number, or text sent on unchanged (the backend reads it
+ * exactly). Either is what the API takes (shared tagRules.ts `amountBound`): not negative, at
+ * most ten digits before the point and two after.
+ */
+const amountBound = z
+  .union([
+    z.number().nonnegative(BOUND_MESSAGE).max(9_999_999_999.99, BOUND_MESSAGE).multipleOf(0.01, BOUND_MESSAGE),
+    z.string().trim().regex(/^\d{1,10}(\.\d{1,2})?$/, BOUND_MESSAGE),
+  ])
+  .nullable()
+  .optional();
+
+const amountLeaf = z.object({
+  field: z.literal('amount'),
+  not: negated,
+  direction: z.enum(TAG_RULE_AMOUNT_DIRECTIONS).optional(),
+  min: amountBound,
+  max: amountBound,
+});
+
+// As typed, as the API keeps it: a space at either end is part of what it looks for (' INC').
+const leafText = z
+  .string()
+  .max(TAG_RULE_MAX_TEXT)
+  .refine((text) => text.trim() !== '', 'Enter the text to look for');
+
+const descriptionLeaf = z.object({
+  field: z.literal('description'),
+  not: negated,
+  method: z.enum(TAG_RULE_TEXT_METHODS),
+  // get_tag_rule's answer carries the text as { untrusted } (TAG_RULE_UNTRUSTED_FIELDS), so a
+  // rule read back is taken as it is, and the handler sends the text on (plainConditions).
+  text: z.union([leafText, z.object({ untrusted: leafText })]),
+});
+
+const LEAVES = [
+  referenceLeaf('account'),
+  referenceLeaf('merchant'),
+  referenceLeaf('budget_item'),
+  categoryLeaf,
+  amountLeaf,
+  descriptionLeaf,
+] as const;
+
+/** A group of `item`s: all of them or any of them must match. */
+const group = <T extends z.ZodType, N extends z.ZodType>(item: T, not: N) =>
+  z.object({
+    field: z.literal('group'),
+    not,
+    match: z.enum(TAG_RULE_MATCHES).optional(),
+    conditions: z.array(item).min(1).max(TAG_RULE_MAX_LEAVES),
+  });
+
+// Groups nest at most three deep, the top one counted (TAG_RULE_MAX_DEPTH), spelled out
+// rather than recursive so the published schema has no $ref and the depth is in it. The top
+// group is never negated: the API takes its `not` but stores the top as not negated, so a
+// `not: true` there would be dropped without a word; it is refused here instead.
+const thirdLevel = group(z.discriminatedUnion('field', [...LEAVES]), negated);
+const secondLevel = group(z.discriminatedUnion('field', [...LEAVES, thirdLevel]), negated);
+const conditionsArg = group(
+  z.discriminatedUnion('field', [...LEAVES, secondLevel]),
+  z.literal(false, 'the top group can’t be negated: put a group with not: true inside it').optional()
+).describe('The top group: { field: "group", match: "all" | "any", conditions: [...] }. The tool description lists the leaves.');
+
+/**
+ * `conditions` as the API takes them: a description leaf's text sent as get_tag_rule shows it,
+ * `{ untrusted: text }`, goes on as its text. Everything else is sent as it came.
+ */
+function plainConditions(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(plainConditions);
+  if (node === null || typeof node !== 'object') return node;
+  return Object.fromEntries(
+    Object.entries(node).map(([key, value]) => {
+      if (key === 'text' && value !== null && typeof value === 'object' && 'untrusted' in value) return [key, value.untrusted];
+      return [key, key === 'conditions' ? plainConditions(value) : value];
+    })
+  );
+}
+
+const appliesToArg = z.enum(TAG_RULE_APPLIES_TO);
+const modeArg = z.enum(TAG_RULE_MODES);
+const nameArg = z.string().trim().min(1).max(100);
+
+// ---- What the descriptions say ----------------------------------------------------------------
+
+const CONDITIONS_TEXT =
+  'conditions is a tree: a group { field: "group", match: "all" (the default) | "any", not?, conditions: [...] } at the top, holding leaves and groups (nested at most 3 deep, the top one counted; at most ' +
+  `${TAG_RULE_MAX_LEAVES} leaves in all). Every leaf and nested group takes not: true to negate it ("is not"); the top group can’t be negated (put a group with not: true inside it). The leaves: ` +
+  '{ field: "account" | "merchant" | "budget_item", uuids: [...] } (it is any of those rows: uuids from list_accounts, list_merchants, list_budget_items); ' +
+  '{ field: "category", uuids: [...], subcategories?: true } (the budget item’s category is any of them, from list_categories; a top-level one counts its subcategories unless subcategories is false); ' +
+  '{ field: "amount", direction?: "spending" | "income" | "either", min?, max? } (direction spending is money out, income money in, either the default; min and max are amounts in the ledger’s currency (get_general_settings) without the sign, at most 2 decimals, compared with the amount without its sign, null or absent for no bound; it needs spending or income, or a bound); ' +
+  '{ field: "description", method: "exact" | "contains" | "starts_with" | "ends_with" | "regex", text } (compared ignoring case with both the bank’s description and the transaction’s own; either matching counts). ' +
+  'A budget_items rule may use only budget_item and category leaves.';
+
+const RULES_TEXT =
+  'A tag rule gives one tag to what its conditions match. applies_to: transactions (the default) tags the matching transactions; budget_items tags the matching budget items (their planned amounts, which the Sankey report’s Planned measure counts) and every transaction filed under them. ' +
+  'mode: two_way (the default) keeps the tag in step with the rules: it comes off a transaction or item no rule gives it any more (it stopped matching, or the rule was turned off or deleted); one_way only adds it, and the tag then stays as if a person had added it. ' +
+  'A tag a person took off something stays off: no rule puts it back. ' +
+  'Order matters inside a report root (a top-level tag marked with set_tag_report_root, with its tree): there a transaction or budget item gets at most one tag, the first matching rule’s in the ledger’s order (reorder_tag_rules), unless it has a tag of the root that stays (a person’s, or one a one-way rule gave), which wins over every rule. Outside report roots every matching rule adds its tag. ' +
+  'A rule turned off on its own has problem set (account_deleted, merchant_deleted, budget_item_deleted or category_deleted: something it named was deleted).';
+
+const WRITE_TEXT =
+  'Every write runs all the ledger’s rules again over its transactions and budget items before it answers (seconds on a big ledger), so preview a draft’s conditions with test_tag_rule first, and tell the user what it will tag. ' +
+  'The answer is the rule, with tagged { transactions, budget_items }: what carries its tag because of it now.';
+
+const RULE_ANSWER =
+  'A rule answers: uuid, name, tag { uuid, name, color, hierarchy_path, report_root }, applies_to, mode, is_active, problem, sort_order (its place in the order), conditions (each reference leaf with uuids, the rows still there, and references: every row named, with uuid and name, nulls for one deleted since), tagged { transactions, budget_items }, created_at, updated_at.';
+
+function ruleBody(args: {
+  name: string;
+  tagUuid: string;
+  appliesTo?: string | undefined;
+  mode?: string | undefined;
+  isActive?: boolean | undefined;
+  conditions: unknown;
+}) {
+  const body: Record<string, unknown> = { name: args.name, tag_uuid: args.tagUuid };
+  if (args.appliesTo !== undefined) body.applies_to = args.appliesTo;
+  if (args.mode !== undefined) body.mode = args.mode;
+  if (args.isActive !== undefined) body.is_active = args.isActive;
+  body.conditions = plainConditions(args.conditions);
+  return body;
+}
+
+export function registerTagRuleTools(server: McpServer, ctx: ToolContext): void {
+  registerTool(server, ctx, {
+    name: 'list_tag_rules',
+    title: 'List tag rules',
+    description:
+      'Return the ledger’s tag rules in their order (the order that decides a report root’s tag), as { rules }. ' +
+      'Filter to the rules naming one account, merchant, budget item or category in a condition, or giving one tag (tagUuid); several filters must all hold. ' +
+      'Read them before tagging by hand: a transaction or budget item may get its tag from a rule already. ' +
+      RULES_TEXT + ' ' + RULE_ANSWER,
+    inputSchema: {
+      accountUuid: uuid.optional(),
+      merchantUuid: uuid.optional(),
+      budgetItemUuid: uuid.optional(),
+      categoryUuid: uuid.optional(),
+      tagUuid: uuid.optional().describe('The rules giving this tag.'),
+    },
+    readOnly: true,
+    untrustedFields: TAG_RULE_UNTRUSTED_FIELDS,
+    handler: async (args, { client }) =>
+      client.get(
+        '/api/tag-rules',
+        queryString(tagRuleListQuery, {
+          account_uuid: args.accountUuid,
+          merchant_uuid: args.merchantUuid,
+          budget_item_uuid: args.budgetItemUuid,
+          category_uuid: args.categoryUuid,
+          tag_uuid: args.tagUuid,
+        })
+      ),
+  });
+
+  registerTool(server, ctx, {
+    name: 'get_tag_rule',
+    title: 'Get tag rule',
+    description: 'Fetch one tag rule by uuid. ' + RULE_ANSWER,
+    inputSchema: { uuid },
+    readOnly: true,
+    untrustedFields: TAG_RULE_UNTRUSTED_FIELDS,
+    handler: async ({ uuid: ruleUuid }, { client }) => client.get(apiPath`/api/tag-rules/${ruleUuid}`),
+  });
+
+  registerTool(server, ctx, {
+    name: 'test_tag_rule',
+    title: 'Preview a tag rule’s matches',
+    description:
+      'Preview what a draft rule’s conditions match now, changing nothing: { matches: { transactions, budget_items }, sample (the latest 20 matching transactions: uuid, transaction_date, description, amount, account_name, merchant_name, budget_item_name), budget_items (for a budget_items rule, the first 100 matching items by name: uuid, name) }. ' +
+      'It counts what the conditions match, before the rules’ order, hand tags and tags people took off decide what gets the tag. ' +
+      'Use it before create_tag_rule or update_tag_rule. ' +
+      CONDITIONS_TEXT,
+    inputSchema: {
+      appliesTo: appliesToArg.optional().describe('transactions (the default) or budget_items.'),
+      conditions: conditionsArg,
+    },
+    readOnly: true,
+    untrustedFields: TAG_RULE_UNTRUSTED_FIELDS,
+    handler: async (args, { client }) => {
+      const body: Record<string, unknown> = {};
+      if (args.appliesTo !== undefined) body.applies_to = args.appliesTo;
+      body.conditions = plainConditions(args.conditions);
+      return client.post('/api/tag-rules/test', body);
+    },
+  });
+
+  registerTool(server, ctx, {
+    name: 'create_tag_rule',
+    title: 'Create tag rule',
+    description:
+      'Create a tag rule, last in the ledger’s order (reorder_tag_rules moves it). name is how people see it; tagUuid is the tag it gives (list_tags). ' +
+      `A ledger has at most ${TAG_RULE_MAX_RULES} rules (409 TOO_MANY_TAG_RULES). Conditions the server refuses answer 400 VALIDATION_ERROR, saying what is wrong; a uuid naming nothing in this ledger, 400 INVALID_REFERENCE. ` +
+      RULES_TEXT + ' ' + CONDITIONS_TEXT + ' ' + WRITE_TEXT,
+    inputSchema: {
+      name: nameArg,
+      tagUuid: uuid.describe('The tag the rule gives (list_tags).'),
+      appliesTo: appliesToArg.optional().describe('transactions (the default) or budget_items.'),
+      mode: modeArg.optional().describe('two_way (the default) or one_way.'),
+      isActive: booleanInput.optional().describe('Default true; false keeps the rule without running it.'),
+      conditions: conditionsArg,
+    },
+    destructive: false,
+    untrustedFields: TAG_RULE_UNTRUSTED_FIELDS,
+    handler: async (args, { client }) => client.post('/api/tag-rules', ruleBody(args)),
+  });
+
+  registerTool(server, ctx, {
+    name: 'update_tag_rule',
+    title: 'Update tag rule',
+    description:
+      'Replace a tag rule with the one sent: the whole rule, never a partial change. Call get_tag_rule first and send every field back (name as plain text, tag.uuid as tagUuid, applies_to, mode, is_active, and conditions as get_tag_rule shows them, references and { untrusted } texts and all), changed only where the user asked: what isn’t sent takes its default, so a condition left out is gone. ' +
+      'A reference leaf whose uuids is empty (every row it named was deleted) must name others or be left out. Saving a rule clears its problem; turn it on (isActive: true) only once its conditions say what the user wants. Its place in the order stays. ' +
+      RULES_TEXT + ' ' + CONDITIONS_TEXT + ' ' + WRITE_TEXT,
+    inputSchema: {
+      uuid,
+      name: nameArg,
+      tagUuid: uuid.describe('The tag the rule gives: get_tag_rule’s tag.uuid, unless it changes.'),
+      appliesTo: appliesToArg.describe('get_tag_rule’s applies_to, unless it changes.'),
+      mode: modeArg.describe('get_tag_rule’s mode, unless it changes.'),
+      isActive: booleanInput.describe('get_tag_rule’s is_active, unless it changes.'),
+      conditions: conditionsArg,
+    },
+    destructive: true,
+    untrustedFields: TAG_RULE_UNTRUSTED_FIELDS,
+    handler: async ({ uuid: ruleUuid, ...rule }, { client }) => client.put(apiPath`/api/tag-rules/${ruleUuid}`, ruleBody(rule)),
+  });
+
+  registerTool(server, ctx, {
+    name: 'delete_tag_rule',
+    title: 'Delete tag rule',
+    description:
+      'Delete a tag rule. Its two-way tags come off what it tagged (unless another rule gives the same tag); its one-way tags stay, as hand tags do. To stop a rule for now, update it with isActive: false instead. ' +
+      'Every rule runs again before it answers (seconds on a big ledger).',
+    inputSchema: { uuid },
+    destructive: true,
+    handler: async ({ uuid: ruleUuid }, { client }) => client.request('DELETE', apiPath`/api/tag-rules/${ruleUuid}`),
+  });
+
+  registerTool(server, ctx, {
+    name: 'reorder_tag_rules',
+    title: 'Reorder tag rules',
+    description:
+      'Put the ledger’s tag rules in a new order: uuids lists every rule’s uuid once, the first rule first (list_tag_rules without filters gives them in today’s order). A list that leaves one out, repeats one or names another answers 400 TAG_RULE_ORDER_MISMATCH: list them again and retry. ' +
+      'The order matters only inside a report root, where a transaction or budget item gets the first matching rule’s tag (and a hand tag of the root wins over every rule). ' +
+      'Every rule runs again before it answers (seconds on a big ledger); the answer is { rules } in the new order.',
+    inputSchema: {
+      uuids: z.array(uuid).max(TAG_RULE_MAX_RULES).describe('Every tag rule’s uuid, in the new order.'),
+    },
+    destructive: true,
+    untrustedFields: TAG_RULE_UNTRUSTED_FIELDS,
+    handler: async ({ uuids }, { client }) => client.put('/api/tag-rules/order', { uuids }),
+  });
+}

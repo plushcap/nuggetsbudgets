@@ -19,7 +19,7 @@ describe('request body types', () => {
   it('carry null for a cleared field and undefined for one left out', () => {
     expectTypeOf<{ name: string; icon: string; notes: null; description: undefined }>().toExtend<CategoryWriteBody>();
     expectTypeOf<{ name: string; notes: null }>().toExtend<InstitutionWriteBody>();
-    expectTypeOf<{ name: string; merchant_website: null; notes: null; transaction_auto_tag_id: null }>().toExtend<MerchantWrite>();
+    expectTypeOf<{ name: string; merchant_website: null; notes: null; instructions: null }>().toExtend<MerchantWrite>();
     expectTypeOf<{ notes: null; budget_item_id: null; description: undefined }>().toExtend<TransactionEdit>();
     expectTypeOf<{ description: null; notes: undefined }>().toExtend<BudgetItemFormData>();
     expectTypeOf<{ notes: null }>().toExtend<Patch<Category>>();

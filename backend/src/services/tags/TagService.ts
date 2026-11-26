@@ -1,12 +1,13 @@
 import { sql } from 'kysely';
 import { TAG_DEEPEST_LEVEL, TAG_MAX_LEVELS, type TagReportFlowMeasure } from '@nuggets/shared';
-import { getDb } from '../../db/withTenant.js';
+import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { errorCode, errorConstraint, errorMessage } from '../../utils/errors.js';
 import {
   circularParent,
   moveNamespaceConflict,
   notTopLevel,
+  reportRootGivenByRules,
   ownParent,
   parentMissing,
   reportRootTopLevel,
@@ -16,7 +17,9 @@ import {
   tooDeep,
 } from './TagError.js';
 import { asId } from '../tenantReferences.js';
-import { lockRowsForDelete } from '../transactions/locks.js';
+import { hasActiveTagRules } from '../tagRules/TagRuleService.js';
+import { settleTenant } from '../tagRules/engine.js';
+import { lockTagRules } from '../tagRules/locks.js';
 import { oneRow } from '../../utils/present.js';
 
 const logger = createLogger({ service: 'TagService' });
@@ -62,7 +65,7 @@ async function lockTagTree(): Promise<void> {
   await sql`SELECT pg_advisory_xact_lock(${TAG_TREE_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb());
 }
 
-/** The per-namespace uniqueness of a budget item's tags (one tag per report root). */
+/** The per-namespace uniqueness of a transaction's or budget item's tags (one tag per report root). */
 export const NAMESPACE_INDEX = 'idx_taggings_one_tag_per_report_namespace';
 
 /** A tag as a client writes it. Fields not sent take their defaults. */
@@ -109,6 +112,25 @@ async function heightBelow(tagId: number): Promise<number> {
 export async function tagAndDescendantIds(tagId: number): Promise<number[]> {
   const rows = await sql<{ tag_id: number }>`SELECT tag_id FROM get_child_tag_ids(${tagId})`.execute(getDb());
   return rows.rows.map((row) => row.tag_id);
+}
+
+/**
+ * Takes off the tag rules' tags (auto) of tag `tagId` and the tags below it, and of the report
+ * root the tag goes under when it moves under `newParentId`: a move in or out of a report root
+ * changes which tag of the root the rules give, and two of one root can't be on one thing.
+ * settleTenant gives them again after the move.
+ */
+async function clearRuleTagsAround(tagId: number, newParentId: number | null | undefined): Promise<void> {
+  const ids = await tagAndDescendantIds(tagId);
+  const newRoot =
+    newParentId === null || newParentId === undefined
+      ? null
+      : (await sql<{ root: number | null }>`SELECT get_tag_report_root(${newParentId}) AS root`.execute(getDb())).rows[0]?.root ?? null;
+  await sql`
+    DELETE FROM taggings
+     WHERE type = 'auto'
+       AND (tag_id = ANY (${ids}::int[]) OR (${newRoot}::int IS NOT NULL AND report_root_id = ${newRoot}::int))
+  `.execute(getDb());
 }
 
 /** The id of the tag `uuid` names, or null. */
@@ -236,6 +258,16 @@ export class TagService {
       if (level + (await heightBelow(current.id)) > MAX_PARENT_LEVEL) throw tooDeep('move');
     }
 
+    const moving = parentId !== undefined && parentId !== current.parent_id;
+    // The rules' tags of the tags moving, and of the report root they move into, come off
+    // first and are given again after the move: inside a report root the rules give one tag.
+    // A change of what the rules give: the tag rule lock, whole, so no write's settle reads the
+    // tree half moved.
+    if (moving) {
+      await lockTagRules();
+      await clearRuleTagsAround(current.id, parentId);
+    }
+
     let updated: TagRow | undefined;
     try {
       const written = await getDb()
@@ -266,6 +298,7 @@ export class TagService {
       throw err;
     }
     if (!updated) throw tagNotFound();
+    if (moving && (await hasActiveTagRules())) await settleTenant();
 
     logger.info({ tagId: updated.id }, 'Tag updated');
     return updated;
@@ -284,12 +317,36 @@ export class TagService {
     if (!current) throw tagNotFound();
     if (isReportRoot && current.parent_id !== null) throw notTopLevel();
 
-    const result = await getDb()
-      .updateTable('tags')
-      .set(flowMeasure !== undefined ? { is_report_root: isReportRoot, report_flow_measure: flowMeasure } : { is_report_root: isReportRoot })
-      .where('uuid', '=', uuid)
-      .returning(['id', 'uuid', 'name', 'is_report_root', 'report_flow_measure'])
-      .executeTakeFirst();
+    await lockTagTree();
+    const was = await getDb().selectFrom('tags').select('is_report_root').where('id', '=', current.id).executeTakeFirstOrThrow();
+    const changing = was.is_report_root !== isReportRoot;
+    if (changing) {
+      // Under the tag rule lock: a rule saved meanwhile is seen by the check below, and the
+      // rules' tags under it come off first and are given again after (inside a report root
+      // the rules give one tag).
+      await lockTagRules();
+      if (isReportRoot) {
+        const ruled = await getDb().selectFrom('tag_rules').select('id').where('tag_id', '=', current.id).limit(1).executeTakeFirst();
+        if (ruled) throw reportRootGivenByRules();
+      }
+      await clearRuleTagsAround(current.id, null);
+    }
+    let result;
+    try {
+      result = await withSavepoint(() =>
+        getDb()
+          .updateTable('tags')
+          .set(flowMeasure !== undefined ? { is_report_root: isReportRoot, report_flow_measure: flowMeasure } : { is_report_root: isReportRoot })
+          .where('uuid', '=', uuid)
+          .returning(['id', 'uuid', 'name', 'is_report_root', 'report_flow_measure'])
+          .executeTakeFirst()
+      );
+    } catch (err) {
+      // Two tags of the new root on one thing, both by hand.
+      if (errorCode(err) === '23505' && errorConstraint(err) === NAMESPACE_INDEX) throw moveNamespaceConflict();
+      throw err;
+    }
+    if (changing && (await hasActiveTagRules())) await settleTenant();
 
     logger.info({ tagUuid: uuid, isReportRoot, reportFlowMeasure: flowMeasure }, 'Tag report-root updated');
     return result;
@@ -309,22 +366,14 @@ export class TagService {
       .executeTakeFirstOrThrow();
     if (parseInt(children.count) > 0) throw tagHasChildren();
 
-    // The merchants, then the budget items, whose auto-tag it is, each in id order:
-    // the delete empties it on them (ON DELETE SET NULL), which took them in the order it found
-    // them, and could deadlock with a write of several items in id order (a zone change, a
-    // merchant merge, which locks its merchants before its items).
-    const autoTagged = (table: 'merchants' | 'budget_items') =>
-      getDb().selectFrom(table).select('id')
-        .where('transaction_auto_tag_id', '=', (eb) => eb.selectFrom('tags').select('id').where('uuid', '=', uuid))
-        .orderBy('id').forNoKeyUpdate().execute();
-    await lockRowsForDelete('this tag', async () => {
-      await autoTagged('merchants');
-      await autoTagged('budget_items');
-    });
-
+    // Its tag rules go with it (ON DELETE CASCADE), and every tagging of it: inside a report
+    // root another rule may give its tag now, so the rules run again, under the tag rule lock
+    // (a write's settle would otherwise tag with it while it goes).
+    await lockTagRules();
     const deleted = await getDb().deleteFrom('tags').where('uuid', '=', uuid).returning(['id']).execute();
     const [removed] = deleted;
     if (!removed) throw tagNotFound();
+    if (await hasActiveTagRules()) await settleTenant();
 
     logger.info({ tagId: removed.id }, 'Tag deleted');
   }

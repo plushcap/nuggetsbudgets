@@ -93,6 +93,7 @@ export * from './push';
 
 // Re-export all tag operations
 export * from './tags';
+export * from './tagRules';
 export * from './notifications';
 export * from './bills';
 

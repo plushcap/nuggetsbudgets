@@ -98,7 +98,6 @@ export const IncomeAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets', k
   const saving = createBudgetItemMutation.isPending;
 
   const [selectedTags, setSelectedTags] = useState<Tag[]>([]);
-  const [autoTag, setAutoTag] = useState<Tag | null>(null);
 
   const form = useForm<IncomeFormData>({
     defaultValues: createDefaultIncomeForm(),
@@ -115,7 +114,6 @@ export const IncomeAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets', k
           rollover: false,
           isbill: false,
           recurring_payment: false,
-          transaction_auto_tag_id: autoTag?.id || null,
         }),
       selectedTags,
       { success: 'Income created successfully!', error: 'Failed to save income' },
@@ -129,9 +127,6 @@ export const IncomeAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets', k
         tags={tags}
         selectedTags={selectedTags}
         onTagsChange={setSelectedTags}
-        autoTag={autoTag}
-        onAutoTagChange={setAutoTag}
-        budgetItemUuid={null}
         leading={kindSwitch}
       />
       <CreateActions label="Create income" loading={saving} returnTo={returnTo} />
@@ -147,7 +142,6 @@ export const ExpenseAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets', 
   const saving = createBudgetItemMutation.isPending;
 
   const [selectedTags, setSelectedTags] = useState<Tag[]>([]);
-  const [autoTag, setAutoTag] = useState<Tag | null>(null);
 
   const form = useForm<ExpenseFormData>({
     defaultValues: createDefaultExpenseForm(),
@@ -161,7 +155,6 @@ export const ExpenseAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets', 
           ...form.getValues(),
           isbill: false, // Always false for expenses
           recurring_payment: false, // Always false for expenses
-          transaction_auto_tag_id: autoTag?.id || null,
         };
         // Recurring-payment fields are not used for expenses.
         delete expenseData.recurring_payment_amount;
@@ -182,9 +175,6 @@ export const ExpenseAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets', 
         tags={tags}
         selectedTags={selectedTags}
         onTagsChange={setSelectedTags}
-        autoTag={autoTag}
-        onAutoTagChange={setAutoTag}
-        budgetItemUuid={null}
         leading={kindSwitch}
       />
       <CreateActions label="Create expense" loading={saving} returnTo={returnTo} />
@@ -199,7 +189,6 @@ export const BillAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets', kin
   const saving = createBudgetItemMutation.isPending;
 
   const [selectedTags, setSelectedTags] = useState<Tag[]>([]);
-  const [autoTag, setAutoTag] = useState<Tag | null>(null);
 
   const form = useForm<BillFormData>({
     defaultValues: createDefaultBillForm(),
@@ -235,7 +224,6 @@ export const BillAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets', kin
           recurring_payment_frequency: frequency,
           // Left out when the form has none.
           ...(defaultBudgetAmount !== undefined ? { default_budget_amount: defaultBudgetAmount } : {}),
-          transaction_auto_tag_id: autoTag?.id || null,
         }),
       selectedTags,
       { success: 'Bill created successfully', error: 'Failed to save bill' },
@@ -250,9 +238,6 @@ export const BillAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets', kin
         tags={tags}
         selectedTags={selectedTags}
         onTagsChange={setSelectedTags}
-        autoTag={autoTag}
-        onAutoTagChange={setAutoTag}
-        budgetItemUuid={null}
         leading={kindSwitch}
       />
       <CreateActions label="Create bill" loading={saving} returnTo={returnTo} />

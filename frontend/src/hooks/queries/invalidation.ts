@@ -15,13 +15,14 @@ import {
   reportKeys,
   retirementKeys,
   tagKeys,
+  tagRuleKeys,
   tenantKeys,
   transactionKeys,
 } from './keys';
 
 /**
  * Everything a write to transactions can change: the transactions, account balances and
- * budget spend, and every total derived from them (tag and merchant totals, bills paid,
+ * budget spend, and every total derived from them (tag and merchant totals, what the tag rules tag, bills paid,
  * net worth, goal progress, reports, investment cash, and the retirement plans' models, which
  * read the balances and the spending history). Invalidating only marks the queries not on
  * screen as stale, so a broad list costs nothing until they're shown.
@@ -31,6 +32,8 @@ const TRANSACTION_DERIVED = [
   accountKeys.all,
   budgetKeys.all,
   tagKeys.all,
+  // The tag rules run on every transaction change: what each one tags now.
+  tagRuleKeys.all,
   merchantKeys.all,
   billKeys.all,
   netWorthKeys.all,

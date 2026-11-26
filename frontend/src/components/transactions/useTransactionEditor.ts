@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useForm, useWatch, type DefaultValues, type PathValue } from 'react-hook-form';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import type { TransactionWithSplits } from '@nuggets/shared';
 import * as api from '../../services/api';
-import { useUpdateTransactionMutation } from '../../hooks/queries';
+import { invalidateTransactionData, useUpdateTransactionMutation } from '../../hooks/queries';
 import { useKeyedDebounce } from '../../hooks/useKeyedDebounce';
 import { apiErrorMessage } from '../../utils/errors';
 import { savingsMoveItemKindRefusal } from '../../utils/savingsMoves';
@@ -97,6 +98,7 @@ interface TransactionEditorOptions {
  */
 export function useTransactionEditor({ uuid, transaction, transactionTags, returnTo }: TransactionEditorOptions) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const startInEditMode = searchParams.get('edit') === 'true';
   const updateTransactionMutation = useUpdateTransactionMutation();
@@ -301,7 +303,10 @@ export function useTransactionEditor({ uuid, transaction, transactionTags, retur
     }
   };
 
-  /** The tags picked now: those added are applied and those removed taken off, one by one. */
+  /**
+   * The tags picked now: those added are applied and those removed taken off, one by one. A tag
+   * taken off stays off (no tag rule puts it back); one of a report root replaces the root's other.
+   */
   const changeTags = async (newTags: Tag[]) => {
     if (!uuid) return;
     const currentIds = new Set(selectedTags.map((t) => t.id));
@@ -317,7 +322,11 @@ export function useTransactionEditor({ uuid, transaction, transactionTags, retur
       toast.success('Tags updated');
     } catch (error) {
       logger.error({ err: error }, 'Failed to update tags');
-      toast.error('Failed to update tags');
+      toast.error(apiErrorMessage(error, 'Failed to update tags'));
+    } finally {
+      // The server's set, once it answers: a tag of a report root replaces the root's other tag,
+      // and the tag rules run again; the tag totals and reports count by tag.
+      invalidateTransactionData(queryClient);
     }
   };
 

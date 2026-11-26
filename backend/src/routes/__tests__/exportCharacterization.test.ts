@@ -91,7 +91,6 @@ describeDb('CSV exports: whole downloads', () => {
     );
     const tag = await one(`INSERT INTO tags (name) VALUES ('Weekend')`);
     const tag2 = await one(`INSERT INTO tags (name) VALUES ('Coffee')`);
-    await tenant.pool.query(`UPDATE merchants SET transaction_auto_tag_id = $1 WHERE id = $2`, [tag2.id, seed.merchant.id]);
     const period = await one(
       `INSERT INTO budget_period (name, month, year, month_number, start_date, end_date) VALUES ('March 2025', 'March', 2025, 3, '2025-03-01', '2025-03-31')`
     );
@@ -140,6 +139,18 @@ describeDb('CSV exports: whole downloads', () => {
        ON CONFLICT DO NOTHING`,
       [tag.id, tag2.id, coffee.id, item.id]
     );
+
+    // The merchant's tag rules, written last so the rules tag the fixture as it is: Coffee on
+    // its transactions (not the split parent, which no rule tags), and Weekend on its large
+    // ones (none). The merchants export lists both; an inactive rule's tag isn't listed.
+    const merchantRule = async (name: string, tagUuid: string, conditions: unknown[], isActive = true) => {
+      const res = await h.call(session, 'post', '/api/tag-rules', { name, tag_uuid: tagUuid, is_active: isActive, conditions: { field: 'group', conditions } });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+    };
+    const cafe = { field: 'merchant', uuids: [seed.merchant.uuid] };
+    await merchantRule('Cafe', tag2.uuid, [cafe]);
+    await merchantRule('Big cafe spend', tag.uuid, [cafe, { field: 'amount', direction: 'spending', min: '10000' }]);
+    await merchantRule('Quiet shop', tag.uuid, [{ field: 'merchant', uuids: [seed.quiet.uuid] }], false);
   }, 60_000);
 
   afterAll(async () => {

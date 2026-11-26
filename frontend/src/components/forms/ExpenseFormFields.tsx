@@ -15,7 +15,7 @@ import { useHouseholdToday } from '../../hooks/useHouseholdToday';
 import { monthlyToTarget, requiredMonthlySavings } from '../../utils/envelopeSavings';
 import { fieldErrorProps, fieldErrorDescribedBy } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
-import { AppearanceFields, AutoTagField, CategoryField, InstructionsField, NotesField, OptionalDate, PriorityField, TagFields, asBudgetItemForm } from './budgetItemFormParts';
+import { AppearanceFields, CategoryField, InstructionsField, NotesField, OptionalDate, PriorityField, TagFields, asBudgetItemForm } from './budgetItemFormParts';
 
 /**
  * Expense form shape + defaults, co-located with the shared fields component.
@@ -52,10 +52,6 @@ interface ExpenseFormFieldsProps {
   tags: Tag[];
   selectedTags: Tag[];
   onTagsChange: (tags: Tag[]) => void;
-  autoTag: Tag | null;
-  onAutoTagChange: (tag: Tag | null) => void;
-  /** Existing item uuid for the report-namespace selector; null until created. */
-  budgetItemUuid?: string | null | undefined;
   /** The envelope's live balance when editing (null for a new item). */
   currentBalance?: number | null;
   /** Something before the name, in the first group, which then has no heading: the add page's kind switch. */
@@ -89,9 +85,6 @@ const ExpenseFormFields: React.FC<ExpenseFormFieldsProps> = ({
   tags,
   selectedTags,
   onTagsChange,
-  autoTag,
-  onAutoTagChange,
-  budgetItemUuid = null,
   currentBalance = null,
   leading,
   definitionLocked = false,
@@ -338,9 +331,8 @@ const ExpenseFormFields: React.FC<ExpenseFormFieldsProps> = ({
           />
         </FormField>
 
-        <AutoTagField idPrefix={fieldId} tags={tags} autoTag={autoTag} onAutoTagChange={onAutoTagChange} what="this expense" />
 
-        <TagFields idPrefix={fieldId} tags={tags} selectedTags={selectedTags} onTagsChange={onTagsChange} budgetItemUuid={budgetItemUuid} />
+        <TagFields idPrefix={fieldId} tags={tags} selectedTags={selectedTags} onTagsChange={onTagsChange} />
 
         <FormField label="Description" htmlFor={id('description')} span="full">
           <TextArea id={id('description')} size="3" rows={2} {...register('description')} />

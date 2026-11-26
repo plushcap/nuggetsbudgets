@@ -5,7 +5,7 @@ exports[`CSV exports: whole downloads > downloads every transaction, and a date 
   "body": "uuid,transaction_date,description,merchant_name,amount,type,account_name,budget_period_name,budget_item_name,assigned_to,tags,status,review_status,notes,pending,import_description,import_posted_date,import_transacted_at,import_provider,import_transaction_id,import_imported_at,created_at,updated_at
 <uuid:1>,2025-03-25,Split purchase,Corner Cafe,-20.00,expense,Joint Checking #1,,Groceries,,Coffee,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
 <uuid:2>,2025-03-25,Split purchase,Corner Cafe,-30.00,expense,Joint Checking #1,,Groceries,,Coffee,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
-<uuid:3>,2025-03-25,Split purchase,Corner Cafe,-50.00,expense,Joint Checking #1,,,,Coffee,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
+<uuid:3>,2025-03-25,Split purchase,Corner Cafe,-50.00,expense,Joint Checking #1,,,,,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
 <uuid:4>,2025-03-20,Same day,,-12.00,expense,Joint Checking #1,,,,,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
 <uuid:5>,2025-03-20,Refund,,0.10,income,Joint Checking #1,,,,,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
 <uuid:6>,2025-03-10,"Coffee, ""large""",Corner Cafe,-0.20,expense,Joint Checking #1,March 2025,Groceries,Pat Doe,"Coffee, Weekend",cleared,reviewed,'=1+2,true,'@coffee,2025-03-11T08:30:00.000Z,2025-03-10T17:45:12.000Z,simplefin,TXN-1,,<instant>,<instant>
@@ -42,7 +42,7 @@ exports[`CSV exports: whole downloads > downloads every transaction, and a date 
   "body": "uuid,transaction_date,description,merchant_name,amount,type,account_name,budget_period_name,budget_item_name,assigned_to,tags,status,review_status,notes,pending,import_description,import_posted_date,import_transacted_at,import_provider,import_transaction_id,import_imported_at,created_at,updated_at
 <uuid:1>,2025-03-25,Split purchase,Corner Cafe,-20.00,expense,Joint Checking #1,,Groceries,,Coffee,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
 <uuid:2>,2025-03-25,Split purchase,Corner Cafe,-30.00,expense,Joint Checking #1,,Groceries,,Coffee,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
-<uuid:3>,2025-03-25,Split purchase,Corner Cafe,-50.00,expense,Joint Checking #1,,,,Coffee,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>",
+<uuid:3>,2025-03-25,Split purchase,Corner Cafe,-50.00,expense,Joint Checking #1,,,,,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>",
   "contentType": "text/csv",
   "disposition": "attachment; filename="transactions_2025-03-21_to_all_<today>.csv"; filename*=UTF-8''transactions_2025-03-21_to_all_<today>.csv",
   "status": 200,
@@ -76,7 +76,7 @@ exports[`CSV exports: whole downloads > downloads one account's transactions wit
   "body": "uuid,transaction_date,description,merchant_name,amount,running_balance,type,budget_period_name,budget_item_name,assigned_to,tags,status,review_status,notes,pending,import_description,import_posted_date,import_transacted_at,import_provider,import_transaction_id,import_imported_at,created_at,updated_at
 <uuid:1>,2025-03-25,Split purchase,Corner Cafe,-20.00,938.00,expense,,Groceries,,Coffee,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
 <uuid:2>,2025-03-25,Split purchase,Corner Cafe,-30.00,938.00,expense,,Groceries,,Coffee,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
-<uuid:3>,2025-03-25,Split purchase,Corner Cafe,-50.00,938.00,expense,,,,Coffee,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
+<uuid:3>,2025-03-25,Split purchase,Corner Cafe,-50.00,938.00,expense,,,,,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
 <uuid:4>,2025-03-20,Same day,,-12.00,988.00,expense,,,,,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
 <uuid:5>,2025-03-20,Refund,,0.10,1000.00,income,,,,,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
 <uuid:6>,2025-03-10,"Coffee, ""large""",Corner Cafe,-0.20,999.90,expense,March 2025,Groceries,Pat Doe,"Coffee, Weekend",cleared,reviewed,'=1+2,true,'@coffee,2025-03-11T08:30:00.000Z,2025-03-10T17:45:12.000Z,simplefin,TXN-1,,<instant>,<instant>
@@ -135,7 +135,7 @@ exports[`CSV exports: whole downloads > downloads one account's transactions wit
   "body": "uuid,transaction_date,description,merchant_name,amount,running_balance,type,budget_period_name,budget_item_name,assigned_to,tags,status,review_status,notes,pending,import_description,import_posted_date,import_transacted_at,import_provider,import_transaction_id,import_imported_at,created_at,updated_at
 <uuid:1>,2025-03-25,Split purchase,Corner Cafe,-20.00,938.00,expense,,Groceries,,Coffee,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
 <uuid:2>,2025-03-25,Split purchase,Corner Cafe,-30.00,938.00,expense,,Groceries,,Coffee,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
-<uuid:3>,2025-03-25,Split purchase,Corner Cafe,-50.00,938.00,expense,,,,Coffee,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
+<uuid:3>,2025-03-25,Split purchase,Corner Cafe,-50.00,938.00,expense,,,,,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
 <uuid:4>,2025-03-20,Same day,,-12.00,988.00,expense,,,,,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>
 <uuid:5>,2025-03-20,Refund,,0.10,1000.00,income,,,,,pending,needs review,,false,,,,simplefin,,,<instant>,<instant>",
   "contentType": "text/csv",
@@ -192,9 +192,9 @@ exports[`CSV exports: whole downloads > downloads the budget items, the goals, t
 
 exports[`CSV exports: whole downloads > downloads the budget items, the goals, the accounts and the merchants > merchants 1`] = `
 {
-  "body": "id,uuid,name,merchant_website,merchant_accountid,merchant_image,notes,instructions,auto_tag_name,transaction_count,total_transaction_amount,first_transaction_date,last_transaction_date,rule_count,matching_rules,created_at,updated_at
+  "body": "id,uuid,name,merchant_website,merchant_accountid,merchant_image,notes,instructions,tag_rule_tags,transaction_count,total_transaction_amount,first_transaction_date,last_transaction_date,rule_count,matching_rules,created_at,updated_at
 <merchant:1>,<uuid:14>,Corner Cafe,https://cafe.example,,,"Line one
-line ""two""",'-cmd,Coffee,2,-50.20,2025-03-10,2025-03-25,2,contains:CAFE | exact:CAFE 123,<instant>,<instant>
+line ""two""",'-cmd,Coffee | Weekend,2,-50.20,2025-03-10,2025-03-25,2,contains:CAFE | exact:CAFE 123,<instant>,<instant>
 <merchant:2>,<uuid:15>,Quiet Shop,,,,,,,0,0.00,,,0,,<instant>,<instant>",
   "contentType": "text/csv",
   "disposition": "attachment; filename="merchants_<today>.csv"; filename*=UTF-8''merchants_<today>.csv",

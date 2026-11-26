@@ -166,7 +166,7 @@ describe('the tag dialogs', () => {
     await waitFor(() => expect(tags.create).toHaveBeenCalledTimes(1));
     expect(tags.create.mock.calls[0]![0]).toEqual({
       name: ' Produce ', color: '#3B82F6', icon: 'Tag', description: 'fruit and veg', parent_id: 5, is_active: false,
-      is_report_root: false, report_flow_measure: 'effective',
+      is_report_root: false, report_flow_measure: 'actual',
     });
   });
 
@@ -204,7 +204,10 @@ describe('the tag dialogs', () => {
     await user.clear(name);
     await user.type(name, 'Food');
     await user.click(within(dialog).getByRole('switch', { name: /report namespace/ }));
-    await user.click(within(dialog).getByRole('radio', { name: /Actual/ }));
+    // The Sankey counts what happened (Actual) or what the budget planned (Planned): nothing else.
+    expect(within(dialog).getAllByRole('radio').map((radio) => radio.getAttribute('aria-labelledby') && document.getElementById(radio.getAttribute('aria-labelledby')!)?.textContent)).toEqual(['Actual', 'Planned']);
+    expect(within(dialog).getByRole('radio', { name: 'Actual' })).toBeChecked();
+    await user.click(within(dialog).getByRole('radio', { name: 'Planned' }));
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
 
     await waitFor(() => expect(tags.reportRoot).toHaveBeenCalledTimes(1));
@@ -212,7 +215,7 @@ describe('the tag dialogs', () => {
       uuid: 'tag-5',
       data: { name: 'Food', color: '#2563eb', icon: 'Tag', description: 'food', parent_id: null, is_active: true },
     });
-    expect(tags.reportRoot.mock.calls[0]![0]).toEqual({ uuid: 'tag-5', data: { is_report_root: true, report_flow_measure: 'actual' } });
+    expect(tags.reportRoot.mock.calls[0]![0]).toEqual({ uuid: 'tag-5', data: { is_report_root: true, report_flow_measure: 'allocated' } });
   });
 });
 

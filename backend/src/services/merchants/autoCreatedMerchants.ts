@@ -18,7 +18,7 @@ import { getDb } from '../../db/withTenant.js';
  * The flag alone isn't trusted. A merchant is auto-created only while nothing a person did
  * points at it either: no website, account id, image, instructions or auto-tag, no note but the
  * import's, no matching rules, and no budget item, recurring item, budget-item rule, attachment,
- * tag, note (annotation) or balance-adjustment setting naming it. Each of those inserts locks the
+ * tag rule, tag, note (annotation) or balance-adjustment setting naming it. Each of those inserts locks the
  * merchant's row (a foreign key, or the polymorphic references' trigger), so under the take's
  * FOR UPDATE none can start meanwhile.
  */
@@ -35,13 +35,13 @@ export function autoCreatedMerchant(alias: string): RawBuilder<boolean> {
     AND ${m('merchant_accountid')} IS NULL
     AND ${m('merchant_image')} IS NULL
     AND ${m('instructions')} IS NULL
-    AND ${m('transaction_auto_tag_id')} IS NULL
     AND (${m('notes')} IS NULL OR ${m('notes')} = ${AUTO_CREATED_MERCHANT_NOTE})
     AND NOT EXISTS (SELECT 1 FROM merchant_matching_rules mr WHERE mr.merchant_id = ${m('id')})
     AND NOT EXISTS (SELECT 1 FROM budget_items bi WHERE bi.merchant_id = ${m('id')})
     AND NOT EXISTS (SELECT 1 FROM recurring r WHERE r.merchant_id = ${m('id')})
     AND NOT EXISTS (SELECT 1 FROM budget_item_matching_rules bir WHERE bir.merchant_id = ${m('id')})
     AND NOT EXISTS (SELECT 1 FROM attachments at WHERE at.merchant_id = ${m('id')})
+    AND NOT EXISTS (SELECT 1 FROM tag_rule_references tr WHERE tr.merchant_id = ${m('id')})
     AND NOT EXISTS (SELECT 1 FROM taggings tg WHERE tg.taggable_type = 'merchant' AND tg.taggable_id = ${m('id')})
     AND NOT EXISTS (SELECT 1 FROM annotations an WHERE an.subject_type = 'merchant' AND an.subject_id = ${m('id')})
     AND NOT EXISTS (SELECT 1 FROM tenants tn WHERE tn.id = current_tenant_id() AND tn.balance_adjustment_merchant_id = ${m('id')})

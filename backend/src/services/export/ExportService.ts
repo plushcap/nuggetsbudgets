@@ -322,7 +322,7 @@ const MERCHANT_HEADERS = [
   'merchant_image',
   'notes',
   'instructions',
-  'auto_tag_name',
+  'tag_rule_tags',
   'transaction_count',
   'total_transaction_amount',
   'first_transaction_date',
@@ -554,7 +554,7 @@ export class ExportService {
         m.merchant_image,
         m.notes,
         m.instructions,
-        tg.name AS auto_tag_name,
+        rule_tags.names AS tag_rule_tags,
         tx.transaction_count,
         COALESCE(tx.total_amount, 0.00) AS total_transaction_amount,
         ${calendarDate('tx.first_date')} AS first_transaction_date,
@@ -565,7 +565,13 @@ export class ExportService {
         ${instant('m.updated_at')} AS updated_at
       FROM ${keyRows(ids, from, to)}
       JOIN merchants m ON m.id = k.id
-      LEFT JOIN tags tg ON m.transaction_auto_tag_id = tg.id
+      CROSS JOIN LATERAL (
+        SELECT STRING_AGG(DISTINCT tg.name, ' | ' ORDER BY tg.name) AS names
+        FROM tag_rule_references ref
+        JOIN tag_rules r ON r.id = ref.tag_rule_id AND r.is_active
+        JOIN tags tg ON tg.id = r.tag_id
+        WHERE ref.merchant_id = m.id
+      ) rule_tags
       CROSS JOIN LATERAL (
         SELECT
           COUNT(*)::int AS transaction_count,

@@ -347,6 +347,11 @@ export async function deletionFacts(
   const { rows: occurrences } = await sql<{ uuid: string; budget_item_id: number; due_date: string }>`
     SELECT uuid, budget_item_id, due_date FROM bill_occurrences
      WHERE budget_item_id = ANY(${ids}::int[]) AND tenant_id = ${currentTenant} ORDER BY due_date`.execute(db);
+  const { rows: tagRules } = await sql<{ budget_item_id: number; uuid: string; name: string }>`
+    SELECT DISTINCT ref.budget_item_id, r.uuid, r.name, r.sort_order, r.id
+      FROM tag_rule_references ref JOIN tag_rules r ON r.id = ref.tag_rule_id
+     WHERE ref.budget_item_id = ANY(${ids}::int[]) AND ref.tenant_id = ${currentTenant}
+     ORDER BY r.sort_order, r.id`.execute(db);
   const { rows: spending } = await sql<{ budget_item_id: number; uuid: string; name: string }>`
     SELECT r.budget_item_id, p.uuid, p.name
       FROM retirement_spending_items r JOIN retirement_plans p ON p.id = r.plan_id
@@ -570,6 +575,7 @@ export async function deletionFacts(
           rows: plans.length,
           plans: [...new Map(plans.map((row) => [row.uuid, { uuid: row.uuid, name: row.name }])).values()],
         },
+        tag_rules: tagRules.filter((rule) => rule.budget_item_id === item.id).map((rule) => ({ uuid: rule.uuid, name: rule.name })),
         tags: tags.get(item.id) ?? 0,
         notes: notes.get(item.id) ?? 0,
         alerts: alerts.get(item.id) ?? 0,

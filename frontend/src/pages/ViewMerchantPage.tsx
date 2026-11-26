@@ -16,7 +16,6 @@ import {
   useBudgetItemsQuery,
   useBulkUpdateTransactionsMutation,
   useDeleteMerchantMutation,
-  useTagsQuery,
   invalidateTransactionData,
 } from '../hooks/queries';
 import { useChartTheme } from '../hooks/useChartTheme';
@@ -58,6 +57,8 @@ import DeleteMerchantDialog from '../components/merchants/DeleteMerchantDialog';
 import MergeDuplicatesDialog, { type DuplicateCandidate } from '../components/merchants/MergeDuplicatesDialog';
 import MergeMerchantDialog from '../components/merchants/MergeMerchantDialog';
 import { merchantPaths } from '../components/merchants/merchantFields';
+import TagRulesCard from '../components/tagRules/TagRulesCard';
+import { tagRulePaths } from '../components/tagRules/tagRulePaths';
 import { logger } from '../utils/logger';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { websiteHref } from '../utils/safeUrls';
@@ -192,7 +193,6 @@ const ViewMerchantPage: React.FC = () => {
   const merchant = merchantQuery.data ?? null;
   const { data: allMerchants = EMPTY_LIST } = useMerchantsQuery({ lite: true });
   const { data: budgetItems = EMPTY_LIST } = useBudgetItemsQuery();
-  const { data: tags = EMPTY_LIST } = useTagsQuery();
   const spendingQuery = useMerchantSpendingQuery(merchantUuid);
   const spending = spendingQuery.data;
   const [dialog, setDialog] = useState<OpenDialog>(null);
@@ -475,7 +475,6 @@ const ViewMerchantPage: React.FC = () => {
 
   const website = merchant.merchant_website;
   const websiteLink = website ? websiteHref(website) : null;
-  const autoTag = merchant.transaction_auto_tag_id ? tags.find((tag) => tag.id === merchant.transaction_auto_tag_id) : undefined;
 
   // ---- The charts' one-line text alternatives ----------------------------------------------
   const firstMonth = monthlyData[0];
@@ -522,7 +521,6 @@ const ViewMerchantPage: React.FC = () => {
           }
         />
         {merchant.merchant_accountid && <KeyValueRow label="Account ID" value={merchant.merchant_accountid} />}
-        <KeyValueRow label="Auto-tag" value={autoTag?.name ?? '—'} />
         <KeyValueRow
           label="Rules"
           value={
@@ -534,6 +532,8 @@ const ViewMerchantPage: React.FC = () => {
         {transactionCount !== undefined && <KeyValueRow label="Transactions" value={transactionCount.toLocaleString()} />}
         <KeyValueRow label="Added" value={formatInstantDate(merchant.created_at, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })} />
       </KeyValueList>
+
+      <TagRulesCard filter={{ merchant_uuid: merchant.uuid }} what="merchant" addPath={tagRulePaths.addFor({ merchant: merchant.uuid })} />
 
       {merchant.notes && (
         <SectionCard label="Notes" padded>

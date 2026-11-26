@@ -13,6 +13,7 @@ import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { oneRow } from '../../utils/present.js';
 import { tenantMoneyText } from '../tenantMoneyFormat.js';
 import { BUDGET_ACTUAL_TYPES, budgetExpenseType, budgetItemStatus, sameBudgetItemKind, transactionType } from '@nuggets/shared';
+import { lockTagRulesIfNamed, repointTagRules } from '../tagRules/TagRuleService.js';
 
 const logger = createLogger({ service: 'BudgetItemArchiveService' });
 
@@ -413,6 +414,9 @@ export class BudgetItemArchiveService {
    */
   async merge(uuid: string, intoUuid: string, moveRules: boolean, userId: number): Promise<{ transactions: number; rules: number }> {
     if (uuid === intoUuid) throw new BudgetItemArchiveError('Choose a different budget item to merge into.', 400);
+    // The tag rules naming it are repointed: their lock first, before any write.
+    const merged = await getDb().selectFrom('budget_items').select('id').where('uuid', '=', uuid).executeTakeFirst();
+    if (merged) await lockTagRulesIfNamed('budget_item', [merged.id]);
     await lockBudgetItemRows('retire', 'nothing was merged');
     await lockOrBusy(async () => {
       await sql`
@@ -584,6 +588,8 @@ export class BudgetItemArchiveService {
     }
 
     await this.markArchived(item);
+    // The tag rules naming it name the item its history moved to.
+    await repointTagRules('budget_item', item.id, into.id);
     const result = { transactions: Number(moved.numUpdatedRows), rules: Number(rules?.numUpdatedRows ?? 0) };
     logger.info({ userId, budgetItem: uuid, into: intoUuid, ...result }, 'Merged a budget item into another and archived it');
     return result;

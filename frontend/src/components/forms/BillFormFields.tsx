@@ -22,7 +22,7 @@ import Notice from '../Notice';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 import { fieldErrorProps, fieldErrorDescribedBy } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
-import { AppearanceFields, AutoTagField, CategoryField, InstructionsField, NotesField, OptionalDate, PriorityField, TagFields, asBudgetItemForm } from './budgetItemFormParts';
+import { AppearanceFields, CategoryField, InstructionsField, NotesField, OptionalDate, PriorityField, TagFields, asBudgetItemForm } from './budgetItemFormParts';
 import type { StartingBalanceDateControl } from '../budget/DefinitionLock';
 
 /**
@@ -73,10 +73,6 @@ interface BillFormFieldsProps {
   tags: Tag[];
   selectedTags: Tag[];
   onTagsChange: (tags: Tag[]) => void;
-  autoTag: Tag | null;
-  onAutoTagChange: (tag: Tag | null) => void;
-  /** Existing item uuid for the report-namespace selector; null until created. */
-  budgetItemUuid?: string | null | undefined;
   /** Live budget figures for the validation calc; null on the add page. */
   currentBudgetData?: BillCurrentBudgetData | null;
   /** Something before the name, in the first group, which then has no heading: the add page's kind switch. */
@@ -130,9 +126,6 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
   tags,
   selectedTags,
   onTagsChange,
-  autoTag,
-  onAutoTagChange,
-  budgetItemUuid = null,
   currentBudgetData = null,
   leading,
   kindLocked = null,
@@ -436,8 +429,7 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
 
       <FormSection title="More" collapsible defaultOpen={moreOpen} forceOpen={moreHasError}>
         <AppearanceFields form={shared} idPrefix={fieldId} defaultIcon={DEFAULT_ICON} defaultColor={DEFAULT_COLOR} disabled={loading} />
-        <AutoTagField idPrefix={fieldId} tags={tags} autoTag={autoTag} onAutoTagChange={onAutoTagChange} what="this bill" span="full" />
-        <TagFields idPrefix={fieldId} tags={tags} selectedTags={selectedTags} onTagsChange={onTagsChange} budgetItemUuid={budgetItemUuid} />
+        <TagFields idPrefix={fieldId} tags={tags} selectedTags={selectedTags} onTagsChange={onTagsChange} />
         <NotesField form={shared} idPrefix={fieldId} />
         <InstructionsField form={shared} idPrefix={fieldId} />
       </FormSection>

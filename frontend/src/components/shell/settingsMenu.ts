@@ -24,6 +24,7 @@ import {
   UsersRound,
   ListTree,
   Briefcase,
+  Tags,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { mayUseSettingsPage, settingsPage, settingsPageAt, type SettingsPageKey } from '../settingsAccess';
@@ -89,6 +90,7 @@ const TENANT: SettingsMenuItem[] = [
   page('household-people', UsersRound, 'Who is in the household: names, birth dates, relationships'),
   page('employers', Briefcase, 'Who pays the paychecks, and how their stubs’ line items are filed'),
   page('budget-matching', Target, 'Rules that file imported transactions under budget items'),
+  page('tag-rules', Tags, 'Rules that tag transactions and budget items'),
   page('budget-periods', RefreshCw, 'The months of the budget'),
   page('export', Download, 'Transactions and other data as CSV files'),
   page('data-management', Trash2, 'Delete transaction data, with a backup first', { danger: true }),

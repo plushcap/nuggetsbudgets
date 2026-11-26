@@ -61,8 +61,6 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useRemoveAccountFromGoalMutation: mutation(writes.unlinkAccount),
   };
 });
-// The report-tag selects a budget item has: a goal has none (its tags went with the budget).
-vi.mock('../../components/BudgetItemNamespaceTags', () => ({ default: () => <p>Report tag selects</p> }));
 
 vi.mock('react-router-dom', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-router-dom')>();
@@ -96,7 +94,7 @@ describe('EditGoalPage links and image', () => {
     expect(screen.getByText('From accounts').closest('.kv-row')).toHaveTextContent('$900.00');
     expect(screen.queryByText(/envelope/i)).not.toBeInTheDocument();
     expect(screen.queryByText('From envelopes')).not.toBeInTheDocument();
-    expect(screen.queryByText('Report tag selects')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Tag rules' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Unlink Travel/ })).not.toBeInTheDocument();
   });
 

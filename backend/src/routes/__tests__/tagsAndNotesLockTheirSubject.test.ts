@@ -204,17 +204,17 @@ describe('tags and notes on accounts, merchants and budget items against their d
       send: (item: Row) => request(app).post(`/api/tags/budget-items/${item.uuid}/tags`).send({ tag_id: tagId }),
     },
     {
-      name: 'PUT /api/tags/budget-items/:uuid/namespace/:rootUuid',
+      name: "POST /api/tags/budget-items/:uuid/tags with a report root's tag, replacing the one there",
       kind: 'budget_item' as const,
-      prepare: async () => {
+      prepare: async (item: Row) => {
         const root = (await tenant.pool.query<Row>(`INSERT INTO tags (name, is_report_root) VALUES ($1, true) RETURNING id, uuid`, [`Subject lock root ${++seq}`])).rows[0];
-        const child = (await tenant.pool.query<Row>(`INSERT INTO tags (name, parent_id) VALUES ($1, $2) RETURNING id, uuid`, [`Subject lock child ${++seq}`, root.id])).rows[0];
-        return { root, child };
+        const child = async () =>
+          (await tenant.pool.query<Row>(`INSERT INTO tags (name, parent_id) VALUES ($1, $2) RETURNING id, uuid`, [`Subject lock child ${++seq}`, root.id])).rows[0];
+        const had = await child();
+        await tenant.pool.query(`INSERT INTO taggings (tag_id, taggable_type, taggable_id) VALUES ($1, 'budget_item', $2)`, [had.id, item.id]);
+        return { chosen: await child() };
       },
-      send: (item: Row, ctx: unknown) => {
-        const { root, child } = ctx as { root: Row; child: Row };
-        return request(app).put(`/api/tags/budget-items/${item.uuid}/namespace/${root.uuid}`).send({ tag_uuid: child.uuid });
-      },
+      send: (item: Row, ctx: unknown) => request(app).post(`/api/tags/budget-items/${item.uuid}/tags`).send({ tag_id: (ctx as { chosen: Row }).chosen.id }),
     },
     {
       name: "POST /api/annotations (a reply to an account's thread)",

@@ -432,6 +432,13 @@ member          GET    /api/settings/general
 tenantAdmin     POST   /api/settings/general
 member          GET    /api/settings/timezones
 deploymentAdmin GET    /api/status
+member          GET    /api/tag-rules
+member          POST   /api/tag-rules
+member          DELETE /api/tag-rules/:uuid
+member          GET    /api/tag-rules/:uuid
+member          PUT    /api/tag-rules/:uuid
+member          PUT    /api/tag-rules/order
+member          POST   /api/tag-rules/test
 member          GET    /api/tags
 member          POST   /api/tags
 member          DELETE /api/tags/:uuid
@@ -443,9 +450,6 @@ member          GET    /api/tags/:uuid/summary
 member          GET    /api/tags/:uuid/timeseries
 member          GET    /api/tags/:uuid/transactions
 member          GET    /api/tags/:uuid/transactions/:transactionUuid/neighbours
-member          POST   /api/tags/auto-tag/budget-item/:budgetItemUuid
-member          POST   /api/tags/auto-tag/merchant/:merchantUuid
-member          PUT    /api/tags/budget-items/:budgetItemUuid/namespace/:rootTagUuid
 member          GET    /api/tags/budget-items/:budgetItemUuid/tags
 member          POST   /api/tags/budget-items/:budgetItemUuid/tags
 member          DELETE /api/tags/budget-items/:budgetItemUuid/tags/:tagId

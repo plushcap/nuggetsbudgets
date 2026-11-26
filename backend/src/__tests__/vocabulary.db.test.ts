@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Pool } from 'pg';
-import { CONTROL_PLANE_VOCABULARIES, RETIREMENT_VOCABULARIES, TENANT_VOCABULARIES } from '@nuggets/shared';
+import { CONTROL_PLANE_VOCABULARIES, RETIREMENT_VOCABULARIES, TAG_RULE_VOCABULARIES, TENANT_VOCABULARIES } from '@nuggets/shared';
 import { TENANT_SETTING_KEYS } from '../services/tenantSettings.js';
 
 /**
@@ -25,6 +25,7 @@ const BACKEND_LISTS: Readonly<Record<string, readonly string[]>> = {
 const VOCABULARIES: Readonly<Record<string, readonly string[]>> = {
   ...TENANT_VOCABULARIES,
   ...RETIREMENT_VOCABULARIES,
+  ...TAG_RULE_VOCABULARIES,
   ...CONTROL_PLANE_VOCABULARIES,
   ...BACKEND_LISTS,
 };
@@ -43,6 +44,7 @@ const NOT_LISTS: Readonly<Record<string, string>> = {
   'retirement_plans.retirement_plans_settings_check': 'the settings are a JSON object',
   'retirement_basis_entries.retirement_basis_entries_distribution_check': 'a distribution is below 0, a pairing',
   'social_security_statements.social_security_statements_estimates_check': 'the estimates are a JSON object',
+  'tag_rules.tag_rules_conditions_check': 'the conditions are a JSON object',
   'social_security_statements.social_security_statements_earnings_check': 'the earnings are a JSON array',
   'accounts.accounts_tax_split_check': 'the split is a JSON object',
   'accounts.accounts_asset_mix_check': 'the mix is a JSON object',

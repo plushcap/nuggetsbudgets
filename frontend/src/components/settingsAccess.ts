@@ -40,6 +40,8 @@ const PAGES = {
   merchants: { title: 'Merchants', level: 'member', ledger: true },
   institutions: { title: 'Institutions', level: 'member', ledger: true },
   'budget-matching': { title: 'Budget matching', level: 'member', ledger: true },
+  // /api/tag-rules/*: member routes (every member may tag the ledger's data).
+  'tag-rules': { title: 'Tag rules', level: 'member', ledger: true },
   'budget-periods': { title: 'Budget periods', level: 'member', ledger: true },
   'notification-rules': { title: 'Notifications', level: 'member', ledger: true },
   export: { title: 'Export', level: 'member', ledger: true },

@@ -206,6 +206,8 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['* /api/budget-periods/*', 'member'],
   ['* /api/categories/*', 'member'],
   ['* /api/tags/*', 'member'],
+  ['* /api/tag-rules', 'member'],
+  ['* /api/tag-rules/*', 'member'],
   ['* /api/reports/*', 'member'],
   ['* /api/institutions/*', 'member'],
   ['* /api/merchants/*', 'member'],

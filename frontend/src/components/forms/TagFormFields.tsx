@@ -115,12 +115,11 @@ const TagFormFields: React.FC<TagFormFieldsProps> = ({ idPrefix, control, regist
 
 export default TagFormFields;
 
-/** The tag report's flow measures, recommended first, and what each sums. */
-const FLOW_MEASURE_ORDER = ['effective', 'actual', 'allocated'] as const satisfies readonly TagReportFlowMeasure[];
+/** The tag report's flow measures, and what each sums. */
+const FLOW_MEASURE_ORDER = ['actual', 'allocated'] as const satisfies readonly TagReportFlowMeasure[];
 const FLOW_MEASURE_HELP: Record<TagReportFlowMeasure, string> = {
-  effective: 'Transactions for income and items that don’t roll over; allocations for envelopes and items that do.',
-  actual: 'Always sums transactions. Misses allocation moves between items.',
-  allocated: 'Always sums budget allocations. Income items usually show zero.',
+  actual: 'The transactions: what came in and went out.',
+  allocated: 'The budget items’ planned amounts: what the budget meant to happen.',
 };
 
 /**
@@ -138,7 +137,7 @@ export const TagReportNamespaceFields: React.FC<{ control: Control<TagFormData> 
           <ToggleField
             id="edit-tag-report-root"
             label="Use as report namespace"
-            hint="The root of a reporting hierarchy in Money flow. A budget item carries at most one tag per namespace."
+            hint="The root of a reporting hierarchy in Money flow. A transaction or budget item carries at most one of its tags: one put on by hand, else the first matching tag rule’s."
             checked={field.value}
             onCheckedChange={field.onChange}
           />
@@ -153,7 +152,7 @@ export const TagReportNamespaceFields: React.FC<{ control: Control<TagFormData> 
               <RadioGroup.Root
                 aria-labelledby="flow-measure-label"
                 value={field.value}
-                onValueChange={(value) => field.onChange(oneOf(TAG_REPORT_FLOW_MEASURES, value) ?? 'effective')}
+                onValueChange={(value) => field.onChange(oneOf(TAG_REPORT_FLOW_MEASURES, value) ?? 'actual')}
               >
                 <Flex direction="column" gap="2">
                   {FLOW_MEASURE_ORDER.map((measure) => (
@@ -168,7 +167,7 @@ export const TagReportNamespaceFields: React.FC<{ control: Control<TagFormData> 
                         />
                         <Box as="span" display="block">
                           <Text id={`flow-measure-${measure}-label`} size="2" weight="medium">
-                            {measure === 'effective' ? `${TAG_REPORT_FLOW_MEASURE_LABELS[measure]} (recommended)` : TAG_REPORT_FLOW_MEASURE_LABELS[measure]}
+                            {TAG_REPORT_FLOW_MEASURE_LABELS[measure]}
                           </Text>
                           <Box as="span" display="block">
                             <Text id={`flow-measure-${measure}-help`} color="gray" className={SMALL_TEXT}>

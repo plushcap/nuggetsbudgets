@@ -13,6 +13,7 @@
  *   Budget item (bill/expense/income) CRUD ........ budgetKeys.all + categoryKeys.all (budget item counts)
  *   Goal CRUD / account link ...................... goalKeys.all + accountKeys.all (a goal isn't in the budget)
  *   Category/Merchant/Tag/Institution CRUD ........ own key + transactionKeys.all (rendered names)
+ *   Tag rule CRUD / order ......................... tagRuleKeys.all + tags + transactions + reports (the rules run again)
  *   Import run / delete / template change ......... importKeys.all + invalidateTransactionData
  *   Close-out / transfer money / balance maint .... invalidateTransactionData
  *   Account create (opening balance) ............... invalidateTransactionData
@@ -68,6 +69,19 @@ export const tagKeys = {
   all: ['tags'] as const,
   list: () => [...tagKeys.all, 'list'] as const,
   detail: (uuid: string) => [...tagKeys.all, 'detail', uuid] as const,
+};
+
+/**
+ * Tag rules: the ledger's list (or a filtered one: a merchant's, a budget item's), one rule, and a
+ * draft's preview. A rule write runs every rule again, so it also invalidates the tags, the
+ * transactions (their tags) and the reports (the Sankey counts by tag).
+ */
+export const tagRuleKeys = {
+  all: ['tagRules'] as const,
+  lists: () => [...tagRuleKeys.all, 'list'] as const,
+  list: (filter: Record<string, unknown>) => [...tagRuleKeys.lists(), filter] as const,
+  detail: (uuid: string) => [...tagRuleKeys.all, 'detail', uuid] as const,
+  test: (draft: unknown) => [...tagRuleKeys.all, 'test', draft] as const,
 };
 
 export const importKeys = {

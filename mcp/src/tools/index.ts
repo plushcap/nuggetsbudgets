@@ -8,6 +8,7 @@ import { registerBudgetPeriodTools } from './budget_periods.js';
 import { registerAccountTools } from './accounts.js';
 import { registerGoalTools } from './goals.js';
 import { registerTagTools } from './tags.js';
+import { registerTagRuleTools } from './tagRules.js';
 import { registerBudgetMatchingRuleTools } from './budget_matching_rules.js';
 import { registerTransferTools } from './transfers.js';
 import { registerInvestmentTools } from './investments.js';
@@ -27,6 +28,7 @@ export function registerAllTools(server: McpServer, ctx: ToolContext): void {
   registerAccountTools(server, ctx);
   registerGoalTools(server, ctx);
   registerTagTools(server, ctx);
+  registerTagRuleTools(server, ctx);
   registerBudgetMatchingRuleTools(server, ctx);
   registerTransferTools(server, ctx);
   registerInvestmentTools(server, ctx);

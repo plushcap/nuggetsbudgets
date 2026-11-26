@@ -219,12 +219,18 @@ export const TOKEN_ROUTES: readonly string[] = [
 
   'GET /api/settings/general',
 
+  'GET /api/tag-rules',
+  'POST /api/tag-rules',
+  'POST /api/tag-rules/test',
+  'PUT /api/tag-rules/order',
+  'GET /api/tag-rules/:uuid',
+  'PUT /api/tag-rules/:uuid',
+  'DELETE /api/tag-rules/:uuid',
   'GET /api/tags',
   'POST /api/tags',
   'GET /api/tags/:uuid',
   'PUT /api/tags/:uuid',
   'PUT /api/tags/:uuid/report-root',
-  'PUT /api/tags/budget-items/:budgetItemUuid/namespace/:rootTagUuid',
   'GET /api/tags/budget-items/:budgetItemUuid/tags',
   'POST /api/tags/budget-items/:budgetItemUuid/tags',
   'DELETE /api/tags/budget-items/:budgetItemUuid/tags/:tagId',
@@ -252,6 +258,7 @@ const READ_METHODS = new Set(['GET', 'HEAD']);
  */
 export const READ_ONLY_POSTS: readonly string[] = [
   'POST /api/merchants/:uuid/test-rules',
+  'POST /api/tag-rules/test',
 ];
 
 const ID_SEGMENT = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+)$/i;

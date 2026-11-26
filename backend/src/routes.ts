@@ -22,6 +22,7 @@ import { createBudgetItemHistoryRoutes } from './routes/budgetItemHistory.js';
 import { createBillRoutes } from './routes/bills.js';
 import { createCategoriesRoutes } from './routes/categories.js';
 import { createTagsRoutes } from './routes/tags.js';
+import { createTagRulesRoutes } from './routes/tagRules.js';
 import { createReportsRoutes } from './routes/reports.js';
 import { createInstitutionsRoutes } from './routes/institutions.js';
 import { createMerchantsRoutes } from './routes/merchants.js';
@@ -149,6 +150,7 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
   app.use('/api/budget-periods', authenticateToken, resolveTenant, requireTenantMember, ids(createBudgetPeriodRoutes()));
   app.use('/api/categories', authenticateToken, resolveTenant, requireTenantMember, ids(createCategoriesRoutes()));
   app.use('/api/tags', authenticateToken, resolveTenant, requireTenantMember, ids(createTagsRoutes()));
+  app.use('/api/tag-rules', authenticateToken, resolveTenant, requireTenantMember, ids(createTagRulesRoutes()));
   app.use('/api/reports', authenticateToken, resolveTenant, requireTenantMember, ids(createReportsRoutes()));
   app.use('/api/institutions', authenticateToken, resolveTenant, requireTenantMember, ids(createInstitutionsRoutes()));
   app.use('/api/merchants', authenticateToken, resolveTenant, requireTenantMember, ids(createMerchantsRoutes()));

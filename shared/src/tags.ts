@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { QUERY_MAX_PAGE, queryCalendarDay, queryEnum, queryInt } from './primitives.js';
-import { TAG_REPORT_FLOW_MEASURES } from './vocabulary.js';
+import { TAG_REPORT_FLOW_MEASURES, taggingType } from './vocabulary.js';
 import { dayText, instant, nullableInstant, responseAmount, responseCount } from './responses.js';
 import { transactionResponseSchema } from './transactions.js';
 
@@ -35,7 +35,7 @@ export type TagUpdateInput = TagWriteInput;
 /** PUT /api/tags/:uuid/report-root body: mark or unmark a top-level tag as a report namespace root. */
 export const tagReportRootSchema = z.looseObject({
   is_report_root: z.boolean({ error: 'is_report_root (boolean) is required' }),
-  report_flow_measure: z.enum(TAG_REPORT_FLOW_MEASURES, { error: "report_flow_measure must be one of 'actual', 'allocated', 'effective'" }).optional(),
+  report_flow_measure: z.enum(TAG_REPORT_FLOW_MEASURES, { error: "report_flow_measure must be one of 'actual', 'allocated'" }).optional(),
 });
 export type TagReportRootInput = z.infer<typeof tagReportRootSchema>;
 
@@ -47,12 +47,6 @@ const taggingTagId = z
 /** POST /api/tags/transaction/:transactionUuid and /api/tags/budget-items/:budgetItemUuid/tags body. */
 export const taggingCreateSchema = z.looseObject({ tag_id: taggingTagId });
 export type TaggingCreateInput = z.infer<typeof taggingCreateSchema>;
-
-/** PUT /api/tags/budget-items/:budgetItemUuid/namespace/:rootTagUuid body: the tag to apply, or null to clear the namespace. */
-export const tagNamespaceSetSchema = z.looseObject({
-  tag_uuid: z.string({ error: 'tag_uuid must be a string (the tag to apply) or null (to clear)' }).nullable(),
-});
-export type TagNamespaceSetInput = z.infer<typeof tagNamespaceSetSchema>;
 
 const TAG_RANGE = 'start_date and end_date must be dates in YYYY-MM-DD form';
 /** The tag reports' optional range: inclusive calendar days. */
@@ -171,10 +165,24 @@ export const tagRowResponseSchema = tagResponseSchema
     updated_at: nullableInstant,
   });
 
+/**
+ * How a thing came to have a tag: a person (or a one-way tag rule: `manual`, which stays until a
+ * person takes it off) or a two-way tag rule (`auto`, which comes off when no rule gives it), and
+ * the rule, when one added it.
+ */
+const taggingOrigin = {
+  tagging_type: taggingType,
+  tag_rule_uuid: z.uuid().nullable(),
+  tag_rule_name: z.string().nullable(),
+};
+
 /** GET /api/tags/transaction/:transactionUuid: the transaction's tags by name, with their paths. */
 export const transactionTagsResponseSchema = z.array(
-  tagResponseSchema.pick({ id: true, uuid: true, name: true, color: true, icon: true, parent_id: true, level: true, hierarchy_path: true })
+  tagResponseSchema
+    .pick({ id: true, uuid: true, name: true, color: true, icon: true, parent_id: true, level: true, hierarchy_path: true })
+    .extend(taggingOrigin)
 );
+export type TransactionTagWithOrigin = z.infer<typeof transactionTagsResponseSchema>[number];
 
 /** GET /api/tags/budget-items/:budgetItemUuid/tags: the item's tags by namespace, then name. */
 export const budgetItemTagsResponseSchema = z.array(
@@ -182,7 +190,9 @@ export const budgetItemTagsResponseSchema = z.array(
     id: true, uuid: true, name: true, color: true, icon: true, parent_id: true, level: true, hierarchy_path: true,
     report_root_id: true, report_root_uuid: true, report_root_name: true,
   }).required({ hierarchy_path: true, report_root_id: true, report_root_uuid: true, report_root_name: true })
+    .extend(taggingOrigin)
 );
+export type BudgetItemTag = z.infer<typeof budgetItemTagsResponseSchema>[number];
 
 /** PUT /api/tags/:uuid/report-root: the tag marked or unmarked. */
 export const tagReportRootSetResponseSchema = z.object({
@@ -223,17 +233,6 @@ export const transactionTaggingResponseSchema = z.object({ id: z.number().int(),
 export const budgetItemTaggingResponseSchema = tagDoneResponseSchema.extend({
   tagging: z.object({ id: z.number().int(), uuid: z.uuid() }),
 });
-
-/** PUT /api/tags/budget-items/:budgetItemUuid/namespace/:rootTagUuid: the tagging written, or null once cleared. */
-export const tagNamespaceSetResponseSchema = tagDoneResponseSchema.extend({
-  tagging: z
-    .object({ id: z.number().int(), uuid: z.uuid(), tag_id: z.number().int(), report_root_id: z.number().int().nullable() })
-    .nullable(),
-});
-export type TagNamespaceSetResponse = z.infer<typeof tagNamespaceSetResponseSchema>;
-
-/** POST /api/tags/auto-tag/budget-item/:uuid and /auto-tag/merchant/:uuid: how many transactions were tagged again. */
-export const autoTagResponseSchema = tagDoneResponseSchema.extend({ updatedCount: z.number().int() });
 
 /** GET /api/tags/:uuid/summary: the count and totals of the tag's transactions and its descendants', each once. */
 export const tagSummaryResponseSchema = z.object({

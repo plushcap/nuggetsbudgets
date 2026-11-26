@@ -1,16 +1,14 @@
 import React, { useId } from 'react';
 import { type UseFormReturn } from 'react-hook-form';
 import { TextField, TextArea } from '@radix-ui/themes';
-import type { Tag } from '../../services/api';
 import FormSection, { FormField, fieldHintId } from '../FormSection';
-import SingleTagSelector from '../SingleTagSelector';
 import { fieldErrorProps } from './FieldError';
 
 /**
  * Merchant form shape + defaults, co-located with the shared fields component.
- * Create and edit share the same fields including the transaction auto-tag —
- * the add page sends it in the create payload, the edit page persists it on
- * save. Each page supplies the logo field through `imageSlot`.
+ * Create and edit share the same fields; each page supplies the logo field through
+ * `imageSlot`. A tag for the merchant's transactions is a tag rule's (the edit and view pages
+ * list the merchant's).
  */
 export interface MerchantFormData {
   name: string;
@@ -33,9 +31,6 @@ export const createDefaultMerchantForm = (): MerchantFormData => ({
 
 interface MerchantFormFieldsProps {
   form: UseFormReturn<MerchantFormData>;
-  tags: Tag[];
-  autoTag: Tag | null;
-  onAutoTagChange: (tag: Tag | null) => void;
   /** The page's logo field (MerchantImageField), which comes first. */
   imageSlot?: React.ReactNode;
   /**
@@ -47,14 +42,11 @@ interface MerchantFormFieldsProps {
 
 /**
  * The add and edit merchant forms' fields, as the groups of an entry form (`FormSection`s): the
- * logo, name and website, the auto-tag and the agent's instructions, then the rarely used
+ * logo, name and website and the agent's instructions, then the rarely used
  * account id and notes folded under "More". The page supplies the card and the buttons.
  */
 const MerchantFormFields: React.FC<MerchantFormFieldsProps> = ({
   form,
-  tags,
-  autoTag,
-  onAutoTagChange,
   imageSlot,
   moreOpen = false,
 }) => {
@@ -86,22 +78,6 @@ const MerchantFormFields: React.FC<MerchantFormFieldsProps> = ({
             placeholder="https://"
             {...register('merchant_website')}
             {...fieldErrorProps(id('website'), errors.merchant_website)}
-          />
-        </FormField>
-
-        <FormField
-          label="Auto-tag"
-          htmlFor={id('auto-tag')}
-          labelId={id('auto-tag-label')}
-          hint="Added to every transaction from this merchant. It overrides a budget item’s auto-tag."
-        >
-          <SingleTagSelector
-            aria-labelledby={id('auto-tag-label')}
-            aria-describedby={fieldHintId(id('auto-tag'))}
-            selectedTag={autoTag}
-            onChange={onAutoTagChange}
-            tags={tags}
-            placeholder="None"
           />
         </FormField>
 

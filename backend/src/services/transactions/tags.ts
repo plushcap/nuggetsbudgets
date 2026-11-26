@@ -1,11 +1,9 @@
-import { sql } from 'kysely';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { invalidBulkTagReference, notFound } from './refusal.js';
 import { tagIdByUuid } from './lookup.js';
 import { lockTransactionsForReference } from './locks.js';
-import { isTagDeletedMeanwhile } from '../tags/TaggingService.js';
-import { taggableType } from '@nuggets/shared';
+import { isTagDeletedMeanwhile, tagManyByHand, untagByHand } from '../tags/TaggingService.js';
 
 /**
  * Tagging one transaction (POST/DELETE /api/transactions/:uuid/tags/:tagUuid), and several
@@ -27,15 +25,14 @@ async function resolve(uuid: string, tagUuid: string): Promise<{ transactionId: 
   return { transactionId, tagId };
 }
 
-/** Tag a transaction; tagging it again changes nothing. */
-export async function addTransactionTag(uuid: string, tagUuid: string): Promise<void> {
+/**
+ * Tag a transaction by hand; tagging it again changes nothing. A tag of a report root replaces
+ * the root's tag it had, a rule's tag becomes the person's (TaggingService).
+ */
+export async function addTransactionTag(uuid: string, tagUuid: string, userId: number | null = null): Promise<void> {
   const { transactionId, tagId } = await resolve(uuid, tagUuid);
   try {
-    await getDb()
-      .insertInto('taggings')
-      .values({ tag_id: tagId, taggable_type: 'transaction', taggable_id: transactionId })
-      .onConflict((oc) => oc.columns(['tenant_id', 'tag_id', 'taggable_type', 'taggable_id']).doNothing())
-      .execute();
+    await tagManyByHand('transaction', [transactionId], [tagId], userId);
   } catch (err) {
     // Deleted since resolve() found it: the 404 resolve answers, not a 500.
     if (isTagDeletedMeanwhile(err)) throw notFound('Tag not found');
@@ -44,15 +41,13 @@ export async function addTransactionTag(uuid: string, tagUuid: string): Promise<
   logger.info({ transactionId, tagId }, 'Tag applied to transaction');
 }
 
-/** Take a tag off a transaction (nothing to take off is fine). */
-export async function removeTransactionTag(uuid: string, tagUuid: string): Promise<void> {
+/**
+ * Take a tag off a transaction by hand (nothing to take off is fine): no tag rule puts it back
+ * (TaggingService).
+ */
+export async function removeTransactionTag(uuid: string, tagUuid: string, userId: number | null = null): Promise<void> {
   const { transactionId, tagId } = await resolve(uuid, tagUuid);
-  await getDb()
-    .deleteFrom('taggings')
-    .where('tag_id', '=', tagId)
-    .where('taggable_type', '=', taggableType.enum.transaction)
-    .where('taggable_id', '=', transactionId)
-    .execute();
+  await untagByHand('transaction', transactionId, tagId, userId);
   logger.info({ transactionId, tagId }, 'Tag removed from transaction');
 }
 
@@ -82,17 +77,9 @@ export async function addTagsToTransactions(
   const tagIds = tags.map((tag) => tag.id);
 
   try {
-    const { rows } = await sql<{ id: number }>`
-      INSERT INTO taggings (tag_id, taggable_type, taggable_id, user_id, type)
-      SELECT tag.id, ${taggableType.enum.transaction}, tx.id, ${userId}, 'manual'
-        FROM unnest(${transactionIds}::int[]) AS tx(id)
-       CROSS JOIN unnest(${tagIds}::int[]) AS tag(id)
-       ORDER BY tx.id, tag.id
-      ON CONFLICT (tenant_id, tag_id, taggable_type, taggable_id) DO NOTHING
-      RETURNING id
-    `.execute(getDb());
-    logger.info({ transactions: transactionIds.length, tags: tagIds.length, added: rows.length }, 'Tags applied to transactions');
-    return { added: rows.length };
+    const added = await tagManyByHand('transaction', transactionIds, tagIds, userId);
+    logger.info({ transactions: transactionIds.length, tags: tagIds.length, added }, 'Tags applied to transactions');
+    return { added };
   } catch (err) {
     // Deleted since the lookup found it: the 400 the lookup answers, not a 500.
     if (isTagDeletedMeanwhile(err)) throw invalidBulkTagReference('tagUuids');

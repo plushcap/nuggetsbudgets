@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import express, { type Express } from 'express';
 import { createTagsRoutes } from '../tags.js';
+import { createTagRulesRoutes } from '../tagRules.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
 /**
@@ -33,6 +34,8 @@ describe('Tag routes: reports, hierarchy rules and taggings', () => {
   let tenant: TestTenant;
   let app: Express;
   const missing = '00000000-0000-7000-8000-000000000000';
+  /** The refusal of a report root, or a move, that would give one thing two tags of a root by hand. */
+  const NAMESPACE_CONFLICT = 'This would put two tags of the same report on one transaction or budget item that has both by hand. Take one of them off first.';
 
   const one = async <T,>(text: string, values: unknown[] = []) => (await tenant.pool.query(text, values)).rows[0] as T;
 
@@ -61,6 +64,7 @@ describe('Tag routes: reports, hierarchy rules and taggings', () => {
     app.use(express.json());
     app.use(tenant.context());
     app.use('/api/tags', createTagsRoutes());
+    app.use('/api/tag-rules', createTagRulesRoutes());
   });
 
   afterAll(async () => {
@@ -206,18 +210,31 @@ describe('Tag routes: reports, hierarchy rules and taggings', () => {
       expect(february.body.breakdown.map((s: { name: string }) => s.name)).toEqual(['Garden', 'Kitchen']);
     });
 
+    it('refuses to make Home a report root while a transaction has two of its tags by hand', async () => {
+      // A thing has one tag of each report root; two of Home's are on the Garden-and-Kitchen
+      // transaction (and Home and Seeds on the bulbs), all put on by hand.
+      const res = await request(app).put(`/api/tags/${home.uuid}/report-root`).send({ is_report_root: true }).expect(409);
+      expect(res.body).toEqual({ error: 'Namespace conflict', code: 'NAMESPACE_CONFLICT', message: NAMESPACE_CONFLICT });
+      expect(await one(`SELECT is_report_root FROM tags WHERE id = $1`, [home.id])).toEqual({ is_report_root: false });
+    });
+
     it('lists report roots with their descendant and budget-item tagging counts', async () => {
-      await request(app).put(`/api/tags/${home.uuid}/report-root`).send({ is_report_root: true }).expect(200);
+      const root = await tag('Household');
+      const branch = await tag('Household branch', root.id);
+      const leaf = await tag('Household leaf', branch.id);
+      const item = await one<{ id: number }>(`INSERT INTO budget_items (name) VALUES ('Household item') RETURNING id`);
+      await tenant.pool.query(`INSERT INTO taggings (tag_id, taggable_type, taggable_id) VALUES ($1, 'budget_item', $2)`, [leaf.id, item.id]);
+      await request(app).put(`/api/tags/${root.uuid}/report-root`).send({ is_report_root: true }).expect(200);
       try {
         const res = await request(app).get('/api/tags/report-roots').expect(200);
-        const row = res.body.find((r: { uuid: string }) => r.uuid === home.uuid);
+        const row = res.body.find((r: { uuid: string }) => r.uuid === root.uuid);
         expect(Object.keys(row).sort()).toEqual([
           'budget_item_tagging_count', 'color', 'created_at', 'descendant_count', 'description', 'icon', 'id', 'name',
           'report_flow_measure', 'updated_at', 'uuid',
         ]);
-        expect(row).toMatchObject({ descendant_count: '3', budget_item_tagging_count: '0', report_flow_measure: 'effective' });
+        expect(row).toMatchObject({ descendant_count: '2', budget_item_tagging_count: '1', report_flow_measure: 'actual' });
       } finally {
-        await request(app).put(`/api/tags/${home.uuid}/report-root`).send({ is_report_root: false }).expect(200);
+        await request(app).put(`/api/tags/${root.uuid}/report-root`).send({ is_report_root: false }).expect(200);
       }
     });
   });
@@ -321,22 +338,66 @@ describe('Tag routes: reports, hierarchy rules and taggings', () => {
       expect(reset.body).toMatchObject({ color: '#3B82F6', parent_id: null, sort_order: 0, is_active: false, level: 0 });
     });
 
-    it('answers 409 NAMESPACE_CONFLICT to a move that would give a budget item two tags of one namespace', async () => {
+    it('answers 409 NAMESPACE_CONFLICT to a move that would give a budget item or a transaction two tags of one namespace', async () => {
       const root = await tag('Owner');
       await request(app).put(`/api/tags/${root.uuid}/report-root`).send({ is_report_root: true }).expect(200);
       const alice = await tag('Alice', root.id);
       const bob = await tag('Bob');
+      const carol = await tag('Carol');
       const item = await one<{ id: number }>(`INSERT INTO budget_items (name) VALUES ('Shared phone') RETURNING id`);
       await tenant.pool.query(`INSERT INTO taggings (tag_id, taggable_type, taggable_id) VALUES ($1, 'budget_item', $3), ($2, 'budget_item', $3)`, [
         alice.id, bob.id, item.id,
       ]);
+      const bill = await transaction('-60.00', '2026-03-04');
+      await tenant.pool.query(`INSERT INTO taggings (tag_id, taggable_type, taggable_id) VALUES ($1, 'transaction', $3), ($2, 'transaction', $3)`, [
+        alice.id, carol.id, bill.id,
+      ]);
 
-      const res = await request(app).put(`/api/tags/${bob.uuid}`).send({ name: 'Bob', parent_id: root.id }).expect(409);
-      expect(res.body).toEqual({
-        error: 'Namespace conflict',
-        code: 'NAMESPACE_CONFLICT',
-        message: 'Moving this tag would put two tags from the same report namespace on a single budget item. Resolve the conflicting taggings first.',
-      });
+      for (const [moved, name] of [[bob, 'Bob'], [carol, 'Carol']] as const) {
+        const res = await request(app).put(`/api/tags/${moved.uuid}`).send({ name, parent_id: root.id }).expect(409);
+        expect(res.body).toEqual({ error: 'Namespace conflict', code: 'NAMESPACE_CONFLICT', message: NAMESPACE_CONFLICT });
+        expect(await one(`SELECT parent_id FROM tags WHERE id = $1`, [moved.id])).toEqual({ parent_id: null });
+      }
+    });
+
+    it("moves a tag into a report root where a rule gave a thing its tag: the rules give again, and a hand tag of the root wins", async () => {
+      const root = await tag('Payer');
+      await request(app).put(`/api/tags/${root.uuid}/report-root`).send({ is_report_root: true }).expect(200);
+      const byHand = await tag('Payer by hand', root.id);
+      const ruled = await tag('Payer by rule');
+      const shop = await one<{ id: number; uuid: string }>(`INSERT INTO merchants (name) VALUES ('Payer shop') RETURNING id, uuid`);
+      const tagsOf = async (id: number) =>
+        (
+          await tenant.pool.query(
+            `SELECT t.name || ':' || g.type AS tag FROM taggings g JOIN tags t ON t.id = g.tag_id
+              WHERE g.taggable_type = 'transaction' AND g.taggable_id = $1 ORDER BY t.name`,
+            [id]
+          )
+        ).rows.map((r) => r.tag);
+      const atShop = async (amount: string) => {
+        const t = await transaction(amount, '2026-03-05');
+        await tenant.pool.query(`UPDATE transactions SET merchant_id = $1 WHERE id = $2`, [shop.id, t.id]);
+        return t;
+      };
+      const handTagged = await atShop('-7.00');
+      await tagTransaction(byHand.id, handTagged.id);
+      const plain = await atShop('-8.00');
+
+      const rule = await request(app)
+        .post('/api/tag-rules')
+        .send({ name: 'Payer shop', tag_uuid: ruled.uuid, conditions: { field: 'group', conditions: [{ field: 'merchant', uuids: [shop.uuid] }] } })
+        .expect(201);
+      try {
+        // Outside the root, the rule's tag goes on beside the hand tag.
+        expect(await tagsOf(handTagged.id)).toEqual(['Payer by hand:manual', 'Payer by rule:auto']);
+        expect(await tagsOf(plain.id)).toEqual(['Payer by rule:auto']);
+
+        await request(app).put(`/api/tags/${ruled.uuid}`).send({ name: 'Payer by rule', parent_id: root.id }).expect(200);
+        expect(await tagsOf(handTagged.id)).toEqual(['Payer by hand:manual']);
+        expect(await tagsOf(plain.id)).toEqual(['Payer by rule:auto']);
+      } finally {
+        await request(app).delete(`/api/tag-rules/${rule.body.uuid}`).expect(200);
+      }
     });
 
     // A move takes the tags below the moved one along. It checked only the new
@@ -465,7 +526,10 @@ describe('Tag routes: reports, hierarchy rules and taggings', () => {
 
       const list = await request(app).get(`/api/tags/transaction/${t.uuid}`).expect(200);
       expect(list.body).toEqual([
-        { id: child.id, uuid: child.uuid, name: 'Games', color: '#3B82F6', icon: 'Tag', parent_id: parent.id, level: 1, hierarchy_path: 'Fun → Games' },
+        {
+          id: child.id, uuid: child.uuid, name: 'Games', color: '#3B82F6', icon: 'Tag', parent_id: parent.id, level: 1, hierarchy_path: 'Fun → Games',
+          tagging_type: 'manual', tag_rule_uuid: null, tag_rule_name: null,
+        },
       ]);
 
       const removeMissing = await request(app).delete(`/api/tags/transaction/${missing}/tag/${child.id}`).expect(404);
@@ -499,6 +563,7 @@ describe('Tag routes: reports, hierarchy rules and taggings', () => {
         {
           id: t.id, uuid: t.uuid, name: 'Utilities', color: '#3B82F6', icon: 'Tag', parent_id: null, level: 0,
           hierarchy_path: 'Utilities', report_root_id: null, report_root_uuid: null, report_root_name: null,
+          tagging_type: 'manual', tag_rule_uuid: null, tag_rule_name: null,
         },
       ]);
 
@@ -508,40 +573,6 @@ describe('Tag routes: reports, hierarchy rules and taggings', () => {
       expect(removed.body).toEqual({ success: true, message: 'Tag removed from budget item' });
       const removedAgain = await request(app).delete(`/api/tags/budget-items/${item.uuid}/tags/${t.id}`).expect(404);
       expect(removedAgain.body).toEqual(refusal(404, { error: 'Tag association not found', message: 'This tag is not associated with the budget item' }));
-    });
-
-    it('refuses a namespace change that names a tag badly, outside the namespace, or no tag', async () => {
-      const root = await tag('Payer');
-      await request(app).put(`/api/tags/${root.uuid}/report-root`).send({ is_report_root: true }).expect(200);
-      const outsider = await tag('Not a payer');
-      const item = await one<{ uuid: string }>(`INSERT INTO budget_items (name) VALUES ('Internet') RETURNING uuid`);
-      const path = `/api/tags/budget-items/${item.uuid}/namespace/${root.uuid}`;
-
-      const badType = await request(app).put(path).send({ tag_uuid: 5 }).expect(400);
-      expect(badType.body).toEqual(invalid('tag_uuid', 'tag_uuid must be a string (the tag to apply) or null (to clear)'));
-      const noRoot = await request(app).put(`/api/tags/budget-items/${item.uuid}/namespace/${missing}`).send({ tag_uuid: null }).expect(404);
-      expect(noRoot.body).toEqual(refusal(404, { error: 'Report root not found', message: 'No tag found with the provided rootTagUuid' }));
-      const noTag = await request(app).put(path).send({ tag_uuid: missing }).expect(404);
-      expect(noTag.body).toEqual(refusal(404, { error: 'Tag not found', message: 'No tag found with the provided tag_uuid' }));
-      // A string that isn't a uuid names no tag (this answered 500).
-      const malformed = await request(app).put(path).send({ tag_uuid: 'abc' }).expect(404);
-      expect(malformed.body).toEqual(noTag.body);
-      const elsewhere = await request(app).put(path).send({ tag_uuid: outsider.uuid }).expect(400);
-      expect(elsewhere.body).toEqual(refusal(400, { error: 'Tag not in namespace', message: 'The provided tag does not belong to the specified report namespace' }));
-      // tag_uuid is required: a string, or null to clear.
-      const absent = await request(app).put(path).send({}).expect(400);
-      expect(absent.body).toEqual(badType.body);
-      const nulled = await request(app).put(path).send({ tag_uuid: null }).expect(200);
-      expect(nulled.body).toEqual({ success: true, message: 'Namespace tag cleared', tagging: null });
-    });
-  });
-
-  describe('auto-tagging', () => {
-    it('answers 404 for a budget item or merchant that does not exist', async () => {
-      const item = await request(app).post(`/api/tags/auto-tag/budget-item/${missing}`).expect(404);
-      expect(item.body).toEqual(refusal(404, { error: 'Budget item not found', message: 'No budget item found with the provided UUID' }));
-      const merchant = await request(app).post(`/api/tags/auto-tag/merchant/${missing}`).expect(404);
-      expect(merchant.body).toEqual(refusal(404, { error: 'Merchant not found', message: 'No merchant found with the provided UUID' }));
     });
   });
 });
