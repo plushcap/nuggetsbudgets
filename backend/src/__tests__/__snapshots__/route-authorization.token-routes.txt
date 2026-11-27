@@ -158,6 +158,8 @@ write  POST   /api/tag-rules
 write  DELETE /api/tag-rules/:uuid
 read   GET    /api/tag-rules/:uuid
 write  PUT    /api/tag-rules/:uuid
+write  POST   /api/tag-rules/:uuid/assign-category
+read   GET    /api/tag-rules/:uuid/category-review
 write  PUT    /api/tag-rules/order
 write  POST   /api/tag-rules/test
 read   GET    /api/tags

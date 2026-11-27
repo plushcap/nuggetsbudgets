@@ -720,6 +720,23 @@ const CASES: Record<string, ToolCase[]> = {
     },
   ],
   delete_tag_rule: [{ args: { uuid: TAG_RULE }, calls: [send('DELETE', `/api/tag-rules/${TAG_RULE}`)] }],
+  review_category_rule: [
+    { args: { uuid: TAG_RULE }, calls: [get(`/api/tag-rules/${TAG_RULE}/category-review`)], rejects: [{ uuid: undefined }] },
+  ],
+  assign_category_rule_matches: [
+    {
+      args: { uuid: TAG_RULE, transactionUuids: [TXN, TXN2] },
+      calls: [send('POST', `/api/tag-rules/${TAG_RULE}/assign-category`, { uuids: [TXN, TXN2] })],
+      rejects: [
+        { transactionUuids: [] },
+        { transactionUuids: undefined },
+        { transactionUuids: [TXN, TXN] },
+        { transactionUuids: [TXN, TXN.toUpperCase()] },
+        { transactionUuids: Array.from({ length: 201 }, (_, n) => U(1000 + n)) },
+        { transactionUuids: TXN },
+      ],
+    },
+  ],
   reorder_tag_rules: [
     {
       args: { uuids: [TAG_RULE2, TAG_RULE] },

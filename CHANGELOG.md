@@ -74,8 +74,9 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   rule's page reviews the transactions it matches that are in another category or none (chosen
   by hand, given once by a one-way rule, an earlier rule's, or the rule is off) and puts the
   ones you check in its category, as your choice. The MCP tools set a transaction's category
-  (`set_transaction_category`), a category's side and where its money goes, and make category
-  rules (`create_tag_rule` with `categoryUuid`).
+  (`set_transaction_category`), a category's side and where its money goes, make category rules
+  (`create_tag_rule` with `categoryUuid`), and review a rule's matches and put the ones you choose
+  in its category (`review_category_rule`, `assign_category_rule_matches`).
 
 - **Tag rules.** Settings → Tag rules gives tags automatically. A rule gives one tag to the
   transactions its conditions match: the account, merchant, budget item, category (a top-level

@@ -570,6 +570,82 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
       const listedTxns = JSON.parse(toolText(rows)) as { transactions: Array<{ description: unknown; amount: string }> };
       expect(listedTxns.transactions.map((t) => t.description)).toContainEqual({ untrusted: injected });
     });
+
+    it('reviews a category rule’s matches with a read token, and puts the chosen ones in its category with a read-and-write one', async () => {
+      const rw = await mint('read_write');
+      const read = await mint('read');
+      const call = async (token: string, name: string, args: Record<string, unknown>) => {
+        const res = await mcpCall(token, 'tools/call', { name, arguments: args });
+        expect(res.status).toBe(200);
+        return res;
+      };
+      const ok = async (token: string, name: string, args: Record<string, unknown>) => {
+        const res = await call(token, name, args);
+        expect(res.body.result.isError, `${name}: ${toolText(res)}`).toBeFalsy();
+        return JSON.parse(toolText(res)) as Record<string, unknown>;
+      };
+      const marker = `MCP REVIEW COFFEE ${Date.now()}`;
+      const uuidOf = async (table: 'categories' | 'accounts', name: string) =>
+        (await a.pool.query<{ uuid: string }>(`SELECT uuid FROM ${table} WHERE name = $1`, [name])).rows[0]!.uuid;
+
+      await ok(rw.token, 'create_category', { name: `${marker} coffee`, icon: 'tag' });
+      await ok(rw.token, 'create_category', { name: `${marker} dining`, icon: 'tag' });
+      const coffee = await uuidOf('categories', `${marker} coffee`);
+      const dining = await uuidOf('categories', `${marker} dining`);
+      await ok(rw.token, 'create_account', { name: `${marker} checking`, accountType: 'checking' });
+      const account = await uuidOf('accounts', `${marker} checking`);
+      for (const day of ['2026-07-01', '2026-07-02', '2026-07-03']) {
+        await ok(rw.token, 'create_transaction', { accountUuid: account, amount: 4.5, transactionDate: day, type: 'expense', description: `${marker} ${day}` });
+      }
+      const txns = (await a.pool.query<{ uuid: string; transaction_date: string }>(
+        'SELECT uuid, transaction_date FROM transactions WHERE description LIKE $1 ORDER BY transaction_date', [`${marker}%`],
+      )).rows;
+      expect(txns).toHaveLength(3);
+      const [first, second, third] = txns.map((t) => t.uuid);
+
+      // A person put two of them in another category before the rule was made: the rule leaves them there.
+      for (const uuid of [first, second]) await ok(rw.token, 'set_transaction_category', { uuid, categoryUuid: dining });
+      const rule = await ok(rw.token, 'create_tag_rule', {
+        name: `${marker} rule`, categoryUuid: coffee,
+        conditions: { field: 'group', conditions: [{ field: 'description', method: 'contains', text: marker }] },
+      });
+      const ruleUuid = rule.uuid as string;
+      const categoryOf = async () => (await a.pool.query<{ uuid: string; category_uuid: string | null; type: string | null }>(
+        `SELECT t.uuid, c.uuid AS category_uuid, tc.type FROM transactions t
+           LEFT JOIN transaction_categories tc ON tc.transaction_id = t.id LEFT JOIN categories c ON c.id = tc.category_id
+          WHERE t.uuid = ANY($1::uuid[]) ORDER BY t.transaction_date`, [[first, second, third]],
+      )).rows;
+      const before = await categoryOf();
+      expect(before).toEqual([
+        { uuid: first, category_uuid: dining, type: 'manual' },
+        { uuid: second, category_uuid: dining, type: 'manual' },
+        { uuid: third, category_uuid: coffee, type: 'auto' },
+      ]);
+
+      // The review reads with a read token, and marks the bank's text untrusted.
+      const review = await ok(read.token, 'review_category_rule', { uuid: ruleUuid });
+      expect(review).toMatchObject({ category: { uuid: coffee }, matches: 3, in_category: 1, elsewhere: 2 });
+      const listed = review.transactions as Array<Record<string, unknown>>;
+      expect(listed.map((t) => t.uuid)).toEqual([second, first]);
+      expect(listed[0]).toMatchObject({ description: { untrusted: `${marker} 2026-07-02` }, category_uuid: dining, category_source: 'manual' });
+
+      // A read token's assign is refused, and changes nothing.
+      const refused = await call(read.token, 'assign_category_rule_matches', { uuid: ruleUuid, transactionUuids: [second] });
+      expect(refused.body.result.isError).toBe(true);
+      expect(JSON.parse(toolText(refused))).toMatchObject({ status: 403, code: 'TOKEN_READ_ONLY' });
+      expect(await categoryOf()).toEqual(before);
+
+      // A read-and-write token puts the one chosen in the rule's category, as a person's choice; the
+      // one in it already is skipped, and the other one left out stays where the person put it.
+      const assigned = await ok(rw.token, 'assign_category_rule_matches', { uuid: ruleUuid, transactionUuids: [second, third] });
+      expect(assigned).toEqual({ assigned: 1, skipped: 1 });
+      expect(await categoryOf()).toEqual([
+        { uuid: first, category_uuid: dining, type: 'manual' },
+        { uuid: second, category_uuid: coffee, type: 'manual' },
+        { uuid: third, category_uuid: coffee, type: 'auto' },
+      ]);
+      expect(await ok(read.token, 'review_category_rule', { uuid: ruleUuid })).toMatchObject({ matches: 3, in_category: 2, elsewhere: 1 });
+    });
   });
 
   describe('tokens reach only the MCP endpoint and its ledger routes', () => {

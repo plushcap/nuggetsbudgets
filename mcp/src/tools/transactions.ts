@@ -22,7 +22,7 @@ const positiveId = z.coerce.number().int().positive();
 const createdStatus = z.enum(TRANSACTION_STATUSES).exclude(['reconciled']);
 
 /** What a transaction's answer says of its category (shared's transactionCategoryFields). */
-const CATEGORY_FIELDS =
+export const CATEGORY_FIELDS =
   'category_uuid and category_name (its path, "Top › Next › …"), category_source (manual: a person gave it with set_transaction_category, or a one-way category rule did; rule: a two-way category rule keeps it; budget_item: no person or rule gave one, so it is its budget item’s category; null with no category) and category_rule_name (the category rule that gave it, else null)';
 
 const transactionFilters = {

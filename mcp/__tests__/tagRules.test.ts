@@ -256,6 +256,62 @@ describe('a transaction’s category', () => {
   });
 });
 
+describe('a category rule’s review', () => {
+  const review = {
+    category: { uuid: CATEGORY, path: 'Expense › Food › Coffee' },
+    matches: 3,
+    in_category: 2,
+    elsewhere: 1,
+    transactions: [{
+      uuid: TXN, transaction_date: '2026-11-20', description: injected, amount: '-4.50', account_name: 'BANK CHECKING 1234', merchant_name: injected,
+      category_uuid: ITEM, category_name: 'Expense › Food › Dining', category_source: 'rule', category_rule_name: injected,
+    }],
+  };
+
+  it('marks the text people outside the household can write as untrusted, and leaves the figures alone', async () => {
+    const out = resultJson(await callTool(makeFetchStub(review).fetchImpl, 'review_category_rule', { uuid: RULE }));
+    expect(out).toEqual({
+      category: { uuid: CATEGORY, path: { untrusted: 'Expense › Food › Coffee' } },
+      matches: 3,
+      in_category: 2,
+      elsewhere: 1,
+      transactions: [{
+        uuid: TXN, transaction_date: '2026-11-20', description: { untrusted: injected }, amount: '-4.50',
+        account_name: { untrusted: 'BANK CHECKING 1234' }, merchant_name: { untrusted: injected },
+        category_uuid: ITEM, category_name: { untrusted: 'Expense › Food › Dining' }, category_source: 'rule', category_rule_name: { untrusted: injected },
+      }],
+    });
+  });
+
+  it('answers an assign’s counts as they are', async () => {
+    const stub = makeFetchStub({ assigned: 1, skipped: 1 });
+    const out = resultJson(await callTool(stub.fetchImpl, 'assign_category_rule_matches', { uuid: RULE, transactionUuids: [TXN, ITEM] }));
+    expect(out).toEqual({ assigned: 1, skipped: 1 });
+  });
+
+  it('passes a refusal on with its code', async () => {
+    const stub = makeFetchStub({ status: 409, body: { error: 'The rule names something that was deleted', code: 'TAG_RULE_HAS_PROBLEM' } });
+    const result = await callTool(stub.fetchImpl, 'assign_category_rule_matches', { uuid: RULE, transactionUuids: [TXN] });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain('TAG_RULE_HAS_PROBLEM');
+  });
+
+  it('reads with the review and changes with the assign, which says to ask the user first', () => {
+    const tools = registeredTools(makeFetchStub().fetchImpl);
+    expect(tools.get('review_category_rule')?.config.annotations).toEqual({ title: expect.any(String), readOnlyHint: true });
+    expect(tools.get('assign_category_rule_matches')?.config.annotations).toEqual({ title: expect.any(String), readOnlyHint: false, destructiveHint: true });
+    const assign = tools.get('assign_category_rule_matches')?.config.description ?? '';
+    expect(assign).toMatch(/only the ones the user chose/);
+    expect(assign).toMatch(/category_source becomes manual/);
+    expect(assign).toMatch(/TRANSACTION_BUSY/);
+    expect(assign).toMatch(/counted as skipped/);
+    const reviewText = tools.get('review_category_rule')?.config.description ?? '';
+    for (const field of ['category_uuid', 'category_name', 'category_source', 'category_rule_name', 'in_category', 'elsewhere']) expect(reviewText, field).toContain(field);
+    // The review has no paging: the ones left where they are are listed again, so it says how the older ones come.
+    expect(reviewText).toMatch(/older ones are listed only as newer ones go in the category/);
+  });
+});
+
 describe('tag rules: the tools state their effect', () => {
   const tools = registeredTools(makeFetchStub().fetchImpl);
   const effect = (name: string) => tools.get(name)?.config.annotations;

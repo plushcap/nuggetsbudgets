@@ -9,6 +9,7 @@ import {
   TAG_RULE_MAX_RULES,
   TAG_RULE_MAX_TEXT,
   TAG_RULE_MODES,
+  TAG_RULE_REVIEW_LIMIT,
   TAG_RULE_TEXT_METHODS,
   queryString,
   tagRuleListQuery,
@@ -17,6 +18,7 @@ import {
 import { apiPath } from '../client.js';
 import { booleanInput } from '../schemas.js';
 import { registerTool, type ToolContext } from './helpers.js';
+import { CATEGORY_FIELDS } from './transactions.js';
 
 /**
  * Tag rules (/api/tag-rules): the one engine behind every automatic tag, and every category a
@@ -43,6 +45,14 @@ const uuid = z.string().uuid();
  * `merchant_name` (a preview's sample) are wrapped already (UNTRUSTED_FIELDS).
  */
 const TAG_RULE_UNTRUSTED_FIELDS = ['name', 'text', 'account_name', 'budget_item_name', 'hierarchy_path', 'path'] as const;
+
+/**
+ * A category rule's review: its category's `path` (TAG_RULE_UNTRUSTED_FIELDS) and, on each
+ * transaction, its account's name and its category's name, a path of names like the rule's own.
+ * The description, the merchant's name and the rule that gave a category are wrapped already
+ * (UNTRUSTED_FIELDS).
+ */
+const CATEGORY_REVIEW_UNTRUSTED_FIELDS = [...TAG_RULE_UNTRUSTED_FIELDS, 'category_name'] as const;
 
 // ---- The condition tree, as the API takes it --------------------------------------------------
 //
@@ -267,6 +277,49 @@ export function registerTagRuleTools(server: McpServer, ctx: ToolContext): void 
       body.conditions = plainConditions(args.conditions);
       return client.post('/api/tag-rules/test', body);
     },
+  });
+
+  registerTool(server, ctx, {
+    name: 'review_category_rule',
+    title: 'Review a category rule’s matches',
+    description:
+      'What a saved category rule’s conditions match now, set against its category, changing nothing: { category { uuid, path } (the category it gives), matches (the transactions its conditions match), in_category (of those, the ones in its category already, whatever gave it), elsewhere (the ones in another category or in none: a person chose another, a one-way rule gave one once, an earlier category rule matches first, or the rule is off), ' +
+      `transactions (the latest ${TAG_RULE_REVIEW_LIMIT} of those elsewhere, newest first: uuid, transaction_date, description, amount, account_name, merchant_name, and where its category is now: ` +
+      CATEGORY_FIELDS +
+      ') }. It reads the rule as saved, whether it is on or off; a draft’s conditions are previewed with test_tag_rule instead. ' +
+      'A split transaction is listed as its splits, each with its own category, never as itself. ' +
+      'To put some of them in the rule’s category, show the user the list with where each one is now, and send the ones they choose to assign_category_rule_matches. ' +
+      `With more than ${TAG_RULE_REVIEW_LIMIT} elsewhere, older ones are listed only as newer ones go in the category: the ones the user leaves where they are stay listed, so a review after an assign shows them again with the next older ones, never past them. ` +
+      'Refused: 404 TAG_RULE_NOT_FOUND (no such rule in this ledger), 400 TAG_RULE_NOT_CATEGORY_RULE (a rule giving a tag), 409 TAG_RULE_HAS_PROBLEM (the rule names something that was deleted: fix and save it with update_tag_rule first).',
+    inputSchema: { uuid: uuid.describe('The category rule (list_tag_rules with gives: category).') },
+    readOnly: true,
+    untrustedFields: CATEGORY_REVIEW_UNTRUSTED_FIELDS,
+    handler: async ({ uuid: ruleUuid }, { client }) => client.get(apiPath`/api/tag-rules/${ruleUuid}/category-review`),
+  });
+
+  registerTool(server, ctx, {
+    name: 'assign_category_rule_matches',
+    title: 'Put a category rule’s matches in its category',
+    description:
+      'Put transactions a saved category rule matches in its category, as a person’s choice (set_transaction_category’s): each one’s category_source becomes manual, and it stays in that category whatever the rules say later, until a person changes it. ' +
+      'transactionUuids are from review_category_rule’s transactions: only the ones the user chose, after they saw where each one is now (a category a person chose is replaced too). ' +
+      `At most ${TAG_RULE_REVIEW_LIMIT}, each once. ` +
+      'Each one is checked again against the rule as saved now, so one that no longer matches it, is in its category already, is split, was deleted or isn’t this ledger’s is left as it is, and counted as skipped. ' +
+      'Only the category changes: not the budget item, the budget’s figures or the review status. ' +
+      'Answers { assigned (put in the category), skipped (left as they were) }. ' +
+      'Refused, changing nothing: 404 TAG_RULE_NOT_FOUND (no such rule in this ledger), 400 TAG_RULE_NOT_CATEGORY_RULE (a rule giving a tag), 409 TAG_RULE_HAS_PROBLEM (the rule names something that was deleted: fix and save it first), 409 TRANSACTION_BUSY (another change to them was being saved at the same time: try again).',
+    inputSchema: {
+      uuid: uuid.describe('The category rule, as reviewed with review_category_rule.'),
+      transactionUuids: z
+        .array(uuid)
+        .min(1)
+        .max(TAG_RULE_REVIEW_LIMIT)
+        .refine((uuids) => new Set(uuids.map((id) => id.toLowerCase())).size === uuids.length, 'Name each transaction once')
+        .describe('The transactions to put in the rule’s category: uuids from review_category_rule’s transactions, the ones the user chose.'),
+    },
+    destructive: true,
+    handler: async ({ uuid: ruleUuid, transactionUuids }, { client }) =>
+      client.post(apiPath`/api/tag-rules/${ruleUuid}/assign-category`, { uuids: transactionUuids }),
   });
 
   registerTool(server, ctx, {
