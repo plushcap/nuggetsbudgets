@@ -764,6 +764,26 @@ describe('Retirement planning routes', () => {
       }
     });
 
+    it('groups an item four levels down under its top-level category, with the path below it', async () => {
+      const top = await one(`INSERT INTO categories (name) VALUES ('Living') RETURNING id, uuid`);
+      const mid = await one(`INSERT INTO categories (name, parent_id) VALUES ('Health', $1) RETURNING id, uuid`, [top.id]);
+      const low = await one(`INSERT INTO categories (name, parent_id) VALUES ('Cover', $1) RETURNING id, uuid`, [mid.id]);
+      const leaf = await one(`INSERT INTO categories (name, parent_id) VALUES ('Vision', $1) RETURNING id, uuid`, [low.id]);
+      const glasses = await one(`INSERT INTO budget_items (name, expense_type, priority, category_id, default_budget_amount) VALUES ('Glasses', 'Expense', 'Essential', $1, 15) RETURNING id, uuid`, [leaf.id]);
+      const checkup = await one(`INSERT INTO budget_items (name, expense_type, priority, category_id, default_budget_amount) VALUES ('Checkup', 'Expense', 'Essential', $1, 10) RETURNING id, uuid`, [mid.id]);
+      try {
+        const after = await model(basePlan.uuid);
+        const meta = (uuid: string) => after.spending.find((s) => s.budget_item_uuid === uuid);
+        expect(meta(glasses.uuid)).toMatchObject({ category_uuid: leaf.uuid, category_name: 'Health › Cover › Vision', parent_category_uuid: top.uuid, parent_category_name: 'Living' });
+        expect(meta(checkup.uuid)).toMatchObject({ category_uuid: mid.uuid, category_name: 'Health', parent_category_uuid: top.uuid, parent_category_name: 'Living' });
+        // "Health" in the path makes it healthcare, as a subcategory's parent did.
+        expect(after.model.spending.find((s) => s.budget_item_uuid === glasses.uuid)).toMatchObject({ inflation_class: 'healthcare' });
+      } finally {
+        await tenant.pool.query('DELETE FROM budget_items WHERE id = ANY($1)', [[glasses.id, checkup.id]]);
+        await tenant.pool.query('DELETE FROM categories WHERE id = ANY($1)', [[leaf.id, low.id, mid.id, top.id]]);
+      }
+    });
+
     it('divides by calendar months, counting a month the ledger has no budget period for', async () => {
       // An item begun on the 20th three months back (a part month, counted whole), spent in that
       // month and last month; the month between has no budget period at all.

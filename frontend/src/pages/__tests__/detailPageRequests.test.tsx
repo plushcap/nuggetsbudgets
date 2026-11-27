@@ -242,7 +242,9 @@ describe('detail-page requests', () => {
     // This month's expected and received, for the card beside the form: the current period alone.
     expect(sent.filter((u) => u.includes('/history?periods=1'))).toHaveLength(1);
     expect(sent.filter(isPeriodItems)).toEqual([]);
-    expect(sent).toHaveLength(6);
+    // The categories, for its category picker.
+    expect(sent.filter((u) => u === '/api/categories')).toHaveLength(1);
+    expect(sent).toHaveLength(7);
   });
 
   it('EditBillsPage: one history request and the ten newest transactions', async () => {

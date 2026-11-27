@@ -1,10 +1,14 @@
 import { sql } from 'kysely';
 import {
+  CATEGORY_MAX_LEVELS,
   TAG_RULE_MAX_RULES,
+  categoryPathOfNames,
   taggableType,
+  tagRuleGives,
   TAG_RULE_REFERENCE_FIELDS,
   tagRuleConditionsProblem,
   type TagRuleAppliesTo,
+  type TagRuleGives,
   type TagRuleConditionInput,
   type TagRuleConditionResponse,
   type TagRuleGroupInput,
@@ -57,7 +61,10 @@ export async function lockTagRulesIfNamed(field: TagRuleReferenceField, ids: rea
   const column = FIELD_TABLE[field].column;
   const named = await sql<{ id: number }>`
     SELECT ref.tag_rule_id AS id FROM tag_rule_references ref
-     WHERE ${sql.ref(`ref.${column}`)} = ANY (${[...ids]}::int[]) LIMIT 1
+     WHERE ${sql.ref(`ref.${column}`)} = ANY (${[...ids]}::int[])
+    UNION ALL
+    SELECT r.id FROM tag_rules r WHERE ${field === 'category'} AND r.category_id = ANY (${[...ids]}::int[])
+    LIMIT 1
   `.execute(getDb());
   if (named.rows.length > 0) await lockTagRules();
 }
@@ -188,12 +195,15 @@ interface RuleRow {
   conditions: unknown;
   created_at: string;
   updated_at: string;
-  tag_uuid: string;
-  tag_name: string;
+  tag_uuid: string | null;
+  tag_name: string | null;
   tag_color: string | null;
   hierarchy_path: string | null;
   root_uuid: string | null;
   root_name: string | null;
+  category_id: number | null;
+  category_uuid: string | null;
+  category_name: string | null;
 }
 
 /** The answers for `rows`: their conditions with names, and what each tags now. */
@@ -212,7 +222,16 @@ async function answers(rows: readonly RuleRow[]): Promise<TagRuleResponse[]> {
      WHERE tg.tag_rule_id = ANY (${rows.map((row) => row.id)}::int[])
      GROUP BY tg.tag_rule_id, tg.taggable_type
   `.execute(getDb());
+  // A category rule's: the transactions it gave their category.
+  const categorized = await sql<{ tag_rule_id: number; count: string }>`
+    SELECT tc.tag_rule_id, count(*)::text AS count
+      FROM transaction_categories tc
+     WHERE tc.tag_rule_id = ANY (${rows.map((row) => row.id)}::int[])
+     GROUP BY tc.tag_rule_id
+  `.execute(getDb());
   const tagged = new Map<number, { transactions: number; budget_items: number }>();
+  for (const row of categorized.rows) tagged.set(row.tag_rule_id, { transactions: Number(row.count), budget_items: 0 });
+  const paths = rows.some((row) => row.category_id !== null) ? await categoryPaths() : new Map<number, string>();
   for (const row of counts.rows) {
     const entry = tagged.get(row.tag_rule_id) ?? { transactions: 0, budget_items: 0 };
     if (row.taggable_type === taggableType.enum.transaction) entry.transactions = Number(row.count);
@@ -222,13 +241,20 @@ async function answers(rows: readonly RuleRow[]): Promise<TagRuleResponse[]> {
   return rows.map((row, i) => ({
     uuid: row.uuid,
     name: row.name,
-    tag: {
-      uuid: row.tag_uuid,
-      name: row.tag_name,
-      color: row.tag_color,
-      hierarchy_path: row.hierarchy_path,
-      report_root: row.root_uuid && row.root_name ? { uuid: row.root_uuid, name: row.root_name } : null,
-    },
+    tag:
+      row.tag_uuid !== null && row.tag_name !== null
+        ? {
+            uuid: row.tag_uuid,
+            name: row.tag_name,
+            color: row.tag_color,
+            hierarchy_path: row.hierarchy_path,
+            report_root: row.root_uuid && row.root_name ? { uuid: row.root_uuid, name: row.root_name } : null,
+          }
+        : null,
+    category:
+      row.category_id !== null && row.category_uuid !== null
+        ? { uuid: row.category_uuid, name: row.category_name ?? '', path: paths.get(row.category_id) ?? '' }
+        : null,
     applies_to: row.applies_to,
     mode: row.mode,
     is_active: row.is_active,
@@ -242,20 +268,42 @@ async function answers(rows: readonly RuleRow[]): Promise<TagRuleResponse[]> {
 }
 
 /** The ledger's rules (those naming one row, or with one tag, when `filter` says), in the ledger's order. */
-async function readRules(filter: { ruleIds?: number[] | undefined; uuid?: string | undefined } = {}): Promise<RuleRow[]> {
+async function readRules(
+  filter: { ruleIds?: number[] | undefined; uuid?: string | undefined; gives?: 'tag' | 'category' | undefined } = {}
+): Promise<RuleRow[]> {
+  const gives = filter.gives ?? null;
   const result = await sql<RuleRow>`
     SELECT r.id, r.uuid, r.name, r.applies_to, r.mode, r.is_active, r.problem, r.sort_order, r.conditions,
            r.created_at, r.updated_at,
-           t.uuid AS tag_uuid, t.name AS tag_name, t.color AS tag_color, get_tag_hierarchy_path(t.id) AS hierarchy_path,
-           root.uuid AS root_uuid, root.name AS root_name
+           t.uuid AS tag_uuid, t.name AS tag_name, t.color AS tag_color,
+           CASE WHEN t.id IS NULL THEN NULL ELSE get_tag_hierarchy_path(t.id) END AS hierarchy_path,
+           root.uuid AS root_uuid, root.name AS root_name,
+           r.category_id, cat.uuid AS category_uuid, cat.name AS category_name
       FROM tag_rules r
-      JOIN tags t ON t.id = r.tag_id
-      LEFT JOIN tags root ON root.id = get_tag_report_root(t.id)
+      LEFT JOIN tags t ON t.id = r.tag_id
+      LEFT JOIN tags root ON t.id IS NOT NULL AND root.id = get_tag_report_root(t.id)
+      LEFT JOIN categories cat ON cat.id = r.category_id
      WHERE (${filter.ruleIds ?? null}::int[] IS NULL OR r.id = ANY (${filter.ruleIds ?? null}::int[]))
        AND (${filter.uuid ?? null}::uuid IS NULL OR r.uuid = ${filter.uuid ?? null}::uuid)
+       AND (${gives}::text IS NULL OR (${gives}::text = 'tag') = (r.tag_id IS NOT NULL))
      ORDER BY r.sort_order, r.id
   `.execute(getDb());
   return result.rows;
+}
+
+/** Each category's path, top first ("Expense › Home › Utilities"), by id. */
+export async function categoryPaths(): Promise<Map<number, string>> {
+  const rows = await getDb().selectFrom('categories').select(['id', 'name', 'parent_id']).execute();
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const paths = new Map<number, string>();
+  for (const row of rows) {
+    const names: string[] = [];
+    for (let at: typeof row | undefined = row; at && names.length < CATEGORY_MAX_LEVELS + 1; at = at.parent_id === null ? undefined : byId.get(at.parent_id)) {
+      names.unshift(at.name);
+    }
+    paths.set(row.id, categoryPathOfNames(names));
+  }
+  return paths;
 }
 
 /** Rewrites what the rule names, from its conditions. */
@@ -269,6 +317,19 @@ async function writeReferences(ruleId: number, conditions: StoredGroup): Promise
 }
 
 /** The id of the rule's tag, locked FOR KEY SHARE as tag_rules' foreign key locks it (see idsByUuid); refused when it isn't there. */
+/**
+ * The rule's target, its tag or its category, locked FOR KEY SHARE as the foreign keys lock
+ * them; refused when it isn't there.
+ */
+async function targetOf(input: TagRuleWriteInput): Promise<{ tag_id: number | null; category_id: number | null }> {
+  if (input.category_uuid) {
+    const category = await getDb().selectFrom('categories').select('id').where('uuid', '=', input.category_uuid).forKeyShare().executeTakeFirst();
+    if (!category) throw tagRuleInvalidReference('category_uuid');
+    return { tag_id: null, category_id: category.id };
+  }
+  return { tag_id: await tagIdOf(input.tag_uuid ?? ''), category_id: null };
+}
+
 async function tagIdOf(uuid: string): Promise<number> {
   const tag = await getDb().selectFrom('tags').select(['id', 'is_report_root']).where('uuid', '=', uuid).forKeyShare().executeTakeFirst();
   if (!tag) throw tagRuleInvalidReference('tag_uuid');
@@ -297,10 +358,18 @@ export async function repointTagRules(field: TagRuleReferenceField, from: number
   if (from === to) return;
   const column = FIELD_TABLE[field].column;
   const named = await sql<{ id: number }>`
-    SELECT ref.tag_rule_id AS id FROM tag_rule_references ref WHERE ${sql.ref(`ref.${column}`)} = ${from} LIMIT 1
+    SELECT ref.tag_rule_id AS id FROM tag_rule_references ref WHERE ${sql.ref(`ref.${column}`)} = ${from}
+    UNION ALL
+    SELECT r.id FROM tag_rules r WHERE ${field === 'category'} AND r.category_id = ${from}
+    LIMIT 1
   `.execute(getDb());
   if (named.rows.length === 0) return;
   await lockTagRules();
+  // A category rule giving `from` gives `to` (a category removed with its transactions moved).
+  const retargeted =
+    field === 'category'
+      ? Number((await sql`UPDATE tag_rules SET category_id = ${to} WHERE category_id = ${from}`.execute(getDb())).numAffectedRows ?? 0)
+      : 0;
   const rules = await sql<{ id: number; conditions: unknown }>`
     SELECT r.id, r.conditions
       FROM tag_rules r
@@ -313,8 +382,8 @@ export async function repointTagRules(field: TagRuleReferenceField, from: number
     await getDb().updateTable('tag_rules').set({ conditions: JSON.stringify(conditions) }).where('id', '=', rule.id).execute();
     await writeReferences(rule.id, conditions);
   }
-  if (rules.rows.length > 0) {
-    logger.info({ field, from, to, rules: rules.rows.length }, 'Tag rules pointed at the row a merge kept');
+  if (rules.rows.length > 0 || retargeted > 0) {
+    logger.info({ field, from, to, rules: rules.rows.length, retargeted }, 'Tag rules pointed at the row a merge kept');
     await settleTenant();
   }
 }
@@ -338,6 +407,13 @@ async function ruleIdsNaming(query: TagRuleListQuery): Promise<number[] | undefi
        WHERE ${sql.ref(`ref.${column}`)} = (SELECT x.id FROM ${sql.table(table)} x WHERE x.uuid = ${uuid as string}::uuid)
     `.execute(getDb());
     const found = result.rows.map((row) => row.id);
+    // A category's rules are also those giving it.
+    if (field === 'category') {
+      const giving = await sql<{ id: number }>`
+        SELECT r.id FROM tag_rules r WHERE r.category_id = (SELECT c.id FROM categories c WHERE c.uuid = ${uuid as string}::uuid)
+      `.execute(getDb());
+      for (const row of giving.rows) if (!found.includes(row.id)) found.push(row.id);
+    }
     ids = ids === undefined ? found : ids.filter((id) => found.includes(id));
   }
   if (query.tag_uuid !== undefined) {
@@ -359,7 +435,7 @@ export class TagRuleService {
   async list(query: TagRuleListQuery = {}): Promise<TagRuleResponse[]> {
     const ruleIds = await ruleIdsNaming(query);
     if (ruleIds !== undefined && ruleIds.length === 0) return [];
-    return answers(await readRules({ ruleIds }));
+    return answers(await readRules({ ruleIds, gives: query.gives }));
   }
 
   async get(uuid: string): Promise<TagRuleResponse> {
@@ -374,7 +450,7 @@ export class TagRuleService {
     if (problem) throw tagRuleInvalidConditions(problem);
     const count = await getDb().selectFrom('tag_rules').select((eb) => eb.fn.countAll<string>().as('n')).executeTakeFirstOrThrow();
     if (Number(count.n) >= TAG_RULE_MAX_RULES) throw tooManyTagRules(TAG_RULE_MAX_RULES);
-    const tagId = await tagIdOf(input.tag_uuid);
+    const target = await targetOf(input);
     const conditions = await toStored(input.conditions, { lock: true });
     await refuseRegexOverCap(conditions, input.is_active, null);
     const last = await getDb().selectFrom('tag_rules').select((eb) => eb.fn.max('sort_order').as('max')).executeTakeFirst();
@@ -382,7 +458,7 @@ export class TagRuleService {
       .insertInto('tag_rules')
       .values({
         name: input.name,
-        tag_id: tagId,
+        ...target,
         applies_to: input.applies_to,
         mode: input.mode,
         is_active: input.is_active,
@@ -406,7 +482,7 @@ export class TagRuleService {
     // The tag and the rows the conditions name are locked before the rule's row: a merge (or a
     // delete with a replacement) holds the row it deletes, then takes the rules naming it
     // (repointTagRules), so the other order deadlocked with it.
-    const tagId = await tagIdOf(input.tag_uuid);
+    const target = await targetOf(input);
     const conditions = await toStored(input.conditions, { lock: true });
     const current = await getDb().selectFrom('tag_rules').select('id').where('uuid', '=', uuid).forUpdate().executeTakeFirst();
     if (!current) throw tagRuleNotFound();
@@ -415,7 +491,7 @@ export class TagRuleService {
       .updateTable('tag_rules')
       .set({
         name: input.name,
-        tag_id: tagId,
+        ...target,
         applies_to: input.applies_to,
         mode: input.mode,
         is_active: input.is_active,
@@ -439,24 +515,33 @@ export class TagRuleService {
     logger.info({ tagRuleId: deleted.id }, 'Tag rule deleted');
   }
 
-  /** Puts the ledger's rules in the order `uuids` gives (every rule, once). */
-  async reorder(asked: readonly string[]): Promise<TagRuleResponse[]> {
+  /**
+   * Puts the ledger's rules in the order `uuids` gives (every rule, once). With `gives`, `uuids`
+   * names every rule of that kind, once, and they take the places they hold between them in the
+   * order, first to last: the other kind's rules keep theirs, so a page of one kind moves its rules
+   * without naming the others. Answers the rules it named (every rule, or that kind's).
+   */
+  async reorder(asked: readonly string[], gives?: TagRuleGives): Promise<TagRuleResponse[]> {
     await lockTagRules();
     const uuids = asked.map((uuid) => uuid.toLowerCase());
-    const rules = await getDb().selectFrom('tag_rules').select(['id', 'uuid']).forUpdate().execute();
+    let query = getDb().selectFrom('tag_rules').select(['id', 'uuid', 'sort_order']).orderBy('sort_order').orderBy('id');
+    if (gives === tagRuleGives.enum.tag) query = query.where('tag_id', 'is not', null);
+    if (gives === tagRuleGives.enum.category) query = query.where('category_id', 'is not', null);
+    const rules = await query.forUpdate().execute();
     const byUuid = new Map(rules.map((rule) => [rule.uuid, rule.id]));
     if (new Set(uuids).size !== uuids.length || uuids.length !== rules.length || uuids.some((u) => !byUuid.has(u))) {
       throw tagRuleOrderMismatch();
     }
     const ids = uuids.map((u) => byUuid.get(u) ?? 0);
-    const orders = ids.map((_, i) => i + 1);
+    // Every rule: places 1 to n. One kind: the places its rules hold now, in order.
+    const orders = gives === undefined ? ids.map((_, i) => i + 1) : rules.map((rule) => rule.sort_order);
     await sql`
       UPDATE tag_rules r SET sort_order = v.sort_order
         FROM unnest(${ids}::int[], ${orders}::int[]) AS v(id, sort_order)
        WHERE r.id = v.id AND r.sort_order IS DISTINCT FROM v.sort_order
     `.execute(getDb());
     await settleTenant();
-    return this.list();
+    return this.list(gives === undefined ? {} : { gives });
   }
 
   /** What a draft rule's conditions match now, with the latest transactions among them. */

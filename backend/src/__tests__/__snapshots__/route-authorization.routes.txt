@@ -390,6 +390,7 @@ user            POST   /api/push/subscriptions/remove
 user            POST   /api/push/test
 public          GET    /api/ready
 member          GET    /api/reports/envelope-balances
+member          GET    /api/reports/money-flow
 member          GET    /api/reports/monthly-statement
 member          GET    /api/reports/reimbursable
 member          GET    /api/reports/sankey/:rootTagUuid
@@ -437,6 +438,8 @@ member          POST   /api/tag-rules
 member          DELETE /api/tag-rules/:uuid
 member          GET    /api/tag-rules/:uuid
 member          PUT    /api/tag-rules/:uuid
+member          POST   /api/tag-rules/:uuid/assign-category
+member          GET    /api/tag-rules/:uuid/category-review
 member          PUT    /api/tag-rules/order
 member          POST   /api/tag-rules/test
 member          GET    /api/tags
@@ -474,6 +477,7 @@ member          DELETE /api/transactions/:uuid
 member          GET    /api/transactions/:uuid
 member          PUT    /api/transactions/:uuid
 member          GET    /api/transactions/:uuid/attachments
+member          PUT    /api/transactions/:uuid/category
 member          GET    /api/transactions/:uuid/neighbours
 member          POST   /api/transactions/:uuid/split
 member          DELETE /api/transactions/:uuid/tags/:tagUuid

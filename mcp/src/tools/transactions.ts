@@ -21,6 +21,10 @@ const positiveId = z.coerce.number().int().positive();
 /** A new transaction's status: pending or cleared, the two the tools have always offered. */
 const createdStatus = z.enum(TRANSACTION_STATUSES).exclude(['reconciled']);
 
+/** What a transaction's answer says of its category (shared's transactionCategoryFields). */
+export const CATEGORY_FIELDS =
+  'category_uuid and category_name (its path, "Top › Next › …"), category_source (manual: a person gave it with set_transaction_category, or a one-way category rule did; rule: a two-way category rule keeps it; budget_item: no person or rule gave one, so it is its budget item’s category; null with no category) and category_rule_name (the category rule that gave it, else null)';
+
 const transactionFilters = {
   search: z.string().optional().describe('Free-text substring match against description, account, merchant, or budget item name.'),
   dateFrom: filterDay.optional().describe('Inclusive lower bound, a calendar day YYYY-MM-DD (no time).'),
@@ -69,7 +73,9 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
     name: 'list_transactions',
     title: 'List transactions',
     description:
-      'Return a paginated list of transactions with optional filters. Use this for general browsing, or to pull all transactions for a given merchant (merchantUuid), budget item (budgetItemUuid), account (accountUuid), or date range. For the classification inbox use list_tasks instead. Each row has its account\'s account_class: Asset or Liability (a liability account takes no income).',
+      'Return a paginated list of transactions with optional filters. Use this for general browsing, or to pull all transactions for a given merchant (merchantUuid), budget item (budgetItemUuid), account (accountUuid), or date range. For the classification inbox use list_tasks instead. Each row has its account\'s account_class: Asset or Liability (a liability account takes no income), and its category: ' +
+      CATEGORY_FIELDS +
+      '.',
     inputSchema: transactionFilters,
     readOnly: true,
     handler: async (args, { client }) => {
@@ -81,12 +87,37 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
     name: 'get_transaction',
     title: 'Get transaction',
     description:
-      "Fetch a single transaction by UUID, including account, merchant, budget item and tags. account_class is its account's Asset or Liability (a liability account takes no income: record money paid toward it as a payment).",
+      "Fetch a single transaction by UUID, including account, merchant, budget item and tags. account_class is its account's Asset or Liability (a liability account takes no income: record money paid toward it as a payment). Its category: " +
+      CATEGORY_FIELDS +
+      '.',
     inputSchema: { uuid: z.string().uuid() },
     readOnly: true,
     handler: async ({ uuid }, { client }) => {
       return client.get(apiPath`/api/transactions/${uuid}`);
     },
+  });
+
+  registerTool(server, ctx, {
+    name: 'set_transaction_category',
+    title: 'Set a transaction’s category',
+    description:
+      'Give a transaction a category by hand, or take the one it was given off. categoryUuid (a category at any level, from list_categories) is a person’s category: it stays whatever the category rules say, and wins over every rule and over its budget item’s category. ' +
+      'null takes off the category a person or a rule gave it: the category rules decide again before it answers, and with none matching, its budget item’s category stands. ' +
+      'Only the category changes: not the budget item, the budget’s figures or the review status. To categorize everything that matches a condition, now and from now on, make a category rule (create_tag_rule with categoryUuid) rather than setting transactions one at a time. ' +
+      'Answers the transaction’s category: ' +
+      CATEGORY_FIELDS +
+      '. A transaction that isn’t there answers 404, a category that isn’t this ledger’s 400 INVALID_REFERENCE. A split transaction takes no category of its own (409 SPLIT_PARENT_CATEGORY): set each split’s, by its uuid (get_transaction lists the splits).',
+    inputSchema: {
+      uuid: z.string().uuid().describe('The transaction.'),
+      categoryUuid: z
+        .string()
+        .uuid()
+        .nullable()
+        .describe('The category to give it (list_categories), or null to take off the one a person or a rule gave it.'),
+    },
+    destructive: true,
+    handler: async ({ uuid, categoryUuid }, { client }) =>
+      client.put(apiPath`/api/transactions/${uuid}/category`, { category_uuid: categoryUuid }),
   });
 
   registerTool(server, ctx, {
@@ -259,7 +290,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
     name: 'split_transaction',
     title: 'Split a transaction across budget items',
     description:
-      'Split an existing transaction into 2+ child transactions, each with its own amount, budget item, and optional tags. Children inherit the parent’s account, merchant, date, type, and review status. The split amounts must sum to the parent’s amount exactly, to the cent, with at most 2 decimal places each. Re-splitting an already-split transaction replaces the existing children. A side of a transfer (one with a transfer_transaction_id) is not split: the server answers 409 TRANSFER_SPLIT_REFUSED. Nor is one split (a child) split again: 409 SPLIT_OF_SPLIT_REFUSED; split its parent instead. Use this when a single charge covers multiple categories (e.g. a Target run that’s part Groceries, part Household). A transaction of a closed budget period isn’t split, and no split is filed under one (409 BUDGET_PERIOD_CLOSED): don’t retry.',
+      'Split an existing transaction into 2+ child transactions, each with its own amount, budget item, and optional tags. Children inherit the parent’s account, merchant, date, type, and review status. The split amounts must sum to the parent’s amount exactly, to the cent, with at most 2 decimal places each. Re-splitting an already-split transaction replaces the existing children. A side of a transfer (one with a transfer_transaction_id) is not split: the server answers 409 TRANSFER_SPLIT_REFUSED. Nor is one split (a child) split again: 409 SPLIT_OF_SPLIT_REFUSED; split its parent instead. Use this when a single charge covers multiple categories (e.g. a Target run that’s part Groceries, part Household). Each split has its own category (get_transaction lists the splits with theirs), which the money flow counts it under; the split transaction itself takes none (set_transaction_category on it answers 409 SPLIT_PARENT_CATEGORY). A transaction of a closed budget period isn’t split, and no split is filed under one (409 BUDGET_PERIOD_CLOSED): don’t retry.',
     inputSchema: {
       uuid: z.string().uuid().describe('UUID of the parent transaction to split.'),
       splits: z
@@ -270,6 +301,11 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
             budgetItemUuid: z.string().uuid().optional(),
             budgetPeriodUuid: z.string().uuid().optional().describe('Pair with budgetItemUuid so the child links to the right budget_period_item.'),
             tagUuids: z.array(z.string().uuid()).optional(),
+            categoryUuid: z
+              .string()
+              .uuid()
+              .optional()
+              .describe('A category chosen for this split by hand (list_categories): it stays, whatever the category rules say. Left out, a category rule’s or its budget item’s stands. A re-split replaces the splits: send back each split’s category whose category_source is manual (a person’s, or a one-way rule’s), or it is lost.'),
           })
         )
         .min(2)
@@ -283,6 +319,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
         if (s.budgetItemUuid !== undefined) out.budget_item_uuid = s.budgetItemUuid;
         if (s.budgetPeriodUuid !== undefined) out.budget_period_uuid = s.budgetPeriodUuid;
         if (s.tagUuids && s.tagUuids.length > 0) out.tag_uuids = s.tagUuids;
+        if (s.categoryUuid !== undefined) out.category_uuid = s.categoryUuid;
         return out;
       });
       return client.post(apiPath`/api/transactions/${args.uuid}/split`, { splits });

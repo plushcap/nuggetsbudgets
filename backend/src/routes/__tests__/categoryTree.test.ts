@@ -6,13 +6,14 @@ import { createCategoriesRoutes } from '../categories.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
 /**
- * Categories two levels deep (/api/categories): a subcategory goes under a top-level category,
- * never under another subcategory; a category with subcategories can't become one or be deleted;
- * a category can't go under itself or its own subcategory; and a name is unique among its
- * siblings only. Each refusal is a coded answer that writes nothing. The list answers the tree in
- * display order with each category's parent and budget item count.
+ * Categories four levels deep (/api/categories): a category goes under any category above the
+ * fourth level, and moves with every category below it, but none goes past the fourth level (its
+ * own subtree counted); a category can't go under itself or a category below it; one with
+ * subcategories can't be deleted; and a name is unique among its siblings only. Each refusal is a
+ * coded answer that writes nothing. The list answers the tree in display order with each
+ * category's parent, level, side and budget item count.
  */
-describe('categories: subcategories through the API', () => {
+describe('categories: the four-level tree through the API', () => {
   let a: TestTenant;
   let b: TestTenant;
   let appA: Express;
@@ -46,6 +47,12 @@ describe('categories: subcategories through the API', () => {
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     return categoryResponseSchema.parse(res.body);
   };
+  /** `depth` categories made through the API, each under the one before it: levels 1 to `depth`. */
+  const chain = async (app: Express, label: string, depth: number) => {
+    const out = [await made(app, unique(label))];
+    for (let level = 2; level <= depth; level += 1) out.push(await made(app, `${label} ${level}`, out[level - 2]!.uuid));
+    return out;
+  };
   const put = (app: Express, uuid: string, body: Record<string, unknown>) => request(app).put(`/api/categories/${uuid}`).send({ icon: 'Tag', ...body });
   const parentOf = async (tenant: TestTenant, uuid: string) =>
     (await tenant.pool.query<{ parent_uuid: string | null }>(
@@ -53,23 +60,29 @@ describe('categories: subcategories through the API', () => {
       [uuid]
     )).rows[0]?.parent_uuid;
   const tree = async (tenant: TestTenant) => (await tenant.pool.query('SELECT id, name, parent_id FROM categories ORDER BY id')).rows;
+  /** The level the list answers for each of `uuids`. */
+  const levelsOf = async (app: Express, uuids: string[]) => {
+    const list = categoryListResponseSchema.parse((await request(app).get('/api/categories')).body);
+    return uuids.map((uuid) => list.find((c) => c.uuid === uuid)?.level);
+  };
 
-  it('creates a subcategory under a top-level category, and answers its parent', async () => {
+  it('creates a subcategory under a top-level category, and answers its parent, level and side', async () => {
     const home = await made(appA, unique('Home'));
-    expect(home.parent_uuid).toBeNull();
+    expect(home).toMatchObject({ parent_uuid: null, level: 1, designation: 'expense', side: 'expense' });
     const utilities = await made(appA, 'Utilities', home.uuid);
-    expect(utilities.parent_uuid).toBe(home.uuid);
+    expect(utilities).toMatchObject({ parent_uuid: home.uuid, level: 2, designation: null, side: 'expense' });
     expect(utilities.budget_item_count).toBe(0);
     expect(await parentOf(a, utilities.uuid)).toBe(home.uuid);
   });
 
-  it('refuses a subcategory under a subcategory (two levels only), writing nothing', async () => {
-    const top = await made(appA, unique('Top'));
-    const sub = await made(appA, 'Sub', top.uuid);
+  it('creates categories down to the fourth level, and refuses a fifth, writing nothing', async () => {
+    const levels = await chain(appA, 'Level', 4);
+    expect(levels.map((c) => c.level)).toEqual([1, 2, 3, 4]);
+    expect(await parentOf(a, levels[3]!.uuid)).toBe(levels[2]!.uuid);
     const before = await tree(a);
-    const res = await create(appA, { name: 'Too deep', parent_uuid: sub.uuid });
+    const res = await create(appA, { name: 'Too deep', parent_uuid: levels[3]!.uuid });
     expect(res.status).toBe(409);
-    expect(res.body.code).toBe('CATEGORY_PARENT_IS_SUBCATEGORY');
+    expect(res.body).toMatchObject({ code: 'CATEGORY_TOO_DEEP', field: 'parent_uuid' });
     expect(await tree(a)).toEqual(before);
   });
 
@@ -140,7 +153,7 @@ describe('categories: subcategories through the API', () => {
       expect(moved.body.parent_uuid).toBe(to.uuid);
       const top = await put(appA, sub.uuid, { name: sub.name, parent_uuid: null });
       expect(top.status).toBe(200);
-      expect(top.body.parent_uuid).toBeNull();
+      expect(top.body).toMatchObject({ parent_uuid: null, level: 1 });
       expect(await parentOf(a, sub.uuid)).toBeNull();
     });
 
@@ -160,14 +173,34 @@ describe('categories: subcategories through the API', () => {
       expect(res.body).toMatchObject({ parent_uuid: parent.uuid, notes: 'n' });
     });
 
-    it("refuses moving a category with subcategories under another, writing nothing", async () => {
-      const parent = await made(appA, unique('Has subs'));
-      await made(appA, 'A sub', parent.uuid);
-      const other = await made(appA, unique('Other top'));
+    it('moves a category under a subcategory, down to the fourth level', async () => {
+      const [top, sub] = await chain(appA, 'Deep', 2);
+      const loner = await made(appA, unique('Deep loner'));
+      const third = await put(appA, loner.uuid, { name: loner.name, parent_uuid: sub!.uuid });
+      expect(third.status, JSON.stringify(third.body)).toBe(200);
+      expect(third.body).toMatchObject({ parent_uuid: sub!.uuid, level: 3, side: 'expense' });
+      const other = await made(appA, unique('Deep other'));
+      const fourth = await put(appA, other.uuid, { name: other.name, parent_uuid: loner.uuid });
+      expect(fourth.status, JSON.stringify(fourth.body)).toBe(200);
+      expect(fourth.body).toMatchObject({ parent_uuid: loner.uuid, level: 4 });
+      expect(await levelsOf(appA, [top!.uuid, sub!.uuid, loner.uuid, other.uuid])).toEqual([1, 2, 3, 4]);
+    });
+
+    it('moves a category with every category below it, and refuses a move that would put any of them past the fourth level, writing nothing', async () => {
+      // A branch three levels high: it fits under a top-level category, not under a subcategory.
+      const branch = await chain(appA, 'Branch', 3);
+      const top = await made(appA, unique('Branch top'));
+      const moved = await put(appA, branch[0]!.uuid, { name: branch[0]!.name, parent_uuid: top.uuid });
+      expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+      expect(moved.body).toMatchObject({ parent_uuid: top.uuid, level: 2, designation: null });
+      expect(await parentOf(a, branch[1]!.uuid)).toBe(branch[0]!.uuid);
+      expect(await levelsOf(appA, branch.map((c) => c.uuid))).toEqual([2, 3, 4]);
+
+      const [, deepSub] = await chain(appA, 'Too deep for the branch', 2);
       const before = await tree(a);
-      const res = await put(appA, parent.uuid, { name: parent.name, parent_uuid: other.uuid });
+      const res = await put(appA, branch[0]!.uuid, { name: branch[0]!.name, parent_uuid: deepSub!.uuid });
       expect(res.status).toBe(409);
-      expect(res.body.code).toBe('CATEGORY_HAS_SUBCATEGORIES');
+      expect(res.body).toMatchObject({ code: 'CATEGORY_TOO_DEEP', field: 'parent_uuid' });
       expect(await tree(a)).toEqual(before);
     });
 
@@ -181,23 +214,15 @@ describe('categories: subcategories through the API', () => {
       expect(await parentOf(a, self.uuid)).toBeNull();
     });
 
-    it('refuses a category under its own subcategory (a cycle)', async () => {
-      const parent = await made(appA, unique('Cycle top'));
-      const child = await made(appA, 'Cycle child', parent.uuid);
+    it('refuses a category under a category below it (a cycle): its subcategory, or one further down', async () => {
+      const [top, child, grandchild] = await chain(appA, 'Cycle', 3);
       const before = await tree(a);
-      const res = await put(appA, parent.uuid, { name: parent.name, parent_uuid: child.uuid });
-      expect(res.status).toBe(409);
-      expect(res.body.code).toBe('CATEGORY_CYCLE');
+      for (const under of [child!, grandchild!]) {
+        const res = await put(appA, top!.uuid, { name: top!.name, parent_uuid: under.uuid });
+        expect(res.status, JSON.stringify(res.body)).toBe(409);
+        expect(res.body).toMatchObject({ code: 'CATEGORY_CYCLE', field: 'parent_uuid' });
+      }
       expect(await tree(a)).toEqual(before);
-    });
-
-    it('refuses a move under a subcategory', async () => {
-      const top = await made(appA, unique('Deep top'));
-      const sub = await made(appA, 'Deep sub', top.uuid);
-      const loner = await made(appA, unique('Deep loner'));
-      const res = await put(appA, loner.uuid, { name: loner.name, parent_uuid: sub.uuid });
-      expect(res.status).toBe(409);
-      expect(res.body.code).toBe('CATEGORY_PARENT_IS_SUBCATEGORY');
     });
 
     it("refuses a move under another ledger's category, and can't reach another ledger's category", async () => {
@@ -238,7 +263,7 @@ describe('categories: subcategories through the API', () => {
     });
   });
 
-  it('lists the tree in display order, with parents and budget item counts', async () => {
+  it('lists the tree in display order, with parents, levels, sides and budget item counts', async () => {
     const tenant = await createTestTenant('Category tree list');
     try {
       const app = appFor(tenant);
@@ -246,7 +271,10 @@ describe('categories: subcategories through the API', () => {
       const home = await made(app, 'Home');
       await made(app, 'Yard', home.uuid);
       const bills = await made(app, 'Bills', home.uuid);
-      await made(app, 'Art');
+      const water = await made(app, 'Water', bills.uuid);
+      await made(app, 'Meter', water.uuid);
+      const art = await create(app, { name: 'Art', designation: 'income' });
+      expect(art.status, JSON.stringify(art.body)).toBe(201);
       for (const categoryId of [bills.id, bills.id, home.id]) {
         await tenant.pool.query("INSERT INTO budget_items (name, expense_type, rollover, category_id) VALUES ($1, 'Expense', false, $2)", [
           unique('Counted'),
@@ -256,12 +284,14 @@ describe('categories: subcategories through the API', () => {
       const res = await request(app).get('/api/categories');
       expect(res.status).toBe(200);
       const list = categoryListResponseSchema.parse(res.body);
-      expect(list.map((c) => [c.name, c.parent_uuid, c.budget_item_count])).toEqual([
-        ['Art', null, 0],
-        ['Home', null, 1],
-        ['Bills', home.uuid, 2],
-        ['Yard', home.uuid, 0],
-        ['Zoo', null, 0],
+      expect(list.map((c) => [c.name, c.parent_uuid, c.level, c.side, c.budget_item_count])).toEqual([
+        ['Art', null, 1, 'income', 0],
+        ['Home', null, 1, 'expense', 1],
+        ['Bills', home.uuid, 2, 'expense', 2],
+        ['Water', bills.uuid, 3, 'expense', 0],
+        ['Meter', water.uuid, 4, 'expense', 0],
+        ['Yard', home.uuid, 2, 'expense', 0],
+        ['Zoo', null, 1, 'expense', 0],
       ]);
       expect(list.some((c) => 'priority' in c)).toBe(false);
     } finally {

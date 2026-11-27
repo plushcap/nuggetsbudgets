@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useForm, type UseFormReturn } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { categoryCreateSchema } from '@nuggets/shared';
+import { CATEGORY_DESIGNATION_LABELS, CATEGORY_MAX_LEVELS, categoryCreateSchema, categoryDesignation, type CategoryDesignation } from '@nuggets/shared';
 import { Routes, Route, Link, Outlet, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
-import { CornerDownRight, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
-import { Button, Dialog, DropdownMenu, Flex, IconButton, Select, Table, Text } from '@radix-ui/themes';
+import { CornerDownRight, GripVertical, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { Badge, Button, Callout, Dialog, DropdownMenu, Flex, IconButton, Link as TextLink, Select, Table, Text } from '@radix-ui/themes';
 import { toast } from 'react-hot-toast';
 import { logger } from '../utils/logger';
 import { apiErrorMessage, errorCode, errorMessage } from '../utils/errors';
@@ -30,10 +30,18 @@ import FormActions from '../components/FormActions';
 import FormSection, { FormField } from '../components/FormSection';
 import { rowClick } from '../components/StretchedLink';
 import { useBreadcrumb, useHideGlobalSearch } from '../components/shell/pageChrome';
-import { SMALL_TEXT } from '../components/templateStyles';
+import { SMALL_TEXT, cx } from '../components/templateStyles';
 import DeleteCategoryDialog from '../components/categories/DeleteCategoryDialog';
-import CategoryFormFields, { type CategoryFormData, TOP_LEVEL, createDefaultCategoryForm } from '../components/forms/CategoryFormFields';
-import { categoryBranches, categoryParentChoices, categoryPath, hasSubcategories } from '../utils/categoryTree';
+import CategoryFormFields, { type CategoryFormData, NO_GOES_TO, TOP_LEVEL, createDefaultCategoryForm, formSide, goesToChoice } from '../components/forms/CategoryFormFields';
+import {
+  categoryAncestors,
+  categoryMoveProblem,
+  categoryParentChoices,
+  categoryPath,
+  categoryRows,
+  descendantUuids,
+  type CategoryRow,
+} from '../utils/categoryTree';
 import NotFoundPage from './NotFoundPage';
 
 /**
@@ -45,7 +53,7 @@ const SETTINGS_BASE = '/settings/categories';
 interface CategoryPaths {
   list: string;
   add: string;
-  /** Add a subcategory: the add dialog with its parent chosen. */
+  /** Add a category under another: the add dialog with its parent chosen. */
   addUnder: (parent: Pick<Category, 'uuid'>) => string;
   edit: (category: Pick<Category, 'uuid'>) => string;
 }
@@ -63,16 +71,56 @@ function useCategoryPaths(): CategoryPaths {
   );
 }
 
-/** What the list hands the dialog its route shows: how to ask to delete a category. */
+/** What the list hands the dialog its route shows: how to ask to delete a category, and to confirm a change of side. */
 interface CategoryDialogContext {
   requestDelete: (category: Category) => void;
+  /** Asks before a change that puts the category (and what is below it) on another side; true to go on. */
+  confirmSideChange: (category: Category, side: CategoryDesignation, under: Category | null) => Promise<boolean>;
 }
 
-/** Why a category with subcategories can't go under another: said where its parent would be chosen. */
-const TOP_LEVEL_ONLY =
-  'It has subcategories, so it stays top-level: categories go two levels deep. Move its subcategories out first to put it under another.';
-
 const subcategoriesWords = (count: number): string => `${count} ${count === 1 ? 'subcategory' : 'subcategories'}`;
+const categoriesWords = (count: number): string => `${count} ${count === 1 ? 'category' : 'categories'}`;
+
+/** Each designation's badge colour: money in green, money out red (the money flow's sides), Other neutral. */
+const DESIGNATION_COLORS: Record<CategoryDesignation, 'green' | 'red' | 'gray'> = { income: 'green', expense: 'red', other: 'gray' };
+
+/** Where a side's money stands in the money flow, for a sentence. */
+const SIDE_MEANING: Record<CategoryDesignation, string> = {
+  income: 'money in, on the left of the money flow',
+  expense: 'money out, on the right of the money flow',
+  other: 'left out of the money flow',
+};
+
+/** A designation as a badge. */
+export const DesignationBadge: React.FC<{ designation: CategoryDesignation }> = ({ designation }) => (
+  <Badge size="1" variant="soft" color={DESIGNATION_COLORS[designation]}>
+    {CATEGORY_DESIGNATION_LABELS[designation]}
+  </Badge>
+);
+
+/**
+ * What putting `category` on `side` (under `under`, or at the top) changes, beyond the side: the
+ * "Money goes to" the server clears (an income category's own, once it isn't income; another
+ * one's naming it or a category below it, once those aren't expense). One line each.
+ */
+function sideChangeDetails(category: Category, side: CategoryDesignation, categories: readonly Category[]): string[] {
+  const branch = new Set([category.uuid, ...descendantUuids(category, categories)]);
+  const nameOf = (uuid: string | null) => (uuid ? categories.find((c) => c.uuid === uuid) : undefined);
+  const lines: string[] = [];
+  if (side !== categoryDesignation.enum.income) {
+    for (const c of categories) {
+      const target = nameOf(c.goes_to_uuid);
+      if (branch.has(c.uuid) && target) lines.push(`${categoryPath(c, categories)} stops going to ${categoryPath(target, categories)}.`);
+    }
+  }
+  if (side !== categoryDesignation.enum.expense) {
+    for (const c of categories) {
+      const target = nameOf(c.goes_to_uuid);
+      if (!branch.has(c.uuid) && target && branch.has(target.uuid)) lines.push(`${categoryPath(c, categories)} stops going to ${categoryPath(target, categories)}.`);
+    }
+  }
+  return lines;
+}
 
 /**
  * The list is the page at every one of its routes: `/categories/add` and
@@ -114,7 +162,11 @@ const CategoryIcon: React.FC<{ icon: string | null }> = ({ icon }) => {
 
 const itemsWords = (count: number): string => `${count} budget ${count === 1 ? 'item' : 'items'}`;
 
-/** The category's other fields as they are, for a PUT that only moves it (a PUT replaces the category). */
+/**
+ * The category's other fields as they are, for a PUT that only moves it (a PUT replaces the
+ * category). Its designation and "Money goes to" aren't sent, so they stay: a category moved to
+ * the top level keeps its side, and one under another takes that one's.
+ */
 const movedBody = (category: Category, parentUuid: string | null): CategoryWriteBody => ({
   name: category.name,
   icon: category.icon ?? 'Tag',
@@ -122,6 +174,13 @@ const movedBody = (category: Category, parentUuid: string | null): CategoryWrite
   notes: category.notes,
   parent_uuid: parentUuid,
 });
+
+/** The value the header row's drop zone stands for while a category is dragged: the top level. */
+const DROP_TOP = 'top';
+const DROP_TARGET = 'bg-[var(--accent-3)] shadow-[inset_0_0_0_2px_var(--accent-8)]';
+
+/** The refusals a move can meet when the tree changed meanwhile: the list is fetched again. */
+const TREE_REFUSALS = new Set(['CATEGORY_TOO_DEEP', 'CATEGORY_CYCLE', 'CATEGORY_OWN_PARENT', 'INVALID_REFERENCE', 'NOT_FOUND']);
 
 const CategoryListPage: React.FC = () => {
   const navigate = useNavigate();
@@ -133,24 +192,31 @@ const CategoryListPage: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   useHideGlobalSearch();
 
-  // The tree in the server's order: each top-level category, then its subcategories. A search keeps
-  // a branch whose category matches (all of it), else the subcategories that match, under their
-  // parent, so a match is always seen where it sits.
-  const rows = useMemo(() => {
+  // The tree in the server's order, each category followed by the ones under it. A search keeps
+  // what matches, everything under a match, and the categories above one, so a match is always
+  // seen where it sits.
+  const rows = useMemo((): CategoryRow<Category>[] => {
+    const all = categoryRows(categories);
     const term = searchTerm.trim().toLowerCase();
-    const matches = (category: Category) =>
-      !term || [category.name, category.description, category.notes].some((text) => text?.toLowerCase().includes(term));
-    return categoryBranches(categories).flatMap(({ category, children }) => {
-      if (matches(category)) return [category, ...children];
-      const found = children.filter(matches);
-      return found.length > 0 ? [category, ...found] : [];
-    });
+    if (!term) return all;
+    const matched = new Set(
+      categories.filter((c) => [c.name, c.description, c.notes].some((text) => text?.toLowerCase().includes(term))).map((c) => c.uuid),
+    );
+    return all.filter(
+      ({ category }) =>
+        matched.has(category.uuid) ||
+        categoryAncestors(category, categories).some((above) => matched.has(above.uuid)) ||
+        [...descendantUuids(category, categories)].some((below) => matched.has(below)),
+    );
   }, [categories, searchTerm]);
 
   // A category budget items are in: the dialog asking where they go is open for it.
   const [moving, setMoving] = useState<{ category: Category; count: number } | null>(null);
   // "Move to…": the category, and the parent chosen (TOP_LEVEL for none).
   const [placing, setPlacing] = useState<{ category: Category; parent: string } | null>(null);
+  // Drag and drop: the category dragged, and the row it is over (DROP_TOP: the headings).
+  const [dragged, setDragged] = useState<Category | null>(null);
+  const [overUuid, setOverUuid] = useState<string | null>(null);
 
   const deleteCategory = async (category: Category, moveTo?: string): Promise<boolean> => {
     try {
@@ -166,7 +232,7 @@ const CategoryListPage: React.FC = () => {
         toast.error(apiErrorMessage(error, "The category chosen isn't there any more. Nothing was deleted: choose another."));
         void refetchCategories();
       } else if (errorCode(error) === 'CATEGORY_HAS_SUBCATEGORIES') {
-        // A subcategory was put under it meanwhile.
+        // A category was put under it meanwhile.
         toast.error(apiErrorMessage(error, 'This category has subcategories: move or delete them first.'));
         void refetchCategories();
       } else if (errorCode(error) === 'CONFLICT') {
@@ -186,7 +252,7 @@ const CategoryListPage: React.FC = () => {
     if (subcategories.length > 0) {
       await confirmAsync({
         title: `“${category.name}” has subcategories`,
-        message: `A category with subcategories can’t be deleted. Move its ${subcategoriesWords(subcategories.length)} to another category (Move to…), or delete them, first.`,
+        message: `A category with subcategories can’t be deleted. Move its ${subcategoriesWords(subcategories.length)} to another category (Move to…, or drag them), or delete them, first.`,
         details: subcategories.map((c) => c.name),
         confirmText: 'OK',
         variant: 'info',
@@ -200,7 +266,7 @@ const CategoryListPage: React.FC = () => {
     }
     const confirmed = await confirmAsync({
       title: 'Delete category',
-      message: `Are you sure you want to delete "${category.name}"? This action cannot be undone.`,
+      message: `Are you sure you want to delete "${category.name}"? Transactions given it by hand or by a rule go back to what the rules or their budget items give, and the category rules that give it are deleted with it. This action cannot be undone.`,
       confirmText: 'Delete',
       variant: 'danger',
       icon: <Trash2 size={24} />,
@@ -212,33 +278,103 @@ const CategoryListPage: React.FC = () => {
     if (!moving) return;
     if (await deleteCategory(moving.category, moveTo)) setMoving(null);
   };
-  const dialogContext: CategoryDialogContext = { requestDelete: (category) => void requestDelete(category) };
+
+  /** Asks before `category` (and what is below it) goes onto another side; true to go on. */
+  const confirmSideChange = async (category: Category, side: CategoryDesignation, under: Category | null): Promise<boolean> => {
+    if (side === category.side) return true;
+    const below = descendantUuids(category, categories).size;
+    const who = below > 0 ? `“${category.name}” and the ${categoriesWords(below)} below it` : `“${category.name}”`;
+    const where = under ? `Under “${categoryPath(under, categories)}”, ` : '';
+    return confirmAsync({
+      title: `Make “${category.name}” ${CATEGORY_DESIGNATION_LABELS[side]}?`,
+      message: `${where}${who} ${below > 0 ? 'become' : 'becomes'} ${CATEGORY_DESIGNATION_LABELS[side]} rather than ${CATEGORY_DESIGNATION_LABELS[category.side]}: ${SIDE_MEANING[side]}.`,
+      details: sideChangeDetails(category, side, categories),
+      confirmText: `Make it ${CATEGORY_DESIGNATION_LABELS[side]}`,
+      variant: 'warning',
+    });
+  };
+  const dialogContext: CategoryDialogContext = { requestDelete: (category) => void requestDelete(category), confirmSideChange };
+
+  /**
+   * One move, by drag and drop or by Move to…: `category` and everything below it go under
+   * `target` (null: the top level). One the server would refuse is refused here, saying why; one
+   * that puts it on another side asks first (`sideConfirmed`: the Move dialog said so already).
+   * Answers whether it moved.
+   */
+  const moveCategory = async (category: Category, target: Category | null, { sideConfirmed = false } = {}): Promise<boolean> => {
+    if ((target?.uuid ?? null) === category.parent_uuid) return true;
+    const problem = categoryMoveProblem(categories, category, target);
+    if (problem) {
+      toast.error(problem);
+      return false;
+    }
+    const side = target ? target.side : category.side;
+    if (!sideConfirmed && !(await confirmSideChange(category, side, target))) return false;
+    try {
+      await updateCategoryMutation.mutateAsync({ uuid: category.uuid, data: movedBody(category, target?.uuid ?? null) });
+      toast.success(target ? `${category.name} moved under ${categoryPath(target, categories)}` : `${category.name} moved to the top level`);
+      return true;
+    } catch (error) {
+      logger.error({ err: error, categoryUuid: category.uuid }, 'Failed to move category');
+      // The server's reason: the name taken there, past four levels, under itself.
+      toast.error(apiErrorMessage(error, 'Failed to move category'));
+      const code = errorCode(error);
+      if (code && TREE_REFUSALS.has(code)) void refetchCategories();
+      return false;
+    }
+  };
 
   const confirmPlace = async () => {
     if (!placing) return;
     const { category, parent } = placing;
-    const parentUuid = parent === TOP_LEVEL ? null : parent;
-    if (parentUuid === category.parent_uuid) {
-      setPlacing(null);
-      return;
-    }
-    try {
-      await updateCategoryMutation.mutateAsync({ uuid: category.uuid, data: movedBody(category, parentUuid) });
-      const parentName = categories.find((c) => c.uuid === parentUuid)?.name;
-      toast.success(parentName ? `${category.name} moved under ${parentName}` : `${category.name} moved to the top level`);
-      setPlacing(null);
-    } catch (error) {
-      logger.error({ err: error, categoryUuid: category.uuid }, 'Failed to move category');
-      // The server's reason: the name taken there, a parent past two levels.
-      toast.error(apiErrorMessage(error, 'Failed to move category'));
-    }
+    const target = parent === TOP_LEVEL ? null : (categories.find((c) => c.uuid === parent) ?? null);
+    if (await moveCategory(category, target, { sideConfirmed: true })) setPlacing(null);
   };
+
+  // ---- Drag and drop: a row onto another puts it under that one; onto the headings, at the top.
+  const endDrag = () => {
+    setDragged(null);
+    setOverUuid(null);
+  };
+  /** Why the category dragged can't be dropped on `target` (null: the headings), or null when it can. */
+  const dropProblem = (target: Category | null): string | null => (dragged ? categoryMoveProblem(categories, dragged, target) : null);
+  const dropTarget = (key: string, target: Category | null) => ({
+    onDragOver: (event: React.DragEvent) => {
+      if (!dragged) return;
+      setOverUuid(key);
+      // Only where it may go takes the drop: the pointer says so elsewhere.
+      if (dropProblem(target) !== null || (target?.uuid ?? null) === dragged.parent_uuid) {
+        event.dataTransfer.dropEffect = 'none';
+        return;
+      }
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+    },
+    onDragLeave: () => setOverUuid((current) => (current === key ? null : current)),
+    onDrop: (event: React.DragEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const moved = dragged;
+      endDrag();
+      if (moved) void moveCategory(moved, target);
+    },
+  });
+  const overCategory = overUuid && overUuid !== DROP_TOP ? (categories.find((c) => c.uuid === overUuid) ?? null) : null;
+  const overProblem = overCategory ? dropProblem(overCategory) : null;
+  // The headings say what a drop does while a category is dragged.
+  const dragText = dragged
+    ? overProblem
+      ? overProblem
+      : dragged.parent_uuid === null
+        ? `Drop “${dragged.name}” on a category to put it under that one`
+        : `Drop here to make “${dragged.name}” top-level, or on a category to put it under that one`
+    : null;
 
   const header = (
     <SettingsPageHeader
       eyebrow="Settings · This ledger"
-      title="Budget categories"
-      subtitle="Groups for budget items, two levels deep: categories and their subcategories."
+      title="Categories"
+      subtitle={`Where money goes and comes from, up to ${CATEGORY_MAX_LEVELS} levels deep: for budget items, transactions and the money flow.`}
       primaryAction={{ label: 'Add category', onClick: () => navigate(paths.add) }}
     />
   );
@@ -268,7 +404,7 @@ const CategoryListPage: React.FC = () => {
       <EmptyState
         bare
         title="No categories yet"
-        description="Add a category to group budget items under, then subcategories under it."
+        description="Add a top-level category (Income, Home, Savings), then categories under it."
         action={
           <Button asChild>
             <Link to={paths.add}>Add category</Link>
@@ -281,19 +417,31 @@ const CategoryListPage: React.FC = () => {
     <PageContainer>
       {header}
       <PageStack>
-        <Notice title="Categories and tags">
-          Categories group budget items, and a category can have subcategories (Home › Utilities). Tags label transactions across budget
-          items.
+        <Notice title="Categories, transactions and the money flow">
+          Each top-level category is Income, Expense or Other, and everything under it shares that: the money flow draws Income on the left,
+          Expense on the right, and leaves Other out. A transaction’s category is the one a person gave it, else the first matching{' '}
+          <TextLink asChild underline="always">
+            <Link to="/settings/category-rules">category rule</Link>
+          </TextLink>
+          ’s, else its budget item’s.
         </Notice>
 
         <FilterBar label="Filter categories">
           <FilterSearch label="Search categories" value={searchTerm} onChange={setSearchTerm} />
         </FilterBar>
 
-        <TableCard label="Budget categories" minWidth="0" empty={empty}>
+        <TableCard label="Categories" minWidth="0" empty={empty}>
           <Table.Header>
-            <Table.Row>
-              <Table.ColumnHeaderCell>Category</Table.ColumnHeaderCell>
+            <Table.Row {...dropTarget(DROP_TOP, null)} className={cx(overUuid === DROP_TOP && !dropProblem(null) && dragged?.parent_uuid !== null && DROP_TARGET)}>
+              <Table.ColumnHeaderCell>
+                {dragText ? (
+                  <Text weight="medium" className={cx(SMALL_TEXT, overProblem ? 'text-[var(--red-11)]' : 'text-[var(--gold-label)]')}>
+                    {dragText}
+                  </Text>
+                ) : (
+                  'Category'
+                )}
+              </Table.ColumnHeaderCell>
               <Table.ColumnHeaderCell className="max-md:hidden">Description</Table.ColumnHeaderCell>
               <MoneyHeaderCell className="whitespace-nowrap">
                 <Text className="max-sm:hidden">Budget items</Text>
@@ -303,26 +451,51 @@ const CategoryListPage: React.FC = () => {
             </Table.Row>
           </Table.Header>
           <Table.Body>
-            {rows.map((category) => {
-              const parent = category.parent_uuid === null ? undefined : categories.find((c) => c.uuid === category.parent_uuid);
+            {rows.map(({ category, depth, path }) => {
               const count = category.budget_item_count;
-              const subCount = parent ? 0 : categories.filter((c) => c.parent_uuid === category.uuid).length;
-              // Its path names its controls: two subcategories may share a name under different parents.
-              const label = parent ? categoryPath(category, categories) : category.name;
+              const subCount = categories.filter((c) => c.parent_uuid === category.uuid).length;
+              // Its path names its controls: two categories may share a name under different parents.
+              const label = depth > 0 ? path : category.name;
+              const goesTo = category.goes_to_uuid ? categories.find((c) => c.uuid === category.goes_to_uuid) : undefined;
+              const over = overUuid === category.uuid && dragged !== null && dragged.uuid !== category.uuid;
               return (
-                <TableRow key={category.uuid} align="center" onClick={rowClick(() => navigate(paths.edit(category)))}>
+                <TableRow
+                  key={category.uuid}
+                  align="center"
+                  draggable
+                  onDragStart={(event: React.DragEvent) => {
+                    event.dataTransfer.effectAllowed = 'move';
+                    event.dataTransfer.setData('text/plain', category.name);
+                    setDragged(category);
+                  }}
+                  onDragEnd={endDrag}
+                  {...dropTarget(category.uuid, category)}
+                  onClick={rowClick(() => navigate(paths.edit(category)))}
+                  className={cx(over && (overProblem ? 'bg-[var(--red-2)]' : DROP_TARGET), dragged?.uuid === category.uuid && 'opacity-40')}
+                >
                   <Table.RowHeaderCell>
-                    {/* A subcategory sits under its parent, indented after a corner arrow. */}
-                    <Flex align="center" gap="3" minWidth="0" pl={parent ? '5' : '0'}>
-                      {parent && <CornerDownRight aria-hidden size={14} className="shrink-0 text-[var(--gray-9)]" />}
+                    {/* A category sits under its parent, indented after a corner arrow. */}
+                    <Flex align="center" gap="3" minWidth="0" pl={{ initial: `${depth * 14}px`, sm: `${depth * 22}px` }}>
+                      <Flex display={{ initial: 'none', sm: 'flex' }} align="center" justify="center" width="14px" flexShrink="0" className="cursor-grab text-[var(--gray-8)]">
+                        <GripVertical aria-hidden size={14} />
+                      </Flex>
+                      {depth > 0 && <CornerDownRight aria-hidden size={14} className="shrink-0 text-[var(--gray-9)]" />}
                       <CategoryIcon icon={category.icon} />
                       <Flex direction="column" minWidth="0">
-                        <RowLink to={paths.edit(category)} {...(parent ? { 'aria-label': label } : {})}>
-                          {category.name}
-                        </RowLink>
+                        <Flex align="center" gapX="2" gapY="1" wrap="wrap" minWidth="0">
+                          <RowLink to={paths.edit(category)} draggable={false} {...(depth > 0 ? { 'aria-label': label } : {})}>
+                            {category.name}
+                          </RowLink>
+                          {category.designation && <DesignationBadge designation={category.designation} />}
+                        </Flex>
                         {subCount > 0 && (
                           <Text color="gray" weight="regular" className={SMALL_TEXT}>
                             {subcategoriesWords(subCount)}
+                          </Text>
+                        )}
+                        {goesTo && (
+                          <Text color="gray" weight="regular" className={SMALL_TEXT}>
+                            Money goes to {categoryPath(goesTo, categories)}
                           </Text>
                         )}
                         {category.description && (
@@ -352,9 +525,19 @@ const CategoryListPage: React.FC = () => {
                   </MoneyCell>
                   <ActionsCell>
                     <IconButton asChild variant="ghost" color="gray">
-                      <Link to={paths.edit(category)} aria-label={`Edit ${label}`}>
+                      <Link to={paths.edit(category)} aria-label={`Edit ${label}`} draggable={false}>
                         <Pencil size={15} />
                       </Link>
+                    </IconButton>
+                    <IconButton
+                      variant="ghost"
+                      color="gray"
+                      aria-label={`Move ${label}`}
+                      title="Move to…"
+                      onClick={() => setPlacing({ category, parent: category.parent_uuid ?? TOP_LEVEL })}
+                      className="max-md:hidden"
+                    >
+                      <CornerDownRight size={15} />
                     </IconButton>
                     <DropdownMenu.Root>
                       <DropdownMenu.Trigger>
@@ -366,7 +549,7 @@ const CategoryListPage: React.FC = () => {
                         <DropdownMenu.Item asChild>
                           <Link to={paths.edit(category)}>Edit category</Link>
                         </DropdownMenu.Item>
-                        {!parent && (
+                        {depth + 1 < CATEGORY_MAX_LEVELS && (
                           <DropdownMenu.Item asChild>
                             <Link to={paths.addUnder(category)}>Add subcategory</Link>
                           </DropdownMenu.Item>
@@ -386,8 +569,9 @@ const CategoryListPage: React.FC = () => {
         </TableCard>
 
         <Text as="p" size="2" color="gray">
-          A category with subcategories can’t be deleted or put under another: move its subcategories out, or delete them, first. Deleting a
-          category budget items are in asks where they go.
+          Drag a category onto another to put it under that one, with everything below it, or onto the column headings to make it top-level. On a
+          phone, or with the keyboard, use Move to… instead. A category with subcategories can’t be deleted: move them out, or delete them,
+          first. Deleting a category budget items are in asks where they go.
         </Text>
       </PageStack>
 
@@ -418,8 +602,9 @@ const CategoryListPage: React.FC = () => {
 };
 
 /**
- * "Move to…": the top level, or a top-level category, as the server takes a move
- * (categoryParentChoices). A category with subcategories can only stay top-level: the dialog says so.
+ * "Move to…" (the keyboard's and a touch screen's way to move one): the top level, or any category
+ * it may go under (categoryParentChoices: not itself, not one below it, not past four levels).
+ * The whole branch moves; a place on another side says so before the move.
  */
 const MoveCategoryDialog: React.FC<{
   placing: { category: Category; parent: string } | null;
@@ -431,25 +616,34 @@ const MoveCategoryDialog: React.FC<{
 }> = ({ placing, categories, onParentChange, onConfirm, onCancel, saving }) => {
   const category = placing?.category ?? null;
   const choices = category ? categoryParentChoices(categories, category) : [];
-  const topOnly = category !== null && hasSubcategories(category, categories);
+  const below = category ? descendantUuids(category, categories).size : 0;
+  const target = placing && placing.parent !== TOP_LEVEL ? categories.find((c) => c.uuid === placing.parent) : undefined;
+  const side = category ? (target ? target.side : category.side) : null;
+  const sideChanges = category !== null && side !== null && side !== category.side;
+  const unchanged = placing !== null && (placing.parent === TOP_LEVEL ? null : placing.parent) === placing.category.parent_uuid;
   return (
     <Dialog.Root open={placing !== null} onOpenChange={(open) => !open && onCancel()}>
-      <Dialog.Content maxWidth="440px">
+      <Dialog.Content maxWidth="480px">
         <Dialog.Title>Move “{category?.name}”</Dialog.Title>
         <Dialog.Description size="2" color="gray" mb="4">
-          Choose the category to put it under, or the top level. Its budget items stay in it.
+          Choose the category to put it under, or the top level.{' '}
+          {below > 0 ? `The ${categoriesWords(below)} below it move with it. ` : ''}Its budget items stay in it.
         </Dialog.Description>
         <Flex direction="column" gap="4">
-          {placing && (
+          {placing && category && (
             <FormSection columns={1}>
-              <FormField label="Under" htmlFor="move-category-parent" {...(topOnly ? { hint: TOP_LEVEL_ONLY } : {})}>
-                <Select.Root size="3" value={placing.parent} onValueChange={onParentChange} disabled={topOnly}>
+              <FormField
+                label="Under"
+                htmlFor="move-category-parent"
+                hint={`Only the places it can go are listed: not under itself or a category below it, and no deeper than ${CATEGORY_MAX_LEVELS} levels.`}
+              >
+                <Select.Root size="3" value={placing.parent} onValueChange={onParentChange}>
                   <Select.Trigger id="move-category-parent" />
                   <Select.Content>
                     <Select.Item value={TOP_LEVEL}>Top level (no parent)</Select.Item>
-                    {choices.map((parent) => (
+                    {choices.map(({ category: parent, path }) => (
                       <Select.Item key={parent.uuid} value={parent.uuid}>
-                        {parent.name}
+                        {path}
                       </Select.Item>
                     ))}
                   </Select.Content>
@@ -457,14 +651,23 @@ const MoveCategoryDialog: React.FC<{
               </FormField>
             </FormSection>
           )}
+          {sideChanges && category && side && (
+            <Callout.Root color="amber" size="1">
+              <Callout.Text>
+                Under “{target ? categoryPath(target, categories) : ''}” it {below > 0 ? `and the ${categoriesWords(below)} below it become` : 'becomes'}{' '}
+                {CATEGORY_DESIGNATION_LABELS[side]} rather than {CATEGORY_DESIGNATION_LABELS[category.side]}: {SIDE_MEANING[side]}.
+                {sideChangeDetails(category, side, categories).map((line) => ` ${line}`)}
+              </Callout.Text>
+            </Callout.Root>
+          )}
           <FormActions>
             <Dialog.Close>
               <Button size="3" variant="soft" color="gray">
                 Cancel
               </Button>
             </Dialog.Close>
-            <Button size="3" onClick={onConfirm} loading={saving} disabled={topOnly}>
-              Move category
+            <Button size="3" onClick={onConfirm} loading={saving} disabled={unchanged}>
+              {sideChanges && side ? `Move and make it ${CATEGORY_DESIGNATION_LABELS[side]}` : 'Move category'}
             </Button>
           </FormActions>
         </Flex>
@@ -474,14 +677,25 @@ const MoveCategoryDialog: React.FC<{
 };
 
 // The body a create or an update sends. A PUT replaces the category, so every field is sent: an
-// empty description or notes as none (null), and its parent (null: the top level).
-const categoryBody = (formData: CategoryFormData): CategoryWriteBody => ({
-  name: formData.name.trim(),
-  description: formData.description?.trim() || null,
-  notes: formData.notes?.trim() || null,
-  icon: formData.icon,
-  parent_uuid: formData.parent === TOP_LEVEL ? null : formData.parent,
-});
+// empty description or notes as none (null), and its parent (null: the top level). A top-level
+// category sends its designation (one below the top has none: it shares its top-level
+// category's); "Money goes to" is sent for an income-side one, and none otherwise.
+const categoryBody = (formData: CategoryFormData, categories: readonly Category[], selfUuid?: string): CategoryWriteBody => {
+  const parentUuid = formData.parent === TOP_LEVEL ? null : formData.parent;
+  const side = formSide(formData, categories);
+  // Only an expense-side category outside its own branch takes its money (goesToChoice): one that
+  // moved off that side meanwhile is none.
+  const goesTo = categories.find((c) => c.uuid === formData.goes_to && goesToChoice(c, selfUuid, categories));
+  return {
+    name: formData.name.trim(),
+    description: formData.description?.trim() || null,
+    notes: formData.notes?.trim() || null,
+    icon: formData.icon,
+    parent_uuid: parentUuid,
+    ...(parentUuid === null ? { designation: formData.designation } : {}),
+    goes_to_uuid: side === categoryDesignation.enum.income && goesTo ? goesTo.uuid : null,
+  };
+};
 
 /** The add and edit dialogs' frame: the title, the fields, and the closing row of buttons. Closing it goes back to the list. */
 const CategoryDialog: React.FC<{
@@ -491,13 +705,13 @@ const CategoryDialog: React.FC<{
   onSubmit: () => Promise<void>;
   submitLabel: string;
   saving: boolean;
-  /** The top-level categories it may go under. */
-  parents: readonly Category[];
-  /** Why it can only be top-level, when it has subcategories. */
-  topLevelOnly?: string | undefined;
+  /** The categories it may go under, with their paths. */
+  parents: readonly CategoryRow<Category>[];
+  categories: readonly Category[];
+  selfUuid?: string | undefined;
   /** The left end of the buttons row: Delete, when editing. */
   start?: React.ReactNode;
-}> = ({ title, description, form, onSubmit, submitLabel, saving, parents, topLevelOnly, start }) => {
+}> = ({ title, description, form, onSubmit, submitLabel, saving, parents, categories, selfUuid, start }) => {
   const navigate = useNavigate();
   const paths = useCategoryPaths();
   const close = () => navigate(paths.list);
@@ -505,14 +719,14 @@ const CategoryDialog: React.FC<{
   useBreadcrumb([], title);
   return (
     <Dialog.Root open onOpenChange={(open) => { if (!open) close(); }}>
-      <Dialog.Content maxWidth="560px">
+      <Dialog.Content maxWidth="600px">
         <Dialog.Title>{title}</Dialog.Title>
         <Dialog.Description size="2" color="gray" mb="4">
           {description}
         </Dialog.Description>
         <form onSubmit={(event) => void form.handleSubmit(onSubmit)(event)} noValidate>
           <Flex direction="column" gap="4">
-            <CategoryFormFields form={form} parents={parents} topLevelOnly={topLevelOnly} />
+            <CategoryFormFields form={form} parents={parents} categories={categories} selfUuid={selfUuid} />
             <FormActions start={start}>
               <Button size="3" type="button" variant="soft" color="gray" onClick={close}>
                 Cancel
@@ -536,25 +750,25 @@ const AddCategoryDialog: React.FC = () => {
   const paths = useCategoryPaths();
   const { data: categories = EMPTY_LIST as Category[] } = useCategoriesQuery();
   const parents = useMemo(() => categoryParentChoices(categories, null), [categories]);
-  // "Add subcategory" opens it with its parent chosen, when that is a top-level category.
+  // "Add subcategory" opens it with its parent chosen, when that one may take another level.
   const [searchParams] = useSearchParams();
   const asked = searchParams.get('parent');
-  const parent = asked ? parents.find((p) => p.uuid === asked) : undefined;
+  const parent = asked ? parents.find((p) => p.category.uuid === asked) : undefined;
 
   const form = useForm<CategoryFormData>({
-    defaultValues: createDefaultCategoryForm(parent?.uuid ?? null),
+    defaultValues: createDefaultCategoryForm(parent?.category.uuid ?? null),
     resolver: zodResolver(categoryCreateSchema) as never,
   });
   const { getValues, setValue } = form;
   // The categories may load after the dialog opens: the parent asked for is chosen once they do.
   useEffect(() => {
-    if (parent) setValue('parent', parent.uuid);
+    if (parent) setValue('parent', parent.category.uuid);
   }, [parent, setValue]);
 
   const onSubmit = async () => {
     const formData = getValues();
     try {
-      await createCategoryMutation.mutateAsync(categoryBody(formData));
+      await createCategoryMutation.mutateAsync(categoryBody(formData, categories));
 
       toast.success('Category created successfully');
       navigate(paths.list);
@@ -566,13 +780,14 @@ const AddCategoryDialog: React.FC = () => {
 
   return (
     <CategoryDialog
-      title={parent ? `Add a subcategory of ${parent.name}` : 'Add category'}
-      description="A group budget items are listed under: top-level, or a subcategory of a top-level category."
+      title={parent ? `Add a subcategory of ${parent.path}` : 'Add category'}
+      description="A top-level category (Income, Expense or Other), or one under another, up to four levels deep."
       form={form}
       onSubmit={onSubmit}
       submitLabel="Create category"
       saving={saving}
       parents={parents}
+      categories={categories}
     />
   );
 };
@@ -580,7 +795,7 @@ const AddCategoryDialog: React.FC = () => {
 // Edit a category: the dialog at /categories/:uuid/edit.
 const EditCategoryDialog: React.FC = () => {
   const { uuid } = useParams<{ uuid: string }>();
-  const { requestDelete } = useOutletContext<CategoryDialogContext>();
+  const { requestDelete, confirmSideChange } = useOutletContext<CategoryDialogContext>();
   const navigate = useNavigate();
   const paths = useCategoryPaths();
 
@@ -604,6 +819,9 @@ const EditCategoryDialog: React.FC = () => {
         notes: category.notes || '',
         icon: category.icon ?? '',
         parent: category.parent_uuid ?? TOP_LEVEL,
+        // Below the top it has none of its own: moved to the top, it keeps the side it has.
+        designation: category.designation ?? category.side,
+        goes_to: category.goes_to_uuid ?? NO_GOES_TO,
       });
     } else if (!isLoading && uuid) {
       toast.error('Failed to load category');
@@ -614,8 +832,11 @@ const EditCategoryDialog: React.FC = () => {
   const onSubmit = async () => {
     if (!category) return;
     const formData = getValues();
+    // A change of side (a new parent on another side, or another designation) is asked about first.
+    const under = formData.parent === TOP_LEVEL ? null : (categories.find((c) => c.uuid === formData.parent) ?? null);
+    if (!(await confirmSideChange(category, formSide(formData, categories), under))) return;
     try {
-      await updateCategoryMutation.mutateAsync({ uuid: category.uuid, data: categoryBody(formData) });
+      await updateCategoryMutation.mutateAsync({ uuid: category.uuid, data: categoryBody(formData, categories, category.uuid) });
 
       toast.success('Category updated successfully');
       navigate(paths.list);
@@ -631,13 +852,14 @@ const EditCategoryDialog: React.FC = () => {
   return (
     <CategoryDialog
       title="Edit category"
-      description={`Change "${category.name}": its name, where it sits, its icon and notes.`}
+      description={`Change "${category.name}": its name, where it sits, its designation, its icon and notes.`}
       form={form}
       onSubmit={onSubmit}
       submitLabel="Save changes"
       saving={saving}
       parents={categoryParentChoices(categories, category)}
-      topLevelOnly={hasSubcategories(category, categories) ? TOP_LEVEL_ONLY : undefined}
+      categories={categories}
+      selfUuid={category.uuid}
       start={
         <Button size="3" type="button" variant="soft" color="red" onClick={() => requestDelete(category)}>
           Delete

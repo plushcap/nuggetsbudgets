@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { regexRuleProblem } from './rulePattern.js';
 import { instant, responseCount } from './responses.js';
+import { transactionCategoryFields } from './categories.js';
 
 /**
  * Tag rules: conditions that give a tag to transactions, and for a `budget_items` rule to
@@ -65,7 +66,7 @@ export const TAG_RULE_FIELD_LABELS: Record<TagRuleField, string> = {
   account: 'Account',
   merchant: 'Merchant',
   budget_item: 'Budget item',
-  category: 'Category',
+  category: 'Budget item’s category',
   amount: 'Amount',
   description: 'Description',
 };
@@ -259,25 +260,46 @@ const ruleName = z
   .min(1, 'Name is required')
   .max(100, 'A rule name is at most 100 characters');
 
-/** POST /api/tag-rules and PUT /api/tag-rules/:uuid body: the whole rule. */
+/**
+ * POST /api/tag-rules and PUT /api/tag-rules/:uuid body: the whole rule. It gives a tag
+ * (`tag_uuid`) or, a category rule, a category (`category_uuid`): exactly one. A category rule
+ * applies to transactions; among them the first that matches, in the tenant's order, gives its
+ * category (a person's wins; with none, the budget item's stands).
+ */
 export const tagRuleWriteSchema = z
   .object({
     name: ruleName,
-    tag_uuid: z.uuid({ error: 'tag_uuid must be the uuid of a tag' }),
+    tag_uuid: z.uuid({ error: 'tag_uuid must be the uuid of a tag' }).nullish(),
+    category_uuid: z.uuid({ error: 'category_uuid must be the uuid of a category' }).nullish(),
     applies_to: tagRuleAppliesTo.default('transactions'),
     mode: tagRuleMode.default('two_way'),
     is_active: z.boolean({ error: 'is_active must be true or false' }).default(true),
     conditions: conditionsTree,
   })
   .superRefine((rule, ctx) => {
+    const targets = [rule.tag_uuid, rule.category_uuid].filter((uuid) => uuid !== null && uuid !== undefined);
+    if (targets.length !== 1) ctx.addIssue({ code: 'custom', path: ['tag_uuid'], message: 'A rule gives one tag or one category: send tag_uuid or category_uuid' });
+    if (rule.category_uuid && rule.applies_to !== 'transactions') {
+      ctx.addIssue({ code: 'custom', path: ['applies_to'], message: 'A category rule applies to transactions' });
+    }
     const problem = tagRuleConditionsProblem(rule.conditions, rule.applies_to);
     if (problem) ctx.addIssue({ code: 'custom', path: ['conditions'], message: problem });
   });
 export type TagRuleWriteInput = z.infer<typeof tagRuleWriteSchema>;
 
-/** PUT /api/tag-rules/order body: every rule of the ledger, in its new order. */
+/** What a rule gives: a tag, or (a category rule) a category. */
+export const TAG_RULE_GIVES = ['tag', 'category'] as const;
+export const tagRuleGives = z.enum(TAG_RULE_GIVES);
+export type TagRuleGives = z.infer<typeof tagRuleGives>;
+
+/**
+ * PUT /api/tag-rules/order body: every rule of the ledger, in its new order; or, with `gives`,
+ * every rule of that kind, which take the places in the order they hold between them (the
+ * other kind's rules stay where they are).
+ */
 export const tagRuleOrderSchema = z.object({
   uuids: z.array(z.uuid({ error: 'each of uuids must be a uuid' })).max(TAG_RULE_MAX_RULES),
+  gives: tagRuleGives.optional(),
 });
 export type TagRuleOrderInput = z.infer<typeof tagRuleOrderSchema>;
 
@@ -295,6 +317,8 @@ export type TagRuleTestInput = z.infer<typeof tagRuleTestSchema>;
 
 /** GET /api/tag-rules query: the rules naming one row (each optional; none for every rule). */
 export const tagRuleListQuery = z.object({
+  /** Rules giving tags, or rules giving categories; both when not sent. */
+  gives: tagRuleGives.optional(),
   account_uuid: z.uuid().optional(),
   merchant_uuid: z.uuid().optional(),
   budget_item_uuid: z.uuid().optional(),
@@ -347,21 +371,26 @@ export type TagRuleGroupResponse = z.infer<typeof tagRuleGroupResponseSchema>;
 export const tagRuleResponseSchema = z.object({
   uuid: z.uuid(),
   name: z.string(),
-  tag: z.object({
-    uuid: z.uuid(),
-    name: z.string(),
-    color: z.string().nullable(),
-    hierarchy_path: z.string().nullable(),
-    /** The report root the tag is under: inside one, the order of the rules matters. */
-    report_root: z.object({ uuid: z.uuid(), name: z.string() }).nullable(),
-  }),
+  /** The tag it gives; null for a category rule. */
+  tag: z
+    .object({
+      uuid: z.uuid(),
+      name: z.string(),
+      color: z.string().nullable(),
+      hierarchy_path: z.string().nullable(),
+      /** The report root the tag is under: inside one, the order of the rules matters. */
+      report_root: z.object({ uuid: z.uuid(), name: z.string() }).nullable(),
+    })
+    .nullable(),
+  /** The category it gives; null for a tag rule. Among category rules the order always matters. */
+  category: z.object({ uuid: z.uuid(), name: z.string(), path: z.string() }).nullable(),
   applies_to: tagRuleAppliesTo,
   mode: tagRuleMode,
   is_active: z.boolean(),
   problem: tagRuleProblem.nullable(),
   sort_order: z.number().int(),
   conditions: tagRuleGroupResponseSchema,
-  /** What carries the rule's tag because of it now. */
+  /** What carries the rule's tag (or category) because of it now. */
   tagged: z.object({ transactions: responseCount, budget_items: responseCount }),
   created_at: instant,
   updated_at: instant,
@@ -388,3 +417,52 @@ export const tagRuleTestResponseSchema = z.object({
   budget_items: z.array(z.object({ uuid: z.uuid(), name: z.string() })),
 });
 export type TagRuleTestResponse = z.infer<typeof tagRuleTestResponseSchema>;
+
+/** The most of a category rule's matches its review lists (the latest first), and the most one assign puts in its category. */
+export const TAG_RULE_REVIEW_LIMIT = 200;
+
+/**
+ * GET /api/tag-rules/:uuid/category-review answer: what a saved category rule's conditions match
+ * now, against its category. `in_category` counts the matches in it already, whatever gave it;
+ * `elsewhere` the ones in another category or in none: a person chose another, a one-way rule
+ * gave one once, an earlier rule matches first, or the rule is off. `transactions` lists the
+ * latest of those (up to TAG_RULE_REVIEW_LIMIT), each with where its category comes from.
+ */
+export const tagRuleCategoryReviewSchema = z.object({
+  category: z.object({ uuid: z.uuid(), path: z.string() }),
+  matches: responseCount,
+  in_category: responseCount,
+  elsewhere: responseCount,
+  transactions: z.array(
+    z.object({
+      uuid: z.uuid(),
+      transaction_date: z.string(),
+      description: z.string().nullable(),
+      amount: z.string(),
+      account_name: z.string().nullable(),
+      merchant_name: z.string().nullable(),
+      ...transactionCategoryFields,
+    })
+  ),
+});
+export type TagRuleCategoryReview = z.infer<typeof tagRuleCategoryReviewSchema>;
+
+/**
+ * POST /api/tag-rules/:uuid/assign-category body: matches of a category rule (from its review)
+ * to put in its category, as a person's choice: they stay there whatever the rules say.
+ */
+export const tagRuleAssignCategorySchema = z.object({
+  uuids: z
+    .array(z.uuid({ error: 'each of uuids must be a transaction uuid' }))
+    .min(1, { error: 'Name at least one transaction' })
+    .max(TAG_RULE_REVIEW_LIMIT, { error: `At most ${TAG_RULE_REVIEW_LIMIT} transactions at once` })
+    .refine((uuids) => new Set(uuids.map((uuid) => uuid.toLowerCase())).size === uuids.length, { error: 'Name each transaction once' }),
+});
+export type TagRuleAssignCategoryInput = z.infer<typeof tagRuleAssignCategorySchema>;
+
+/**
+ * Its answer: how many it put in the rule's category; the others had changed meanwhile (no longer
+ * a match, in the category already, split, or deleted) and were left as they are.
+ */
+export const tagRuleAssignCategoryResponseSchema = z.object({ assigned: responseCount, skipped: responseCount });
+export type TagRuleAssignCategoryResponse = z.infer<typeof tagRuleAssignCategoryResponseSchema>;

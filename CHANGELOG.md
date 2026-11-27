@@ -63,6 +63,21 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Added
 
+- **Categories on transactions, and a money flow by category.** Every transaction is in one
+  category: one you pick, else the first category rule that matches (Settings → Category rules,
+  the tag rules' engine), else its budget item's. Categories go four levels deep, and each
+  top-level category says which side of the money flow it is on: Income, Expense or Other (left
+  out, for transfers); any number can share one. Move a category, with everything under it, by
+  dragging it or with Move to. An income category can say where its money goes (interest a goal's
+  account earns, to that goal's saving), and the money flow shows it on both sides. The money-flow
+  report opens on categories; tag namespaces and the budget method are still there. A category
+  rule's page reviews the transactions it matches that are in another category or none (chosen
+  by hand, given once by a one-way rule, an earlier rule's, or the rule is off) and puts the
+  ones you check in its category, as your choice. The MCP tools set a transaction's category
+  (`set_transaction_category`), a category's side and where its money goes, make category rules
+  (`create_tag_rule` with `categoryUuid`), and review a rule's matches and put the ones you choose
+  in its category (`review_category_rule`, `assign_category_rule_matches`).
+
 - **Tag rules.** Settings → Tag rules gives tags automatically. A rule gives one tag to the
   transactions its conditions match: the account, merchant, budget item, category (a top-level
   category counts its subcategories), amount (money in, out or either, between bounds) and

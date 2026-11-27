@@ -534,6 +534,14 @@ export interface BudgetPeriodTransactions {
 export interface Categories {
   created_at: Generated<Timestamp>;
   description: string | null;
+  /**
+   * A top-level category's side of the money flow, which every category under it shares: expense (money out), income (money in) or other (left out). NULL below the top level.
+   */
+  designation: string | null;
+  /**
+   * An income category's money goes to this expense category too: the money flow draws its transactions on both sides (interest a goal's account earns, going to the goal's saving).
+   */
+  goes_to_category_id: number | null;
   icon: Generated<string | null>;
   id: Generated<number>;
   name: string;
@@ -543,7 +551,7 @@ export interface Categories {
   name_key: Generated<string | null>;
   notes: string | null;
   /**
-   * The top-level category this subcategory is under; NULL for a top-level category. Two levels only (trg_categories_two_levels).
+   * The category this one is under; NULL for a top-level category. Four levels at most (trg_categories_levels).
    */
   parent_id: number | null;
   tenant_id: Generated<number>;
@@ -1888,6 +1896,10 @@ export interface TagRuleReferences {
 export interface TagRules {
   applies_to: Generated<string>;
   /**
+   * The category the rule gives a transaction, for a category rule (tag_id is null): the first matching category rule by sort_order gives it.
+   */
+  category_id: number | null;
+  /**
    * The condition tree: {match: all|any, conditions: [...]}, each leaf a field (account, merchant, budget_item, category, amount, description) with the ids or values it compares; see @nuggets/shared tagRules.ts.
    */
   conditions: Json;
@@ -1905,7 +1917,7 @@ export interface TagRules {
    * The tenant's order of its rules (then id): inside a report root the first matching rule gives the tag.
    */
   sort_order: Generated<number>;
-  tag_id: number;
+  tag_id: number | null;
   tenant_id: Generated<number>;
   updated_at: Generated<Timestamp>;
   updated_by_user_id: number | null;
@@ -2024,6 +2036,28 @@ export interface TenantUsers {
   tenant_id: number;
   updated_at: Generated<Timestamp>;
   user_id: number;
+  uuid: Generated<string>;
+}
+
+export interface TransactionCategories {
+  category_id: number;
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  /**
+   * The rule that gave the category (null for a person's)
+   */
+  tag_rule_id: number | null;
+  tenant_id: Generated<number>;
+  transaction_id: number;
+  /**
+   * manual (a person, or a one-way rule, gave it: it stays until a person changes it) or auto (a two-way rule keeps it: it goes when no rule gives it, and the budget item's category stands)
+   */
+  type: Generated<string>;
+  updated_at: Generated<Timestamp>;
+  /**
+   * Audit: the user who set the category
+   */
+  user_id: number | null;
   uuid: Generated<string>;
 }
 
@@ -2267,6 +2301,7 @@ export interface DB {
   tenant_settings: TenantSettings;
   tenant_users: TenantUsers;
   tenants: Tenants;
+  transaction_categories: TransactionCategories;
   transactions: Transactions;
   user_profile_images: UserProfileImages;
   users: Users;

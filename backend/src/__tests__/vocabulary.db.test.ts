@@ -45,6 +45,7 @@ const NOT_LISTS: Readonly<Record<string, string>> = {
   'retirement_basis_entries.retirement_basis_entries_distribution_check': 'a distribution is below 0, a pairing',
   'social_security_statements.social_security_statements_estimates_check': 'the estimates are a JSON object',
   'tag_rules.tag_rules_conditions_check': 'the conditions are a JSON object',
+  'tag_rules.tag_rules_category_transactions_check': 'a category rule applies to transactions, one of the list',
   'social_security_statements.social_security_statements_earnings_check': 'the earnings are a JSON array',
   'accounts.accounts_tax_split_check': 'the split is a JSON object',
   'accounts.accounts_asset_mix_check': 'the mix is a JSON object',

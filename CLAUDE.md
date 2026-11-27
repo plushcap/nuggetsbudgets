@@ -191,6 +191,34 @@ These are the patterns most likely to be violated. Treat them as hard rules.
 - **Readers use the saved tags**, never work them out: the Sankey sums each transaction of the
   window by its tag of the root (Planned: the budget items' planned amounts by the items' tags).
 
+### Categories: a transaction's one place in the money flow
+- **A transaction's category** is a person's, else the first matching category rule's, else its
+  budget item's: `COALESCE(transaction_categories.category_id, budget_items.category_id)`. A
+  budget item's category is never copied; read it through that expression
+  (`services/transactions/categories.ts`). Category rules are `tag_rules` rows with `category_id`
+  (the same engine and queue as tag rules; among them the first match wins, a person's wins).
+  A write that changes a transaction's category without a queue trigger seeing it (setting or
+  clearing one, deleting a category) queues the transaction (`queueTransactions`). The rule's
+  page puts its matches in other categories in its category by hand, the ones a person checks,
+  each while the saved rule still matches it (`services/tagRules/categoryReview.ts`, under the
+  rule lock shared); the rules never move a person's. A write of several transactions'
+  categories locks their `transaction_categories` rows first, in transaction order
+  (`lockCategoryRowsOf`, `services/tagRules/engine.ts`): one taking them in the table's order (a
+  bare delete, a cascade) deadlocked with one taking them in transaction order.
+- **A split counts, never its parent:** each split has its own category (the detail answers it
+  on each split; a re-split takes back a person's as `category_uuid`), and a split transaction
+  takes none of its own (409 `SPLIT_PARENT_CATEGORY`).
+- **Four levels, nothing built in:** each top-level category has a designation (expense, income,
+  other), which everything under it shares; any number may share one. The money flow
+  (`MoneyFlowService`, the main Sankey) draws income left, expense right, and leaves other out.
+  An income-side category with none under it may name an expense-side one its money goes to
+  (`goes_to_category_id`): its own transactions, never its subcategories', count on both sides.
+  Each category is netted across its transactions before it
+  takes a side. A move with its whole branch is `CategoryService.update` (`parent_uuid`); the
+  database refuses a cycle or a fifth level (`trg_categories_levels`), and the rules look again at
+  every budget item in the branch. Code that reads a category's place by its parent alone is
+  two-level code: read its top-level category (`services/categories/categoryTop.ts`) or its path.
+
 ### Closed budget periods are read-only
 - A period is closed while `budget_period.closed_at` is set (`services/budgetPeriods/periodClose.ts`:
   a member closes it once the server's close-out checks are done and its last day has passed; a

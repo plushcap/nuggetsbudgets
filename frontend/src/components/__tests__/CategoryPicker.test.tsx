@@ -87,4 +87,39 @@ describe('CategoryPicker', () => {
     await userEvent.click(screen.getByRole('option', { name: 'No category' }));
     expect(onChange).toHaveBeenLastCalledWith(null);
   });
+
+  it('lists categories four levels deep by their whole path, and finds one by any name in it', async () => {
+    const deep = [
+      { id: 3, uuid: 'c-3', name: 'Home', parent_uuid: null },
+      { id: 4, uuid: 'c-4', name: 'Utilities', parent_uuid: 'c-3' },
+      { id: 7, uuid: 'c-7', name: 'Water', parent_uuid: 'c-4' },
+      { id: 8, uuid: 'c-8', name: 'Bottled', parent_uuid: 'c-7' },
+    ];
+    const onChange = vi.fn();
+    render(
+      <Theme>
+        <span id="label">Category</span>
+        <CategoryPicker aria-labelledby="label" value={null} onChange={onChange} categories={deep} />
+      </Theme>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: /Category/ }));
+    expect(optionNames()).toEqual(['No category', 'Home', 'Home › Utilities', 'Home › Utilities › Water', 'Home › Utilities › Water › Bottled']);
+    await userEvent.type(screen.getByRole('combobox', { name: 'Search categories' }), 'utilities');
+    expect(optionNames()).toEqual(['Home › Utilities', 'Home › Utilities › Water', 'Home › Utilities › Water › Bottled']);
+    await userEvent.click(screen.getByRole('option', { name: 'Home › Utilities › Water › Bottled' }));
+    expect(onChange).toHaveBeenCalledWith(8);
+  });
+
+  it('offers no "No category" and no clear button where a category is always one', async () => {
+    render(
+      <Theme>
+        <span id="label">Category</span>
+        <CategoryPicker aria-labelledby="label" value={5} onChange={vi.fn()} categories={categories} allowNone={false} />
+      </Theme>,
+    );
+    expect(screen.queryByRole('button', { name: /Clear the category/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /Selected category: Food › Groceries/ }));
+    expect(optionNames()[0]).toBe('Food');
+    expect(optionNames()).not.toContain('No category');
+  });
 });

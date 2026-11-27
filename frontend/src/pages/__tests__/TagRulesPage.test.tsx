@@ -86,7 +86,7 @@ describe('the tag rules list', () => {
     expect(within(second).getByText('Budget items')).toBeInTheDocument();
     expect(within(second).getByText('One-way')).toBeInTheDocument();
     expect(within(second).getByText('1 transaction, 2 budget items')).toBeInTheDocument();
-    expect(within(second).getByText('Budget item is Gas or Category is not a deleted category (not its subcategories)')).toBeInTheDocument();
+    expect(within(second).getByText('Budget item is Gas or Budget item’s category is not a deleted category (not its subcategories)')).toBeInTheDocument();
 
     // The page says what the modes do and when the order counts.
     expect(screen.getByText(/The tag follows the rule/)).toBeInTheDocument();
@@ -114,7 +114,7 @@ describe('the tag rules list', () => {
     expect(put?.params.uuid).toBe(costco.uuid);
     expect(put?.body).toEqual({
       name: 'Costco runs',
-      tag_uuid: costco.tag.uuid,
+      tag_uuid: costco.tag?.uuid,
       applies_to: 'transactions',
       mode: 'two_way',
       is_active: false,
@@ -123,7 +123,7 @@ describe('the tag rules list', () => {
     expect(toast.success).toHaveBeenCalledWith('“Costco runs” is off');
   });
 
-  it('moves a rule down with the whole order, and the ends can’t move further', async () => {
+  it('moves a rule down with the tag rules’ order, and the ends can’t move further', async () => {
     const user = userEvent.setup();
     show({ 'PUT /tag-rules/order': { rules: [fuel, costco, broken] } });
     const first = await rowOf('Costco runs');
@@ -131,14 +131,20 @@ describe('the tag rules list', () => {
     expect(within(await rowOf('Old store')).getByRole('button', { name: 'Move Old store down' })).toBeDisabled();
     await user.click(within(first).getByRole('button', { name: 'Move Costco runs down' }));
     await waitFor(() => expect(api.calls('PUT /tag-rules/order')).toHaveLength(1));
-    expect(api.calls('PUT /tag-rules/order')[0]?.body).toEqual({ uuids: [fuel.uuid, costco.uuid, broken.uuid] });
+    expect(api.calls('PUT /tag-rules/order')[0]?.body).toEqual({ uuids: [fuel.uuid, costco.uuid, broken.uuid], gives: 'tag' });
   });
 
-  it('says why when the order is refused', async () => {
+  it('fetches the rules again when they changed meanwhile, and says why another refusal came', async () => {
     const user = userEvent.setup();
     show({ 'PUT /tag-rules/order': apiError(400, 'Name every rule of the ledger once', 'TAG_RULE_ORDER_MISMATCH') });
     await user.click(within(await rowOf('Fuel')).getByRole('button', { name: 'Move Fuel up' }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Name every rule of the ledger once'));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('The rules changed meanwhile: look at their order again.'));
+    await waitFor(() => expect(api.calls('GET /tag-rules').length).toBeGreaterThan(1));
+
+    vi.mocked(toast.error).mockClear();
+    show({ 'PUT /tag-rules/order': apiError(409, 'The rules are being changed', 'TAG_RULES_BUSY') });
+    await user.click(within(await rowOf('Fuel')).getByRole('button', { name: 'Move Fuel up' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('The rules are being changed'));
   });
 
   it('deletes a rule once it is confirmed, saying what comes off', async () => {

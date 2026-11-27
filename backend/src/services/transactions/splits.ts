@@ -1,4 +1,4 @@
-import { type Selectable } from 'kysely';
+import { sql, type Selectable } from 'kysely';
 import type { Transactions } from '../../db/schema.generated.js';
 import { getDb } from '../../db/withTenant.js';
 import { asId, firstMissingReference, tenantTagIds } from '../tenantReferences.js';
@@ -8,6 +8,7 @@ import {
   badRequest,
   filingUnderBudgetItem,
   incomeOnLiability,
+  invalidCategoryReference,
   invalidReference,
   invalidTagReference,
   invalidUuidReference,
@@ -23,8 +24,9 @@ import { assertPeriodsOpen, assertTransactionsOpen } from '../budgetPeriods/clos
 import { present } from '../../utils/present.js';
 import { isUuid } from '../../middleware/routeParams.js';
 import { getTransactionDetail, type TransactionDetail } from './list.js';
-import { transactionType } from '@nuggets/shared';
+import { taggingType, transactionType } from '@nuggets/shared';
 import { tagManyByHand } from '../tags/TaggingService.js';
+import { runTagRuleQueue } from '../tagRules/queue.js';
 
 /**
  * Splitting a transaction across budget items (POST /:uuid/split, which also re-splits
@@ -64,14 +66,22 @@ export interface SplitInput {
   budget_period_item_id?: number | null;
   tag_ids?: unknown[];
   tag_uuids?: unknown[];
+  /** A category a person chose for the split, by uuid; resolved to `category_id`. */
+  category_uuid?: string | null | undefined;
+  category_id?: number | null;
   [key: string]: unknown;
 }
 
-/** The ids of the rows of `table` with these uuids. */
-async function idsByUuid(table: 'budget_items' | 'budget_period' | 'tags', uuids: string[]): Promise<Map<string, number>> {
+/**
+ * The ids of the rows of `table` with these uuids. Categories are locked FOR KEY SHARE, in id
+ * order, as the insert's foreign key check would: a delete of one under way is waited for, and
+ * then names no row (400 INVALID_REFERENCE), where the insert was refused (23503, a 500).
+ */
+async function idsByUuid(table: 'budget_items' | 'budget_period' | 'tags' | 'categories', uuids: string[]): Promise<Map<string, number>> {
   const ids = new Map<string, number>();
   if (uuids.length === 0) return ids;
-  const rows = await getDb().selectFrom(table).select(['id', 'uuid']).where('uuid', 'in', uuids).execute();
+  const query = getDb().selectFrom(table).select(['id', 'uuid']).where('uuid', 'in', uuids);
+  const rows = await (table === 'categories' ? query.orderBy('id').forKeyShare() : query).execute();
   // Keyed in lower case, as Postgres answers a uuid; look one up with toLowerCase().
   for (const row of rows) if (row.uuid) ids.set(row.uuid.toLowerCase(), row.id);
   return ids;
@@ -83,7 +93,7 @@ async function idsByUuid(table: 'budget_items' | 'budget_period' | 'tags', uuids
  * as it goes, as the route always did.
  */
 async function resolveSplits(splits: SplitInput[]): Promise<void> {
-  const uuidsOf = (key: 'budget_item_uuid' | 'budget_period_uuid'): string[] => {
+  const uuidsOf = (key: 'budget_item_uuid' | 'budget_period_uuid' | 'category_uuid'): string[] => {
     const set = new Set<string>();
     for (const s of splits) if (typeof s[key] === 'string') set.add(s[key]);
     return Array.from(set);
@@ -96,6 +106,7 @@ async function resolveSplits(splits: SplitInput[]): Promise<void> {
   const budgetItemIds = await idsByUuid('budget_items', uuidsOf('budget_item_uuid'));
   const periodIds = await idsByUuid('budget_period', uuidsOf('budget_period_uuid'));
   const tagIds = await idsByUuid('tags', Array.from(tagUuids));
+  const categoryIds = await idsByUuid('categories', uuidsOf('category_uuid'));
 
   for (const split of splits) {
     // A budget item or period named by uuid (transactionSplitSchema checked it is one) is the
@@ -110,6 +121,14 @@ async function resolveSplits(splits: SplitInput[]): Promise<void> {
       const id = periodIds.get(split.budget_period_uuid.toLowerCase());
       if (id === undefined) throw invalidUuidReference('budget_period_uuid');
       split.budget_period_id = id;
+    }
+    // A category chosen for the split is the ledger's too (only by uuid: a split names no
+    // category by id).
+    split.category_id = null;
+    if (split.category_uuid) {
+      const id = categoryIds.get(split.category_uuid.toLowerCase());
+      if (id === undefined) throw invalidCategoryReference();
+      split.category_id = id;
     }
     // Each tag a split names is the ledger's, or the split is refused, 400 INVALID_REFERENCE,
     // as its other references are: one that named another ledger's tag, or none,
@@ -145,7 +164,7 @@ async function resolveSplits(splits: SplitInput[]): Promise<void> {
  * Split a transaction into `splits`, replacing the splits it has. `splitCents` are the
  * splits' amounts in whole cents, which the route has checked.
  */
-export async function splitTransaction(uuid: string, splits: SplitInput[], splitCents: number[]): Promise<TransactionDetail> {
+export async function splitTransaction(uuid: string, splits: SplitInput[], splitCents: number[], userId: number | null): Promise<TransactionDetail> {
   const db = getDb();
   // The parent, locked: an edit of its amount made meanwhile waits, or is waited
   // for, so the splits are checked against the amount it ends up with. And
@@ -226,6 +245,8 @@ export async function splitTransaction(uuid: string, splits: SplitInput[], split
   let childCount = 0;
   const childTagTagIds: number[] = [];
   const childTagChildIds: number[] = [];
+  const chosenCategoryChildIds: number[] = [];
+  const chosenCategoryIds: number[] = [];
   for (const [index, split] of splits.entries()) {
     // Its budget item deleted since it was checked: 400 INVALID_REFERENCE, naming the field it was named by.
     const child = await filingUnderBudgetItem(split.budget_item_uuid ? 'budget_item_uuid' : 'budget_item_id', () => db
@@ -248,6 +269,10 @@ export async function splitTransaction(uuid: string, splits: SplitInput[], split
       .returning(['id'])
       .executeTakeFirstOrThrow());
     childCount++;
+    if (split.category_id) {
+      chosenCategoryChildIds.push(child.id);
+      chosenCategoryIds.push(split.category_id);
+    }
     if (Array.isArray(split.tag_ids)) {
       for (const tagId of split.tag_ids as number[]) {
         childTagTagIds.push(tagId);
@@ -259,6 +284,18 @@ export async function splitTransaction(uuid: string, splits: SplitInput[], split
   for (const childId of [...new Set(childTagChildIds)]) {
     await tagManyByHand('transaction', [childId], childTagTagIds.filter((_, i) => childTagChildIds[i] === childId), null);
   }
+
+  // Each category a person chose for a split, as a person's (it stays, whatever the rules say).
+  if (chosenCategoryChildIds.length > 0) {
+    await sql`
+      INSERT INTO transaction_categories (transaction_id, category_id, type, user_id)
+      SELECT child_id, category_id, ${taggingType.enum.manual}, ${userId}
+        FROM unnest(${chosenCategoryChildIds}::int[], ${chosenCategoryIds}::int[]) AS chosen(child_id, category_id)
+    `.execute(db);
+  }
+  // The rules give the splits their tags and categories now (the triggers queued them), so
+  // the answer says what they have; settling again before COMMIT finds nothing.
+  await runTagRuleQueue();
 
   logger.info({ parentId: parent.id, parentUuid: uuid, childCount }, 'Transaction split successfully');
 

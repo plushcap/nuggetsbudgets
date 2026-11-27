@@ -6,6 +6,7 @@ import { tagAndDescendantIds, tagIdOf } from './TagService.js';
 import { oneRow } from '../../utils/present.js';
 import { withClosedPeriodNames } from '../budgetPeriods/closedPeriods.js';
 import { transactionIdByUuid } from '../transactions/lookup.js';
+import { withCategories } from '../transactions/categories.js';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -310,7 +311,7 @@ export class TagReportService {
       ${dateFilter}
     `.execute(getDb());
 
-    return { transactions: await withClosedPeriodNames(result.rows), total: parseInt(oneRow(count.rows, 'count(*)').total) };
+    return { transactions: await withCategories(await withClosedPeriodNames(result.rows)), total: parseInt(oneRow(count.rows, 'count(*)').total) };
   }
 
   /**

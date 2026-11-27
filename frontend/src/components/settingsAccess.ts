@@ -33,7 +33,7 @@ const PAGES = {
   // The active ledger's data: any member of it may use these (GET /api/tenants/current and
   // /api/notifications/rules are member routes; their pages are read-only for members).
   ledger: { title: 'Ledger & members', level: 'member', ledger: true },
-  categories: { title: 'Budget categories', level: 'member', ledger: true },
+  categories: { title: 'Categories', level: 'member', ledger: true },
   // GET /api/paycheck-categories is a member route; its writes are requireTenantAdmin, so the
   // page is read-only for members.
   'paycheck-categories': { title: 'Paycheck categories', level: 'member', ledger: true },
@@ -42,6 +42,8 @@ const PAGES = {
   'budget-matching': { title: 'Budget matching', level: 'member', ledger: true },
   // /api/tag-rules/*: member routes (every member may tag the ledger's data).
   'tag-rules': { title: 'Tag rules', level: 'member', ledger: true },
+  // Category rules are tag rules that give a category: the same /api/tag-rules/* member routes.
+  'category-rules': { title: 'Category rules', level: 'member', ledger: true },
   'budget-periods': { title: 'Budget periods', level: 'member', ledger: true },
   'notification-rules': { title: 'Notifications', level: 'member', ledger: true },
   export: { title: 'Export', level: 'member', ledger: true },

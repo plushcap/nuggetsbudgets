@@ -14,7 +14,7 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
     name: 'list_tasks',
     title: 'List classification tasks',
     description:
-      'Return transactions awaiting classification (review_status = "needs review"). Mirrors the website Tasks page. Use assignedTo to scope to a specific user; set includeUnassigned to also include tasks with no assignee.',
+      'Return transactions awaiting classification (review_status = "needs review"). Mirrors the website Tasks page. Use assignedTo to scope to a specific user; set includeUnassigned to also include tasks with no assignee. Each row carries its category as get_transaction describes it (category_uuid, category_name, category_source, category_rule_name).',
     inputSchema: {
       assignedTo: z.coerce.number().int().positive().optional().describe('Filter to a specific assignee user id.'),
       includeUnassigned: z.boolean().optional().describe('When combined with assignedTo, also include unassigned tasks.'),

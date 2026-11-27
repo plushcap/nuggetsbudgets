@@ -98,6 +98,8 @@ let api: ReturnType<typeof mockApi>;
 beforeEach(() => {
   api = mockApi({
     'GET /annotations': (req: ApiRequest) => ({ subject_type: req.query.get('subject_type'), subject_uuid: req.query.get('subject_uuid'), annotations: [] }),
+    // The category picker's list, in edit mode.
+    'GET /categories': [],
   });
 });
 afterEach(() => {
@@ -444,7 +446,7 @@ describe('TransactionDetailPage as a record', () => {
   afterEach(() => {
     registerAnswer = { data: undefined, isLoading: false };
     attachmentsData = [];
-    for (const key of ['account_uuid', 'account_name', 'description', 'budget_item_name', 'budget_period_name']) {
+    for (const key of ['account_uuid', 'account_name', 'description', 'budget_item_name', 'budget_period_name', 'category_uuid', 'category_name', 'category_source', 'category_rule_name']) {
       delete (transaction as Record<string, unknown>)[key];
     }
     transaction.review_status = 'needs review';
@@ -455,6 +457,28 @@ describe('TransactionDetailPage as a record', () => {
     renderPage('/');
     expect(await screen.findByRole('heading', { level: 1, name: 'Corner Store · ($42.50)' })).toBeInTheDocument();
     expect(screen.getByText('May 1, 2026 · Everyday · Pending')).toBeInTheDocument();
+  });
+
+  it('shows the category by its path, and where it came from', async () => {
+    Object.assign(transaction, {
+      category_uuid: '0190a000-0023-7000-8000-000000000004',
+      category_name: 'Expense › Home › Utilities',
+      category_source: 'rule',
+      category_rule_name: 'Power company',
+    });
+    renderPage('/');
+    await screen.findByRole('heading', { level: 1 });
+    const details = within(screen.getByRole('region', { name: 'Details' }));
+    const row = details.getByText('Category').closest('.kv-row');
+    expect(row?.querySelector('dd')).toHaveTextContent('Expense › Home › Utilities');
+    expect(row).toHaveTextContent('From the rule “Power company”');
+  });
+
+  it('says a transaction with none has no category', async () => {
+    renderPage('/');
+    await screen.findByRole('heading', { level: 1 });
+    const details = within(screen.getByRole('region', { name: 'Details' }));
+    expect(details.getByText('Category').closest('.kv-row')?.querySelector('dd')).toHaveTextContent('No category');
   });
 
   it('lists the details, each value with its label', async () => {
@@ -1069,6 +1093,7 @@ describe('TransactionDetailPage: tags from tag rules', () => {
     api = mockApi({
       'GET /annotations': (req: ApiRequest) => ({ subject_type: req.query.get('subject_type'), subject_uuid: req.query.get('subject_uuid'), annotations: [] }),
       'DELETE /tags/transaction/:uuid/tag/:tagId': { success: true, message: 'Tag removed' },
+      'GET /categories': [],
     });
     renderPage();
     expect(await screen.findByText('A tag you take off stays off: no tag rule puts it back until you add it again.')).toBeInTheDocument();

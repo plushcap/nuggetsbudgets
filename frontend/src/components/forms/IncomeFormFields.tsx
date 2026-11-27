@@ -7,7 +7,10 @@ import CurrencyInput from '../CurrencyInput';
 import FormSection, { FormField, fieldHintId } from '../FormSection';
 import { fieldErrorProps } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
-import { AppearanceFields, InstructionsField, NotesField, TagFields, asBudgetItemForm } from './budgetItemFormParts';
+import { AppearanceFields, CategoryField, InstructionsField, NotesField, TagFields, asBudgetItemForm } from './budgetItemFormParts';
+import { useCategoriesQuery } from '../../hooks/queries';
+import type { Category } from '../../services/api';
+import { EMPTY_LIST } from '../../utils/emptyList';
 
 /**
  * Income form shape + defaults, co-located with the shared fields component.
@@ -54,7 +57,8 @@ const DEFAULT_COLOR = '#10B981';
 
 /**
  * The add and edit income forms' fields, as the groups of an entry form (`FormSection`s): the
- * source, what it brings in each month and the agent's instructions, then the
+ * source, what it brings in each month, its category (where its money stands in the money
+ * flow, for its transactions with none of their own) and the agent's instructions, then the
  * rarely used rest folded under "More". The page supplies the card and the buttons.
  */
 const IncomeFormFields: React.FC<IncomeFormFieldsProps> = ({
@@ -71,6 +75,7 @@ const IncomeFormFields: React.FC<IncomeFormFieldsProps> = ({
   const id = (name: string) => `${fieldId}-${name}`;
   const shared = asBudgetItemForm(form);
   const amountError = errors.default_budget_amount;
+  const { data: categories = EMPTY_LIST as Category[] } = useCategoriesQuery();
 
   return (
     <>
@@ -112,6 +117,7 @@ const IncomeFormFields: React.FC<IncomeFormFieldsProps> = ({
           <TextArea id={id('description')} size="3" rows={2} {...register('description')} />
         </FormField>
 
+        <CategoryField form={shared} idPrefix={fieldId} categories={categories} disabled={loading} />
 
         <InstructionsField form={shared} idPrefix={fieldId} />
       </FormSection>

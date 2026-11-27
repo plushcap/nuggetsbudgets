@@ -60,6 +60,7 @@ import { paycheckHintsOf } from './paycheckHints.js';
 import { loansOf } from './loans.js';
 import { readTenantMoneyFormat } from '../tenantMoneyFormat.js';
 import { getDb } from '../../db/withTenant.js';
+import { CATEGORY_NAME_BELOW_TOP, CATEGORY_TOP_NAME, CATEGORY_TOP_UUID } from '../categories/categoryTop.js';
 import { appToday } from '../../utils/appDate.js';
 import { addDays, addMonths, firstOfMonth } from '../../utils/calendarDate.js';
 import { createLogger } from '../../utils/logger.js';
@@ -371,7 +372,9 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
   const allBudgetItems = await getDb()
       .selectFrom('budget_items as bi')
       .leftJoin('categories as c', 'c.id', 'bi.category_id')
-      .leftJoin('categories as pc', 'pc.id', 'c.parent_id')
+      .leftJoin('categories as p1', 'p1.id', 'c.parent_id')
+      .leftJoin('categories as p2', 'p2.id', 'p1.parent_id')
+      .leftJoin('categories as p3', 'p3.id', 'p2.parent_id')
       .select([
         'bi.id',
         'bi.uuid',
@@ -383,16 +386,16 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
         'bi.recurring_payment_amount',
         'bi.recurring_payment_frequency',
         'c.uuid as category_uuid',
-        'c.name as category_name',
-        'pc.uuid as parent_category_uuid',
-        'pc.name as parent_category_name',
+        CATEGORY_NAME_BELOW_TOP.as('category_name'),
+        CATEGORY_TOP_UUID.as('parent_category_uuid'),
+        CATEGORY_TOP_NAME.as('parent_category_name'),
       ])
       .where('bi.expense_type', 'in', [budgetExpenseType.enum.Expense, budgetExpenseType.enum.Income, budgetExpenseType.enum['Transfer: Payment']])
       .where((eb) => eb.or([eb('bi.status', 'is', null), eb('bi.status', '!=', budgetItemStatus.enum.archived)]))
-      // By category as the Spending tab groups them: the top-level category, then the subcategory (none first).
-      .orderBy(sql`coalesce(${sql.ref('pc.name')}, ${sql.ref('c.name')})`)
-      .orderBy(sql`${sql.ref('pc.name')} IS NOT NULL`)
-      .orderBy('c.name')
+      // By category as the Spending tab groups them: the top-level category, then the category under it (none first).
+      .orderBy(sql`coalesce(${CATEGORY_TOP_NAME}, ${sql.ref('c.name')})`)
+      .orderBy(sql`${CATEGORY_TOP_NAME} IS NOT NULL`)
+      .orderBy(CATEGORY_NAME_BELOW_TOP)
       .orderBy('bi.name')
       .orderBy('bi.id')
       .execute();

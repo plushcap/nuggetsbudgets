@@ -1,7 +1,17 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { mockApi, apiError } from '../../../test/apiServer';
 import { tagRule, tagRuleTestAnswer, uuidFor } from '../../../test/fixtures';
-import { createTagRule, deleteTagRule, getTagRule, getTagRules, reorderTagRules, testTagRule, updateTagRule } from '../tagRules';
+import {
+  assignCategoryRuleMatches,
+  createTagRule,
+  deleteTagRule,
+  getCategoryRuleReview,
+  getTagRule,
+  getTagRules,
+  reorderTagRules,
+  testTagRule,
+  updateTagRule,
+} from '../tagRules';
 import { AnswerContractError } from '../parseAnswer';
 import type { TagRuleWriteInput } from '@nuggets/shared';
 
@@ -65,6 +75,36 @@ describe('the tag rules API client', () => {
     const result = await testTagRule({ applies_to: 'transactions', conditions: write.conditions });
     expect(result.matches.transactions).toBe(12);
     expect(api.calls('POST /tag-rules/test')[0]?.body).toEqual({ applies_to: 'transactions', conditions: write.conditions });
+  });
+
+  it('reviews a category rule’s matches in other categories, and puts the ones named in its category', async () => {
+    const rule = tagRule(5);
+    const review = {
+      category: { uuid: uuidFor(35, 3), path: 'Expense › Groceries' },
+      matches: '3',
+      in_category: 2,
+      elsewhere: 1,
+      transactions: [
+        {
+          uuid: uuidFor(5, 1),
+          transaction_date: '2026-11-20',
+          description: 'COSTCO',
+          amount: '-10.00',
+          account_name: 'Checking',
+          merchant_name: null,
+          category_uuid: null,
+          category_name: null,
+          category_source: null,
+          category_rule_name: null,
+        },
+      ],
+    };
+    const api = mockApi({ 'GET /tag-rules/:uuid/category-review': review, 'POST /tag-rules/:uuid/assign-category': { assigned: 1, skipped: '0' } });
+    const answer = await getCategoryRuleReview(rule.uuid);
+    expect(answer.matches).toBe(3);
+    expect(api.calls('GET /tag-rules/:uuid/category-review')[0]?.params.uuid).toBe(rule.uuid);
+    expect(await assignCategoryRuleMatches(rule.uuid, [uuidFor(5, 1)])).toEqual({ assigned: 1, skipped: 0 });
+    expect(api.calls('POST /tag-rules/:uuid/assign-category')[0]?.body).toEqual({ uuids: [uuidFor(5, 1)] });
   });
 
   it('rejects with the server’s refusal, and with the contract error for an answer its schema refuses', async () => {

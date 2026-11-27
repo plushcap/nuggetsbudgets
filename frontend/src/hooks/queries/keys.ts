@@ -82,6 +82,11 @@ export const tagRuleKeys = {
   list: (filter: Record<string, unknown>) => [...tagRuleKeys.lists(), filter] as const,
   detail: (uuid: string) => [...tagRuleKeys.all, 'detail', uuid] as const,
   test: (draft: unknown) => [...tagRuleKeys.all, 'test', draft] as const,
+  /**
+   * A category rule's review: outside `all`, so a write's invalidation doesn't ask an open review
+   * again (its dialog shuts on the assign's answer); it keeps nothing, and is asked afresh when opened.
+   */
+  review: (uuid: string) => ['tagRuleReview', uuid] as const,
 };
 
 export const importKeys = {
@@ -112,6 +117,7 @@ export const reportKeys = {
   all: ['reports'] as const,
   sankey: (rootUuid: string | undefined, params: Record<string, unknown>) =>
     [...reportKeys.all, 'sankey', rootUuid ?? null, params] as const,
+  moneyFlow: (params: Record<string, unknown> | null) => [...reportKeys.all, 'money-flow', params] as const,
   monthlyStatement: (periodUuid: string | undefined) => [...reportKeys.all, 'monthly-statement', periodUuid ?? null] as const,
   spendingByMerchant: (params: Record<string, unknown>) => [...reportKeys.all, 'spending-by-merchant', params] as const,
   envelopeBalances: (periodUuid: string | undefined, periods: number) => [...reportKeys.all, 'envelope-balances', periodUuid ?? null, periods] as const,

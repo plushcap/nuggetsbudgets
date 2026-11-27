@@ -214,7 +214,7 @@ describe('Tag transactions page first', () => {
             const label = `${key} ${JSON.stringify(range)} limit ${limit} offset ${offset}`;
             expect(res.body.total, label).toBe(expected.total);
             // The list adds what the old query never had: no closed budget period locks a row (this ledger has none).
-            expect(asJson(res.body.transactions), label).toEqual(asJson(expected.rows).map((row) => ({ ...row, closed_period_name: null })));
+            expect(asJson(res.body.transactions), label).toEqual(asJson(expected.rows).map((row) => ({ ...row, closed_period_name: null, category_uuid: null, category_name: null, category_source: null, category_rule_name: null })));
           }
         }
       }

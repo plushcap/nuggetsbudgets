@@ -32,8 +32,8 @@ interface ReferenceFieldProps {
  * The rows a reference condition names (accounts, merchants, budget items or categories): each as
  * a chip with its remove button, a row deleted since as a red "deleted" chip that must be removed,
  * and the field's own picker (the merchant, budget item and category pickers; accounts from a
- * list) to add another. A category condition also says whether a top-level category counts its
- * subcategories.
+ * list) to add another. A category condition also says whether a category named counts the
+ * categories under it, at any level (the server compares a category and those above it).
  */
 const ReferenceField: React.FC<ReferenceFieldProps> = ({ leaf, onChange, choices, labelledBy, conditionName, describedBy }) => {
   const id = useId();
@@ -160,7 +160,7 @@ const ReferenceField: React.FC<ReferenceFieldProps> = ({ leaf, onChange, choices
             onCheckedChange={(state) => onChange({ ...leaf, subcategories: state === true })}
           />
           <Text as="label" htmlFor={`${id}-subcategories`} size="2" className="cursor-pointer">
-            A top-level category counts its subcategories
+            Counts the categories under it
           </Text>
         </Flex>
       )}

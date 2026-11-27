@@ -805,6 +805,7 @@ export function tagRule(n: number, overrides: Partial<TagRuleWire> = {}): TagRul
     uuid: uuidFor(62, n),
     name: `Rule ${n}`,
     tag: { uuid: uuidFor(34, 1), name: 'Groceries', color: '#22C55E', hierarchy_path: 'Groceries', report_root: null },
+    category: null,
     applies_to: 'transactions',
     mode: 'two_way',
     is_active: true,
@@ -836,13 +837,24 @@ export const tagRuleTestAnswer = (overrides: Partial<z.input<typeof tagRuleTestR
 
 export type CategoryWire = z.input<typeof categoryResponseSchema>;
 
+/**
+ * A category as GET /categories lists it: top-level and Expense unless `overrides` say. One
+ * under another (`parent_uuid`) is level 2 with no designation of its own unless told its
+ * `level`; its `side` is Expense unless told.
+ */
 export function category(overrides: Partial<CategoryWire> & { id: number; name: string }): CategoryWire {
+  const top = (overrides.parent_uuid ?? null) === null;
+  const side = overrides.side ?? overrides.designation ?? 'expense';
   return checked(categoryResponseSchema, `category ${overrides.name}`, {
     uuid: uuidFor(35, overrides.id),
     description: null,
     notes: null,
     icon: 'Tag',
     parent_uuid: null,
+    level: top ? 1 : 2,
+    designation: top ? side : null,
+    side,
+    goes_to_uuid: null,
     budget_item_count: 0,
     created_at: STAMP,
     ...overrides,

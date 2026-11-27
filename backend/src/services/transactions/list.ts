@@ -1,5 +1,5 @@
 import { sql, type RawBuilder, type Selectable } from 'kysely';
-import type { TransactionFilterQuery } from '@nuggets/shared';
+import type { TransactionCategoryResponse, TransactionFilterQuery } from '@nuggets/shared';
 import type { Transactions } from '../../db/schema.generated.js';
 import { getDb } from '../../db/withTenant.js';
 import { arrivedInClosedPeriod, withClosedPeriodNames, closedPeriodNamesOfTransactions } from '../budgetPeriods/closedPeriods.js';
@@ -8,6 +8,7 @@ import { basisToTagSql } from '../retirementBasis/basisAccounts.js';
 import { containsPattern } from '../../utils/likePattern.js';
 import { transactionIdByUuid } from './lookup.js';
 import { oneRow } from '../../utils/present.js';
+import { withCategories, categoriesOfTransactions } from './categories.js';
 
 /**
  * Reading transactions: the filtered lists (GET /api/transactions and its /paginated
@@ -95,23 +96,28 @@ export type TransactionDetail = Omit<Selectable<Transactions>, 'transaction_date
   /** The closed budget period that locks it, by name (as the lists say it), or null. */
   closed_period_name: string | null;
   tags: TagJson[];
-  split_children: {
-    id: number;
-    uuid: string | null;
-    amount: number | null;
-    description: string | null;
-    type: string;
-    status: string | null;
-    transaction_date: string;
-    budget_item_id: number | null;
-    budget_period_id: number | null;
-    budget_period_item_id: number | null;
-    budget_item_name: string | null;
-    budget_item_uuid: string | null;
-    /** The split's own tags (without them, re-editing the splits sent none, and lost them). */
-    tags: TagJson[];
-  }[];
+  split_children: (SplitChildRow & TransactionCategoryResponse)[];
 };
+
+/** A split as the detail's query reads it: its columns, its budget item's names and its tags. */
+type SplitChildRow = {
+  id: number;
+  uuid: string | null;
+  amount: number | null;
+  description: string | null;
+  type: string;
+  status: string | null;
+  transaction_date: string;
+  budget_item_id: number | null;
+  budget_period_id: number | null;
+  budget_period_item_id: number | null;
+  budget_item_name: string | null;
+  budget_item_uuid: string | null;
+  /** The split's own tags (without them, re-editing the splits sent none, and lost them). */
+  tags: TagJson[];
+};
+
+const NO_CATEGORY: TransactionCategoryResponse = { category_uuid: null, category_name: null, category_source: null, category_rule_name: null };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -285,7 +291,7 @@ export async function listTransactions(
   ];
   const result = await listPage(filters, limit, 0).execute(getDb());
   // Which rows a closed period locks: one more query for the whole list, not one a row.
-  return { rows: await withClosedPeriodNames(result.rows), truncated: result.rows.length === limit };
+  return { rows: await withCategories(await withClosedPeriodNames(result.rows)), truncated: result.rows.length === limit };
 }
 
 /**
@@ -323,7 +329,7 @@ export async function listTransactionsPage(
   const total = parseInt(oneRow(countResult.rows, 'count(*)').total);
 
   const page = await listPage(filters, limit, offset).execute(getDb());
-  const rows = await withClosedPeriodNames(page.rows);
+  const rows = await withCategories(await withClosedPeriodNames(page.rows));
   return {
     transactions: rows.map((row) => ({ ...row, amount: parseFloat(row.amount) })),
     total,
@@ -387,7 +393,7 @@ export async function getTransactionDetail(uuid: string): Promise<TransactionDet
   if (!transactionId) return null;
 
   // Multi-join select with correlated jsonb_agg subqueries — kept as raw sql
-  const result = await sql<Omit<TransactionDetail, 'closed_period_name'>>`
+  const result = await sql<Omit<TransactionDetail, 'closed_period_name' | 'split_children'> & { split_children: SplitChildRow[] }>`
     SELECT
       t.*,
       t.transaction_date::TEXT as transaction_date, -- Ensure date is returned as YYYY-MM-DD string
@@ -481,7 +487,10 @@ export async function getTransactionDetail(uuid: string): Promise<TransactionDet
   // The closed period that locks it, as the lists say it: its own, a split's, its parent's or
   // the other side of its transfer's.
   const closedPeriodName = (await closedPeriodNamesOfTransactions([transactionId])).get(transactionId) ?? null;
-  return { ...row, closed_period_name: closedPeriodName };
+  const childIds = row.split_children.map((child) => child.id);
+  const categories = await categoriesOfTransactions([transactionId, ...childIds]);
+  const split_children = row.split_children.map((child) => ({ ...child, ...(categories.get(child.id) ?? NO_CATEGORY) }));
+  return { ...row, split_children, closed_period_name: closedPeriodName, ...categories.get(transactionId) };
 }
 
 /** A transaction's attachments, newest first, or null when there is no such transaction. */

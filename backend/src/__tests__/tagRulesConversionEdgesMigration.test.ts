@@ -4,6 +4,7 @@ import path from 'path';
 import { Pool, type PoolClient } from 'pg';
 import { getDirname } from '../utils/esm-compat.js';
 import { createTestTenant, type TestTenant } from '../test/testTenant.js';
+import { rollBackMigrationsAfter } from '../test/newerMigrations.js';
 
 const ownerUrl = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
 const FILE = path.join(getDirname(import.meta.url), '../../migrations/20261126040656_tag_rules.sql');
@@ -37,6 +38,7 @@ describeDb('the tag rules migration, at the edges of the old tags', () => {
     const q = async <T extends object = Record<string, unknown>>(text: string, params: unknown[] = []) => (await client.query<T>(text, params)).rows;
     try {
       await client.query('BEGIN');
+      await rollBackMigrationsAfter(client, '20261126040656');
       await client.query(down);
       await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [String(tenant.tenantId)]);
       await fn(q, client);

@@ -6,6 +6,7 @@ import LinkCard from '../LinkCard';
 import { Money } from '../LedgerMoneyFormat';
 import type { SplitEditor as SplitEditorState } from './useSplitEditor';
 import { pairWord } from '../../utils/vocabularyOptions';
+import { categorySourceShort } from './TransactionCategoryField';
 
 /**
  * Whether a transaction is one side of a linked pair (a transfer, a payment or a savings move),
@@ -13,8 +14,16 @@ import { pairWord } from '../../utils/vocabularyOptions';
  */
 export const isTransferSide = (transaction: TransactionWithSplits): boolean => (transaction.transfer_transaction_id ?? null) !== null;
 
+/** Where a split's category came from, in a few words (as the transaction's own says it). */
+const splitCategorySource = (child: TransactionSplitChild): string | null =>
+  categorySourceShort({
+    category_uuid: child.category_uuid ?? null,
+    category_source: child.category_source ?? null,
+    category_rule_name: child.category_rule_name ?? null,
+  });
+
 /**
- * A split as the transaction lists it: its budget item, tags, note and share. Typed as the
+ * A split as the transaction lists it: its budget item, its category, tags, note and share. Typed as the
  * split answer has it: a production build keeps an answer that didn't match its schema.
  */
 const SplitChildRow: React.FC<{ child: TransactionSplitChild; parent: TransactionWithSplits }> = ({ child, parent }) => (
@@ -24,6 +33,12 @@ const SplitChildRow: React.FC<{ child: TransactionSplitChild; parent: Transactio
         <Text size="2" weight="medium" {...(child.budget_item_name ? {} : { color: 'gray' as const })}>
           {child.budget_item_name ?? 'No budget item'}
         </Text>
+        {child.category_name && (
+          <Text size="1" color="gray">
+            {child.category_name}
+            {splitCategorySource(child) && ` · ${splitCategorySource(child)}`}
+          </Text>
+        )}
         {child.tags && child.tags.length > 0 && (
           <Flex align="center" gap="1" wrap="wrap">
             {child.tags.map((tag) => (
@@ -86,7 +101,7 @@ export const SplitAllocationsCard: React.FC<SplitAllocationsCardProps> = ({ tran
   return (
     <LinkCard
       title="Splits"
-      description="Each part has its own budget item and tags."
+      description="Each part has its own budget item, category and tags."
       metric={`${children.length} parts`}
       actions={
         <>

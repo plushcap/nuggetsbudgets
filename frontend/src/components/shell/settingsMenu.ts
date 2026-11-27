@@ -25,6 +25,7 @@ import {
   ListTree,
   Briefcase,
   Tags,
+  FolderTree,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { mayUseSettingsPage, settingsPage, settingsPageAt, type SettingsPageKey } from '../settingsAccess';
@@ -84,13 +85,14 @@ const TENANT: SettingsMenuItem[] = [
   page('notification-rules', BellRing, 'What this ledger tells its members about, and when'),
   page('import-settings', Landmark, "The organization's SimpleFin connection, and this ledger's automatic import", { also: ['/import'] }),
   page('merchants', Store, 'Merchants and their matching rules'),
-  page('categories', FolderOpen, 'The groups budget items are listed under', { also: ['/categories'] }),
+  page('categories', FolderOpen, 'Where money goes and comes from: for budget items, transactions and the money flow', { also: ['/categories'] }),
   page('paycheck-categories', ListTree, 'The groups and categories paycheck line items are filed under'),
   page('institutions', Building2, 'The banks and brokers your accounts belong to'),
   page('household-people', UsersRound, 'Who is in the household: names, birth dates, relationships'),
   page('employers', Briefcase, 'Who pays the paychecks, and how their stubs’ line items are filed'),
   page('budget-matching', Target, 'Rules that file imported transactions under budget items'),
   page('tag-rules', Tags, 'Rules that tag transactions and budget items'),
+  page('category-rules', FolderTree, 'Rules that give transactions their category'),
   page('budget-periods', RefreshCw, 'The months of the budget'),
   page('export', Download, 'Transactions and other data as CSV files'),
   page('data-management', Trash2, 'Delete transaction data, with a backup first', { danger: true }),

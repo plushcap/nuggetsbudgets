@@ -107,7 +107,11 @@ describe('the HTTP transport', () => {
       // A tag rule's condition tree is published whole, with no $ref a client would have to follow.
       const createRule = tools.find((t) => t.name === 'create_tag_rule')!;
       expect(JSON.stringify(createRule.inputSchema)).not.toContain('$ref');
-      expect(createRule.inputSchema.required).toEqual(expect.arrayContaining(['name', 'tagUuid', 'conditions']));
+      expect(createRule.inputSchema.required).toEqual(expect.arrayContaining(['name', 'conditions']));
+      // It gives a tag or a category: exactly one, which the tool checks, so neither is required.
+      expect(createRule.inputSchema.required).not.toContain('tagUuid');
+      const target = { anyOf: [{ type: 'string', format: 'uuid' }, { type: 'null' }] };
+      expect(createRule.inputSchema.properties).toMatchObject({ tagUuid: target, categoryUuid: target });
       expect(createRule.inputSchema.properties?.conditions).toMatchObject({ type: 'object', properties: { field: { const: 'group' } } });
     } finally {
       await client.close();

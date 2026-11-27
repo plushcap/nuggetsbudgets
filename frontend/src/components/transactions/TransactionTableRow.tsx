@@ -12,6 +12,7 @@ import {
   AssignChip,
   Assignee,
   BudgetItemLabel,
+  CategoryLabel,
   EmptyMark,
   LockMark,
   NoteChip,
@@ -37,8 +38,8 @@ const FLUID = { maxWidth: '0px' } as const;
 
 /**
  * A desktop row: select, review circle, date, payee over account, type, budget item over
- * period, tags (and a padlock on a row a closed budget period locks), assignee, status,
- * amount, then Edit and More. A click on the row opens the
+ * period, category (its name over the categories above it), tags (and a padlock on a row a
+ * closed budget period locks), assignee, status, amount, then Edit and More. A click on the row opens the
  * transaction, as the payee's link does for the keyboard; the right-click menu offers the same
  * quick actions as the More button.
  */
@@ -112,6 +113,9 @@ const TransactionTableRow: React.FC<TransactionTableRowProps> = ({
           </Table.Cell>
           <Table.Cell {...FLUID}>
             <BudgetItemLabel transaction={transaction} periodName={lookups.budgetPeriodShortName(transaction)} />
+          </Table.Cell>
+          <Table.Cell {...FLUID} className={optional}>
+            <CategoryLabel transaction={transaction} />
           </Table.Cell>
           <Table.Cell className={TIGHT}>
             <Flex gap="6px" align="center">

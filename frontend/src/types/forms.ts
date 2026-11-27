@@ -575,8 +575,10 @@ export const createDefaultTagForm = (parentId: number | null = null): TagFormDat
  */
 export interface TagRuleFormData {
   name: string;
-  /** The tag the rule gives; null until one is chosen. */
+  /** The tag the rule gives; null until one is chosen (and for a category rule). */
   tag_uuid: string | null;
+  /** A category rule's category; null until one is chosen (and for a tag rule). */
+  category_uuid: string | null;
   applies_to: TagRuleAppliesTo;
   mode: TagRuleMode;
   is_active: boolean;
@@ -585,6 +587,7 @@ export interface TagRuleFormData {
 export const createDefaultTagRuleForm = (appliesTo: TagRuleAppliesTo = 'transactions'): TagRuleFormData => ({
   name: '',
   tag_uuid: null,
+  category_uuid: null,
   applies_to: appliesTo,
   mode: 'two_way',
   is_active: true,

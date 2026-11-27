@@ -19,6 +19,7 @@ const PARENT_UUID = '0190a000-0000-7000-8000-0000000000a1';
 const tag = (id: number, name: string) => ({ id, uuid: `0190a000-0000-7000-8000-00000000${String(id).padStart(4, '0')}`, name, color: '#2563eb', icon: null });
 const trip = tag(1, 'Trip');
 const kids = tag(2, 'Kids');
+const food = { id: 5, uuid: '0190a000-0000-7000-8000-00000000c005', name: 'Food', parent_uuid: null, level: 1, designation: 'expense', side: 'expense', goes_to_uuid: null, icon: 'Tag', description: null, notes: null, budget_item_count: 0 };
 
 const child = (id: number, amount: number, tags: ReturnType<typeof tag>[] | undefined) => ({
   id,
@@ -33,6 +34,10 @@ const child = (id: number, amount: number, tags: ReturnType<typeof tag>[] | unde
   status: 'cleared',
   transaction_date: '2026-06-12',
   type: 'expense',
+  category_uuid: null as string | null,
+  category_name: null as string | null,
+  category_source: null as string | null,
+  category_rule_name: null as string | null,
   ...(tags === undefined ? {} : { tags }),
 });
 
@@ -74,6 +79,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useMerchantsQuery: () => ({ data: empty }),
     useUsersQuery: () => ({ data: empty }),
     useTagsQuery: () => ({ data: [trip, kids] }),
+    useCategoriesQuery: () => ({ data: [food] }),
     useTransactionTagsQuery: () => ({ data: empty }),
     useTransactionAttachmentsQuery: () => ({ data: { attachments: empty } }),
     useUploadAttachmentsMutation: noop,
@@ -129,6 +135,25 @@ describe("TransactionDetailPage: a split's tags", () => {
     const [uuid, splits] = splitTransaction.mock.calls[0]![0] as [string, { amount: number; tag_ids?: number[] }[]];
     expect(uuid).toBe(PARENT_UUID);
     expect(splits.map((s) => [s.amount, s.tag_ids])).toEqual([[-25, [1, 2]], [-15, []]]);
+  });
+
+  it('shows each split with its category, and sends one a person chose back when the splits are re-edited', async () => {
+    splitChildren = [
+      { ...child(11, -25, []), category_uuid: food.uuid, category_name: 'Food', category_source: 'manual' },
+      { ...child(12, -15, []), category_uuid: food.uuid, category_name: 'Food', category_source: 'rule', category_rule_name: 'Shop rule' },
+    ];
+    current = transaction();
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByText(/Food · Chosen by hand/)).toBeInTheDocument();
+    expect(screen.getByText(/Food · From the rule “Shop rule”/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /edit splits/i }));
+    expect(screen.getAllByText('Category: Food')).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: /save splits/i }));
+    await waitFor(() => expect(splitTransaction).toHaveBeenCalledTimes(1));
+    const [, splits] = splitTransaction.mock.calls[0]![0] as [string, { category_uuid?: string | null }[]];
+    expect(splits.map((s) => s.category_uuid)).toEqual([food.uuid, null]);
   });
 
   it("doesn't re-split splits whose tags it doesn't have, which would lose them", async () => {

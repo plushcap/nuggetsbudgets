@@ -1,8 +1,10 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import type { TagRuleTestInput, TagRuleWriteInput } from '@nuggets/shared';
+import type { TagRuleGives, TagRuleTestInput, TagRuleWriteInput } from '@nuggets/shared';
 import {
+  assignCategoryRuleMatches,
   createTagRule,
   deleteTagRule,
+  getCategoryRuleReview,
   getTagRule,
   getTagRules,
   reorderTagRules,
@@ -12,7 +14,7 @@ import {
   type TagRuleFilter,
 } from '../../services/api/tagRules';
 import { reportKeys, tagKeys, tagRuleKeys, transactionKeys } from './keys';
-import { invalidateKeys } from './invalidation';
+import { invalidateKeys, invalidateTransactionData } from './invalidation';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
 
@@ -22,9 +24,10 @@ const filterKey = (filter: TagRuleFilter): Record<string, string> =>
 
 /**
  * What a rule write changes: the rules (every list, one rule, a draft's preview), and, since the
- * rules run again over the ledger, every tag on a transaction or a budget item, so the tags (their
- * counts, a budget item's tags), the transactions (their tags) and the reports (the Sankey counts
- * by tag). `removedUuid`: a rule deleted, whose own page isn't asked for again.
+ * rules run again over the ledger, every tag on a transaction or a budget item and every
+ * transaction's category, so the tags (their counts, a budget item's tags), the transactions
+ * (their tags and categories) and the reports (the Sankey counts by tag, the money flow by
+ * category). `removedUuid`: a rule deleted, whose own page isn't asked for again.
  */
 export function invalidateTagRuleData(qc: QueryClient, removedUuid?: string): void {
   invalidateKeys(qc, [tagRuleKeys.all, tagKeys.all, transactionKeys.all, reportKeys.all], removedUuid);
@@ -62,28 +65,45 @@ export function useDeleteTagRuleMutation() {
 }
 
 /**
- * Put the ledger's rules in a new order (`uuids`: every rule, first tried first). The list shows
- * it at once; a refusal puts the list back and rejects.
+ * `rules` with the ones `order` names put in its order, in the places they hold between them; the
+ * others (another kind's) stay where they are. How every list on screen shows a new order.
+ */
+export function reorderedInPlace(rules: readonly TagRule[], order: readonly string[]): TagRule[] {
+  const named = new Set(order);
+  const byUuid = new Map(rules.map((rule) => [rule.uuid, rule]));
+  const queue = order.map((uuid) => byUuid.get(uuid)).filter((rule): rule is TagRule => rule !== undefined);
+  let next = 0;
+  return rules.map((rule) => (named.has(rule.uuid) ? (queue[next++] ?? rule) : rule));
+}
+
+/** A new order: every rule of the ledger, or (`gives`) every rule of one kind. */
+export interface TagRuleOrder {
+  uuids: string[];
+  gives?: TagRuleGives;
+}
+
+/**
+ * Put the rules in a new order: every rule, or every rule of one kind (`gives`), which take the
+ * places they hold between them. Every list on screen (all the rules, or only one kind's) shows
+ * it at once; a refusal puts them back and rejects.
  */
 export function useReorderTagRulesMutation() {
   const qc = useQueryClient();
-  const listKey = tagRuleKeys.list({});
   return useMutation({
-    mutationFn: (uuids: string[]) => reorderTagRules(uuids),
-    onMutate: async (uuids) => {
-      await qc.cancelQueries({ queryKey: listKey, exact: true });
-      const previous = qc.getQueryData<TagRule[]>(listKey);
-      if (previous) {
-        const byUuid = new Map(previous.map((rule) => [rule.uuid, rule]));
-        const reordered = uuids.map((uuid) => byUuid.get(uuid)).filter((rule): rule is TagRule => rule !== undefined);
-        if (reordered.length === previous.length) qc.setQueryData<TagRule[]>(listKey, reordered);
+    mutationFn: ({ uuids, gives }: TagRuleOrder) => reorderTagRules(uuids, gives),
+    onMutate: async ({ uuids }) => {
+      await qc.cancelQueries({ queryKey: tagRuleKeys.lists() });
+      const previous = qc.getQueriesData<TagRule[]>({ queryKey: tagRuleKeys.lists() });
+      for (const [key, rules] of previous) {
+        if (rules) qc.setQueryData<TagRule[]>(key, reorderedInPlace(rules, uuids));
       }
       return { previous };
     },
-    onError: (_error, _uuids, context) => {
-      if (context?.previous) qc.setQueryData(listKey, context.previous);
+    onError: (_error, _order, context) => {
+      for (const [key, rules] of context?.previous ?? []) qc.setQueryData(key, rules);
     },
-    onSuccess: (rules) => qc.setQueryData(listKey, rules),
+    // The answer is the rules it named: every rule's list, or that kind's.
+    onSuccess: (rules, { gives }) => qc.setQueryData(tagRuleKeys.list(filterKey(gives ? { gives } : {})), rules),
     onSettled: () => invalidateTagRuleData(qc),
   });
 }
@@ -99,5 +119,25 @@ export function useTagRuleTestQuery(draft: TagRuleTestInput | null, options?: Qu
     enabled: draft !== null && (options?.enabled ?? true),
     placeholderData: keepPreviousData,
     ...(options?.meta ? { meta: options.meta } : {}),
+  });
+}
+
+/**
+ * A saved category rule's matches against its category (GET /tag-rules/:uuid/category-review),
+ * asked again each time it is mounted (nothing kept), since what it shows is about to be written.
+ */
+export function useCategoryRuleReviewQuery(uuid: string, options?: QueryOverrides) {
+  return useQuery({ queryKey: tagRuleKeys.review(uuid), queryFn: () => getCategoryRuleReview(uuid), staleTime: 0, gcTime: 0, ...options });
+}
+
+/**
+ * Put a category rule's matches in its category, as a person's choice: the transactions' categories
+ * change, so everything a transaction write changes is fetched again (the rules' counts with it).
+ */
+export function useAssignCategoryRuleMatchesMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ uuid, uuids }: { uuid: string; uuids: readonly string[] }) => assignCategoryRuleMatches(uuid, uuids),
+    onSuccess: () => invalidateTransactionData(qc),
   });
 }

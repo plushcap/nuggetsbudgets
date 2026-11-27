@@ -19,7 +19,7 @@ export type SankeySide = (typeof SANKEY_SIDES)[number];
  * What a Sankey block is: the report root; a tag of the root's tree; the untagged money of one
  * side; or the balance, `saved` (more came in than went out) or `from_savings` (the other way).
  */
-export const SANKEY_NODE_KINDS = ['root', 'tag', 'untagged', 'balance'] as const;
+export const SANKEY_NODE_KINDS = ['root', 'tag', 'untagged', 'balance', 'category', 'uncategorized'] as const;
 export type SankeyNodeKind = (typeof SANKEY_NODE_KINDS)[number];
 
 /**
@@ -104,6 +104,42 @@ export const sankeyResponseSchema = z.object({
   _drilldown: z.record(z.string(), z.array(sankeyDrilldownItemSchema)),
 });
 export type SankeyResponse = z.infer<typeof sankeyResponseSchema>;
+
+/**
+ * GET /api/reports/money-flow: the money flow by category, the main Sankey. Its blocks are the
+ * category tree's (`in:<uuid>` on the income side, `out:<uuid>` on the expense side; a category
+ * whose money went the other way stands on the other side), `in:uncategorized` and
+ * `out:uncategorized` for money in no category, and the balance (`saved`, `from_savings`), as the
+ * tag Sankey's are. Each transaction of the window counts once, under its category (a person's,
+ * a rule's, else its budget item's), on its category's side: a category's top-level category
+ * says which (its designation; `other` is left out). An income category's money that "goes to"
+ * an expense category counts on both sides. Planned counts the budget items' planned amounts by
+ * their categories.
+ */
+export const moneyFlowResponseSchema = sankeyResponseSchema.omit({ namespace: true, direction: true }).extend({
+  flow_measure: z.enum(TAG_REPORT_FLOW_MEASURES),
+  max_depth: z.number().int(),
+});
+export type MoneyFlowResponse = z.infer<typeof moneyFlowResponseSchema>;
+
+/**
+ * GET /api/reports/money-flow's query: the window (a range of days, or a budget period, which
+ * wins), the measure (actual by default), and whether to show the uncategorized money and count
+ * transfers filed under a budget item.
+ */
+export const moneyFlowQuery = z
+  .object({
+    start_date: queryCalendarDay(),
+    end_date: queryCalendarDay(),
+    budget_period_uuid: queryUuid(),
+    flow_measure: queryEnum(TAG_REPORT_FLOW_MEASURES, { default: 'actual', message: "flow_measure must be 'actual' or 'allocated'" }),
+    include_uncategorized: queryBoolean({ default: true }),
+    include_transfers: queryBoolean({ default: false }),
+  })
+  .refine((q) => q.start_date !== undefined || q.end_date !== undefined || q.budget_period_uuid !== undefined, {
+    message: 'Provide start_date+end_date or budget_period_uuid',
+  });
+export type MoneyFlowQuery = z.infer<typeof moneyFlowQuery>;
 
 /**
  * GET /api/reports/sankey/:rootTagUuid's query: the window, as a range of days

@@ -1,8 +1,8 @@
 import React from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Badge, Flex, IconButton, Link, Text, VisuallyHidden } from '@radix-ui/themes';
-import { Bot, Check, Flag, Lock, MessageSquare, Split, UserPlus } from 'lucide-react';
-import type { TransactionTag } from '@nuggets/shared';
+import { Bot, Check, Flag, FolderOpen, Lock, MessageSquare, Split, UserPlus } from 'lucide-react';
+import { CATEGORY_PATH_SEPARATOR, type TransactionTag } from '@nuggets/shared';
 import type { Transaction, User as UserType } from '../../services/api';
 import { chosenColourProps, chosenTintStyle } from '../../utils/textColor';
 import { personInitials, personName } from '../../utils/personName';
@@ -174,6 +174,42 @@ export const BudgetItemLabel: React.FC<{ transaction: Transaction; periodName: s
       {periodName && (
         <Text as="span" size="1" color="gray" truncate>
           {periodName}
+        </Text>
+      )}
+    </Flex>
+  );
+};
+
+/**
+ * The transaction's category (a person's, a rule's or its budget item's), by its path: on a
+ * desktop row its own name over the categories above it; on a phone row (`inline`) the whole
+ * path after a folder. Nothing for none, or for a split parent (its splits have theirs).
+ */
+export const CategoryLabel: React.FC<{ transaction: Transaction; inline?: boolean }> = ({ transaction, inline = false }) => {
+  const path = transaction.is_split_parent ? null : (transaction.category_name ?? null);
+  if (!path) return inline ? null : <EmptyMark />;
+  const names = path.split(CATEGORY_PATH_SEPARATOR);
+  const own = names[names.length - 1] ?? path;
+  const above = names.slice(0, -1).join(CATEGORY_PATH_SEPARATOR);
+  if (inline) {
+    return (
+      <Flex as="span" display="inline-flex" align="center" gap="1" minWidth="0">
+        <FolderOpen aria-hidden size={12} className="shrink-0 text-[var(--gray-10)]" />
+        <Text as="span" color="gray" truncate className={SMALL_TEXT}>
+          <VisuallyHidden>Category: </VisuallyHidden>
+          {path}
+        </Text>
+      </Flex>
+    );
+  }
+  return (
+    <Flex direction="column" minWidth="0" title={path}>
+      <Text as="span" size="2" truncate>
+        {own}
+      </Text>
+      {above && (
+        <Text as="span" size="1" color="gray" truncate>
+          {above}
         </Text>
       )}
     </Flex>
