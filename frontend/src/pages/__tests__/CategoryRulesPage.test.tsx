@@ -5,7 +5,7 @@ import { Route, Routes, useLocation } from 'react-router-dom';
 import { Theme } from '@radix-ui/themes';
 import { toast } from 'react-hot-toast';
 import { renderWithProviders } from '../../test/renderWithProviders';
-import { mockApi, type ApiRequest, type ApiRoute } from '../../test/apiServer';
+import { apiError, mockApi, type ApiRequest, type ApiRoute } from '../../test/apiServer';
 import { account, accountsResponse, budgetItem, category, created, merchantLite, tag, tagRule, tagRuleTestAnswer, uuidFor } from '../../test/fixtures';
 import CategoryRulesPage from '../CategoryRulesPage';
 import TagRulesPage from '../TagRulesPage';
@@ -185,6 +185,127 @@ describe('the category rule editor', () => {
     const body = api.calls('PUT /tag-rules/:uuid')[0]?.body as Record<string, unknown>;
     expect(body).toMatchObject({ name: 'Farmers market', category_uuid: cat(3), applies_to: 'transactions', mode: 'one_way' });
     expect(body).not.toHaveProperty('tag_uuid');
+  });
+
+  const match = (n: number, fields: Record<string, unknown>) => ({
+    uuid: uuidFor(5, n),
+    transaction_date: `2026-11-${String(20 - n).padStart(2, '0')}`,
+    description: `COSTCO ${n}`,
+    amount: '-10.00',
+    account_name: 'Checking',
+    merchant_name: null,
+    category_uuid: null,
+    category_name: null,
+    category_source: null,
+    category_rule_name: null,
+    ...fields,
+  });
+  const review = {
+    category: { uuid: cat(3), path: 'Expense › Food › Groceries' },
+    matches: 255,
+    in_category: 5,
+    elsewhere: 250,
+    transactions: [
+      match(1, { merchant_name: 'Costco', category_uuid: cat(4), category_name: 'Income', category_source: 'manual' }),
+      match(2, { category_uuid: cat(2), category_name: 'Expense › Food', category_source: 'rule', category_rule_name: 'Food first' }),
+      match(3, {}),
+    ],
+  };
+  const matchesList = () => within(screen.getByRole('list', { name: 'Matches in other categories' })).getAllByRole('listitem');
+
+  it('reviews a saved rule’s matches in other categories, and puts the ones checked in its category', async () => {
+    const user = userEvent.setup();
+    show(`/settings/category-rules/${costco.uuid}/edit`, {
+      'GET /tag-rules/:uuid': costco,
+      'GET /tag-rules/:uuid/category-review': review,
+      'POST /tag-rules/:uuid/assign-category': { assigned: 1, skipped: 1 },
+    });
+    expect(await screen.findByText(/The rule never moves a category chosen by hand/)).toBeInTheDocument();
+    // Nothing is asked until it is opened.
+    expect(api.calls('GET /tag-rules/:uuid/category-review')).toHaveLength(0);
+    await user.click(await screen.findByRole('button', { name: 'Review matches…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Put matches in Groceries' });
+    expect(await within(dialog).findByText(/It matches 255 transactions: 5 in Expense › Food › Groceries already, 250 elsewhere/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/The latest 3 of 250 are listed/)).toBeInTheDocument();
+    expect(api.calls('GET /tag-rules/:uuid/category-review')[0]?.params.uuid).toBe(costco.uuid);
+
+    const [first, second, third] = matchesList();
+    expect(within(first!).getByText('Costco')).toBeInTheDocument();
+    expect(within(first!).getByText('Now: Income · Chosen by hand')).toBeInTheDocument();
+    expect(within(second!).getByText('COSTCO 2')).toBeInTheDocument();
+    expect(within(second!).getByText('Now: Expense › Food · From the rule “Food first”')).toBeInTheDocument();
+    expect(within(third!).getByText('Now: no category')).toBeInTheDocument();
+
+    // Every one starts checked; All takes them off and puts them back.
+    expect(within(dialog).getByRole('button', { name: 'Put 3 transactions in Groceries' })).toBeEnabled();
+    await user.click(within(dialog).getByRole('checkbox', { name: 'All 3' }));
+    expect(within(dialog).getByRole('button', { name: 'Put 0 transactions in Groceries' })).toBeDisabled();
+    await user.click(within(dialog).getByRole('checkbox', { name: 'All 3' }));
+    await user.click(within(second!).getByRole('checkbox'));
+    expect(within(dialog).getByRole('checkbox', { name: 'All 3' })).toHaveAttribute('data-state', 'indeterminate');
+    await user.click(within(dialog).getByRole('button', { name: 'Put 2 transactions in Groceries' }));
+
+    await waitFor(() => expect(api.calls('POST /tag-rules/:uuid/assign-category')).toHaveLength(1));
+    const [post] = api.calls('POST /tag-rules/:uuid/assign-category');
+    expect(post?.params.uuid).toBe(costco.uuid);
+    expect(post?.body).toEqual({ uuids: [uuidFor(5, 1), uuidFor(5, 3)] });
+    expect(toast.success).toHaveBeenCalledWith('Put 1 transaction in Groceries. 1 had changed meanwhile and was left as it was. Review again for the rest.');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // Opened again, it asks again, every match checked.
+    await user.click(screen.getByRole('button', { name: 'Review matches…' }));
+    await waitFor(() => expect(api.calls('GET /tag-rules/:uuid/category-review')).toHaveLength(2));
+    expect(await screen.findByRole('button', { name: 'Put 3 transactions in Groceries' })).toBeEnabled();
+  });
+
+  it('says when every match is in its category already, and when the review is refused', async () => {
+    const user = userEvent.setup();
+    show(`/settings/category-rules/${costco.uuid}/edit`, {
+      'GET /tag-rules/:uuid': costco,
+      'GET /tag-rules/:uuid/category-review': { ...review, matches: 5, elsewhere: 0, transactions: [] },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Review matches…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Put matches in Groceries' });
+    expect(await within(dialog).findByText('It matches 5 transactions, and every one is in Expense › Food › Groceries already.')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: /^Put / })).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+
+    show(`/settings/category-rules/${costco.uuid}/edit`, {
+      'GET /tag-rules/:uuid': costco,
+      'GET /tag-rules/:uuid/category-review': apiError(409, 'This rule names something that was deleted', 'TAG_RULE_HAS_PROBLEM'),
+    });
+    await user.click((await screen.findAllByRole('button', { name: 'Review matches…' })).slice(-1)[0]!);
+    expect(await screen.findByText('This rule names something that was deleted')).toBeInTheDocument();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('says a rule that is off gives its matches nothing', async () => {
+    const user = userEvent.setup();
+    show(`/settings/category-rules/${costco.uuid}/edit`, {
+      'GET /tag-rules/:uuid': { ...costco, is_active: false },
+      'GET /tag-rules/:uuid/category-review': review,
+    });
+    await user.click(await screen.findByRole('button', { name: 'Review matches…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Put matches in Groceries' });
+    expect(await within(dialog).findByText(/250 elsewhere\. The rule is off, so it gives them nothing\./)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/chosen by hand, one a one-way rule gave once/)).toBeNull();
+  });
+
+  it('waits for the rule to be saved, and for a deleted row it names to be removed', async () => {
+    const user = userEvent.setup();
+    show(`/settings/category-rules/${costco.uuid}/edit`, { 'GET /tag-rules/:uuid': costco });
+    const button = await screen.findByRole('button', { name: 'Review matches…' });
+    expect(button).toBeEnabled();
+    await user.click(await screen.findByRole('button', { name: /Selected category: Expense › Food › Groceries/ }));
+    await user.click(screen.getByRole('option', { name: 'Expense › Food' }));
+    expect(screen.getByRole('button', { name: 'Review matches…' })).toBeDisabled();
+    expect(screen.getByText('Save your changes first: this looks at the saved rule.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Selected category: Expense › Food/ }));
+    await user.click(screen.getByRole('option', { name: 'Expense › Food › Groceries' }));
+    expect(screen.getByRole('button', { name: 'Review matches…' })).toBeEnabled();
+
+    show(`/settings/category-rules/${market.uuid}/edit`, { 'GET /tag-rules/:uuid': { ...market, problem: 'merchant_deleted', is_active: false } });
+    expect(await screen.findByText('Fix what was deleted and save the rule first.')).toBeInTheDocument();
   });
 
   it('opens a category rule as one, whichever rules page its address is under', async () => {

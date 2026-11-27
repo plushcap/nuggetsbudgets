@@ -27,3 +27,14 @@ export const tagRuleRootTag = (): TagRuleError =>
 /** A new order must name every rule of the ledger, once. */
 export const tagRuleOrderMismatch = (): TagRuleError =>
   new TagRuleError(400, 'TAG_RULE_ORDER_MISMATCH', 'The new order must list every tag rule of the tenant (or every one of the kind it names) exactly once; reload the rules and try again');
+
+/** Only a category rule puts its matches in a category: a tag rule has none. */
+export const tagRuleNotCategoryRule = (): TagRuleError =>
+  new TagRuleError(400, 'TAG_RULE_NOT_CATEGORY_RULE', 'Only a category rule can put its matches in its category: this rule gives a tag');
+
+/**
+ * The rule names something that was deleted (it was turned off): what its conditions match
+ * isn't what they meant ("is not" a deleted merchant matches everything).
+ */
+export const tagRuleHasProblem = (): TagRuleError =>
+  new TagRuleError(409, 'TAG_RULE_HAS_PROBLEM', 'This rule names something that was deleted: remove it from the conditions (or choose another) and save the rule first');

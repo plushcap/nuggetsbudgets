@@ -254,6 +254,8 @@ describe('a saved tag rule', () => {
     expect(within(merchantCondition).getByText('Deleted merchant')).toBeInTheDocument();
     expect(within(merchantCondition).getByText('Remove the deleted merchant first')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Cancel' })).toHaveAttribute('href', '/settings/merchants/m-1/view');
+    // A tag rule has no category to put its matches in.
+    expect(screen.queryByRole('button', { name: 'Review matches…' })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(api.calls('PUT /tag-rules/:uuid')).toHaveLength(0);

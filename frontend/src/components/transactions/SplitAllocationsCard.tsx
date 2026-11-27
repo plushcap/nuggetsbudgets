@@ -18,10 +18,8 @@ export const isTransferSide = (transaction: TransactionWithSplits): boolean => (
 const splitCategorySource = (child: TransactionSplitChild): string | null =>
   categorySourceShort({
     category_uuid: child.category_uuid ?? null,
-    category_name: child.category_name ?? null,
     category_source: child.category_source ?? null,
     category_rule_name: child.category_rule_name ?? null,
-    budget_item_name: child.budget_item_name ?? null,
   });
 
 /**

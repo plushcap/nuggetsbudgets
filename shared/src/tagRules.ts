@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { regexRuleProblem } from './rulePattern.js';
 import { instant, responseCount } from './responses.js';
+import { transactionCategoryFields } from './categories.js';
 
 /**
  * Tag rules: conditions that give a tag to transactions, and for a `budget_items` rule to
@@ -416,3 +417,52 @@ export const tagRuleTestResponseSchema = z.object({
   budget_items: z.array(z.object({ uuid: z.uuid(), name: z.string() })),
 });
 export type TagRuleTestResponse = z.infer<typeof tagRuleTestResponseSchema>;
+
+/** The most of a category rule's matches its review lists (the latest first), and the most one assign puts in its category. */
+export const TAG_RULE_REVIEW_LIMIT = 200;
+
+/**
+ * GET /api/tag-rules/:uuid/category-review answer: what a saved category rule's conditions match
+ * now, against its category. `in_category` counts the matches in it already, whatever gave it;
+ * `elsewhere` the ones in another category or in none: a person chose another, a one-way rule
+ * gave one once, an earlier rule matches first, or the rule is off. `transactions` lists the
+ * latest of those (up to TAG_RULE_REVIEW_LIMIT), each with where its category comes from.
+ */
+export const tagRuleCategoryReviewSchema = z.object({
+  category: z.object({ uuid: z.uuid(), path: z.string() }),
+  matches: responseCount,
+  in_category: responseCount,
+  elsewhere: responseCount,
+  transactions: z.array(
+    z.object({
+      uuid: z.uuid(),
+      transaction_date: z.string(),
+      description: z.string().nullable(),
+      amount: z.string(),
+      account_name: z.string().nullable(),
+      merchant_name: z.string().nullable(),
+      ...transactionCategoryFields,
+    })
+  ),
+});
+export type TagRuleCategoryReview = z.infer<typeof tagRuleCategoryReviewSchema>;
+
+/**
+ * POST /api/tag-rules/:uuid/assign-category body: matches of a category rule (from its review)
+ * to put in its category, as a person's choice: they stay there whatever the rules say.
+ */
+export const tagRuleAssignCategorySchema = z.object({
+  uuids: z
+    .array(z.uuid({ error: 'each of uuids must be a transaction uuid' }))
+    .min(1, { error: 'Name at least one transaction' })
+    .max(TAG_RULE_REVIEW_LIMIT, { error: `At most ${TAG_RULE_REVIEW_LIMIT} transactions at once` })
+    .refine((uuids) => new Set(uuids.map((uuid) => uuid.toLowerCase())).size === uuids.length, { error: 'Name each transaction once' }),
+});
+export type TagRuleAssignCategoryInput = z.infer<typeof tagRuleAssignCategorySchema>;
+
+/**
+ * Its answer: how many it put in the rule's category; the others had changed meanwhile (no longer
+ * a match, in the category already, split, or deleted) and were left as they are.
+ */
+export const tagRuleAssignCategoryResponseSchema = z.object({ assigned: responseCount, skipped: responseCount });
+export type TagRuleAssignCategoryResponse = z.infer<typeof tagRuleAssignCategoryResponseSchema>;

@@ -198,7 +198,13 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   (`services/transactions/categories.ts`). Category rules are `tag_rules` rows with `category_id`
   (the same engine and queue as tag rules; among them the first match wins, a person's wins).
   A write that changes a transaction's category without a queue trigger seeing it (setting or
-  clearing one, deleting a category) queues the transaction (`queueTransactions`).
+  clearing one, deleting a category) queues the transaction (`queueTransactions`). The rule's
+  page puts its matches in other categories in its category by hand, the ones a person checks,
+  each while the saved rule still matches it (`services/tagRules/categoryReview.ts`, under the
+  rule lock shared); the rules never move a person's. A write of several transactions'
+  categories locks their `transaction_categories` rows first, in transaction order
+  (`lockCategoryRowsOf`, `services/tagRules/engine.ts`): one taking them in the table's order (a
+  bare delete, a cascade) deadlocked with one taking them in transaction order.
 - **A split counts, never its parent:** each split has its own category (the detail answers it
   on each split; a re-split takes back a person's as `category_uuid`), and a split transaction
   takes none of its own (409 `SPLIT_PARENT_CATEGORY`).

@@ -438,6 +438,8 @@ member          POST   /api/tag-rules
 member          DELETE /api/tag-rules/:uuid
 member          GET    /api/tag-rules/:uuid
 member          PUT    /api/tag-rules/:uuid
+member          POST   /api/tag-rules/:uuid/assign-category
+member          GET    /api/tag-rules/:uuid/category-review
 member          PUT    /api/tag-rules/order
 member          POST   /api/tag-rules/test
 member          GET    /api/tags

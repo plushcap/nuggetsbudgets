@@ -41,6 +41,7 @@ import { fieldErrorDescribedBy, fieldErrorProps } from '../components/forms/Fiel
 import { useBreadcrumb } from '../components/shell/pageChrome';
 import ConditionTree from '../components/tagRules/ConditionTree';
 import TagRulePreview from '../components/tagRules/TagRulePreview';
+import CategoryRuleAssign from '../components/tagRules/CategoryRuleAssign';
 import type { RuleChoices } from '../components/tagRules/ReferenceField';
 import {
   checkDraft,
@@ -108,7 +109,7 @@ interface EditorProps {
 /**
  * The editor: the rule's own fields, its conditions, and what they match now beside them. A
  * category rule gives a category (a category picker where a tag rule has its tag) and applies to
- * transactions only.
+ * transactions only; a saved one's matches in other categories can be reviewed and put in it.
  */
 const TagRuleEditor: React.FC<EditorProps> = ({ kind, rule, start, back }) => {
   const isCategory = kind === 'category';
@@ -165,6 +166,15 @@ const TagRuleEditor: React.FC<EditorProps> = ({ kind, rule, start, back }) => {
         ? 'Add a condition to see what it matches.'
         : `Finish the conditions to see what they match: ${firstProblem?.message ?? 'one isn’t finished'}.`;
 
+  // A saved category rule's matches in other categories are reviewed as the rule is saved.
+  const savedConditions = useMemo(() => (rule ? JSON.stringify(draftToConditions(draftFromConditions(rule.conditions))) : null), [rule]);
+  const unsaved = rule !== null && (JSON.stringify(draftToConditions(root)) !== savedConditions || categoryUuid !== (rule.category?.uuid ?? null));
+  const assignBlocked = rule?.problem
+    ? 'Fix what was deleted and save the rule first.'
+    : unsaved
+      ? 'Save your changes first: this looks at the saved rule.'
+      : null;
+
   const reportRoot = isCategory ? null : rule?.tag && tagUuid === rule.tag.uuid ? (rule.tag.report_root?.name ?? null) : reportRootOf(tagUuid, tags);
   const selectedTag = tags.find((tag) => tag.uuid === tagUuid) ?? null;
 
@@ -214,13 +224,16 @@ const TagRuleEditor: React.FC<EditorProps> = ({ kind, rule, start, back }) => {
       )}
       <DetailLayout
         side={
-          <TagRulePreview
-            appliesTo={appliesTo}
-            result={settledTest ? preview.data : undefined}
-            loading={waiting || preview.isFetching}
-            error={preview.error}
-            blocked={blocked}
-          />
+          <>
+            <TagRulePreview
+              appliesTo={appliesTo}
+              result={settledTest ? preview.data : undefined}
+              loading={waiting || preview.isFetching}
+              error={preview.error}
+              blocked={blocked}
+            />
+            {isCategory && rule?.category && <CategoryRuleAssign ruleUuid={rule.uuid} categoryPath={rule.category.path} ruleActive={rule.is_active} blocked={assignBlocked} />}
+          </>
         }
       >
         <FormCard onSubmit={(event) => void onSubmit(event)}>

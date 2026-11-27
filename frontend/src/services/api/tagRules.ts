@@ -3,16 +3,21 @@
  * (all of them, those giving tags or categories, or those naming one account, merchant, budget
  * item, category or tag), one rule, writing them, their order, and what a draft rule's
  * conditions match now. Every write runs the rules again over the ledger before it answers, so
- * an answer's `tagged` counts are what the rule tags. Each answer is read with its
+ * an answer's `tagged` counts are what the rule tags. A saved category rule's matches in other
+ * categories can be reviewed and put in its category by hand. Each answer is read with its
  * `@nuggets/shared` response schema.
  */
 import {
   queryString,
   tagDoneResponseSchema,
+  tagRuleAssignCategoryResponseSchema,
+  tagRuleCategoryReviewSchema,
   tagRuleListQuery,
   tagRuleListResponseSchema,
   tagRuleResponseSchema,
   tagRuleTestResponseSchema,
+  type TagRuleAssignCategoryResponse,
+  type TagRuleCategoryReview,
   type TagRuleGives,
   type TagRuleListQuery,
   type TagRuleResponse,
@@ -26,6 +31,7 @@ import { parseAnswer } from './parseAnswer';
 export type TagRule = TagRuleResponse;
 export type TagRuleFilter = TagRuleListQuery;
 export type TagRuleTestResult = TagRuleTestResponse;
+export type CategoryRuleReview = TagRuleCategoryReview;
 
 /** The ledger's rules in their order: every one, or those `filter` names (what they give, a row they name, or their tag). */
 export const getTagRules = async (filter: TagRuleFilter = {}): Promise<TagRule[]> =>
@@ -72,3 +78,21 @@ export const reorderTagRules = async (uuids: readonly string[], gives?: TagRuleG
 /** What a draft rule's conditions match now: the counts, the latest transactions and the budget items. */
 export const testTagRule = async (draft: TagRuleTestInput): Promise<TagRuleTestResult> =>
   parseAnswer(tagRuleTestResponseSchema, await apiPost<unknown>('/tag-rules/test', draft), 'tag rule test');
+
+/**
+ * A saved category rule's matches against its category: how many match, how many are in it
+ * already, and the latest of the others, each with where its category comes from.
+ */
+export const getCategoryRuleReview = async (uuid: string): Promise<CategoryRuleReview> =>
+  parseAnswer(tagRuleCategoryReviewSchema, await apiGet<unknown>(`/tag-rules/${encodeURIComponent(uuid)}/category-review`), 'category rule review');
+
+/**
+ * Put the rule's matches `uuids` (from its review) in its category, as your choice: each one the
+ * rule still matches. Answers how many it put there, and how many had changed and were left.
+ */
+export const assignCategoryRuleMatches = async (uuid: string, uuids: readonly string[]): Promise<TagRuleAssignCategoryResponse> =>
+  parseAnswer(
+    tagRuleAssignCategoryResponseSchema,
+    await apiPost<unknown>(`/tag-rules/${encodeURIComponent(uuid)}/assign-category`, { uuids }),
+    'category rule assign',
+  );

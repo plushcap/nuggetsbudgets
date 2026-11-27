@@ -346,6 +346,25 @@ export async function settleTransactions(
 }
 
 /**
+ * Locks the category rows (transaction_categories) of the transactions `ids` that there are, FOR
+ * UPDATE, in transaction order: every write of several transactions' categories takes them so,
+ * before it writes any (the engine's settle, a rule's matches put in its category, a category's
+ * delete or move). A delete takes rows in the table's order, and an insert of a row may wait for
+ * another's insert of it: one writer holding a higher transaction's row while it inserted a lower
+ * one, and another the other way round, deadlocked. Locked first, whole, the one that waits holds
+ * none the other needs.
+ */
+export async function lockCategoryRowsOf(ids: readonly number[]): Promise<void> {
+  if (ids.length === 0) return;
+  await sql`
+    SELECT tc.id FROM transaction_categories tc
+     WHERE tc.transaction_id = ANY (${[...ids]}::int[])
+     ORDER BY tc.transaction_id
+       FOR UPDATE
+  `.execute(getDb());
+}
+
+/**
  * Writes the categories the category rules give the transactions `ids`: in the tenant's order,
  * the first that matches gives its category (a one-way rule's as the person's, manual; a two-way
  * rule's auto, kept in step); a person's (manual) is never touched; with none that matches, a
@@ -419,6 +438,8 @@ async function applyCategories(
   const removeLocked = remove.filter((_, i) => locked.has(removeFrom[i] ?? 0));
   const setKept = setIds.map((id) => locked.has(id));
   const pick = <T>(values: readonly T[]) => values.filter((_, i) => setKept[i]);
+  // Then their category rows, before any is written (lockCategoryRowsOf).
+  await lockCategoryRowsOf([...removeFrom.filter((id) => locked.has(id)), ...pick(setIds)]);
   if (removeLocked.length > 0) {
     // Only while it is still a rule's: a person who set one meanwhile keeps it.
     const removed = await sql`
@@ -488,21 +509,34 @@ export async function settleTenant(): Promise<SettleCounts> {
   return counts;
 }
 
+/** A rule of `conditions` alone, to ask what they match. */
+function conditionsRule(appliesTo: TagRuleAppliesTo, conditions: StoredGroup): EngineRule {
+  return { id: 0, tagId: 0, categoryId: null, rootId: null, mode: 'two_way', appliesTo, conditions, regexLeaves: regexLeavesOf(conditions) };
+}
+
+/**
+ * Which of the transactions `ids` the conditions (of a transactions rule) match now, in id order:
+ * never a split parent, nor one a regex couldn't tell about (the rule wouldn't give it anything).
+ * A preview, a review: a slow pattern isn't put on the skip list.
+ */
+export async function transactionsMatching(conditions: StoredGroup, ids: readonly number[]): Promise<number[]> {
+  const rule = conditionsRule(tagRuleAppliesTo.enum.transactions, conditions);
+  const sorted = [...new Set(ids)].sort((a, b) => a - b);
+  const matching: number[] = [];
+  for (let i = 0; i < sorted.length; i += BATCH_SIZE) {
+    const batch = sorted.slice(i, i + BATCH_SIZE);
+    const { hits, undecided } = await regexOutcomes([rule], batch, { rememberSlow: false });
+    for (const m of await matchTransactions([rule], batch, hits)) if (!undecided.has(m.id)) matching.push(m.id);
+  }
+  return matching.sort((a, b) => a - b);
+}
+
 /** What the conditions match now: transactions (and for a budget_items rule, budget items). */
 export async function matchingNow(
   appliesTo: TagRuleAppliesTo,
   conditions: StoredGroup
 ): Promise<{ transactionIds: number[]; budgetItemIds: number[] }> {
-  const rule: EngineRule = {
-    id: 0,
-    tagId: 0,
-    categoryId: null,
-    rootId: null,
-    mode: 'two_way',
-    appliesTo,
-    conditions,
-    regexLeaves: regexLeavesOf(conditions),
-  };
+  const rule = conditionsRule(appliesTo, conditions);
   const transactionIds: number[] = [];
   let after = 0;
   for (;;) {

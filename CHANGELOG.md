@@ -70,9 +70,12 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   out, for transfers); any number can share one. Move a category, with everything under it, by
   dragging it or with Move to. An income category can say where its money goes (interest a goal's
   account earns, to that goal's saving), and the money flow shows it on both sides. The money-flow
-  report opens on categories; tag namespaces and the budget method are still there. The MCP
-  tools set a transaction's category (`set_transaction_category`), a category's side and where
-  its money goes, and make category rules (`create_tag_rule` with `categoryUuid`).
+  report opens on categories; tag namespaces and the budget method are still there. A category
+  rule's page reviews the transactions it matches that are in another category or none (chosen
+  by hand, given once by a one-way rule, an earlier rule's, or the rule is off) and puts the
+  ones you check in its category, as your choice. The MCP tools set a transaction's category
+  (`set_transaction_category`), a category's side and where its money goes, and make category
+  rules (`create_tag_rule` with `categoryUuid`).
 
 - **Tag rules.** Settings → Tag rules gives tags automatically. A rule gives one tag to the
   transactions its conditions match: the account, merchant, budget item, category (a top-level

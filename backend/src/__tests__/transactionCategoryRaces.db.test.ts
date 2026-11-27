@@ -7,11 +7,13 @@ import { TagRuleService } from '../services/tagRules/TagRuleService.js';
 import { CategoryService } from '../services/categories/CategoryService.js';
 import { categoriesOfTransactions, setTransactionCategory } from '../services/transactions/categories.js';
 import { splitTransaction, unsplitTransaction } from '../services/transactions/splits.js';
+import { assignCategoryRuleMatches } from '../services/tagRules/categoryReview.js';
 
 /**
  * Categories against a delete under way in another request, which each write waits for and
- * then answers as a refusal or carries on without (never a foreign key's 500); and a split
- * transaction, which answers no category of its own.
+ * then answers as a refusal or carries on without (never a foreign key's 500); a split
+ * transaction, which answers no category of its own; and a category rule's matches put in its
+ * category while another write's rules take categories off the same transactions.
  */
 describe('transaction categories, at the same time as a delete', () => {
   let tenant: TestTenant;
@@ -99,6 +101,174 @@ describe('transaction categories, at the same time as a delete', () => {
       () => inTenant(() => categories.update(income.uuid, { name: 'Race income', icon: 'Tag', goes_to_uuid: doomed.uuid }))
     );
     expect(result).toMatchObject({ status: 'rejected', reason: { status: 400, code: 'CATEGORY_GOES_TO_INVALID' } });
+  });
+
+  /** The transactions' category rows in the table's order (a delete without an order takes them so). */
+  const tableOrder = async (ids: number[]) =>
+    (
+      await inTenant(() =>
+        sql<{ transaction_id: number }>`SELECT transaction_id FROM transaction_categories WHERE transaction_id = ANY (${ids}::int[]) ORDER BY ctid`.execute(getDb())
+      )
+    ).rows.map((row) => row.transaction_id);
+  /**
+   * Runs `first`, stopped at the middle transaction's category row (held in another request), then
+   * `second`, then lets them go on; answers how each ended, with a failure's code.
+   */
+  async function crossing<A, B>(middleId: number, first: () => Promise<A>, second: () => Promise<B>) {
+    const held = gate();
+    const release = gate();
+    const holder = inTenant(async () => {
+      await sql`SELECT id FROM transaction_categories WHERE transaction_id = ${middleId} FOR UPDATE`.execute(getDb());
+      held.open();
+      await release.promise;
+    });
+    await held.promise;
+    const one = first();
+    await pause(300);
+    const two = second();
+    await pause(300);
+    release.open();
+    await holder;
+    const outcome = (result: PromiseSettledResult<unknown>) => (result.status === 'fulfilled' ? 'fulfilled' : ((result.reason as { code?: string }).code ?? 'rejected'));
+    const [a, b] = await Promise.allSettled([one, two]);
+    return { first: a, second: b, outcomes: [outcome(a), outcome(b)] };
+  }
+
+  it("puts a rule's matches in its category while another write's rules take theirs off, neither failing", async () => {
+    const top = await category({ name: 'Race order', designation: 'expense' });
+    const earlier = await category({ name: 'Race earlier', parent_uuid: top.uuid });
+    const given = await category({ name: 'Race assigned', parent_uuid: top.uuid });
+    const contains = (text: string) => ({ field: 'group', conditions: [{ field: 'description', method: 'contains', text }] });
+    await inTenant(() => rules.create(tagRuleWriteSchema.parse({ name: 'Race earlier rule', category_uuid: earlier.uuid, conditions: contains('ordmix') }), tenant.userId));
+    const rule = await inTenant(() =>
+      rules.create(tagRuleWriteSchema.parse({ name: 'Race assigned rule', category_uuid: given.uuid, conditions: contains('ordtx') }), tenant.userId)
+    );
+    const [low, middle, high] = [await transaction(-1, 'ORDTX 1'), await transaction(-2, 'ORDTX 2'), await transaction(-3, 'ORDTX 3')] as const;
+    // The earlier rule's rows written newest first, so the table holds them in the other order.
+    for (const t of [high, middle, low]) {
+      await inTenant(() => sql`UPDATE transactions SET description = ${`ORDTX ORDMIX ${t.id}`} WHERE id = ${t.id}`.execute(getDb()));
+    }
+    expect(await tableOrder([low.id, middle.id, high.id])).toEqual([high.id, middle.id, low.id]);
+    // The middle one's row is held, so the assign stops at it, holding the first.
+    const held = gate();
+    const release = gate();
+    const holder = inTenant(async () => {
+      await sql`SELECT id FROM transaction_categories WHERE transaction_id = ${middle.id} FOR UPDATE`.execute(getDb());
+      held.open();
+      await release.promise;
+    });
+    await held.promise;
+    const assigning = inTenant(() => assignCategoryRuleMatches(rule.uuid, [low.uuid, middle.uuid, high.uuid], tenant.userId));
+    await pause(300);
+    // Neither rule matches these two now: their settle takes the earlier rule's categories off.
+    const editing = inTenant(() => sql`UPDATE transactions SET description = 'PLAIN' WHERE id = ANY (${[low.id, high.id]}::int[])`.execute(getDb()));
+    await pause(300);
+    release.open();
+    await holder;
+    const [assigned, edited] = await Promise.allSettled([assigning, editing]);
+    expect(edited.status === 'rejected' ? (edited.reason as { code?: string }).code : 'fulfilled').toBe('fulfilled');
+    expect(assigned).toMatchObject({ status: 'fulfilled', value: { assigned: 3, skipped: 0 } });
+    const after = await inTenant(() => categoriesOfTransactions([low.id, middle.id, high.id]));
+    expect([...after.values()].map((each) => [each.category_uuid, each.category_source])).toEqual([
+      [given.uuid, 'manual'],
+      [given.uuid, 'manual'],
+      [given.uuid, 'manual'],
+    ]);
+  });
+
+  it("puts a rule's matches in its category while another write's rules give one of them a new row and take another's off", async () => {
+    const top = await category({ name: 'Race new rows', designation: 'expense' });
+    const earlier = await category({ name: 'Race new earlier', parent_uuid: top.uuid });
+    const other = await category({ name: 'Race new other', parent_uuid: top.uuid });
+    const given = await category({ name: 'Race new assigned', parent_uuid: top.uuid });
+    const contains = (text: string) => ({ field: 'group', conditions: [{ field: 'description', method: 'contains', text }] });
+    await inTenant(() => rules.create(tagRuleWriteSchema.parse({ name: 'Race new earlier rule', category_uuid: earlier.uuid, conditions: contains('nrmix') }), tenant.userId));
+    await inTenant(() => rules.create(tagRuleWriteSchema.parse({ name: 'Race new other rule', category_uuid: other.uuid, conditions: contains('nrother') }), tenant.userId));
+    // Off: it gives its matches nothing, so the lowest has no category row.
+    const rule = await inTenant(() =>
+      rules.create(tagRuleWriteSchema.parse({ name: 'Race new assigned rule', category_uuid: given.uuid, is_active: false, conditions: contains('nrtx') }), tenant.userId)
+    );
+    const low = await transaction(-1, 'NRTX 1');
+    const middle = await transaction(-2, 'NRTX NRMIX 2');
+    const high = await transaction(-3, 'NRTX NRMIX 3');
+    expect(await tableOrder([low.id, middle.id, high.id])).toEqual([middle.id, high.id]);
+    const { first, outcomes } = await crossing(
+      middle.id,
+      () => inTenant(() => assignCategoryRuleMatches(rule.uuid, [low.uuid, middle.uuid, high.uuid], tenant.userId)),
+      // The lowest gets the other rule's category (a new row), the highest loses the earlier rule's.
+      () =>
+        inTenant(async () => {
+          await sql`UPDATE transactions SET description = 'NRTX NROTHER 1' WHERE id = ${low.id}`.execute(getDb());
+          await sql`UPDATE transactions SET description = 'NRTX 3' WHERE id = ${high.id}`.execute(getDb());
+        })
+    );
+    expect(outcomes).toEqual(['fulfilled', 'fulfilled']);
+    expect(first).toMatchObject({ value: { assigned: 3, skipped: 0 } });
+    const after = await inTenant(() => categoriesOfTransactions([low.id, middle.id, high.id]));
+    expect([...after.values()].map((each) => [each.category_uuid, each.category_source])).toEqual([
+      [given.uuid, 'manual'],
+      [given.uuid, 'manual'],
+      [given.uuid, 'manual'],
+    ]);
+  });
+
+  it("puts a rule's matches in its category while the category they are in is deleted, neither failing", async () => {
+    const top = await category({ name: 'Race doomed top', designation: 'expense' });
+    const doomed = await category({ name: 'Race doomed', parent_uuid: top.uuid });
+    const given = await category({ name: 'Race doomed assigned', parent_uuid: top.uuid });
+    const rule = await inTenant(() =>
+      rules.create(
+        tagRuleWriteSchema.parse({ name: 'Race doomed rule', category_uuid: given.uuid, conditions: { field: 'group', conditions: [{ field: 'description', method: 'contains', text: 'dmtx' }] } }),
+        tenant.userId
+      )
+    );
+    const [low, middle, high] = [await transaction(-1, 'DMTX 1'), await transaction(-2, 'DMTX 2'), await transaction(-3, 'DMTX 3')] as const;
+    // Put in the doomed category by hand, newest first: the table holds them in the other order.
+    for (const t of [high, middle, low]) await inTenant(() => setTransactionCategory(t.uuid, doomed.uuid, tenant.userId));
+    expect(await tableOrder([low.id, middle.id, high.id])).toEqual([high.id, middle.id, low.id]);
+    const { outcomes } = await crossing(
+      middle.id,
+      () => inTenant(() => assignCategoryRuleMatches(rule.uuid, [low.uuid, middle.uuid, high.uuid], tenant.userId)),
+      () => inTenant(() => categories.remove(doomed.uuid))
+    );
+    expect(outcomes).toEqual(['fulfilled', 'fulfilled']);
+    const after = await inTenant(() => categoriesOfTransactions([low.id, middle.id, high.id]));
+    expect([...after.values()].map((each) => [each.category_uuid, each.category_source])).toEqual([
+      [given.uuid, 'manual'],
+      [given.uuid, 'manual'],
+      [given.uuid, 'manual'],
+    ]);
+  });
+
+  it('deletes a category while one of its transactions is being deleted, neither failing', async () => {
+    const top = await category({ name: 'Race gone top', designation: 'expense' });
+    const doomed = await category({ name: 'Race gone', parent_uuid: top.uuid });
+    const ruled = await category({ name: 'Race gone ruled', parent_uuid: top.uuid });
+    // A rule matches it, so the category's delete looks at it again before it commits.
+    await inTenant(() =>
+      rules.create(
+        tagRuleWriteSchema.parse({ name: 'Race gone rule', category_uuid: ruled.uuid, conditions: { field: 'group', conditions: [{ field: 'description', method: 'contains', text: 'gonetx' }] } }),
+        tenant.userId
+      )
+    );
+    const t = await transaction(-4, 'GONETX 1');
+    await inTenant(() => setTransactionCategory(t.uuid, doomed.uuid, tenant.userId));
+    // The category's delete is held open before its COMMIT (its settle runs then), the transaction's
+    // delete starts meanwhile, then the category's commits.
+    const held = gate();
+    const release = gate();
+    const removing = inTenant(async () => {
+      await categories.remove(doomed.uuid);
+      held.open();
+      await release.promise;
+    });
+    await held.promise;
+    const deleting = inTenant(() => sql`DELETE FROM transactions WHERE id = ${t.id}`.execute(getDb()));
+    await pause(300);
+    release.open();
+    const outcome = (result: PromiseSettledResult<unknown>) => (result.status === 'fulfilled' ? 'fulfilled' : ((result.reason as { code?: string }).code ?? 'rejected'));
+    expect((await Promise.allSettled([removing, deleting])).map(outcome)).toEqual(['fulfilled', 'fulfilled']);
+    expect((await tenant.pool.query('SELECT 1 FROM transactions WHERE id = $1', [t.id])).rowCount).toBe(0);
   });
 
   it("answers no category for a split transaction, and a person's again once it is unsplit", async () => {

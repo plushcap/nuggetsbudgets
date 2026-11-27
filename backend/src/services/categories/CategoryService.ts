@@ -2,7 +2,7 @@ import { sql } from 'kysely';
 import { CATEGORY_MAX_LEVELS, categoryDesignation, type CategoryDesignation, type CategoryWriteInput } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
-import { lockRowsForDelete } from '../transactions/locks.js';
+import { lockRowsForDelete, lockRowsForReference } from '../transactions/locks.js';
 import { errorCode, errorConstraint } from '../../utils/errors.js';
 import { lockTagRulesIfNamed, repointTagRules } from '../tagRules/TagRuleService.js';
 import { queueTransactions } from '../tagRules/queue.js';
@@ -468,11 +468,23 @@ export class CategoryService {
     // The transactions a person or a rule put in it, when they don't go with it to another
     // category: their row goes with the category (and the rules giving it), so the rules look at
     // them again before the request commits (another rule may give them one).
+    // Their transactions are locked first (FOR KEY SHARE, in id order), as every other writer of
+    // their categories takes them before the rows: the rules look at them again before COMMIT,
+    // which takes them, and a delete of one (holding it, then wanting its row) deadlocked with
+    // this. Then the rows, in transaction order, as every write of several transactions'
+    // categories takes them (lockCategoryRowsOf): the move's update and the delete's cascade take
+    // them in the table's order, and deadlocked with a rule's matches put in a category. No row
+    // comes into it meanwhile: a write into it takes it FOR KEY SHARE, and it is locked.
+    const theirs = await getDb().selectFrom('transaction_categories').select('transaction_id').where('category_id', '=', category.id).execute();
+    await lockRowsForReference('transaction', theirs.map((row) => row.transaction_id));
+    const inIt = await sql<{ transaction_id: number }>`
+      SELECT tc.transaction_id FROM transaction_categories tc
+       WHERE tc.category_id = ${category.id}
+       ORDER BY tc.transaction_id
+         FOR UPDATE
+    `.execute(getDb());
     let recategorize: number[] = [];
-    if (moveTo === undefined || target === null) {
-      const rows = await getDb().selectFrom('transaction_categories').select('transaction_id').where('category_id', '=', category.id).execute();
-      recategorize = rows.map((row) => row.transaction_id);
-    }
+    if (moveTo === undefined || target === null) recategorize = inIt.rows.map((row) => row.transaction_id);
     if (moveTo === undefined) {
       const inUse = await getDb().selectFrom('budget_items').select('id').where('category_id', '=', category.id).limit(1).executeTakeFirst();
       if (inUse) throw categoryInUse();

@@ -1,8 +1,10 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { TagRuleGives, TagRuleTestInput, TagRuleWriteInput } from '@nuggets/shared';
 import {
+  assignCategoryRuleMatches,
   createTagRule,
   deleteTagRule,
+  getCategoryRuleReview,
   getTagRule,
   getTagRules,
   reorderTagRules,
@@ -12,7 +14,7 @@ import {
   type TagRuleFilter,
 } from '../../services/api/tagRules';
 import { reportKeys, tagKeys, tagRuleKeys, transactionKeys } from './keys';
-import { invalidateKeys } from './invalidation';
+import { invalidateKeys, invalidateTransactionData } from './invalidation';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
 
@@ -117,5 +119,25 @@ export function useTagRuleTestQuery(draft: TagRuleTestInput | null, options?: Qu
     enabled: draft !== null && (options?.enabled ?? true),
     placeholderData: keepPreviousData,
     ...(options?.meta ? { meta: options.meta } : {}),
+  });
+}
+
+/**
+ * A saved category rule's matches against its category (GET /tag-rules/:uuid/category-review),
+ * asked again each time it is mounted (nothing kept), since what it shows is about to be written.
+ */
+export function useCategoryRuleReviewQuery(uuid: string, options?: QueryOverrides) {
+  return useQuery({ queryKey: tagRuleKeys.review(uuid), queryFn: () => getCategoryRuleReview(uuid), staleTime: 0, gcTime: 0, ...options });
+}
+
+/**
+ * Put a category rule's matches in its category, as a person's choice: the transactions' categories
+ * change, so everything a transaction write changes is fetched again (the rules' counts with it).
+ */
+export function useAssignCategoryRuleMatchesMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ uuid, uuids }: { uuid: string; uuids: readonly string[] }) => assignCategoryRuleMatches(uuid, uuids),
+    onSuccess: () => invalidateTransactionData(qc),
   });
 }

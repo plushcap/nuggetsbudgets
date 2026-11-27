@@ -42,7 +42,7 @@ export function categorySourceText(transaction: CategoryFields): string {
 }
 
 /** Its source in a few words, beside its path in the transaction's facts. */
-export function categorySourceShort(transaction: CategoryFields): string | null {
+export function categorySourceShort(transaction: Pick<CategoryFields, 'category_uuid' | 'category_source' | 'category_rule_name'>): string | null {
   if (!transaction.category_uuid) return null;
   switch (transaction.category_source) {
     case transactionCategorySource.enum.manual:

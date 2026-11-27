@@ -82,6 +82,11 @@ export const tagRuleKeys = {
   list: (filter: Record<string, unknown>) => [...tagRuleKeys.lists(), filter] as const,
   detail: (uuid: string) => [...tagRuleKeys.all, 'detail', uuid] as const,
   test: (draft: unknown) => [...tagRuleKeys.all, 'test', draft] as const,
+  /**
+   * A category rule's review: outside `all`, so a write's invalidation doesn't ask an open review
+   * again (its dialog shuts on the assign's answer); it keeps nothing, and is asked afresh when opened.
+   */
+  review: (uuid: string) => ['tagRuleReview', uuid] as const,
 };
 
 export const importKeys = {
