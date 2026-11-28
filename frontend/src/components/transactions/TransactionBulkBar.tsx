@@ -1,12 +1,15 @@
 import React, { useId, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
-import { Button, Dialog, DropdownMenu, Flex, Text } from '@radix-ui/themes';
+import { Button, Dialog, DropdownMenu, Flex, Select, Text } from '@radix-ui/themes';
 import { Lock } from 'lucide-react';
 import { BULK_TAG_MAX_TAGS, BULK_TAG_MAX_TRANSACTIONS, transactionReviewStatus } from '@nuggets/shared';
-import type { BudgetItem, Tag, Transaction, User } from '../../services/api';
+import type { BudgetItem, BudgetPeriod, Tag, Transaction, TransactionBulkEdit, User } from '../../services/api';
 import { isSessionExpiredError } from '../../services/api/base';
 import { useApplyTagsToTransactionsMutation, useBulkUpdateTransactionsMutation } from '../../hooks/queries';
-import { apiErrorMessage } from '../../utils/errors';
+import { budgetKeys } from '../../hooks/queries/keys';
+import { assignablePeriods, periodOptionLabel } from '../../utils/budgetPeriods';
+import { apiErrorMessage, errorCode } from '../../utils/errors';
 import { bothSidesRefusal } from '../../utils/savingsMoves';
 import { logger } from '../../utils/logger';
 import { personName } from '../../utils/personName';
@@ -18,6 +21,8 @@ import { isLockedByClosedPeriod } from './transactionRows';
 interface TransactionBulkBarProps {
   /** The selected transactions of the page shown. */
   selected: Transaction[];
+  /** The ledger's budget periods: the Edit dialog offers the open ones. */
+  budgetPeriods: BudgetPeriod[];
   budgetItems: BudgetItem[];
   users: User[];
   /** The tags that may be applied (the active ones). */
@@ -39,31 +44,51 @@ const withSkipped = (message: string, lockedCount: number): string =>
   lockedCount === 0 ? message : `${message}. ${closedSentence(lockedCount)}`;
 
 /**
- * What can be done to the selected transactions at once: mark them reviewed, give them a
- * budget item, assign them to someone, tag them. It shows while any row is selected; each
- * action says how many it changed and clears the selection.
- *
- * Rows a closed budget period locks (the list's `closed_period_name`) keep their review status
- * and budget item, and the server refuses a request that names one. So those two actions go to
- * the other rows and say how many were left out, as a split's are from "Set budget item"; with
- * nothing but locked rows selected they are off, with the reason. Assigning and tagging take
- * every row: a closed period doesn't hold those.
+ * That `n` selected rows are split, which the Edit dialog leaves as they are: their budget items
+ * are on their splits, and moving a split transaction's own period would leave its splits behind.
  */
-const TransactionBulkBar: React.FC<TransactionBulkBarProps> = ({ selected, budgetItems, users, tags, onDone, onUpdated }) => {
+const splitSentence = (n: number): string =>
+  n === 1
+    ? `${count(n)} is split and stays as it is: its budget items are on its splits.`
+    : `${count(n)} are split and stay as they are: their budget items are on their splits.`;
+
+/** What the Edit dialog sets a field to: `null` keeps each transaction's own; `{ id: null }` clears it. */
+type FieldChange = { id: number | null } | null;
+
+/** The period picker's choices that aren't a period. */
+const KEEP = 'keep';
+const NONE = 'none';
+
+/**
+ * What can be done to the selected transactions at once: mark them reviewed, edit their budget
+ * period and budget item, assign them to someone, tag them. It shows while any row is selected;
+ * each action says how many it changed and clears the selection.
+ *
+ * Rows a closed budget period locks (the list's `closed_period_name`) keep their review status,
+ * budget period and budget item, and the server refuses a request that names one. So Mark
+ * reviewed and Edit go to the other rows and say how many were left out, as Edit leaves out the
+ * split ones; with nothing but locked rows selected they are off, with the reason. Assigning and
+ * tagging take every row: a closed period doesn't hold those.
+ */
+const TransactionBulkBar: React.FC<TransactionBulkBarProps> = ({ selected, budgetPeriods, budgetItems, users, tags, onDone, onUpdated }) => {
+  const periodLabelId = useId();
   const itemLabelId = useId();
   const tagLabelId = useId();
+  const queryClient = useQueryClient();
   const bulkUpdate = useBulkUpdateTransactionsMutation();
   const applyTagsTo = useApplyTagsToTransactionsMutation();
-  const [dialog, setDialog] = useState<'budgetItem' | 'tags' | null>(null);
-  const [budgetItemId, setBudgetItemId] = useState<number | null>(null);
+  const [dialog, setDialog] = useState<'edit' | 'tags' | null>(null);
+  const [periodChange, setPeriodChange] = useState<FieldChange>(null);
+  const [itemChange, setItemChange] = useState<FieldChange>(null);
   const [chosenTags, setChosenTags] = useState<Tag[]>([]);
   const tagging = applyTagsTo.isPending;
   const busy = bulkUpdate.isPending || tagging;
 
-  // A closed budget period's rows keep their review status and their budget item.
+  // A closed budget period's rows keep their review status, budget period and budget item.
   const open = selected.filter((transaction) => !isLockedByClosedPeriod(transaction));
   const lockedCount = selected.length - open.length;
-  // A split parent's budget items are on its splits: the server keeps its own empty.
+  // A split parent's budget items and their periods are on its splits (the server keeps its own
+  // item empty), so Edit leaves it out: moving its own period alone would leave its splits behind.
   const withoutSplits = open.filter((transaction) => !transaction.is_split_parent);
   const splitCount = open.length - withoutSplits.length;
   const lockedNoteId = useId();
@@ -75,6 +100,9 @@ const TransactionBulkBar: React.FC<TransactionBulkBarProps> = ({ selected, budge
     // Both sides of one savings move given a budget item: said as that, not as the server's
     // words for a side whose other side was filed before.
     toast.error(bothSidesRefusal(error, selected.map((transaction) => transaction.uuid)) ?? apiErrorMessage(error, fallback));
+    // A period closed since the list was read: fetch the periods again, so the Edit dialog
+    // stops offering it.
+    if (errorCode(error) === 'BUDGET_PERIOD_CLOSED') void queryClient.invalidateQueries({ queryKey: budgetKeys.periods() });
   };
 
   const finish = (message: string) => {
@@ -110,16 +138,37 @@ const TransactionBulkBar: React.FC<TransactionBulkBarProps> = ({ selected, budge
       'Failed to assign the transactions',
     );
 
-  const setBudgetItem = () =>
-    update(
+  const openEdit = () => {
+    // Every field starts at "Keep as is".
+    setPeriodChange(null);
+    setItemChange(null);
+    setDialog('edit');
+  };
+
+  const saveEdit = () => {
+    const updates: TransactionBulkEdit = {};
+    const changes: string[] = [];
+    if (periodChange) {
+      updates.budget_period_id = periodChange.id;
+      const name = budgetPeriods.find((period) => period.id === periodChange.id)?.name;
+      changes.push(name ? `budget period ${name}` : 'no budget period');
+    }
+    if (itemChange) {
+      updates.budget_item_id = itemChange.id;
+      const name = budgetItems.find((item) => item.id === itemChange.id)?.name;
+      changes.push(name ? `budget item ${name}` : 'no budget item');
+    }
+    if (changes.length === 0) return;
+    return update(
       withoutSplits,
-      { budget_item_id: budgetItemId },
+      updates,
       (n) => {
-        const name = budgetItems.find((item) => item.id === budgetItemId)?.name;
-        return withSkipped(name ? `Budget item of ${count(n)} set to ${name}` : `Budget item of ${count(n)} cleared`, lockedCount);
+        const message = withSkipped(`${count(n)} updated: ${changes.join(', ')}`, lockedCount);
+        return splitCount === 0 ? message : `${message}${lockedCount === 0 ? '.' : ''} ${splitSentence(splitCount)}`;
       },
-      'Failed to set the budget item',
+      'Failed to update the transactions',
     );
+  };
 
   const applyTags = async () => {
     if (chosenTags.length === 0) return;
@@ -163,9 +212,10 @@ const TransactionBulkBar: React.FC<TransactionBulkBarProps> = ({ selected, budge
         color="gray"
         disabled={busy || open.length === 0}
         {...(lockedCount > 0 ? { 'aria-describedby': lockedNoteId } : {})}
-        onClick={() => setDialog('budgetItem')}
+        aria-label="Edit selected transactions"
+        onClick={openEdit}
       >
-        Set budget item
+        Edit
       </Button>
       <DropdownMenu.Root>
         <DropdownMenu.Trigger>
@@ -194,37 +244,68 @@ const TransactionBulkBar: React.FC<TransactionBulkBarProps> = ({ selected, budge
         <Flex as="span" id={lockedNoteId} align="center" gap="1" width="100%" className={`${SMALL_TEXT} text-[var(--gray-11)]`} data-locked-note="">
           <Lock size={13} aria-hidden="true" className="shrink-0" />
           <Text as="span">
-            {closedSentence(lockedCount)} Mark reviewed and Set budget item leave {lockedCount === 1 ? 'it' : 'them'} out; assigning and tagging still apply.
+            {closedSentence(lockedCount)} Mark reviewed and Edit leave {lockedCount === 1 ? 'it' : 'them'} out; assigning and tagging still apply.
           </Text>
         </Flex>
       )}
 
-      <Dialog.Root open={dialog === 'budgetItem'} onOpenChange={(open) => !open && setDialog(null)}>
+      <Dialog.Root open={dialog === 'edit'} onOpenChange={(open) => !open && setDialog(null)}>
         <Dialog.Content maxWidth="450px">
-          <Dialog.Title>Set budget item</Dialog.Title>
+          <Dialog.Title>Edit transactions</Dialog.Title>
           <Dialog.Description size="2" color="gray" mb="4">
-            For {count(withoutSplits.length)}.
+            {withoutSplits.length > 0 && `Changes what you choose on ${count(withoutSplits.length)}; a field left as it is keeps each one's own.`}
             {lockedCount > 0 && ` ${closedSentence(lockedCount)}`}
-            {splitCount > 0 && ` ${count(splitCount)} ${splitCount === 1 ? 'is' : 'are'} split and ${splitCount === 1 ? 'keeps' : 'keep'} the items on ${splitCount === 1 ? 'its' : 'their'} splits.`}
+            {splitCount > 0 && ` ${splitSentence(splitCount)}`}
           </Dialog.Description>
-          <Flex direction="column" gap="2">
-            <Text id={itemLabelId} weight="medium" className={SMALL_TEXT}>
-              Budget item
-            </Text>
-            <RadixBudgetItemSelector
-              aria-labelledby={itemLabelId}
-              value={budgetItemId}
-              onChange={setBudgetItemId}
-              budgetItems={budgetItems}
-              placeholder="No budget item"
-            />
+          <Flex direction="column" gap="4">
+            <Flex direction="column" gap="2">
+              <Text id={periodLabelId} weight="medium" className={SMALL_TEXT}>
+                Budget period
+              </Text>
+              {/* The open periods: the server refuses to file anything under a closed one. */}
+              <Select.Root
+                value={periodChange ? (periodChange.id === null ? NONE : String(periodChange.id)) : KEEP}
+                onValueChange={(value) => setPeriodChange(value === KEEP ? null : { id: value === NONE ? null : Number(value) })}
+              >
+                <Select.Trigger aria-labelledby={periodLabelId} />
+                <Select.Content position="popper">
+                  <Select.Item value={KEEP}>Keep as is</Select.Item>
+                  <Select.Item value={NONE}>No budget period</Select.Item>
+                  <Select.Separator />
+                  {assignablePeriods(budgetPeriods).map((period) => (
+                    <Select.Item key={period.id} value={String(period.id)}>
+                      {periodOptionLabel(period)}
+                    </Select.Item>
+                  ))}
+                </Select.Content>
+              </Select.Root>
+            </Flex>
+            <Flex direction="column" gap="2">
+              <Text id={itemLabelId} weight="medium" className={SMALL_TEXT}>
+                Budget item
+              </Text>
+              <RadixBudgetItemSelector
+                aria-labelledby={itemLabelId}
+                value={itemChange?.id ?? null}
+                onChange={(id) => setItemChange({ id })}
+                keep={{ label: 'Keep as is', active: itemChange === null, onSelect: () => setItemChange(null) }}
+                budgetItems={budgetItems}
+                placeholder="No budget item"
+              />
+            </Flex>
           </Flex>
           <Flex gap="2" justify="end" mt="5">
             <Button type="button" size="2" variant="soft" color="gray" onClick={() => setDialog(null)}>
               Cancel
             </Button>
-            <Button type="button" size="2" loading={bulkUpdate.isPending} disabled={withoutSplits.length === 0} onClick={() => void setBudgetItem()}>
-              {budgetItemId === null ? 'Clear budget item' : 'Set budget item'}
+            <Button
+              type="button"
+              size="2"
+              loading={bulkUpdate.isPending}
+              disabled={withoutSplits.length === 0 || (periodChange === null && itemChange === null)}
+              onClick={() => void saveEdit()}
+            >
+              Save changes
             </Button>
           </Flex>
         </Dialog.Content>

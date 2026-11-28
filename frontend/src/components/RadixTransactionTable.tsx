@@ -121,6 +121,7 @@ const RadixTransactionTable: React.FC<RadixTransactionTableProps> = ({
     !loading && selectedRows.length > 0 ? (
       <TransactionBulkBar
         selected={selectedRows}
+        budgetPeriods={budgetPeriods}
         budgetItems={budgetItems}
         users={users}
         tags={activeTags}

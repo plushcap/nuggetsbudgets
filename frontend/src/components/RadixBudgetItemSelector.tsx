@@ -31,6 +31,12 @@ interface RadixBudgetItemSelectorProps {
    * so a refused field is focused on the trigger itself. Without one it makes its own.
    */
   id?: string | undefined;
+  /**
+   * A choice listed first that changes nothing, for an edit of several transactions ("Keep as
+   * is"). While `active` the trigger shows its label and no other choice is marked, whatever
+   * `value` holds; choosing it calls `onSelect`.
+   */
+  keep?: { label: string; active: boolean; onSelect: () => void } | undefined;
 }
 
 // Resolve icons from the curated catalog (the set the icon picker offers), not the whole
@@ -48,9 +54,9 @@ const byTypeThenName = (a: BudgetItemChoice, b: BudgetItemChoice) => {
 };
 
 /**
- * The budget item picker: "No budget item", then the items sorted by type and name; every
- * word of the search must appear in an item's name or type. Archived items aren't offered,
- * but the current one still shows if it is. Built on Combobox.
+ * The budget item picker: "No budget item" (after `keep`'s choice, given one), then the items
+ * sorted by type and name; every word of the search must appear in an item's name or type.
+ * Archived items aren't offered, but the current one still shows if it is. Built on Combobox.
  */
 const RadixBudgetItemSelector: React.FC<RadixBudgetItemSelectorProps> = ({
   value,
@@ -65,10 +71,13 @@ const RadixBudgetItemSelector: React.FC<RadixBudgetItemSelectorProps> = ({
   'aria-labelledby': labelledBy,
   'aria-describedby': describedBy,
   id,
+  keep,
 }) => {
   const [search, setSearch] = useState('');
   const budgetItems = useMemo(() => assignableBudgetItems(allBudgetItems, value), [allBudgetItems, value]);
-  const selectedItem = budgetItems.find((item) => item.id === value);
+  const keeping = keep?.active ?? false;
+  const selectedItem = keeping ? undefined : budgetItems.find((item) => item.id === value);
+  const shownPlaceholder = keeping && keep ? keep.label : placeholder;
 
   const matching = useMemo(() => {
     const words = search.toLowerCase().split(/\s+/).filter(Boolean);
@@ -80,11 +89,27 @@ const RadixBudgetItemSelector: React.FC<RadixBudgetItemSelectorProps> = ({
       .sort(byTypeThenName);
   }, [search, budgetItems]);
 
+  const keepOption: ComboboxOption[] = keep
+    ? [
+        {
+          key: 'keep',
+          divider: true,
+          selected: keeping,
+          onSelect: keep.onSelect,
+          content: (
+            <Text size="2" color="gray" className="italic">
+              {keep.label}
+            </Text>
+          ),
+        },
+      ]
+    : [];
   const options: ComboboxOption[] = [
+    ...keepOption,
     {
       key: 'none',
       divider: true,
-      selected: value === null,
+      selected: !keeping && value === null,
       onSelect: () => onChange(null),
       content: (
         <>
@@ -95,7 +120,7 @@ const RadixBudgetItemSelector: React.FC<RadixBudgetItemSelectorProps> = ({
     },
     ...matching.slice(0, SHOWN).map((item) => ({
       key: String(item.id),
-      selected: item.id === value,
+      selected: !keeping && item.id === value,
       onSelect: () => onChange(item.id),
       content: (
         <>
@@ -121,7 +146,7 @@ const RadixBudgetItemSelector: React.FC<RadixBudgetItemSelectorProps> = ({
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
       id={id}
-      valueLabel={selectedItem ? `Selected: ${selectedItem.type}: ${selectedItem.name}` : placeholder}
+      valueLabel={selectedItem ? `Selected: ${selectedItem.type}: ${selectedItem.name}` : shownPlaceholder}
       triggerContent={
         selectedItem ? (
           <>
@@ -131,7 +156,7 @@ const RadixBudgetItemSelector: React.FC<RadixBudgetItemSelectorProps> = ({
             </Text>
           </>
         ) : (
-          <Text color="gray">{placeholder}</Text>
+          <Text color="gray">{shownPlaceholder}</Text>
         )
       }
       search={search}

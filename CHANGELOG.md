@@ -63,6 +63,13 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Added
 
+- **Edit several transactions at once.** Checking rows in a transaction list (Transactions,
+  Tasks, an account's page, a tag's) shows **Edit** in the bar above them, in place of "Set
+  budget item": it sets the budget period, the budget item or both of the checked rows in one
+  save. Each field starts at "Keep as is", so only what you change is changed, and "No budget
+  period" or "No budget item" clears one. It offers the open periods only. Rows of a closed
+  period, and split transactions (whose budget items are on their splits), stay as they are, and
+  the dialog says how many.
 - **Categories on transactions, and a money flow by category.** Every transaction is in one
   category: one you pick, else the first category rule that matches (Settings → Category rules,
   the tag rules' engine), else its budget item's. Categories go four levels deep, and each

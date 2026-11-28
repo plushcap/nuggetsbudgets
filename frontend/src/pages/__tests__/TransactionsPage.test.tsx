@@ -6,7 +6,7 @@ import { Theme } from '@radix-ui/themes';
 import { useLocation } from 'react-router-dom';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { mockApi, type ApiRequest } from '../../test/apiServer';
-import { accountsResponse, account, budgetPeriod, generalSetting, transaction, transactionsPage, user as userFixture } from '../../test/fixtures';
+import { accountsResponse, account, budgetItem, budgetPeriod, generalSetting, transaction, transactionsPage, user as userFixture } from '../../test/fixtures';
 import TransactionsPage from '../TransactionsPage';
 import { transactionListFor } from '../../utils/transactionListContext';
 
@@ -577,7 +577,7 @@ describe('TransactionsPage row and bulk actions', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Select all transactions' }));
     const bar = await screen.findByRole('group', { name: 'Selected transactions' });
     expect(bar).toHaveTextContent('2 selected');
-    for (const name of ['Mark reviewed', 'Set budget item', 'Assign', 'Tag']) {
+    for (const name of ['Mark reviewed', 'Edit selected transactions', 'Assign', 'Tag']) {
       expect(within(bar).getByRole('button', { name })).toBeInTheDocument();
     }
 
@@ -609,6 +609,43 @@ describe('TransactionsPage row and bulk actions', () => {
 
     await waitFor(() => expect(api.calls('PUT /transactions/bulk')).toHaveLength(1));
     expect(api.calls('PUT /transactions/bulk')[0].body).toEqual({ transactionUuids: [first.uuid], updates: { assigned_to: 1 } });
+  });
+
+  it('edits the budget period and budget item of the selected rows together', async () => {
+    const user = userEvent.setup();
+    const october = budgetPeriod(2026, 10, { name: 'October 2026', closed_at: '2026-11-02T12:00:00.000Z' });
+    const november = budgetPeriod(2026, 11, { name: 'November 2026' });
+    api = mockApi({
+      ...routes(),
+      'GET /budgets/periods': [october, november],
+      'GET /budgets/items': [budgetItem({ id: 4, name: 'Groceries' })],
+      'PUT /transactions/bulk': ({ body }: ApiRequest) => {
+        const uuids = (body as { transactionUuids: string[] }).transactionUuids;
+        return { updated: uuids.length, transactions: uuids.map((uuid, index) => ({ id: index + 1, uuid, status: 'cleared', review_status: 'needs review' })) };
+      },
+    });
+    renderAt('/transactions');
+    await screen.findAllByText('Corner Store');
+
+    await user.click(screen.getByRole('checkbox', { name: 'Select all transactions' }));
+    const bar = await screen.findByRole('group', { name: 'Selected transactions' });
+    await user.click(within(bar).getByRole('button', { name: 'Edit selected transactions' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit transactions' });
+
+    // The closed period isn't offered.
+    await user.click(within(dialog).getByRole('combobox', { name: 'Budget period' }));
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual(['Keep as is', 'No budget period', 'November 2026']);
+    await user.click(screen.getByRole('option', { name: 'November 2026' }));
+    await user.click(within(dialog).getByRole('button', { name: /^Budget item/ }));
+    await user.click(await screen.findByRole('option', { name: /Groceries/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => expect(api.calls('PUT /transactions/bulk')).toHaveLength(1));
+    expect(api.calls('PUT /transactions/bulk')[0].body).toEqual({
+      transactionUuids: [first.uuid, second.uuid],
+      updates: { budget_period_id: november.id, budget_item_id: 4 },
+    });
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Selected transactions' })).not.toBeInTheDocument());
   });
 
   it("the payee is a link to the transaction's page, coming back to this list", async () => {

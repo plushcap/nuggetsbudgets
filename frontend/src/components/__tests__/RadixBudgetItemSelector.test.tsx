@@ -37,6 +37,67 @@ const optionNames = () =>
     .getAllByRole('option')
     .map((o) => o.textContent?.trim());
 
+/** The picker with a "Keep as is" choice, as the transaction lists' Edit dialog uses it: null keeps. */
+function KeepHarness({ onChange = vi.fn() }: { onChange?: (v: { id: number | null } | null) => void }) {
+  const [change, setChange] = useState<{ id: number | null } | null>(null);
+  const set = (next: { id: number | null } | null) => {
+    setChange(next);
+    onChange(next);
+  };
+  return (
+    <Theme>
+      <RadixBudgetItemSelector
+        value={change?.id ?? null}
+        onChange={(id) => set({ id })}
+        keep={{ label: 'Keep as is', active: change === null, onSelect: () => set(null) }}
+        budgetItems={items}
+        placeholder="No budget item"
+      />
+    </Theme>
+  );
+}
+
+/** The options marked chosen, by their text. */
+const selectedNames = () =>
+  within(screen.getByRole('listbox', { name: 'Budget items' }))
+    .getAllByRole('option')
+    .filter((o) => o.getAttribute('aria-selected') === 'true')
+    .map((o) => o.textContent?.replace(/\s+/g, ' ').trim());
+
+describe('RadixBudgetItemSelector with a "Keep as is" choice', () => {
+  it('lists it first and marks only it while it is active, then the value once one is chosen', async () => {
+    const onChange = vi.fn();
+    render(<KeepHarness onChange={onChange} />);
+    const trigger = screen.getByRole('button', { name: 'Keep as is' });
+    expect(trigger).toHaveTextContent('Keep as is');
+    await userEvent.click(trigger);
+    expect(optionNames().slice(0, 2)).toEqual(['Keep as is', 'No budget item']);
+    // Keeping, the value is null, yet "No budget item" isn't the one marked.
+    expect(selectedNames()).toEqual(['Keep as is']);
+
+    await userEvent.click(screen.getByRole('option', { name: 'No budget item' }));
+    expect(onChange).toHaveBeenLastCalledWith({ id: null });
+    await userEvent.click(screen.getByRole('button', { name: 'No budget item' }));
+    expect(selectedNames()).toEqual(['No budget item']);
+
+    await userEvent.click(screen.getByRole('option', { name: /Groceries/ }));
+    expect(onChange).toHaveBeenLastCalledWith({ id: 2 });
+    await userEvent.click(screen.getByRole('button', { name: /Groceries/ }));
+    expect(selectedNames()).toEqual([expect.stringContaining('Groceries')]);
+
+    await userEvent.click(screen.getByRole('option', { name: 'Keep as is' }));
+    expect(onChange).toHaveBeenLastCalledWith(null);
+    expect(screen.getByRole('button', { name: 'Keep as is' })).toBeInTheDocument();
+  });
+
+  it('keeps both choices above the empty message when nothing matches the search', async () => {
+    render(<KeepHarness />);
+    await userEvent.click(screen.getByRole('button', { name: 'Keep as is' }));
+    await userEvent.type(screen.getByRole('combobox', { name: 'Search budget items' }), 'zzz');
+    expect(optionNames()).toEqual(['Keep as is', 'No budget item']);
+  });
+});
+
 describe('RadixBudgetItemSelector', () => {
   it('lists every item by type then name, Monthly first, after a "No budget item" option', async () => {
     render(<Harness />);
