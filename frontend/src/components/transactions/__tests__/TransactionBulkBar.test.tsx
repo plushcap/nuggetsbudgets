@@ -3,10 +3,20 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { toast } from 'react-hot-toast';
-import { renderWithProviders } from '../../../test/renderWithProviders';
+import { makeTestQueryClient, renderWithProviders } from '../../../test/renderWithProviders';
+import { budgetKeys } from '../../../hooks/queries/keys';
 import TransactionBulkBar from '../TransactionBulkBar';
 import { invalidateTransactionData } from '../../../hooks/queries/invalidation';
-import { applyTagToTransaction, applyTagsToTransactions, bulkUpdateTransactions, type BudgetItem, type Tag, type Transaction, type User } from '../../../services/api';
+import {
+  applyTagToTransaction,
+  applyTagsToTransactions,
+  bulkUpdateTransactions,
+  type BudgetItem,
+  type BudgetPeriod,
+  type Tag,
+  type Transaction,
+  type User,
+} from '../../../services/api';
 
 vi.mock('../../../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../services/api')>();
@@ -29,17 +39,50 @@ const row = (id: number, over: Partial<Transaction> = {}) =>
   ({ id, uuid: `t-${id}`, description: `Row ${id}`, amount: -5, transaction_date: '2026-10-20', is_split_parent: false, tags: [], ...over }) as unknown as Transaction;
 const users = [{ id: 7, first_name: 'Alice', last_name: 'Smith' }] as unknown as User[];
 const budgetItems = [{ id: 4, uuid: 'bi-4', name: 'Groceries', type: 'Monthly', status: 'active' }] as unknown as BudgetItem[];
+// In the API's order, oldest first; one closed, one archived.
+const budgetPeriods = [
+  { id: 30, uuid: 'bp-30', name: 'September 2026', year: 2026, month_number: 9, closed_at: '2026-10-03T12:00:00.000Z', archived_at: null },
+  { id: 31, uuid: 'bp-31', name: 'October 2026', year: 2026, month_number: 10, closed_at: null, archived_at: '2026-11-01T12:00:00.000Z' },
+  { id: 32, uuid: 'bp-32', name: 'November 2026', year: 2026, month_number: 11, closed_at: null, archived_at: null },
+  { id: 33, uuid: 'bp-33', name: 'December 2026', year: 2026, month_number: 12, closed_at: null, archived_at: null },
+] as unknown as BudgetPeriod[];
 const tags = [
   { id: 1, uuid: 'tag-1', name: 'Vacation', is_active: true },
   { id: 2, uuid: 'tag-2', name: 'Work', is_active: true },
 ] as unknown as Tag[];
+
+/** Opens the Edit dialog. */
+const openEdit = async () => {
+  await userEvent.click(screen.getByRole('button', { name: 'Edit selected transactions' }));
+  return screen.findByRole('dialog', { name: 'Edit transactions' });
+};
+
+/** Chooses `name` in the dialog's budget period picker. */
+const choosePeriod = async (dialog: HTMLElement, name: string) => {
+  await userEvent.click(within(dialog).getByRole('combobox', { name: 'Budget period' }));
+  await userEvent.click(await screen.findByRole('option', { name }));
+};
+
+/** Chooses the option named `name` in the dialog's budget item picker. */
+const chooseItem = async (dialog: HTMLElement, name: RegExp) => {
+  await userEvent.click(within(dialog).getByRole('button', { name: /^Budget item/ }));
+  await userEvent.click(await screen.findByRole('option', { name }));
+};
 
 const answer = (updated: number) => ({ updated, transactions: [] }) as Awaited<ReturnType<typeof bulkUpdateTransactions>>;
 
 const renderBar = (selected: Transaction[], onDone = vi.fn(), onUpdated = vi.fn()) => {
   renderWithProviders(
     <Theme>
-      <TransactionBulkBar selected={selected} budgetItems={budgetItems} users={users} tags={tags} onDone={onDone} onUpdated={onUpdated} />
+      <TransactionBulkBar
+        selected={selected}
+        budgetPeriods={budgetPeriods}
+        budgetItems={budgetItems}
+        users={users}
+        tags={tags}
+        onDone={onDone}
+        onUpdated={onUpdated}
+      />
     </Theme>,
   );
   return { onDone, onUpdated };
@@ -85,19 +128,167 @@ describe('TransactionBulkBar', () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
-  it('sets a budget item on the selected transactions but the split ones, whose items are on their splits', async () => {
-    const { onDone } = renderBar([row(1), row(2, { is_split_parent: true }), row(3)]);
-    await userEvent.click(screen.getByRole('button', { name: 'Set budget item' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Set budget item' });
-    expect(dialog).toHaveTextContent('For 2 transactions. 1 transaction is split and keeps the items on its splits.');
+  describe('the Edit dialog', () => {
+    it('starts with every field kept as it is, and saves nothing until one is changed', async () => {
+      renderBar([row(1), row(2)]);
+      const dialog = await openEdit();
+      expect(dialog).toHaveTextContent("Changes what you choose on 2 transactions; a field left as it is keeps each one's own.");
+      expect(within(dialog).getByRole('combobox', { name: 'Budget period' })).toHaveTextContent('Keep as is');
+      expect(within(dialog).getByRole('button', { name: /^Budget item/ })).toHaveTextContent('Keep as is');
+      expect(within(dialog).getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    });
 
-    await userEvent.click(within(dialog).getByRole('button', { name: /^Budget item/ }));
-    await userEvent.click(await screen.findByRole('option', { name: /Groceries/ }));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Set budget item' }));
+    it('offers the open periods, newest first, and neither the closed nor the archived one', async () => {
+      renderBar([row(1)]);
+      const dialog = await openEdit();
+      await userEvent.click(within(dialog).getByRole('combobox', { name: 'Budget period' }));
+      const names = (await screen.findAllByRole('option')).map((option) => option.textContent);
+      expect(names).toEqual(['Keep as is', 'No budget period', 'December 2026', 'November 2026']);
+    });
 
-    await waitFor(() => expect(bulkUpdateTransactions).toHaveBeenCalledWith(['t-1', 't-3'], { budget_item_id: 4 }));
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Budget item of 2 transactions set to Groceries'));
-    expect(onDone).toHaveBeenCalledTimes(1);
+    it('moves the selected transactions to another budget period, and keeps their budget items', async () => {
+      const { onDone, onUpdated } = renderBar([row(1), row(2)]);
+      const dialog = await openEdit();
+      await choosePeriod(dialog, 'December 2026');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+
+      await waitFor(() => expect(bulkUpdateTransactions).toHaveBeenCalledWith(['t-1', 't-2'], { budget_period_id: 33 }));
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('2 transactions updated: budget period December 2026'));
+      expect(onUpdated).toHaveBeenCalledTimes(1);
+      expect(onDone).toHaveBeenCalledTimes(1);
+    });
+
+    it('sets the budget period and the budget item in one request', async () => {
+      renderBar([row(1), row(2)]);
+      const dialog = await openEdit();
+      await choosePeriod(dialog, 'November 2026');
+      await chooseItem(dialog, /Groceries/);
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+
+      await waitFor(() => expect(bulkUpdateTransactions).toHaveBeenCalledWith(['t-1', 't-2'], { budget_period_id: 32, budget_item_id: 4 }));
+      expect(bulkUpdateTransactions).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('2 transactions updated: budget period November 2026, budget item Groceries'));
+    });
+
+    it('clears a field when "No …" is chosen, which is not the same as keeping it', async () => {
+      renderBar([row(1)]);
+      const dialog = await openEdit();
+      await choosePeriod(dialog, 'No budget period');
+      await chooseItem(dialog, /No budget item/);
+      expect(within(dialog).getByRole('combobox', { name: 'Budget period' })).toHaveTextContent('No budget period');
+      expect(within(dialog).getByRole('button', { name: /^Budget item/ })).toHaveTextContent('No budget item');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+
+      await waitFor(() => expect(bulkUpdateTransactions).toHaveBeenCalledWith(['t-1'], { budget_period_id: null, budget_item_id: null }));
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('1 transaction updated: no budget period, no budget item'));
+    });
+
+    it('sends only the fields still changed when one is put back to "Keep as is"', async () => {
+      renderBar([row(1)]);
+      const dialog = await openEdit();
+      await choosePeriod(dialog, 'December 2026');
+      await chooseItem(dialog, /Groceries/);
+      await chooseItem(dialog, /Keep as is/);
+      expect(within(dialog).getByRole('button', { name: /^Budget item/ })).toHaveTextContent('Keep as is');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+
+      await waitFor(() => expect(bulkUpdateTransactions).toHaveBeenCalledWith(['t-1'], { budget_period_id: 33 }));
+    });
+
+    it('sends no budget period once its picker is put back to "Keep as is"', async () => {
+      renderBar([row(1)]);
+      const dialog = await openEdit();
+      await choosePeriod(dialog, 'No budget period');
+      await chooseItem(dialog, /Groceries/);
+      await choosePeriod(dialog, 'Keep as is');
+      expect(within(dialog).getByRole('combobox', { name: 'Budget period' })).toHaveTextContent('Keep as is');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+
+      await waitFor(() => expect(bulkUpdateTransactions).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(bulkUpdateTransactions).mock.calls[0]).toStrictEqual([['t-1'], { budget_item_id: 4 }]);
+    });
+
+    it('turns Save off again when the only field changed is put back to "Keep as is"', async () => {
+      renderBar([row(1)]);
+      const dialog = await openEdit();
+      await choosePeriod(dialog, 'December 2026');
+      expect(within(dialog).getByRole('button', { name: 'Save changes' })).toBeEnabled();
+      await choosePeriod(dialog, 'Keep as is');
+      expect(within(dialog).getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    });
+
+    it('starts again at "Keep as is" each time it opens', async () => {
+      renderBar([row(1)]);
+      let dialog = await openEdit();
+      await choosePeriod(dialog, 'December 2026');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      dialog = await openEdit();
+      expect(within(dialog).getByRole('combobox', { name: 'Budget period' })).toHaveTextContent('Keep as is');
+      expect(within(dialog).getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    });
+
+    it('leaves the split transactions out, whose budget items and their periods are on their splits', async () => {
+      const { onDone } = renderBar([row(1), row(2, { is_split_parent: true }), row(3)]);
+      const dialog = await openEdit();
+      expect(dialog).toHaveTextContent('on 2 transactions');
+      expect(dialog).toHaveTextContent('1 transaction is split and stays as it is: its budget items are on its splits.');
+      await choosePeriod(dialog, 'December 2026');
+      await chooseItem(dialog, /Groceries/);
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+
+      await waitFor(() => expect(bulkUpdateTransactions).toHaveBeenCalledWith(['t-1', 't-3'], { budget_period_id: 33, budget_item_id: 4 }));
+      await waitFor(() =>
+        expect(toast.success).toHaveBeenCalledWith(
+          '2 transactions updated: budget period December 2026, budget item Groceries. 1 transaction is split and stays as it is: its budget items are on its splits.',
+        ),
+      );
+      expect(onDone).toHaveBeenCalledTimes(1);
+    });
+
+    it('saves nothing when every selected transaction is split', async () => {
+      renderBar([row(1, { is_split_parent: true }), row(2, { is_split_parent: true })]);
+      const dialog = await openEdit();
+      expect(dialog).toHaveTextContent('2 transactions are split and stay as they are: their budget items are on their splits.');
+      expect(dialog).not.toHaveTextContent('0 transactions');
+      await choosePeriod(dialog, 'December 2026');
+      expect(within(dialog).getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    });
+
+    it("says why the change was refused, in the server's words, and keeps the dialog and the selection", async () => {
+      vi.mocked(bulkUpdateTransactions).mockRejectedValue(
+        Object.assign(new Error('December 2026 is closed. Reopen it to change it.'), { status: 409, code: 'BUDGET_PERIOD_CLOSED' }),
+      );
+      const { onDone } = renderBar([row(1)]);
+      const dialog = await openEdit();
+      await choosePeriod(dialog, 'December 2026');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('December 2026 is closed. Reopen it to change it.'));
+      expect(onDone).not.toHaveBeenCalled();
+      expect(screen.getByRole('dialog', { name: 'Edit transactions' })).toBeInTheDocument();
+    });
+
+    it('fetches the periods again when one was closed meanwhile, and not for another refusal', async () => {
+      const client = makeTestQueryClient();
+      const invalidate = vi.spyOn(client, 'invalidateQueries');
+      vi.mocked(bulkUpdateTransactions).mockRejectedValueOnce(Object.assign(new Error('Busy'), { status: 409, code: 'TRANSACTION_BUSY' }));
+      renderWithProviders(
+        <Theme>
+          <TransactionBulkBar selected={[row(1)]} budgetPeriods={budgetPeriods} budgetItems={budgetItems} users={users} tags={tags} onDone={vi.fn()} />
+        </Theme>,
+        { client },
+      );
+      const dialog = await openEdit();
+      await choosePeriod(dialog, 'December 2026');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Busy'));
+      expect(invalidate).not.toHaveBeenCalledWith({ queryKey: budgetKeys.periods() });
+
+      vi.mocked(bulkUpdateTransactions).mockRejectedValueOnce(
+        Object.assign(new Error('December 2026 is closed. Reopen it to change it.'), { status: 409, code: 'BUDGET_PERIOD_CLOSED' }),
+      );
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+      await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: budgetKeys.periods() }));
+    });
   });
 
   // A savings move counts in the budget on one side at most: the server refuses a budget item
@@ -107,11 +298,9 @@ describe('TransactionBulkBar', () => {
       "The other side of this savings move is already filed under a budget item, and only one side counts in the budget. Clear the other side's budget item first, or leave this side without one.";
     vi.mocked(bulkUpdateTransactions).mockRejectedValue(Object.assign(new Error(reason), { status: 409, code: 'SAVINGS_MOVE_ONE_SIDE' }));
     const { onDone } = renderBar([row(1, { type: 'savings move' }), row(2, { type: 'savings move' })]);
-    await userEvent.click(screen.getByRole('button', { name: 'Set budget item' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Set budget item' });
-    await userEvent.click(within(dialog).getByRole('button', { name: /^Budget item/ }));
-    await userEvent.click(await screen.findByRole('option', { name: /Groceries/ }));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Set budget item' }));
+    const dialog = await openEdit();
+    await chooseItem(dialog, /Groceries/);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(reason));
     expect(onDone).not.toHaveBeenCalled();
   });
@@ -125,11 +314,9 @@ describe('TransactionBulkBar', () => {
       }),
     );
     renderBar([row(1, { type: 'savings move' }), row(2, { type: 'savings move' })]);
-    await userEvent.click(screen.getByRole('button', { name: 'Set budget item' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Set budget item' });
-    await userEvent.click(within(dialog).getByRole('button', { name: /^Budget item/ }));
-    await userEvent.click(await screen.findByRole('option', { name: /Groceries/ }));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Set budget item' }));
+    const dialog = await openEdit();
+    await chooseItem(dialog, /Groceries/);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Both sides of a savings move are among these transactions/)));
   });
 
@@ -150,7 +337,7 @@ describe('TransactionBulkBar', () => {
 
     it('marks the others reviewed, and says how many it left', async () => {
       const { onDone } = renderBar([row(1), row(2, closed), row(3, closed), row(4)]);
-      expect(screen.getByText(/2 transactions in a closed budget period stay as they are\. Mark reviewed and Set budget item leave them out/)).toBeInTheDocument();
+      expect(screen.getByText(/2 transactions in a closed budget period stay as they are\. Mark reviewed and Edit leave them out/)).toBeInTheDocument();
       const button = screen.getByRole('button', { name: 'Mark reviewed' });
       expect(button).toBeEnabled();
       expect(button).toHaveAccessibleDescription(/2 transactions in a closed budget period stay as they are/);
@@ -163,29 +350,30 @@ describe('TransactionBulkBar', () => {
       expect(onDone).toHaveBeenCalledTimes(1);
     });
 
-    it('sets a budget item on the others, and says so in the dialog and after', async () => {
+    it('edits the others, and says so in the dialog and after', async () => {
       renderBar([row(1), row(2, closed), row(3, { is_split_parent: true })]);
-      await userEvent.click(screen.getByRole('button', { name: 'Set budget item' }));
-      const dialog = await screen.findByRole('dialog', { name: 'Set budget item' });
+      const dialog = await openEdit();
       expect(dialog).toHaveTextContent(
-        'For 1 transaction. 1 transaction in a closed budget period stays as it is. 1 transaction is split and keeps the items on its splits.',
+        "Changes what you choose on 1 transaction; a field left as it is keeps each one's own. 1 transaction in a closed budget period stays as it is. 1 transaction is split and stays as it is: its budget items are on its splits.",
       );
-      await userEvent.click(within(dialog).getByRole('button', { name: /^Budget item/ }));
-      await userEvent.click(await screen.findByRole('option', { name: /Groceries/ }));
-      await userEvent.click(within(dialog).getByRole('button', { name: 'Set budget item' }));
+      await choosePeriod(dialog, 'December 2026');
+      await chooseItem(dialog, /Groceries/);
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
 
-      await waitFor(() => expect(bulkUpdateTransactions).toHaveBeenCalledWith(['t-1'], { budget_item_id: 4 }));
+      await waitFor(() => expect(bulkUpdateTransactions).toHaveBeenCalledWith(['t-1'], { budget_period_id: 33, budget_item_id: 4 }));
       await waitFor(() =>
-        expect(toast.success).toHaveBeenCalledWith('Budget item of 1 transaction set to Groceries. 1 transaction in a closed budget period stays as it is.'),
+        expect(toast.success).toHaveBeenCalledWith(
+          '1 transaction updated: budget period December 2026, budget item Groceries. 1 transaction in a closed budget period stays as it is. 1 transaction is split and stays as it is: its budget items are on its splits.',
+        ),
       );
     });
 
     it('turns both off, with the reason, when every selected row is locked', async () => {
       renderBar([row(1, closed)]);
-      for (const name of ['Mark reviewed', 'Set budget item']) {
+      for (const name of ['Mark reviewed', 'Edit selected transactions']) {
         const button = screen.getByRole('button', { name });
         expect(button).toBeDisabled();
-        expect(button).toHaveAccessibleDescription(/1 transaction in a closed budget period stays as it is\. Mark reviewed and Set budget item leave it out/);
+        expect(button).toHaveAccessibleDescription(/1 transaction in a closed budget period stays as it is\. Mark reviewed and Edit leave it out/);
       }
       expect(bulkUpdateTransactions).not.toHaveBeenCalled();
     });
