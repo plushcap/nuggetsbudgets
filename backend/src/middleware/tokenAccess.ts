@@ -206,6 +206,8 @@ export const TOKEN_ROUTES: readonly string[] = [
   'POST /api/paycheck-categories/:uuid/merge',
   'GET /api/paycheck-category-rules',
   'POST /api/paycheck-category-rules',
+  'PUT /api/paycheck-category-rules/:uuid',
+  'DELETE /api/paycheck-category-rules/:uuid',
   'GET /api/paychecks',
   'POST /api/paychecks/bulk',
   'GET /api/paychecks/summary',

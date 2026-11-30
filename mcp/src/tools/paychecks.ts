@@ -332,6 +332,29 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async (args, { client }) => client.post('/api/paycheck-category-rules', args),
   });
 
+  registerTool(server, ctx, {
+    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+    name: 'update_paycheck_category_rule',
+    title: 'Change a paycheck category rule',
+    description:
+      'File a rule’s description under another category from now on: uuid (from list_paycheck_category_rules) and category_uuid (from list_paycheck_categories; never a group). Line items already saved keep their category. Answers the rule. ' +
+      'Only when the user asked for this rule to change: a line item filed differently on one paycheck doesn’t make it wrong. Refused: 404 NOT_FOUND (no such rule), 400 INVALID_REFERENCE (a category that isn’t this ledger’s), 400 GROUP_NOT_CATEGORY (a group’s uuid).',
+    inputSchema: { uuid, category_uuid: uuid },
+    destructive: true,
+    handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/paycheck-category-rules/${id}`, body),
+  });
+
+  registerTool(server, ctx, {
+    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+    name: 'delete_paycheck_category_rule',
+    title: 'Delete a paycheck category rule',
+    description:
+      'Delete a rule by its uuid (from list_paycheck_category_rules). Line items already saved keep their category; the next paycheck that files the description makes a new rule from that line item. Only when the user asked for it. Answers { deleted: true }; 404 NOT_FOUND when there is no such rule.',
+    inputSchema: { uuid },
+    destructive: true,
+    handler: async ({ uuid: id }, { client }) => client.request('DELETE', apiPath`/api/paycheck-category-rules/${id}`),
+  });
+
   // ------------------------------------------------------------------ paychecks
 
   registerTool(server, ctx, {
