@@ -57,8 +57,18 @@ const lineItemArg = z.object({
   rate: decimalArg().nullable().optional().describe('Only under a group that adds to gross pay.'),
 });
 
+/**
+ * A rule is one per employer and description, whatever the amount's sign. A stub that prints a
+ * description twice with opposite signs (imputed income added to pay, then its offset taken back
+ * off) has one rule for both lines, made from the first line ever filed, so it fits only one.
+ */
+const OPPOSITE_SIGNS =
+  'A rule matches the description alone, never the amount’s sign. When a stub prints one description twice with opposite signs (imputed income added to pay, then its offset taken back off), the rule fits only one of the two lines: file the other by what the stub shows it is, often a category of another group, or ask the user, never by the rule. Filed under the rule’s category, a line that belongs in another group makes the totals refuse the paycheck (409 PAYCHECK_TOTALS_MISMATCH).';
+
 const LINE_ITEMS =
   'line_items: each { category_uuid, description (as printed), amount, ytd_amount?, hours?, rate? }, filed under a category (never a group) from list_paycheck_categories, by the employer’s rule for its description. ' +
+  OPPOSITE_SIGNS +
+  ' ' +
   'Amounts are pre-signed: pay positive, taxes and deductions negative, employer-paid (a 401(k) match) positive. The line items whose group adds to gross pay add up to gross_pay, and gross_pay plus those whose group comes off net pay is net_pay, to the cent; the others (no effect) never count. Hours and rate go only under a group that adds to gross pay.';
 
 const paycheckArg = {
@@ -304,7 +314,8 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     description:
       'An employer’s category rules (employerUuid; every employer’s without it): each files a line item description, as its stubs print it (match_text: lower case, spaces collapsed), under a category (' +
       CATEGORY_REF +
-      '). Read them before filing an import’s line items, and file each by its description’s rule. A description with no rule: ask the user which category it is, never guess. The first paycheck that files a description makes its rule; a line item filed differently later doesn’t change it.',
+      '). Read them before filing an import’s line items, and file each by its description’s rule. A description with no rule: ask the user which category it is, never guess. The first paycheck that files a description makes its rule; a line item filed differently later doesn’t change it. ' +
+      OPPOSITE_SIGNS,
     inputSchema: { employerUuid: uuid.optional() },
     readOnly: true,
     handler: async (args, { client }) => client.get('/api/paycheck-category-rules', queryString(paycheckCategoryRuleListQuery, { employer: args.employerUuid })),
@@ -319,6 +330,29 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     inputSchema: { employer_uuid: uuid, description: z.string().min(1).max(200), category_uuid: uuid },
     destructive: false,
     handler: async (args, { client }) => client.post('/api/paycheck-category-rules', args),
+  });
+
+  registerTool(server, ctx, {
+    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+    name: 'update_paycheck_category_rule',
+    title: 'Change a paycheck category rule',
+    description:
+      'File a rule’s description under another category from now on: uuid (from list_paycheck_category_rules) and category_uuid (from list_paycheck_categories; never a group). Line items already saved keep their category. Answers the rule. ' +
+      'Only when the user asked for this rule to change: a line item filed differently on one paycheck doesn’t make it wrong. Refused: 404 NOT_FOUND (no such rule), 400 INVALID_REFERENCE (a category that isn’t this ledger’s), 400 GROUP_NOT_CATEGORY (a group’s uuid).',
+    inputSchema: { uuid, category_uuid: uuid },
+    destructive: true,
+    handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/paycheck-category-rules/${id}`, body),
+  });
+
+  registerTool(server, ctx, {
+    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+    name: 'delete_paycheck_category_rule',
+    title: 'Delete a paycheck category rule',
+    description:
+      'Delete a rule by its uuid (from list_paycheck_category_rules). Line items already saved keep their category; the next paycheck that files the description makes a new rule from that line item. Only when the user asked for it. Answers { deleted: true }; 404 NOT_FOUND when there is no such rule.',
+    inputSchema: { uuid },
+    destructive: true,
+    handler: async ({ uuid: id }, { client }) => client.request('DELETE', apiPath`/api/paycheck-category-rules/${id}`),
   });
 
   // ------------------------------------------------------------------ paychecks

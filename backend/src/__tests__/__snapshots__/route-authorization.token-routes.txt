@@ -119,6 +119,8 @@ write  PUT    /api/paycheck-categories/order
 write  POST   /api/paycheck-categories/restore-defaults
 read   GET    /api/paycheck-category-rules
 write  POST   /api/paycheck-category-rules
+write  DELETE /api/paycheck-category-rules/:uuid
+write  PUT    /api/paycheck-category-rules/:uuid
 read   GET    /api/paychecks
 write  DELETE /api/paychecks/:uuid
 read   GET    /api/paychecks/:uuid

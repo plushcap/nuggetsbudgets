@@ -63,6 +63,7 @@ const PERIOD_ITEM = U(31);
 const TAG_RULE = U(32);
 const TAG_RULE2 = U(33);
 const EXPENSE_CATEGORY = U(34);
+const PAYCHECK_RULE = U(35);
 
 /** A tag rule's conditions with a leaf of each kind a transactions rule takes, two groups deep. */
 const TRANSACTION_CONDITIONS = {
@@ -1880,6 +1881,14 @@ const CASES: Record<string, ToolCase[]> = {
       rejects: [{ category_uuid: undefined }],
     },
   ],
+  update_paycheck_category_rule: [
+    {
+      args: { uuid: PAYCHECK_RULE, category_uuid: PAYCHECK_CATEGORY2 },
+      calls: [send('PUT', `/api/paycheck-category-rules/${PAYCHECK_RULE}`, { category_uuid: PAYCHECK_CATEGORY2 })],
+      rejects: [{ category_uuid: undefined }],
+    },
+  ],
+  delete_paycheck_category_rule: [{ args: { uuid: PAYCHECK_RULE }, calls: [send('DELETE', `/api/paycheck-category-rules/${PAYCHECK_RULE}`)] }],
   create_paychecks: [
     {
       args: {
