@@ -7,7 +7,8 @@ describe('safe URLs', () => {
 
   it('loads only images the app serves, from this origin', () => {
     expect(ownImageSrc('/api/images/0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b')).toBe(`${origin}/api/images/0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b`);
-    expect(ownImageSrc('/uploads/logo.png')).toBe(`${origin}/uploads/logo.png`);
+    // The old /uploads files aren't served any more: no picture rather than a broken one.
+    expect(ownImageSrc('/uploads/logo.png')).toBeUndefined();
     // Glued onto the origin these became another host: http://localhost@evil.example/p.png.
     expect(ownImageSrc('@evil.example/p.png')).toBeUndefined();
     expect(ownImageSrc('//evil.example/p.png')).toBeUndefined();

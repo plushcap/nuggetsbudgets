@@ -60,6 +60,20 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 - **Backups record the rows of every table** as they were dumped (manifest format 5; a format-4
   backup still restores), and a verify or restore refuses data whose rows differ: a backup cut
   short or damaged.
+- **The old `/uploads` image files aren't served any more.** Pictures from before images moved
+  into the database were served to anyone signed in, whatever their ledger, by file name. The
+  backend's container now moves any picture still stored that way into the database when it
+  starts and applies the migrations (unless `RUN_MIGRATIONS=false`; then run
+  `node dist/scripts/migrate-images-to-db.js` once), as an upload is stored: its type from its
+  bytes, its metadata stripped. Images are served only from `/api/images/…`, each to the people
+  who may see it; a picture whose file is gone shows no image. A reverse proxy rule that sends
+  `/uploads` to the backend can go.
+- **Creating an account, setting someone's password, granting or revoking deployment admin,
+  adding someone to an organization, or inviting someone asks the admin to confirm their own
+  password or passkey** when they haven't in the last five minutes, as creating an MCP token
+  does. A session taken from an admin could otherwise set the admin's own password without the
+  current one, take over another account, or give an account of its own a lasting place in an
+  organization.
 
 ### Added
 

@@ -1,5 +1,5 @@
 // The reverse proxy a deployment puts in front of Nuggets, for the end-to-end tests: one
-// origin, /api and /uploads to the backend, everything else to the frontend's static server
+// origin, /api to the backend, everything else to the frontend's static server
 // (frontend/static-server, `serve` with the build's serve.json, as the production image runs
 // it), so the browser gets the app with its own security headers. No dependencies.
 //
@@ -12,7 +12,7 @@ const port = Number(process.env.E2E_PORT ?? 4173);
 const backend = new URL(process.env.BACKEND_URL ?? 'http://127.0.0.1:5055');
 const statics = new URL(process.env.STATIC_URL ?? 'http://127.0.0.1:5056');
 
-const toBackend = (path) => path === '/api' || path.startsWith('/api/') || path.startsWith('/uploads/');
+const toBackend = (path) => path === '/api' || path.startsWith('/api/');
 
 const server = http.createServer((req, res) => {
   const target = toBackend(new URL(req.url, 'http://x').pathname) ? backend : statics;
@@ -38,6 +38,6 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(port, '127.0.0.1', () => {
-  process.stdout.write(`e2e proxy on http://127.0.0.1:${port}: /api, /uploads -> ${backend.origin}; else -> ${statics.origin}\n`);
+  process.stdout.write(`e2e proxy on http://127.0.0.1:${port}: /api -> ${backend.origin}; else -> ${statics.origin}\n`);
 });
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => server.close(() => process.exit(0)));

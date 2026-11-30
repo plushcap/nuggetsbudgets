@@ -20,6 +20,7 @@ import { centsToAmount, toCents } from '../utils/currency';
 import { calendarDaysBetween, formatCalendarDate } from '../utils/dateUtils';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { EMPTY_LIST } from '../utils/emptyList';
+import { ownImageSrc } from '../utils/safeUrls';
 import { apiErrorMessage } from '../utils/errors';
 import { logger } from '../utils/logger';
 
@@ -157,6 +158,8 @@ const GoalCard: React.FC<{ goal: Goal; today: string }> = ({ goal, today }) => {
   const days = daysUntil(goal.target_date, today);
   const pace = goalPace(goal, days);
   const monthly = goal.estimated_monthly_contribution;
+  // Its photo, when it is one the app serves.
+  const photo = ownImageSrc(goal.image_path);
 
   return (
     <Card asChild className={CARD_FLUSH}>
@@ -167,11 +170,11 @@ const GoalCard: React.FC<{ goal: Goal; today: string }> = ({ goal, today }) => {
             height={PHOTO_HEIGHT}
             flexShrink="0"
             overflow="hidden"
-            className={cx(PHOTO_RULE, goal.image_path ? 'bg-[var(--gray-3)]' : NO_PHOTO_STRIPES)}
+            className={cx(PHOTO_RULE, photo ? 'bg-[var(--gray-3)]' : NO_PHOTO_STRIPES)}
           >
-            {goal.image_path ? (
+            {photo ? (
               <Box asChild width="100%" height="100%">
-                <img src={goal.image_path} alt="" className="object-cover" />
+                <img src={photo} alt="" className="object-cover" />
               </Box>
             ) : (
               <Flex align="center" justify="center" height="100%">

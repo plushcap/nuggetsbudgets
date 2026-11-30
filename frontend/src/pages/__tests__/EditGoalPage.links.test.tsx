@@ -29,7 +29,7 @@ const goal = {
   target_date: '2027-01-01T00:00:00.000Z',
   estimated_monthly_contribution: 200,
   status: 'active',
-  image_path: '/uploads/goals/goal-1.png',
+  image_path: '/api/images/0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b',
   associated_accounts: [{ id: 1, uuid: 'account-1', name: 'Savings', calculated_balance: 900 }],
   current_progress: 900,
 };

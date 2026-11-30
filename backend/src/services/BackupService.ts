@@ -675,8 +675,8 @@ export class BackupService {
   private settingsKysely: Kysely<DB> | undefined;
 
   constructor(private db: Pool, options: BackupServiceOptions = {}) {
-    // Next to the app (/app/backups, /app/uploads and /app/temp in the image): the same
-    // places app.ts serves uploads from and the compose files mount.
+    // Next to the app (/app/backups, /app/uploads and /app/temp in the image): the
+    // places the compose files mount.
     this.backupLocation = options.backupLocation || config().BACKUP_LOCATION || path.join(__dirname, '../../backups');
     this.uploadsDir = options.uploadsDir || config().UPLOADS_DIR || path.join(__dirname, '../../uploads');
     this.tempDir = options.tempDir || config().BACKUP_TEMP_DIR || path.join(__dirname, '../../temp');

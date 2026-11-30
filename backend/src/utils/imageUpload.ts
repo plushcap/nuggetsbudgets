@@ -1,14 +1,11 @@
 // Shared validation for user-uploaded image files.
 //
-// Uploaded images are written to disk under `uploads/` and served back from the
-// app's own origin. `express.static` sets the response Content-Type from the
-// on-disk file extension, so a file stored with an executable extension (.html,
-// .svg) is served as that type and — being same-origin — can run script under
-// our CSP. The client-supplied MIME type is not trustworthy on its own.
-//
-// Therefore every image upload must be validated on BOTH the extension and the
-// MIME type, and stored with a safe, server-derived extension. SVG is excluded
-// deliberately: it is an image type that can carry <script>.
+// Uploaded images are stored in the database and served back from the app's own
+// origin (GET /api/images/:uuid) with the type taken from their bytes
+// (storeImage / sanitizeImage, utils/uploadSafety.ts). The client-supplied MIME type
+// and file name are not trustworthy on their own, so the filter below also refuses
+// an upload whose extension or MIME type isn't one of these image types before it is
+// read. SVG is excluded deliberately: it is an image type that can carry <script>.
 
 import path from 'path';
 import type { Request } from 'express';

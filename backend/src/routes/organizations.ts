@@ -2,6 +2,7 @@ import { Router, Response, NextFunction } from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { authHandler } from '../utils/routeHandler.js';
 import { requireDeploymentAdmin, type TenantRequest } from '../middleware/tenant.js';
+import { requireRecentReauth } from '../middleware/auth.js';
 import { parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
 import {
   addMemberSchema,
@@ -127,10 +128,13 @@ export function createOrganizationRoutes(): Router {
 
   // Adding an existing user directly is for deployment admins: an organization's
   // own admins invite people (below), so joining takes the person's consent and
-  // the answer can't tell an admin whether an address has an account.
+  // the answer can't tell an admin whether an address has an account. Step-up
+  // (requireRecentReauth): a session taken from an admin can't give an account of its own
+  // a lasting place in the organization without the admin's password or passkey.
   router.post(
     '/:uuid/members',
     requireDeploymentAdmin,
+    requireRecentReauth,
     validateBody(addMemberSchema),
     authHandler(async (req: OrgAdminRequest, res: Response) => {
       const orgId = req.orgId!;
@@ -187,7 +191,9 @@ export function createOrganizationRoutes(): Router {
   // How people join an organization: an admin invites an email address and shares
   // the link; a signed-in user with that address accepts it (routes/invitations.ts).
   // Creating one answers the same whether or not the address has an account or is
-  // already a member.
+  // already a member. Creating one takes step-up (requireRecentReauth), as adding a member
+  // does: a session taken from an admin can't invite an address of its own without the
+  // admin's password or passkey.
 
   router.get(
     '/:uuid/invitations',
@@ -198,6 +204,7 @@ export function createOrganizationRoutes(): Router {
 
   router.post(
     '/:uuid/invitations',
+    requireRecentReauth,
     validateBody(createInvitationSchema),
     authHandler(async (req: OrgAdminRequest, res: Response) => {
       const orgId = req.orgId!;

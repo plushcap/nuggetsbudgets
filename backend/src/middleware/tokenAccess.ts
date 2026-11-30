@@ -13,8 +13,8 @@ import {
  * ledger routes (behind resolveTenant + requireTenantMember) that the tools in
  * mcp/src/tools call, one route at a time. Everything else (all of /api/auth, passkeys,
  * sessions, admin, backup, health, organizations, ledger switching and membership,
- * settings, users, import and bank sync, push, OneDrive, reports, export, uploads, and
- * any ledger route no tool calls) needs a signed-in browser's session cookie.
+ * settings, users, import and bank sync, push, OneDrive, reports, export, and any ledger
+ * route no tool calls) needs a signed-in browser's session cookie.
  *
  * The bearer branch of authenticateSession checks every token request here, after the
  * token has verified, so this file is the one place that decides. A route not listed is

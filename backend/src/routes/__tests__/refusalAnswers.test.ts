@@ -4,6 +4,14 @@ vi.hoisted(() => {
   process.env.LOG_LEVEL ??= 'silent';
 });
 
+// The probes run as a context, with no browser session, so step-up would answer every
+// route behind it (creating a user) before the refusal this file is about. Step-up itself
+// is tested in deploymentAdminRoutes.test.ts and the routes' own step-up tests.
+vi.mock('../../middleware/auth.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../middleware/auth.js')>()),
+  requireRecentReauth: (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+
 import request from 'supertest';
 import { budgetExpenseType } from '@nuggets/shared';
 import express from 'express';

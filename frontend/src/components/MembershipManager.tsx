@@ -4,6 +4,7 @@ import { MoreHorizontal, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { addMemberSchema, type MemberDto } from '@nuggets/shared';
 import { useConfirmation } from '../hooks/useConfirmation';
+import { isReauthCancelledError } from '../hooks/useReauth';
 import ConfirmationDialog from './ConfirmationDialog';
 import EmptyState from './EmptyState';
 import FormSection, { FormField, ToggleField } from './FormSection';
@@ -109,6 +110,8 @@ const MembershipManager: React.FC<MembershipManagerProps> = ({
       setEmail('');
       setMakeAdmin(false);
     } catch (err) {
+      // The admin closed the password prompt (the page asks when the server wants it): nothing added.
+      if (isReauthCancelledError(err)) return;
       toast.error(errorMessage(err));
     } finally {
       setSubmitting(false);

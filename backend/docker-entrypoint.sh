@@ -51,6 +51,12 @@ if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
   # backups directory (BACKUPS_PATH on the host) before migrate exits, and set -e stops
   # here.
   node dist/scripts/migrate.js migrate
+
+  # Images from before they moved into the database: any row still naming an old
+  # /uploads/… file gets it moved in (the server no longer serves those files). Nothing to
+  # do on most starts. A failure here leaves those images unshown, so it doesn't stop the
+  # server from starting.
+  node dist/scripts/migrate-images-to-db.js || echo "[entrypoint] Moving old images into the database failed; starting anyway (rerun: node dist/scripts/migrate-images-to-db.js)"
 else
   echo "[entrypoint] RUN_MIGRATIONS=${RUN_MIGRATIONS}; skipping migrations"
 fi

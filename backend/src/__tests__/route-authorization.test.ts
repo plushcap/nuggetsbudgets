@@ -755,22 +755,17 @@ describeDb('Route authorization matrix', () => {
     expect(dryRun.body.code).not.toBe('INTERACTIVE_SESSION_REQUIRED');
   });
 
-  it('serves uploaded images only to a signed-in user', async () => {
-    const image = { method: 'GET', path: '/uploads/user-profiles/none.png' };
-    expect((await send('anonymous', image.method, image.path, 'missing')).status).toBe(401);
-    expect((await send('outsider', image.method, image.path, 'missing')).status).toBe(404);
-    // What the file server doesn't serve (no such file, a dotfile) is the JSON 404, in the
-    // error shape, not its HTML page.
-    for (const path of ['/uploads/user-profiles/.hidden.png', '/uploads/merchant-images/.env.png', image.path]) {
-      const res = await send('outsider', 'GET', path, 'missing');
-      expect(res.status, path).toBe(404);
-      expect(res.headers['content-type'], path).toMatch(/^application\/json/);
-      expect(res.body, path).toMatchObject({ error: 'Not found', code: 'NOT_FOUND', requestId: expect.any(String) });
+  it('serves no uploaded file outside the API, to anyone', async () => {
+    // Images are GET /api/images/:uuid, attachments GET /api/attachments/file/:uuid, both
+    // under their ledger's RLS. The old /uploads route served image files to anyone signed
+    // in, whatever their ledger.
+    const image = '/uploads/user-profiles/none.png';
+    for (const role of ['anonymous', 'outsider', 'member', 'deploymentAdmin'] as const) {
+      const res = await send(role, 'GET', image, 'missing');
+      expect(res.status, role).toBe(404);
     }
-    // Not to a personal access token, which reaches only the routes TOKEN_ROUTES opens.
-    const byToken = await request(server).get(image.path).set('Authorization', `Bearer ${memberReadToken}`);
-    expect(byToken.status).toBe(403);
-    expect(byToken.body.code).toBe('INTERACTIVE_SESSION_REQUIRED');
+    const byToken = await request(server).get(image).set('Authorization', `Bearer ${memberReadToken}`);
+    expect(byToken.status).toBe(404);
   });
 
   it('gives every TOKEN_ROUTES entry a route, and matches the reviewed list of routes tokens reach', async () => {

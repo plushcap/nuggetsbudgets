@@ -8,6 +8,7 @@ import type { MemberDto } from '@nuggets/shared';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { apiErrorFrom } from '../../services/api/base';
 import MembershipManager from '../MembershipManager';
+import { ReauthCancelledError } from '../../hooks/useReauth';
 
 vi.mock('react-hot-toast', () => {
   const toast = { success: vi.fn(), error: vi.fn() };
@@ -58,6 +59,19 @@ async function removePat() {
 
 describe('MembershipManager', () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it('says nothing, and keeps the address, when the admin closes the password prompt while adding', async () => {
+    const user = userEvent.setup();
+    const onAddMember = vi.fn().mockRejectedValue(new ReauthCancelledError());
+    renderWith({ onAddMember });
+    const email = screen.getByLabelText('Email');
+    await user.type(email, 'joiner@example.com');
+    await user.click(screen.getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(onAddMember).toHaveBeenCalledWith('joiner@example.com', false));
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(email).toHaveValue('joiner@example.com');
+  });
 
   // Removing the only admin of one of the organization's ledgers is refused: the
   // toast says why, as the server put it, in Ledger wording.

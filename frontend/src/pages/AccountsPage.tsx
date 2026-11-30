@@ -26,13 +26,11 @@ import { Money } from '../components/LedgerMoneyFormat';
 import { eyebrowText } from '../components/Eyebrow';
 import { ROOMY_GAP, cx, scaled } from '../components/templateStyles';
 import { TONE_TEXT } from '../components/displayTones';
-import { getBackendBaseUrl } from '../config/environment';
+import { ownImageSrc } from '../utils/safeUrls';
 import { centsOf, centsToAmount, toCents } from '../utils/currency';
 import { bankTotalIncludesHoldings } from '../utils/accountBankComparison';
 import { formatInstantDate } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
-
-const API_BASE_URL = getBackendBaseUrl();
 
 /** The class net worth gives an account, and the order the page lists the two in. */
 type AccountClass = 'Asset' | 'Liability';
@@ -140,6 +138,8 @@ const ROW_AREAS = {
 const AccountRow: React.FC<{ account: Account }> = ({ account }) => {
   const health = accountConnectionHealth(account);
   const troubled = health !== null && health.status !== 'connected';
+  // Its own picture, when it is one the app serves.
+  const accountImage = ownImageSrc(account.account_image);
 
   const nuggets = account.calculated_balance ?? null;
   const bank = account.import_balance ?? null;
@@ -165,10 +165,10 @@ const AccountRow: React.FC<{ account: Account }> = ({ account }) => {
     <Grid asChild columns={ROW_COLUMNS} areas={ROW_AREAS} gapX="14px" align="center" px="20px" py="13px" position="relative">
       <li className="row-hover border-b border-[var(--hairline-soft)] last:border-b-0">
         <Flex gridArea="tile" align="center">
-          {account.account_image ? (
+          {accountImage ? (
             <Box asChild width={scaled(36)} height={scaled(36)} flexShrink="0">
               <img
-                src={`${API_BASE_URL}${account.account_image}`}
+                src={accountImage}
                 alt=""
                 className="rounded-[var(--radius-3)] border border-[var(--hairline)] object-cover"
               />

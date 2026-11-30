@@ -8,7 +8,9 @@ import toast from 'react-hot-toast';
 import { Button, IconButton, Link as TextLink, TextField } from '@radix-ui/themes';
 import { CreateUserFormData, createDefaultUserForm } from '../types/forms';
 import { useCreateUserMutation, usePasswordPolicy } from '../hooks/queries';
+import { isReauthCancelledError, useReauth } from '../hooks/useReauth';
 import { apiErrorMessage } from '../utils/errors';
+import ReauthDialog from '../components/ReauthDialog';
 import { fieldErrorProps } from '../components/forms/FieldError';
 import SettingsPageHeader from '../components/SettingsPageHeader';
 import PageContainer, { PageStack } from '../components/PageContainer';
@@ -22,6 +24,7 @@ const USERS_PATH = '/settings/users';
 const AddUserPage: React.FC = () => {
   const navigate = useNavigate();
   const createUserMutation = useCreateUserMutation();
+  const { withReauth, dialogProps: reauthDialogProps } = useReauth();
   const loading = createUserMutation.isPending;
   // The server's password rules, so the form refuses what the server would.
   const passwordPolicy = usePasswordPolicy();
@@ -39,11 +42,14 @@ const AddUserPage: React.FC = () => {
 
   const onSubmit = async (data: CreateUserFormData) => {
     try {
-      await createUserMutation.mutateAsync(data);
+      // The server asks for the admin's own password or passkey when they haven't confirmed it lately.
+      await withReauth(() => createUserMutation.mutateAsync(data));
       // The password is the admin's choice, so the new user replaces it at first sign-in.
       toast.success('User created. They will be asked to choose their own password when they first sign in.');
       navigate(USERS_PATH);
     } catch (error) {
+      // The admin closed the password prompt: nothing was created, and the form stays.
+      if (isReauthCancelledError(error)) return;
       toast.error(apiErrorMessage(error, 'Failed to create user'));
     }
   };
@@ -142,6 +148,7 @@ const AddUserPage: React.FC = () => {
           </FormActions>
         </FormCard>
       </PageStack>
+      <ReauthDialog {...reauthDialogProps} />
     </PageContainer>
   );
 };

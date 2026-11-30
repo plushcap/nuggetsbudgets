@@ -86,16 +86,21 @@ describe('GoalsPage goal card', () => {
   });
 
   it("shows the goal's photo, or a way to add one", async () => {
+    const PHOTO = '/api/images/0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
     goals = [
-      { ...baseGoal, uuid: 'g-4', name: 'With a photo', image_path: '/uploads/goals/lake.jpg' },
+      { ...baseGoal, uuid: 'g-4', name: 'With a photo', image_path: PHOTO },
       { ...baseGoal, uuid: 'g-5', name: 'Without one' },
+      // A path from before images moved into the database, which the server no longer serves.
+      { ...baseGoal, uuid: 'g-6', name: 'Old path', image_path: '/uploads/goal-images/lake.jpg' },
     ];
     renderPage();
     await screen.findByText('With a photo');
-    expect(card('With a photo').querySelector('img')).toHaveAttribute('src', '/uploads/goals/lake.jpg');
+    expect(card('With a photo').querySelector('img')).toHaveAttribute('src', `${window.location.origin}${PHOTO}`);
     expect(within(card('With a photo')).queryByText('Add a photo')).toBeNull();
     expect(card('Without one').querySelector('img')).toBeNull();
     expect(within(card('Without one')).getByRole('link', { name: 'Add a photo to Without one' })).toHaveAttribute('href', '/goals/g-5/edit');
+    expect(card('Old path').querySelector('img')).toBeNull();
+    expect(within(card('Old path')).getByRole('link', { name: 'Add a photo to Old path' })).toHaveAttribute('href', '/goals/g-6/edit');
   });
 
   it('adds up what the active goals plan each month', async () => {

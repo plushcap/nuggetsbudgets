@@ -2,21 +2,16 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
-import path from 'path';
 import logger from './utils/logger.js';
 import { httpLogger } from './middleware/logger.js';
 import { requestScope } from './middleware/requestScope.js';
 import { refuseNulText } from './middleware/nulText.js';
-import { getDirname } from './utils/esm-compat.js';
 import { CSRFProtection } from './middleware/security-enhanced.js';
 import { apiRateLimiter, isApiRateLimitingEnabled } from './middleware/security.js';
-import { authenticateSession } from './middleware/auth.js';
 import { resolveTrustProxy, warnOnUntrustedForwarding } from './utils/trustProxy.js';
 import { restoreMaintenanceGate } from './middleware/restoreMaintenance.js';
 import { takesLargeJsonBody } from './middleware/largeJsonBody.js';
 import { config } from './config.js';
-
-const __dirname = getDirname(import.meta.url);
 
 /** The public probes under /api (routes.ts): liveness and readiness. */
 const HEALTH_PROBE_PATHS = new Set(['/health', '/ready']);
@@ -80,8 +75,8 @@ export function createApp(): express.Application {
     // attachment). The app loads them through the reverse proxy, or the Vite proxy in
     // development, so always from its own origin.
     crossOriginResourcePolicy: { policy: 'same-origin' },
-    // For browsers without frame-ancestors; set here, not only below, so that /uploads,
-    // which answers before the security-headers middleware, gets it too.
+    // For browsers without frame-ancestors; set here, not only below, so that an answer
+    // sent before the security-headers middleware gets it too.
     xFrameOptions: { action: 'deny' },
     // includeSubDomains and preload reach every other site under the domain (and preload
     // can't be undone quickly), so they're opt-in: Nuggets may be served from a domain
@@ -145,48 +140,13 @@ export function createApp(): express.Application {
   // can't store it in text or jsonb, and answered it with a 500.
   app.use(refuseNulText);
 
-  // Serve uploaded IMAGES (profile / account / merchant / goal avatars) as
-  // static files — but only to an authenticated session, and only from the known
-  // image subdirectories, with an image extension. Everything else under
-  // uploads/ is deliberately NOT reachable here:
-  //   - financial attachments (bank statements, bills) live in the uploads root
-  //     and are served by the authenticated, tenant-scoped
-  //     GET /api/attachments/file/:uuid route so RLS enforces ownership;
-  //   - CSV imports and statement PDFs are never served statically.
-  // Requiring auth closes the unauthenticated read of uploaded files; scoping to
-  // image subdirs + extensions (plus X-Content-Type-Options: nosniff) prevents a
-  // stored file from being served as executable content.
-  const uploadsRoot = path.join(__dirname, '../uploads');
-  // Exactly `<image-subdir>/<safe-name>.<image-ext>` and nothing else. The strict
-  // character class rejects any path separator, `..`, or percent-encoding in the
-  // filename, so encoded-traversal attempts (e.g. `account-images/..%2fbill.pdf`)
-  // fail this test before reaching the file server.
-  const SERVABLE_IMAGE_PATH =
-    /^(?:user-profiles|account-images|merchant-images|goal-images)\/[A-Za-z0-9._-]+\.(?:png|jpe?g|gif|webp)$/i;
-  app.use(
-    '/uploads',
-    authenticateSession,
-    (req, res, next) => {
-      const rel = path.posix.normalize(req.path).replace(/^\/+/, '');
-      if (!SERVABLE_IMAGE_PATH.test(rel)) {
-        return res.status(404).json({ error: 'Not found' });
-      }
-      return next();
-    },
-    express.static(uploadsRoot, {
-      index: false,
-      dotfiles: 'deny',
-      setHeaders: (res) => {
-        res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.setHeader('Cache-Control', 'private, max-age=300');
-      },
-    }),
-    // What the file server passes on (no such file, a dotfile it denies): the JSON 404 in
-    // the error shape, as above, not Express's HTML page.
-    (_req: express.Request, res: express.Response) => {
-      res.status(404).json({ error: 'Not found' });
-    }
-  );
+  // Nothing under uploads/ is served as a file. Images live in the database and are served
+  // by GET /api/images/:uuid (a ledger's under RLS, a profile picture to the people who
+  // share an organization or ledger with its owner); attachments by
+  // GET /api/attachments/file/:uuid, under RLS. The `/uploads/<kind>-images/…` files from
+  // before images moved into the database used to be served here to any signed-in user,
+  // whatever their ledger: the entrypoint moves any still named into the database at
+  // start (scripts/migrate-images-to-db.ts).
 
   // Security headers
   app.use((_req, res, next) => {

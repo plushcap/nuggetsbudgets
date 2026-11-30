@@ -37,7 +37,7 @@ const tags = vi.hoisted(() => ({
 const profile = vi.hoisted(() => ({
   user: {
     id: 1, uuid: 'u-1', email: 'ada@example.com', first_name: 'Ada', last_name: 'Lovelace',
-    default_color: '#3B82F6', icon: 'User', profile_image: 'ada.png', created_at: '2026-01-01T00:00:00Z',
+    default_color: '#3B82F6', icon: 'User', profile_image: '/api/images/0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b', created_at: '2026-01-01T00:00:00Z',
   } as Record<string, unknown>,
   setUser: vi.fn(),
   forgetSession: vi.fn(),
@@ -222,7 +222,7 @@ describe('the tag dialogs', () => {
 describe('the profile forms', () => {
   const entries = (form: unknown) => [...(form as FormData).entries()].map(([k, v]) => [k, typeof v === 'string' ? v : (v as File).name]);
   beforeEach(() => {
-    profile.updateProfile.mockResolvedValue({ ...profile.user, profile_image: 'new.png' });
+    profile.updateProfile.mockResolvedValue({ ...profile.user, profile_image: '/api/images/0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c' });
     profile.changePassword.mockResolvedValue({ success: true });
     profile.registerPasskey.mockResolvedValue({});
   });
