@@ -364,7 +364,9 @@ export const requireInteractiveSession = (req: AuthenticatedRequest, res: Respon
  * passkey in the last few minutes (signing in counts; see SessionService.REAUTH_WINDOW_MS).
  * Without it, 403 REAUTH_REQUIRED, so the UI can ask and retry. Used before minting a
  * personal access token, enrolling a passkey, adding or removing a backup key, downloading
- * the old backup key, and restoring a backup.
+ * the old backup key, restoring a backup, a deployment admin creating an account, setting
+ * someone's password (their own too), granting or revoking deployment admin or adding someone
+ * to an organization, and an organization admin inviting someone.
  */
 export const requireRecentReauth = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   if (!req.user) {

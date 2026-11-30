@@ -19,6 +19,7 @@ import {
 import { useAdminUsersQuery, useAdminUserPasskeysQuery, usePasswordPolicy } from '../hooks/queries';
 import { userKeys } from '../hooks/queries/keys';
 import { useConfirmation, type UseConfirmationOptions } from '../hooks/useConfirmation';
+import { isReauthCancelledError, useReauth } from '../hooks/useReauth';
 import { EditUserFormData, PasswordChangeFormData, createDefaultPasswordChangeForm } from '../types/forms';
 import { apiErrorMessage, errorMessage } from '../utils/errors';
 import { MEDIUM_DATE, formatInstantDate } from '../utils/dateUtils';
@@ -27,6 +28,7 @@ import { IMAGE_UPLOAD_TYPES, imageUploadProblem } from '../utils/imageUploads';
 import { personName } from '../utils/personName';
 import { profileImageUrl } from '../utils/profileImage';
 import ConfirmationDialog from '../components/ConfirmationDialog';
+import ReauthDialog from '../components/ReauthDialog';
 import SettingsPageHeader from '../components/SettingsPageHeader';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageLoader from '../components/PageLoader';
@@ -68,6 +70,11 @@ interface SectionProps {
   user: AdminUser;
   isSelf: boolean;
   confirmAsync: Confirm;
+  /**
+   * Run a change the server allows only right after the admin confirmed their password or
+   * passkey (setting a password, the deployment-admin role): asks, then retries.
+   */
+  withReauth: <T>(action: () => Promise<T>) => Promise<T>;
   /** Read the account again, after a change. */
   refresh: () => void;
 }
@@ -147,6 +154,7 @@ const EditUserForm: React.FC<{ user: AdminUser }> = ({ user }) => {
   });
 
   const { confirmAsync, dialogProps } = useConfirmation();
+  const { withReauth, dialogProps: reauthDialogProps } = useReauth();
 
   // The Profile section's save: the name, the picture, the icon and the colour, as multipart.
   const onSubmit = async () => {
@@ -217,7 +225,7 @@ const EditUserForm: React.FC<{ user: AdminUser }> = ({ user }) => {
   };
 
   const shownImage = imagePreview || currentImageUrl;
-  const sectionProps: SectionProps = { user, isSelf, confirmAsync, refresh };
+  const sectionProps: SectionProps = { user, isSelf, confirmAsync, withReauth, refresh };
 
   return (
     <PageContainer width="form">
@@ -344,6 +352,7 @@ const EditUserForm: React.FC<{ user: AdminUser }> = ({ user }) => {
       </PageStack>
 
       <ConfirmationDialog {...dialogProps} />
+      <ReauthDialog {...reauthDialogProps} />
     </PageContainer>
   );
 };
@@ -352,7 +361,7 @@ const EditUserForm: React.FC<{ user: AdminUser }> = ({ user }) => {
  * What the account may do: the deployment-admin role (its own endpoint) and whether it may sign
  * in with a password or a passkey (`login_disabled`, off for a service account). Saved together.
  */
-const AccessSection: React.FC<SectionProps> = ({ user, isSelf, confirmAsync, refresh }) => {
+const AccessSection: React.FC<SectionProps> = ({ user, isSelf, confirmAsync, withReauth, refresh }) => {
   const [isAdmin, setIsAdmin] = useState(!!user.is_deployment_admin);
   const [signInAllowed, setSignInAllowed] = useState(!user.login_disabled);
   const [saving, setSaving] = useState(false);
@@ -370,10 +379,12 @@ const AccessSection: React.FC<SectionProps> = ({ user, isSelf, confirmAsync, ref
 
     setSaving(true);
     try {
-      if (adminChanged) await setUserDeploymentAdmin(user.uuid, isAdmin);
+      if (adminChanged) await withReauth(() => setUserDeploymentAdmin(user.uuid, isAdmin));
       if (signInChanged) await updateUser(user.uuid, { login_disabled: !signInAllowed });
       toast.success('Access saved');
     } catch (error) {
+      // The admin closed the password prompt: nothing was saved, and nothing to say.
+      if (isReauthCancelledError(error)) return;
       // The server's reason (the last deployment admin, say).
       toast.error(apiErrorMessage(error, 'Error updating access'));
     } finally {
@@ -416,7 +427,7 @@ const AccessSection: React.FC<SectionProps> = ({ user, isSelf, confirmAsync, ref
 };
 
 /** The account's passkeys (an admin can remove one, for a lost device) and the password reset. */
-const PasswordAndPasskeysSection: React.FC<SectionProps> = ({ user, isSelf, confirmAsync }) => {
+const PasswordAndPasskeysSection: React.FC<SectionProps> = ({ user, isSelf, confirmAsync, withReauth }) => {
   const uuid = user.uuid;
   const passkeysQuery = useAdminUserPasskeysQuery(uuid, { meta: { suppressErrorToast: true } });
   const passkeys = passkeysQuery.data ?? [];
@@ -528,7 +539,13 @@ const PasswordAndPasskeysSection: React.FC<SectionProps> = ({ user, isSelf, conf
       </Flex>
 
       {resetOpen && (
-        <ResetPasswordDialog user={user} isSelf={isSelf} onClose={() => setResetOpen(false)} onReset={fetchUserPasskeys} />
+        <ResetPasswordDialog
+          user={user}
+          isSelf={isSelf}
+          withReauth={withReauth}
+          onClose={() => setResetOpen(false)}
+          onReset={fetchUserPasskeys}
+        />
       )}
     </SettingsSection>
   );
@@ -537,13 +554,14 @@ const PasswordAndPasskeysSection: React.FC<SectionProps> = ({ user, isSelf, conf
 interface ResetPasswordDialogProps {
   user: AdminUser;
   isSelf: boolean;
+  withReauth: SectionProps['withReauth'];
   onClose: () => void;
   /** The password was reset (the server removed the account's passkeys with it). */
   onReset: () => void;
 }
 
 /** A new password for the account, chosen by the admin: the person replaces it when they next sign in. */
-const ResetPasswordDialog: React.FC<ResetPasswordDialogProps> = ({ user, isSelf, onClose, onReset }) => {
+const ResetPasswordDialog: React.FC<ResetPasswordDialogProps> = ({ user, isSelf, withReauth, onClose, onReset }) => {
   const passwordPolicy = usePasswordPolicy();
   const [passwordData, setPasswordData] = useState<PasswordChangeFormData>(createDefaultPasswordChangeForm());
   const [showPassword, setShowPassword] = useState(false);
@@ -573,9 +591,11 @@ const ResetPasswordDialog: React.FC<ResetPasswordDialogProps> = ({ user, isSelf,
     setChangingPassword(true);
 
     try {
-      await changeUserPassword(user.uuid, {
-        newPassword: passwordData.newPassword,
-      });
+      await withReauth(() =>
+        changeUserPassword(user.uuid, {
+          newPassword: passwordData.newPassword,
+        }),
+      );
       // A password set for someone else is replaced by them when they next sign in.
       toast.success(
         isSelf ? 'Password changed successfully' : 'Password changed. They will be asked to choose their own when they next sign in.',
@@ -583,6 +603,8 @@ const ResetPasswordDialog: React.FC<ResetPasswordDialogProps> = ({ user, isSelf,
       onReset();
       onClose();
     } catch (error) {
+      // The admin closed the password prompt: the password is unchanged, and the form stays open.
+      if (isReauthCancelledError(error)) return;
       toast.error(errorMessage(error, 'Error changing password'));
     } finally {
       setChangingPassword(false);

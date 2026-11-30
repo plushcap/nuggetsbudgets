@@ -5,6 +5,8 @@ import { toast } from 'react-hot-toast';
 import { Button, Dialog, Flex, Text, TextField } from '@radix-ui/themes';
 import { createInvitationSchema, type CreatedInvitationDto } from '@nuggets/shared';
 import { useCreateOrgInvitationMutation } from '../hooks/queries/organizations';
+import { isReauthCancelledError, useReauth } from '../hooks/useReauth';
+import ReauthDialog from './ReauthDialog';
 import { createDefaultInviteMemberForm, type InviteMemberFormData } from '../types/forms';
 import { formatInstantDate } from '../utils/dateUtils';
 import CopyableCode from './CopyableCode';
@@ -41,6 +43,7 @@ const InviteMemberDialog: React.FC<InviteMemberDialogProps> = ({ orgUuid, orgNam
   const open = controlled ? (openProp ?? false) : ownOpen;
   const [created, setCreated] = useState<CreatedInvitationDto | null>(null);
   const createInvitation = useCreateOrgInvitationMutation();
+  const { withReauth, dialogProps: reauthDialogProps } = useReauth();
   const {
     control,
     register,
@@ -63,8 +66,11 @@ const InviteMemberDialog: React.FC<InviteMemberDialogProps> = ({ orgUuid, orgNam
 
   const onSubmit = async (values: InviteMemberFormData) => {
     try {
-      setCreated(await createInvitation.mutateAsync({ uuid: orgUuid, input: values }));
+      // The server asks for the admin's own password or passkey when they haven't confirmed it lately.
+      setCreated(await withReauth(() => createInvitation.mutateAsync({ uuid: orgUuid, input: values })));
     } catch (err) {
+      // The admin closed the password prompt: no invitation, and the form stays.
+      if (isReauthCancelledError(err)) return;
       toast.error(err instanceof Error && err.message ? err.message : 'Couldn’t create the invitation');
     }
   };
@@ -155,6 +161,8 @@ const InviteMemberDialog: React.FC<InviteMemberDialogProps> = ({ orgUuid, orgNam
           </form>
         )}
       </Dialog.Content>
+      {/* The password prompt, over the dialog, when the server asks for one (its own portal). */}
+      <ReauthDialog {...reauthDialogProps} />
     </Dialog.Root>
   );
 };

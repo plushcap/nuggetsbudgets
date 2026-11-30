@@ -18,7 +18,7 @@ import {
   useUpdateAccountWithImageMutation,
 } from '../hooks/queries';
 import { accountKeys } from '../hooks/queries/keys';
-import { config } from '../config/environment';
+import { ownImageSrc } from '../utils/safeUrls';
 import { Button } from '@radix-ui/themes';
 import { EMPTY_LIST } from '../utils/emptyList';
 import PageHeader from '../components/PageHeader';
@@ -409,7 +409,7 @@ const EditAccountForm: React.FC<EditAccountFormProps> = ({ account, institutions
                   moreOpen={hasMoreValues(account)}
                   {...(budgeting ? { afterAccount: <AccountBudgetingFields form={form} accounts={otherAccounts} liability={liability} switches={budgetingSwitches} /> } : {})}
                   imageSlot={
-                    <AccountImageField image={image} savedUrl={account.account_image ? `${config.backendBaseUrl}${account.account_image}` : null} />
+                    <AccountImageField image={image} savedUrl={ownImageSrc(account.account_image) ?? null} />
                   }
                 />
                 <FormActions>

@@ -5,7 +5,7 @@ import { createApp } from '../app.js';
 /**
  * The backend never serves the app: the SPA document comes from the frontend container,
  * with its own policy (frontend/public/serve.json). What the backend sends (JSON,
- * uploaded images, attachments) loads and runs nothing, so it gets a deny-all
+ * images, attachments) loads and runs nothing, so it gets a deny-all
  * Content-Security-Policy, and only the app's own origin may embed it. It used to
  * send an app-style policy, with style-src 'unsafe-inline' and img-src https:, and
  * Cross-Origin-Resource-Policy: cross-origin. Style attributes are allowed for the browser's
@@ -41,11 +41,12 @@ describe('backend security headers', () => {
     expect(res.headers['content-security-policy']).not.toMatch(/https?:/);
   });
 
-  it('so may an /uploads response', async () => {
-    // Refused without a session, but the headers are set before the check.
+  it('serves no file under /uploads, an old image path included', async () => {
+    // Images are served by GET /api/images/:uuid; the old route served these files to
+    // anyone signed in, whatever their ledger.
     const res = await request(app).get('/uploads/user-profiles/someone.png');
-    expect(res.status).toBe(401);
-    expectLockedDown(res.headers);
+    expect(res.status).toBe(404);
+    expect(res.headers['content-type'] ?? '').not.toMatch(/^image\//);
   });
 
   it('lets a cross-origin write send its CSRF token', async () => {

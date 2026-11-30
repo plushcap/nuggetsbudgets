@@ -704,7 +704,6 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
         ['get', '/api/investments/securities/paginated'], // not /securities/:uuid
         ['get', '/api/transactions/not-an-id'],
         ['get', '/api/status'],
-        ['get', '/uploads/user-profiles/none.png'],
         // spelled differently, still the same routes
         ['get', '/API/Auth/Sessions'],
         ['get', '/api/auth/sessions/'],

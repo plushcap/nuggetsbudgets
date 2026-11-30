@@ -74,10 +74,6 @@ export default defineConfig({
         changeOrigin: true,
         cookieDomainRewrite: 'localhost',
       },
-      '/uploads': {
-        target: 'http://backend:5000',
-        changeOrigin: true,
-      },
     },
   },
 

@@ -10,6 +10,7 @@ const updateUser = vi.fn().mockResolvedValue({});
 const changeUserPassword = vi.fn().mockResolvedValue({});
 const deleteAdminUserPasskey = vi.fn().mockResolvedValue({});
 const setUserDeploymentAdmin = vi.fn().mockResolvedValue({});
+const reauthenticateWithPassword = vi.fn().mockResolvedValue({ reauthenticated: true, validForSeconds: 300 });
 vi.mock('../../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/api')>();
   return {
@@ -19,8 +20,17 @@ vi.mock('../../services/api', async (importOriginal) => {
     changeUserPassword: (...args: unknown[]) => changeUserPassword(...args),
     deleteAdminUserPasskey: (...args: unknown[]) => deleteAdminUserPasskey(...args),
     setUserDeploymentAdmin: (...args: unknown[]) => setUserDeploymentAdmin(...args),
+    reauthenticateWithPassword: (...args: unknown[]) => reauthenticateWithPassword(...args),
+    isPasskeySupported: () => false,
   };
 });
+
+/** The server's step-up refusal, the way base.ts builds an API error for a 403. */
+const reauthRequired = () =>
+  Object.assign(new Error('Confirm your password or passkey to continue'), {
+    status: 403,
+    response: { data: { error: 'Confirm your password or passkey to continue', code: 'REAUTH_REQUIRED' } },
+  });
 
 const adminUser = {
   id: 1,
@@ -211,7 +221,7 @@ describe('EditUserPage (react-hook-form)', () => {
   });
 
   it('removes a picture: the save says so to the server', async () => {
-    users.list = [{ ...adminUser, profile_image: '/api/profile-images/abc' }];
+    users.list = [{ ...adminUser, profile_image: '/api/images/0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b' }];
     try {
       renderPage();
       await userEvent.click(await screen.findByRole('button', { name: 'Remove image' }));
@@ -235,6 +245,23 @@ describe('EditUserPage (react-hook-form)', () => {
       expect(updateUserWithImage).not.toHaveBeenCalled();
       await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Access saved'));
       expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it("asks for the admin's own password when the server wants it, then grants", async () => {
+      setUserDeploymentAdmin.mockRejectedValueOnce(reauthRequired());
+      renderPage();
+      const access = await section('Access');
+      await userEvent.click(within(access).getByRole('switch', { name: /^Deployment administrator/ }));
+      await pressIn('Access', 'Save');
+
+      const prompt = await screen.findByRole('dialog', { name: /Confirm it’s you/ });
+      await userEvent.type(within(prompt).getByLabelText('Password'), 'my own Passw0rd');
+      await userEvent.click(within(prompt).getByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(setUserDeploymentAdmin).toHaveBeenCalledTimes(2));
+      expect(reauthenticateWithPassword).toHaveBeenCalledWith('my own Passw0rd');
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Access saved'));
+      expect(toast.error).not.toHaveBeenCalled();
     });
 
     it('asks before turning sign-in off, saying the sessions end and the tokens stay', async () => {
@@ -356,6 +383,43 @@ describe('EditUserPage (react-hook-form)', () => {
         expect(toast.success).toHaveBeenCalledWith('Password changed. They will be asked to choose their own when they next sign in.'),
       );
       await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Reset password' })).toBeNull());
+    });
+
+    it("asks for the admin's own password when the server wants it, then resets", async () => {
+      changeUserPassword.mockRejectedValueOnce(reauthRequired());
+      renderPage();
+      const dialog = await openReset();
+      await userEvent.type(within(dialog).getByLabelText(/^New password/), 'tall green marmot 42');
+      await userEvent.type(within(dialog).getByLabelText(/^Confirm new password/), 'tall green marmot 42');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Reset password' }));
+
+      const prompt = await screen.findByRole('dialog', { name: /Confirm it’s you/ });
+      await userEvent.type(within(prompt).getByLabelText('Password'), 'my own Passw0rd');
+      await userEvent.click(within(prompt).getByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(changeUserPassword).toHaveBeenCalledTimes(2));
+      expect(changeUserPassword).toHaveBeenLastCalledWith('user-1', { newPassword: 'tall green marmot 42' });
+      expect(reauthenticateWithPassword).toHaveBeenCalledWith('my own Passw0rd');
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Reset password' })).toBeNull());
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it('keeps the form open, and says nothing went wrong, when the admin closes the prompt', async () => {
+      changeUserPassword.mockRejectedValueOnce(reauthRequired());
+      renderPage();
+      const dialog = await openReset();
+      await userEvent.type(within(dialog).getByLabelText(/^New password/), 'tall green marmot 42');
+      await userEvent.type(within(dialog).getByLabelText(/^Confirm new password/), 'tall green marmot 42');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Reset password' }));
+
+      const prompt = await screen.findByRole('dialog', { name: /Confirm it’s you/ });
+      await userEvent.click(within(prompt).getByRole('button', { name: 'Cancel' }));
+
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /Confirm it’s you/ })).toBeNull());
+      expect(changeUserPassword).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('dialog', { name: 'Reset password' })).toBeInTheDocument();
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
     });
 
     it('refuses, beside the field, a password the policy refuses or a confirmation that differs', async () => {

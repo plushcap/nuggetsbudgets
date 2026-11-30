@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
@@ -22,11 +22,33 @@ vi.mock('react-router-dom', async (importOriginal) => {
   return { ...actual, useNavigate: () => navigate };
 });
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }));
+const reauthenticateWithPassword = vi.fn().mockResolvedValue({ reauthenticated: true, validForSeconds: 300 });
+vi.mock('../../services/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/api')>();
+  return {
+    ...actual,
+    reauthenticateWithPassword: (...args: unknown[]) => reauthenticateWithPassword(...args),
+    isPasskeySupported: () => false,
+  };
+});
 
 const renderPage = () => renderWithProviders(<Theme><AddUserPage /></Theme>);
 
+/** The server's step-up refusal, as the API helpers reject with it. */
+const reauthRequired = () =>
+  handleResponse(
+    new Response(JSON.stringify({ error: 'Confirm your password or passkey to continue', code: 'REAUTH_REQUIRED' }), { status: 403 })
+  ).catch((error: unknown) => error);
+
+const fillValid = async () => {
+  await userEvent.type(screen.getByLabelText(/First name/), 'John');
+  await userEvent.type(screen.getByLabelText(/Last name/), 'Doe');
+  await userEvent.type(screen.getByLabelText(/Email/), 'john@example.com');
+  await userEvent.type(screen.getByLabelText(/Temporary password/), 'tall green marmot 42');
+};
+
 describe('AddUserPage (react-hook-form)', () => {
-  beforeEach(() => { mutateAsync.mockClear(); navigate.mockClear(); });
+  beforeEach(() => { vi.clearAllMocks(); });
 
   it('blocks submit and shows shared-schema validation on an empty form', async () => {
     renderPage();
@@ -63,6 +85,37 @@ describe('AddUserPage (react-hook-form)', () => {
     expect(arg.email).toBe('john@example.com'); // lowercased by schema
     expect(arg.password).toBe('tall green marmot 42');
     expect(navigate).toHaveBeenCalledWith('/settings/users');
+  });
+
+  it("asks for the admin's own password when the server wants it, then creates the user", async () => {
+    mutateAsync.mockRejectedValueOnce(await reauthRequired());
+    renderPage();
+    await fillValid();
+    await userEvent.click(screen.getByRole('button', { name: 'Add user' }));
+
+    const prompt = await screen.findByRole('dialog', { name: /Confirm it’s you/ });
+    await userEvent.type(within(prompt).getByLabelText('Password'), 'my own Passw0rd');
+    await userEvent.click(within(prompt).getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+    expect(reauthenticateWithPassword).toHaveBeenCalledWith('my own Passw0rd');
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/settings/users'));
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('creates nothing and stays on the form, without an error, when the admin closes the prompt', async () => {
+    mutateAsync.mockRejectedValueOnce(await reauthRequired());
+    renderPage();
+    await fillValid();
+    await userEvent.click(screen.getByRole('button', { name: 'Add user' }));
+
+    const prompt = await screen.findByRole('dialog', { name: /Confirm it’s you/ });
+    await userEvent.click(within(prompt).getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Confirm it’s you/ })).toBeNull());
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   // A name longer than its column (100 characters) was sent, and the server answered an error.

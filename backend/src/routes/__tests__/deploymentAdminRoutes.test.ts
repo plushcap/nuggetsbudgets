@@ -63,6 +63,102 @@ describeDb('Deployment admin routes', () => {
     if (failed) throw failed.reason;
   }, 60_000);
 
+  it("asks for the admin's password or passkey again before it creates an account, sets a password or grants deployment admin", async () => {
+    // An admin whose session confirmed nothing in the last five minutes: a session taken from them.
+    const stale = await h.addUser('stale-admin');
+    await h.makeDeploymentAdmin(stale.id);
+    const session = await h.signIn(stale.id);
+    const setConfirmed = (when: string) =>
+      h.owner.query(`UPDATE sessions SET reauthenticated_at = ${when} WHERE user_id = $1`, [stale.id]);
+    await setConfirmed(`now() - interval '10 minutes'`);
+    const target = await h.addUser('step-up-target');
+    const hashOf = async (userId: number) =>
+      (await h.owner.query<{ password_hash: string }>('SELECT password_hash FROM users WHERE id = $1', [userId])).rows[0].password_hash;
+    const NEW_PASSWORD = 'a new passphrase for step-up Zt5';
+    const newAccount = {
+      email: `step-up-created-${Date.now()}-${Math.floor(Math.random() * 1e6)}@test.local`,
+      password: NEW_PASSWORD,
+      first_name: 'Step',
+      last_name: 'Up',
+    };
+    const accountsNamed = async () =>
+      (await h.owner.query('SELECT id FROM users WHERE email = $1', [newAccount.email])).rowCount;
+
+    const refusals = [
+      await h.call(session, 'post', '/api/admin/users', newAccount),
+      await h.call(session, 'patch', `/api/admin/users/${target.uuid}/deployment-admin`, { is_deployment_admin: true }),
+      await h.call(session, 'patch', `/api/admin/users/${admin.uuid}/deployment-admin`, { is_deployment_admin: false }),
+      await h.call(session, 'put', `/api/admin/users/${target.uuid}/change-password`, { newPassword: NEW_PASSWORD }),
+      // Their own password, which PUT /api/auth/change-password takes only with the current one.
+      await h.call(session, 'put', `/api/admin/users/${stale.uuid}/change-password`, { newPassword: NEW_PASSWORD }),
+    ];
+    for (const res of refusals) {
+      expect(res.status, res.text).toBe(403);
+      expect(res.body.code).toBe('REAUTH_REQUIRED');
+    }
+    expect(await isDeploymentAdmin(target.id)).toBe(false);
+    expect(await isDeploymentAdmin(admin.id)).toBe(true);
+    expect(await hashOf(target.id)).toBe('x');
+    expect(await hashOf(stale.id)).toBe('x');
+    expect(await accountsNamed()).toBe(0);
+
+    // Once they confirm, the same requests go through.
+    await setConfirmed('now()');
+    try {
+      const created = await h.call(session, 'post', '/api/admin/users', newAccount);
+      expect(created.status, created.text).toBe(201);
+      expect(await accountsNamed()).toBe(1);
+    } finally {
+      await h.owner.query('DELETE FROM users WHERE email = $1', [newAccount.email]);
+    }
+    const grant = await h.call(session, 'patch', `/api/admin/users/${target.uuid}/deployment-admin`, { is_deployment_admin: true });
+    expect(grant.status, grant.text).toBe(200);
+    expect(await isDeploymentAdmin(target.id)).toBe(true);
+    const reset = await h.call(session, 'put', `/api/admin/users/${target.uuid}/change-password`, { newPassword: NEW_PASSWORD });
+    expect(reset.status, reset.text).toBe(200);
+    expect(await hashOf(target.id)).not.toBe('x');
+  });
+
+  it("asks for the admin's password or passkey again before it adds someone to an organization or invites them", async () => {
+    const orgUuid = (await h.owner.query<{ uuid: string }>('SELECT uuid FROM organizations WHERE id = $1', [a.organizationId])).rows[0].uuid;
+    // A deployment admin, and an organization's own admin, whose sessions confirmed nothing lately.
+    const deployment = await h.addUser('stale-deployment-admin');
+    await h.makeDeploymentAdmin(deployment.id);
+    const orgAdmin = await h.addUser('stale-org-admin');
+    await h.owner.query('INSERT INTO organization_users (organization_id, user_id, is_admin) VALUES ($1, $2, true)', [a.organizationId, orgAdmin.id]);
+    const sessions = { deployment: await h.signIn(deployment.id), orgAdmin: await h.signIn(orgAdmin.id) };
+    const setConfirmed = (when: string) =>
+      h.owner.query(`UPDATE sessions SET reauthenticated_at = ${when} WHERE user_id = ANY($1)`, [[deployment.id, orgAdmin.id]]);
+    await setConfirmed(`now() - interval '10 minutes'`);
+    const joiner = await h.addUser('step-up-joiner');
+    const invited = `step-up-invited-${Date.now()}-${Math.floor(Math.random() * 1e6)}@test.local`;
+    const memberships = async () =>
+      (await h.owner.query('SELECT 1 FROM organization_users WHERE organization_id = $1 AND user_id = $2', [a.organizationId, joiner.id])).rowCount;
+    const invitations = async () =>
+      (await h.owner.query('SELECT 1 FROM organization_invitations WHERE organization_id = $1 AND lower(email) = $2', [a.organizationId, invited])).rowCount;
+
+    const refusals = [
+      await h.call(sessions.deployment, 'post', `/api/organizations/${orgUuid}/members`, { email: joiner.email }),
+      await h.call(sessions.deployment, 'post', `/api/organizations/${orgUuid}/invitations`, { email: invited }),
+      await h.call(sessions.orgAdmin, 'post', `/api/organizations/${orgUuid}/invitations`, { email: invited }),
+    ];
+    for (const res of refusals) {
+      expect(res.status, res.text).toBe(403);
+      expect(res.body.code).toBe('REAUTH_REQUIRED');
+    }
+    expect(await memberships()).toBe(0);
+    expect(await invitations()).toBe(0);
+
+    // Once they confirm, the same requests go through.
+    await setConfirmed('now()');
+    const added = await h.call(sessions.deployment, 'post', `/api/organizations/${orgUuid}/members`, { email: joiner.email });
+    expect(added.status, added.text).toBe(201);
+    expect(await memberships()).toBe(1);
+    const invitation = await h.call(sessions.orgAdmin, 'post', `/api/organizations/${orgUuid}/invitations`, { email: invited });
+    expect(invitation.status, invitation.text).toBe(201);
+    expect(await invitations()).toBe(1);
+  });
+
   it('lists users without a password hash, flagging only the deployment admins', async () => {
     const plain = await h.addUser('listed');
     const res = await h.call(admin.session, 'get', '/api/admin/users');

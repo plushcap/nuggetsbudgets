@@ -27,6 +27,7 @@ import {
 } from '../services/UserService.js';
 import { imageFileFilter, IMAGE_UPLOAD_LIMITS } from '../utils/imageUpload.js';
 import { requireWellFormedIds } from '../middleware/routeParams.js';
+import { requireRecentReauth } from '../middleware/auth.js';
 import { authHandler, type AuthenticatedRequest } from '../utils/routeHandler.js';
 import { refuseNulFields } from '../middleware/nulText.js';
 
@@ -63,8 +64,10 @@ export function createAdminRoutes(): Router {
   }));
 
   // Create a user. The account has no membership until its user accepts an invitation or
-  // an admin adds them; they replace the password at first sign-in.
-  router.post('/users', authHandler(async (req: AuthenticatedRequest, res: Response) => {
+  // an admin adds them; they replace the password at first sign-in. Step-up
+  // (requireRecentReauth): a session taken from an admin can't make itself an account with a
+  // password it knows without the admin's password or passkey.
+  router.post('/users', requireRecentReauth, authHandler(async (req: AuthenticatedRequest, res: Response) => {
     const user = await createUserByAdmin(req.body);
     res.status(201).json({
       message: 'User created successfully',
@@ -80,9 +83,12 @@ export function createAdminRoutes(): Router {
 
   // Grant or revoke deployment-admin for a user (the repurposed "Administrator"
   // toggle). Deployment-wide privilege; the service guards last-admin + self-demotion.
+  // Step-up (requireRecentReauth): a session taken from an admin can't make another
+  // account a deployment admin without the admin's password or passkey.
   router.patch(
     '/users/:uuid/deployment-admin',
     requireWellFormedIds,
+    requireRecentReauth,
     validateBody(deploymentAdminBodySchema),
     authHandler(async (req: AuthenticatedRequest, res: Response) => {
       const makeAdmin = (req.body as z.infer<typeof deploymentAdminBodySchema>).is_deployment_admin;
@@ -119,8 +125,12 @@ export function createAdminRoutes(): Router {
     });
   }));
 
-  // Change a user's password. Ends every session and token the user had.
-  router.put('/users/:uuid/change-password', requireWellFormedIds, authHandler(async (req: AuthenticatedRequest, res: Response) => {
+  // Change a user's password. Ends every session and token the user had. Step-up
+  // (requireRecentReauth): whoever sets it can sign in as that user, the admin included, so a
+  // session taken from an admin can't take over an account, nor the admin's own (which
+  // PUT /api/auth/change-password guards with the current password), without the admin's
+  // password or passkey.
+  router.put('/users/:uuid/change-password', requireWellFormedIds, requireRecentReauth, authHandler(async (req: AuthenticatedRequest, res: Response) => {
     const revoked = await resetPasswordByAdmin(String(req.params.uuid), req.body.newPassword, req.user.userId);
     res.json({
       message: 'Password changed successfully',

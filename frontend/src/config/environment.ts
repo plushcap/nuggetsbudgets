@@ -6,7 +6,7 @@
  * 
  * Configuration Rules:
  * - Runtime domain detection: Uses window.location.origin in production
- * - Frontend uses relative URLs (/api/accounts, /uploads/image.jpg) 
+ * - Frontend uses relative URLs (/api/accounts, /api/images/<uuid>)
  * - Reverse proxy routes /api/* to backend, everything else to frontend
  * - Single build works on ANY domain - truly portable
  */

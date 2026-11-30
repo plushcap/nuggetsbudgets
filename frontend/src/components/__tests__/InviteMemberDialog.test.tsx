@@ -1,16 +1,28 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { toast } from 'react-hot-toast';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import InviteMemberDialog from '../InviteMemberDialog';
 
-const api = vi.hoisted(() => ({ create: vi.fn() }));
+const api = vi.hoisted(() => ({ create: vi.fn(), reauthenticateWithPassword: vi.fn() }));
 vi.mock('../../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/api')>();
-  return { ...actual, createOrgInvitation: (uuid: string, input: unknown) => api.create(uuid, input) };
+  return {
+    ...actual,
+    createOrgInvitation: (uuid: string, input: unknown) => api.create(uuid, input),
+    reauthenticateWithPassword: (password: string) => api.reauthenticateWithPassword(password),
+    isPasskeySupported: () => false,
+  };
 });
+
+/** The server's step-up refusal, the way base.ts builds an API error for a 403. */
+const reauthRequired = () =>
+  Object.assign(new Error('Confirm your password or passkey to continue'), {
+    status: 403,
+    response: { data: { error: 'Confirm your password or passkey to continue', code: 'REAUTH_REQUIRED' } },
+  });
 vi.mock('react-hot-toast', () => {
   const toast = { success: vi.fn(), error: vi.fn() };
   return { toast, default: toast };
@@ -36,6 +48,42 @@ describe('InviteMemberDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     api.create.mockResolvedValue(created);
+    api.reauthenticateWithPassword.mockResolvedValue({ reauthenticated: true, validForSeconds: 300 });
+  });
+
+  it("asks for the admin's own password when the server wants it, then invites", async () => {
+    const user = userEvent.setup();
+    api.create.mockRejectedValueOnce(reauthRequired());
+    renderDialog();
+    await user.click(screen.getByRole('button', { name: 'Invite member' }));
+    await user.type(await screen.findByLabelText('Email address'), 'person@example.com');
+    await user.click(screen.getByRole('button', { name: 'Create invitation' }));
+
+    const prompt = await screen.findByRole('dialog', { name: /Confirm it’s you/ });
+    await user.type(within(prompt).getByLabelText('Password'), 'my own Passw0rd');
+    await user.click(within(prompt).getByRole('button', { name: 'Confirm' }));
+
+    expect(await screen.findByRole('heading', { name: 'Share the invitation' })).toBeInTheDocument();
+    expect(api.create).toHaveBeenCalledTimes(2);
+    expect(api.reauthenticateWithPassword).toHaveBeenCalledWith('my own Passw0rd');
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('invites no one and keeps the form, without an error, when the admin closes the prompt', async () => {
+    const user = userEvent.setup();
+    api.create.mockRejectedValueOnce(reauthRequired());
+    renderDialog();
+    await user.click(screen.getByRole('button', { name: 'Invite member' }));
+    await user.type(await screen.findByLabelText('Email address'), 'person@example.com');
+    await user.click(screen.getByRole('button', { name: 'Create invitation' }));
+
+    const prompt = await screen.findByRole('dialog', { name: /Confirm it’s you/ });
+    await user.click(within(prompt).getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Confirm it’s you/ })).toBeNull());
+    expect(api.create).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Create invitation' })).toBeInTheDocument();
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it('invites an address and shows the one-time link to copy', async () => {

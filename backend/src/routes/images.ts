@@ -10,8 +10,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * is visible only in that ledger. A profile picture (user_profile_images, no ledger) is served to its owner
  * and to people who share an organization or a ledger with them. A browser
  * `<img src="/api/images/:uuid">` carries the httpOnly session cookie
- * automatically, so it authenticates the same way the (auth-gated) /uploads static
- * mount always did.
+ * automatically, so it authenticates as any other API request does.
  */
 export function createImagesRoutes(): Router {
   const router = Router();

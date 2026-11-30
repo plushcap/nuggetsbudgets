@@ -12,13 +12,21 @@ import { safeWebsiteHref } from '@nuggets/shared';
 export const websiteHref = (value: string | null | undefined): string | null => safeWebsiteHref(value);
 
 /**
- * An image path the app serves (`/api/images/<uuid>`, or a legacy `/uploads/…`) as a
- * URL on this origin, or undefined for anything else. Gluing a stored value onto the
- * origin turned `@evil.example/p.png` into `https://app@evil.example/p.png`, a request
- * to another host from every member who opened the page.
+ * Whether a stored image path is one the app serves: `/api/images/<uuid>`. The old
+ * `/uploads/…` paths aren't served any more (the backend moves any left into the database
+ * when it starts), so one still stored shows no image rather than a broken one.
+ */
+export const isOwnImagePath = (path: string | null | undefined): path is string =>
+  !!path && /^\/api\/images\/[^\\]*$/.test(path);
+
+/**
+ * An image path the app serves (`/api/images/<uuid>`) as a URL on this origin, or
+ * undefined for anything else. Gluing a stored value onto the origin turned
+ * `@evil.example/p.png` into `https://app@evil.example/p.png`, a request to another host
+ * from every member who opened the page.
  */
 export const ownImageSrc = (path: string | null | undefined): string | undefined =>
-  path && /^\/(api\/images|uploads)\/[^\\]*$/.test(path) ? `${window.location.origin}${path}` : undefined;
+  isOwnImagePath(path) ? `${window.location.origin}${path}` : undefined;
 
 /**
  * A path on this app to send the person back to (a page's `returnTo`), or null for anything

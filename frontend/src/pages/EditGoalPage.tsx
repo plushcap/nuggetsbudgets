@@ -37,6 +37,7 @@ import { useSeededState } from '../hooks/useSeededState';
 import { DateUtils } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { errorStatus } from '../utils/errors';
+import { ownImageSrc } from '../utils/safeUrls';
 import PageContainer from '../components/PageContainer';
 
 const EditGoalPage: React.FC = () => {
@@ -69,8 +70,9 @@ const EditGoalPage: React.FC = () => {
     (current) => (goal ? goal.image_path || null : (current ?? null)),
     [goal],
   );
+  // The preview shows the saved photo only when it is one the app serves.
   const [imagePreview, setImagePreview] = useSeededState<string | null>(
-    (current) => (goal ? goal.image_path || null : (current ?? null)),
+    (current) => (goal ? (ownImageSrc(goal.image_path) ?? null) : (current ?? null)),
     [goal],
   );
 

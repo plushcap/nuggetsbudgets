@@ -16,6 +16,7 @@ import StatusDot, { statusTone } from '../components/StatusDot';
 import TableCard, { ActionsCell, ActionsHeaderCell, MoneyCell, MoneyHeaderCell, TableRow } from '../components/TableCard';
 import MembershipManager from '../components/MembershipManager';
 import InviteMemberDialog from '../components/InviteMemberDialog';
+import ReauthDialog from '../components/ReauthDialog';
 import PendingInvitations from '../components/PendingInvitations';
 import {
   useOrganizationQuery,
@@ -29,6 +30,7 @@ import {
 } from '../hooks/queries/organizations';
 import type { MemberDto, OrgTenantSummary } from '@nuggets/shared';
 import { useSeededState } from '../hooks/useSeededState';
+import { useReauth } from '../hooks/useReauth';
 import { EMPTY_LIST } from '../utils/emptyList';
 import PageContainer from '../components/PageContainer';
 
@@ -68,6 +70,7 @@ const OrganizationSettingsPage: React.FC = () => {
   const updateOrg = useUpdateOrganizationMutation();
   const createBudget = useCreateOrgBudgetMutation();
   const addMember = useAddOrgMemberMutation();
+  const { withReauth, dialogProps: reauthDialogProps } = useReauth();
   const setAdmin = useSetOrgMemberAdminMutation();
   const setFlags = useSetOrgMemberFlagsMutation();
   const removeMember = useRemoveOrgMemberMutation();
@@ -298,7 +301,8 @@ const OrganizationSettingsPage: React.FC = () => {
           onAddMember={
             isDeploymentAdmin
               ? async (email, isAdmin) => {
-                  await addMember.mutateAsync({ uuid: orgUuid, input: { email, isAdmin } });
+                  // The server asks for the admin's own password or passkey when they haven't confirmed it lately.
+                  await withReauth(() => addMember.mutateAsync({ uuid: orgUuid, input: { email, isAdmin } }));
                 }
               : undefined
           }
@@ -372,6 +376,7 @@ const OrganizationSettingsPage: React.FC = () => {
           </form>
         </Dialog.Content>
       </Dialog.Root>
+      <ReauthDialog {...reauthDialogProps} />
     </PageContainer>
   );
 };
