@@ -71,7 +71,7 @@ const CSRF_TOKEN = 'tenant-isolation-csrf-token';
 // What B writes, so a write that wrongly lands in A shows up in A's rows, not as the marker.
 const HIJACK = 'hijacked-by-ledger-b';
 // Ledger A's amounts, chosen to appear nowhere else.
-const AMOUNTS = { transaction: '4321.87', netWorth: '87654.21', bill: '1357.91', budgetEvent: '765.43', price: '432.19', paycheck: '2864.37' };
+const AMOUNTS = { transaction: '4321.87', netWorth: '87654.21', bill: '1357.91', budgetEvent: '765.43', price: '432.19', paycheck: '2864.37', w2: '97531.86' };
 
 // Leaks and wrong answers found today, each a tracked bug. Once one is fixed this test
 // fails until its entry goes: what's found must match these lists exactly.
@@ -115,6 +115,7 @@ describeDb('Tenant isolation through the API', () => {
   const marker = `isolation-a-${stamp}`;
   const attachmentFile = `isolation-${stamp}.pdf`;
   const paycheckFile = `isolation-paycheck-${stamp}.pdf`;
+  const w2File = `isolation-w2-${stamp}.pdf`;
   const seed = {} as Record<
     | 'category'
     | 'institution'
@@ -152,6 +153,8 @@ describeDb('Tenant isolation through the API', () => {
     | 'paycheck'
     | 'paycheckRule'
     | 'paycheckAttachment'
+    | 'w2'
+    | 'w2Attachment'
     | 'tagRule',
     Ref
   >;
@@ -432,6 +435,19 @@ describeDb('Tenant isolation through the API', () => {
       [m('paycheck-attachment'), paycheckFile, seed.paycheck.id]
     );
 
+    // A's W-2 from its employer, with a box 14 line, and its document.
+    seed.w2 = await one(
+      `INSERT INTO w2s (person_id, employer_id, tax_year, employer_ein, wages, notes) VALUES ($1, $2, 2024, '12-3456789', $3, $4)`,
+      [seed.person.id, seed.employer.id, AMOUNTS.w2, m('w2')]
+    );
+    await one(`INSERT INTO w2_lines (w2_id, position, box, label, amount) VALUES ($1, 0, 'box_14', $2, 1)`, [seed.w2.id, m('w2-line')]);
+    writeFileSync(path.join(UPLOAD_DIR, w2File), `%PDF-1.4 ${marker}`);
+    seed.w2Attachment = await one(
+      `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, w2_id)
+       VALUES ($1, $1, $2, 'pdf', $2, $3)`,
+      [m('w2-attachment'), w2File, seed.w2.id]
+    );
+
     // B's own transaction.
     const bAccount = await b.pool.query<Ref>(
       `INSERT INTO accounts (name, account_type, account_group, type) VALUES ('B checking', 'checking', 'cash', 'Asset')
@@ -450,6 +466,7 @@ describeDb('Tenant isolation through the API', () => {
     await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
     rmSync(path.join(UPLOAD_DIR, attachmentFile), { force: true });
     rmSync(path.join(UPLOAD_DIR, paycheckFile), { force: true });
+    rmSync(path.join(UPLOAD_DIR, w2File), { force: true });
     if (!owner) return;
     try {
       const userIds = [a?.userId, b?.userId].filter((id) => id != null);
@@ -530,6 +547,7 @@ describeDb('Tenant isolation through the API', () => {
       'paycheck-category-rules': seed.paycheckRule.uuid,
       'tag-rules': seed.tagRule.uuid,
       paychecks: seed.paycheck.uuid,
+      w2s: seed.w2.uuid,
     };
     const segments = routePath.split('/');
     const unmapped: string[] = [];
@@ -665,6 +683,10 @@ describeDb('Tenant isolation through the API', () => {
       ['/api/paychecks/latest', seed.paycheck.uuid],
       ['/api/paychecks/summary', AMOUNTS.paycheck],
       ['/api/employers', marker],
+      ['/api/w2s', AMOUNTS.w2],
+      [`/api/w2s/${seed.w2.uuid}`, marker],
+      [`/api/w2s/${seed.w2.uuid}/attachments`, marker],
+      [`/api/attachments/file/${seed.w2Attachment.uuid}`, marker],
       ['/api/paycheck-categories', marker],
       ['/api/paycheck-category-rules', marker],
       ['/api/tag-rules', marker],

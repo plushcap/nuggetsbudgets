@@ -64,6 +64,7 @@ const TAG_RULE = U(32);
 const TAG_RULE2 = U(33);
 const EXPENSE_CATEGORY = U(34);
 const PAYCHECK_RULE = U(35);
+const W2 = U(36);
 
 /** A tag rule's conditions with a leaf of each kind a transactions rule takes, two groups deep. */
 const TRANSACTION_CONDITIONS = {
@@ -1869,6 +1870,25 @@ const CASES: Record<string, ToolCase[]> = {
       calls: [send('POST', '/api/employers', { name: 'Acme Corp', notes: 'Biweekly' })],
       rejects: [{ name: '' }],
     },
+    {
+      label: 'with its EIN, from a W-2',
+      args: { name: 'Acme Corp', ein: '12-3456789' },
+      calls: [send('POST', '/api/employers', { name: 'Acme Corp', ein: '12-3456789' })],
+      rejects: [{ ein: '12-3456789-0' }],
+    },
+  ],
+  update_employer: [
+    {
+      label: 'sets its EIN from a W-2',
+      args: { uuid: EMPLOYER, ein: '12-3456789' },
+      calls: [send('PUT', `/api/employers/${EMPLOYER}`, { ein: '12-3456789' })],
+      rejects: [{ uuid: EMPLOYER, ein: '12-3456789-0' }, { uuid: EMPLOYER, name: '' }],
+    },
+    {
+      label: 'renames it and clears its EIN',
+      args: { uuid: EMPLOYER, name: 'Acme Payroll', ein: null },
+      calls: [send('PUT', `/api/employers/${EMPLOYER}`, { name: 'Acme Payroll', ein: null })],
+    },
   ],
   list_paycheck_category_rules: [
     { args: {}, calls: [get('/api/paycheck-category-rules')] },
@@ -1978,6 +1998,118 @@ const CASES: Record<string, ToolCase[]> = {
     {
       args: { uuid: PAYCHECK, file_name: 'stub-2026-06-15.pdf', content_base64: 'JVBERi0xLjQK', notes: 'June 15' },
       calls: [send('POST', `/api/paychecks/${PAYCHECK}/attachments/base64`, { file_name: 'stub-2026-06-15.pdf', content_base64: 'JVBERi0xLjQK', notes: 'June 15' })],
+      rejects: [{ content_base64: '' }, { file_name: '' }],
+    },
+  ],
+  // ---------------------------------------------------------------- W-2s
+  list_w2s: [
+    { args: {}, calls: [get('/api/w2s')] },
+    {
+      label: 'a person’s from an employer, a range of years, a page',
+      args: { personUuid: PERSON, employerUuid: EMPLOYER, fromYear: 2023, toYear: 2025, page: 2, limit: 20 },
+      calls: [get('/api/w2s', { person: PERSON, employer: EMPLOYER, from_year: '2023', to_year: '2025', page: '2', limit: '20' })],
+      rejects: [{ fromYear: 1969 }, { toYear: 2101 }, { limit: 201 }],
+    },
+    { label: 'one year', args: { year: 2025 }, calls: [get('/api/w2s', { year: '2025' })] },
+  ],
+  get_w2: [{ args: { uuid: W2 }, calls: [get(`/api/w2s/${W2}`)] }],
+  create_w2: [
+    {
+      args: {
+        person_uuid: PERSON,
+        employer_uuid: EMPLOYER,
+        tax_year: 2025,
+        employer_ein: '12-3456789',
+        wages: '85000.00',
+        federal_income_tax: '9100.25',
+        social_security_wages: 92000,
+        social_security_tax: '5704.00',
+        medicare_wages: '92000.00',
+        medicare_tax: '1334.00',
+        social_security_tips: '0.00',
+        allocated_tips: 12.5,
+        dependent_care_benefits: '5000.00',
+        nonqualified_plans: '0',
+        retirement_plan: true,
+        notes: 'From the portal',
+        lines: [
+          { box: 'box_12', code: 'D', amount: '7000.00' },
+          { box: 'box_12', code: 'DD', amount: 6400.5 },
+          { box: 'box_14', label: 'CASDI', amount: '1012.00' },
+          { box: 'state_local', state: 'CA', employer_state_id: '123-4567-8', state_wages: '85000.00', state_income_tax: '4100.00' },
+          { box: 'state_local', locality: 'SF CITY', local_wages: '85000.00', local_income_tax: '120.00' },
+        ],
+      },
+      calls: [
+        send('POST', '/api/w2s', {
+          person_uuid: PERSON,
+          employer_uuid: EMPLOYER,
+          tax_year: 2025,
+          employer_ein: '12-3456789',
+          wages: '85000.00',
+          federal_income_tax: '9100.25',
+          social_security_wages: 92000,
+          social_security_tax: '5704.00',
+          medicare_wages: '92000.00',
+          medicare_tax: '1334.00',
+          social_security_tips: '0.00',
+          allocated_tips: 12.5,
+          dependent_care_benefits: '5000.00',
+          nonqualified_plans: '0',
+          retirement_plan: true,
+          notes: 'From the portal',
+          lines: [
+            { box: 'box_12', code: 'D', amount: '7000.00' },
+            { box: 'box_12', code: 'DD', amount: 6400.5 },
+            { box: 'box_14', label: 'CASDI', amount: '1012.00' },
+            { box: 'state_local', state: 'CA', employer_state_id: '123-4567-8', state_wages: '85000.00', state_income_tax: '4100.00' },
+            { box: 'state_local', locality: 'SF CITY', local_wages: '85000.00', local_income_tax: '120.00' },
+          ],
+        }),
+      ],
+      rejects: [
+        { tax_year: 1969 },
+        { tax_year: 2101 },
+        { sequence: 0 },
+        { lines: [{ box: 'box_12', code: 'X', amount: 1 }] },
+        { lines: [{ box: 'box_13', amount: 1 }] },
+        { wages: 'lots' },
+      ],
+    },
+    {
+      label: 'a second W-2 from the employer for the year',
+      args: { person_uuid: PERSON, employer_uuid: EMPLOYER, tax_year: 2025, sequence: 2, lines: [{ box: 'box_12', code: 'W', amount: '1500.00' }] },
+      calls: [send('POST', '/api/w2s', { person_uuid: PERSON, employer_uuid: EMPLOYER, tax_year: 2025, sequence: 2, lines: [{ box: 'box_12', code: 'W', amount: '1500.00' }] })],
+    },
+  ],
+  update_w2: [
+    {
+      label: 'a W-2c’s figures, replacing the W-2’s',
+      args: { uuid: W2, person_uuid: PERSON, employer_uuid: EMPLOYER, tax_year: 2025, corrected: true, wages: '86000.00', lines: [{ box: 'box_14', label: 'UNION DUES', amount: '480.00' }] },
+      calls: [send('PUT', `/api/w2s/${W2}`, { person_uuid: PERSON, employer_uuid: EMPLOYER, tax_year: 2025, corrected: true, wages: '86000.00', lines: [{ box: 'box_14', label: 'UNION DUES', amount: '480.00' }] })],
+      rejects: [{ sequence: 100 }, { lines: [{ box: 'box_14', amount: '1.00' }] }],
+    },
+    {
+      label: 'every box, as a second W-2 of the year',
+      args: {
+        uuid: W2, person_uuid: PERSON, employer_uuid: EMPLOYER, tax_year: 2024, sequence: 2, employer_ein: null, corrected: false,
+        wages: '1.00', federal_income_tax: '2.00', social_security_wages: '3.00', social_security_tax: '4.00', medicare_wages: '5.00', medicare_tax: 6,
+        social_security_tips: '7.00', allocated_tips: '8.00', dependent_care_benefits: '10.00', nonqualified_plans: 11.25,
+        statutory_employee: true, retirement_plan: false, third_party_sick_pay: true, notes: null, lines: [],
+      },
+      calls: [send('PUT', `/api/w2s/${W2}`, {
+        person_uuid: PERSON, employer_uuid: EMPLOYER, tax_year: 2024, sequence: 2, employer_ein: null, corrected: false,
+        wages: '1.00', federal_income_tax: '2.00', social_security_wages: '3.00', social_security_tax: '4.00', medicare_wages: '5.00', medicare_tax: 6,
+        social_security_tips: '7.00', allocated_tips: '8.00', dependent_care_benefits: '10.00', nonqualified_plans: 11.25,
+        statutory_employee: true, retirement_plan: false, third_party_sick_pay: true, notes: null, lines: [],
+      })],
+    },
+  ],
+  delete_w2: [{ args: { uuid: W2 }, calls: [send('DELETE', `/api/w2s/${W2}`)] }],
+  attach_w2_document: [
+    {
+      args: { uuid: W2, file_name: 'w2-2025.pdf', content_base64: 'JVBERi0xLjQK', notes: 'From the portal' },
+      calls: [send('POST', `/api/w2s/${W2}/attachments/base64`, { file_name: 'w2-2025.pdf', content_base64: 'JVBERi0xLjQK', notes: 'From the portal' })],
       rejects: [{ content_base64: '' }, { file_name: '' }],
     },
   ],

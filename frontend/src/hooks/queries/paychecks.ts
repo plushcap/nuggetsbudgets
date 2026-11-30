@@ -40,7 +40,7 @@ import {
   type PaycheckSummaryParams,
   type PaycheckUpdateInput,
 } from '../../services/api';
-import { paycheckKeys } from './keys';
+import { paycheckKeys, w2Keys } from './keys';
 import { invalidateRetirementModels, useKeepPreviousLedgerData } from './invalidation';
 
 type QueryOverrides = { meta?: Record<string, unknown>; enabled?: boolean };
@@ -137,9 +137,25 @@ export const useUploadPaycheckAttachmentsMutation = () =>
 /** Deletes a document through the attachments route every attachment shares. */
 export const useDeletePaycheckAttachmentMutation = () => usePaycheckWrite((attachmentUuid: string) => deleteAttachment(attachmentUuid));
 
-export const useCreateEmployerMutation = () => usePaycheckWrite((body: EmployerCreateBody) => createEmployer(body));
-export const useUpdateEmployerMutation = () => usePaycheckWrite(({ uuid, body }: { uuid: string; body: EmployerUpdateBody }) => updateEmployer(uuid, body));
-export const useDeleteEmployerMutation = () => usePaycheckWrite((uuid: string) => deleteEmployer(uuid));
+/**
+ * An employer write: as any paycheck write, and the W-2s too, which show the employer's name and
+ * EIN.
+ */
+function useEmployerWrite<A, R>(write: (args: A) => Promise<R>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: write,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: paycheckKeys.all });
+      void queryClient.invalidateQueries({ queryKey: w2Keys.all });
+      invalidateRetirementModels(queryClient);
+    },
+  });
+}
+
+export const useCreateEmployerMutation = () => useEmployerWrite((body: EmployerCreateBody) => createEmployer(body));
+export const useUpdateEmployerMutation = () => useEmployerWrite(({ uuid, body }: { uuid: string; body: EmployerUpdateBody }) => updateEmployer(uuid, body));
+export const useDeleteEmployerMutation = () => useEmployerWrite((uuid: string) => deleteEmployer(uuid));
 
 export const useCreatePaycheckCategoryMutation = () => usePaycheckWrite((body: PaycheckCategoryCreateBody) => createPaycheckCategory(body));
 export const useUpdatePaycheckCategoryMutation = () =>

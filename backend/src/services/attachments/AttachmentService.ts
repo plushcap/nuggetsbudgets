@@ -10,7 +10,8 @@ import { violatesKey } from '../../utils/errors.js';
 const __dirname = getDirname(import.meta.url);
 
 /**
- * Files attached to a ledger's transactions, budget items, merchants, holding events and paychecks.
+ * Files attached to a ledger's transactions, budget items, merchants, holding events, paychecks
+ * and W-2s.
  * The rows are tenant-scoped (RLS): every statement runs on getDb(), under the ledger. The
  * bytes live flat in the uploads directory, named by the row's database-generated
  * safe_filename (`<uuid>_<sanitized-original>`).
@@ -96,10 +97,11 @@ export type EntityField = keyof typeof ENTITY_FIELDS;
 export type EntityIds = Partial<Record<EntityField, number>>;
 
 /**
- * Every row an attachment can hang off: the upload form's ({@link ENTITY_FIELDS}), and a paycheck,
- * whose documents its own routes attach (/api/paychecks/:uuid/attachments), naming it in the path.
+ * Every row an attachment can hang off: the upload form's ({@link ENTITY_FIELDS}), and a paycheck
+ * or a W-2, whose documents their own routes attach (/api/paychecks/:uuid/attachments,
+ * /api/w2s/:uuid/attachments: documents.ts), naming it in the path.
  */
-const OWNER_TABLES = { ...ENTITY_FIELDS, paycheck_id: 'paychecks' } as const;
+const OWNER_TABLES = { ...ENTITY_FIELDS, paycheck_id: 'paychecks', w2_id: 'w2s' } as const;
 export type OwnerField = keyof typeof OWNER_TABLES;
 export type OwnerIds = Partial<Record<OwnerField, number>>;
 

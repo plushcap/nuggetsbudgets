@@ -14,6 +14,7 @@ import {
   BASIS_TAX_YEAR_RULES,
 } from './retirementBasis.js';
 import { PAYCHECK_COUNTS_AS, PAYCHECK_EFFECTS, PAYCHECK_TAX_TREATMENTS } from './paychecks.js';
+import { W2_BOX12_CODES, W2_LINE_BOXES } from './w2s.js';
 import {
   annotationAuthorKind,
   annotationFeedback,
@@ -270,6 +271,16 @@ export const TAG_RULE_VOCABULARIES = {
   // transactions.type's own 'income' and 'expense'.
   'categories.designation': CATEGORY_DESIGNATIONS,
   'transaction_categories.type': TAGGING_TYPES,
+} as const satisfies Record<string, readonly string[]>;
+
+/**
+ * A W-2's lines (w2s.ts holds the lists), compared with the database by vocabulary.db.test.ts like
+ * the ones above. Kept out of TENANT_VOCABULARIES: the near-miss guards read that by a field's
+ * name, and `code` is every error's field, the box 12 codes single letters.
+ */
+export const W2_VOCABULARIES = {
+  'w2_lines.box': W2_LINE_BOXES,
+  'w2_lines.code': W2_BOX12_CODES,
 } as const satisfies Record<string, readonly string[]>;
 
 /**

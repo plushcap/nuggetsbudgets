@@ -262,6 +262,10 @@ export interface Attachments {
   transaction_id: number | null;
   updated_at: Generated<Timestamp | null>;
   uuid: Generated<string>;
+  /**
+   * The W-2 a document (the form, or its W-2c) is attached to; deleted with it.
+   */
+  w2_id: number | null;
 }
 
 export interface BackupRecipients {
@@ -631,6 +635,10 @@ export interface Employers {
   archived_at: Timestamp | null;
   created_at: Generated<Timestamp>;
   created_by_user_id: number | null;
+  /**
+   * The employer identification number as its W-2s print it (box b, 12-3456789), to match a W-2 to this record when the payroll company's name differs. Not unique.
+   */
+  ein: string | null;
   id: Generated<number>;
   name: string;
   /**
@@ -2180,6 +2188,141 @@ export interface Users {
   webauthn_user_id: string | null;
 }
 
+export interface W2Lines {
+  /**
+   * Box 12 or box 14: the amount, as printed (never negative).
+   */
+  amount: Numeric | null;
+  /**
+   * box_12 (code and amount), box_14 (label and amount) or state_local (one printed line of boxes 15-20: a state or a locality, or both).
+   */
+  box: string;
+  /**
+   * Box 12: the IRS code (W2_BOX12_CODES in @nuggets/shared: D is elective deferrals to a 401(k), DD the cost of employer-sponsored health coverage, ...).
+   */
+  code: string | null;
+  created_at: Generated<Timestamp>;
+  /**
+   * Box 15: the employer's state ID number, as printed.
+   */
+  employer_state_id: string | null;
+  id: Generated<number>;
+  /**
+   * Box 14: the employer's own label, as printed (the employer's payroll wrote it).
+   */
+  label: string | null;
+  /**
+   * Box 19: local income tax.
+   */
+  local_income_tax: Numeric | null;
+  /**
+   * Box 18: local wages, tips, etc.
+   */
+  local_wages: Numeric | null;
+  /**
+   * Box 20: the locality's name, as printed.
+   */
+  locality: string | null;
+  position: number;
+  /**
+   * Box 15: the state's two-letter code.
+   */
+  state: string | null;
+  /**
+   * Box 17: state income tax.
+   */
+  state_income_tax: Numeric | null;
+  /**
+   * Box 16: state wages, tips, etc.
+   */
+  state_wages: Numeric | null;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  uuid: Generated<string>;
+  w2_id: number;
+}
+
+export interface W2s {
+  /**
+   * Box 8: allocated tips.
+   */
+  allocated_tips: Generated<Numeric>;
+  /**
+   * The figures are a W-2c's corrected amounts. A W-2c replaces the W-2's figures; it is never a second record.
+   */
+  corrected: Generated<boolean>;
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  /**
+   * Box 10: dependent care benefits.
+   */
+  dependent_care_benefits: Generated<Numeric>;
+  /**
+   * Box b: the employer identification number, as printed (12-3456789).
+   */
+  employer_ein: string | null;
+  employer_id: number;
+  /**
+   * Box 2: federal income tax withheld.
+   */
+  federal_income_tax: Generated<Numeric>;
+  id: Generated<number>;
+  /**
+   * Box 6: Medicare tax withheld.
+   */
+  medicare_tax: Generated<Numeric>;
+  /**
+   * Box 5: Medicare wages and tips.
+   */
+  medicare_wages: Generated<Numeric>;
+  /**
+   * Box 11: nonqualified plans.
+   */
+  nonqualified_plans: Generated<Numeric>;
+  notes: string | null;
+  person_id: number;
+  /**
+   * Box 13: Retirement plan is checked.
+   */
+  retirement_plan: Generated<boolean>;
+  /**
+   * 1 for the employer's W-2 of the year; 2 for a second (one with more than four box 12 codes, or under a second EIN), and so on. With the person, employer and tax year, what identifies a W-2.
+   */
+  sequence: Generated<number>;
+  /**
+   * Box 4: Social Security tax withheld.
+   */
+  social_security_tax: Generated<Numeric>;
+  /**
+   * Box 7: Social Security tips.
+   */
+  social_security_tips: Generated<Numeric>;
+  /**
+   * Box 3: Social Security wages.
+   */
+  social_security_wages: Generated<Numeric>;
+  /**
+   * Box 13: Statutory employee is checked.
+   */
+  statutory_employee: Generated<boolean>;
+  /**
+   * The year the W-2 reports.
+   */
+  tax_year: number;
+  tenant_id: Generated<number>;
+  /**
+   * Box 13: Third-party sick pay is checked.
+   */
+  third_party_sick_pay: Generated<boolean>;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
+  uuid: Generated<string>;
+  /**
+   * Box 1: wages, tips, other compensation.
+   */
+  wages: Generated<Numeric>;
+}
+
 export interface WashSaleRecords {
   basis_adjustment: Generated<Numeric>;
   created_at: Generated<Timestamp>;
@@ -2305,6 +2448,8 @@ export interface DB {
   transactions: Transactions;
   user_profile_images: UserProfileImages;
   users: Users;
+  w2_lines: W2Lines;
+  w2s: W2s;
   wash_sale_records: WashSaleRecords;
   webauthn_challenges: WebauthnChallenges;
 }

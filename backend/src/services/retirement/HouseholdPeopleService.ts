@@ -5,6 +5,7 @@ import { appToday } from '../../utils/appDate.js';
 import { createLogger } from '../../utils/logger.js';
 import { invalidReferenceNamed, invalidRow, limitReached, personInUse, personNotFound, selfExists, type PersonUse } from './RetirementError.js';
 import { personHasPaychecks } from '../paychecks/PaycheckError.js';
+import { personHasW2s } from '../w2s/W2Error.js';
 
 const logger = createLogger({ service: 'HouseholdPeopleService' });
 
@@ -300,7 +301,7 @@ async function clearUnreadReferences(personId: number): Promise<void> {
 /**
  * Delete a person: refused (409 PERSON_IN_USE, naming where) while any plan uses them, as one of
  * its people, a milestone or a cash flow's start, end or owner (personUses), and (409
- * PERSON_HAS_PAYCHECKS) while any paycheck is theirs. An account they own
+ * PERSON_HAS_PAYCHECKS, PERSON_HAS_W2S) while any paycheck or W-2 is theirs. An account they own
  * is left without an owner. The plans are locked first, then the person, so a plan row added at
  * the same time waits for the delete and then fails its reference check, or the delete waits for
  * it and counts it.
@@ -313,11 +314,17 @@ export async function deleteHouseholdPerson(uuid: string): Promise<void> {
   const person = await personByUuid(uuid, { lock: true });
   const uses = await personUses(person.id);
   if (uses.length > 0) throw personInUse(uses);
-  // Their paychecks: records of pay, kept (the key from paychecks is RESTRICT). A paycheck
-  // written for them meanwhile holds their row FOR KEY SHARE, so the lock above waits for it.
-  const paychecks = await sql<{ n: number }>`SELECT count(*)::int AS n FROM paychecks WHERE person_id = ${person.id}`.execute(getDb());
-  const paycheckCount = paychecks.rows[0]?.n ?? 0;
+  // Their paychecks and W-2s: records of pay, kept (the keys from paychecks and w2s are
+  // RESTRICT). One written for them meanwhile holds their row FOR KEY SHARE, so the lock above
+  // waits for it.
+  const records = await sql<{ paychecks: number; w2s: number }>`
+    SELECT (SELECT count(*)::int FROM paychecks WHERE person_id = ${person.id}) AS paychecks,
+           (SELECT count(*)::int FROM w2s WHERE person_id = ${person.id}) AS w2s
+  `.execute(getDb());
+  const paycheckCount = records.rows[0]?.paychecks ?? 0;
   if (paycheckCount > 0) throw personHasPaychecks(paycheckCount);
+  const w2Count = records.rows[0]?.w2s ?? 0;
+  if (w2Count > 0) throw personHasW2s(w2Count);
   await clearUnreadReferences(person.id);
   // The plans' rows that keep them out of the plan, with their figures: nothing models them.
   await getDb().deleteFrom('retirement_plan_people').where('person_id', '=', person.id).execute();

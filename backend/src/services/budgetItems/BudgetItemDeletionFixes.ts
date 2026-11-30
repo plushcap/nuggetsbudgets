@@ -332,7 +332,7 @@ export class BudgetItemDeletionFixes {
    * Delete the attachments `attachmentUuids` names, all on the item (else 404
    * ATTACHMENT_NOT_ON_ITEM, nothing deleted), in a transaction of their own, then their files,
    * best effort, once it has committed (as AttachmentService.remove). One also on something else
-   * (a transaction, a merchant, a holding event, a paycheck or a goal) is only taken off the item.
+   * (a transaction, a merchant, a holding event, a paycheck, a goal or a W-2) is only taken off the item.
    */
   async deleteAttachments(tenantId: number, uuid: string, attachmentUuids: readonly string[], userId: number): Promise<{ deleted: number; detached: number }> {
     const done = await withTenant(tenantId, async () => {
@@ -343,7 +343,7 @@ export class BudgetItemDeletionFixes {
       const { rows } = await sql<{ id: number; safe_filename: string | null; also_linked: boolean }>`
         SELECT id, safe_filename,
                (transaction_id IS NOT NULL OR merchant_id IS NOT NULL OR holding_event_id IS NOT NULL
-                OR paycheck_id IS NOT NULL OR goal_id IS NOT NULL) AS also_linked
+                OR paycheck_id IS NOT NULL OR goal_id IS NOT NULL OR w2_id IS NOT NULL) AS also_linked
           FROM attachments
          WHERE tenant_id = ${currentTenant} AND budget_item_id = ${item.id}::int AND uuid = ANY(${[...attachmentUuids]}::uuid[])
          ORDER BY id FOR UPDATE`.execute(getDb());

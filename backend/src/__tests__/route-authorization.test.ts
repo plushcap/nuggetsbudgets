@@ -229,6 +229,7 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['* /api/employers/*', 'member'], // an import makes them
   ['* /api/paycheck-categories/*', 'member'], // reading the tree; its changes are above
   ['* /api/paycheck-category-rules/*', 'member'], // an import makes them
+  ['* /api/w2s/*', 'member'], // W-2s' boxes: shared household data, as paychecks are
   ['* /api/notifications/*', 'member'],
   ['* /api/export/*', 'member'],
 ];

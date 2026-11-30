@@ -197,6 +197,7 @@ export const TOKEN_ROUTES: readonly string[] = [
 
   'GET /api/employers',
   'POST /api/employers',
+  'PUT /api/employers/:uuid',
   'GET /api/paycheck-categories',
   'POST /api/paycheck-categories',
   'PUT /api/paycheck-categories/order',
@@ -218,6 +219,12 @@ export const TOKEN_ROUTES: readonly string[] = [
   'PUT /api/paychecks/:uuid/deposits',
   'POST /api/paychecks/:uuid/line-items',
   'PUT /api/paychecks/:uuid/line-items',
+  'GET /api/w2s',
+  'POST /api/w2s',
+  'GET /api/w2s/:uuid',
+  'PUT /api/w2s/:uuid',
+  'DELETE /api/w2s/:uuid',
+  'POST /api/w2s/:uuid/attachments/base64',
 
   'GET /api/settings/general',
 

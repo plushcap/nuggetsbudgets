@@ -110,9 +110,6 @@ export const personHasPaychecks = (count: number): PaycheckError =>
 export const ruleExists = (uuid: string): PaycheckError =>
   new PaycheckError(409, 'RULE_EXISTS', 'This employer already has a rule for that description. Change that rule instead.', { uuid });
 
-/** An attachment sent as base64 that can't be stored. */
-export const attachmentRejected = (message: string, status: 400 | 413 = 400): PaycheckError => new PaycheckError(status, 'UPLOAD_REJECTED', message);
-
 /**
  * A text longer than its column holds (22001, string_data_right_truncation), as a refusal. The
  * request schemas' limits and paycheckMatchText keep every text inside its column, so this is the

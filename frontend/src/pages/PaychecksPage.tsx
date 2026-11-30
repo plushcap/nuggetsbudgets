@@ -17,6 +17,7 @@ import FilterBar, { FilterField } from '../components/FilterBar';
 import TableCard, { MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../components/TableCard';
 import SharedPagination from '../components/SharedPagination';
 import EmptyState from '../components/EmptyState';
+import PaycheckTabs from '../components/paychecks/PaycheckTabs';
 import { eyebrowText } from '../components/Eyebrow';
 import { Money } from '../components/LedgerMoneyFormat';
 import { rowClick } from '../components/StretchedLink';
@@ -189,6 +190,8 @@ const PaychecksPage: React.FC = () => {
     <PageContainer>
       {header}
       <PageStack>
+        <PaycheckTabs />
+
         <StatBand label={`Paychecks, ${yearLabel}`}>
           <Stat
             lead

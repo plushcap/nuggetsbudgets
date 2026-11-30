@@ -1,8 +1,5 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import multer from 'multer';
-import fs, { promises as fsp } from 'fs';
-import path from 'path';
-import { randomUUID } from 'crypto';
+import { promises as fsp } from 'fs';
 import {
   employerCreateSchema,
   employerListQuery,
@@ -33,8 +30,9 @@ import { getCurrentTenantId } from '../context/requestContext.js';
 import { tenantHandler, tenantNetworkHandler, type AuthenticatedRequest } from '../utils/routeHandler.js';
 import { createLogger } from '../utils/logger.js';
 import { DomainError } from '../services/domainErrors.js';
-import { UPLOAD_DIR, type CheckedFile } from '../services/attachments/AttachmentService.js';
-import { ALLOWED_EXTENSIONS, ATTACHMENT_UPLOAD_LIMITS, checkUploadedFile, temporaryUploadName } from '../services/attachments/uploadChecks.js';
+import type { CheckedFile } from '../services/attachments/AttachmentService.js';
+import { checkUploadedFile } from '../services/attachments/uploadChecks.js';
+import { documentUpload } from '../services/attachments/documents.js';
 import {
   addPaycheckLineItems,
   createPaycheck,
@@ -88,21 +86,6 @@ async function paycheckForUpload(req: Request, _res: Response, next: NextFunctio
     next(err);
   }
 }
-
-/** A paycheck's documents as a form (field `attachments`): the attachment upload's limits and kinds, into the uploads directory under a temporary name. */
-const paycheckUpload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => {
-      if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-      cb(null, UPLOAD_DIR);
-    },
-    filename: (_req, file, cb) => cb(null, temporaryUploadName(file.originalname, randomUUID())),
-  }),
-  limits: ATTACHMENT_UPLOAD_LIMITS,
-  // Browsers send a file's name as UTF-8 bytes; multer's default reads them as Latin-1.
-  defParamCharset: 'utf8',
-  fileFilter: (_req, file, cb) => cb(null, ALLOWED_EXTENSIONS.includes(path.extname(file.originalname).toLowerCase())),
-});
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null);
 
@@ -179,7 +162,7 @@ export function createPaychecksRoutes(): Router {
     '/:uuid/attachments',
     requireWellFormedIds,
     paycheckForUpload,
-    paycheckUpload.array('attachments'),
+    documentUpload.array('attachments'),
     refuseNulFields,
     tenantNetworkHandler(async (req: AuthenticatedRequest, res: Response, tenantId) => {
       const files = (req.files as Express.Multer.File[] | undefined) ?? [];

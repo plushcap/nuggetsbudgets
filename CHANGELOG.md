@@ -77,6 +77,30 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Added
 
+- **W-2s.** Each household person's W-2 from each employer, per tax year, is kept as its boxes:
+  wages (box 1), federal income tax (2), Social Security and Medicare wages and tax (3 to 6),
+  tips (7, 8), dependent care benefits (10), nonqualified plans (11), box 13's checkboxes, the
+  employer's EIN as printed (box b), and its repeating lines: each box 12 code and amount, each
+  box 14 label and amount, and each printed line of boxes 15-20 (state or locality, wages and
+  tax). The figures are as printed, never negative. A second W-2 from the same employer for the
+  same year is recorded as a second one; a W-2c replaces the W-2's figures and marks it corrected,
+  rather than adding a record. Attach the form or its W-2c as a paycheck's documents are
+  attached: a PDF or an image from the page, and a Word or Excel file too through the API and
+  the agent's tool. Never stored:
+  the employee's Social Security number, name and address (the household person is the
+  employee), and box 9. Paychecks has a **W-2s** tab: the list (by person, employer and tax
+  year), each W-2 laid out as the form reads, with its documents, and a form to add or correct
+  one. The MCP tools (`list_w2s`, `get_w2`, `create_w2`, `update_w2`, `delete_w2`,
+  `attach_w2_document`) let an agent read W-2s in from their documents; recording one already
+  there is refused with the uuid of the one there (`W2_ALREADY_RECORDED`), so an import run again
+  changes it instead. Comparing a year's W-2s with its paychecks comes later.
+- **An employer keeps its EIN** (the employer identification number its W-2s print in box b), so
+  a W-2 is matched to its employer by tax ID when the payroll company's name differs. Settings →
+  Employers shows it and takes it in the employer's dialog, with each employer's W-2 count. The
+  employer tools read and take it (`list_employers`, `create_employer`), and the new
+  `update_employer` sets it on an employer already there (one a paycheck import made, say), or
+  renames one. An employer or a person with W-2s is kept, as one with paychecks is: archive the
+  employer instead.
 - **Edit several transactions at once.** Checking rows in a transaction list (Transactions,
   Tasks, an account's page, a tag's) shows **Edit** in the bar above them, in place of "Set
   budget item": it sets the budget period, the budget item or both of the checked rows in one

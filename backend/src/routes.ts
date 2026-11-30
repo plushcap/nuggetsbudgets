@@ -54,6 +54,7 @@ import {
   createPaycheckCategoryRulesRoutes,
   createPaychecksRoutes,
 } from './routes/paychecks.js';
+import { createW2Routes } from './routes/w2s.js';
 import { largeJsonParser } from './middleware/largeJsonBody.js';
 import { createOneDriveCallbackRoutes, createOneDriveRoutes } from './routes/onedrive.js';
 import { createNotificationAdminRoutes, createNotificationRoutes } from './routes/notifications.js';
@@ -219,6 +220,9 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
   app.use('/api/employers', authenticateToken, resolveTenant, requireTenantMember, ids(createEmployersRoutes()));
   app.use('/api/paycheck-categories', authenticateToken, resolveTenant, requireTenantMember, ids(createPaycheckCategoriesRoutes()));
   app.use('/api/paycheck-category-rules', authenticateToken, resolveTenant, requireTenantMember, ids(createPaycheckCategoryRulesRoutes()));
+  // W-2s: each employer's statement of a person's pay and withholding for a tax year, as its
+  // boxes. Shared household data, any member's. The MCP tools reach most (TOKEN_ROUTES).
+  app.use('/api/w2s', authenticateToken, resolveTenant, requireTenantMember, ids(createW2Routes()));
   // OneDrive, where backups go, is a deployment admin's to set up. Microsoft sends
   // the admin's browser to the OAuth callback, which is public, so it is mounted first.
   app.use('/api/onedrive', createOneDriveCallbackRoutes(deps));
@@ -238,7 +242,7 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
   // other than by the API's answer) are logged here with the request's id.
   const mcpBaseUrl = config.MCP_API_BASE_URL || `http://127.0.0.1:${config.PORT}`;
   // Its body is parsed here, after authenticateToken, up to 8 MB: a tool may carry a paycheck's
-  // document as base64 (middleware/largeJsonBody.ts).
+  // or a W-2's document as base64 (middleware/largeJsonBody.ts).
   app.use('/api/mcp', authenticateToken, largeJsonParser, createMcpHttpHandler({ baseUrl: mcpBaseUrl, logger: logger.child({ service: 'MCP' }) }));
 
   logger.info('API routes mounted successfully');

@@ -2,8 +2,9 @@ import express, { type RequestHandler } from 'express';
 import { refuseNulText } from './nulText.js';
 
 /**
- * The JSON bodies larger than the app's 1 MB: a paycheck's document as base64 (an upload's 5 MB
- * is about 6.7 MB of text), on its own route and on the MCP endpoint, whose tool sends it there.
+ * The JSON bodies larger than the app's 1 MB: a paycheck's or a W-2's document as base64 (an
+ * upload's 5 MB is about 6.7 MB of text), on its own route and on the MCP endpoint, whose tool
+ * sends it there.
  * The app's parser leaves these paths alone (app.ts); their routes parse the body with
  * {@link largeJsonBody} after their guards, so nobody who isn't signed in has 8 MB read.
  */
@@ -12,6 +13,7 @@ export const LARGE_JSON_LIMIT = '8mb';
 /** The paths, as Express routes them: case-insensitively, with or without a trailing slash. */
 const LARGE_JSON_PATHS: readonly RegExp[] = [
   /^\/api\/paychecks\/[^/]+\/attachments\/base64\/?$/i,
+  /^\/api\/w2s\/[^/]+\/attachments\/base64\/?$/i,
   /^\/api\/mcp(?:\/|$)/i,
 ];
 

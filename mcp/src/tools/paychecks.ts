@@ -300,7 +300,8 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
     name: 'list_employers',
     title: 'List employers',
-    description: 'The ledger’s employers by name (uuid, name, notes, archived, paycheck_count); the archived ones only with includeArchived.',
+    description:
+      'The ledger’s employers by name (uuid, name, ein, notes, archived, paycheck_count, w2_count); the archived ones only with includeArchived. ein is the employer identification number its W-2s print in box b (12-3456789), or null: match a W-2 to its employer by the ein first, then by name (a payroll company’s name may differ).',
     inputSchema: { includeArchived: booleanInput.optional() },
     readOnly: true,
     handler: async (args, { client }) => client.get('/api/employers', queryString(employerListQuery, { include_archived: args.includeArchived })),
@@ -310,10 +311,31 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
     name: 'create_employer',
     title: 'Create an employer',
-    description: 'Add an employer by name (unique in the ledger, ignoring case: 409 EMPLOYER_NAME_TAKEN; list_employers first). Answers the employer.',
-    inputSchema: { name: z.string().min(1).max(100), notes: z.string().max(1000).nullable().optional() },
+    description:
+      'Add an employer by name (unique in the ledger, ignoring case: 409 EMPLOYER_NAME_TAKEN; list_employers first, and match a W-2’s employer by its ein before its name), with its ein when a W-2 shows it (box b, as printed: 12-3456789). Answers the employer.',
+    inputSchema: {
+      name: z.string().min(1).max(100),
+      ein: z.string().max(10).nullable().optional().describe('The employer identification number, box b of its W-2s: 12-3456789.'),
+      notes: z.string().max(1000).nullable().optional(),
+    },
     destructive: false,
     handler: async (args, { client }) => client.post('/api/employers', args),
+  });
+
+  registerTool(server, ctx, {
+    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+    name: 'update_employer',
+    title: 'Change an employer',
+    description:
+      'Change an employer (uuid, from list_employers); only what is given changes. Set its ein from a W-2 (box b, as printed: 12-3456789; null clears it), so later W-2s match it by tax ID even where payroll prints another name; rename it (unique in the ledger, ignoring case: 409 EMPLOYER_NAME_TAKEN); or change its notes. Archiving an employer is the user’s, in the app. Answers the employer.',
+    inputSchema: {
+      uuid,
+      name: z.string().min(1).max(100).optional(),
+      ein: z.string().max(10).nullable().optional().describe('The employer identification number, box b of its W-2s: 12-3456789; null clears it.'),
+      notes: z.string().max(1000).nullable().optional(),
+    },
+    destructive: true,
+    handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/employers/${id}`, body),
   });
 
   registerTool(server, ctx, {

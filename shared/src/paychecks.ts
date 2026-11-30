@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { amountCents, centsAmount } from './budgetTotals.js';
 import { calendarDay, decimalInput, isNonNegativeDecimal, moneyInput, queryBoolean, queryCalendarDay, queryEnum, queryPage, queryUuid } from './primitives.js';
 import { dayText, instant, nullableDayText, nullableResponseAmount, nullableResponseDecimal, responseAmount, responseCount } from './responses.js';
+import { einInput } from './w2s.js';
 
 /**
  * Paychecks: each paystub's gross-to-net detail, kept apart from the accounts and the budget
@@ -214,11 +215,16 @@ export const paycheckCategoryPath = (groupName: string, categoryName: string): s
 const nameText = (what: string) => z.string().trim().min(1, `${what} is required.`).max(100, `${what} must be 100 characters or fewer.`);
 const notesText = z.string().trim().max(1000, 'Notes must be 1000 characters or fewer.').nullable();
 
-/** POST /api/employers. */
-export const employerCreateSchema = z.object({ name: nameText('The employer’s name'), notes: notesText.optional() });
+/** POST /api/employers. `ein`: its employer identification number as its W-2s print it (box b), to match a W-2 to it by. */
+export const employerCreateSchema = z.object({ name: nameText('The employer’s name'), ein: einInput.nullable().optional(), notes: notesText.optional() });
 export type EmployerCreateBody = z.infer<typeof employerCreateSchema>;
-/** PUT /api/employers/:uuid: what is given changes; `archived: true` hides it from the pickers. */
-export const employerUpdateSchema = z.object({ name: nameText('The employer’s name').optional(), notes: notesText.optional(), archived: z.boolean().optional() });
+/** PUT /api/employers/:uuid: what is given changes (`ein: null` clears it); `archived: true` hides it from the pickers. */
+export const employerUpdateSchema = z.object({
+  name: nameText('The employer’s name').optional(),
+  ein: einInput.nullable().optional(),
+  notes: notesText.optional(),
+  archived: z.boolean().optional(),
+});
 export type EmployerUpdateBody = z.infer<typeof employerUpdateSchema>;
 
 /**
@@ -410,13 +416,15 @@ export type EmployerListQuery = z.infer<typeof employerListQuery>;
 // Answers
 // ---------------------------------------------------------------------------
 
-/** An employer (GET /api/employers, and on a paycheck). */
+/** An employer (GET /api/employers, and on a paycheck). `ein` is box b of its W-2s, as printed; not unique. */
 export const employerResponseSchema = z.object({
   uuid: z.uuid(),
   name: z.string(),
+  ein: z.string().nullable(),
   notes: z.string().nullable(),
   archived: z.boolean(),
   paycheck_count: responseCount,
+  w2_count: responseCount,
   created_at: instant,
   updated_at: instant,
 });

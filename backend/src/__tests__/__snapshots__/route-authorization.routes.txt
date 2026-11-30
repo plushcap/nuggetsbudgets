@@ -489,4 +489,12 @@ member          POST   /api/transactions/bulk/tags
 member          GET    /api/transactions/paginated
 member          POST   /api/transfer
 member          POST   /api/transfer/period
+member          GET    /api/w2s
+member          POST   /api/w2s
+member          DELETE /api/w2s/:uuid
+member          GET    /api/w2s/:uuid
+member          PUT    /api/w2s/:uuid
+member          GET    /api/w2s/:uuid/attachments
+member          POST   /api/w2s/:uuid/attachments
+member          POST   /api/w2s/:uuid/attachments/base64
 public          GET    /health

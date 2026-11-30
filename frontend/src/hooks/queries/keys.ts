@@ -229,3 +229,16 @@ export const paycheckKeys = {
   categories: () => [...paycheckKeys.all, 'categories'] as const,
   rules: (employer: string) => [...paycheckKeys.all, 'rules', employer] as const,
 };
+
+/**
+ * W-2s and their documents. A W-2 write invalidates `w2Keys.all` and the employers (under
+ * `paycheckKeys`), whose `w2_count` it changes; an employer write invalidates these too, since a
+ * W-2 shows its employer's name and EIN.
+ */
+export const w2Keys = {
+  all: ['w2s'] as const,
+  lists: () => [...w2Keys.all, 'list'] as const,
+  list: (params: Record<string, unknown>) => [...w2Keys.lists(), params] as const,
+  detail: (uuid: string) => [...w2Keys.all, 'detail', uuid] as const,
+  attachments: (uuid: string) => [...w2Keys.all, 'attachments', uuid] as const,
+};
