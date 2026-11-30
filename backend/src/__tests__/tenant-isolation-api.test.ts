@@ -508,6 +508,8 @@ describeDb('Tenant isolation through the API', () => {
       tagId: seed.tag.id,
       tagUuid: seed.tag.uuid,
       transactionUuid: seed.transaction.uuid,
+      // A pay year: the year of A's paycheck and W-2.
+      year: 2024,
     };
     const bySegment: Record<string, string> = {
       accounts: seed.account.uuid,
@@ -687,6 +689,8 @@ describeDb('Tenant isolation through the API', () => {
       [`/api/w2s/${seed.w2.uuid}`, marker],
       [`/api/w2s/${seed.w2.uuid}/attachments`, marker],
       [`/api/attachments/file/${seed.w2Attachment.uuid}`, marker],
+      ['/api/pay-years', seed.person.uuid],
+      [`/api/pay-years/${seed.person.uuid}/2024`, marker],
       ['/api/paycheck-categories', marker],
       ['/api/paycheck-category-rules', marker],
       ['/api/tag-rules', marker],

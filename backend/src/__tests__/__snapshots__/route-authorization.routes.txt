@@ -358,6 +358,10 @@ user            POST   /api/passkeys/reauthenticate/options
 user            POST   /api/passkeys/reauthenticate/verify
 user            POST   /api/passkeys/register/options
 user            POST   /api/passkeys/register/verify
+member          GET    /api/pay-years
+member          GET    /api/pay-years/:personUuid/:year
+member          POST   /api/pay-years/:personUuid/:year/close
+tenantAdmin     POST   /api/pay-years/:personUuid/:year/reopen
 member          GET    /api/paycheck-categories
 tenantAdmin     POST   /api/paycheck-categories
 tenantAdmin     DELETE /api/paycheck-categories/:uuid

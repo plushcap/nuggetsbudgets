@@ -244,8 +244,10 @@ function evaluate(expr: ts.Expression, depth = 0): Values {
   }
   if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) return [expr.text];
   if (ts.isTaggedTemplateExpression(expr)) {
-    // apiPath`…` encodes each value as one segment; its strings are the path.
-    return ts.isIdentifier(expr.tag) && expr.tag.text === 'apiPath' ? evaluate(expr.template, depth + 1) : undefined;
+    // apiPath`…` encodes each value as one segment; its strings are the path. A value that could
+    // hold a `/` elsewhere (a year, say) is one segment here: apiPath encodes the `/`.
+    if (!ts.isIdentifier(expr.tag) || expr.tag.text !== 'apiPath') return undefined;
+    return evaluate(expr.template, depth + 1)?.map((value) => value.replaceAll(MAYBE_SEGMENTS, PLACEHOLDER));
   }
   if (ts.isTemplateExpression(expr)) {
     let out: string[] = [expr.head.text];

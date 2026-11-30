@@ -50,6 +50,7 @@ import {
   updateRetirementPlan,
 } from '../../services/api';
 import { accountKeys, investmentKeys, netWorthKeys, retirementKeys } from './keys';
+import { invalidatePayYears } from './payYears';
 import { errorCode } from '../../utils/errors';
 
 /**
@@ -115,13 +116,25 @@ function useInvalidateRetirement() {
   return () => qc.invalidateQueries({ queryKey: retirementKeys.all });
 }
 
+/**
+ * For a write the pay years read too: a household person's name (each pay year names its
+ * person) and their Social Security statement (a year's check against its Medicare earnings).
+ */
+function useInvalidateRetirementAndPayYears() {
+  const qc = useQueryClient();
+  return () => {
+    invalidatePayYears(qc);
+    return qc.invalidateQueries({ queryKey: retirementKeys.all });
+  };
+}
+
 export function useCreateHouseholdPersonMutation() {
   const invalidate = useInvalidateRetirement();
   return useMutation({ mutationFn: (data: HouseholdPersonCreateInput) => createHouseholdPerson(data), onSuccess: invalidate });
 }
 
 export function useUpdateHouseholdPersonMutation() {
-  const invalidate = useInvalidateRetirement();
+  const invalidate = useInvalidateRetirementAndPayYears();
   return useMutation({
     mutationFn: ({ uuid, data }: { uuid: string; data: HouseholdPersonUpdateInput }) => updateHouseholdPerson(uuid, data),
     onSuccess: invalidate,
@@ -133,9 +146,9 @@ export function useSocialSecurityStatementQuery(personUuid: string, enabled = tr
   return useQuery({ queryKey: retirementKeys.statement(personUuid), queryFn: () => getSocialSecurityStatement(personUuid), enabled });
 }
 
-/** Upload (or replace) a statement: every model reads it, so retirementKeys.all. */
+/** Upload (or replace) a statement: every model reads it, so retirementKeys.all; and the pay years check against it. */
 export function useUploadSocialSecurityStatementMutation() {
-  const invalidate = useInvalidateRetirement();
+  const invalidate = useInvalidateRetirementAndPayYears();
   return useMutation({
     mutationFn: ({ personUuid, file }: { personUuid: string; file: File }) => uploadSocialSecurityStatement(personUuid, file),
     onSuccess: invalidate,
@@ -143,7 +156,7 @@ export function useUploadSocialSecurityStatementMutation() {
 }
 
 export function useDeleteSocialSecurityStatementMutation() {
-  const invalidate = useInvalidateRetirement();
+  const invalidate = useInvalidateRetirementAndPayYears();
   return useMutation({ mutationFn: (personUuid: string) => deleteSocialSecurityStatement(personUuid), onSuccess: invalidate });
 }
 

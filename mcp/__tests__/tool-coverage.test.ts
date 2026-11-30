@@ -2113,6 +2113,18 @@ const CASES: Record<string, ToolCase[]> = {
       rejects: [{ content_base64: '' }, { file_name: '' }],
     },
   ],
+  // ---------------------------------------------------------------- pay years
+  list_pay_years: [
+    { args: {}, calls: [get('/api/pay-years')] },
+    { label: 'one person’s', args: { personUuid: PERSON }, calls: [get('/api/pay-years', { person: PERSON })] },
+  ],
+  get_pay_year: [
+    {
+      args: { personUuid: PERSON, year: 2025 },
+      calls: [get(`/api/pay-years/${PERSON}/2025`)],
+      rejects: [{ year: 1969 }, { year: 2101 }, { year: 2025.5 }],
+    },
+  ],
   estimate_social_security_benefit: [
     { label: 'every claim age', args: { birth_date: '1960-06-15', benefit_at_fra: 2400 }, calls: [] },
     { label: 'one claim age', args: { birth_date: '1960-06-15', benefit_at_fra: '2400.50', claim_age_months: 744 }, calls: [], rejects: [{ claim_age_months: 743 }] },

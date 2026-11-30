@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, matchRoutes } from 'react-router-dom';
 import { Theme } from '@radix-ui/themes';
 import InvestmentsTabs, { INVESTMENT_TABS } from '../InvestmentsTabs';
 import ReportTabs, { REPORT_TABS } from '../ReportTabs';
@@ -212,15 +212,15 @@ describe('InvestmentEventTabs', () => {
 });
 
 describe('PaycheckTabs', () => {
-  it('has Paychecks and W-2s', () => {
+  it('has Paychecks, W-2s and Pay years', () => {
     at('/paychecks', <PaycheckTabs />);
-    expect(links('Paychecks')).toEqual(['Paychecks', 'W-2s']);
+    expect(links('Paychecks')).toEqual(['Paychecks', 'W-2s', 'Pay years']);
     expect(current('Paychecks')).toEqual(['Paychecks']);
   });
 
   it('gives every /paychecks route of the app a tab, and names only routes the app has', () => {
     const paycheckRoutes = [...APP_ROUTES].filter((route) => route === '/paychecks' || route.startsWith('/paychecks/'));
-    expect(paycheckRoutes).toHaveLength(8);
+    expect(paycheckRoutes).toHaveLength(10);
     const placed = new Set(routesOf(PAYCHECK_TABS));
     expect(paycheckRoutes.filter((route) => !placed.has(route))).toEqual([]);
     expect(routesOf(PAYCHECK_TABS).filter((route) => !APP_ROUTES.has(route))).toEqual([]);
@@ -235,8 +235,22 @@ describe('PaycheckTabs', () => {
     ['/paychecks/w2s/new', 'W-2s'],
     ['/paychecks/w2s/abc', 'W-2s'],
     ['/paychecks/w2s/abc/edit', 'W-2s'],
+    // Written out, /paychecks/pay-years wins over the paycheck's pattern too.
+    ['/paychecks/pay-years', 'Pay years'],
+    ['/paychecks/pay-years/abc/2025', 'Pay years'],
   ])('on %s the %s tab is current', (route, tab) => {
     at(route, <PaycheckTabs />);
     expect(current('Paychecks')).toEqual([tab]);
+  });
+
+  it.each([
+    ['/paychecks/pay-years', '/paychecks/pay-years'],
+    ['/paychecks/pay-years/abc/2025', '/paychecks/pay-years/:personUuid/:year'],
+    ['/paychecks/w2s', '/paychecks/w2s'],
+    ['/paychecks/abc', '/paychecks/:uuid'],
+    ['/paychecks/abc/edit', '/paychecks/:uuid/edit'],
+  ])('the app opens %s on its own route, not a paycheck’s', (address, route) => {
+    const routes = routePaths(source('App.tsx')).map((path) => ({ path }));
+    expect(matchRoutes(routes, address)?.map((match) => match.route.path)).toEqual([route]);
   });
 });

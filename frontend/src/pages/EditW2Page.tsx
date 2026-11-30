@@ -4,16 +4,21 @@ import { Button } from '@radix-ui/themes';
 import { useW2Query } from '../hooks/queries';
 import { apiErrorMessage, errorStatus } from '../utils/errors';
 import { w2FormFrom, w2Name } from '../utils/w2s';
-import PageContainer from '../components/PageContainer';
+import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
 import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
 import W2Form from '../components/w2s/W2Form';
+import { PayYearLockNotice, usePayYearLock } from '../components/payYears/PayYearLock';
 import { eyebrowText } from '../components/Eyebrow';
 import { useBreadcrumb } from '../components/shell/pageChrome';
 
-/** Edit a W-2: /paychecks/w2s/:uuid/edit. Every box and line is saved together (PUT replaces them): a W-2c's figures replace the W-2's this way. */
+/**
+ * Edit a W-2: /paychecks/w2s/:uuid/edit. Every box and line is saved together (PUT replaces them):
+ * a W-2c's figures replace the W-2's this way. While its pay year is closed the page says so and
+ * the form can't be saved.
+ */
 const EditW2Page: React.FC = () => {
   const { uuid } = useParams<{ uuid: string }>();
   // The page says itself when the W-2 didn't load or isn't there: no toast as well.
@@ -33,6 +38,7 @@ const EditW2Page: React.FC = () => {
     ],
     'Edit',
   );
+  const lock = usePayYearLock(w2?.person.uuid, w2?.tax_year);
 
   if (query.isLoading) {
     return (
@@ -78,7 +84,10 @@ const EditW2Page: React.FC = () => {
         backPath={`/paychecks/w2s/${w2.uuid}`}
         backLabel="Back to the W-2"
       />
-      <W2Form key={w2.uuid} w2={w2} initial={w2FormFrom(w2)} cancelPath={`/paychecks/w2s/${w2.uuid}`} />
+      <PageStack>
+        {lock.closed && <PayYearLockNotice personUuid={w2.person.uuid} personName={w2.person.name} year={w2.tax_year} />}
+        <W2Form key={w2.uuid} w2={w2} initial={w2FormFrom(w2)} cancelPath={`/paychecks/w2s/${w2.uuid}`} locked={lock.closed} />
+      </PageStack>
     </PageContainer>
   );
 };

@@ -55,6 +55,7 @@ import {
   createPaychecksRoutes,
 } from './routes/paychecks.js';
 import { createW2Routes } from './routes/w2s.js';
+import { createPayYearRoutes } from './routes/payYears.js';
 import { largeJsonParser } from './middleware/largeJsonBody.js';
 import { createOneDriveCallbackRoutes, createOneDriveRoutes } from './routes/onedrive.js';
 import { createNotificationAdminRoutes, createNotificationRoutes } from './routes/notifications.js';
@@ -223,6 +224,10 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
   // W-2s: each employer's statement of a person's pay and withholding for a tax year, as its
   // boxes. Shared household data, any member's. The MCP tools reach most (TOKEN_ROUTES).
   app.use('/api/w2s', authenticateToken, resolveTenant, requireTenantMember, ids(createW2Routes()));
+  // Pay years: a person's year of pay from their W-2s and paychecks, compared box by box, and
+  // closable (members close an ended year, ledger admins reopen: the route's guard). The MCP
+  // tools read them (TOKEN_ROUTES).
+  app.use('/api/pay-years', authenticateToken, resolveTenant, requireTenantMember, ids(createPayYearRoutes()));
   // OneDrive, where backups go, is a deployment admin's to set up. Microsoft sends
   // the admin's browser to the OAuth callback, which is public, so it is mounted first.
   app.use('/api/onedrive', createOneDriveCallbackRoutes(deps));

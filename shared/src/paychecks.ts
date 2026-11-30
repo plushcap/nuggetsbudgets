@@ -58,7 +58,7 @@ export type PaycheckTaxTreatment = z.infer<typeof paycheckTaxTreatment>;
  * income tax in boxes 2, 17 and 19; Social Security and Medicare in boxes 4 and 6; dependent care
  * in box 10), so a category says which box its line items belong to. The broad `income_tax`,
  * `payroll_tax` and `fsa_contribution` stay, for a category that is none of those kinds or doesn't
- * say which. Nothing reads the kinds apart yet.
+ * say which. Pay years (payYears.ts) read the kinds apart, box by box.
  */
 export const PAYCHECK_COUNTS_AS = [
   'regular_pay',
@@ -583,13 +583,20 @@ export const paycheckListResponseSchema = z.object({
 });
 export type PaycheckListResponse = z.infer<typeof paycheckListResponseSchema>;
 
-/** One row of POST /api/paychecks/bulk's answer, in the order sent. `exists`: that person, employer, pay date and sequence were already there (nothing changed). */
+/**
+ * One row of POST /api/paychecks/bulk's answer, in the order sent. `exists`: that person, employer,
+ * pay date and sequence were already there (nothing changed). A row `refused` with PAY_YEAR_CLOSED
+ * names the closed pay year, as the refusal of one paycheck does (`person_uuid`, `tax_year`); both
+ * are null on every other row.
+ */
 export const paycheckBulkResultSchema = z.object({
   index: z.number().int(),
   status: z.enum(['created', 'exists', 'refused']),
   uuid: z.uuid().nullable(),
   code: z.string().nullable(),
   error: z.string().nullable(),
+  person_uuid: z.uuid().nullable(),
+  tax_year: z.number().int().nullable(),
 });
 export const paycheckBulkResponseSchema = z.object({ results: z.array(paycheckBulkResultSchema), created: z.number().int(), exists: z.number().int(), refused: z.number().int() });
 export type PaycheckBulkResponse = z.infer<typeof paycheckBulkResponseSchema>;
@@ -621,7 +628,11 @@ export const paycheckReportSchema = z.object({
 });
 export type PaycheckReport = z.infer<typeof paycheckReportSchema>;
 
-/** Refusal codes the paycheck routes answer (DomainError codes). */
+/**
+ * Refusal codes the paycheck routes answer (DomainError codes). PAY_YEAR_CLOSED: the paycheck's
+ * year (its pay date's) is a closed pay year of its person (payYears.ts), RECORD_BUSY that year
+ * was being closed or reopened at the same time.
+ */
 export const PAYCHECK_ERROR_CODES = [
   'PAYCHECK_TOTALS_MISMATCH',
   'PAYCHECK_NOT_FOUND',
@@ -642,5 +653,7 @@ export const PAYCHECK_ERROR_CODES = [
   'RULE_EXISTS',
   'INVALID_REFERENCE',
   'PAYCHECK_NOT_SAVED',
+  'PAY_YEAR_CLOSED',
+  'RECORD_BUSY',
 ] as const;
 export type PaycheckErrorCode = (typeof PAYCHECK_ERROR_CODES)[number];

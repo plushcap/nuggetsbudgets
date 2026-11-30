@@ -72,3 +72,4 @@ export * from './retirementBasis.js';
 export * from './paychecks.js';
 export * from './paycheckCategoryDefaults.js';
 export * from './w2s.js';
+export * from './payYears.js';

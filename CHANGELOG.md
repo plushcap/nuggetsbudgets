@@ -93,7 +93,37 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   one. The MCP tools (`list_w2s`, `get_w2`, `create_w2`, `update_w2`, `delete_w2`,
   `attach_w2_document`) let an agent read W-2s in from their documents; recording one already
   there is refused with the uuid of the one there (`W2_ALREADY_RECORDED`), so an import run again
-  changes it instead. Comparing a year's W-2s with its paychecks comes later.
+  changes it instead. Pay years (below) compare a year's W-2s with its paychecks.
+- **Pay years.** A household person's pay for a tax year, made complete from their W-2s where
+  paychecks are missing: for each employer, its W-2s' box 5 (Medicare wages) where the person has
+  a W-2 from it for the year, else its paystubs' gross pay, added up as "Wages (W-2 box 5)", with
+  the stubs' gross pay beside it. Each employer's W-2s are compared with its stubs box by box
+  (wages, federal income tax, Social Security wages and tax, Medicare wages and tax, dependent
+  care, box 12's elective deferrals, Roth deferrals and HSA, state and local income tax, and
+  income or payroll tax of all kinds where the stubs file a tax under the broad "any kind"
+  category), each with its difference: positive where the W-2 reports more than the stubs on file.
+  Where an employer's stubs file some income or payroll tax under the broad category, its "all
+  kinds" row is shown (even when it nets to zero) and speaks for that tax's kinds: their rows
+  stay, with a note saying so, and only the "all kinds" row is checked. The stubs' side comes from the line items' paycheck categories:
+  their tax treatment (pre-tax lines lower box 1, and boxes 3 and 5 but for 401(k) deferrals) and
+  what they count as; box 3 is capped at the year's Social Security wage base. Checks list an
+  employer with paychecks but no W-2, one whose W-2 shows no Medicare wages (box 5) beside stubs
+  with pay (its pay reads 0), every box that differs, and the year's box 5 beside the person's
+  Social Security statement's Medicare earnings. Any member closes a year once it has ended: its
+  summary is saved as it stood, and its paychecks and W-2s are locked (creating, changing, moving
+  or deleting one answers `PAY_YEAR_CLOSED`, naming the person and the year, as does a bulk
+  import's row; linking deposits and attaching documents still work) until a ledger admin reopens
+  it. A closed year shows its saved summary and what differs today: the rows a category's "counts
+  as" moved since, and the checks that stand otherwise (the Social Security statement changed
+  since, say); one whose saved summary can't be read shows today's figures, and says so in the
+  list and on its page (`statement_unreadable`). A person with a closed pay year isn't deleted
+  (`PERSON_HAS_CLOSED_PAY_YEARS`). In the app, Paychecks → Pay years lists each person's years;
+  a year's page shows its pay, each employer's comparison box by box and the checks, each leading
+  where it is fixed (a missing W-2 to Add W-2 for that person, year and employer), with Close, and
+  Reopen for a ledger admin; the pages of a closed year's paychecks and W-2s say it is closed, link
+  to it and turn off Edit and Delete. `/api/pay-years` lists, reads, closes and reopens them; the MCP
+  tools `list_pay_years` and `get_pay_year` read them, and the paycheck and W-2 tools say what a
+  closed year refuses.
 - **An employer keeps its EIN** (the employer identification number its W-2s print in box b), so
   a W-2 is matched to its employer by tax ID when the payroll company's name differs. Settings →
   Employers shows it and takes it in the employer's dialog, with each employer's W-2 count. The
@@ -225,8 +255,8 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 - **A paycheck category's taxes and FSA contributions say their kind**, as a W-2 reports them
   apart: federal, state or local income tax; Social Security, Medicare, or state disability or
-  paid leave; a health or dependent care FSA. This is the groundwork for comparing a year's stubs
-  with its W-2s box by box; nothing compares them yet. Each ledger's default categories (Federal
+  paid leave; a health or dependent care FSA, so pay years (above) compare a year's stubs with its
+  W-2s box by box. Each ledger's default categories (Federal
   income tax, Social Security, Medicare, …) moved to their kind, where they still counted as the
   broad value they were seeded with. A category you made, or a default you pointed elsewhere, keeps
   what it had: "Income tax (any kind)", "Payroll tax (any kind)" and "FSA contribution (any kind)"

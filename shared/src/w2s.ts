@@ -330,7 +330,9 @@ export type W2DeletedResponse = z.infer<typeof w2DeletedResponseSchema>;
 /**
  * Refusal codes the W-2 routes answer (DomainError codes; a body the schema refuses is
  * VALIDATION_ERROR), and the employer and person deletes for a W-2's. A document attached to a
- * W-2 deleted meanwhile answers NOT_FOUND, as any attachment's record does.
+ * W-2 deleted meanwhile answers NOT_FOUND, as any attachment's record does. PAY_YEAR_CLOSED: the
+ * W-2's tax year is a closed pay year of its person (payYears.ts), RECORD_BUSY that year was being
+ * closed or reopened at the same time.
  */
 export const W2_ERROR_CODES = [
   'W2_NOT_FOUND',
@@ -341,5 +343,7 @@ export const W2_ERROR_CODES = [
   'EMPLOYER_HAS_W2S',
   'PERSON_HAS_W2S',
   'UPLOAD_REJECTED',
+  'PAY_YEAR_CLOSED',
+  'RECORD_BUSY',
 ] as const;
 export type W2ErrorCode = (typeof W2_ERROR_CODES)[number];

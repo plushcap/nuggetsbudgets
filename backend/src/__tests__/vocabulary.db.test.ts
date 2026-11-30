@@ -40,6 +40,7 @@ const NOT_LISTS: Readonly<Record<string, string>> = {
   'backup_recipients.backup_recipients_recipient_check': 'an age public key (a prefix, LIKE, and a length)',
   'backup_runs.backup_runs_file_check': 'a run that succeeded names the file it made',
   'budget_period_close_statements.budget_period_close_statements_statement_check': 'the statement is a JSON object',
+  'pay_years.pay_years_statement_object_check': 'the statement is a JSON object',
   'holding_events.holding_events_adjusted_through_action_check': 'the event types that can be adjusted for later splits, a few of the list',
   'login_throttles.login_throttles_throttle_key_check': 'a hex digest (regex)',
   'retirement_plans.retirement_plans_settings_check': 'the settings are a JSON object',

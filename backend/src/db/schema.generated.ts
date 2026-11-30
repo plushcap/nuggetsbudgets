@@ -1289,6 +1289,30 @@ export interface Paychecks {
   uuid: Generated<string>;
 }
 
+export interface PayYears {
+  /**
+   * When the year was closed; NULL while it is open (never closed, or reopened).
+   */
+  closed_at: Timestamp | null;
+  closed_by_user_id: number | null;
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  id: Generated<number>;
+  person_id: number;
+  /**
+   * The year's summary as it stood at the close (payYearStatementSchema in @nuggets/shared: each employer's comparison of its W-2s with its stubs, the pay and the checks, money in cents); NULL while open.
+   */
+  statement: Json | null;
+  /**
+   * The calendar year: a paycheck's is its pay date's, a W-2's its tax year.
+   */
+  tax_year: number;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
+  uuid: Generated<string>;
+}
+
 export interface PersonalAccessTokens {
   audience: Generated<string>;
   created_at: Generated<Timestamp>;
@@ -2409,6 +2433,7 @@ export interface DB {
   organization_users: OrganizationUsers;
   organizations: Organizations;
   passkey_credentials: PasskeyCredentials;
+  pay_years: PayYears;
   paycheck_categories: PaycheckCategories;
   paycheck_category_rules: PaycheckCategoryRules;
   paycheck_deposits: PaycheckDeposits;

@@ -111,6 +111,8 @@ read   GET    /api/notifications/preferences
 write  PUT    /api/notifications/preferences
 read   GET    /api/notifications/rules
 write  PUT    /api/notifications/rules
+read   GET    /api/pay-years
+read   GET    /api/pay-years/:personUuid/:year
 read   GET    /api/paycheck-categories
 write  POST   /api/paycheck-categories
 write  DELETE /api/paycheck-categories/:uuid

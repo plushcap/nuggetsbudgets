@@ -39,6 +39,7 @@ import { formatCalendarDate } from '../../utils/dateUtils';
 import { apiErrorMessage, errorCode, errorResponseData } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { asPrinted, categoryByUuid, presigned, takesHours, treeCategories } from '../../utils/paychecks';
+import { payYearClosedRefusal, type PayYearRefusal } from '../../utils/payYears';
 import ConfirmationDialog from '../ConfirmationDialog';
 import CurrencyInput from '../CurrencyInput';
 import DetailLayout from '../DetailLayout';
@@ -54,6 +55,7 @@ import { Money, ledgerMoney } from '../LedgerMoneyFormat';
 import FormSelectRoot from '../forms/FormSelectRoot';
 import { fieldErrorDescribedBy, fieldErrorProps } from '../forms/FieldError';
 import { UNREADABLE_AMOUNT_MESSAGE, nullableAmountInput } from '../forms/optionalAmount';
+import { PayYearRefusalNotice } from '../payYears/PayYearLock';
 import EmployerDialog from './EmployerDialog';
 import PaycheckCategoryPicker from './PaycheckCategoryPicker';
 
@@ -255,6 +257,8 @@ interface PaycheckFormProps {
   cancelPath: string;
   /** The form's first values. */
   initial: PaycheckFormData;
+  /** Its pay year is closed: the page says so, and the form can't be saved (the server would refuse it). */
+  locked?: boolean;
 }
 
 /**
@@ -264,9 +268,10 @@ interface PaycheckFormProps {
  * totals worked out from the line items by their groups' effects, which say when gross or net pay
  * doesn't agree with them (the server refuses a paycheck that doesn't). An employer's category
  * rules file a line item by its description; "Copy last paycheck" starts from the person's last
- * one from the employer.
+ * one from the employer. A save into a closed pay year (or out of one) is refused, 409
+ * PAY_YEAR_CLOSED: the form says so, with the server's words and a link to that year.
  */
-const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initial }) => {
+const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initial, locked = false }) => {
   const navigate = useNavigate();
   const baseId = useId();
   const id = (name: string) => `${baseId}-${name}`;
@@ -277,6 +282,8 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
   const [copying, setCopying] = useState(false);
   const [copyNote, setCopyNote] = useState<string | null>(null);
   const [addingEmployer, setAddingEmployer] = useState(false);
+  /** The last save, refused because a pay year it touches is closed. */
+  const [refusal, setRefusal] = useState<PayYearRefusal | null>(null);
 
   const peopleQuery = useHouseholdPeopleQuery();
   const { data: peopleData, isLoading: peopleLoading } = peopleQuery;
@@ -376,6 +383,7 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
       refused = true;
     }
     if (refused) return;
+    setRefusal(null);
     try {
       const body = paycheckBody(values, categories);
       const saved = paycheck ? await update.mutateAsync({ uuid: paycheck.uuid, body }) : await create.mutateAsync(body);
@@ -383,6 +391,11 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
       navigate(`/paychecks/${saved.uuid}`);
     } catch (error) {
       logger.error({ err: error, paycheckUuid: paycheck?.uuid }, 'Failed to save paycheck');
+      const closed = payYearClosedRefusal(error);
+      if (closed) {
+        setRefusal(closed);
+        return;
+      }
       if (errorCode(error) === 'DUPLICATE_PAYCHECK') {
         setError('sequence', { message: 'This person already has a paycheck from this employer on this day with this check number: give a second check 2.' });
         return;
@@ -832,11 +845,13 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
           </FormField>
         </FormSection>
 
+        {refusal && <PayYearRefusalNotice refusal={refusal} />}
+
         <FormActions>
           <Button size="3" type="button" variant="soft" color="gray" onClick={() => navigate(cancelPath)}>
             Cancel
           </Button>
-          <Button size="3" type="submit" loading={saving}>
+          <Button size="3" type="submit" loading={saving} disabled={locked}>
             {paycheck ? 'Save changes' : 'Add paycheck'}
           </Button>
         </FormActions>

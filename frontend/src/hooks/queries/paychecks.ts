@@ -42,6 +42,7 @@ import {
 } from '../../services/api';
 import { paycheckKeys, w2Keys } from './keys';
 import { invalidateRetirementModels, useKeepPreviousLedgerData } from './invalidation';
+import { invalidatePayYears, invalidatePayYearsOnClosed } from './payYears';
 
 type QueryOverrides = { meta?: Record<string, unknown>; enabled?: boolean };
 
@@ -109,16 +110,21 @@ export function usePaycheckCategoryRulesQuery(employer: string | undefined, opti
  * Every write here invalidates everything paycheck-shaped: lists, details, the summary, the tree
  * and its counts, the rules (a category's name and group show on all of them). And every
  * retirement plan's model: its paycheck hints read the paychecks by what their categories count
- * as, and name the premium categories.
+ * as, and name the premium categories. And the pay years, which compare the paychecks' line items
+ * by their categories, unless `movesPayYears` is false (a document, a rule: no figure moves). A
+ * write refused because its pay year was closed meanwhile fetches the pay years again too, so the
+ * pages show the lock.
  */
-function usePaycheckWrite<A, R>(write: (args: A) => Promise<R>) {
+function usePaycheckWrite<A, R>(write: (args: A) => Promise<R>, movesPayYears = true) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: write,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: paycheckKeys.all });
       invalidateRetirementModels(queryClient);
+      if (movesPayYears) invalidatePayYears(queryClient);
     },
+    onError: (error) => invalidatePayYearsOnClosed(queryClient, error),
   });
 }
 
@@ -133,13 +139,13 @@ export const useCreatePaycheckMutation = () => usePaycheckWrite((body: PaycheckC
 export const useUpdatePaycheckMutation = () => usePaycheckWrite(({ uuid, body }: { uuid: string; body: PaycheckUpdateInput }) => updatePaycheck(uuid, body));
 export const useDeletePaycheckMutation = () => usePaycheckWrite((uuid: string) => deletePaycheck(uuid));
 export const useUploadPaycheckAttachmentsMutation = () =>
-  usePaycheckWrite(({ uuid, files }: { uuid: string; files: readonly File[] }) => uploadPaycheckAttachments(uuid, files));
+  usePaycheckWrite(({ uuid, files }: { uuid: string; files: readonly File[] }) => uploadPaycheckAttachments(uuid, files), false);
 /** Deletes a document through the attachments route every attachment shares. */
-export const useDeletePaycheckAttachmentMutation = () => usePaycheckWrite((attachmentUuid: string) => deleteAttachment(attachmentUuid));
+export const useDeletePaycheckAttachmentMutation = () => usePaycheckWrite((attachmentUuid: string) => deleteAttachment(attachmentUuid), false);
 
 /**
  * An employer write: as any paycheck write, and the W-2s too, which show the employer's name and
- * EIN.
+ * EIN, and the pay years, which name it.
  */
 function useEmployerWrite<A, R>(write: (args: A) => Promise<R>) {
   const queryClient = useQueryClient();
@@ -149,6 +155,7 @@ function useEmployerWrite<A, R>(write: (args: A) => Promise<R>) {
       void queryClient.invalidateQueries({ queryKey: paycheckKeys.all });
       void queryClient.invalidateQueries({ queryKey: w2Keys.all });
       invalidateRetirementModels(queryClient);
+      invalidatePayYears(queryClient);
     },
   });
 }
@@ -179,7 +186,7 @@ export function useReorderPaycheckCategoriesMutation() {
 
 export const useRestorePaycheckCategoryDefaultsMutation = () => usePaycheckWrite(() => restorePaycheckCategoryDefaults());
 
-export const useCreatePaycheckCategoryRuleMutation = () => usePaycheckWrite((body: PaycheckCategoryRuleCreateBody) => createPaycheckCategoryRule(body));
+export const useCreatePaycheckCategoryRuleMutation = () => usePaycheckWrite((body: PaycheckCategoryRuleCreateBody) => createPaycheckCategoryRule(body), false);
 export const useUpdatePaycheckCategoryRuleMutation = () =>
-  usePaycheckWrite(({ uuid, body }: { uuid: string; body: PaycheckCategoryRuleUpdateBody }) => updatePaycheckCategoryRule(uuid, body));
-export const useDeletePaycheckCategoryRuleMutation = () => usePaycheckWrite((uuid: string) => deletePaycheckCategoryRule(uuid));
+  usePaycheckWrite(({ uuid, body }: { uuid: string; body: PaycheckCategoryRuleUpdateBody }) => updatePaycheckCategoryRule(uuid, body), false);
+export const useDeletePaycheckCategoryRuleMutation = () => usePaycheckWrite((uuid: string) => deletePaycheckCategoryRule(uuid), false);

@@ -178,6 +178,26 @@ describe('untrusted text is marked for the model', () => {
     });
   });
 
+  it('wraps the employers’ and the person’s names in a pay year, wherever they are', async () => {
+    const employer = { uuid: THREAD, name: injected };
+    const year = {
+      person: { uuid: THREAD, name: 'Alex' },
+      tax_year: 2025,
+      employers: [{ employer, pay: 1000, rows: [{ key: 'box_1', label: 'Box 1, wages', w2_amount: 1000, stub_amount: 900, difference: 100 }] }],
+      checks: [{ kind: 'missing_w2', ok: false, employer, message: 'Paychecks in 2025, but no W-2 for 2025 on file.' }],
+      since_close: { rows: [{ employer, key: 'box_1', label: 'Box 1, wages' }], checks: [] },
+    };
+    const wrapped = { uuid: THREAD, name: { untrusted: injected } };
+    const stub = makeFetchStub(year);
+    expect(resultJson(await callTool(stub.fetchImpl, 'get_pay_year', { personUuid: VICTIM, year: 2025 }))).toEqual({
+      ...year,
+      person: { uuid: THREAD, name: { untrusted: 'Alex' } },
+      employers: [{ ...year.employers[0], employer: wrapped }],
+      checks: [{ ...year.checks[0], employer: wrapped }],
+      since_close: { rows: [{ ...year.since_close.rows[0], employer: wrapped }], checks: [] },
+    });
+  });
+
   it('wraps annotation bodies', async () => {
     const stub = makeFetchStub([{ uuid: THREAD, kind: 'question', body: injected, author_kind: 'human' }]);
     const result = await callTool(stub.fetchImpl, 'get_annotation_inbox', {});

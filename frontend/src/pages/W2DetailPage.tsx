@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Badge, Button, Table, Text } from '@radix-ui/themes';
 import { Trash2 } from 'lucide-react';
@@ -10,7 +10,8 @@ import { EMPTY_LIST } from '../utils/emptyList';
 import { apiErrorMessage, errorStatus } from '../utils/errors';
 import { logger } from '../utils/logger';
 import { W2_BOX13_NAMES, W2_OTHER_BOXES, W2_WAGE_AND_TAX_BOXES, box12CodeLabel, boxLabel, w2Name } from '../utils/w2s';
-import PageContainer from '../components/PageContainer';
+import { payYearClosedRefusal, type PayYearRefusal } from '../utils/payYears';
+import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
 import LoadError from '../components/LoadError';
@@ -21,6 +22,7 @@ import SectionCard from '../components/SectionCard';
 import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../components/TableCard';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import W2DocumentsCard from '../components/w2s/W2DocumentsCard';
+import { PayYearLockNotice, PayYearRefusalNotice, usePayYearLock } from '../components/payYears/PayYearLock';
 import { eyebrowText } from '../components/Eyebrow';
 import { Money } from '../components/LedgerMoneyFormat';
 import { useBreadcrumb } from '../components/shell/pageChrome';
@@ -122,6 +124,10 @@ const Boxes: React.FC<{ w2: W2Response }> = ({ w2 }) => {
  * One W-2: its boxes as printed (1-6; 7, 8, 10 and 11 where it prints them; box 12's codes with
  * what each reports; box 14's lines; boxes 15-20), then the facts (who, from whom, the year, box b,
  * box 13, whether it is a W-2c), its notes and its documents.
+ *
+ * While its pay year (its person's tax year) is closed, it says so, with a link to the year, and
+ * Edit and Delete are off: the server refuses them (409 PAY_YEAR_CLOSED) until a ledger admin
+ * reopens the year. Its documents can still change.
  */
 const W2DetailPage: React.FC = () => {
   const { uuid } = useParams<{ uuid: string }>();
@@ -136,6 +142,9 @@ const W2DetailPage: React.FC = () => {
   const { confirmAsync, dialogProps } = useConfirmation();
   const w2 = w2Query.data;
   useBreadcrumb([{ label: 'W-2s', to: '/paychecks/w2s' }], w2 ? `${w2.employer.name}, ${w2Name(w2)}` : undefined);
+  const lock = usePayYearLock(w2?.person.uuid, w2?.tax_year);
+  /** A delete the server refused because the year was closed meanwhile. */
+  const [refusal, setRefusal] = useState<PayYearRefusal | null>(null);
 
   if (w2Query.isLoading) {
     return (
@@ -184,15 +193,19 @@ const W2DetailPage: React.FC = () => {
       icon: <Trash2 size={24} />,
     });
     if (!confirmed) return;
+    setRefusal(null);
     try {
       await deleteMutation.mutateAsync(w2.uuid);
       toast.success('W-2 deleted');
       navigate('/paychecks/w2s');
     } catch (error) {
       logger.error({ err: error, w2Uuid: w2.uuid }, 'Failed to delete W-2');
-      toast.error(apiErrorMessage(error, 'Failed to delete the W-2'));
+      const closed = payYearClosedRefusal(error);
+      if (closed) setRefusal(closed);
+      else toast.error(apiErrorMessage(error, 'Failed to delete the W-2'));
     }
   };
+  const locked = lock.closed || refusal !== null;
 
   const ticked = W2_BOX13_FLAGS.filter((flag) => w2[flag]).map((flag) => W2_BOX13_NAMES[flag]);
   const facts: KeyValueItem[] = [
@@ -235,45 +248,58 @@ const W2DetailPage: React.FC = () => {
         backLabel="Back to W-2s"
         actions={
           <>
-            <Button size="3" variant="soft" color="red" onClick={() => void requestDelete()} loading={deleteMutation.isPending}>
+            <Button size="3" variant="soft" color="red" onClick={() => void requestDelete()} loading={deleteMutation.isPending} disabled={locked}>
               Delete
             </Button>
-            <Button size="3" asChild>
-              <Link to={`/paychecks/w2s/${w2.uuid}/edit`}>Edit</Link>
-            </Button>
+            {locked ? (
+              <Button size="3" disabled>
+                Edit
+              </Button>
+            ) : (
+              <Button size="3" asChild>
+                <Link to={`/paychecks/w2s/${w2.uuid}/edit`}>Edit</Link>
+              </Button>
+            )}
           </>
         }
       />
-      <DetailLayout
-        side={
-          <>
-            <KeyValueList title="W-2" items={facts} labels="whole" />
-            {w2.notes && (
-              <SectionCard label="Notes" padded>
-                <Text as="p" size="2" className="whitespace-pre-wrap">
-                  {w2.notes}
-                </Text>
-              </SectionCard>
-            )}
-            <W2DocumentsCard
-              w2Uuid={w2.uuid}
-              attachments={attachmentsQuery.data?.attachments ?? EMPTY_LIST}
-              confirmAsync={confirmAsync}
-              loading={attachmentsQuery.isLoading}
-              loadError={
-                attachmentsQuery.isError && !attachmentsQuery.data
-                  ? {
-                      onRetry: () => void attachmentsQuery.refetch(),
-                      retrying: attachmentsQuery.isFetching,
-                    }
-                  : undefined
-              }
-            />
-          </>
-        }
-      >
-        <Boxes w2={w2} />
-      </DetailLayout>
+      <PageStack>
+        {refusal ? (
+          <PayYearRefusalNotice refusal={refusal} />
+        ) : (
+          lock.closed && <PayYearLockNotice personUuid={w2.person.uuid} personName={w2.person.name} year={w2.tax_year} />
+        )}
+        <DetailLayout
+          side={
+            <>
+              <KeyValueList title="W-2" items={facts} labels="whole" />
+              {w2.notes && (
+                <SectionCard label="Notes" padded>
+                  <Text as="p" size="2" className="whitespace-pre-wrap">
+                    {w2.notes}
+                  </Text>
+                </SectionCard>
+              )}
+              <W2DocumentsCard
+                w2Uuid={w2.uuid}
+                attachments={attachmentsQuery.data?.attachments ?? EMPTY_LIST}
+                confirmAsync={confirmAsync}
+                loading={attachmentsQuery.isLoading}
+                loadError={
+                  attachmentsQuery.isError && !attachmentsQuery.data
+                    ? {
+                        onRetry: () => void attachmentsQuery.refetch(),
+                        retrying: attachmentsQuery.isFetching,
+                      }
+                    : undefined
+                }
+              />
+            </>
+          }
+        >
+          <Boxes w2={w2} />
+        </DetailLayout>
+      </PageStack>
       <ConfirmationDialog {...dialogProps} />
     </PageContainer>
   );

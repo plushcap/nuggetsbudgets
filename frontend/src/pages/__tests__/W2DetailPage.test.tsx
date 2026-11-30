@@ -9,6 +9,7 @@ import { pinTimeZone } from '../../test/timeZone';
 import { uuidFor } from '../../test/fixtures';
 import { employer, person } from '../../test/paycheckFixtures';
 import { box12, box14, stateLine, w2 } from '../../test/w2Fixtures';
+import { closedPayYearOf, openPayYearRoute, payYearClosedAnswer } from '../../test/payYearFixtures';
 import W2DetailPage from '../W2DetailPage';
 
 /**
@@ -60,6 +61,7 @@ const show = (routes: Record<string, ApiRoute> = {}) => {
     'GET /settings/general': [],
     'GET /w2s/:uuid': record,
     'GET /w2s/:uuid/attachments': { attachments: [doc] },
+    'GET /pay-years/:personUuid/:year': openPayYearRoute(robin),
     ...routes,
   });
   return renderWithProviders(
@@ -164,6 +166,33 @@ describe('A W-2', () => {
     const sent = api.calls('POST /w2s/:uuid/attachments')[0];
     expect(sent?.params.uuid).toBe(record.uuid);
     expect((sent?.body as FormData).getAll('attachments').map((f) => (f as File).name)).toEqual(['w2-copy.pdf']);
+  });
+
+  it('says its pay year is closed, with a link to the year, and keeps Edit and Delete off', async () => {
+    show({ 'GET /pay-years/:personUuid/:year': closedPayYearOf(robin, 2025) });
+    const notice = (await screen.findByText('2025 is closed')).closest('.rt-CalloutRoot') as HTMLElement;
+    expect(notice).toHaveTextContent('2025 is closed for Robin: its paychecks and W-2s can’t be changed. A ledger admin can reopen it from Pay years.');
+    expect(within(notice).getByRole('link', { name: 'Open the 2025 pay year' })).toHaveAttribute('href', `/paychecks/pay-years/${robin.uuid}/2025`);
+    // The year is the W-2's tax year.
+    expect(api.calls('GET /pay-years/:personUuid/:year')[0]?.params).toEqual({ personUuid: robin.uuid, year: '2025' });
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled();
+    expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+    // Its documents can still change.
+    expect(await screen.findByText('w2-2025.pdf')).toBeInTheDocument();
+  });
+
+  it('says so, with a link to the year, when a delete is refused because the year was closed meanwhile', async () => {
+    const user = userEvent.setup();
+    vi.mocked((await import('react-hot-toast')).default.error).mockClear();
+    show({ 'DELETE /w2s/:uuid': payYearClosedAnswer(robin, 2025) });
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+    const refusal = (await screen.findByText('The 2025 pay year is closed')).closest('.rt-CalloutRoot') as HTMLElement;
+    expect(refusal).toHaveTextContent('A ledger admin can reopen it from Pay years.');
+    expect(within(refusal).getByRole('link', { name: 'Open the 2025 pay year' })).toHaveAttribute('href', `/paychecks/pay-years/${robin.uuid}/2025`);
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+    expect(vi.mocked((await import('react-hot-toast')).default.error)).not.toHaveBeenCalled();
   });
 
   it('says it isn’t there for a 404', async () => {

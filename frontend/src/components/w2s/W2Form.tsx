@@ -13,6 +13,7 @@ import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage, errorCode, errorResponseData } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { W2_BOX13_NAMES, W2_OTHER_BOXES, W2_WAGE_AND_TAX_BOXES, box12CodeLabel, boxLabel, formLineCount, formLineOf, w2Body } from '../../utils/w2s';
+import { payYearClosedRefusal, type PayYearRefusal } from '../../utils/payYears';
 import CurrencyInput from '../CurrencyInput';
 import FormActions from '../FormActions';
 import FormCard from '../FormCard';
@@ -25,6 +26,7 @@ import { fieldErrorProps } from '../forms/FieldError';
 import { UNREADABLE_AMOUNT_MESSAGE, nullableAmountInput, refuseAmountPastColumn } from '../forms/optionalAmount';
 import { SMALL_TEXT } from '../templateStyles';
 import EmployerDialog from '../paychecks/EmployerDialog';
+import { PayYearRefusalNotice } from '../payYears/PayYearLock';
 
 /** An EIN as the form takes it: blank, "12-3456789" as printed, or its nine digits. */
 const EIN_TEXT = /^(?:[0-9]{2}-?[0-9]{7})?$/;
@@ -180,15 +182,19 @@ interface W2FormProps {
   cancelPath: string;
   /** The form's first values. */
   initial: W2FormData;
+  /** Its pay year is closed: the page says so, and the form can't be saved (the server would refuse it). */
+  locked?: boolean;
 }
 
 /**
  * The add and edit W-2 form, laid out as the W-2 reads: who and from whom, the tax year, box b
  * and whether it is a W-2c; boxes 1-6 in their pairs, then 7, 8, 10 and 11; box 12's codes, box
  * 13's checkboxes, box 14's lines, and the lines of boxes 15-20; notes. Each box as printed (never
- * negative), a blank box 0. Saving replaces every field and line.
+ * negative), a blank box 0. Saving replaces every field and line. A save into a closed pay year
+ * (or out of one) is refused, 409 PAY_YEAR_CLOSED: the form says so, with the server's words and
+ * a link to that year.
  */
-const W2Form: React.FC<W2FormProps> = ({ w2, cancelPath, initial }) => {
+const W2Form: React.FC<W2FormProps> = ({ w2, cancelPath, initial, locked = false }) => {
   const navigate = useNavigate();
   const baseId = useId();
   const id = (name: string) => `${baseId}-${name}`;
@@ -198,6 +204,8 @@ const W2Form: React.FC<W2FormProps> = ({ w2, cancelPath, initial }) => {
   const [sequenceShown, setSequenceShown] = useState(initial.sequence.trim() !== '1');
   /** The W-2 the server says this one is already (its uuid), after a refused save. */
   const [recorded, setRecorded] = useState<string | null>(null);
+  /** The last save, refused because a pay year it touches is closed. */
+  const [refusal, setRefusal] = useState<PayYearRefusal | null>(null);
 
   const peopleQuery = useHouseholdPeopleQuery();
   const people = peopleQuery.data?.people ?? EMPTY_LIST;
@@ -235,6 +243,7 @@ const W2Form: React.FC<W2FormProps> = ({ w2, cancelPath, initial }) => {
 
   const save = async (values: W2FormData) => {
     setRecorded(null);
+    setRefusal(null);
     if (formLineCount(values) > W2_LINES_MAX) {
       toast.error(`A W-2 has at most ${W2_LINES_MAX} lines here: remove some.`);
       return;
@@ -248,6 +257,11 @@ const W2Form: React.FC<W2FormProps> = ({ w2, cancelPath, initial }) => {
       logger.error({ err: error, w2Uuid: w2?.uuid }, 'Failed to save W-2');
       const code = errorCode(error);
       const data = errorResponseData(error);
+      const closed = payYearClosedRefusal(error);
+      if (closed) {
+        setRefusal(closed);
+        return;
+      }
       if (code === 'W2_ALREADY_RECORDED') {
         setRecorded(typeof data?.uuid === 'string' ? data.uuid : '');
         setError('sequence', { message: SECOND_W2_MESSAGE });
@@ -611,11 +625,13 @@ const W2Form: React.FC<W2FormProps> = ({ w2, cancelPath, initial }) => {
           </Notice>
         )}
 
+        {refusal && <PayYearRefusalNotice refusal={refusal} />}
+
         <FormActions>
           <Button size="3" type="button" variant="soft" color="gray" onClick={() => navigate(cancelPath)}>
             Cancel
           </Button>
-          <Button size="3" type="submit" loading={saving}>
+          <Button size="3" type="submit" loading={saving} disabled={locked}>
             {w2 ? 'Save changes' : 'Add W-2'}
           </Button>
         </FormActions>

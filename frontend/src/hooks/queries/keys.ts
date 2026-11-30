@@ -242,3 +242,17 @@ export const w2Keys = {
   detail: (uuid: string) => [...w2Keys.all, 'detail', uuid] as const,
   attachments: (uuid: string) => [...w2Keys.all, 'attachments', uuid] as const,
 };
+
+/**
+ * Pay years: each person's tax year, its comparison of the W-2s with the paystubs, and whether it
+ * is closed (the paycheck and W-2 pages read that for their locks). A close or a reopen
+ * invalidates these and the paycheck and W-2 lists; a write that moves the figures (a paycheck, a
+ * W-2, an employer, a paycheck category) invalidates these, and so does a write refused because
+ * its year was closed meanwhile (PAY_YEAR_CLOSED), so the pages show the lock.
+ */
+export const payYearKeys = {
+  all: ['payYears'] as const,
+  lists: () => [...payYearKeys.all, 'list'] as const,
+  list: (params: Record<string, unknown>) => [...payYearKeys.lists(), params] as const,
+  detail: (personUuid: string, year: number) => [...payYearKeys.all, 'detail', personUuid, year] as const,
+};

@@ -225,6 +225,9 @@ export const TOKEN_ROUTES: readonly string[] = [
   'PUT /api/w2s/:uuid',
   'DELETE /api/w2s/:uuid',
   'POST /api/w2s/:uuid/attachments/base64',
+  // Pay years are read only: closing and reopening one is a person's, in the app.
+  'GET /api/pay-years',
+  'GET /api/pay-years/:personUuid/:year',
 
   'GET /api/settings/general',
 

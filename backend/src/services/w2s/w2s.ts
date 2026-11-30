@@ -21,6 +21,7 @@ import { createLogger } from '../../utils/logger.js';
 import { listDocuments } from '../attachments/documents.js';
 import { employerIdByUuid } from '../paychecks/employers.js';
 import { invalidAmount, invalidReference, refusingUnstorable, w2AlreadyRecorded, w2NotFound } from './W2Error.js';
+import { assertPayYearsOpen } from '../payYears/locks.js';
 
 const logger = createLogger({ service: 'W2Service' });
 
@@ -40,6 +41,10 @@ const logger = createLogger({ service: 'W2Service' });
  * Each uuid a body names resolves in this ledger, else 400 INVALID_REFERENCE naming the field
  * (another ledger's row answers as no row): the person and the employer, locked FOR KEY SHARE
  * until the W-2 naming them is written, so a delete of either waits for it and counts it.
+ *
+ * A W-2 of a closed pay year of its person is read-only (payYears/locks.ts): creating one there,
+ * replacing or deleting one, or moving one's tax year or person into or out of a closed year is
+ * refused 409 PAY_YEAR_CLOSED. Attaching its documents changes no figure, and stays open.
  */
 
 /** UNIQUE (tenant_id, person_id, employer_id, tax_year, sequence). */
@@ -170,6 +175,8 @@ export function createW2(body: W2CreateBody, actor: W2Actor): Promise<W2Response
     const w2 = await prepare(body, body.sequence);
     const already = await sameIdentity(w2, null);
     if (already !== undefined) throw w2AlreadyRecorded(already);
+    // After the identity check: an import run again finds its W-2 in a closed year by its uuid.
+    await assertPayYearsOpen([{ personId: w2.personId, taxYear: w2.columns.tax_year }]);
     const inserted = await getDb()
       .insertInto('w2s')
       .values({ ...w2.columns, person_id: w2.personId, employer_id: w2.employerId, created_by_user_id: actor.userId, updated_by_user_id: actor.userId })
@@ -189,8 +196,8 @@ export function createW2(body: W2CreateBody, actor: W2Actor): Promise<W2Response
 }
 
 /** The W-2 a uuid names, locked FOR UPDATE to change it, or 404. */
-async function lockedW2(uuid: string): Promise<{ id: number; sequence: number }> {
-  const row = await getDb().selectFrom('w2s').select(['id', 'sequence']).where('uuid', '=', uuid).forUpdate().executeTakeFirst();
+async function lockedW2(uuid: string): Promise<{ id: number; sequence: number; person_id: number; tax_year: number }> {
+  const row = await getDb().selectFrom('w2s').select(['id', 'sequence', 'person_id', 'tax_year']).where('uuid', '=', uuid).forUpdate().executeTakeFirst();
   if (!row) throw w2NotFound();
   return row;
 }
@@ -203,6 +210,11 @@ export function updateW2(uuid: string, body: W2UpdateBody, actor: W2Actor): Prom
   return refusingUnstorable(async () => {
     const existing = await lockedW2(uuid);
     const w2 = await prepare(body, body.sequence ?? existing.sequence);
+    // The year it is of and the year it goes to (a tax year or a person changed): neither closed.
+    await assertPayYearsOpen([
+      { personId: existing.person_id, taxYear: existing.tax_year },
+      { personId: w2.personId, taxYear: w2.columns.tax_year },
+    ]);
     const other = await sameIdentity(w2, existing.id);
     if (other !== undefined) throw w2AlreadyRecorded(other);
     try {
@@ -234,6 +246,7 @@ export function updateW2(uuid: string, body: W2UpdateBody, actor: W2Actor): Prom
  */
 export async function deleteW2(uuid: string): Promise<string[]> {
   const w2 = await lockedW2(uuid);
+  await assertPayYearsOpen([{ personId: w2.person_id, taxYear: w2.tax_year }]);
   const files = await getDb().selectFrom('attachments').select('safe_filename').where('w2_id', '=', w2.id).execute();
   await getDb().deleteFrom('w2s').where('id', '=', w2.id).execute();
   logger.info({ w2Id: w2.id, attachments: files.length }, 'W-2 deleted');

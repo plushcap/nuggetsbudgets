@@ -9,6 +9,7 @@ import { pinTimeZone } from '../../test/timeZone';
 import { uuidFor } from '../../test/fixtures';
 import { employer, person } from '../../test/paycheckFixtures';
 import { box12, box14, stateLine, w2 } from '../../test/w2Fixtures';
+import { closedPayYearOf, openPayYearRoute, payYearClosedAnswer } from '../../test/payYearFixtures';
 import AddW2Page from '../AddW2Page';
 import EditW2Page from '../EditW2Page';
 import { w2FormSchema } from '../../components/w2s/W2Form';
@@ -36,6 +37,7 @@ const show = (extra: Record<string, ApiRoute> = {}, route = '/paychecks/w2s/new'
     'GET /settings/general': [],
     'GET /household-people': { people: [robin] },
     'GET /employers': { employers: [acme, globex] },
+    'GET /pay-years/:personUuid/:year': openPayYearRoute(robin),
     ...extra,
   });
   return renderWithProviders(
@@ -300,6 +302,27 @@ describe('Adding a W-2', () => {
     await choose(user, screen.getByRole('combobox', { name: /^Employer/ }), 'Acme Corp');
     expect(screen.getByLabelText(/^b · Employer identification number/)).toHaveValue('98-7654321');
   });
+
+  it('starts with the year and the employer the address names, as a pay year’s missing W-2 links, with the employer’s EIN in box b', async () => {
+    show({}, `/paychecks/w2s/new?person=${robin.uuid}&year=2023&employer=${acme.uuid}`);
+    await formReady();
+    expect(screen.getByRole('combobox', { name: /^Person/ })).toHaveTextContent('Robin');
+    expect(screen.getByLabelText(/^Tax year/)).toHaveValue('2023');
+    expect(screen.getByRole('combobox', { name: /^Employer/ })).toHaveTextContent('Acme Corp');
+    expect(screen.getByLabelText(/^b · Employer identification number/)).toHaveValue('12-3456789');
+  });
+
+  it.each([
+    ['a year no W-2 can be for, and an employer not of the ledger', `year=1969&employer=${uuidFor(51, 99)}`],
+    ['a year that isn’t one, and an employer that isn’t a uuid', 'year=20x5&employer=acme'],
+  ])('leaves out %s', async (_what, query) => {
+    show({}, `/paychecks/w2s/new?${query}`);
+    await formReady();
+    // Last year's, and no employer chosen.
+    expect(screen.getByLabelText(/^Tax year/)).toHaveValue('2025');
+    expect(screen.getByRole('combobox', { name: /^Employer/ })).toHaveTextContent('Choose an employer');
+    expect(screen.getByLabelText(/^b · Employer identification number/)).toHaveValue('');
+  });
 });
 
 describe('Editing a W-2', () => {
@@ -362,6 +385,28 @@ describe('Editing a W-2', () => {
       ],
     });
     expect(await screen.findByText('The saved W-2')).toBeInTheDocument();
+  });
+
+  it('says its pay year is closed, with a link to the year, and can’t be saved', async () => {
+    show({ 'GET /w2s/:uuid': record, 'GET /pay-years/:personUuid/:year': closedPayYearOf(robin, 2025) }, `/paychecks/w2s/${record.uuid}/edit`);
+    const notice = (await screen.findByText('2025 is closed')).closest('.rt-CalloutRoot') as HTMLElement;
+    expect(notice).toHaveTextContent('2025 is closed for Robin: its paychecks and W-2s can’t be changed. A ledger admin can reopen it from Pay years.');
+    expect(within(notice).getByRole('link', { name: 'Open the 2025 pay year' })).toHaveAttribute('href', `/paychecks/pay-years/${robin.uuid}/2025`);
+    await formReady('Edit W-2');
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  });
+
+  it('says so, with the server’s words and a link to the year, when a save is refused because the year is closed', async () => {
+    const user = userEvent.setup();
+    const toast = (await import('react-hot-toast')).default;
+    vi.mocked(toast.error).mockClear();
+    show({ 'GET /w2s/:uuid': record, 'PUT /w2s/:uuid': payYearClosedAnswer(robin, 2024) }, `/paychecks/w2s/${record.uuid}/edit`);
+    await formReady('Edit W-2');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    const refusal = (await screen.findByText('The 2024 pay year is closed')).closest('.rt-CalloutRoot') as HTMLElement;
+    expect(refusal).toHaveTextContent('A ledger admin can reopen it from Pay years.');
+    expect(within(refusal).getByRole('link', { name: 'Open the 2024 pay year' })).toHaveAttribute('href', `/paychecks/pay-years/${robin.uuid}/2024`);
+    expect(vi.mocked(toast.error)).not.toHaveBeenCalled();
   });
 });
 

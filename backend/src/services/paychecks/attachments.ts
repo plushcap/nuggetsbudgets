@@ -10,7 +10,8 @@ import { paycheckNotFound } from './PaycheckError.js';
  * kept as every record's documents are (services/attachments/documents.ts): as a form
  * (POST /api/paychecks/:uuid/attachments, the page) or as base64 (…/attachments/base64, an
  * agent's tool), their bytes checked against their names before a row names them, in short
- * transactions of their own (withTenant), not the request's.
+ * transactions of their own (withTenant), not the request's. A closed pay year doesn't stop them
+ * (payYears/locks.ts): a document is no figure of the year.
  */
 
 /** The paycheck `uuid` names in ledger `tenantId`, or 404: what an upload checks before any of its bytes is written. */

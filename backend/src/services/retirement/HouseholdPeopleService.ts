@@ -6,6 +6,7 @@ import { createLogger } from '../../utils/logger.js';
 import { invalidReferenceNamed, invalidRow, limitReached, personInUse, personNotFound, selfExists, type PersonUse } from './RetirementError.js';
 import { personHasPaychecks } from '../paychecks/PaycheckError.js';
 import { personHasW2s } from '../w2s/W2Error.js';
+import { personHasClosedPayYears } from '../payYears/PayYearError.js';
 
 const logger = createLogger({ service: 'HouseholdPeopleService' });
 
@@ -301,10 +302,10 @@ async function clearUnreadReferences(personId: number): Promise<void> {
 /**
  * Delete a person: refused (409 PERSON_IN_USE, naming where) while any plan uses them, as one of
  * its people, a milestone or a cash flow's start, end or owner (personUses), and (409
- * PERSON_HAS_PAYCHECKS, PERSON_HAS_W2S) while any paycheck or W-2 is theirs. An account they own
- * is left without an owner. The plans are locked first, then the person, so a plan row added at
- * the same time waits for the delete and then fails its reference check, or the delete waits for
- * it and counts it.
+ * PERSON_HAS_PAYCHECKS, PERSON_HAS_W2S, PERSON_HAS_CLOSED_PAY_YEARS) while any paycheck, W-2 or
+ * closed pay year is theirs. An account they own is left without an owner. The plans are locked
+ * first, then the person, so a plan row added at the same time waits for the delete and then
+ * fails its reference check, or the delete waits for it and counts it.
  */
 export async function deleteHouseholdPerson(uuid: string): Promise<void> {
   // The plans first, as their writes and deletes take them (the base, then its scenarios), and
@@ -325,6 +326,17 @@ export async function deleteHouseholdPerson(uuid: string): Promise<void> {
   if (paycheckCount > 0) throw personHasPaychecks(paycheckCount);
   const w2Count = records.rows[0]?.w2s ?? 0;
   if (w2Count > 0) throw personHasW2s(w2Count);
+  // A closed pay year keeps them too (one with nothing in it can be closed): a ledger admin
+  // reopens it first. A close at the same time holds their row FOR KEY SHARE, as above; a
+  // reopened year's row is nothing but its history, and goes with them.
+  const closedYears = await getDb()
+    .selectFrom('pay_years')
+    .select(sql<number>`count(*)::int`.as('n'))
+    .where('person_id', '=', person.id)
+    .where('closed_at', 'is not', null)
+    .executeTakeFirst();
+  if ((closedYears?.n ?? 0) > 0) throw personHasClosedPayYears(closedYears?.n ?? 0);
+  await getDb().deleteFrom('pay_years').where('person_id', '=', person.id).execute();
   await clearUnreadReferences(person.id);
   // The plans' rows that keep them out of the plan, with their figures: nothing models them.
   await getDb().deleteFrom('retirement_plan_people').where('person_id', '=', person.id).execute();

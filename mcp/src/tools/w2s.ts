@@ -54,7 +54,12 @@ const CONFLICT =
 const CORRECTED =
   'A W-2c corrects a W-2: replace the original’s figures with update_w2, corrected: true, every box and line as they now stand (the W-2c’s corrected figures, and the original’s for what it leaves alone); never a second W-2. Attach the W-2c with attach_w2_document. ';
 
-const REFUSALS = 'Also refused: 400 INVALID_REFERENCE (a person or employer that isn’t this ledger’s, naming the field), 400 VALIDATION_ERROR (a field that isn’t what the W-2 prints).';
+/** A closed pay year's refusal, for every write of a W-2's figures. */
+const PAY_YEAR_CLOSED =
+  '409 PAY_YEAR_CLOSED (with person_uuid and tax_year) when the W-2’s pay year (its person’s, its tax_year), or the one it would move to, is closed: don’t retry or work around it; tell the user which year is closed (a ledger admin can reopen it in the app).';
+
+const REFUSALS =
+  'Also refused: 400 INVALID_REFERENCE (a person or employer that isn’t this ledger’s, naming the field), 400 VALIDATION_ERROR (a field that isn’t what the W-2 prints), ' + PAY_YEAR_CLOSED;
 
 const W2_ANSWER =
   'A W-2 answers: uuid, person (uuid, name), employer (uuid, name, ein: the record’s), tax_year, sequence, employer_ein (this W-2’s box b), corrected, the boxes (wages … nonqualified_plans), the box 13 flags, line_count, attachment_count, notes, lines (each with uuid, position and its box’s fields) and attachments.';
@@ -196,7 +201,7 @@ export function registerW2Tools(server: McpServer, ctx: ToolContext): void {
     untrustedFields: W2_UNTRUSTED_FIELDS,
     name: 'delete_w2',
     title: 'Delete a W-2',
-    description: 'Delete a W-2 by its uuid, with its lines and attached documents. Only when the user asked for it: a W-2c replaces figures with update_w2, never by a delete and a create.',
+    description: 'Delete a W-2 by its uuid, with its lines and attached documents. Only when the user asked for it: a W-2c replaces figures with update_w2, never by a delete and a create. ' + PAY_YEAR_CLOSED,
     inputSchema: { uuid },
     destructive: true,
     handler: async ({ uuid: id }, { client }) => client.request('DELETE', apiPath`/api/w2s/${id}`),
@@ -207,7 +212,7 @@ export function registerW2Tools(server: McpServer, ctx: ToolContext): void {
     name: 'attach_w2_document',
     title: 'Attach a W-2 document',
     description:
-      'Attach a document (the W-2, or the W-2c that corrected it) to a W-2: file_name with its kind’s extension (.pdf, .png, .jpg; .doc, .docx, .xls, .xlsx too), and the file’s bytes as content_base64, at most 5 MB once decoded. Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). Answers the attachment.',
+      'Attach a document (the W-2, or the W-2c that corrected it) to a W-2: file_name with its kind’s extension (.pdf, .png, .jpg; .doc, .docx, .xls, .xlsx too), and the file’s bytes as content_base64, at most 5 MB once decoded. Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). Works in a closed pay year too. Answers the attachment.',
     inputSchema: {
       uuid,
       file_name: z.string().min(1).max(255),

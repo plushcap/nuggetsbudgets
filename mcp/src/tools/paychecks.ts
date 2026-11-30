@@ -86,8 +86,13 @@ const paycheckArg = {
   line_items: z.array(lineItemArg).min(1).max(100),
 };
 
+/** A closed pay year's refusal, for every write of a paycheck's figures. */
+const PAY_YEAR_CLOSED =
+  '409 PAY_YEAR_CLOSED (with person_uuid and tax_year) when the paycheck’s pay year (its person’s, its pay date’s year), or the one it would move to, is closed: don’t retry or work around it; tell the user which year is closed (a ledger admin can reopen it in the app).';
+
 const REFUSALS =
-  'Refused: 409 PAYCHECK_TOTALS_MISMATCH (with expected_gross_pay and expected_net_pay: what the line items make), 400 INVALID_REFERENCE (a person, employer, category or transaction that isn’t this ledger’s, naming the field), 400 GROUP_NOT_CATEGORY (a group’s uuid where a category goes), 400 HOURS_NOT_ALLOWED.';
+  'Refused: 409 PAYCHECK_TOTALS_MISMATCH (with expected_gross_pay and expected_net_pay: what the line items make), 400 INVALID_REFERENCE (a person, employer, category or transaction that isn’t this ledger’s, naming the field), 400 GROUP_NOT_CATEGORY (a group’s uuid where a category goes), 400 HOURS_NOT_ALLOWED, ' +
+  PAY_YEAR_CLOSED;
 
 const CATEGORY_REF = 'category: uuid, name, path ("Group › Category"), group (uuid, name, effect), tax_treatment, counts_as';
 
@@ -395,7 +400,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     description:
       'Create 1 to 100 paychecks, each with every line item, and optionally the deposits it went to (deposit_transaction_uuids: this ledger’s transactions). ' +
       LINE_ITEMS +
-      ' Each paycheck is saved whole or not at all, and the answer has a result per paycheck, in order: created (its uuid), exists (that person, employer, pay_date and sequence are a paycheck already: nothing changed, the uuid is its) or refused (code and error). Re-running an import is safe. ' +
+      ' Each paycheck is saved whole or not at all, and the answer has a result per paycheck, in order: created (its uuid), exists (that person, employer, pay_date and sequence are a paycheck already: nothing changed, the uuid is its) or refused (code and error; one paid in a closed pay year is refused PAY_YEAR_CLOSED, and its person_uuid and tax_year say which year: both null on every other row). 409 RECORD_BUSY (a pay year being closed or reopened at that moment) fails the whole call and saves nothing: try it again. Re-running an import is safe. ' +
       REFUSALS +
       ' Filing a description for an employer the first time makes its category rule.',
     inputSchema: {
@@ -445,7 +450,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     name: 'link_paycheck_deposits',
     title: 'Link a paycheck’s deposits',
     description:
-      'Set the deposits a paycheck went to: this ledger’s transactions (transactionUuids, all of them; [] unlinks every one), such as a split direct deposit’s two. Find them with list_transactions around the pay date, once they have synced. A link is a reference only: no transfer, and nothing in the budget changes. The answer’s deposits_total is what they add up to: tell the user when it isn’t the net_pay.',
+      'Set the deposits a paycheck went to: this ledger’s transactions (transactionUuids, all of them; [] unlinks every one), such as a split direct deposit’s two. Find them with list_transactions around the pay date, once they have synced. A link is a reference only: no transfer, and nothing in the budget changes. The answer’s deposits_total is what they add up to: tell the user when it isn’t the net_pay. Works in a closed pay year too: a link is no figure of the year.',
     inputSchema: { uuid, transactionUuids: z.array(uuid).max(10) },
     destructive: true,
     handler: async ({ uuid: id, transactionUuids }, { client }) => client.put(apiPath`/api/paychecks/${id}/deposits`, { transaction_uuids: transactionUuids }),
@@ -455,7 +460,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
     name: 'delete_paycheck',
     title: 'Delete a paycheck',
-    description: 'Delete a paycheck by its uuid, with its lines, deposit links and attached documents. Its deposits (transactions) stay.',
+    description: 'Delete a paycheck by its uuid, with its lines, deposit links and attached documents. Its deposits (transactions) stay. ' + PAY_YEAR_CLOSED,
     inputSchema: { uuid },
     destructive: true,
     handler: async ({ uuid: id }, { client }) => client.request('DELETE', apiPath`/api/paychecks/${id}`),
@@ -466,7 +471,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     name: 'attach_paycheck_document',
     title: 'Attach a paycheck document',
     description:
-      'Attach a document (the paystub) to a paycheck: file_name with its kind’s extension (.pdf, .png, .jpg; .doc, .docx, .xls, .xlsx too), and the file’s bytes as content_base64, at most 5 MB once decoded. Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). Answers the attachment.',
+      'Attach a document (the paystub) to a paycheck: file_name with its kind’s extension (.pdf, .png, .jpg; .doc, .docx, .xls, .xlsx too), and the file’s bytes as content_base64, at most 5 MB once decoded. Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). Works in a closed pay year too. Answers the attachment.',
     inputSchema: {
       uuid,
       file_name: z.string().min(1).max(255),

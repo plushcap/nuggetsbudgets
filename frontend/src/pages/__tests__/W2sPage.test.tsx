@@ -79,7 +79,7 @@ describe('W-2s', () => {
 
     // The Paychecks area's tabs, W-2s current.
     const tabs = within(screen.getByRole('navigation', { name: 'Paychecks' }));
-    expect(tabs.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/paychecks', '/paychecks/w2s']);
+    expect(tabs.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/paychecks', '/paychecks/w2s', '/paychecks/pay-years']);
     expect(tabs.getAllByRole('link')[1]).toHaveAttribute('aria-current', 'page');
   });
 

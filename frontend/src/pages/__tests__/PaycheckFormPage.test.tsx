@@ -8,6 +8,7 @@ import { renderWithProviders } from '../../test/renderWithProviders';
 import { mockApi, type ApiRoute } from '../../test/apiServer';
 import { pinTimeZone } from '../../test/timeZone';
 import { category, categoryAt, defaultTree, employer, group, groupOf, lineItem, paycheck, person, rule, withCategories, type TreeWire } from '../../test/paycheckFixtures';
+import { closedPayYearOf, openPayYearRoute, payYearClosedAnswer } from '../../test/payYearFixtures';
 import AddPaycheckPage from '../AddPaycheckPage';
 import EditPaycheckPage from '../EditPaycheckPage';
 
@@ -49,6 +50,7 @@ const routes = (extra: Record<string, ApiRoute> = {}) => ({
   'GET /employers': { employers: [acme] },
   'GET /paycheck-categories': categories,
   'GET /paycheck-category-rules': { rules: [rule(1, acme, 'fed wh', federal), rule(2, acme, 'med pretax', anthem)] },
+  'GET /pay-years/:personUuid/:year': openPayYearRoute(robin),
   ...extra,
 });
 const show = (extra: Record<string, ApiRoute> = {}, route = '/paychecks/new') => {
@@ -347,5 +349,27 @@ describe('Editing a paycheck', () => {
     );
     for (const call of vi.mocked(toast.error).mock.calls) expect(String(call[0])).not.toMatch(/_uuid|line_items/);
     expect(document.body.textContent).not.toMatch(/_uuid|line_items\[/);
+  });
+  it('says its pay year is closed, with a link to the year, and can’t be saved', async () => {
+    show({ 'GET /paychecks/:uuid': last, 'GET /pay-years/:personUuid/:year': closedPayYearOf(robin, 2026) }, `/paychecks/${last.uuid}/edit`);
+    const notice = (await screen.findByText('2026 is closed')).closest('.rt-CalloutRoot') as HTMLElement;
+    expect(notice).toHaveTextContent('2026 is closed for Robin: its paychecks and W-2s can’t be changed. A ledger admin can reopen it from Pay years.');
+    expect(within(notice).getByRole('link', { name: 'Open the 2026 pay year' })).toHaveAttribute('href', `/paychecks/pay-years/${robin.uuid}/2026`);
+    await screen.findByRole('group', { name: 'Line item 3' });
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  });
+
+  it('says so, with the server’s words and a link to the year it names, when a save is refused because a pay year is closed', async () => {
+    const user = userEvent.setup();
+    vi.mocked(toast.error).mockClear();
+    // Moved into 2025, which is closed: the refusal names that year, not the paycheck's own.
+    show({ 'GET /paychecks/:uuid': last, 'PUT /paychecks/:uuid': payYearClosedAnswer(robin, 2025) }, `/paychecks/${last.uuid}/edit`);
+    await screen.findByRole('group', { name: 'Line item 3' });
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    const refusal = (await screen.findByText('The 2025 pay year is closed')).closest('.rt-CalloutRoot') as HTMLElement;
+    expect(refusal).toHaveTextContent('This person’s 2025 pay year is closed, so its paychecks and W-2s can’t be changed. A ledger admin can reopen it from Pay years.');
+    expect(within(refusal).getByRole('link', { name: 'Open the 2025 pay year' })).toHaveAttribute('href', `/paychecks/pay-years/${robin.uuid}/2025`);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(screen.queryByText('The saved paycheck')).toBeNull();
   });
 });

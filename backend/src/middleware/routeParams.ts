@@ -38,7 +38,7 @@ export const UUID_PARAMS = [
 export const INTEGER_ID_PARAMS = ['tagId'] as const;
 
 /** Path params that are neither, which their handlers check themselves. */
-export const FREE_FORM_PARAMS = ['credentialId', 'fileName', 'templateType'] as const;
+export const FREE_FORM_PARAMS = ['credentialId', 'fileName', 'templateType', 'year'] as const;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const INT4_MAX = 2147483647;
