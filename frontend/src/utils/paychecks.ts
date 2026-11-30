@@ -104,8 +104,14 @@ export const COUNTS_AS_LABELS: Readonly<Record<PaycheckCountsAs, string>> = {
   regular_pay: 'Regular pay',
   irregular_pay: 'Bonus or other irregular pay',
   commission_pay: 'Commission',
-  income_tax: 'Income tax',
-  payroll_tax: 'Payroll tax',
+  federal_income_tax: 'Federal income tax',
+  state_income_tax: 'State income tax',
+  local_income_tax: 'Local income tax',
+  income_tax: 'Income tax (any kind)',
+  social_security_tax: 'Social Security tax',
+  medicare_tax: 'Medicare tax',
+  state_disability_tax: 'State disability or paid leave',
+  payroll_tax: 'Payroll tax (any kind)',
   pretax_retirement_deferral: 'Pre-tax retirement deferral',
   roth_retirement_deferral: 'Roth retirement deferral',
   after_tax_retirement_deferral: 'After-tax retirement deferral',
@@ -113,12 +119,48 @@ export const COUNTS_AS_LABELS: Readonly<Record<PaycheckCountsAs, string>> = {
   employer_retirement_match: 'Employer retirement match',
   hsa_contribution: 'HSA contribution',
   employer_hsa_contribution: 'Employer HSA contribution',
-  fsa_contribution: 'FSA contribution',
+  health_fsa_contribution: 'Health FSA contribution',
+  dependent_care_fsa_contribution: 'Dependent care FSA contribution',
+  fsa_contribution: 'FSA contribution (any kind)',
   health_premium: 'Health premium',
 };
 
 /** What a category counts as in words; 'Nothing in particular' for none. */
 export const countsAsLabel = (countsAs: PaycheckCountsAs | null): string => (countsAs ? COUNTS_AS_LABELS[countsAs] : 'Nothing in particular');
+
+/** The headings the counts-as choices are listed under, in order. */
+export const COUNTS_AS_KINDS = ['Pay', 'Income taxes', 'Payroll taxes', 'Retirement', 'Health & benefits', 'Paid by the employer'] as const;
+export type CountsAsKind = (typeof COUNTS_AS_KINDS)[number];
+
+/** The heading each counts-as is listed under. */
+export const COUNTS_AS_KIND: Readonly<Record<PaycheckCountsAs, CountsAsKind>> = {
+  regular_pay: 'Pay',
+  irregular_pay: 'Pay',
+  commission_pay: 'Pay',
+  federal_income_tax: 'Income taxes',
+  state_income_tax: 'Income taxes',
+  local_income_tax: 'Income taxes',
+  income_tax: 'Income taxes',
+  social_security_tax: 'Payroll taxes',
+  medicare_tax: 'Payroll taxes',
+  state_disability_tax: 'Payroll taxes',
+  payroll_tax: 'Payroll taxes',
+  pretax_retirement_deferral: 'Retirement',
+  roth_retirement_deferral: 'Retirement',
+  after_tax_retirement_deferral: 'Retirement',
+  retirement_loan_repayment: 'Retirement',
+  employer_retirement_match: 'Paid by the employer',
+  hsa_contribution: 'Health & benefits',
+  employer_hsa_contribution: 'Paid by the employer',
+  health_fsa_contribution: 'Health & benefits',
+  dependent_care_fsa_contribution: 'Health & benefits',
+  fsa_contribution: 'Health & benefits',
+  health_premium: 'Health & benefits',
+};
+
+/** `choices` under their headings, in COUNTS_AS_KINDS order; a heading with none is left out. */
+export const countsAsByKind = (choices: readonly PaycheckCountsAs[]): { kind: CountsAsKind; choices: PaycheckCountsAs[] }[] =>
+  COUNTS_AS_KINDS.map((kind) => ({ kind, choices: choices.filter((value) => COUNTS_AS_KIND[value] === kind) })).filter((group) => group.choices.length > 0);
 
 /** A count of line items in words: "1 line item", "12 line items". */
 export const lineItemsWords = (count: number): string => `${count} ${count === 1 ? 'line item' : 'line items'}`;
@@ -131,14 +173,19 @@ export const rulesWords = (count: number): string => `${count} ${count === 1 ? '
 
 /**
  * The categories a new paycheck's first line items start under: the first that counts as regular
- * pay, and the first that counts as income tax (most stubs start with both). Either is left out
- * where the ledger has no such category.
+ * pay, and an income tax (most stubs start with both): the first that counts as federal income
+ * tax, else income tax of any kind, else state, else local. Either is left out where the ledger has
+ * no such category.
  */
 export function startingCategories(tree: PaycheckCategoryTree | undefined): string[] {
   const categories = treeCategories(tree);
-  return (['regular_pay', 'income_tax'] as const satisfies readonly PaycheckCountsAs[]).flatMap((countsAs) => {
-    const found = categories.find((category) => category.counts_as === countsAs);
-    return found ? [found.uuid] : [];
+  const slots: readonly (readonly PaycheckCountsAs[])[] = [['regular_pay'], ['federal_income_tax', 'income_tax', 'state_income_tax', 'local_income_tax']];
+  return slots.flatMap((wanted) => {
+    for (const countsAs of wanted) {
+      const found = categories.find((category) => category.counts_as === countsAs);
+      if (found) return [found.uuid];
+    }
+    return [];
   });
 }
 

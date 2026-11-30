@@ -52,12 +52,24 @@ export type PaycheckTaxTreatment = z.infer<typeof paycheckTaxTreatment>;
  * paycheck_categories.counts_as, optional on a category: what its line items mean to the features
  * that read paychecks (the retirement plan reads pay, deferrals, the match and premiums). A
  * category without one is counted in its group's totals and nowhere else.
+ *
+ * Taxes and FSA contributions come in the kinds a W-2 reports apart (federal, state and local
+ * income tax in boxes 2, 17 and 19; Social Security and Medicare in boxes 4 and 6; dependent care
+ * in box 10), so a category says which box its line items belong to. The broad `income_tax`,
+ * `payroll_tax` and `fsa_contribution` stay, for a category that is none of those kinds or doesn't
+ * say which. Nothing reads the kinds apart yet.
  */
 export const PAYCHECK_COUNTS_AS = [
   'regular_pay',
   'irregular_pay',
   'commission_pay',
+  'federal_income_tax',
+  'state_income_tax',
+  'local_income_tax',
   'income_tax',
+  'social_security_tax',
+  'medicare_tax',
+  'state_disability_tax',
   'payroll_tax',
   'pretax_retirement_deferral',
   'roth_retirement_deferral',
@@ -66,6 +78,8 @@ export const PAYCHECK_COUNTS_AS = [
   'employer_retirement_match',
   'hsa_contribution',
   'employer_hsa_contribution',
+  'health_fsa_contribution',
+  'dependent_care_fsa_contribution',
   'fsa_contribution',
   'health_premium',
 ] as const;
@@ -80,7 +94,13 @@ export const PAYCHECK_COUNTS_AS_EFFECT: Readonly<Record<PaycheckCountsAs, Payche
   regular_pay: 'adds_to_gross',
   irregular_pay: 'adds_to_gross',
   commission_pay: 'adds_to_gross',
+  federal_income_tax: 'comes_off_net',
+  state_income_tax: 'comes_off_net',
+  local_income_tax: 'comes_off_net',
   income_tax: 'comes_off_net',
+  social_security_tax: 'comes_off_net',
+  medicare_tax: 'comes_off_net',
+  state_disability_tax: 'comes_off_net',
   payroll_tax: 'comes_off_net',
   pretax_retirement_deferral: 'comes_off_net',
   roth_retirement_deferral: 'comes_off_net',
@@ -89,6 +109,8 @@ export const PAYCHECK_COUNTS_AS_EFFECT: Readonly<Record<PaycheckCountsAs, Payche
   employer_retirement_match: 'no_effect',
   hsa_contribution: 'comes_off_net',
   employer_hsa_contribution: 'no_effect',
+  health_fsa_contribution: 'comes_off_net',
+  dependent_care_fsa_contribution: 'comes_off_net',
   fsa_contribution: 'comes_off_net',
   health_premium: 'comes_off_net',
 };
@@ -99,13 +121,21 @@ export const PAYCHECK_COUNTS_AS_EFFECT: Readonly<Record<PaycheckCountsAs, Payche
  * has exactly that treatment; the others choose their own.
  */
 export const PAYCHECK_COUNTS_AS_TREATMENT: Readonly<Partial<Record<PaycheckCountsAs, PaycheckTaxTreatment | null>>> = {
+  federal_income_tax: null,
+  state_income_tax: null,
+  local_income_tax: null,
   income_tax: null,
+  social_security_tax: null,
+  medicare_tax: null,
+  state_disability_tax: null,
   payroll_tax: null,
   pretax_retirement_deferral: 'pre_tax',
   roth_retirement_deferral: 'after_tax',
   after_tax_retirement_deferral: 'after_tax',
   retirement_loan_repayment: 'after_tax',
   hsa_contribution: 'pre_tax',
+  health_fsa_contribution: 'pre_tax',
+  dependent_care_fsa_contribution: 'pre_tax',
   fsa_contribution: 'pre_tax',
 };
 

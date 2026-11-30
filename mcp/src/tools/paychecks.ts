@@ -7,7 +7,9 @@ import {
   PAYCHECK_EFFECTS,
   PAYCHECK_SUMMARY_PERIODS,
   PAYCHECK_TAX_TREATMENTS,
+  type PaycheckEffect,
   calendarDay,
+  countsAsFor,
   employerListQuery,
   paycheckCategoryRuleListQuery,
   paycheckListQuery,
@@ -94,8 +96,15 @@ const PAYCHECK_ANSWER =
   CATEGORY_REF +
   '; description, amount, ytd_amount, hours, rate, position) and deposits (transaction_uuid, transaction_date, amount, account_name, description).';
 
+/** The counts_as values a group of `effect` takes, in words: "a, b or c". */
+const countsAsUnder = (effect: PaycheckEffect): string => {
+  const values = countsAsFor(effect);
+  return values.length < 2 ? values.join('') : `${values.slice(0, -1).join(', ')} or ${values.at(-1)}`;
+};
+
 const COUNTS_AS =
-  'counts_as (optional) is what a feature reads the category as, and must fit its group’s effect: regular_pay, irregular_pay or commission_pay under adds_to_gross; income_tax, payroll_tax, pretax_retirement_deferral, roth_retirement_deferral, after_tax_retirement_deferral, retirement_loan_repayment, hsa_contribution, fsa_contribution or health_premium under comes_off_net; employer_retirement_match or employer_hsa_contribution under no_effect (400 CATEGORY_COUNTS_AS_MISMATCH otherwise). ' +
+  `counts_as (optional) is what a feature reads the category as, and must fit its group’s effect: ${countsAsUnder('adds_to_gross')} under adds_to_gross; ${countsAsUnder('comes_off_net')} under comes_off_net; ${countsAsUnder('no_effect')} under no_effect (400 CATEGORY_COUNTS_AS_MISMATCH otherwise). ` +
+  'A tax or an FSA contribution takes its kind, as a W-2 reports them apart (federal_income_tax, state_income_tax, local_income_tax, social_security_tax, medicare_tax, state_disability_tax, health_fsa_contribution, dependent_care_fsa_contribution); the broad income_tax, payroll_tax and fsa_contribution are for one of another kind, or where the stub doesn’t say. ' +
   'tax_treatment (pre_tax or after_tax) only under a group that comes off net pay (400 CATEGORY_TREATMENT_NOT_ALLOWED): ask the user, never choose one. Some counts_as values fix it (taxes have none, a Roth or after-tax deferral and a loan repayment are after_tax, a pre-tax deferral, an HSA or an FSA contribution pre_tax): left out, it is that one; another is refused (400 CATEGORY_TREATMENT_FIXED).';
 
 export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void {

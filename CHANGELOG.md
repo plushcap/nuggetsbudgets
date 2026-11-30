@@ -199,6 +199,17 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Changed
 
+- **A paycheck category's taxes and FSA contributions say their kind**, as a W-2 reports them
+  apart: federal, state or local income tax; Social Security, Medicare, or state disability or
+  paid leave; a health or dependent care FSA. This is the groundwork for comparing a year's stubs
+  with its W-2s box by box; nothing compares them yet. Each ledger's default categories (Federal
+  income tax, Social Security, Medicare, …) moved to their kind, where they still counted as the
+  broad value they were seeded with. A category you made, or a default you pointed elsewhere, keeps
+  what it had: "Income tax (any kind)", "Payroll tax (any kind)" and "FSA contribution (any kind)"
+  stay, for a tax or FSA of another kind or one whose kind you don't know. The "counts as" choice
+  lists them under headings (Income taxes, Payroll taxes, …). A new paycheck starts with the
+  category that counts as federal income tax, else income tax of any kind, else state, else local.
+  The retirement plan reads none of these, so nothing in it changes.
 - **The automatic tags are tag rules now.** A merchant's or budget item's auto tag and a budget
   item's report tags (the money-flow report's namespaces) became rules, report tags first, then
   merchants, then budget items. A transaction now gets both its merchant's and its budget item's
