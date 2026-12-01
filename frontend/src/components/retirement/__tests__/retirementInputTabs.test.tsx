@@ -3,6 +3,9 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import {
+  claimAgeGrid,
+  claimingSummary,
+  optimizeClaiming,
   DEFAULT_MEDICARE_MONTHLY_CENTS,
   DEFAULT_RETIREMENT_SETTINGS,
   RETIREMENT_HEALTHCARE_SOURCES,
@@ -18,6 +21,7 @@ import {
 import { renderWithProviders } from '../../../test/renderWithProviders';
 import { mockApi, type ApiRoute } from '../../../test/apiServer';
 import { uuidFor } from '../../../test/fixtures';
+import { AnsweringWorker, claimCellName, TEST_CLAIMING_WORK_BUDGET, TEST_SIMULATION_PATHS } from '../../../test/retirementWorkers';
 import '../../../test/datePicker';
 import { formatCurrency } from '../../../utils/currency';
 import { ledgerMoney } from '../../LedgerMoneyFormat';
@@ -229,7 +233,13 @@ function serve(extra: Record<string, ApiRoute> = {}) {
 
 const fail = { status: 500, body: { error: 'x', code: 'INTERNAL_ERROR', requestId: 'r' } };
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  AnsweringWorker.requests.length = 0;
+  // Social Security's grid, its claiming suggestions and Try it's tried plan run in workers: answered
+  // here, small and once for each model (without a Worker, at the plan's 1,000 paths, seconds a click).
+  vi.stubGlobal('Worker', AnsweringWorker);
+});
 afterEach(() => vi.unstubAllGlobals());
 
 /** React's console error for an element where HTML can't hold it (a <p> in a <p>, say). */
@@ -967,6 +977,37 @@ describe('Social Security: Try it', () => {
     expect(server.calls('POST /retirement/plans')[0]?.body).toEqual({ name: 'Sam claims at 70', parent_plan_uuid: PLAN });
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')).toHaveLength(1));
     expect(server.calls('PUT /retirement/plans/:uuid/people/:personUuid')[0]?.path).toContain(scenario.uuid);
+  });
+
+  it('shows plan holds for each claim age from the grid’s worker, the plan’s and the best marked, and a cell tries its age', async () => {
+    serve();
+    renderSs();
+    const grid = claimAgeGrid(answerOf().model, { paths: TEST_SIMULATION_PATHS });
+    if (!grid?.best) throw new Error('The model has no claim-age grid with a best cell');
+    const table = await screen.findByRole('region', { name: /^Plan holds, by claim ages/ });
+    // One row a claim age (62, 64, 67, 70), with the grid's share of markets and its marks.
+    const cells = within(table).getAllByRole('button', { name: /^Try / });
+    expect(cells.map((cell) => cell.getAttribute('aria-label'))).toEqual(grid.ages[0].map((_, row) => claimCellName(grid, row, 0)));
+    expect(within(table).getByRole('button', { name: /^Try Sam at 67: .* · plan/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(table).getByRole('button', { name: / · best$/ })).toBeInTheDocument();
+    // A cell tries its age above, and nothing is saved.
+    await userEvent.click(within(table).getByRole('button', { name: /^Try Sam at 62:/ }));
+    expect(within(screen.getByRole('radiogroup', { name: 'Sam claims at' })).getByRole('radio', { name: /^62/ })).toBeChecked();
+    expect(within(table).getByRole('button', { name: /^Try Sam at 62:/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Apply to this plan' })).toBeEnabled();
+  });
+
+  it('shows the claiming suggestions from the optimizer’s worker: the best claim age and the search', async () => {
+    serve();
+    renderSs();
+    const claiming = optimizeClaiming(answerOf().model, { work_budget: TEST_CLAIMING_WORK_BUDGET });
+    const { best, current } = claiming;
+    if (!best || !current) throw new Error('The model has no claiming suggestion');
+    const suggestions = await screen.findByRole('group', { name: 'Claim age suggestions' });
+    expect(suggestions).toHaveTextContent(claimingSummary(best, claiming.people, current.monthly_spending_cents));
+    // One person's search fits its budget whole.
+    expect(claiming.complete).toBe(true);
+    expect(suggestions).toHaveTextContent(`Worked out over ${claiming.tries} claim-age plans. It reads`);
   });
 });
 

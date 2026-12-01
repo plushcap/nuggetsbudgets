@@ -77,7 +77,7 @@ const DROP_TARGET = 'bg-[var(--accent-3)] shadow-[inset_0_0_0_2px_var(--accent-8
 /** The keyboard's row: the theme's focus ring, drawn inside the row (the card clips an outline). */
 const ROW_FOCUS = 'outline-hidden focus-visible:shadow-[inset_0_0_0_2px_var(--focus-8)]';
 /** How long typed letters keep adding to the name looked for. */
-const TYPE_AHEAD_MS = 600;
+export const TYPE_AHEAD_MS = 600;
 /** The header row stands for the top level while a tag is dragged. */
 const TOP_LEVEL = -1;
 

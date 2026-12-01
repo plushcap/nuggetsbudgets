@@ -201,7 +201,8 @@ describe('BankImportSyncHistoryPage', () => {
     // The box still searches after it.
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search sync logs' }), 'bank');
     await waitFor(() => expect(address()).toBe('?q=bank'));
-    expect(lastQuery(api)).toEqual({ limit: '25', offset: '0', search: 'bank' });
+    // The request follows the address, from the list query's effect: on a busy machine, a moment later.
+    await waitFor(() => expect(lastQuery(api)).toEqual({ limit: '25', offset: '0', search: 'bank' }));
   });
 
   it('opens on the filters and the page its address names', async () => {

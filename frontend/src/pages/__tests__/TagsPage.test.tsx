@@ -9,6 +9,7 @@ import toast from 'react-hot-toast';
 import { makeTestQueryClient } from '../../test/renderWithProviders';
 import { apiErrorFrom } from '../../services/api/base';
 import TagsPage from '../TagsPage';
+import { TYPE_AHEAD_MS } from '../../components/tags/TagTree';
 
 vi.mock('react-hot-toast', () => {
   const toast = { success: vi.fn(), error: vi.fn() };
@@ -720,25 +721,36 @@ describe('TagsPage tree keyboard', () => {
   it('typed letters go to the next tag whose name starts with them', async () => {
     const user = userEvent.setup();
     await open();
-    item('Loose').focus();
-    await user.keyboard('t');
-    expect(focused()).toBe('Trips');
-    // The same letter again, after a pause, goes on to the next match, around the end.
-    await new Promise((resolve) => setTimeout(resolve, 650));
-    await user.keyboard('f');
-    expect(focused()).toBe('Food');
-    await new Promise((resolve) => setTimeout(resolve, 650));
-    await user.keyboard('f');
-    expect(focused()).toBe('Fun');
-    // Letters typed together are one name.
-    await new Promise((resolve) => setTimeout(resolve, 650));
-    await user.keyboard('sp');
-    expect(focused()).toBe('Spending');
-    // No tag starts with it: the row stays. A plain m is a letter, not the Move key.
-    await new Promise((resolve) => setTimeout(resolve, 650));
-    await user.keyboard('m');
-    expect(focused()).toBe('Spending');
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // The tree times typed letters by their key events' clock (Date.now in jsdom). A pause moves that
+    // clock past TYPE_AHEAD_MS, and letters typed together share a moment: a real wait was cut short on
+    // a busy machine (a timer counts from the start of its turn), and a 650 ms pause came out under 600.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const pause = () => vi.advanceTimersByTime(TYPE_AHEAD_MS + 1);
+    try {
+      item('Loose').focus();
+      await user.keyboard('t');
+      expect(focused()).toBe('Trips');
+      // The same letter again, after a pause, goes on to the next match, around the end.
+      pause();
+      await user.keyboard('f');
+      expect(focused()).toBe('Food');
+      pause();
+      await user.keyboard('f');
+      expect(focused()).toBe('Fun');
+      // Letters typed together are one name; within the pause, still one.
+      pause();
+      await user.keyboard('s');
+      vi.advanceTimersByTime(TYPE_AHEAD_MS);
+      await user.keyboard('p');
+      expect(focused()).toBe('Spending');
+      // No tag starts with it: the row stays. A plain m is a letter, not the Move key.
+      pause();
+      await user.keyboard('m');
+      expect(focused()).toBe('Spending');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('Shift+M opens the row’s Move dialog, and closing it gives the keyboard back to the row', async () => {
