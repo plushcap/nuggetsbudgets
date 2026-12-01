@@ -8,9 +8,10 @@ import { NotificationRulesEngine } from '../services/NotificationRulesEngine.js'
 import { NotificationQueueService } from '../services/NotificationQueueService.js';
 import { EmailTemplateService } from '../services/EmailTemplateService.js';
 import { NotificationRuleService } from '../services/notifications/NotificationRuleService.js';
-import { addDays } from '../services/notifications/schedule.js';
-import { appDateOf } from '../utils/appDate.js';
+import { appDateOf, appToday } from '../utils/appDate.js';
+import { addDays, addMonths, firstOfMonth, lastOfMonth, yearMonthOf } from '../utils/calendarDate.js';
 import { ImportService } from '../services/ImportService.js';
+import { BudgetService } from '../services/BudgetService.js';
 import { BalanceRebalanceService } from '../services/BalanceRebalanceService.js';
 import { createInvestmentsRoutes } from '../routes/investments.js';
 import type { EmailDeliveryService } from '../services/EmailDeliveryService.js';
@@ -21,7 +22,7 @@ import { fixtureAccountId } from '../test/fixtureAccount.js';
 /**
  * Savepoints let work fail without aborting the request's transaction.
  * They also roll back whatever ran inside them, which could
- * undo too much. These pin three such cases.
+ * undo too much. These pin such cases.
  */
 
 describe('A notification that keeps failing', () => {
@@ -155,6 +156,97 @@ describe('An import where one account fails', () => {
     ).rows;
     expect(imported.map((r) => r.import_transaction_id)).toEqual([`C-${stamp}`]);
     expect(imported[0].budget_period_id).not.toBeNull();
+  });
+});
+
+describe('An import where one account fails, in last month', () => {
+  const stamp = Date.now();
+  let tenant: TestTenant;
+  const ids: Record<string, number> = {};
+  let lastMonth = { year: 0, month: 0 };
+  let posted = 0;
+
+  beforeAll(async () => {
+    tenant = await createTestTenant('Savepoints: failing import account, last month');
+    for (const id of [`LM1-${stamp}`, `LM2-${stamp}`]) {
+      ids[id] = (
+        await tenant.pool.query(
+          `INSERT INTO accounts (name, account_type, account_group, type, import_account_id, import_provider, import_enabled)
+           VALUES ($1, 'checking', 'cash', 'Asset', $1, 'simplefin', true) RETURNING id`,
+          [id]
+        )
+      ).rows[0].id;
+    }
+    await tenant.pool.query(
+      `INSERT INTO tenant_settings (setting_key, setting_value) VALUES ('import_user_id', $1)`,
+      [String(tenant.userId)]
+    );
+    // The ledger's budget starts the month before last, and last month has no period yet: the
+    // import may make it (a month before the ledger's first period it may not).
+    const thisMonth = firstOfMonth(await withTenant(tenant.tenantId, () => appToday()));
+    const firstPeriod = addMonths(thisMonth, -2);
+    const first = yearMonthOf(firstPeriod);
+    await tenant.pool.query(
+      `INSERT INTO budget_period (name, month, month_number, year, start_date, end_date) VALUES ('First', 'First', $1, $2, $3, $4)`,
+      [first.month, first.year, firstPeriod, lastOfMonth(firstPeriod)]
+    );
+    lastMonth = yearMonthOf(addMonths(thisMonth, -1));
+    // Noon UTC on the 15th of last month: mid-month, so last month in the household's zone, whichever it is.
+    posted =Date.parse(`${addDays(addMonths(thisMonth, -1), 14)}T12:00:00Z`) / 1000;
+  });
+
+  afterAll(async () => {
+    vi.restoreAllMocks();
+    await tenant?.cleanup();
+  });
+
+  it("files the other account's transaction under last month's period, which the failed account's rollback took", async () => {
+    const original = BalanceRebalanceService.prototype.checkAndRebalanceAccount;
+    vi.spyOn(BalanceRebalanceService.prototype, 'checkAndRebalanceAccount').mockImplementation(async function (
+      this: BalanceRebalanceService,
+      accountId: number,
+      ...rest: unknown[]
+    ) {
+      if (accountId === ids[`LM1-${stamp}`]) throw new Error('rebalance failed');
+      return (original as (...args: unknown[]) => Promise<boolean>).call(this, accountId, ...rest);
+    } as never);
+    const createPeriod = vi.spyOn(BudgetService.prototype, 'createBudgetPeriod');
+    const service = new ImportService(globalPool);
+    const tx = (id: string, amount: string) => ({ id: `${id}-${stamp}`, posted, amount, description: `Import ${id}` });
+    const balanceDate = Math.floor(Date.now() / 1000);
+    vi.spyOn(service, 'fetchAccounts').mockResolvedValue({
+      errors: [],
+      errlist: [],
+      connections: [],
+      accounts: [
+        { id: `LM1-${stamp}`, name: 'L1', currency: 'USD', balance: '-10.00', 'balance-date': balanceDate, transactions: [tx('A', '-10.00')] },
+        { id: `LM2-${stamp}`, name: 'L2', currency: 'USD', balance: '-5.00', 'balance-date': balanceDate, transactions: [tx('C', '-5.00')] },
+      ],
+    } as never);
+
+    const outcome = await service.runFullSync(tenant.tenantId, { syncType: 'manual', syncTrigger: 'user', userId: tenant.userId });
+
+    expect(outcome.status).toBe('partial');
+    const periods = (
+      await tenant.pool.query('SELECT id FROM budget_period WHERE year = $1 AND month_number = $2', [lastMonth.year, lastMonth.month])
+    ).rows;
+    expect(periods).toHaveLength(1);
+    const imported = (
+      await tenant.pool.query('SELECT import_transaction_id, budget_period_id FROM transactions WHERE import_transaction_id IS NOT NULL ORDER BY 1')
+    ).rows;
+    expect(imported).toEqual([{ import_transaction_id: `C-${stamp}`, budget_period_id: periods[0].id }]);
+    // What the test stands on: the failed account's step made last month's period, and its
+    // rollback took it (that id is gone); the other account's step made it again, before it
+    // locked its transactions.
+    const made = await Promise.allSettled(createPeriod.mock.results.map((result) => result.value));
+    const madeLastMonth = createPeriod.mock.calls.flatMap(([year, month], i) => {
+      const result = made[i];
+      return year === lastMonth.year && month === lastMonth.month && result?.status === 'fulfilled' && result.value.created
+        ? [result.value.periodId]
+        : [];
+    });
+    expect(madeLastMonth).toEqual([expect.any(Number), periods[0].id]);
+    expect(madeLastMonth[0]).not.toBe(periods[0].id);
   });
 });
 
