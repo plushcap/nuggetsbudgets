@@ -166,19 +166,27 @@ describe('BillsPage', () => {
   });
 
   it('shows a month no budget period covers, and walks on from it month by month', async () => {
-    renderPage('/bills?month=2027-03');
-    await waitFor(() => expect(api.month).toHaveBeenCalledWith('2027-03'));
-    expect(await screen.findByText('March 2027 has no budget period')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Back to November 2026' })).toBeInTheDocument();
+    // "Back to" names the period of the household's today: pinned to the fixtures' November, so
+    // the test doesn't depend on the day it runs (on 1 December it went back to December).
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-15T12:00:00Z'));
+    try {
+      renderPage('/bills?month=2027-03');
+      await waitFor(() => expect(api.month).toHaveBeenCalledWith('2027-03'));
+      expect(await screen.findByText('March 2027 has no budget period')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Back to November 2026' })).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('link', { name: 'Bills in April 2027' }));
-    await waitFor(() => expect(api.month).toHaveBeenLastCalledWith('2027-04'));
-    await userEvent.click(await screen.findByRole('link', { name: 'Bills in March 2027' }));
-    await waitFor(() => expect(api.month).toHaveBeenLastCalledWith('2027-03'));
+      await userEvent.click(screen.getByRole('link', { name: 'Bills in April 2027' }));
+      await waitFor(() => expect(api.month).toHaveBeenLastCalledWith('2027-04'));
+      await userEvent.click(await screen.findByRole('link', { name: 'Bills in March 2027' }));
+      await waitFor(() => expect(api.month).toHaveBeenLastCalledWith('2027-03'));
 
-    await userEvent.click(screen.getByRole('link', { name: 'Back to November 2026' }));
-    await waitFor(() => expect(api.month).toHaveBeenLastCalledWith('2026-11'));
-    expect(search).toBe('?period=2026-11');
+      await userEvent.click(screen.getByRole('link', { name: 'Back to November 2026' }));
+      await waitFor(() => expect(api.month).toHaveBeenLastCalledWith('2026-11'));
+      expect(search).toBe('?period=2026-11');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('offers the month after the last budget period, which the stepper cannot reach', async () => {

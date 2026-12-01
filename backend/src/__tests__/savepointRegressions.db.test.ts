@@ -133,7 +133,10 @@ describe('An import where one account fails', () => {
       return (original as (...args: unknown[]) => Promise<boolean>).call(this, accountId, ...rest);
     } as never);
     const service = new ImportService(globalPool);
-    const posted = Math.floor(Date.now() / 1000) - 3600;
+    // Posted now: the household's today, whose month's period the sync makes again for the second
+    // account once the first account's rollback took it. An hour back crossed into last month in
+    // the first hour of a month (a run at 00:30 UTC on the 1st), whose period nothing remade.
+    const posted = Math.floor(Date.now() / 1000);
     const tx = (id: string, amount: string) => ({ id: `${id}-${stamp}`, posted, amount, description: `Import ${id}` });
     vi.spyOn(service, 'fetchAccounts').mockResolvedValue({
       errors: [],
