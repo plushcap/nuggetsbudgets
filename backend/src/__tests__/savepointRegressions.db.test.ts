@@ -136,7 +136,9 @@ describe('An import where one account fails', () => {
     const service = new ImportService(globalPool);
     // Posted now: the household's today, whose month's period the sync makes again for the second
     // account once the first account's rollback took it. An hour back crossed into last month in
-    // the first hour of a month (a run at 00:30 UTC on the 1st), whose period nothing remade.
+    // the first hour of a month (a run at 00:30 UTC on the 1st), and this ledger has no period:
+    // the sync makes today's first, so last month is before the ledger's first period and gets
+    // none, whether an account fails or not. The next describe has last month in the ledger.
     const posted = Math.floor(Date.now() / 1000);
     const tx = (id: string, amount: string) => ({ id: `${id}-${stamp}`, posted, amount, description: `Import ${id}` });
     vi.spyOn(service, 'fetchAccounts').mockResolvedValue({
