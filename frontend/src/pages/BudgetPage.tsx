@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Box, Button, Card, Flex, Grid } from '@radix-ui/themes';
 import { deriveBudgetSections, computeAllSubtotals } from './budgetPageCalcs';
 import type { BudgetPeriod, BudgetPeriodItem } from '../services/api';
@@ -26,7 +26,11 @@ import BudgetDesktopList from '../components/budget/BudgetDesktopList';
 import { PHONE_LIST_ONLY, WIDE_LIST_ONLY, WIDE_LIST_TRACKS } from '../components/budget/BudgetItemParts';
 import { BudgetActualCard, BudgetPlanCard, EnvelopeComparisonCard } from '../components/budget/BudgetSummaryCards';
 import { budgetGroups } from '../components/budget/budgetGroups';
-import { useBudgetCollapse } from '../components/budget/useBudgetCollapse';
+import { useBudgetCollapse, useFilteredBudgetCollapse } from '../components/budget/useBudgetCollapse';
+import BudgetFilterRows from '../components/budget/BudgetFilterRows';
+import { useBudgetItemFilter } from '../components/budget/useBudgetItemFilter';
+import { useFilteredBudgetItems } from '../components/budget/useFilteredBudgetItems';
+import { budgetFilterKey } from '../components/budget/budgetFilterState';
 import { useInlineBudgetEdit } from '../components/budget/useInlineBudgetEdit';
 import { type BudgetRowActions } from '../components/budget/budgetRowActions';
 import { EMPTY_LIST } from '../utils/emptyList';
@@ -37,7 +41,15 @@ import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
 import { CARD_FLUSH, ROOMY_GAP, cx } from '../components/templateStyles';
-import { MAX_BUDGET_ITEMS_PER_DELETE, budgetExpenseType, budgetItemStatus } from '@nuggets/shared';
+import {
+  BUDGET_FILTER_KINDS,
+  MAX_BUDGET_ITEMS_PER_DELETE,
+  NO_BUDGET_ITEM_FILTER,
+  budgetExpenseType,
+  budgetFilterKindOf,
+  budgetItemStatus,
+  matchesBudgetSearch,
+} from '@nuggets/shared';
 import Notice from '../components/Notice';
 import { deletePageHref, plural } from '../components/budget/deletion/deletionParts';
 
@@ -70,7 +82,6 @@ const SIDE_PANEL = cx(
  */
 const BudgetPage: React.FC = () => {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
 
   const budgetPeriodsQuery = useBudgetPeriodsQuery();
   const budgetPeriods = budgetPeriodsQuery.data ?? EMPTY_LIST;
@@ -102,7 +113,6 @@ const BudgetPage: React.FC = () => {
   // The one selected period: the header's stepper shows and changes it.
   const { currentPeriod, selectPeriod } = useBudgetPeriodSelection(budgetPeriods);
   const edit = useInlineBudgetEdit();
-  const collapse = useBudgetCollapse();
 
   // The period's items (refetched on a period change, and after a mutation's invalidation).
   const budgetPeriodItemsQuery = useBudgetPeriodItemsQuery(currentPeriod?.uuid);
@@ -123,12 +133,48 @@ const BudgetPage: React.FC = () => {
   );
   const loading = budgetPeriodsQuery.isLoading || budgetPeriodItemsQuery.isLoading;
 
+  // The list's filters (in the address), and the items they leave: a row a change here took out
+  // of them stays, marked, until other filters are chosen. While filtered, the groups fold on
+  // their own, all open whenever the filters change, so a match isn't hidden in a folded group.
+  const { filter, setFilter, setSearch, addressParams } = useBudgetItemFilter();
+  const { shown, stale, filtering } = useFilteredBudgetItems(budgetPeriodItems, filter, currentPeriod?.uuid);
+  const savedCollapse = useBudgetCollapse();
+  const filteredCollapse = useFilteredBudgetCollapse(budgetFilterKey(filter));
+  const collapse = filtering ? filteredCollapse : savedCollapse;
+
   // The sections (filtered, grouped, sorted) change only with the items; their totals also
-  // follow the edits not saved yet, so they update the moment a budget is typed.
-  const sections = useMemo(() => deriveBudgetSections(budgetPeriodItems), [budgetPeriodItems]);
-  const subtotals = useMemo(() => computeAllSubtotals(sections, edit.pending), [sections, edit.pending]);
+  // follow the edits not saved yet, so they update the moment a budget is typed. The whole
+  // period's are the side panel's, whatever the list shows; the groups total what they show.
+  const allSections = useMemo(() => deriveBudgetSections(budgetPeriodItems), [budgetPeriodItems]);
+  const allSubtotals = useMemo(() => computeAllSubtotals(allSections, edit.pending), [allSections, edit.pending]);
+  const sections = useMemo(() => (filtering ? deriveBudgetSections(shown) : allSections), [filtering, shown, allSections]);
+  const subtotals = useMemo(() => (filtering ? computeAllSubtotals(sections, edit.pending) : allSubtotals), [filtering, sections, edit.pending, allSubtotals]);
   // One set of groups for both lists. (A savings goal isn't in the budget: no group lists one.)
-  const groups = budgetGroups(sections, subtotals, collapse);
+  const groups = budgetGroups(sections, subtotals, collapse, filtering ? allSections : undefined);
+  // The items the page lists (an income source or an expense), all and shown, and the kinds they are.
+  const listedCount = allSections.income.length + allSections.expenseItems.length;
+  const shownListed = useMemo(() => [...sections.income, ...sections.expenseItems], [sections]);
+  const kinds = useMemo(() => BUDGET_FILTER_KINDS.filter((kind) => budgetPeriodItems.some((item) => budgetFilterKindOf(item) === kind)), [budgetPeriodItems]);
+  // The search finds archived items too, by name and category.
+  const shownArchived = useMemo(
+    () => archivedItems.filter((item) => matchesBudgetSearch([item.name, item.category_name], filter.search)),
+    [archivedItems, filter.search],
+  );
+  // Ticked items the filters hide: still in the delete, and the notice says how many. One is in
+  // view in a row of the list, or in the Archived card on show; else the filters hide it when
+  // they leave out its row (an archived item has one where it has activity), or leave it out of
+  // the card on show. An archived one with no row, the card hidden, isn't the filters'.
+  const chosenHidden = useMemo(() => {
+    if (!filtering) return 0;
+    const listed = new Set(allSections.income.concat(allSections.expenseItems).map((item) => item.budget_item_uuid));
+    const shownRows = new Set(shownListed.map((item) => item.budget_item_uuid));
+    const archived = new Set(archivedItems.map((item) => item.uuid));
+    const shownArchivedUuids = new Set(shownArchived.map((item) => item.uuid));
+    return chosen.filter((uuid) => {
+      if (shownRows.has(uuid) || (showArchived && shownArchivedUuids.has(uuid))) return false;
+      return listed.has(uuid) || (showArchived && archived.has(uuid));
+    }).length;
+  }, [filtering, allSections, shownListed, archivedItems, shownArchived, showArchived, chosen]);
 
   // Shows the first period `match` picks, once the list is refetched (a mutation's
   // invalidation doesn't wait for it).
@@ -140,8 +186,8 @@ const BudgetPage: React.FC = () => {
 
   const refreshItems = () => void budgetPeriodItemsQuery.refetch();
 
-  // Edit and add pages come back to this view of the budget.
-  const returnTo = () => encodeURIComponent(`/budgets?${searchParams.toString()}`);
+  // Edit and add pages come back to this view of the budget, its filters (a search still being typed) included.
+  const returnTo = () => encodeURIComponent(`/budgets?${addressParams().toString()}`);
   const retire = (uuid: string, name: string, expenseType: string | null | undefined) =>
     setRetiring({ uuid, name, income: expenseType === budgetExpenseType.enum.Income });
 
@@ -168,6 +214,7 @@ const BudgetPage: React.FC = () => {
     select: selecting
       ? { isSelected: (item) => selected.includes(item.budget_item_uuid), toggle: (item) => toggleSelected(item.budget_item_uuid) }
       : undefined,
+    noLongerMatches: filtering ? (item) => stale.has(item.id) : undefined,
   };
 
   const createPeriodDialog = (trigger: React.ReactElement, month?: { year: number; month: number }) => (
@@ -276,13 +323,13 @@ const BudgetPage: React.FC = () => {
             >
               {chosen.length === 0
                 ? 'Tick the items to delete together, archived ones included (Archived shows them). The next page says what has to be fixed first.'
-                : `${plural(chosen.length, 'item', 'items')} selected.${chosen.length > MAX_BUDGET_ITEMS_PER_DELETE ? ` At most ${MAX_BUDGET_ITEMS_PER_DELETE} go in one delete.` : ''}`}
+                : `${plural(chosen.length, 'item', 'items')} selected${chosenHidden > 0 ? ` (${chosenHidden} not shown by the filters)` : ''}.${chosen.length > MAX_BUDGET_ITEMS_PER_DELETE ? ` At most ${MAX_BUDGET_ITEMS_PER_DELETE} go in one delete.` : ''}`}
             </Notice>
           )}
 
-          {showArchived && archivedItems.length > 0 && (
+          {showArchived && shownArchived.length > 0 && (
             <ArchivedBudgetItemsCard
-              items={archivedItems}
+              items={shownArchived}
               onView={(item) => navigate(`/budget-items/${item.uuid}/view`)}
               onRestore={(item) => retire(item.uuid, item.name, item.expense_type)}
               select={selecting ? { isSelected: (item) => selected.includes(item.uuid), toggle: (item) => toggleSelected(item.uuid) } : undefined}
@@ -299,19 +346,44 @@ const BudgetPage: React.FC = () => {
             <Grid gap={ROOMY_GAP} align="start" className={TWO_COLUMNS}>
               <Card asChild className={cx(CARD_FLUSH, '@container min-w-0')}>
                 <section aria-label="Budget items">
-                  <Box className={cx(PHONE_LIST_ONLY, '[&>div>div:last-child>:last-child]:border-b-0')}>
-                    <BudgetMobileList groups={groups} actions={actions} />
-                  </Box>
-                  <Box className={cx(WIDE_LIST_ONLY, WIDE_LIST_TRACKS, '[&>div>div:last-child>:last-child]:border-b-0')}>
-                    <BudgetDesktopList groups={groups} actions={actions} />
-                  </Box>
+                  <BudgetFilterRows
+                    filter={filter}
+                    setFilter={setFilter}
+                    setSearch={setSearch}
+                    kinds={kinds}
+                    shown={shownListed}
+                    total={listedCount}
+                    filtering={filtering}
+                  />
+                  {groups.length > 0 || !filtering ? (
+                    <>
+                      <Box className={cx(PHONE_LIST_ONLY, '[&>div>div:last-child>:last-child]:border-b-0')}>
+                        <BudgetMobileList groups={groups} actions={actions} />
+                      </Box>
+                      <Box className={cx(WIDE_LIST_ONLY, WIDE_LIST_TRACKS, '[&>div>div:last-child>:last-child]:border-b-0')}>
+                        <BudgetDesktopList groups={groups} actions={actions} />
+                      </Box>
+                    </>
+                  ) : (
+                    <EmptyState
+                      bare
+                      level="none"
+                      title="No budget items match these filters"
+                      description="Try another view, or fewer filters."
+                      action={
+                        <Button variant="soft" color="gray" onClick={() => setFilter(NO_BUDGET_ITEM_FILTER)}>
+                          Show all items
+                        </Button>
+                      }
+                    />
+                  )}
                 </section>
               </Card>
 
               <Flex asChild direction="column" gap="4" minWidth="0" className={SIDE_PANEL}>
                 <aside aria-label="Budget totals">
                   <BudgetActualCard items={budgetPeriodItems} />
-                  <BudgetPlanCard income={subtotals.income.budget} expenses={subtotals.expense.budget} />
+                  <BudgetPlanCard income={allSubtotals.income.budget} expenses={allSubtotals.expense.budget} />
                   {accounts.length > 0 && !envelopeBalanceQuery.isLoading && !closedStatusQuery.isLoading && (
                     <EnvelopeComparisonCard
                       items={budgetPeriodItems}

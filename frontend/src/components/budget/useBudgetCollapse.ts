@@ -42,3 +42,37 @@ export function useBudgetCollapse(): BudgetCollapse {
     toggleSubtype: (expenseType, type, subtype) => toggleSubtypeKey(`${expenseType}-${type}-${subtype}`),
   };
 }
+
+/** A set of on/off flags kept nowhere, all off again whenever `key` changes. */
+function useMemoryToggles(key: string): [Toggles, (flag: string) => void] {
+  const [state, setState] = useState<{ key: string; toggles: Toggles }>({ key, toggles: {} });
+  const toggles = state.key === key ? state.toggles : {};
+  const toggle = useCallback(
+    (flag: string) => setState((prev) => {
+      const current = prev.key === key ? prev.toggles : {};
+      return { key, toggles: { ...current, [flag]: !current[flag] } };
+    }),
+    [key],
+  );
+  return [toggles, toggle];
+}
+
+/**
+ * The groups' folds while the list is filtered: every group open whenever the filters change
+ * (`filterKey`), whatever is folded otherwise, so a match isn't hidden in a folded group; folded
+ * here until the filters change again, and the folds kept for the unfiltered list are left as
+ * they were.
+ */
+export function useFilteredBudgetCollapse(filterKey: string): BudgetCollapse {
+  const [sections, toggleSection] = useMemoryToggles(filterKey);
+  const [types, toggleTypeKey] = useMemoryToggles(filterKey);
+  const [subtypes, toggleSubtypeKey] = useMemoryToggles(filterKey);
+  return {
+    section: (expenseType) => !!sections[expenseType],
+    type: (expenseType, type) => !!types[`${expenseType}-${type}`],
+    subtype: (expenseType, type, subtype) => !!subtypes[`${expenseType}-${type}-${subtype}`],
+    toggleSection,
+    toggleType: (expenseType, type) => toggleTypeKey(`${expenseType}-${type}`),
+    toggleSubtype: (expenseType, type, subtype) => toggleSubtypeKey(`${expenseType}-${type}-${subtype}`),
+  };
+}

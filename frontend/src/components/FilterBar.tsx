@@ -1,5 +1,5 @@
 import React from 'react';
-import { Box, Button, Card, Flex, Text, TextField } from '@radix-ui/themes';
+import { Box, Button, Card, DropdownMenu, Flex, Text, TextField } from '@radix-ui/themes';
 import { Search } from 'lucide-react';
 import { SMALL_TEXT, cx, pillProps } from './templateStyles';
 
@@ -130,5 +130,66 @@ export function FilterChoice<Value extends string>({ label, value, onValueChange
         </Button>
       ))}
     </Flex>
+  );
+}
+
+interface FilterMultiSelectProps<Value extends string> {
+  /** What is chosen ("Status"): shown before the control, and the start of its name. */
+  label: string;
+  /** The trigger's id, for the label. */
+  id: string;
+  /** What the trigger says with nothing chosen ("All statuses"). */
+  allLabel: string;
+  options: readonly { value: Value; label: string }[];
+  value: readonly Value[];
+  /** The choices, in `options`' order. */
+  onValueChange: (value: Value[]) => void;
+}
+
+/**
+ * A labelled filter of several choices at once, beside a filter bar's selects: a menu of
+ * checkboxes that stays open while they are ticked. The trigger says what is chosen ("All
+ * statuses", "Over budget", "Over budget +1"); nothing chosen is no filter.
+ */
+export function FilterMultiSelect<Value extends string>({ label, id, allLabel, options, value, onValueChange }: FilterMultiSelectProps<Value>) {
+  const chosen = options.filter((option) => value.includes(option.value));
+  const first = chosen[0];
+  const summary = first === undefined ? allLabel : chosen.length === 1 ? first.label : `${first.label} +${chosen.length - 1}`;
+  const toggle = (option: Value, checked: boolean) => {
+    const next = new Set(value);
+    if (checked) next.add(option);
+    else next.delete(option);
+    onValueChange(options.filter((one) => next.has(one.value)).map((one) => one.value));
+  };
+  return (
+    <FilterField label={label} htmlFor={id}>
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger>
+          <Button id={id} type="button" size="2" variant="surface" color="gray" highContrast aria-label={`${label}: ${summary}`} className="font-normal">
+            {summary}
+            <DropdownMenu.TriggerIcon />
+          </Button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="start">
+          {options.map((option) => (
+            <DropdownMenu.CheckboxItem
+              key={option.value}
+              checked={value.includes(option.value)}
+              onCheckedChange={(checked) => toggle(option.value, checked === true)}
+              // Kept open: several are ticked in a row.
+              onSelect={(event) => event.preventDefault()}
+            >
+              {option.label}
+            </DropdownMenu.CheckboxItem>
+          ))}
+          {chosen.length > 0 && (
+            <>
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item onSelect={() => onValueChange([])}>{allLabel}</DropdownMenu.Item>
+            </>
+          )}
+        </DropdownMenu.Content>
+      </DropdownMenu.Root>
+    </FilterField>
   );
 }
