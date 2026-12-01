@@ -5,7 +5,7 @@ import { Activity, ArrowRightLeft } from 'lucide-react';
 import type { BudgetPeriodItem } from '../../services/api';
 import { cx } from '../templateStyles';
 import BudgetItemRowMenu from './BudgetItemRowMenu';
-import { BUDGET_COLUMNS, BUDGET_COLUMN_GAP, BudgetAmountField, BudgetItemBar, BudgetItemNotes, BudgetStatusWord } from './BudgetItemParts';
+import { BUDGET_COLUMNS, BUDGET_COLUMN_GAP, BudgetAmountField, BudgetItemBar, BudgetItemNotes, BudgetStatusWord, NoLongerMatches } from './BudgetItemParts';
 import { centsOf } from '../../utils/currency';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 import { budgetStatus, plainAmount, remainingOf, rowKind, statusKind, styledAmount, type BudgetStatus } from './budgetFigures';
@@ -77,6 +77,7 @@ const BudgetItemDesktopRow: React.FC<{ item: BudgetPeriodItem; actions: BudgetRo
           </Link>
           <BudgetStatusWord status={status} item={item} />
           <BudgetItemNotes item={item} />
+          {actions.noLongerMatches?.(item) && <NoLongerMatches />}
         </Flex>
         <Flex justify="end" minWidth="0">
           <BudgetAmountField item={item} edit={actions.edit} fieldId={`budget-${item.uuid}`} readOnly={actions.readOnly === true} />

@@ -24,16 +24,24 @@ const GROUP_BAND = 'border-b border-[var(--hairline)] bg-[var(--color-background
 
 /**
  * The button that folds a group, named by the group. The name comes first, so it starts where
- * the items' names under it do; the chevron that says which way it is folded follows it.
+ * the items' names under it do; the chevron that says which way it is folded follows it. While
+ * the list is filtered and leaves some of the group's items out, how many it shows follows
+ * ("2 of 15"), so its totals aren't taken for the whole group's.
  */
 const GroupToggle: React.FC<{ group: BudgetGroup }> = ({ group }) => {
   const Chevron = group.collapsed ? ChevronRight : ChevronDown;
+  const partly = group.of !== undefined && group.items.length < group.of;
   return (
-    <Flex minWidth="0">
+    <Flex minWidth="0" align="center" gap="3" wrap="wrap">
       <Button variant="ghost" highContrast color="gray" size="2" aria-expanded={!group.collapsed} onClick={group.toggle} className="font-bold tracking-[0.02em]">
         {group.title}
         <Chevron size={14} aria-hidden="true" className="text-[var(--gray-10)]" />
       </Button>
+      {partly && (
+        <Text color="gray" className="note-text whitespace-nowrap tabular-nums" data-budget-group-shown="">
+          {`${group.items.length} of ${group.of}`}
+        </Text>
+      )}
     </Flex>
   );
 };

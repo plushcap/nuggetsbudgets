@@ -1,4 +1,4 @@
-import { formatMoney, budgetExpenseType } from '@nuggets/shared';
+import { formatMoney, budgetExpenseType, type BudgetStatus } from '@nuggets/shared';
 import type { BudgetPeriodItem } from '../../services/api';
 import { centsOf } from '../../utils/currency';
 import type { BarTone, StatusTone } from '../displayTones';
@@ -14,11 +14,8 @@ import type { BarTone, StatusTone } from '../displayTones';
 export const BUDGET_TYPE_ORDER = ['Monthly', 'Envelope'] as const;
 export const BUDGET_SUBTYPE_ORDER = ['Flexible', 'Fixed', 'Paycheck'] as const;
 
-/** An expense's statuses. */
-export type ExpenseStatus = 'over-budget' | 'spent' | 'critical' | 'warning' | 'near-limit' | 'on-track';
-/** An income item's: what has come in against its plan. */
-export type IncomeStatus = 'expected' | 'partly-received' | 'received' | 'above-plan';
-export type BudgetStatus = ExpenseStatus | IncomeStatus;
+/** An item's statuses, and budgetStatus, which works them out: @nuggets/shared's, which the filters read too. */
+export { budgetStatus, type BudgetStatus, type ExpenseStatus, type IncomeStatus } from '@nuggets/shared';
 
 /** Each status in words (the budget item's own page shows these too). */
 export const BUDGET_STATUS_LABELS: Record<BudgetStatus, string> = {
@@ -62,41 +59,6 @@ export function statusWord(status: BudgetStatus, item?: Pick<BudgetPeriodItem, '
 /** What the server worked out the item has left (an envelope's balance, rollover and all). */
 export const remainingOf = (item: Pick<BudgetPeriodItem, 'calculated_remaining'>): number =>
   parseFloat(String(item.calculated_remaining)) || 0;
-
-/**
- * Where an item stands, from its actual, budget and remaining (each as the API sends it, or an
- * amount): over budget below zero; spent at exactly zero, once something has been spent; then
- * critical, warning or near the limit at 5%, 25% or 50% of the budget left, else on track.
- *
- * An actual is pre-signed: an expense's spending is negative, so for an expense "something
- * spent" is an actual that isn't zero (`> 0` never held for one, which showed Critical
- * instead).
- *
- * An income item (`kind` 'income') has its own words: what came in (its actual) against its
- * budget, in cents. Expected until anything is received (an actual of 0, or below it after a
- * reversal), Partly received below the budget, Received at it, Above plan past it (an income
- * item budgeted 0 that received money is above its plan). Its remaining doesn't matter: income
- * isn't spent.
- */
-export function budgetStatus(actual: unknown, budget: unknown, remaining: unknown, kind: 'expense' | 'income' = 'expense'): BudgetStatus {
-  const actualCents = centsOf(actual);
-  const budgetCents = centsOf(budget);
-  const remainingCents = centsOf(remaining);
-  if (kind === 'income') {
-    if (actualCents <= 0) return 'expected';
-    if (actualCents < budgetCents) return 'partly-received';
-    return actualCents === budgetCents ? 'received' : 'above-plan';
-  }
-  const spentSomething = actualCents !== 0;
-  if (remainingCents < 0) return 'over-budget';
-  if (remainingCents === 0 && budgetCents > 0 && spentSomething) return 'spent';
-  if (budgetCents > 0) {
-    if (remainingCents * 20 <= budgetCents) return 'critical';
-    if (remainingCents * 4 <= budgetCents) return 'warning';
-    if (remainingCents * 2 <= budgetCents) return 'near-limit';
-  }
-  return 'on-track';
-}
 
 const clampPercent = (percent: number): number => Math.max(0, Math.min(percent, 100));
 

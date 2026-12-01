@@ -77,6 +77,19 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Added
 
+- **Search and filter the Budget page.** The list has a search box (an item's or its category's
+  name) and views, as Tasks and Transactions do: **All**, **Over budget**, **Money left**, **Move
+  money** (over budget and money left together, the two sides of a transfer), **Bills to pay** and
+  **Not budgeted**. Under them, Status, Kind (Income, Monthly, Envelopes), Priority and Bills take
+  several choices each; a view sets Status and Bills and leaves the search, Kind and Priority as
+  they are, so Money left with Kind Monthly is the money left outside the envelopes. The count
+  says how many items show and, filtered, what the shown expenses are over by and have left. A
+  group's header says how many of its items show ("2 of 15") and totals those; the side panel
+  stays the whole period's. A match in a folded group shows. The filters are in the address, so a
+  link or a bookmark opens them, they stay as you step from month to month, and an item's edit
+  page comes back to them. An item a change on the page takes out of the filters (money moved
+  into one over budget) stays where it was, marked "No longer matches", until you choose other
+  filters. The search finds archived items too.
 - **W-2s.** Each household person's W-2 from each employer, per tax year, is kept as its boxes:
   wages (box 1), federal income tax (2), Social Security and Medicare wages and tax (3 to 6),
   tips (7, 8), dependent care benefits (10), nonqualified plans (11), box 13's checkboxes, the

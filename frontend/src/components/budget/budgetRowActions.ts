@@ -30,6 +30,11 @@ export interface BudgetRowActions {
    * its budget as a figure, not a field, and offers no Move money and no Archive.
    */
   readOnly?: boolean;
+  /**
+   * While the list is filtered: whether the item no longer matches the filters, kept in the list
+   * since a change made here (an edit, a move of money). Its row says so.
+   */
+  noLongerMatches?: ((item: BudgetPeriodItem) => boolean) | undefined;
 }
 
 /** The page an item's name opens: its own. */

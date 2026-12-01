@@ -4,7 +4,7 @@ import type { BudgetPeriodItem } from '../../services/api';
 import StretchedLink, { ABOVE_STRETCHED_LINK } from '../StretchedLink';
 import { cx } from '../templateStyles';
 import BudgetItemRowMenu from './BudgetItemRowMenu';
-import { BUDGET_PHONE_COLUMNS, BudgetAmountField, BudgetItemBar, BudgetItemNotes, BudgetStatusWord } from './BudgetItemParts';
+import { BUDGET_PHONE_COLUMNS, BudgetAmountField, BudgetItemBar, BudgetItemNotes, BudgetStatusWord, NoLongerMatches } from './BudgetItemParts';
 import { BUDGET_ROW, rowFigures } from './BudgetItemDesktopRow';
 import { rowKind } from './budgetFigures';
 import { itemViewHref, type BudgetRowActions } from './budgetRowActions';
@@ -34,6 +34,7 @@ const BudgetItemMobileRow: React.FC<{ item: BudgetPeriodItem; actions: BudgetRow
           </StretchedLink>
           <BudgetStatusWord status={status} item={item} />
           <BudgetItemNotes item={item} />
+          {actions.noLongerMatches?.(item) && <NoLongerMatches />}
         </Flex>
         <Flex align="center" gap="3">
           <Text size="2" weight="medium" className={cx('tabular-nums', remaining.className)}>{remaining.text}</Text>

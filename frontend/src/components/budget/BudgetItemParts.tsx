@@ -70,6 +70,16 @@ export const BudgetItemNotes: React.FC<{ item: BudgetPeriodItem }> = ({ item }) 
   );
 };
 
+/**
+ * Beside the name of a row the filters no longer match, kept where it was since a change made
+ * on the page (useFilteredBudgetItems): it goes once other filters are chosen.
+ */
+export const NoLongerMatches: React.FC = () => (
+  <Badge color="gray" variant="outline" size="1" data-no-longer-matches="">
+    No longer matches
+  </Badge>
+);
+
 /** The thin bar under an item's row (budgetBar says what it measures for each kind of item). */
 export const BudgetItemBar: React.FC<{ item: BudgetPeriodItem; budget: number; status: BudgetStatus }> = ({ item, budget, status }) => {
   const bar = budgetBar(item, budget, status);
