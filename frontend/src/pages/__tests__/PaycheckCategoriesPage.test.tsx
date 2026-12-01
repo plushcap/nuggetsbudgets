@@ -38,7 +38,9 @@ const show = (routes: Record<string, ApiRoute> = {}) => {
   );
 };
 const regionOf = (name: string) => screen.getByRole('region', { name });
-const rowOf = (groupName: string, name: string) => within(regionOf(groupName)).getByRole('row', { name: new RegExp(`^${name.replace(/[()]/g, '\\$&')}`) });
+// The row whose name starts with `name`, compared as text: a pattern built from it had to escape it.
+const rowOf = (groupName: string, name: string) =>
+  within(regionOf(groupName)).getByRole('row', { name: (accessibleName) => accessibleName.startsWith(name) });
 const openMenu = async (user: UserEvent, label: string) => {
   await user.click(screen.getByRole('button', { name: label }));
   return screen.findByRole('menu');
