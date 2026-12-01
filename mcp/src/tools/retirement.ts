@@ -283,7 +283,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     name: 'delete_household_person',
     title: 'Delete household person',
     description:
-      'Delete a household person by uuid. Refused (409 PERSON_IN_USE) while any plan models them (in_plan true) or a spending milestone or cash flow names them: take them out of those first. A plan’s row that keeps them out of the plan (in_plan false) goes with them. An account they own is left with no owner.',
+      'Delete a household person by uuid. Refused (409 PERSON_IN_USE) while any plan models them (in_plan true) or a spending milestone or cash flow names them: take them out of those first. A plan’s row that keeps them out of the plan (in_plan false) goes with them. An account they own is left with no owner. Also refused while their paychecks, W-2s or a closed pay year are kept (409 PERSON_HAS_PAYCHECKS, PERSON_HAS_W2S, PERSON_HAS_CLOSED_PAY_YEARS).',
     inputSchema: { uuid },
     destructive: true,
     handler: async ({ uuid }, { client }) => client.request('DELETE', apiPath`/api/household-people/${uuid}`),

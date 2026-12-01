@@ -307,7 +307,7 @@ export async function deletionFacts(
   const { rows: attachments } = await sql<AttachmentRow>`
     SELECT a.uuid, a.name, a.original_filename, a.file_size, a.mime_type, a.date_uploaded, a.budget_item_id,
            (a.transaction_id IS NOT NULL OR a.merchant_id IS NOT NULL OR a.holding_event_id IS NOT NULL
-            OR a.paycheck_id IS NOT NULL OR a.goal_id IS NOT NULL) AS also_linked
+            OR a.paycheck_id IS NOT NULL OR a.goal_id IS NOT NULL OR a.w2_id IS NOT NULL) AS also_linked
       FROM attachments a
      WHERE a.budget_item_id = ANY(${ids}::int[]) AND a.tenant_id = ${currentTenant}
      ORDER BY a.id

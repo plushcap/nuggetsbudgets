@@ -7,7 +7,9 @@ import {
   PAYCHECK_EFFECTS,
   PAYCHECK_SUMMARY_PERIODS,
   PAYCHECK_TAX_TREATMENTS,
+  type PaycheckEffect,
   calendarDay,
+  countsAsFor,
   employerListQuery,
   paycheckCategoryRuleListQuery,
   paycheckListQuery,
@@ -84,8 +86,13 @@ const paycheckArg = {
   line_items: z.array(lineItemArg).min(1).max(100),
 };
 
+/** A closed pay year's refusal, for every write of a paycheck's figures. */
+const PAY_YEAR_CLOSED =
+  '409 PAY_YEAR_CLOSED (with person_uuid and tax_year) when the paycheck’s pay year (its person’s, its pay date’s year), or the one it would move to, is closed: don’t retry or work around it; tell the user which year is closed (a ledger admin can reopen it in the app).';
+
 const REFUSALS =
-  'Refused: 409 PAYCHECK_TOTALS_MISMATCH (with expected_gross_pay and expected_net_pay: what the line items make), 400 INVALID_REFERENCE (a person, employer, category or transaction that isn’t this ledger’s, naming the field), 400 GROUP_NOT_CATEGORY (a group’s uuid where a category goes), 400 HOURS_NOT_ALLOWED.';
+  'Refused: 409 PAYCHECK_TOTALS_MISMATCH (with expected_gross_pay and expected_net_pay: what the line items make), 400 INVALID_REFERENCE (a person, employer, category or transaction that isn’t this ledger’s, naming the field), 400 GROUP_NOT_CATEGORY (a group’s uuid where a category goes), 400 HOURS_NOT_ALLOWED, ' +
+  PAY_YEAR_CLOSED;
 
 const CATEGORY_REF = 'category: uuid, name, path ("Group › Category"), group (uuid, name, effect), tax_treatment, counts_as';
 
@@ -94,8 +101,15 @@ const PAYCHECK_ANSWER =
   CATEGORY_REF +
   '; description, amount, ytd_amount, hours, rate, position) and deposits (transaction_uuid, transaction_date, amount, account_name, description).';
 
+/** The counts_as values a group of `effect` takes, in words: "a, b or c". */
+const countsAsUnder = (effect: PaycheckEffect): string => {
+  const values = countsAsFor(effect);
+  return values.length < 2 ? values.join('') : `${values.slice(0, -1).join(', ')} or ${values.at(-1)}`;
+};
+
 const COUNTS_AS =
-  'counts_as (optional) is what a feature reads the category as, and must fit its group’s effect: regular_pay, irregular_pay or commission_pay under adds_to_gross; income_tax, payroll_tax, pretax_retirement_deferral, roth_retirement_deferral, after_tax_retirement_deferral, retirement_loan_repayment, hsa_contribution, fsa_contribution or health_premium under comes_off_net; employer_retirement_match or employer_hsa_contribution under no_effect (400 CATEGORY_COUNTS_AS_MISMATCH otherwise). ' +
+  `counts_as (optional) is what a feature reads the category as, and must fit its group’s effect: ${countsAsUnder('adds_to_gross')} under adds_to_gross; ${countsAsUnder('comes_off_net')} under comes_off_net; ${countsAsUnder('no_effect')} under no_effect (400 CATEGORY_COUNTS_AS_MISMATCH otherwise). ` +
+  'A tax or an FSA contribution takes its kind, as a W-2 reports them apart (federal_income_tax, state_income_tax, local_income_tax, social_security_tax, medicare_tax, state_disability_tax, health_fsa_contribution, dependent_care_fsa_contribution); the broad income_tax, payroll_tax and fsa_contribution are for one of another kind, or where the stub doesn’t say. ' +
   'tax_treatment (pre_tax or after_tax) only under a group that comes off net pay (400 CATEGORY_TREATMENT_NOT_ALLOWED): ask the user, never choose one. Some counts_as values fix it (taxes have none, a Roth or after-tax deferral and a loan repayment are after_tax, a pre-tax deferral, an HSA or an FSA contribution pre_tax): left out, it is that one; another is refused (400 CATEGORY_TREATMENT_FIXED).';
 
 export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void {
@@ -291,7 +305,8 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
     name: 'list_employers',
     title: 'List employers',
-    description: 'The ledger’s employers by name (uuid, name, notes, archived, paycheck_count); the archived ones only with includeArchived.',
+    description:
+      'The ledger’s employers by name (uuid, name, ein, notes, archived, paycheck_count, w2_count); the archived ones only with includeArchived. ein is the employer identification number its W-2s print in box b (12-3456789), or null: match a W-2 to its employer by the ein first, then by name (a payroll company’s name may differ).',
     inputSchema: { includeArchived: booleanInput.optional() },
     readOnly: true,
     handler: async (args, { client }) => client.get('/api/employers', queryString(employerListQuery, { include_archived: args.includeArchived })),
@@ -301,10 +316,31 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
     name: 'create_employer',
     title: 'Create an employer',
-    description: 'Add an employer by name (unique in the ledger, ignoring case: 409 EMPLOYER_NAME_TAKEN; list_employers first). Answers the employer.',
-    inputSchema: { name: z.string().min(1).max(100), notes: z.string().max(1000).nullable().optional() },
+    description:
+      'Add an employer by name (unique in the ledger, ignoring case: 409 EMPLOYER_NAME_TAKEN; list_employers first, and match a W-2’s employer by its ein before its name), with its ein when a W-2 shows it (box b, as printed: 12-3456789). Answers the employer.',
+    inputSchema: {
+      name: z.string().min(1).max(100),
+      ein: z.string().max(10).nullable().optional().describe('The employer identification number, box b of its W-2s: 12-3456789.'),
+      notes: z.string().max(1000).nullable().optional(),
+    },
     destructive: false,
     handler: async (args, { client }) => client.post('/api/employers', args),
+  });
+
+  registerTool(server, ctx, {
+    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+    name: 'update_employer',
+    title: 'Change an employer',
+    description:
+      'Change an employer (uuid, from list_employers); only what is given changes. Set its ein from a W-2 (box b, as printed: 12-3456789; null clears it), so later W-2s match it by tax ID even where payroll prints another name; rename it (unique in the ledger, ignoring case: 409 EMPLOYER_NAME_TAKEN); or change its notes. Archiving an employer is the user’s, in the app. Answers the employer.',
+    inputSchema: {
+      uuid,
+      name: z.string().min(1).max(100).optional(),
+      ein: z.string().max(10).nullable().optional().describe('The employer identification number, box b of its W-2s: 12-3456789; null clears it.'),
+      notes: z.string().max(1000).nullable().optional(),
+    },
+    destructive: true,
+    handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/employers/${id}`, body),
   });
 
   registerTool(server, ctx, {
@@ -364,7 +400,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     description:
       'Create 1 to 100 paychecks, each with every line item, and optionally the deposits it went to (deposit_transaction_uuids: this ledger’s transactions). ' +
       LINE_ITEMS +
-      ' Each paycheck is saved whole or not at all, and the answer has a result per paycheck, in order: created (its uuid), exists (that person, employer, pay_date and sequence are a paycheck already: nothing changed, the uuid is its) or refused (code and error). Re-running an import is safe. ' +
+      ' Each paycheck is saved whole or not at all, and the answer has a result per paycheck, in order: created (its uuid), exists (that person, employer, pay_date and sequence are a paycheck already: nothing changed, the uuid is its) or refused (code and error; one paid in a closed pay year is refused PAY_YEAR_CLOSED, and its person_uuid and tax_year say which year: both null on every other row). 409 RECORD_BUSY (a pay year being closed or reopened at that moment) fails the whole call and saves nothing: try it again. Re-running an import is safe. ' +
       REFUSALS +
       ' Filing a description for an employer the first time makes its category rule.',
     inputSchema: {
@@ -414,7 +450,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     name: 'link_paycheck_deposits',
     title: 'Link a paycheck’s deposits',
     description:
-      'Set the deposits a paycheck went to: this ledger’s transactions (transactionUuids, all of them; [] unlinks every one), such as a split direct deposit’s two. Find them with list_transactions around the pay date, once they have synced. A link is a reference only: no transfer, and nothing in the budget changes. The answer’s deposits_total is what they add up to: tell the user when it isn’t the net_pay.',
+      'Set the deposits a paycheck went to: this ledger’s transactions (transactionUuids, all of them; [] unlinks every one), such as a split direct deposit’s two. Find them with list_transactions around the pay date, once they have synced. A link is a reference only: no transfer, and nothing in the budget changes. The answer’s deposits_total is what they add up to: tell the user when it isn’t the net_pay. Works in a closed pay year too: a link is no figure of the year.',
     inputSchema: { uuid, transactionUuids: z.array(uuid).max(10) },
     destructive: true,
     handler: async ({ uuid: id, transactionUuids }, { client }) => client.put(apiPath`/api/paychecks/${id}/deposits`, { transaction_uuids: transactionUuids }),
@@ -424,7 +460,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
     name: 'delete_paycheck',
     title: 'Delete a paycheck',
-    description: 'Delete a paycheck by its uuid, with its lines, deposit links and attached documents. Its deposits (transactions) stay.',
+    description: 'Delete a paycheck by its uuid, with its lines, deposit links and attached documents. Its deposits (transactions) stay. ' + PAY_YEAR_CLOSED,
     inputSchema: { uuid },
     destructive: true,
     handler: async ({ uuid: id }, { client }) => client.request('DELETE', apiPath`/api/paychecks/${id}`),
@@ -435,7 +471,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     name: 'attach_paycheck_document',
     title: 'Attach a paycheck document',
     description:
-      'Attach a document (the paystub) to a paycheck: file_name with its kind’s extension (.pdf, .png, .jpg; .doc, .docx, .xls, .xlsx too), and the file’s bytes as content_base64, at most 5 MB once decoded. Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). Answers the attachment.',
+      'Attach a document (the paystub) to a paycheck: file_name with its kind’s extension (.pdf, .png, .jpg; .doc, .docx, .xls, .xlsx too), and the file’s bytes as content_base64, at most 5 MB once decoded. Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). Works in a closed pay year too. Answers the attachment.',
     inputSchema: {
       uuid,
       file_name: z.string().min(1).max(255),

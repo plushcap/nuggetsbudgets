@@ -40,6 +40,9 @@ import type {
   PaycheckEffect,
   PaycheckTaxTreatment,
   TaxTreatment,
+  W2AmountBox,
+  W2Box12Code,
+  W2Box13Flag,
   RetirementPlanSettings,
   RetirementReturnSetId,
   RetirementSpendingCurve,
@@ -1114,15 +1117,17 @@ export const createDefaultPaycheckForm = (startingCategories: readonly string[] 
   line_items: startingCategories.length > 0 ? startingCategories.map((uuid) => createDefaultPaycheckLineItem(uuid)) : [createDefaultPaycheckLineItem()],
 });
 
-/** An employer, in the Add and Edit employer dialog (`employerCreateSchema`): its name and notes, '' for none. */
+/** An employer, in the Add and Edit employer dialog (`employerCreateSchema`): its name, its EIN (box b of its W-2s) and notes, '' for none. */
 export interface EmployerFormData {
   name: string;
+  ein: string;
   notes: string;
 }
 
 /** The dialog's first values: the employer's, or empty to add one. */
-export const createDefaultEmployerForm = (employer: Pick<EmployerResponse, 'name' | 'notes'> | null = null): EmployerFormData => ({
+export const createDefaultEmployerForm = (employer: Pick<EmployerResponse, 'name' | 'ein' | 'notes'> | null = null): EmployerFormData => ({
   name: employer?.name ?? '',
+  ein: employer?.ein ?? '',
   notes: employer?.notes ?? '',
 });
 
@@ -1171,4 +1176,90 @@ export interface PaycheckCategoryRuleFormData {
 export const createDefaultPaycheckCategoryRuleForm = (): PaycheckCategoryRuleFormData => ({
   description: '',
   category_uuid: null,
+});
+
+// ====================================================================
+// W-2s
+// ====================================================================
+
+/** A box 12 line: its code ('' until one is chosen) and its amount as printed (null until entered). */
+export interface W2Box12FormData {
+  code: W2Box12Code | '';
+  amount: number | null;
+}
+
+/** A box 14 line: the employer's label, as printed, and its amount. */
+export interface W2Box14FormData {
+  label: string;
+  amount: number | null;
+}
+
+/** One printed line of boxes 15-20: the texts '' for none, the amounts null for none. */
+export interface W2StateLocalFormData {
+  state: string;
+  employer_state_id: string;
+  state_wages: number | null;
+  state_income_tax: number | null;
+  local_wages: number | null;
+  local_income_tax: number | null;
+  locality: string;
+}
+
+/**
+ * The W-2 form, laid out as the W-2 reads: who and from whom, the year and the W-2's number
+ * (sequence, as text), box b, whether it is a W-2c; each amount box (null for a box left blank,
+ * sent as 0); box 13's checkboxes; and its lines by box (sent as one list, box 12's, then box
+ * 14's, then the state and local lines).
+ */
+export type W2FormData = {
+  person_uuid: string;
+  employer_uuid: string;
+  tax_year: string;
+  sequence: string;
+  employer_ein: string;
+  corrected: boolean;
+  box12: W2Box12FormData[];
+  box14: W2Box14FormData[];
+  state_local: W2StateLocalFormData[];
+  notes: string;
+} & Record<W2AmountBox, number | null> &
+  Record<W2Box13Flag, boolean>;
+
+export const createDefaultW2Box12Line = (): W2Box12FormData => ({ code: '', amount: null });
+export const createDefaultW2Box14Line = (): W2Box14FormData => ({ label: '', amount: null });
+export const createDefaultW2StateLocalLine = (): W2StateLocalFormData => ({
+  state: '',
+  employer_state_id: '',
+  state_wages: null,
+  state_income_tax: null,
+  local_wages: null,
+  local_income_tax: null,
+  locality: '',
+});
+
+/** A new W-2's form: for `taxYear` (last year's, by default: a W-2 comes in January), every box blank. */
+export const createDefaultW2Form = (taxYear: string, values: Partial<Pick<W2FormData, 'person_uuid' | 'employer_uuid'>> = {}): W2FormData => ({
+  person_uuid: values.person_uuid ?? '',
+  employer_uuid: values.employer_uuid ?? '',
+  tax_year: taxYear,
+  sequence: '1',
+  employer_ein: '',
+  corrected: false,
+  wages: null,
+  federal_income_tax: null,
+  social_security_wages: null,
+  social_security_tax: null,
+  medicare_wages: null,
+  medicare_tax: null,
+  social_security_tips: null,
+  allocated_tips: null,
+  dependent_care_benefits: null,
+  nonqualified_plans: null,
+  statutory_employee: false,
+  retirement_plan: false,
+  third_party_sick_pay: false,
+  box12: [],
+  box14: [],
+  state_local: [],
+  notes: '',
 });

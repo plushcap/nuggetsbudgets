@@ -18,6 +18,8 @@ import { registerSettingsTools } from './settings.js';
 import { registerRetirementTools } from './retirement.js';
 import { registerRetirementBasisTools } from './retirementBasis.js';
 import { registerPaycheckTools } from './paychecks.js';
+import { registerW2Tools } from './w2s.js';
+import { registerPayYearTools } from './payYears.js';
 
 export function registerAllTools(server: McpServer, ctx: ToolContext): void {
   registerTaskTools(server, ctx);
@@ -38,4 +40,6 @@ export function registerAllTools(server: McpServer, ctx: ToolContext): void {
   registerRetirementTools(server, ctx);
   registerRetirementBasisTools(server, ctx);
   registerPaycheckTools(server, ctx);
+  registerW2Tools(server, ctx);
+  registerPayYearTools(server, ctx);
 }

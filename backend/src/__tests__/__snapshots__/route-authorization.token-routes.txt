@@ -32,6 +32,7 @@ write  POST   /api/categories
 write  PUT    /api/categories/:uuid
 read   GET    /api/employers
 write  POST   /api/employers
+write  PUT    /api/employers/:uuid
 read   GET    /api/goals
 read   GET    /api/goals/:uuid
 read   GET    /api/goals/:uuid/balance-history
@@ -110,6 +111,8 @@ read   GET    /api/notifications/preferences
 write  PUT    /api/notifications/preferences
 read   GET    /api/notifications/rules
 write  PUT    /api/notifications/rules
+read   GET    /api/pay-years
+read   GET    /api/pay-years/:personUuid/:year
 read   GET    /api/paycheck-categories
 write  POST   /api/paycheck-categories
 write  DELETE /api/paycheck-categories/:uuid
@@ -185,3 +188,9 @@ write  POST   /api/transactions/bulk
 write  PUT    /api/transactions/bulk
 read   GET    /api/transactions/paginated
 write  POST   /api/transfer
+read   GET    /api/w2s
+write  POST   /api/w2s
+write  DELETE /api/w2s/:uuid
+read   GET    /api/w2s/:uuid
+write  PUT    /api/w2s/:uuid
+write  POST   /api/w2s/:uuid/attachments/base64

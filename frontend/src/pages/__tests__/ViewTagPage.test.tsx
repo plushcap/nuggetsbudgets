@@ -113,27 +113,36 @@ describe('ViewTagPage', () => {
   });
 
   it('sums this calendar year and this calendar month in the band, and names the largest child tag', async () => {
-    const server = api((req) => {
-      const start = req.query.get('start_date') ?? '';
-      const end = req.query.get('end_date');
-      if (end?.endsWith('-12-31')) return [slice(ferry, -40, 2), slice(hotel, -300.5, 3)];
-      if (end && start.endsWith('-01')) return [slice(hotel, -75.25, 1)];
-      return [];
-    });
-    renderPage();
-    expect(await screen.findByText('($340.50)')).toBeInTheDocument(); // this year
-    expect(screen.getByText('Across 3 child tags')).toBeInTheDocument();
-    expect(await screen.findByText('($75.25)')).toBeInTheDocument(); // this month
-    expect(screen.getByText('1 transaction')).toBeInTheDocument();
-    const band = within(screen.getByRole('group', { name: 'Holiday at a glance' }));
-    expect(band.getByText('Largest')).toBeInTheDocument();
-    expect(band.getByText('Hotel')).toBeInTheDocument();
-    expect(band.getByText('($300.50)')).toBeInTheDocument();
+    // A day well inside a month and a year, so the test doesn't depend on the day it runs: in
+    // December this month also ends on 31 December, and it read as the year.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-15T12:00:00Z'));
+    try {
+      const server = api((req) => {
+        const start = req.query.get('start_date') ?? '';
+        const end = req.query.get('end_date');
+        // The year is 1 January to 31 December; a month starts on the 1st (December's ends on the 31st too).
+        if (start.endsWith('-01-01') && end?.endsWith('-12-31')) return [slice(ferry, -40, 2), slice(hotel, -300.5, 3)];
+        if (end && start.endsWith('-01')) return [slice(hotel, -75.25, 1)];
+        return [];
+      });
+      renderPage();
+      expect(await screen.findByText('($340.50)')).toBeInTheDocument(); // this year
+      expect(screen.getByText('Across 3 child tags')).toBeInTheDocument();
+      expect(await screen.findByText('($75.25)')).toBeInTheDocument(); // this month
+      expect(screen.getByText('1 transaction')).toBeInTheDocument();
+      const band = within(screen.getByRole('group', { name: 'Holiday at a glance' }));
+      expect(band.getByText('Largest')).toBeInTheDocument();
+      expect(band.getByText('Hotel')).toBeInTheDocument();
+      expect(band.getByText('($300.50)')).toBeInTheDocument();
 
-    const ranges = server.calls('GET /tags/:uuid/breakdown').map((req) => `${req.query.get('start_date')}..${req.query.get('end_date')}`);
-    const year = String(new Date().getFullYear());
-    expect(ranges).toContain(`${year}-01-01..${year}-12-31`);
-    expect(server.unhandled).toEqual([]);
+      const ranges = server.calls('GET /tags/:uuid/breakdown').map((req) => `${req.query.get('start_date')}..${req.query.get('end_date')}`);
+      expect(ranges).toContain('2026-01-01..2026-12-31');
+      expect(ranges).toContain('2026-11-01..2026-11-30');
+      expect(server.unhandled).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("gives the breadcrumb the tag's parents, top-level first, and shows its facts and all-time totals", async () => {

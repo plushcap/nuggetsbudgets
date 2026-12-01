@@ -2,12 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, matchRoutes } from 'react-router-dom';
 import { Theme } from '@radix-ui/themes';
 import InvestmentsTabs, { INVESTMENT_TABS } from '../InvestmentsTabs';
 import ReportTabs, { REPORT_TABS } from '../ReportTabs';
 import BankConnectionTabs, { bankConnectionTabs } from '../BankConnectionTabs';
 import InvestmentEventTabs, { INVESTMENT_EVENT_TABS } from '../InvestmentEventTabs';
+import PaycheckTabs, { PAYCHECK_TABS } from '../paychecks/PaycheckTabs';
 import { currentRoute, routesOf } from '../TabNav';
 
 const role = vi.hoisted(() => ({ orgRole: null as 'admin' | 'member' | null, tenantRole: 'member' as 'admin' | 'member' | null, isDeploymentAdmin: false }));
@@ -207,5 +208,49 @@ describe('InvestmentEventTabs', () => {
     for (const route of routesOf(INVESTMENT_EVENT_TABS)) {
       expect(currentRoute(INVESTMENT_TABS, route).tab?.label, route).toBe('Activity');
     }
+  });
+});
+
+describe('PaycheckTabs', () => {
+  it('has Paychecks, W-2s and Pay years', () => {
+    at('/paychecks', <PaycheckTabs />);
+    expect(links('Paychecks')).toEqual(['Paychecks', 'W-2s', 'Pay years']);
+    expect(current('Paychecks')).toEqual(['Paychecks']);
+  });
+
+  it('gives every /paychecks route of the app a tab, and names only routes the app has', () => {
+    const paycheckRoutes = [...APP_ROUTES].filter((route) => route === '/paychecks' || route.startsWith('/paychecks/'));
+    expect(paycheckRoutes).toHaveLength(10);
+    const placed = new Set(routesOf(PAYCHECK_TABS));
+    expect(paycheckRoutes.filter((route) => !placed.has(route))).toEqual([]);
+    expect(routesOf(PAYCHECK_TABS).filter((route) => !APP_ROUTES.has(route))).toEqual([]);
+  });
+
+  it.each([
+    ['/paychecks/new', 'Paychecks'],
+    ['/paychecks/abc', 'Paychecks'],
+    ['/paychecks/abc/edit', 'Paychecks'],
+    // Written out, /paychecks/w2s wins over the paycheck's pattern that also fits it.
+    ['/paychecks/w2s', 'W-2s'],
+    ['/paychecks/w2s/new', 'W-2s'],
+    ['/paychecks/w2s/abc', 'W-2s'],
+    ['/paychecks/w2s/abc/edit', 'W-2s'],
+    // Written out, /paychecks/pay-years wins over the paycheck's pattern too.
+    ['/paychecks/pay-years', 'Pay years'],
+    ['/paychecks/pay-years/abc/2025', 'Pay years'],
+  ])('on %s the %s tab is current', (route, tab) => {
+    at(route, <PaycheckTabs />);
+    expect(current('Paychecks')).toEqual([tab]);
+  });
+
+  it.each([
+    ['/paychecks/pay-years', '/paychecks/pay-years'],
+    ['/paychecks/pay-years/abc/2025', '/paychecks/pay-years/:personUuid/:year'],
+    ['/paychecks/w2s', '/paychecks/w2s'],
+    ['/paychecks/abc', '/paychecks/:uuid'],
+    ['/paychecks/abc/edit', '/paychecks/:uuid/edit'],
+  ])('the app opens %s on its own route, not a paycheck’s', (address, route) => {
+    const routes = routePaths(source('App.tsx')).map((path) => ({ path }));
+    expect(matchRoutes(routes, address)?.map((match) => match.route.path)).toEqual([route]);
   });
 });

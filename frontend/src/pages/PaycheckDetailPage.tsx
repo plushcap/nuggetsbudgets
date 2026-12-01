@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button, Flex, Link as TextLink, Text } from '@radix-ui/themes';
 import { Trash2 } from 'lucide-react';
@@ -11,7 +11,8 @@ import { formatCalendarDate } from '../utils/dateUtils';
 import { apiErrorMessage, errorStatus } from '../utils/errors';
 import { logger } from '../utils/logger';
 import { asPrinted, hoursText, rateText, treatmentLabel } from '../utils/paychecks';
-import PageContainer from '../components/PageContainer';
+import { payDateYear, payYearClosedRefusal, type PayYearRefusal } from '../utils/payYears';
+import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
 import LoadError from '../components/LoadError';
@@ -22,6 +23,7 @@ import SectionCard from '../components/SectionCard';
 import Notice from '../components/Notice';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import PaycheckDocumentsCard from '../components/paychecks/PaycheckDocumentsCard';
+import { PayYearLockNotice, PayYearRefusalNotice, usePayYearLock } from '../components/payYears/PayYearLock';
 import { eyebrowText } from '../components/Eyebrow';
 import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
 import { useBreadcrumb } from '../components/shell/pageChrome';
@@ -144,6 +146,10 @@ const DepositsCard: React.FC<{ paycheck: PaycheckResponse }> = ({ paycheck }) =>
  * prints them (with their hours and rate where the stub gave them) and the group's total, in the
  * ledger's group order (`totals` lists the groups with line items in it), a group in neither gross
  * nor net pay said to be apart. Then the facts, the linked deposits and the documents.
+ *
+ * While its pay year (its person's, by its pay date) is closed, it says so, with a link to the
+ * year, and Edit and Delete are off: the server refuses them (409 PAY_YEAR_CLOSED) until a ledger
+ * admin reopens the year. Its deposits and documents can still change.
  */
 const PaycheckDetailPage: React.FC = () => {
   const { uuid } = useParams<{ uuid: string }>();
@@ -155,6 +161,9 @@ const PaycheckDetailPage: React.FC = () => {
   const { confirmAsync, dialogProps } = useConfirmation();
   const paycheck = paycheckQuery.data;
   useBreadcrumb([], paycheck ? day(paycheck.pay_date) : undefined);
+  const lock = usePayYearLock(paycheck?.person.uuid, paycheck ? payDateYear(paycheck.pay_date) : undefined);
+  /** A delete the server refused because the year was closed meanwhile. */
+  const [refusal, setRefusal] = useState<PayYearRefusal | null>(null);
 
   if (paycheckQuery.isLoading) {
     return (
@@ -202,15 +211,20 @@ const PaycheckDetailPage: React.FC = () => {
       icon: <Trash2 size={24} />,
     });
     if (!confirmed) return;
+    setRefusal(null);
     try {
       await deleteMutation.mutateAsync(paycheck.uuid);
       toast.success('Paycheck deleted');
       navigate('/paychecks');
     } catch (error) {
       logger.error({ err: error, paycheckUuid: paycheck.uuid }, 'Failed to delete paycheck');
-      toast.error(apiErrorMessage(error, 'Failed to delete the paycheck'));
+      const closed = payYearClosedRefusal(error);
+      if (closed) setRefusal(closed);
+      else toast.error(apiErrorMessage(error, 'Failed to delete the paycheck'));
     }
   };
+  const year = payDateYear(paycheck.pay_date);
+  const locked = lock.closed || refusal !== null;
 
   const period = periodText(paycheck.period_start, paycheck.period_end);
   const facts: KeyValueItem[] = [
@@ -231,46 +245,59 @@ const PaycheckDetailPage: React.FC = () => {
         backLabel="Back to paychecks"
         actions={
           <>
-            <Button size="3" variant="soft" color="red" onClick={() => void requestDelete()} loading={deleteMutation.isPending}>
+            <Button size="3" variant="soft" color="red" onClick={() => void requestDelete()} loading={deleteMutation.isPending} disabled={locked}>
               Delete
             </Button>
-            <Button size="3" asChild>
-              <Link to={`/paychecks/${paycheck.uuid}/edit`}>Edit</Link>
-            </Button>
+            {locked ? (
+              <Button size="3" disabled>
+                Edit
+              </Button>
+            ) : (
+              <Button size="3" asChild>
+                <Link to={`/paychecks/${paycheck.uuid}/edit`}>Edit</Link>
+              </Button>
+            )}
           </>
         }
       />
-      <DetailLayout
-        side={
-          <>
-            <KeyValueList title="Paycheck" items={facts} labels="whole" />
-            {paycheck.notes && (
-              <SectionCard label="Notes" padded>
-                <Text as="p" size="2" className="whitespace-pre-wrap">
-                  {paycheck.notes}
-                </Text>
-              </SectionCard>
-            )}
-            <DepositsCard paycheck={paycheck} />
-            <PaycheckDocumentsCard
-              paycheckUuid={paycheck.uuid}
-              attachments={attachmentsQuery.data?.attachments ?? EMPTY_LIST}
-              confirmAsync={confirmAsync}
-              loading={attachmentsQuery.isLoading}
-              loadError={
-                attachmentsQuery.isError && !attachmentsQuery.data
-                  ? { onRetry: () => void attachmentsQuery.refetch(), retrying: attachmentsQuery.isFetching }
-                  : undefined
-              }
-            />
-          </>
-        }
-      >
-        <Statement paycheck={paycheck} />
-        {paycheck.totals.map((total) => (
-          <GroupCard key={total.group.uuid} group={total.group} items={itemsOf(total.group)} total={total.amount} />
-        ))}
-      </DetailLayout>
+      <PageStack>
+        {refusal ? (
+          <PayYearRefusalNotice refusal={refusal} />
+        ) : (
+          lock.closed && <PayYearLockNotice personUuid={paycheck.person.uuid} personName={paycheck.person.name} year={year} />
+        )}
+        <DetailLayout
+          side={
+            <>
+              <KeyValueList title="Paycheck" items={facts} labels="whole" />
+              {paycheck.notes && (
+                <SectionCard label="Notes" padded>
+                  <Text as="p" size="2" className="whitespace-pre-wrap">
+                    {paycheck.notes}
+                  </Text>
+                </SectionCard>
+              )}
+              <DepositsCard paycheck={paycheck} />
+              <PaycheckDocumentsCard
+                paycheckUuid={paycheck.uuid}
+                attachments={attachmentsQuery.data?.attachments ?? EMPTY_LIST}
+                confirmAsync={confirmAsync}
+                loading={attachmentsQuery.isLoading}
+                loadError={
+                  attachmentsQuery.isError && !attachmentsQuery.data
+                    ? { onRetry: () => void attachmentsQuery.refetch(), retrying: attachmentsQuery.isFetching }
+                    : undefined
+                }
+              />
+            </>
+          }
+        >
+          <Statement paycheck={paycheck} />
+          {paycheck.totals.map((total) => (
+            <GroupCard key={total.group.uuid} group={total.group} items={itemsOf(total.group)} total={total.amount} />
+          ))}
+        </DetailLayout>
+      </PageStack>
       <ConfirmationDialog {...dialogProps} />
     </PageContainer>
   );

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { amountCents, centsAmount } from './budgetTotals.js';
 import { calendarDay, decimalInput, isNonNegativeDecimal, moneyInput, queryBoolean, queryCalendarDay, queryEnum, queryPage, queryUuid } from './primitives.js';
 import { dayText, instant, nullableDayText, nullableResponseAmount, nullableResponseDecimal, responseAmount, responseCount } from './responses.js';
+import { einInput } from './w2s.js';
 
 /**
  * Paychecks: each paystub's gross-to-net detail, kept apart from the accounts and the budget
@@ -52,12 +53,24 @@ export type PaycheckTaxTreatment = z.infer<typeof paycheckTaxTreatment>;
  * paycheck_categories.counts_as, optional on a category: what its line items mean to the features
  * that read paychecks (the retirement plan reads pay, deferrals, the match and premiums). A
  * category without one is counted in its group's totals and nowhere else.
+ *
+ * Taxes and FSA contributions come in the kinds a W-2 reports apart (federal, state and local
+ * income tax in boxes 2, 17 and 19; Social Security and Medicare in boxes 4 and 6; dependent care
+ * in box 10), so a category says which box its line items belong to. The broad `income_tax`,
+ * `payroll_tax` and `fsa_contribution` stay, for a category that is none of those kinds or doesn't
+ * say which. Pay years (payYears.ts) read the kinds apart, box by box.
  */
 export const PAYCHECK_COUNTS_AS = [
   'regular_pay',
   'irregular_pay',
   'commission_pay',
+  'federal_income_tax',
+  'state_income_tax',
+  'local_income_tax',
   'income_tax',
+  'social_security_tax',
+  'medicare_tax',
+  'state_disability_tax',
   'payroll_tax',
   'pretax_retirement_deferral',
   'roth_retirement_deferral',
@@ -66,6 +79,8 @@ export const PAYCHECK_COUNTS_AS = [
   'employer_retirement_match',
   'hsa_contribution',
   'employer_hsa_contribution',
+  'health_fsa_contribution',
+  'dependent_care_fsa_contribution',
   'fsa_contribution',
   'health_premium',
 ] as const;
@@ -80,7 +95,13 @@ export const PAYCHECK_COUNTS_AS_EFFECT: Readonly<Record<PaycheckCountsAs, Payche
   regular_pay: 'adds_to_gross',
   irregular_pay: 'adds_to_gross',
   commission_pay: 'adds_to_gross',
+  federal_income_tax: 'comes_off_net',
+  state_income_tax: 'comes_off_net',
+  local_income_tax: 'comes_off_net',
   income_tax: 'comes_off_net',
+  social_security_tax: 'comes_off_net',
+  medicare_tax: 'comes_off_net',
+  state_disability_tax: 'comes_off_net',
   payroll_tax: 'comes_off_net',
   pretax_retirement_deferral: 'comes_off_net',
   roth_retirement_deferral: 'comes_off_net',
@@ -89,6 +110,8 @@ export const PAYCHECK_COUNTS_AS_EFFECT: Readonly<Record<PaycheckCountsAs, Payche
   employer_retirement_match: 'no_effect',
   hsa_contribution: 'comes_off_net',
   employer_hsa_contribution: 'no_effect',
+  health_fsa_contribution: 'comes_off_net',
+  dependent_care_fsa_contribution: 'comes_off_net',
   fsa_contribution: 'comes_off_net',
   health_premium: 'comes_off_net',
 };
@@ -99,13 +122,21 @@ export const PAYCHECK_COUNTS_AS_EFFECT: Readonly<Record<PaycheckCountsAs, Payche
  * has exactly that treatment; the others choose their own.
  */
 export const PAYCHECK_COUNTS_AS_TREATMENT: Readonly<Partial<Record<PaycheckCountsAs, PaycheckTaxTreatment | null>>> = {
+  federal_income_tax: null,
+  state_income_tax: null,
+  local_income_tax: null,
   income_tax: null,
+  social_security_tax: null,
+  medicare_tax: null,
+  state_disability_tax: null,
   payroll_tax: null,
   pretax_retirement_deferral: 'pre_tax',
   roth_retirement_deferral: 'after_tax',
   after_tax_retirement_deferral: 'after_tax',
   retirement_loan_repayment: 'after_tax',
   hsa_contribution: 'pre_tax',
+  health_fsa_contribution: 'pre_tax',
+  dependent_care_fsa_contribution: 'pre_tax',
   fsa_contribution: 'pre_tax',
 };
 
@@ -184,11 +215,16 @@ export const paycheckCategoryPath = (groupName: string, categoryName: string): s
 const nameText = (what: string) => z.string().trim().min(1, `${what} is required.`).max(100, `${what} must be 100 characters or fewer.`);
 const notesText = z.string().trim().max(1000, 'Notes must be 1000 characters or fewer.').nullable();
 
-/** POST /api/employers. */
-export const employerCreateSchema = z.object({ name: nameText('The employer’s name'), notes: notesText.optional() });
+/** POST /api/employers. `ein`: its employer identification number as its W-2s print it (box b), to match a W-2 to it by. */
+export const employerCreateSchema = z.object({ name: nameText('The employer’s name'), ein: einInput.nullable().optional(), notes: notesText.optional() });
 export type EmployerCreateBody = z.infer<typeof employerCreateSchema>;
-/** PUT /api/employers/:uuid: what is given changes; `archived: true` hides it from the pickers. */
-export const employerUpdateSchema = z.object({ name: nameText('The employer’s name').optional(), notes: notesText.optional(), archived: z.boolean().optional() });
+/** PUT /api/employers/:uuid: what is given changes (`ein: null` clears it); `archived: true` hides it from the pickers. */
+export const employerUpdateSchema = z.object({
+  name: nameText('The employer’s name').optional(),
+  ein: einInput.nullable().optional(),
+  notes: notesText.optional(),
+  archived: z.boolean().optional(),
+});
 export type EmployerUpdateBody = z.infer<typeof employerUpdateSchema>;
 
 /**
@@ -380,13 +416,15 @@ export type EmployerListQuery = z.infer<typeof employerListQuery>;
 // Answers
 // ---------------------------------------------------------------------------
 
-/** An employer (GET /api/employers, and on a paycheck). */
+/** An employer (GET /api/employers, and on a paycheck). `ein` is box b of its W-2s, as printed; not unique. */
 export const employerResponseSchema = z.object({
   uuid: z.uuid(),
   name: z.string(),
+  ein: z.string().nullable(),
   notes: z.string().nullable(),
   archived: z.boolean(),
   paycheck_count: responseCount,
+  w2_count: responseCount,
   created_at: instant,
   updated_at: instant,
 });
@@ -545,13 +583,20 @@ export const paycheckListResponseSchema = z.object({
 });
 export type PaycheckListResponse = z.infer<typeof paycheckListResponseSchema>;
 
-/** One row of POST /api/paychecks/bulk's answer, in the order sent. `exists`: that person, employer, pay date and sequence were already there (nothing changed). */
+/**
+ * One row of POST /api/paychecks/bulk's answer, in the order sent. `exists`: that person, employer,
+ * pay date and sequence were already there (nothing changed). A row `refused` with PAY_YEAR_CLOSED
+ * names the closed pay year, as the refusal of one paycheck does (`person_uuid`, `tax_year`); both
+ * are null on every other row.
+ */
 export const paycheckBulkResultSchema = z.object({
   index: z.number().int(),
   status: z.enum(['created', 'exists', 'refused']),
   uuid: z.uuid().nullable(),
   code: z.string().nullable(),
   error: z.string().nullable(),
+  person_uuid: z.uuid().nullable(),
+  tax_year: z.number().int().nullable(),
 });
 export const paycheckBulkResponseSchema = z.object({ results: z.array(paycheckBulkResultSchema), created: z.number().int(), exists: z.number().int(), refused: z.number().int() });
 export type PaycheckBulkResponse = z.infer<typeof paycheckBulkResponseSchema>;
@@ -583,7 +628,11 @@ export const paycheckReportSchema = z.object({
 });
 export type PaycheckReport = z.infer<typeof paycheckReportSchema>;
 
-/** Refusal codes the paycheck routes answer (DomainError codes). */
+/**
+ * Refusal codes the paycheck routes answer (DomainError codes). PAY_YEAR_CLOSED: the paycheck's
+ * year (its pay date's) is a closed pay year of its person (payYears.ts), RECORD_BUSY that year
+ * was being closed or reopened at the same time.
+ */
 export const PAYCHECK_ERROR_CODES = [
   'PAYCHECK_TOTALS_MISMATCH',
   'PAYCHECK_NOT_FOUND',
@@ -604,5 +653,7 @@ export const PAYCHECK_ERROR_CODES = [
   'RULE_EXISTS',
   'INVALID_REFERENCE',
   'PAYCHECK_NOT_SAVED',
+  'PAY_YEAR_CLOSED',
+  'RECORD_BUSY',
 ] as const;
 export type PaycheckErrorCode = (typeof PAYCHECK_ERROR_CODES)[number];

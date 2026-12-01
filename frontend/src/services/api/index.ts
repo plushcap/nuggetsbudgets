@@ -67,6 +67,12 @@ export * from './retirementBasis';
 // Re-export all paycheck operations (paychecks, employers, paycheck categories and rules)
 export * from './paychecks';
 
+// Re-export all W-2 operations (W-2s and their documents)
+export * from './w2s';
+
+// Re-export all pay year operations (each person's tax year: its comparison, closing and reopening)
+export * from './payYears';
+
 // Re-export all net worth operations
 export * from './networth';
 

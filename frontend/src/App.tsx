@@ -50,6 +50,12 @@ const PaychecksPage = lazy(() => import('./pages/PaychecksPage'));
 const PaycheckDetailPage = lazy(() => import('./pages/PaycheckDetailPage'));
 const AddPaycheckPage = lazy(() => import('./pages/AddPaycheckPage'));
 const EditPaycheckPage = lazy(() => import('./pages/EditPaycheckPage'));
+const W2sPage = lazy(() => import('./pages/W2sPage'));
+const W2DetailPage = lazy(() => import('./pages/W2DetailPage'));
+const AddW2Page = lazy(() => import('./pages/AddW2Page'));
+const EditW2Page = lazy(() => import('./pages/EditW2Page'));
+const PayYearsPage = lazy(() => import('./pages/PayYearsPage'));
+const PayYearPage = lazy(() => import('./pages/PayYearPage'));
 const TasksPage = lazy(() => import('./pages/TasksPage'));
 const AnnotationsInboxPage = lazy(() => import('./pages/AnnotationsInboxPage'));
 const CategoriesPage = lazy(() => import('./pages/CategoriesPage'));
@@ -153,6 +159,12 @@ function App() {
                 <Route path="/paychecks/new" element={<AddPaycheckPage />} />
                 <Route path="/paychecks/:uuid" element={<PaycheckDetailPage />} />
                 <Route path="/paychecks/:uuid/edit" element={<EditPaycheckPage />} />
+                <Route path="/paychecks/w2s" element={<W2sPage />} />
+                <Route path="/paychecks/w2s/new" element={<AddW2Page />} />
+                <Route path="/paychecks/w2s/:uuid" element={<W2DetailPage />} />
+                <Route path="/paychecks/w2s/:uuid/edit" element={<EditW2Page />} />
+                <Route path="/paychecks/pay-years" element={<PayYearsPage />} />
+                <Route path="/paychecks/pay-years/:personUuid/:year" element={<PayYearPage />} />
                 <Route path="/tasks" element={<TasksPage />} />
                 <Route path="/activity" element={<AnnotationsInboxPage />} />
                 <Route path="/budgets" element={<BudgetPage />} />

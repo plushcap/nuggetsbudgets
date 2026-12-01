@@ -8,6 +8,7 @@ import { apiError, mockApi, type ApiRoute } from '../../test/apiServer';
 import { pinTimeZone } from '../../test/timeZone';
 import { uuidFor } from '../../test/fixtures';
 import { category, categoryAt, defaultTree, employer, groupOf, lineItem, paycheck, person } from '../../test/paycheckFixtures';
+import { closedPayYearOf, openPayYearRoute, payYearClosedAnswer, payYearSummary } from '../../test/payYearFixtures';
 import PaycheckDetailPage from '../PaycheckDetailPage';
 
 /**
@@ -15,6 +16,8 @@ import PaycheckDetailPage from '../PaycheckDetailPage';
  * group's line items as printed (with hours and rate) and its total, a group paid on top apart,
  * the deposits against net pay, the documents.
  */
+
+vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() }, toast: { success: vi.fn(), error: vi.fn() } }));
 
 const robin = person(1, 'Robin');
 const acme = employer(1, 'Acme Corp');
@@ -59,6 +62,7 @@ const show = (routes: Record<string, ApiRoute> = {}) => {
     'GET /settings/general': [],
     'GET /paychecks/:uuid': record,
     'GET /paychecks/:uuid/attachments': { attachments: [doc] },
+    'GET /pay-years/:personUuid/:year': openPayYearRoute(robin),
     ...routes,
   });
   return renderWithProviders(
@@ -158,6 +162,56 @@ describe('A paycheck', () => {
     expect(await card.findByText('stub-2026-11-13.pdf')).toBeInTheDocument();
     expect(card.getByText('1 file')).toBeInTheDocument();
     expect(card.queryByText('The documents didn’t load')).toBeNull();
+  });
+
+  it('says its pay year is closed, with a link to the year, and keeps Edit and Delete off', async () => {
+    show({ 'GET /pay-years/:personUuid/:year': closedPayYearOf(robin, 2026) });
+    const notice = (await screen.findByText('2026 is closed')).closest('.rt-CalloutRoot') as HTMLElement;
+    expect(notice).toHaveTextContent('2026 is closed for Robin: its paychecks and W-2s can’t be changed. A ledger admin can reopen it from Pay years.');
+    expect(within(notice).getByRole('link', { name: 'Open the 2026 pay year' })).toHaveAttribute('href', `/paychecks/pay-years/${robin.uuid}/2026`);
+    // The year is the pay date's, and the person the paycheck's.
+    expect(api.calls('GET /pay-years/:personUuid/:year')[0]?.params).toEqual({ personUuid: robin.uuid, year: '2026' });
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled();
+    expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+    // Its documents can still change.
+    expect(await screen.findByText('stub-2026-11-13.pdf')).toBeInTheDocument();
+  });
+
+  it('says nothing of a lock while its year is open', async () => {
+    show();
+    expect(await screen.findByRole('link', { name: 'Edit' })).toBeInTheDocument();
+    await waitFor(() => expect(api.calls('GET /pay-years/:personUuid/:year')).toHaveLength(1));
+    expect(screen.queryByText('2026 is closed')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
+  });
+
+  it('says so, with the server’s words and a link to the year, when a delete is refused because the year was closed meanwhile', async () => {
+    const user = userEvent.setup();
+    const toast = (await import('react-hot-toast')).default;
+    vi.mocked(toast.error).mockClear();
+    let closed = false;
+    show({
+      'GET /pay-years/:personUuid/:year': () => (closed ? closedPayYearOf(robin, 2026) : payYearSummary({ person: robin, tax_year: 2026, year_ended: false })),
+      'DELETE /paychecks/:uuid': () => {
+        closed = true;
+        return payYearClosedAnswer(robin, 2026);
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+    const refusal = (await screen.findByText('The 2026 pay year is closed')).closest('.rt-CalloutRoot') as HTMLElement;
+    expect(refusal).toHaveAttribute('role', 'alert');
+    // The server's words, in Ledger wording.
+    expect(refusal).toHaveTextContent('This person’s 2026 pay year is closed, so its paychecks and W-2s can’t be changed. A ledger admin can reopen it from Pay years.');
+    expect(within(refusal).getByRole('link', { name: 'Open the 2026 pay year' })).toHaveAttribute('href', `/paychecks/pay-years/${robin.uuid}/2026`);
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled();
+    // The year is read again, so the page knows it is closed now.
+    await waitFor(() => expect(api.calls('GET /pay-years/:personUuid/:year').length).toBeGreaterThan(1));
+    // Said once, on the page: not a toast as well, and the page stays.
+    expect(vi.mocked(toast.error)).not.toHaveBeenCalled();
+    expect(screen.queryByText('The list')).toBeNull();
   });
 
   it('says it isn’t there for a 404', async () => {

@@ -4,22 +4,28 @@ import { Button } from '@radix-ui/themes';
 import { usePaycheckQuery } from '../hooks/queries';
 import { formatCalendarDate } from '../utils/dateUtils';
 import { apiErrorMessage, errorStatus } from '../utils/errors';
-import PageContainer from '../components/PageContainer';
+import { payDateYear } from '../utils/payYears';
+import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
 import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
 import PaycheckForm, { paycheckFormFrom } from '../components/paychecks/PaycheckForm';
+import { PayYearLockNotice, usePayYearLock } from '../components/payYears/PayYearLock';
 import { eyebrowText } from '../components/Eyebrow';
 import { useBreadcrumb } from '../components/shell/pageChrome';
 
-/** Edit a paycheck: /paychecks/:uuid/edit. Its header and every line item are saved together (PUT replaces them). */
+/**
+ * Edit a paycheck: /paychecks/:uuid/edit. Its header and every line item are saved together (PUT
+ * replaces them). While its pay year is closed the page says so and the form can't be saved.
+ */
 const EditPaycheckPage: React.FC = () => {
   const { uuid } = useParams<{ uuid: string }>();
   const query = usePaycheckQuery(uuid);
   const paycheck = query.data;
   const payDay = paycheck ? formatCalendarDate(paycheck.pay_date, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
   useBreadcrumb(paycheck ? [{ label: payDay, to: `/paychecks/${paycheck.uuid}` }] : [], 'Edit');
+  const lock = usePayYearLock(paycheck?.person.uuid, paycheck ? payDateYear(paycheck.pay_date) : undefined);
 
   if (query.isLoading) {
     return (
@@ -65,7 +71,10 @@ const EditPaycheckPage: React.FC = () => {
         backPath={`/paychecks/${paycheck.uuid}`}
         backLabel="Back to the paycheck"
       />
-      <PaycheckForm key={paycheck.uuid} paycheck={paycheck} initial={paycheckFormFrom(paycheck)} cancelPath={`/paychecks/${paycheck.uuid}`} />
+      <PageStack>
+        {lock.closed && <PayYearLockNotice personUuid={paycheck.person.uuid} personName={paycheck.person.name} year={payDateYear(paycheck.pay_date)} />}
+        <PaycheckForm key={paycheck.uuid} paycheck={paycheck} initial={paycheckFormFrom(paycheck)} cancelPath={`/paychecks/${paycheck.uuid}`} locked={lock.closed} />
+      </PageStack>
     </PageContainer>
   );
 };

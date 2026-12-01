@@ -530,7 +530,7 @@ describe('paycheck routes', () => {
       expect(medical?.rule_count).toBeGreaterThan(0);
       expect(health?.line_count).toBe(health?.categories.reduce((sum, c) => sum + c.line_count, 0));
       const taxes = groups.find((g) => g.default_key === 'taxes');
-      expect(taxes?.categories.find((c) => c.default_key === 'federal_income_tax')).toMatchObject({ tax_treatment: null, counts_as: 'income_tax', path: 'Taxes › Federal income tax' });
+      expect(taxes?.categories.find((c) => c.default_key === 'federal_income_tax')).toMatchObject({ tax_treatment: null, counts_as: 'federal_income_tax', path: 'Taxes › Federal income tax' });
       expect(groups.flatMap((g) => g.categories).find((c) => c.default_key === 'roth_retirement_deferral')).toMatchObject({ tax_treatment: 'after_tax', counts_as: 'roth_retirement_deferral' });
     });
 

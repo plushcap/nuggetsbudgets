@@ -44,7 +44,17 @@ import { SMALL_TEXT } from '../components/templateStyles';
 import NotFoundPage from './NotFoundPage';
 
 const BASE = '/settings/employers';
+/** Columns a phone's table leaves out; the EIN moves under the name there. */
+const DESKTOP_ONLY = 'max-sm:hidden';
+const PHONE_ONLY = 'sm:hidden';
 const paychecksWords = (count: number) => `${count} ${count === 1 ? 'paycheck' : 'paychecks'}`;
+const w2sWords = (count: number) => `${count} ${count === 1 ? 'W-2' : 'W-2s'}`;
+
+/** What names an employer, so it is archived rather than deleted: "26 paychecks and 2 W-2s". */
+const recordsWords = (employer: EmployerResponse) =>
+  [employer.paycheck_count > 0 ? paychecksWords(employer.paycheck_count) : null, employer.w2_count > 0 ? w2sWords(employer.w2_count) : null]
+    .filter(Boolean)
+    .join(' and ');
 
 /**
  * Settings → Employers: who pays the household's paychecks, at /settings/employers, and each
@@ -58,7 +68,7 @@ const EmployersSettingsPage: React.FC = () => (
   </Routes>
 );
 
-/** The employers: add, rename, archive (hidden from the pickers, its paychecks kept), delete one with no paychecks. */
+/** The employers: add, rename, archive (hidden from the pickers, its paychecks and W-2s kept), delete one with neither. */
 const EmployerListPage: React.FC = () => {
   const navigate = useNavigate();
   const [showArchived, setShowArchived] = useState(false);
@@ -80,10 +90,11 @@ const EmployerListPage: React.FC = () => {
   };
 
   const requestDelete = async (employer: EmployerResponse) => {
-    if (employer.paycheck_count > 0) {
+    if (employer.paycheck_count > 0 || employer.w2_count > 0) {
+      const has = employer.paycheck_count > 0 && employer.w2_count > 0 ? 'paychecks and W-2s' : employer.paycheck_count > 0 ? 'paychecks' : 'W-2s';
       await confirmAsync({
-        title: `“${employer.name}” has paychecks`,
-        message: `${paychecksWords(employer.paycheck_count)} name it, so it stays. Archive it instead: it leaves the pickers, and its paychecks keep it.`,
+        title: `“${employer.name}” has ${has}`,
+        message: `${recordsWords(employer)} name it, so it stays. Archive it instead: it leaves the pickers, and its ${has} keep it.`,
         confirmText: 'OK',
         variant: 'info',
       });
@@ -91,7 +102,7 @@ const EmployerListPage: React.FC = () => {
     }
     const confirmed = await confirmAsync({
       title: 'Delete employer',
-      message: `Delete “${employer.name}” and its category rules? It has no paychecks.`,
+      message: `Delete “${employer.name}” and its category rules? It has no paychecks or W-2s.`,
       confirmText: 'Delete',
       variant: 'danger',
       icon: <Trash2 size={24} />,
@@ -102,10 +113,15 @@ const EmployerListPage: React.FC = () => {
       toast.success(`${employer.name} deleted`);
     } catch (error) {
       logger.error({ err: error, uuid: employer.uuid }, 'Failed to delete employer');
+      const code = errorCode(error);
+      // Its counts were out of date: fetched again, the next Delete offers to archive it.
+      if (code === 'EMPLOYER_HAS_PAYCHECKS' || code === 'EMPLOYER_HAS_W2S') void query.refetch();
       toast.error(
-        errorCode(error) === 'EMPLOYER_HAS_PAYCHECKS'
+        code === 'EMPLOYER_HAS_PAYCHECKS'
           ? apiErrorMessage(error, 'It has paychecks now: archive it instead.')
-          : apiErrorMessage(error, 'Failed to delete the employer'),
+          : code === 'EMPLOYER_HAS_W2S'
+            ? apiErrorMessage(error, 'It has W-2s now: archive it instead.')
+            : apiErrorMessage(error, 'Failed to delete the employer'),
       );
     }
   };
@@ -114,7 +130,7 @@ const EmployerListPage: React.FC = () => {
     <SettingsPageHeader
       eyebrow="Settings · This ledger"
       title="Employers"
-      subtitle="Who pays the household’s paychecks, and each one’s category rules: how its stub’s line items are filed."
+      subtitle="Who pays the household’s paychecks and issues its W-2s, and each one’s category rules: how its stub’s line items are filed."
       primaryAction={{ label: 'Add employer', onClick: () => setEditing({ employer: null }) }}
     />
   );
@@ -162,7 +178,9 @@ const EmployerListPage: React.FC = () => {
             <Table.Header>
               <Table.Row>
                 <Table.ColumnHeaderCell>Employer</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell className={DESKTOP_ONLY}>EIN</Table.ColumnHeaderCell>
                 <MoneyHeaderCell>Paychecks</MoneyHeaderCell>
+                <MoneyHeaderCell>W-2s</MoneyHeaderCell>
                 <ActionsHeaderCell />
               </Table.Row>
             </Table.Header>
@@ -181,6 +199,11 @@ const EmployerListPage: React.FC = () => {
                             </Badge>
                           )}
                         </Flex>
+                        {employer.ein && (
+                          <Text color="gray" weight="regular" className={`${SMALL_TEXT} ${PHONE_ONLY}`}>
+                            EIN {employer.ein}
+                          </Text>
+                        )}
                         {employer.notes && (
                           <Text color="gray" weight="regular" className={`${SMALL_TEXT} line-clamp-2`}>
                             {employer.notes}
@@ -188,9 +211,17 @@ const EmployerListPage: React.FC = () => {
                         )}
                       </Flex>
                     </Table.RowHeaderCell>
+                    <Table.Cell className={DESKTOP_ONLY}>
+                      {employer.ein ? <Text className="whitespace-nowrap">{employer.ein}</Text> : <Text color="gray">—</Text>}
+                    </Table.Cell>
                     <MoneyCell>
                       <Text aria-label={paychecksWords(employer.paycheck_count)} {...(employer.paycheck_count === 0 ? { color: 'gray' as const, weight: 'regular' as const } : {})}>
                         {employer.paycheck_count}
+                      </Text>
+                    </MoneyCell>
+                    <MoneyCell>
+                      <Text aria-label={w2sWords(employer.w2_count)} {...(employer.w2_count === 0 ? { color: 'gray' as const, weight: 'regular' as const } : {})}>
+                        {employer.w2_count}
                       </Text>
                     </MoneyCell>
                     <ActionsCell>

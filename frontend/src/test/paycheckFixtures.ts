@@ -56,9 +56,11 @@ export const employer = (n: number, name: string, overrides: Partial<EmployerWir
   checked(employerResponseSchema, 'employer', {
     uuid: uuidFor(51, n),
     name,
+    ein: null,
     notes: null,
     archived: false,
     paycheck_count: 0,
+    w2_count: 0,
     created_at: STAMP,
     updated_at: STAMP,
     ...overrides,

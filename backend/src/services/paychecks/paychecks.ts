@@ -32,6 +32,7 @@ import { DomainError } from '../domainErrors.js';
 import { categoryRef, categoryRefColumns, categoryRefJoins, resolveCategories, takesHours, type CategoryRefColumns, type FiledCategory } from './categories.js';
 import { employerIdByUuid } from './employers.js';
 import { rememberRules } from './rules.js';
+import { assertPayYearsOpen, payDateYear } from '../payYears/locks.js';
 import {
   PaycheckError,
   duplicatePaycheck,
@@ -51,6 +52,11 @@ const logger = createLogger({ service: 'PaycheckService' });
  * accounts and the budget. Shared household data: any member reads and writes them. Every query
  * runs on the request's tenant transaction (getDb(), RLS); nothing here writes a transaction or a
  * budget event, so a closed budget period doesn't stop it.
+ *
+ * A closed pay year does (payYears/locks.ts): a paycheck paid in a closed year of its person is
+ * read-only, so creating one there, changing or deleting one (its header, its line items), or
+ * moving one's pay date or person into or out of a closed year is refused 409 PAY_YEAR_CLOSED.
+ * Linking its deposits and attaching its documents change no figure, and stay open.
  *
  * A paycheck and its line items are written in one transaction, and the database checks at
  * COMMIT that the line items whose group adds to gross pay add up to gross pay and gross pay plus
@@ -261,6 +267,8 @@ async function writeNewPaycheck(body: PaycheckCreateBody, actor: PaycheckActor):
   const header = await prepareHeader(body, body.sequence);
   const already = await sameIdentity(header, null);
   if (already !== undefined) throw duplicatePaycheck(already);
+  // After the duplicate check: an import run again finds its paychecks in a closed year as `exists`.
+  await assertPayYearsOpen([{ personId: header.personId, taxYear: payDateYear(header.payDate) }]);
   const lineItems = await prepareLineItems(body.line_items);
   refuseTotals(effectsOf(lineItems), header.grossCents, header.netCents);
   const deposits = await depositIds(body.deposit_transaction_uuids, 'deposit_transaction_uuids');
@@ -311,26 +319,36 @@ function rowRefusal(err: unknown, index: number): PaycheckError | undefined {
   return paycheckNotSaved();
 }
 
+/** A bulk row's closed pay year, from its PAY_YEAR_CLOSED refusal's details; nulls for any other. */
+function closedYearOf(refusal: DomainError): { person_uuid: string | null; tax_year: number | null } {
+  if (refusal.code !== 'PAY_YEAR_CLOSED') return { person_uuid: null, tax_year: null };
+  const { person_uuid: person, tax_year: year } = refusal.details;
+  return { person_uuid: typeof person === 'string' ? person : null, tax_year: typeof year === 'number' ? year : null };
+}
+
 /**
  * POST /api/paychecks/bulk: each paycheck in a savepoint of its own, one after the other, so a
  * refused one leaves the others saved. A row's result is `created`, `exists` (that person,
  * employer, pay date and sequence were there: nothing changed, the uuid is theirs) or `refused`
- * with the refusal's code and message (a value the database refused, 400 PAYCHECK_NOT_SAVED).
- * Anything else (the connection, a lock) fails the whole call.
+ * with the refusal's code and message (a value the database refused, 400 PAYCHECK_NOT_SAVED; a
+ * paycheck paid in a closed pay year, 409 PAY_YEAR_CLOSED, with the year's person_uuid and
+ * tax_year). Anything else (the connection, a lock, a pay year busy past the lock timeout: 409
+ * RECORD_BUSY) fails the whole call, rather than each row of that year waiting out the timeout again.
  */
 export async function createPaychecks(body: PaycheckBulkCreateBody, actor: PaycheckActor): Promise<PaycheckBulkResponse> {
   const results: PaycheckBulkResponse['results'] = [];
+  const none = { code: null, error: null, person_uuid: null, tax_year: null };
   for (const [index, paycheck] of body.paychecks.entries()) {
     try {
       const { uuid } = await withSavepoint(() => writePaycheck(paycheck, actor));
-      results.push({ index, status: 'created', uuid, code: null, error: null });
+      results.push({ index, status: 'created', uuid, ...none });
     } catch (err) {
       const refusal = err instanceof DomainError ? err : rowRefusal(err, index);
-      if (refusal === undefined) throw err;
+      if (refusal === undefined || refusal.code === 'RECORD_BUSY') throw err;
       if (refusal.code === 'DUPLICATE_PAYCHECK') {
-        results.push({ index, status: 'exists', uuid: String(refusal.details.uuid), code: null, error: null });
+        results.push({ index, status: 'exists', uuid: String(refusal.details.uuid), ...none });
       } else {
-        results.push({ index, status: 'refused', uuid: null, code: refusal.code, error: refusal.message });
+        results.push({ index, status: 'refused', uuid: null, code: refusal.code, error: refusal.message, ...closedYearOf(refusal) });
       }
     }
   }
@@ -339,12 +357,30 @@ export async function createPaychecks(body: PaycheckBulkCreateBody, actor: Paych
   return { results, created: count('created'), exists: count('exists'), refused: count('refused') };
 }
 
+interface LockedPaycheck {
+  id: number;
+  person_id: number;
+  employer_id: number;
+  pay_date: string;
+  sequence: number;
+  gross_pay: string;
+  net_pay: string;
+}
+
 /** The paycheck a uuid names, locked FOR UPDATE to change it, or 404. */
-async function lockedPaycheck(uuid: string): Promise<{ id: number; employer_id: number; sequence: number; gross_pay: string; net_pay: string }> {
-  const row = await getDb().selectFrom('paychecks').select(['id', 'employer_id', 'sequence', 'gross_pay', 'net_pay']).where('uuid', '=', uuid).forUpdate().executeTakeFirst();
+async function lockedPaycheck(uuid: string): Promise<LockedPaycheck> {
+  const row = await getDb()
+    .selectFrom('paychecks')
+    .select(['id', 'person_id', 'employer_id', 'pay_date', 'sequence', 'gross_pay', 'net_pay'])
+    .where('uuid', '=', uuid)
+    .forUpdate()
+    .executeTakeFirst();
   if (!row) throw paycheckNotFound();
   return row;
 }
+
+/** The pay year a paycheck is in: its person's, its pay date's. */
+const yearOf = (paycheck: { person_id: number; pay_date: string }) => ({ personId: paycheck.person_id, taxYear: payDateYear(paycheck.pay_date) });
 
 /** PUT /api/paychecks/:uuid: the header and every line item replaced (the deposits stay; PUT …/deposits sets them). Without a `sequence`, it keeps its own. */
 export function updatePaycheck(uuid: string, body: PaycheckUpdateBody, actor: PaycheckActor): Promise<PaycheckResponse> {
@@ -354,6 +390,8 @@ export function updatePaycheck(uuid: string, body: PaycheckUpdateBody, actor: Pa
 async function rewritePaycheck(uuid: string, body: PaycheckUpdateBody, actor: PaycheckActor): Promise<PaycheckResponse> {
   const paycheck = await lockedPaycheck(uuid);
   const header = await prepareHeader(body, body.sequence ?? paycheck.sequence);
+  // The year it is in and the year it goes to (a pay date or a person changed): neither closed.
+  await assertPayYearsOpen([yearOf(paycheck), { personId: header.personId, taxYear: payDateYear(header.payDate) }]);
   const lineItems = await prepareLineItems(body.line_items);
   refuseTotals(effectsOf(lineItems), header.grossCents, header.netCents);
   const other = await sameIdentity(header, paycheck.id);
@@ -407,6 +445,7 @@ export function replacePaycheckLineItems(uuid: string, body: PaycheckLineItemsBo
 
 async function replaceLineItems(uuid: string, body: PaycheckLineItemsBody, actor: PaycheckActor): Promise<PaycheckResponse> {
   const paycheck = await lockedPaycheck(uuid);
+  await assertPayYearsOpen([yearOf(paycheck)]);
   const lineItems = await prepareLineItems(body.line_items);
   const grossCents = centsOf(body.gross_pay, 'gross_pay');
   const netCents = centsOf(body.net_pay, 'net_pay');
@@ -426,6 +465,7 @@ export function addPaycheckLineItems(uuid: string, body: PaycheckLineItemsBody, 
 
 async function addLineItems(uuid: string, body: PaycheckLineItemsBody, actor: PaycheckActor): Promise<PaycheckResponse> {
   const paycheck = await lockedPaycheck(uuid);
+  await assertPayYearsOpen([yearOf(paycheck)]);
   const lineItems = await prepareLineItems(body.line_items);
   const grossCents = centsOf(body.gross_pay, 'gross_pay');
   const netCents = centsOf(body.net_pay, 'net_pay');
@@ -448,7 +488,11 @@ async function addLineItems(uuid: string, body: PaycheckLineItemsBody, actor: Pa
   return paycheckById(paycheck.id);
 }
 
-/** PUT /api/paychecks/:uuid/deposits: the ledger's transactions it was deposited as, all of them ([] unlinks every one). */
+/**
+ * PUT /api/paychecks/:uuid/deposits: the ledger's transactions it was deposited as, all of them ([]
+ * unlinks every one). Open in a closed pay year: a link is a reference to the deposit, not a figure
+ * of the year.
+ */
 export async function setPaycheckDeposits(uuid: string, body: PaycheckDepositsBody, actor: PaycheckActor): Promise<PaycheckResponse> {
   const paycheck = await lockedPaycheck(uuid);
   const ids = await depositIds(body.transaction_uuids, 'transaction_uuids');
@@ -468,6 +512,7 @@ export async function setPaycheckDeposits(uuid: string, body: PaycheckDepositsBo
  */
 export async function deletePaycheck(uuid: string): Promise<string[]> {
   const paycheck = await lockedPaycheck(uuid);
+  await assertPayYearsOpen([yearOf(paycheck)]);
   const files = await getDb().selectFrom('attachments').select('safe_filename').where('paycheck_id', '=', paycheck.id).execute();
   await getDb().deleteFrom('paychecks').where('id', '=', paycheck.id).execute();
   logger.info({ paycheckId: paycheck.id, attachments: files.length }, 'Paycheck deleted');

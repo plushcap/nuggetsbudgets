@@ -623,6 +623,19 @@ describe('the person forms check what the server checks', () => {
     expect(await within(dialog).findByText(/already has someone as Self/)).toBeInTheDocument();
     expect(within(dialog).getByRole('combobox', { name: 'Relationship' })).toHaveAttribute('aria-invalid', 'true');
   });
+
+  it('says the server’s reason when the person has W-2s', async () => {
+    const reason = '2 W-2s are this person’s. Delete them first.';
+    const person = householdPerson({});
+    const server = serve({ 'DELETE /household-people/:uuid': { status: 409, body: { error: reason, code: 'PERSON_HAS_W2S', message: reason, w2_count: 2, requestId: 'r' } } });
+    const user = userEvent.setup();
+    renderTab(<HouseholdPeopleCard people={[person]} />);
+    await user.click(screen.getByRole('button', { name: `Delete ${person.name}` }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(server.calls('DELETE /household-people/:uuid')).toHaveLength(1));
+    const toast = (await import('react-hot-toast')).default;
+    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalledWith(reason));
+  });
 });
 
 describe('Household people: a child', () => {

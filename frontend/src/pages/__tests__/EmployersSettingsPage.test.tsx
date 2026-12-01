@@ -68,7 +68,75 @@ describe('Employers', () => {
     await user.type(within(dialog).getByLabelText(/^Name/), 'Acme Corp');
     await user.click(within(dialog).getByRole('button', { name: 'Add employer' }));
     expect(await within(dialog).findByText('Another employer has this name.')).toBeInTheDocument();
-    expect(api.calls('POST /employers')[0]?.body).toEqual({ name: 'Acme Corp', notes: null });
+    expect(api.calls('POST /employers')[0]?.body).toEqual({ name: 'Acme Corp', ein: null, notes: null });
+  });
+
+  it('keeps an employer’s EIN as its W-2s print it, and shows it in the list', async () => {
+    const user = userEvent.setup();
+    const initech = employer(3, 'Initech', { ein: '98-7654321' });
+    show('/settings/employers', {
+      'GET /employers': { employers: [acme, initech] },
+      'PUT /employers/:uuid': (req: ApiRequest) => ({ ...acme, ein: '12-3456789', ...(req.body as object) }),
+    });
+    const row = await screen.findByRole('row', { name: /Initech/ });
+    expect(within(row).getAllByText('98-7654321')[0]).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Edit Acme Corp' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Acme Corp' });
+    const ein = within(dialog).getByLabelText(/^EIN/);
+    expect(ein).toHaveAccessibleDescription('As printed in box b of a W-2: 12-3456789');
+    // Refused as typed, under the field.
+    await user.type(ein, '12-345');
+    await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+    expect(await within(dialog).findByText('An EIN is 9 digits, as printed: 12-3456789.')).toBeInTheDocument();
+    expect(api.calls('PUT /employers/:uuid')).toHaveLength(0);
+
+    await user.clear(ein);
+    await user.type(ein, '123456789');
+    await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(api.calls('PUT /employers/:uuid')).toHaveLength(1));
+    // Sent as typed: the server stores it as printed.
+    expect(api.calls('PUT /employers/:uuid')[0]).toMatchObject({ params: { uuid: acme.uuid }, body: { name: 'Acme Corp', ein: '123456789', notes: 'Biweekly, Fridays.' } });
+  });
+
+  it('archives one with W-2s rather than delete it', async () => {
+    const user = userEvent.setup();
+    const initech = employer(3, 'Initech', { w2_count: 2 });
+    show('/settings/employers', { 'GET /employers': { employers: [acme, initech] }, 'PUT /employers/:uuid': { ...initech, archived: true } });
+    const row = await screen.findByRole('row', { name: /Initech/ });
+    expect(within(row).getByLabelText('2 W-2s')).toHaveTextContent('2');
+    await user.click(screen.getByRole('button', { name: 'More for Initech' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete…' }));
+    const refusal = await screen.findByRole('alertdialog', { name: '“Initech” has W-2s' });
+    expect(refusal).toHaveTextContent('2 W-2s name it, so it stays. Archive it instead');
+    await user.click(within(refusal).getByRole('button', { name: 'OK' }));
+
+    await user.click(screen.getByRole('button', { name: 'More for Initech' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Archive' }));
+    await waitFor(() => expect(api.calls('PUT /employers/:uuid')).toHaveLength(1));
+    expect(api.calls('PUT /employers/:uuid')[0]).toMatchObject({ params: { uuid: initech.uuid }, body: { archived: true } });
+  });
+
+  it('says the server’s reason when an employer has W-2s by the time it is deleted', async () => {
+    const user = userEvent.setup();
+    const initech = employer(3, 'Initech');
+    const reason = '1 W-2 is from this employer. Archive it instead.';
+    show('/settings/employers', {
+      'GET /employers': { employers: [acme, initech] },
+      'DELETE /employers/:uuid': { status: 409, body: { error: reason, code: 'EMPLOYER_HAS_W2S', message: reason, w2_count: 1, requestId: 'req-409' } },
+    });
+    await screen.findByRole('row', { name: /Initech/ });
+    const loads = api.calls('GET /employers').length;
+    await user.click(screen.getByRole('button', { name: 'More for Initech' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete…' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Delete employer' });
+    expect(dialog).toHaveTextContent('It has no paychecks or W-2s.');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(api.calls('DELETE /employers/:uuid')).toHaveLength(1));
+    const toast = (await import('react-hot-toast')).default;
+    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalledWith(reason));
+    // Its counts were out of date: the list is fetched again.
+    await waitFor(() => expect(api.calls('GET /employers').length).toBeGreaterThan(loads));
   });
 
   it('archives one with paychecks rather than delete it', async () => {

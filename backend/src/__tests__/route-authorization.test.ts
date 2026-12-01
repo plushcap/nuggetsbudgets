@@ -177,6 +177,7 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['POST /api/settings/general', 'tenantAdmin'], // the ledger's own time zone
   ['POST /api/budget-periods/:uuid/reopen', 'tenantAdmin'], // a closed month opened again; closing it is a member's
   ['POST /api/budget-periods/:uuid/close-earlier', 'tenantAdmin'], // every earlier month closed without its checks
+  ['POST /api/pay-years/:personUuid/:year/reopen', 'tenantAdmin'], // a closed pay year opened again; closing it is a member's
   ['DELETE /api/retirement/plans/:uuid', 'tenantAdmin'], // the base plan with every scenario, no undo; a member deletes a scenario
   ['POST /api/budgets/item-deletion', 'tenantAdmin'], // budget items deleted with their history, no undo; a member deletes an unused one
   // The paycheck categories are the ledger's to define (each group's effect on pay, what each
@@ -229,6 +230,8 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['* /api/employers/*', 'member'], // an import makes them
   ['* /api/paycheck-categories/*', 'member'], // reading the tree; its changes are above
   ['* /api/paycheck-category-rules/*', 'member'], // an import makes them
+  ['* /api/w2s/*', 'member'], // W-2s' boxes: shared household data, as paychecks are
+  ['* /api/pay-years/*', 'member'], // a person's year of pay, read and closed by any member; reopening is above
   ['* /api/notifications/*', 'member'],
   ['* /api/export/*', 'member'],
 ];

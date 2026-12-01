@@ -29,6 +29,20 @@ const STAMP = '2026-01-01T00:00:00.000Z';
 /** How many default groups and categories the migration seeds every ledger with. */
 const MIGRATION_DEFAULT_GROUPS = 6;
 const MIGRATION_DEFAULT_CATEGORIES = 31;
+/**
+ * The broad counts-as this migration seeds a default with, where shared's list now has its kind
+ * (20261130192004_paycheck_tax_meanings.sql moves the defaults to their kinds).
+ */
+const AS_SEEDED: Readonly<Record<string, string>> = {
+  federal_income_tax: 'income_tax',
+  state_income_tax: 'income_tax',
+  local_income_tax: 'income_tax',
+  social_security_tax: 'payroll_tax',
+  medicare_tax: 'payroll_tax',
+  state_disability_tax: 'payroll_tax',
+  health_fsa_contribution: 'fsa_contribution',
+  dependent_care_fsa_contribution: 'fsa_contribution',
+};
 
 describeDb('the paycheck categories as rows migration', () => {
   let tenant: TestTenant;
@@ -122,7 +136,9 @@ describeDb('the paycheck categories as rows migration', () => {
         const seeded = under(group.default_key).filter((c) => c.default_key !== null);
         defaultCategories += seeded.length;
         const known = group.categories.filter((c) => seeded.some((d) => d.default_key === c.default_key));
-        expect(seeded.map((c) => [c.default_key, c.name, c.tax_treatment, c.counts_as])).toEqual(known.map((c) => [c.default_key, c.name, c.tax_treatment, c.counts_as]));
+        expect(seeded.map((c) => [c.default_key, c.name, c.tax_treatment, c.counts_as])).toEqual(
+          known.map((c) => [c.default_key, c.name, c.tax_treatment, c.counts_as === null ? null : (AS_SEEDED[c.counts_as] ?? c.counts_as)]),
+        );
       }
       expect(defaultCategories).toBe(MIGRATION_DEFAULT_CATEGORIES);
       const own = (key: string) => under(key).filter((c) => c.default_key === null).map((c) => [c.uuid, c.name, c.tax_treatment, c.counts_as]);

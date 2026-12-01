@@ -11,8 +11,8 @@ vi.hoisted(() => {
 });
 
 /**
- * The JSON bodies over the app's 1 MB (middleware/largeJsonBody.ts): a paycheck's document as
- * base64, on its route and on the MCP endpoint. The app's parser leaves those paths alone, so a
+ * The JSON bodies over the app's 1 MB (middleware/largeJsonBody.ts): a paycheck's or a W-2's
+ * document as base64, on its route and on the MCP endpoint. The app's parser leaves those paths alone, so a
  * caller who isn't signed in is answered 401 without the body being read, and their routes read
  * up to 8 MB after their guards; every other path still refuses more than 1 MB (413).
  */
@@ -43,12 +43,13 @@ describe('large JSON bodies', () => {
     mountRoutes(app, { lifecycleService: lifecycleStub });
   });
 
-  it('are the paycheck document route’s and the MCP endpoint’s, as Express routes them', () => {
+  it('are the paycheck and W-2 document routes’ and the MCP endpoint’s, as Express routes them', () => {
     expect(takesLargeJsonBody(`/api/paychecks/${UUID}/attachments/base64`)).toBe(true);
     expect(takesLargeJsonBody(`/API/Paychecks/${UUID}/attachments/BASE64/`)).toBe(true);
+    expect(takesLargeJsonBody(`/api/w2s/${UUID}/attachments/base64`)).toBe(true);
     expect(takesLargeJsonBody('/api/mcp')).toBe(true);
     expect(takesLargeJsonBody('/api/mcp/')).toBe(true);
-    for (const path of [`/api/paychecks/${UUID}`, `/api/paychecks/${UUID}/attachments`, `/api/paychecks/${UUID}/attachments/base64/x`, '/api/mcpx', '/api/merchants', '/api/x/api/mcp']) {
+    for (const path of [`/api/paychecks/${UUID}`, `/api/paychecks/${UUID}/attachments`, `/api/paychecks/${UUID}/attachments/base64/x`, `/api/w2s/${UUID}`, `/api/w2s/${UUID}/attachments`, '/api/mcpx', '/api/merchants', '/api/x/api/mcp']) {
       expect(takesLargeJsonBody(path), path).toBe(false);
     }
   });
@@ -59,6 +60,8 @@ describe('large JSON bodies', () => {
     expect(base64.status).toBe(401);
     const mcp = await request(app).post('/api/mcp').set('Content-Type', 'application/json').send(body);
     expect(mcp.status).toBe(401);
+    const w2 = await request(app).post(`/api/w2s/${UUID}/attachments/base64`).set('Content-Type', 'application/json').send(body);
+    expect(w2.status).toBe(401);
     // Any other route still refuses more than 1 MB, before anything else.
     const other = await request(app).post('/api/merchants').set('Content-Type', 'application/json').send(body);
     expect(other.status).toBe(413);

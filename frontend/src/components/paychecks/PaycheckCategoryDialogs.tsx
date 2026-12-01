@@ -33,6 +33,7 @@ import { apiErrorMessage, errorCode, errorResponseData } from '../../utils/error
 import { logger } from '../../utils/logger';
 import {
   COUNTS_AS_LABELS,
+  countsAsByKind,
   EFFECT_LABELS,
   EFFECT_MEANING,
   TREATMENT_LABELS,
@@ -264,13 +265,21 @@ const fittingCountsAs = (value: PaycheckCategoryFormData['counts_as'], effect: P
 
 /** Each counts-as that fixes the tax treatment, as the dialog says it in place of the choice. */
 const FIXED_TREATMENT_TEXT: Readonly<Partial<Record<PaycheckCountsAs, string>>> = {
+  federal_income_tax: 'Income tax has no tax treatment.',
+  state_income_tax: 'Income tax has no tax treatment.',
+  local_income_tax: 'Income tax has no tax treatment.',
   income_tax: 'Income tax has no tax treatment.',
+  social_security_tax: 'A payroll tax has no tax treatment.',
+  medicare_tax: 'A payroll tax has no tax treatment.',
+  state_disability_tax: 'A payroll tax has no tax treatment.',
   payroll_tax: 'A payroll tax has no tax treatment.',
   pretax_retirement_deferral: 'A pre-tax retirement deferral is always pre-tax.',
   roth_retirement_deferral: 'A Roth retirement deferral is always after-tax.',
   after_tax_retirement_deferral: 'An after-tax retirement deferral is always after-tax.',
   retirement_loan_repayment: 'A retirement loan repayment is always after-tax.',
   hsa_contribution: 'An HSA contribution is always pre-tax.',
+  health_fsa_contribution: 'An FSA contribution is always pre-tax.',
+  dependent_care_fsa_contribution: 'An FSA contribution is always pre-tax.',
   fsa_contribution: 'An FSA contribution is always pre-tax.',
 };
 
@@ -451,7 +460,7 @@ export const CategoryDialog: React.FC<CategoryDialogProps> = ({ mode, groups, on
                 label="Counts as"
                 htmlFor="paycheck-category-counts-as"
                 error={errors.counts_as?.message}
-                hint="What the retirement plan reads its line items as: pay for a salary, deferrals against the yearly limit, premiums for healthcare. Most categories count as nothing in particular."
+                hint="What its line items mean to the features that read paychecks: the retirement plan reads pay for a salary, deferrals against the yearly limit and premiums for healthcare, and a tax's kind is the one a W-2 reports it as. Most other categories count as nothing in particular."
               >
                 <Controller
                   control={control}
@@ -467,10 +476,15 @@ export const CategoryDialog: React.FC<CategoryDialogProps> = ({ mode, groups, on
                         <Select.Item value={NONE} className={SELECT_ITEM}>
                           Nothing in particular
                         </Select.Item>
-                        {countsAsChoices.map((value) => (
-                          <Select.Item key={value} value={value} className={SELECT_ITEM}>
-                            {COUNTS_AS_LABELS[value]}
-                          </Select.Item>
+                        {countsAsByKind(countsAsChoices).map(({ kind, choices }) => (
+                          <Select.Group key={kind}>
+                            <Select.Label>{kind}</Select.Label>
+                            {choices.map((value) => (
+                              <Select.Item key={value} value={value} className={SELECT_ITEM}>
+                                {COUNTS_AS_LABELS[value]}
+                              </Select.Item>
+                            ))}
+                          </Select.Group>
                         ))}
                       </Select.Content>
                     </FormSelectRoot>

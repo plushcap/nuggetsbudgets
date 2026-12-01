@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Pool } from 'pg';
-import { CONTROL_PLANE_VOCABULARIES, RETIREMENT_VOCABULARIES, TAG_RULE_VOCABULARIES, TENANT_VOCABULARIES } from '@nuggets/shared';
+import { CONTROL_PLANE_VOCABULARIES, RETIREMENT_VOCABULARIES, TAG_RULE_VOCABULARIES, TENANT_VOCABULARIES, W2_VOCABULARIES } from '@nuggets/shared';
 import { TENANT_SETTING_KEYS } from '../services/tenantSettings.js';
 
 /**
@@ -26,6 +26,7 @@ const VOCABULARIES: Readonly<Record<string, readonly string[]>> = {
   ...TENANT_VOCABULARIES,
   ...RETIREMENT_VOCABULARIES,
   ...TAG_RULE_VOCABULARIES,
+  ...W2_VOCABULARIES,
   ...CONTROL_PLANE_VOCABULARIES,
   ...BACKEND_LISTS,
 };
@@ -39,6 +40,7 @@ const NOT_LISTS: Readonly<Record<string, string>> = {
   'backup_recipients.backup_recipients_recipient_check': 'an age public key (a prefix, LIKE, and a length)',
   'backup_runs.backup_runs_file_check': 'a run that succeeded names the file it made',
   'budget_period_close_statements.budget_period_close_statements_statement_check': 'the statement is a JSON object',
+  'pay_years.pay_years_statement_object_check': 'the statement is a JSON object',
   'holding_events.holding_events_adjusted_through_action_check': 'the event types that can be adjusted for later splits, a few of the list',
   'login_throttles.login_throttles_throttle_key_check': 'a hex digest (regex)',
   'retirement_plans.retirement_plans_settings_check': 'the settings are a JSON object',
@@ -70,6 +72,12 @@ const NOT_LISTS: Readonly<Record<string, string>> = {
   'users.users_webauthn_user_id_check': 'a base64url WebAuthn user handle (regex)',
   'webauthn_challenges.webauthn_challenges_browser_hash_check': 'a hex digest (regex)',
   'webauthn_challenges.webauthn_challenges_user_check': 'an authentication challenge has no user, the others one',
+  'employers.employers_ein_check': 'an EIN as printed (regex)',
+  'w2s.w2s_employer_ein_check': 'an EIN as printed (regex)',
+  'w2_lines.w2_lines_state_check': 'a two-letter state code (regex)',
+  'w2_lines.w2_lines_box_12_fields_check': 'the columns a box 12 line has, and no others',
+  'w2_lines.w2_lines_box_14_fields_check': 'the columns a box 14 line has, and no others',
+  'w2_lines.w2_lines_state_local_fields_check': 'the columns a line of boxes 15-20 has, and no others',
 };
 
 /** Add a list to a column's lists: a column can be checked twice, and every check must match. */
