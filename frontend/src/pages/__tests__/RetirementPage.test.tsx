@@ -12,11 +12,10 @@ import {
   planBenefitAtFraCents,
   projectRetirement,
   SCOPE_TEXT,
-  claimAgeGrid,
-  optimizeClaiming,
-  retirementConfidence,
-  retirementWays,
   simulateRetirement,
+  claimAgeGrid,
+  claimingSummary,
+  optimizeClaiming,
   type ProjectionYear,
   type RetirementModel,
   type RetirementModelAnswer,
@@ -24,10 +23,10 @@ import {
   type SocialSecurityStatementAnswer,
   type SsEarningsRecord,
 } from '@nuggets/shared';
-import { solveRetirement, type RetirementWorkerRequest } from '../../components/retirement/useRetirementProjection';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { mockApi, type ApiRequest, type ApiRoute } from '../../test/apiServer';
 import { account, uuidFor } from '../../test/fixtures';
+import { AnsweringWorker, claimCellName, TEST_CLAIMING_WORK_BUDGET, TEST_SIMULATION_PATHS } from '../../test/retirementWorkers';
 import '../../test/datePicker';
 import RetirementPage from '../RetirementPage';
 import { useLocation } from 'react-router-dom';
@@ -260,36 +259,16 @@ function serve(
 const renderPage = (route = '/retirement') => renderWithProviders(<Theme><RetirementPage /></Theme>, { route });
 
 /**
- * The page's workers, answered at once on the test's thread: the solvers as they are, the market
- * simulation, the confidence solve, the ways and the claim-age grid with 100 paths (the plan's 1,000 would take seconds a render
- * here). The models the simulation was asked for are kept, so a test can see what was run.
+ * The page's workers, answered at once on the test's thread, small and once for each model
+ * (test/retirementWorkers.ts). The models the simulation was asked for, so a test can see what was run.
  */
-const simulated: RetirementModel[] = [];
-class AnsweringWorker extends EventTarget {
-  postMessage({ id, kind, model }: RetirementWorkerRequest) {
-    if (kind === 'simulate') simulated.push(model);
-    const answer =
-      kind === 'solve'
-        ? solveRetirement(model)
-        : kind === 'confidence'
-          ? retirementConfidence(model, { paths: 100 })
-          : kind === 'ways'
-            ? retirementWays(model, { paths: 100 })
-            : kind === 'claimGrid'
-              ? claimAgeGrid(model, { paths: 100 })
-              : kind === 'claiming'
-                ? optimizeClaiming(model)
-                : simulateRetirement(model, { paths: 100 });
-    this.dispatchEvent(new MessageEvent('message', { data: { id, answer } }));
-  }
-  terminate() {}
-}
+const simulated = (): RetirementModel[] => AnsweringWorker.requests.filter((r) => r.kind === 'simulate').map((r) => r.model);
 
 beforeEach(() => {
   vi.clearAllMocks();
   auth.tenantRole = 'admin';
   auth.orgRole = null;
-  simulated.length = 0;
+  AnsweringWorker.requests.length = 0;
   vi.stubGlobal('Worker', AnsweringWorker);
 });
 afterEach(() => {
@@ -357,7 +336,7 @@ describe('RetirementPage', () => {
     renderPage();
     const band = await screen.findByRole('group', { name: 'Our plan at a glance' });
     await within(band).findByText('of markets · target 85%');
-    const run = simulateRetirement(simulated[0] as RetirementModel, { paths: 100 });
+    const run = simulateRetirement(simulated()[0] as RetirementModel, { paths: TEST_SIMULATION_PATHS });
     expect(within(band).getByText(`${Math.round(run.success_rate * 100)}%`)).toBeInTheDocument();
     // The fan chart and its table of the bands, a row a year.
     expect(screen.getByText('Total savings')).toBeInTheDocument();
@@ -1162,6 +1141,33 @@ describe('RetirementPage', () => {
       expect(samSurvivor).toHaveTextContent(/In this plan they don’t outlive Lee/);
     });
 
+    it('shows plan holds for each pair of claim ages and the best ages for the two, from their workers; a cell tries its pair', async () => {
+      withLee();
+      renderPage('/retirement?tab=social-security');
+      const table = await screen.findByRole('region', { name: /^Plan holds, by claim ages/ });
+      const asked = (kind: string) => AnsweringWorker.requests.find((request) => request.kind === kind)?.model;
+      const gridModel = asked('claimGrid');
+      const grid = gridModel ? claimAgeGrid(gridModel, { paths: TEST_SIMULATION_PATHS }) : null;
+      if (!grid?.best) throw new Error('The grid wasn’t asked for, or has no best cell');
+      expect(grid.people.map((p) => p.name)).toEqual(['Sam', 'Lee']);
+      // Sam's claim ages down, Lee's across: a cell each pair, with the grid's share and its marks.
+      const names = grid.ages[0].flatMap((_, row) => grid.ages[1].map((__, col) => claimCellName(grid, row, col)));
+      expect(names).toHaveLength(16);
+      expect(within(table).getAllByRole('button', { name: /^Try / }).map((cell) => cell.getAttribute('aria-label'))).toEqual(names);
+      expect(within(table).getByRole('button', { name: /^Try Sam at 67, Lee at 67: .* · plan/ })).toHaveAttribute('aria-pressed', 'true');
+      // A cell tries its pair in Try it.
+      await userEvent.click(within(table).getByRole('button', { name: /^Try Sam at 70, Lee at 62:/ }));
+      expect(within(screen.getByRole('radiogroup', { name: 'Sam claims at' })).getByRole('radio', { name: /^70/ })).toBeChecked();
+      expect(within(screen.getByRole('radiogroup', { name: 'Lee claims at' })).getByRole('radio', { name: /^62/ })).toBeChecked();
+      // The suggestions: the optimizer's best for the two, from a search stopped at the tests' budget.
+      const claimingModel = asked('claiming');
+      const claiming = claimingModel ? optimizeClaiming(claimingModel, { work_budget: TEST_CLAIMING_WORK_BUDGET }) : null;
+      if (!claiming?.best || !claiming.current) throw new Error('The suggestions weren’t asked for, or have none');
+      const suggestions = await screen.findByRole('group', { name: 'Claim age suggestions' });
+      expect(suggestions).toHaveTextContent(claimingSummary(claiming.best, claiming.people, claiming.current.monthly_spending_cents));
+      expect(suggestions).toHaveTextContent(`Worked out over ${claiming.tries} claim-age plans, stopped at its limit: the best found so far.`);
+    });
+
     it('says why there is no spousal top-up when a death comes before both claims', async () => {
       // Sam dies at 60 (2040), before claiming at 67; Lee's own $1,000 is under half of Sam's $3,000.
       withLee({}, { death_age_years: 60 });
@@ -1618,7 +1624,7 @@ describe('RetirementPage: the Overview’s views, failures, scenarios and first 
       expect(within(band).queryByText('Working it out…')).toBeNull();
       expect(await screen.findByText('Couldn’t run the market simulation')).toBeInTheDocument();
       // Nothing was simulated, here or anywhere.
-      expect(simulated).toHaveLength(0);
+      expect(simulated()).toHaveLength(0);
     } finally {
       AnsweringWorker.prototype.postMessage = answering;
     }
@@ -1626,7 +1632,7 @@ describe('RetirementPage: the Overview’s views, failures, scenarios and first 
     expect(await within(band).findByText(/(years?|months) (sooner|later)$|^The ages planned$|^No ages up to 75 hold$/)).toBeInTheDocument();
     await userEvent.click(within(band).getByRole('button', { name: 'Retry the market simulation' }));
     expect(await within(band).findByText('of markets · target 85%')).toBeInTheDocument();
-    expect(simulated).toHaveLength(1);
+    expect(simulated()).toHaveLength(1);
     expect(within(band).queryByText('Couldn’t work this out')).toBeNull();
   });
 

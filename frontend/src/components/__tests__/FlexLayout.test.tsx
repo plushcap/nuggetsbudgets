@@ -14,6 +14,7 @@ import { ThemeProvider } from '../../contexts/ThemeContext';
 import { useBudgetPeriodsQuery } from '../../hooks/queries';
 import { useBudgetPeriodSelection } from '../../hooks/useBudgetPeriodSelection';
 import { EMPTY_LIST } from '../../utils/emptyList';
+import { ROUTE_FOCUS_TIMEOUT_MS } from '../../hooks/useRouteFocus';
 
 const switchTenant = vi.hoisted(() => vi.fn());
 const logout = vi.hoisted(() => vi.fn());
@@ -209,10 +210,25 @@ describe('FlexLayout (the app shell)', () => {
     });
 
     it('a page without a heading is named after its section, and main takes the focus', async () => {
-      renderShell('/dashboard');
-      await userEvent.click(screen.getByRole('link', { name: 'Settings' }));
-      await waitFor(() => expect(screen.getByRole('main')).toHaveFocus(), { timeout: 7000 });
-      expect(document.title).toBe('Settings – Nuggets');
+      // The shell looks for the page's heading for ROUTE_FOCUS_TIMEOUT_MS by the clock (Date.now), then
+      // settles for main. The test moves the clock instead of waiting the 5 s out: on a busy machine
+      // the real wait ran past what the test gave it.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        renderShell('/dashboard');
+        await userEvent.click(screen.getByRole('link', { name: 'Settings' }));
+        const main = screen.getByRole('main');
+        // Short of the wait, it is still looking for a heading, a look every 50 ms.
+        vi.advanceTimersByTime(ROUTE_FOCUS_TIMEOUT_MS - 1);
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        expect(main).not.toHaveFocus();
+        expect(document.title).toBe('Dashboard – Nuggets');
+        vi.advanceTimersByTime(1);
+        await waitFor(() => expect(main).toHaveFocus());
+        expect(document.title).toBe('Settings – Nuggets');
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('the ledger switcher is labelled Ledger, names the current one and checks it in the menu', async () => {

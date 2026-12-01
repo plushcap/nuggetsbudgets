@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { DEFAULT_RETIREMENT_SETTINGS, type RetirementModel } from '@nuggets/shared';
+import { DEFAULT_RETIREMENT_SETTINGS, type ClaimGrid, type ClaimingAnswer, type RetirementModel, type RetirementSimulation } from '@nuggets/shared';
 import type { RetirementSolved } from '../useRetirementProjection';
 
 /** A worker that answers only when the test says, so the order of answers can be chosen. */
@@ -134,6 +134,86 @@ describe('useRetirementSolved, in a worker', () => {
     act(() => worker.answer(1, solved(400)));
     expect(result.current.value?.sustainable.monthly_spending_cents).toBe(400);
     expect(engine.calls).toBe(0);
+  });
+});
+
+describe('every worker hook, without workers (the tests’ DOM)', () => {
+  /**
+   * Someone of 66 with a benefit still to claim and an IRA, planned to 72: every answer has
+   * something in it (a grid of claim ages, a claiming search). The hooks pass the engine no sizes,
+   * so it runs at the model's own: 100 paths, set here (the plan's default 1,000 takes seconds a run
+   * in the tests' DOM), and the whole claiming budget.
+   */
+  const small: RetirementModel = {
+    start_date: '2026-11-17',
+    settings: { ...DEFAULT_RETIREMENT_SETTINGS, simulation: { ...DEFAULT_RETIREMENT_SETTINGS.simulation, paths: 100 } },
+    people: [
+      {
+        uuid: '0190a000-0029-7000-8000-000000000001',
+        name: 'Pat',
+        birth_date: '1960-03-10',
+        relationship: 'self',
+        in_plan: true,
+        retirement_age_months: null,
+        annual_salary_cents: 0,
+        salary_growth_percent: 0,
+        ss_benefit_at_fra_cents: 250_000,
+        ss_claim_age_months: 67 * 12,
+        planning_age_years: 72,
+        death_age_years: null,
+        healthcare: { pre65_monthly_cents: null, medicare_monthly_cents: null },
+      },
+    ],
+    accounts: [
+      {
+        uuid: '0190a000-0001-7000-8000-000000000007',
+        name: 'IRA',
+        balance_cents: 30_000_000,
+        tax_treatment: 'traditional',
+        owner_person_uuid: '0190a000-0029-7000-8000-000000000001',
+        included: true,
+        annual_contribution_cents: 0,
+        annual_employer_contribution_cents: 0,
+        allocation: { stock: 0.6, bond: 0.4, cash: 0 },
+        fee_percent: 0.05,
+        expected_return_percent: null,
+        tax_split: null,
+        tax_split_as_of: null,
+        contribution_split: null,
+        employer_contribution_treatment: 'traditional',
+        gains_fraction: null,
+      },
+    ],
+    spending: [{ budget_item_uuid: '0190a000-002a-7000-8000-000000000001', name: 'Groceries', monthly_cents: 80_000, essential: true, fate: 'continues', change_percent: null, milestone: null, inflation_class: 'general', follows_curve: false }],
+    cash_flows: [],
+  };
+
+  it('works each kind’s own answer out on the page, with the engine as the worker runs it', async () => {
+    vi.resetModules();
+    vi.stubGlobal('Worker', undefined);
+    const hooks = await import('../useRetirementProjection');
+    const engine = await import('@nuggets/shared');
+    const cases = [
+      ['solve', hooks.useRetirementSolved, () => hooks.solveRetirement(small)],
+      ['simulate', hooks.useRetirementSimulation, () => engine.simulateRetirement(small)],
+      ['confidence', hooks.useRetirementConfidence, () => engine.retirementConfidence(small)],
+      ['ways', hooks.useRetirementWays, () => engine.retirementWays(small)],
+      ['claimGrid', hooks.useRetirementClaimGrid, () => engine.claimAgeGrid(small)],
+      ['claiming', hooks.useRetirementClaiming, () => engine.optimizeClaiming(small)],
+    ] as const;
+    const answers: Record<string, unknown> = {};
+    for (const [kind, useAnswer, workOut] of cases) {
+      const { result, unmount } = renderHook(() => (useAnswer as (model: RetirementModel) => { status: string; value: unknown })(small));
+      expect({ kind, status: result.current.status }).toEqual({ kind, status: 'done' });
+      answers[kind] = workOut();
+      expect({ kind, value: result.current.value }).toEqual({ kind, value: answers[kind] });
+      unmount();
+    }
+    // None of them empty: a simulation of the model's 100 paths, a grid of Pat's claim ages (from
+    // 66 and 9 months, the next whole month), and a search that found a best.
+    expect((answers.simulate as RetirementSimulation).paths).toBe(100);
+    expect((answers.claimGrid as ClaimGrid).ages).toEqual([[66 * 12 + 9, 67 * 12, 70 * 12]]);
+    expect((answers.claiming as ClaimingAnswer).best).not.toBeNull();
   });
 });
 
