@@ -266,6 +266,13 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Changed
 
+- **A debt's chart shows what's owed.** On a credit card's, loan's or mortgage's page, the
+  12-month chart was the balance, below zero, so paying the debt down made the line climb.
+  It is now "Owed, last 12 months": paying down brings the line down toward $0, and the
+  summary, the data table and the tooltip say "$141.65 owed" (or "$20.00 credit" for one paid
+  past zero). It is drawn in a colour of its own, calm rather than red: the brand's wine (a
+  mauve in dark mode), or under the Radix theme plum (brown beside a plum, purple, pink or
+  violet accent). Other accounts' charts are unchanged.
 - **A paycheck category's taxes and FSA contributions say their kind**, as a W-2 reports them
   apart: federal, state or local income tax; Social Security, Medicare, or state disability or
   paid leave; a health or dependent care FSA, so pay years (above) compare a year's stubs with its
