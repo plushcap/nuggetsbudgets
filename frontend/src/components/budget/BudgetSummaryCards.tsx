@@ -8,6 +8,7 @@ import KeyValueList, { KeyValueRow } from '../KeyValueList';
 import { Money } from '../LedgerMoneyFormat';
 import { planCheck } from '../PlanCheck';
 import SectionCard from '../SectionCard';
+import { withAccountNumber } from '../../utils/accountNumber';
 
 /**
  * The Budget page's side panel, one card each: what is actually left this month, whether the
@@ -100,6 +101,8 @@ export const EnvelopeComparisonCard: React.FC<{
   const envelopeAccounts: { uuid: string; name: string; calculated_balance: number | string | null | undefined }[] = saved
     ? saved.accounts.map((account) => ({ uuid: account.uuid, name: account.name, calculated_balance: centsToAmount(account.balance_cents) }))
     : accounts.filter((account) => account.is_envelope_account === true);
+  // A saved statement's accounts carry no number: each is today's account's.
+  const numberOf = new Map(accounts.map((account) => [account.uuid, account.account_number]));
   const itemCount = saved?.reconciliation ? saved.reconciliation.envelope_items_count : envelopeItems.length;
   if (itemCount === 0 && envelopeAccounts.length === 0) return null;
 
@@ -122,7 +125,7 @@ export const EnvelopeComparisonCard: React.FC<{
         {envelopeAccounts.map((account, at) => (
           <KeyValueRow
             key={account.uuid}
-            label={account.name}
+            label={withAccountNumber(account.name, numberOf.get(account.uuid))}
             value={account.calculated_balance == null ? 'Unavailable' : <Money amount={account.calculated_balance} />}
             {...(at === envelopeAccounts.length - 1 ? { rule: 'soft' as const } : {})}
           />

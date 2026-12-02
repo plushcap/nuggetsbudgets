@@ -45,6 +45,8 @@ const resetLoading = () => { txTagsData = emptyArr; };
 let periodsData: unknown[] = emptyArr;
 // The ledger's budget items; a test of the picker sets them.
 let budgetItemsData: unknown[] = emptyArr;
+// The ledger's accounts, for their numbers; a test of the number sets them.
+let accountsData: unknown[] = emptyArr;
 // What the transaction query answers instead, for its failures.
 let txQueryOverride: Record<string, unknown> | null = null;
 
@@ -57,6 +59,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useBudgetItemsQuery: () => ({ data: budgetItemsData }),
     useBudgetPeriodsQuery: () => ({ data: periodsData }),
     useMerchantsQuery: () => ({ data: emptyArr }),
+    useAccountsQuery: () => ({ data: accountsData }),
     useUsersQuery: () => ({ data: emptyArr }),
     useTagsQuery: () => ({ data: emptyArr }),
     useTransactionTagsQuery: () => ({ data: txTagsData }),
@@ -497,6 +500,23 @@ describe('TransactionDetailPage as a record', () => {
     expect(valueOf('Assigned to')).toHaveTextContent('Unassigned');
     expect(valueOf('Review')).toHaveTextContent('Needs review');
     expect(valueOf('Notes')).toHaveTextContent('orig note');
+  });
+
+  // Two cards of one bank read alike: the account's number tells them apart.
+  it("names the account with its number's last four", async () => {
+    accountsData = [
+      { uuid: '0190a000-0000-7000-8000-0000000000c3', name: 'Everyday', account_number: '4111 1111 1009' },
+      { uuid: '0190a000-0000-7000-8000-0000000000c4', name: 'Rainy day', account_number: '00-2231' },
+    ];
+    Object.assign(transaction, { account_uuid: '0190a000-0000-7000-8000-0000000000c3', account_name: 'Everyday' });
+    try {
+      renderPage('/');
+      await screen.findByRole('heading', { level: 1 });
+      const details = within(screen.getByRole('region', { name: 'Details' }));
+      expect(details.getByRole('link', { name: 'Everyday ••1009' })).toHaveAttribute('href', '/accounts/0190a000-0000-7000-8000-0000000000c3');
+    } finally {
+      accountsData = emptyArr;
+    }
   });
 
   it('says so when it has a budget period without a budget item', async () => {

@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
@@ -26,14 +26,30 @@ import toast from 'react-hot-toast';
 
 const renderPage = () => renderWithProviders(<Theme><AdminSetupPage /></Theme>);
 
-async function fillForm(password: string) {
+/** Fills in every field, with this password (twice). */
+async function fillIn(password: string) {
   await userEvent.type(screen.getByLabelText(/setup token/i), 'abc123');
   await userEvent.type(screen.getByLabelText(/first name/i), 'Owner');
   await userEvent.type(screen.getByLabelText(/^email/i), 'owner@example.com');
   await userEvent.type(screen.getByLabelText(/^password/i), password);
   await userEvent.type(screen.getByLabelText(/confirm password/i), password);
-  await userEvent.click(screen.getByRole('button', { name: /create administrator/i }));
 }
+
+/**
+ * Submits the form on a fake clock, so the test says when the page's one-second reload
+ * runs and none is left to fire after the test, once its window is gone. With fireEvent:
+ * userEvent and waitFor wait on a setTimeout, which the fake clock holds.
+ */
+async function submitOnFakeClock() {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  fireEvent.click(screen.getByRole('button', { name: /create administrator/i }));
+  // The form's checks and the setup's answer are promises: let them settle.
+  await act(() => vi.advanceTimersByTimeAsync(0));
+}
+
+/** Where the page sent the browser: once the admin is created it reloads at /, to read the new session. */
+let navigatedTo: string | undefined;
+const realLocation = window.location;
 
 describe('AdminSetupPage', () => {
   // A failed probe used to count as "not complete" and offer to set up a new admin.
@@ -55,7 +71,25 @@ describe('AdminSetupPage', () => {
   beforeEach(() => {
     mutateAsync.mockClear();
     vi.mocked(toast.error).mockClear();
+    vi.mocked(toast.success).mockClear();
     policy.current = { minLength: 12, maxBytes: 72, requireComplexity: false };
+    navigatedTo = undefined;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: new Proxy(realLocation, {
+        set: (_target, prop, value) => {
+          if (prop === 'href') navigatedTo = String(value);
+          return true;
+        },
+        get: (target, prop) => Reflect.get(target, prop),
+      }),
+    });
+  });
+
+  afterEach(() => {
+    // A reload a test left waiting on the fake clock goes with it, unrun.
+    vi.useRealTimers();
+    Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
   });
 
   // The page used to ask for 8 characters while the server wanted 12 and a symbol
@@ -64,14 +98,7 @@ describe('AdminSetupPage', () => {
     policy.current = { minLength: 16, maxBytes: 72, requireComplexity: false };
     renderPage();
     expect(screen.getByText(/at least 16 characters/i)).toBeInTheDocument();
-    await fillForm('sixteen chars ok!');
-    expect(mutateAsync).toHaveBeenCalledTimes(1);
-
-    mutateAsync.mockClear();
-    await userEvent.clear(screen.getByLabelText(/^password/i));
-    await userEvent.clear(screen.getByLabelText(/confirm password/i));
-    await userEvent.type(screen.getByLabelText(/^password/i), 'only 15 letters');
-    await userEvent.type(screen.getByLabelText(/confirm password/i), 'only 15 letters');
+    await fillIn('only 15 letters');
     await userEvent.click(screen.getByRole('button', { name: /create administrator/i }));
     // Beside the field, not in a toast: read first, then the rule.
     const password = screen.getByLabelText(/^password/i);
@@ -79,6 +106,13 @@ describe('AdminSetupPage', () => {
     expect(password).toHaveAccessibleDescription(/^Password must be at least 16 characters long .*at least 16 characters/i);
     expect(toast.error).not.toHaveBeenCalled();
     expect(mutateAsync).not.toHaveBeenCalled();
+
+    await userEvent.clear(password);
+    await userEvent.clear(screen.getByLabelText(/confirm password/i));
+    await userEvent.type(password, 'sixteen chars ok!');
+    await userEvent.type(screen.getByLabelText(/confirm password/i), 'sixteen chars ok!');
+    await submitOnFakeClock();
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
   });
 
   // The rule is checked as the password is typed, with the check the submit runs.
@@ -118,8 +152,51 @@ describe('AdminSetupPage', () => {
 
   it('takes a passphrase with no capitals, digits or symbols', async () => {
     renderPage();
-    await fillForm('correct horse battery staple');
-    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    await fillIn('correct horse battery staple');
+    await submitOnFakeClock();
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
+  });
+
+  // It reloads to read the session the setup's answer set, once the toast has had a moment.
+  it('reloads at / a second after the admin is created', async () => {
+    renderPage();
+    await fillIn('correct horse battery staple');
+    await submitOnFakeClock();
+    expect(toast.success).toHaveBeenCalledWith('Admin user created successfully!');
+    act(() => vi.advanceTimersByTime(999));
+    expect(navigatedTo).toBeUndefined();
+    act(() => vi.advanceTimersByTime(1));
+    expect(navigatedTo).toBe('/');
+  });
+
+  // The reload used to outlive the page: in a full run it fired after this file's window
+  // was gone, "window is not defined", and failed the run.
+  it('leaves no reload behind when the page closes within the second', async () => {
+    const { unmount } = renderPage();
+    await fillIn('correct horse battery staple');
+    await submitOnFakeClock();
+    expect(toast.success).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(5000);
+    expect(navigatedTo).toBeUndefined();
+  });
+
+  it('sets no reload when the setup answers after the page has closed', async () => {
+    let answer: (value: object) => void = () => {};
+    mutateAsync.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const { unmount } = renderPage();
+    await fillIn('correct horse battery staple');
+    await submitOnFakeClock();
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => {
+      answer({});
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(5000);
+    expect(navigatedTo).toBeUndefined();
   });
 
   it('asks for the setup token from the server log', () => {
@@ -136,8 +213,8 @@ describe('AdminSetupPage', () => {
     await userEvent.type(screen.getByLabelText(/^email/i), 'owner@example.com');
     await userEvent.type(screen.getByLabelText(/^password/i), 'Very-Strong-Passw0rd!x');
     await userEvent.type(screen.getByLabelText(/confirm password/i), 'Very-Strong-Passw0rd!x');
-    await userEvent.click(screen.getByRole('button', { name: /create administrator/i }));
-    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    await submitOnFakeClock();
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
     expect(mutateAsync.mock.calls[0][0]).toEqual({
       setup_token: 'abc123',
       email: 'owner@example.com',

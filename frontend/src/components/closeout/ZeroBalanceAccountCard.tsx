@@ -16,6 +16,8 @@ import { Money, ledgerMoney } from '../LedgerMoneyFormat';
 import { periodMonth } from './periodMonth';
 import { CARD_PAD_X, cx } from '../templateStyles';
 import { TONE_TEXT } from '../displayTones';
+import { eyebrowText } from '../Eyebrow';
+import { accountNumberTail } from '../../utils/accountNumber';
 
 interface ZeroBalanceAccountCardProps {
   account: ZeroBalanceAccount;
@@ -148,7 +150,7 @@ const ZeroBalanceAccountCard: React.FC<ZeroBalanceAccountCardProps> = ({
             {institution ? `${institution} · ${account.name}` : account.name}
           </Text>
           <Text color="gray" className="note-text">
-            {vocabularyLabel(ACCOUNT_TYPE_LABELS, account.account_type)}
+            {eyebrowText(vocabularyLabel(ACCOUNT_TYPE_LABELS, account.account_type), accountNumberTail(full?.account_number))}
             {atClose ? ' · balance at close ' : ' · current balance '}
             <Money amount={account.current_balance} />
           </Text>

@@ -14,6 +14,7 @@ import { todayLocal } from '../../utils/dateUtils';
 import { centsToAmount, toCents } from '../../utils/currency';
 import { TONE_TEXT, type TextTone } from '../displayTones';
 import { cx } from '../templateStyles';
+import { withAccountNumber } from '../../utils/accountNumber';
 
 /**
  * Why the envelope account isn't reconciled, as the page's banner says it: its balance
@@ -187,6 +188,7 @@ const EnvelopeReconciliationSection: React.FC<EnvelopeReconciliationSectionProps
   // The reconciliation payload's envelope_account only carries name/uuid/balance;
   // resolve the full row for the numeric id + the configured default transfer account.
   const fullEnvelope = fullAccounts.find((a) => a.uuid === envelope_account.uuid);
+  const envelopeName = withAccountNumber(envelope_account.name, fullEnvelope?.account_number);
   const canTransfer = !!fullEnvelope && !!variance && variance.status !== 'balanced';
   const overfunded = variance?.status === 'overfunded';
 
@@ -229,7 +231,7 @@ const EnvelopeReconciliationSection: React.FC<EnvelopeReconciliationSectionProps
           <Figure
             label="Actual"
             value={<Money amount={envelope_account.actual_balance} />}
-            note={period ? `${envelope_account.name}, through ${period.name}` : envelope_account.name}
+            note={period ? `${envelopeName}, through ${period.name}` : envelopeName}
           />
           <Figure
             label="Expected"

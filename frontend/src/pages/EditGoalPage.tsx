@@ -39,6 +39,7 @@ import { EMPTY_LIST } from '../utils/emptyList';
 import { errorStatus } from '../utils/errors';
 import { ownImageSrc } from '../utils/safeUrls';
 import PageContainer from '../components/PageContainer';
+import { withAccountNumber } from '../utils/accountNumber';
 
 const EditGoalPage: React.FC = () => {
   const navigate = useNavigate();
@@ -48,6 +49,8 @@ const EditGoalPage: React.FC = () => {
   const goal = goalData?.goal ?? null;
 
   const { data: allAccounts = [] } = useAccountsQuery();
+  // A linked account's number, which the goal's own answer doesn't carry.
+  const numberOf = new Map(allAccounts.map((account) => [account.uuid, account.account_number]));
   const availableAccounts = allAccounts.filter((a: Account) => !a.hide_account && !a.close_account);
 
   const updateGoalMutation = useUpdateGoalMutation();
@@ -261,7 +264,7 @@ const EditGoalPage: React.FC = () => {
                       {nothingToLink && <DropdownMenu.Item disabled>Every account is already linked</DropdownMenu.Item>}
                       {unlinkedAccounts.map((account) => (
                         <DropdownMenu.Item key={account.id} onSelect={() => void handleAddAccount(account.id)}>
-                          {account.name}
+                          {withAccountNumber(account.name, account.account_number)}
                         </DropdownMenu.Item>
                       ))}
                     </DropdownMenu.Content>
@@ -280,7 +283,7 @@ const EditGoalPage: React.FC = () => {
                 {linkedAccounts.map((account) => (
                   <TableRow key={`account-${account.id}`}>
                     <Table.RowHeaderCell maxWidth="0px" width="100%">
-                      <Text as="div" truncate weight="medium">{account.name}</Text>
+                      <Text as="div" truncate weight="medium">{withAccountNumber(account.name, numberOf.get(account.uuid))}</Text>
                     </Table.RowHeaderCell>
                     {/* null = unavailable: say so, never $0. */}
                     <MoneyCell>{account.calculated_balance == null ? 'Unavailable' : <Money amount={account.calculated_balance} tone="negative" />}</MoneyCell>

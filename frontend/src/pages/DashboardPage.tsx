@@ -17,6 +17,7 @@ import { useMediaQuery } from '../hooks/useMediaQuery';
 import type { Account } from '../services/api';
 import { formatCalendarDate, formatCalendarMonth, todayLocal } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
+import { withAccountNumber } from '../utils/accountNumber';
 
 /**
  * "Add transaction": a transaction is added to an account, so the button asks which. Without
@@ -41,7 +42,7 @@ const AddTransactionMenu: React.FC<{ accounts: readonly Account[] }> = ({ accoun
         <DropdownMenu.Label>Add to account</DropdownMenu.Label>
         {open.map((account) => (
           <DropdownMenu.Item key={account.uuid} asChild>
-            <Link to={`/accounts/${account.uuid}/add-transaction`}>{account.name}</Link>
+            <Link to={`/accounts/${account.uuid}/add-transaction`}>{withAccountNumber(account.name, account.account_number)}</Link>
           </DropdownMenu.Item>
         ))}
       </DropdownMenu.Content>

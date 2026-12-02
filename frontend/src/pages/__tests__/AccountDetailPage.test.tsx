@@ -157,6 +157,8 @@ describe('AccountDetailPage', () => {
     expect(note).toHaveTextContent(/Nuggets is \$100\.25 below the bank’s balance of/);
     expect(screen.getByRole('heading', { level: 1, name: 'Harbor Bank · Everyday' })).toBeInTheDocument();
     expect(screen.getByText(/connected via SimpleFin · last synced/)).toBeInTheDocument();
+    // No number stored: nothing where it would go.
+    expect(screen.queryByText(/••/)).not.toBeInTheDocument();
     expect(server.calls('GET /accounts/:uuid/balance-history')[0].query.get('limit')).toBe('12');
   });
 
@@ -189,6 +191,17 @@ describe('AccountDetailPage', () => {
     api(brokerage, '900.00', { 'GET /accounts/:uuid/allocation': noAllocation(brokerage) });
     renderPage(brokerage, TRANSACTIONS_TAB);
     expect(await screen.findByText('Balances don’t match')).toBeInTheDocument();
+  });
+
+  // Two cards of one bank read alike: the number's last four tell them apart, never the whole of it.
+  it("says the last four of the account's number under its name and in its facts", async () => {
+    const card = connected({ account_number: '4111 1111 1111 1009' });
+    api(card);
+    renderPage(card);
+    expect(await screen.findByText(/Checking Account · ••1009 · connected via SimpleFin/)).toBeInTheDocument();
+    const facts = within(screen.getByRole('region', { name: 'Account' }));
+    expect(facts.getByText('••1009')).toBeInTheDocument();
+    expect(screen.queryByText(/4111/)).not.toBeInTheDocument();
   });
 
   it('words a debt the way it reads: the bank shows more owed, or less', async () => {

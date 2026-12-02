@@ -52,6 +52,7 @@ import { focusFirstError } from '../utils/focusFirstError';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { formatCurrency } from '../utils/currency';
 import PageContainer from '../components/PageContainer';
+import { withAccountNumber } from '../utils/accountNumber';
 
 /**
  * What Add Transaction accepts: a merchant, an amount other than zero and a date,
@@ -338,7 +339,7 @@ const AddTransactionForm: React.FC<AddTransactionFormProps> = ({ account, budget
       <PageHeader
         eyebrow="Ledger · Transactions"
         title="Add transaction"
-        subtitle={account.name}
+        subtitle={withAccountNumber(account.name, account.account_number)}
         onBack={handleCancel}
         backLabel="Back to the account"
       />

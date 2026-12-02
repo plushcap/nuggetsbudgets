@@ -5,7 +5,7 @@ import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../../test/renderWithProviders';
 import { pinTimeZone } from '../../../test/timeZone';
 import TransferForm, { transferFormSchema } from '../TransferForm';
-import type { BudgetPeriod } from '../../../services/api';
+import type { Account, BudgetPeriod } from '../../../services/api';
 
 // Radix Select's hidden native <select> resets a value set from an effect on
 // mount in jsdom (its options register a render later), so stand in a plain
@@ -108,5 +108,20 @@ describe('TransferForm with a savings move', () => {
 
   it('leaves a transfer’s unsent items unchecked', () => {
     expect(problems({ ...move, type: 'transfer', from_budget_item_id: 7, to_budget_item_id: 8, budget_period_id: null })).toEqual([]);
+  });
+});
+
+// Two cards of one bank read alike in a picker: the number's last four tell them apart.
+describe('TransferForm account pickers', () => {
+  it("name each account with its number's last four, then its institution", () => {
+    const accounts = [
+      { id: 1, uuid: 'a1', name: 'Platinum', institution_name: 'American Express', account_number: '3782 822463 1009', type: 'Liability' },
+      { id: 2, uuid: 'a2', name: 'BonVoy', institution_name: 'American Express', account_number: '1007', type: 'Liability' },
+      { id: 3, uuid: 'a3', name: 'Cash tin', institution_name: null, account_number: null, type: 'Asset' },
+    ] as unknown as Account[];
+    renderWithProviders(<Theme><TransferForm accounts={accounts} budgetPeriods={periods} /></Theme>);
+    for (const name of ['Platinum ••1009 · American Express', 'BonVoy ••1007 · American Express', 'Cash tin']) {
+      expect(screen.getAllByRole('option', { name })).toHaveLength(2); // From and To
+    }
   });
 });

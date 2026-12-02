@@ -7,6 +7,8 @@ import { eyebrowText } from '../Eyebrow';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 import PageHeader from '../PageHeader';
 import { DateUtils } from '../../utils/dateUtils';
+import { useAccountNumbers } from '../../hooks/useAccountNumbers';
+import { withAccountNumber } from '../../utils/accountNumber';
 
 /** Where the arrows lead: the pages of the transactions before and after this one in its list; null at an end, or until they are known. */
 export interface TransactionNeighbourLinks {
@@ -65,13 +67,14 @@ export const TransactionDetailHeader: React.FC<TransactionDetailHeaderProps> = (
   neighbours,
 }) => {
   const reviewed = transaction.review_status === transactionReviewStatus.enum.reviewed;
+  const numbers = useAccountNumbers();
   return (
     <PageHeader
       eyebrow="Ledger · Transaction"
       title={`${payeeOf(transaction)} · ${ledgerMoney(transaction.amount)}`}
       subtitle={eyebrowText(
         DateUtils.formatForDisplay(transaction.transaction_date),
-        transaction.account_name,
+        transaction.account_name && withAccountNumber(transaction.account_name, numbers.get(transaction.account_uuid ?? '')),
         vocabularyLabel(TRANSACTION_STATUS_LABELS, transaction.status),
       )}
       {...(transaction.is_split_parent ? { badge: <Badge color="gray">Split</Badge> } : {})}

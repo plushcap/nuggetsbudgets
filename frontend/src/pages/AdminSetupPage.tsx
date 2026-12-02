@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -61,6 +61,18 @@ const AdminSetupPage: React.FC = () => {
   // The password as it is typed, for the line under it that says where it stands against the policy.
   const [typedPassword, typedEmail] = useWatch({ control, name: ['password', 'email'] });
 
+  // Set once the admin is created: a second later, after the toast, the page reloads at / to
+  // read the session the answer set. The timer is this effect's, so a page closed within the
+  // second takes it with it, and a setup that answers after the page has closed sets none.
+  const [adminCreated, setAdminCreated] = useState(false);
+  useEffect(() => {
+    if (!adminCreated) return;
+    const reload = window.setTimeout(() => {
+      window.location.href = '/';
+    }, 1000);
+    return () => window.clearTimeout(reload);
+  }, [adminCreated]);
+
   // Whether setup already ran. Null while loading (the status screen) and when the probe
   // failed (a retry screen): only the server's answer may show the first-run form.
   const setupStatusQuery = useSetupStatusQuery();
@@ -102,11 +114,7 @@ const AdminSetupPage: React.FC = () => {
       });
 
       toast.success('Admin user created successfully!');
-
-      // Redirect to dashboard after a brief delay
-      setTimeout(() => {
-        window.location.href = '/';
-      }, 1000);
+      setAdminCreated(true);
     } catch (error) {
       toast.error(apiErrorMessage(error, 'Setup failed'));
     }

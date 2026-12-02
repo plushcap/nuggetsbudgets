@@ -38,6 +38,7 @@ import { EMPTY_LIST } from '../../utils/emptyList';
 import { focusFirstError } from '../../utils/focusFirstError';
 import { PAIR_TRANSACTION_TYPE_OPTIONS, transactionTypeSentence } from '../../utils/vocabularyOptions';
 import { savingsMoveConfirmation, savingsMoveMismatch, savingsMoveSideHint } from './savingsMoveWords';
+import { withAccountNumber } from '../../utils/accountNumber';
 
 export interface TransferFormData {
   source_account_id: number | null;
@@ -212,7 +213,11 @@ export function transferRefusal(error: unknown): { message: string; field: keyof
 }
 
 /** An account in a picker: its institution, when it has one, then its name. */
-const accountLabel = (account: Account): string => (account.institution_name ? `${account.institution_name} · ${account.name}` : account.name);
+/** A picker's account: its name and number first, so a label cut short keeps what tells two cards apart. */
+const accountLabel = (account: Account): string => {
+  const named = withAccountNumber(account.name, account.account_number);
+  return account.institution_name ? `${named} · ${account.institution_name}` : named;
+};
 
 /**
  * Reusable transfer form: the field set, validation, confirmation, and submit
@@ -341,12 +346,12 @@ const TransferForm: React.FC<TransferFormProps> = ({
       formData.type !== SAVINGS_MOVE
         ? ''
         : filed?.item
-          ? ` ${savingsMoveConfirmation({ side: filed.side, amount, fromName: sourceAccount?.name, toName: destAccount?.name }, filed.item)}`
+          ? ` ${savingsMoveConfirmation({ side: filed.side, amount, fromName: sourceAccount && withAccountNumber(sourceAccount.name, sourceAccount.account_number), toName: destAccount && withAccountNumber(destAccount.name, destAccount.account_number) }, filed.item)}`
           : ' Neither side counts in the budget.';
 
     const confirmed = await confirmAsync({
       title: formData.type === SAVINGS_MOVE ? 'Confirm savings move' : 'Confirm transfer',
-      message: `Transfer ${ledgerMoney(amount)} from ${sourceAccount?.name} to ${destAccount?.name}?${budgetWords}`,
+      message: `Transfer ${ledgerMoney(amount)} from ${sourceAccount ? withAccountNumber(sourceAccount.name, sourceAccount.account_number) : ''} to ${destAccount ? withAccountNumber(destAccount.name, destAccount.account_number) : ''}?${budgetWords}`,
       variant: 'info',
       confirmText: 'Transfer',
     });

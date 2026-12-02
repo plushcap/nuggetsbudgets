@@ -58,6 +58,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useBudgetItemsQuery: () => ({ data: empty }),
     useBudgetPeriodsQuery: () => ({ data: empty }),
     useMerchantsQuery: () => ({ data: empty }),
+    useAccountsQuery: () => ({ data: empty }),
     useUsersQuery: () => ({ data: empty }),
     useTagsQuery: () => ({ data: empty }),
     useTransactionTagsQuery: () => ({ data: empty }),

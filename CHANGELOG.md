@@ -77,6 +77,14 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Added
 
+- **An account's number, by its last four.** Wherever you pick or look at one account, its
+  number shows as **••1009** (the account's Number field; only its last four characters, never
+  the whole of it), so two cards of one bank read apart: the Accounts list, the account's page,
+  Close-Out's zero-balance accounts and envelope account, the Budget page's envelope card, the
+  account pickers (transfers and payments, the transaction filter, goals, rule conditions, data
+  export, the bank connection page), Add transaction, Home's Add transaction menu, and a
+  transaction's page. A name that already ends with those four ("Amex *1009") isn't repeated.
+  Long lists where the account is a column (transaction tables, reports) are left as they were.
 - **Search and filter the Budget page.** The list has a search box (an item's or its category's
   name) and views, as Tasks and Transactions do: **All**, **Over budget**, **Money left**, **Move
   money** (over budget and money left together, the two sides of a transfer), **Bills to pay** and
